@@ -18,7 +18,19 @@
 - Exports are full-size (6000×4000, or 4000×6000 for portrait shots) sRGB JPEGs at q90: 1.2 GB for 259 files.
 - The cache adds 9.8 GB.
 
+## Re-checked at the final commit
+
+After the 259-photo run I made these fixes:
+- edit fields changed to f64
+- export refuses to overwrite files it didn't write (exit 4)
+- JSON on usage errors
+- import hashes whenever the source path changes
+
+Then I re-ran the script on the 5-file sample (`samples/p0-5`): **all 5 checks pass**. Exporting 5 photos took 8.0 s, re-export exported 0, and after the edit exactly 1 was re-exported (1.6 s). Peak RSS for `export --jobs 3` was 2.2 GB.
+
 ## Checked by hand
+
+- **Overwrite refusal:** pointing `--out` at the cache, where the camera's `DSC….JPG` files live, is refused with exit 4, and the camera JPG is unchanged (same md5).
 
 - **Orientation:** the portrait shots export as 4000×6000.
 - **Bad edits are rejected:** an out-of-range edit (`contrast=200`) exits with code 2 and changes nothing.
@@ -27,6 +39,6 @@
 
 ## Not measured / not done in P1
 
-- **Peak memory** during export with `--jobs 3`. All 259 photos finished on 16 GB without errors, but RSS was not logged.
+- **The default paths** (`~/Library/...`, `~/Pictures/rawflow`) were not exercised: the check uses env overrides so it is repeatable.
 - **Copying EXIF** into the exported JPEGs.
 - **Looks:** only the auto-normalize plus the "True Natural" preset is applied. The owner has not judged how the looks come out. That belongs to P3's acceptance bar.

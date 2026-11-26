@@ -30,7 +30,7 @@
   - colour matrices
 - `RawDevelop` has a built-in pipeline whose steps can be chosen: PPG demosaic, WB, camera→XYZ(D65)→sRGB primaries, crop, then sRGB gamma. **Leaving out the `SRgb` step gives linear f32 RGB** (6000×4000; values reach 1.86 after WB, so they are unclipped above 1.0). P1 therefore needs **no own demosaic or colour matrix**.
 - **Orientation:** `rawimage.orientation` reports `Normal` even for the two portrait shots, although macOS (`mdls`) reads them as rotated. LibRaw rotates them correctly (4024×6024). **P1 must read EXIF orientation itself and rotate.**
-- **Highlights:** rawler has no highlight reconstruction; channels clip. Pixels with any channel ≥ 0.999 after WB and matrix:
+- **Highlights:** rawler has no highlight *reconstruction*. After WB and matrix it applies a soft clip that keeps colour (`clip_euclidean_norm_avg`), so blown areas keep the WB tint of the unclipped channels and come out pinkish. P1 adds a fade-to-neutral near clip (`desaturate_highlights`). That fixed the overcast sky on DSC01664 and kept a sunlit kite (DSC01437) saturated. Proper reconstruction is still a P2 item. Pixels with any channel ≥ 0.999 after WB and matrix:
 
   | File | Clipped pixels |
   |---|---|
@@ -39,7 +39,7 @@
   | DSC01415 | 0.27% |
   | DSC01465, DSC01544 | 0% |
 
-  LibRaw with `highlight=2` (blend) reported 0% on all five, but it scales its output differently, so the two counts are not directly comparable. A highlight blend or desaturation step in our own pipeline is a P2 item. It is not needed for the P1 thin slice.
+  LibRaw with `highlight=2` (blend) reported 0% on all five, but it scales its output differently, so the two counts are not directly comparable.
 - **Half-size path:** rawler has a superpixel demosaic in its source, but `RawDevelop` gives no switch for it. If needed, P1 can do its own 2×2 binning of the mosaic. LibRaw `half_size`: 3012×2012 in a median of ≈350 ms.
 
 ## S2: embedded JPEG
@@ -58,10 +58,10 @@
 | DSC01544 | 55 | 1035 | ~1090 | 1745 | 280 | 861 |
 | DSC01664 | 116 | 800 | ~916 | 2318 | 459 | 2992 |
 
-- **Peak memory:** about 1.4 GB per process when decoding one photo at a time (rawler with f32 buffers). Running 8 photos at once could use around 11 GB on a 16 GB Mac, so **P1 must cap export parallelism**: start at 3 and measure.
+- **Peak memory:** the spike peaked at about 1.4 GB per process, but that included its own extra buffers. The real P1 pipeline (`/usr/bin/time -l`) peaked at **2.2 GB for `export --jobs 3`**, about 0.7 GB per photo in flight. Export defaults to 3 jobs.
 - **JPEG encoding:** the `image` crate takes 0.8–3 s for a full-size JPEG. That is as slow as the decode, so P1 should try a faster encoder (`jpeg-encoder` or `turbojpeg`).
 - **Colour:** I compared rawler's develop (linear, then sRGB gamma, no tone curve) with the camera JPEG for DSC01664 and DSC01415. Hues, skin and sky match. The rawler version is flatter and darker, as expected without a tone curve. P1's exposure normalisation and sigmoid curve cover this.
-- **Projection for P1:** 259 photos × (≈1.1 s develop + ≈1 s JPEG) ≈ 9 min on one core. With 3 workers, a rough estimate is **≈3–4 min** per shoot.
+- **Projection for P1:** 259 photos × (≈1.1 s develop + ≈1 s JPEG) ≈ 9 min on one core, so with 3 workers I estimated **≈3–4 min**. **Measured: 390 s (6.5 min)** with `jobs=3` and the `jpeg-encoder` crate (`docs/p1-exit-check.md`). Encoding and the per-pixel passes cost more than the projection assumed.
 
 ## S4: LibRaw fallback (`rsraw` 0.1.1)
 
@@ -102,6 +102,8 @@ The run covered **259** embedded previews with a 10-label zero-shot set (sunset,
 2. Export parallelism needs a memory cap.
 3. The cull view can't use the embedded preview for 100% zoom.
 4. The fast pre-converted CLIP models are not MIT-licensed. The MIT model is about 607 MB, so the opt-in download (§5a #6) matters.
+5. **The auto-exposure cap** (p99.5 of unclipped pixels ≤ 1.0, from the research doc) means a frame with bright sky can only be darkened, never lifted: DSC01664 got +0.04 EV. That follows the rule as written. P3 should decide whether to relax it, for example by letting the sigmoid handle the overshoot.
+6. **Import:** ARW file sizes repeat often (69 of 259 sizes occur more than once), so the "name + size" quick check from §5a #2 is not enough by itself. Import hashes whenever the source path differs from the indexed one.
 
 ## S7: AF focus location in A6100 maker notes (added for SPEC §3e)
 

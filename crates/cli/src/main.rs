@@ -54,7 +54,7 @@ enum Cmd {
         out: Option<PathBuf>,
         #[arg(long)]
         size: Option<u32>,
-        /// Photos rendered at once (each needs ~1–1.5 GB RAM).
+        /// Photos rendered at once (measured ≈0.7 GB RAM each).
         #[arg(long, default_value_t = 3)]
         jobs: usize,
     },
@@ -84,6 +84,13 @@ fn main() -> ExitCode {
         Ok(c) => c,
         Err(e) => {
             let code = if e.use_stderr() { 2 } else { 0 };
+            if code == 2 && std::env::args().any(|a| a == "--json") {
+                let msg = e.kind().to_string();
+                println!(
+                    "{}",
+                    json!({ "schema": 1, "command": null, "ok": false, "error": msg })
+                );
+            }
             let _ = e.print();
             return ExitCode::from(code);
         }
@@ -93,6 +100,10 @@ fn main() -> ExitCode {
         Ok((code, v)) => (code, v),
         Err((code, msg)) => (code, json!({ "error": msg })),
     };
+    let mut body = body;
+    if code == 3 && body.get("error").is_none() {
+        body["error"] = json!("partial failure: see failed / conflicts");
+    }
     if cli.json {
         let mut out = json!({ "schema": 1, "command": name, "ok": code == 0 });
         out.as_object_mut()
@@ -142,7 +153,7 @@ fn run(cli: &Cli) -> Result<(u8, Value), Fail> {
             Ok((code, v))
         }
         Cmd::Status => {
-            let (name, ix) = shoot::open_shoot(cli.shoot.as_deref()).map_err(err(1))?;
+            let (name, ix) = shoot::open_shoot(cli.shoot.as_deref()).map_err(err(2))?;
             let c = ix.counts().map_err(err(1))?;
             let mut v = json!({ "shoot": name, "counts": c });
             if cli.json {
@@ -166,7 +177,7 @@ fn run(cli: &Cli) -> Result<(u8, Value), Fail> {
             Ok((0, v))
         }
         Cmd::Edit { cmd } => {
-            let (name, ix) = shoot::open_shoot(cli.shoot.as_deref()).map_err(err(1))?;
+            let (name, ix) = shoot::open_shoot(cli.shoot.as_deref()).map_err(err(2))?;
             let (id, edit) = match cmd {
                 EditCmd::Set { id, kv } => {
                     let p = ix
@@ -193,7 +204,7 @@ fn run(cli: &Cli) -> Result<(u8, Value), Fail> {
             ))
         }
         Cmd::Render { id, out, size } => {
-            let (name, ix) = shoot::open_shoot(cli.shoot.as_deref()).map_err(err(1))?;
+            let (name, ix) = shoot::open_shoot(cli.shoot.as_deref()).map_err(err(2))?;
             let p = ix
                 .get(id)
                 .map_err(err(1))?
@@ -230,10 +241,24 @@ fn export(
     size: Option<u32>,
     jobs: usize,
 ) -> Result<(u8, Value), Fail> {
-    let (name, ix) = shoot::open_shoot(cli.shoot.as_deref()).map_err(err(1))?;
+    let (name, ix) = shoot::open_shoot(cli.shoot.as_deref()).map_err(err(2))?;
     let out = out.unwrap_or_else(|| shoot::default_export_dir(&name));
     std::fs::create_dir_all(&out).map_err(err(1))?;
     let pending = ix.pending().map_err(err(1))?;
+    // Never overwrite a file we did not write ourselves (e.g. a camera DSC….JPG on a
+    // case-insensitive disk when --out points at the cache or the card).
+    let clashes: Vec<String> = pending
+        .iter()
+        .map(|p| (p, out.join(format!("{}.jpg", p.id))))
+        .filter(|(p, d)| d.exists() && p.export_path.as_deref() != Some(&*d.display().to_string()))
+        .map(|(_, d)| d.display().to_string())
+        .collect();
+    if !clashes.is_empty() {
+        return Ok((
+            4,
+            json!({ "shoot": name, "out": out, "error": "refusing to overwrite files rawflow did not export", "refused": clashes }),
+        ));
+    }
     let preset = render::bundled_preset();
     let t = Instant::now();
     let queue = std::sync::Mutex::new(pending.iter());

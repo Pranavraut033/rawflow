@@ -20,7 +20,7 @@ On failure the object holds `"ok": false` and `"error": "<message>"`. Fields are
 | 1 | Error, nothing or little done (I/O, decode, database) |
 | 2 | Bad usage: unknown flag or key, out-of-range value, unknown photo or shoot |
 | 3 | Partial failure: some items failed or conflicted, the rest were done (see `failed` / `conflicts`) |
-| 4 | Refused as unsafe (reserved for `free-card --apply` in P4) |
+| 4 | Refused as unsafe: `export` won't overwrite a file it didn't export itself (listed in `refused`); later also `free-card --apply` |
 
 P1 has **no destructive command**. Nothing deletes from the card, the cache or the index.
 
@@ -52,7 +52,7 @@ The source is only opened for reading.
 - **Pairs:** a camera JPG with the same basename counts as part of the same photo and is copied alongside it.
 - **Videos** (MP4/MTS/MOV) are counted and reported, not copied.
 - **Idempotent:** a photo already in the index with the same size is skipped. If the cache copy was purged, the photo is re-hashed and the cache refilled.
-- **Conflicts:** the same name with different content (for example after a Sony counter reset) goes into `conflicts` and is not imported. The exit code is then 3.
+- **Conflicts:** a file with the same name but different content (for example after a Sony counter reset) goes into `conflicts` and is not imported; the exit code is then 3. Content is compared by hash whenever the source path differs from the indexed one, because ARW sizes often repeat.
 
 JSON fields: `shoot`, `cache_dir`, `photos_found`, `imported`, `already_imported`, `jpeg_pairs`, `videos`, `video_bytes`, `bytes_copied`, `conflicts[]`, `seconds`.
 
@@ -88,7 +88,7 @@ Renders one photo with the current preset and edit, so you or an agent can inspe
 
 Exports every photo that is left or changed as `<id>.jpg`: sRGB, quality 90, full size by default.
 
-- `--jobs` sets how many photos render at once. Each needs about 1–1.5 GB of RAM, so the default is 3 on a 16 GB Mac.
+- `--jobs` sets how many photos render at once. Measured: 3 jobs peak at about 2.2 GB of RAM in total (≈0.7 GB per photo).
 - Each photo is recorded as exported the moment its JPEG is on disk. A JPEG is written as `.tmp` and then renamed, so an interrupted export resumes where it stopped.
 - `--only-left` is accepted for forward compatibility. In P1 it is the only mode.
 

@@ -172,10 +172,15 @@ pub fn import(src: &Path, shoot: &str) -> Result<ImportReport, Error> {
         let dst = cache.join(format!("{id}.ARW"));
         if let Some(existing) = ix.get(&id)? {
             // Quick check by size (SPEC §5a #2), hash only when sizes match but we must be sure.
-            if existing.size == size && Path::new(&existing.cache_path).exists() {
+            // ponytail: ARW sizes repeat often (69 of 259 in one shoot), so size alone only
+            // short-cuts a re-import of the very same source path; anything else is hashed.
+            let same_src = existing.src_path == f.display().to_string();
+            if existing.size == size && same_src && Path::new(&existing.cache_path).exists() {
                 rep.already_imported += 1;
             } else if existing.size == size && hash_file(f)? == existing.blake3 {
-                copy_verified(f, &dst)?; // cache was purged; refill it
+                if !Path::new(&existing.cache_path).exists() {
+                    copy_verified(f, &dst)?; // cache was purged; refill it
+                }
                 rep.already_imported += 1;
             } else {
                 rep.conflicts.push(f.display().to_string());
@@ -235,7 +240,7 @@ mod tests {
         let r = import(&root.join("card"), "t").unwrap();
         assert_eq!((r.imported, r.already_imported, r.bytes_copied), (0, 2, 0));
 
-        std::fs::write(card.join("101MSDCF/DSC00002.ARW"), b"other-two").unwrap(); // same name, new content
+        std::fs::write(card.join("101MSDCF/DSC00002.ARW"), b"raw-TWO").unwrap(); // same name+size, new content
         let r = import(&root.join("card"), "t").unwrap();
         assert_eq!(r.conflicts.len(), 1);
         assert_eq!(
