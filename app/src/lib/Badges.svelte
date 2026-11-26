@@ -9,7 +9,7 @@
 </script>
 
 <!-- Two fixed slots: cull (left, may be empty) and pipeline (right). -->
-<div class="flex min-h-5 items-center justify-between gap-1">
+<div class="flex min-h-5 min-w-0 flex-wrap items-center justify-between gap-1">
   {#if c}<Badge tone={c.tone} icon={c.icon} label={c.text}>{t(c)}</Badge>{:else}<span></span>{/if}
   <Badge tone={p.tone} icon={p.icon} label={p.text}>{t(p)}</Badge>
 </div>

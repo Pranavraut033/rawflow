@@ -11,7 +11,7 @@
 </script>
 
 <button type="button" {onclick} {role} {tabindex} aria-pressed={role ? undefined : selected} aria-selected={role ? selected : undefined}
-  class={cn('grid gap-1.5 rounded-md border bg-surface p-1.5 text-left transition-colors hover:bg-bg',
+  class={cn('grid min-w-0 content-start gap-1.5 rounded-md border bg-surface p-1.5 text-left transition-colors hover:bg-bg',
     selected ? 'border-fg outline-1 outline-fg' : 'border-line', cls)}>
   <Badges {photo} compact />
   <div class="bg-surround rounded-sm p-1.5"><PhotoView {photo} /></div>
