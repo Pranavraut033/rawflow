@@ -42,7 +42,7 @@ need a terminal. The `rawflow` CLI ships first (P1–P4) for power users, script
 | Trademark | No shipped preset named after a game/brand (e.g. "GTA 6"); descriptive names ("Neon Sunset"), description may reference the look. |
 | Per-photo fixes | Quick fixes always one click away: rotate, straighten, crop, exposure nudge, skip/exclude. Full sliders behind "Edit" (see Editor scope). |
 | Export | RAW → JPEG batch, defaults to "only what's left". |
-| Culling | In v1. Keys P (keep) / X (reject) / arrows, on embedded JPEG preview (instant). Auto-suggest "likely blurry" (sharpness score); user confirms, never auto-delete. Tilt: manual straighten + "Auto level" button; automatic tilt suggestions after v1 (§5a #9). |
+| Culling | In v1. Keys P (keep) / X (reject) / arrows, on embedded JPEG preview (instant). Auto-suggest "likely blurry" (sharpness score) and subject checks (§3e); user confirms, never auto-delete. Tilt: manual straighten + "Auto level" button; automatic tilt suggestions after v1 (§5a #9). |
 | Backup | Via bundled/installed `rclone` (MIT). Works with any existing rclone remote (incl. crypt remotes) + guided "Connect Google Drive". Layout: **one folder per shoot**, `<remote>/<YYYY-MM-DD shoot name>/<file>`, flat inside (owner 2026-11-26; avoids Sony counter-reset name clashes). Resumable. |
 | Free SD card | Only step that deletes. Exact rule in §3c. One confirmation listing exactly what's removed. |
 | Working copy | On import, RAWs are copied once from SD into a temp cache (e.g. `~/Library/Caches/rawflow/<shoot>/`); all culling/editing/export reads the cache, not the SD card (less wear, faster). Cache is disposable: macOS may purge it, so it can be re-filled from SD or the cloud remote. |
@@ -147,6 +147,28 @@ release or a developer.
 - **Discovery**: tags (scene, mood, film-like, B&W), "trending" = download/star counts from
   the repo index (no accounts, no server in v1).
 
+## 3e. Subject sharpness and blink detection (decided 2026-11-26)
+
+Suggestions only; the user confirms, as with all culling (§3).
+
+- **Detect subjects offline** with ONNX Runtime, which CLIP already uses:
+  - **People:** a face detector plus eye landmarks. Candidates are OpenCV Zoo YuNet (MIT) and MediaPipe Face Landmarker (Apache-2.0).
+  - **Animals:** a general object detector covering COCO animal classes. Candidates are YOLOX or RT-DETR (Apache-2.0).
+  - **Not allowed:** InsightFace/SCRFD weights (non-commercial) and Ultralytics YOLO (AGPL). Every model needs a licence check against GPL-3.0 before bundling.
+- **Measure sharpness where it matters:**
+  - Score the eye regions on people, or the head region on animals. Animal *eye* detection comes after v1.
+  - Use crops from a full or `half_size` decode, not the embedded preview, which is too small for eyes.
+  - The metric is high-frequency energy normalised by local contrast.
+- **Judge within the burst.** Group near-identical consecutive frames by capture time and visual similarity. Mark each burst's sharpest frame "best of burst". Mark the others "softer than best by X" instead of applying one fixed threshold.
+- **Several people:**
+  - Ignore faces smaller than a size threshold (start at about 1.5–2% of the frame; tune in P4).
+  - The photo is "sharp" when its **main subjects** (largest and most central faces) are sharp.
+  - List any counted face that is soft or has closed eyes, e.g. "1 of 5 faces soft".
+  - The cull view shows a per-face badge on hover: ✓ sharp / ⚠ soft / eyes closed.
+- **Blinks:** flag closed eyes from the same landmarks (eye aspect ratio) as a separate "eyes closed" suggestion.
+- **No person or animal:** use the whole-image blur score. Also score the camera's focus-point area when the ARW records it; Sony maker notes may hold a focus location, but this is unverified for the A6100.
+- **Known limits:** intentional shallow depth of field and motion blur will cause some false "soft" flags. Comparing within the burst and always confirming keep this harmless.
+
 ## 4. Out of scope (v1)
 
 Hosted preset gallery/marketplace · learned adaptive LUTs · "learn my style" ·
@@ -199,7 +221,7 @@ Each phase ends with a checkable exit criterion. Measured numbers must be record
 | **P1 Thin slice (CLI)** | `import` → cache + index; auto-normalize; one preset; `export --only-left`; `status`. | On a real 300-ARW shoot on the owner's Mac: all exported, time recorded; re-run exports 0; after `edit set` on one photo, status shows 1 "changed", re-export does 1. |
 | **P2 Look engine + editor model** | Full parametric set, LUT + strength, ~14 presets, preset JSON schema + `presets validate`, attribution, golden-image tests. | Golden tests pass; CI rejects a preset with `verified:false` or missing licence. |
 | **P3 Dynamic apply** | EXIF rules + CLIP tags, per-photo reason string, snow/sunset/night handling. | Reason emitted for every photo; owner reviews a reference shoot and records % accepted without manual fix (target to be set by owner). |
-| **P4 Cull + backup + free card (CLI)** | blur suggestions, flags; rclone backup to any existing remote; video count + optional move of videos; RAW+JPG pairing; verify (hash or `cryptcheck`); `free-card --plan/--apply`; rejects backup prompt as a flag. | Tests against rclone `local` and a crypt remote: free-card never deletes an unverified file; plan refuses after a change; interrupted backup resumes. |
+| **P4 Cull + backup + free card (CLI)** | blur suggestions, flags; subject sharpness + blink detection + burst grouping (§3e); rclone backup to any existing remote; video count + optional move of videos; RAW+JPG pairing; verify (hash or `cryptcheck`); `free-card --plan/--apply`; rejects backup prompt as a flag. | Tests against rclone `local` and a crypt remote: free-card never deletes an unverified file; plan refuses after a change; interrupted backup resumes. |
 | **P5 Desktop app** | Tauri UI per `research/ui-ux.md` screens on top of core; guided "Connect Google Drive" (needs owner's Google OAuth client). | Owner runs full flow on a real shoot; click count recorded (target ≈ 30). |
 | **P6 Community + packaging** | CONTRIBUTING, `<name>-presets` repo with Issue form + bot + CI (validate, licence, trademark list, render thumbnails), Community tab fetching the index, `presets pack`, `.cube` import, macOS .dmg, README, licence files incl. `presets/cc-by-sa/`. | Fresh Mac installs by double-click and completes P1 flow; a test preset submitted via the Issue form appears in the app's Community tab without an app release. |
 
@@ -273,6 +295,8 @@ Rust workspace (`crates/core`, `crates/cli`, later `app/`), conventional commits
 | "Trending" from download/star counts without a server | Assumed | P6: check what the presets-repo index can expose (GitHub stars/download counts) | P6 (drop if not feasible) |
 | GitHub Issue form can carry a `.cube` attachment for non-developer submissions | Unknown | P6: try it; fallback = link to a file host or PR only | P6 |
 | Time budget (appetite) for v1 | **Missing** | Owner to state; v1 spans editor, CLIP, culling, backup, Drive OAuth and community repo | Planning |
+| Face/eye/animal detector licences (YuNet MIT, MediaPipe Apache-2.0, YOLOX/RT-DETR Apache-2.0) | Assumed (from memory) | Read each model's LICENSE and weights card before bundling | P4 |
+| A6100 ARW records the AF focus location in maker notes | Unknown | Read maker notes on the sample ARWs (e.g. with exiftool) | P4 (fallback: global blur only) |
 | RAWmakase is MIT | Assumed (third-party blog) | Read its LICENSE file before copying anything | only if reused |
 | t3mujinpack MIT, Street Monochrome CC-BY-4.0 | Verified (research) | t3mujinpack `haldcluts/` contents still to audit | P2 bundling |
 | Pat David / RawTherapee film-sim pack licence | Unknown | Primary source or authors; else link-out | P2 bundling |
@@ -289,6 +313,7 @@ Rust workspace (`crates/core`, `crates/cli`, later `app/`), conventional commits
 | 2026-11-26 | Dynamic apply = EXIF rules + CLIP; learned LUTs later | Feasible offline now; learned approach needs data/licences |
 | 2026-11-26 | Auto-normalize before the look | Same preset behaves consistently across 300 photos |
 | 2026-11-26 | Culling in v1; AI only suggests, never deletes | Owner deletes bad shots; research shows AI false positives |
+| 2026-11-26 | Face/eye and animal sharpness, blinks, judged within the burst; main subjects decide, any soft or closed-eye face is listed; no subject → global blur + focus point | Owner wants to know if a take is sharp; a single fixed threshold misfires |
 | 2026-11-26 | Temp cache copy on import; index in app data | Less SD wear; cache can be purged, index must survive |
 | 2026-11-26 | Cloud backup default, local copy as secondary option | Owner preference |
 | 2026-11-26 | Ask before deleting rejects; "yes" backs them up first | Owner preference; avoids regret |
@@ -319,3 +344,4 @@ instead of working around it. Don't copy RapidRAW code.
 - 2026-11-26 — Cache working copy, cloud-default storage, ask-before-deleting rejects.
 - 2026-11-26 — Blueprint pass: prior art (RapidRAW/RAWmakase) → option D; CLI-first architecture (§4a); decent editor scope; roadmap with exit criteria (§5); open questions resolved with defaults (§5a); risks table (§6); GPL-3.0; videos/pairs handling; success bar; community preset library (§3d); handoff notes (§8).
 - 2026-11-26 — Readiness pass: fixed stale rows (tilt, badges, decoder-neutral pipeline, presets label, §2 CLI note); free-card rule (§3c); per-shoot remote layout; P0 now checks rawler output type and cryptcheck; added Assumed rows (trending, Issue-form attachments) and missing appetite.
+- 2026-11-26 — Added §3e subject sharpness (faces/eyes, animals), blink detection, burst-relative scoring; P4 scope updated.
