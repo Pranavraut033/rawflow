@@ -37,6 +37,24 @@ pub struct Photo {
     pub reason: Option<String>,
     /// `default` (never chosen), `auto` (look auto) or `manual` (look set).
     pub look_source: String,
+    pub jpg_src: Option<String>,
+    pub jpg_size: Option<u64>,
+    pub jpg_blake3: Option<String>,
+    /// `keep`, `reject` or "" (unflagged). Only a human sets it.
+    pub cull: String,
+    /// `cull suggest` result as JSON (never changes `cull`).
+    pub suggestion: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Backup {
+    pub card_path: String,
+    pub remote: String,
+    pub remote_path: String,
+    /// `uploaded` or `verified`.
+    pub state: String,
+    pub method: Option<String>,
+    pub verified_at: Option<String>,
 }
 
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
@@ -90,6 +108,24 @@ impl Index {
                  ALTER TABLE photos ADD COLUMN look_source TEXT NOT NULL DEFAULT 'default';",
             )?;
         }
+        // P4: camera JPG identity (backed up and freed with its ARW), cull flag + suggestion.
+        if !cols.iter().any(|c| c == "cull") {
+            db.execute_batch(
+                "ALTER TABLE photos ADD COLUMN jpg_src TEXT;
+                 ALTER TABLE photos ADD COLUMN jpg_size INTEGER;
+                 ALTER TABLE photos ADD COLUMN jpg_blake3 TEXT;
+                 ALTER TABLE photos ADD COLUMN cull TEXT NOT NULL DEFAULT '';
+                 ALTER TABLE photos ADD COLUMN suggestion TEXT;",
+            )?;
+        }
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS videos(
+               src_path TEXT PRIMARY KEY, size INTEGER NOT NULL, blake3 TEXT);
+             CREATE TABLE IF NOT EXISTS backups(
+               card_path TEXT NOT NULL, remote TEXT NOT NULL, remote_path TEXT NOT NULL,
+               state TEXT NOT NULL, method TEXT, verified_at TEXT,
+               PRIMARY KEY(card_path, remote));",
+        )?;
         Ok(Self {
             db,
             fingerprints: Default::default(),
@@ -174,6 +210,95 @@ impl Index {
         Ok(())
     }
 
+    /// Record the camera JPG that pairs with a photo.
+    pub fn set_jpg(&self, id: &str, src: &str, size: u64, hash: &str) -> rusqlite::Result<()> {
+        self.db.execute(
+            "UPDATE photos SET jpg_src=?2, jpg_size=?3, jpg_blake3=?4 WHERE id=?1",
+            params![id, src, size, hash],
+        )?;
+        Ok(())
+    }
+
+    /// Set the human cull flag: `keep`, `reject` or "" (clear). False if no such photo.
+    pub fn set_cull(&self, id: &str, flag: &str) -> rusqlite::Result<bool> {
+        Ok(self
+            .db
+            .execute("UPDATE photos SET cull=?2 WHERE id=?1", params![id, flag])?
+            == 1)
+    }
+
+    pub fn set_suggestion(&self, id: &str, json: &str) -> rusqlite::Result<()> {
+        self.db.execute(
+            "UPDATE photos SET suggestion=?2 WHERE id=?1",
+            params![id, json],
+        )?;
+        Ok(())
+    }
+
+    /// Note a video seen on the card; keeps an existing hash.
+    pub fn add_video(&self, src: &str, size: u64) -> rusqlite::Result<()> {
+        self.db.execute(
+            "INSERT INTO videos(src_path,size) VALUES(?1,?2)
+             ON CONFLICT(src_path) DO UPDATE SET blake3=CASE WHEN size=excluded.size THEN blake3 END, size=excluded.size",
+            params![src, size],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_video_hash(&self, src: &str, hash: &str) -> rusqlite::Result<()> {
+        self.db.execute(
+            "UPDATE videos SET blake3=?2 WHERE src_path=?1",
+            params![src, hash],
+        )?;
+        Ok(())
+    }
+
+    /// (card path, size, blake3 if hashed)
+    pub fn videos(&self) -> rusqlite::Result<Vec<(String, u64, Option<String>)>> {
+        let mut st = self
+            .db
+            .prepare("SELECT src_path,size,blake3 FROM videos ORDER BY src_path")?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        rows.collect()
+    }
+
+    /// Backup state of one card file on one remote.
+    pub fn set_backup(
+        &self,
+        card_path: &str,
+        remote: &str,
+        remote_path: &str,
+        state: &str,
+        method: Option<&str>,
+    ) -> rusqlite::Result<()> {
+        self.db.execute(
+            "INSERT INTO backups(card_path,remote,remote_path,state,method,verified_at)
+             VALUES(?1,?2,?3,?4,?5,CASE WHEN ?4='verified' THEN datetime('now') END)
+             ON CONFLICT(card_path,remote) DO UPDATE SET remote_path=excluded.remote_path,
+               state=excluded.state, method=excluded.method, verified_at=excluded.verified_at",
+            params![card_path, remote, remote_path, state, method],
+        )?;
+        Ok(())
+    }
+
+    /// All backup rows: (card path, remote, remote path, state, method, verified_at).
+    pub fn backups(&self) -> rusqlite::Result<Vec<Backup>> {
+        let mut st = self.db.prepare(
+            "SELECT card_path,remote,remote_path,state,method,verified_at FROM backups ORDER BY card_path,remote",
+        )?;
+        let rows = st.query_map([], |r| {
+            Ok(Backup {
+                card_path: r.get(0)?,
+                remote: r.get(1)?,
+                remote_path: r.get(2)?,
+                state: r.get(3)?,
+                method: r.get(4)?,
+                verified_at: r.get(5)?,
+            })
+        })?;
+        rows.collect()
+    }
+
     /// Recompute stored edit hashes (after a PIPELINE_VERSION bump), so old exports show as changed.
     pub fn rehash(&self) -> rusqlite::Result<()> {
         for p in self.all()? {
@@ -245,7 +370,7 @@ impl Index {
     }
 }
 
-const SELECT: &str = "SELECT id,src_path,cache_path,size,blake3,preset,edit_json,edit_hash,exported_hash,export_path,reason,look_source FROM photos";
+const SELECT: &str = "SELECT id,src_path,cache_path,size,blake3,preset,edit_json,edit_hash,exported_hash,export_path,reason,look_source,jpg_src,jpg_size,jpg_blake3,cull,suggestion FROM photos";
 
 fn row_to_photo(r: &rusqlite::Row) -> rusqlite::Result<Photo> {
     Ok(Photo {
@@ -261,6 +386,11 @@ fn row_to_photo(r: &rusqlite::Row) -> rusqlite::Result<Photo> {
         export_path: r.get(9)?,
         reason: r.get(10)?,
         look_source: r.get(11)?,
+        jpg_src: r.get(12)?,
+        jpg_size: r.get(13)?,
+        jpg_blake3: r.get(14)?,
+        cull: r.get(15)?,
+        suggestion: r.get(16)?,
     })
 }
 

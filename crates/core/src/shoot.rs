@@ -159,6 +159,7 @@ pub fn import(src: &Path, shoot: &str) -> Result<ImportReport, Error> {
         if VIDEO_EXT.contains(&e.as_str()) {
             rep.videos += 1;
             rep.video_bytes += f.metadata()?.len();
+            ix.add_video(&f.display().to_string(), f.metadata()?.len())?;
         }
         if e != "arw" {
             continue;
@@ -180,6 +181,15 @@ pub fn import(src: &Path, shoot: &str) -> Result<ImportReport, Error> {
             // short-cuts a re-import of the very same source path; anything else is hashed.
             let same_src = existing.src_path == f.display().to_string();
             if existing.size == size && same_src && Path::new(&existing.cache_path).exists() {
+                if let (Some(j), None) = (&pair, &existing.jpg_blake3) {
+                    // Index from before P4: record the JPG now (hash the card copy, read-only).
+                    ix.set_jpg(
+                        &id,
+                        &j.display().to_string(),
+                        j.metadata()?.len(),
+                        &hash_file(j)?,
+                    )?;
+                }
                 rep.already_imported += 1;
             } else if existing.size == size && hash_file(f)? == existing.blake3 {
                 if !Path::new(&existing.cache_path).exists() {
@@ -193,9 +203,6 @@ pub fn import(src: &Path, shoot: &str) -> Result<ImportReport, Error> {
         }
         let (hash, n) = copy_verified(f, &dst)?;
         rep.bytes_copied += n;
-        if let Some(j) = &pair {
-            rep.bytes_copied += copy_verified(j, &cache.join(format!("{id}.JPG")))?.1;
-        }
         ix.add_photo(
             &id,
             &f.display().to_string(),
@@ -203,6 +210,11 @@ pub fn import(src: &Path, shoot: &str) -> Result<ImportReport, Error> {
             size,
             &hash,
         )?;
+        if let Some(j) = &pair {
+            let (jh, jn) = copy_verified(j, &cache.join(format!("{id}.JPG")))?;
+            rep.bytes_copied += jn;
+            ix.set_jpg(&id, &j.display().to_string(), jn, &jh)?;
+        }
         rep.imported += 1;
     }
     Ok(rep)

@@ -85,6 +85,11 @@ enum Cmd {
         #[arg(long, default_value_t = 3)]
         jobs: usize,
     },
+    /// Keep / reject flags, and suggestions (blur, bursts, faces, blinks) that never change them.
+    Cull {
+        #[command(subcommand)]
+        cmd: CullCmd,
+    },
     /// Optional models (scene detection).
     Models {
         #[command(subcommand)]
@@ -113,6 +118,16 @@ enum LookCmd {
         /// Also replace looks you chose with `look set`.
         #[arg(long)]
         force: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum CullCmd {
+    /// `rawflow cull set DSC01408 DSC01409 reject` (flag: keep | reject | clear)
+    Set {
+        /// Photo ids, then the flag last.
+        #[arg(required = true, num_args = 2..)]
+        args: Vec<String>,
     },
 }
 
@@ -236,6 +251,9 @@ fn command_name(c: &Cmd) -> &'static str {
             cmd: ModelsCmd::Status,
         } => "models status",
         Cmd::Review { .. } => "review",
+        Cmd::Cull {
+            cmd: CullCmd::Set { .. },
+        } => "cull set",
         Cmd::Presets {
             cmd: PresetsCmd::List,
         } => "presets list",
@@ -285,7 +303,8 @@ fn run(cli: &Cli) -> Result<(u8, Value), Fail> {
                             Some(h) if *h == p.edit_hash => "exported",
                             Some(_) => "changed",
                         };
-                        json!({ "id": p.id, "state": state, "preset": p.preset, "reason": p.reason, "look_source": p.look_source,
+                        json!({ "id": p.id, "state": state, "preset": p.preset, "reason": p.reason, "look_source": p.look_source, "cull": p.cull,
+                                "suggestion": p.suggestion.as_deref().and_then(|s| serde_json::from_str::<Value>(s).ok()),
                                 "edit": serde_json::from_str::<Value>(&p.edit_json).unwrap_or(Value::Null),
                                 "export_path": p.export_path })
                     })
@@ -367,6 +386,26 @@ fn run(cli: &Cli) -> Result<(u8, Value), Fail> {
                 },
         } => look_auto(cli, ids, *no_clip, *force),
         Cmd::Models { cmd } => models(cli, cmd),
+        Cmd::Cull {
+            cmd: CullCmd::Set { args },
+        } => {
+            let (name, ix) = shoot::open_shoot(cli.shoot.as_deref()).map_err(err(2))?;
+            let (flag, ids) = args.split_last().unwrap();
+            let flag = match flag.as_str() {
+                "keep" | "reject" => flag.as_str(),
+                "clear" => "",
+                f => return Err((2, format!("unknown flag {f}: use keep, reject or clear"))),
+            };
+            for id in ids {
+                if ix.get(id).map_err(err(1))?.is_none() {
+                    return Err((2, format!("no photo {id} in shoot {name}")));
+                }
+            }
+            for id in ids {
+                ix.set_cull(id, flag).map_err(err(1))?;
+            }
+            Ok((0, json!({ "shoot": name, "ids": ids, "cull": flag })))
+        }
         Cmd::Review { out, size, jobs } => review(cli, out, *size, (*jobs).max(1)),
         Cmd::Look {
             cmd: LookCmd::Set { args, strength },
@@ -735,7 +774,11 @@ fn export(
     let (name, ix) = shoot::open_shoot(cli.shoot.as_deref()).map_err(err(2))?;
     let out = out.unwrap_or_else(|| shoot::default_export_dir(&name));
     std::fs::create_dir_all(&out).map_err(err(1))?;
-    let pending = ix.pending().map_err(err(1))?;
+    let (pending, rejected): (Vec<_>, Vec<_>) = ix
+        .pending()
+        .map_err(err(1))?
+        .into_iter()
+        .partition(|p| p.cull != "reject");
     // Never overwrite a file we did not write ourselves (e.g. a camera DSC….JPG on a
     // case-insensitive disk when --out points at the cache or the card).
     let clashes: Vec<String> = pending
@@ -796,7 +839,7 @@ fn export(
     Ok((
         code,
         json!({
-            "shoot": name, "out": out, "jobs": jobs, "pending": pending.len(), "exported": exported,
+            "shoot": name, "out": out, "jobs": jobs, "pending": pending.len(), "skipped_rejects": rejected.len(), "exported": exported,
             "failed": failed, "seconds": round2(t.elapsed().as_secs_f64()), "counts": ix.counts().map_err(err(1))?,
         }),
     ))
