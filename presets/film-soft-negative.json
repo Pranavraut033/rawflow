@@ -1,0 +1,51 @@
+{
+  "schema": 1,
+  "id": "film-soft-negative",
+  "name": "Film Soft Negative",
+  "version": "1.0.0",
+  "description": "Soft, warm colour-negative film emulation.",
+  "tags": [
+    "film-like",
+    "warm"
+  ],
+  "normalize": {
+    "exposure_target_ev": 0.0
+  },
+  "adjust": {},
+  "lut": {
+    "file": "luts/film-soft-negative.cube",
+    "input_space": "srgb_display",
+    "strength": 0.8
+  },
+  "attribution": {
+    "authors": [
+      {
+        "name": "João Almeida",
+        "role": "creator",
+        "links": {
+          "website": "https://joaoalmeidaphotography.com",
+          "github": "https://github.com/t3mujin",
+          "x": null,
+          "instagram": null
+        }
+      }
+    ],
+    "license": "MIT",
+    "license_url": "https://github.com/t3mujin/t3mujinpack/blob/master/LICENSE.txt",
+    "source_url": "https://github.com/t3mujin/t3mujinpack",
+    "source_commit": "0b421f3e25209ed78253d1724a29cc6255c5e7fe",
+    "retrieved": "2026-11-26",
+    "derived_from": [
+      {
+        "name": "t3mujinpack HaldCLUT 'Color Negative - Kodak Portra 400'",
+        "license": "MIT",
+        "source_url": "https://github.com/t3mujin/t3mujinpack/tree/master/haldcluts",
+        "changes": "HaldCLUT level 12 -> 33^3 .cube; renamed to a generic name"
+      }
+    ],
+    "copyright": "Copyright (c) 2017 João Almeida",
+    "trademark_note": "The source file is named after a film stock; that name is a trademark of its owner. rawflow uses a generic name and claims no affiliation.",
+    "verified": true,
+    "verified_by": "rawflow maintainers (LICENSE.txt read; haldcluts/create_haldcluts_from_styles.sh shows the CLUTs are rendered from the author's own MIT styles)"
+  }
+}

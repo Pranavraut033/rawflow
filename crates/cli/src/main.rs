@@ -98,7 +98,16 @@ enum PresetsCmd {
         paths: Vec<PathBuf>,
     },
     /// Convert a HaldCLUT PNG into a .cube LUT (for your own looks).
-    ImportLut { hald: PathBuf, out: PathBuf },
+    ImportLut {
+        /// HaldCLUT .png/.tif, or a .cube file.
+        src: PathBuf,
+        out: PathBuf,
+        /// Output grid size (entries per axis).
+        #[arg(long, default_value_t = 33)]
+        size: usize,
+        #[arg(long)]
+        title: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -345,11 +354,38 @@ fn run(cli: &Cli) -> Result<(u8, Value), Fail> {
                 }
                 Ok((code, v))
             }
-            PresetsCmd::ImportLut { hald, out } => {
-                let img = image::open(hald).map_err(err(2))?.into_rgb8();
-                let lut = Lut::from_hald(&img).map_err(err(2))?;
+            PresetsCmd::ImportLut {
+                src,
+                out,
+                size,
+                title,
+            } => {
+                if !(2..=rawflow_core::lut::MAX_SIZE).contains(size) {
+                    return Err((
+                        2,
+                        format!("--size {size} outside 2..={}", rawflow_core::lut::MAX_SIZE),
+                    ));
+                }
+                let is_cube = src
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("cube"));
+                // ponytail: the 5 MB cap guards what we load at render time; a big source
+                // file is fine here because the output is resampled to `size`.
+                let full = if is_cube {
+                    Lut::parse(&std::fs::read_to_string(src).map_err(err(2))?).map_err(err(2))?
+                } else {
+                    Lut::from_hald(&image::open(src).map_err(err(2))?.into_rgb8())
+                        .map_err(err(2))?
+                };
+                let mut lut = full.resample(*size);
+                if let Some(t) = title {
+                    lut = lut.with_title(t);
+                }
                 std::fs::write(out, lut.to_cube()).map_err(err(1))?;
-                Ok((0, json!({ "out": out, "size": lut.size })))
+                Ok((
+                    0,
+                    json!({ "out": out, "from_size": full.size, "size": lut.size }),
+                ))
             }
         },
     }

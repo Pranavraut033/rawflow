@@ -88,7 +88,10 @@ fn check(name: &str, img: &image::RgbImage) -> Result<(), String> {
 }
 
 fn render(preset_id: &str, edits: &[(&str, &str)]) -> image::RgbImage {
-    let look = presets::find(preset_id).unwrap();
+    static LOOKS: std::sync::OnceLock<
+        std::collections::BTreeMap<String, rawflow_core::render::Look>,
+    > = std::sync::OnceLock::new();
+    let look = &LOOKS.get_or_init(presets::load_all)[preset_id];
     let mut e = EditDoc::default();
     for (k, v) in edits {
         e.set(k, v).unwrap();

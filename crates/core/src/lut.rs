@@ -193,13 +193,8 @@ impl Lut {
         if w != h {
             return Err("HaldCLUT must be square".into());
         }
-        let size = (level * level) as usize;
-        if size > MAX_SIZE {
-            return Err(format!(
-                "HaldCLUT level {level} gives size {size} > {MAX_SIZE}"
-            ));
-        }
-        // Hald order: red fastest, then green, then blue — same as .cube.
+        let size = (level * level) as usize; // may exceed MAX_SIZE; callers resample()
+                                             // Hald order: red fastest, then green, then blue — same as .cube.
         let data = img
             .pixels()
             .map(|p| {
@@ -217,6 +212,34 @@ impl Lut {
             max: [1.0; 3],
             data,
         })
+    }
+
+    /// Re-grid to `n`³ by sampling this LUT (keeps bundled files small: 33³ ≈ 1 MB).
+    pub fn resample(&self, n: usize) -> Self {
+        let s = (n - 1) as f32;
+        let mut data = Vec::with_capacity(n * n * n);
+        for b in 0..n {
+            for g in 0..n {
+                for r in 0..n {
+                    let c: [f32; 3] = std::array::from_fn(|k| {
+                        self.min[k] + [r, g, b][k] as f32 / s * (self.max[k] - self.min[k])
+                    });
+                    data.push(self.apply(c));
+                }
+            }
+        }
+        Self {
+            size: n,
+            title: self.title.clone(),
+            min: self.min,
+            max: self.max,
+            data,
+        }
+    }
+
+    pub fn with_title(mut self, t: &str) -> Self {
+        self.title = Some(t.to_string());
+        self
     }
 
     pub fn to_cube(&self) -> String {
@@ -283,5 +306,9 @@ mod tests {
         assert_eq!(l.size, 4);
         let o = l.apply([0.4, 0.2, 0.8]);
         assert!((0..3).all(|k| (o[k] - [0.4, 0.2, 0.8][k]).abs() < 1e-3));
+        let r = l.resample(9);
+        assert_eq!(r.size, 9);
+        let ro = r.apply([0.4, 0.2, 0.8]);
+        assert!((0..3).all(|k| (ro[k] - [0.4, 0.2, 0.8][k]).abs() < 1e-3));
     }
 }
