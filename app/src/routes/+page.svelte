@@ -1,7 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { loadShoot } from '$lib/core';
-  import { ui, undo } from '$lib/app.svelte';
+  import { isTauri } from '@tauri-apps/api/core';
+  import { listen } from '@tauri-apps/api/event';
+  import { STEPS, ui, undo } from '$lib/app.svelte';
   import { savedAppearance, setAppearance, type Appearance } from '$lib/theme';
   import { Button, EmptyState, inputCls } from '$lib/ui';
   import Icon from '$lib/Icon.svelte';
@@ -15,8 +17,24 @@
 
   let appearance = $state<Appearance>(savedAppearance());
   let error = $state('');
-  const load = () => { error = ''; loadShoot().then((s) => (ui.shoot = s)).catch((e) => (error = String(e))); };
+  const load = () => { error = ''; loadShoot().then((s) => { ui.shoot = s; }).catch((e) => (error = String(e))); };
   onMount(load);
+
+  // Native menu (src-tauri/src/lib.rs) sends its item id here. Absent in a plain browser.
+  onMount(() => {
+    if (!isTauri()) return;
+    const off = listen<string>('menu', ({ payload: id }) => {
+      const [kind, arg] = id.split(':');
+      if (kind === 'undo') {
+        // Text fields keep their own undo.
+        const el = document.activeElement;
+        if (el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && el.type === 'text')) document.execCommand('undo');
+        else undo();
+      } else if (kind === 'step') ui.step = STEPS[Number(arg)];
+      else if (kind === 'appearance') setAppearance((appearance = arg as Appearance));
+    });
+    return () => { off.then((f) => f()); };
+  });
   $effect(() => { if (ui.toast) { const t = setTimeout(() => (ui.toast = ''), 6000); return () => clearTimeout(t); } });
   const SCREENS = { Import, Cull, 'Back up': Backup, Edit, Export, 'Free SD card': FreeCard };
   const Screen = $derived(SCREENS[ui.step]);
