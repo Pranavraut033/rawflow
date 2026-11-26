@@ -4,6 +4,7 @@
 pub mod auto;
 pub mod cull;
 pub mod exif;
+pub mod faces;
 pub mod index;
 pub mod look;
 pub mod lut;

@@ -12,6 +12,7 @@ main{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:
 figure{margin:0;background:#222;border:2px solid #3a3a3a;border-radius:8px;overflow:hidden}
 figure.bad{border-color:#e5534b}
 img{width:100%;display:block;background:#333}
+figure a{display:block}
 figcaption{padding:8px} figcaption span{color:#bbb}
 .v{display:flex;gap:8px;padding:0 8px 8px}
 button{flex:1;min-height:44px;border-radius:6px;border:1px solid #555;background:#333;color:#eee;font:inherit;cursor:pointer}
@@ -22,7 +23,7 @@ button{flex:1;min-height:44px;border-radius:6px;border:1px solid #555;background
 <body>
 <header>
 <span id="pct" aria-live="polite"></span>
-<span>Mark ✗ on any photo you would want to fix by hand. Everything stays on this computer.</span>
+<span>{{HINT}} Everything stays on this computer.</span>
 <button id="copy" style="flex:0 0 auto;padding:0 14px">Copy result</button>
 </header>
 <main>

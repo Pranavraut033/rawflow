@@ -189,37 +189,72 @@ pub fn focus_location(b: &[u8]) -> Option<[u32; 4]> {
 
 // ---------- sharpness ----------
 
-/// High-frequency energy normalised by local contrast, on a region of the grey image
-/// (normalised coords). Higher = sharper. None if the region is too small or flat.
+/// Edge sharpness on a region of the grey image (normalised coords): on the region's strongest
+/// edges, peak fine-scale gradient ÷ gradient after a 5×5 box blur. A crisp step gives ≈2.5, a soft
+/// edge → 1. Content-independent, unlike raw high-frequency energy, which ranked smooth sharp
+/// skin below noisy dark foliage on the owner's shoot. None if the region is small or edgeless.
 pub fn sharpness(g: &Grey, x0: f32, y0: f32, x1: f32, y1: f32) -> Option<f32> {
-    let cx = |v: f32| ((v.clamp(0.0, 1.0)) * (g.w - 1) as f32) as usize;
-    let cy = |v: f32| ((v.clamp(0.0, 1.0)) * (g.h - 1) as f32) as usize;
-    let (ax, bx, ay, by) = (
-        cx(x0).max(1),
-        cx(x1).min(g.w - 2),
-        cy(y0).max(1),
-        cy(y1).min(g.h - 2),
-    );
-    if bx < ax + 8 || by < ay + 8 {
+    let cx = |v: f32| (v.clamp(0.0, 1.0) * (g.w - 1) as f32) as usize;
+    let cy = |v: f32| (v.clamp(0.0, 1.0) * (g.h - 1) as f32) as usize;
+    let (ax, bx) = (cx(x0).max(3), cx(x1).min(g.w.saturating_sub(4)));
+    let (ay, by) = (cy(y0).max(3), cy(y1).min(g.h.saturating_sub(4)));
+    if bx < ax + 12 || by < ay + 12 {
         return None;
     }
-    let (mut hf, mut s, mut s2, mut n) = (0f64, 0f64, 0f64, 0f64);
-    for y in ay..=by {
-        for x in ax..=bx {
-            let c = g.at(x, y);
-            let lap = 4.0 * c - g.at(x - 1, y) - g.at(x + 1, y) - g.at(x, y - 1) - g.at(x, y + 1);
-            hf += (lap * lap) as f64;
-            s += c as f64;
-            s2 += (c * c) as f64;
-            n += 1.0;
+    // 5×5 box blur of the region plus a 3-pixel margin, via a summed-area table.
+    let (rw, rh) = (bx - ax + 7, by - ay + 7);
+    let mut sat = vec![0f64; (rw + 1) * (rh + 1)];
+    for y in 0..rh {
+        let mut row = 0f64;
+        for x in 0..rw {
+            row += g.at(ax - 3 + x, ay - 3 + y) as f64;
+            sat[(y + 1) * (rw + 1) + x + 1] = sat[y * (rw + 1) + x + 1] + row;
         }
     }
-    let var = s2 / n - (s / n).powi(2);
-    // ponytail: flat regions (sky) carry only noise; their ratio means nothing.
-    if var < 1e-4 {
+    let blur = |x: usize, y: usize| {
+        // (x, y) in region coords incl. margin; box [x-2, x+2] × [y-2, y+2]
+        let (x0, y0, x1, y1) = (x - 2, y - 2, x + 3, y + 3);
+        let s = sat[y1 * (rw + 1) + x1] - sat[y0 * (rw + 1) + x1] - sat[y1 * (rw + 1) + x0]
+            + sat[y0 * (rw + 1) + x0];
+        (s / 25.0) as f32
+    };
+    // Fine gradient once per pixel (region + 1 margin), then its 3×3 peak per pixel: a crisp
+    // step is 1–2 px wide.
+    let (fw, fh) = (bx - ax + 3, by - ay + 3);
+    let mut fg = vec![0f32; fw * fh];
+    for y in 0..fh {
+        for x in 0..fw {
+            let (gx, gy) = (ax - 1 + x, ay - 1 + y);
+            fg[y * fw + x] =
+                (g.at(gx + 1, gy) - g.at(gx - 1, gy)).hypot(g.at(gx, gy + 1) - g.at(gx, gy - 1));
+        }
+    }
+    let mut edges: Vec<(f32, f32)> = Vec::with_capacity((bx - ax + 1) * (by - ay + 1));
+    for y in 1..fh - 1 {
+        for x in 1..fw - 1 {
+            let mut fine = 0f32;
+            for yy in y - 1..=y + 1 {
+                for xx in x - 1..=x + 1 {
+                    fine = fine.max(fg[yy * fw + xx]);
+                }
+            }
+            let (lx, ly) = (x + 2, y + 2); // blur coords: region offset by the 3-px margin
+            let coarse =
+                (blur(lx + 1, ly) - blur(lx - 1, ly)).hypot(blur(lx, ly + 1) - blur(lx, ly - 1));
+            edges.push((coarse, fine));
+        }
+    }
+    let k = (edges.len() / 20).max(20).min(edges.len()); // strongest 5%
+    edges.select_nth_unstable_by(k - 1, |a, b| b.0.total_cmp(&a.0));
+    let top = &edges[..k];
+    let floor = top.iter().map(|e| e.0).fold(f32::MAX, f32::min);
+    // ponytail: fixed floor (values are sqrt-encoded 0..1); below it the "edges" are noise.
+    if floor < 0.01 {
         return None;
     }
-    Some(((hf / n) / var).sqrt() as f32)
+    let mut r: Vec<f32> = top.iter().map(|(c, f)| f / c).collect();
+    r.sort_unstable_by(f32::total_cmp);
+    Some(r[r.len() / 2])
 }
 
 /// Whole-image score: the 90th percentile of tile scores, so one sharp area (what was in focus)
@@ -241,9 +276,9 @@ pub fn global_sharpness(g: &Grey) -> Option<f32> {
 
 // ---------- bursts ----------
 
-/// 16×16 grey thumbnail of the (upright) preview, for "do these frames look the same?".
+/// 32×32 grey thumbnail of the (upright) preview, for "do these frames look the same?".
 pub fn thumb(img: &image::DynamicImage) -> Vec<f32> {
-    img.resize_exact(16, 16, image::imageops::FilterType::Triangle)
+    img.resize_exact(32, 32, image::imageops::FilterType::Triangle)
         .to_luma8()
         .into_raw()
         .into_iter()
@@ -251,16 +286,28 @@ pub fn thumb(img: &image::DynamicImage) -> Vec<f32> {
         .collect()
 }
 
-pub fn thumb_diff(a: &[f32], b: &[f32]) -> f32 {
-    a.iter().zip(b).map(|(x, y)| (x - y).abs()).sum::<f32>() / a.len().max(1) as f32
+/// Normalised cross-correlation of two thumbnails (1 = same picture). Mean difference was
+/// tried first: blue-sky frames of different kites looked "the same" (docs/p4-exit-check.md).
+pub fn thumb_corr(a: &[f32], b: &[f32]) -> f32 {
+    let n = a.len().min(b.len()).max(1) as f32;
+    let (ma, mb) = (a.iter().sum::<f32>() / n, b.iter().sum::<f32>() / n);
+    let (mut ab, mut aa, mut bb) = (0f32, 0f32, 0f32);
+    for (x, y) in a.iter().zip(b) {
+        let (x, y) = (x - ma, y - mb);
+        ab += x * y;
+        aa += x * x;
+        bb += y * y;
+    }
+    ab / (aa * bb).sqrt().max(1e-9)
 }
 
 /// Group consecutive frames (in id order) into bursts: close in time and similar-looking.
-/// Returns a burst index per frame.
+/// "Burst" includes repeated single shots of the same scene a few seconds apart: the owner's
+/// shoot had 7 real 2-frame bursts but ~40 such series. Returns a burst index per frame.
 pub fn bursts(
     frames: &[(Option<i64>, Option<&[f32]>)],
     max_gap_s: i64,
-    max_diff: f32,
+    min_corr: f32,
 ) -> Vec<usize> {
     let mut out = Vec::with_capacity(frames.len());
     let mut b = 0;
@@ -269,7 +316,7 @@ pub fn bursts(
             let (t0, a) = frames[i - 1];
             let (t1, c) = frames[i];
             let same = matches!((t0, t1), (Some(x), Some(y)) if (y - x).abs() <= max_gap_s)
-                && matches!((a, c), (Some(a), Some(c)) if thumb_diff(a, c) <= max_diff);
+                && matches!((a, c), (Some(a), Some(c)) if thumb_corr(a, c) >= min_corr);
             if !same {
                 b += 1;
             }
@@ -310,6 +357,246 @@ pub struct FaceNote {
     pub soft: bool,
 }
 
+/// Thresholds, tuned on the owner's 259-photo shoot (docs/p4-exit-check.md).
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct Tuning {
+    /// Faces smaller than this fraction of the frame area are ignored. §3e suggested starting
+    /// at 1.5–2%; on the owner's shoot that dropped clear two-person portraits (0.9% each).
+    pub min_face_area: f32,
+    /// Bursts: max seconds between frames and min thumbnail correlation.
+    pub burst_gap_s: i64,
+    pub burst_corr: f32,
+    /// "Softer than best of burst" from this fraction down.
+    pub softer: f32,
+    /// A face this much softer than the photo's sharpest counted face is listed as soft.
+    pub face_soft: f32,
+    /// Eye aspect ratio below this = eyes closed.
+    pub ear_closed: f32,
+    /// Single frames (no burst) below these scores are "likely blurry".
+    pub blurry_subject: f32,
+    pub blurry_whole: f32,
+}
+
+impl Default for Tuning {
+    fn default() -> Self {
+        Self {
+            min_face_area: 0.004,
+            burst_gap_s: 10,
+            burst_corr: 0.7,
+            softer: 0.2,
+            face_soft: 0.6,
+            ear_closed: 0.15,
+            blurry_subject: 1.3,
+            blurry_whole: 1.5,
+        }
+    }
+}
+
+/// Raw measurements for one photo; `decide` turns a shoot's worth into suggestions.
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct Measure {
+    pub id: String,
+    pub time: Option<i64>,
+    #[serde(skip)]
+    pub thumb: Option<Vec<f32>>,
+    pub faces: Vec<FaceNote>,
+    pub animals: usize,
+    /// Main subjects' sharpness (min over main faces; else the largest animal's head).
+    pub subject: Option<f32>,
+    pub subject_kind: Option<&'static str>,
+    pub focus: Option<f32>,
+    pub whole: Option<f32>,
+}
+
+/// Measure one ARW: half-size grey for sharpness, upright preview for faces/animals/bursts.
+#[cfg(feature = "clip")]
+pub fn measure(
+    id: &str,
+    arw: &Path,
+    det: Option<&mut crate::faces::Detectors>,
+    t: &Tuning,
+) -> Result<Measure, String> {
+    let raw = read_raw(arw)?;
+    let (_, preview) = crate::auto::read_facts(arw)?;
+    let mut m = Measure {
+        id: id.into(),
+        time: raw.time,
+        thumb: preview.as_ref().map(thumb),
+        whole: global_sharpness(&raw.grey),
+        ..Default::default()
+    };
+    let g = &raw.grey;
+    if let Some((fx, fy)) = raw.focus {
+        let r = 0.04; // ±4% of the frame around the AF point
+        m.focus = sharpness(g, fx - r, fy - r * 1.5, fx + r, fy + r * 1.5);
+    }
+    let (Some(det), Some(prev)) = (det, preview) else {
+        return Ok(m);
+    };
+    let img = prev.to_rgb8();
+    let faces: Vec<_> = det
+        .faces(&img)?
+        .into_iter()
+        .filter(|f| (f.bbox[2] - f.bbox[0]) * (f.bbox[3] - f.bbox[1]) >= t.min_face_area)
+        .collect();
+    let weight = |b: &[f32; 4]| {
+        let (cx, cy) = ((b[0] + b[2]) / 2.0 - 0.5, (b[1] + b[3]) / 2.0 - 0.5);
+        (b[2] - b[0]) * (b[3] - b[1]) * (1.0 - (cx * cx + cy * cy).sqrt())
+    };
+    let top = faces.iter().map(|f| weight(&f.bbox)).fold(0.0, f32::max);
+    for f in &faces {
+        // Eye band: centred between the eyes, 2× eye distance wide, 1× tall.
+        let ((ax, ay), (bx, by)) = (f.eyes[0], f.eyes[1]);
+        let (cx, cy) = ((ax + bx) / 2.0, (ay + by) / 2.0);
+        let d = ((ax - bx) * g.w as f32).hypot((ay - by) * g.h as f32);
+        let (hw, hh) = (d / g.w as f32, 0.5 * d / g.h as f32);
+        let s = sharpness(g, cx - hw, cy - hh, cx + hw, cy + hh)
+            .or_else(|| sharpness(g, f.bbox[0], f.bbox[1], f.bbox[2], f.bbox[3]));
+        let ear = det.ear(&img, f)?;
+        m.faces.push(FaceNote {
+            bbox: f.bbox,
+            main: weight(&f.bbox) >= 0.5 * top,
+            sharpness: s,
+            ear,
+            eyes_closed: ear.is_some_and(|e| e < t.ear_closed),
+            soft: false,
+        });
+    }
+    let best = m
+        .faces
+        .iter()
+        .filter_map(|f| f.sharpness)
+        .fold(0.0, f32::max);
+    for f in &mut m.faces {
+        f.soft = f.sharpness.is_some_and(|s| s < t.face_soft * best);
+    }
+    m.subject = m
+        .faces
+        .iter()
+        .filter(|f| f.main)
+        .filter_map(|f| f.sharpness)
+        .reduce(f32::min);
+    if m.subject.is_some() {
+        m.subject_kind = Some("faces");
+    } else if det.has_animals() {
+        let animals = det.animals(&img)?;
+        m.animals = animals.len();
+        if let Some(a) = animals.iter().max_by(|a, b| {
+            let ar = |b: &[f32; 4]| (b[2] - b[0]) * (b[3] - b[1]);
+            ar(&a.bbox).total_cmp(&ar(&b.bbox))
+        }) {
+            let b = a.bbox; // head ≈ top 40% of the box (animal eyes come after v1)
+            m.subject = sharpness(g, b[0], b[1], b[2], b[1] + 0.4 * (b[3] - b[1]));
+            m.subject_kind = m.subject.map(|_| "animals");
+        }
+    }
+    Ok(m)
+}
+
+type Score = fn(&Measure) -> Option<f32>;
+
+/// Group into bursts and turn measurements into suggestions (input in shooting order).
+pub fn decide(ms: &[Measure], t: &Tuning) -> Vec<Suggestion> {
+    let frames: Vec<_> = ms.iter().map(|m| (m.time, m.thumb.as_deref())).collect();
+    let burst = bursts(&frames, t.burst_gap_s, t.burst_corr);
+    let mut out = Vec::with_capacity(ms.len());
+    let mut i = 0;
+    while i < ms.len() {
+        let j = (i..ms.len())
+            .find(|&k| burst[k] != burst[i])
+            .unwrap_or(ms.len());
+        let group = &ms[i..j];
+        // One basis for the whole burst: the most specific one every frame has.
+        let bases: [(&str, Score); 3] = [
+            ("subject", |m| m.subject),
+            ("focus_point", |m| m.focus),
+            ("whole_image", |m| m.whole),
+        ];
+        let (basis, get) = bases
+            .iter()
+            .find(|(_, f)| group.iter().all(|m| f(m).is_some()))
+            .copied()
+            .unwrap_or(bases[2]);
+        let best = group.iter().filter_map(get).fold(0.0, f32::max);
+        for m in group {
+            let score = get(m);
+            let basis = match basis {
+                "subject" => m.subject_kind.unwrap_or("subject"),
+                b => b,
+            };
+            let mut s = Suggestion {
+                score,
+                basis: basis.into(),
+                burst: burst[i],
+                burst_size: group.len(),
+                faces: m.faces.clone(),
+                animals: m.animals,
+                tag: "ok".into(),
+                ..Default::default()
+            };
+            let what = match basis {
+                "faces" => "faces",
+                "animals" => "animal",
+                "focus_point" => "focus point",
+                _ => "whole image",
+            };
+            if score.is_none() {
+                s.reason = format!("no detail to judge sharpness on ({what})");
+            } else if group.len() > 1 {
+                let by = score.map_or(1.0, |x| 1.0 - x / best.max(1e-6));
+                s.softer_by = Some(by);
+                if by <= 0.0 {
+                    s.tag = "best_of_burst".into();
+                    s.reason = format!("best of {} similar frames ({what})", group.len());
+                } else if by >= t.softer {
+                    s.tag = "softer".into();
+                    s.reason = format!(
+                        "softer than the best of {} similar frames by {:.0}% ({what})",
+                        group.len(),
+                        by * 100.0
+                    );
+                }
+            } else if let Some(x) = score {
+                let thr = if basis == "whole_image" {
+                    t.blurry_whole
+                } else {
+                    t.blurry_subject
+                };
+                if x < thr {
+                    s.tag = "blurry".into();
+                    s.reason = format!("likely blurry ({what})");
+                }
+            }
+            let counted = m.faces.len();
+            let soft = m.faces.iter().filter(|f| f.soft).count();
+            let closed = m.faces.iter().filter(|f| f.eyes_closed).count();
+            if m.faces.iter().any(|f| f.main && f.eyes_closed) {
+                s.tag = "eyes_closed".into();
+            }
+            let mut notes = Vec::new();
+            if closed > 0 {
+                notes.push(format!("eyes closed: {closed} of {counted} faces"));
+            }
+            if soft > 0 {
+                notes.push(format!("{soft} of {counted} faces soft"));
+            }
+            if !notes.is_empty() {
+                s.reason = [s.reason.clone(), notes.join(", ")]
+                    .into_iter()
+                    .filter(|x| !x.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("; ");
+            }
+            if s.reason.is_empty() {
+                s.reason = format!("looks sharp ({what})");
+            }
+            out.push(s);
+        }
+        i = j;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -347,7 +634,7 @@ mod tests {
         let (w, h) = (128, 128);
         let sharp: Vec<f32> = (0..w * h)
             .map(|i| {
-                if ((i % w) / 4 + (i / w) / 4) % 2 == 0 {
+                if (i % w) < w / 2 + (i / w) / 8 {
                     0.8
                 } else {
                     0.2
@@ -374,7 +661,7 @@ mod tests {
         }
         let s1 = sharpness(&g, 0.1, 0.1, 0.9, 0.9).unwrap();
         let s2 = sharpness(&Grey { w, h, px: soft }, 0.1, 0.1, 0.9, 0.9).unwrap();
-        assert!(s1 > 1.5 * s2, "{s1} vs {s2}");
+        assert!(s1 > 2.0 && s2 < 1.6, "{s1} vs {s2}");
         let flat = Grey {
             w,
             h,
@@ -384,9 +671,34 @@ mod tests {
     }
 
     #[test]
+    fn decide_marks_best_softer_and_blurry() {
+        let t = Tuning::default();
+        let m = |id: &str, time: i64, whole: f32| Measure {
+            id: id.into(),
+            time: Some(time),
+            thumb: Some((0..256).map(|i| i as f32).collect()),
+            whole: Some(whole),
+            ..Default::default()
+        };
+        let s = decide(
+            &[
+                m("a", 0, 2.0),
+                m("b", 1, 1.0),
+                m("c", 1, 1.9),
+                m("d", 60, 0.3),
+            ],
+            &t,
+        );
+        let tags: Vec<_> = s.iter().map(|x| x.tag.as_str()).collect();
+        assert_eq!(tags, ["best_of_burst", "softer", "ok", "blurry"]);
+        assert_eq!(s[1].burst_size, 3);
+        assert!(s[1].reason.contains("50%"), "{}", s[1].reason);
+    }
+
+    #[test]
     fn bursts_need_time_and_look() {
-        let a = vec![0.2f32; 256];
-        let b = vec![0.8f32; 256];
+        let a: Vec<f32> = (0..256).map(|i| i as f32).collect();
+        let b: Vec<f32> = a.iter().rev().copied().collect();
         let f = [
             (Some(10), Some(&a[..])),
             (Some(11), Some(&a[..])),
@@ -394,7 +706,8 @@ mod tests {
             (Some(30), Some(&b[..])), // too late → new burst
             (Some(30), None),
         ];
-        assert_eq!(bursts(&f, 1, 0.05), vec![0, 0, 1, 2, 3]);
+        assert_eq!(bursts(&f, 1, 0.7), vec![0, 0, 1, 2, 3]);
+        assert!((thumb_corr(&a, &a) - 1.0).abs() < 1e-5 && thumb_corr(&a, &b) < -0.9);
     }
 
     #[test]
@@ -439,4 +752,33 @@ fn real_arw() {
         global_sharpness(&f.grey),
         t.elapsed()
     );
+}
+
+/// Writes the focus-point crop of each ARW as `<out>/<score>_<name>.png` (tuning aid).
+/// `RAWFLOW_SAMPLES="a.ARW b.ARW" RAWFLOW_OUT=dir cargo test -p rawflow-core --release dump_focus_crops -- --ignored`
+#[test]
+#[ignore]
+fn dump_focus_crops() {
+    let out = std::env::var("RAWFLOW_OUT").unwrap();
+    for p in std::env::var("RAWFLOW_SAMPLES").unwrap().split_whitespace() {
+        let f = read_raw(Path::new(p)).unwrap();
+        let Some((fx, fy)) = f.focus else { continue };
+        let (r, g) = (0.04, &f.grey);
+        let s = sharpness(g, fx - r, fy - r * 1.5, fx + r, fy + r * 1.5).unwrap_or(-1.0);
+        let (x0, y0) = (
+            ((fx - r).max(0.0) * g.w as f32) as u32,
+            ((fy - r * 1.5).max(0.0) * g.h as f32) as u32,
+        );
+        let (cw, ch) = ((2.0 * r * g.w as f32) as u32, (3.0 * r * g.h as f32) as u32);
+        let img = image::GrayImage::from_fn(cw, ch, |x, y| {
+            let (xx, yy) = ((x0 + x).min(g.w as u32 - 1), (y0 + y).min(g.h as u32 - 1));
+            image::Luma([(g.at(xx as usize, yy as usize).min(1.0) * 255.0) as u8])
+        });
+        let name = Path::new(p)
+            .file_stem()
+            .unwrap()
+            .to_string_lossy()
+            .to_string();
+        img.save(format!("{out}/{s:.3}_{name}.png")).unwrap();
+    }
 }

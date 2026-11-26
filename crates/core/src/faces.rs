@@ -1,0 +1,390 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Subject detectors for cull suggestions (SPEC §3e), all on ONNX Runtime:
+//! - YuNet faces + 5 points (MIT, bundled), on the upright embedded preview;
+//! - MediaPipe Face Mesh V2 (Apache-2.0, bundled, converted to ONNX) for eye landmarks → blinks;
+//! - YOLOX-S (Apache-2.0, opt-in download) for COCO animals.
+//!
+//! Licences and sources: crates/core/models/NOTICE.md.
+
+use std::path::PathBuf;
+
+pub const YOLOX_ID: &str = "yolox-s-2022nov-int8";
+pub const YOLOX_FILE: &str = "object_detection_yolox_2022nov_int8.onnx";
+pub const YOLOX_URL: &str = "https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/object_detection_yolox/object_detection_yolox_2022nov_int8.onnx";
+pub const YOLOX_BYTES: u64 = 9_079_452;
+pub const YOLOX_BLAKE3: &str = "54e6aa6cddef13ed4c868dfa317607d1437c5d10beb16cefdb5b1d143002f192";
+pub const YOLOX_LICENSE: &str = "Apache-2.0 (YOLOX by Megvii; file from opencv_zoo)";
+
+/// COCO class ids (0-based, YOLOX order) that count as animals.
+const ANIMALS: [(usize, &str); 10] = [
+    (14, "bird"),
+    (15, "cat"),
+    (16, "dog"),
+    (17, "horse"),
+    (18, "sheep"),
+    (19, "cow"),
+    (20, "elephant"),
+    (21, "bear"),
+    (22, "zebra"),
+    (23, "giraffe"),
+];
+
+pub fn yolox_path() -> PathBuf {
+    crate::shoot::data_dir()
+        .join("models")
+        .join(YOLOX_ID)
+        .join(YOLOX_FILE)
+}
+
+pub fn yolox_present() -> bool {
+    std::fs::metadata(yolox_path()).is_ok_and(|m| m.len() == YOLOX_BYTES)
+}
+
+/// A face in the upright preview, normalised 0..1.
+#[derive(Debug, Clone)]
+pub struct Face {
+    pub bbox: [f32; 4],
+    pub score: f32,
+    /// Eye centres from YuNet (normalised).
+    pub eyes: [(f32, f32); 2],
+}
+
+#[derive(Debug, Clone)]
+pub struct Animal {
+    pub bbox: [f32; 4],
+    pub class: &'static str,
+    pub score: f32,
+}
+
+/// Eye aspect ratio from Face Mesh landmarks (478×3, crop pixel units), mean of both eyes.
+/// ≈0.25–0.35 open, below ≈0.15 closed (Soukupová & Čech 2016 use 6 points per eye).
+pub fn eye_aspect_ratio(lm: &[f32]) -> f32 {
+    let p = |i: usize| (lm[3 * i], lm[3 * i + 1]);
+    let d = |a: usize, b: usize| {
+        let ((x0, y0), (x1, y1)) = (p(a), p(b));
+        ((x0 - x1).powi(2) + (y0 - y1).powi(2)).sqrt()
+    };
+    let ear = |[p1, p2, p3, p4, p5, p6]: [usize; 6]| {
+        (d(p2, p6) + d(p3, p5)) / (2.0 * d(p1, p4)).max(1e-6)
+    };
+    (ear([33, 160, 158, 133, 153, 144]) + ear([362, 385, 387, 263, 373, 380])) / 2.0
+}
+
+fn iou(a: &[f32; 4], b: &[f32; 4]) -> f32 {
+    let iw = (a[2].min(b[2]) - a[0].max(b[0])).max(0.0);
+    let ih = (a[3].min(b[3]) - a[1].max(b[1])).max(0.0);
+    let i = iw * ih;
+    let area = |r: &[f32; 4]| (r[2] - r[0]) * (r[3] - r[1]);
+    i / (area(a) + area(b) - i).max(1e-9)
+}
+
+/// Greedy non-maximum suppression over (box, score, payload).
+fn nms<T>(mut v: Vec<([f32; 4], f32, T)>, thr: f32) -> Vec<([f32; 4], f32, T)> {
+    v.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let mut keep: Vec<([f32; 4], f32, T)> = Vec::new();
+    for d in v {
+        if keep.iter().all(|k| iou(&k.0, &d.0) < thr) {
+            keep.push(d);
+        }
+    }
+    keep
+}
+
+/// Letterbox into a 640² BGR planar float tensor (0..255), image at the top-left.
+/// Returns the tensor and the scale used.
+fn letterbox_bgr(img: &image::RgbImage, pad: f32) -> (Vec<f32>, f32) {
+    const S: usize = 640;
+    let k = S as f32 / img.width().max(img.height()) as f32;
+    let (rw, rh) = (
+        ((img.width() as f32 * k).round() as u32).clamp(1, S as u32),
+        ((img.height() as f32 * k).round() as u32).clamp(1, S as u32),
+    );
+    let r = image::imageops::resize(img, rw, rh, image::imageops::FilterType::Triangle);
+    let mut t = vec![pad; 3 * S * S];
+    for (x, y, p) in r.enumerate_pixels() {
+        let i = y as usize * S + x as usize;
+        t[i] = p[2] as f32;
+        t[S * S + i] = p[1] as f32;
+        t[2 * S * S + i] = p[0] as f32;
+    }
+    (t, k)
+}
+
+#[cfg(feature = "clip")]
+pub use detect::Detectors;
+
+#[cfg(feature = "clip")]
+mod detect {
+    use super::*;
+    use ort::session::Session;
+
+    static YUNET: &[u8] = include_bytes!("../models/face_detection_yunet_2023mar.onnx");
+    static MESH: &[u8] = include_bytes!("../models/face_mesh_v2.onnx");
+
+    pub struct Detectors {
+        yunet: Session,
+        mesh: Session,
+        yolox: Option<Session>,
+    }
+
+    fn mem(b: &[u8]) -> Result<Session, String> {
+        Session::builder(crate::scene::ort_env()?)
+            .and_then(|mut s| s.commit_from_memory(b))
+            .map_err(|e| e.to_string())
+    }
+
+    impl Detectors {
+        /// Faces and eyes always (bundled); animals only when YOLOX was downloaded.
+        pub fn load() -> Result<Self, String> {
+            let yolox = if yolox_present() {
+                Some(
+                    // CoreML (ort's macOS default) can't run this int8 model; CPU is fast enough (~0.1 s).
+                    Session::builder(crate::scene::ort_env()?)
+                        .map_err(|e| e.to_string())?
+                        .with_auto_device(ort::session::builder::AutoDevicePolicy::PreferCPU)
+                        .map_err(|e| e.to_string())?
+                        .commit_from_file(yolox_path())
+                        .map_err(|e| format!("loading animal model: {e}"))?,
+                )
+            } else {
+                None
+            };
+            Ok(Self {
+                yunet: mem(YUNET)?,
+                mesh: mem(MESH)?,
+                yolox,
+            })
+        }
+
+        pub fn has_animals(&self) -> bool {
+            self.yolox.is_some()
+        }
+
+        /// YuNet faces (score ≥ 0.6), decoded as OpenCV's FaceDetectorYN does.
+        pub fn faces(&mut self, img: &image::RgbImage) -> Result<Vec<Face>, String> {
+            let (t, k) = letterbox_bgr(img, 0.0);
+            let input = ort::value::Tensor::from_array(([1usize, 3, 640, 640], t))
+                .map_err(|e| e.to_string())?;
+            let out = self
+                .yunet
+                .run(ort::inputs!["input" => input])
+                .map_err(|e| e.to_string())?;
+            let (iw, ih) = (img.width() as f32, img.height() as f32);
+            let mut dets = Vec::new();
+            for s in [8usize, 16, 32] {
+                let get = |n: &str| -> Result<Vec<f32>, String> {
+                    Ok(out[format!("{n}_{s}").as_str()]
+                        .try_extract_tensor::<f32>()
+                        .map_err(|e| e.to_string())?
+                        .1
+                        .to_vec())
+                };
+                let (cls, obj, bb, kps) = (get("cls")?, get("obj")?, get("bbox")?, get("kps")?);
+                let cols = 640 / s;
+                for i in 0..cls.len() {
+                    let score = (cls[i].clamp(0.0, 1.0) * obj[i].clamp(0.0, 1.0)).sqrt();
+                    if score < 0.6 {
+                        continue;
+                    }
+                    let (c, r) = ((i % cols) as f32, (i / cols) as f32);
+                    let sf = s as f32;
+                    let (cx, cy) = ((c + bb[4 * i]) * sf, (r + bb[4 * i + 1]) * sf);
+                    let (w, h) = (bb[4 * i + 2].exp() * sf, bb[4 * i + 3].exp() * sf);
+                    let n = |x: f32, y: f32| (x / k / iw, y / k / ih);
+                    let (x0, y0) = n(cx - w / 2.0, cy - h / 2.0);
+                    let (x1, y1) = n(cx + w / 2.0, cy + h / 2.0);
+                    let eye = |j: usize| {
+                        n(
+                            (kps[10 * i + 2 * j] + c) * sf,
+                            (kps[10 * i + 2 * j + 1] + r) * sf,
+                        )
+                    };
+                    dets.push(([x0, y0, x1, y1], score, [eye(0), eye(1)]));
+                }
+            }
+            Ok(nms(dets, 0.3)
+                .into_iter()
+                .take(50)
+                .map(|(bbox, score, eyes)| Face { bbox, score, eyes })
+                .collect())
+        }
+
+        /// Eye aspect ratio for one face, from Face Mesh on a square crop (1.5× the face box).
+        /// None when the mesh doesn't see a face there.
+        pub fn ear(&mut self, img: &image::RgbImage, f: &Face) -> Result<Option<f32>, String> {
+            let (iw, ih) = (img.width() as f32, img.height() as f32);
+            let (cx, cy) = (
+                (f.bbox[0] + f.bbox[2]) / 2.0 * iw,
+                (f.bbox[1] + f.bbox[3]) / 2.0 * ih,
+            );
+            let side = 1.5 * ((f.bbox[2] - f.bbox[0]) * iw).max((f.bbox[3] - f.bbox[1]) * ih);
+            let (x0, y0) = (cx - side / 2.0, cy - side / 2.0);
+            let mut t = vec![0f32; 256 * 256 * 3];
+            for y in 0..256 {
+                for x in 0..256 {
+                    let sx = (x0 + (x as f32 + 0.5) * side / 256.0) as i64;
+                    let sy = (y0 + (y as f32 + 0.5) * side / 256.0) as i64;
+                    if sx >= 0 && sy >= 0 && (sx as u32) < img.width() && (sy as u32) < img.height()
+                    {
+                        let p = img.get_pixel(sx as u32, sy as u32);
+                        for c in 0..3 {
+                            t[(y * 256 + x) * 3 + c] = p[c] as f32 / 255.0;
+                        }
+                    }
+                }
+            }
+            let input = ort::value::Tensor::from_array(([1usize, 256, 256, 3], t))
+                .map_err(|e| e.to_string())?;
+            let out = self
+                .mesh
+                .run(ort::inputs!["input_12" => input])
+                .map_err(|e| e.to_string())?;
+            let presence = out["Identity_1"]
+                .try_extract_tensor::<f32>()
+                .map_err(|e| e.to_string())?
+                .1[0];
+            if 1.0 / (1.0 + (-presence).exp()) < 0.5 {
+                return Ok(None);
+            }
+            let lm = out["Identity"]
+                .try_extract_tensor::<f32>()
+                .map_err(|e| e.to_string())?
+                .1
+                .to_vec();
+            Ok(Some(eye_aspect_ratio(&lm)))
+        }
+
+        /// COCO animals (score ≥ 0.5), YOLOX grid decode as in opencv_zoo's demo.
+        pub fn animals(&mut self, img: &image::RgbImage) -> Result<Vec<Animal>, String> {
+            self.coco(img, &ANIMALS)
+        }
+
+        /// YOLOX detections limited to `classes` (COCO id, name).
+        pub fn coco(
+            &mut self,
+            img: &image::RgbImage,
+            classes: &[(usize, &'static str)],
+        ) -> Result<Vec<Animal>, String> {
+            let Some(sess) = self.yolox.as_mut() else {
+                return Ok(Vec::new());
+            };
+            let (t, k) = letterbox_bgr(img, 114.0);
+            let input = ort::value::Tensor::from_array(([1usize, 3, 640, 640], t))
+                .map_err(|e| e.to_string())?;
+            let out = sess
+                .run(ort::inputs!["images" => input])
+                .map_err(|e| e.to_string())?;
+            let o = out["output"]
+                .try_extract_tensor::<f32>()
+                .map_err(|e| e.to_string())?
+                .1
+                .to_vec();
+            let (iw, ih) = (img.width() as f32, img.height() as f32);
+            let mut dets = Vec::new();
+            let mut row = 0usize;
+            for s in [8usize, 16, 32] {
+                let g = 640 / s;
+                for gy in 0..g {
+                    for gx in 0..g {
+                        let d = &o[row * 85..row * 85 + 85];
+                        row += 1;
+                        let Some(&(cls, name)) = classes
+                            .iter()
+                            .max_by(|a, b| d[5 + a.0].total_cmp(&d[5 + b.0]))
+                        else {
+                            continue;
+                        };
+                        let score = d[4] * d[5 + cls];
+                        if score < 0.5 {
+                            continue;
+                        }
+                        let sf = s as f32;
+                        let (cx, cy) = ((d[0] + gx as f32) * sf, (d[1] + gy as f32) * sf);
+                        let (w, h) = (d[2].exp() * sf, d[3].exp() * sf);
+                        let b = [
+                            (cx - w / 2.0) / k / iw,
+                            (cy - h / 2.0) / k / ih,
+                            (cx + w / 2.0) / k / iw,
+                            (cy + h / 2.0) / k / ih,
+                        ];
+                        dets.push((b, score, name));
+                    }
+                }
+            }
+            Ok(nms(dets, 0.45)
+                .into_iter()
+                .map(|(bbox, score, class)| Animal { bbox, class, score })
+                .collect())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ear_open_vs_closed_and_nms() {
+        let mut lm = vec![0f32; 478 * 3];
+        let set = |lm: &mut Vec<f32>, i: usize, x: f32, y: f32| {
+            lm[3 * i] = x;
+            lm[3 * i + 1] = y;
+        };
+        for (eye, open) in [
+            ([33, 160, 158, 133, 153, 144], 3.0),
+            ([362, 385, 387, 263, 373, 380], 3.0),
+        ] {
+            let [p1, p2, p3, p4, p5, p6] = eye;
+            set(&mut lm, p1, 0.0, 0.0);
+            set(&mut lm, p4, 10.0, 0.0);
+            set(&mut lm, p2, 3.0, -open / 2.0);
+            set(&mut lm, p6, 3.0, open / 2.0);
+            set(&mut lm, p3, 7.0, -open / 2.0);
+            set(&mut lm, p5, 7.0, open / 2.0);
+        }
+        assert!((eye_aspect_ratio(&lm) - 0.3).abs() < 1e-5);
+        let v = vec![
+            ([0.0, 0.0, 1.0, 1.0], 0.9, 1),
+            ([0.05, 0.0, 1.0, 1.0], 0.8, 2),
+            ([2.0, 2.0, 3.0, 3.0], 0.7, 3),
+        ];
+        assert_eq!(
+            nms(v, 0.3).iter().map(|d| d.2).collect::<Vec<_>>(),
+            vec![1, 3]
+        );
+    }
+}
+
+/// `RAWFLOW_PREVIEWS="a.jpg b.jpg" cargo test -p rawflow-core --release real_faces -- --ignored --nocapture`
+#[cfg(feature = "clip")]
+#[test]
+#[ignore]
+fn real_faces() {
+    let mut d = Detectors::load().unwrap();
+    for p in std::env::var("RAWFLOW_PREVIEWS")
+        .unwrap()
+        .split_whitespace()
+    {
+        let img = image::open(p).unwrap().to_rgb8();
+        let t = std::time::Instant::now();
+        let faces = d.faces(&img).unwrap();
+        let ears: Vec<_> = faces.iter().map(|f| d.ear(&img, f).unwrap()).collect();
+        let a = d.coco(&img, &[(0, "person"), (16, "dog")]).unwrap();
+        println!("{p}: {} faces in {:?}", faces.len(), t.elapsed());
+        for (f, e) in faces.iter().zip(ears) {
+            let px = |v: f32, s: u32| (v * s as f32) as i32;
+            println!(
+                "  face {:.2} [{} {} {} {}] ear {:?}",
+                f.score,
+                px(f.bbox[0], img.width()),
+                px(f.bbox[1], img.height()),
+                px(f.bbox[2], img.width()),
+                px(f.bbox[3], img.height()),
+                e
+            );
+        }
+        for x in a {
+            println!("  {} {:.2} {:?}", x.class, x.score, x.bbox);
+        }
+    }
+}

@@ -84,6 +84,10 @@ enum Cmd {
         size: u32,
         #[arg(long, default_value_t = 3)]
         jobs: usize,
+        /// Cull review instead: camera previews (full size, no render), mark the frames you'd
+        /// reject. Suggestions are hidden so they don't sway you; compare with `cull suggest`.
+        #[arg(long)]
+        cull: bool,
     },
     /// Keep / reject flags, and suggestions (blur, bursts, faces, blinks) that never change them.
     Cull {
@@ -129,13 +133,21 @@ enum CullCmd {
         #[arg(required = true, num_args = 2..)]
         args: Vec<String>,
     },
+    /// Suggest rejects: softer than best of burst, likely blurry, eyes closed (flags unchanged).
+    Suggest {
+        /// Photo ids (default: all photos in the shoot).
+        ids: Vec<String>,
+        /// Photos measured at once.
+        #[arg(long, default_value_t = 4)]
+        jobs: usize,
+    },
 }
 
 #[derive(Subcommand)]
 enum ModelsCmd {
     /// Download the scene-detection model (asks first; --yes for scripts).
     Fetch {
-        #[arg(value_parser = ["clip", "subject"])]
+        #[arg(value_parser = ["clip", "subject", "animals"])]
         name: String,
         #[arg(long)]
         yes: bool,
@@ -254,6 +266,9 @@ fn command_name(c: &Cmd) -> &'static str {
         Cmd::Cull {
             cmd: CullCmd::Set { .. },
         } => "cull set",
+        Cmd::Cull {
+            cmd: CullCmd::Suggest { .. },
+        } => "cull suggest",
         Cmd::Presets {
             cmd: PresetsCmd::List,
         } => "presets list",
@@ -387,6 +402,9 @@ fn run(cli: &Cli) -> Result<(u8, Value), Fail> {
         } => look_auto(cli, ids, *no_clip, *force),
         Cmd::Models { cmd } => models(cli, cmd),
         Cmd::Cull {
+            cmd: CullCmd::Suggest { ids, jobs },
+        } => cull_suggest(cli, ids, (*jobs).max(1)),
+        Cmd::Cull {
             cmd: CullCmd::Set { args },
         } => {
             let (name, ix) = shoot::open_shoot(cli.shoot.as_deref()).map_err(err(2))?;
@@ -406,7 +424,12 @@ fn run(cli: &Cli) -> Result<(u8, Value), Fail> {
             }
             Ok((0, json!({ "shoot": name, "ids": ids, "cull": flag })))
         }
-        Cmd::Review { out, size, jobs } => review(cli, out, *size, (*jobs).max(1)),
+        Cmd::Review {
+            out,
+            size,
+            jobs,
+            cull,
+        } => review(cli, out, *size, (*jobs).max(1), *cull),
         Cmd::Look {
             cmd: LookCmd::Set { args, strength },
         } => {
@@ -515,7 +538,7 @@ fn run(cli: &Cli) -> Result<(u8, Value), Fail> {
 }
 
 fn models(cli: &Cli, cmd: &ModelsCmd) -> Result<(u8, Value), Fail> {
-    use rawflow_core::{scene, subject};
+    use rawflow_core::{faces, scene, subject};
     // (name, purpose, id, url, bytes, blake3, licence, path)
     let all = [
         (
@@ -537,6 +560,16 @@ fn models(cli: &Cli, cmd: &ModelsCmd) -> Result<(u8, Value), Fail> {
             subject::MODEL_BLAKE3,
             subject::MODEL_LICENSE,
             subject::model_path(),
+        ),
+        (
+            "animals",
+            "finds animals for cull suggest (faces and eyes need no download)",
+            faces::YOLOX_ID,
+            faces::YOLOX_URL,
+            faces::YOLOX_BYTES,
+            faces::YOLOX_BLAKE3,
+            faces::YOLOX_LICENSE,
+            faces::yolox_path(),
         ),
     ];
     let info = |m: &(&str, &str, &str, &str, u64, &str, &str, PathBuf)| {
@@ -907,7 +940,13 @@ fn html_escape(s: &str) -> String {
 
 /// Render every photo's current look at `size` and write a self-contained review page.
 /// The page and images stay on this machine (they are the owner's photos).
-fn review(cli: &Cli, out: &std::path::Path, size: u32, jobs: usize) -> Result<(u8, Value), Fail> {
+fn review(
+    cli: &Cli,
+    out: &std::path::Path,
+    size: u32,
+    jobs: usize,
+    cull: bool,
+) -> Result<(u8, Value), Fail> {
     let (name, ix) = shoot::open_shoot(cli.shoot.as_deref()).map_err(err(2))?;
     let photos = ix.all().map_err(err(1))?;
     let stem = out
@@ -930,6 +969,23 @@ fn review(cli: &Cli, out: &std::path::Path, size: u32, jobs: usize) -> Result<(u
                     break;
                 };
                 let pid = p.preset.split('@').next().unwrap_or_default();
+                if cull {
+                    let r = rawflow_core::auto::read_facts(p.cache_path.as_ref()).and_then(
+                        |(_, pv)| {
+                            pv.ok_or("no embedded preview".to_string())?
+                                .to_rgb8()
+                                .save(dir.join(format!("{}.jpg", p.id)))
+                                .map_err(|e| e.to_string())
+                        },
+                    );
+                    if let Err(e) = r {
+                        failed
+                            .lock()
+                            .unwrap()
+                            .push(json!({ "id": p.id, "error": e }));
+                    }
+                    continue;
+                }
                 let r = EditDoc::from_json(&p.edit_json).and_then(|e| {
                     let look = looks.get(pid).ok_or(format!("preset {pid} not found"))?;
                     render::render(
@@ -952,7 +1008,25 @@ fn review(cli: &Cli, out: &std::path::Path, size: u32, jobs: usize) -> Result<(u
         }
     });
     let mut cards = String::new();
-    for p in &photos {
+    for p in photos.iter().filter(|_| cull) {
+        let s: Value = p
+            .suggestion
+            .as_deref()
+            .and_then(|s| serde_json::from_str(s).ok())
+            .unwrap_or(Value::Null);
+        let group = match (s["burst"].as_u64(), s["burst_size"].as_u64()) {
+            (Some(b), Some(n)) if n > 1 => format!("similar frames #{b} ({n} frames)"),
+            _ => "single frame".into(),
+        };
+        cards += &format!(
+            "<figure data-id=\"{id}\"><a href=\"{dir}/{id}.jpg\" target=\"_blank\"><img loading=\"lazy\" src=\"{dir}/{id}.jpg\" alt=\"{id}\"></a><figcaption><b>{id}</b> · <span>{group}</span></figcaption>\
+             <div class=\"v\"><button class=\"ok on\" aria-pressed=\"true\">✓ Keep</button><button class=\"no\" aria-pressed=\"false\">✗ Reject (soft, blink)</button></div></figure>\n",
+            id = html_escape(&p.id),
+            dir = html_escape(&dir_name),
+            group = html_escape(&group),
+        );
+    }
+    for p in photos.iter().filter(|_| !cull) {
         let preset = p.preset.split('@').next().unwrap_or_default();
         cards += &format!(
             "<figure data-id=\"{id}\"><img loading=\"lazy\" src=\"{dir}/{id}.jpg\" alt=\"{id}\"><figcaption><b>{id}</b> · {preset}<br><span>{reason}</span></figcaption>\
@@ -963,8 +1037,20 @@ fn review(cli: &Cli, out: &std::path::Path, size: u32, jobs: usize) -> Result<(u
             reason = html_escape(p.reason.as_deref().unwrap_or("(no reason: run look auto)")),
         );
     }
+    let (title, hint) = if cull {
+        (
+            format!("{name}-cull"),
+            "Mark ✗ on every frame you'd delete for being soft, out of focus or blinking. Click a photo to see it full size.",
+        )
+    } else {
+        (
+            name.clone(),
+            "Mark ✗ on any photo you would want to fix by hand.",
+        )
+    };
     let html = include_str!("review.html")
-        .replace("{{SHOOT}}", &html_escape(&name))
+        .replace("{{HINT}}", hint)
+        .replace("{{SHOOT}}", &html_escape(&title))
         .replace("{{CARDS}}", &cards);
     std::fs::write(out, html).map_err(err(1))?;
     let failed = failed.into_inner().unwrap();
@@ -974,6 +1060,88 @@ fn review(cli: &Cli, out: &std::path::Path, size: u32, jobs: usize) -> Result<(u
         json!({ "shoot": name, "out": out, "images": dir, "photos": photos.len(), "failed": failed,
                       "seconds": round2(t.elapsed().as_secs_f64()) }),
     ))
+}
+
+/// Measure every photo (half-size raw + preview detectors), group bursts, store suggestions.
+fn cull_suggest(cli: &Cli, ids: &[String], jobs: usize) -> Result<(u8, Value), Fail> {
+    use rawflow_core::cull;
+    let (name, ix) = shoot::open_shoot(cli.shoot.as_deref()).map_err(err(2))?;
+    let photos = if ids.is_empty() {
+        ix.all().map_err(err(1))?
+    } else {
+        ids.iter()
+            .map(|id| {
+                ix.get(id)
+                    .map_err(err(1))?
+                    .ok_or((2, format!("no photo {id} in shoot {name}")))
+            })
+            .collect::<Result<Vec<_>, Fail>>()?
+    };
+    let t = cull::Tuning::default();
+    let start = Instant::now();
+    let queue = std::sync::Mutex::new(photos.iter().enumerate());
+    let results = std::sync::Mutex::new(vec![None; photos.len()]);
+    let mut failed = Vec::new();
+    #[cfg(feature = "clip")]
+    let animals = rawflow_core::faces::yolox_present();
+    #[cfg(not(feature = "clip"))]
+    let animals = false;
+    std::thread::scope(|s| {
+        let hs: Vec<_> = (0..jobs.min(photos.len()))
+            .map(|_| {
+                s.spawn(|| {
+                    #[cfg(feature = "clip")]
+                    let mut det = rawflow_core::faces::Detectors::load().ok();
+                    let mut errs = Vec::new();
+                    loop {
+                        let Some((i, p)) = queue.lock().unwrap().next() else {
+                            break;
+                        };
+                        #[cfg(feature = "clip")]
+                        let r = cull::measure(&p.id, p.cache_path.as_ref(), det.as_mut(), &t);
+                        #[cfg(not(feature = "clip"))]
+                        let r: Result<cull::Measure, String> =
+                            Err("built without the `clip` feature".into());
+                        match r {
+                            Ok(m) => results.lock().unwrap()[i] = Some(m),
+                            Err(e) => errs.push(json!({ "id": p.id, "error": e })),
+                        }
+                    }
+                    errs
+                })
+            })
+            .collect();
+        for h in hs {
+            failed.extend(h.join().unwrap_or_default());
+        }
+    });
+    let ms: Vec<cull::Measure> = results
+        .into_inner()
+        .unwrap()
+        .into_iter()
+        .flatten()
+        .collect();
+    let sugg = cull::decide(&ms, &t);
+    let mut tags = std::collections::BTreeMap::<String, u64>::new();
+    let mut per = Vec::new();
+    for (m, s) in ms.iter().zip(&sugg) {
+        *tags.entry(s.tag.clone()).or_default() += 1;
+        let js = serde_json::to_string(s).map_err(err(1))?;
+        ix.set_suggestion(&m.id, &js).map_err(err(1))?;
+        if cli.json {
+            per.push(json!({ "id": m.id, "suggestion": s }));
+        }
+    }
+    let code = if failed.is_empty() { 0 } else { 3 };
+    let mut v = json!({
+        "shoot": name, "measured": ms.len(), "failed": failed, "tags": tags,
+        "bursts": sugg.iter().map(|s| s.burst).collect::<std::collections::BTreeSet<_>>().len(),
+        "animals_model": animals, "tuning": t, "seconds": round2(start.elapsed().as_secs_f64()),
+    });
+    if cli.json {
+        v["photos"] = json!(per);
+    }
+    Ok((code, v))
 }
 
 #[cfg(test)]
