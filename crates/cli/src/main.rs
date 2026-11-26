@@ -94,6 +94,38 @@ enum Cmd {
         #[command(subcommand)]
         cmd: CullCmd,
     },
+    /// Copy to an rclone remote (or a local folder) and verify every file by hash. Resumable.
+    Backup {
+        /// Any existing rclone remote, e.g. `hetzner-crypt:Photos` (layout: <remote>/<shoot>/…).
+        #[arg(long, conflicts_with = "local", required_unless_present = "local")]
+        remote: Option<String>,
+        /// "Keep a local copy instead": a folder; copies are re-hashed with BLAKE3.
+        #[arg(long)]
+        local: Option<PathBuf>,
+        /// Also back up photos you rejected, into `rejects/`.
+        #[arg(long)]
+        rejects: bool,
+        /// Also back up the card's videos, into `videos/` (read straight from the card).
+        #[arg(long)]
+        videos: bool,
+    },
+    /// Delete from the card only what is backed up and verified: `--plan`, then `--apply <id>`.
+    FreeCard {
+        /// List exactly what may be deleted now; prints a plan id.
+        #[arg(long, conflicts_with = "apply", required_unless_present = "apply")]
+        plan: bool,
+        /// Re-check everything in the plan, ask you, then delete exactly those files.
+        #[arg(long)]
+        apply: Option<String>,
+        /// With --plan: include rejects even though they were not backed up.
+        #[arg(long)]
+        rejects_without_backup: bool,
+    },
+    /// Settings. Only `free_card.allow_noninteractive` for now (needs a person at a terminal).
+    Config {
+        #[command(subcommand)]
+        cmd: ConfigCmd,
+    },
     /// Optional models (scene detection).
     Models {
         #[command(subcommand)]
@@ -123,6 +155,12 @@ enum LookCmd {
         #[arg(long)]
         force: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum ConfigCmd {
+    Get { key: String },
+    Set { key: String, value: String },
 }
 
 #[derive(Subcommand)]
@@ -263,6 +301,15 @@ fn command_name(c: &Cmd) -> &'static str {
             cmd: ModelsCmd::Status,
         } => "models status",
         Cmd::Review { .. } => "review",
+        Cmd::Backup { .. } => "backup",
+        Cmd::FreeCard { plan: true, .. } => "free-card plan",
+        Cmd::FreeCard { .. } => "free-card apply",
+        Cmd::Config {
+            cmd: ConfigCmd::Get { .. },
+        } => "config get",
+        Cmd::Config {
+            cmd: ConfigCmd::Set { .. },
+        } => "config set",
         Cmd::Cull {
             cmd: CullCmd::Set { .. },
         } => "cull set",
@@ -401,6 +448,36 @@ fn run(cli: &Cli) -> Result<(u8, Value), Fail> {
                 },
         } => look_auto(cli, ids, *no_clip, *force),
         Cmd::Models { cmd } => models(cli, cmd),
+        Cmd::Backup {
+            remote,
+            local,
+            rejects,
+            videos,
+        } => {
+            let (name, ix) = shoot::open_shoot(cli.shoot.as_deref()).map_err(err(2))?;
+            let o = rawflow_core::backup::Opts {
+                rejects: *rejects,
+                videos: *videos,
+            };
+            let t = Instant::now();
+            let r = match (remote, local) {
+                (Some(rm), _) => rawflow_core::backup::backup_rclone(&ix, &name, rm, &o),
+                (None, Some(dir)) => rawflow_core::backup::backup_local(&ix, &name, dir, &o),
+                _ => unreachable!("clap requires one"),
+            }
+            .map_err(err(1))?;
+            let code = if r.failed.is_empty() { 0 } else { 3 };
+            let mut v = serde_json::to_value(&r).unwrap();
+            v["shoot"] = json!(name);
+            v["seconds"] = json!(round2(t.elapsed().as_secs_f64()));
+            Ok((code, v))
+        }
+        Cmd::FreeCard {
+            plan,
+            apply,
+            rejects_without_backup,
+        } => free_card(cli, *plan, apply.as_deref(), *rejects_without_backup),
+        Cmd::Config { cmd } => config_cmd(cmd),
         Cmd::Cull {
             cmd: CullCmd::Suggest { ids, jobs },
         } => cull_suggest(cli, ids, (*jobs).max(1)),
@@ -1142,6 +1219,175 @@ fn cull_suggest(cli: &Cli, ids: &[String], jobs: usize) -> Result<(u8, Value), F
         v["photos"] = json!(per);
     }
     Ok((code, v))
+}
+
+const NONINTERACTIVE_KEY: &str = "free_card.allow_noninteractive";
+
+fn config_path() -> PathBuf {
+    shoot::data_dir().join("config.json")
+}
+
+fn config() -> Value {
+    std::fs::read_to_string(config_path())
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| json!({}))
+}
+
+fn save_config(v: &Value) -> Result<(), Fail> {
+    std::fs::create_dir_all(shoot::data_dir()).map_err(err(1))?;
+    std::fs::write(config_path(), serde_json::to_string_pretty(v).unwrap()).map_err(err(1))
+}
+
+/// Ask on the terminal; true only for an exact typed answer. Never true without a TTY.
+fn confirm_typed(prompt: &str, want: &str) -> bool {
+    use std::io::{IsTerminal, Write};
+    if !std::io::stdin().is_terminal() {
+        return false;
+    }
+    eprint!("{prompt} Type {want} to continue: ");
+    let _ = std::io::stderr().flush();
+    let mut a = String::new();
+    std::io::stdin().read_line(&mut a).is_ok() && a.trim() == want
+}
+
+fn config_cmd(cmd: &ConfigCmd) -> Result<(u8, Value), Fail> {
+    match cmd {
+        ConfigCmd::Get { key } => Ok((0, json!({ "key": key, "value": config()[key] }))),
+        ConfigCmd::Set { key, value } => {
+            if key != NONINTERACTIVE_KEY {
+                return Err((2, format!("unknown setting {key}")));
+            }
+            let on = match value.as_str() {
+                "true" => true,
+                "false" => false,
+                _ => return Err((2, "value must be true or false".into())),
+            };
+            // §3c #4: only a person may let scripts free the card. Turning it off is always fine.
+            if on
+                && !confirm_typed(
+                    "This lets scripts and agents delete verified files from your card without asking you.",
+                    "allow",
+                )
+            {
+                return Ok((4, json!({ "error": "needs a person at a terminal to type 'allow'", "key": key })));
+            }
+            let mut c = config();
+            c[key.as_str()] = json!(on);
+            save_config(&c)?;
+            Ok((0, json!({ "key": key, "value": on })))
+        }
+    }
+}
+
+fn gb(b: u64) -> String {
+    format!("{:.2} GB", b as f64 / 1e9)
+}
+
+fn free_card(
+    cli: &Cli,
+    plan: bool,
+    apply: Option<&str>,
+    rejects_without_backup: bool,
+) -> Result<(u8, Value), Fail> {
+    use rawflow_core::freecard;
+    if plan {
+        let (name, ix) = shoot::open_shoot(cli.shoot.as_deref()).map_err(err(2))?;
+        let p = freecard::plan(&ix, &name, rejects_without_backup).map_err(err(1))?;
+        let remotes: std::collections::BTreeSet<&str> = p
+            .files
+            .iter()
+            .flat_map(|f| f.copies.iter().map(|c| c.remote.as_str()))
+            .collect();
+        return Ok((
+            0,
+            json!({ "shoot": name, "plan_id": p.id, "files": p.files.len(), "bytes": p.bytes, "size": gb(p.bytes),
+                    "remotes": remotes, "skipped": p.skipped, "plan_file": freecard::plans_dir().join(format!("{}.json", p.id)),
+                    "next": format!("rawflow free-card --apply {}", p.id) }),
+        ));
+    }
+    let id = apply.unwrap();
+    let p = freecard::load(id).map_err(err(2))?;
+    let problems = freecard::precheck(&p).map_err(err(1))?;
+    if !problems.is_empty() {
+        return Ok((
+            4,
+            json!({ "plan_id": id, "error": "something changed since the plan; nothing was deleted", "problems": problems }),
+        ));
+    }
+    // §3c #5: warn once per remote when the cloud would be the only copy.
+    let mut c = config();
+    let has_local = p
+        .files
+        .iter()
+        .any(|f| f.copies.iter().any(|x| x.remote.starts_with("local:")));
+    let mut warnings = Vec::new();
+    if !has_local {
+        let remotes: std::collections::BTreeSet<String> = p
+            .files
+            .iter()
+            .flat_map(|f| f.copies.iter().map(|x| x.remote.clone()))
+            .collect();
+        for r in remotes {
+            let seen = c["warned_only_copy"]
+                .as_array()
+                .is_some_and(|a| a.iter().any(|x| x == r.as_str()));
+            if !seen {
+                warnings.push(format!(
+                    "{r} will be the only copy of these photos. Consider also keeping a local copy (rawflow backup --local <folder>)."
+                ));
+                if !c["warned_only_copy"].is_array() {
+                    c["warned_only_copy"] = json!([]);
+                }
+                c["warned_only_copy"].as_array_mut().unwrap().push(json!(r));
+            }
+        }
+    }
+    for w in &warnings {
+        eprintln!("Note: {w}");
+    }
+    let rejects_unbacked = p.files.iter().filter(|f| f.copies.is_empty()).count();
+    let prompt = format!(
+        "Delete {} files ({}) from the card{}? They are verified on: {}.",
+        p.files.len(),
+        gb(p.bytes),
+        if rejects_unbacked > 0 {
+            format!(", including {rejects_unbacked} rejects with NO backup")
+        } else {
+            String::new()
+        },
+        p.files
+            .iter()
+            .flat_map(|f| f.copies.iter().map(|x| x.remote.as_str()))
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let confirmed = confirm_typed(&prompt, "yes")
+        || (config()[NONINTERACTIVE_KEY] == json!(true)
+            && !std::io::IsTerminal::is_terminal(&std::io::stdin()));
+    if !confirmed {
+        return Ok((
+            4,
+            json!({ "plan_id": id, "error": "not confirmed: a person must type 'yes' at a terminal (SPEC §3c #4)", "warnings": warnings }),
+        ));
+    }
+    save_config(&c)?;
+    match freecard::apply(&p).map_err(err(1))? {
+        Err(problems) => Ok((
+            4,
+            json!({ "plan_id": id, "error": "something changed since the plan; nothing was deleted", "problems": problems }),
+        )),
+        Ok(out) => {
+            let code = if out.errors.is_empty() { 0 } else { 3 };
+            Ok((
+                code,
+                json!({ "plan_id": id, "deleted": out.deleted.len(), "bytes": out.bytes, "size": gb(out.bytes),
+                        "errors": out.errors, "warnings": warnings }),
+            ))
+        }
+    }
 }
 
 #[cfg(test)]

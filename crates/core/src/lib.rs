@@ -2,9 +2,11 @@
 //! rawflow core library: everything the CLI (and later the app) does lives here.
 
 pub mod auto;
+pub mod backup;
 pub mod cull;
 pub mod exif;
 pub mod faces;
+pub mod freecard;
 pub mod index;
 pub mod look;
 pub mod lut;

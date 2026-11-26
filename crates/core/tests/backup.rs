@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! P4 exit criterion (SPEC §5), offline: rclone `local` and a crypt remote, both defined only
+//! through env vars with an empty RCLONE_CONFIG, so the owner's real remotes are unreachable.
+//! - free-card never deletes an unverified file;
+//! - a plan refuses after a change (card file or remote copy);
+//! - an interrupted backup resumes.
+//!
+//! One test function: the scenario shares env vars (data dir, rclone), which are process-wide.
+
+use rawflow_core::backup::{self, Method, Opts};
+use rawflow_core::{freecard, shoot};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn write_rand(p: &Path, n: usize, seed: u8) {
+    let mut v = Vec::with_capacity(n);
+    let mut x = (seed as u32).wrapping_mul(2654435761) | 1;
+    for _ in 0..n {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        v.push(x as u8);
+    }
+    std::fs::write(p, v).unwrap();
+}
+
+/// Flip one byte, keeping size and mtime (so only a re-hash can notice).
+fn flip_byte(p: &Path) {
+    let m = std::fs::metadata(p).unwrap().modified().unwrap();
+    let mut b = std::fs::read(p).unwrap();
+    b[1000] ^= 0xff;
+    std::fs::write(p, b).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(p)
+        .unwrap()
+        .set_modified(m)
+        .unwrap();
+}
+
+fn rclone_ok() -> bool {
+    Command::new("rclone")
+        .arg("version")
+        .output()
+        .is_ok_and(|o| o.status.success())
+}
+
+#[test]
+fn backup_and_free_card_exit_criterion() {
+    if !rclone_ok() {
+        eprintln!("SKIP: rclone not on PATH");
+        return;
+    }
+    let root: PathBuf = std::env::temp_dir().join(format!("rawflow-p4-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root); // our own temp dir from an earlier run
+    let card = root.join("card");
+    let dcim = card.join("DCIM/100MSDCF");
+    let clip = card.join("PRIVATE/M4ROOT/CLIP");
+    std::fs::create_dir_all(&dcim).unwrap();
+    std::fs::create_dir_all(&clip).unwrap();
+    for (i, n) in [1u8, 2, 3].iter().enumerate() {
+        write_rand(
+            &dcim.join(format!("DSC0000{n}.ARW")),
+            200_000,
+            i as u8 * 2 + 1,
+        );
+        write_rand(
+            &dcim.join(format!("DSC0000{n}.JPG")),
+            80_000,
+            i as u8 * 2 + 2,
+        );
+    }
+    write_rand(&clip.join("C0001.MP4"), 150_000, 9);
+    std::fs::write(card.join("NOTES.TXT"), b"not ours").unwrap();
+
+    std::fs::write(root.join("empty.conf"), b"").unwrap();
+    let obscured = String::from_utf8(
+        Command::new("rclone")
+            .args(["obscure", "test-password"])
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    // SAFETY: single test function in this binary; nothing else reads env concurrently.
+    unsafe {
+        std::env::set_var("RCLONE_CONFIG", root.join("empty.conf"));
+        std::env::set_var("RCLONE_CONFIG_TCRYPT_TYPE", "crypt");
+        std::env::set_var("RCLONE_CONFIG_TCRYPT_REMOTE", root.join("crypt-base"));
+        std::env::set_var("RCLONE_CONFIG_TCRYPT_PASSWORD", obscured.trim());
+        std::env::set_var("RAWFLOW_DATA_DIR", root.join("data"));
+        std::env::set_var("RAWFLOW_CACHE_DIR", root.join("cache"));
+        std::env::set_var(
+            "RAWFLOW_PRESETS_DIR",
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../presets"),
+        );
+        std::env::remove_var("RAWFLOW_RCLONE");
+    }
+
+    let rep = shoot::import(&card, "t").unwrap();
+    assert_eq!((rep.imported, rep.jpeg_pairs, rep.videos), (3, 3, 1));
+    let (_, ix) = shoot::open_shoot(Some("t")).unwrap();
+    ix.set_cull("DSC00003", "reject").unwrap();
+    let local_remote = root.join("remote-local").display().to_string();
+
+    // 1. Nothing backed up → nothing to free.
+    let p = freecard::plan(&ix, "t", false).unwrap();
+    assert!(p.files.is_empty(), "plan before backup: {:?}", p.files);
+
+    // 2. Hashless trap: plain `check` against crypt verifies nothing, even though rclone exits 0.
+    assert_eq!(backup::pick_method("tcrypt:").unwrap(), Method::Cryptcheck);
+    let o = Opts {
+        rejects: true,
+        videos: true,
+    };
+    let r = backup::backup_rclone(&ix, "t", "tcrypt:", &o).unwrap();
+    assert_eq!((r.verified, r.failed.len()), (7, 0), "crypt backup: {r:?}");
+    let cache = root.join("cache/t");
+    let names = vec!["DSC00001.ARW".to_string()];
+    assert!(
+        backup::verify(&cache, "tcrypt:t", &names, Method::Check)
+            .unwrap()
+            .is_empty(),
+        "plain check on crypt must not count as verified"
+    );
+    assert_eq!(
+        backup::verify(&cache, "tcrypt:t", &names, Method::Cryptcheck).unwrap(),
+        names
+    );
+
+    // 3. Interrupted backup resumes: a wrapper stops rclone copy after ~1 file.
+    let wrapper = root.join("rclone-cut.sh");
+    std::fs::write(
+        &wrapper,
+        "#!/bin/sh\nif [ \"$1\" = copy ]; then exec rclone \"$@\" --transfers 1 --max-transfer 250K --cutoff-mode hard; fi\nexec rclone \"$@\"\n",
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let o2 = Opts {
+        rejects: false,
+        videos: false,
+    };
+    unsafe { std::env::set_var("RAWFLOW_RCLONE", &wrapper) };
+    let r1 = backup::backup_rclone(&ix, "t", &local_remote, &o2).unwrap();
+    unsafe { std::env::remove_var("RAWFLOW_RCLONE") };
+    assert!(
+        r1.verified >= 1 && !r1.failed.is_empty(),
+        "interrupted run: {r1:?}"
+    );
+    let r2 = backup::backup_rclone(&ix, "t", &local_remote, &o2).unwrap();
+    assert_eq!(r2.failed.len(), 0, "resumed run: {r2:?}");
+    assert_eq!(
+        r2.already_verified, r1.verified,
+        "resume skips what was verified"
+    );
+    assert_eq!(r1.verified + r2.verified, 4, "2 kept photos × ARW+JPG");
+
+    // 4. An unverified file is never planned: a new photo imported after the backups.
+    write_rand(&dcim.join("DSC00004.ARW"), 200_000, 42);
+    shoot::import(&card, "t").unwrap();
+    let p = freecard::plan(&ix, "t", false).unwrap();
+    let planned: Vec<&str> = p.files.iter().map(|f| f.card_path.as_str()).collect();
+    assert_eq!(p.files.len(), 7, "{planned:?}");
+    assert!(!planned.iter().any(|f| f.ends_with("DSC00004.ARW")));
+    assert!(p
+        .skipped
+        .iter()
+        .any(|s| s.card_path.ends_with("DSC00004.ARW")));
+
+    // 5. Change after plan → refused, nothing deleted.
+    let jpg1 = dcim.join("DSC00001.JPG");
+    flip_byte(&jpg1);
+    let refused = freecard::apply(&freecard::load(&p.id).unwrap())
+        .unwrap()
+        .unwrap_err();
+    assert!(refused
+        .iter()
+        .any(|s| s.card_path.ends_with("DSC00001.JPG") && s.why.contains("hash")));
+    assert!(
+        planned.iter().all(|f| Path::new(f).exists()),
+        "nothing deleted"
+    );
+    flip_byte(&jpg1); // back to the original bytes
+
+    // 6. Remote copy corrupted after plan → refused.
+    let remote_arw = root.join("remote-local/t/DSC00002.ARW");
+    flip_byte(&remote_arw);
+    let refused = freecard::apply(&p).unwrap().unwrap_err();
+    assert!(
+        refused
+            .iter()
+            .any(|s| s.card_path.ends_with("DSC00002.ARW") && s.why.contains("no longer verifies")),
+        "{refused:?}"
+    );
+    assert!(
+        planned.iter().all(|f| Path::new(f).exists()),
+        "nothing deleted"
+    );
+    flip_byte(&remote_arw);
+
+    // 7. Everything verified again → deletes exactly the plan, nothing else.
+    let out = freecard::apply(&p).unwrap().unwrap();
+    assert_eq!(out.deleted.len(), 7);
+    assert!(planned.iter().all(|f| !Path::new(f).exists()));
+    assert!(dcim.join("DSC00004.ARW").exists(), "unverified file kept");
+    assert!(card.join("NOTES.TXT").exists(), "unknown file kept");
+
+    // 8. Applying the same plan again refuses (files gone).
+    assert!(freecard::apply(&p).unwrap().is_err());
+
+    let _ = std::fs::remove_dir_all(&root); // our own temp dir
+}

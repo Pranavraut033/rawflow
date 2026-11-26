@@ -1,0 +1,286 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Free the card (SPEC §3c): the only operation that deletes. Two steps:
+//! `plan` lists exactly the card files that are backed up and verified; `apply` re-checks every
+//! one (re-hash the card file, re-verify each remote copy) and deletes only if nothing changed
+//! and a human confirmed. There is no force switch.
+
+use crate::backup::{self, CardFile, Kind};
+use crate::index::Index;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+pub type Error = Box<dyn std::error::Error + Send + Sync>;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Copy {
+    pub remote: String,
+    pub remote_path: String,
+    pub method: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PlanFile {
+    pub card_path: String,
+    pub size: u64,
+    pub blake3: String,
+    pub kind: Kind,
+    pub photo: Option<String>,
+    /// Verified copies; empty only for a reject the user chose to delete without backup.
+    pub copies: Vec<Copy>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Plan {
+    pub schema: u32,
+    pub id: String,
+    pub shoot: String,
+    pub files: Vec<PlanFile>,
+    pub bytes: u64,
+    pub skipped: Vec<Skip>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Skip {
+    pub card_path: String,
+    pub why: String,
+}
+
+pub fn plans_dir() -> PathBuf {
+    crate::shoot::data_dir().join("plans")
+}
+
+/// List what may be deleted now. Writes the plan to `plans/<id>.json`.
+pub fn plan(ix: &Index, shoot: &str, rejects_without_backup: bool) -> Result<Plan, Error> {
+    let mut copies: BTreeMap<String, Vec<Copy>> = BTreeMap::new();
+    for b in ix.backups()? {
+        if b.state == "verified" {
+            copies.entry(b.card_path).or_default().push(Copy {
+                remote: b.remote,
+                remote_path: b.remote_path,
+                method: b.method.unwrap_or_default(),
+            });
+        }
+    }
+    let mut files = Vec::new();
+    let mut skipped = Vec::new();
+    for f in backup::card_files(ix)? {
+        let why = eligible(&f, copies.get(&f.card_path), rejects_without_backup);
+        match why {
+            Ok(()) => files.push(PlanFile {
+                card_path: f.card_path.clone(),
+                size: f.size,
+                blake3: f.blake3.clone().unwrap_or_default(),
+                kind: f.kind,
+                photo: f.photo.clone(),
+                copies: copies.get(&f.card_path).cloned().unwrap_or_default(),
+            }),
+            Err(why) => skipped.push(Skip {
+                card_path: f.card_path,
+                why,
+            }),
+        }
+    }
+    // A RAW+JPG pair is one photo (SPEC §3): both go, or neither.
+    let skipped_photos: BTreeSet<String> = backup::card_files(ix)?
+        .into_iter()
+        .filter(|f| skipped.iter().any(|s| s.card_path == f.card_path))
+        .filter_map(|f| f.photo)
+        .collect();
+    let (keep, pair_skips): (Vec<_>, Vec<_>) = files
+        .into_iter()
+        .partition(|f| f.photo.as_ref().is_none_or(|p| !skipped_photos.contains(p)));
+    skipped.extend(pair_skips.into_iter().map(|f| Skip {
+        card_path: f.card_path,
+        why: "its RAW+JPG partner can't be freed yet".into(),
+    }));
+    let files = keep;
+    let bytes = files.iter().map(|f| f.size).sum();
+    let id = blake3::hash(serde_json::to_string(&files)?.as_bytes()).to_hex()[..16].to_string();
+    let p = Plan {
+        schema: 1,
+        id,
+        shoot: shoot.into(),
+        files,
+        bytes,
+        skipped,
+    };
+    std::fs::create_dir_all(plans_dir())?;
+    std::fs::write(
+        plans_dir().join(format!("{}.json", p.id)),
+        serde_json::to_string_pretty(&p)?,
+    )?;
+    Ok(p)
+}
+
+fn eligible(
+    f: &CardFile,
+    copies: Option<&Vec<Copy>>,
+    rejects_without_backup: bool,
+) -> Result<(), String> {
+    let on_card = std::fs::metadata(&f.card_path)
+        .map_err(|_| "not on the card (already freed?)".to_string())?;
+    if on_card.len() != f.size {
+        return Err("size on the card differs from import".into());
+    }
+    if f.blake3.is_none() {
+        return Err("no hash recorded (back it up first)".into());
+    }
+    if copies.is_some_and(|c| !c.is_empty()) {
+        return Ok(());
+    }
+    if f.reject && rejects_without_backup {
+        return Ok(()); // the user chose to delete rejects without a backup (SPEC §3 "Rejects")
+    }
+    Err(if f.reject {
+        "reject not backed up (back up with --rejects, or plan with --rejects-without-backup)"
+            .into()
+    } else {
+        "no verified backup yet".into()
+    })
+}
+
+pub fn load(id: &str) -> Result<Plan, Error> {
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(format!("bad plan id {id}").into());
+    }
+    let p = plans_dir().join(format!("{id}.json"));
+    let plan: Plan = serde_json::from_str(
+        &std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?,
+    )?;
+    if plan.id != id {
+        return Err("plan file does not match its id".into());
+    }
+    Ok(plan)
+}
+
+/// Everything that must still hold before deleting. Empty = safe to delete.
+/// Re-hashes every card file and re-verifies every copy against the card file itself.
+pub fn precheck(plan: &Plan) -> Result<Vec<Skip>, Error> {
+    let mut problems = Vec::new();
+    for f in &plan.files {
+        let p = Path::new(&f.card_path);
+        let why = match std::fs::metadata(p) {
+            Err(_) => Some("gone from the card".to_string()),
+            Ok(m) if m.len() != f.size => Some("size changed".into()),
+            Ok(_) => match crate::shoot::hash_file(p) {
+                Ok(h) if h == f.blake3 => None,
+                Ok(_) => Some("content changed (hash differs)".into()),
+                Err(e) => Some(format!("can't read: {e}")),
+            },
+        };
+        if let Some(why) = why {
+            problems.push(Skip {
+                card_path: f.card_path.clone(),
+                why,
+            });
+        }
+    }
+    // Remote copies, verified again against the card file: group by (remote, folder, card dir).
+    type Key = (String, String, PathBuf); // (remote, remote folder, card folder)
+    let mut groups: BTreeMap<Key, Vec<(&PlanFile, String)>> = BTreeMap::new();
+    for f in &plan.files {
+        for c in &f.copies {
+            if c.remote.starts_with("local:") {
+                let ok =
+                    crate::shoot::hash_file(Path::new(&c.remote_path)).is_ok_and(|h| h == f.blake3);
+                if !ok {
+                    problems.push(Skip {
+                        card_path: f.card_path.clone(),
+                        why: format!("local copy {} missing or changed", c.remote_path),
+                    });
+                }
+                continue;
+            }
+            let (folder, name) = c
+                .remote_path
+                .rsplit_once('/')
+                .unwrap_or((c.remote_path.as_str(), ""));
+            let card_dir = Path::new(&f.card_path)
+                .parent()
+                .unwrap_or(Path::new("/"))
+                .to_path_buf();
+            let card_name = Path::new(&f.card_path)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            if card_name != name {
+                problems.push(Skip {
+                    card_path: f.card_path.clone(),
+                    why: format!("remote name {name} differs from card name"),
+                });
+                continue;
+            }
+            groups
+                .entry((c.remote.clone(), folder.to_string(), card_dir))
+                .or_default()
+                .push((f, card_name));
+        }
+    }
+    for ((remote, folder, card_dir), fs) in groups {
+        let names: Vec<String> = fs.iter().map(|(_, n)| n.clone()).collect();
+        let ok: BTreeSet<String> = match backup::pick_method(&remote)
+            .and_then(|m| backup::verify(&card_dir, &folder, &names, m))
+        {
+            Ok(v) => v.into_iter().collect(),
+            Err(e) => {
+                for (f, _) in &fs {
+                    problems.push(Skip {
+                        card_path: f.card_path.clone(),
+                        why: format!("can't verify {remote}: {e}"),
+                    });
+                }
+                continue;
+            }
+        };
+        for (f, n) in fs {
+            if !ok.contains(&n) {
+                problems.push(Skip {
+                    card_path: f.card_path.clone(),
+                    why: format!("copy on {remote} no longer verifies"),
+                });
+            }
+        }
+    }
+    Ok(problems)
+}
+
+#[derive(Debug, Serialize)]
+pub struct Outcome {
+    pub plan: String,
+    pub deleted: Vec<String>,
+    pub bytes: u64,
+    pub errors: Vec<Skip>,
+}
+
+/// Delete exactly the plan's files. Call only after `precheck` returned nothing and a human
+/// confirmed; this re-runs `precheck` itself anyway and refuses on any problem.
+pub fn apply(plan: &Plan) -> Result<Result<Outcome, Vec<Skip>>, Error> {
+    let problems = precheck(plan)?;
+    if !problems.is_empty() {
+        return Ok(Err(problems));
+    }
+    let mut out = Outcome {
+        plan: plan.id.clone(),
+        deleted: Vec::new(),
+        bytes: 0,
+        errors: Vec::new(),
+    };
+    for f in &plan.files {
+        match std::fs::remove_file(&f.card_path) {
+            Ok(()) => {
+                out.deleted.push(f.card_path.clone());
+                out.bytes += f.size;
+            }
+            Err(e) => out.errors.push(Skip {
+                card_path: f.card_path.clone(),
+                why: e.to_string(),
+            }),
+        }
+    }
+    std::fs::write(
+        plans_dir().join(format!("{}.result.json", plan.id)),
+        serde_json::to_string_pretty(&out)?,
+    )?;
+    Ok(Ok(out))
+}
