@@ -47,6 +47,9 @@ enum Cmd {
         /// Longest edge in pixels.
         #[arg(long)]
         size: Option<u32>,
+        /// Preview with this preset instead of the photo's own (nothing is saved).
+        #[arg(long)]
+        preset: Option<String>,
     },
     /// Batch export to JPEG.
     Export {
@@ -266,14 +269,22 @@ fn run(cli: &Cli) -> Result<(u8, Value), Fail> {
                 json!({ "shoot": name, "id": id, "edit": serde_json::from_str::<Value>(&edit.to_json()).unwrap(), "counts": ix.counts().map_err(err(1))? }),
             ))
         }
-        Cmd::Render { id, out, size } => {
+        Cmd::Render {
+            id,
+            out,
+            size,
+            preset,
+        } => {
             let (name, ix) = shoot::open_shoot(cli.shoot.as_deref()).map_err(err(2))?;
             let p = ix
                 .get(id)
                 .map_err(err(1))?
                 .ok_or((2, format!("no photo {id} in shoot {name}")))?;
             let edit = EditDoc::from_json(&p.edit_json).map_err(err(1))?;
-            let look = presets::find(&p.preset).map_err(err(1))?;
+            let look = match preset {
+                Some(x) => presets::find(x).map_err(err(2))?,
+                None => presets::find(&p.preset).map_err(err(1))?,
+            };
             let t = Instant::now();
             let info = render::render(
                 p.cache_path.as_ref(),

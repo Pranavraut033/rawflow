@@ -94,6 +94,40 @@ Exports every photo that is left or changed as `<id>.jpg`: sRGB, quality 90, ful
 
 JSON fields: `shoot`, `out`, `jobs`, `pending`, `exported`, `failed[]` (`id`, `error`), `seconds`, `counts`.
 
-## Not in P1 yet
+## P2 additions
 
-`cull`, `look`, `backup`, `free-card` and `presets` (later phases). Copying EXIF into exported JPEGs is also not done yet.
+### `rawflow edit set <id> key=value…` (all sliders)
+
+Any slider path from `docs/preset-schema.md` works, for example `exposure_ev=0.3`, `hsl.orange.s=-20`, `split_tone.shadow_hue=200`, `grain.amount=15` or `monochrome=true`. Geometry and strength have their own keys:
+
+| Key | Values |
+|---|---|
+| `rotate` | 0, 90, 180 or 270 |
+| `straighten` | −45..45 degrees |
+| `crop` | `x,y,w,h` as fractions |
+| `strength` | 0..1.5 |
+
+An unknown key or out-of-range value exits 2. Edits are stored as a versioned op list: `{"v":1,"strength":…,"ops":[{"basic":{…}},{"geometry":{…}}]}`.
+
+### `rawflow look set <id>… <preset> [--strength s]`
+
+Sets the preset for one or more photos (the last argument is the preset id). Photos already exported become "changed".
+
+### `rawflow render <id> --out x.jpg [--size N] [--preset ID]`
+
+`--preset` previews a different preset without saving anything. The app's hover preview uses this.
+
+### `rawflow presets list | show <id> | validate <path…> | import-lut <src> <out.cube> [--size 33] [--title T]`
+
+- `validate` exits 0 when every preset file is valid. Otherwise it exits 1 and lists the problems per file under `files`. The rules are in `docs/preset-schema.md`.
+- `import-lut` converts a HaldCLUT (`.png`/`.tif`) or a large `.cube` into a compact `.cube` (33³ by default), for your own looks.
+
+### Export changes
+
+- Exports carry the camera JPG's EXIF (and GPS) when the photo has a RAW+JPG pair. Orientation is set to 1, because rawflow rotates the pixels itself. RAW-only photos get no EXIF yet.
+- Grain is seeded from the photo's hash, so a re-export is identical.
+- `PIPELINE_VERSION` is now 2, so P1 exports show as "changed".
+
+## Not done yet
+
+`cull`, `look auto`, `backup` and `free-card` come in later phases.
