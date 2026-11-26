@@ -411,7 +411,8 @@ pub struct Params {
     pub vignette: f32,
     pub grain_amount: f32,
     pub grain_size: f32,
-    pub monochrome: bool,
+    /// 0 = colour, 1 = full monochrome; a preset's mono fades in with strength.
+    pub mono: f32,
     pub lut_strength: f32,
     pub geometry: Geometry,
 }
@@ -433,7 +434,11 @@ fn flat(b: &Basic) -> Params {
         clarity: f(b.clarity),
         fade: f(b.fade),
         vignette: f(b.vignette),
-        monochrome: b.monochrome.unwrap_or(false),
+        mono: if b.monochrome.unwrap_or(false) {
+            1.0
+        } else {
+            0.0
+        },
         ..Default::default()
     };
     if let Some(h) = &b.hsl {
@@ -489,7 +494,7 @@ pub fn resolve(preset: &Preset, edit: &EditDoc) -> Params {
         } else {
             a.grain_size
         },
-        monochrome: (a.monochrome && s >= 0.5) || b.monochrome,
+        mono: b.mono.max(a.mono * s.clamp(0.0, 1.0)),
         lut_strength: preset.lut.as_ref().map_or(0.0, |l| l.strength as f32) * s,
         geometry: edit.geometry(),
         ..Default::default()

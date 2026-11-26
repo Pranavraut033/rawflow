@@ -97,7 +97,7 @@ pub fn render(
         oh as u16,
         jpeg_encoder::ColorType::Rgb,
     )?;
-    let jpeg = crate::exif::with_exif(&jpeg, arw).unwrap_or(jpeg); // ponytail: EXIF is best effort
+    let jpeg = crate::exif::with_exif(&jpeg, arw, ow, oh).unwrap_or(jpeg); // ponytail: EXIF is best effort
     std::fs::write(&tmp, &jpeg)?;
     std::fs::rename(&tmp, out)?;
     Ok(RenderInfo {
@@ -134,9 +134,9 @@ pub fn develop(
         if hsl_on {
             v = hsl(v, &p.hsl);
         }
-        if p.monochrome {
+        if p.mono > 0.0 {
             let m = 0.35 * v[0] + 0.5 * v[1] + 0.15 * v[2];
-            v = [m; 3];
+            v = v.map(|c| c + (m - c) * p.mono);
         }
         *c = curve.apply_rgb(v).map(srgb_encode);
     });

@@ -16,6 +16,9 @@ pub const DEFAULT_PRESET: &str = "true-natural@1.0.0";
 
 pub struct Index {
     db: Connection,
+    /// Preset id → content fingerprint. Hashed instead of the stored `id@version`, so editing a
+    /// preset's values or LUT marks its photos "changed" even without a version bump.
+    fingerprints: std::collections::HashMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -70,7 +73,10 @@ impl Index {
                preset TEXT NOT NULL, edit_json TEXT NOT NULL, edit_hash TEXT NOT NULL,
                exported_hash TEXT, exported_at TEXT, export_path TEXT);",
         )?;
-        Ok(Self { db })
+        Ok(Self {
+            db,
+            fingerprints: Default::default(),
+        })
     }
 
     /// Insert a newly imported photo. Returns false if the id already exists (idempotent re-import).
@@ -85,7 +91,7 @@ impl Index {
         let n = self.db.execute(
             "INSERT OR IGNORE INTO photos(id,src_path,cache_path,size,blake3,preset,edit_json,edit_hash)
              VALUES(?1,?2,?3,?4,?5,?6,'{}',?7)",
-            params![id, src, cache, size, hash, DEFAULT_PRESET, edit_hash(DEFAULT_PRESET, "{}")],
+            params![id, src, cache, size, hash, DEFAULT_PRESET, self.hash_for(DEFAULT_PRESET, "{}")],
         )?;
         Ok(n == 1)
     }
@@ -103,7 +109,7 @@ impl Index {
         };
         self.db.execute(
             "UPDATE photos SET edit_json=?2, edit_hash=?3 WHERE id=?1",
-            params![id, edit_json, edit_hash(&p.preset, edit_json)],
+            params![id, edit_json, self.hash_for(&p.preset, edit_json)],
         )?;
         Ok(true)
     }
@@ -115,7 +121,7 @@ impl Index {
         };
         self.db.execute(
             "UPDATE photos SET preset=?2, edit_hash=?3 WHERE id=?1",
-            params![id, preset_key, edit_hash(preset_key, &p.edit_json)],
+            params![id, preset_key, self.hash_for(preset_key, &p.edit_json)],
         )?;
         Ok(true)
     }
@@ -123,7 +129,7 @@ impl Index {
     /// Recompute stored edit hashes (after a PIPELINE_VERSION bump), so old exports show as changed.
     pub fn rehash(&self) -> rusqlite::Result<()> {
         for p in self.all()? {
-            let h = edit_hash(&p.preset, &p.edit_json);
+            let h = self.hash_for(&p.preset, &p.edit_json);
             if h != p.edit_hash {
                 self.db.execute(
                     "UPDATE photos SET edit_hash=?2 WHERE id=?1",
@@ -132,6 +138,19 @@ impl Index {
             }
         }
         Ok(())
+    }
+
+    /// Use preset content fingerprints (id → hash) for edit hashes from now on.
+    pub fn set_fingerprints(&mut self, fps: std::collections::HashMap<String, String>) {
+        self.fingerprints = fps;
+    }
+
+    fn hash_for(&self, preset_key: &str, edit_json: &str) -> String {
+        let id = preset_key.split('@').next().unwrap_or(preset_key);
+        edit_hash(
+            self.fingerprints.get(id).map_or(preset_key, |f| f.as_str()),
+            edit_json,
+        )
     }
 
     pub fn all(&self) -> rusqlite::Result<Vec<Photo>> {
@@ -198,6 +217,18 @@ fn row_to_photo(r: &rusqlite::Row) -> rusqlite::Result<Photo> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preset_content_change_marks_changed() {
+        let mut ix = Index::open_in_memory().unwrap();
+        ix.set_fingerprints([("true-natural".to_string(), "v1".to_string())].into());
+        ix.add_photo("A", "s", "c", 1, "h").unwrap();
+        let p = ix.pending().unwrap().remove(0);
+        ix.mark_exported(&p.id, &p.edit_hash, "o").unwrap();
+        ix.set_fingerprints([("true-natural".to_string(), "v2".to_string())].into());
+        ix.rehash().unwrap();
+        assert_eq!(ix.counts().unwrap().changed, 1);
+    }
 
     /// The P1 exit check in miniature: export all → 0 left → edit one → 1 changed → 1 to export.
     #[test]

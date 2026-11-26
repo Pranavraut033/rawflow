@@ -15,7 +15,7 @@
   "lut": {
     "file": "luts/film-grain-mono.cube",
     "input_space": "srgb_display",
-    "strength": 0.8
+    "strength": 1.0
   },
   "attribution": {
     "authors": [

@@ -57,7 +57,8 @@ pub fn open_shoot(shoot: Option<&str>) -> Result<(String, Index), Error> {
     if !p.exists() {
         return Err(format!("no shoot named {name:?}").into());
     }
-    let ix = Index::open(&p)?;
+    let mut ix = Index::open(&p)?;
+    ix.set_fingerprints(crate::presets::fingerprints());
     ix.rehash()?; // cheap; makes a PIPELINE_VERSION bump show up as "changed"
     Ok((name, ix))
 }
@@ -142,7 +143,8 @@ pub fn import(src: &Path, shoot: &str) -> Result<ImportReport, Error> {
     let cache = cache_dir().join(shoot);
     std::fs::create_dir_all(&cache)?;
     std::fs::create_dir_all(data_dir())?;
-    let ix = Index::open(&index_path(shoot))?;
+    let mut ix = Index::open(&index_path(shoot))?;
+    ix.set_fingerprints(crate::presets::fingerprints());
     let mut files = Vec::new();
     walk(src, &mut files)?;
     files.sort();

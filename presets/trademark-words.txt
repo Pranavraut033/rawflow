@@ -25,3 +25,4 @@ adobe
 leica
 hasselblad
 instagram
+fujifilm

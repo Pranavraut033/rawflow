@@ -1,6 +1,6 @@
 # P2 plan: look engine + editor model
 
-Status: **proposal, waiting for the owner's OK.** Scope is SPEC §5 P2 only.
+Status: **approved by the owner on 2026-11-26 and built.** See `docs/p2-exit-check.md`. Scope is SPEC §5 P2 only.
 
 **Exit criterion:** golden tests pass, and `rawflow presets validate` (run in CI) rejects a preset with `verified:false` or with no licence.
 

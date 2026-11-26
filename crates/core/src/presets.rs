@@ -104,9 +104,20 @@ pub fn load_checked(path: &Path, trademarks: &[String]) -> Result<Look, Vec<Stri
     if a.authors.is_empty() {
         errs.push("attribution.authors is empty".into());
     }
-    let hay = format!("{} {}", preset.id, preset.name).to_lowercase();
+    // Whole-word match, so "acros" blocks "Acros 100" but not "Across".
+    let words = |s: &str| {
+        format!(
+            " {} ",
+            s.to_lowercase()
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|w| !w.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ")
+        )
+    };
+    let hay = words(&format!("{} {}", preset.id, preset.name));
     for w in trademarks {
-        if hay.contains(w.as_str()) {
+        if hay.contains(&words(w)) {
             errs.push(format!("name/id contains trademark word {w:?}"));
         }
     }
@@ -168,6 +179,32 @@ pub fn validate(paths: &[PathBuf]) -> BTreeMap<String, Vec<String>> {
     out
 }
 
+/// Preset id → blake3 of the preset file and its LUT bytes. Cheap (no parsing beyond the id
+/// and lut path), so it runs on every shoot open.
+pub fn fingerprints() -> std::collections::HashMap<String, String> {
+    let mut out = std::collections::HashMap::new();
+    for f in preset_files(&presets_dir()) {
+        let Ok(bytes) = std::fs::read(&f) else {
+            continue;
+        };
+        let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+            continue;
+        };
+        let Some(id) = v.get("id").and_then(|x| x.as_str()) else {
+            continue;
+        };
+        let mut h = blake3::Hasher::new();
+        h.update(&bytes);
+        if let Some(lut) = v.pointer("/lut/file").and_then(|x| x.as_str()) {
+            if let Ok(b) = std::fs::read(f.parent().unwrap_or(Path::new(".")).join(lut)) {
+                h.update(&b);
+            }
+        }
+        out.insert(id.to_string(), h.finalize().to_hex()[..16].to_string());
+    }
+    out
+}
+
 /// Every valid bundled preset, by id.
 pub fn load_all() -> BTreeMap<String, Look> {
     let dir = presets_dir();
@@ -209,6 +246,7 @@ mod tests {
             ("out-of-range.json", "out of range"),
             ("missing-lut.json", "lut:"),
             ("bad-id.json", "lowercase"),
+            ("dup-b.json", "duplicate id"),
         ];
         for (file, why) in expect {
             let (_, errs) = r

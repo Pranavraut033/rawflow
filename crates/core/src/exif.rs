@@ -8,14 +8,14 @@
 use std::path::Path;
 
 /// `jpeg` with the paired camera JPG's EXIF inserted after SOI, or None if there is none.
-pub fn with_exif(jpeg: &[u8], arw: &Path) -> Option<Vec<u8>> {
+pub fn with_exif(jpeg: &[u8], arw: &Path, w: u32, h: u32) -> Option<Vec<u8>> {
     let pair = ["JPG", "jpg"]
         .iter()
         .map(|e| arw.with_extension(e))
         .find(|p| p.exists())?;
     let cam = std::fs::read(pair).ok()?;
     let mut app1 = find_exif_segment(&cam)?.to_vec();
-    set_orientation_1(&mut app1[10..]);
+    patch_tiff(&mut app1[10..], w, h);
     if jpeg.get(..2)? != [0xFF, 0xD8] {
         return None;
     }
@@ -44,47 +44,63 @@ fn find_exif_segment(j: &[u8]) -> Option<&[u8]> {
     None
 }
 
-/// Set IFD0 Orientation (0x0112) to 1 in a TIFF block, in place.
-fn set_orientation_1(t: &mut [u8]) {
+/// Make the camera's EXIF true for our output, in place:
+/// Orientation (IFD0 0x0112) = 1 because we rotate pixels; PixelX/YDimension (Exif IFD
+/// 0xA002/0xA003) = the exported size; IFD1 (the camera's own, unrotated thumbnail) dropped by
+/// zeroing IFD0's next-IFD offset.
+fn patch_tiff(t: &mut [u8], w: u32, h: u32) {
     let le = match t.get(..2) {
         Some(b"II") => true,
         Some(b"MM") => false,
         _ => return,
     };
-    let rd16 = |b: &[u8], o: usize| {
-        b.get(o..o + 2).map(|s| {
-            if le {
-                u16::from_le_bytes([s[0], s[1]])
-            } else {
-                u16::from_be_bytes([s[0], s[1]])
-            }
-        })
+    let rd = |b: &[u8], o: usize, n: usize| -> Option<u32> {
+        let s = b.get(o..o + n)?;
+        let mut v = 0u32;
+        for i in 0..n {
+            let byte = if le { s[n - 1 - i] } else { s[i] } as u32;
+            v = (v << 8) | byte;
+        }
+        Some(v)
     };
-    let rd32 = |b: &[u8], o: usize| {
-        b.get(o..o + 4).map(|s| {
-            if le {
-                u32::from_le_bytes([s[0], s[1], s[2], s[3]])
-            } else {
-                u32::from_be_bytes([s[0], s[1], s[2], s[3]])
+    let wr = |b: &mut [u8], o: usize, n: usize, v: u32| {
+        if let Some(s) = b.get_mut(o..o + n) {
+            for i in 0..n {
+                let byte = (v >> (8 * i)) as u8;
+                s[if le { i } else { n - 1 - i }] = byte;
             }
-        })
+        }
     };
-    let Some(ifd) = rd32(t, 4).map(|v| v as usize) else {
+    let Some(ifd0) = rd(t, 4, 4).map(|v| v as usize) else {
         return;
     };
-    let Some(n) = rd16(t, ifd) else { return };
-    for k in 0..n as usize {
-        let e = ifd + 2 + k * 12;
-        if rd16(t, e) == Some(0x0112) {
-            let one = if le {
-                1u16.to_le_bytes()
-            } else {
-                1u16.to_be_bytes()
+    let Some(n) = rd(t, ifd0, 2).map(|v| v as usize) else {
+        return;
+    };
+    let mut exif_ifd = None;
+    for k in 0..n {
+        let e = ifd0 + 2 + k * 12;
+        match rd(t, e, 2) {
+            Some(0x0112) => wr(t, e + 8, 2, 1),
+            Some(0x8769) => exif_ifd = rd(t, e + 8, 4).map(|v| v as usize),
+            _ => {}
+        }
+    }
+    wr(t, ifd0 + 2 + n * 12, 4, 0); // drop IFD1 (thumbnail)
+    if let Some(ex) = exif_ifd {
+        let m = rd(t, ex, 2).unwrap_or(0) as usize;
+        for k in 0..m {
+            let e = ex + 2 + k * 12;
+            let size = match rd(t, e, 2) {
+                Some(0xA002) => w,
+                Some(0xA003) => h,
+                _ => continue,
             };
-            if let Some(v) = t.get_mut(e + 8..e + 10) {
-                v.copy_from_slice(&one);
+            match rd(t, e + 2, 2) {
+                Some(3) => wr(t, e + 8, 2, size.min(65535)),
+                Some(4) => wr(t, e + 8, 4, size),
+                _ => {}
             }
-            return;
         }
     }
 }
@@ -115,10 +131,10 @@ mod tests {
         cam.extend([0xFF, 0xDA, 0, 2, 0xFF, 0xD9]);
         std::fs::write(dir.join("DSC1.JPG"), &cam).unwrap();
         let ours = [0xFF, 0xD8, 0xFF, 0xD9];
-        let out = with_exif(&ours, &dir.join("DSC1.ARW")).unwrap();
+        let out = with_exif(&ours, &dir.join("DSC1.ARW"), 10, 20).unwrap();
         let seg = find_exif_segment(&out).unwrap();
         assert_eq!(seg[10 + 8 + 2 + 8 + 1], 1, "orientation patched to 1");
-        assert!(with_exif(&ours, &dir.join("NOPAIR.ARW")).is_none());
+        assert!(with_exif(&ours, &dir.join("NOPAIR.ARW"), 10, 20).is_none());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

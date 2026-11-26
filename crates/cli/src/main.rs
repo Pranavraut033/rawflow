@@ -317,11 +317,16 @@ fn run(cli: &Cli) -> Result<(u8, Value), Fail> {
                     return Err((2, format!("--strength {s} out of range 0..1.5")));
                 }
             }
-            for id in ids {
-                let p = ix
-                    .get(id)
-                    .map_err(err(1))?
-                    .ok_or((2, format!("no photo {id} in shoot {name}")))?;
+            // Check every id first so a typo changes nothing.
+            let photos = ids
+                .iter()
+                .map(|id| {
+                    ix.get(id)
+                        .map_err(err(1))?
+                        .ok_or((2, format!("no photo {id} in shoot {name}")))
+                })
+                .collect::<Result<Vec<_>, Fail>>()?;
+            for (id, p) in ids.iter().zip(photos) {
                 if let Some(s) = strength {
                     let mut e = EditDoc::from_json(&p.edit_json).map_err(err(1))?;
                     e.strength = Some(*s);

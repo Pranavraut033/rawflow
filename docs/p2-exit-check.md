@@ -31,3 +31,18 @@ Licences were verified at the source repos:
 - t3mujinpack ×3: MIT, with generic names
 
 The Pat David / RawTherapee film simulations are not bundled, because no primary-source licence was found. See `presets/luts/NOTICE.md`.
+
+## Fixes after review (same day)
+
+These were re-checked on 3 card photos; the copies were deleted afterwards.
+
+- **Editing a preset marks its photos "changed".** Edit hashes now use a fingerprint of the preset's content (its JSON plus LUT bytes) instead of `id@version`. Raising `teal-amber`'s contrast turned its 2 exported photos into **changed = 2** with no version bump. There is a unit test for it too.
+- **Mono presets fade in with strength** instead of switching on at 0.5. `film-grain-mono` now uses its LUT at 1.0, because at 0.8 colour leaked through. Only that golden was re-blessed.
+- **EXIF in exports:**
+  - PixelX/YDimension are set to the exported size (3803×5704 for a straightened portrait).
+  - The camera's unrotated thumbnail (IFD1) is dropped.
+  - Orientation is 1.
+- **Trademark check** matches whole words now ("acros" no longer blocks "across"), and `fujifilm` is added to the list.
+- **`look set`** checks every id before changing anything, so an unknown preset exits 2.
+- **Duplicate ids** have a test fixture.
+- **Re-measured:** 3 photos with `mono-hicon-street` (clarity on) exported in 7.5 s with `--jobs 3`, peaking at **2.1 GB** RSS. That is unchanged from P1.
