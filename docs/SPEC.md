@@ -166,7 +166,7 @@ Suggestions only; the user confirms, as with all culling (§3).
   - List any counted face that is soft or has closed eyes, e.g. "1 of 5 faces soft".
   - The cull view shows a per-face badge on hover: ✓ sharp / ⚠ soft / eyes closed.
 - **Blinks:** flag closed eyes from the same landmarks (eye aspect ratio) as a separate "eyes closed" suggestion.
-- **No person or animal:** use the whole-image blur score. Also score the camera's focus-point area when the ARW records it; Sony maker notes may hold a focus location, but this is unverified for the A6100.
+- **No person or animal:** use the whole-image blur score. Also score the camera's focus-point area when the ARW records it; the A6100 records it as the Sony maker-note tag `FocusLocation` (verified, `docs/spikes.md` S7).
 - **Known limits:** intentional shallow depth of field and motion blur will cause some false "soft" flags. Comparing within the burst and always confirming keep this harmless.
 
 ## 4. Out of scope (v1)
@@ -296,7 +296,7 @@ Rust workspace (`crates/core`, `crates/cli`, later `app/`), conventional commits
 | GitHub Issue form can carry a `.cube` attachment for non-developer submissions | Unknown | P6: try it; fallback = link to a file host or PR only | P6 |
 | Time budget (appetite) for v1 | **Missing** | Owner to state; v1 spans editor, CLIP, culling, backup, Drive OAuth and community repo | Planning |
 | Face/eye/animal detector licences (YuNet MIT, MediaPipe Apache-2.0, YOLOX/RT-DETR Apache-2.0) | Assumed (from memory) | Read each model's LICENSE and weights card before bundling | P4 |
-| A6100 ARW records the AF focus location in maker notes | Unknown | Read maker notes on the sample ARWs (e.g. with exiftool) | P4 (fallback: global blur only) |
+| A6100 ARW records the AF focus location in maker notes | Verified 2026-11-26 | Sony tag `FocusLocation` (0x2027) present in all 259 sample ARWs (exiftool; see `docs/spikes.md` S7) | — |
 | RAWmakase is MIT | Assumed (third-party blog) | Read its LICENSE file before copying anything | only if reused |
 | t3mujinpack MIT, Street Monochrome CC-BY-4.0 | Verified (research) | t3mujinpack `haldcluts/` contents still to audit | P2 bundling |
 | Pat David / RawTherapee film-sim pack licence | Unknown | Primary source or authors; else link-out | P2 bundling |
