@@ -1,8 +1,8 @@
 <script lang="ts">
   import Icon from '$lib/Icon.svelte';
-  import Badges from '$lib/Badges.svelte';
   import PhotoView from '$lib/Photo.svelte';
-  import { ui, change } from '$lib/app.svelte';
+  import { Badge, Button, Card, EmptyState, FilterChip, PhotoTile } from '$lib/ui';
+  import { ui, change, undo } from '$lib/app.svelte';
   import type { Photo } from '$lib/core';
 
   const photos = ui.shoot!.photos;
@@ -38,96 +38,76 @@
     else return;
     e.preventDefault();
   }
+  const why = (p: Photo) => (p.suggestWhy === 'blurry' ? 'blur' : 'eye-off');
 </script>
 
-<div class="top">
-  <div class="counts" aria-label="Cull counts">
-    <span class="chip"><Icon name="eye" /> {reviewed}/{photos.length} reviewed</span>
-    <span class="chip"><Icon name="check" /> Kept {kept}</span>
-    <span class="chip"><Icon name="x" /> Rejected {rejected}</span>
-    <span class="chip"><Icon name="sparkle" /> Suggested {pending.length}</span>
+<div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+  <div class="flex flex-wrap gap-2" aria-label="Cull counts">
+    <Badge icon="eye"><span class="tabular-nums">{reviewed}/{photos.length}</span> reviewed</Badge>
+    <Badge tone="success" icon="check">Kept <span class="tabular-nums">{kept}</span></Badge>
+    <Badge tone="danger" icon="x">Rejected <span class="tabular-nums">{rejected}</span></Badge>
+    <Badge tone="warning" icon="sparkle">Suggested <span class="tabular-nums">{pending.length}</span></Badge>
   </div>
-  <div role="tablist" class="tabs">
-    <button role="tab" class="btn" aria-selected={tab === 'queue'} onclick={() => (tab = 'queue')}>Review suggestions ({pending.length})</button>
-    <button role="tab" class="btn" aria-selected={tab === 'one'} onclick={() => (tab = 'one')}>One by one</button>
+  <div class="flex items-center gap-2">
+    <Button variant="ghost" size="sm" disabled={!ui.undo.length} onclick={undo}><Icon name="undo" size={13} /> Undo</Button>
+    <div role="group" aria-label="Cull mode" class="flex gap-1 rounded-md border border-line bg-bg p-0.5">
+      <FilterChip icon="sparkle" label="Review suggestions" count={pending.length} pressed={tab === 'queue'} onclick={() => (tab = 'queue')} />
+      <FilterChip icon="eye" label="One by one" count={photos.length} pressed={tab === 'one'} onclick={() => (tab = 'one')} />
+    </div>
   </div>
 </div>
 
 {#if tab === 'queue'}
   {#if pending.length === 0}
-    <div class="panel empty"><Icon name="check" size={24} /><p>Nothing flagged. Every suggestion has been reviewed.</p>
-      <button class="btn primary" onclick={() => (ui.step = 'Back up')}>Next: Back up <Icon name="arrow" /></button></div>
+    <EmptyState title="Nothing left to review" body="Every suggested reject has been decided. Rejected photos are only hidden until you free the card.">
+      {#snippet action()}<Button variant="primary" onclick={() => (ui.step = 'Back up')}>Next: Back up <Icon name="arrow" /></Button>{/snippet}
+    </EmptyState>
   {:else}
-    <p class="muted">rawflow suggests rejecting these. Untick any you want to keep, then confirm. Rejected photos are only hidden; nothing is deleted until you free the card.</p>
-    <div class="grid">
-      {#each pending as p (p.id)}
-        <label class="tile panel">
-          <div class="surround frame"><PhotoView photo={p} /></div>
-          <span class="row">
-            <input type="checkbox" checked={!unticked.has(p.id)}
-              onchange={(e) => { const s = new Set(unticked); e.currentTarget.checked ? s.delete(p.id) : s.add(p.id); unticked = s; }} />
-            <span class="chip warning"><Icon name={p.suggestWhy === 'blurry' ? 'blur' : 'eye-off'} /> {p.suggestWhy}</span>
-          </span>
-          <span class="muted small">{p.id}{p.sharpness != null ? ` · sharpness ${Math.round(p.sharpness * 100)}%` : ''}</span>
-        </label>
-      {/each}
-    </div>
-    <div class="actions">
-      <button class="btn primary" onclick={confirmQueue}>Reject {pending.length - unticked.size}, keep {unticked.size}</button>
-    </div>
+    <Card title="Suggested rejects" subtitle="Untick any you want to keep, then confirm. Nothing is deleted until you free the card.">
+      {#snippet actions()}<Button variant="primary" onclick={confirmQueue}>Reject {pending.length - unticked.size}, keep {unticked.size}</Button>{/snippet}
+      <div class="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-3">
+        {#each pending as p (p.id)}
+          <label class="grid gap-2 rounded-md border border-line bg-bg p-2 has-[:checked]:border-fg">
+            <div class="bg-surround rounded-sm p-2"><PhotoView photo={p} /></div>
+            <span class="flex items-center gap-2">
+              <input type="checkbox" class="size-4 accent-accent" checked={!unticked.has(p.id)}
+                onchange={(e) => { const s = new Set(unticked); e.currentTarget.checked ? s.delete(p.id) : s.add(p.id); unticked = s; }} />
+              <Badge tone="warning" icon={why(p)}>{p.suggestWhy}</Badge>
+              <span class="text-muted ml-auto font-mono text-xs">{p.id}</span>
+            </span>
+            {#if p.sharpness != null}<span class="text-muted text-xs tabular-nums">Sharpness {Math.round(p.sharpness * 100)}%</span>{/if}
+          </label>
+        {/each}
+      </div>
+    </Card>
   {/if}
 {:else}
-  <div class="one">
+  <div class="grid gap-3">
     <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-    <div class="surround stage" class:zoom tabindex="0" role="group" aria-label="Photo view. P keep, X reject, U clear, Z zoom, arrows move." onkeydown={keys}>
+    <div class="bg-surround relative flex h-[52vh] rounded-lg {zoom ? 'p-0' : 'p-12'}" tabindex="0" role="group"
+      aria-label="Photo {cur.id}. P keep, X reject, U clear, Z zoom, arrow keys move." onkeydown={keys}>
       {#if cur.suggest === 'reject' && cur.cull === null}
-        <span class="chip reason warning"><Icon name="sparkle" /> Suggested reject · {cur.suggestWhy}</span>
+        <Badge tone="warning" icon="sparkle" class="absolute left-3 top-3">Suggested reject · {cur.suggestWhy}</Badge>
       {/if}
-      <span class="chip meta">{cur.id} · {cur.facts?.shutter ?? ''} · ISO {cur.facts?.iso ?? ''}</span>
-      <div class="img"><PhotoView photo={cur} big /></div>
+      <Badge class="absolute right-3 top-3 font-mono">{cur.id} · {cur.facts?.shutter ?? ''} · ISO {cur.facts?.iso ?? ''}</Badge>
+      <div class="flex min-h-0 flex-1"><PhotoView photo={cur} big /></div>
     </div>
-    <div class="verdicts">
-      {#if cur.sharpness != null}<span class="chip"><Icon name="blur" /> Sharpness {Math.round(cur.sharpness * 100)}%</span>{/if}
-      {#each cur.faces ?? [] as f, n}<span class="chip {f.eyes_open ? 'success' : 'warning'}"><Icon name={f.eyes_open ? 'eye' : 'eye-off'} /> Face {n + 1}: {f.eyes_open ? 'eyes open' : 'eyes closed'}</span>{/each}
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div class="flex min-h-7 flex-wrap gap-2">
+        {#if cur.sharpness != null}<Badge icon="blur" tone={cur.sharpness < 0.3 ? 'warning' : 'neutral'}>Sharpness {Math.round(cur.sharpness * 100)}%</Badge>{/if}
+        {#each cur.faces ?? [] as f, n}<Badge tone={f.eyes_open ? 'success' : 'warning'} icon={f.eyes_open ? 'eye' : 'eye-off'}>Face {n + 1}: {f.eyes_open ? 'eyes open' : 'eyes closed'}</Badge>{/each}
+      </div>
+      <div class="flex gap-2">
+        <Button onclick={() => decide(cur, 'kept', `Kept ${cur.id}`)}><Icon name="check" /> Keep <kbd class="text-muted text-xs">P</kbd></Button>
+        <Button onclick={() => decide(cur, 'rejected', `Rejected ${cur.id}`)}><Icon name="x" /> Reject <kbd class="text-muted text-xs">X</kbd></Button>
+        <Button onclick={() => decide(cur, null, `Cleared ${cur.id}`)}><Icon name="refresh" /> Clear <kbd class="text-muted text-xs">U</kbd></Button>
+        <Button aria-pressed={zoom} onclick={() => (zoom = !zoom)}><Icon name="zoom" /> Zoom <kbd class="text-muted text-xs">Z</kbd></Button>
+      </div>
     </div>
-    <div class="actions center">
-      <button class="btn" onclick={() => decide(cur, 'kept', `Kept ${cur.id}`)}><Icon name="check" /> Keep <span class="kbd">P</span></button>
-      <button class="btn" onclick={() => decide(cur, 'rejected', `Rejected ${cur.id}`)}><Icon name="x" /> Reject <span class="kbd">X</span></button>
-      <button class="btn" onclick={() => decide(cur, null, `Cleared ${cur.id}`)}><Icon name="refresh" /> Clear <span class="kbd">U</span></button>
-      <button class="btn" aria-pressed={zoom} onclick={() => (zoom = !zoom)}><Icon name="zoom" /> Zoom <span class="kbd">Z</span></button>
-    </div>
-    <div class="strip" role="listbox" aria-label="Filmstrip">
+    <div class="flex gap-2 overflow-x-auto pb-1" role="listbox" aria-label="Filmstrip" data-overscroll>
       {#each photos as p, n (p.id)}
-        <button class="thumb" role="option" aria-selected={n === i} onclick={() => (i = n)}>
-          <Badges photo={p} compact />
-          <div class="surround"><PhotoView photo={p} /></div>
-          <span class="small muted">{p.id}</span>
-        </button>
+        <PhotoTile photo={p} role="option" selected={n === i} onclick={() => (i = n)} class="w-44 flex-none" />
       {/each}
     </div>
   </div>
 {/if}
-
-<style>
-  .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; gap: 16px; flex-wrap: wrap; }
-  .counts, .tabs { display: flex; gap: 8px; }
-  .tabs [aria-selected='true'] { background: var(--rf-accent); color: var(--rf-on-accent); border-color: var(--rf-accent); }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
-  .tile { display: grid; gap: 8px; padding: 10px; cursor: pointer; }
-  .frame { padding: 8px; }
-  .row { display: flex; gap: 8px; align-items: center; }
-  .small { font-size: 12px; }
-  .actions { display: flex; gap: 8px; margin-top: 16px; justify-content: flex-end; }
-  .actions.center { justify-content: center; }
-  .empty { display: grid; justify-items: center; gap: 8px; padding: 40px; }
-  .stage { position: relative; height: 56vh; display: flex; padding: 48px; border-radius: 8px; }
-  .stage.zoom { padding: 0; }
-  .img { flex: 1; display: flex; min-height: 0; }
-  .reason { position: absolute; top: 12px; left: 12px; }
-  .meta { position: absolute; top: 12px; right: 12px; font-family: ui-monospace, monospace; font-size: 12px; }
-  .verdicts { display: flex; gap: 8px; margin-top: 10px; min-height: 30px; }
-  .strip { display: flex; gap: 8px; overflow-x: auto; margin-top: 16px; padding-bottom: 6px; }
-  .thumb { flex: 0 0 180px; display: grid; gap: 4px; padding: 6px; background: var(--rf-surface); border: 1px solid var(--rf-line); border-radius: 6px; cursor: pointer; text-align: left; }
-  .thumb[aria-selected='true'] { border: 2px solid var(--rf-text); }
-  .thumb .surround { padding: 4px; }
-</style>

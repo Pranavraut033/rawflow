@@ -1,65 +1,54 @@
 <script lang="ts">
   // The only destructive step (SPEC §3c). The shell never deletes: "Delete" only logs the plan id.
   import Icon from '$lib/Icon.svelte';
+  import { Button, Card, Dialog } from '$lib/ui';
   import { ui } from '$lib/app.svelte';
   import { gb } from '$lib/core';
   const plan = ui.shoot!.freePlan as Record<string, any>;
   let simulateVerified = $state(false); // fixture control, so the dialog can be reviewed
   const unverified = $derived(simulateVerified ? 0 : plan.unverified);
-  let dialog: HTMLDialogElement;
+  let open = $state(false);
   let backupRejects = $state<'yes' | 'no'>('yes');
   let result = $state('');
-  const close = () => dialog.close();
+  const remote = plan.only_copy_remotes[0];
   function confirmDelete() {
     console.info('free-card --apply', plan.plan_id, { backupRejects }); // ponytail: no sidecar yet
-    result = `Would run free-card --apply ${plan.plan_id} (shell only, nothing deleted).`;
-    dialog.close();
+    result = `Would run free-card --apply ${plan.plan_id}. This shell deletes nothing.`;
+    open = false;
   }
+  const row = 'flex items-center gap-2';
 </script>
 
-<section class="wrap">
-  <div class="panel">
-    <h1>Free SD card</h1>
-    <ul class="check">
-      <li class="success"><Icon name="check" /> Copied to this Mac and hash-checked on import</li>
-      <li class={unverified ? 'warning' : 'success'}><Icon name={unverified ? 'clock' : 'cloud-check'} />
-        {unverified ? `${unverified} photos not yet verified on ${plan.only_copy_remotes[0]}` : `All photos verified by hash on ${plan.only_copy_remotes[0]}`}</li>
+<div class="mx-auto grid max-w-3xl gap-4">
+  <Card title="Free SD card" subtitle="Removes only files that have a verified copy. The card is never formatted.">
+    <ul class="grid gap-2">
+      <li class={row}><span class="text-success"><Icon name="check" /></span>Copied to this Mac and hash-checked on import</li>
+      <li class={row}>
+        {#if unverified}<span class="text-warning"><Icon name="clock" /></span><span class="tabular-nums">{unverified} photos not yet verified on {remote}</span>
+        {:else}<span class="text-success"><Icon name="cloud-check" /></span>All photos verified by hash on {remote}{/if}
+      </li>
     </ul>
-    <button class="btn danger-outline" disabled={unverified > 0} onclick={() => dialog.showModal()}><Icon name="trash" /> Free SD card…</button>
-    {#if unverified}<p class="muted" id="why">Disabled: {plan.reasons[0]}. Only verified files can be removed from the card.</p>{/if}
-    {#if result}<p role="status" class="muted">{result}</p>{/if}
-    <label class="muted small fixture"><input type="checkbox" bind:checked={simulateVerified} /> Fixture: pretend every photo is verified</label>
-  </div>
-</section>
+    <div class="mt-4 flex items-center gap-3 border-t border-line pt-4">
+      <Button disabled={unverified > 0} aria-describedby={unverified ? 'why-disabled' : undefined} onclick={() => (open = true)}><Icon name="trash" /> Free SD card…</Button>
+      {#if unverified}<p id="why-disabled" class="text-muted">Waiting for backup: {plan.reasons[0]}.</p>{/if}
+    </div>
+    {#if result}<p role="status" class="text-muted mt-3">{result}</p>{/if}
+  </Card>
+  <label class="text-muted flex items-center gap-2 text-xs"><input type="checkbox" bind:checked={simulateVerified} /> Fixture: pretend every photo is verified</label>
+</div>
 
-<dialog bind:this={dialog} role="alertdialog" aria-labelledby="dt" aria-describedby="dd">
-  <h1 id="dt">Delete {plan.files} files ({gb(plan.bytes)}) from {plan.card}?</h1>
-  <div id="dd">
-    <p>Only files in plan <code>{plan.plan_id}</code> are removed, and each one has a verified copy. The card is not formatted.</p>
-    <fieldset>
-      <legend>Back up rejected photos before deleting? ({plan.rejects} rejected)</legend>
-      <label><input type="radio" bind:group={backupRejects} value="yes" /> Yes, back them up to <code>rejects/</code> first</label>
-      <label><input type="radio" bind:group={backupRejects} value="no" /> No, delete them</label>
-    </fieldset>
-    <p class="warning warn"><Icon name="warning" /> After this, {plan.only_copy_remotes[0]} will be the only full copy. <button class="link">Keep a local copy instead</button></p>
-  </div>
-  <div class="row">
+<Dialog bind:open alert title="Delete {plan.files} files ({gb(plan.bytes)}) from {plan.card}?">
+  <p>Only the files in plan <code class="font-mono text-xs">{plan.plan_id}</code> are removed, and each has a verified copy. The card is not formatted.</p>
+  <fieldset class="grid gap-2 rounded-md border border-line p-3">
+    <legend class="px-1 text-xs font-semibold">Back up the {plan.rejects} rejected photo first?</legend>
+    <label class={row}><input type="radio" class="accent-accent" bind:group={backupRejects} value="yes" /> Yes, back up to <code class="font-mono text-xs">rejects/</code> first</label>
+    <label class={row}><input type="radio" class="accent-accent" bind:group={backupRejects} value="no" /> No, delete them</label>
+  </fieldset>
+  <p class="text-warning flex flex-wrap items-center gap-2"><Icon name="warning" /> After this, {remote} holds the only full copy.
+    <Button size="sm" variant="ghost">Keep a local copy instead</Button></p>
+  {#snippet footer()}
     <!-- svelte-ignore a11y_autofocus -->
-    <button class="btn" autofocus onclick={close}>Cancel</button>
-    <button class="btn danger" onclick={confirmDelete}><Icon name="trash" /> Delete {plan.files} files</button>
-  </div>
-</dialog>
-
-<style>
-  .wrap { max-width: 760px; margin: 0 auto; }
-  .check { list-style: none; padding: 0; display: grid; gap: 8px; }
-  .check li { display: flex; gap: 8px; align-items: center; }
-  .danger-outline { color: var(--rf-danger); }
-  .small { font-size: 12px; } .fixture { display: flex; gap: 6px; margin-top: 24px; }
-  dialog { background: var(--rf-surface); color: var(--rf-text); border: 1px solid var(--rf-line); border-radius: 10px; padding: 24px; max-width: 560px; }
-  dialog::backdrop { background: rgb(0 0 0 / .6); }
-  fieldset { border: 1px solid var(--rf-line); border-radius: 6px; display: grid; gap: 6px; margin: 12px 0; }
-  .warn { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  .link { background: none; border: 0; color: var(--rf-text); text-decoration: underline; cursor: pointer; padding: 0; }
-  .row { display: flex; justify-content: space-between; margin-top: 16px; }
-</style>
+    <Button autofocus onclick={() => (open = false)}>Cancel</Button>
+    <Button variant="danger" onclick={confirmDelete}><Icon name="trash" /> Delete {plan.files} files</Button>
+  {/snippet}
+</Dialog>

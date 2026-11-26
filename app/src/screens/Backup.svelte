@@ -1,56 +1,54 @@
 <script lang="ts">
   import Icon from '$lib/Icon.svelte';
+  import { Badge, Button, Card, Progress } from '$lib/ui';
   import { ui } from '$lib/app.svelte';
   import { gb } from '$lib/core';
   const b = ui.shoot!.backupRun as Record<string, any>;
-  const rows = b.photos as { id: string; state: string; bytes: number }[];
+  const rows = b.photos as { id: string; state: 'verified' | 'running' | 'pending'; bytes: number }[];
   let target = $state<'gdrive' | 'rclone'>('gdrive');
   let localCopy = $state(false);
   const done = rows.filter((r) => r.state === 'verified');
   const total = rows.reduce((a, r) => a + r.bytes, 0);
   const doneBytes = done.reduce((a, r) => a + r.bytes, 0);
-  const S: Record<string, [string, string, string]> = {
-    verified: ['cloud-check', 'Backed up', 'info'], running: ['cloud-up', 'Backing up', 'info'], pending: ['clock', 'Waiting', 'muted'],
-  };
+  const S = {
+    verified: { icon: 'cloud-check', text: 'Backed up', tone: 'info' },
+    running: { icon: 'cloud-up', text: 'Backing up', tone: 'info' },
+    pending: { icon: 'clock', text: 'Waiting', tone: 'muted' },
+  } as const;
+  const opt = 'flex items-center gap-3 rounded-md border border-line bg-bg p-3 has-[:checked]:border-fg';
 </script>
 
-<section class="wrap">
-  <div class="panel">
-    <h1>Back up</h1>
-    <fieldset>
-      <legend class="muted">Where to</legend>
-      <label class="opt"><input type="radio" bind:group={target} value="gdrive" /> Google Drive <span class="chip">Recommended</span></label>
-      <label class="opt"><input type="radio" bind:group={target} value="rclone" /> My rclone remote</label>
+<div class="mx-auto grid max-w-3xl gap-4">
+  <Card title="Back up" subtitle="Copies every kept and rejected photo, then checks each copy's hash on the remote.">
+    <fieldset class="grid gap-2">
+      <legend class="sr-only">Destination</legend>
+      <label class={opt}><input type="radio" class="accent-accent" bind:group={target} value="gdrive" />
+        <span class="flex-1">Google Drive</span><Badge tone="info">Recommended</Badge></label>
+      <label class={opt}><input type="radio" class="accent-accent" bind:group={target} value="rclone" />
+        <span class="flex-1">My rclone remote</span></label>
     </fieldset>
-    <p>Destination: <code>{b.dest}</code></p>
-    <label class="opt"><input type="checkbox" bind:checked={localCopy} /> Also keep a local copy</label>
-  </div>
+    <dl class="mt-4 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2">
+      <dt class="text-muted">Destination</dt><dd class="selectable font-mono text-xs leading-5">{b.dest}</dd>
+    </dl>
+    <label class="mt-3 flex items-center gap-2"><input type="checkbox" class="accent-accent" bind:checked={localCopy} /> Also keep a local copy</label>
+  </Card>
 
-  <div class="panel">
-    <h2>{done.length}/{rows.length} photos · {gb(doneBytes)} of {gb(total)} · ~1 min left</h2>
-    <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax={rows.length} aria-valuenow={done.length}
-      aria-valuetext="{done.length} of {rows.length}, 0 failed"><div style:width="{(100 * done.length) / rows.length}%"></div></div>
-    <p class="muted small">A photo shows <Icon name="cloud-check" size={13} /> Backed up only after its {b.verify.toUpperCase()} hash on the remote matches the original.</p>
-    <ul class="files">
+  <Card>
+    <Progress done={done.length} total={rows.length} detail="{gb(doneBytes)} of {gb(total)} · ~1 min left" />
+    <p class="text-muted mt-2 flex items-center gap-1 text-xs">A photo shows <Icon name="cloud-check" size={12} /> Backed up only after its {b.verify.toUpperCase()} hash on the remote matches.</p>
+    <ul class="mt-3 max-h-72 divide-y divide-line overflow-auto border-y border-line" data-overscroll>
       {#each rows as r (r.id)}
-        {@const [icon, text, tone] = S[r.state]}
-        <li><span>{r.id}</span><span class="muted">{gb(r.bytes)}</span><span class="{tone} st"><Icon name={icon} size={14} /> {text}</span></li>
+        {@const s = S[r.state]}
+        <li class="grid grid-cols-[1fr_80px_140px] items-center py-1.5">
+          <span class="selectable font-mono text-xs">{r.id}</span>
+          <span class="text-muted text-xs tabular-nums">{gb(r.bytes)}</span>
+          <Badge tone={s.tone} icon={s.icon} class="justify-self-start">{s.text}</Badge>
+        </li>
       {/each}
     </ul>
-    <div class="actions">
-      <button class="btn">Cancel</button>
-      <button class="btn primary" onclick={() => (ui.step = 'Edit')}>Continue to Edit while this runs <Icon name="arrow" /></button>
+    <div class="mt-4 flex justify-between gap-2">
+      <Button>Cancel backup</Button>
+      <Button variant="primary" onclick={() => (ui.step = 'Edit')}>Continue to Edit while this runs <Icon name="arrow" /></Button>
     </div>
-  </div>
-</section>
-
-<style>
-  .wrap { max-width: 760px; margin: 0 auto; display: grid; gap: 16px; }
-  fieldset { border: 0; padding: 0; margin: 12px 0; display: grid; gap: 8px; }
-  .opt { display: flex; gap: 8px; align-items: center; }
-  .small { font-size: 12px; display: flex; gap: 4px; align-items: center; }
-  .files { list-style: none; padding: 0; margin: 12px 0; max-height: 300px; overflow: auto; border-top: 1px solid var(--rf-line); }
-  .files li { display: grid; grid-template-columns: 1fr 80px 140px; padding: 6px 0; border-bottom: 1px solid var(--rf-line); }
-  .st { display: flex; gap: 6px; align-items: center; }
-  .actions { display: flex; justify-content: flex-end; gap: 8px; }
-</style>
+  </Card>
+</div>

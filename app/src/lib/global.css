@@ -1,33 +1,60 @@
-/* Colours come only from --rf-* variables set by theme.ts. */
-* { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; }
-body {
-  background: var(--rf-bg); color: var(--rf-text);
-  font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif;
-  -webkit-font-smoothing: antialiased;
+/* Tailwind v4 entry. Colour values come only from design/themes.json via theme.ts (--rf-*);
+   @theme inline maps them to utilities, so a theme switch is a variable swap. */
+@import "tailwindcss";
+
+@theme inline {
+  --color-*: initial; /* no stock palette: every colour is a theme token */
+  --color-bg: var(--rf-bg);
+  --color-surface: var(--rf-surface);
+  --color-line: var(--rf-line);
+  --color-fg: var(--rf-text);
+  --color-muted: var(--rf-muted);
+  --color-surround: var(--rf-photo-surround);
+  --color-accent: var(--rf-accent);
+  --color-accent-fg: var(--rf-on-accent);
+  --color-info: var(--rf-info);
+  --color-warning: var(--rf-warning);
+  --color-danger: var(--rf-danger);
+  --color-danger-button: var(--rf-danger-button);
+  --color-danger-fg: var(--rf-on-danger);
+  --color-success: var(--rf-success);
+  --color-transparent: transparent;
+  --color-scrim: rgb(0 0 0 / 0.6); /* dialog backdrop, same in every theme */
 }
-button, input, select { font: inherit; color: inherit; }
-:focus-visible { outline: 2px solid var(--rf-text); outline-offset: 2px; }
-.muted { color: var(--rf-muted); }
-.panel { background: var(--rf-surface); border: 1px solid var(--rf-line); border-radius: 8px; padding: 16px; }
-.btn {
-  display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 6px 14px; cursor: pointer;
-  border-radius: 6px; border: 1px solid var(--rf-line); background: var(--rf-surface);
+
+@theme {
+  --font-sans: -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+  /* Five sizes only (desktop body 13px). */
+  --text-*: initial;
+  --text-xs: 12px; --text-xs--line-height: 16px;
+  --text-sm: 13px; --text-sm--line-height: 18px;
+  --text-base: 14px; --text-base--line-height: 20px;
+  --text-lg: 16px; --text-lg--line-height: 22px;
+  --text-xl: 20px; --text-xl--line-height: 26px;
+  /* One radius plus derived sizes. */
+  --radius-*: initial;
+  --radius-sm: 4px; --radius-md: 6px; --radius-lg: 10px; --radius-full: 9999px;
+  /* Two shadows: raised (popover/toast) and modal. */
+  --shadow-*: initial;
+  --shadow-raised: 0 4px 16px rgb(0 0 0 / 0.25);
+  --shadow-modal: 0 16px 48px rgb(0 0 0 / 0.45);
 }
-.btn:disabled { cursor: not-allowed; color: var(--rf-muted); }
-.btn.primary { background: var(--rf-accent); color: var(--rf-on-accent); border-color: var(--rf-accent); font-weight: 600; }
-.btn.primary:disabled { background: var(--rf-surface); color: var(--rf-muted); border-color: var(--rf-line); }
-.btn.danger { background: var(--rf-danger-button); color: var(--rf-on-danger); border-color: var(--rf-danger-button); font-weight: 600; }
-.chip {
-  display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px;
-  background: var(--rf-bg); border: 1px solid var(--rf-line); font-size: 13px;
+
+@layer base {
+  html, body { height: 100%; }
+  body {
+    @apply bg-bg text-fg font-sans text-sm antialiased;
+    overflow: hidden;                 /* desktop shell: only panes scroll */
+    cursor: default;                  /* arrow on controls, like native apps */
+    user-select: none;                /* chrome isn't selectable … */
+  }
+  input, textarea, code, .selectable { user-select: text; } /* … content is */
+  button, select, input, textarea { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--rf-text); outline-offset: 2px; }
+  [data-overscroll] { overscroll-behavior: none; }
 }
-.chip[aria-pressed="true"] { background: var(--rf-accent); color: var(--rf-on-accent); border-color: var(--rf-accent); }
-.warning { color: var(--rf-warning); } .danger { color: var(--rf-danger); } .success { color: var(--rf-success); } .info { color: var(--rf-info); }
-.surround { background: var(--rf-photo-surround); }
-h1 { font-size: 20px; margin: 0 0 4px; font-weight: 600; }
-h2 { font-size: 15px; margin: 0 0 8px; font-weight: 600; }
-.kbd { font-size: 12px; color: var(--rf-muted); }
-.progress { height: 8px; border-radius: 4px; background: var(--rf-bg); border: 1px solid var(--rf-line); overflow: hidden; }
-.progress > div { height: 100%; background: var(--rf-accent); }
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}
