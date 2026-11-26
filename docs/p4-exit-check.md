@@ -1,0 +1,93 @@
+# P4 exit check: cull + backup + free card
+
+Status: **the exit criterion's tests pass. Waiting on the owner for two measurements:** the cull review result, and a real backup to one of the owner's remotes (both in §4).
+
+**Exit criterion (SPEC §5):** tests against rclone `local` and a crypt remote show that:
+- free-card never deletes an unverified file;
+- a plan refuses after a change;
+- an interrupted backup resumes.
+
+## 1. Exit tests: `crates/core/tests/backup.rs` (passing)
+
+**Setup:**
+- It runs offline with rclone 1.73.1.
+- `RCLONE_CONFIG` points at an empty temp file, and the remotes come only from `RCLONE_CONFIG_*` env vars, so the owner's real remotes can't be reached.
+- The card is a fake one in a temp dir.
+
+| Check | Result |
+|---|---|
+| Plan before any backup | 0 files |
+| Backup to a **crypt** remote (`cryptcheck`), with rejects and videos | 7/7 verified |
+| **Hashless trap:** plain `rclone check` against crypt | 0 verified. rclone itself exits 0 there ("hashes could not be checked") |
+| **Interrupted backup:** a wrapper cuts `rclone copy` after ~250 KB, then a normal re-run | 1st run: some files verified, the rest failed. 2nd run: skips what was verified, finishes the rest; 4/4 |
+| **Unverified file:** a photo imported after the backups | Not in the plan; still on the card after apply |
+| **RAW+JPG pair**, only the ARW backed up | Neither file planned ("partner can't be freed yet") |
+| **Change after plan:** one byte flipped on the card, same size and mtime | `apply` refuses, nothing deleted |
+| **Change after plan:** remote copy corrupted | `apply` refuses ("no longer verifies"), nothing deleted |
+| Everything intact | Deletes exactly the 7 planned files. The unverified ARW and an unknown `NOTES.TXT` stay. |
+| Same plan applied twice | Refused |
+
+**CLI checks** (fake card in the scratchpad):
+- `free-card --apply` with no terminal → exit 4, nothing deleted.
+- `config set free_card.allow_noninteractive true` with no terminal → exit 4.
+- Under `expect`, a wrong answer deletes nothing, and typing `yes` deletes the 4 planned files.
+
+**Never run against the real card.** The 259-photo index points at scratchpad copies, not `/Volumes/…`.
+
+## 2. Cull suggestions on the 259-photo shoot (measured 2026-11-26)
+
+**Speed:**
+- `cull suggest` takes **38.6 s for 259 photos** with 4 workers on the owner's Mac, including faces, eyes and animals.
+- A half-size raw decode takes 214 ms per photo.
+
+**Result:**
+- **Tags:**
+  - `ok` 197
+  - `best_of_burst` 33
+  - `softer` 14
+  - `blurry` 10
+  - `eyes_closed` 5
+- **In total, 29 photos are suggested as rejects:**
+  - DSC01411, 01413, 01419, 01421, 01431, 01475, 01484, 01493
+  - DSC01504, 01511, 01512, 01517, 01529, 01533, 01539, 01591
+  - DSC01596, 01597, 01605, 01606, 01615, 01630, 01633, 01637
+  - DSC01643, 01648, 01653, 01654, 01674
+- **What each photo's score was based on:**
+  - focus point: 125
+  - faces: 72
+  - whole image: 60
+  - animals: 2
+- 77 photos have a counted face.
+
+### Findings that changed the design
+
+- **Real bursts are rare on this shoot.** Sony `SequenceNumber` shows only 7 two-frame bursts. Most "takes" are single shots of the same scene 2–10 s apart. Groups are therefore "similar frames": consecutive frames ≤ 10 s apart.
+- **Mean thumbnail difference failed.**
+  - Blue-sky frames of *different* kites scored 0.058–0.069, as "similar" as true repeats (0.06–0.08).
+  - Normalised correlation of 32×32 grey thumbnails separates them: true repeats scored ≥ 0.74 (one moved kite scored 0.20), and different kites ≤ 0.21. The threshold is 0.7, giving 33 groups covering 82 frames.
+- **Raw high-frequency energy ÷ contrast depended on content.**
+  - Sharp smooth skin scored 0.07, and noisy dark foliage scored 1.5.
+  - It was replaced by an edge ratio: on the strongest 5% of edges, the peak fine gradient over the gradient after a 5×5 blur. A synthetic crisp step gives 2.5; a slightly blurred one gives 1.4.
+  - On real crops, out-of-focus areas score 1.3–1.5, and sharp faces 1.8–2.0.
+  - Some content dependence remains (fine foliage and water score high). So comparing within a group is the main signal, and the absolute floor is set low:
+    - 1.5 for the focus point or whole image;
+    - 1.3 for faces, about the bottom 10% of face scores.
+- **Minimum face size:** §3e's starting value of 1.5% of the frame dropped two-person portraits, where each face was 0.9% (DSC01539). It's now 0.4%.
+- **Detectors:**
+  - **YuNet:** matches OpenCV's own `FaceDetectorYN` on the large faces (boxes within a few px). We run it at 640 px, so faces below the size threshold are missed, which is intended.
+  - **Face Mesh eye aspect ratio:** 0.018 for closed eyes and 0.41 for open ones (DSC01539, checked by eye). Closed is anything under 0.15.
+  - **YOLOX:** the planned `int8bq` file fails in the ONNX Runtime that ort ships ("block_size must be 0"), and CoreML (ort's macOS default) can't run the int8 files. So we switched to the plain **int8** file (9.08 MB, BLAKE3 `54e6aa6c…`) on CPU. Its person boxes match the fp32 model's.
+
+## 3. Licences (primary sources, 2026-11-26)
+
+See `docs/p4-plan.md` §2 and `crates/core/models/NOTICE.md`:
+- YuNet: MIT
+- MediaPipe Face Mesh V2: Apache-2.0, converted with `scripts/convert-facemesh.py`
+- YOLOX: Apache-2.0
+
+## 4. Still open (owner)
+
+1. **Cull review:** `out/p4/cull-review.html` (local only). Mark ✗ on every frame you'd delete for being soft or blinking, then paste "Copy result". I'll record precision and recall here and tune `cull::Tuning`.
+2. **Real backup timing:** needs your choice of remote and folder. It uploads about 10.4 GB (an estimate) of your photos.
+3. **Free-card on the real card:** your step, after 1–2.
+4. **Still open from P3:** the % accepted on the subject-lift review.

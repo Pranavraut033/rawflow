@@ -168,6 +168,26 @@ fn backup_and_free_card_exit_criterion() {
         .iter()
         .any(|s| s.card_path.ends_with("DSC00004.ARW")));
 
+    // A RAW+JPG pair goes together: only the ARW of DSC00005 is (said to be) backed up.
+    write_rand(&dcim.join("DSC00005.ARW"), 200_000, 50);
+    write_rand(&dcim.join("DSC00005.JPG"), 80_000, 51);
+    shoot::import(&card, "t").unwrap();
+    let arw5 = dcim.join("DSC00005.ARW").display().to_string();
+    ix.set_backup(
+        &arw5,
+        "tcrypt:",
+        "tcrypt:t/DSC00005.ARW",
+        "verified",
+        Some("test"),
+    )
+    .unwrap();
+    let p5 = freecard::plan(&ix, "t", false).unwrap();
+    assert!(!p5.files.iter().any(|f| f.card_path.contains("DSC00005")));
+    assert!(p5
+        .skipped
+        .iter()
+        .any(|s| s.card_path == arw5 && s.why.contains("partner")));
+
     // 5. Change after plan → refused, nothing deleted.
     let jpg1 = dcim.join("DSC00001.JPG");
     flip_byte(&jpg1);

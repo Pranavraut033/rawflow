@@ -164,6 +164,80 @@ Writes a local, offline page with every photo's current look, its reason and a �
 
 `look auto` also stores the exposure target and `auto_wb` (`off`/`assist`/`full`) per photo.
 
-## Not done yet
+## P4 additions
 
-`cull`, `look auto`, `backup` and `free-card` come in later phases.
+### `rawflow cull set <id>… keep|reject|clear`
+
+Sets the keep/reject flag; only you set it. `export` skips rejects (it reports `skipped_rejects`), and `status --json` shows `cull` and `suggestion` per photo.
+
+### `rawflow cull suggest [id…] [--jobs 4]`
+
+Stores a suggestion per photo. It never changes a flag. Each suggestion has a `tag`, a `reason` and the faces it counted:
+
+| Tag | Meaning |
+|---|---|
+| `best_of_burst` | Sharpest of a group of similar frames. |
+| `softer` | At least 20% softer than the best frame of its group. |
+| `blurry` | A single frame below an absolute floor. |
+| `eyes_closed` | A main face has closed eyes. |
+| `ok` | Nothing to flag. |
+
+**Groups of similar frames:** consecutive frames at most 10 s apart whose 32×32 preview thumbnails correlate ≥ 0.7.
+
+**Sharpness score:** on the strongest edges of a region, the peak fine gradient divided by the gradient after a 5×5 blur, measured on a half-size grey image made from the raw mosaic. The region is:
+1. the eye band of the main faces;
+2. otherwise the head of the largest animal;
+3. otherwise the Sony focus point;
+4. otherwise the whole image.
+
+**Detectors:**
+- Faces: YuNet, bundled.
+- Eyes and blinks: MediaPipe Face Mesh, bundled, using the eye aspect ratio.
+- Animals: YOLOX, only after `models fetch animals`.
+
+The thresholds are in `cull::Tuning` and are listed in the JSON output.
+
+### `rawflow review --cull --out page.html`
+
+A review page of the camera previews at full preview size, with ✓ Keep / ✗ Reject toggles. It doesn't show the suggestions, so they don't sway you. Paste "Copy result" back to measure how well the suggestions match.
+
+### `rawflow backup (--remote R | --local DIR) [--rejects] [--videos]`
+
+- **Copies:** each photo's ARW and its camera JPG, from the cache.
+- **Layout:** `<R>/<shoot>/`, with `rejects/` and `videos/` folders. Videos are read straight from the card.
+- **Hash check before upload:** every cache copy is re-hashed against the import BLAKE3 first.
+- **Verification on a remote, per file:**
+  - `rclone check` when the remote has a hash type in common with the files;
+  - `rclone cryptcheck` when it has none, e.g. crypt;
+  - a whole batch fails if rclone says any hash "could not be checked".
+- **`--local`:** copies, then re-hashes with BLAKE3.
+- **Re-runs:** do only what's left.
+- **Exit codes:** 3 if any file failed.
+- **rclone:** `rclone` on PATH, or `RAWFLOW_RCLONE`.
+
+### `rawflow free-card --plan [--rejects-without-backup]` / `--apply <plan-id>`
+
+**`--plan`** lists the card files that have a verified copy and still match import. It writes `<data dir>/plans/<id>.json`.
+- A RAW+JPG pair is listed both or neither.
+- Rejects are listed only if they were backed up, unless you pass `--rejects-without-backup`.
+
+**`--apply`** works in this order:
+1. Re-hashes every card file with BLAKE3.
+2. Re-verifies every copy against the card file.
+3. Refuses with exit 4 on any change; nothing is deleted.
+4. Asks you to type `yes`. Without a terminal it exits 4.
+5. Deletes exactly the plan's files and logs them to `plans/<id>.result.json`.
+
+It warns once per remote when that remote would be the only copy. There is no force option.
+
+### `rawflow config get|set free_card.allow_noninteractive true|false`
+
+The only setting so far. Turning it on lets scripts apply a plan without a prompt, so it needs a person at a terminal to type `allow`. Turning it off always works.
+
+### `rawflow models fetch animals`
+
+| Name | Model | Size | Licence | Used for |
+|---|---|---|---|---|
+| `animals` | YOLOX-S int8 (opencv_zoo) | 9.1 MB | Apache-2.0 | animal sharpness in `cull suggest` |
+
+The face and eye models are compiled into the binary (0.2 MB + 4.9 MB). See `crates/core/models/NOTICE.md`.
