@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>rawflow review · {{SHOOT}}</title>
+<style>
+body{margin:0;background:#2b2b2b;color:#eee;font:14px/1.4 system-ui,sans-serif}
+header{position:sticky;top:0;background:#1d1d1d;padding:12px 16px;display:flex;flex-wrap:wrap;gap:12px;align-items:center;z-index:1}
+#pct{font-size:20px;font-weight:600}
+main{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:16px;padding:16px}
+figure{margin:0;background:#222;border:2px solid #3a3a3a;border-radius:8px;overflow:hidden}
+figure.bad{border-color:#e5534b}
+img{width:100%;display:block;background:#333}
+figcaption{padding:8px} figcaption span{color:#bbb}
+.v{display:flex;gap:8px;padding:0 8px 8px}
+button{flex:1;min-height:44px;border-radius:6px;border:1px solid #555;background:#333;color:#eee;font:inherit;cursor:pointer}
+.ok.on{background:#2e6b3a;border-color:#4caf50}
+.no.on{background:#7a2a26;border-color:#e5534b}
+</style>
+</head>
+<body>
+<header>
+<span id="pct" aria-live="polite"></span>
+<span>Mark ✗ on any photo you would want to fix by hand. Everything stays on this computer.</span>
+<button id="copy" style="flex:0 0 auto;padding:0 14px">Copy result</button>
+</header>
+<main>
+{{CARDS}}
+</main>
+<script>
+const key = 'rawflow-review-{{SHOOT}}';
+let st = {};
+try { st = JSON.parse(localStorage.getItem(key) || '{}'); } catch (e) {}
+const figs = [...document.querySelectorAll('figure')];
+function paint() {
+  let bad = 0;
+  figs.forEach(f => {
+    const b = !!st[f.dataset.id]; bad += b;
+    f.classList.toggle('bad', b);
+    const [o, n] = f.querySelectorAll('button');
+    o.classList.toggle('on', !b); n.classList.toggle('on', b);
+    o.setAttribute('aria-pressed', !b); n.setAttribute('aria-pressed', b);
+  });
+  const ok = figs.length - bad;
+  document.getElementById('pct').textContent = `${ok}/${figs.length} accepted (${(100 * ok / figs.length).toFixed(1)}%)`;
+  try { localStorage.setItem(key, JSON.stringify(st)); } catch (e) {}
+}
+figs.forEach(f => {
+  const [o, n] = f.querySelectorAll('button');
+  o.onclick = () => { delete st[f.dataset.id]; paint(); };
+  n.onclick = () => { st[f.dataset.id] = 1; paint(); };
+});
+document.getElementById('copy').onclick = () => {
+  const bad = figs.filter(f => st[f.dataset.id]).map(f => f.dataset.id);
+  const txt = JSON.stringify({ shoot: '{{SHOOT}}', total: figs.length, accepted: figs.length - bad.length, rejected: bad });
+  navigator.clipboard.writeText(txt).then(() => alert('Copied. Paste it back to Claude.'), () => prompt('Copy this:', txt));
+};
+paint();
+</script>
+</body>
+</html>

@@ -12,7 +12,7 @@
     { "if": { "scene": ["forest"] }, "preset": "cool-negative", "strength": 0.6, "why": "{scene}" },
     { "if": { "scene": ["people"] }, "preset": "warm-negative-400", "strength": 0.6, "why": "{scene}" },
     { "if": { "scene": ["street", "crowd"] }, "preset": "muted-slide", "strength": 0.7, "why": "{scene}" },
-    { "if": { "scene": ["indoor"] }, "preset": "true-natural", "strength": 1.0, "auto_wb": "full", "why": "{scene}, white balance corrected" },
+    { "if": { "scene": ["indoor"] }, "preset": "true-natural", "strength": 1.0, "auto_wb": "assist", "why": "{scene}, white balance checked" },
     { "if": { "scene": ["food", "flowers"] }, "preset": "clean-bright", "strength": 0.7, "why": "{scene}" },
     { "preset": "true-natural", "strength": 1.0, "why": "{scene}" }
   ],

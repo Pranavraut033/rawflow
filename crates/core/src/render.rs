@@ -216,7 +216,7 @@ fn desaturate_highlights(p: [f32; 3]) -> [f32; 3] {
 /// Grey-edge white-balance estimate (van de Weijer et al. 2007): the average edge difference
 /// should be neutral. Returns per-channel gains (luminance-preserving) or None.
 /// `Assist`: apply half the correction, only when it is mild (≤ 15% per channel).
-/// `Full`: apply it, limited to ±40%. `Off`: as shot.
+/// `Full`: apply it, limited to about ±20%. `Off`: as shot.
 fn wb_assist(px: &[[f32; 3]], mode: crate::look::AutoWb) -> Option<[f32; 3]> {
     use crate::look::AutoWb;
     if mode == AutoWb::Off || px.len() < 64 {
@@ -248,7 +248,7 @@ fn wb_assist(px: &[[f32; 3]], mode: crate::look::AutoWb) -> Option<[f32; 3]> {
     match mode {
         AutoWb::Assist if dev <= 0.15 => Some(g.map(|x| x.sqrt())), // half the correction, in log terms
         AutoWb::Assist => None,
-        _ => Some(g.map(|x| x.clamp(0.6, 1.4))),
+        _ => Some(g.map(|x| x.clamp(0.8, 1.25))), // ±40% turned a teal-walled room cyan (DSC01406)
     }
 }
 

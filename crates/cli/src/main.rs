@@ -74,6 +74,17 @@ enum Cmd {
         #[command(subcommand)]
         cmd: PresetsCmd,
     },
+    /// Write a local, offline review page (photo + look + reason + ✓/✗) to judge auto looks.
+    Review {
+        /// HTML file to write; images go to `<name>_files/` next to it.
+        #[arg(long)]
+        out: PathBuf,
+        /// Longest edge of each review image.
+        #[arg(long, default_value_t = 1024)]
+        size: u32,
+        #[arg(long, default_value_t = 3)]
+        jobs: usize,
+    },
     /// Optional models (scene detection).
     Models {
         #[command(subcommand)]
@@ -224,6 +235,7 @@ fn command_name(c: &Cmd) -> &'static str {
         Cmd::Models {
             cmd: ModelsCmd::Status,
         } => "models status",
+        Cmd::Review { .. } => "review",
         Cmd::Presets {
             cmd: PresetsCmd::List,
         } => "presets list",
@@ -355,6 +367,7 @@ fn run(cli: &Cli) -> Result<(u8, Value), Fail> {
                 },
         } => look_auto(cli, ids, *no_clip, *force),
         Cmd::Models { cmd } => models(cli, cmd),
+        Cmd::Review { out, size, jobs } => review(cli, out, *size, (*jobs).max(1)),
         Cmd::Look {
             cmd: LookCmd::Set { args, strength },
         } => {
@@ -539,7 +552,8 @@ fn look_auto(cli: &Cli, ids: &[String], no_clip: bool, force: bool) -> Result<(u
         Some(rawflow_core::scene::SceneModel::load().map_err(err(1))?)
     };
     #[cfg(not(feature = "clip"))]
-    let mut model: Option<()> = None;
+    let model: Option<()> = None;
+    let _ = no_clip;
     let clip_on = model.is_some();
     let t = Instant::now();
     let (mut out, mut failed, mut skipped) = (Vec::new(), Vec::new(), 0u32);
@@ -751,6 +765,84 @@ fn civil_date(z: i64) -> String {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
     format!("{y:04}-{m:02}-{d:02}")
+}
+
+fn html_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// Render every photo's current look at `size` and write a self-contained review page.
+/// The page and images stay on this machine (they are the owner's photos).
+fn review(cli: &Cli, out: &std::path::Path, size: u32, jobs: usize) -> Result<(u8, Value), Fail> {
+    let (name, ix) = shoot::open_shoot(cli.shoot.as_deref()).map_err(err(2))?;
+    let photos = ix.all().map_err(err(1))?;
+    let stem = out
+        .file_stem()
+        .ok_or((2, "--out needs a file name".to_string()))?
+        .to_string_lossy()
+        .into_owned();
+    let dir_name = format!("{stem}_files");
+    let dir = out.with_file_name(&dir_name);
+    std::fs::create_dir_all(&dir).map_err(err(1))?;
+    let looks = presets::load_all();
+    let t = Instant::now();
+    let queue = std::sync::Mutex::new(photos.iter());
+    let failed = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|s| {
+        for _ in 0..jobs {
+            let (queue, looks, dir, failed) = (&queue, &looks, &dir, &failed);
+            s.spawn(move || loop {
+                let Some(p) = queue.lock().unwrap().next() else {
+                    break;
+                };
+                let pid = p.preset.split('@').next().unwrap_or_default();
+                let r = EditDoc::from_json(&p.edit_json).and_then(|e| {
+                    let look = looks.get(pid).ok_or(format!("preset {pid} not found"))?;
+                    render::render(
+                        p.cache_path.as_ref(),
+                        look,
+                        &e,
+                        &dir.join(format!("{}.jpg", p.id)),
+                        Some(size),
+                        seed(&p.blake3),
+                    )
+                    .map_err(|e| e.to_string())
+                });
+                if let Err(e) = r {
+                    failed
+                        .lock()
+                        .unwrap()
+                        .push(json!({ "id": p.id, "error": e }));
+                }
+            });
+        }
+    });
+    let mut cards = String::new();
+    for p in &photos {
+        let preset = p.preset.split('@').next().unwrap_or_default();
+        cards += &format!(
+            "<figure data-id=\"{id}\"><img loading=\"lazy\" src=\"{dir}/{id}.jpg\" alt=\"{id}\"><figcaption><b>{id}</b> · {preset}<br><span>{reason}</span></figcaption>\
+             <div class=\"v\"><button class=\"ok on\" aria-pressed=\"true\">✓ Good as is</button><button class=\"no\" aria-pressed=\"false\">✗ Needs a fix</button></div></figure>\n",
+            id = html_escape(&p.id),
+            dir = html_escape(&dir_name),
+            preset = html_escape(preset),
+            reason = html_escape(p.reason.as_deref().unwrap_or("(no reason: run look auto)")),
+        );
+    }
+    let html = include_str!("review.html")
+        .replace("{{SHOOT}}", &html_escape(&name))
+        .replace("{{CARDS}}", &cards);
+    std::fs::write(out, html).map_err(err(1))?;
+    let failed = failed.into_inner().unwrap();
+    let code = if failed.is_empty() { 0 } else { 3 };
+    Ok((
+        code,
+        json!({ "shoot": name, "out": out, "images": dir, "photos": photos.len(), "failed": failed,
+                      "seconds": round2(t.elapsed().as_secs_f64()) }),
+    ))
 }
 
 #[cfg(test)]
