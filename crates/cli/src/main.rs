@@ -1308,7 +1308,8 @@ fn free_card(
     }
     let id = apply.unwrap();
     let p = freecard::load(id).map_err(err(2))?;
-    let problems = freecard::precheck(&p).map_err(err(1))?;
+    let (_, ix) = shoot::open_shoot(Some(&p.shoot)).map_err(err(2))?;
+    let problems = freecard::precheck(&ix, &p).map_err(err(1))?;
     if !problems.is_empty() {
         return Ok((
             4,
@@ -1374,7 +1375,7 @@ fn free_card(
         ));
     }
     save_config(&c)?;
-    match freecard::apply(&p).map_err(err(1))? {
+    match freecard::apply(&ix, &p).map_err(err(1))? {
         Err(problems) => Ok((
             4,
             json!({ "plan_id": id, "error": "something changed since the plan; nothing was deleted", "problems": problems }),

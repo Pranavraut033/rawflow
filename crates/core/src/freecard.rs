@@ -37,6 +37,8 @@ pub struct Plan {
     pub shoot: String,
     pub files: Vec<PlanFile>,
     pub bytes: u64,
+    /// Recorded so `apply` can re-derive the plan from the index.
+    pub rejects_without_backup: bool,
     pub skipped: Vec<Skip>,
 }
 
@@ -52,6 +54,21 @@ pub fn plans_dir() -> PathBuf {
 
 /// List what may be deleted now. Writes the plan to `plans/<id>.json`.
 pub fn plan(ix: &Index, shoot: &str, rejects_without_backup: bool) -> Result<Plan, Error> {
+    let p = derive(ix, shoot, rejects_without_backup)?;
+    std::fs::create_dir_all(plans_dir())?;
+    std::fs::write(
+        plans_dir().join(format!("{}.json", p.id)),
+        serde_json::to_string_pretty(&p)?,
+    )?;
+    Ok(p)
+}
+
+fn plan_id(files: &[PlanFile]) -> Result<String, Error> {
+    Ok(blake3::hash(serde_json::to_string(files)?.as_bytes()).to_hex()[..16].to_string())
+}
+
+/// The plan the index gives right now (nothing written).
+fn derive(ix: &Index, shoot: &str, rejects_without_backup: bool) -> Result<Plan, Error> {
     let mut copies: BTreeMap<String, Vec<Copy>> = BTreeMap::new();
     for b in ix.backups()? {
         if b.state == "verified" {
@@ -96,21 +113,15 @@ pub fn plan(ix: &Index, shoot: &str, rejects_without_backup: bool) -> Result<Pla
     }));
     let files = keep;
     let bytes = files.iter().map(|f| f.size).sum();
-    let id = blake3::hash(serde_json::to_string(&files)?.as_bytes()).to_hex()[..16].to_string();
-    let p = Plan {
+    Ok(Plan {
         schema: 1,
-        id,
+        id: plan_id(&files)?,
         shoot: shoot.into(),
         files,
         bytes,
+        rejects_without_backup,
         skipped,
-    };
-    std::fs::create_dir_all(plans_dir())?;
-    std::fs::write(
-        plans_dir().join(format!("{}.json", p.id)),
-        serde_json::to_string_pretty(&p)?,
-    )?;
-    Ok(p)
+    })
 }
 
 fn eligible(
@@ -148,15 +159,36 @@ pub fn load(id: &str) -> Result<Plan, Error> {
     let plan: Plan = serde_json::from_str(
         &std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?,
     )?;
-    if plan.id != id {
-        return Err("plan file does not match its id".into());
+    if plan.id != id || plan_id(&plan.files)? != id {
+        return Err("plan file was changed after it was written".into());
     }
     Ok(plan)
 }
 
 /// Everything that must still hold before deleting. Empty = safe to delete.
-/// Re-hashes every card file and re-verifies every copy against the card file itself.
-pub fn precheck(plan: &Plan) -> Result<Vec<Skip>, Error> {
+/// The index must give the very same plan (a reject set back to keep, a new cull flag or a
+/// lost backup all refuse); then every card file is re-hashed and every copy re-verified
+/// against the card file itself.
+pub fn precheck(ix: &Index, plan: &Plan) -> Result<Vec<Skip>, Error> {
+    let now = derive(ix, &plan.shoot, plan.rejects_without_backup)?;
+    if now.id != plan.id {
+        let was: BTreeSet<&str> = plan.files.iter().map(|f| f.card_path.as_str()).collect();
+        let is: BTreeSet<&str> = now.files.iter().map(|f| f.card_path.as_str()).collect();
+        let mut problems: Vec<Skip> = was
+            .symmetric_difference(&is)
+            .map(|p| Skip {
+                card_path: p.to_string(),
+                why: "the index changed since the plan (flag, backup or import)".into(),
+            })
+            .collect();
+        if problems.is_empty() {
+            problems.push(Skip {
+                card_path: String::new(),
+                why: "the index changed since the plan (copies or hashes)".into(),
+            });
+        }
+        return Ok(problems);
+    }
     let mut problems = Vec::new();
     for f in &plan.files {
         let p = Path::new(&f.card_path);
@@ -255,8 +287,8 @@ pub struct Outcome {
 
 /// Delete exactly the plan's files. Call only after `precheck` returned nothing and a human
 /// confirmed; this re-runs `precheck` itself anyway and refuses on any problem.
-pub fn apply(plan: &Plan) -> Result<Result<Outcome, Vec<Skip>>, Error> {
-    let problems = precheck(plan)?;
+pub fn apply(ix: &Index, plan: &Plan) -> Result<Result<Outcome, Vec<Skip>>, Error> {
+    let problems = precheck(ix, plan)?;
     if !problems.is_empty() {
         return Ok(Err(problems));
     }

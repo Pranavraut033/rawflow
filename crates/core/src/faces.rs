@@ -6,6 +6,8 @@
 //!
 //! Licences and sources: crates/core/models/NOTICE.md.
 
+#![cfg_attr(not(feature = "clip"), allow(dead_code))] // detectors need ONNX Runtime
+
 use std::path::PathBuf;
 
 pub const YOLOX_ID: &str = "yolox-s-2022nov-int8";

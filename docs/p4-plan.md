@@ -1,6 +1,6 @@
 # P4 plan: cull + backup + free card (CLI)
 
-Status: **proposal, waiting for the owner's OK.** The scope is SPEC §5 P4, with §3c (free-card rule) and §3e (subject sharpness and blinks).
+Status: **approved by the owner on 2026-11-26 and built.** Results are in `docs/p4-exit-check.md`, and changes made during the build are listed at the end. The scope is SPEC §5 P4, with §3c (free-card rule) and §3e (subject sharpness and blinks).
 
 **Exit criterion (SPEC §5):** tests against rclone `local` and a crypt remote show that:
 - free-card never deletes an unverified file;
@@ -179,3 +179,16 @@ One more check by hand: a real backup of the 259-photo shoot to one of your remo
   - The 6 GB temp copies stay until the P3 review and the P4 tuning are done.
   - Half-size crops are not kept.
   - The models add about 15 MB.
+
+## 9. Changed during the build (measured on the 259-photo shoot)
+
+| Planned | Built | Why |
+|---|---|---|
+| YOLOX `int8bq`, 9.7 MB | YOLOX **`int8`**, 9.08 MB, run on CPU | `int8bq` fails in the ONNX Runtime ort ships ("block_size must be 0"). CoreML (ort's macOS default) can't run either int8 file. Same licence, same source, same commit. |
+| Face Mesh ONNX "~2.5 MB" | 4.92 MB | Measured after conversion (float16 → float32). |
+| Bursts: < 1.5 s apart, 16×16 mean thumbnail difference | ≤ 10 s apart, 32×32 thumbnail **correlation** ≥ 0.7 | Only 7 real bursts on this shoot. Mean difference called different sky shots "the same". |
+| Faces under ~1.5% of the frame ignored | under **0.4%** | 1.5% dropped clear two-person portraits (0.9% per face). |
+| High-frequency energy ÷ contrast | **Edge ratio**: peak fine gradient ÷ gradient after a 5×5 blur, on the strongest edges | The first metric ranked sharp skin below noisy foliage. |
+| Half-size decode | Half-size grey from the raw mosaic (2×2 sums) | Same resolution, no demosaic needed; 214 ms per photo. |
+| Animals scored whenever found | Only an animal at the camera's focus point | Animal-shaped kites and inflatables at the kite festival. |
+| `--apply`: re-hash + re-verify | Also rebuilds the plan from the index and refuses unless it is identical; a hand-edited plan file is rejected | Found in review: a reject set back to keep after a `--rejects-without-backup` plan would otherwise have been deleted. |

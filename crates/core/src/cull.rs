@@ -366,9 +366,9 @@ pub struct Tuning {
     /// Bursts: max seconds between frames and min thumbnail correlation.
     pub burst_gap_s: i64,
     pub burst_corr: f32,
-    /// "Softer than best of burst" from this fraction down.
+    /// "Softer than best of burst": this much less detail (score − 1) than the best frame.
     pub softer: f32,
-    /// A face this much softer than the photo's sharpest counted face is listed as soft.
+    /// A face with less than this fraction of the sharpest face's detail is listed as soft.
     pub face_soft: f32,
     /// Eye aspect ratio below this = eyes closed.
     pub ear_closed: f32,
@@ -383,8 +383,8 @@ impl Default for Tuning {
             min_face_area: 0.004,
             burst_gap_s: 10,
             burst_corr: 0.7,
-            softer: 0.2,
-            face_soft: 0.6,
+            softer: 0.35,
+            face_soft: 0.5,
             ear_closed: 0.15,
             blurry_subject: 1.3,
             blurry_whole: 1.5,
@@ -462,14 +462,7 @@ pub fn measure(
             soft: false,
         });
     }
-    let best = m
-        .faces
-        .iter()
-        .filter_map(|f| f.sharpness)
-        .fold(0.0, f32::max);
-    for f in &mut m.faces {
-        f.soft = f.sharpness.is_some_and(|s| s < t.face_soft * best);
-    }
+    mark_soft_faces(&mut m.faces, t);
     m.subject = m
         .faces
         .iter()
@@ -481,7 +474,13 @@ pub fn measure(
     } else if det.has_animals() {
         let animals = det.animals(&img)?;
         m.animals = animals.len();
-        if let Some(a) = animals.iter().max_by(|a, b| {
+        // Only an animal the camera focused on: a kite festival is full of animal-shaped
+        // inflatables (DSC01484, DSC01501), which are smooth and would read as "blurry".
+        let on_focus = |b: &[f32; 4]| {
+            raw.focus
+                .is_none_or(|(x, y)| x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3])
+        };
+        if let Some(a) = animals.iter().filter(|a| on_focus(&a.bbox)).max_by(|a, b| {
             let ar = |b: &[f32; 4]| (b[2] - b[0]) * (b[3] - b[1]);
             ar(&a.bbox).total_cmp(&ar(&b.bbox))
         }) {
@@ -494,6 +493,23 @@ pub fn measure(
 }
 
 type Score = fn(&Measure) -> Option<f32>;
+
+/// The edge-ratio score has a floor near 1.0 (no detail); compare the detail above it.
+fn detail(score: f32) -> f32 {
+    (score - 1.0).max(0.0)
+}
+
+/// A counted face is soft when its detail is below `face_soft` × the photo's sharpest face.
+pub fn mark_soft_faces(faces: &mut [FaceNote], t: &Tuning) {
+    let best = faces
+        .iter()
+        .filter_map(|f| f.sharpness)
+        .map(detail)
+        .fold(0.0, f32::max);
+    for f in faces {
+        f.soft = f.sharpness.is_some_and(|s| detail(s) < t.face_soft * best);
+    }
+}
 
 /// Group into bursts and turn measurements into suggestions (input in shooting order).
 pub fn decide(ms: &[Measure], t: &Tuning) -> Vec<Suggestion> {
@@ -543,7 +559,7 @@ pub fn decide(ms: &[Measure], t: &Tuning) -> Vec<Suggestion> {
             if score.is_none() {
                 s.reason = format!("no detail to judge sharpness on ({what})");
             } else if group.len() > 1 {
-                let by = score.map_or(1.0, |x| 1.0 - x / best.max(1e-6));
+                let by = score.map_or(1.0, |x| 1.0 - detail(x) / detail(best).max(1e-6));
                 s.softer_by = Some(by);
                 if by <= 0.0 {
                     s.tag = "best_of_burst".into();
@@ -682,9 +698,9 @@ mod tests {
         };
         let s = decide(
             &[
-                m("a", 0, 2.0),
-                m("b", 1, 1.0),
-                m("c", 1, 1.9),
+                m("a", 0, 3.0),
+                m("b", 1, 2.0),
+                m("c", 1, 2.9),
                 m("d", 60, 0.3),
             ],
             &t,
@@ -693,6 +709,24 @@ mod tests {
         assert_eq!(tags, ["best_of_burst", "softer", "ok", "blurry"]);
         assert_eq!(s[1].burst_size, 3);
         assert!(s[1].reason.contains("50%"), "{}", s[1].reason);
+    }
+
+    #[test]
+    fn soft_faces_on_the_detail_scale() {
+        let face = |s: f32| FaceNote {
+            bbox: [0.0; 4],
+            main: true,
+            sharpness: Some(s),
+            ear: None,
+            eyes_closed: false,
+            soft: false,
+        };
+        let mut f = vec![face(2.0), face(1.8), face(1.3)];
+        mark_soft_faces(&mut f, &Tuning::default());
+        assert_eq!(
+            f.iter().map(|x| x.soft).collect::<Vec<_>>(),
+            [false, false, true]
+        );
     }
 
     #[test]

@@ -24,8 +24,11 @@ Status: **the exit criterion's tests pass. Waiting on the owner for two measurem
 | **RAW+JPG pair**, only the ARW backed up | Neither file planned ("partner can't be freed yet") |
 | **Change after plan:** one byte flipped on the card, same size and mtime | `apply` refuses, nothing deleted |
 | **Change after plan:** remote copy corrupted | `apply` refuses ("no longer verifies"), nothing deleted |
+| **Index changed after plan:** a verified copy no longer recorded | `apply` refuses ("index changed"), nothing deleted |
+| **Plan file edited by hand** | Rejected on load (its id no longer matches its contents) |
 | Everything intact | Deletes exactly the 7 planned files. The unverified ARW and an unknown `NOTES.TXT` stay. |
 | Same plan applied twice | Refused |
+| **Rejects without backup:** planned only with `--rejects-without-backup`; photo then set back to keep | Refused; the photo stays |
 
 **CLI checks** (fake card in the scratchpad):
 - `free-card --apply` with no terminal → exit 4, nothing deleted.
@@ -37,27 +40,28 @@ Status: **the exit criterion's tests pass. Waiting on the owner for two measurem
 ## 2. Cull suggestions on the 259-photo shoot (measured 2026-11-26)
 
 **Speed:**
-- `cull suggest` takes **38.6 s for 259 photos** with 4 workers on the owner's Mac, including faces, eyes and animals.
+- `cull suggest` takes **38.6–67.5 s for 259 photos** with 4 workers on the owner's Mac, including faces, eyes and animals. Two runs; the Mac was also busy with other sessions.
 - A half-size raw decode takes 214 ms per photo.
 
 **Result:**
-- **Tags:**
-  - `ok` 197
+- **Tags (final run):**
+  - `ok` 196
   - `best_of_burst` 33
-  - `softer` 14
+  - `softer` 15
   - `blurry` 10
   - `eyes_closed` 5
-- **In total, 29 photos are suggested as rejects:**
+- **In total, 30 photos are suggested as rejects:**
   - DSC01411, 01413, 01419, 01421, 01431, 01475, 01484, 01493
   - DSC01504, 01511, 01512, 01517, 01529, 01533, 01539, 01591
   - DSC01596, 01597, 01605, 01606, 01615, 01630, 01633, 01637
-  - DSC01643, 01648, 01653, 01654, 01674
+  - DSC01643, 01648, 01653, 01654, 01663, 01674
 - **What each photo's score was based on:**
-  - focus point: 125
+  - focus point: 126
   - faces: 72
-  - whole image: 60
-  - animals: 2
-- 77 photos have a counted face.
+  - whole image: 61
+  - animals: 0 (both animal detections were inflatables away from the focus point)
+- 77 photos have a counted face; 7 show "N of M faces soft".
+- **Untuned:** every threshold is a first guess until the owner's cull review comes back. DSC01484 is a likely false "blurry": its focus point is on a smooth inflatable seal.
 
 ### Findings that changed the design
 
@@ -68,6 +72,9 @@ Status: **the exit criterion's tests pass. Waiting on the owner for two measurem
 - **Raw high-frequency energy ÷ contrast depended on content.**
   - Sharp smooth skin scored 0.07, and noisy dark foliage scored 1.5.
   - It was replaced by an edge ratio: on the strongest 5% of edges, the peak fine gradient over the gradient after a 5×5 blur. A synthetic crisp step gives 2.5; a slightly blurred one gives 1.4.
+  - Relative rules compare the **detail above 1.0**, because the score has a floor near 1.0 (no detail):
+    - "softer" means ≥ 35% less detail than the best frame of its group;
+    - a "soft face" has < 50% of the sharpest face's detail.
   - On real crops, out-of-focus areas score 1.3–1.5, and sharp faces 1.8–2.0.
   - Some content dependence remains (fine foliage and water score high). So comparing within a group is the main signal, and the absolute floor is set low:
     - 1.5 for the focus point or whole image;

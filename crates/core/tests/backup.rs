@@ -48,6 +48,10 @@ fn rclone_ok() -> bool {
 #[test]
 fn backup_and_free_card_exit_criterion() {
     if !rclone_ok() {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "rclone missing on CI: the exit tests would not run"
+        );
         eprintln!("SKIP: rclone not on PATH");
         return;
     }
@@ -191,7 +195,7 @@ fn backup_and_free_card_exit_criterion() {
     // 5. Change after plan → refused, nothing deleted.
     let jpg1 = dcim.join("DSC00001.JPG");
     flip_byte(&jpg1);
-    let refused = freecard::apply(&freecard::load(&p.id).unwrap())
+    let refused = freecard::apply(&ix, &freecard::load(&p.id).unwrap())
         .unwrap()
         .unwrap_err();
     assert!(refused
@@ -206,7 +210,7 @@ fn backup_and_free_card_exit_criterion() {
     // 6. Remote copy corrupted after plan → refused.
     let remote_arw = root.join("remote-local/t/DSC00002.ARW");
     flip_byte(&remote_arw);
-    let refused = freecard::apply(&p).unwrap().unwrap_err();
+    let refused = freecard::apply(&ix, &p).unwrap().unwrap_err();
     assert!(
         refused
             .iter()
@@ -219,15 +223,84 @@ fn backup_and_free_card_exit_criterion() {
     );
     flip_byte(&remote_arw);
 
+    // 6b. Index changed after plan: one verified copy is no longer recorded → refused.
+    let arw1 = dcim.join("DSC00001.ARW").display().to_string();
+    let local_row = ix
+        .backups()
+        .unwrap()
+        .into_iter()
+        .find(|b| b.card_path == arw1 && b.remote == local_remote)
+        .unwrap();
+    ix.set_backup(
+        &arw1,
+        &local_remote,
+        &local_row.remote_path,
+        "unverified",
+        None,
+    )
+    .unwrap();
+    let refused = freecard::apply(&ix, &p).unwrap().unwrap_err();
+    assert!(
+        refused.iter().any(|s| s.why.contains("index changed")),
+        "{refused:?}"
+    );
+    assert!(
+        planned.iter().all(|f| Path::new(f).exists()),
+        "nothing deleted"
+    );
+    ix.set_backup(
+        &arw1,
+        &local_remote,
+        &local_row.remote_path,
+        "verified",
+        local_row.method.as_deref(),
+    )
+    .unwrap();
+
+    // 6c. A plan file edited by hand is rejected on load.
+    let pf = freecard::plans_dir().join(format!("{}.json", p.id));
+    let orig = std::fs::read_to_string(&pf).unwrap();
+    std::fs::write(
+        &pf,
+        orig.replacen("\"size\": 200000", "\"size\": 200001", 1),
+    )
+    .unwrap();
+    assert!(
+        freecard::load(&p.id).is_err(),
+        "tampered plan must not load"
+    );
+    std::fs::write(&pf, orig).unwrap();
+
     // 7. Everything verified again → deletes exactly the plan, nothing else.
-    let out = freecard::apply(&p).unwrap().unwrap();
+    let out = freecard::apply(&ix, &p).unwrap().unwrap();
     assert_eq!(out.deleted.len(), 7);
     assert!(planned.iter().all(|f| !Path::new(f).exists()));
     assert!(dcim.join("DSC00004.ARW").exists(), "unverified file kept");
     assert!(card.join("NOTES.TXT").exists(), "unknown file kept");
 
     // 8. Applying the same plan again refuses (files gone).
-    assert!(freecard::apply(&p).unwrap().is_err());
+    assert!(freecard::apply(&ix, &p).unwrap().is_err());
+
+    // 9. Rejects without backup: only with the explicit flag, and un-rejecting refuses.
+    write_rand(&dcim.join("DSC00006.ARW"), 200_000, 60);
+    shoot::import(&card, "t").unwrap();
+    ix.set_cull("DSC00006", "reject").unwrap();
+    let no = freecard::plan(&ix, "t", false).unwrap();
+    assert!(!no
+        .files
+        .iter()
+        .any(|f| f.card_path.ends_with("DSC00006.ARW")));
+    let yes = freecard::plan(&ix, "t", true).unwrap();
+    assert!(yes
+        .files
+        .iter()
+        .any(|f| f.card_path.ends_with("DSC00006.ARW") && f.copies.is_empty()));
+    ix.set_cull("DSC00006", "keep").unwrap(); // changed their mind after the plan
+    assert!(freecard::apply(&ix, &yes).unwrap().is_err());
+    assert!(
+        dcim.join("DSC00006.ARW").exists(),
+        "kept photo with no backup survives"
+    );
 
     let _ = std::fs::remove_dir_all(&root); // our own temp dir
 }
