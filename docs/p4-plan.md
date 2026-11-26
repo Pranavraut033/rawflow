@@ -48,15 +48,14 @@ The four parts:
 **Speed target:** a half-size decode is roughly 0.5 s per photo, across 4–6 workers. I'll measure it on 259 photos and record the result.
 
 **Accuracy check:** you mark the truly soft, misaligned and blinking frames on the 259-photo shoot with the same review page (✓/✗). I record how many suggestions matched (precision and recall) in `docs/p4-exit-check.md`.
-- "Misaligned" (§5 scope) means a tilted horizon. Tilt suggestions are after v1 (§5a #9).
-- P4 keeps manual straighten. "Auto level" belongs to the P5 app.
+- "Misaligned shots" is an open question for you (§8).
 
 ## 2. Models: licences checked from primary sources (2026-11-26)
 
 | Model | Use | Licence (where I read it) | Size | Ship as |
 |---|---|---|---|---|
 | YuNet `face_detection_yunet_2023mar.onnx` (opencv_zoo @ `48b10fa`) | faces + 5 points | **MIT**, per the model folder's LICENSE and README ("All files in this directory are licensed under MIT") | 0.23 MB | **bundled in the repo** |
-| MediaPipe Face Mesh V2 (Google `face_landmarker.task`, float16) | eye landmarks → blinks, eye crops | **Apache-2.0**, from Google's model card PDF ("LICENSED UNDER Apache License, Version 2.0", dated 2022-09-15) | 3.8 MB task file | TFLite only: **convert it once to ONNX** with a committed script (`scripts/convert-facemesh.py`, tf2onnx), then bundle the ONNX (~2.5 MB) with Google's notice |
+| MediaPipe Face Mesh V2 (`face_landmarks_detector.tflite` from Google's `face_landmarker.task`, float16, task sha256 `64184e22…0bc9ff`) | eye landmarks → blinks, eye crops | **Apache-2.0**, from Google's model card PDF ("LICENSED UNDER Apache License, Version 2.0", dated 2022-09-15) | 2.55 MB TFLite → **4.92 MB ONNX** (measured) | Google ships TFLite only. **Converted once with a committed script** (`scripts/convert-facemesh.py`, tf2onnx 1.16.1, TF 2.15, opset 13); the ONNX is bundled with Google's notice. **Spike done 2026-11-26:** it converts and runs in ONNX Runtime, giving 478×3 landmarks, max difference from TFLite 3e-4 on the same input. TensorFlow is a dev-only tool; users never need it. |
 | YOLOX-S `object_detection_yolox_2022nov_int8bq.onnx` (opencv_zoo @ `48b10fa`) | animals (COCO) | **Apache-2.0**, per the folder's LICENSE and README | 9.7 MB | **opt-in download**, pinned URL + BLAKE3, like CLIP |
 
 - **Not used:** InsightFace/SCRFD (non-commercial) and Ultralytics YOLO (AGPL), as §3e says.
@@ -83,11 +82,20 @@ The four parts:
   - **Crypt remotes:** `rclone cryptcheck`. P0 measured it working on `hetzner-crypt:`.
 - Either way, I also compare against the import BLAKE3: rclone hashes the cache copy, and the cache copy is itself checked against the index hash first.
 - **If the remote has no common hash, verification fails.** That photo then can't be freed from the card. Size-only never counts.
+  - **Measured trap (rclone 1.73.1):** plain `rclone check` against a crypt remote prints "1 hashes could not be checked", calls it "1 matching files", and **exits 0**. That is a size-only check passing as success.
+  - So verification never trusts `check`'s exit code alone:
+    1. It reads the remote's hash types with `rclone backend features`; a crypt remote reports `[]`.
+    2. It uses `cryptcheck` for crypt, and `check` only when there is a common hash.
+    3. It treats any "could not be checked" count above 0 as a failure.
+  - Verification is per file: it uses `--combined` output, and a file counts as verified only on an explicit match.
 - **Local copy** (the "Keep a local copy" option): `backup --local <dir>` copies and re-hashes with BLAKE3. No rclone is needed.
 
 ### Index changes
 - The camera JPG's BLAKE3 gets its own column. Today the JPG is copied but its hash isn't stored, and free-card needs it.
-- New table `backups(photo_id, file, remote, remote_path, state, method, verified_at)`.
+- New table `videos(path, size, mtime, blake3)`.
+  - Today `import` only counts videos. They are not cached, so `backup --videos` hashes each one with BLAKE3 while it reads it from the card (read-only), then uploads.
+  - A video without that hash is never listed by free-card.
+- New table `backups(file, remote, remote_path, state, method, verified_at)`. It covers ARW, JPG and video files.
 
 ### rclone binary
 `rclone` on PATH (you have v1.73.1). Bundling it is P5 (§5a #5).
@@ -104,11 +112,18 @@ The four parts:
 - The plan is written as JSON in app data, and its id is a hash of its contents.
 
 ### `free-card --apply <plan-id>`
-- **Re-checks everything first:** every file's size, mtime and verification is checked again. **Any change at all → exit 4 and nothing is deleted.**
-- **Hashing the card:** "nothing changed" means the size and mtime must match. With `--rehash`, each card file is also re-hashed against the import BLAKE3. This is slower: it reads the card again.
+- **Re-checks everything first:**
+  - every card file is **re-hashed with BLAKE3** against the import hash; this always happens, there is no switch to skip it;
+  - its size and mtime are checked;
+  - its remote copy is verified again.
+  - **Any change at all → exit 4 and nothing is deleted.**
+  - The re-read costs about 70 s for 6 GB, and it's worth it on the one irreversible command.
 - **A human confirms (§3c #4):**
   - An interactive prompt lists the counts and sizes and asks you to type `yes`.
-  - With no TTY → exit 4, unless you turned on the opt-in setting yourself with `rawflow config set free_card.allow_noninteractive true`. That setting is never set by a flag, and agents must not set it.
+  - With no TTY → exit 4.
+  - The only exception is an opt-in setting you turn on yourself: `rawflow config set free_card.allow_noninteractive true`.
+    - That setting is never set by a flag.
+    - Setting that key itself needs a TTY and a typed confirmation, so an agent or script can't turn it on.
 - **Cloud-only warning (§3c #5):** when no local copy is enabled, it warns once per remote before the first free-card.
 - **Deleting:** it deletes the exact plan files with `remove_file`, one at a time, and logs each one to the plan's result file.
   - It touches nothing outside the plan.
@@ -124,14 +139,14 @@ The four parts:
 
 ## 6. Tests for the exit criterion (offline, in `crates/core/tests/backup.rs`)
 
-**Remotes:** both are configured through env vars, so no rclone.conf is touched:
+**Isolation:** tests set `RCLONE_CONFIG` to an empty temp file and define their remotes only through `RCLONE_CONFIG_<NAME>_*` env vars, so they can never reach your real remotes. The remotes:
 - rclone **`local`**: a temp dir;
 - a **crypt** remote layered on a temp dir, with a fixed test password.
 
 The cases:
 1. **Unverified file:** a backup with verification off or failed → `free-card --plan` doesn't list the file, and `--apply` deletes nothing.
-2. **Hashless remote:** one with no common hash (simulated with `--ignore-checksum`, or a remote type with no hash) → refused.
-3. **Change after plan:** change a card file after `--plan`, by touching its mtime, changing its size or editing a byte with `--rehash` → `--apply` exits 4. The same happens after a remote file is deleted or corrupted, because `--apply` re-runs `check` for those files.
+2. **Hashless remote:** plain `check` against the crypt test remote. This is the real case measured above: rclone exits 0 there, and rawflow must still refuse.
+3. **Change after plan:** change a card file after `--plan`, by touching its mtime, changing its size, or flipping one byte with the same size and mtime restored → `--apply` exits 4. The same happens after a remote file is deleted or corrupted, because `--apply` verifies those files again.
 4. **Interrupted backup:** kill rclone after N files → the re-run uploads only what's left and ends verified.
 5. **No TTY:** with no opt-in → exit 4.
 6. **Pairs:** the JPG is backed up and freed together with its ARW, or not at all.
@@ -151,12 +166,16 @@ One more check by hand: a real backup of the 259-photo shoot to one of your remo
 ## 8. Needs from you
 
 - **OK on this plan**, especially:
-  - bundling YuNet (0.23 MB) and a converted Face Mesh ONNX (~2.5 MB) in the repo, with their notices;
+  - bundling YuNet (0.23 MB) and the converted Face Mesh ONNX (4.92 MB) in the repo, with their notices;
   - YOLOX as an opt-in 9.7 MB download.
-- **Real backup run:** may I upload the 259-photo shoot to one of your remotes (`hetzner-crypt:`? `gdrive-crypt:`?), into a test folder you name? It's about 6.3 GB, or about 11 GB with the JPGs. This publishes your photos to that remote, so I need you to choose it. If you'd rather not, the offline tests still cover the exit criterion.
+- **Real backup run:** may I upload the 259-photo shoot to one of your remotes (`hetzner-crypt:`? `gdrive-crypt:`?), into a test folder you name? It's 6.3 GB of ARWs (measured), or **about 10.4 GB with the JPGs**. That total is an estimate: 259 × the card's average JPG size of 15.8 MB. This publishes your photos to that remote, so I need you to choose it. If you'd rather not, the offline tests still cover the exit criterion.
+- **"Misaligned shots" (listed in the P4 scope):** what did you mean?
+  - **(a)** A tilted horizon. The SPEC puts automatic tilt suggestions after v1 (§5a #9). P4 would keep manual straighten, and "Auto level" would come in the P5 app.
+  - **(b)** A missed frame, where the subject is cut off or off-centre. This isn't in the SPEC yet.
+  - I'd keep (a) as decided and leave (b) out of P4 unless you want it.
 - **Cull review:** about 15 minutes of marking the soft or blinking frames on a review page.
 - **Free-card on the real card** stays your step, after the tests pass.
 - **Disk:** only 36 GB is free (92% used).
   - The 6 GB temp copies stay until the P3 review and the P4 tuning are done.
   - Half-size crops are not kept.
-  - The models add about 13 MB.
+  - The models add about 15 MB.
