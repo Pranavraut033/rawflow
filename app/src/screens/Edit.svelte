@@ -3,7 +3,7 @@
   import Icon from '$lib/Icon.svelte';
   import Badges from '$lib/Badges.svelte';
   import PhotoView from '$lib/Photo.svelte';
-  import { Badge, Button, EmptyState, Field, FilterChip, PhotoTile } from '$lib/ui';
+  import { Badge, Button, EmptyState, Field, FilterChip, Panel, PhotoTile, Split } from '$lib/ui';
   import { ui, change, undo } from '$lib/app.svelte';
   import type { Photo } from '$lib/core';
 
@@ -57,8 +57,8 @@
   }
 </script>
 
-<div class="grid h-full min-h-0 grid-cols-[minmax(0,1fr)_320px] gap-4">
-  <section class="grid min-h-0 min-w-0 grid-rows-[auto_minmax(0,1fr)_auto] gap-3">
+<Split>
+  <section class="grid h-full min-h-0 grid-rows-[auto_minmax(0,1fr)_auto] gap-3">
     <div class="flex flex-wrap items-center gap-2" role="group" aria-label="Filter photos">
       {#each filters as [f, label, icon]}
         <FilterChip {icon} {label} count={f === 'backed' ? `${n(f)}/${kept.length}` : n(f)} pressed={filter === f}
@@ -96,17 +96,15 @@
     {/if}
   </section>
 
+  {#snippet panel()}
   {#if focus}
-  <aside class="grid min-h-0 grid-rows-[auto_minmax(0,1fr)_auto] rounded-lg border border-line bg-surface" aria-label="Look">
-    <div class="grid gap-3 border-b border-line p-4">
-      <h2 class="text-base font-semibold">{selected.length > 1 ? `${selected.length} selected` : focus.id}</h2>
+  <Panel title={selected.length > 1 ? `${selected.length} selected` : focus.id}>
+    {#snippet head()}
       <p class="flex gap-2 rounded-md border border-line bg-bg p-2.5 text-xs">
         <span class="text-warning mt-px flex-none"><Icon name="sparkle" size={14} /></span>
         <span class="selectable"><strong>Why:</strong> {focus.reason}</span>
       </p>
-    </div>
-
-    <div class="min-h-0 overflow-auto p-4" data-overscroll>
+    {/snippet}
       <h3 class="mb-2 text-xs font-semibold">Looks</h3>
       <ul class="grid grid-cols-2 gap-2">
         {#each shoot.presets as p (p.id)}
@@ -121,9 +119,8 @@
           </button></li>
         {/each}
       </ul>
-    </div>
 
-    <div class="grid gap-3 border-t border-line p-4">
+    {#snippet footer()}
       {#if preset(look)}<p class="text-muted truncate text-xs">{presetName(look)} by {preset(look)!.by.join(', ')} · {preset(look)!.license}</p>{/if}
       <Field label="Strength" value="{strength}%">
         <input type="range" min="0" max="150" step="5" bind:value={strength} aria-valuetext="{strength}%" class="accent-accent w-full" />
@@ -134,7 +131,8 @@
       </div>
       <p class="text-muted text-xs">⌘-click the filmstrip to select more. Apply can be undone.</p>
       <Button variant="ghost" class="justify-center" onclick={() => (ui.step = 'Export')}>Next: Export <Icon name="arrow" /></Button>
-    </div>
-  </aside>
+    {/snippet}
+  </Panel>
   {/if}
-</div>
+  {/snippet}
+</Split>

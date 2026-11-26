@@ -4,7 +4,8 @@ Stack: Tauri 2 + SvelteKit (SPA) + Tailwind CSS v4. Polish and new UI follow the
 
 ## Reusable components (required)
 
-- **Build screens from `src/lib/ui/`.** Import from `$lib/ui`: `Button`, `Badge`, `Card`, `FilterChip`, `Dialog`, `EmptyState`, `Progress`, `PhotoTile`, `Field`, `inputCls`, `cn`.
+- **Build screens from `src/lib/ui/`.** Import from `$lib/ui`: `Button`, `Badge`, `Card`, `FilterChip`, `Dialog`, `EmptyState`, `Progress`, `PhotoTile`, `ThumbGrid`, `Field`, `Split`, `Panel`, `inputCls`, `cn`.
+- **Every screen uses one frame:** `Split` (content left, 320 px `Panel` right). The `Panel` footer holds the view's one primary action, so it's always in the same place. Content panes scroll; the window doesn't.
 - **Extract, don't copy.** When the same markup appears twice, or carries a11y wiring (focus, ARIA, keys), make it a component in `src/lib/ui/` (one per file), export it from `index.ts`, and use it everywhere.
 - **Variants are few and named for intent.** Button: `primary | secondary | ghost | danger` × `sm | md | icon`. Badge tones: `neutral | muted | info | success | warning | danger`. Add a variant to the component instead of overriding classes at the call site. `cn()` doesn't merge conflicting utilities.
 - **One primary button per view.** Everything else is secondary or ghost. `danger` is only for actions that destroy files (Free SD card). Reject is reversible, so it isn't danger.

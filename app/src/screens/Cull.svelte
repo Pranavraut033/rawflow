@@ -1,7 +1,8 @@
 <script lang="ts">
   import Icon from '$lib/Icon.svelte';
   import PhotoView from '$lib/Photo.svelte';
-  import { Badge, Button, Card, EmptyState, FilterChip, PhotoTile } from '$lib/ui';
+  import { Badge, Button, Card, EmptyState, FilterChip, Panel, PhotoTile, Split } from '$lib/ui';
+  import Badges from '$lib/Badges.svelte';
   import { ui, change, undo } from '$lib/app.svelte';
   import type { Photo } from '$lib/core';
 
@@ -41,7 +42,8 @@
   const why = (p: Photo) => (p.suggestWhy === 'blurry' ? 'blur' : 'eye-off');
 </script>
 
-<div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+<div class="grid h-full min-h-0 grid-rows-[auto_minmax(0,1fr)] gap-4">
+<div class="flex flex-wrap items-center justify-between gap-3">
   <div class="flex flex-wrap gap-2" aria-label="Cull counts">
     <Badge icon="eye"><span class="tabular-nums">{reviewed}/{photos.length}</span> reviewed</Badge>
     <Badge tone="success" icon="check">Kept <span class="tabular-nums">{kept}</span></Badge>
@@ -58,6 +60,7 @@
 </div>
 
 {#if tab === 'queue'}
+<div class="min-h-0 overflow-auto" data-overscroll>
   {#if pending.length === 0}
     <EmptyState title="Nothing left to review" body="Every suggested reject has been decided. Rejected photos are only hidden until you free the card.">
       {#snippet action()}<Button variant="primary" onclick={() => (ui.step = 'Back up')}>Next: Back up <Icon name="arrow" /></Button>{/snippet}
@@ -81,33 +84,55 @@
       </div>
     </Card>
   {/if}
+</div>
 {:else}
-  <div class="grid gap-3">
-    <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-    <div class="bg-surround relative flex h-[52vh] rounded-lg {zoom ? 'p-0' : 'p-12'}" tabindex="0" role="group"
-      aria-label="Photo {cur.id}. P keep, X reject, U clear, Z zoom, arrow keys move." onkeydown={keys}>
-      {#if cur.suggest === 'reject' && cur.cull === null}
-        <Badge tone="warning" icon="sparkle" class="absolute left-3 top-3">Suggested reject · {cur.suggestWhy}</Badge>
-      {/if}
-      <Badge class="absolute right-3 top-3 font-mono">{cur.id} · {cur.facts?.shutter ?? ''} · ISO {cur.facts?.iso ?? ''}</Badge>
-      <div class="flex min-h-0 flex-1"><PhotoView photo={cur} big /></div>
-    </div>
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <div class="flex min-h-7 flex-wrap gap-2">
-        {#if cur.sharpness != null}<Badge icon="blur" tone={cur.sharpness < 0.3 ? 'warning' : 'neutral'}>Sharpness {Math.round(cur.sharpness * 100)}%</Badge>{/if}
-        {#each cur.faces ?? [] as f, n}<Badge tone={f.eyes_open ? 'success' : 'warning'} icon={f.eyes_open ? 'eye' : 'eye-off'}>Face {n + 1}: {f.eyes_open ? 'eyes open' : 'eyes closed'}</Badge>{/each}
+  <Split>
+    <div class="grid h-full min-h-0 grid-rows-[minmax(0,1fr)_auto] gap-3">
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+      <div class="bg-surround relative flex min-h-0 rounded-lg {zoom ? 'p-0' : 'p-12'}" tabindex="0" role="group"
+        aria-label="Photo {cur.id}. P keep, X reject, U clear, Z zoom, arrow keys move." onkeydown={keys}>
+        <div class="absolute inset-x-3 top-3 z-10"><Badges photo={cur} /></div>
+        <div class="flex min-h-0 flex-1"><PhotoView photo={cur} big /></div>
+        <Badge class="absolute bottom-3 left-3 font-mono">{cur.id} · {i + 1}/{photos.length}</Badge>
       </div>
-      <div class="flex gap-2">
-        <Button onclick={() => decide(cur, 'kept', `Kept ${cur.id}`)}><Icon name="check" /> Keep <kbd class="text-muted text-xs">P</kbd></Button>
-        <Button onclick={() => decide(cur, 'rejected', `Rejected ${cur.id}`)}><Icon name="x" /> Reject <kbd class="text-muted text-xs">X</kbd></Button>
-        <Button onclick={() => decide(cur, null, `Cleared ${cur.id}`)}><Icon name="refresh" /> Clear <kbd class="text-muted text-xs">U</kbd></Button>
-        <Button aria-pressed={zoom} onclick={() => (zoom = !zoom)}><Icon name="zoom" /> Zoom <kbd class="text-muted text-xs">Z</kbd></Button>
+      <div class="flex gap-2 overflow-x-auto pb-1" role="listbox" aria-label="Filmstrip" data-overscroll>
+        {#each photos as p, n (p.id)}
+          <div class="w-36 flex-none"><PhotoTile photo={p} role="option" selected={n === i} onclick={() => (i = n)} /></div>
+        {/each}
       </div>
     </div>
-    <div class="flex gap-2 overflow-x-auto pb-1" role="listbox" aria-label="Filmstrip" data-overscroll>
-      {#each photos as p, n (p.id)}
-        <PhotoTile photo={p} role="option" selected={n === i} onclick={() => (i = n)} class="w-44 flex-none" />
-      {/each}
-    </div>
-  </div>
+
+    {#snippet panel()}
+      <Panel title={cur.id} subtitle={[cur.facts?.shutter, cur.facts?.iso && `ISO ${cur.facts.iso}`].filter(Boolean).join(' · ')}>
+        {#snippet head()}
+          {#if cur.suggest === 'reject' && cur.cull === null}
+            <p class="flex gap-2 rounded-md border border-line bg-bg p-2.5 text-xs">
+              <span class="text-warning mt-px flex-none"><Icon name="sparkle" size={14} /></span>
+              <span><strong>Suggested reject:</strong> {cur.suggestWhy}</span>
+            </p>
+          {/if}
+        {/snippet}
+        <div class="grid gap-4">
+          <div class="flex flex-wrap gap-2">
+            {#if cur.sharpness != null}<Badge icon="blur" tone={cur.sharpness < 0.3 ? 'warning' : 'neutral'}>Sharpness {Math.round(cur.sharpness * 100)}%</Badge>{/if}
+            {#each cur.faces ?? [] as f, n}<Badge tone={f.eyes_open ? 'success' : 'warning'} icon={f.eyes_open ? 'eye' : 'eye-off'}>Face {n + 1}: {f.eyes_open ? 'eyes open' : 'eyes closed'}</Badge>{/each}
+          </div>
+          {#if cur.facts}
+            <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs">
+              {#each Object.entries(cur.facts) as [k, v]}<dt class="text-muted">{k.replace('_', ' ')}</dt><dd class="selectable tabular-nums">{v}</dd>{/each}
+            </dl>
+          {/if}
+        </div>
+        {#snippet footer()}
+          <Button variant="primary" class="justify-center" onclick={() => decide(cur, 'kept', `Kept ${cur.id}`)}><Icon name="check" /> Keep <kbd class="text-xs opacity-80">P</kbd></Button>
+          <div class="flex gap-2">
+            <Button class="flex-1 justify-center" onclick={() => decide(cur, 'rejected', `Rejected ${cur.id}`)}><Icon name="x" /> Reject <kbd class="text-muted text-xs">X</kbd></Button>
+            <Button class="flex-1 justify-center" onclick={() => decide(cur, null, `Cleared ${cur.id}`)}><Icon name="refresh" /> Clear <kbd class="text-muted text-xs">U</kbd></Button>
+          </div>
+          <Button variant="ghost" class="justify-center" aria-pressed={zoom} onclick={() => (zoom = !zoom)}><Icon name="zoom" /> Zoom <kbd class="text-muted text-xs">Z</kbd></Button>
+        {/snippet}
+      </Panel>
+    {/snippet}
+  </Split>
 {/if}
+</div>

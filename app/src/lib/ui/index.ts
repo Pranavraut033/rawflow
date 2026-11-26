@@ -9,3 +9,6 @@ export { default as PhotoTile } from './PhotoTile.svelte';
 export { default as Field } from './Field.svelte';
 export { inputCls } from './input';
 export { cn } from './cn';
+export { default as Split } from './Split.svelte';
+export { default as Panel } from './Panel.svelte';
+export { default as ThumbGrid } from './ThumbGrid.svelte';

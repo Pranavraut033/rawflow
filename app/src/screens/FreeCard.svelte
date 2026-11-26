@@ -1,7 +1,7 @@
 <script lang="ts">
   // The only destructive step (SPEC §3c). The shell never deletes: "Delete" only logs the plan id.
   import Icon from '$lib/Icon.svelte';
-  import { Button, Card, Dialog } from '$lib/ui';
+  import { Button, Dialog, Panel, Split } from '$lib/ui';
   import { ui } from '$lib/app.svelte';
   import { gb } from '$lib/core';
   const plan = ui.shoot!.freePlan as Record<string, any>;
@@ -19,23 +19,48 @@
   const row = 'flex items-center gap-2';
 </script>
 
-<div class="mx-auto grid max-w-3xl gap-4">
-  <Card title="Free SD card" subtitle="Removes only files that have a verified copy. The card is never formatted.">
-    <ul class="grid gap-2">
-      <li class={row}><span class="text-success"><Icon name="check" /></span>Copied to this Mac and hash-checked on import</li>
-      <li class={row}>
-        {#if unverified}<span class="text-warning"><Icon name="clock" /></span><span class="tabular-nums">{unverified} photos not yet verified on {remote}</span>
-        {:else}<span class="text-success"><Icon name="cloud-check" /></span>All photos verified by hash on {remote}{/if}
-      </li>
-    </ul>
-    <div class="mt-4 flex items-center gap-3 border-t border-line pt-4">
-      <Button disabled={unverified > 0} aria-describedby={unverified ? 'why-disabled' : undefined} onclick={() => (open = true)}><Icon name="trash" /> Free SD card…</Button>
-      {#if unverified}<p id="why-disabled" class="text-muted">Waiting for backup: {plan.reasons[0]}.</p>{/if}
-    </div>
-    {#if result}<p role="status" class="text-muted mt-3">{result}</p>{/if}
-  </Card>
-  <label class="text-muted flex items-center gap-2 text-xs"><input type="checkbox" bind:checked={simulateVerified} /> Fixture: pretend every photo is verified</label>
-</div>
+<Split>
+  <div class="grid h-full min-h-0 content-start gap-4 overflow-auto" data-overscroll>
+    <section class="grid gap-3 rounded-lg border border-line bg-surface p-4">
+      <h2 class="text-base font-semibold">Before the card is freed</h2>
+      <ul class="grid gap-2.5">
+        <li class={row}><span class="text-success"><Icon name="check" /></span>Copied to this Mac and hash-checked on import</li>
+        <li class={row}>
+          {#if unverified}<span class="text-warning"><Icon name="clock" /></span><span class="tabular-nums">{unverified} photos not yet verified on {remote}</span>
+          {:else}<span class="text-success"><Icon name="cloud-check" /></span>All photos verified by hash on {remote}{/if}
+        </li>
+        <li class={row}><span class="text-muted"><Icon name="x" /></span><span class="tabular-nums">{plan.rejects} rejected {plan.rejects === 1 ? 'photo' : 'photos'}: you'll be asked whether to back up first</span></li>
+      </ul>
+    </section>
+
+    <section class="grid gap-3 rounded-lg border border-line bg-surface p-4">
+      <h2 class="text-base font-semibold">What gets removed</h2>
+      <dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2">
+        <dt class="text-muted">Files</dt><dd class="tabular-nums">{plan.files} files, {gb(plan.bytes)}</dd>
+        <dt class="text-muted">From</dt><dd>{plan.card}</dd>
+        <dt class="text-muted">Plan</dt><dd class="selectable font-mono text-xs leading-5">{plan.plan_id}</dd>
+      </dl>
+      <p class="text-muted text-xs">Only files with a verified copy are removed. The card is never formatted.</p>
+    </section>
+    {#if result}<p role="status" class="text-muted">{result}</p>{/if}
+  </div>
+
+  {#snippet panel()}
+    <Panel title="Free SD card" subtitle={plan.card}>
+      {#if unverified}
+        <p id="why-disabled" class="flex gap-2 text-xs"><span class="text-warning flex-none"><Icon name="clock" size={14} /></span>Waiting for backup: {plan.reasons[0]}.</p>
+      {:else}
+        <p class="flex gap-2 text-xs"><span class="text-success flex-none"><Icon name="cloud-check" size={14} /></span>Every photo has a verified copy. You can free the card.</p>
+      {/if}
+      {#snippet footer()}
+        <Button class="justify-center" disabled={unverified > 0} aria-describedby={unverified ? 'why-disabled' : undefined} onclick={() => (open = true)}><Icon name="trash" /> Free SD card…</Button>
+        {#if import.meta.env.DEV}
+          <label class="text-muted mt-1 flex items-center gap-2 border-t border-dashed border-line pt-2 text-xs"><input type="checkbox" bind:checked={simulateVerified} /> Dev only: pretend every photo is verified</label>
+        {/if}
+      {/snippet}
+    </Panel>
+  {/snippet}
+</Split>
 
 <Dialog bind:open alert title="Delete {plan.files} files ({gb(plan.bytes)}) from {plan.card}?">
   <p>Only the files in plan <code class="font-mono text-xs">{plan.plan_id}</code> are removed, and each has a verified copy. The card is not formatted.</p>
