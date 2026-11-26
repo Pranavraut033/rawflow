@@ -16,3 +16,6 @@ rawler = "0.8"
 rayon = "1.11"
 jpeg-encoder = "0.7"
 image = { version = "0.25", default-features = false }
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }

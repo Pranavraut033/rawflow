@@ -3,11 +3,29 @@
   "id": "true-natural",
   "name": "True Natural",
   "version": "1.0.0",
-  "normalize": { "exposure_target_ev": 0.0 },
-  "adjust": { "exposure_ev": 0.0, "contrast": 0, "saturation": 5 },
+  "description": "Auto exposure only; neutral baseline.",
+  "tags": [
+    "natural"
+  ],
+  "normalize": {
+    "exposure_target_ev": 0.0
+  },
+  "adjust": {
+    "saturation": 5
+  },
   "attribution": {
-    "authors": [{ "name": "rawflow contributors", "links": null }],
+    "authors": [
+      {
+        "name": "rawflow contributors",
+        "role": "creator",
+        "links": null
+      }
+    ],
     "license": "CC0-1.0",
-    "verified": true
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "trademark_note": "Generic name; no affiliation with any film stock, camera or game.",
+    "verified": true,
+    "verified_by": "rawflow maintainers",
+    "notes": "Starting recipe from research/editing-presets.md §6; tuned on real shoots."
   }
 }

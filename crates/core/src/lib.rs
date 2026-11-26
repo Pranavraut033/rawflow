@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! rawflow core library: everything the CLI (and later the app) does lives here.
 
+pub mod exif;
 pub mod index;
+pub mod look;
+pub mod lut;
+pub mod presets;
 pub mod render;
 pub mod shoot;

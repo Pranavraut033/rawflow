@@ -57,7 +57,9 @@ pub fn open_shoot(shoot: Option<&str>) -> Result<(String, Index), Error> {
     if !p.exists() {
         return Err(format!("no shoot named {name:?}").into());
     }
-    Ok((name, Index::open(&p)?))
+    let ix = Index::open(&p)?;
+    ix.rehash()?; // cheap; makes a PIPELINE_VERSION bump show up as "changed"
+    Ok((name, ix))
 }
 
 #[derive(Debug, Default, Serialize)]

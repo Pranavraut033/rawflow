@@ -1,88 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! RAW → JPEG pipeline (P1 thin slice), see SPEC §3a:
-//! rawler linear develop (demosaic, as-shot WB, cam→linear sRGB) → percentile exposure
-//! normalize → preset/edit exposure → saturation → per-channel sigmoid → sRGB encode →
-//! EXIF orientation → optional resize → JPEG q90.
-//! ponytail: no HSL/split-tone/LUT/grain/crop yet (P2); EXIF is not copied into the JPEG yet.
+//! RAW → JPEG pipeline, SPEC §3a order:
+//! rawler linear develop (demosaic, as-shot WB, cam→linear sRGB)
+//! → **scene-linear**: highlight fade, exposure (auto + preset + edit), WB shift, tone regions,
+//!   saturation/vibrance, HSL, monochrome
+//! → sigmoid tone curve (contrast, skew, partial hue preservation) → sRGB encode
+//! → **display**: clarity, `.cube` LUT × strength, split tone, fade, vignette, grain
+//! → orientation, rotate, straighten, crop, resize → JPEG q90 (+ EXIF).
+//! Slider maths are our own simple formulas (not ported from darktable or RapidRAW).
 
+use crate::look::{resolve, EditDoc, Geometry, Params, Preset};
+use crate::lut::Lut;
 use rawler::decoders::RawDecodeParams;
 use rawler::imgop::develop::{Intermediate, ProcessingStep, RawDevelop};
 use rawler::rawsource::RawSource;
 use rayon::prelude::*;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::path::Path;
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Preset {
-    pub schema: u32,
-    pub id: String,
-    pub name: String,
-    pub version: String,
-    pub normalize: Normalize,
-    pub adjust: Edit,
-    pub attribution: serde_json::Value,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Normalize {
-    pub exposure_target_ev: f32,
-}
-
-/// Slider values. Same field names in preset `adjust` and in per-photo edits.
-#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Edit {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub exposure_ev: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub contrast: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub saturation: Option<f64>,
-}
-
-impl Edit {
-    /// Set one `key=value`; Err on unknown key, bad number or out-of-range value.
-    pub fn set(&mut self, key: &str, value: &str) -> Result<(), String> {
-        let v: f64 = value
-            .parse()
-            .map_err(|_| format!("{key}: not a number: {value}"))?;
-        let (slot, lo, hi) = match key {
-            "exposure_ev" => (&mut self.exposure_ev, -3.0, 3.0),
-            "contrast" => (&mut self.contrast, -100.0, 100.0),
-            "saturation" => (&mut self.saturation, -100.0, 100.0),
-            _ => {
-                return Err(format!(
-                    "unknown key {key} (P1 keys: exposure_ev, contrast, saturation)"
-                ))
-            }
-        };
-        if !(lo..=hi).contains(&v) {
-            return Err(format!("{key}={v} out of range {lo}..{hi}"));
-        }
-        *slot = Some(v);
-        Ok(())
-    }
-
-    /// Canonical JSON, so equal edits hash equally.
-    pub fn to_json(&self) -> String {
-        serde_json::to_string(self).expect("edit serializes")
-    }
-}
-
-pub fn bundled_preset() -> Preset {
-    serde_json::from_str(include_str!("../../../presets/true-natural.json"))
-        .expect("bundled preset is valid")
-}
-
-impl Preset {
-    /// Key stored in the index (`id@version`), part of the edit hash.
-    pub fn key(&self) -> String {
-        format!("{}@{}", self.id, self.version)
-    }
+/// A preset ready to render: parsed JSON plus its loaded LUT.
+#[derive(Debug, Clone)]
+pub struct Look {
+    pub preset: Preset,
+    pub lut: Option<Lut>,
 }
 
 #[derive(Debug, Serialize)]
@@ -94,13 +35,15 @@ pub struct RenderInfo {
     pub orientation: u16,
 }
 
-/// Render one ARW to a JPEG at `out` (written to `out.tmp` then renamed).
+/// Render one ARW to a JPEG at `out` (written to a temp file, then renamed).
+/// `seed` makes grain identical between re-exports of the same photo.
 pub fn render(
     arw: &Path,
-    preset: &Preset,
-    edit: &Edit,
+    look: &Look,
+    edit: &EditDoc,
     out: &Path,
     max_size: Option<u32>,
+    seed: u64,
 ) -> Result<RenderInfo, Error> {
     let src = RawSource::new(arw)?;
     let dec = rawler::get_decoder(&src)?;
@@ -124,58 +67,38 @@ pub fn render(
         return Err("expected a 3-colour image".into());
     };
     drop(raw);
-
-    let auto_ev = auto_exposure_ev(&img.data) + preset.normalize.exposure_target_ev;
-    let total_ev = auto_ev
-        + preset.adjust.exposure_ev.unwrap_or(0.0) as f32
-        + edit.exposure_ev.unwrap_or(0.0) as f32;
-    let gain = total_ev.exp2();
-    let sat = 1.0
-        + (preset.adjust.saturation.unwrap_or(0.0) as f32 + edit.saturation.unwrap_or(0.0) as f32)
-            / 100.0;
-    let contrast =
-        preset.adjust.contrast.unwrap_or(0.0) as f32 + edit.contrast.unwrap_or(0.0) as f32;
-    let curve = Sigmoid::new(contrast);
-
-    let (w, h) = (img.dim().w as u32, img.dim().h as u32);
-    let mut rgb8 = vec![0u8; img.data.len() * 3];
-    img.data
-        .par_iter_mut()
-        .zip(rgb8.par_chunks_mut(3))
-        .for_each(|(p, o)| {
-            let px = desaturate_highlights(p.map(|c| c.max(0.0))).map(|c| c * gain);
-            let l = luma(&px);
-            for i in 0..3 {
-                o[i] = to_u8(srgb_encode(curve.apply((l + (px[i] - l) * sat).max(0.0))));
-            }
-        });
+    let (w, h) = (img.dim().w, img.dim().h);
+    let p = resolve(&look.preset, edit);
+    let auto_ev = auto_exposure_ev(&img.data) + p.exposure_target_ev;
+    let total_ev = auto_ev + p.exposure_ev;
+    let mut out_img = develop(&mut img.data, w, h, auto_ev, &p, look.lut.as_ref(), seed);
     drop(img);
 
-    let mut out_img = image::RgbImage::from_raw(w, h, rgb8).ok_or("buffer size")?;
     out_img = match orientation {
         3 => image::imageops::rotate180(&out_img),
         6 => image::imageops::rotate90(&out_img),
         8 => image::imageops::rotate270(&out_img),
         _ => out_img,
     };
+    out_img = apply_geometry(out_img, &p.geometry);
     if let Some(m) = max_size {
         if out_img.width().max(out_img.height()) > m {
-            let d = image::DynamicImage::ImageRgb8(out_img).resize(
-                m,
-                m,
-                image::imageops::FilterType::Triangle,
-            );
-            out_img = d.into_rgb8();
+            out_img = image::DynamicImage::ImageRgb8(out_img)
+                .resize(m, m, image::imageops::FilterType::Triangle)
+                .into_rgb8();
         }
     }
     let (ow, oh) = out_img.dimensions();
     let tmp = out.with_extension("jpg.tmp");
-    jpeg_encoder::Encoder::new_file(&tmp, 90)?.encode(
+    let mut jpeg = Vec::new();
+    jpeg_encoder::Encoder::new(&mut jpeg, 90).encode(
         &out_img,
         ow as u16,
         oh as u16,
         jpeg_encoder::ColorType::Rgb,
     )?;
+    let jpeg = crate::exif::with_exif(&jpeg, arw).unwrap_or(jpeg); // ponytail: EXIF is best effort
+    std::fs::write(&tmp, &jpeg)?;
     std::fs::rename(&tmp, out)?;
     Ok(RenderInfo {
         width: ow,
@@ -186,27 +109,332 @@ pub fn render(
     })
 }
 
-/// Blown areas keep the WB tint of the unclipped channels (pink/magenta skies). Fade pixels
-/// whose brightest channel is near sensor clip toward neutral grey.
-/// ponytail: crude; a real highlight-reconstruction module is P2.
-fn desaturate_highlights(p: [f32; 3]) -> [f32; 3] {
-    let m = p[0].max(p[1]).max(p[2]);
-    let t = ((m - 0.75) / 0.25).clamp(0.0, 1.0);
-    if t == 0.0 {
-        return p;
+/// Everything between the linear image and 8-bit output. Pure function of its inputs, so the
+/// golden tests can drive it with a synthetic chart. `px` is reused as scratch space.
+pub fn develop(
+    px: &mut [[f32; 3]],
+    w: usize,
+    h: usize,
+    auto_ev: f32,
+    p: &Params,
+    lut: Option<&Lut>,
+    seed: u64,
+) -> image::RgbImage {
+    let gain = (auto_ev + p.exposure_ev).exp2();
+    let wb = wb_gains(p.temp, p.tint);
+    let curve = Sigmoid::new(p.contrast, p.skew);
+    let hsl_on = p.hsl.iter().any(|a| a.iter().any(|&v| v != 0.0));
+
+    // Scene-linear → display-encoded, in place.
+    px.par_iter_mut().for_each(|c| {
+        let mut v = desaturate_highlights(c.map(|x| x.max(0.0)));
+        v = std::array::from_fn(|i| v[i] * gain * wb[i]);
+        v = tone_regions(v, p);
+        v = sat_vibrance(v, p.saturation, p.vibrance);
+        if hsl_on {
+            v = hsl(v, &p.hsl);
+        }
+        if p.monochrome {
+            let m = 0.35 * v[0] + 0.5 * v[1] + 0.15 * v[2];
+            v = [m; 3];
+        }
+        *c = curve.apply_rgb(v).map(srgb_encode);
+    });
+
+    if p.clarity != 0.0 {
+        clarity(px, w, h, p.clarity);
     }
-    let t = t * t * (3.0 - 2.0 * t); // smoothstep
-    let l = luma(&p).max(m * 0.9); // lift toward the bright end, not toward a darker grey
-    p.map(|c| c + (l - c) * t)
+
+    let lut_s = p.lut_strength.clamp(0.0, 1.5);
+    let split = split_colours(&p.split);
+    let fade = (p.fade / 100.0 * 0.15).clamp(0.0, 0.15);
+    let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0);
+    let grain_size = if p.grain_size > 0.0 {
+        p.grain_size
+    } else {
+        1.0
+    };
+    let mut out = vec![0u8; w * h * 3];
+    out.par_chunks_mut(w * 3).enumerate().for_each(|(y, row)| {
+        for x in 0..w {
+            let mut v = px[y * w + x];
+            if let (Some(l), true) = (lut, lut_s > 0.0) {
+                let t = l.apply(v.map(|c| c.clamp(0.0, 1.0)));
+                v = std::array::from_fn(|i| v[i] + (t[i] - v[i]) * lut_s);
+            }
+            if let Some((sh, hi, bal)) = split {
+                let l = luma(&v).clamp(0.0, 1.0);
+                let ws = (1.0 - l).powi(2) * (1.0 - bal).clamp(0.0, 2.0);
+                let wh = l.powi(2) * (1.0 + bal).clamp(0.0, 2.0);
+                v = std::array::from_fn(|i| v[i] + sh[i] * ws + hi[i] * wh);
+            }
+            if fade > 0.0 {
+                v = v.map(|c| fade + c * (1.0 - fade));
+            }
+            if p.vignette != 0.0 {
+                let r2 = ((x as f32 - cx).powi(2) + (y as f32 - cy).powi(2)) / (cx * cx + cy * cy);
+                let k = (1.0 + p.vignette / 100.0 * 0.6 * r2 * r2.sqrt()).max(0.0);
+                v = v.map(|c| c * k);
+            }
+            if p.grain_amount > 0.0 {
+                let n = noise(
+                    seed,
+                    (x as f32 / grain_size) as u32,
+                    (y as f32 / grain_size) as u32,
+                );
+                let l = luma(&v).clamp(0.0, 1.0);
+                let a = p.grain_amount / 100.0 * 0.08 * 4.0 * l * (1.0 - l);
+                v = v.map(|c| c + n * a);
+            }
+            for i in 0..3 {
+                row[x * 3 + i] = to_u8(v[i]);
+            }
+        }
+    });
+    image::RgbImage::from_raw(w as u32, h as u32, out).expect("buffer size")
 }
 
 fn luma(p: &[f32; 3]) -> f32 {
     0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]
 }
 
+/// Blown areas keep the WB tint of the unclipped channels (pink/magenta skies). Fade pixels
+/// whose brightest channel is near sensor clip toward neutral. ponytail: not a reconstruction.
+fn desaturate_highlights(p: [f32; 3]) -> [f32; 3] {
+    let m = p[0].max(p[1]).max(p[2]);
+    let t = ((m - 0.75) / 0.25).clamp(0.0, 1.0);
+    if t == 0.0 {
+        return p;
+    }
+    let t = t * t * (3.0 - 2.0 * t);
+    let l = luma(&p).max(m * 0.9);
+    p.map(|c| c + (l - c) * t)
+}
+
+/// Temp warms (R up, B down), tint +ve goes magenta (G down); normalised to keep luminance.
+fn wb_gains(temp: f32, tint: f32) -> [f32; 3] {
+    let g = [
+        (temp / 100.0 * 0.35).exp2(),
+        (-tint / 100.0 * 0.25).exp2(),
+        (-temp / 100.0 * 0.35).exp2(),
+    ];
+    let l = luma(&g);
+    g.map(|x| x / l)
+}
+
+fn bump(z: f32, c: f32, s: f32) -> f32 {
+    (-((z - c) / s).powi(2)).exp()
+}
+
+/// Highlights/shadows/whites/blacks as luminance-zoned exposure (EV) in log2(L/0.18) space.
+fn tone_regions(v: [f32; 3], p: &Params) -> [f32; 3] {
+    if p.highlights == 0.0 && p.shadows == 0.0 && p.whites == 0.0 && p.blacks == 0.0 {
+        return v;
+    }
+    let z = (luma(&v).max(1e-6) / 0.18).log2();
+    let ev = (p.shadows * bump(z, -2.0, 1.5) + p.highlights * bump(z, 1.5, 1.2)) * 0.015
+        + (p.blacks * bump(z, -4.5, 1.5) + p.whites * bump(z, 2.8, 1.0)) * 0.01;
+    let k = ev.exp2();
+    v.map(|c| c * k)
+}
+
+fn sat_vibrance(v: [f32; 3], sat: f32, vib: f32) -> [f32; 3] {
+    if sat == 0.0 && vib == 0.0 {
+        return v;
+    }
+    let l = luma(&v);
+    let mx = v[0].max(v[1]).max(v[2]);
+    let cur = if mx > 1e-6 {
+        (mx - v[0].min(v[1]).min(v[2])) / mx
+    } else {
+        0.0
+    };
+    let f = (1.0 + sat / 100.0) * (1.0 + vib / 100.0 * (1.0 - cur));
+    v.map(|c| (l + (c - l) * f).max(0.0))
+}
+
+const HUE_CENTRES: [f32; 8] = [0.0, 30.0, 60.0, 120.0, 180.0, 240.0, 270.0, 300.0];
+
+/// Per-hue shifts with triangular weights between neighbouring centres.
+/// h: ±100 → ±30°, s: ±100 → ×0..2, l: ±100 → ±1 EV scaled by the pixel's saturation.
+fn hsl(v: [f32; 3], adj: &[[f32; 3]; 8]) -> [f32; 3] {
+    let mx = v[0].max(v[1]).max(v[2]);
+    let mn = v[0].min(v[1]).min(v[2]);
+    if mx <= 1e-6 || mx - mn <= 1e-6 * mx {
+        return v; // grey: no hue
+    }
+    let (mut hue, mut s, mut val) = rgb_to_hsv(v, mx, mn);
+    let i = HUE_CENTRES.iter().rposition(|&c| c <= hue).unwrap_or(7);
+    let (c0, c1) = (
+        HUE_CENTRES[i],
+        if i == 7 { 360.0 } else { HUE_CENTRES[i + 1] },
+    );
+    let t = (hue - c0) / (c1 - c0);
+    let j = (i + 1) % 8;
+    let mix = |k: usize| adj[i][k] * (1.0 - t) + adj[j][k] * t;
+    hue = (hue + mix(0) / 100.0 * 30.0).rem_euclid(360.0);
+    let sat0 = s;
+    s = (s * (1.0 + mix(1) / 100.0)).clamp(0.0, 1.0);
+    val *= (mix(2) / 100.0 * sat0).exp2();
+    hsv_to_rgb(hue, s, val)
+}
+
+fn rgb_to_hsv(v: [f32; 3], mx: f32, mn: f32) -> (f32, f32, f32) {
+    let d = mx - mn;
+    let h = if mx == v[0] {
+        60.0 * ((v[1] - v[2]) / d).rem_euclid(6.0)
+    } else if mx == v[1] {
+        60.0 * ((v[2] - v[0]) / d + 2.0)
+    } else {
+        60.0 * ((v[0] - v[1]) / d + 4.0)
+    };
+    (h, d / mx, mx)
+}
+
+fn hsv_to_rgb(h: f32, s: f32, v: f32) -> [f32; 3] {
+    let c = v * s;
+    let x = c * (1.0 - ((h / 60.0).rem_euclid(2.0) - 1.0).abs());
+    let m = v - c;
+    let (r, g, b) = match (h / 60.0) as u32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    [r + m, g + m, b + m]
+}
+
+/// Split-tone offsets: (shadow rgb, highlight rgb, balance −1..1), or None when off.
+fn split_colours(s: &[f32; 5]) -> Option<([f32; 3], [f32; 3], f32)> {
+    if s[1] == 0.0 && s[3] == 0.0 {
+        return None;
+    }
+    let tint = |hue: f32, sat: f32| {
+        let c = hsv_to_rgb(hue.rem_euclid(360.0), 1.0, 1.0);
+        let l = luma(&c);
+        c.map(|x| (x - l) * sat / 100.0 * 0.25)
+    };
+    Some((tint(s[0], s[1]), tint(s[2], s[3]), s[4] / 100.0))
+}
+
+/// Local contrast: add back luminance detail (L − box blur), strongest in mid-tones.
+fn clarity(px: &mut [[f32; 3]], w: usize, h: usize, amount: f32) {
+    let r = (w.min(h) / 150).max(2);
+    let l: Vec<f32> = px.par_iter().map(luma).collect();
+    let blur = box_blur(&l, w, h, r);
+    let k = amount / 100.0 * 0.6;
+    px.par_iter_mut()
+        .zip(l.par_iter().zip(blur.par_iter()))
+        .for_each(|(c, (&l, &b))| {
+            let lc = l.clamp(0.0, 1.0);
+            let d = (l - b) * k * 4.0 * lc * (1.0 - lc);
+            *c = c.map(|x| x + d);
+        });
+}
+
+fn box_blur(src: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
+    let pass = |src: &[f32], w: usize, h: usize| -> Vec<f32> {
+        let mut out = vec![0f32; w * h];
+        out.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+            let s = &src[y * w..(y + 1) * w];
+            let mut acc: f32 = (0..=r).map(|i| s[i.min(w - 1)]).sum::<f32>() + s[0] * r as f32;
+            for x in 0..w {
+                row[x] = acc / (2 * r + 1) as f32;
+                acc += s[(x + r + 1).min(w - 1)] - s[x.saturating_sub(r)];
+            }
+        });
+        out
+    };
+    let transpose = |src: &[f32], w: usize, h: usize| -> Vec<f32> {
+        let mut t = vec![0f32; w * h];
+        t.par_chunks_mut(h)
+            .enumerate()
+            .for_each(|(x, col)| (0..h).for_each(|y| col[y] = src[y * w + x]));
+        t
+    };
+    let a = pass(src, w, h);
+    let b = pass(&transpose(&a, w, h), h, w);
+    transpose(&b, h, w)
+}
+
+/// Deterministic per-pixel noise in −1..1.
+fn noise(seed: u64, x: u32, y: u32) -> f32 {
+    let mut z = seed ^ ((x as u64) << 32 | y as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^= z >> 31;
+    (z >> 40) as f32 / (1u64 << 23) as f32 - 1.0
+}
+
+/// User rotate (90° steps) → straighten (crop to the largest same-aspect rect) → crop.
+pub fn apply_geometry(mut img: image::RgbImage, g: &Geometry) -> image::RgbImage {
+    img = match g.rotate.unwrap_or(0) {
+        90 => image::imageops::rotate90(&img),
+        180 => image::imageops::rotate180(&img),
+        270 => image::imageops::rotate270(&img),
+        _ => img,
+    };
+    if let Some(a) = g.straighten.filter(|a| a.abs() > 0.01) {
+        img = straighten(&img, a as f32);
+    }
+    if let Some([x, y, w, h]) = g.crop {
+        let (iw, ih) = (img.width() as f64, img.height() as f64);
+        let (cx, cy) = ((x * iw) as u32, (y * ih) as u32);
+        let (cw, ch) = (
+            ((w * iw) as u32).max(1).min(img.width() - cx),
+            ((h * ih) as u32).max(1).min(img.height() - cy),
+        );
+        img = image::imageops::crop_imm(&img, cx, cy, cw, ch).to_image();
+    }
+    img
+}
+
+fn straighten(src: &image::RgbImage, deg: f32) -> image::RgbImage {
+    let (w, h) = (src.width() as f32, src.height() as f32);
+    let (s, c) = deg.to_radians().sin_cos();
+    let k = 1.0 / (c.abs() + s.abs() * w.max(h) / w.min(h));
+    let (ow, oh) = ((w * k) as u32, (h * k) as u32);
+    let mut out = image::RgbImage::new(ow, oh);
+    let buf: &mut [u8] = &mut out;
+    buf.par_chunks_mut(ow as usize * 3)
+        .enumerate()
+        .for_each(|(y, row)| {
+            for x in 0..ow as usize {
+                let (dx, dy) = (x as f32 - ow as f32 / 2.0, y as f32 - oh as f32 / 2.0);
+                let (sx, sy) = (c * dx - s * dy + w / 2.0, s * dx + c * dy + h / 2.0);
+                let px = bilinear(src, sx, sy);
+                row[x * 3..x * 3 + 3].copy_from_slice(&px);
+            }
+        });
+    out
+}
+
+fn bilinear(img: &image::RgbImage, x: f32, y: f32) -> [u8; 3] {
+    let (w, h) = (img.width() as i64 - 1, img.height() as i64 - 1);
+    let (x0, y0) = (x.floor() as i64, y.floor() as i64);
+    let (fx, fy) = (x - x0 as f32, y - y0 as f32);
+    let get = |xx: i64, yy: i64| {
+        img.get_pixel(xx.clamp(0, w) as u32, yy.clamp(0, h) as u32)
+            .0
+    };
+    let (a, b, c, d) = (
+        get(x0, y0),
+        get(x0 + 1, y0),
+        get(x0, y0 + 1),
+        get(x0 + 1, y0 + 1),
+    );
+    std::array::from_fn(|i| {
+        let top = a[i] as f32 * (1.0 - fx) + b[i] as f32 * fx;
+        let bot = c[i] as f32 * (1.0 - fx) + d[i] as f32 * fx;
+        (top * (1.0 - fy) + bot * fy + 0.5) as u8
+    })
+}
+
 /// EV shift that moves median luminance to 0.18, clamped to ±2 EV, capped so the 99.5th
 /// percentile of unclipped pixels stays ≤ 1.0. Stats on a 1/16 subsample, values clamped to 1.
-fn auto_exposure_ev(px: &[[f32; 3]]) -> f32 {
+pub fn auto_exposure_ev(px: &[[f32; 3]]) -> f32 {
     let mut l: Vec<f32> = px
         .iter()
         .step_by(16)
@@ -223,24 +451,34 @@ fn auto_exposure_ev(px: &[[f32; 3]]) -> f32 {
     ev.min((1.0 / p995).log2())
 }
 
-/// y = x^c / (x^c + k): mid-grey 0.18 stays 0.18, contrast steepens around it, asymptote 1.
+/// y = x^c / (x^c + k): mid-grey 0.18 → target t (skew moves t), asymptote 1.
+/// Applied 60% on the max channel (keeps hue) and 40% per channel (lets highlights go white).
 struct Sigmoid {
     c: f32,
     k: f32,
 }
 
 impl Sigmoid {
-    fn new(contrast: f32) -> Self {
+    fn new(contrast: f32, skew: f32) -> Self {
         let c = 1.5 * (1.0 + contrast / 200.0);
+        let t = (0.18 * (skew / 100.0).exp2()).clamp(0.05, 0.5);
         let m = 0.18f32.powf(c);
         Self {
             c,
-            k: m * (1.0 - 0.18) / 0.18,
+            k: m * (1.0 - t) / t,
         }
     }
     fn apply(&self, x: f32) -> f32 {
-        let xc = x.powf(self.c);
+        let xc = x.max(0.0).powf(self.c);
         xc / (xc + self.k)
+    }
+    fn apply_rgb(&self, v: [f32; 3]) -> [f32; 3] {
+        let n = v[0].max(v[1]).max(v[2]);
+        if n <= 1e-9 {
+            return [0.0; 3];
+        }
+        let r = self.apply(n) / n;
+        std::array::from_fn(|i| 0.6 * v[i] * r + 0.4 * self.apply(v[i]))
     }
 }
 
@@ -263,33 +501,73 @@ mod tests {
     #[test]
     fn sigmoid_keeps_mid_grey_and_is_monotonic() {
         for contrast in [-100.0, 0.0, 100.0] {
-            let s = Sigmoid::new(contrast);
+            let s = Sigmoid::new(contrast, 0.0);
             assert!((s.apply(0.18) - 0.18).abs() < 1e-5);
             assert!(s.apply(0.5) < s.apply(1.0) && s.apply(1.0) < 1.0 && s.apply(0.0) == 0.0);
+            let g = s.apply_rgb([0.18; 3]);
+            assert!((g[0] - 0.18).abs() < 1e-5);
         }
+        assert!(Sigmoid::new(0.0, 50.0).apply(0.18) > 0.18);
         assert!((srgb_encode(0.18) - 0.4614).abs() < 1e-3);
     }
 
     #[test]
-    fn edit_validation_and_canonical_json() {
-        let mut e = Edit::default();
-        e.set("exposure_ev", "0.30").unwrap();
-        let mut f = Edit::default();
-        f.set("exposure_ev", "0.3").unwrap();
-        assert_eq!(e.to_json(), f.to_json());
-        assert!(e.set("exposure_ev", "9").is_err());
-        assert!(e.set("vibrance", "1").is_err());
-        assert!(e.set("contrast", "abc").is_err());
-        assert_eq!(Edit::default().to_json(), "{}");
+    fn auto_exposure_targets_mid_grey() {
+        let dark = vec![[0.045f32; 3]; 10_000];
+        assert!((auto_exposure_ev(&dark) - 2.0).abs() < 1e-3);
+        assert!(auto_exposure_ev(&vec![[0.9f32; 3]; 10_000]) < 0.0);
+        assert_eq!(auto_exposure_ev(&vec![[1.5f32; 3]; 10_000]), 0.0);
     }
 
     #[test]
-    fn auto_exposure_targets_mid_grey() {
-        let dark = vec![[0.045f32; 3]; 10_000]; // 2 EV under 0.18
-        assert!((auto_exposure_ev(&dark) - 2.0).abs() < 1e-3);
-        let bright = vec![[0.9f32; 3]; 10_000];
-        assert!(auto_exposure_ev(&bright) < 0.0);
-        assert_eq!(auto_exposure_ev(&vec![[1.5f32; 3]; 10_000]), 0.0);
-        bundled_preset();
+    fn hsv_roundtrip_and_hsl_moves_only_its_hue() {
+        for v in [[0.8f32, 0.3, 0.1], [0.1, 0.5, 0.9], [0.4, 0.4, 0.1]] {
+            let (mx, mn) = (v[0].max(v[1]).max(v[2]), v[0].min(v[1]).min(v[2]));
+            let (h, s, val) = rgb_to_hsv(v, mx, mn);
+            let back = hsv_to_rgb(h, s, val);
+            assert!((0..3).all(|i| (back[i] - v[i]).abs() < 1e-5));
+        }
+        let mut adj = [[0.0; 3]; 8];
+        adj[5] = [0.0, -100.0, 0.0]; // desaturate blue
+        let blue = hsl([0.1, 0.1, 0.9], &adj); // hue exactly 240°
+        assert!(
+            (blue[0] - blue[2]).abs() < 1e-4,
+            "blue fully desaturated: {blue:?}"
+        );
+        let red = [0.9, 0.1, 0.1];
+        let r = hsl(red, &adj);
+        assert!(
+            (0..3).all(|i| (r[i] - red[i]).abs() < 1e-5),
+            "red untouched: {r:?}"
+        );
+        assert_eq!(hsl([0.5; 3], &adj), [0.5; 3], "grey untouched");
+    }
+
+    #[test]
+    fn wb_and_box_blur_basics() {
+        let g = wb_gains(100.0, 0.0);
+        assert!(g[0] > 1.0 && g[2] < 1.0 && (luma(&g) - 1.0).abs() < 1e-5);
+        let img = vec![1.0f32; 50 * 40];
+        assert!(box_blur(&img, 50, 40, 3)
+            .iter()
+            .all(|&v| (v - 1.0).abs() < 1e-5));
+        assert!(noise(1, 2, 3) == noise(1, 2, 3) && noise(1, 2, 3) != noise(2, 2, 3));
+    }
+
+    #[test]
+    fn geometry_rotate_straighten_crop() {
+        let img = image::RgbImage::new(600, 400);
+        let g = Geometry {
+            rotate: Some(90),
+            straighten: Some(5.0),
+            crop: Some([0.0, 0.0, 0.5, 0.5]),
+        };
+        let out = apply_geometry(img, &g);
+        // rotated → 400×600; straighten shrinks by k = 1/(cos5° + sin5°·1.5) ≈ 0.88; then half.
+        assert!(
+            (out.width() as i32 - 176).abs() <= 2 && (out.height() as i32 - 264).abs() <= 2,
+            "{:?}",
+            out.dimensions()
+        );
     }
 }

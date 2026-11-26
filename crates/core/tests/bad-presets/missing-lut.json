@@ -1,0 +1,1 @@
+{"schema":1,"version":"1.0.0","id":"missing-lut","name":"M","lut":{"file":"luts/nope.cube","input_space":"srgb_display","strength":0.7},"attribution":{"authors":[{"name":"x"}],"license":"CC0-1.0","verified":true}}

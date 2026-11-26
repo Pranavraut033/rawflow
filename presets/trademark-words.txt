@@ -1,0 +1,27 @@
+# Words that may not appear in a preset id or name (case-insensitive substring). SPEC §3, §3d.
+gta
+grand theft
+vice city
+rockstar
+portra
+ektar
+ektachrome
+kodak
+fuji
+velvia
+provia
+astia
+classic chrome
+acros
+cinestill
+ilford
+agfa
+polaroid
+instax
+lomo
+lightroom
+vsco
+adobe
+leica
+hasselblad
+instagram

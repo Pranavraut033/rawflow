@@ -1,0 +1,563 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Editor model (SPEC §3 "Editor scope") and preset JSON v1 (research/editing-presets.md §5, §8).
+//!
+//! A photo's edit is an ordered, versioned op list so advanced mode can append new op kinds
+//! (masks, heal…) later without a migration: `{"v":1,"strength":0.8,"ops":[{"basic":{…}},{"geometry":{…}}]}`.
+//! Preset `adjust` uses the same `Basic` fields. Photo tweaks add on top of `preset × strength`.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+macro_rules! opt_struct {
+    ($(#[$m:meta])* $name:ident { $($f:ident : $t:ty),* $(,)? }) => {
+        $(#[$m])*
+        #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+        #[serde(deny_unknown_fields)]
+        pub struct $name { $( #[serde(default, skip_serializing_if = "Option::is_none")] pub $f: Option<$t>, )* }
+    };
+}
+
+opt_struct!(
+    /// Every basic slider. Ranges: see `range_for`.
+    Basic {
+        exposure_ev: f64, temp: f64, tint: f64,
+        contrast: f64, skew: f64, highlights: f64, shadows: f64, whites: f64, blacks: f64,
+        saturation: f64, vibrance: f64,
+        hsl: Hsl, split_tone: SplitTone,
+        clarity: f64, fade: f64, vignette: f64, grain: Grain, monochrome: bool,
+    }
+);
+opt_struct!(Hsl {
+    red: HslAdj,
+    orange: HslAdj,
+    yellow: HslAdj,
+    green: HslAdj,
+    aqua: HslAdj,
+    blue: HslAdj,
+    purple: HslAdj,
+    magenta: HslAdj
+});
+opt_struct!(HslAdj {
+    h: f64,
+    s: f64,
+    l: f64
+});
+opt_struct!(SplitTone {
+    shadow_hue: f64,
+    shadow_sat: f64,
+    highlight_hue: f64,
+    highlight_sat: f64,
+    balance: f64
+});
+opt_struct!(Grain {
+    amount: f64,
+    size: f64
+});
+opt_struct!(
+    /// Applied last, on the finished image. `crop` = [x, y, w, h] as fractions of the rotated image.
+    Geometry { rotate: u32, straighten: f64, crop: [f64; 4] }
+);
+
+pub const HUES: [&str; 8] = [
+    "red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta",
+];
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[allow(clippy::large_enum_variant)] // ponytail: a few ops per photo; size is irrelevant
+pub enum Op {
+    Basic(Basic),
+    Geometry(Geometry),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EditDoc {
+    pub v: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strength: Option<f64>,
+    #[serde(default)]
+    pub ops: Vec<Op>,
+}
+
+impl Default for EditDoc {
+    fn default() -> Self {
+        Self {
+            v: 1,
+            strength: None,
+            ops: Vec::new(),
+        }
+    }
+}
+
+impl EditDoc {
+    /// Parse a stored edit. P1 stored a flat slider object; read it as one `basic` op.
+    pub fn from_json(s: &str) -> Result<Self, String> {
+        let v: Value = serde_json::from_str(s).map_err(|e| e.to_string())?;
+        if v.get("v").is_some() {
+            return serde_json::from_value(v).map_err(|e| e.to_string());
+        }
+        let basic: Basic = serde_json::from_value(v).map_err(|e| e.to_string())?;
+        let mut d = Self::default();
+        if basic != Basic::default() {
+            d.ops.push(Op::Basic(basic));
+        }
+        Ok(d)
+    }
+
+    /// Canonical JSON (no empty ops, defaults omitted) so equal edits hash equally.
+    pub fn to_json(&self) -> String {
+        let mut d = self.clone();
+        d.ops.retain(|o| match o {
+            Op::Basic(b) => *b != Basic::default(),
+            Op::Geometry(g) => *g != Geometry::default(),
+        });
+        if d.strength == Some(1.0) {
+            d.strength = None;
+        }
+        serde_json::to_string(&d).expect("edit serializes")
+    }
+
+    pub fn basic(&self) -> Basic {
+        self.ops
+            .iter()
+            .find_map(|o| {
+                if let Op::Basic(b) = o {
+                    Some(b.clone())
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_default()
+    }
+    pub fn geometry(&self) -> Geometry {
+        self.ops
+            .iter()
+            .find_map(|o| {
+                if let Op::Geometry(g) = o {
+                    Some(g.clone())
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_default()
+    }
+
+    fn put_basic(&mut self, b: Basic) {
+        self.ops.retain(|o| !matches!(o, Op::Basic(_)));
+        self.ops.insert(0, Op::Basic(b));
+    }
+    fn put_geometry(&mut self, g: Geometry) {
+        self.ops.retain(|o| !matches!(o, Op::Geometry(_)));
+        self.ops.push(Op::Geometry(g));
+    }
+
+    /// `edit set` one key. Keys: `strength`, `rotate`, `straighten`, `crop=x,y,w,h`, or any
+    /// basic slider path such as `exposure_ev`, `hsl.orange.s`, `split_tone.shadow_hue`, `grain.amount`.
+    pub fn set(&mut self, key: &str, value: &str) -> Result<(), String> {
+        let num = || {
+            value
+                .parse::<f64>()
+                .map_err(|_| format!("{key}: not a number: {value}"))
+        };
+        match key {
+            "strength" => {
+                let v = num()?;
+                check(key, v, 0.0, 1.5)?;
+                self.strength = Some(v);
+            }
+            "rotate" | "straighten" | "crop" => {
+                let mut g = self.geometry();
+                match key {
+                    "rotate" => {
+                        let v = num()?;
+                        if ![0.0, 90.0, 180.0, 270.0].contains(&v) {
+                            return Err("rotate must be 0, 90, 180 or 270".into());
+                        }
+                        g.rotate = Some(v as u32);
+                    }
+                    "straighten" => {
+                        let v = num()?;
+                        check(key, v, -45.0, 45.0)?;
+                        g.straighten = Some(v);
+                    }
+                    _ => {
+                        let p: Vec<f64> = value
+                            .split(',')
+                            .map(|x| x.trim().parse::<f64>())
+                            .collect::<Result<_, _>>()
+                            .map_err(|_| "crop=x,y,w,h (fractions 0..1)".to_string())?;
+                        let c: [f64; 4] = p
+                            .try_into()
+                            .map_err(|_| "crop needs 4 numbers: x,y,w,h".to_string())?;
+                        validate_crop(&c)?;
+                        g.crop = Some(c);
+                    }
+                }
+                self.put_geometry(g);
+            }
+            _ => {
+                let mut v = serde_json::to_value(self.basic()).unwrap();
+                let leaf = match value {
+                    "true" => Value::Bool(true),
+                    "false" => Value::Bool(false),
+                    _ => serde_json::Number::from_f64(num()?)
+                        .map(Value::Number)
+                        .ok_or("not finite")?,
+                };
+                set_path(&mut v, key, leaf);
+                let b: Basic = serde_json::from_value(v)
+                    .map_err(|e| format!("unknown or invalid key {key}: {e}"))?;
+                validate_basic(&b)?;
+                self.put_basic(b);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn set_path(root: &mut Value, path: &str, leaf: Value) {
+    let mut cur = root;
+    let parts: Vec<&str> = path.split('.').collect();
+    for (i, p) in parts.iter().enumerate() {
+        if !cur.is_object() {
+            *cur = Value::Object(Map::new());
+        }
+        let obj = cur.as_object_mut().unwrap();
+        if i == parts.len() - 1 {
+            obj.insert((*p).to_string(), leaf);
+            return;
+        }
+        cur = obj.entry(*p).or_insert_with(|| Value::Object(Map::new()));
+    }
+}
+
+fn check(key: &str, v: f64, lo: f64, hi: f64) -> Result<(), String> {
+    if (lo..=hi).contains(&v) {
+        Ok(())
+    } else {
+        Err(format!("{key}={v} out of range {lo}..{hi}"))
+    }
+}
+
+/// Allowed range for a basic slider, by its last path segment.
+fn range_for(path: &str) -> (f64, f64) {
+    match path.rsplit('.').next().unwrap_or(path) {
+        "exposure_ev" => (-3.0, 3.0),
+        "shadow_hue" | "highlight_hue" => (0.0, 360.0),
+        "shadow_sat" | "highlight_sat" | "amount" | "fade" => (0.0, 100.0),
+        "size" => (0.5, 4.0),
+        _ => (-100.0, 100.0),
+    }
+}
+
+/// Check every number in a `Basic` against its range.
+pub fn validate_basic(b: &Basic) -> Result<(), String> {
+    fn walk(v: &Value, path: &str, errs: &mut Vec<String>) {
+        match v {
+            Value::Object(m) => m.iter().for_each(|(k, v)| {
+                walk(
+                    v,
+                    &if path.is_empty() {
+                        k.clone()
+                    } else {
+                        format!("{path}.{k}")
+                    },
+                    errs,
+                )
+            }),
+            Value::Number(n) => {
+                let x = n.as_f64().unwrap_or(f64::NAN);
+                let (lo, hi) = range_for(path);
+                if let Err(e) = check(path, x, lo, hi) {
+                    errs.push(e);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut errs = Vec::new();
+    walk(&serde_json::to_value(b).unwrap(), "", &mut errs);
+    if errs.is_empty() {
+        Ok(())
+    } else {
+        Err(errs.join("; "))
+    }
+}
+
+pub fn validate_crop(c: &[f64; 4]) -> Result<(), String> {
+    let [x, y, w, h] = *c;
+    if c.iter().all(|v| (0.0..=1.0).contains(v))
+        && w >= 0.05
+        && h >= 0.05
+        && x + w <= 1.0 + 1e-9
+        && y + h <= 1.0 + 1e-9
+    {
+        Ok(())
+    } else {
+        Err(format!(
+            "crop {c:?} must be fractions with x+w ≤ 1, y+h ≤ 1, w,h ≥ 0.05"
+        ))
+    }
+}
+
+// ---------- preset JSON v1 ----------
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Preset {
+    pub schema: u32,
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub normalize: Normalize,
+    #[serde(default)]
+    pub adjust: Basic,
+    #[serde(default)]
+    pub lut: Option<LutRef>,
+    pub attribution: Attribution,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Normalize {
+    #[serde(default)]
+    pub exposure_target_ev: f64,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LutRef {
+    /// Path relative to the preset file.
+    pub file: String,
+    pub input_space: String,
+    pub strength: f64,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Attribution {
+    pub authors: Vec<Author>,
+    #[serde(default)]
+    pub license: Option<String>,
+    #[serde(default)]
+    pub license_url: Option<String>,
+    #[serde(default)]
+    pub source_url: Option<String>,
+    #[serde(default)]
+    pub source_commit: Option<String>,
+    #[serde(default)]
+    pub retrieved: Option<String>,
+    #[serde(default)]
+    pub derived_from: Vec<Value>,
+    #[serde(default)]
+    pub copyright: Option<String>,
+    #[serde(default)]
+    pub trademark_note: Option<String>,
+    #[serde(default)]
+    pub verified: bool,
+    #[serde(default)]
+    pub verified_by: Option<String>,
+    #[serde(default)]
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Author {
+    pub name: String,
+    #[serde(default)]
+    pub role: Option<String>,
+    /// website / x / instagram / github …; null when unverified.
+    #[serde(default)]
+    pub links: Option<std::collections::BTreeMap<String, Option<String>>>,
+}
+
+impl Preset {
+    /// Key stored per photo and hashed into the edit hash.
+    pub fn key(&self) -> String {
+        format!("{}@{}", self.id, self.version)
+    }
+}
+
+// ---------- resolved parameters the pipeline reads ----------
+
+/// Plain f32 parameters after combining `preset × strength + photo tweaks`.
+#[derive(Debug, Clone, Default)]
+pub struct Params {
+    pub exposure_target_ev: f32,
+    pub exposure_ev: f32,
+    pub temp: f32,
+    pub tint: f32,
+    pub contrast: f32,
+    pub skew: f32,
+    pub highlights: f32,
+    pub shadows: f32,
+    pub whites: f32,
+    pub blacks: f32,
+    pub saturation: f32,
+    pub vibrance: f32,
+    /// [hue][h, s, l] in HUES order.
+    pub hsl: [[f32; 3]; 8],
+    /// shadow_hue, shadow_sat, highlight_hue, highlight_sat, balance
+    pub split: [f32; 5],
+    pub clarity: f32,
+    pub fade: f32,
+    pub vignette: f32,
+    pub grain_amount: f32,
+    pub grain_size: f32,
+    pub monochrome: bool,
+    pub lut_strength: f32,
+    pub geometry: Geometry,
+}
+
+fn flat(b: &Basic) -> Params {
+    let f = |x: Option<f64>| x.unwrap_or(0.0) as f32;
+    let mut p = Params {
+        exposure_ev: f(b.exposure_ev),
+        temp: f(b.temp),
+        tint: f(b.tint),
+        contrast: f(b.contrast),
+        skew: f(b.skew),
+        highlights: f(b.highlights),
+        shadows: f(b.shadows),
+        whites: f(b.whites),
+        blacks: f(b.blacks),
+        saturation: f(b.saturation),
+        vibrance: f(b.vibrance),
+        clarity: f(b.clarity),
+        fade: f(b.fade),
+        vignette: f(b.vignette),
+        monochrome: b.monochrome.unwrap_or(false),
+        ..Default::default()
+    };
+    if let Some(h) = &b.hsl {
+        let all = [
+            &h.red, &h.orange, &h.yellow, &h.green, &h.aqua, &h.blue, &h.purple, &h.magenta,
+        ];
+        for (i, a) in all.iter().enumerate() {
+            if let Some(a) = a {
+                p.hsl[i] = [f(a.h), f(a.s), f(a.l)];
+            }
+        }
+    }
+    if let Some(s) = &b.split_tone {
+        p.split = [
+            f(s.shadow_hue),
+            f(s.shadow_sat),
+            f(s.highlight_hue),
+            f(s.highlight_sat),
+            f(s.balance),
+        ];
+    }
+    if let Some(g) = &b.grain {
+        p.grain_amount = f(g.amount);
+        p.grain_size = f(g.size);
+    }
+    p
+}
+
+/// `preset.adjust × strength + photo basic`. Hues and grain size are not scaled.
+pub fn resolve(preset: &Preset, edit: &EditDoc) -> Params {
+    let s = edit.strength.unwrap_or(1.0) as f32;
+    let a = flat(&preset.adjust);
+    let b = flat(&edit.basic());
+    let mut p = Params {
+        exposure_target_ev: preset.normalize.exposure_target_ev as f32 * s,
+        exposure_ev: a.exposure_ev * s + b.exposure_ev,
+        temp: a.temp * s + b.temp,
+        tint: a.tint * s + b.tint,
+        contrast: a.contrast * s + b.contrast,
+        skew: a.skew * s + b.skew,
+        highlights: a.highlights * s + b.highlights,
+        shadows: a.shadows * s + b.shadows,
+        whites: a.whites * s + b.whites,
+        blacks: a.blacks * s + b.blacks,
+        saturation: a.saturation * s + b.saturation,
+        vibrance: a.vibrance * s + b.vibrance,
+        clarity: a.clarity * s + b.clarity,
+        fade: a.fade * s + b.fade,
+        vignette: a.vignette * s + b.vignette,
+        grain_amount: a.grain_amount * s + b.grain_amount,
+        grain_size: if b.grain_size > 0.0 {
+            b.grain_size
+        } else {
+            a.grain_size
+        },
+        monochrome: (a.monochrome && s >= 0.5) || b.monochrome,
+        lut_strength: preset.lut.as_ref().map_or(0.0, |l| l.strength as f32) * s,
+        geometry: edit.geometry(),
+        ..Default::default()
+    };
+    for i in 0..8 {
+        p.hsl[i] = [
+            a.hsl[i][0] * s + b.hsl[i][0],
+            a.hsl[i][1] * s + b.hsl[i][1],
+            a.hsl[i][2] * s + b.hsl[i][2],
+        ];
+    }
+    // Split tone: the photo's hue wins if it set one; saturations add.
+    let pick = |pa: f32, pb: f32, sb: f32| if sb != 0.0 { pb } else { pa };
+    p.split = [
+        pick(a.split[0], b.split[0], b.split[1]),
+        a.split[1] * s + b.split[1],
+        pick(a.split[2], b.split[2], b.split[3]),
+        a.split[3] * s + b.split[3],
+        a.split[4] * s + b.split[4],
+    ];
+    p
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn set_keys_validate_and_canonicalize() {
+        let mut d = EditDoc::default();
+        d.set("exposure_ev", "0.30").unwrap();
+        d.set("hsl.orange.s", "10").unwrap();
+        d.set("split_tone.shadow_hue", "200").unwrap();
+        d.set("grain.amount", "20").unwrap();
+        d.set("monochrome", "true").unwrap();
+        d.set("crop", "0.1,0.1,0.8,0.8").unwrap();
+        d.set("rotate", "90").unwrap();
+        d.set("strength", "0.7").unwrap();
+        let back = EditDoc::from_json(&d.to_json()).unwrap();
+        assert_eq!(back.to_json(), d.to_json());
+        assert_eq!(back.basic().hsl.unwrap().orange.unwrap().s, Some(10.0));
+
+        assert!(d.set("hsl.orange.s", "101").is_err());
+        assert!(d.set("vibrancy", "1").is_err(), "typo must be rejected");
+        assert!(d.set("hsl.teal.s", "1").is_err());
+        assert!(d.set("rotate", "45").is_err());
+        assert!(d.set("crop", "0.5,0,0.6,1").is_err());
+        assert!(d.set("strength", "2").is_err());
+        assert_eq!(EditDoc::default().to_json(), r#"{"v":1,"ops":[]}"#);
+    }
+
+    #[test]
+    fn reads_p1_flat_edits() {
+        let d = EditDoc::from_json(r#"{"exposure_ev":0.3}"#).unwrap();
+        assert_eq!(d.basic().exposure_ev, Some(0.3));
+        assert_eq!(EditDoc::from_json("{}").unwrap(), EditDoc::default());
+    }
+
+    #[test]
+    fn strength_scales_preset_not_photo_tweaks() {
+        let p: Preset = serde_json::from_str(
+            r#"{"schema":1,"id":"t","name":"T","version":"1","adjust":{"contrast":40},
+                "attribution":{"authors":[{"name":"x"}],"license":"CC0-1.0","verified":true}}"#,
+        )
+        .unwrap();
+        let mut e = EditDoc::default();
+        e.set("strength", "0.5").unwrap();
+        e.set("contrast", "10").unwrap();
+        assert_eq!(resolve(&p, &e).contrast, 30.0);
+    }
+}

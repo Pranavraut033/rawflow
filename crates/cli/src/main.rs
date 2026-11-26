@@ -5,7 +5,10 @@
 //! Exit codes: 0 ok, 1 error, 2 bad usage, 3 partial failure, 4 refused-unsafe.
 
 use clap::{Parser, Subcommand};
-use rawflow_core::render::{self, Edit};
+use rawflow_core::look::EditDoc;
+use rawflow_core::lut::Lut;
+use rawflow_core::presets;
+use rawflow_core::render;
 use rawflow_core::shoot;
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -58,6 +61,44 @@ enum Cmd {
         #[arg(long, default_value_t = 3)]
         jobs: usize,
     },
+    /// Choose looks (presets) per photo. `look auto` (rules + CLIP) comes in P3.
+    Look {
+        #[command(subcommand)]
+        cmd: LookCmd,
+    },
+    /// Preset library tooling (also used in CI).
+    Presets {
+        #[command(subcommand)]
+        cmd: PresetsCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum LookCmd {
+    /// `rawflow look set DSC01408 DSC01409 teal-amber --strength 0.7`
+    Set {
+        /// Photo ids, then the preset id last.
+        #[arg(required = true, num_args = 2..)]
+        args: Vec<String>,
+        /// 0–1.5 (100% = 1.0).
+        #[arg(long)]
+        strength: Option<f64>,
+    },
+}
+
+#[derive(Subcommand)]
+enum PresetsCmd {
+    /// Valid bundled presets.
+    List,
+    /// One preset's full JSON.
+    Show { id: String },
+    /// Check preset files or folders; exit 1 if any is invalid.
+    Validate {
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+    },
+    /// Convert a HaldCLUT PNG into a .cube LUT (for your own looks).
+    ImportLut { hald: PathBuf, out: PathBuf },
 }
 
 #[derive(Subcommand)]
@@ -130,6 +171,19 @@ fn command_name(c: &Cmd) -> &'static str {
         } => "edit reset",
         Cmd::Render { .. } => "render",
         Cmd::Export { .. } => "export",
+        Cmd::Look { .. } => "look set",
+        Cmd::Presets {
+            cmd: PresetsCmd::List,
+        } => "presets list",
+        Cmd::Presets {
+            cmd: PresetsCmd::Show { .. },
+        } => "presets show",
+        Cmd::Presets {
+            cmd: PresetsCmd::Validate { .. },
+        } => "presets validate",
+        Cmd::Presets {
+            cmd: PresetsCmd::ImportLut { .. },
+        } => "presets import-lut",
     }
 }
 
@@ -184,7 +238,7 @@ fn run(cli: &Cli) -> Result<(u8, Value), Fail> {
                         .get(id)
                         .map_err(err(1))?
                         .ok_or((2, format!("no photo {id} in shoot {name}")))?;
-                    let mut e: Edit = serde_json::from_str(&p.edit_json).map_err(err(1))?;
+                    let mut e = EditDoc::from_json(&p.edit_json).map_err(err(1))?;
                     for pair in kv {
                         let (k, val) = pair
                             .split_once('=')
@@ -193,14 +247,14 @@ fn run(cli: &Cli) -> Result<(u8, Value), Fail> {
                     }
                     (id, e)
                 }
-                EditCmd::Reset { id } => (id, Edit::default()),
+                EditCmd::Reset { id } => (id, EditDoc::default()),
             };
             if !ix.set_edit(id, &edit.to_json()).map_err(err(1))? {
                 return Err((2, format!("no photo {id} in shoot {name}")));
             }
             Ok((
                 0,
-                json!({ "shoot": name, "id": id, "edit": edit, "counts": ix.counts().map_err(err(1))? }),
+                json!({ "shoot": name, "id": id, "edit": serde_json::from_str::<Value>(&edit.to_json()).unwrap(), "counts": ix.counts().map_err(err(1))? }),
             ))
         }
         Cmd::Render { id, out, size } => {
@@ -209,14 +263,16 @@ fn run(cli: &Cli) -> Result<(u8, Value), Fail> {
                 .get(id)
                 .map_err(err(1))?
                 .ok_or((2, format!("no photo {id} in shoot {name}")))?;
-            let edit: Edit = serde_json::from_str(&p.edit_json).map_err(err(1))?;
+            let edit = EditDoc::from_json(&p.edit_json).map_err(err(1))?;
+            let look = presets::find(&p.preset).map_err(err(1))?;
             let t = Instant::now();
             let info = render::render(
                 p.cache_path.as_ref(),
-                &render::bundled_preset(),
+                &look,
                 &edit,
                 out,
                 *size,
+                seed(&p.blake3),
             )
             .map_err(err(1))?;
             Ok((
@@ -230,7 +286,78 @@ fn run(cli: &Cli) -> Result<(u8, Value), Fail> {
             size,
             jobs,
         } => export(cli, out.clone(), *size, (*jobs).max(1)),
+        Cmd::Look {
+            cmd: LookCmd::Set { args, strength },
+        } => {
+            let (name, ix) = shoot::open_shoot(cli.shoot.as_deref()).map_err(err(2))?;
+            let (preset_id, ids) = args.split_last().unwrap();
+            let look = presets::find(preset_id).map_err(err(2))?;
+            if let Some(s) = strength {
+                if !(0.0..=1.5).contains(s) {
+                    return Err((2, format!("--strength {s} out of range 0..1.5")));
+                }
+            }
+            for id in ids {
+                let p = ix
+                    .get(id)
+                    .map_err(err(1))?
+                    .ok_or((2, format!("no photo {id} in shoot {name}")))?;
+                if let Some(s) = strength {
+                    let mut e = EditDoc::from_json(&p.edit_json).map_err(err(1))?;
+                    e.strength = Some(*s);
+                    ix.set_edit(id, &e.to_json()).map_err(err(1))?;
+                }
+                ix.set_preset(id, &look.preset.key()).map_err(err(1))?;
+            }
+            Ok((
+                0,
+                json!({ "shoot": name, "preset": look.preset.key(), "ids": ids, "strength": strength, "counts": ix.counts().map_err(err(1))? }),
+            ))
+        }
+        Cmd::Presets { cmd } => match cmd {
+            PresetsCmd::List => {
+                let list: Vec<Value> = presets::load_all()
+                    .values()
+                    .map(|l| {
+                        let p = &l.preset;
+                        let by: Vec<&str> = p.attribution.authors.iter().map(|a| a.name.as_str()).collect();
+                        json!({ "id": p.id, "name": p.name, "version": p.version, "tags": p.tags, "lut": p.lut.is_some(),
+                                "by": by, "license": p.attribution.license })
+                    })
+                    .collect();
+                Ok((0, json!({ "dir": presets::presets_dir(), "presets": list })))
+            }
+            PresetsCmd::Show { id } => {
+                let l = presets::find(id).map_err(err(2))?;
+                Ok((0, json!({ "preset": l.preset })))
+            }
+            PresetsCmd::Validate { paths } => {
+                let r = presets::validate(paths);
+                let bad = r.values().filter(|e| !e.is_empty()).count();
+                let code = if bad == 0 && !r.is_empty() { 0 } else { 1 };
+                let mut v = json!({ "checked": r.len(), "invalid": bad, "files": r });
+                if code != 0 {
+                    v["error"] = json!(if r.is_empty() {
+                        "no preset files found".to_string()
+                    } else {
+                        format!("{bad} invalid preset(s)")
+                    });
+                }
+                Ok((code, v))
+            }
+            PresetsCmd::ImportLut { hald, out } => {
+                let img = image::open(hald).map_err(err(2))?.into_rgb8();
+                let lut = Lut::from_hald(&img).map_err(err(2))?;
+                std::fs::write(out, lut.to_cube()).map_err(err(1))?;
+                Ok((0, json!({ "out": out, "size": lut.size })))
+            }
+        },
     }
+}
+
+/// Per-photo grain seed from its content hash, so re-exports are byte-identical.
+fn seed(blake3_hex: &str) -> u64 {
+    u64::from_str_radix(blake3_hex.get(..16).unwrap_or("0"), 16).unwrap_or(0)
 }
 
 /// Render pending photos on `jobs` worker threads; the main thread owns the index and
@@ -259,7 +386,7 @@ fn export(
             json!({ "shoot": name, "out": out, "error": "refusing to overwrite files rawflow did not export", "refused": clashes }),
         ));
     }
-    let preset = render::bundled_preset();
+    let looks = presets::load_all();
     let t = Instant::now();
     let queue = std::sync::Mutex::new(pending.iter());
     let (tx, rx) = std::sync::mpsc::channel();
@@ -268,18 +395,20 @@ fn export(
     std::thread::scope(|s| {
         for _ in 0..jobs.min(pending.len()) {
             let tx = tx.clone();
-            let (queue, preset, out) = (&queue, &preset, &out);
+            let (queue, looks, out) = (&queue, &looks, &out);
             s.spawn(move || loop {
                 let Some(p) = queue.lock().unwrap().next() else {
                     break;
                 };
                 let dst = out.join(format!("{}.jpg", p.id));
-                let res = serde_json::from_str::<Edit>(&p.edit_json)
-                    .map_err(|e| e.to_string())
-                    .and_then(|e| {
-                        render::render(p.cache_path.as_ref(), preset, &e, &dst, size)
-                            .map_err(|e| e.to_string())
-                    });
+                let pid = p.preset.split('@').next().unwrap_or_default();
+                let res = EditDoc::from_json(&p.edit_json).and_then(|e| {
+                    let look = looks
+                        .get(pid)
+                        .ok_or(format!("preset {pid} not found or invalid"))?;
+                    render::render(p.cache_path.as_ref(), look, &e, &dst, size, seed(&p.blake3))
+                        .map_err(|e| e.to_string())
+                });
                 let _ = tx.send((p, dst, res));
             });
         }

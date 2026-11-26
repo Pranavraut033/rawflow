@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "id": "clean-bright",
+  "name": "Clean Bright",
+  "version": "1.0.0",
+  "description": "Airy, bright, true-to-life.",
+  "tags": [
+    "bright",
+    "natural"
+  ],
+  "normalize": {
+    "exposure_target_ev": 0.5
+  },
+  "adjust": {
+    "contrast": -10,
+    "shadows": 25,
+    "saturation": -5,
+    "vibrance": 10
+  },
+  "attribution": {
+    "authors": [
+      {
+        "name": "rawflow contributors",
+        "role": "creator",
+        "links": null
+      }
+    ],
+    "license": "CC0-1.0",
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "trademark_note": "Generic name; no affiliation with any film stock, camera or game.",
+    "verified": true,
+    "verified_by": "rawflow maintainers",
+    "notes": "Starting recipe from research/editing-presets.md §6; tuned on real shoots."
+  }
+}

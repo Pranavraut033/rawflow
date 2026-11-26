@@ -11,7 +11,7 @@ use serde::Serialize;
 use std::path::Path;
 
 /// Bump when pipeline output changes, so every photo becomes "changed".
-pub const PIPELINE_VERSION: u32 = 1;
+pub const PIPELINE_VERSION: u32 = 2;
 pub const DEFAULT_PRESET: &str = "true-natural@1.0.0";
 
 pub struct Index {
@@ -106,6 +106,32 @@ impl Index {
             params![id, edit_json, edit_hash(&p.preset, edit_json)],
         )?;
         Ok(true)
+    }
+
+    /// Choose a photo's preset (`id@version`). Returns false if no such photo.
+    pub fn set_preset(&self, id: &str, preset_key: &str) -> rusqlite::Result<bool> {
+        let Some(p) = self.get(id)? else {
+            return Ok(false);
+        };
+        self.db.execute(
+            "UPDATE photos SET preset=?2, edit_hash=?3 WHERE id=?1",
+            params![id, preset_key, edit_hash(preset_key, &p.edit_json)],
+        )?;
+        Ok(true)
+    }
+
+    /// Recompute stored edit hashes (after a PIPELINE_VERSION bump), so old exports show as changed.
+    pub fn rehash(&self) -> rusqlite::Result<()> {
+        for p in self.all()? {
+            let h = edit_hash(&p.preset, &p.edit_json);
+            if h != p.edit_hash {
+                self.db.execute(
+                    "UPDATE photos SET edit_hash=?2 WHERE id=?1",
+                    params![p.id, h],
+                )?;
+            }
+        }
+        Ok(())
     }
 
     pub fn all(&self) -> rusqlite::Result<Vec<Photo>> {

@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "id": "mono-hicon-street",
+  "name": "Mono Hi-Con Street",
+  "version": "1.0.0",
+  "description": "Punchy high-contrast street black and white.",
+  "tags": [
+    "b&w",
+    "street"
+  ],
+  "normalize": {
+    "exposure_target_ev": 0.0
+  },
+  "adjust": {
+    "monochrome": true,
+    "contrast": 40,
+    "blacks": -15,
+    "clarity": 20,
+    "vignette": -15
+  },
+  "attribution": {
+    "authors": [
+      {
+        "name": "rawflow contributors",
+        "role": "creator",
+        "links": null
+      }
+    ],
+    "license": "CC0-1.0",
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "trademark_note": "Generic name; no affiliation with any film stock, camera or game.",
+    "verified": true,
+    "verified_by": "rawflow maintainers",
+    "notes": "Starting recipe from research/editing-presets.md §6; tuned on real shoots."
+  }
+}
