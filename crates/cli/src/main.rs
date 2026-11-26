@@ -1094,7 +1094,7 @@ fn review(
         };
         cards += &format!(
             "<figure data-id=\"{id}\" data-before=\"{dir}/{id}_before.jpg\" data-after=\"{dir}/{id}.jpg\"><img loading=\"lazy\" src=\"{dir}/{id}_before.jpg\" alt=\"{id}\"><figcaption><b>{id}</b> · <span>{group}</span></figcaption>\
-             <div class=\"v\"><button class=\"ok on\" aria-pressed=\"true\">✓ Keep</button><button class=\"no\" aria-pressed=\"false\">✗ Reject (soft, blink)</button></div></figure>\n",
+             <div class=\"v\"><button class=\"ok on\" aria-pressed=\"true\">✓ Keep</button><button class=\"no\" aria-pressed=\"false\">✗ Reject</button></div></figure>\n",
             id = html_escape(&p.id),
             dir = html_escape(&dir_name),
             group = html_escape(&group),
@@ -1114,7 +1114,7 @@ fn review(
     let (title, hint) = if cull {
         (
             format!("{name}-cull"),
-            "Mark ✗ on every frame you'd delete for being soft, out of focus or blinking. Click a photo (or Gallery view) for a large view with a before/after slider.",
+            "Mark ✗ on every frame you'd delete. Pick why with the pills: shot problems (delete) and edit problems (for tuning). Click a photo or Gallery view for a large view with a before/after slider.",
         )
     } else {
         (
