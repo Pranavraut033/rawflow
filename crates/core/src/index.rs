@@ -33,6 +33,10 @@ pub struct Photo {
     pub edit_hash: String,
     pub exported_hash: Option<String>,
     pub export_path: Option<String>,
+    /// Why this look was chosen ("Golden Hour Boost 80% — sunset scene …").
+    pub reason: Option<String>,
+    /// `default` (never chosen), `auto` (look auto) or `manual` (look set).
+    pub look_source: String,
 }
 
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
@@ -71,8 +75,21 @@ impl Index {
                id TEXT PRIMARY KEY, src_path TEXT NOT NULL, cache_path TEXT NOT NULL,
                size INTEGER NOT NULL, blake3 TEXT NOT NULL,
                preset TEXT NOT NULL, edit_json TEXT NOT NULL, edit_hash TEXT NOT NULL,
-               exported_hash TEXT, exported_at TEXT, export_path TEXT);",
+               exported_hash TEXT, exported_at TEXT, export_path TEXT);
+             CREATE TABLE IF NOT EXISTS scenes(
+               id TEXT NOT NULL, model TEXT NOT NULL, scores TEXT NOT NULL, PRIMARY KEY(id, model));",
         )?;
+        // P3 columns, added to P1/P2 indexes in place.
+        let cols: Vec<String> = db
+            .prepare("SELECT name FROM pragma_table_info('photos')")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        if !cols.iter().any(|c| c == "reason") {
+            db.execute_batch(
+                "ALTER TABLE photos ADD COLUMN reason TEXT;
+                 ALTER TABLE photos ADD COLUMN look_source TEXT NOT NULL DEFAULT 'default';",
+            )?;
+        }
         Ok(Self {
             db,
             fingerprints: Default::default(),
@@ -114,16 +131,47 @@ impl Index {
         Ok(true)
     }
 
-    /// Choose a photo's preset (`id@version`). Returns false if no such photo.
-    pub fn set_preset(&self, id: &str, preset_key: &str) -> rusqlite::Result<bool> {
+    /// Choose a photo's preset (`id@version`), who chose it and why. False if no such photo.
+    pub fn set_look(
+        &self,
+        id: &str,
+        preset_key: &str,
+        source: &str,
+        reason: Option<&str>,
+    ) -> rusqlite::Result<bool> {
         let Some(p) = self.get(id)? else {
             return Ok(false);
         };
         self.db.execute(
-            "UPDATE photos SET preset=?2, edit_hash=?3 WHERE id=?1",
-            params![id, preset_key, self.hash_for(preset_key, &p.edit_json)],
+            "UPDATE photos SET preset=?2, edit_hash=?3, look_source=?4, reason=?5 WHERE id=?1",
+            params![
+                id,
+                preset_key,
+                self.hash_for(preset_key, &p.edit_json),
+                source,
+                reason
+            ],
         )?;
         Ok(true)
+    }
+
+    /// Cached scene scores (JSON) for a photo under a model id.
+    pub fn scene_scores(&self, id: &str, model: &str) -> rusqlite::Result<Option<String>> {
+        self.db
+            .query_row(
+                "SELECT scores FROM scenes WHERE id=?1 AND model=?2",
+                params![id, model],
+                |r| r.get(0),
+            )
+            .optional()
+    }
+
+    pub fn put_scene_scores(&self, id: &str, model: &str, scores: &str) -> rusqlite::Result<()> {
+        self.db.execute(
+            "INSERT OR REPLACE INTO scenes(id, model, scores) VALUES(?1, ?2, ?3)",
+            params![id, model, scores],
+        )?;
+        Ok(())
     }
 
     /// Recompute stored edit hashes (after a PIPELINE_VERSION bump), so old exports show as changed.
@@ -197,7 +245,7 @@ impl Index {
     }
 }
 
-const SELECT: &str = "SELECT id,src_path,cache_path,size,blake3,preset,edit_json,edit_hash,exported_hash,export_path FROM photos";
+const SELECT: &str = "SELECT id,src_path,cache_path,size,blake3,preset,edit_json,edit_hash,exported_hash,export_path,reason,look_source FROM photos";
 
 fn row_to_photo(r: &rusqlite::Row) -> rusqlite::Result<Photo> {
     Ok(Photo {
@@ -211,6 +259,8 @@ fn row_to_photo(r: &rusqlite::Row) -> rusqlite::Result<Photo> {
         edit_hash: r.get(7)?,
         exported_hash: r.get(8)?,
         export_path: r.get(9)?,
+        reason: r.get(10)?,
+        look_source: r.get(11)?,
     })
 }
 

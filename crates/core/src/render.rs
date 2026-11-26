@@ -68,7 +68,8 @@ pub fn render(
     };
     drop(raw);
     let (w, h) = (img.dim().w, img.dim().h);
-    let p = resolve(&look.preset, edit);
+    let mut p = resolve(&look.preset, edit);
+    p.wb_auto = wb_assist(&img.data, p.auto_wb);
     let auto_ev = auto_exposure_ev(&img.data) + p.exposure_target_ev;
     let total_ev = auto_ev + p.exposure_ev;
     let mut out_img = develop(&mut img.data, w, h, auto_ev, &p, look.lut.as_ref(), seed);
@@ -122,6 +123,7 @@ pub fn develop(
 ) -> image::RgbImage {
     let gain = (auto_ev + p.exposure_ev).exp2();
     let wb = wb_gains(p.temp, p.tint);
+    let wb: [f32; 3] = std::array::from_fn(|i| wb[i] * p.wb_auto.map_or(1.0, |a| a[i]));
     let curve = Sigmoid::new(p.contrast, p.skew);
     let hsl_on = p.hsl.iter().any(|a| a.iter().any(|&v| v != 0.0));
 
@@ -209,6 +211,45 @@ fn desaturate_highlights(p: [f32; 3]) -> [f32; 3] {
     let t = t * t * (3.0 - 2.0 * t);
     let l = luma(&p).max(m * 0.9);
     p.map(|c| c + (l - c) * t)
+}
+
+/// Grey-edge white-balance estimate (van de Weijer et al. 2007): the average edge difference
+/// should be neutral. Returns per-channel gains (luminance-preserving) or None.
+/// `Assist`: apply half the correction, only when it is mild (≤ 15% per channel).
+/// `Full`: apply it, limited to ±40%. `Off`: as shot.
+fn wb_assist(px: &[[f32; 3]], mode: crate::look::AutoWb) -> Option<[f32; 3]> {
+    use crate::look::AutoWb;
+    if mode == AutoWb::Off || px.len() < 64 {
+        return None;
+    }
+    let step = 7; // subsample
+    let mut e = [0f64; 3];
+    for w in px.windows(2).step_by(step) {
+        let (a, b) = (w[0], w[1]);
+        if a.iter()
+            .chain(b.iter())
+            .any(|&c| !(0.002..0.95).contains(&c))
+        {
+            continue; // skip clipped and near-black pixels
+        }
+        for c in 0..3 {
+            e[c] += ((a[c] - b[c]).abs() as f64).powi(2);
+        }
+    }
+    if e.iter().any(|&v| v <= 0.0) {
+        return None;
+    }
+    let e = e.map(|v| v.sqrt());
+    let mean = (e[0] + e[1] + e[2]) / 3.0;
+    let mut g: [f32; 3] = std::array::from_fn(|c| (mean / e[c]) as f32);
+    let l = luma(&g);
+    g = g.map(|x| x / l);
+    let dev = g.iter().map(|x| (x - 1.0).abs()).fold(0f32, f32::max);
+    match mode {
+        AutoWb::Assist if dev <= 0.15 => Some(g.map(|x| x.sqrt())), // half the correction, in log terms
+        AutoWb::Assist => None,
+        _ => Some(g.map(|x| x.clamp(0.6, 1.4))),
+    }
 }
 
 /// Temp warms (R up, B down), tint +ve goes magenta (G down); normalised to keep luminance.
@@ -433,7 +474,9 @@ fn bilinear(img: &image::RgbImage, x: f32, y: f32) -> [u8; 3] {
 }
 
 /// EV shift that moves median luminance to 0.18, clamped to ±2 EV, capped so the 99.5th
-/// percentile of unclipped pixels stays ≤ 1.0. Stats on a 1/16 subsample, values clamped to 1.
+/// percentile of unclipped pixels stays ≤ 4.0 (2 EV of headroom; the sigmoid rolls it off).
+/// P1 capped at 1.0, which meant a frame with bright sky could only be darkened (P3 fix).
+/// Stats on a 1/16 subsample, values clamped to 1.
 pub fn auto_exposure_ev(px: &[[f32; 3]]) -> f32 {
     let mut l: Vec<f32> = px
         .iter()
@@ -448,7 +491,7 @@ pub fn auto_exposure_ev(px: &[[f32; 3]]) -> f32 {
     let median = l[l.len() / 2].max(1e-4);
     let p995 = l[l.len() * 995 / 1000].max(1e-4);
     let ev = (0.18 / median).log2().clamp(-2.0, 2.0);
-    ev.min((1.0 / p995).log2())
+    ev.min((4.0 / p995).log2())
 }
 
 /// y = x^c / (x^c + k): mid-grey 0.18 → target t (skew moves t), asymptote 1.
@@ -515,7 +558,14 @@ mod tests {
     fn auto_exposure_targets_mid_grey() {
         let dark = vec![[0.045f32; 3]; 10_000];
         assert!((auto_exposure_ev(&dark) - 2.0).abs() < 1e-3);
+        // A bright frame is no longer forced darker by the cap; only the median target applies.
         assert!(auto_exposure_ev(&vec![[0.9f32; 3]; 10_000]) < 0.0);
+        let mut sky = vec![[0.02f32; 3]; 8_000];
+        sky.extend(vec![[0.9f32; 3]; 2_000]);
+        assert!(
+            auto_exposure_ev(&sky) > 1.0,
+            "dark subject + bright sky can now be lifted"
+        );
         assert_eq!(auto_exposure_ev(&vec![[1.5f32; 3]; 10_000]), 0.0);
     }
 
@@ -541,6 +591,23 @@ mod tests {
             "red untouched: {r:?}"
         );
         assert_eq!(hsl([0.5; 3], &adj), [0.5; 3], "grey untouched");
+    }
+
+    #[test]
+    fn grey_edge_finds_a_colour_cast() {
+        use crate::look::AutoWb;
+        // A blue-tinted ramp: edges are strongest in blue, so blue gain must drop.
+        let px: Vec<[f32; 3]> = (0..10_000)
+            .map(|i| {
+                let v = 0.05 + (i % 50) as f32 * 0.01;
+                [v * 0.9, v, v * 1.1]
+            })
+            .collect();
+        let g = wb_assist(&px, AutoWb::Full).unwrap();
+        assert!(g[2] < g[1] && g[0] > g[1], "{g:?}");
+        assert!(wb_assist(&px, AutoWb::Off).is_none());
+        let a = wb_assist(&px, AutoWb::Assist).unwrap();
+        assert!((a[2] - 1.0).abs() < (g[2] - 1.0).abs(), "assist is gentler");
     }
 
     #[test]

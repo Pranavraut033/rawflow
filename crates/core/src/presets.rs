@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 pub const MAX_PRESET_BYTES: u64 = 64 * 1024;
 pub const LICENCES: [&str; 4] = ["CC0-1.0", "CC-BY-4.0", "CC-BY-SA-4.0", "MIT"];
 pub const DEFAULT_PRESET: &str = "true-natural";
+/// Data files that live next to presets but are not presets (look auto).
+pub const NON_PRESET_FILES: [&str; 3] = ["rules.json", "scenes.json", "scene-embeddings.json"];
 
 /// Bundled presets folder. Override with RAWFLOW_PRESETS_DIR.
 /// ponytail: points at the source tree until P6 packaging installs presets next to the binary.
@@ -27,7 +29,11 @@ pub fn preset_files(dir: &Path) -> Vec<PathBuf> {
             let p = e.path();
             if p.is_dir() {
                 walk(&p, out);
-            } else if p.extension().is_some_and(|x| x == "json") {
+            } else if p.extension().is_some_and(|x| x == "json")
+                && !p
+                    .file_name()
+                    .is_some_and(|n| NON_PRESET_FILES.iter().any(|f| n == *f))
+            {
                 out.push(p);
             }
         }

@@ -9,7 +9,11 @@ name = "rawflow"
 path = "src/main.rs"
 
 [dependencies]
-rawflow-core = { path = "../core" }
+rawflow-core = { path = "../core", default-features = false }
 clap = { version = "4.5", features = ["derive"] }
 serde_json = "1"
 image = { version = "0.25", default-features = false, features = ["png", "tiff"] }
+
+[features]
+default = ["clip"]
+clip = ["rawflow-core/clip"]

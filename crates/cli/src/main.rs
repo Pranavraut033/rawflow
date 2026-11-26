@@ -74,6 +74,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: PresetsCmd,
     },
+    /// Optional models (scene detection).
+    Models {
+        #[command(subcommand)]
+        cmd: ModelsCmd,
+    },
 }
 
 #[derive(Subcommand)]
@@ -87,6 +92,30 @@ enum LookCmd {
         #[arg(long)]
         strength: Option<f64>,
     },
+    /// Pick a look per photo from EXIF + scene, with a reason (`look set` choices are kept).
+    Auto {
+        /// Photo ids (default: all photos in the shoot).
+        ids: Vec<String>,
+        /// EXIF rules only, no scene detection.
+        #[arg(long)]
+        no_clip: bool,
+        /// Also replace looks you chose with `look set`.
+        #[arg(long)]
+        force: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum ModelsCmd {
+    /// Download the scene-detection model (asks first; --yes for scripts).
+    Fetch {
+        #[arg(value_parser = ["clip"])]
+        name: String,
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Show whether the model is present.
+    Status,
 }
 
 #[derive(Subcommand)]
@@ -183,7 +212,18 @@ fn command_name(c: &Cmd) -> &'static str {
         } => "edit reset",
         Cmd::Render { .. } => "render",
         Cmd::Export { .. } => "export",
-        Cmd::Look { .. } => "look set",
+        Cmd::Look {
+            cmd: LookCmd::Set { .. },
+        } => "look set",
+        Cmd::Look {
+            cmd: LookCmd::Auto { .. },
+        } => "look auto",
+        Cmd::Models {
+            cmd: ModelsCmd::Fetch { .. },
+        } => "models fetch",
+        Cmd::Models {
+            cmd: ModelsCmd::Status,
+        } => "models status",
         Cmd::Presets {
             cmd: PresetsCmd::List,
         } => "presets list",
@@ -233,7 +273,7 @@ fn run(cli: &Cli) -> Result<(u8, Value), Fail> {
                             Some(h) if *h == p.edit_hash => "exported",
                             Some(_) => "changed",
                         };
-                        json!({ "id": p.id, "state": state, "preset": p.preset,
+                        json!({ "id": p.id, "state": state, "preset": p.preset, "reason": p.reason, "look_source": p.look_source,
                                 "edit": serde_json::from_str::<Value>(&p.edit_json).unwrap_or(Value::Null),
                                 "export_path": p.export_path })
                     })
@@ -307,6 +347,15 @@ fn run(cli: &Cli) -> Result<(u8, Value), Fail> {
             jobs,
         } => export(cli, out.clone(), *size, (*jobs).max(1)),
         Cmd::Look {
+            cmd:
+                LookCmd::Auto {
+                    ids,
+                    no_clip,
+                    force,
+                },
+        } => look_auto(cli, ids, *no_clip, *force),
+        Cmd::Models { cmd } => models(cli, cmd),
+        Cmd::Look {
             cmd: LookCmd::Set { args, strength },
         } => {
             let (name, ix) = shoot::open_shoot(cli.shoot.as_deref()).map_err(err(2))?;
@@ -332,7 +381,13 @@ fn run(cli: &Cli) -> Result<(u8, Value), Fail> {
                     e.strength = Some(*s);
                     ix.set_edit(id, &e.to_json()).map_err(err(1))?;
                 }
-                ix.set_preset(id, &look.preset.key()).map_err(err(1))?;
+                ix.set_look(
+                    id,
+                    &look.preset.key(),
+                    "manual",
+                    Some(&format!("{} — chosen by you", look.preset.name)),
+                )
+                .map_err(err(1))?;
             }
             Ok((
                 0,
@@ -405,6 +460,161 @@ fn run(cli: &Cli) -> Result<(u8, Value), Fail> {
             }
         },
     }
+}
+
+fn models(cli: &Cli, cmd: &ModelsCmd) -> Result<(u8, Value), Fail> {
+    use rawflow_core::scene;
+    let info = json!({ "model": scene::MODEL_ID, "file": scene::model_path(), "bytes": scene::MODEL_BYTES,
+                       "license": scene::MODEL_LICENSE, "present": scene::model_present() });
+    match cmd {
+        ModelsCmd::Status => Ok((0, info)),
+        ModelsCmd::Fetch { yes, .. } => {
+            #[cfg(not(feature = "clip"))]
+            {
+                let _ = (yes, cli);
+                Err((
+                    1,
+                    "this build has no scene detection (built without the `clip` feature)".into(),
+                ))
+            }
+            #[cfg(feature = "clip")]
+            {
+                use std::io::IsTerminal;
+                if !scene::model_present() && !yes {
+                    if cli.json || !std::io::stdin().is_terminal() {
+                        return Err((
+                            2,
+                            format!(
+                                "downloading {} MB needs consent: pass --yes",
+                                scene::MODEL_BYTES / 1_000_000
+                            ),
+                        ));
+                    }
+                    eprint!(
+                        "Download the scene-detection model ({} MB, {}) to {}? [y/N] ",
+                        scene::MODEL_BYTES / 1_000_000,
+                        scene::MODEL_LICENSE,
+                        scene::model_path().display()
+                    );
+                    let mut a = String::new();
+                    std::io::stdin().read_line(&mut a).map_err(err(1))?;
+                    if !a.trim().eq_ignore_ascii_case("y") {
+                        return Err((2, "not downloaded".into()));
+                    }
+                }
+                let p = scene::fetch().map_err(err(1))?;
+                Ok((
+                    0,
+                    json!({ "path": p, "verified": true, "model": scene::MODEL_ID }),
+                ))
+            }
+        }
+    }
+}
+
+/// Facts + (cached) scene scores → rules → look + reason, for each photo not chosen by hand.
+fn look_auto(cli: &Cli, ids: &[String], no_clip: bool, force: bool) -> Result<(u8, Value), Fail> {
+    use rawflow_core::auto::{decide, read_facts, Rules};
+    let (name, ix) = shoot::open_shoot(cli.shoot.as_deref()).map_err(err(2))?;
+    let rules = Rules::load().map_err(err(1))?;
+    let names: std::collections::BTreeMap<String, String> = presets::load_all()
+        .into_iter()
+        .map(|(k, l)| (k, l.preset.name))
+        .collect();
+    let all = ix.all().map_err(err(1))?;
+    let photos: Vec<_> = if ids.is_empty() {
+        all
+    } else {
+        for id in ids {
+            if !all.iter().any(|p| &p.id == id) {
+                return Err((2, format!("no photo {id} in shoot {name}")));
+            }
+        }
+        all.into_iter().filter(|p| ids.contains(&p.id)).collect()
+    };
+    #[cfg(feature = "clip")]
+    let mut model = if no_clip || !rawflow_core::scene::model_present() {
+        None
+    } else {
+        Some(rawflow_core::scene::SceneModel::load().map_err(err(1))?)
+    };
+    #[cfg(not(feature = "clip"))]
+    let mut model: Option<()> = None;
+    let clip_on = model.is_some();
+    let t = Instant::now();
+    let (mut out, mut failed, mut skipped) = (Vec::new(), Vec::new(), 0u32);
+    for p in &photos {
+        if p.look_source == "manual" && !force {
+            skipped += 1;
+            continue;
+        }
+        let res = (|| -> Result<Value, String> {
+            let (facts, preview) = read_facts(p.cache_path.as_ref())?;
+            let mid = rawflow_core::scene::SCORES_KEY;
+            let mut scores: Option<std::collections::BTreeMap<String, f32>> = None;
+            if clip_on {
+                if let Some(cached) = ix.scene_scores(&p.id, mid).map_err(|e| e.to_string())? {
+                    scores = serde_json::from_str(&cached).ok();
+                }
+                #[cfg(feature = "clip")]
+                if scores.is_none() {
+                    if let (Some(m), Some(img)) = (model.as_mut(), preview.as_ref()) {
+                        let s = m.scores(img)?;
+                        ix.put_scene_scores(&p.id, mid, &serde_json::to_string(&s).unwrap())
+                            .map_err(|e| e.to_string())?;
+                        scores = Some(s);
+                    }
+                }
+            }
+            let _ = &preview;
+            let d = decide(&rules, &facts, scores.as_ref(), &names);
+            let mut e = EditDoc::from_json(&p.edit_json)?;
+            e.strength = Some(d.strength);
+            e.normalize = Some(d.normalize.clone());
+            ix.set_edit(&p.id, &e.to_json())
+                .map_err(|e| e.to_string())?;
+            let key = presets::find(&d.preset)?.preset.key();
+            ix.set_look(&p.id, &key, "auto", Some(&d.reason))
+                .map_err(|e| e.to_string())?;
+            let mut top: Vec<(String, f32)> = scores.unwrap_or_default().into_iter().collect();
+            top.sort_by(|a, b| b.1.total_cmp(&a.1));
+            top.truncate(3);
+            Ok(
+                json!({ "id": p.id, "preset": d.preset, "strength": d.strength, "scene": d.scene, "scene_p": d.scene_p,
+                       "top": top, "facts": facts, "reason": d.reason }),
+            )
+        })();
+        match res {
+            Ok(v) => {
+                if !cli.json {
+                    eprintln!("{}  {}", p.id, v["reason"].as_str().unwrap_or_default());
+                }
+                out.push(v)
+            }
+            Err(e) => failed.push(json!({ "id": p.id, "error": e })),
+        }
+    }
+    let mut by_preset = std::collections::BTreeMap::<String, u32>::new();
+    let mut by_scene = std::collections::BTreeMap::<String, u32>::new();
+    for v in &out {
+        *by_preset
+            .entry(v["preset"].as_str().unwrap_or_default().to_string())
+            .or_default() += 1;
+        *by_scene
+            .entry(v["scene"].as_str().unwrap_or_default().to_string())
+            .or_default() += 1;
+    }
+    let code = if failed.is_empty() { 0 } else { 3 };
+    Ok((
+        code,
+        json!({
+            "shoot": name, "scene_detection": clip_on, "decided": out.len(), "skipped_manual": skipped, "failed": failed,
+            "by_preset": by_preset, "by_scene": by_scene, "seconds": round2(t.elapsed().as_secs_f64()),
+            "photos": if cli.json { json!(out) } else { Value::Null },
+            "note": if clip_on { Value::Null } else { json!("scene detection off: run `rawflow models fetch clip` for scene-aware looks") },
+            "counts": ix.counts().map_err(err(1))?,
+        }),
+    ))
 }
 
 /// Per-photo grain seed from its content hash, so re-exports are byte-identical.

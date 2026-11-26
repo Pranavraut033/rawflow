@@ -76,8 +76,32 @@ pub struct EditDoc {
     pub v: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub strength: Option<f64>,
+    /// Per-photo normalisation chosen by `look auto` (snow +1.5 EV, sunset keeps WB, …).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub normalize: Option<NormalizeEdit>,
     #[serde(default)]
     pub ops: Vec<Op>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NormalizeEdit {
+    /// Added to the preset's target.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exposure_target_ev: Option<f64>,
+    /// Overrides the preset's `auto_wb`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_wb: Option<AutoWb>,
+}
+
+/// White-balance help on top of as-shot: off, assist (nudge when close), full.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutoWb {
+    Off,
+    #[default]
+    Assist,
+    Full,
 }
 
 impl Default for EditDoc {
@@ -85,6 +109,7 @@ impl Default for EditDoc {
         Self {
             v: 1,
             strength: None,
+            normalize: None,
             ops: Vec::new(),
         }
     }
@@ -114,6 +139,9 @@ impl EditDoc {
         });
         if d.strength == Some(1.0) {
             d.strength = None;
+        }
+        if d.normalize == Some(NormalizeEdit::default()) {
+            d.normalize = None;
         }
         serde_json::to_string(&d).expect("edit serializes")
     }
@@ -328,6 +356,8 @@ pub struct Preset {
 pub struct Normalize {
     #[serde(default)]
     pub exposure_target_ev: f64,
+    #[serde(default)]
+    pub auto_wb: AutoWb,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -391,6 +421,7 @@ impl Preset {
 #[derive(Debug, Clone, Default)]
 pub struct Params {
     pub exposure_target_ev: f32,
+    pub auto_wb: AutoWb,
     pub exposure_ev: f32,
     pub temp: f32,
     pub tint: f32,
@@ -415,6 +446,8 @@ pub struct Params {
     pub mono: f32,
     pub lut_strength: f32,
     pub geometry: Geometry,
+    /// Per-channel auto-WB gains measured on the photo (None = as shot). Set by `render`.
+    pub wb_auto: Option<[f32; 3]>,
 }
 
 fn flat(b: &Basic) -> Params {
@@ -473,7 +506,17 @@ pub fn resolve(preset: &Preset, edit: &EditDoc) -> Params {
     let a = flat(&preset.adjust);
     let b = flat(&edit.basic());
     let mut p = Params {
-        exposure_target_ev: preset.normalize.exposure_target_ev as f32 * s,
+        exposure_target_ev: (preset.normalize.exposure_target_ev * s as f64
+            + edit
+                .normalize
+                .as_ref()
+                .and_then(|n| n.exposure_target_ev)
+                .unwrap_or(0.0)) as f32,
+        auto_wb: edit
+            .normalize
+            .as_ref()
+            .and_then(|n| n.auto_wb)
+            .unwrap_or(preset.normalize.auto_wb),
         exposure_ev: a.exposure_ev * s + b.exposure_ev,
         temp: a.temp * s + b.temp,
         tint: a.tint * s + b.tint,

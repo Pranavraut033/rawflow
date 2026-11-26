@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "scene_min_p": 0.35,
+  "scene_min_margin": 0.10,
+  "rules": [
+    { "if": { "scene": ["sunset"] }, "preset": "golden-hour-boost", "strength": 0.8, "auto_wb": "off", "why": "{scene}, warm light kept" },
+    { "if": { "scene": ["night_city"] }, "preset": "night-city", "strength": 1.0, "auto_wb": "off", "why": "{scene}" },
+    { "if": { "scene": ["none"], "shutter_min_s": 0.066, "iso_min": 1600 }, "preset": "night-city", "strength": 0.8, "auto_wb": "off", "why": "long exposure at high ISO (likely night)" },
+    { "if": { "scene": ["snow"] }, "preset": "clean-bright", "strength": 0.7, "exposure_target_ev": 1.5, "why": "{scene}, brightened so snow stays white" },
+    { "if": { "scene": ["beach"] }, "preset": "clean-bright", "strength": 1.0, "exposure_target_ev": 0.5, "why": "{scene}" },
+    { "if": { "scene": ["landscape", "sky", "kite"] }, "preset": "vivid-landscape", "strength": 0.7, "why": "{scene}" },
+    { "if": { "scene": ["forest"] }, "preset": "cool-negative", "strength": 0.6, "why": "{scene}" },
+    { "if": { "scene": ["people"] }, "preset": "warm-negative-400", "strength": 0.6, "why": "{scene}" },
+    { "if": { "scene": ["street", "crowd"] }, "preset": "muted-slide", "strength": 0.7, "why": "{scene}" },
+    { "if": { "scene": ["indoor"] }, "preset": "true-natural", "strength": 1.0, "auto_wb": "full", "why": "{scene}, white balance corrected" },
+    { "if": { "scene": ["food", "flowers"] }, "preset": "clean-bright", "strength": 0.7, "why": "{scene}" },
+    { "preset": "true-natural", "strength": 1.0, "why": "{scene}" }
+  ],
+  "modifiers": [
+    { "if": { "iso_min": 3200 }, "strength_scale": 0.8, "why": "softer look at high ISO" },
+    { "if": { "flash": true }, "auto_wb": "off", "why": "flash, white balance as shot" }
+  ]
+}

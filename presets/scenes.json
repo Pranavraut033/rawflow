@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "model": "Xenova/clip-vit-base-patch32@6b7c523703ae26e39be4b03774966f8571c7f523",
+  "note": "Scene prompts for CLIP zero-shot. Edit, then run scripts/embed-scenes.py to refresh scene-embeddings.json. Absorbing labels (sky, kite, crowd, flowers) exist so common subjects are not forced into a wrong scene.",
+  "scenes": {
+    "sunset":     ["a photo of a sunset", "a photo taken at golden hour with warm evening light", "the sky at sunset"],
+    "night_city": ["a photo of a city at night", "neon lights at night", "a night street with lights"],
+    "snow":       ["a photo of a snowy landscape", "snow covered ground in winter", "people in the snow"],
+    "beach":      ["a photo of a beach", "sand and sea at the beach", "people on a beach by the ocean"],
+    "landscape":  ["a landscape photo", "a wide view of hills and fields", "a scenic mountain landscape"],
+    "sky":        ["a photo of the blue sky with clouds", "clouds in the sky"],
+    "forest":     ["a photo of a forest", "trees and green foliage in a forest", "a path through the woods"],
+    "people":     ["a portrait photo of a person", "a group of friends posing for a photo", "a selfie of people smiling"],
+    "street":     ["a street photo in a city", "buildings and a city street", "people walking on a city street"],
+    "crowd":      ["a crowd of people at an outdoor event", "many people at a festival on a field"],
+    "kite":       ["a kite flying in the sky", "colorful kites in the air"],
+    "indoor":     ["a photo taken indoors in a room", "an indoor scene with artificial light"],
+    "food":       ["a photo of food on a plate", "a meal on a table"],
+    "flowers":    ["a close-up photo of flowers", "flowers in a garden"]
+  }
+}
