@@ -20,6 +20,35 @@ JPEGs and a free SD card:
 Target user: amateur photographers. The desktop app (P5) must install by double-click and never
 need a terminal. The `rawflow` CLI ships first (P1–P4) for power users, scripts and agents.
 
+## 2a. Positioning and moat (decided 2026-11-26)
+
+**Not a gallery.** A gallery is where photos live and get browsed. rawflow is the step
+before it: card in → empty card, verified backup, finished JPEGs → app gets out of the way.
+Viewing and sharing belong to Google Photos/Drive; we export there.
+
+- **Measured in minutes, not features.** The promise is the §3 success bar (≥80% of photos
+  need no fix, ≤15 min hands-on per outing). The app shows it after each run
+  ("300 photos, 11 min, card freed").
+- **Review queue, not a grid.** rawflow proposes (keep/reject, look, reason); the user confirms.
+- **Every call explained:** a reason per look, a sharpness/blink verdict per face.
+- **Agent-driven:** CLI + JSON (§4a).
+- **Never loses a photo:** §3c free-card rule.
+- **Feature test:** a request goes in only if it shortens card → done. Never build albums,
+  timelines, face search, sharing feeds or a browsing UI (see §4).
+
+**Moat** (what stops a copy from winning). Code is not one: the CLI is built in days,
+so anyone can clone the features. Treat features as the price of entry. What is hard to copy:
+
+1. **The community preset library** (§3d). The only network effect: creators get credit
+   and traffic, which brings more creators. Gets the most effort after the core works.
+2. **The preset format as a standard.** Publish the preset JSON schema as its own
+   documented, versioned spec (with `.cube` export) so other tools adopt it.
+3. **Trust.** "Never lost a photo" is earned over months of real use; a clone starts at zero.
+4. **Tuning from real shoots:** burst scoring, blink thresholds and golden tests improve
+   with every outing; a copy gets the code, not the tuning.
+5. **Incumbents' incentives:** Google wants you browsing in Photos, Adobe wants a
+   subscription; an app that empties the card and leaves cuts against both.
+
 ## 3. Decided
 
 | Area | Decision |
@@ -175,6 +204,8 @@ Hosted preset gallery/marketplace · learned adaptive LUTs · "learn my style" �
 darktable backend · advanced mode (local adjustments/masks/healing/curves — future) ·
 mobile · GPU acceleration (CPU + rayon first) · scripting language inside the CLI
 (agents drive it via commands + JSON; no embedded Python/Lua).
+Never (any version): gallery features — albums, timelines, face search, sharing feeds,
+browsing UI (§2a).
 
 ## 4a. Architecture and CLI (proposal for the build session)
 
@@ -314,6 +345,7 @@ Rust workspace (`crates/core`, `crates/cli`, later `app/`), conventional commits
 | 2026-11-26 | Auto-normalize before the look | Same preset behaves consistently across 300 photos |
 | 2026-11-26 | Culling in v1; AI only suggests, never deletes | Owner deletes bad shots; research shows AI false positives |
 | 2026-11-26 | Face/eye and animal sharpness, blinks, judged within the burst; main subjects decide, any soft or closed-eye face is listed; no subject → global blur + focus point | Owner wants to know if a take is sharp; a single fixed threshold misfires |
+| 2026-11-26 | Position as card → done pipeline, not a gallery; moat is community presets, open format, trust and tuning, not code | Features are cloned in days; only the community and trust compound (§2a) |
 | 2026-11-26 | Temp cache copy on import; index in app data | Less SD wear; cache can be purged, index must survive |
 | 2026-11-26 | Cloud backup default, local copy as secondary option | Owner preference |
 | 2026-11-26 | Ask before deleting rejects; "yes" backs them up first | Owner preference; avoids regret |
@@ -345,3 +377,4 @@ instead of working around it. Don't copy RapidRAW code.
 - 2026-11-26 — Blueprint pass: prior art (RapidRAW/RAWmakase) → option D; CLI-first architecture (§4a); decent editor scope; roadmap with exit criteria (§5); open questions resolved with defaults (§5a); risks table (§6); GPL-3.0; videos/pairs handling; success bar; community preset library (§3d); handoff notes (§8).
 - 2026-11-26 — Readiness pass: fixed stale rows (tilt, badges, decoder-neutral pipeline, presets label, §2 CLI note); free-card rule (§3c); per-shoot remote layout; P0 now checks rawler output type and cryptcheck; added Assumed rows (trending, Issue-form attachments) and missing appetite.
 - 2026-11-26 — Added §3e subject sharpness (faces/eyes, animals), blink detection, burst-relative scoring; P4 scope updated.
+- 2026-11-26 — Added §2a positioning (not a gallery) and moat; no-gallery line in §4; decisions-log row.
