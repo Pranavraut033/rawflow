@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=1440, initial-scale=1.0">
+  <title>Studio light - 04 Edit grid</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background-color: #ffffff;
+      color: #1f1f1f;
+      -webkit-font-smoothing: antialiased;
+    }
+  </style>
+</head>
+<body class="w-[1440px] h-[900px] flex flex-col bg-[#ffffff] select-none overflow-hidden">
+
+  <!-- macOS Top Chrome / Header Bar -->
+  <header class="h-[52px] bg-[#ffffff] border-b border-[#e5e5e5] px-4 flex items-center justify-between shrink-0">
+    <div class="flex items-center gap-6">
+      <!-- Traffic lights -->
+      <div class="flex items-center gap-2">
+        <span class="w-3 h-3 rounded-full bg-[#ff5f56] inline-block border border-[#e0443e]"></span>
+        <span class="w-3 h-3 rounded-full bg-[#ffbd2e] inline-block border border-[#dea125]"></span>
+        <span class="w-3 h-3 rounded-full bg-[#27c93f] inline-block border border-[#1aab29]"></span>
+      </div>
+
+      <!-- App Name -->
+      <span class="font-bold text-[15px] tracking-tight text-[#1f1f1f]">rawflow</span>
+    </div>
+
+    <!-- Stepper Navigation -->
+    <nav class="flex items-center gap-2 text-[13px] font-medium text-[#616161]">
+      <span class="hover:text-[#1f1f1f] cursor-pointer px-2 py-1">Import</span>
+      <span class="text-[#e5e5e5]">→</span>
+      <span class="hover:text-[#1f1f1f] cursor-pointer px-2 py-1">Cull</span>
+      <span class="text-[#e5e5e5]">→</span>
+      <span class="hover:text-[#1f1f1f] cursor-pointer px-2 py-1">Back up</span>
+      <span class="text-[#e5e5e5]">→</span>
+      <span class="bg-[#005fb8] text-[#ffffff] px-3 py-1 rounded-[8px] font-semibold shadow-sm">Edit</span>
+      <span class="text-[#e5e5e5]">→</span>
+      <span class="hover:text-[#1f1f1f] cursor-pointer px-2 py-1">Export</span>
+      <span class="text-[#e5e5e5]">→</span>
+      <span class="hover:text-[#1f1f1f] cursor-pointer px-2 py-1">Free SD card</span>
+    </nav>
+
+    <!-- Empty balance spacer -->
+    <div class="w-[80px]"></div>
+  </header>
+
+  <!-- Filter Chips Subheader -->
+  <section class="h-[48px] bg-[#ffffff] border-b border-[#e5e5e5] px-4 flex items-center gap-2 shrink-0">
+    <!-- Active Chip: Kept 273 -->
+    <button class="flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] bg-[#005fb8] text-[#ffffff] text-[12px] font-medium shadow-sm transition">
+      <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="20 6 9 17 4 12"></polyline>
+      </svg>
+      <span>Kept 273</span>
+    </button>
+
+    <!-- Chip: Backed up 273/273 -->
+    <button class="flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] bg-[#f3f3f3] border border-[#e5e5e5] text-[#1f1f1f] text-[12px] font-medium hover:bg-[#e5e5e5] transition">
+      <svg class="w-3.5 h-3.5 text-[#0059ba]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M19 14.5a4.5 4.5 0 0 0-3-7.5 4.5 4.5 0 0 0-8.5 1.5A4 4 0 0 0 4 12.5a4 4 0 0 0 4 4h10a4 4 0 0 0 1-2z"></path>
+        <path d="m9 11 3-3 3 3"></path>
+        <path d="M12 8v7"></path>
+      </svg>
+      <span>Backed up 273/273</span>
+    </button>
+
+    <!-- Chip: Exported 0 -->
+    <button class="flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] bg-[#f3f3f3] border border-[#e5e5e5] text-[#616161] text-[12px] font-medium hover:bg-[#e5e5e5] transition">
+      <svg class="w-3.5 h-3.5 text-[#616161]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+        <polyline points="17 8 12 3 7 8"></polyline>
+        <line x1="12" y1="3" x2="12" y2="15"></line>
+      </svg>
+      <span>Exported 0</span>
+    </button>
+
+    <!-- Chip: Left 273 -->
+    <button class="flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] bg-[#f3f3f3] border border-[#e5e5e5] text-[#616161] text-[12px] font-medium hover:bg-[#e5e5e5] transition">
+      <svg class="w-3.5 h-3.5 text-[#616161]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="10"></circle>
+        <polyline points="12 6 12 12 16 14"></polyline>
+      </svg>
+      <span>Left 273</span>
+    </button>
+
+    <!-- Chip: Changed 0 -->
+    <button class="flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] bg-[#f3f3f3] border border-[#e5e5e5] text-[#616161] text-[12px] font-medium hover:bg-[#e5e5e5] transition">
+      <svg class="w-3.5 h-3.5 text-[#616161]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 20h9"></path>
+        <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
+      </svg>
+      <span>Changed 0</span>
+    </button>
+  </section>
+
+  <!-- Main Work Area (Grid + Right Sidebar) -->
+  <main class="flex-1 flex overflow-hidden">
+    <!-- Left Photo Grid Canvas on solid #7a7a7a -->
+    <div class="flex-1 bg-[#7a7a7a] p-3 overflow-hidden">
+      <!-- 4 columns, 3 rows = 12 selected tiles -->
+      <div class="h-full grid grid-cols-4 grid-rows-3 gap-2.5">
+
+        <!-- Tile 1 -->
+        <div class="relative rounded-[8px] overflow-hidden bg-[#7a7a7a] border-2 border-[#005fb8] shadow-sm flex flex-col group">
+          <img src="https://lh3.googleusercontent.com/aida/ALJJyrA8dKELvy1-x6x6zauLTRPQidEfhXPZabotHBNp1kVecInN7dJCdEbD4vlIHAW8a9nbAdmptw9nO_Vw5AFWsNqNMDYI1ss6rg1PT795ecBQBrpz6lZqskZxYQPkzq72gUJzMx8uO9eAodIFOljCygABtfQnuG9alJqyiafEW9KmPv1cLx94JPtghy5dFafPriTtUfxBTFlTZyrjjQqPXcqqvJP0NT4gf_nnJfCyBQIE" alt="Harbour sunset DSC04215.ARW" class="w-full h-full object-cover">
+          <!-- Selection checkbox indicator -->
+          <div class="absolute top-2 right-2 w-5 h-5 rounded-[4px] bg-[#005fb8] flex items-center justify-center text-[#ffffff] shadow">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+          </div>
+          <!-- Top Badges sitting on #ffffff -->
+          <div class="absolute top-2 left-2 flex items-center gap-1.5">
+            <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] bg-[#ffffff] text-[#025e12] text-[10px] font-semibold shadow">
+              <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+              Kept
+            </span>
+            <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] bg-[#ffffff] text-[#0059ba] text-[10px] font-semibold shadow">
+              <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M19 14.5a4.5 4.5 0 0 0-3-7.5 4.5 4.5 0 0 0-8.5 1.5A4 4 0 0 0 4 12.5a4 4 0 0 0 4 4h10a4 4 0 0 0 1-2z"></path><path d="m9 11 3-3 3 3"></path><path d="M12 8v7"></path></svg>
+              Backed up
+            </span>
+          </div>
+          <!-- Filename Footer badge -->
+          <div class="absolute bottom-1.5 left-2 bg-[#ffffff]/90 backdrop-blur-xs px-1.5 py-0.5 rounded-[4px] text-[10px] font-mono text-[#1f1f1f]">
+            DSC04215.ARW
+          </div>
+        </div>
+
+        <!-- Tile 2 -->
+        <div class="relative rounded-[8px] overflow-hidden bg-[#7a7a7a] border-2 border-[#005fb8] shadow-sm flex flex-col group">
+          <img src="https://lh3.googleusercontent.com/aida/ALJJyrAtYkEetxiOe-0brn25ZD58k0D34QDP8vrqmeTUEIuwcy207oFJ4eYHgyygiRoASn3DlS6O1mMa7dKYjTE59pJb6KytgOBTkiVBJl76W3EPamiOiEfJ6gNSrcg60-zi5jUf8odvmciOCB6e_OFb_SPsK8nNYV76LBEpQJiZtKqCixBf-09haTVhdm6vZ3QD_MF1TuSpIiaxfzVvTLaPjX9YxN3xX0scriFsN3hwhv2W" alt="Harbour sunset DSC04216.ARW" class="w-full h-full object-cover">
+          <div class="absolute top-2 right-2 w-5 h-5 rounded-[4px] bg-[#005fb8] flex items-center justify-center text-[#ffffff] shadow">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+          </div>
+          <div class="absolute top-2 left-2 flex items-center gap-1.5">
+            <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] bg-[#ffffff] text-[#025e12] text-[10px] font-semibold shadow">
+              <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+              Kept
+            </span>
+            <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] bg-[#ffffff] text-[#0059ba] text-[10px] font-semibold shadow">
+              <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M19 14.5a4.5 4.5 0 0 0-3-7.5 4.5 4.5 0 0 0-8.5 1.5A4 4 0 0 0 4 12.5a4 4 0 0 0 4 4h10a4 4 0 0 0 1-2z"></path><path d="m9 11 3-3 3 3"></path><path d="M12 8v7"></path></svg>
+              Backed up
+            </span>
+          </div>
+          <div class="absolute bottom-1.5 left-2 bg-[#ffffff]/90 backdrop-blur-xs px-1.5 py-0.5 rounded-[4px] text-[10px] font-mono text-[#1f1f1f]">
+            DSC04216.ARW
+          </div>
+        </div>
+
+        <!-- Tile 3 -->
+        <div class="relative rounded-[8px] overflow-hidden bg-[#7a7a7a] border-2 border-[#005fb8] shadow-sm flex flex-col group">
+          <img src="https://lh3.googleusercontent.com/aida/ALJJyrD_TBvvYJXLlrA8cG6go5ocO073-WTMvP_0ouggSmeGNwxyeZ_WoRlTz31Ct7aTwquQwHApTvrV3iBHX0va8HQwJyo70DflaMufrw_gPRIWvtJ_F3SPQXgj6mrSH3ZuqKJYb8i8lpwbxFZFX9AAhY8UlFN-3ttruF3V4gaeRT69x0cV1xl0sKswNtXqFZlQ8KzW9geTunXFw3EIBVgEcx7sPAmF6qomZE55PsnayewJ" alt="Harbour sunset DSC04217.ARW" class="w-full h-full object-cover">
+          <div class="absolute top-2 right-2 w-5 h-5 rounded-[4px] bg-[#005fb8] flex items-center justify-center text-[#ffffff] shadow">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+          </div>
+          <div class="absolute top-2 left-2 flex items-center gap-1.5">
+            <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] bg-[#ffffff] text-[#025e12] text-[10px] font-semibold shadow">
+              <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+              Kept
+            </span>
+            <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] bg-[#ffffff] text-[#0059ba] text-[10px] font-semibold shadow">
+              <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M19 14.5a4.5 4.5 0 0 0-3-7.5 4.5 4.5 0 0 0-8.5 1.5A4 4 0 0 0 4 12.5a4 4 0 0 0 4 4h10a4 4 0 0 0 1-2z"></path><path d="m9 11 3-3 3 3"></path><path d="M12 8v7"></path></svg>
+              Backed up
+            </span>
+          </div>
+          <div class="absolute bottom-1.5 left-2 bg-[#ffffff]/90 backdrop-blur-xs px-1.5 py-0.5 rounded-[4px] text-[10px] font-mono text-[#1f1f1f]">
+            DSC04217.ARW
+          </div>
+        </div>
+
+        <!-- Tile 4 -->
+        <div class="relative rounded-[8px] overflow-hidden bg-[#7a7a7a] border-2 border-[#005fb8] shadow-sm flex flex-col group">
+          <img src="https://lh3.googleusercontent.com/aida/ALJJyrB_NySydeBWTanSzVHboHXMZ_6auLd1-t0WNmLGD7U9O79TL1wYu71q11GGIg6quKE-7ZVPLvdT0h-6z3RY85BJtt1rbRmTgAex65kY4rQUzDB_MFgSCK-6RZv7MMYz8GqBZulurj2J9oEA7EpVezwjiBZT8SjZAddJMP7mW91ERSFbUoPVxr9knXAhZt7cNQi0WtKWyn6XtnIEJiXEMKTlyIJqAovFyaVqsdXbRsDm" alt="Harbour sunset DSC04218.ARW" class="w-full h-full object-cover">
+          <div class="absolute top-2 right-2 w-5 h-5 rounded-[4px] bg-[#005fb8] flex items-center justify-center text-[#ffffff] shadow">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+          </div>
+          <div class="absolute top-2 left-2 flex items-center gap-1.5">
+            <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] bg-[#ffffff] text-[#025e12] text-[10px] font-semibold shadow">
+              <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+              Kept
+            </span>
+            <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] bg-[#ffffff] text-[#0059ba] text-[10px] font-semibold shadow">
+              <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M19 14.5a4.5 4.5 0 0 0-3-7.5 4.5 4.5 0 0 0-8.5 1.5A4 4 0 0 0 4 12.5a4 4 0 0 0 4 4h10a4 4 0 0 0 1-2z"></path><path d="m9 11 3-3 3 3"></path><path d="M12 8v7"></path></svg>
+              Backed up
+            </span>
+          </div>
+          <div class="absolute bottom-1.5 left-2 bg-[#ffffff]/90 backdrop-blur-xs px-1.5 py-0.5 rounded-[4px] text-[10px] font-mono text-[#1f1f1f]">
+            DSC04218.ARW
+          </div>
+        </div>
+
+        <!-- Tile 5 -->
+        <div class="relative rounded-[8px] overflow-hidden bg-[#7a7a7a] border-2 border-[#005fb8] shadow-sm flex flex-col group">
+          <img src="https://lh3.googleusercontent.com/aida/ALJJyrDDOT9IyMH8uALyaHO4vb14HhFlO0OVnh8t1-XgWOXXsCHpy5pDIgsI5Eblv-vm7LZCS1TesETWQLTYO_OU9L2u-c6JDZRkcZpfZNXDBYK5rCIBSn9MYPtCUjoDLd_Y-KrVFmbCynN6YlE2Xiehj9iUpt2DpxYErrgRRjQJl1Hze_MjLUZGHMw7iyf824DRmvbDeeNEBvYCoTfWw-xUUC1I2miKHJ0URnXNJyyHUgqi" alt="Harbour sunset DSC04219.ARW" class="w-full h-full object-cover">
+          <div class="absolute top-2 right-2 w-5 h-5 rounded-[4px] bg-[#005fb8] flex items-center justify-center text-[#ffffff] shadow">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+          </div>
+          <div class="absolute top-2 left-2 flex items-center gap-1.5">
+            <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] bg-[#ffffff] text-[#025e12] text-[10px] font-semibold shadow">
+              <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+              Kept
+            </span>
+            <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] bg-[#ffffff] text-[#0059ba] text-[10px] font-semibold shadow">
+              <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M19 14.5a4.5 4.5 0 0 0-3-7.5 4.5 4.5 0 0 0-8.5 1.5A4 4 0 0 0 4 12.5a4 4 0 0 0 4 4h10a4 4 0 0 0 1-2z"></path><path d="m9 11 3-3 3 3"></path><path d="M12 8v7"></path></svg>
+              Backed up
+            </span>
+          </div>
+          <div class="absolute bottom-1.5 left-2 bg-[#ffffff]/90 backdrop-blur-xs px-1.5 py-0.5 rounded-[4px] text-[10px] font-mono text-[#1f1f1f]">
+            DSC04219.ARW
+          </div>
+        </div>
+
+        <!-- Tile 6 -->
+        <div class="relative rounded-[8px] overflow-hidden bg-[#7a7a7a] border-2 border-[#005fb8] shadow-sm flex flex-col group">
+          <img src="https://lh3.googleusercontent.com/aida/ALJJyrBReD7_DS27NxsRtsgkX4LB193zn90vFC1HUbfKh6S_aRC5qmUpe7OuO9udtiHixG0MtBoNrJMzxGfDIQrBj5kdjM2q5aRYWiwRnYjsVZibddupiXTH8icVeAbQN3A-lCNd0AEXBMPjEJmuN6w9hhcdWDJTtQMxaffYwu7gdkVfKn5VvR-DvUWoaLXuE8fRADAdxcfh11L-5xnPfPx5oU18blXRLO32c-jGfGKh7qNe" alt="Harbour sunset DSC04220.ARW" class="w-full h-full object-cover">
+          <div class="absolute top-2 right-2 w-5 h-5 rounded-[4px] bg-[#005fb8] flex items-center justify-center text-[#ffffff] shadow">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+          </div>
+          <div class="absolute top-2 left-2 flex items-center gap-1.5">
+            <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] bg-[#ffffff] text-[#025e12] text-[10px] font-semibold shadow">
+              <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+              Kept
+            </span>
+            <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] bg-[#ffffff] text-[#0059ba] text-[10px] font-semibold shadow">
+              <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M19 14.5a4.5 4.5 0 0 0-3-7.5 4.5 4.5 0 0 0-8.5 1.5A4 4 0 0 0 4 12.5a4 4 0 0 0 4 4h10a4 4 0 0 0 1-2z"></path><path d="m9 11 3-3 3 3"></path><path d="M12 8v7"></path></svg>
+              Backed up
+            </span>
+          </div>
+          <div class="absolute bottom-1.5 left-2 bg-[#ffffff]/90 backdrop-blur-xs px-1.5 py-0.5 rounded-[4px] text-[10px] font-mono text-[#1f1f1f]">
+            DSC04220.ARW
+          </div>
+        </div>
+
+        <!-- Tile 7 -->
+        <div class="relative rounded-[8px] overflow-hidden bg-[#7a7a7a] border-2 border-[#005fb8] shadow-sm flex flex-col group">
+          <img src="https://lh3.googleusercontent.com/aida/ALJJyrAjk4B4GBhGVbOi4JZznDa0srHzHbYA7bl1QYowg8eWCRbS4wVixzrbkOUxYEcMHeq7ZEhyHDDvRn_ruCiBJKoqpXIcgmflNQvNF7OTl-BBZtXQCTR0Af1M-a-X0Cly5mIMfgxOEXjAsyqotMI2eKS3r2pWvBp4hJnaL8Vuk5vck7f1dcDXjYLc4rMBcT5YHoLVU59LjHhcCqVEHCbqLjueQnK4A4ENYtBy6WdqxUI-" alt="Harbour sunset DSC04221.ARW" class="w-full h-full object-cover">
+          <div class="absolute top-2 right-2 w-5 h-5 rounded-[4px] bg-[#005fb8] flex items-center justify-center text-[#ffffff] shadow">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+          </div>
+          <div class="absolute top-2 left-2 flex items-center gap-1.5">
+            <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] bg-[#ffffff] text-[#025e12] text-[10px] font-semibold shadow">
+              <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+              Kept
+            </span>
+            <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] bg-[#ffffff] text-[#0059ba] text-[10px] font-semibold shadow">
+              <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M19 14.5a4.5 4.5 0 0 0-3-7.5 4.5 4.5 0 0 0-8.5 1.5A4 4 0 0 0 4 12.5a4 4 0 0 0 4 4h10a4 4 0 0 0 1-2z"></path><path d="m9 11 3-3 3 3"></path><path d="M12 8v7"></path></svg>
+              Backed up
+            </span>
+          </div>
+          <div class="absolute bottom-1.5 left-2 bg-[#ffffff]/90 backdrop-blur-xs px-1.5 py-0.5 rounded-[4px] text-[10px] font-mono text-[#1f1f1f]">
+            DSC04221.ARW
+          </div>
+        </div>
+
+        <!-- Tile 8 -->
+        <div class="relative rounded-[8px] overflow-hidden bg-[#7a7a7a] border-2 border-[#005fb8] shadow-sm flex flex-col group">
+          <img src="https://lh3.googleusercontent.com/aida/ALJJyrA8dKELvy1-x6x6zauLTRPQidEfhXPZabotHBNp1kVecInN7dJCdEbD4vlIHAW8a9nbAdmptw9nO_Vw5AFWsNqNMDYI1ss6rg1PT795ecBQBrpz6lZqskZxYQPkzq72gUJzMx8uO9eAodIFOljCygABtfQnuG9alJqyiafEW9KmPv1cLx94JPtghy5dFafPriTtUfxBTFlTZyrjjQqPXcqqvJP0NT4gf_nnJfCyBQIE" alt="Harbour sunset DSC04222.ARW" class="w-full h-full object-cover">
+          <div class="absolute top-2 right-2 w-5 h-5 rounded-[4px] bg-[#005fb8] flex items-center justify-center text-[#ffffff] shadow">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+          </div>
+          <div class="absolute top-2 left-2 flex items-center gap-1.5">
+            <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] bg-[#ffffff] text-[#025e12] text-[10px] font-semibold shadow">
+              <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+              Kept
+            </span>
+            <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] bg-[#ffffff] text-[#0059ba] text-[10px] font-semibold shadow">
+              <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M19 14.5a4.5 4.5 0 0 0-3-7.5 4.5 4.5 0 0 0-8.5 1.5A4 4 0 0 0 4 12.5a4 4 0 0 0 4 4h10a4 4 0 0 0 1-2z"></path><path d="m9 11 3-3 3 3"></path><path d="M12 8v7"></path></svg>
+              Backed up
+            </span>
+          </div>
+          <div class="absolute bottom-1.5 left-2 bg-[#ffffff]/90 backdrop-blur-xs px-1.5 py-0.5 rounded-[4px] text-[10px] font-mono text-[#1f1f1f]">
+            DSC04222.ARW
+          </div>
+        </div>
+
+        <!-- Tile 9 -->
+        <div class="relative rounded-[8px] overflow-hidden bg-[#7a7a7a] border-2 border-[#005fb8] shadow-sm flex flex-col group">
+          <img src="https://lh3.googleusercontent.com/aida/ALJJyrAtYkEetxiOe-0brn25ZD58k0D34QDP8vrqmeTUEIuwcy207oFJ4eYHgyygiRoASn3DlS6O1mMa7dKYjTE59pJb6KytgOBTkiVBJl76W3EPamiOiEfJ6gNSrcg60-zi5jUf8odvmciOCB6e_OFb_SPsK8nNYV76LBEpQJiZtKqCixBf-09haTVhdm6vZ3QD_MF1TuSpIiaxfzVvTLaPjX9YxN3xX0scriFsN3hwhv2W" alt="Harbour sunset DSC04223.ARW" class="w-full h-full object-cover">
+          <div class="absolute top-2 right-2 w-5 h-5 rounded-[4px] bg-[#005fb8] flex items-center justify-center text-[#ffffff] shadow">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+          </div>
+          <div class="absolute top-2 left-2 flex items-center gap-1.5">
+            <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] bg-[#ffffff] text-[#025e12] text-[10px] font-semibold shadow">
+              <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+              Kept
+            </span>
+            <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] bg-[#ffffff] text-[#0059ba] text-[10px] font-semibold shadow">
+              <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M19 14.5a4.5 4.5 0 0 0-3-7.5 4.5 4.5 0 0 0-8.5 1.5A4 4 0 0 0 4 12.5a4 4 0 0 0 4 4h10a4 4 0 0 0 1-2z"></path><path d="m9 11 3-3 3 3"></path><path d="M12 8v7"></path></svg>
+              Backed up
+            </span>
+          </div>
+          <div class="absolute bottom-1.5 left-2 bg-[#ffffff]/90 backdrop-blur-xs px-1.5 py-0.5 rounded-[4px] text-[10px] font-mono text-[#1f1f1f]">
+            DSC04223.ARW
+          </div>
+        </div>
+
+        <!-- Tile 10 -->
+        <div class="relative rounded-[8px] overflow-hidden bg-[#7a7a7a] border-2 border-[#005fb8] shadow-sm flex flex-col group">
+          <img src="https://lh3.googleusercontent.com/aida/ALJJyrD_TBvvYJXLlrA8cG6go5ocO073-WTMvP_0ouggSmeGNwxyeZ_WoRlTz31Ct7aTwquQwHApTvrV3iBHX0va8HQwJyo70DflaMufrw_gPRIWvtJ_F3SPQXgj6mrSH3ZuqKJYb8i8lpwbxFZFX9AAhY8UlFN-3ttruF3V4gaeRT69x0cV1xl0sKswNtXqFZlQ8KzW9geTunXFw3EIBVgEcx7sPAmF6qomZE55PsnayewJ" alt="Harbour sunset DSC04224.ARW" class="w-full h-full object-cover">
+          <div class="absolute top-2 right-2 w-5 h-5 rounded-[4px] bg-[#005fb8] flex items-center justify-center text-[#ffffff] shadow">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+          </div>
+          <div class="absolute top-2 left-2 flex items-center gap-1.5">
+            <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] bg-[#ffffff] text-[#025e12] text-[10px] font-semibold shadow">
+              <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+              Kept
+            </span>
+            <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] bg-[#ffffff] text-[#0059ba] text-[10px] font-semibold shadow">
+              <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M19 14.5a4.5 4.5 0 0 0-3-7.5 4.5 4.5 0 0 0-8.5 1.5A4 4 0 0 0 4 12.5a4 4 0 0 0 4 4h10a4 4 0 0 0 1-2z"></path><path d="m9 11 3-3 3 3"></path><path d="M12 8v7"></path></svg>
+              Backed up
+            </span>
+          </div>
+          <div class="absolute bottom-1.5 left-2 bg-[#ffffff]/90 backdrop-blur-xs px-1.5 py-0.5 rounded-[4px] text-[10px] font-mono text-[#1f1f1f]">
+            DSC04224.ARW
+          </div>
+        </div>
+
+        <!-- Tile 11 -->
+        <div class="relative rounded-[8px] overflow-hidden bg-[#7a7a7a] border-2 border-[#005fb8] shadow-sm flex flex-col group">
+          <img src="https://lh3.googleusercontent.com/aida/ALJJyrB_NySydeBWTanSzVHboHXMZ_6auLd1-t0WNmLGD7U9O79TL1wYu71q11GGIg6quKE-7ZVPLvdT0h-6z3RY85BJtt1rbRmTgAex65kY4rQUzDB_MFgSCK-6RZv7MMYz8GqBZulurj2J9oEA7EpVezwjiBZT8SjZAddJMP7mW91ERSFbUoPVxr9knXAhZt7cNQi0WtKWyn6XtnIEJiXEMKTlyIJqAovFyaVqsdXbRsDm" alt="Harbour sunset DSC04225.ARW" class="w-full h-full object-cover">
+          <div class="absolute top-2 right-2 w-5 h-5 rounded-[4px] bg-[#005fb8] flex items-center justify-center text-[#ffffff] shadow">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+          </div>
+          <div class="absolute top-2 left-2 flex items-center gap-1.5">
+            <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] bg-[#ffffff] text-[#025e12] text-[10px] font-semibold shadow">
+              <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+              Kept
+            </span>
+            <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] bg-[#ffffff] text-[#0059ba] text-[10px] font-semibold shadow">
+              <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M19 14.5a4.5 4.5 0 0 0-3-7.5 4.5 4.5 0 0 0-8.5 1.5A4 4 0 0 0 4 12.5a4 4 0 0 0 4 4h10a4 4 0 0 0 1-2z"></path><path d="m9 11 3-3 3 3"></path><path d="M12 8v7"></path></svg>
+              Backed up
+            </span>
+          </div>
+          <div class="absolute bottom-1.5 left-2 bg-[#ffffff]/90 backdrop-blur-xs px-1.5 py-0.5 rounded-[4px] text-[10px] font-mono text-[#1f1f1f]">
+            DSC04225.ARW
+          </div>
+        </div>
+
+        <!-- Tile 12 -->
+        <div class="relative rounded-[8px] overflow-hidden bg-[#7a7a7a] border-2 border-[#005fb8] shadow-sm flex flex-col group">
+          <img src="https://lh3.googleusercontent.com/aida/ALJJyrBReD7_DS27NxsRtsgkX4LB193zn90vFC1HUbfKh6S_aRC5qmUpe7OuO9udtiHixG0MtBoNrJMzxGfDIQrBj5kdjM2q5aRYWiwRnYjsVZibddupiXTH8icVeAbQN3A-lCNd0AEXBMPjEJmuN6w9hhcdWDJTtQMxaffYwu7gdkVfKn5VvR-DvUWoaLXuE8fRADAdxcfh11L-5xnPfPx5oU18blXRLO32c-jGfGKh7qNe" alt="Harbour sunset DSC04226.ARW" class="w-full h-full object-cover">
+          <div class="absolute top-2 right-2 w-5 h-5 rounded-[4px] bg-[#005fb8] flex items-center justify-center text-[#ffffff] shadow">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+          </div>
+          <div class="absolute top-2 left-2 flex items-center gap-1.5">
+            <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] bg-[#ffffff] text-[#025e12] text-[10px] font-semibold shadow">
+              <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+              Kept
+            </span>
+            <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] bg-[#ffffff] text-[#0059ba] text-[10px] font-semibold shadow">
+              <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M19 14.5a4.5 4.5 0 0 0-3-7.5 4.5 4.5 0 0 0-8.5 1.5A4 4 0 0 0 4 12.5a4 4 0 0 0 4 4h10a4 4 0 0 0 1-2z"></path><path d="m9 11 3-3 3 3"></path><path d="M12 8v7"></path></svg>
+              Backed up
+            </span>
+          </div>
+          <div class="absolute bottom-1.5 left-2 bg-[#ffffff]/90 backdrop-blur-xs px-1.5 py-0.5 rounded-[4px] text-[10px] font-mono text-[#1f1f1f]">
+            DSC04226.ARW
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- Right Panel (320px) in #f3f3f3 with 1px #e5e5e5 border -->
+    <aside class="w-[320px] bg-[#f3f3f3] border-l border-[#e5e5e5] p-5 flex flex-col justify-between shrink-0">
+      <div class="flex flex-col gap-5">
+
+        <!-- Top Section: Auto-picked preset header & details -->
+        <div class="flex flex-col gap-2">
+          <div class="flex items-center justify-between">
+            <span class="text-[12px] font-medium text-[#616161]">Auto-picked preset</span>
+            <button class="px-2.5 py-1 rounded-[8px] bg-[#ffffff] border border-[#e5e5e5] text-[11px] font-medium text-[#1f1f1f] hover:bg-[#f3f3f3] transition">
+              Override
+            </button>
+          </div>
+          <h2 class="text-[18px] font-bold text-[#1f1f1f] tracking-tight">Golden Harbour</h2>
+
+          <!-- Sparkle chip info -->
+          <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[8px] bg-[#ffffff] border border-[#e5e5e5] text-[11px] text-[#5d3000] font-medium self-start shadow-xs">
+            <svg class="w-3.5 h-3.5 text-[#5d3000]" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8L12 2z"></path>
+            </svg>
+            <span>Why: sunset scene · ISO 100 · 35 mm</span>
+          </div>
+        </div>
+
+        <!-- Strength Slider Section -->
+        <div class="flex flex-col gap-2 pt-2 border-t border-[#e5e5e5]">
+          <div class="flex items-center justify-between text-[12px]">
+            <span class="font-medium text-[#1f1f1f]">Strength</span>
+            <span class="font-bold text-[#005fb8]">100%</span>
+          </div>
+          <div class="relative flex items-center">
+            <!-- Slider track background -->
+            <div class="w-full h-1.5 bg-[#e5e5e5] rounded-full overflow-hidden">
+              <div class="h-full bg-[#005fb8] rounded-full" style="width: 66.6%;"></div>
+            </div>
+            <!-- Thumb positioned at 100% (66.6% along 0-150% scale) -->
+            <div class="absolute left-[66.6%] -translate-x-1/2 w-4 h-4 bg-[#ffffff] border-2 border-[#005fb8] rounded-full shadow-sm"></div>
+          </div>
+          <div class="flex justify-between text-[10px] text-[#616161]">
+            <span>0%</span>
+            <span>100%</span>
+            <span>150%</span>
+          </div>
+        </div>
+
+        <!-- Presets List (4 preset rows with live photo thumbnail) -->
+        <div class="flex flex-col gap-2 pt-2 border-t border-[#e5e5e5]">
+          <span class="text-[11px] font-semibold tracking-wider text-[#616161] uppercase">Presets</span>
+
+          <!-- Preset Row 1 (Active) -->
+          <div class="flex items-center gap-3 p-2 rounded-[8px] bg-[#ffffff] border-2 border-[#005fb8] shadow-xs cursor-pointer">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrA8dKELvy1-x6x6zauLTRPQidEfhXPZabotHBNp1kVecInN7dJCdEbD4vlIHAW8a9nbAdmptw9nO_Vw5AFWsNqNMDYI1ss6rg1PT795ecBQBrpz6lZqskZxYQPkzq72gUJzMx8uO9eAodIFOljCygABtfQnuG9alJqyiafEW9KmPv1cLx94JPtghy5dFafPriTtUfxBTFlTZyrjjQqPXcqqvJP0NT4gf_nnJfCyBQIE" alt="Golden Harbour" class="w-10 h-10 rounded-[6px] object-cover shrink-0 border border-[#e5e5e5]">
+            <div class="flex-1 min-w-0">
+              <div class="flex items-center justify-between">
+                <span class="text-[13px] font-semibold text-[#1f1f1f] truncate">Golden Harbour</span>
+                <span class="w-2 h-2 rounded-full bg-[#005fb8] shrink-0"></span>
+              </div>
+              <p class="text-[11px] text-[#616161] truncate">by @lumen · CC BY 4.0</p>
+            </div>
+          </div>
+
+          <!-- Preset Row 2 -->
+          <div class="flex items-center gap-3 p-2 rounded-[8px] bg-[#ffffff] border border-[#e5e5e5] hover:border-[#616161] transition cursor-pointer">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrAtYkEetxiOe-0brn25ZD58k0D34QDP8vrqmeTUEIuwcy207oFJ4eYHgyygiRoASn3DlS6O1mMa7dKYjTE59pJb6KytgOBTkiVBJl76W3EPamiOiEfJ6gNSrcg60-zi5jUf8odvmciOCB6e_OFb_SPsK8nNYV76LBEpQJiZtKqCixBf-09haTVhdm6vZ3QD_MF1TuSpIiaxfzVvTLaPjX9YxN3xX0scriFsN3hwhv2W" alt="Deep Pier" class="w-10 h-10 rounded-[6px] object-cover shrink-0 border border-[#e5e5e5]">
+            <div class="flex-1 min-w-0">
+              <span class="text-[13px] font-medium text-[#1f1f1f] block truncate">Deep Pier</span>
+              <p class="text-[11px] text-[#616161] truncate">by @maris · CC0</p>
+            </div>
+          </div>
+
+          <!-- Preset Row 3 -->
+          <div class="flex items-center gap-3 p-2 rounded-[8px] bg-[#ffffff] border border-[#e5e5e5] hover:border-[#616161] transition cursor-pointer">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrD_TBvvYJXLlrA8cG6go5ocO073-WTMvP_0ouggSmeGNwxyeZ_WoRlTz31Ct7aTwquQwHApTvrV3iBHX0va8HQwJyo70DflaMufrw_gPRIWvtJ_F3SPQXgj6mrSH3ZuqKJYb8i8lpwbxFZFX9AAhY8UlFN-3ttruF3V4gaeRT69x0cV1xl0sKswNtXqFZlQ8KzW9geTunXFw3EIBVgEcx7sPAmF6qomZE55PsnayewJ" alt="Warm Marina" class="w-10 h-10 rounded-[6px] object-cover shrink-0 border border-[#e5e5e5]">
+            <div class="flex-1 min-w-0">
+              <span class="text-[13px] font-medium text-[#1f1f1f] block truncate">Warm Marina</span>
+              <p class="text-[11px] text-[#616161] truncate">by @elena_raw · CC BY 4.0</p>
+            </div>
+          </div>
+
+          <!-- Preset Row 4 -->
+          <div class="flex items-center gap-3 p-2 rounded-[8px] bg-[#ffffff] border border-[#e5e5e5] hover:border-[#616161] transition cursor-pointer">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrB_NySydeBWTanSzVHboHXMZ_6auLd1-t0WNmLGD7U9O79TL1wYu71q11GGIg6quKE-7ZVPLvdT0h-6z3RY85BJtt1rbRmTgAex65kY4rQUzDB_MFgSCK-6RZv7MMYz8GqBZulurj2J9oEA7EpVezwjiBZT8SjZAddJMP7mW91ERSFbUoPVxr9knXAhZt7cNQi0WtKWyn6XtnIEJiXEMKTlyIJqAovFyaVqsdXbRsDm" alt="Coastal Twilight" class="w-10 h-10 rounded-[6px] object-cover shrink-0 border border-[#e5e5e5]">
+            <div class="flex-1 min-w-0">
+              <span class="text-[13px] font-medium text-[#1f1f1f] block truncate">Coastal Twilight</span>
+              <p class="text-[11px] text-[#616161] truncate">by @sol · CC0</p>
+            </div>
+          </div>
+
+        </div>
+
+      </div>
+
+      <!-- Bottom Primary CTA Button -->
+      <div class="pt-4 border-t border-[#e5e5e5]">
+        <button class="w-full py-2.5 px-4 rounded-[8px] bg-[#005fb8] hover:bg-[#0052a3] text-[#ffffff] font-semibold text-[13px] flex items-center justify-center gap-2 shadow-sm transition">
+          <svg class="w-4 h-4 text-[#ffffff]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="20 6 9 17 4 12"></polyline>
+          </svg>
+          <span>Apply to 12 selected</span>
+        </button>
+      </div>
+
+    </aside>
+  </main>
+
+</body>
+</html>

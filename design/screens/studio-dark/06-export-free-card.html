@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en" class="h-full">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=1440, height=900, initial-scale=1.0">
+  <title>Studio dark - 06 Export and Free card</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-font-smoothing: antialiased;
+    }
+  </style>
+</head>
+<body class="bg-[#1e1e1e] text-[#d4d4d4] h-[900px] w-[1440px] overflow-hidden relative flex flex-col">
+
+  <!-- macOS Top Navigation Chrome -->
+  <header class="h-[52px] bg-[#1e1e1e] border-b border-[#3c3c3c] px-4 flex items-center justify-between flex-shrink-0 z-10">
+    <div class="flex items-center space-x-6">
+      <!-- Traffic Lights -->
+      <div class="flex items-center space-x-2">
+        <div class="w-3 h-3 rounded-full bg-[#ff5f56] border border-[#e0443e]"></div>
+        <div class="w-3 h-3 rounded-full bg-[#ffbd2e] border border-[#dea123]"></div>
+        <div class="w-3 h-3 rounded-full bg-[#27c93f] border border-[#1aab29]"></div>
+      </div>
+      <!-- Logo / App Name -->
+      <span class="text-[14px] font-semibold tracking-tight text-[#d4d4d4]">rawflow</span>
+    </div>
+
+    <!-- Step Navigation Sequence -->
+    <nav class="flex items-center space-x-2 text-[13px]">
+      <span class="text-[#a0a0a0] font-medium px-2 py-1 rounded-[8px]">Import</span>
+      <span class="text-[#a0a0a0]">→</span>
+      <span class="text-[#a0a0a0] font-medium px-2 py-1 rounded-[8px]">Cull</span>
+      <span class="text-[#a0a0a0]">→</span>
+      <span class="text-[#a0a0a0] font-medium px-2 py-1 rounded-[8px]">Back up</span>
+      <span class="text-[#a0a0a0]">→</span>
+      <span class="text-[#a0a0a0] font-medium px-2 py-1 rounded-[8px]">Edit</span>
+      <span class="text-[#a0a0a0]">→</span>
+      <span class="text-[#a0a0a0] font-medium px-2 py-1 rounded-[8px]">Export</span>
+      <span class="text-[#a0a0a0]">→</span>
+      <!-- Current Step -->
+      <span class="bg-[#0e639c] text-[#ffffff] font-medium px-3 py-1 rounded-[8px]">Free SD card</span>
+    </nav>
+
+    <!-- Empty balanced spacer on right matching window controls -->
+    <div class="w-24"></div>
+  </header>
+
+  <!-- Background App Screen Layout (Two Cards: Export & Free Card) -->
+  <main class="flex-1 p-8 grid grid-cols-2 gap-6 bg-[#1e1e1e] box-border">
+    <!-- Left Card: Export -->
+    <section class="bg-[#252526] border border-[#3c3c3c] rounded-[8px] p-6 flex flex-col justify-between">
+      <div class="space-y-6">
+        <div class="flex items-center justify-between border-b border-[#3c3c3c] pb-4">
+          <h2 class="text-[16px] font-semibold text-[#d4d4d4]">Export</h2>
+          <button class="bg-[#0e639c] text-[#ffffff] px-4 py-2 rounded-[8px] text-[13px] font-medium hover:opacity-95 transition-opacity">
+            Export remaining (273)
+          </button>
+        </div>
+
+        <div class="space-y-2">
+          <label class="text-[12px] font-medium text-[#a0a0a0] uppercase tracking-wider">Destination folder</label>
+          <div class="bg-[#1e1e1e] border border-[#3c3c3c] rounded-[8px] px-3.5 py-2.5 flex items-center space-x-2 text-[13px] text-[#d4d4d4]">
+            <svg class="w-4 h-4 text-[#5bb7ff] flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
+            </svg>
+            <span class="font-mono truncate">~/Pictures/rawflow/Harbour sunset/Export</span>
+          </div>
+        </div>
+
+        <div class="space-y-2 pt-2">
+          <div class="flex items-center justify-between text-[13px]">
+            <span class="text-[#d4d4d4] font-medium">Exporting batch</span>
+            <span class="text-[#d4d4d4] font-mono">142/273</span>
+          </div>
+          <!-- Progress Bar -->
+          <div class="w-full h-2 bg-[#1e1e1e] border border-[#3c3c3c] rounded-full overflow-hidden">
+            <div class="h-full bg-[#0e639c] rounded-full" style="width: 52%;"></div>
+          </div>
+          <div class="flex items-center space-x-1.5 pt-1 text-[13px] text-[#f9d38e]">
+            <!-- Warning icon -->
+            <svg class="w-4 h-4 text-[#f9d38e] flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+            </svg>
+            <span>2 failed</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="flex items-center justify-end space-x-3 pt-6 border-t border-[#3c3c3c]">
+        <button class="bg-[#1e1e1e] border border-[#3c3c3c] text-[#d4d4d4] px-4 py-2 rounded-[8px] text-[13px] font-medium">
+          Cancel
+        </button>
+        <button class="bg-[#1e1e1e] border border-[#3c3c3c] text-[#d4d4d4] px-4 py-2 rounded-[8px] text-[13px] font-medium flex items-center space-x-2">
+          <svg class="w-4 h-4 text-[#a0a0a0]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
+          </svg>
+          <span>Reveal in Finder</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- Right Card: Free card -->
+    <section class="bg-[#252526] border border-[#3c3c3c] rounded-[8px] p-6 flex flex-col justify-between">
+      <div class="space-y-6">
+        <div class="border-b border-[#3c3c3c] pb-4">
+          <h2 class="text-[16px] font-semibold text-[#d4d4d4]">Free card</h2>
+          <p class="text-[13px] text-[#a0a0a0] mt-1">SONY A6100 (64 GB SDXC)</p>
+        </div>
+
+        <!-- Checklist -->
+        <div class="space-y-3">
+          <!-- Item 1 -->
+          <div class="bg-[#1e1e1e] border border-[#3c3c3c] rounded-[8px] p-3.5 flex items-center space-x-3">
+            <div class="w-5 h-5 rounded-full bg-[#1e1e1e] border border-[#91d98d] flex items-center justify-center flex-shrink-0">
+              <svg class="w-3.5 h-3.5 text-[#91d98d]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7" />
+              </svg>
+            </div>
+            <span class="text-[13px] font-medium text-[#d4d4d4]">Copied to this Mac</span>
+          </div>
+
+          <!-- Item 2 -->
+          <div class="bg-[#1e1e1e] border border-[#3c3c3c] rounded-[8px] p-3.5 flex items-center space-x-3">
+            <div class="w-5 h-5 rounded-full bg-[#1e1e1e] border border-[#91d98d] flex items-center justify-center flex-shrink-0">
+              <svg class="w-3.5 h-3.5 text-[#91d98d]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7" />
+              </svg>
+            </div>
+            <span class="text-[13px] font-medium text-[#d4d4d4]">Verified by hash</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="pt-6 border-t border-[#3c3c3c] flex justify-end">
+        <button class="bg-[#c42b1c] text-[#ffffff] px-4 py-2 rounded-[8px] text-[13px] font-medium opacity-50 cursor-not-allowed">
+          Free SD card
+        </button>
+      </div>
+    </section>
+  </main>
+
+  <!-- Open Confirmation Modal Scrim (Black modal scrim) -->
+  <div class="absolute inset-0 bg-black/70 flex items-center justify-center z-50 p-6">
+    <!-- Centered Confirmation Dialog Panel -->
+    <div class="w-[520px] bg-[#252526] border border-[#3c3c3c] rounded-[8px] shadow-2xl flex flex-col overflow-hidden">
+      
+      <div class="p-6 space-y-6">
+        <!-- Dialog Title -->
+        <h3 class="text-[16px] font-semibold text-[#d4d4d4] leading-snug">
+          Delete 299 files (7.1 GB) from SONY A6100?
+        </h3>
+
+        <!-- Radio Choice: Back up rejected photos before deleting? -->
+        <div class="space-y-3">
+          <p class="text-[13px] font-medium text-[#d4d4d4]">
+            Back up rejected photos before deleting?
+          </p>
+
+          <div class="space-y-2.5">
+            <!-- Option 1: Selected -->
+            <label class="flex items-center space-x-3 p-3 bg-[#1e1e1e] border border-[#0e639c] rounded-[8px] cursor-pointer">
+              <!-- Radio custom checked -->
+              <div class="w-4 h-4 rounded-full border border-[#0e639c] flex items-center justify-center flex-shrink-0 bg-[#1e1e1e]">
+                <div class="w-2 h-2 rounded-full bg-[#0e639c]"></div>
+              </div>
+              <span class="text-[13px] font-medium text-[#d4d4d4]">Yes, back them up first</span>
+            </label>
+
+            <!-- Option 2: Unselected -->
+            <label class="flex items-center space-x-3 p-3 bg-[#1e1e1e] border border-[#3c3c3c] rounded-[8px] cursor-pointer">
+              <!-- Radio unselected -->
+              <div class="w-4 h-4 rounded-full border border-[#3c3c3c] flex items-center justify-center flex-shrink-0 bg-[#1e1e1e]"></div>
+              <span class="text-[13px] text-[#a0a0a0]">No, delete without backing up</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Warning Note with Triangle Icon -->
+        <div class="bg-[#1e1e1e] border border-[#3c3c3c] rounded-[8px] p-3.5 flex items-center space-x-3 text-[13px] text-[#f9d38e]">
+          <svg class="w-4 h-4 text-[#f9d38e] flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+          </svg>
+          <span class="leading-normal">After this, the cloud will be the only copy</span>
+        </div>
+      </div>
+
+      <!-- Action Footer with separated buttons -->
+      <div class="px-6 py-4 bg-[#1e1e1e] border-t border-[#3c3c3c] flex items-center justify-between">
+        <!-- Cancel button at the far left -->
+        <button class="bg-[#252526] border border-[#3c3c3c] text-[#d4d4d4] px-4 py-2 rounded-[8px] text-[13px] font-medium hover:bg-[#3c3c3c] transition-colors">
+          Cancel
+        </button>
+
+        <!-- Red #c42b1c Delete button with trash icon at far right -->
+        <button class="bg-[#c42b1c] text-[#ffffff] px-4 py-2 rounded-[8px] text-[13px] font-medium flex items-center space-x-2 hover:opacity-95 transition-opacity">
+          <svg class="w-4 h-4 text-[#ffffff]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+          </svg>
+          <span>Delete</span>
+        </button>
+      </div>
+
+    </div>
+  </div>
+
+</body>
+</html>

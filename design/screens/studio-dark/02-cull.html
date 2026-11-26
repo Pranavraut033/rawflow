@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Studio dark - 02 Cull</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+    }
+    /* Hide scrollbars completely while keeping 1440x900 viewport fit */
+    ::-webkit-scrollbar {
+      display: none;
+    }
+    * {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+  </style>
+</head>
+<body class="bg-[#1e1e1e] text-[#d4d4d4] antialiased m-0 p-0 select-none overflow-hidden h-[900px] w-[1440px] flex flex-col justify-between">
+
+  <!-- macOS Top Navigation Bar (Chrome) -->
+  <header class="h-[52px] bg-[#1e1e1e] border-b border-[#3c3c3c] px-4 flex items-center justify-between shrink-0">
+    <!-- Left: Traffic Lights & App Brand -->
+    <div class="flex items-center space-x-6">
+      <div class="flex items-center space-x-2">
+        <span class="w-3 h-3 rounded-full bg-[#ff5f56] inline-block border border-[#e0443e]/40"></span>
+        <span class="w-3 h-3 rounded-full bg-[#ffbd2e] inline-block border border-[#dea123]/40"></span>
+        <span class="w-3 h-3 rounded-full bg-[#27c93f] inline-block border border-[#1aab29]/40"></span>
+      </div>
+      <div class="flex items-center space-x-2">
+        <span class="text-sm font-semibold tracking-wide text-[#d4d4d4]">rawflow</span>
+      </div>
+    </div>
+
+    <!-- Center: Workflow Steps -->
+    <nav class="flex items-center space-x-2 text-xs font-medium">
+      <!-- Import -->
+      <span class="px-2.5 py-1 text-[#a0a0a0] rounded-[8px] hover:text-[#d4d4d4] transition-colors cursor-pointer">Import</span>
+      <span class="text-[#a0a0a0]">→</span>
+      <!-- Cull (Active Step) -->
+      <span class="px-3 py-1 bg-[#0e639c] text-[#ffffff] font-semibold rounded-[8px] flex items-center gap-1.5 shadow-sm">
+        <span>Cull</span>
+      </span>
+      <span class="text-[#a0a0a0]">→</span>
+      <!-- Back up -->
+      <span class="px-2.5 py-1 text-[#a0a0a0] rounded-[8px] hover:text-[#d4d4d4] transition-colors cursor-pointer">Back up</span>
+      <span class="text-[#a0a0a0]">→</span>
+      <!-- Edit -->
+      <span class="px-2.5 py-1 text-[#a0a0a0] rounded-[8px] hover:text-[#d4d4d4] transition-colors cursor-pointer">Edit</span>
+      <span class="text-[#a0a0a0]">→</span>
+      <!-- Export -->
+      <span class="px-2.5 py-1 text-[#a0a0a0] rounded-[8px] hover:text-[#d4d4d4] transition-colors cursor-pointer">Export</span>
+      <span class="text-[#a0a0a0]">→</span>
+      <!-- Free SD card -->
+      <span class="px-2.5 py-1 text-[#a0a0a0] rounded-[8px] hover:text-[#d4d4d4] transition-colors cursor-pointer">Free SD card</span>
+    </nav>
+
+    <!-- Right spacer to maintain optical center balance -->
+    <div class="w-24"></div>
+  </header>
+
+  <!-- Main View Area (Fits without scrolling in 1440x900) -->
+  <main class="flex-1 flex flex-col p-4 gap-3 min-h-0 bg-[#1e1e1e]">
+
+    <!-- Control Strip: Filter Chips & Suggestion Banner -->
+    <section class="flex items-center justify-between gap-4 shrink-0">
+      
+      <!-- Filter Chips -->
+      <div class="flex items-center gap-2">
+        <!-- Reviewed Chip -->
+        <button class="bg-[#252526] border border-[#3c3c3c] text-[#d4d4d4] px-3 py-1.5 rounded-[8px] text-xs font-medium flex items-center gap-1.5 hover:border-[#5bb7ff] transition-colors">
+          <svg class="w-3.5 h-3.5 text-[#5bb7ff]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+          </svg>
+          <span>142/287 reviewed</span>
+        </button>
+
+        <!-- Kept Chip -->
+        <button class="bg-[#252526] border border-[#3c3c3c] text-[#d4d4d4] px-3 py-1.5 rounded-[8px] text-xs font-medium flex items-center gap-1.5 hover:border-[#91d98d] transition-colors">
+          <svg class="w-3.5 h-3.5 text-[#91d98d]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7" />
+          </svg>
+          <span>Kept 120</span>
+        </button>
+
+        <!-- Rejected Chip -->
+        <button class="bg-[#252526] border border-[#3c3c3c] text-[#d4d4d4] px-3 py-1.5 rounded-[8px] text-xs font-medium flex items-center gap-1.5 hover:border-[#e37863] transition-colors">
+          <svg class="w-3.5 h-3.5 text-[#e37863]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+          <span>Rejected 9</span>
+        </button>
+
+        <!-- Suggested Chip -->
+        <button class="bg-[#252526] border border-[#0e639c] text-[#ffffff] px-3 py-1.5 rounded-[8px] text-xs font-medium flex items-center gap-1.5">
+          <svg class="w-3.5 h-3.5 text-[#f9d38e]" fill="currentColor" viewBox="0 0 24 24">
+            <path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/>
+          </svg>
+          <span>Suggested 14</span>
+        </button>
+      </div>
+
+      <!-- Banner: Suggested Rejects -->
+      <div class="flex items-center gap-3 bg-[#252526] border border-[#3c3c3c] rounded-[8px] px-3.5 py-1.5 text-xs">
+        <div class="flex items-center gap-1.5 text-[#f9d38e]">
+          <!-- Warning Icon -->
+          <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+          </svg>
+          <span class="font-medium text-[#d4d4d4]">Suggested rejects: <span class="text-[#f9d38e] font-semibold">14 (blurry)</span></span>
+        </div>
+        <button class="bg-[#0e639c] text-[#ffffff] font-medium px-3 py-1 rounded-[8px] hover:opacity-90 transition-opacity">
+          Review
+        </button>
+      </div>
+
+    </section>
+
+    <!-- Main Workspace Panel: Large Photo Viewport & Action Bar -->
+    <section class="flex-1 min-h-0 bg-[#252526] border border-[#3c3c3c] rounded-[8px] p-3 flex flex-col gap-3">
+      
+      <!-- Solid #2d2d2d Area Behind Photo -->
+      <div class="flex-1 min-h-0 bg-[#2d2d2d] rounded-[8px] relative flex items-center justify-center overflow-hidden">
+        
+        <!-- Large Photo Preview (Realistic Harbour Sunset RAW) -->
+        <img 
+          src="https://lh3.googleusercontent.com/aida-public/AB6AXuDYAtkzcLCx22IPRnnNm05m1f-8yPwif2lvKUfjvunk8OLtsoVyNK-9_OvOkduNkFZJPVL6RxAL60X4QjSqE-3ttTQOmGPLufNLOrUCJWitmX6lzX-Bbixky4uK_l9SF8K5pP1QGN9YZAIilbDFKWDpRE922t2t1QCtN6kkCFbD5H2e7qjmjzVC5Q-tV8z8qqwIC6etFMzmQXUGHYJohoANDtNAOnc4PxRm7TVMgPVBpKpgqxoCLJ9pU3QJQTV8Hw" 
+          alt="Harbour sunset boat RAW preview" 
+          class="max-w-full max-h-full object-contain rounded-[4px] shadow-2xl"
+        />
+
+        <!-- Reason Chip overlayed on photo -->
+        <div class="absolute top-4 left-4 bg-[#252526]/90 backdrop-blur-md border border-[#3c3c3c] text-[#d4d4d4] px-3 py-1.5 rounded-[8px] text-xs font-medium flex items-center gap-2 shadow-lg">
+          <svg class="w-3.5 h-3.5 text-[#f9d38e]" fill="currentColor" viewBox="0 0 24 24">
+            <path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/>
+          </svg>
+          <span>Suggested reject · <span class="text-[#f9d38e]">blurry</span></span>
+        </div>
+
+        <!-- Frame Info Tag Top Right -->
+        <div class="absolute top-4 right-4 bg-[#252526]/90 backdrop-blur-md border border-[#3c3c3c] text-[#a0a0a0] px-2.5 py-1 rounded-[8px] text-[11px] font-mono">
+          DSC04218.ARW · 1/15s f/4.0 ISO 100
+        </div>
+      </div>
+
+      <!-- Action Buttons with Key Hints -->
+      <div class="h-[46px] flex items-center justify-center gap-3 shrink-0">
+        <!-- Keep (P) -->
+        <button class="bg-[#252526] border border-[#3c3c3c] hover:border-[#91d98d] text-[#d4d4d4] hover:text-[#91d98d] px-4 py-2 rounded-[8px] text-xs font-semibold flex items-center gap-2 transition-all">
+          <svg class="w-4 h-4 text-[#91d98d]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7" />
+          </svg>
+          <span>Keep <span class="text-[#a0a0a0] font-normal ml-0.5">(P)</span></span>
+        </button>
+
+        <!-- Reject (X) - Destructive action -->
+        <button class="bg-[#c42b1c] text-[#ffffff] hover:opacity-90 px-4 py-2 rounded-[8px] text-xs font-semibold flex items-center gap-2 transition-all shadow-sm">
+          <svg class="w-4 h-4 text-[#ffffff]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+          <span>Reject <span class="text-[#ffffff]/80 font-normal ml-0.5">(X)</span></span>
+        </button>
+
+        <!-- Clear (U) -->
+        <button class="bg-[#252526] border border-[#3c3c3c] hover:border-[#d4d4d4] text-[#d4d4d4] px-4 py-2 rounded-[8px] text-xs font-semibold flex items-center gap-2 transition-all">
+          <svg class="w-4 h-4 text-[#a0a0a0]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+          </svg>
+          <span>Clear <span class="text-[#a0a0a0] font-normal ml-0.5">(U)</span></span>
+        </button>
+
+        <!-- Zoom (Z) -->
+        <button class="bg-[#252526] border border-[#3c3c3c] hover:border-[#5bb7ff] text-[#d4d4d4] px-4 py-2 rounded-[8px] text-xs font-semibold flex items-center gap-2 transition-all">
+          <svg class="w-4 h-4 text-[#5bb7ff]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0zM10 7v6m3-3H7" />
+          </svg>
+          <span>Zoom <span class="text-[#a0a0a0] font-normal ml-0.5">(Z)</span></span>
+        </button>
+      </div>
+
+    </section>
+
+    <!-- Filmstrip Area: Solid #2d2d2d Container with ~9 Thumbnails -->
+    <section class="h-[136px] bg-[#2d2d2d] rounded-[8px] p-2.5 flex items-center gap-2.5 shrink-0 overflow-hidden">
+      
+      <!-- Thumbnail 1: Kept -->
+      <div class="h-full w-[145px] bg-[#252526] border border-[#3c3c3c] rounded-[6px] p-1.5 flex flex-col justify-between shrink-0 cursor-pointer hover:border-[#5bb7ff] transition-all">
+        <div class="flex items-center justify-between text-[10px]">
+          <!-- Cull Badge: Kept -->
+          <span class="flex items-center gap-1 text-[#91d98d] font-medium bg-[#1e1e1e]/90 px-1.5 py-0.5 rounded-[4px]">
+            <svg class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M5 13l4 4L19 7"/></svg>
+            Kept
+          </span>
+          <!-- Pipeline Badge: Local -->
+          <span class="flex items-center gap-1 text-[#5bb7ff] font-medium bg-[#1e1e1e]/90 px-1.5 py-0.5 rounded-[4px]">
+            <svg class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 7v10c0 2 1 3 3 3h10c2 0 3-1 3-3V7M4 7h16M9 11h6"/></svg>
+            Local
+          </span>
+        </div>
+        <div class="flex-1 my-1 overflow-hidden rounded-[3px] bg-[#1e1e1e] flex items-center justify-center">
+          <img src="https://lh3.googleusercontent.com/aida-public/AB6AXuAcPkJp2LUhdzFpNSU3nyYfMkdLNy-p5MXsfXiiEx3lcy7_YxCrX-qHqevyraFq9Lzt_Le3IOiA7FH3-v2VltRfXkB81SSGQIU1b1uGQ-dfdcN1-F8SF5c5zqvid2hlM5OSlmvLMNdzF-hAwfkuP3oTSk_EzLz_SbplZuyJKhxBOE6k1QVf6uU5bQzBnMJHwEUe_FXtbdCAcddRIu-NZymljDApZ_OjidrPVLvL-YQfDfGKCk2pFFjS1pYLCZys4g" alt="Thumb 1" class="w-full h-full object-cover">
+        </div>
+        <div class="text-[9px] text-[#a0a0a0] font-mono text-center truncate">DSC04215.ARW</div>
+      </div>
+
+      <!-- Thumbnail 2: Kept -->
+      <div class="h-full w-[145px] bg-[#252526] border border-[#3c3c3c] rounded-[6px] p-1.5 flex flex-col justify-between shrink-0 cursor-pointer hover:border-[#5bb7ff] transition-all">
+        <div class="flex items-center justify-between text-[10px]">
+          <span class="flex items-center gap-1 text-[#91d98d] font-medium bg-[#1e1e1e]/90 px-1.5 py-0.5 rounded-[4px]">
+            <svg class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M5 13l4 4L19 7"/></svg>
+            Kept
+          </span>
+          <span class="flex items-center gap-1 text-[#5bb7ff] font-medium bg-[#1e1e1e]/90 px-1.5 py-0.5 rounded-[4px]">
+            <svg class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 7v10c0 2 1 3 3 3h10c2 0 3-1 3-3V7M4 7h16M9 11h6"/></svg>
+            Local
+          </span>
+        </div>
+        <div class="flex-1 my-1 overflow-hidden rounded-[3px] bg-[#1e1e1e] flex items-center justify-center">
+          <img src="https://lh3.googleusercontent.com/aida-public/AB6AXuD6FOeRdQsCRajx7K2TxbPEFkNwPrqjPMhgaRebGynzvNPqsdmEK-5RPGwkgbUkIDQMidPcjkvdT8az9Uj3-vbn6FMNaeQfrKk2Kgak2pOrHaYdd0UDLc-KKQLL2QP5EqsvD3vzVI5uAeU8lY7gdLsFKguA2DlanEKsyykbJUsnrqB3kXxf9w9La4cbmNcroKvluWk44Yaip15rNCw6ODzzugBxQllMl9NvwfSk9a43R4m2EaAo8sI8WKuLNO11sA" alt="Thumb 2" class="w-full h-full object-cover">
+        </div>
+        <div class="text-[9px] text-[#a0a0a0] font-mono text-center truncate">DSC04216.ARW</div>
+      </div>
+
+      <!-- Thumbnail 3: Rejected -->
+      <div class="h-full w-[145px] bg-[#252526] border border-[#3c3c3c] rounded-[6px] p-1.5 flex flex-col justify-between shrink-0 cursor-pointer hover:border-[#5bb7ff] transition-all opacity-80">
+        <div class="flex items-center justify-between text-[10px]">
+          <span class="flex items-center gap-1 text-[#e37863] font-medium bg-[#1e1e1e]/90 px-1.5 py-0.5 rounded-[4px]">
+            <svg class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M6 18L18 6M6 6l12 12"/></svg>
+            Rejected
+          </span>
+          <span class="flex items-center gap-1 text-[#5bb7ff] font-medium bg-[#1e1e1e]/90 px-1.5 py-0.5 rounded-[4px]">
+            <svg class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 7v10c0 2 1 3 3 3h10c2 0 3-1 3-3V7M4 7h16M9 11h6"/></svg>
+            Local
+          </span>
+        </div>
+        <div class="flex-1 my-1 overflow-hidden rounded-[3px] bg-[#1e1e1e] flex items-center justify-center">
+          <img src="https://lh3.googleusercontent.com/aida-public/AB6AXuAcPkJp2LUhdzFpNSU3nyYfMkdLNy-p5MXsfXiiEx3lcy7_YxCrX-qHqevyraFq9Lzt_Le3IOiA7FH3-v2VltRfXkB81SSGQIU1b1uGQ-dfdcN1-F8SF5c5zqvid2hlM5OSlmvLMNdzF-hAwfkuP3oTSk_EzLz_SbplZuyJKhxBOE6k1QVf6uU5bQzBnMJHwEUe_FXtbdCAcddRIu-NZymljDApZ_OjidrPVLvL-YQfDfGKCk2pFFjS1pYLCZys4g" alt="Thumb 3" class="w-full h-full object-cover filter grayscale">
+        </div>
+        <div class="text-[9px] text-[#a0a0a0] font-mono text-center truncate">DSC04217.ARW</div>
+      </div>
+
+      <!-- Thumbnail 4: Current Active Thumbnail (Outlined #0e639c, Suggested) -->
+      <div class="h-full w-[145px] bg-[#252526] border-2 border-[#0e639c] rounded-[6px] p-1.5 flex flex-col justify-between shrink-0 ring-2 ring-[#0e639c]/30 shadow-lg">
+        <div class="flex items-center justify-between text-[10px]">
+          <!-- Cull Badge: Suggested -->
+          <span class="flex items-center gap-1 text-[#f9d38e] font-semibold bg-[#1e1e1e]/90 px-1.5 py-0.5 rounded-[4px]">
+            <svg class="w-2.5 h-2.5" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg>
+            Suggested
+          </span>
+          <!-- Pipeline Badge: Local -->
+          <span class="flex items-center gap-1 text-[#5bb7ff] font-medium bg-[#1e1e1e]/90 px-1.5 py-0.5 rounded-[4px]">
+            <svg class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 7v10c0 2 1 3 3 3h10c2 0 3-1 3-3V7M4 7h16M9 11h6"/></svg>
+            Local
+          </span>
+        </div>
+        <div class="flex-1 my-1 overflow-hidden rounded-[3px] bg-[#1e1e1e] flex items-center justify-center">
+          <img src="https://lh3.googleusercontent.com/aida-public/AB6AXuDYAtkzcLCx22IPRnnNm05m1f-8yPwif2lvKUfjvunk8OLtsoVyNK-9_OvOkduNkFZJPVL6RxAL60X4QjSqE-3ttTQOmGPLufNLOrUCJWitmX6lzX-Bbixky4uK_l9SF8K5pP1QGN9YZAIilbDFKWDpRE922t2t1QCtN6kkCFbD5H2e7qjmjzVC5Q-tV8z8qqwIC6etFMzmQXUGHYJohoANDtNAOnc4PxRm7TVMgPVBpKpgqxoCLJ9pU3QJQTV8Hw" alt="Thumb 4 (Selected)" class="w-full h-full object-cover">
+        </div>
+        <div class="text-[9px] text-[#0e639c] font-semibold font-mono text-center truncate">DSC04218.ARW (Active)</div>
+      </div>
+
+      <!-- Thumbnail 5: Suggested -->
+      <div class="h-full w-[145px] bg-[#252526] border border-[#3c3c3c] rounded-[6px] p-1.5 flex flex-col justify-between shrink-0 cursor-pointer hover:border-[#5bb7ff] transition-all">
+        <div class="flex items-center justify-between text-[10px]">
+          <span class="flex items-center gap-1 text-[#f9d38e] font-medium bg-[#1e1e1e]/90 px-1.5 py-0.5 rounded-[4px]">
+            <svg class="w-2.5 h-2.5" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg>
+            Suggested
+          </span>
+          <span class="flex items-center gap-1 text-[#5bb7ff] font-medium bg-[#1e1e1e]/90 px-1.5 py-0.5 rounded-[4px]">
+            <svg class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 7v10c0 2 1 3 3 3h10c2 0 3-1 3-3V7M4 7h16M9 11h6"/></svg>
+            Local
+          </span>
+        </div>
+        <div class="flex-1 my-1 overflow-hidden rounded-[3px] bg-[#1e1e1e] flex items-center justify-center">
+          <img src="https://lh3.googleusercontent.com/aida-public/AB6AXuD6FOeRdQsCRajx7K2TxbPEFkNwPrqjPMhgaRebGynzvNPqsdmEK-5RPGwkgbUkIDQMidPcjkvdT8az9Uj3-vbn6FMNaeQfrKk2Kgak2pOrHaYdd0UDLc-KKQLL2QP5EqsvD3vzVI5uAeU8lY7gdLsFKguA2DlanEKsyykbJUsnrqB3kXxf9w9La4cbmNcroKvluWk44Yaip15rNCw6ODzzugBxQllMl9NvwfSk9a43R4m2EaAo8sI8WKuLNO11sA" alt="Thumb 5" class="w-full h-full object-cover">
+        </div>
+        <div class="text-[9px] text-[#a0a0a0] font-mono text-center truncate">DSC04219.ARW</div>
+      </div>
+
+      <!-- Thumbnail 6: Kept -->
+      <div class="h-full w-[145px] bg-[#252526] border border-[#3c3c3c] rounded-[6px] p-1.5 flex flex-col justify-between shrink-0 cursor-pointer hover:border-[#5bb7ff] transition-all">
+        <div class="flex items-center justify-between text-[10px]">
+          <span class="flex items-center gap-1 text-[#91d98d] font-medium bg-[#1e1e1e]/90 px-1.5 py-0.5 rounded-[4px]">
+            <svg class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M5 13l4 4L19 7"/></svg>
+            Kept
+          </span>
+          <span class="flex items-center gap-1 text-[#5bb7ff] font-medium bg-[#1e1e1e]/90 px-1.5 py-0.5 rounded-[4px]">
+            <svg class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 7v10c0 2 1 3 3 3h10c2 0 3-1 3-3V7M4 7h16M9 11h6"/></svg>
+            Local
+          </span>
+        </div>
+        <div class="flex-1 my-1 overflow-hidden rounded-[3px] bg-[#1e1e1e] flex items-center justify-center">
+          <img src="https://lh3.googleusercontent.com/aida-public/AB6AXuAcPkJp2LUhdzFpNSU3nyYfMkdLNy-p5MXsfXiiEx3lcy7_YxCrX-qHqevyraFq9Lzt_Le3IOiA7FH3-v2VltRfXkB81SSGQIU1b1uGQ-dfdcN1-F8SF5c5zqvid2hlM5OSlmvLMNdzF-hAwfkuP3oTSk_EzLz_SbplZuyJKhxBOE6k1QVf6uU5bQzBnMJHwEUe_FXtbdCAcddRIu-NZymljDApZ_OjidrPVLvL-YQfDfGKCk2pFFjS1pYLCZys4g" alt="Thumb 6" class="w-full h-full object-cover">
+        </div>
+        <div class="text-[9px] text-[#a0a0a0] font-mono text-center truncate">DSC04220.ARW</div>
+      </div>
+
+      <!-- Thumbnail 7: New -->
+      <div class="h-full w-[145px] bg-[#252526] border border-[#3c3c3c] rounded-[6px] p-1.5 flex flex-col justify-between shrink-0 cursor-pointer hover:border-[#5bb7ff] transition-all">
+        <div class="flex items-center justify-between text-[10px]">
+          <span class="flex items-center gap-1 text-[#d4d4d4] font-medium bg-[#1e1e1e]/90 px-1.5 py-0.5 rounded-[4px]">
+            <svg class="w-2.5 h-2.5 text-[#5bb7ff]" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
+            New
+          </span>
+          <span class="flex items-center gap-1 text-[#5bb7ff] font-medium bg-[#1e1e1e]/90 px-1.5 py-0.5 rounded-[4px]">
+            <svg class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 7v10c0 2 1 3 3 3h10c2 0 3-1 3-3V7M4 7h16M9 11h6"/></svg>
+            Local
+          </span>
+        </div>
+        <div class="flex-1 my-1 overflow-hidden rounded-[3px] bg-[#1e1e1e] flex items-center justify-center">
+          <img src="https://lh3.googleusercontent.com/aida-public/AB6AXuDYAtkzcLCx22IPRnnNm05m1f-8yPwif2lvKUfjvunk8OLtsoVyNK-9_OvOkduNkFZJPVL6RxAL60X4QjSqE-3ttTQOmGPLufNLOrUCJWitmX6lzX-Bbixky4uK_l9SF8K5pP1QGN9YZAIilbDFKWDpRE922t2t1QCtN6kkCFbD5H2e7qjmjzVC5Q-tV8z8qqwIC6etFMzmQXUGHYJohoANDtNAOnc4PxRm7TVMgPVBpKpgqxoCLJ9pU3QJQTV8Hw" alt="Thumb 7" class="w-full h-full object-cover">
+        </div>
+        <div class="text-[9px] text-[#a0a0a0] font-mono text-center truncate">DSC04221.ARW</div>
+      </div>
+
+      <!-- Thumbnail 8: New -->
+      <div class="h-full w-[145px] bg-[#252526] border border-[#3c3c3c] rounded-[6px] p-1.5 flex flex-col justify-between shrink-0 cursor-pointer hover:border-[#5bb7ff] transition-all">
+        <div class="flex items-center justify-between text-[10px]">
+          <span class="flex items-center gap-1 text-[#d4d4d4] font-medium bg-[#1e1e1e]/90 px-1.5 py-0.5 rounded-[4px]">
+            <svg class="w-2.5 h-2.5 text-[#5bb7ff]" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
+            New
+          </span>
+          <span class="flex items-center gap-1 text-[#5bb7ff] font-medium bg-[#1e1e1e]/90 px-1.5 py-0.5 rounded-[4px]">
+            <svg class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 7v10c0 2 1 3 3 3h10c2 0 3-1 3-3V7M4 7h16M9 11h6"/></svg>
+            Local
+          </span>
+        </div>
+        <div class="flex-1 my-1 overflow-hidden rounded-[3px] bg-[#1e1e1e] flex items-center justify-center">
+          <img src="https://lh3.googleusercontent.com/aida-public/AB6AXuD6FOeRdQsCRajx7K2TxbPEFkNwPrqjPMhgaRebGynzvNPqsdmEK-5RPGwkgbUkIDQMidPcjkvdT8az9Uj3-vbn6FMNaeQfrKk2Kgak2pOrHaYdd0UDLc-KKQLL2QP5EqsvD3vzVI5uAeU8lY7gdLsFKguA2DlanEKsyykbJUsnrqB3kXxf9w9La4cbmNcroKvluWk44Yaip15rNCw6ODzzugBxQllMl9NvwfSk9a43R4m2EaAo8sI8WKuLNO11sA" alt="Thumb 8" class="w-full h-full object-cover">
+        </div>
+        <div class="text-[9px] text-[#a0a0a0] font-mono text-center truncate">DSC04222.ARW</div>
+      </div>
+
+      <!-- Thumbnail 9: New -->
+      <div class="h-full w-[145px] bg-[#252526] border border-[#3c3c3c] rounded-[6px] p-1.5 flex flex-col justify-between shrink-0 cursor-pointer hover:border-[#5bb7ff] transition-all">
+        <div class="flex items-center justify-between text-[10px]">
+          <span class="flex items-center gap-1 text-[#d4d4d4] font-medium bg-[#1e1e1e]/90 px-1.5 py-0.5 rounded-[4px]">
+            <svg class="w-2.5 h-2.5 text-[#5bb7ff]" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
+            New
+          </span>
+          <span class="flex items-center gap-1 text-[#5bb7ff] font-medium bg-[#1e1e1e]/90 px-1.5 py-0.5 rounded-[4px]">
+            <svg class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 7v10c0 2 1 3 3 3h10c2 0 3-1 3-3V7M4 7h16M9 11h6"/></svg>
+            Local
+          </span>
+        </div>
+        <div class="flex-1 my-1 overflow-hidden rounded-[3px] bg-[#1e1e1e] flex items-center justify-center">
+          <img src="https://lh3.googleusercontent.com/aida-public/AB6AXuAcPkJp2LUhdzFpNSU3nyYfMkdLNy-p5MXsfXiiEx3lcy7_YxCrX-qHqevyraFq9Lzt_Le3IOiA7FH3-v2VltRfXkB81SSGQIU1b1uGQ-dfdcN1-F8SF5c5zqvid2hlM5OSlmvLMNdzF-hAwfkuP3oTSk_EzLz_SbplZuyJKhxBOE6k1QVf6uU5bQzBnMJHwEUe_FXtbdCAcddRIu-NZymljDApZ_OjidrPVLvL-YQfDfGKCk2pFFjS1pYLCZys4g" alt="Thumb 9" class="w-full h-full object-cover">
+        </div>
+        <div class="text-[9px] text-[#a0a0a0] font-mono text-center truncate">DSC04223.ARW</div>
+      </div>
+
+    </section>
+
+  </main>
+
+</body>
+</html>

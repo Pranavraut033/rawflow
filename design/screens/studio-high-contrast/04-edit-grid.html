@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+
+<html lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Studio high-contrast - 04 Edit grid</title>
+<!-- Load Tailwind CSS v3 with forms and container queries -->
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<!-- Google Fonts: Inter -->
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet"/>
+<style data-purpose="base-typography">
+    body {
+      font-family: 'Inter', sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+  </style>
+</head>
+<body class="bg-[#000000] text-[#ffffff] h-screen w-screen overflow-hidden flex flex-col m-0 p-0 antialiased select-none">
+<!-- BEGIN: ChromeTopBar -->
+<!-- Top macOS window chrome and main flow steps -->
+<header class="h-11 bg-[#0c0c0c] border-b border-[#6fc3df] px-4 flex items-center justify-between shrink-0 z-20" data-purpose="desktop-titlebar">
+<!-- Left: macOS traffic lights and application branding -->
+<div class="flex items-center gap-5">
+<!-- Window management controls -->
+<div class="flex items-center gap-2" data-purpose="window-traffic-lights">
+<span class="w-3 h-3 rounded-full bg-[#ff5f56] inline-block"></span>
+<span class="w-3 h-3 rounded-full bg-[#ffbd2e] inline-block"></span>
+<span class="w-3 h-3 rounded-full bg-[#27c93f] inline-block"></span>
+</div>
+<!-- Brand Name -->
+<span class="font-bold text-base tracking-tight text-[#ffffff]">rawflow</span>
+</div>
+<!-- Center: Primary step breadcrumb navigation -->
+<nav class="flex items-center gap-1.5 text-xs font-medium" data-purpose="workflow-stepper">
+<span class="text-[#cccccc] px-2 py-1">Import</span>
+<span class="text-[#6fc3df]">→</span>
+<span class="text-[#cccccc] px-2 py-1">Cull</span>
+<span class="text-[#6fc3df]">→</span>
+<span class="text-[#cccccc] px-2 py-1">Back up</span>
+<span class="text-[#6fc3df]">→</span>
+<!-- Current Step -->
+<span class="bg-[#f38518] text-[#000000] font-semibold px-3 py-1 rounded-[8px] shadow-sm">Edit</span>
+<span class="text-[#6fc3df]">→</span>
+<span class="text-[#cccccc] px-2 py-1">Export</span>
+<span class="text-[#6fc3df]">→</span>
+<span class="text-[#cccccc] px-2 py-1">Free SD card</span>
+</nav>
+<!-- Right: Window utility placeholder for desktop alignment balance -->
+<div class="w-16 flex justify-end text-xs text-[#cccccc]">
+<span class="border border-[#6fc3df] px-2 py-0.5 rounded-[6px] text-[11px] text-[#cccccc]">RAW</span>
+</div>
+</header>
+<!-- END: ChromeTopBar -->
+<!-- BEGIN: FilterChipsBar -->
+<!-- Contextual status and count filter chips -->
+<section class="h-11 bg-[#0c0c0c] border-b border-[#6fc3df] px-4 flex items-center gap-2.5 shrink-0" data-purpose="filter-bar">
+<!-- Active Chip -->
+<button class="bg-[#f38518] text-[#000000] font-semibold text-xs px-3 py-1.5 rounded-[8px] flex items-center gap-1.5 transition-colors" type="button">
+<svg class="w-3.5 h-3.5 stroke-[2.5]" fill="none" stroke="currentColor" viewbox="0 0 24 24">
+<path d="M4.5 12.75l6 6 9-13.5" stroke-linecap="round" stroke-linejoin="round"></path>
+</svg>
+<span>Kept 273</span>
+</button>
+<!-- Chip 2: Backed up -->
+<button class="bg-[#0c0c0c] text-[#ffffff] border border-[#6fc3df] text-xs px-3 py-1.5 rounded-[8px] flex items-center gap-1.5 hover:bg-[#2d2d2d] transition-colors" type="button">
+<span class="text-[#75c3ff]">☁</span>
+<span>Backed up 273/273</span>
+</button>
+<!-- Chip 3: Exported -->
+<button class="bg-[#0c0c0c] text-[#ffffff] border border-[#6fc3df] text-xs px-3 py-1.5 rounded-[8px] flex items-center gap-1.5 hover:bg-[#2d2d2d] transition-colors" type="button">
+<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewbox="0 0 24 24">
+<path d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" stroke-linecap="round" stroke-linejoin="round"></path>
+</svg>
+<span>Exported 0</span>
+</button>
+<!-- Chip 4: Left -->
+<button class="bg-[#0c0c0c] text-[#ffffff] border border-[#6fc3df] text-xs px-3 py-1.5 rounded-[8px] flex items-center gap-1.5 hover:bg-[#2d2d2d] transition-colors" type="button">
+<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewbox="0 0 24 24">
+<circle cx="12" cy="12" r="9"></circle>
+<path d="M12 6v6l4 2" stroke-linecap="round" stroke-linejoin="round"></path>
+</svg>
+<span>Left 273</span>
+</button>
+<!-- Chip 5: Changed -->
+<button class="bg-[#0c0c0c] text-[#ffffff] border border-[#6fc3df] text-xs px-3 py-1.5 rounded-[8px] flex items-center gap-1.5 hover:bg-[#2d2d2d] transition-colors" type="button">
+<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewbox="0 0 24 24">
+<path d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L6.832 19.82a4.5 4.5 0 01-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 011.13-1.897L16.863 4.487zm0 0L19.5 7.125" stroke-linecap="round" stroke-linejoin="round"></path>
+</svg>
+<span>Changed 0</span>
+</button>
+</section>
+<!-- END: FilterChipsBar -->
+<!-- BEGIN: MainContentArea -->
+<main class="flex-1 flex flex-row overflow-hidden" data-purpose="editor-workspace">
+<!-- BEGIN: PhotoGridContainer -->
+<!-- Photo Grid Area on solid #2d2d2d backing -->
+<section class="bg-[#2d2d2d] p-3 flex-1 overflow-hidden" data-purpose="photo-grid-panel">
+<!-- 4 Columns x 3 Rows Grid for 12 selected items -->
+<div class="h-full grid grid-cols-4 grid-rows-3 gap-2.5">
+<!-- Tile 1 -->
+<article class="relative overflow-hidden bg-[#2d2d2d] border-2 border-[#f38518] rounded-[8px] p-2 flex flex-col justify-between group shadow-md" data-purpose="photo-tile">
+<img alt="DSC04215.ARW thumbnail" class="absolute inset-0 w-full h-full object-cover -z-0" src="https://lh3.googleusercontent.com/aida/ALJJyrA8dKELvy1-x6x6zauLTRPQidEfhXPZabotHBNp1kVecInN7dJCdEbD4vlIHAW8a9nbAdmptw9nO_Vw5AFWsNqNMDYI1ss6rg1PT795ecBQBrpz6lZqskZxYQPkzq72gUJzMx8uO9eAodIFOljCygABtfQnuG9alJqyiafEW9KmPv1cLx94JPtghy5dFafPriTtUfxBTFlTZyrjjQqPXcqqvJP0NT4gf_nnJfCyBQIE"/>
+<div class="relative z-10 flex items-center justify-between w-full">
+<div class="flex items-center gap-1">
+<span class="bg-[#000000] border border-[#6fc3df] text-[10px] font-semibold px-1.5 py-0.5 rounded-[6px] text-[#ffffff] flex items-center gap-1">
+<span class="text-[#85ec9c] font-bold">✓</span> Kept
+              </span>
+<span class="bg-[#000000] border border-[#6fc3df] text-[10px] font-semibold px-1.5 py-0.5 rounded-[6px] text-[#ffffff] flex items-center gap-1">
+<span class="text-[#75c3ff]">☁</span> Backed up
+              </span>
+</div>
+<div class="w-5 h-5 bg-[#f38518] border border-[#f38518] rounded flex items-center justify-center text-[#000000]">
+<svg class="w-3.5 h-3.5 stroke-[3]" fill="none" stroke="currentColor" viewbox="0 0 24 24"><path d="M4.5 12.75l6 6 9-13.5" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+</div>
+</div>
+<div class="relative z-10 self-start">
+<span class="bg-[#000000] border border-[#6fc3df] text-[11px] font-mono text-[#ffffff] px-1.5 py-0.5 rounded-[4px]">DSC04215.ARW</span>
+</div>
+</article>
+<!-- Tile 2 -->
+<article class="relative overflow-hidden bg-[#2d2d2d] border-2 border-[#f38518] rounded-[8px] p-2 flex flex-col justify-between group shadow-md" data-purpose="photo-tile">
+<img alt="DSC04216.ARW thumbnail" class="absolute inset-0 w-full h-full object-cover -z-0" src="https://lh3.googleusercontent.com/aida/ALJJyrAtYkEetxiOe-0brn25ZD58k0D34QDP8vrqmeTUEIuwcy207oFJ4eYHgyygiRoASn3DlS6O1mMa7dKYjTE59pJb6KytgOBTkiVBJl76W3EPamiOiEfJ6gNSrcg60-zi5jUf8odvmciOCB6e_OFb_SPsK8nNYV76LBEpQJiZtKqCixBf-09haTVhdm6vZ3QD_MF1TuSpIiaxfzVvTLaPjX9YxN3xX0scriFsN3hwhv2W"/>
+<div class="relative z-10 flex items-center justify-between w-full">
+<div class="flex items-center gap-1">
+<span class="bg-[#000000] border border-[#6fc3df] text-[10px] font-semibold px-1.5 py-0.5 rounded-[6px] text-[#ffffff] flex items-center gap-1">
+<span class="text-[#85ec9c] font-bold">✓</span> Kept
+              </span>
+<span class="bg-[#000000] border border-[#6fc3df] text-[10px] font-semibold px-1.5 py-0.5 rounded-[6px] text-[#ffffff] flex items-center gap-1">
+<span class="text-[#75c3ff]">☁</span> Backed up
+              </span>
+</div>
+<div class="w-5 h-5 bg-[#f38518] border border-[#f38518] rounded flex items-center justify-center text-[#000000]">
+<svg class="w-3.5 h-3.5 stroke-[3]" fill="none" stroke="currentColor" viewbox="0 0 24 24"><path d="M4.5 12.75l6 6 9-13.5" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+</div>
+</div>
+<div class="relative z-10 self-start">
+<span class="bg-[#000000] border border-[#6fc3df] text-[11px] font-mono text-[#ffffff] px-1.5 py-0.5 rounded-[4px]">DSC04216.ARW</span>
+</div>
+</article>
+<!-- Tile 3 -->
+<article class="relative overflow-hidden bg-[#2d2d2d] border-2 border-[#f38518] rounded-[8px] p-2 flex flex-col justify-between group shadow-md" data-purpose="photo-tile">
+<img alt="DSC04217.ARW thumbnail" class="absolute inset-0 w-full h-full object-cover -z-0" src="https://lh3.googleusercontent.com/aida/ALJJyrD_TBvvYJXLlrA8cG6go5ocO073-WTMvP_0ouggSmeGNwxyeZ_WoRlTz31Ct7aTwquQwHApTvrV3iBHX0va8HQwJyo70DflaMufrw_gPRIWvtJ_F3SPQXgj6mrSH3ZuqKJYb8i8lpwbxFZFX9AAhY8UlFN-3ttruF3V4gaeRT69x0cV1xl0sKswNtXqFZlQ8KzW9geTunXFw3EIBVgEcx7sPAmF6qomZE55PsnayewJ"/>
+<div class="relative z-10 flex items-center justify-between w-full">
+<div class="flex items-center gap-1">
+<span class="bg-[#000000] border border-[#6fc3df] text-[10px] font-semibold px-1.5 py-0.5 rounded-[6px] text-[#ffffff] flex items-center gap-1">
+<span class="text-[#85ec9c] font-bold">✓</span> Kept
+              </span>
+<span class="bg-[#000000] border border-[#6fc3df] text-[10px] font-semibold px-1.5 py-0.5 rounded-[6px] text-[#ffffff] flex items-center gap-1">
+<span class="text-[#75c3ff]">☁</span> Backed up
+              </span>
+</div>
+<div class="w-5 h-5 bg-[#f38518] border border-[#f38518] rounded flex items-center justify-center text-[#000000]">
+<svg class="w-3.5 h-3.5 stroke-[3]" fill="none" stroke="currentColor" viewbox="0 0 24 24"><path d="M4.5 12.75l6 6 9-13.5" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+</div>
+</div>
+<div class="relative z-10 self-start">
+<span class="bg-[#000000] border border-[#6fc3df] text-[11px] font-mono text-[#ffffff] px-1.5 py-0.5 rounded-[4px]">DSC04217.ARW</span>
+</div>
+</article>
+<!-- Tile 4 -->
+<article class="relative overflow-hidden bg-[#2d2d2d] border-2 border-[#f38518] rounded-[8px] p-2 flex flex-col justify-between group shadow-md" data-purpose="photo-tile">
+<img alt="DSC04218.ARW thumbnail" class="absolute inset-0 w-full h-full object-cover -z-0" src="https://lh3.googleusercontent.com/aida/ALJJyrB_NySydeBWTanSzVHboHXMZ_6auLd1-t0WNmLGD7U9O79TL1wYu71q11GGIg6quKE-7ZVPLvdT0h-6z3RY85BJtt1rbRmTgAex65kY4rQUzDB_MFgSCK-6RZv7MMYz8GqBZulurj2J9oEA7EpVezwjiBZT8SjZAddJMP7mW91ERSFbUoPVxr9knXAhZt7cNQi0WtKWyn6XtnIEJiXEMKTlyIJqAovFyaVqsdXbRsDm"/>
+<div class="relative z-10 flex items-center justify-between w-full">
+<div class="flex items-center gap-1">
+<span class="bg-[#000000] border border-[#6fc3df] text-[10px] font-semibold px-1.5 py-0.5 rounded-[6px] text-[#ffffff] flex items-center gap-1">
+<span class="text-[#85ec9c] font-bold">✓</span> Kept
+              </span>
+<span class="bg-[#000000] border border-[#6fc3df] text-[10px] font-semibold px-1.5 py-0.5 rounded-[6px] text-[#ffffff] flex items-center gap-1">
+<span class="text-[#75c3ff]">☁</span> Backed up
+              </span>
+</div>
+<div class="w-5 h-5 bg-[#f38518] border border-[#f38518] rounded flex items-center justify-center text-[#000000]">
+<svg class="w-3.5 h-3.5 stroke-[3]" fill="none" stroke="currentColor" viewbox="0 0 24 24"><path d="M4.5 12.75l6 6 9-13.5" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+</div>
+</div>
+<div class="relative z-10 self-start">
+<span class="bg-[#000000] border border-[#6fc3df] text-[11px] font-mono text-[#ffffff] px-1.5 py-0.5 rounded-[4px]">DSC04218.ARW</span>
+</div>
+</article>
+<!-- Tile 5 -->
+<article class="relative overflow-hidden bg-[#2d2d2d] border-2 border-[#f38518] rounded-[8px] p-2 flex flex-col justify-between group shadow-md" data-purpose="photo-tile">
+<img alt="DSC04219.ARW thumbnail" class="absolute inset-0 w-full h-full object-cover -z-0" src="https://lh3.googleusercontent.com/aida/ALJJyrDDOT9IyMH8uALyaHO4vb14HhFlO0OVnh8t1-XgWOXXsCHpy5pDIgsI5Eblv-vm7LZCS1TesETWQLTYO_OU9L2u-c6JDZRkcZpfZNXDBYK5rCIBSn9MYPtCUjoDLd_Y-KrVFmbCynN6YlE2Xiehj9iUpt2DpxYErrgRRjQJl1Hze_MjLUZGHMw7iyf824DRmvbDeeNEBvYCoTfWw-xUUC1I2miKHJ0URnXNJyyHUgqi"/>
+<div class="relative z-10 flex items-center justify-between w-full">
+<div class="flex items-center gap-1">
+<span class="bg-[#000000] border border-[#6fc3df] text-[10px] font-semibold px-1.5 py-0.5 rounded-[6px] text-[#ffffff] flex items-center gap-1">
+<span class="text-[#85ec9c] font-bold">✓</span> Kept
+              </span>
+<span class="bg-[#000000] border border-[#6fc3df] text-[10px] font-semibold px-1.5 py-0.5 rounded-[6px] text-[#ffffff] flex items-center gap-1">
+<span class="text-[#75c3ff]">☁</span> Backed up
+              </span>
+</div>
+<div class="w-5 h-5 bg-[#f38518] border border-[#f38518] rounded flex items-center justify-center text-[#000000]">
+<svg class="w-3.5 h-3.5 stroke-[3]" fill="none" stroke="currentColor" viewbox="0 0 24 24"><path d="M4.5 12.75l6 6 9-13.5" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+</div>
+</div>
+<div class="relative z-10 self-start">
+<span class="bg-[#000000] border border-[#6fc3df] text-[11px] font-mono text-[#ffffff] px-1.5 py-0.5 rounded-[4px]">DSC04219.ARW</span>
+</div>
+</article>
+<!-- Tile 6 -->
+<article class="relative overflow-hidden bg-[#2d2d2d] border-2 border-[#f38518] rounded-[8px] p-2 flex flex-col justify-between group shadow-md" data-purpose="photo-tile">
+<img alt="DSC04220.ARW thumbnail" class="absolute inset-0 w-full h-full object-cover -z-0" src="https://lh3.googleusercontent.com/aida/ALJJyrBReD7_DS27NxsRtsgkX4LB193zn90vFC1HUbfKh6S_aRC5qmUpe7OuO9udtiHixG0MtBoNrJMzxGfDIQrBj5kdjM2q5aRYWiwRnYjsVZibddupiXTH8icVeAbQN3A-lCNd0AEXBMPjEJmuN6w9hhcdWDJTtQMxaffYwu7gdkVfKn5VvR-DvUWoaLXuE8fRADAdxcfh11L-5xnPfPx5oU18blXRLO32c-jGfGKh7qNe"/>
+<div class="relative z-10 flex items-center justify-between w-full">
+<div class="flex items-center gap-1">
+<span class="bg-[#000000] border border-[#6fc3df] text-[10px] font-semibold px-1.5 py-0.5 rounded-[6px] text-[#ffffff] flex items-center gap-1">
+<span class="text-[#85ec9c] font-bold">✓</span> Kept
+              </span>
+<span class="bg-[#000000] border border-[#6fc3df] text-[10px] font-semibold px-1.5 py-0.5 rounded-[6px] text-[#ffffff] flex items-center gap-1">
+<span class="text-[#75c3ff]">☁</span> Backed up
+              </span>
+</div>
+<div class="w-5 h-5 bg-[#f38518] border border-[#f38518] rounded flex items-center justify-center text-[#000000]">
+<svg class="w-3.5 h-3.5 stroke-[3]" fill="none" stroke="currentColor" viewbox="0 0 24 24"><path d="M4.5 12.75l6 6 9-13.5" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+</div>
+</div>
+<div class="relative z-10 self-start">
+<span class="bg-[#000000] border border-[#6fc3df] text-[11px] font-mono text-[#ffffff] px-1.5 py-0.5 rounded-[4px]">DSC04220.ARW</span>
+</div>
+</article>
+<!-- Tile 7 -->
+<article class="relative overflow-hidden bg-[#2d2d2d] border-2 border-[#f38518] rounded-[8px] p-2 flex flex-col justify-between group shadow-md" data-purpose="photo-tile">
+<img alt="DSC04221.ARW thumbnail" class="absolute inset-0 w-full h-full object-cover -z-0" src="https://lh3.googleusercontent.com/aida/ALJJyrAjk4B4GBhGVbOi4JZznDa0srHzHbYA7bl1QYowg8eWCRbS4wVixzrbkOUxYEcMHeq7ZEhyHDDvRn_ruCiBJKoqpXIcgmflNQvNF7OTl-BBZtXQCTR0Af1M-a-X0Cly5mIMfgxOEXjAsyqotMI2eKS3r2pWvBp4hJnaL8Vuk5vck7f1dcDXjYLc4rMBcT5YHoLVU59LjHhcCqVEHCbqLjueQnK4A4ENYtBy6WdqxUI-"/>
+<div class="relative z-10 flex items-center justify-between w-full">
+<div class="flex items-center gap-1">
+<span class="bg-[#000000] border border-[#6fc3df] text-[10px] font-semibold px-1.5 py-0.5 rounded-[6px] text-[#ffffff] flex items-center gap-1">
+<span class="text-[#85ec9c] font-bold">✓</span> Kept
+              </span>
+<span class="bg-[#000000] border border-[#6fc3df] text-[10px] font-semibold px-1.5 py-0.5 rounded-[6px] text-[#ffffff] flex items-center gap-1">
+<span class="text-[#75c3ff]">☁</span> Backed up
+              </span>
+</div>
+<div class="w-5 h-5 bg-[#f38518] border border-[#f38518] rounded flex items-center justify-center text-[#000000]">
+<svg class="w-3.5 h-3.5 stroke-[3]" fill="none" stroke="currentColor" viewbox="0 0 24 24"><path d="M4.5 12.75l6 6 9-13.5" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+</div>
+</div>
+<div class="relative z-10 self-start">
+<span class="bg-[#000000] border border-[#6fc3df] text-[11px] font-mono text-[#ffffff] px-1.5 py-0.5 rounded-[4px]">DSC04221.ARW</span>
+</div>
+</article>
+<!-- Tile 8 -->
+<article class="relative overflow-hidden bg-[#2d2d2d] border-2 border-[#f38518] rounded-[8px] p-2 flex flex-col justify-between group shadow-md" data-purpose="photo-tile">
+<img alt="DSC04222.ARW thumbnail" class="absolute inset-0 w-full h-full object-cover -z-0" src="https://lh3.googleusercontent.com/aida/ALJJyrA8dKELvy1-x6x6zauLTRPQidEfhXPZabotHBNp1kVecInN7dJCdEbD4vlIHAW8a9nbAdmptw9nO_Vw5AFWsNqNMDYI1ss6rg1PT795ecBQBrpz6lZqskZxYQPkzq72gUJzMx8uO9eAodIFOljCygABtfQnuG9alJqyiafEW9KmPv1cLx94JPtghy5dFafPriTtUfxBTFlTZyrjjQqPXcqqvJP0NT4gf_nnJfCyBQIE"/>
+<div class="relative z-10 flex items-center justify-between w-full">
+<div class="flex items-center gap-1">
+<span class="bg-[#000000] border border-[#6fc3df] text-[10px] font-semibold px-1.5 py-0.5 rounded-[6px] text-[#ffffff] flex items-center gap-1">
+<span class="text-[#85ec9c] font-bold">✓</span> Kept
+              </span>
+<span class="bg-[#000000] border border-[#6fc3df] text-[10px] font-semibold px-1.5 py-0.5 rounded-[6px] text-[#ffffff] flex items-center gap-1">
+<span class="text-[#75c3ff]">☁</span> Backed up
+              </span>
+</div>
+<div class="w-5 h-5 bg-[#f38518] border border-[#f38518] rounded flex items-center justify-center text-[#000000]">
+<svg class="w-3.5 h-3.5 stroke-[3]" fill="none" stroke="currentColor" viewbox="0 0 24 24"><path d="M4.5 12.75l6 6 9-13.5" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+</div>
+</div>
+<div class="relative z-10 self-start">
+<span class="bg-[#000000] border border-[#6fc3df] text-[11px] font-mono text-[#ffffff] px-1.5 py-0.5 rounded-[4px]">DSC04222.ARW</span>
+</div>
+</article>
+<!-- Tile 9 -->
+<article class="relative overflow-hidden bg-[#2d2d2d] border-2 border-[#f38518] rounded-[8px] p-2 flex flex-col justify-between group shadow-md" data-purpose="photo-tile">
+<img alt="DSC04223.ARW thumbnail" class="absolute inset-0 w-full h-full object-cover -z-0" src="https://lh3.googleusercontent.com/aida/ALJJyrAtYkEetxiOe-0brn25ZD58k0D34QDP8vrqmeTUEIuwcy207oFJ4eYHgyygiRoASn3DlS6O1mMa7dKYjTE59pJb6KytgOBTkiVBJl76W3EPamiOiEfJ6gNSrcg60-zi5jUf8odvmciOCB6e_OFb_SPsK8nNYV76LBEpQJiZtKqCixBf-09haTVhdm6vZ3QD_MF1TuSpIiaxfzVvTLaPjX9YxN3xX0scriFsN3hwhv2W"/>
+<div class="relative z-10 flex items-center justify-between w-full">
+<div class="flex items-center gap-1">
+<span class="bg-[#000000] border border-[#6fc3df] text-[10px] font-semibold px-1.5 py-0.5 rounded-[6px] text-[#ffffff] flex items-center gap-1">
+<span class="text-[#85ec9c] font-bold">✓</span> Kept
+              </span>
+<span class="bg-[#000000] border border-[#6fc3df] text-[10px] font-semibold px-1.5 py-0.5 rounded-[6px] text-[#ffffff] flex items-center gap-1">
+<span class="text-[#75c3ff]">☁</span> Backed up
+              </span>
+</div>
+<div class="w-5 h-5 bg-[#f38518] border border-[#f38518] rounded flex items-center justify-center text-[#000000]">
+<svg class="w-3.5 h-3.5 stroke-[3]" fill="none" stroke="currentColor" viewbox="0 0 24 24"><path d="M4.5 12.75l6 6 9-13.5" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+</div>
+</div>
+<div class="relative z-10 self-start">
+<span class="bg-[#000000] border border-[#6fc3df] text-[11px] font-mono text-[#ffffff] px-1.5 py-0.5 rounded-[4px]">DSC04223.ARW</span>
+</div>
+</article>
+<!-- Tile 10 -->
+<article class="relative overflow-hidden bg-[#2d2d2d] border-2 border-[#f38518] rounded-[8px] p-2 flex flex-col justify-between group shadow-md" data-purpose="photo-tile">
+<img alt="DSC04224.ARW thumbnail" class="absolute inset-0 w-full h-full object-cover -z-0" src="https://lh3.googleusercontent.com/aida/ALJJyrD_TBvvYJXLlrA8cG6go5ocO073-WTMvP_0ouggSmeGNwxyeZ_WoRlTz31Ct7aTwquQwHApTvrV3iBHX0va8HQwJyo70DflaMufrw_gPRIWvtJ_F3SPQXgj6mrSH3ZuqKJYb8i8lpwbxFZFX9AAhY8UlFN-3ttruF3V4gaeRT69x0cV1xl0sKswNtXqFZlQ8KzW9geTunXFw3EIBVgEcx7sPAmF6qomZE55PsnayewJ"/>
+<div class="relative z-10 flex items-center justify-between w-full">
+<div class="flex items-center gap-1">
+<span class="bg-[#000000] border border-[#6fc3df] text-[10px] font-semibold px-1.5 py-0.5 rounded-[6px] text-[#ffffff] flex items-center gap-1">
+<span class="text-[#85ec9c] font-bold">✓</span> Kept
+              </span>
+<span class="bg-[#000000] border border-[#6fc3df] text-[10px] font-semibold px-1.5 py-0.5 rounded-[6px] text-[#ffffff] flex items-center gap-1">
+<span class="text-[#75c3ff]">☁</span> Backed up
+              </span>
+</div>
+<div class="w-5 h-5 bg-[#f38518] border border-[#f38518] rounded flex items-center justify-center text-[#000000]">
+<svg class="w-3.5 h-3.5 stroke-[3]" fill="none" stroke="currentColor" viewbox="0 0 24 24"><path d="M4.5 12.75l6 6 9-13.5" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+</div>
+</div>
+<div class="relative z-10 self-start">
+<span class="bg-[#000000] border border-[#6fc3df] text-[11px] font-mono text-[#ffffff] px-1.5 py-0.5 rounded-[4px]">DSC04224.ARW</span>
+</div>
+</article>
+<!-- Tile 11 -->
+<article class="relative overflow-hidden bg-[#2d2d2d] border-2 border-[#f38518] rounded-[8px] p-2 flex flex-col justify-between group shadow-md" data-purpose="photo-tile">
+<img alt="DSC04225.ARW thumbnail" class="absolute inset-0 w-full h-full object-cover -z-0" src="https://lh3.googleusercontent.com/aida/ALJJyrB_NySydeBWTanSzVHboHXMZ_6auLd1-t0WNmLGD7U9O79TL1wYu71q11GGIg6quKE-7ZVPLvdT0h-6z3RY85BJtt1rbRmTgAex65kY4rQUzDB_MFgSCK-6RZv7MMYz8GqBZulurj2J9oEA7EpVezwjiBZT8SjZAddJMP7mW91ERSFbUoPVxr9knXAhZt7cNQi0WtKWyn6XtnIEJiXEMKTlyIJqAovFyaVqsdXbRsDm"/>
+<div class="relative z-10 flex items-center justify-between w-full">
+<div class="flex items-center gap-1">
+<span class="bg-[#000000] border border-[#6fc3df] text-[10px] font-semibold px-1.5 py-0.5 rounded-[6px] text-[#ffffff] flex items-center gap-1">
+<span class="text-[#85ec9c] font-bold">✓</span> Kept
+              </span>
+<span class="bg-[#000000] border border-[#6fc3df] text-[10px] font-semibold px-1.5 py-0.5 rounded-[6px] text-[#ffffff] flex items-center gap-1">
+<span class="text-[#75c3ff]">☁</span> Backed up
+              </span>
+</div>
+<div class="w-5 h-5 bg-[#f38518] border border-[#f38518] rounded flex items-center justify-center text-[#000000]">
+<svg class="w-3.5 h-3.5 stroke-[3]" fill="none" stroke="currentColor" viewbox="0 0 24 24"><path d="M4.5 12.75l6 6 9-13.5" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+</div>
+</div>
+<div class="relative z-10 self-start">
+<span class="bg-[#000000] border border-[#6fc3df] text-[11px] font-mono text-[#ffffff] px-1.5 py-0.5 rounded-[4px]">DSC04225.ARW</span>
+</div>
+</article>
+<!-- Tile 12 -->
+<article class="relative overflow-hidden bg-[#2d2d2d] border-2 border-[#f38518] rounded-[8px] p-2 flex flex-col justify-between group shadow-md" data-purpose="photo-tile">
+<img alt="DSC04226.ARW thumbnail" class="absolute inset-0 w-full h-full object-cover -z-0" src="https://lh3.googleusercontent.com/aida/ALJJyrBReD7_DS27NxsRtsgkX4LB193zn90vFC1HUbfKh6S_aRC5qmUpe7OuO9udtiHixG0MtBoNrJMzxGfDIQrBj5kdjM2q5aRYWiwRnYjsVZibddupiXTH8icVeAbQN3A-lCNd0AEXBMPjEJmuN6w9hhcdWDJTtQMxaffYwu7gdkVfKn5VvR-DvUWoaLXuE8fRADAdxcfh11L-5xnPfPx5oU18blXRLO32c-jGfGKh7qNe"/>
+<div class="relative z-10 flex items-center justify-between w-full">
+<div class="flex items-center gap-1">
+<span class="bg-[#000000] border border-[#6fc3df] text-[10px] font-semibold px-1.5 py-0.5 rounded-[6px] text-[#ffffff] flex items-center gap-1">
+<span class="text-[#85ec9c] font-bold">✓</span> Kept
+              </span>
+<span class="bg-[#000000] border border-[#6fc3df] text-[10px] font-semibold px-1.5 py-0.5 rounded-[6px] text-[#ffffff] flex items-center gap-1">
+<span class="text-[#75c3ff]">☁</span> Backed up
+              </span>
+</div>
+<div class="w-5 h-5 bg-[#f38518] border border-[#f38518] rounded flex items-center justify-center text-[#000000]">
+<svg class="w-3.5 h-3.5 stroke-[3]" fill="none" stroke="currentColor" viewbox="0 0 24 24"><path d="M4.5 12.75l6 6 9-13.5" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+</div>
+</div>
+<div class="relative z-10 self-start">
+<span class="bg-[#000000] border border-[#6fc3df] text-[11px] font-mono text-[#ffffff] px-1.5 py-0.5 rounded-[4px]">DSC04226.ARW</span>
+</div>
+</article>
+</div>
+</section>
+<!-- END: PhotoGridContainer -->
+<!-- BEGIN: RightInspectorPanel -->
+<!-- Preset management and application panel (320px) -->
+<aside class="w-[320px] bg-[#0c0c0c] border-l border-[#6fc3df] p-4 flex flex-col justify-between shrink-0 overflow-y-auto" data-purpose="inspector-sidebar">
+<!-- Top Section: Preset Details & Slider -->
+<div class="space-y-4">
+<!-- Preset Header Block -->
+<div>
+<span class="text-[#cccccc] text-xs font-medium tracking-tight">Auto-picked preset</span>
+<div class="flex items-center justify-between mt-1">
+<h2 class="text-xl font-bold text-[#ffffff] tracking-tight">Golden Harbour</h2>
+<button class="bg-[#0c0c0c] border border-[#6fc3df] text-[#ffffff] px-2.5 py-1 text-xs rounded-[8px] hover:bg-[#2d2d2d] transition-colors font-medium" type="button">
+              Override
+            </button>
+</div>
+<!-- Recommendation Rationale Badge -->
+<div class="bg-[#000000] border border-[#ffe96c] text-[#ffe96c] text-xs px-2.5 py-1 rounded-[8px] flex items-center gap-1.5 mt-2.5">
+<span>✦ Why: sunset scene · ISO 100 · 35 mm</span>
+</div>
+</div>
+<!-- Slider Section -->
+<div class="pt-1">
+<div class="flex items-center justify-between text-sm mb-2">
+<label class="text-[#ffffff] font-medium text-xs" for="strength-slider">Strength</label>
+<span class="text-[#f38518] font-bold text-xs">100%</span>
+</div>
+<!-- Custom Slider Track Representation -->
+<div class="relative py-1">
+<div class="bg-[#2d2d2d] h-1.5 rounded-full relative w-full overflow-hidden">
+<div class="bg-[#f38518] h-full w-[66.6%] rounded-full"></div>
+</div>
+<!-- Slider Thumb positioned at 100% (66.6% mark of 0-150% scale) -->
+<div class="absolute top-1/2 left-[66.6%] -translate-y-1/2 -translate-x-1/2 w-4 h-4 bg-[#f38518] border-2 border-[#000000] rounded-full shadow cursor-pointer"></div>
+</div>
+<!-- Slider Scale Ticks -->
+<div class="flex justify-between text-[#cccccc] text-[11px] font-mono mt-1 px-0.5">
+<span>0%</span>
+<span class="text-[#f38518] font-semibold">100%</span>
+<span>150%</span>
+</div>
+</div>
+<!-- Presets Selection List -->
+<div>
+<div class="text-[#cccccc] text-[11px] uppercase tracking-wider font-semibold mb-2">PRESETS</div>
+<div class="space-y-2">
+<!-- Preset Item 1: Active -->
+<div class="bg-[#000000] border-2 border-[#f38518] rounded-[8px] p-2 flex items-center justify-between cursor-pointer shadow-sm">
+<div class="flex items-center gap-2.5 overflow-hidden">
+<img alt="Golden Harbour preview" class="w-10 h-10 rounded-[6px] object-cover shrink-0 border border-[#6fc3df]" src="https://lh3.googleusercontent.com/aida/ALJJyrA8dKELvy1-x6x6zauLTRPQidEfhXPZabotHBNp1kVecInN7dJCdEbD4vlIHAW8a9nbAdmptw9nO_Vw5AFWsNqNMDYI1ss6rg1PT795ecBQBrpz6lZqskZxYQPkzq72gUJzMx8uO9eAodIFOljCygABtfQnuG9alJqyiafEW9KmPv1cLx94JPtghy5dFafPriTtUfxBTFlTZyrjjQqPXcqqvJP0NT4gf_nnJfCyBQIE"/>
+<div class="min-w-0">
+<div class="font-bold text-[#ffffff] text-sm truncate">Golden Harbour</div>
+<div class="text-xs text-[#cccccc] truncate">by @lumen · CC BY 4.0</div>
+</div>
+</div>
+<!-- Radio active dot -->
+<div class="w-4 h-4 rounded-full border-2 border-[#f38518] flex items-center justify-center shrink-0 ml-2">
+<div class="w-2 h-2 rounded-full bg-[#f38518]"></div>
+</div>
+</div>
+<!-- Preset Item 2 -->
+<div class="bg-[#0c0c0c] border border-[#6fc3df] hover:border-[#f38518] rounded-[8px] p-2 flex items-center justify-between cursor-pointer transition-colors">
+<div class="flex items-center gap-2.5 overflow-hidden">
+<img alt="Deep Pier preview" class="w-10 h-10 rounded-[6px] object-cover shrink-0 border border-[#6fc3df]" src="https://lh3.googleusercontent.com/aida/ALJJyrAtYkEetxiOe-0brn25ZD58k0D34QDP8vrqmeTUEIuwcy207oFJ4eYHgyygiRoASn3DlS6O1mMa7dKYjTE59pJb6KytgOBTkiVBJl76W3EPamiOiEfJ6gNSrcg60-zi5jUf8odvmciOCB6e_OFb_SPsK8nNYV76LBEpQJiZtKqCixBf-09haTVhdm6vZ3QD_MF1TuSpIiaxfzVvTLaPjX9YxN3xX0scriFsN3hwhv2W"/>
+<div class="min-w-0">
+<div class="font-medium text-[#ffffff] text-sm truncate">Deep Pier</div>
+<div class="text-xs text-[#cccccc] truncate">by @maris · CC0</div>
+</div>
+</div>
+<div class="w-4 h-4 rounded-full border border-[#6fc3df] shrink-0 ml-2"></div>
+</div>
+<!-- Preset Item 3 -->
+<div class="bg-[#0c0c0c] border border-[#6fc3df] hover:border-[#f38518] rounded-[8px] p-2 flex items-center justify-between cursor-pointer transition-colors">
+<div class="flex items-center gap-2.5 overflow-hidden">
+<img alt="Warm Marina preview" class="w-10 h-10 rounded-[6px] object-cover shrink-0 border border-[#6fc3df]" src="https://lh3.googleusercontent.com/aida/ALJJyrD_TBvvYJXLlrA8cG6go5ocO073-WTMvP_0ouggSmeGNwxyeZ_WoRlTz31Ct7aTwquQwHApTvrV3iBHX0va8HQwJyo70DflaMufrw_gPRIWvtJ_F3SPQXgj6mrSH3ZuqKJYb8i8lpwbxFZFX9AAhY8UlFN-3ttruF3V4gaeRT69x0cV1xl0sKswNtXqFZlQ8KzW9geTunXFw3EIBVgEcx7sPAmF6qomZE55PsnayewJ"/>
+<div class="min-w-0">
+<div class="font-medium text-[#ffffff] text-sm truncate">Warm Marina</div>
+<div class="text-xs text-[#cccccc] truncate">by @elena_raw · CC BY 4.0</div>
+</div>
+</div>
+<div class="w-4 h-4 rounded-full border border-[#6fc3df] shrink-0 ml-2"></div>
+</div>
+<!-- Preset Item 4 -->
+<div class="bg-[#0c0c0c] border border-[#6fc3df] hover:border-[#f38518] rounded-[8px] p-2 flex items-center justify-between cursor-pointer transition-colors">
+<div class="flex items-center gap-2.5 overflow-hidden">
+<img alt="Coastal Twilight preview" class="w-10 h-10 rounded-[6px] object-cover shrink-0 border border-[#6fc3df]" src="https://lh3.googleusercontent.com/aida/ALJJyrB_NySydeBWTanSzVHboHXMZ_6auLd1-t0WNmLGD7U9O79TL1wYu71q11GGIg6quKE-7ZVPLvdT0h-6z3RY85BJtt1rbRmTgAex65kY4rQUzDB_MFgSCK-6RZv7MMYz8GqBZulurj2J9oEA7EpVezwjiBZT8SjZAddJMP7mW91ERSFbUoPVxr9knXAhZt7cNQi0WtKWyn6XtnIEJiXEMKTlyIJqAovFyaVqsdXbRsDm"/>
+<div class="min-w-0">
+<div class="font-medium text-[#ffffff] text-sm truncate">Coastal Twilight</div>
+<div class="text-xs text-[#cccccc] truncate">by @sol · CC0</div>
+</div>
+</div>
+<div class="w-4 h-4 rounded-full border border-[#6fc3df] shrink-0 ml-2"></div>
+</div>
+</div>
+</div>
+</div>
+<!-- Bottom Action Section -->
+<div class="pt-4 border-t border-[#6fc3df]/40 mt-3">
+<button class="bg-[#f38518] text-[#000000] font-bold text-sm py-3 px-4 rounded-[8px] w-full text-center hover:opacity-95 active:scale-[0.99] flex items-center justify-center gap-2 transition-all cursor-pointer shadow-md" type="button">
+<svg class="w-4 h-4 stroke-[3]" fill="none" stroke="currentColor" viewbox="0 0 24 24">
+<path d="M4.5 12.75l6 6 9-13.5" stroke-linecap="round" stroke-linejoin="round"></path>
+</svg>
+<span>Apply to 12 selected</span>
+</button>
+</div>
+</aside>
+<!-- END: RightInspectorPanel -->
+</main>
+<!-- END: MainContentArea -->
+</body></html>
