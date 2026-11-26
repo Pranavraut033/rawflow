@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "muted-slide",
   "name": "Muted Slide",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Muted slide-film colour with deep shadows.",
   "tags": [
     "film-like",
@@ -12,12 +12,12 @@
     "exposure_target_ev": 0.0
   },
   "adjust": {
-    "saturation": -20,
-    "contrast": 15,
-    "blacks": -10,
+    "saturation": -8,
+    "contrast": 10,
+    "blacks": -5,
     "hsl": {
       "blue": {
-        "s": -15
+        "s": -5
       },
       "red": {
         "h": 5
@@ -37,6 +37,6 @@
     "trademark_note": "Generic name; no affiliation with any film stock, camera or game.",
     "verified": true,
     "verified_by": "rawflow maintainers",
-    "notes": "Starting recipe from research/editing-presets.md §6; tuned on real shoots."
+    "notes": "Starting recipe from research/editing-presets.md §6; tuned on real shoots. 1.1.0: less muted, lighter blacks (owner P4 review: desaturated 20/55, too dark 5/55)."
   }
 }

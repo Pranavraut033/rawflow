@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "warm-negative-400",
   "name": "Warm Negative 400",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Soft warm colour-negative film feel.",
   "tags": [
     "film-like",
@@ -13,22 +13,23 @@
   },
   "adjust": {
     "contrast": -10,
-    "fade": 10,
+    "fade": 5,
     "temp": 5,
     "highlights": -20,
     "hsl": {
       "orange": {
         "h": 3,
-        "s": -5
+        "s": 0
       },
       "green": {
-        "s": -15
+        "s": -5
       }
     },
     "grain": {
       "amount": 15,
       "size": 1.5
-    }
+    },
+    "saturation": 5
   },
   "attribution": {
     "authors": [
@@ -43,6 +44,6 @@
     "trademark_note": "Generic name; no affiliation with any film stock, camera or game.",
     "verified": true,
     "verified_by": "rawflow maintainers",
-    "notes": "Starting recipe from research/editing-presets.md §6; tuned on real shoots."
+    "notes": "Starting recipe from research/editing-presets.md §6; tuned on real shoots. 1.1.0: more colour, less fade (owner P4 review: desaturated 16/41)."
   }
 }

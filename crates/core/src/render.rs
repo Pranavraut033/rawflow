@@ -161,7 +161,13 @@ pub fn develop(
         let g = match subject {
             Some((mask, ev)) => {
                 let (u, y) = ((i % w) as f32 / w as f32, (i / w) as f32 / h as f32);
-                gain * (ev * crate::subject::sample(mask, u, y)).exp2()
+                // Lift only what is dark: where the soft mask edge spills onto bright sky, the
+                // sky stays put. Without this the owner saw a halo on all 28 lifted photos
+                // they flagged (P4 review).
+                let l = luma(&v) * gain;
+                let t = ((l - 0.05) / (0.16 - 0.05)).clamp(0.0, 1.0);
+                let dark = 1.0 - t * t * (3.0 - 2.0 * t);
+                gain * (ev * crate::subject::sample(mask, u, y) * dark).exp2()
             }
             None => gain,
         };

@@ -119,3 +119,52 @@ See `docs/p4-plan.md` §2 and `crates/core/models/NOTICE.md`:
 
 - **16 mm, remaining gap:** a further 0.5% zoom-out would reach 0.83–0.87. It's left as is: it is preview-vs-render framing, and the shapes now match by eye.
 - **Changed for every 16-50 photo:** `PIPELINE_VERSION` is now 3, so those exports show as "changed".
+
+## 6. Owner's cull review (2026-11-27)
+
+The result is in `out/p4/cull-review-result.json` (local only). The owner marked ✗ on 94 of 259 photos and used the reason pills:
+- **Shot problems:** 20 photos in total.
+  - missed focus: 16
+  - subject blurred: 4
+  - framing: 6
+  - eyes closed: 1
+- **Edit problems:**
+  - desaturated: 62
+  - too bright: 34
+  - contrast: 31
+  - halo: 28
+  - too dark: 9
+  - colour: 2
+  - skin: 1
+  - look: 1
+
+So most ✗ were about the edit, not the shot.
+
+### Cull suggestions against the 17 soft/blink frames
+
+| | Suggested | Match | Precision | Recall |
+|---|---|---|---|---|
+| Before tuning | 30 | 7 | 23% | 41% |
+| After tuning (face floor 1.3 → 1.45, whole-image floor 1.5 → 1.8) | 39 | 10 | 26% | 59% |
+
+- **Faces separate well:** owner-soft faces score 1.11–1.51, while 90% of clean faces score ≥ 1.55.
+- **Focus-point and whole-image scores overlap** between soft and clean photos. Only the lowest are flagged.
+- **Precision is understated:** the review mostly recorded edit problems. Several "false" suggestions are real; for example DSC01539 has closed eyes (checked by eye) but was tagged only "desaturated".
+
+### Edit fixes from the review
+
+- **Halo (28 photos):** all were subject-lifted, and the lift's soft mask edge brightened the sky around the subject. Several were kites the person model took for people (DSC01462, DSC01486).
+  - The lift now applies only to dark pixels: full below linear luma 0.05, fading to none at 0.16. The sky next to a subject stays put.
+  - Checked by eye: the halo is gone on DSC01486 and DSC01462, and the people in DSC01434 and DSC01664 are still lifted.
+- **Clean Bright (35 photos: 19 desaturated, 18 too bright, 17 contrast):** they all came from the "flowers" rule.
+  - Flowers now get Vivid Landscape 70%.
+  - Clean Bright 1.1.0 (now food, beach, snow): exposure target +0.5 → +0.2, contrast −10 → +5, saturation −5 → +5, vibrance 10 → 15.
+- **Muted Slide 1.1.0 (20/55 desaturated, 5 too dark):** saturation −20 → −8, contrast 15 → 10, blacks −10 → −5, blue saturation −15 → −5.
+- **Warm Negative 400 1.1.0 (16/41 desaturated):** fade 10 → 5, saturation 0 → +5, orange saturation −5 → 0, green saturation −15 → −5.
+- **Goldens re-blessed** for these 3 presets only (the others are unchanged).
+
+**Not changed:**
+- "too bright" in True Natural (5), and "contrast" outside Clean Bright: too few, and in mixed directions.
+- DSC01669 (wrong look, colour) and DSC01670 (skin).
+
+The owner's before/after check of the 201 affected photos is `out/p4/tweak-review.html`.

@@ -60,8 +60,8 @@ figure.bad .why,figure.tagged .why,figure.open .why{display:none}
 </main>
 <div id="view" hidden role="dialog" aria-label="Gallery">
 <div class="stage" id="stage">
-<div class="layer" id="lb"><img id="vb" alt="" draggable="false"><span class="tag">Before · camera</span></div>
-<div class="layer" id="la"><img id="va" alt="" draggable="false"><span class="tag">After · rawflow</span></div>
+<div class="layer" id="lb"><img id="vb" alt="" draggable="false"><span class="tag" id="tb">Before · camera</span></div>
+<div class="layer" id="la"><img id="va" alt="" draggable="false"><span class="tag" id="ta">After · rawflow</span></div>
 <div id="line"></div><div id="knob" aria-hidden="true">⇆</div></div>
 <div class="bar"><button id="prev" aria-label="Previous">← Prev</button>
 <span id="vcap"></span>
@@ -172,6 +172,8 @@ function show(i) {
   const f = figs[cur], two = !!f.dataset.after;
   $('vb').src = f.dataset.before || f.querySelector('img').src;
   $('va').src = f.dataset.after || '';
+  $('tb').textContent = f.dataset.beforeLabel || 'Before · camera';
+  $('ta').textContent = f.dataset.afterLabel || 'After · rawflow';
   ['la', 'line', 'knob'].forEach(id => $(id).hidden = !two);
   $('lb').querySelector('.tag').hidden = !two;
   $('vcap').innerHTML = f.querySelector('figcaption').innerHTML;

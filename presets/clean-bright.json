@@ -2,20 +2,20 @@
   "schema": 1,
   "id": "clean-bright",
   "name": "Clean Bright",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Airy, bright, true-to-life.",
   "tags": [
     "bright",
     "natural"
   ],
   "normalize": {
-    "exposure_target_ev": 0.5
+    "exposure_target_ev": 0.2
   },
   "adjust": {
-    "contrast": -10,
+    "contrast": 5,
     "shadows": 25,
-    "saturation": -5,
-    "vibrance": 10
+    "saturation": 5,
+    "vibrance": 15
   },
   "attribution": {
     "authors": [
@@ -30,6 +30,6 @@
     "trademark_note": "Generic name; no affiliation with any film stock, camera or game.",
     "verified": true,
     "verified_by": "rawflow maintainers",
-    "notes": "Starting recipe from research/editing-presets.md §6; tuned on real shoots."
+    "notes": "Starting recipe from research/editing-presets.md §6; tuned on real shoots. 1.1.0: less bright, more contrast and colour (owner P4 review: washed out on 35 photos)."
   }
 }

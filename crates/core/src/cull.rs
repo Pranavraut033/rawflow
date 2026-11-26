@@ -351,8 +351,8 @@ impl Default for Tuning {
             softer: 0.35,
             face_soft: 0.5,
             ear_closed: 0.15,
-            blurry_subject: 1.3,
-            blurry_whole: 1.5,
+            blurry_subject: 1.45,
+            blurry_whole: 1.8,
         }
     }
 }
