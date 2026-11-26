@@ -1,0 +1,248 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Shoot locations (index, cache, export) and import.
+
+use crate::index::Index;
+use serde::Serialize;
+use std::fs::File;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+
+pub type Error = Box<dyn std::error::Error + Send + Sync>;
+
+fn home() -> PathBuf {
+    PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+}
+
+// ponytail: macOS paths only; add Linux/Windows dirs when those platforms start.
+/// Index dir; override with RAWFLOW_DATA_DIR (tests, exit-check script).
+pub fn data_dir() -> PathBuf {
+    std::env::var_os("RAWFLOW_DATA_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home().join("Library/Application Support/rawflow"))
+}
+/// Working-copy cache root; override with RAWFLOW_CACHE_DIR.
+pub fn cache_dir() -> PathBuf {
+    std::env::var_os("RAWFLOW_CACHE_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home().join("Library/Caches/rawflow"))
+}
+pub fn default_export_dir(shoot: &str) -> PathBuf {
+    home().join("Pictures/rawflow").join(shoot)
+}
+
+pub fn index_path(shoot: &str) -> PathBuf {
+    data_dir().join(format!("{shoot}.sqlite"))
+}
+
+/// Open an existing shoot's index; with `None`, the most recently modified one.
+pub fn open_shoot(shoot: Option<&str>) -> Result<(String, Index), Error> {
+    let name = match shoot {
+        Some(s) => s.to_string(),
+        None => {
+            let newest = std::fs::read_dir(data_dir())
+                .map_err(|_| "no shoots imported yet")?
+                .filter_map(|e| e.ok())
+                .filter(|e| e.path().extension().is_some_and(|x| x == "sqlite"))
+                .max_by_key(|e| e.metadata().and_then(|m| m.modified()).ok())
+                .ok_or("no shoots imported yet")?;
+            newest
+                .path()
+                .file_stem()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        }
+    };
+    let p = index_path(&name);
+    if !p.exists() {
+        return Err(format!("no shoot named {name:?}").into());
+    }
+    Ok((name, Index::open(&p)?))
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct ImportReport {
+    pub shoot: String,
+    pub cache_dir: String,
+    pub photos_found: u64,
+    pub imported: u64,
+    pub already_imported: u64,
+    pub jpeg_pairs: u64,
+    pub videos: u64,
+    pub video_bytes: u64,
+    pub bytes_copied: u64,
+    /// Same file name, different content (e.g. Sony counter reset). Not imported.
+    pub conflicts: Vec<String>,
+}
+
+const VIDEO_EXT: [&str; 3] = ["mp4", "mts", "mov"];
+
+fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    for e in std::fs::read_dir(dir)? {
+        let e = e?;
+        let p = e.path();
+        let name = e.file_name();
+        if name.to_string_lossy().starts_with('.') {
+            continue; // .Spotlight-V100, .Trashes, ._ files
+        }
+        if e.file_type()?.is_dir() {
+            walk(&p, out)?;
+        } else {
+            out.push(p);
+        }
+    }
+    Ok(())
+}
+
+fn ext(p: &Path) -> String {
+    p.extension()
+        .map(|x| x.to_string_lossy().to_lowercase())
+        .unwrap_or_default()
+}
+
+/// Copy `src` to `dst` while hashing, then re-read `dst` and check the hash matches.
+/// The source is only ever opened for reading.
+fn copy_verified(src: &Path, dst: &Path) -> Result<(String, u64), Error> {
+    let tmp = dst.with_extension("part");
+    let mut r = File::open(src)?;
+    let mut w = File::create(&tmp)?;
+    let mut h = blake3::Hasher::new();
+    let mut buf = vec![0u8; 1 << 20];
+    let mut n = 0u64;
+    loop {
+        let k = r.read(&mut buf)?;
+        if k == 0 {
+            break;
+        }
+        h.update(&buf[..k]);
+        w.write_all(&buf[..k])?;
+        n += k as u64;
+    }
+    w.sync_all()?;
+    drop(w);
+    let want = h.finalize().to_hex().to_string();
+    if hash_file(&tmp)? != want {
+        std::fs::remove_file(&tmp)?; // our own partial copy, never the source
+        return Err(format!("copy of {} did not verify", src.display()).into());
+    }
+    std::fs::rename(&tmp, dst)?;
+    Ok((want, n))
+}
+
+pub fn hash_file(p: &Path) -> std::io::Result<String> {
+    let mut h = blake3::Hasher::new();
+    h.update_reader(File::open(p)?)?;
+    Ok(h.finalize().to_hex().to_string())
+}
+
+/// Import every ARW under `src` (recursively) into the shoot's cache + index. Idempotent.
+pub fn import(src: &Path, shoot: &str) -> Result<ImportReport, Error> {
+    let cache = cache_dir().join(shoot);
+    std::fs::create_dir_all(&cache)?;
+    std::fs::create_dir_all(data_dir())?;
+    let ix = Index::open(&index_path(shoot))?;
+    let mut files = Vec::new();
+    walk(src, &mut files)?;
+    files.sort();
+    let mut rep = ImportReport {
+        shoot: shoot.into(),
+        cache_dir: cache.display().to_string(),
+        ..Default::default()
+    };
+
+    for f in &files {
+        let e = ext(f);
+        if VIDEO_EXT.contains(&e.as_str()) {
+            rep.videos += 1;
+            rep.video_bytes += f.metadata()?.len();
+        }
+        if e != "arw" {
+            continue;
+        }
+        rep.photos_found += 1;
+        let id = f.file_stem().unwrap().to_string_lossy().into_owned();
+        let size = f.metadata()?.len();
+        let pair = ["JPG", "jpg"]
+            .iter()
+            .map(|x| f.with_extension(x))
+            .find(|p| p.exists());
+        if pair.is_some() {
+            rep.jpeg_pairs += 1;
+        }
+        let dst = cache.join(format!("{id}.ARW"));
+        if let Some(existing) = ix.get(&id)? {
+            // Quick check by size (SPEC §5a #2), hash only when sizes match but we must be sure.
+            if existing.size == size && Path::new(&existing.cache_path).exists() {
+                rep.already_imported += 1;
+            } else if existing.size == size && hash_file(f)? == existing.blake3 {
+                copy_verified(f, &dst)?; // cache was purged; refill it
+                rep.already_imported += 1;
+            } else {
+                rep.conflicts.push(f.display().to_string());
+            }
+            continue;
+        }
+        let (hash, n) = copy_verified(f, &dst)?;
+        rep.bytes_copied += n;
+        if let Some(j) = &pair {
+            rep.bytes_copied += copy_verified(j, &cache.join(format!("{id}.JPG")))?.1;
+        }
+        ix.add_photo(
+            &id,
+            &f.display().to_string(),
+            &dst.display().to_string(),
+            size,
+            &hash,
+        )?;
+        rep.imported += 1;
+    }
+    Ok(rep)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Fake ARWs (import doesn't decode): pairs, videos, re-import, and a name clash.
+    #[test]
+    fn import_is_idempotent_and_flags_conflicts() {
+        let root = std::env::temp_dir().join(format!("rawflow-test-{}", std::process::id()));
+        let card = root.join("card/DCIM");
+        std::fs::create_dir_all(card.join("100MSDCF")).unwrap();
+        std::fs::create_dir_all(card.join("101MSDCF")).unwrap();
+        std::fs::write(card.join("100MSDCF/DSC00001.ARW"), b"raw-one").unwrap();
+        std::fs::write(card.join("100MSDCF/DSC00001.JPG"), b"jpg-one").unwrap();
+        std::fs::write(card.join("100MSDCF/DSC00002.ARW"), b"raw-two").unwrap();
+        std::fs::write(card.join("100MSDCF/C0001.MP4"), b"video").unwrap();
+        // SAFETY: test-only env, single-threaded use of these vars within this test.
+        unsafe {
+            std::env::set_var("RAWFLOW_DATA_DIR", root.join("data"));
+            std::env::set_var("RAWFLOW_CACHE_DIR", root.join("cache"));
+        }
+        let r = import(&root.join("card"), "t").unwrap();
+        assert_eq!(
+            (
+                r.photos_found,
+                r.imported,
+                r.jpeg_pairs,
+                r.videos,
+                r.video_bytes
+            ),
+            (2, 2, 1, 1, 5)
+        );
+        assert!(root.join("cache/t/DSC00001.JPG").exists());
+
+        let r = import(&root.join("card"), "t").unwrap();
+        assert_eq!((r.imported, r.already_imported, r.bytes_copied), (0, 2, 0));
+
+        std::fs::write(card.join("101MSDCF/DSC00002.ARW"), b"other-two").unwrap(); // same name, new content
+        let r = import(&root.join("card"), "t").unwrap();
+        assert_eq!(r.conflicts.len(), 1);
+        assert_eq!(
+            std::fs::read(card.join("100MSDCF/DSC00001.ARW")).unwrap(),
+            b"raw-one",
+            "source untouched"
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}

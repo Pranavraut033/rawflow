@@ -1,9 +1,347 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// ponytail: stub until P1 commands land; clap added with the first real command.
-fn main() {
-    eprintln!(
-        "rawflow {}: no commands yet (P1 in progress)",
-        env!("CARGO_PKG_VERSION")
-    );
-    std::process::exit(2);
+//! `rawflow` CLI: a thin wrapper over rawflow-core. See docs/cli.md.
+//! With --json every command prints exactly one JSON object on stdout
+//! (`{"schema":1,"command":…,"ok":…}`); logs go to stderr.
+//! Exit codes: 0 ok, 1 error, 2 bad usage, 3 partial failure, 4 refused-unsafe.
+
+use clap::{Parser, Subcommand};
+use rawflow_core::render::{self, Edit};
+use rawflow_core::shoot;
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::time::Instant;
+
+#[derive(Parser)]
+#[command(name = "rawflow", version, about = "RAW photo shoot workflow")]
+struct Cli {
+    /// Print one stable JSON object on stdout.
+    #[arg(long, global = true)]
+    json: bool,
+    /// Shoot name (default: most recently used shoot).
+    #[arg(long, global = true)]
+    shoot: Option<String>,
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Copy every ARW under a card or folder into the cache and index it (never modifies the source).
+    Import { src: PathBuf },
+    /// Counts (total / exported / left / changed); per-photo list with --json.
+    Status,
+    /// Per-photo slider edits.
+    Edit {
+        #[command(subcommand)]
+        cmd: EditCmd,
+    },
+    /// Render one photo to a JPEG (for previews and agents).
+    Render {
+        id: String,
+        #[arg(long)]
+        out: PathBuf,
+        /// Longest edge in pixels.
+        #[arg(long)]
+        size: Option<u32>,
+    },
+    /// Batch export to JPEG.
+    Export {
+        /// Only photos never exported or changed since export (the default and only mode in P1).
+        #[arg(long)]
+        only_left: bool,
+        #[arg(long)]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        size: Option<u32>,
+        /// Photos rendered at once (each needs ~1–1.5 GB RAM).
+        #[arg(long, default_value_t = 3)]
+        jobs: usize,
+    },
+}
+
+#[derive(Subcommand)]
+enum EditCmd {
+    /// `rawflow edit set DSC01408 exposure_ev=0.3 contrast=10`
+    Set {
+        id: String,
+        #[arg(required = true)]
+        kv: Vec<String>,
+    },
+    /// Clear all tweaks on a photo.
+    Reset { id: String },
+}
+
+/// (exit code, message) for failures.
+type Fail = (u8, String);
+
+fn err<E: std::fmt::Display>(code: u8) -> impl Fn(E) -> Fail {
+    move |e| (code, e.to_string())
+}
+
+fn main() -> ExitCode {
+    let cli = match Cli::try_parse() {
+        Ok(c) => c,
+        Err(e) => {
+            let code = if e.use_stderr() { 2 } else { 0 };
+            let _ = e.print();
+            return ExitCode::from(code);
+        }
+    };
+    let name = command_name(&cli.cmd);
+    let (code, body) = match run(&cli) {
+        Ok((code, v)) => (code, v),
+        Err((code, msg)) => (code, json!({ "error": msg })),
+    };
+    if cli.json {
+        let mut out = json!({ "schema": 1, "command": name, "ok": code == 0 });
+        out.as_object_mut()
+            .unwrap()
+            .extend(body.as_object().cloned().unwrap_or_default());
+        println!("{out}");
+    } else if let Some(e) = body.get("error") {
+        eprintln!("rawflow {name}: {}", e.as_str().unwrap_or_default());
+    } else {
+        println!("{}", human(&body));
+    }
+    ExitCode::from(code)
+}
+
+fn command_name(c: &Cmd) -> &'static str {
+    match c {
+        Cmd::Import { .. } => "import",
+        Cmd::Status => "status",
+        Cmd::Edit {
+            cmd: EditCmd::Set { .. },
+        } => "edit set",
+        Cmd::Edit {
+            cmd: EditCmd::Reset { .. },
+        } => "edit reset",
+        Cmd::Render { .. } => "render",
+        Cmd::Export { .. } => "export",
+    }
+}
+
+/// ponytail: human output is the JSON body, pretty-printed; nicer text when the app needs it.
+fn human(v: &Value) -> String {
+    serde_json::to_string_pretty(v).unwrap_or_default()
+}
+
+fn run(cli: &Cli) -> Result<(u8, Value), Fail> {
+    match &cli.cmd {
+        Cmd::Import { src } => {
+            if !src.is_dir() {
+                return Err((2, format!("not a folder: {}", src.display())));
+            }
+            let name = cli.shoot.clone().unwrap_or_else(|| default_shoot_name(src));
+            let t = Instant::now();
+            let r = shoot::import(src, &name).map_err(err(1))?;
+            let code = if r.conflicts.is_empty() { 0 } else { 3 };
+            let mut v = serde_json::to_value(&r).unwrap();
+            v["seconds"] = json!(round2(t.elapsed().as_secs_f64()));
+            Ok((code, v))
+        }
+        Cmd::Status => {
+            let (name, ix) = shoot::open_shoot(cli.shoot.as_deref()).map_err(err(1))?;
+            let c = ix.counts().map_err(err(1))?;
+            let mut v = json!({ "shoot": name, "counts": c });
+            if cli.json {
+                let photos: Vec<Value> = ix
+                    .all()
+                    .map_err(err(1))?
+                    .into_iter()
+                    .map(|p| {
+                        let state = match &p.exported_hash {
+                            None => "left",
+                            Some(h) if *h == p.edit_hash => "exported",
+                            Some(_) => "changed",
+                        };
+                        json!({ "id": p.id, "state": state, "preset": p.preset,
+                                "edit": serde_json::from_str::<Value>(&p.edit_json).unwrap_or(Value::Null),
+                                "export_path": p.export_path })
+                    })
+                    .collect();
+                v["photos"] = json!(photos);
+            }
+            Ok((0, v))
+        }
+        Cmd::Edit { cmd } => {
+            let (name, ix) = shoot::open_shoot(cli.shoot.as_deref()).map_err(err(1))?;
+            let (id, edit) = match cmd {
+                EditCmd::Set { id, kv } => {
+                    let p = ix
+                        .get(id)
+                        .map_err(err(1))?
+                        .ok_or((2, format!("no photo {id} in shoot {name}")))?;
+                    let mut e: Edit = serde_json::from_str(&p.edit_json).map_err(err(1))?;
+                    for pair in kv {
+                        let (k, val) = pair
+                            .split_once('=')
+                            .ok_or((2, format!("expected key=value, got {pair}")))?;
+                        e.set(k, val).map_err(err(2))?;
+                    }
+                    (id, e)
+                }
+                EditCmd::Reset { id } => (id, Edit::default()),
+            };
+            if !ix.set_edit(id, &edit.to_json()).map_err(err(1))? {
+                return Err((2, format!("no photo {id} in shoot {name}")));
+            }
+            Ok((
+                0,
+                json!({ "shoot": name, "id": id, "edit": edit, "counts": ix.counts().map_err(err(1))? }),
+            ))
+        }
+        Cmd::Render { id, out, size } => {
+            let (name, ix) = shoot::open_shoot(cli.shoot.as_deref()).map_err(err(1))?;
+            let p = ix
+                .get(id)
+                .map_err(err(1))?
+                .ok_or((2, format!("no photo {id} in shoot {name}")))?;
+            let edit: Edit = serde_json::from_str(&p.edit_json).map_err(err(1))?;
+            let t = Instant::now();
+            let info = render::render(
+                p.cache_path.as_ref(),
+                &render::bundled_preset(),
+                &edit,
+                out,
+                *size,
+            )
+            .map_err(err(1))?;
+            Ok((
+                0,
+                json!({ "id": id, "out": out, "info": info, "seconds": round2(t.elapsed().as_secs_f64()) }),
+            ))
+        }
+        Cmd::Export {
+            only_left: _,
+            out,
+            size,
+            jobs,
+        } => export(cli, out.clone(), *size, (*jobs).max(1)),
+    }
+}
+
+/// Render pending photos on `jobs` worker threads; the main thread owns the index and
+/// records each photo as soon as its JPEG is on disk, so an interrupted run resumes.
+fn export(
+    cli: &Cli,
+    out: Option<PathBuf>,
+    size: Option<u32>,
+    jobs: usize,
+) -> Result<(u8, Value), Fail> {
+    let (name, ix) = shoot::open_shoot(cli.shoot.as_deref()).map_err(err(1))?;
+    let out = out.unwrap_or_else(|| shoot::default_export_dir(&name));
+    std::fs::create_dir_all(&out).map_err(err(1))?;
+    let pending = ix.pending().map_err(err(1))?;
+    let preset = render::bundled_preset();
+    let t = Instant::now();
+    let queue = std::sync::Mutex::new(pending.iter());
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut failed = Vec::new();
+    let mut exported = 0u64;
+    std::thread::scope(|s| {
+        for _ in 0..jobs.min(pending.len()) {
+            let tx = tx.clone();
+            let (queue, preset, out) = (&queue, &preset, &out);
+            s.spawn(move || loop {
+                let Some(p) = queue.lock().unwrap().next() else {
+                    break;
+                };
+                let dst = out.join(format!("{}.jpg", p.id));
+                let res = serde_json::from_str::<Edit>(&p.edit_json)
+                    .map_err(|e| e.to_string())
+                    .and_then(|e| {
+                        render::render(p.cache_path.as_ref(), preset, &e, &dst, size)
+                            .map_err(|e| e.to_string())
+                    });
+                let _ = tx.send((p, dst, res));
+            });
+        }
+        drop(tx);
+        for (p, dst, res) in rx {
+            match res {
+                Ok(_) => match ix.mark_exported(&p.id, &p.edit_hash, &dst.display().to_string()) {
+                    Ok(()) => {
+                        exported += 1;
+                        if !cli.json {
+                            eprintln!("[{exported}/{}] {}", pending.len(), p.id);
+                        }
+                    }
+                    Err(e) => failed.push(json!({ "id": p.id, "error": e.to_string() })),
+                },
+                Err(e) => failed.push(json!({ "id": p.id, "error": e })),
+            }
+        }
+    });
+    let code = if failed.is_empty() { 0 } else { 3 };
+    Ok((
+        code,
+        json!({
+            "shoot": name, "out": out, "jobs": jobs, "pending": pending.len(), "exported": exported,
+            "failed": failed, "seconds": round2(t.elapsed().as_secs_f64()), "counts": ix.counts().map_err(err(1))?,
+        }),
+    ))
+}
+
+fn round2(x: f64) -> f64 {
+    (x * 100.0).round() / 100.0
+}
+
+/// `YYYY-MM-DD` of the oldest ARW's mtime (camera clock), else the folder name.
+fn default_shoot_name(src: &std::path::Path) -> String {
+    fn oldest(dir: &std::path::Path, best: &mut Option<std::time::SystemTime>) {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                oldest(&p, best);
+            } else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("arw")) {
+                if let Ok(m) = e.metadata().and_then(|m| m.modified()) {
+                    *best = Some(best.map_or(m, |b| b.min(m)));
+                }
+            }
+        }
+    }
+    let mut best = None;
+    oldest(src, &mut best);
+    match best {
+        Some(t) => {
+            let days = t
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs()
+                / 86_400;
+            civil_date(days as i64)
+        }
+        None => src
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "shoot".into()),
+    }
+}
+
+/// Days since 1970-01-01 → `YYYY-MM-DD` (UTC; Howard Hinnant's algorithm).
+fn civil_date(z: i64) -> String {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn civil_date_known_days() {
+        assert_eq!(super::civil_date(0), "1970-01-01");
+        assert_eq!(super::civil_date(20_708), "2026-09-12");
+    }
 }

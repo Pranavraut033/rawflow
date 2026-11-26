@@ -103,6 +103,24 @@ The run covered **259** embedded previews with a 10-label zero-shot set (sunset,
 3. The cull view can't use the embedded preview for 100% zoom.
 4. The fast pre-converted CLIP models are not MIT-licensed. The MIT model is about 607 MB, so the opt-in download (§5a #6) matters.
 
+## S7: AF focus location in A6100 maker notes (added for SPEC §3e)
+
+Checked with exiftool 2026-11-26 on all 259 ARWs. **Yes:** the Sony maker note tag `FocusLocation` (0x2027) is present in every file. It holds `width height x y` in sensor pixels, e.g. `6000 4000 3000 2000`.
+
+- Related tags are also present: `AFAreaMode`, `FocusMode`, `AFTracking` and `FocalPlaneAFPointsUsed`.
+- Across this shoot:
+
+  | AF area mode | Files | Off-centre focus locations |
+  |---|---|---|
+  | Multi | 109 | 68 |
+  | Face Tracking / Tracking | 121 | all |
+  | Flexible Spot | 3 | all |
+  | Manual focus | 8 | none (always reports centre) |
+
+- **Caveat:** when the location equals the frame centre in Manual or Multi mode, it means "no specific point", not "focused on the centre". §3e must ignore it in that case.
+- `AFTracking` says when face tracking was active: 88 files with "Face tracking" and 33 with "Lock On AF".
+- rawler 0.8 does not expose Sony maker-note AF tags. P4 must read tag 0x2027 itself; using exiftool would add a Perl dependency.
+
 ## Re-running
 
 ```bash

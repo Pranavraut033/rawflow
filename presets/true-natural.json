@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "true-natural",
+  "name": "True Natural",
+  "version": "1.0.0",
+  "normalize": { "exposure_target_ev": 0.0 },
+  "adjust": { "exposure_ev": 0.0, "contrast": 0, "saturation": 5 },
+  "attribution": {
+    "authors": [{ "name": "rawflow contributors", "links": null }],
+    "license": "CC0-1.0",
+    "verified": true
+  }
+}
