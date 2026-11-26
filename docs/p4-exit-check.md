@@ -98,3 +98,24 @@ See `docs/p4-plan.md` §2 and `crates/core/models/NOTICE.md`:
 2. **Real backup timing:** needs your choice of remote and folder. It uploads about 10.4 GB (an estimate) of your photos.
 3. **Free-card on the real card:** your step, after 1–2.
 4. **Still open from P3:** the % accepted on the subject-lift review.
+
+## 5. Lens distortion correction (added 2026-11-26, owner report: "more fish-eye than the camera")
+
+**Cause:** rawflow had no lens correction. The camera corrects its own JPEG (the "before" in the review) whenever `DistortionCorrectionSetting` (maker-note 0x2013) is on. The 16-50 kit lens forces it on.
+- On this shoot: 166 shots with the 16-50 are corrected by the camera; 27 with the 35 mm and 66 with the 55-210 are not (setting Off).
+
+**Fix:** the render applies the camera's own knots (SubIFD 0x7037 `DistortionCorrParams`, scale `1 + v/2^14` from centre to corner) only when the camera did. It then scales so the frame edge meets the sensor edge.
+
+**Check:** `lens::lens_vs_camera`, the NCC of edge maps against the camera preview (higher = closer match):
+
+| Shot | Lens | Corner correction | Before fix | After fix |
+|---|---|---|---|---|
+| DSC01504 | 16-50 @16 | −11.3% | 0.30 | 0.64 |
+| DSC01506 | 16-50 @16 | −11.6% | 0.38 | 0.75 |
+| DSC01600 | 16-50 @28 | −2.8% | 0.62 | 0.97 |
+| DSC01540 | 16-50 @50 | +1.4% | 0.40 | 0.94 |
+| DSC01406 | 35 mm (camera: off) | — | 0.98 | 0.98 |
+| DSC01455 | 55-210 (camera: off) | — | 0.97 | 0.97 |
+
+- **16 mm, remaining gap:** a further 0.5% zoom-out would reach 0.83–0.87. It's left as is: it is preview-vs-render framing, and the shapes now match by eye.
+- **Changed for every 16-50 photo:** `PIPELINE_VERSION` is now 3, so those exports show as "changed".

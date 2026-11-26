@@ -5,7 +5,8 @@
 //!   saturation/vibrance, HSL, monochrome
 //! → sigmoid tone curve (contrast, skew, partial hue preservation) → sRGB encode
 //! → **display**: clarity, `.cube` LUT × strength, split tone, fade, vignette, grain
-//! → orientation, rotate, straighten, crop, resize → JPEG q90 (+ EXIF).
+//! → lens distortion (camera's knots) → orientation, rotate, straighten, crop, resize
+//! → JPEG q90 (+ EXIF).
 //! Slider maths are our own simple formulas (not ported from darktable or RapidRAW).
 
 use crate::look::{resolve, EditDoc, Geometry, Params, Preset};
@@ -93,6 +94,10 @@ pub fn render(
         subject.as_ref().map(|(m, e)| (m.as_slice(), *e)),
     );
     drop(img);
+    // Lens distortion, with the camera's own knots, when the camera corrected its JPEG.
+    if let Some(k) = crate::lens::knots_for(src.buf()) {
+        out_img = crate::lens::undistort(&out_img, &k);
+    }
 
     out_img = match orientation {
         3 => image::imageops::rotate180(&out_img),
@@ -520,7 +525,7 @@ fn straighten(src: &image::RgbImage, deg: f32) -> image::RgbImage {
     out
 }
 
-fn bilinear(img: &image::RgbImage, x: f32, y: f32) -> [u8; 3] {
+pub(crate) fn bilinear(img: &image::RgbImage, x: f32, y: f32) -> [u8; 3] {
     let (w, h) = (img.width() as i64 - 1, img.height() as i64 - 1);
     let (x0, y0) = (x.floor() as i64, y.floor() as i64);
     let (fx, fy) = (x - x0 as f32, y - y0 as f32);

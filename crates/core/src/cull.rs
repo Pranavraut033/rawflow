@@ -138,52 +138,17 @@ pub fn parse_time(s: &str) -> Option<i64> {
 /// Minimal TIFF walk: IFD0 → ExifIFD (0x8769) → MakerNote (0x927C) → tag 0x2027.
 /// Sony maker-note offsets are relative to the TIFF start (the file start for ARW).
 pub fn focus_location(b: &[u8]) -> Option<[u32; 4]> {
-    let le = match b.get(0..2)? {
-        b"II" => true,
-        b"MM" => false,
-        _ => return None,
-    };
-    let u16_at = |o: usize| {
-        let x: [u8; 2] = b.get(o..o + 2)?.try_into().ok()?;
-        Some(if le {
-            u16::from_le_bytes(x)
-        } else {
-            u16::from_be_bytes(x)
-        })
-    };
-    let u32_at = |o: usize| {
-        let x: [u8; 4] = b.get(o..o + 4)?.try_into().ok()?;
-        Some(if le {
-            u32::from_le_bytes(x)
-        } else {
-            u32::from_be_bytes(x)
-        })
-    };
-    // Returns (type, count, value-or-offset field position) for `tag` in the IFD at `ifd`.
-    let find = |ifd: usize, tag: u16| -> Option<(u16, u32, usize)> {
-        let n = u16_at(ifd)? as usize;
-        (0..n.min(1000)).find_map(|i| {
-            let e = ifd + 2 + i * 12;
-            (u16_at(e)? == tag).then(|| Some((u16_at(e + 2)?, u32_at(e + 4)?, e + 8)))?
-        })
-    };
-    let ifd0 = u32_at(4)? as usize;
-    let exif = u32_at(find(ifd0, 0x8769)?.2)? as usize;
-    let (_, _, mn_field) = find(exif, 0x927C)?;
-    let mut mn = u32_at(mn_field)? as usize;
-    if b.get(mn..mn + 4)? == b"SONY" {
-        mn += 12; // "SONY DSC \0\0\0" header on some models
-    }
-    let (ty, count, f) = find(mn, 0x2027)?;
+    let t = crate::tiff::Tiff::new(b)?;
+    let (ty, count, f) = t.entry(t.sony_makernote()?, 0x2027)?;
     if ty != 3 || count != 4 {
         return None;
     }
-    let off = u32_at(f)? as usize; // 8 bytes > 4: stored at an offset
+    let off = t.u32(f)? as usize; // 8 bytes > 4: stored at an offset
     Some([
-        u16_at(off)? as u32,
-        u16_at(off + 2)? as u32,
-        u16_at(off + 4)? as u32,
-        u16_at(off + 6)? as u32,
+        t.u16(off)? as u32,
+        t.u16(off + 2)? as u32,
+        t.u16(off + 4)? as u32,
+        t.u16(off + 6)? as u32,
     ])
 }
 

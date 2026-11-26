@@ -11,7 +11,7 @@ use serde::Serialize;
 use std::path::Path;
 
 /// Bump when pipeline output changes, so every photo becomes "changed".
-pub const PIPELINE_VERSION: u32 = 2;
+pub const PIPELINE_VERSION: u32 = 3; // 3: lens distortion correction
 pub const DEFAULT_PRESET: &str = "true-natural@1.0.0";
 
 pub struct Index {
