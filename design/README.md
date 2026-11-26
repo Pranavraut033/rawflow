@@ -147,3 +147,18 @@ Do not use the older 06 screens in light and high-contrast: their delete dialog 
 card will be formatted. A last batch of regenerations (01, 02, 03 and 04) was requested just
 before per-theme screens were dropped. They may appear in the project; they were not exported or
 reviewed.
+
+## Regenerating screens and adding themes
+
+Stitch, as seen while making these screens:
+
+- **Timeouts:** a generate or edit call can time out and still finish. Do not retry at once. `get_project` (`screenInstances`) showed every new screen; `list_screens` left some out.
+- **Colours:** the auto-made design system invented its own palette. What worked: a design system whose `designMd` lists the exact tokens, plus a prompt that demands literal Tailwind arbitrary values (`bg-[#1e1e1e]`).
+- **Invented content:** Stitch adds panels and wording, including wrong delete-dialog copy. State that the quoted strings are the only text allowed, then read the text in the exported HTML. Checking colours alone misses this.
+- **Images:** `/aida/` links need a sign-in and show as alt text. Asking for "publicly loadable" images is not reliable (it worked for one of three screens). On the sample screen, giving working `/aida-public/` links as the exact `src` values worked.
+- **Review:** open every screenshot. A finished call does not mean the photos rendered.
+- **Export:** `download_file` returns HTML text and base64 image data. Write the files from the saved tool results with a script; do not retype them.
+
+New themes: keep a clear lightness order for the status colours. In dark and high-contrast it is
+`danger` < `info` < `success` < `warning` (darkest first); in light it is reversed. Space them
+about 0.06 apart in OKLab so rounding stays above the 0.05 minimum, then run the checker.
