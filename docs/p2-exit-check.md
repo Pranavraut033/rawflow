@@ -22,7 +22,7 @@ The test used 3 ARW+JPG pairs copied read-only from the card and deleted afterwa
 
 ## Looks
 
-The owner reviews the contact sheets (`out/p2-contact/`, not committed: they contain the owner's photos). Tuning the recipes from that feedback is the remaining step. Goldens are re-blessed (`RAWFLOW_BLESS=1`) only after an intended change.
+**The owner reviewed the contact sheets (all 19 looks on 5 of their A6100 shots) on 2026-11-26 and approved every look as it is.** The sheets are in `out/p2-contact/` and are not committed, because they contain the owner's photos. Goldens are re-blessed (`RAWFLOW_BLESS=1`) only after an intended look change.
 
 ## Bundled LUTs
 
