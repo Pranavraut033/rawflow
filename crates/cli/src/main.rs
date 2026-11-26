@@ -120,7 +120,7 @@ enum LookCmd {
 enum ModelsCmd {
     /// Download the scene-detection model (asks first; --yes for scripts).
     Fetch {
-        #[arg(value_parser = ["clip"])]
+        #[arg(value_parser = ["clip", "subject"])]
         name: String,
         #[arg(long)]
         yes: bool,
@@ -476,38 +476,73 @@ fn run(cli: &Cli) -> Result<(u8, Value), Fail> {
 }
 
 fn models(cli: &Cli, cmd: &ModelsCmd) -> Result<(u8, Value), Fail> {
-    use rawflow_core::scene;
-    let info = json!({ "model": scene::MODEL_ID, "file": scene::model_path(), "bytes": scene::MODEL_BYTES,
-                       "license": scene::MODEL_LICENSE, "present": scene::model_present() });
+    use rawflow_core::{scene, subject};
+    // (name, purpose, id, url, bytes, blake3, licence, path)
+    let all = [
+        (
+            "clip",
+            "scene detection for look auto",
+            scene::MODEL_ID,
+            scene::MODEL_URL,
+            scene::MODEL_BYTES,
+            scene::MODEL_BLAKE3,
+            scene::MODEL_LICENSE,
+            scene::model_path(),
+        ),
+        (
+            "subject",
+            "finds people to lift dark subjects",
+            subject::MODEL_ID,
+            subject::MODEL_URL,
+            subject::MODEL_BYTES,
+            subject::MODEL_BLAKE3,
+            subject::MODEL_LICENSE,
+            subject::model_path(),
+        ),
+    ];
+    let info = |m: &(&str, &str, &str, &str, u64, &str, &str, PathBuf)| {
+        json!({ "name": m.0, "purpose": m.1, "model": m.2, "file": m.7, "bytes": m.4, "license": m.6,
+                "present": std::fs::metadata(&m.7).is_ok_and(|x| x.len() == m.4) })
+    };
     match cmd {
-        ModelsCmd::Status => Ok((0, info)),
-        ModelsCmd::Fetch { yes, .. } => {
+        ModelsCmd::Status => Ok((
+            0,
+            json!({ "models": all.iter().map(info).collect::<Vec<_>>() }),
+        )),
+        ModelsCmd::Fetch { name, yes } => {
+            let m = all
+                .iter()
+                .find(|m| m.0 == name)
+                .ok_or((2, format!("unknown model {name}")))?;
             #[cfg(not(feature = "clip"))]
             {
-                let _ = (yes, cli);
+                let _ = (yes, cli, m);
                 Err((
                     1,
-                    "this build has no scene detection (built without the `clip` feature)".into(),
+                    "this build has no ONNX models (built without the `clip` feature)".into(),
                 ))
             }
             #[cfg(feature = "clip")]
             {
                 use std::io::IsTerminal;
-                if !scene::model_present() && !yes {
+                let present = std::fs::metadata(&m.7).is_ok_and(|x| x.len() == m.4);
+                if !present && !yes {
                     if cli.json || !std::io::stdin().is_terminal() {
                         return Err((
                             2,
                             format!(
                                 "downloading {} MB needs consent: pass --yes",
-                                scene::MODEL_BYTES / 1_000_000
+                                m.4 / 1_000_000
                             ),
                         ));
                     }
                     eprint!(
-                        "Download the scene-detection model ({} MB, {}) to {}? [y/N] ",
-                        scene::MODEL_BYTES / 1_000_000,
-                        scene::MODEL_LICENSE,
-                        scene::model_path().display()
+                        "Download the {} model ({}; {} MB, {}) to {}? [y/N] ",
+                        m.0,
+                        m.1,
+                        m.4 / 1_000_000,
+                        m.6,
+                        m.7.display()
                     );
                     let mut a = String::new();
                     std::io::stdin().read_line(&mut a).map_err(err(1))?;
@@ -515,10 +550,10 @@ fn models(cli: &Cli, cmd: &ModelsCmd) -> Result<(u8, Value), Fail> {
                         return Err((2, "not downloaded".into()));
                     }
                 }
-                let p = scene::fetch().map_err(err(1))?;
+                let p = scene::fetch_model(m.3, m.4, m.5, &m.7).map_err(err(1))?;
                 Ok((
                     0,
-                    json!({ "path": p, "verified": true, "model": scene::MODEL_ID }),
+                    json!({ "name": m.0, "path": p, "verified": true, "model": m.2 }),
                 ))
             }
         }
@@ -555,6 +590,12 @@ fn look_auto(cli: &Cli, ids: &[String], no_clip: bool, force: bool) -> Result<(u
     let model: Option<()> = None;
     let _ = no_clip;
     let clip_on = model.is_some();
+    #[cfg(feature = "clip")]
+    let mut subject_model = if no_clip || !rawflow_core::subject::model_present() {
+        None
+    } else {
+        Some(rawflow_core::subject::SubjectModel::load().map_err(err(1))?)
+    };
     let t = Instant::now();
     let (mut out, mut failed, mut skipped) = (Vec::new(), Vec::new(), 0u32);
     for p in &photos {
@@ -581,10 +622,27 @@ fn look_auto(cli: &Cli, ids: &[String], no_clip: bool, force: bool) -> Result<(u
                 }
             }
             let _ = &preview;
-            let d = decide(&rules, &facts, scores.as_ref(), &names);
+            #[cfg_attr(not(feature = "clip"), allow(unused_mut))]
+            let mut d = decide(&rules, &facts, scores.as_ref(), &names);
             let mut e = EditDoc::from_json(&p.edit_json)?;
             e.strength = Some(d.strength);
-            e.normalize = Some(d.normalize.clone());
+            #[cfg_attr(not(feature = "clip"), allow(unused_mut))]
+            let mut norm = d.normalize.clone();
+            #[cfg(feature = "clip")]
+            if d.wants_subject {
+                if let (Some(m), Some(img)) = (subject_model.as_mut(), preview.as_ref()) {
+                    let ev = preview_subject_ev(m, img)?;
+                    if ev > 0.05 {
+                        norm.subject_lift = Some((ev as f64 * 10.0).round() / 10.0);
+                        let note = format!(", people in shadow lifted ~+{ev:.1} EV");
+                        d.reason = match d.reason.find(" · ") {
+                            Some(k) => format!("{}{note}{}", &d.reason[..k], &d.reason[k..]),
+                            None => d.reason + &note,
+                        };
+                    }
+                }
+            }
+            e.normalize = Some(norm);
             ix.set_edit(&p.id, &e.to_json())
                 .map_err(|e| e.to_string())?;
             let key = presets::find(&d.preset)?.preset.key();
@@ -629,6 +687,36 @@ fn look_auto(cli: &Cli, ids: &[String], no_clip: bool, force: bool) -> Result<(u
             "counts": ix.counts().map_err(err(1))?,
         }),
     ))
+}
+
+/// Subject lift estimate from the embedded preview (sRGB): mask + linearised luminance on 320².
+#[cfg(feature = "clip")]
+fn preview_subject_ev(
+    m: &mut rawflow_core::subject::SubjectModel,
+    img: &image::DynamicImage,
+) -> Result<f32, String> {
+    use rawflow_core::subject::{lift_ev, stats, SIZE};
+    let rgb = img.to_rgb8();
+    let small = image::imageops::resize(
+        &rgb,
+        SIZE as u32,
+        SIZE as u32,
+        image::imageops::FilterType::Triangle,
+    );
+    let lin = |c: u8| {
+        let c = c as f32 / 255.0;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let lum: Vec<f32> = small
+        .pixels()
+        .map(|p| 0.2126 * lin(p[0]) + 0.7152 * lin(p[1]) + 0.0722 * lin(p[2]))
+        .collect();
+    let mask = m.mask(&rgb)?;
+    Ok(stats(&mask, &lum).map_or(0.0, |s| lift_ev(&s)))
 }
 
 /// Per-photo grain seed from its content hash, so re-exports are byte-identical.

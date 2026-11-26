@@ -98,7 +98,7 @@ fn render(preset_id: &str, edits: &[(&str, &str)]) -> image::RgbImage {
     }
     let p = resolve(&look.preset, &e);
     let mut px = chart();
-    let img = develop(&mut px, W, H, 0.0, &p, look.lut.as_ref(), 42);
+    let img = develop(&mut px, W, H, 0.0, &p, look.lut.as_ref(), 42, None);
     rawflow_core::render::apply_geometry(img, &p.geometry)
 }
 

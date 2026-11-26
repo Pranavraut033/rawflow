@@ -33,6 +33,8 @@ pub struct RenderInfo {
     pub auto_ev: f32,
     pub total_ev: f32,
     pub orientation: u16,
+    /// EV added to the subject (people) by the automatic lift; 0 = none.
+    pub subject_ev: f32,
 }
 
 /// Render one ARW to a JPEG at `out` (written to a temp file, then renamed).
@@ -72,7 +74,24 @@ pub fn render(
     p.wb_auto = wb_assist(&img.data, p.auto_wb);
     let auto_ev = auto_exposure_ev(&img.data) + p.exposure_target_ev;
     let total_ev = auto_ev + p.exposure_ev;
-    let mut out_img = develop(&mut img.data, w, h, auto_ev, &p, look.lut.as_ref(), seed);
+    let subject = subject_mask(
+        &img.data,
+        w,
+        h,
+        (auto_ev + p.exposure_ev).exp2(),
+        p.subject_lift,
+    );
+    let subject_ev = subject.as_ref().map_or(0.0, |s| s.1);
+    let mut out_img = develop(
+        &mut img.data,
+        w,
+        h,
+        auto_ev,
+        &p,
+        look.lut.as_ref(),
+        seed,
+        subject.as_ref().map(|(m, e)| (m.as_slice(), *e)),
+    );
     drop(img);
 
     out_img = match orientation {
@@ -107,11 +126,13 @@ pub fn render(
         auto_ev,
         total_ev,
         orientation,
+        subject_ev,
     })
 }
 
 /// Everything between the linear image and 8-bit output. Pure function of its inputs, so the
 /// golden tests can drive it with a synthetic chart. `px` is reused as scratch space.
+#[allow(clippy::too_many_arguments)] // ponytail: one call site + golden tests; a struct would only rename the list
 pub fn develop(
     px: &mut [[f32; 3]],
     w: usize,
@@ -120,6 +141,7 @@ pub fn develop(
     p: &Params,
     lut: Option<&Lut>,
     seed: u64,
+    subject: Option<(&[f32], f32)>,
 ) -> image::RgbImage {
     let gain = (auto_ev + p.exposure_ev).exp2();
     let wb = wb_gains(p.temp, p.tint);
@@ -128,9 +150,17 @@ pub fn develop(
     let hsl_on = p.hsl.iter().any(|a| a.iter().any(|&v| v != 0.0));
 
     // Scene-linear → display-encoded, in place.
-    px.par_iter_mut().for_each(|c| {
+    px.par_iter_mut().enumerate().for_each(|(i, c)| {
         let mut v = desaturate_highlights(c.map(|x| x.max(0.0)));
-        v = std::array::from_fn(|i| v[i] * gain * wb[i]);
+        // Subject lift: extra EV only where the (feathered) person mask is.
+        let g = match subject {
+            Some((mask, ev)) => {
+                let (u, y) = ((i % w) as f32 / w as f32, (i / w) as f32 / h as f32);
+                gain * (ev * crate::subject::sample(mask, u, y)).exp2()
+            }
+            None => gain,
+        };
+        v = std::array::from_fn(|i| v[i] * g * wb[i]);
         v = tone_regions(v, p);
         v = sat_vibrance(v, p.saturation, p.vibrance);
         if hsl_on {
@@ -194,6 +224,44 @@ pub fn develop(
         }
     });
     image::RgbImage::from_raw(w as u32, h as u32, out).expect("buffer size")
+}
+
+/// Feathered person mask for this photo + the stored lift EV, if lift is on and the model is here.
+/// The EV is decided once by `look auto` (and shown in the reason); render only finds the mask.
+#[cfg(feature = "clip")]
+fn subject_mask(
+    px: &[[f32; 3]],
+    w: usize,
+    h: usize,
+    gain: f32,
+    ev: f32,
+) -> Option<(Vec<f32>, f32)> {
+    use crate::subject::{self, SIZE};
+    if ev <= 0.0 || !subject::model_present() {
+        return None;
+    }
+    let small = image::RgbImage::from_fn(SIZE as u32, SIZE as u32, |x, y| {
+        let c =
+            px[(y as usize * h / SIZE) * w + x as usize * w / SIZE].map(|v| (v * gain).max(0.0));
+        image::Rgb(c.map(|v| to_u8(srgb_encode(v.min(1.0)))))
+    });
+    // One model per worker thread: loading it per photo made a 259-photo run take 25 min.
+    thread_local! {
+        static MODEL: std::cell::RefCell<Option<subject::SubjectModel>> = const { std::cell::RefCell::new(None) };
+    }
+    let mask = MODEL.with(|m| {
+        let mut m = m.borrow_mut();
+        if m.is_none() {
+            *m = subject::SubjectModel::load().ok();
+        }
+        m.as_mut()?.mask(&small).ok()
+    })?;
+    Some((subject::feather(&mask), ev))
+}
+
+#[cfg(not(feature = "clip"))]
+fn subject_mask(_: &[[f32; 3]], _: usize, _: usize, _: f32, _: f32) -> Option<(Vec<f32>, f32)> {
+    None
 }
 
 fn luma(p: &[f32; 3]) -> f32 {

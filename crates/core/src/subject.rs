@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Automatic subject lift: find people with a segmentation model, brighten only them.
+//!
+//! Model: U-2-Net human segmentation (`u2net_human_seg.onnx`, Xuebin Qin et al., Apache-2.0),
+//! the copy hosted in rembg's release assets. Opt-in download like the scene model.
+//! Chosen over the 4.6 MB `u2netp` after a side-by-side on the owner's 14 rejected photos:
+//! u2netp often picked clouds or bridges, human_seg found the people (docs/p3-subject.md).
+
+use std::path::PathBuf;
+
+pub const MODEL_ID: &str = "u2net-human-seg";
+pub const MODEL_FILE: &str = "u2net_human_seg.onnx";
+pub const MODEL_URL: &str =
+    "https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2net_human_seg.onnx";
+pub const MODEL_BYTES: u64 = 175_997_641;
+pub const MODEL_BLAKE3: &str = "71a0354b1cfafe7241c9d46b08cea3af8904818f8ac4c649317e24945f4bbb83";
+pub const MODEL_LICENSE: &str =
+    "Apache-2.0 (U-2-Net by Xuebin Qin et al.; file from the rembg project's releases)";
+pub const SIZE: usize = 320;
+pub const MAX_LIFT_EV: f32 = 1.0;
+
+pub fn model_path() -> PathBuf {
+    crate::shoot::data_dir()
+        .join("models")
+        .join(MODEL_ID)
+        .join(MODEL_FILE)
+}
+
+pub fn model_present() -> bool {
+    std::fs::metadata(model_path()).is_ok_and(|m| m.len() == MODEL_BYTES)
+}
+
+/// U-2-Net preprocessing (as rembg): resize to 320², divide by the image max, ImageNet mean/std.
+pub fn preprocess(img: &image::RgbImage) -> Vec<f32> {
+    const MEAN: [f32; 3] = [0.485, 0.456, 0.406];
+    const STD: [f32; 3] = [0.229, 0.224, 0.225];
+    let r = image::imageops::resize(
+        img,
+        SIZE as u32,
+        SIZE as u32,
+        image::imageops::FilterType::Triangle,
+    );
+    let mx = r.as_raw().iter().copied().max().unwrap_or(255).max(1) as f32;
+    let mut out = vec![0f32; 3 * SIZE * SIZE];
+    for (i, p) in r.pixels().enumerate() {
+        for c in 0..3 {
+            out[c * SIZE * SIZE + i] = (p[c] as f32 / mx - MEAN[c]) / STD[c];
+        }
+    }
+    out
+}
+
+/// What the mask says about the subject, measured on linear luminance.
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+pub struct SubjectStats {
+    /// Fraction of the frame that is subject (mask > 0.5).
+    pub coverage: f32,
+    pub subject_median: f32,
+    pub frame_median: f32,
+}
+
+/// `mask` (SIZE², 0..1) against linear luminance sampled on the same SIZE² grid.
+pub fn stats(mask: &[f32], lum: &[f32]) -> Option<SubjectStats> {
+    let mut subj: Vec<f32> = mask
+        .iter()
+        .zip(lum)
+        .filter(|(m, _)| **m > 0.5)
+        .map(|(_, l)| *l)
+        .collect();
+    let mut all: Vec<f32> = lum.to_vec();
+    if subj.len() < 50 {
+        return None;
+    }
+    subj.sort_unstable_by(f32::total_cmp);
+    all.sort_unstable_by(f32::total_cmp);
+    Some(SubjectStats {
+        coverage: subj.len() as f32 / mask.len() as f32,
+        subject_median: subj[subj.len() / 2].max(1e-5),
+        frame_median: all[all.len() / 2].max(1e-5),
+    })
+}
+
+/// EV to add to the subject: bring its median toward mid-grey, only when it is clearly darker
+/// than the frame and the subject is a plausible size. 0 = no lift.
+pub fn lift_ev(s: &SubjectStats) -> f32 {
+    let darker_by = (s.frame_median / s.subject_median).log2();
+    if !(0.01..=0.7).contains(&s.coverage) || darker_by < 0.5 {
+        return 0.0;
+    }
+    // Aim half a stop under mid-grey and cap at 1 EV: +2 EV made people look pasted on (DSC01434).
+    ((0.18 / s.subject_median).log2() - 0.5).clamp(0.0, MAX_LIFT_EV)
+}
+
+/// Soften the 320² mask so the lift blends into its surroundings (box blur, 2 passes).
+pub fn feather(mask: &[f32]) -> Vec<f32> {
+    let n = SIZE;
+    let r = 6usize; // ≈2% of the frame per pass; softer edges hide the mask
+    let pass = |src: &[f32], horizontal: bool| -> Vec<f32> {
+        let mut out = vec![0f32; n * n];
+        for a in 0..n {
+            for b in 0..n {
+                let (mut s, mut k) = (0f32, 0f32);
+                for d in b.saturating_sub(r)..=(b + r).min(n - 1) {
+                    s += if horizontal {
+                        src[a * n + d]
+                    } else {
+                        src[d * n + a]
+                    };
+                    k += 1.0;
+                }
+                if horizontal {
+                    out[a * n + b] = s / k
+                } else {
+                    out[b * n + a] = s / k
+                }
+            }
+        }
+        out
+    };
+    let m = pass(&pass(mask, true), false);
+    pass(&pass(&m, true), false)
+}
+
+/// Bilinear sample of the SIZE² mask at normalised coordinates (u, v) in 0..1.
+pub fn sample(mask: &[f32], u: f32, v: f32) -> f32 {
+    let n = SIZE as f32 - 1.0;
+    let (x, y) = ((u * n).clamp(0.0, n), (v * n).clamp(0.0, n));
+    let (x0, y0) = (x.floor() as usize, y.floor() as usize);
+    let (x1, y1) = ((x0 + 1).min(SIZE - 1), (y0 + 1).min(SIZE - 1));
+    let (fx, fy) = (x - x0 as f32, y - y0 as f32);
+    let at = |xx: usize, yy: usize| mask[yy * SIZE + xx];
+    (at(x0, y0) * (1.0 - fx) + at(x1, y0) * fx) * (1.0 - fy)
+        + (at(x0, y1) * (1.0 - fx) + at(x1, y1) * fx) * fy
+}
+
+#[cfg(feature = "clip")]
+pub struct SubjectModel {
+    session: ort::session::Session,
+}
+
+#[cfg(feature = "clip")]
+impl SubjectModel {
+    pub fn load() -> Result<Self, String> {
+        if !model_present() {
+            return Err(format!(
+                "subject model not downloaded; run `rawflow models fetch subject` ({} MB)",
+                MODEL_BYTES / 1_000_000
+            ));
+        }
+        let session = ort::session::Session::builder(crate::scene::ort_env()?)
+            .and_then(|mut b| b.commit_from_file(model_path()))
+            .map_err(|e| format!("loading subject model: {e}"))?;
+        Ok(Self { session })
+    }
+
+    /// Person mask, SIZE×SIZE, normalised to 0..1.
+    pub fn mask(&mut self, img: &image::RgbImage) -> Result<Vec<f32>, String> {
+        let input = ort::value::Tensor::from_array(([1usize, 3, SIZE, SIZE], preprocess(img)))
+            .map_err(|e| e.to_string())?;
+        let out = self
+            .session
+            .run(ort::inputs!["input.1" => input])
+            .map_err(|e| e.to_string())?;
+        let (_, m) = out[0]
+            .try_extract_tensor::<f32>()
+            .map_err(|e| e.to_string())?;
+        let (lo, hi) = m
+            .iter()
+            .fold((f32::MAX, f32::MIN), |(a, b), &x| (a.min(x), b.max(x)));
+        Ok(m.iter().map(|x| (x - lo) / (hi - lo).max(1e-8)).collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lifts_only_a_dark_subject_of_plausible_size() {
+        // Half the 320² grid is a dark subject (0.02), the rest a bright sky (0.6).
+        let n = SIZE * SIZE;
+        let mask: Vec<f32> = (0..n).map(|i| if i < n / 4 { 1.0 } else { 0.0 }).collect();
+        let lum: Vec<f32> = (0..n).map(|i| if i < n / 4 { 0.02 } else { 0.6 }).collect();
+        let s = stats(&mask, &lum).unwrap();
+        let ev = lift_ev(&s);
+        assert_eq!(ev, MAX_LIFT_EV, "very dark subject gets the capped lift");
+        // Subject already as bright as the frame → no lift.
+        let even = vec![0.3f32; n];
+        assert_eq!(lift_ev(&stats(&mask, &even).unwrap()), 0.0);
+        // Mask covering everything → not a subject.
+        assert_eq!(lift_ev(&stats(&vec![1.0; n], &lum).unwrap()), 0.0);
+        assert!(stats(&vec![0.0; n], &lum).is_none());
+    }
+
+    #[test]
+    fn feather_and_sample_stay_in_range() {
+        let n = SIZE * SIZE;
+        let mask: Vec<f32> = (0..n)
+            .map(|i| if (i % SIZE) < SIZE / 2 { 1.0 } else { 0.0 })
+            .collect();
+        let f = feather(&mask);
+        assert!(f.iter().all(|v| (0.0..=1.0).contains(v)));
+        assert!(sample(&f, 0.1, 0.5) > 0.9 && sample(&f, 0.9, 0.5) < 0.1);
+        let mid = sample(&f, 0.5, 0.5);
+        assert!(mid > 0.2 && mid < 0.8, "edge is soft: {mid}");
+    }
+}

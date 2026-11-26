@@ -128,6 +128,42 @@ Sets the preset for one or more photos (the last argument is the preset id). Pho
 - Grain is seeded from the photo's hash, so a re-export is identical.
 - `PIPELINE_VERSION` is now 2, so P1 exports show as "changed".
 
+## P3 additions
+
+### `rawflow look auto [id…] [--no-clip] [--force]`
+
+Chooses a preset, a strength and normalisation per photo from:
+- EXIF: ISO, shutter, aperture, focal length, flash, hour
+- the CLIP scene from the embedded preview
+
+It then applies `presets/rules.json` and stores a **reason**, for example *"Muted Slide 70% — crowd (90%), people in shadow lifted ~+0.8 EV · 35 mm, ISO 100"*.
+- Photos set with `look set` (manual) are skipped unless you pass `--force`.
+- `--no-clip`, or a missing model, means rules only; the reason says so.
+- Scene scores are cached in the index, so re-runs are fast.
+
+### `rawflow models status` and `rawflow models fetch clip|subject [--yes]`
+
+These download optional models after asking; `--yes` is for scripts. Each file is checked against a pinned size and BLAKE3 hash.
+
+| Name | Model | Size | Licence | Used for |
+|---|---|---|---|---|
+| `clip` | Xenova/clip-vit-base-patch32, quantized vision tower | 89 MB | MIT | scene detection |
+| `subject` | U-2-Net human segmentation | 176 MB | Apache-2.0 | lifting dark people |
+
+Models are stored in `<data dir>/models/`.
+
+### `rawflow review --out page.html [--size 1024] [--jobs 3]`
+
+Writes a local, offline page with every photo's current look, its reason and a ✓/✗ toggle. It shows a live "% accepted" counter, and "Copy result" copies the rejected ids. The images go to `page_files/`.
+
+### New edit keys
+
+| Key | Values |
+|---|---|
+| `subject_lift` | EV 0–1.5 added to people. look auto sets it; 0 turns it off. |
+
+`look auto` also stores the exposure target and `auto_wb` (`off`/`assist`/`full`) per photo.
+
 ## Not done yet
 
 `cull`, `look auto`, `backup` and `free-card` come in later phases.

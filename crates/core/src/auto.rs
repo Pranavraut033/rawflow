@@ -118,6 +118,10 @@ pub struct Modifier {
     pub exposure_target_ev: f64,
     #[serde(default)]
     pub auto_wb: Option<AutoWb>,
+    /// Check for people darker than the frame and lift them (needs the subject model).
+    #[serde(default)]
+    pub subject_lift: bool,
+    #[serde(default)]
     pub why: String,
 }
 
@@ -201,6 +205,8 @@ pub struct Decision {
     pub scene: String,
     pub scene_p: Option<f32>,
     pub reason: String,
+    /// A modifier asked for the subject check; the caller runs it (it needs the model + preview).
+    pub wants_subject: bool,
 }
 
 /// Apply rules. `scores` is None when CLIP is unavailable (rules-only, said in the reason).
@@ -229,6 +235,7 @@ pub fn decide(
         Some((_, p)) => format!("{} ({:.0}%)", rule.why, p * 100.0),
         None => rule.why.replace("{scene}", "no clear scene"),
     }];
+    let mut wants_subject = false;
     for m in rules
         .modifiers
         .iter()
@@ -237,7 +244,10 @@ pub fn decide(
         strength *= m.strength_scale;
         target += m.exposure_target_ev;
         wb = m.auto_wb.or(wb);
-        whys.push(m.why.clone());
+        wants_subject |= m.subject_lift;
+        if !m.why.is_empty() {
+            whys.push(m.why.clone());
+        }
     }
     if scores.is_none() {
         whys.push("scene detection off (rules only)".into());
@@ -271,7 +281,9 @@ pub fn decide(
         normalize: NormalizeEdit {
             exposure_target_ev: (target != 0.0).then_some(target),
             auto_wb: wb,
+            subject_lift: None,
         },
+        wants_subject,
         scene,
         scene_p: picked.map(|p| p.1),
         reason,

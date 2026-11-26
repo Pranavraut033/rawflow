@@ -10,3 +10,4 @@ pub mod presets;
 pub mod render;
 pub mod scene;
 pub mod shoot;
+pub mod subject;

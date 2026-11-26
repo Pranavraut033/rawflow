@@ -92,6 +92,9 @@ pub struct NormalizeEdit {
     /// Overrides the preset's `auto_wb`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_wb: Option<AutoWb>,
+    /// EV added to people found by the subject model (look auto measures it; 0/None = off).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject_lift: Option<f64>,
 }
 
 /// White-balance help on top of as-shot: off, assist (nudge when close), full.
@@ -189,6 +192,13 @@ impl EditDoc {
                 .map_err(|_| format!("{key}: not a number: {value}"))
         };
         match key {
+            "subject_lift" => {
+                let v = num()?;
+                check(key, v, 0.0, 1.5)?;
+                self.normalize
+                    .get_or_insert_with(Default::default)
+                    .subject_lift = Some(v);
+            }
             "strength" => {
                 let v = num()?;
                 check(key, v, 0.0, 1.5)?;
@@ -448,6 +458,8 @@ pub struct Params {
     pub geometry: Geometry,
     /// Per-channel auto-WB gains measured on the photo (None = as shot). Set by `render`.
     pub wb_auto: Option<[f32; 3]>,
+    /// EV added inside the person mask (0 = off).
+    pub subject_lift: f32,
 }
 
 fn flat(b: &Basic) -> Params {
@@ -517,6 +529,11 @@ pub fn resolve(preset: &Preset, edit: &EditDoc) -> Params {
             .as_ref()
             .and_then(|n| n.auto_wb)
             .unwrap_or(preset.normalize.auto_wb),
+        subject_lift: edit
+            .normalize
+            .as_ref()
+            .and_then(|n| n.subject_lift)
+            .unwrap_or(0.0) as f32,
         exposure_ev: a.exposure_ev * s + b.exposure_ev,
         temp: a.temp * s + b.temp,
         tint: a.tint * s + b.tint,

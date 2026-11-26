@@ -18,6 +18,7 @@
   ],
   "modifiers": [
     { "if": { "iso_min": 3200 }, "strength_scale": 0.8, "why": "softer look at high ISO" },
-    { "if": { "flash": true }, "auto_wb": "off", "why": "flash, white balance as shot" }
+    { "if": { "flash": true }, "auto_wb": "off", "why": "flash, white balance as shot" },
+    { "if": { "scene": ["people", "crowd", "street", "kite", "none"] }, "subject_lift": true }
   ]
 }

@@ -131,18 +131,7 @@ impl SceneModel {
                 MODEL_BYTES / 1_000_000
             ));
         }
-        // ONNX Runtime allows one environment per process.
-        static ENV: std::sync::OnceLock<Result<ort::environment::Environment, String>> =
-            std::sync::OnceLock::new();
-        let env = ENV
-            .get_or_init(|| {
-                ort::init()
-                    .with_name("rawflow")
-                    .build()
-                    .map_err(|e| e.to_string())
-            })
-            .as_ref()
-            .map_err(|e| format!("ONNX Runtime: {e}"))?;
+        let env = ort_env()?;
         let session = ort::session::Session::builder(env)
             .and_then(|mut b| b.commit_from_file(model_path()))
             .map_err(|e| format!("loading scene model: {e}"))?;
@@ -167,18 +156,44 @@ impl SceneModel {
     }
 }
 
-/// Download the pinned model to `model_path()`, verifying size and BLAKE3 before it is used.
+/// The one ONNX Runtime environment this process may have (scene + subject models share it).
+#[cfg(feature = "clip")]
+pub(crate) fn ort_env() -> Result<&'static ort::environment::Environment, String> {
+    static ENV: std::sync::OnceLock<Result<ort::environment::Environment, String>> =
+        std::sync::OnceLock::new();
+    ENV.get_or_init(|| {
+        ort::init()
+            .with_name("rawflow")
+            .build()
+            .map_err(|e| e.to_string())
+    })
+    .as_ref()
+    .map_err(|e| format!("ONNX Runtime: {e}"))
+}
+
+/// Download the pinned scene model, verifying size and BLAKE3 before it is used.
 #[cfg(feature = "clip")]
 pub fn fetch() -> Result<PathBuf, String> {
+    fetch_model(MODEL_URL, MODEL_BYTES, MODEL_BLAKE3, &model_path())
+}
+
+/// Download `url` to `dst` via a temp file; keep it only if size and BLAKE3 match.
+#[cfg(feature = "clip")]
+pub fn fetch_model(
+    url: &str,
+    bytes: u64,
+    blake3_hex: &str,
+    dst: &std::path::Path,
+) -> Result<PathBuf, String> {
     use std::io::{Read, Write};
-    let dst = model_path();
-    if model_present() && crate::shoot::hash_file(&dst).map_err(|e| e.to_string())? == MODEL_BLAKE3
+    if std::fs::metadata(dst).is_ok_and(|m| m.len() == bytes)
+        && crate::shoot::hash_file(dst).map_err(|e| e.to_string())? == blake3_hex
     {
-        return Ok(dst);
+        return Ok(dst.to_path_buf());
     }
     std::fs::create_dir_all(dst.parent().unwrap()).map_err(|e| e.to_string())?;
     let tmp = dst.with_extension("part");
-    let resp = ureq::get(MODEL_URL)
+    let resp = ureq::get(url)
         .call()
         .map_err(|e| format!("download failed: {e}"))?;
     let mut r = resp.into_body().into_reader();
@@ -195,12 +210,12 @@ pub fn fetch() -> Result<PathBuf, String> {
         n += k as u64;
     }
     drop(w);
-    if n != MODEL_BYTES || h.finalize().to_hex().as_str() != MODEL_BLAKE3 {
+    if n != bytes || h.finalize().to_hex().as_str() != blake3_hex {
         let _ = std::fs::remove_file(&tmp);
         return Err(format!("downloaded model failed verification ({n} bytes)"));
     }
-    std::fs::rename(&tmp, &dst).map_err(|e| e.to_string())?;
-    Ok(dst)
+    std::fs::rename(&tmp, dst).map_err(|e| e.to_string())?;
+    Ok(dst.to_path_buf())
 }
 
 #[cfg(test)]
