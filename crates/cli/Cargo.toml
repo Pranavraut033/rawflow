@@ -1,0 +1,12 @@
+[package]
+name = "rawflow-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "rawflow"
+path = "src/main.rs"
+
+[dependencies]
+rawflow-core = { path = "../core" }

@@ -1,0 +1,17 @@
+# Throwaway P0 spikes. Not a workspace member, so nothing here leaks into core.
+[package]
+name = "rawflow-spikes"
+version = "0.0.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+
+[workspace]
+
+[dependencies]
+rawler = "0.8"
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+libc = "0.2"
+
+[profile.release]
+debug = false

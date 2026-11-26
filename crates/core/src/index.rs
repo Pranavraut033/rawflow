@@ -1,0 +1,232 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Per-shoot SQLite index: photos, edits and export state.
+//!
+//! Export state is derived from two hashes per photo:
+//! `edit_hash` (what the photo should look like now) and `exported_hash`
+//! (what it looked like when last exported).
+//! Left = never exported; Changed = exported but hashes differ; Exported = equal.
+
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::Serialize;
+use std::path::Path;
+
+/// Bump when pipeline output changes, so every photo becomes "changed".
+pub const PIPELINE_VERSION: u32 = 1;
+pub const DEFAULT_PRESET: &str = "true-natural@1";
+
+pub struct Index {
+    db: Connection,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Photo {
+    pub id: String,
+    pub src_path: String,
+    pub cache_path: String,
+    pub size: u64,
+    pub blake3: String,
+    pub preset: String,
+    pub edit_json: String,
+    pub edit_hash: String,
+    pub exported_hash: Option<String>,
+    pub export_path: Option<String>,
+}
+
+#[derive(Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Counts {
+    pub total: u64,
+    pub exported: u64,
+    pub left: u64,
+    pub changed: u64,
+}
+
+pub fn edit_hash(preset: &str, edit_json: &str) -> String {
+    let mut h = blake3::Hasher::new();
+    h.update(preset.as_bytes());
+    h.update(&[0]);
+    h.update(edit_json.as_bytes());
+    h.update(&[0]);
+    h.update(&PIPELINE_VERSION.to_le_bytes());
+    h.finalize().to_hex().to_string()
+}
+
+impl Index {
+    pub fn open(path: &Path) -> rusqlite::Result<Self> {
+        Self::init(Connection::open(path)?)
+    }
+
+    pub fn open_in_memory() -> rusqlite::Result<Self> {
+        Self::init(Connection::open_in_memory()?)
+    }
+
+    fn init(db: Connection) -> rusqlite::Result<Self> {
+        db.execute_batch(
+            "PRAGMA journal_mode=WAL;
+             CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             INSERT OR IGNORE INTO meta VALUES('schema_version','1');
+             CREATE TABLE IF NOT EXISTS photos(
+               id TEXT PRIMARY KEY, src_path TEXT NOT NULL, cache_path TEXT NOT NULL,
+               size INTEGER NOT NULL, blake3 TEXT NOT NULL,
+               preset TEXT NOT NULL, edit_json TEXT NOT NULL, edit_hash TEXT NOT NULL,
+               exported_hash TEXT, exported_at TEXT, export_path TEXT);",
+        )?;
+        Ok(Self { db })
+    }
+
+    /// Insert a newly imported photo. Returns false if the id already exists (idempotent re-import).
+    pub fn add_photo(
+        &self,
+        id: &str,
+        src: &str,
+        cache: &str,
+        size: u64,
+        hash: &str,
+    ) -> rusqlite::Result<bool> {
+        let n = self.db.execute(
+            "INSERT OR IGNORE INTO photos(id,src_path,cache_path,size,blake3,preset,edit_json,edit_hash)
+             VALUES(?1,?2,?3,?4,?5,?6,'{}',?7)",
+            params![id, src, cache, size, hash, DEFAULT_PRESET, edit_hash(DEFAULT_PRESET, "{}")],
+        )?;
+        Ok(n == 1)
+    }
+
+    pub fn get(&self, id: &str) -> rusqlite::Result<Option<Photo>> {
+        self.db
+            .query_row(&format!("{SELECT} WHERE id=?1"), [id], row_to_photo)
+            .optional()
+    }
+
+    /// Replace a photo's edit (canonical JSON from the caller). Returns false if no such photo.
+    pub fn set_edit(&self, id: &str, edit_json: &str) -> rusqlite::Result<bool> {
+        let Some(p) = self.get(id)? else {
+            return Ok(false);
+        };
+        self.db.execute(
+            "UPDATE photos SET edit_json=?2, edit_hash=?3 WHERE id=?1",
+            params![id, edit_json, edit_hash(&p.preset, edit_json)],
+        )?;
+        Ok(true)
+    }
+
+    pub fn all(&self) -> rusqlite::Result<Vec<Photo>> {
+        let mut st = self.db.prepare(&format!("{SELECT} ORDER BY id"))?;
+        let rows = st.query_map([], row_to_photo)?;
+        rows.collect()
+    }
+
+    /// Photos needing export: Left + Changed.
+    pub fn pending(&self) -> rusqlite::Result<Vec<Photo>> {
+        let mut st = self.db.prepare(&format!(
+            "{SELECT} WHERE exported_hash IS NULL OR exported_hash != edit_hash ORDER BY id"
+        ))?;
+        let rows = st.query_map([], row_to_photo)?;
+        rows.collect()
+    }
+
+    /// Record a finished export with the edit hash that was rendered.
+    pub fn mark_exported(&self, id: &str, rendered_hash: &str, out: &str) -> rusqlite::Result<()> {
+        self.db.execute(
+            "UPDATE photos SET exported_hash=?2, export_path=?3, exported_at=datetime('now') WHERE id=?1",
+            params![id, rendered_hash, out],
+        )?;
+        Ok(())
+    }
+
+    pub fn counts(&self) -> rusqlite::Result<Counts> {
+        self.db.query_row(
+            "SELECT COUNT(*),
+                    COALESCE(SUM(exported_hash = edit_hash),0),
+                    COALESCE(SUM(exported_hash IS NULL),0),
+                    COALESCE(SUM(exported_hash IS NOT NULL AND exported_hash != edit_hash),0)
+             FROM photos",
+            [],
+            |r| {
+                Ok(Counts {
+                    total: r.get(0)?,
+                    exported: r.get(1)?,
+                    left: r.get(2)?,
+                    changed: r.get(3)?,
+                })
+            },
+        )
+    }
+}
+
+const SELECT: &str = "SELECT id,src_path,cache_path,size,blake3,preset,edit_json,edit_hash,exported_hash,export_path FROM photos";
+
+fn row_to_photo(r: &rusqlite::Row) -> rusqlite::Result<Photo> {
+    Ok(Photo {
+        id: r.get(0)?,
+        src_path: r.get(1)?,
+        cache_path: r.get(2)?,
+        size: r.get(3)?,
+        blake3: r.get(4)?,
+        preset: r.get(5)?,
+        edit_json: r.get(6)?,
+        edit_hash: r.get(7)?,
+        exported_hash: r.get(8)?,
+        export_path: r.get(9)?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The P1 exit check in miniature: export all → 0 left → edit one → 1 changed → 1 to export.
+    #[test]
+    fn export_state_lifecycle() {
+        let ix = Index::open_in_memory().unwrap();
+        for i in 0..3 {
+            assert!(ix
+                .add_photo(&format!("DSC0{i}"), "src", "cache", 1, "h")
+                .unwrap());
+        }
+        assert!(
+            !ix.add_photo("DSC00", "src", "cache", 1, "h").unwrap(),
+            "re-import is a no-op"
+        );
+        assert_eq!(
+            ix.counts().unwrap(),
+            Counts {
+                total: 3,
+                exported: 0,
+                left: 3,
+                changed: 0
+            }
+        );
+
+        for p in ix.pending().unwrap() {
+            ix.mark_exported(&p.id, &p.edit_hash, "out.jpg").unwrap();
+        }
+        assert!(ix.pending().unwrap().is_empty());
+        assert_eq!(
+            ix.counts().unwrap(),
+            Counts {
+                total: 3,
+                exported: 3,
+                left: 0,
+                changed: 0
+            }
+        );
+
+        assert!(ix.set_edit("DSC01", r#"{"exposure_ev":0.3}"#).unwrap());
+        assert_eq!(
+            ix.counts().unwrap(),
+            Counts {
+                total: 3,
+                exported: 2,
+                left: 0,
+                changed: 1
+            }
+        );
+        let pending = ix.pending().unwrap();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].id, "DSC01");
+
+        // Reverting the edit makes it match the export again.
+        ix.set_edit("DSC01", "{}").unwrap();
+        assert_eq!(ix.counts().unwrap().changed, 0);
+        assert!(!ix.set_edit("nope", "{}").unwrap());
+    }
+}

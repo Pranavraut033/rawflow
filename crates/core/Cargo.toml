@@ -1,0 +1,14 @@
+[package]
+name = "rawflow-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "rawflow_core"
+
+[dependencies]
+rusqlite = { version = "0.37", features = ["bundled"] }
+blake3 = "1.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
