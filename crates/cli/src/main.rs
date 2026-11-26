@@ -84,8 +84,8 @@ enum Cmd {
         size: u32,
         #[arg(long, default_value_t = 3)]
         jobs: usize,
-        /// Cull review instead: camera previews (full size, no render), mark the frames you'd
-        /// reject. Suggestions are hidden so they don't sway you; compare with `cull suggest`.
+        /// Cull review instead: the grid shows camera previews, mark the frames you'd reject.
+        /// Suggestions are hidden so they don't sway you; compare with `cull suggest`.
         #[arg(long)]
         cull: bool,
     },
@@ -1046,22 +1046,19 @@ fn review(
                     break;
                 };
                 let pid = p.preset.split('@').next().unwrap_or_default();
-                if cull {
-                    let r = rawflow_core::auto::read_facts(p.cache_path.as_ref()).and_then(
-                        |(_, pv)| {
-                            pv.ok_or("no embedded preview".to_string())?
-                                .to_rgb8()
-                                .save(dir.join(format!("{}.jpg", p.id)))
-                                .map_err(|e| e.to_string())
-                        },
-                    );
-                    if let Err(e) = r {
-                        failed
-                            .lock()
-                            .unwrap()
-                            .push(json!({ "id": p.id, "error": e }));
-                    }
-                    continue;
+                // Before: the camera's embedded preview (unedited, upright).
+                let rb =
+                    rawflow_core::auto::read_facts(p.cache_path.as_ref()).and_then(|(_, pv)| {
+                        pv.ok_or("no embedded preview".to_string())?
+                            .to_rgb8()
+                            .save(dir.join(format!("{}_before.jpg", p.id)))
+                            .map_err(|e| e.to_string())
+                    });
+                if let Err(e) = rb {
+                    failed
+                        .lock()
+                        .unwrap()
+                        .push(json!({ "id": p.id, "error": e }));
                 }
                 let r = EditDoc::from_json(&p.edit_json).and_then(|e| {
                     let look = looks.get(pid).ok_or(format!("preset {pid} not found"))?;
@@ -1096,7 +1093,7 @@ fn review(
             _ => "single frame".into(),
         };
         cards += &format!(
-            "<figure data-id=\"{id}\"><a href=\"{dir}/{id}.jpg\" target=\"_blank\"><img loading=\"lazy\" src=\"{dir}/{id}.jpg\" alt=\"{id}\"></a><figcaption><b>{id}</b> · <span>{group}</span></figcaption>\
+            "<figure data-id=\"{id}\" data-before=\"{dir}/{id}_before.jpg\" data-after=\"{dir}/{id}.jpg\"><img loading=\"lazy\" src=\"{dir}/{id}_before.jpg\" alt=\"{id}\"><figcaption><b>{id}</b> · <span>{group}</span></figcaption>\
              <div class=\"v\"><button class=\"ok on\" aria-pressed=\"true\">✓ Keep</button><button class=\"no\" aria-pressed=\"false\">✗ Reject (soft, blink)</button></div></figure>\n",
             id = html_escape(&p.id),
             dir = html_escape(&dir_name),
@@ -1106,7 +1103,7 @@ fn review(
     for p in photos.iter().filter(|_| !cull) {
         let preset = p.preset.split('@').next().unwrap_or_default();
         cards += &format!(
-            "<figure data-id=\"{id}\"><img loading=\"lazy\" src=\"{dir}/{id}.jpg\" alt=\"{id}\"><figcaption><b>{id}</b> · {preset}<br><span>{reason}</span></figcaption>\
+            "<figure data-id=\"{id}\" data-before=\"{dir}/{id}_before.jpg\" data-after=\"{dir}/{id}.jpg\"><img loading=\"lazy\" src=\"{dir}/{id}.jpg\" alt=\"{id}\"><figcaption><b>{id}</b> · {preset}<br><span>{reason}</span></figcaption>\
              <div class=\"v\"><button class=\"ok on\" aria-pressed=\"true\">✓ Good as is</button><button class=\"no\" aria-pressed=\"false\">✗ Needs a fix</button></div></figure>\n",
             id = html_escape(&p.id),
             dir = html_escape(&dir_name),
@@ -1117,7 +1114,7 @@ fn review(
     let (title, hint) = if cull {
         (
             format!("{name}-cull"),
-            "Mark ✗ on every frame you'd delete for being soft, out of focus or blinking. Click a photo to see it full size.",
+            "Mark ✗ on every frame you'd delete for being soft, out of focus or blinking. Click a photo (or Gallery view) for a large view with a before/after slider.",
         )
     } else {
         (

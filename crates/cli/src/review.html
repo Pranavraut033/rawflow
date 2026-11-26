@@ -18,17 +18,42 @@ figcaption{padding:8px} figcaption span{color:#bbb}
 button{flex:1;min-height:44px;border-radius:6px;border:1px solid #555;background:#333;color:#eee;font:inherit;cursor:pointer}
 .ok.on{background:#2e6b3a;border-color:#4caf50}
 .no.on{background:#7a2a26;border-color:#e5534b}
+figure img{cursor:zoom-in}
+#view{position:fixed;inset:0;background:#111;z-index:10;display:flex;flex-direction:column}
+#view[hidden]{display:none}
+.stage{position:relative;flex:1;min-height:0;user-select:none;touch-action:none}
+.stage img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:none;cursor:ew-resize}
+#va{clip-path:inset(0 0 0 50%)}
+#line{position:absolute;top:0;bottom:0;width:2px;background:#fff;left:50%;pointer-events:none;box-shadow:0 0 4px #000}
+.tag{position:absolute;top:10px;padding:3px 8px;background:#000a;border-radius:4px;font-size:13px;pointer-events:none}
+#tb{left:10px} #ta{right:10px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 12px;background:#1d1d1d}
+.bar button{flex:0 0 auto;padding:0 14px}
+#vcap{flex:1;min-width:160px} #vcap span{color:#bbb}
+#strip{display:flex;gap:4px;overflow-x:auto;padding:6px 12px;background:#1d1d1d;scrollbar-width:thin}
+#strip img{height:64px;width:auto;flex:0 0 auto;border:2px solid transparent;border-radius:3px;cursor:pointer;opacity:.75}
+#strip img.cur{border-color:#fff;opacity:1} #strip img.bad{border-color:#e5534b}
 </style>
 </head>
 <body>
 <header>
 <span id="pct" aria-live="polite"></span>
 <span>{{HINT}} Everything stays on this computer.</span>
+<button id="gallery" style="flex:0 0 auto;padding:0 14px">Gallery view</button>
 <button id="copy" style="flex:0 0 auto;padding:0 14px">Copy result</button>
 </header>
 <main>
 {{CARDS}}
 </main>
+<div id="view" hidden role="dialog" aria-label="Gallery">
+<div class="stage" id="stage"><img id="vb" alt=""><img id="va" alt=""><div id="line"></div>
+<span class="tag" id="tb">Before · camera</span><span class="tag" id="ta">After · rawflow</span></div>
+<div class="bar"><button id="prev" aria-label="Previous">← Prev</button>
+<span id="vcap"></span>
+<button id="vok" class="ok">✓ Keep (K)</button><button id="vno" class="no">✗ Reject (X)</button>
+<button id="next" aria-label="Next">Next →</button><button id="close">Close (Esc)</button></div>
+<div id="strip"></div>
+</div>
 <script>
 const key = 'rawflow-review-{{SHOOT}}';
 let st = {};
@@ -52,6 +77,65 @@ figs.forEach(f => {
   o.onclick = () => { delete st[f.dataset.id]; paint(); };
   n.onclick = () => { st[f.dataset.id] = 1; paint(); };
 });
+// Gallery: one photo at a time, drag (or ←/→ with Shift) the line to compare before/after.
+const $ = id => document.getElementById(id);
+let cur = 0, split = 50;
+const strip = $('strip');
+figs.forEach((f, i) => {
+  const t = document.createElement('img');
+  t.loading = 'lazy'; t.src = f.querySelector('img').src; t.alt = f.dataset.id;
+  t.onclick = () => show(i);
+  strip.appendChild(t);
+  f.querySelector('img').onclick = () => show(i);
+});
+function setSplit(v) {
+  split = Math.max(0, Math.min(100, v));
+  $('va').style.clipPath = `inset(0 0 0 ${split}%)`;
+  $('line').style.left = split + '%';
+}
+function show(i) {
+  cur = (i + figs.length) % figs.length;
+  const f = figs[cur], two = !!f.dataset.after;
+  $('vb').src = f.dataset.before || f.querySelector('img').src;
+  $('va').src = f.dataset.after || '';
+  ['va', 'line', 'tb', 'ta'].forEach(id => $(id).hidden = !two);
+  $('vcap').innerHTML = f.querySelector('figcaption').innerHTML;
+  $('view').hidden = false;
+  [...strip.children].forEach((t, k) => t.classList.toggle('cur', k === cur));
+  strip.children[cur].scrollIntoView({ block: 'nearest', inline: 'center' });
+  paintView();
+}
+function paintView() {
+  const b = !!st[figs[cur].dataset.id];
+  $('vok').classList.toggle('on', !b); $('vno').classList.toggle('on', b);
+  [...strip.children].forEach((t, k) => t.classList.toggle('bad', !!st[figs[k].dataset.id]));
+}
+function mark(bad) {
+  const id = figs[cur].dataset.id;
+  if (bad) st[id] = 1; else delete st[id];
+  paint(); paintView();
+}
+const stage = $('stage');
+function drag(e) { const r = stage.getBoundingClientRect(); setSplit(100 * (e.clientX - r.left) / r.width); }
+stage.onpointerdown = e => { stage.setPointerCapture(e.pointerId); drag(e); };
+stage.onpointermove = e => { if (e.buttons) drag(e); };
+$('prev').onclick = () => show(cur - 1);
+$('next').onclick = () => show(cur + 1);
+$('vok').onclick = () => mark(false);
+$('vno').onclick = () => mark(true);
+$('close').onclick = () => { $('view').hidden = true; figs[cur].scrollIntoView({ block: 'center' }); };
+$('gallery').onclick = () => show(cur);
+document.addEventListener('keydown', e => {
+  if ($('view').hidden) return;
+  if (e.key === 'Escape') $('close').onclick();
+  else if (e.key === 'ArrowLeft') e.shiftKey ? setSplit(split - 5) : show(cur - 1);
+  else if (e.key === 'ArrowRight') e.shiftKey ? setSplit(split + 5) : show(cur + 1);
+  else if (e.key === 'k' || e.key === 'K') mark(false);
+  else if (e.key === 'x' || e.key === 'X') mark(true);
+  else return;
+  e.preventDefault();
+});
+setSplit(50);
 document.getElementById('copy').onclick = () => {
   const bad = figs.filter(f => st[f.dataset.id]).map(f => f.dataset.id);
   const txt = JSON.stringify({ shoot: '{{SHOOT}}', total: figs.length, accepted: figs.length - bad.length, rejected: bad });
