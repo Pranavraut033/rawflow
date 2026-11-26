@@ -22,11 +22,14 @@ figure img{cursor:zoom-in}
 #view{position:fixed;inset:0;background:#111;z-index:10;display:flex;flex-direction:column}
 #view[hidden]{display:none}
 .stage{position:relative;flex:1;min-height:0;user-select:none;touch-action:none}
-.stage img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:none;cursor:ew-resize}
-#va{clip-path:inset(0 0 0 50%)}
-#line{position:absolute;top:0;bottom:0;width:2px;background:#fff;left:50%;pointer-events:none;box-shadow:0 0 4px #000}
-.tag{position:absolute;top:10px;padding:3px 8px;background:#000a;border-radius:4px;font-size:13px;pointer-events:none}
-#tb{left:10px} #ta{right:10px}
+.stage{cursor:ew-resize}
+.layer{position:absolute;inset:0;pointer-events:none}
+.layer img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:none;-webkit-user-drag:none;user-select:none}
+#la{clip-path:inset(0 50% 0 0)}
+#line{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:#fff;left:50%;pointer-events:none;box-shadow:0 0 4px #000}
+#knob{position:absolute;top:50%;left:50%;width:36px;height:36px;margin:-18px 0 0 -18px;border-radius:50%;background:#fff;color:#111;display:flex;align-items:center;justify-content:center;font-size:16px;pointer-events:none;box-shadow:0 1px 6px #000a}
+.tag{position:absolute;top:10px;padding:4px 10px;background:#000b;border-radius:4px;font-size:14px;font-weight:600}
+#la .tag{left:10px} #lb .tag{right:10px}
 .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 12px;background:#1d1d1d}
 .bar button{flex:0 0 auto;padding:0 14px}
 #vcap{flex:1;min-width:160px} #vcap span{color:#bbb}
@@ -46,8 +49,10 @@ figure img{cursor:zoom-in}
 {{CARDS}}
 </main>
 <div id="view" hidden role="dialog" aria-label="Gallery">
-<div class="stage" id="stage"><img id="vb" alt=""><img id="va" alt=""><div id="line"></div>
-<span class="tag" id="tb">Before · camera</span><span class="tag" id="ta">After · rawflow</span></div>
+<div class="stage" id="stage">
+<div class="layer" id="lb"><img id="vb" alt="" draggable="false"><span class="tag">Before · camera</span></div>
+<div class="layer" id="la"><img id="va" alt="" draggable="false"><span class="tag">After · rawflow</span></div>
+<div id="line"></div><div id="knob" aria-hidden="true">⇆</div></div>
 <div class="bar"><button id="prev" aria-label="Previous">← Prev</button>
 <span id="vcap"></span>
 <button id="vok" class="ok">✓ Keep (K)</button><button id="vno" class="no">✗ Reject (X)</button>
@@ -77,7 +82,8 @@ figs.forEach(f => {
   o.onclick = () => { delete st[f.dataset.id]; paint(); };
   n.onclick = () => { st[f.dataset.id] = 1; paint(); };
 });
-// Gallery: one photo at a time, drag (or ←/→ with Shift) the line to compare before/after.
+// Gallery: one photo at a time. After (rawflow) is left of the line, before (camera) right:
+// slide right to reveal more of the edit. Drag anywhere, or Shift+←/→.
 const $ = id => document.getElementById(id);
 let cur = 0, split = 50;
 const strip = $('strip');
@@ -90,15 +96,16 @@ figs.forEach((f, i) => {
 });
 function setSplit(v) {
   split = Math.max(0, Math.min(100, v));
-  $('va').style.clipPath = `inset(0 0 0 ${split}%)`;
-  $('line').style.left = split + '%';
+  $('la').style.clipPath = `inset(0 ${100 - split}% 0 0)`;
+  $('line').style.left = $('knob').style.left = split + '%';
 }
 function show(i) {
   cur = (i + figs.length) % figs.length;
   const f = figs[cur], two = !!f.dataset.after;
   $('vb').src = f.dataset.before || f.querySelector('img').src;
   $('va').src = f.dataset.after || '';
-  ['va', 'line', 'tb', 'ta'].forEach(id => $(id).hidden = !two);
+  ['la', 'line', 'knob'].forEach(id => $(id).hidden = !two);
+  $('lb').querySelector('.tag').hidden = !two;
   $('vcap').innerHTML = f.querySelector('figcaption').innerHTML;
   $('view').hidden = false;
   [...strip.children].forEach((t, k) => t.classList.toggle('cur', k === cur));
@@ -117,8 +124,10 @@ function mark(bad) {
 }
 const stage = $('stage');
 function drag(e) { const r = stage.getBoundingClientRect(); setSplit(100 * (e.clientX - r.left) / r.width); }
-stage.onpointerdown = e => { stage.setPointerCapture(e.pointerId); drag(e); };
-stage.onpointermove = e => { if (e.buttons) drag(e); };
+stage.ondragstart = e => e.preventDefault(); // no native image drag
+stage.onpointerdown = e => { e.preventDefault(); stage.setPointerCapture(e.pointerId); drag(e); };
+stage.onpointermove = e => { if (stage.hasPointerCapture(e.pointerId)) drag(e); };
+stage.onpointerup = e => stage.releasePointerCapture(e.pointerId);
 $('prev').onclick = () => show(cur - 1);
 $('next').onclick = () => show(cur + 1);
 $('vok').onclick = () => mark(false);
