@@ -1,0 +1,132 @@
+{
+ "schema": 1,
+ "command": "backup",
+ "ok": true,
+ "shoot": "2026-11-22",
+ "_guess": true,
+ "remote": "gdrive:",
+ "dest": "gdrive:rawflow/2026-11-22 Harbour walk",
+ "verify": "md5",
+ "photos": [
+  {
+   "id": "DSC04210",
+   "state": "verified",
+   "bytes": 23394810
+  },
+  {
+   "id": "DSC04211",
+   "state": "verified",
+   "bytes": 24753941
+  },
+  {
+   "id": "DSC04212",
+   "state": "verified",
+   "bytes": 23519263
+  },
+  {
+   "id": "DSC04213",
+   "state": "verified",
+   "bytes": 23195381
+  },
+  {
+   "id": "DSC04214",
+   "state": "verified",
+   "bytes": 25394585
+  },
+  {
+   "id": "DSC04215",
+   "state": "verified",
+   "bytes": 25986809
+  },
+  {
+   "id": "DSC04216",
+   "state": "verified",
+   "bytes": 24793452
+  },
+  {
+   "id": "DSC04217",
+   "state": "verified",
+   "bytes": 23753996
+  },
+  {
+   "id": "DSC04218",
+   "state": "verified",
+   "bytes": 24882547
+  },
+  {
+   "id": "DSC04219",
+   "state": "verified",
+   "bytes": 23637469
+  },
+  {
+   "id": "DSC04220",
+   "state": "verified",
+   "bytes": 24468754
+  },
+  {
+   "id": "DSC04221",
+   "state": "verified",
+   "bytes": 25785656
+  },
+  {
+   "id": "DSC04222",
+   "state": "verified",
+   "bytes": 25804532
+  },
+  {
+   "id": "DSC04223",
+   "state": "verified",
+   "bytes": 23915229
+  },
+  {
+   "id": "DSC04224",
+   "state": "verified",
+   "bytes": 25082500
+  },
+  {
+   "id": "DSC04225",
+   "state": "verified",
+   "bytes": 25307788
+  },
+  {
+   "id": "DSC04226",
+   "state": "verified",
+   "bytes": 23739110
+  },
+  {
+   "id": "DSC04227",
+   "state": "verified",
+   "bytes": 23017169
+  },
+  {
+   "id": "DSC04228",
+   "state": "running",
+   "bytes": 25162127
+  },
+  {
+   "id": "DSC04229",
+   "state": "running",
+   "bytes": 23434266
+  },
+  {
+   "id": "DSC04230",
+   "state": "pending",
+   "bytes": 24848123
+  },
+  {
+   "id": "DSC04231",
+   "state": "pending",
+   "bytes": 23634451
+  },
+  {
+   "id": "DSC04232",
+   "state": "pending",
+   "bytes": 25575592
+  },
+  {
+   "id": "DSC04233",
+   "state": "pending",
+   "bytes": 25047105
+  }
+ ]
+}

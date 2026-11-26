@@ -1,0 +1,229 @@
+{
+ "schema": 1,
+ "command": "status",
+ "ok": true,
+ "shoot": "2026-11-22",
+ "counts": {
+  "left": 18,
+  "changed": 2,
+  "exported": 4
+ },
+ "photos": [
+  {
+   "id": "DSC04210",
+   "state": "exported",
+   "preset": "golden-hour-boost",
+   "reason": "Golden Hour Boost 80% — sunset scene (0.44), warm light kept, 24 mm, ISO 1600",
+   "look_source": "auto",
+   "edit": null,
+   "export_path": "~/Pictures/rawflow/2026-11-22/DSC04210.jpg"
+  },
+  {
+   "id": "DSC04211",
+   "state": "exported",
+   "preset": "night-city",
+   "reason": "Night City 80% — night city scene (0.46), 16 mm, ISO 3200, softer look at high ISO",
+   "look_source": "auto",
+   "edit": null,
+   "export_path": "~/Pictures/rawflow/2026-11-22/DSC04211.jpg"
+  },
+  {
+   "id": "DSC04212",
+   "state": "exported",
+   "preset": "vivid-landscape",
+   "reason": "Vivid Landscape 56% — landscape scene (0.38), 16 mm, ISO 3200, softer look at high ISO",
+   "look_source": "auto",
+   "edit": null,
+   "export_path": "~/Pictures/rawflow/2026-11-22/DSC04212.jpg"
+  },
+  {
+   "id": "DSC04213",
+   "state": "exported",
+   "preset": "warm-negative-400",
+   "reason": "Warm Negative 400 48% — people scene (0.61), 16 mm, ISO 3200, softer look at high ISO",
+   "look_source": "auto",
+   "edit": null,
+   "export_path": "~/Pictures/rawflow/2026-11-22/DSC04213.jpg"
+  },
+  {
+   "id": "DSC04214",
+   "state": "changed",
+   "preset": "muted-slide",
+   "reason": "Muted Slide 70% — street scene (0.5), 24 mm, ISO 400",
+   "look_source": "auto",
+   "edit": null,
+   "export_path": "~/Pictures/rawflow/2026-11-22/DSC04214.jpg"
+  },
+  {
+   "id": "DSC04215",
+   "state": "changed",
+   "preset": "true-natural",
+   "reason": "True Natural 100% — indoor scene (0.44), white balance checked, 24 mm, ISO 100",
+   "look_source": "manual",
+   "edit": null,
+   "export_path": "~/Pictures/rawflow/2026-11-22/DSC04215.jpg"
+  },
+  {
+   "id": "DSC04216",
+   "state": "left",
+   "preset": "clean-bright",
+   "reason": "Clean Bright 80% — beach scene (0.38), 16 mm, ISO 3200, softer look at high ISO",
+   "look_source": "auto",
+   "edit": null,
+   "export_path": null
+  },
+  {
+   "id": "DSC04217",
+   "state": "left",
+   "preset": "cool-negative",
+   "reason": "Cool Negative 48% — forest scene (0.56), 50 mm, ISO 3200, softer look at high ISO",
+   "look_source": "auto",
+   "edit": null,
+   "export_path": null
+  },
+  {
+   "id": "DSC04218",
+   "state": "left",
+   "preset": "golden-hour-boost",
+   "reason": "Golden Hour Boost 80% — sunset scene (0.54), warm light kept, 24 mm, ISO 100",
+   "look_source": "auto",
+   "edit": null,
+   "export_path": null
+  },
+  {
+   "id": "DSC04219",
+   "state": "left",
+   "preset": "night-city",
+   "reason": "Night City 100% — night city scene (0.43), 16 mm, ISO 100",
+   "look_source": "auto",
+   "edit": null,
+   "export_path": null
+  },
+  {
+   "id": "DSC04220",
+   "state": "left",
+   "preset": "vivid-landscape",
+   "reason": "Vivid Landscape 70% — landscape scene (0.6), 50 mm, ISO 100",
+   "look_source": "auto",
+   "edit": null,
+   "export_path": null
+  },
+  {
+   "id": "DSC04221",
+   "state": "left",
+   "preset": "warm-negative-400",
+   "reason": "Warm Negative 400 60% — people scene (0.51), 50 mm, ISO 100",
+   "look_source": "auto",
+   "edit": null,
+   "export_path": null
+  },
+  {
+   "id": "DSC04222",
+   "state": "left",
+   "preset": "muted-slide",
+   "reason": "Muted Slide 56% — street scene (0.38), 35 mm, ISO 3200, softer look at high ISO",
+   "look_source": "auto",
+   "edit": null,
+   "export_path": null
+  },
+  {
+   "id": "DSC04223",
+   "state": "left",
+   "preset": "true-natural",
+   "reason": "True Natural 100% — indoor scene (0.45), white balance checked, 50 mm, ISO 400",
+   "look_source": "auto",
+   "edit": null,
+   "export_path": null
+  },
+  {
+   "id": "DSC04224",
+   "state": "left",
+   "preset": "clean-bright",
+   "reason": "Clean Bright 100% — beach scene (0.56), 24 mm, ISO 200",
+   "look_source": "auto",
+   "edit": null,
+   "export_path": null
+  },
+  {
+   "id": "DSC04225",
+   "state": "left",
+   "preset": "cool-negative",
+   "reason": "Cool Negative 60% — forest scene (0.38), 50 mm, ISO 1600",
+   "look_source": "auto",
+   "edit": null,
+   "export_path": null
+  },
+  {
+   "id": "DSC04226",
+   "state": "left",
+   "preset": "golden-hour-boost",
+   "reason": "Golden Hour Boost 80% — sunset scene (0.43), warm light kept, 50 mm, ISO 400",
+   "look_source": "auto",
+   "edit": null,
+   "export_path": null
+  },
+  {
+   "id": "DSC04227",
+   "state": "left",
+   "preset": "night-city",
+   "reason": "Night City 100% — night city scene (0.4), 24 mm, ISO 100",
+   "look_source": "auto",
+   "edit": null,
+   "export_path": null
+  },
+  {
+   "id": "DSC04228",
+   "state": "left",
+   "preset": "vivid-landscape",
+   "reason": "Vivid Landscape 56% — landscape scene (0.4), 35 mm, ISO 3200, softer look at high ISO",
+   "look_source": "auto",
+   "edit": null,
+   "export_path": null
+  },
+  {
+   "id": "DSC04229",
+   "state": "left",
+   "preset": "warm-negative-400",
+   "reason": "Warm Negative 400 60% — people scene (0.61), 16 mm, ISO 1600",
+   "look_source": "auto",
+   "edit": null,
+   "export_path": null
+  },
+  {
+   "id": "DSC04230",
+   "state": "left",
+   "preset": "muted-slide",
+   "reason": "Muted Slide 70% — street scene (0.49), 50 mm, ISO 100",
+   "look_source": "auto",
+   "edit": null,
+   "export_path": null
+  },
+  {
+   "id": "DSC04231",
+   "state": "left",
+   "preset": "true-natural",
+   "reason": "True Natural 80% — indoor scene (0.4), white balance checked, 35 mm, ISO 3200, softer look at high ISO",
+   "look_source": "auto",
+   "edit": null,
+   "export_path": null
+  },
+  {
+   "id": "DSC04232",
+   "state": "left",
+   "preset": "clean-bright",
+   "reason": "Clean Bright 80% — beach scene (0.5), 35 mm, ISO 3200, softer look at high ISO",
+   "look_source": "auto",
+   "edit": null,
+   "export_path": null
+  },
+  {
+   "id": "DSC04233",
+   "state": "left",
+   "preset": "cool-negative",
+   "reason": "Cool Negative 60% — forest scene (0.46), 35 mm, ISO 400",
+   "look_source": "auto",
+   "edit": null,
+   "export_path": null
+  }
+ ]
+}

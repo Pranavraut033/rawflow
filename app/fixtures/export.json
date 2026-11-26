@@ -1,0 +1,26 @@
+{
+ "schema": 1,
+ "command": "export",
+ "ok": false,
+ "shoot": "2026-11-22",
+ "out": "~/Pictures/rawflow/2026-11-22",
+ "jobs": 3,
+ "pending": 20,
+ "exported": 18,
+ "failed": [
+  {
+   "id": "DSC04221",
+   "error": "decode: truncated file"
+  },
+  {
+   "id": "DSC04227",
+   "error": "disk full"
+  }
+ ],
+ "seconds": 96.0,
+ "counts": {
+  "left": 18,
+  "changed": 2,
+  "exported": 4
+ }
+}

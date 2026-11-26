@@ -1,0 +1,18 @@
+{
+ "schema": 1,
+ "command": "import",
+ "ok": true,
+ "shoot": "2026-11-22",
+ "source": "/Volumes/Untitled/DCIM",
+ "card": "SONY A6100",
+ "cache_dir": "~/Library/Caches/rawflow/2026-11-22",
+ "photos_found": 24,
+ "imported": 24,
+ "already_imported": 0,
+ "jpeg_pairs": 6,
+ "videos": 2,
+ "video_bytes": 412000000,
+ "bytes_copied": 598000000,
+ "conflicts": [],
+ "seconds": 41.2
+}

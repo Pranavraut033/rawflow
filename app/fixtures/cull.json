@@ -1,0 +1,221 @@
+{
+ "schema": 1,
+ "command": "cull",
+ "ok": true,
+ "shoot": "2026-11-22",
+ "_guess": true,
+ "photos": [
+  {
+   "id": "DSC04210",
+   "decision": "kept",
+   "suggest": null,
+   "why": null,
+   "sharpness": 0.88,
+   "faces": []
+  },
+  {
+   "id": "DSC04211",
+   "decision": "kept",
+   "suggest": null,
+   "why": null,
+   "sharpness": 0.58,
+   "faces": []
+  },
+  {
+   "id": "DSC04212",
+   "decision": "kept",
+   "suggest": null,
+   "why": null,
+   "sharpness": 0.88,
+   "faces": []
+  },
+  {
+   "id": "DSC04213",
+   "decision": null,
+   "suggest": "reject",
+   "why": "blurry",
+   "sharpness": 0.2,
+   "faces": [
+    {
+     "eyes_open": true
+    }
+   ]
+  },
+  {
+   "id": "DSC04214",
+   "decision": "kept",
+   "suggest": null,
+   "why": null,
+   "sharpness": 0.77,
+   "faces": []
+  },
+  {
+   "id": "DSC04215",
+   "decision": "kept",
+   "suggest": null,
+   "why": null,
+   "sharpness": 0.59,
+   "faces": []
+  },
+  {
+   "id": "DSC04216",
+   "decision": "kept",
+   "suggest": null,
+   "why": null,
+   "sharpness": 0.82,
+   "faces": []
+  },
+  {
+   "id": "DSC04217",
+   "decision": null,
+   "suggest": "reject",
+   "why": "eyes closed",
+   "sharpness": 0.67,
+   "faces": [
+    {
+     "eyes_open": false
+    }
+   ]
+  },
+  {
+   "id": "DSC04218",
+   "decision": null,
+   "suggest": null,
+   "why": null,
+   "sharpness": 0.9,
+   "faces": []
+  },
+  {
+   "id": "DSC04219",
+   "decision": null,
+   "suggest": "reject",
+   "why": "blurry",
+   "sharpness": 0.16,
+   "faces": []
+  },
+  {
+   "id": "DSC04220",
+   "decision": null,
+   "suggest": null,
+   "why": null,
+   "sharpness": 0.69,
+   "faces": []
+  },
+  {
+   "id": "DSC04221",
+   "decision": "rejected",
+   "suggest": null,
+   "why": null,
+   "sharpness": 0.74,
+   "faces": [
+    {
+     "eyes_open": true
+    }
+   ]
+  },
+  {
+   "id": "DSC04222",
+   "decision": null,
+   "suggest": null,
+   "why": null,
+   "sharpness": 0.84,
+   "faces": []
+  },
+  {
+   "id": "DSC04223",
+   "decision": null,
+   "suggest": null,
+   "why": null,
+   "sharpness": 0.75,
+   "faces": []
+  },
+  {
+   "id": "DSC04224",
+   "decision": null,
+   "suggest": "reject",
+   "why": "blurry",
+   "sharpness": 0.19,
+   "faces": []
+  },
+  {
+   "id": "DSC04225",
+   "decision": null,
+   "suggest": null,
+   "why": null,
+   "sharpness": 0.88,
+   "faces": []
+  },
+  {
+   "id": "DSC04226",
+   "decision": null,
+   "suggest": null,
+   "why": null,
+   "sharpness": 0.61,
+   "faces": []
+  },
+  {
+   "id": "DSC04227",
+   "decision": null,
+   "suggest": null,
+   "why": null,
+   "sharpness": 0.66,
+   "faces": []
+  },
+  {
+   "id": "DSC04228",
+   "decision": null,
+   "suggest": "reject",
+   "why": "eyes closed",
+   "sharpness": 0.83,
+   "faces": [
+    {
+     "eyes_open": false
+    }
+   ]
+  },
+  {
+   "id": "DSC04229",
+   "decision": null,
+   "suggest": null,
+   "why": null,
+   "sharpness": 0.71,
+   "faces": [
+    {
+     "eyes_open": true
+    }
+   ]
+  },
+  {
+   "id": "DSC04230",
+   "decision": null,
+   "suggest": "reject",
+   "why": "blurry",
+   "sharpness": 0.2,
+   "faces": []
+  },
+  {
+   "id": "DSC04231",
+   "decision": null,
+   "suggest": null,
+   "why": null,
+   "sharpness": 0.55,
+   "faces": []
+  },
+  {
+   "id": "DSC04232",
+   "decision": null,
+   "suggest": null,
+   "why": null,
+   "sharpness": 0.9,
+   "faces": []
+  },
+  {
+   "id": "DSC04233",
+   "decision": null,
+   "suggest": null,
+   "why": null,
+   "sharpness": 0.6,
+   "faces": []
+  }
+ ]
+}

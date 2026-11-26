@@ -1,0 +1,217 @@
+{
+ "schema": 1,
+ "command": "presets list",
+ "ok": true,
+ "dir": "presets",
+ "presets": [
+  {
+   "id": "clean-bright",
+   "name": "Clean Bright",
+   "version": "1.0.0",
+   "tags": [],
+   "lut": false,
+   "by": [
+    "rawflow contributors"
+   ],
+   "license": "CC0-1.0"
+  },
+  {
+   "id": "cool-negative",
+   "name": "Cool Negative",
+   "version": "1.0.0",
+   "tags": [],
+   "lut": false,
+   "by": [
+    "rawflow contributors"
+   ],
+   "license": "CC0-1.0"
+  },
+  {
+   "id": "faded-retro",
+   "name": "Faded Retro",
+   "version": "1.0.0",
+   "tags": [],
+   "lut": false,
+   "by": [
+    "rawflow contributors"
+   ],
+   "license": "CC0-1.0"
+  },
+  {
+   "id": "film-grain-mono",
+   "name": "Film Grain Mono",
+   "version": "1.0.0",
+   "tags": [],
+   "lut": false,
+   "by": [
+    "rawflow contributors"
+   ],
+   "license": "CC0-1.0"
+  },
+  {
+   "id": "film-soft-negative",
+   "name": "Film Soft Negative",
+   "version": "1.0.0",
+   "tags": [],
+   "lut": false,
+   "by": [
+    "rawflow contributors"
+   ],
+   "license": "CC0-1.0"
+  },
+  {
+   "id": "film-vivid-slide",
+   "name": "Film Vivid Slide",
+   "version": "1.0.0",
+   "tags": [],
+   "lut": false,
+   "by": [
+    "rawflow contributors"
+   ],
+   "license": "CC0-1.0"
+  },
+  {
+   "id": "golden-hour-boost",
+   "name": "Golden Hour Boost",
+   "version": "1.0.0",
+   "tags": [],
+   "lut": false,
+   "by": [
+    "rawflow contributors"
+   ],
+   "license": "CC0-1.0"
+  },
+  {
+   "id": "mono-classic",
+   "name": "Mono Classic",
+   "version": "1.0.0",
+   "tags": [],
+   "lut": false,
+   "by": [
+    "rawflow contributors"
+   ],
+   "license": "CC0-1.0"
+  },
+  {
+   "id": "mono-hicon-street",
+   "name": "Mono Hi-Con Street",
+   "version": "1.0.0",
+   "tags": [],
+   "lut": false,
+   "by": [
+    "rawflow contributors"
+   ],
+   "license": "CC0-1.0"
+  },
+  {
+   "id": "moody-dark",
+   "name": "Moody Dark",
+   "version": "1.0.0",
+   "tags": [],
+   "lut": false,
+   "by": [
+    "rawflow contributors"
+   ],
+   "license": "CC0-1.0"
+  },
+  {
+   "id": "muted-slide",
+   "name": "Muted Slide",
+   "version": "1.0.0",
+   "tags": [],
+   "lut": false,
+   "by": [
+    "rawflow contributors"
+   ],
+   "license": "CC0-1.0"
+  },
+  {
+   "id": "neon-coast",
+   "name": "Neon Coast",
+   "version": "1.0.0",
+   "tags": [],
+   "lut": false,
+   "by": [
+    "rawflow contributors"
+   ],
+   "license": "CC0-1.0"
+  },
+  {
+   "id": "night-city",
+   "name": "Night City",
+   "version": "1.0.0",
+   "tags": [],
+   "lut": false,
+   "by": [
+    "rawflow contributors"
+   ],
+   "license": "CC0-1.0"
+  },
+  {
+   "id": "street-mono-landscape",
+   "name": "Street Mono Landscape",
+   "version": "1.0.0",
+   "tags": [],
+   "lut": false,
+   "by": [
+    "rawflow contributors"
+   ],
+   "license": "CC0-1.0"
+  },
+  {
+   "id": "street-mono-standard",
+   "name": "Street Mono Standard",
+   "version": "1.0.0",
+   "tags": [],
+   "lut": false,
+   "by": [
+    "rawflow contributors"
+   ],
+   "license": "CC0-1.0"
+  },
+  {
+   "id": "teal-amber",
+   "name": "Teal & Amber",
+   "version": "1.0.0",
+   "tags": [],
+   "lut": false,
+   "by": [
+    "rawflow contributors"
+   ],
+   "license": "CC0-1.0"
+  },
+  {
+   "id": "true-natural",
+   "name": "True Natural",
+   "version": "1.0.0",
+   "tags": [],
+   "lut": false,
+   "by": [
+    "rawflow contributors"
+   ],
+   "license": "CC0-1.0"
+  },
+  {
+   "id": "vivid-landscape",
+   "name": "Vivid Landscape",
+   "version": "1.0.0",
+   "tags": [],
+   "lut": false,
+   "by": [
+    "rawflow contributors"
+   ],
+   "license": "CC0-1.0"
+  },
+  {
+   "id": "warm-negative-400",
+   "name": "Warm Negative 400",
+   "version": "1.0.0",
+   "tags": [],
+   "lut": false,
+   "by": [
+    "rawflow contributors"
+   ],
+   "license": "CC0-1.0"
+  }
+ ]
+}

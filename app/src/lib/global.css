@@ -1,0 +1,33 @@
+/* Colours come only from --rf-* variables set by theme.ts. */
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: var(--rf-bg); color: var(--rf-text);
+  font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+button, input, select { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--rf-text); outline-offset: 2px; }
+.muted { color: var(--rf-muted); }
+.panel { background: var(--rf-surface); border: 1px solid var(--rf-line); border-radius: 8px; padding: 16px; }
+.btn {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 6px 14px; cursor: pointer;
+  border-radius: 6px; border: 1px solid var(--rf-line); background: var(--rf-surface);
+}
+.btn:disabled { cursor: not-allowed; color: var(--rf-muted); }
+.btn.primary { background: var(--rf-accent); color: var(--rf-on-accent); border-color: var(--rf-accent); font-weight: 600; }
+.btn.primary:disabled { background: var(--rf-surface); color: var(--rf-muted); border-color: var(--rf-line); }
+.btn.danger { background: var(--rf-danger-button); color: var(--rf-on-danger); border-color: var(--rf-danger-button); font-weight: 600; }
+.chip {
+  display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px;
+  background: var(--rf-bg); border: 1px solid var(--rf-line); font-size: 13px;
+}
+.chip[aria-pressed="true"] { background: var(--rf-accent); color: var(--rf-on-accent); border-color: var(--rf-accent); }
+.warning { color: var(--rf-warning); } .danger { color: var(--rf-danger); } .success { color: var(--rf-success); } .info { color: var(--rf-info); }
+.surround { background: var(--rf-photo-surround); }
+h1 { font-size: 20px; margin: 0 0 4px; font-weight: 600; }
+h2 { font-size: 15px; margin: 0 0 8px; font-weight: 600; }
+.kbd { font-size: 12px; color: var(--rf-muted); }
+.progress { height: 8px; border-radius: 4px; background: var(--rf-bg); border: 1px solid var(--rf-line); overflow: hidden; }
+.progress > div { height: 100%; background: var(--rf-accent); }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

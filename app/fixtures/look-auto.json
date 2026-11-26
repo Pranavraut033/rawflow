@@ -1,0 +1,560 @@
+{
+ "schema": 1,
+ "command": "look auto",
+ "ok": true,
+ "shoot": "2026-11-22",
+ "photos": [
+  {
+   "id": "DSC04210",
+   "preset": "golden-hour-boost",
+   "strength": 0.8,
+   "scene": "sunset",
+   "scene_p": 0.44,
+   "top": [
+    [
+     "sunset",
+     0.44
+    ],
+    [
+     "night_city",
+     0.32
+    ]
+   ],
+   "facts": {
+    "focal_mm": 24,
+    "iso": 1600,
+    "shutter": "1/250"
+   },
+   "reason": "Golden Hour Boost 80% — sunset scene (0.44), warm light kept, 24 mm, ISO 1600"
+  },
+  {
+   "id": "DSC04211",
+   "preset": "night-city",
+   "strength": 0.8,
+   "scene": "night_city",
+   "scene_p": 0.46,
+   "top": [
+    [
+     "night_city",
+     0.46
+    ],
+    [
+     "sunset",
+     0.34
+    ]
+   ],
+   "facts": {
+    "focal_mm": 16,
+    "iso": 3200,
+    "shutter": "1/125"
+   },
+   "reason": "Night City 80% — night city scene (0.46), 16 mm, ISO 3200, softer look at high ISO"
+  },
+  {
+   "id": "DSC04212",
+   "preset": "vivid-landscape",
+   "strength": 0.56,
+   "scene": "landscape",
+   "scene_p": 0.38,
+   "top": [
+    [
+     "landscape",
+     0.38
+    ],
+    [
+     "sunset",
+     0.26
+    ]
+   ],
+   "facts": {
+    "focal_mm": 16,
+    "iso": 3200,
+    "shutter": "1/15"
+   },
+   "reason": "Vivid Landscape 56% — landscape scene (0.38), 16 mm, ISO 3200, softer look at high ISO"
+  },
+  {
+   "id": "DSC04213",
+   "preset": "warm-negative-400",
+   "strength": 0.48,
+   "scene": "people",
+   "scene_p": 0.61,
+   "top": [
+    [
+     "people",
+     0.61
+    ],
+    [
+     "sunset",
+     0.49
+    ]
+   ],
+   "facts": {
+    "focal_mm": 16,
+    "iso": 3200,
+    "shutter": "1/15"
+   },
+   "reason": "Warm Negative 400 48% — people scene (0.61), 16 mm, ISO 3200, softer look at high ISO"
+  },
+  {
+   "id": "DSC04214",
+   "preset": "muted-slide",
+   "strength": 0.7,
+   "scene": "street",
+   "scene_p": 0.5,
+   "top": [
+    [
+     "street",
+     0.5
+    ],
+    [
+     "landscape",
+     0.38
+    ]
+   ],
+   "facts": {
+    "focal_mm": 24,
+    "iso": 400,
+    "shutter": "1/15"
+   },
+   "reason": "Muted Slide 70% — street scene (0.5), 24 mm, ISO 400"
+  },
+  {
+   "id": "DSC04215",
+   "preset": "true-natural",
+   "strength": 1.0,
+   "scene": "indoor",
+   "scene_p": 0.44,
+   "top": [
+    [
+     "indoor",
+     0.44
+    ],
+    [
+     "indoor",
+     0.32
+    ]
+   ],
+   "facts": {
+    "focal_mm": 24,
+    "iso": 100,
+    "shutter": "1/125"
+   },
+   "reason": "True Natural 100% — indoor scene (0.44), white balance checked, 24 mm, ISO 100"
+  },
+  {
+   "id": "DSC04216",
+   "preset": "clean-bright",
+   "strength": 0.8,
+   "scene": "beach",
+   "scene_p": 0.38,
+   "top": [
+    [
+     "beach",
+     0.38
+    ],
+    [
+     "forest",
+     0.26
+    ]
+   ],
+   "facts": {
+    "focal_mm": 16,
+    "iso": 3200,
+    "shutter": "1/125"
+   },
+   "reason": "Clean Bright 80% — beach scene (0.38), 16 mm, ISO 3200, softer look at high ISO"
+  },
+  {
+   "id": "DSC04217",
+   "preset": "cool-negative",
+   "strength": 0.48,
+   "scene": "forest",
+   "scene_p": 0.56,
+   "top": [
+    [
+     "forest",
+     0.56
+    ],
+    [
+     "indoor",
+     0.44
+    ]
+   ],
+   "facts": {
+    "focal_mm": 50,
+    "iso": 3200,
+    "shutter": "1/15"
+   },
+   "reason": "Cool Negative 48% — forest scene (0.56), 50 mm, ISO 3200, softer look at high ISO"
+  },
+  {
+   "id": "DSC04218",
+   "preset": "golden-hour-boost",
+   "strength": 0.8,
+   "scene": "sunset",
+   "scene_p": 0.54,
+   "top": [
+    [
+     "sunset",
+     0.54
+    ],
+    [
+     "forest",
+     0.42
+    ]
+   ],
+   "facts": {
+    "focal_mm": 24,
+    "iso": 100,
+    "shutter": "1/60"
+   },
+   "reason": "Golden Hour Boost 80% — sunset scene (0.54), warm light kept, 24 mm, ISO 100"
+  },
+  {
+   "id": "DSC04219",
+   "preset": "night-city",
+   "strength": 1.0,
+   "scene": "night_city",
+   "scene_p": 0.43,
+   "top": [
+    [
+     "night_city",
+     0.43
+    ],
+    [
+     "landscape",
+     0.31
+    ]
+   ],
+   "facts": {
+    "focal_mm": 16,
+    "iso": 100,
+    "shutter": "1/15"
+   },
+   "reason": "Night City 100% — night city scene (0.43), 16 mm, ISO 100"
+  },
+  {
+   "id": "DSC04220",
+   "preset": "vivid-landscape",
+   "strength": 0.7,
+   "scene": "landscape",
+   "scene_p": 0.6,
+   "top": [
+    [
+     "landscape",
+     0.6
+    ],
+    [
+     "indoor",
+     0.48
+    ]
+   ],
+   "facts": {
+    "focal_mm": 50,
+    "iso": 100,
+    "shutter": "1/250"
+   },
+   "reason": "Vivid Landscape 70% — landscape scene (0.6), 50 mm, ISO 100"
+  },
+  {
+   "id": "DSC04221",
+   "preset": "warm-negative-400",
+   "strength": 0.6,
+   "scene": "people",
+   "scene_p": 0.51,
+   "top": [
+    [
+     "people",
+     0.51
+    ],
+    [
+     "street",
+     0.39
+    ]
+   ],
+   "facts": {
+    "focal_mm": 50,
+    "iso": 100,
+    "shutter": "1/250"
+   },
+   "reason": "Warm Negative 400 60% — people scene (0.51), 50 mm, ISO 100"
+  },
+  {
+   "id": "DSC04222",
+   "preset": "muted-slide",
+   "strength": 0.56,
+   "scene": "street",
+   "scene_p": 0.38,
+   "top": [
+    [
+     "street",
+     0.38
+    ],
+    [
+     "street",
+     0.26
+    ]
+   ],
+   "facts": {
+    "focal_mm": 35,
+    "iso": 3200,
+    "shutter": "1/15"
+   },
+   "reason": "Muted Slide 56% — street scene (0.38), 35 mm, ISO 3200, softer look at high ISO"
+  },
+  {
+   "id": "DSC04223",
+   "preset": "true-natural",
+   "strength": 1.0,
+   "scene": "indoor",
+   "scene_p": 0.45,
+   "top": [
+    [
+     "indoor",
+     0.45
+    ],
+    [
+     "night_city",
+     0.33
+    ]
+   ],
+   "facts": {
+    "focal_mm": 50,
+    "iso": 400,
+    "shutter": "1/125"
+   },
+   "reason": "True Natural 100% — indoor scene (0.45), white balance checked, 50 mm, ISO 400"
+  },
+  {
+   "id": "DSC04224",
+   "preset": "clean-bright",
+   "strength": 1.0,
+   "scene": "beach",
+   "scene_p": 0.56,
+   "top": [
+    [
+     "beach",
+     0.56
+    ],
+    [
+     "beach",
+     0.44
+    ]
+   ],
+   "facts": {
+    "focal_mm": 24,
+    "iso": 200,
+    "shutter": "1/15"
+   },
+   "reason": "Clean Bright 100% — beach scene (0.56), 24 mm, ISO 200"
+  },
+  {
+   "id": "DSC04225",
+   "preset": "cool-negative",
+   "strength": 0.6,
+   "scene": "forest",
+   "scene_p": 0.38,
+   "top": [
+    [
+     "forest",
+     0.38
+    ],
+    [
+     "landscape",
+     0.26
+    ]
+   ],
+   "facts": {
+    "focal_mm": 50,
+    "iso": 1600,
+    "shutter": "1/60"
+   },
+   "reason": "Cool Negative 60% — forest scene (0.38), 50 mm, ISO 1600"
+  },
+  {
+   "id": "DSC04226",
+   "preset": "golden-hour-boost",
+   "strength": 0.8,
+   "scene": "sunset",
+   "scene_p": 0.43,
+   "top": [
+    [
+     "sunset",
+     0.43
+    ],
+    [
+     "people",
+     0.31
+    ]
+   ],
+   "facts": {
+    "focal_mm": 50,
+    "iso": 400,
+    "shutter": "1/15"
+   },
+   "reason": "Golden Hour Boost 80% — sunset scene (0.43), warm light kept, 50 mm, ISO 400"
+  },
+  {
+   "id": "DSC04227",
+   "preset": "night-city",
+   "strength": 1.0,
+   "scene": "night_city",
+   "scene_p": 0.4,
+   "top": [
+    [
+     "night_city",
+     0.4
+    ],
+    [
+     "landscape",
+     0.28
+    ]
+   ],
+   "facts": {
+    "focal_mm": 24,
+    "iso": 100,
+    "shutter": "1/15"
+   },
+   "reason": "Night City 100% — night city scene (0.4), 24 mm, ISO 100"
+  },
+  {
+   "id": "DSC04228",
+   "preset": "vivid-landscape",
+   "strength": 0.56,
+   "scene": "landscape",
+   "scene_p": 0.4,
+   "top": [
+    [
+     "landscape",
+     0.4
+    ],
+    [
+     "landscape",
+     0.28
+    ]
+   ],
+   "facts": {
+    "focal_mm": 35,
+    "iso": 3200,
+    "shutter": "1/60"
+   },
+   "reason": "Vivid Landscape 56% — landscape scene (0.4), 35 mm, ISO 3200, softer look at high ISO"
+  },
+  {
+   "id": "DSC04229",
+   "preset": "warm-negative-400",
+   "strength": 0.6,
+   "scene": "people",
+   "scene_p": 0.61,
+   "top": [
+    [
+     "people",
+     0.61
+    ],
+    [
+     "beach",
+     0.49
+    ]
+   ],
+   "facts": {
+    "focal_mm": 16,
+    "iso": 1600,
+    "shutter": "1/15"
+   },
+   "reason": "Warm Negative 400 60% — people scene (0.61), 16 mm, ISO 1600"
+  },
+  {
+   "id": "DSC04230",
+   "preset": "muted-slide",
+   "strength": 0.7,
+   "scene": "street",
+   "scene_p": 0.49,
+   "top": [
+    [
+     "street",
+     0.49
+    ],
+    [
+     "night_city",
+     0.37
+    ]
+   ],
+   "facts": {
+    "focal_mm": 50,
+    "iso": 100,
+    "shutter": "1/125"
+   },
+   "reason": "Muted Slide 70% — street scene (0.49), 50 mm, ISO 100"
+  },
+  {
+   "id": "DSC04231",
+   "preset": "true-natural",
+   "strength": 0.8,
+   "scene": "indoor",
+   "scene_p": 0.4,
+   "top": [
+    [
+     "indoor",
+     0.4
+    ],
+    [
+     "night_city",
+     0.28
+    ]
+   ],
+   "facts": {
+    "focal_mm": 35,
+    "iso": 3200,
+    "shutter": "1/250"
+   },
+   "reason": "True Natural 80% — indoor scene (0.4), white balance checked, 35 mm, ISO 3200, softer look at high ISO"
+  },
+  {
+   "id": "DSC04232",
+   "preset": "clean-bright",
+   "strength": 0.8,
+   "scene": "beach",
+   "scene_p": 0.5,
+   "top": [
+    [
+     "beach",
+     0.5
+    ],
+    [
+     "night_city",
+     0.38
+    ]
+   ],
+   "facts": {
+    "focal_mm": 35,
+    "iso": 3200,
+    "shutter": "1/250"
+   },
+   "reason": "Clean Bright 80% — beach scene (0.5), 35 mm, ISO 3200, softer look at high ISO"
+  },
+  {
+   "id": "DSC04233",
+   "preset": "cool-negative",
+   "strength": 0.6,
+   "scene": "forest",
+   "scene_p": 0.46,
+   "top": [
+    [
+     "forest",
+     0.46
+    ],
+    [
+     "forest",
+     0.34
+    ]
+   ],
+   "facts": {
+    "focal_mm": 35,
+    "iso": 400,
+    "shutter": "1/60"
+   },
+   "reason": "Cool Negative 60% — forest scene (0.46), 35 mm, ISO 400"
+  }
+ ]
+}

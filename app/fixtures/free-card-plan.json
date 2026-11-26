@@ -1,0 +1,19 @@
+{
+ "schema": 1,
+ "command": "free-card --plan",
+ "ok": true,
+ "shoot": "2026-11-22",
+ "_guess": true,
+ "plan_id": "p-7f3a91",
+ "card": "SONY A6100",
+ "files": 18,
+ "bytes": 448000000,
+ "unverified": 6,
+ "rejects": 1,
+ "only_copy_remotes": [
+  "gdrive:"
+ ],
+ "reasons": [
+  "6 photos are not hash-verified on gdrive: yet"
+ ]
+}
