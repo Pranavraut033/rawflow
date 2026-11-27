@@ -17,7 +17,7 @@ pub const MODEL_BLAKE3: &str = "71a0354b1cfafe7241c9d46b08cea3af8904818f8ac4c649
 pub const MODEL_LICENSE: &str =
     "Apache-2.0 (U-2-Net by Xuebin Qin et al.; file from the rembg project's releases)";
 pub const SIZE: usize = 320;
-pub const MAX_LIFT_EV: f32 = 1.0;
+pub const MAX_LIFT_EV: f32 = 0.6;
 /// Grid of the edge-refined mask the render uses (≈9 px per cell on a 6000 px frame).
 pub const REFINED: usize = 640;
 
@@ -132,11 +132,12 @@ pub fn stats(mask: &[f32], lum: &[f32]) -> Option<SubjectStats> {
 /// than the frame and the subject is a plausible size. 0 = no lift.
 pub fn lift_ev(s: &SubjectStats) -> f32 {
     let darker_by = (s.frame_median / s.subject_median).log2();
-    if !(0.01..=0.7).contains(&s.coverage) || darker_by < 0.5 {
+    if !(0.01..=0.7).contains(&s.coverage) || darker_by < 0.7 {
         return 0.0;
     }
-    // Aim half a stop under mid-grey and cap at 1 EV: +2 EV made people look pasted on (DSC01434).
-    ((0.18 / s.subject_median).log2() - 0.5).clamp(0.0, MAX_LIFT_EV)
+    // Aim 0.8 stop under mid-grey, cap 0.6 EV. +2 EV looked pasted on (DSC01434); in the P4
+    // review every photo still flagged "flat" sat at the old 1 EV cap (DSC01520, DSC01658).
+    ((0.18 / s.subject_median).log2() - 0.8).clamp(0.0, MAX_LIFT_EV)
 }
 
 /// Soften the 320² mask so the lift blends into its surroundings (box blur, 2 passes).

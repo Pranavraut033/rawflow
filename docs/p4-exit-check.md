@@ -198,3 +198,15 @@ The result is in `out/p4/tweak-review-result.json`: 163 of 201 changed photos ar
   - 4 "contrast" marks on photos that weren't lifted.
   - "Too dark" on street and crowd photos with Muted Slide (4).
   - Desaturated Muted Slide photos (6): that look is meant to be muted.
+
+## 8. Third look review (2026-11-27)
+
+The result is in `out/p4/tweak2-review-result.json`: 108 of 123 lifted photos are fine.
+- Still flagged: contrast 14, too bright 3, halo 1.
+- Every one of these sat at the 1 EV cap. Against the camera, their faces look pale and flat (DSC01430, DSC01520, DSC01658, DSC01497).
+
+**Fix:**
+- The lift now needs the subject to be ≥ 0.7 EV darker than the frame (was 0.5).
+- It aims 0.8 EV under mid-grey (was 0.5) and is capped at **0.6 EV** (was 1.0).
+- Lifted pixels get +15% saturation per EV of lift, because brightening alone reads as paler.
+- **Result:** 112 photos are lifted (90 at the cap). By eye, faces are closer to the camera.

@@ -158,14 +158,20 @@ pub fn develop(
     px.par_iter_mut().enumerate().for_each(|(i, c)| {
         let mut v = desaturate_highlights(c.map(|x| x.max(0.0)));
         // Subject lift: extra EV only where the (feathered) person mask is.
-        let g = match subject {
+        let lift = match subject {
             Some((mask, ev)) => {
                 let (u, y) = ((i % w) as f32 / w as f32, (i / w) as f32 / h as f32);
-                gain * (ev * crate::subject::sample(mask, u, y)).exp2()
+                ev * crate::subject::sample(mask, u, y)
             }
-            None => gain,
+            None => 0.0,
         };
+        let g = gain * lift.exp2();
         v = std::array::from_fn(|i| v[i] * g * wb[i]);
+        if lift > 0.0 {
+            // Brightening reads as paler; give lifted skin back some colour (+15% per EV).
+            let l = luma(&v);
+            v = v.map(|c| (l + (c - l) * (1.0 + 0.15 * lift)).max(0.0));
+        }
         v = tone_regions(v, p);
         v = sat_vibrance(v, p.saturation, p.vibrance);
         if hsl_on {
