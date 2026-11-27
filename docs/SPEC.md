@@ -263,7 +263,7 @@ Each phase ends with a checkable exit criterion. Measured numbers must be record
 | **P4 Cull + backup + free card (CLI)** | blur suggestions, flags; subject sharpness + blink detection + burst grouping (§3e); rclone backup to any existing remote; video count + optional move of videos; RAW+JPG pairing; verify (hash or `cryptcheck`); `free-card --plan/--apply`; rejects backup prompt as a flag. | Tests against rclone `local` and a crypt remote: free-card never deletes an unverified file; plan refuses after a change; interrupted backup resumes. |
 | **P5 Desktop app** | Tauri UI per `research/ui-ux.md` screens on top of core; guided "Connect Google Drive" (needs owner's Google OAuth client). | Owner runs full flow on a real shoot; click count recorded (target ≈ 30). |
 | **P6 Community + packaging** | CONTRIBUTING, `<name>-presets` repo with Issue form + bot + CI (validate, licence, trademark list, render thumbnails), Community tab fetching the index, `presets pack`, `.cube` import, macOS .dmg, README, licence files incl. `presets/cc-by-sa/`. | Fresh Mac installs by double-click and completes P1 flow; a test preset submitted via the Issue form appears in the app's Community tab without an app release. |
-| **P7 Trip snapshots (after v1)** | A trip = a named shoot (name, dates, place from GPS or typed) plus the §3c layout manifest. `trip list`, `trip restore <trip> <card>` (reuses `card restore`), and `trip recap <trip>` before a return visit: looks kept, camera settings that worked (ISO/shutter/lens from EXIF), top picks. Stored as files in the shoot folder on the remote; no albums or browsing (§2a). | A past trip restores to a formatted card and plays on the camera after Recover Image DB; `trip recap` on a shoot lists its kept looks, settings and top 10 picks. |
+| **P7 Trip snapshots (after v1)** | A trip = a named shoot (name, dates, place from GPS or typed) plus the §3c layout manifest. `trip list`, `trip restore <trip> <card>` (reuses `card restore`), and `trip recap <trip>` before a return visit: looks kept, camera settings that worked (ISO/shutter/lens from EXIF), top picks. Stored as files in the shoot folder on the remote; no albums or browsing (§2a). **GPS backfill:** `trip locate <trip> "<city>"` sets one place per trip (optionally one per day for multi-city trips). Source order: a photo in the trip that already has GPS (phone sync) → a typed city looked up in a bundled offline city list (no network). Written to XMP sidecars and exported JPEGs only, tagged approximate; **never edits the ARW**, so originals stay byte-identical and backup hashes stay valid. City-level coordinates only, and export can strip GPS. | A past trip restores to a formatted card and plays on the camera after Recover Image DB; after `trip locate`, exported JPEGs carry the city GPS and the ARWs' hashes are unchanged; `trip recap` on a shoot lists its kept looks, settings and top 10 picks. |
 
 ## 5a. Open questions
 
@@ -340,6 +340,7 @@ Rust workspace (`crates/core`, `crates/cli`, later `app/`), conventional commits
 | RAWmakase is MIT | Assumed (third-party blog) | Read its LICENSE file before copying anything | only if reused |
 | t3mujinpack MIT, Street Monochrome CC-BY-4.0 | Verified (research) | t3mujinpack `haldcluts/` contents still to audit | P2 bundling |
 | Pat David / RawTherapee film-sim pack licence | Unknown | Primary source or authors; else link-out | P2 bundling |
+| Offline city list for GPS backfill (e.g. GeoNames `cities15000`, believed CC-BY 4.0) | Assumed | Read the GeoNames licence page; credit it in the app's About screen | P7 |
 | Public name candidates free | Partially (quick web search + crates.io 404) | Full check before P6 | P6 |
 
 **Decisions log**
@@ -389,3 +390,4 @@ instead of working around it. Don't copy RapidRAW code.
 - 2026-11-26 — Added §2a positioning (not a gallery) and moat; no-gallery line in §4; decisions-log row.
 - 2026-11-27 — §3c: restore-to-card (layout manifest + non-photo files backed up; `card restore`).
 - 2026-11-27 — Roadmap: P7 trip snapshots (named shoot + layout manifest, restore to card, recap for a return visit).
+- 2026-11-27 — P7: GPS backfill per trip (sidecar + export only, never the ARW); GeoNames licence added as Assumed.
