@@ -1,5 +1,5 @@
 // ponytail: no commands yet. The UI reads fixtures; the `rawflow --json` sidecar comes later (see PLAN.md).
-use tauri::menu::{Menu, MenuBuilder, MenuItemBuilder, SubmenuBuilder};
+use tauri::menu::{CheckMenuItemBuilder, Menu, MenuBuilder, MenuItemBuilder, SubmenuBuilder};
 use tauri::{AppHandle, Emitter, Runtime};
 
 const STEPS: [&str; 6] = ["Import", "Cull", "Back up", "Edit", "Export", "Free SD card"];
@@ -22,7 +22,7 @@ fn menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
 
     let mut appearance = SubmenuBuilder::new(app, "Appearance");
     for (id, label) in APPEARANCES {
-        appearance = appearance.text(format!("appearance:{id}"), label);
+        appearance = appearance.item(&CheckMenuItemBuilder::with_id(format!("appearance:{id}"), label).build(app)?);
     }
     let mut view = SubmenuBuilder::new(app, "View");
     for (i, step) in STEPS.iter().enumerate() {
@@ -61,9 +61,24 @@ fn menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     }
 }
 
+/// Ticks the current appearance. The page calls this on start and on every change,
+/// so the in-app picker and the menu stay in step.
+#[tauri::command]
+fn check_appearance(app: AppHandle, id: String) {
+    let Some(menu) = app.menu() else { return };
+    for (a, _) in APPEARANCES {
+        if let Some(item) = menu.get(&format!("appearance:{a}")).and_then(|i| i.as_check_menuitem().cloned()) {
+            let _ = item.set_checked(a == id);
+        }
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // Saves window size, position and maximised state on quit; restores them on start.
+        .plugin(tauri_plugin_window_state::Builder::default().build())
+        .invoke_handler(tauri::generate_handler![check_appearance])
         .menu(menu)
         .on_menu_event(|app, e| match e.id().as_ref() {
             "quit" => app.exit(0),

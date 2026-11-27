@@ -1,5 +1,6 @@
 // Applies design/themes.json tokens as --rf-* variables (design/HANDOVER.md). No hex values live in CSS.
 import themes from '../../../design/themes.json';
+import { invoke, isTauri } from '@tauri-apps/api/core';
 
 export type Appearance = 'system' | 'light' | 'dark' | 'high-contrast';
 type Mode = 'light' | 'dark' | 'high-contrast';
@@ -30,6 +31,12 @@ export function savedAppearance(): Appearance {
 export function setAppearance(a: Appearance) {
   try { localStorage.setItem(KEY, a); } catch { /* private mode: still applies for this run */ }
   applyTheme(a);
+  checkMenu(a);
+}
+
+/** Ticks the matching View › Appearance item in the native menu. */
+export function checkMenu(a: Appearance) {
+  if (isTauri()) invoke('check_appearance', { id: a }).catch(() => {});
 }
 
 /** Re-apply when the OS switches light/dark or contrast while on "System". */

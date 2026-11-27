@@ -4,7 +4,7 @@
   import { isTauri } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import { STEPS, ui, undo } from '$lib/app.svelte';
-  import { savedAppearance, setAppearance, type Appearance } from '$lib/theme';
+  import { checkMenu, savedAppearance, setAppearance, type Appearance } from '$lib/theme';
   import { Button, EmptyState, inputCls } from '$lib/ui';
   import Icon from '$lib/Icon.svelte';
   import StepBar from '$lib/StepBar.svelte';
@@ -21,8 +21,19 @@
   onMount(load);
 
   // Native menu (src-tauri/src/lib.rs) sends its item id here. Absent in a plain browser.
+  // Release builds: no webview reload (⌘R/Ctrl+R/F5) or Back/Reload context menu.
+  // Text fields and .selectable text keep their menu for copy/paste.
+  onMount(() => {
+    if (import.meta.env.DEV || !isTauri()) return;
+    const menu = (e: MouseEvent) => { if (!(e.target as Element).closest('input, textarea, .selectable')) e.preventDefault(); };
+    const key = (e: KeyboardEvent) => { if (e.key === 'F5' || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'r')) e.preventDefault(); };
+    addEventListener('contextmenu', menu); addEventListener('keydown', key);
+    return () => { removeEventListener('contextmenu', menu); removeEventListener('keydown', key); };
+  });
+
   onMount(() => {
     if (!isTauri()) return;
+    checkMenu(appearance);
     const off = listen<string>('menu', ({ payload: id }) => {
       const [kind, arg] = id.split(':');
       if (kind === 'undo') {
