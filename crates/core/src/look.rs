@@ -192,6 +192,15 @@ impl EditDoc {
                 .map_err(|_| format!("{key}: not a number: {value}"))
         };
         match key {
+            "auto_wb" => {
+                let m = match value {
+                    "off" => AutoWb::Off,
+                    "assist" => AutoWb::Assist,
+                    "full" => AutoWb::Full,
+                    _ => return Err(format!("auto_wb: use off, assist or full, not {value}")),
+                };
+                self.normalize.get_or_insert_with(Default::default).auto_wb = Some(m);
+            }
             "subject_lift" => {
                 let v = num()?;
                 check(key, v, 0.0, 1.5)?;

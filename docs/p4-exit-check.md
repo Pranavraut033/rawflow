@@ -168,3 +168,33 @@ So most ✗ were about the edit, not the shot.
 - DSC01669 (wrong look, colour) and DSC01670 (skin).
 
 The owner's before/after check of the 201 affected photos is `out/p4/tweak-review.html`.
+
+## 7. Second look review (2026-11-27)
+
+The result is in `out/p4/tweak-review-result.json`: 163 of 201 changed photos are fine.
+
+| Issue | Round 1 | Round 2 |
+|---|---|---|
+| halo | 28 | **0** |
+| desaturated | 62 | 7 |
+| too bright | 34 | 1 |
+| contrast | 31 | 27 |
+| skin | 1 | 8 |
+| colour cast | 2 | 6 |
+| too dark | 9 | 7 |
+
+- **"Contrast" now means flat, and the round-1 halo fix caused it.** 23 of the 27 are lifted photos, and skin (7 of 8) is the same cause.
+  - The round-1 lift applied only to dark pixels. Inside a person that lifts the shadows more than the highlights, which flattens the face and greys the skin (DSC01648, DSC01497 against the camera).
+- **Fix:** the lift mask is now refined edge-aware:
+  - a guided filter (He et al. 2010) on a 640² grid, guided by the photo's own luminance;
+  - then a fade where the image is ≥ 1.8–2.8× brighter than the subject's median (sky behind a backlit person, which the filter alone left ~40% lifted).
+  - The whole person gets one gain, so their contrast survives, and the sky next to them gets none.
+  - Checked by eye: DSC01486 has no halo, and DSC01648, DSC01497 and DSC01434 have brighter faces that keep their contrast.
+- **Colour cast (DSC01505–01511, train interior):**
+  - It isn't a white-balance error. Full grey-edge WB is worse (yellow-green), and True Natural looks the same as Warm Negative.
+  - The camera's own colour rendering is redder and more saturated, with more contrast. Matching that is colour-science work and is left open.
+  - New edit key `auto_wb=off|assist|full` for single photos.
+- **Still open:**
+  - 4 "contrast" marks on photos that weren't lifted.
+  - "Too dark" on street and crowd photos with Muted Slide (4).
+  - Desaturated Muted Slide photos (6): that look is meant to be muted.

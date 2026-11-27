@@ -18,6 +18,54 @@ pub const MODEL_LICENSE: &str =
     "Apache-2.0 (U-2-Net by Xuebin Qin et al.; file from the rembg project's releases)";
 pub const SIZE: usize = 320;
 pub const MAX_LIFT_EV: f32 = 1.0;
+/// Grid of the edge-refined mask the render uses (≈9 px per cell on a 6000 px frame).
+pub const REFINED: usize = 640;
+
+/// Guided filter (He, Sun & Tang 2010): smooths mask `p` while snapping its edges to edges
+/// of the guide `i` (n² grids, i in 0..1). The lift then stops at the subject's outline: the
+/// whole person gets one gain (their contrast survives) and the sky next to them gets none.
+pub fn guided(p: &[f32], i: &[f32], n: usize, r: usize, eps: f32) -> Vec<f32> {
+    let b = |v: &[f32]| crate::render::box_blur(v, n, n, r);
+    let ii: Vec<f32> = i.iter().map(|x| x * x).collect();
+    let ip: Vec<f32> = i.iter().zip(p).map(|(a, b)| a * b).collect();
+    let (mi, mp, mii, mip) = (b(i), b(p), b(&ii), b(&ip));
+    let mut a = vec![0f32; n * n];
+    let mut bb = vec![0f32; n * n];
+    for k in 0..n * n {
+        let var = mii[k] - mi[k] * mi[k];
+        a[k] = (mip[k] - mi[k] * mp[k]) / (var + eps);
+        bb[k] = mp[k] - a[k] * mi[k];
+    }
+    let (ma, mb) = (b(&a), b(&bb));
+    (0..n * n)
+        .map(|k| (ma[k] * i[k] + mb[k]).clamp(0.0, 1.0))
+        .collect()
+}
+
+/// Refined mask: guided filter, then fade out where the guide is far brighter than the
+/// subject's own median (sky right behind a backlit person, which the filter alone leaves
+/// ~40% lifted). Relative to the subject, so its highlights keep the full lift.
+pub fn refine(p: &[f32], i: &[f32], n: usize) -> Vec<f32> {
+    let q = guided(p, i, n, 8, 1e-3);
+    let mut inside: Vec<f32> = i
+        .iter()
+        .zip(p)
+        .filter(|(_, m)| **m > 0.5)
+        .map(|(v, _)| *v)
+        .collect();
+    if inside.is_empty() {
+        return q;
+    }
+    inside.sort_unstable_by(f32::total_cmp);
+    let med = inside[inside.len() / 2].max(0.02); // sqrt-luminance
+    q.iter()
+        .zip(i)
+        .map(|(m, v)| {
+            let t = ((v / med - 1.8) / (2.8 - 1.8)).clamp(0.0, 1.0);
+            m * (1.0 - t * t * (3.0 - 2.0 * t))
+        })
+        .collect()
+}
 
 pub fn model_path() -> PathBuf {
     crate::shoot::data_dir()
@@ -121,14 +169,16 @@ pub fn feather(mask: &[f32]) -> Vec<f32> {
     pass(&pass(&m, true), false)
 }
 
-/// Bilinear sample of the SIZE² mask at normalised coordinates (u, v) in 0..1.
+/// Bilinear sample of a square n² mask (n = √len: SIZE² from the model, REFINED² after the
+/// guided filter) at normalised coordinates (u, v) in 0..1.
 pub fn sample(mask: &[f32], u: f32, v: f32) -> f32 {
-    let n = SIZE as f32 - 1.0;
+    let side = (mask.len() as f64).sqrt().round() as usize;
+    let n = side as f32 - 1.0;
     let (x, y) = ((u * n).clamp(0.0, n), (v * n).clamp(0.0, n));
     let (x0, y0) = (x.floor() as usize, y.floor() as usize);
-    let (x1, y1) = ((x0 + 1).min(SIZE - 1), (y0 + 1).min(SIZE - 1));
+    let (x1, y1) = ((x0 + 1).min(side - 1), (y0 + 1).min(side - 1));
     let (fx, fy) = (x - x0 as f32, y - y0 as f32);
-    let at = |xx: usize, yy: usize| mask[yy * SIZE + xx];
+    let at = |xx: usize, yy: usize| mask[yy * side + xx];
     (at(x0, y0) * (1.0 - fx) + at(x1, y0) * fx) * (1.0 - fy)
         + (at(x0, y1) * (1.0 - fx) + at(x1, y1) * fx) * fy
 }
@@ -190,6 +240,32 @@ mod tests {
         // Mask covering everything → not a subject.
         assert_eq!(lift_ev(&stats(&vec![1.0; n], &lum).unwrap()), 0.0);
         assert!(stats(&vec![0.0; n], &lum).is_none());
+    }
+
+    #[test]
+    fn guided_filter_snaps_to_the_guide_edge() {
+        // Guide: dark left half (subject), bright right half (sky). Mask from the coarser model
+        // grid: spills 3 cells past the edge. After filtering, the sky side is ~0.
+        let n = 64;
+        let guide: Vec<f32> = (0..n * n)
+            .map(|k| if k % n < 32 { 0.1 } else { 0.8 })
+            .collect();
+        let mask: Vec<f32> = (0..n * n)
+            .map(|k| if k % n < 35 { 1.0 } else { 0.0 })
+            .collect();
+        let q = refine(&mask, &guide, n);
+        let row = 32 * n;
+        assert!(q[row + 20] > 0.9, "subject keeps the lift: {}", q[row + 20]);
+        // A subject highlight at 1.5× the subject median keeps the full lift.
+        let mut g2 = guide.clone();
+        g2[row + 20] = 0.15;
+        assert!(refine(&mask, &g2, n)[row + 20] > 0.85);
+        assert!(
+            q[row + 33] < 0.15,
+            "sky next to it doesn't: {}",
+            q[row + 33]
+        );
+        assert_eq!(mask[row + 33], 1.0, "the input did spill there");
     }
 
     #[test]

@@ -161,13 +161,7 @@ pub fn develop(
         let g = match subject {
             Some((mask, ev)) => {
                 let (u, y) = ((i % w) as f32 / w as f32, (i / w) as f32 / h as f32);
-                // Lift only what is dark: where the soft mask edge spills onto bright sky, the
-                // sky stays put. Without this the owner saw a halo on all 28 lifted photos
-                // they flagged (P4 review).
-                let l = luma(&v) * gain;
-                let t = ((l - 0.05) / (0.16 - 0.05)).clamp(0.0, 1.0);
-                let dark = 1.0 - t * t * (3.0 - 2.0 * t);
-                gain * (ev * crate::subject::sample(mask, u, y) * dark).exp2()
+                gain * (ev * crate::subject::sample(mask, u, y)).exp2()
             }
             None => gain,
         };
@@ -267,7 +261,24 @@ fn subject_mask(
         }
         m.as_mut()?.mask(&small).ok()
     })?;
-    Some((subject::feather(&mask), ev))
+    // Edge-aware refinement on a finer grid, guided by the image's own (perceptual) luminance.
+    let n = subject::REFINED;
+    let guide: Vec<f32> = (0..n * n)
+        .map(|k| {
+            let (x, y) = ((k % n) * w / n, (k / n) * h / n);
+            (luma(&px[y * w + x]) * gain).clamp(0.0, 1.0).sqrt()
+        })
+        .collect();
+    let up: Vec<f32> = (0..n * n)
+        .map(|k| {
+            let (u, v) = (
+                (k % n) as f32 / (n - 1) as f32,
+                (k / n) as f32 / (n - 1) as f32,
+            );
+            subject::sample(&mask, u, v)
+        })
+        .collect();
+    Some((subject::refine(&up, &guide, n), ev))
 }
 
 #[cfg(not(feature = "clip"))]
@@ -454,7 +465,7 @@ fn clarity(px: &mut [[f32; 3]], w: usize, h: usize, amount: f32) {
         });
 }
 
-fn box_blur(src: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
+pub(crate) fn box_blur(src: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
     let pass = |src: &[f32], w: usize, h: usize| -> Vec<f32> {
         let mut out = vec![0f32; w * h];
         out.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
