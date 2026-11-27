@@ -149,6 +149,14 @@ A file on the card may be deleted only when **all** hold:
 Rejects follow the same rule when the user chose "back up before deleting"; if they chose not
 to, rejects are deleted after the confirmation without a backup.
 
+**Restore to card** (added 2026-11-27, from a real need: lending the camera means formatting the
+card, then wanting it back as it was). Before a free-card, the backup also stores a layout
+manifest (`size<TAB>original path`) and every file that isn't a photo or video
+(XMP sidecars, `AVF_INFO/*`, `PRIVATE/M4ROOT/*.XML`, `PRIVATE/AVCHD/BDMV/*`). Without these the camera
+cannot play clips. `rawflow card restore` puts every file back at its original path, checks sizes
+against the manifest, then tells the user to run *Recover Image DB* on the camera. A flattened
+photo backup alone cannot rebuild the card. Prototype: `scripts/restore-card.sh`.
+
 ## 3d. Community preset library (growth engine)
 
 Goal: a fast-growing library of community presets without every addition needing a code
@@ -378,3 +386,4 @@ instead of working around it. Don't copy RapidRAW code.
 - 2026-11-26 — Readiness pass: fixed stale rows (tilt, badges, decoder-neutral pipeline, presets label, §2 CLI note); free-card rule (§3c); per-shoot remote layout; P0 now checks rawler output type and cryptcheck; added Assumed rows (trending, Issue-form attachments) and missing appetite.
 - 2026-11-26 — Added §3e subject sharpness (faces/eyes, animals), blink detection, burst-relative scoring; P4 scope updated.
 - 2026-11-26 — Added §2a positioning (not a gallery) and moat; no-gallery line in §4; decisions-log row.
+- 2026-11-27 — §3c: restore-to-card (layout manifest + non-photo files backed up; `card restore`).
