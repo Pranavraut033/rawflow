@@ -263,6 +263,7 @@ Each phase ends with a checkable exit criterion. Measured numbers must be record
 | **P4 Cull + backup + free card (CLI)** | blur suggestions, flags; subject sharpness + blink detection + burst grouping (§3e); rclone backup to any existing remote; video count + optional move of videos; RAW+JPG pairing; verify (hash or `cryptcheck`); `free-card --plan/--apply`; rejects backup prompt as a flag. | Tests against rclone `local` and a crypt remote: free-card never deletes an unverified file; plan refuses after a change; interrupted backup resumes. |
 | **P5 Desktop app** | Tauri UI per `research/ui-ux.md` screens on top of core; guided "Connect Google Drive" (needs owner's Google OAuth client). | Owner runs full flow on a real shoot; click count recorded (target ≈ 30). |
 | **P6 Community + packaging** | CONTRIBUTING, `<name>-presets` repo with Issue form + bot + CI (validate, licence, trademark list, render thumbnails), Community tab fetching the index, `presets pack`, `.cube` import, macOS .dmg, README, licence files incl. `presets/cc-by-sa/`. | Fresh Mac installs by double-click and completes P1 flow; a test preset submitted via the Issue form appears in the app's Community tab without an app release. |
+| **P7 Trip snapshots (after v1)** | A trip = a named shoot (name, dates, place from GPS or typed) plus the §3c layout manifest. `trip list`, `trip restore <trip> <card>` (reuses `card restore`), and `trip recap <trip>` before a return visit: looks kept, camera settings that worked (ISO/shutter/lens from EXIF), top picks. Stored as files in the shoot folder on the remote; no albums or browsing (§2a). | A past trip restores to a formatted card and plays on the camera after Recover Image DB; `trip recap` on a shoot lists its kept looks, settings and top 10 picks. |
 
 ## 5a. Open questions
 
@@ -387,3 +388,4 @@ instead of working around it. Don't copy RapidRAW code.
 - 2026-11-26 — Added §3e subject sharpness (faces/eyes, animals), blink detection, burst-relative scoring; P4 scope updated.
 - 2026-11-26 — Added §2a positioning (not a gallery) and moat; no-gallery line in §4; decisions-log row.
 - 2026-11-27 — §3c: restore-to-card (layout manifest + non-photo files backed up; `card restore`).
+- 2026-11-27 — Roadmap: P7 trip snapshots (named shoot + layout manifest, restore to card, recap for a return visit).
