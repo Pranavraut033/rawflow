@@ -121,6 +121,11 @@ enum Cmd {
         #[arg(long)]
         rejects_without_backup: bool,
     },
+    /// The card itself: `card restore` rebuilds a formatted card from a backup.
+    Card {
+        #[command(subcommand)]
+        cmd: CardCmd,
+    },
     /// Settings. Only `free_card.allow_noninteractive` for now (needs a person at a terminal).
     Config {
         #[command(subcommand)]
@@ -154,6 +159,21 @@ enum LookCmd {
         /// Also replace looks you chose with `look set`.
         #[arg(long)]
         force: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum CardCmd {
+    /// Put a backed-up shoot back on a (formatted) card at its original paths, so the camera
+    /// can play it again. Only adds files: never deletes, never overwrites a different file.
+    Restore {
+        /// Shoot name (its folder on the remote).
+        shoot: String,
+        /// The mounted card, e.g. "/Volumes/SONY A6100".
+        card: PathBuf,
+        /// Remote the shoot was backed up to (default: the one recorded in the shoot's index).
+        #[arg(long)]
+        remote: Option<String>,
     },
 }
 
@@ -302,6 +322,7 @@ fn command_name(c: &Cmd) -> &'static str {
         } => "models status",
         Cmd::Review { .. } => "review",
         Cmd::Backup { .. } => "backup",
+        Cmd::Card { .. } => "card restore",
         Cmd::FreeCard { plan: true, .. } => "free-card plan",
         Cmd::FreeCard { .. } => "free-card apply",
         Cmd::Config {
@@ -478,6 +499,49 @@ fn run(cli: &Cli) -> Result<(u8, Value), Fail> {
             rejects_without_backup,
         } => free_card(cli, *plan, apply.as_deref(), *rejects_without_backup),
         Cmd::Config { cmd } => config_cmd(cmd),
+        Cmd::Card {
+            cmd:
+                CardCmd::Restore {
+                    shoot,
+                    card,
+                    remote,
+                },
+        } => {
+            let remote = match remote {
+                Some(r) => r.clone(),
+                None => {
+                    // The index may be gone (new Mac); then --remote is required.
+                    let keys = shoot::open_shoot(Some(shoot))
+                        .ok()
+                        .and_then(|(_, ix)| ix.meta_keys("layout:").ok())
+                        .unwrap_or_default();
+                    match keys.as_slice() {
+                        [one] => one.trim_start_matches("layout:").to_string(),
+                        [] => {
+                            return Err((
+                                2,
+                                format!("no layout backup recorded for {shoot}: pass --remote"),
+                            ))
+                        }
+                        _ => {
+                            return Err((
+                                2,
+                                format!(
+                                    "{shoot} was backed up to several remotes ({}): pass --remote",
+                                    keys.join(", ")
+                                ),
+                            ))
+                        }
+                    }
+                }
+            };
+            let r = rawflow_core::card::restore(&remote, shoot, card).map_err(err(1))?;
+            let ok = r.conflicts.is_empty() && r.missing.is_empty() && r.wrong_size.is_empty();
+            if !cli.json && ok {
+                eprintln!("{}", r.hint);
+            }
+            Ok((if ok { 0 } else { 3 }, serde_json::to_value(&r).unwrap()))
+        }
         Cmd::Cull {
             cmd: CullCmd::Suggest { ids, jobs },
         } => cull_suggest(cli, ids, (*jobs).max(1)),

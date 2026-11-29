@@ -210,6 +210,29 @@ impl Index {
         Ok(())
     }
 
+    pub fn meta(&self, key: &str) -> rusqlite::Result<Option<String>> {
+        self.db
+            .query_row("SELECT value FROM meta WHERE key=?1", [key], |r| r.get(0))
+            .optional()
+    }
+
+    /// Meta keys starting with `prefix` (e.g. `layout:` → remotes with a card layout backup).
+    pub fn meta_keys(&self, prefix: &str) -> rusqlite::Result<Vec<String>> {
+        let mut st = self
+            .db
+            .prepare("SELECT key FROM meta WHERE substr(key, 1, length(?1)) = ?1 ORDER BY key")?;
+        let rows = st.query_map([prefix], |r| r.get(0))?;
+        rows.collect()
+    }
+
+    pub fn set_meta(&self, key: &str, value: &str) -> rusqlite::Result<()> {
+        self.db.execute(
+            "INSERT OR REPLACE INTO meta(key, value) VALUES(?1, ?2)",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
     /// Record the camera JPG that pairs with a photo.
     pub fn set_jpg(&self, id: &str, src: &str, size: u64, hash: &str) -> rusqlite::Result<()> {
         self.db.execute(

@@ -1,0 +1,305 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Restore a card's original layout (SPEC §3c "Restore to card").
+//!
+//! The photo backup is flat (`<remote>/<shoot>/<file>`, plus `rejects/` and `videos/`), which
+//! is not enough to rebuild a card the camera can read: it also needs the folder structure and
+//! the files that are neither photos nor videos (XMP sidecars, `AVF_INFO/*`,
+//! `PRIVATE/M4ROOT/*.XML`, `PRIVATE/AVCHD/BDMV/*`). So every backup also writes, under
+//! `<remote>/<shoot>/layout/`:
+//! - `manifest.tsv`: `size<TAB>path` for every file on the card, path relative to the card root;
+//! - `files/<path>`: every card file rawflow does not back up as a photo or video.
+//!
+//! `restore` puts each manifest entry back at its path, taking it from `layout/files/`, the
+//! flat folder, `rejects/` or `videos/`. It only adds: an existing file is never overwritten
+//! (same size = already there, different size = conflict, reported). Then it checks every size
+//! against the manifest. Ported from the prototype `scripts/restore-card.sh`.
+
+use crate::backup::{self, join, rclone, Method};
+use crate::index::Index;
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+pub type Error = Box<dyn std::error::Error + Send + Sync>;
+
+pub const RECOVER_HINT: &str = "Put the card back in the camera and run Menu > Setup > Recover Image DB (Sony) so the camera rebuilds its database and can play the clips again.";
+
+/// `size<TAB>path` lines, sorted by path.
+pub fn manifest_text(entries: &BTreeMap<String, u64>) -> String {
+    entries.iter().map(|(p, s)| format!("{s}\t{p}\n")).collect()
+}
+
+pub fn parse_manifest(text: &str) -> BTreeMap<String, u64> {
+    text.lines()
+        .filter_map(|l| {
+            let (s, p) = l.split_once('\t')?;
+            Some((p.to_string(), s.trim().parse().ok()?))
+        })
+        .collect()
+}
+
+fn rclone_out(args: &[&str]) -> Result<std::process::Output, Error> {
+    Ok(Command::new(rclone()).args(args).output()?)
+}
+
+/// Relative path with `/` separators, or None if `p` is not under `root`.
+fn rel(root: &Path, p: &Path) -> Option<String> {
+    let r = p.strip_prefix(root).ok()?;
+    Some(
+        r.components()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join("/"),
+    )
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct LayoutReport {
+    pub card_root: String,
+    /// Files in the uploaded manifest (merged with an earlier one on the remote).
+    pub manifest_files: u64,
+    /// Card files that are neither photos nor videos, uploaded at their original path.
+    pub extra_files: u64,
+    pub extra_verified: u64,
+    pub failed: Vec<serde_json::Value>,
+}
+
+/// Back up the card's layout. Reads the card (read-only); returns None when the card root
+/// recorded at import is not mounted, so a backup from the cache alone still works.
+pub fn backup_layout(
+    ix: &Index,
+    shoot: &str,
+    remote: &str,
+    method: Method,
+) -> Result<Option<LayoutReport>, Error> {
+    let Some(root) = ix.meta("card_root")?.map(PathBuf::from) else {
+        return Ok(None);
+    };
+    if !root.is_dir() {
+        return Ok(None);
+    }
+    let layout = join(&join(remote, shoot), "layout");
+    let mut files = Vec::new();
+    crate::shoot::walk(&root, &mut files)?;
+    let tracked: HashSet<String> = backup::card_files(ix)?
+        .into_iter()
+        .map(|f| f.card_path)
+        .collect();
+    // Merge with the manifest already on the remote: after a free-card the photos are gone
+    // from the card, but they must stay in the manifest to be restorable.
+    let mut entries = rclone_out(&["cat", &join(&layout, "manifest.tsv")])
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| parse_manifest(&String::from_utf8_lossy(&o.stdout)))
+        .unwrap_or_default();
+    let mut extra = Vec::new();
+    for f in &files {
+        let Some(r) = rel(&root, f) else { continue };
+        entries.insert(r.clone(), std::fs::metadata(f)?.len());
+        if !tracked.contains(&f.display().to_string()) {
+            extra.push(r);
+        }
+    }
+    let mut rep = LayoutReport {
+        card_root: root.display().to_string(),
+        manifest_files: entries.len() as u64,
+        extra_files: extra.len() as u64,
+        ..Default::default()
+    };
+    let tmp = crate::shoot::data_dir().join("tmp");
+    std::fs::create_dir_all(&tmp)?;
+    let mpath = tmp.join(format!("manifest-{}.tsv", std::process::id()));
+    std::fs::write(&mpath, manifest_text(&entries))?;
+    let up = rclone_out(&[
+        "copyto",
+        &mpath.display().to_string(),
+        &join(&layout, "manifest.tsv"),
+    ])?;
+    let _ = std::fs::remove_file(&mpath);
+    if !up.status.success() {
+        return Err(format!(
+            "uploading the layout manifest failed: {}",
+            String::from_utf8_lossy(&up.stderr).trim()
+        )
+        .into());
+    }
+    if !extra.is_empty() {
+        let list = tmp.join(format!("layout-{}.list", std::process::id()));
+        std::fs::write(&list, extra.join("\n") + "\n")?;
+        let dst = join(&layout, "files");
+        let _ = Command::new(rclone())
+            .arg("copy")
+            .arg(&root)
+            .arg(&dst)
+            .arg("--files-from-raw")
+            .arg(&list)
+            .arg("--no-traverse")
+            .output()?;
+        let _ = std::fs::remove_file(&list);
+        let ok: HashSet<String> = backup::verify(&root, &dst, &extra, method)?
+            .into_iter()
+            .collect();
+        for r in &extra {
+            if ok.contains(r) {
+                rep.extra_verified += 1;
+            } else {
+                rep.failed.push(
+                    serde_json::json!({ "file": r, "error": "layout file not verified by hash" }),
+                );
+            }
+        }
+    }
+    ix.set_meta(&format!("layout:{remote}"), &entries.len().to_string())?;
+    Ok(Some(rep))
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct RestoreReport {
+    pub source: String,
+    pub card: String,
+    pub manifest_files: u64,
+    pub restored: u64,
+    /// Already on the card with the right size (left untouched).
+    pub already_present: u64,
+    /// A different file (other size) is already at this path; left untouched.
+    pub conflicts: Vec<String>,
+    /// In the manifest but in no backup folder (e.g. videos backed up without --videos).
+    pub missing: Vec<String>,
+    /// Copied but the size on the card doesn't match the manifest.
+    pub wrong_size: Vec<String>,
+    pub hint: &'static str,
+}
+
+/// Names (or relative paths, with `recursive`) of files in a remote folder; empty if none.
+fn lsf(dir: &str, recursive: bool) -> Result<BTreeSet<String>, Error> {
+    let mut args = vec!["lsf", "--files-only", dir];
+    if recursive {
+        args.push("-R");
+    }
+    let o = rclone_out(&args)?;
+    Ok(if o.status.success() {
+        String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .map(String::from)
+            .collect()
+    } else {
+        BTreeSet::new()
+    })
+}
+
+/// Put `<remote>/<shoot>` back onto `card` at the original paths. Adds files only.
+pub fn restore(remote: &str, shoot: &str, card: &Path) -> Result<RestoreReport, Error> {
+    if !card.is_dir() {
+        return Err(format!("{} is not a folder (is the card mounted?)", card.display()).into());
+    }
+    let root = join(remote, shoot);
+    let layout = join(&root, "layout");
+    let m = rclone_out(&["cat", &join(&layout, "manifest.tsv")])?;
+    if !m.status.success() {
+        return Err(format!(
+            "no layout manifest at {layout}: back this shoot up with a rawflow that writes one first"
+        )
+        .into());
+    }
+    let manifest = parse_manifest(&String::from_utf8_lossy(&m.stdout));
+    let layout_files = lsf(&join(&layout, "files"), true)?;
+    let flat_dirs = [
+        (root.clone(), lsf(&root, false)?),
+        (join(&root, "rejects"), lsf(&join(&root, "rejects"), false)?),
+        (join(&root, "videos"), lsf(&join(&root, "videos"), false)?),
+    ];
+    let mut rep = RestoreReport {
+        source: root.clone(),
+        card: card.display().to_string(),
+        manifest_files: manifest.len() as u64,
+        hint: RECOVER_HINT,
+        ..Default::default()
+    };
+    // (source folder, card folder) → names; layout files keep their relative paths.
+    let mut groups: BTreeMap<(String, PathBuf), Vec<String>> = BTreeMap::new();
+    let mut todo = Vec::new();
+    for (path, size) in &manifest {
+        let dest = card.join(path);
+        if let Ok(md) = std::fs::metadata(&dest) {
+            if md.len() == *size {
+                rep.already_present += 1;
+            } else {
+                rep.conflicts.push(path.clone());
+            }
+            continue;
+        }
+        if layout_files.contains(path) {
+            groups
+                .entry((join(&layout, "files"), card.to_path_buf()))
+                .or_default()
+                .push(path.clone());
+        } else {
+            let name = path.rsplit('/').next().unwrap_or(path);
+            let parent = Path::new(path)
+                .parent()
+                .map(|p| card.join(p))
+                .unwrap_or(card.to_path_buf());
+            match flat_dirs.iter().find(|(_, names)| names.contains(name)) {
+                Some((src, _)) => groups
+                    .entry((src.clone(), parent))
+                    .or_default()
+                    .push(name.to_string()),
+                None => {
+                    rep.missing.push(path.clone());
+                    continue;
+                }
+            }
+        }
+        todo.push(path.clone());
+    }
+    let tmp = crate::shoot::data_dir().join("tmp");
+    std::fs::create_dir_all(&tmp)?;
+    for ((src, dest), names) in groups {
+        std::fs::create_dir_all(&dest)?;
+        let list = tmp.join(format!("restore-{}.list", std::process::id()));
+        std::fs::write(&list, names.join("\n") + "\n")?;
+        // --ignore-existing: never overwrite anything already on the card.
+        let _ = Command::new(rclone())
+            .arg("copy")
+            .arg(&src)
+            .arg(&dest)
+            .arg("--files-from-raw")
+            .arg(&list)
+            .args(["--ignore-existing", "--no-traverse"])
+            .output()?;
+        let _ = std::fs::remove_file(&list);
+    }
+    for path in todo {
+        match std::fs::metadata(card.join(&path)) {
+            Ok(md) if md.len() == manifest[&path] => rep.restored += 1,
+            Ok(_) => rep.wrong_size.push(path),
+            Err(_) => rep.missing.push(path),
+        }
+    }
+    Ok(rep)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manifest_round_trip() {
+        let m: BTreeMap<String, u64> = [
+            ("DCIM/100MSDCF/DSC00001.ARW".to_string(), 200_000),
+            ("PRIVATE/M4ROOT/STATUS.BIN".to_string(), 12),
+        ]
+        .into();
+        let t = manifest_text(&m);
+        assert_eq!(
+            t,
+            "200000\tDCIM/100MSDCF/DSC00001.ARW\n12\tPRIVATE/M4ROOT/STATUS.BIN\n"
+        );
+        assert_eq!(parse_manifest(&t), m);
+        assert_eq!(
+            rel(Path::new("/c"), Path::new("/c/A/b.x")).as_deref(),
+            Some("A/b.x")
+        );
+    }
+}

@@ -80,7 +80,7 @@ pub struct ImportReport {
 
 const VIDEO_EXT: [&str; 3] = ["mp4", "mts", "mov"];
 
-fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+pub(crate) fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
     for e in std::fs::read_dir(dir)? {
         let e = e?;
         let p = e.path();
@@ -145,6 +145,8 @@ pub fn import(src: &Path, shoot: &str) -> Result<ImportReport, Error> {
     std::fs::create_dir_all(data_dir())?;
     let mut ix = Index::open(&index_path(shoot))?;
     ix.set_fingerprints(crate::presets::fingerprints());
+    // Card root, for the layout backup that lets `card restore` rebuild the card (§3c).
+    ix.set_meta("card_root", &src.display().to_string())?;
     let mut files = Vec::new();
     walk(src, &mut files)?;
     files.sort();

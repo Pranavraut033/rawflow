@@ -221,6 +221,8 @@ pub struct Report {
     /// Already verified before this run (resume).
     pub already_verified: u64,
     pub failed: Vec<serde_json::Value>,
+    /// Card layout for `card restore` (§3c); null when the card is not mounted.
+    pub layout: Option<crate::card::LayoutReport>,
 }
 
 pub struct Opts {
@@ -341,6 +343,11 @@ pub fn backup_rclone(ix: &Index, shoot: &str, remote: &str, o: &Opts) -> Result<
                     .push(serde_json::json!({ "file": f.card_path, "error": why }));
             }
         }
+    }
+    // The card's layout, so `card restore` can rebuild it (§3c). Needs the card mounted.
+    rep.layout = crate::card::backup_layout(ix, shoot, remote, method)?;
+    if let Some(l) = &rep.layout {
+        rep.failed.extend(l.failed.iter().cloned());
     }
     Ok(rep)
 }

@@ -215,6 +215,25 @@ A review page of the camera previews at full preview size, with ✓ Keep / ✗ R
 - **Exit codes:** 3 if any file failed.
 - **rclone:** `rclone` on PATH, or `RAWFLOW_RCLONE`.
 
+**Card layout:** each `backup --remote` run also stores what `card restore` needs, when the card root recorded at import is mounted. It reads the card read-only and writes `<R>/<shoot>/layout/`:
+- **`manifest.tsv`:** `size<TAB>path` for every file on the card, with paths relative to the card root. It's merged with an earlier manifest, so photos freed from the card stay listed.
+- **`files/<path>`:** every card file that isn't backed up as a photo or video (XMP sidecars, `AVF_INFO/*`, `PRIVATE/M4ROOT/*.XML`, `PRIVATE/AVCHD/BDMV/*`, JPG-only shots), checked by hash like the photos.
+
+If the card isn't mounted, `layout` in the output is `null` and the photo backup still runs.
+
+### `rawflow card restore <shoot> <card> [--remote R]`
+
+Puts a backed-up shoot back on a card (e.g. after formatting it to lend the camera) at the original paths, so the camera can play it again (SPEC §3c).
+- **Where each file comes from:** `layout/files/`, the flat shoot folder, `rejects/` or `videos/`.
+- **It only adds files.** It never deletes. A file already on the card with the right size counts as "already present"; one with a different size is a "conflict" and is left untouched (rclone `--ignore-existing`).
+- **Size check:** afterwards every manifest entry is checked against the card.
+  - The output lists `restored`, `already_present`, `conflicts`, `missing` (e.g. videos backed up without `--videos`) and `wrong_size`.
+  - Exit code 3 if any of the last three is non-empty.
+  - On success it prints the hint to run *Recover Image DB* on the camera.
+- **`--remote`:** defaults to the remote recorded in the shoot's index. It's required when the index is gone or when there are several remotes.
+
+The prototype was `scripts/restore-card.sh`.
+
 ### `rawflow free-card --plan [--rejects-without-backup]` / `--apply <plan-id>`
 
 **`--plan`** lists the card files that have a verified copy and still match import. It writes `<data dir>/plans/<id>.json`.

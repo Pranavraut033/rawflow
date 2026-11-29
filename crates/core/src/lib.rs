@@ -3,6 +3,7 @@
 
 pub mod auto;
 pub mod backup;
+pub mod card;
 pub mod cull;
 pub mod exif;
 pub mod faces;
