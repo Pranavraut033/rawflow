@@ -1,27 +1,34 @@
 #!/usr/bin/env bash
 # Put a backed-up SD card back exactly as it was, so the camera can play it again.
-# usage: restore-card.sh <flat-remote> <layout-remote> <card-mount>
-#   flat-remote   : folder holding every file flattened (e.g. remote:/DSLR)
+# usage: restore-card.sh <photos-remote> <layout-remote> <card-mount>
+#   photos-remote : folder holding the photos, flat or in trip subfolders (e.g. remote:/Camera);
+#                   files are found by name anywhere below it (card names are unique)
 #   layout-remote : folder with manifest.tsv (size<TAB>path) + files/ (sidecars, DB, XML)
 #   card-mount    : freshly formatted card, e.g. "/Volumes/SONY A6100"
 # Afterwards, on a Sony body: Menu > Setup > Recover Image DB.
-# ponytail: one rclone call per card folder; fine for a handful of DCIM folders.
+# ponytail: one rclone call per (trip folder, card folder) pair; fine for tens of trips.
 set -euo pipefail
 FLAT=$1 LAYOUT=$2 CARD=$3
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 
 rclone copyto "$LAYOUT/manifest.tsv" "$T/manifest.tsv"
 rclone lsf -R --files-only "$LAYOUT/files" > "$T/layout.txt"
+rclone lsf -R --files-only --exclude "_card-snapshots/**" "$FLAT" > "$T/index.txt"
 
 # 1. Sidecars/DB files that live only in the layout backup, at their original paths.
 rclone copy "$LAYOUT/files" "$CARD" --files-from "$T/layout.txt" --transfers 8
 
-# 2. Everything else comes from the flat backup, grouped by original folder.
+# 2. Everything else comes from the photos backup: pair each card file with the
+#    remote subfolder holding its name, then copy per (remote folder, card folder).
 cut -f2 "$T/manifest.tsv" | grep -vxFf "$T/layout.txt" > "$T/flat.txt" || true
-cut -d/ -f1- "$T/flat.txt" | sed 's|/[^/]*$||' | sort -u | while read -r dir; do
-  awk -v d="$dir" -F/ '{f=$NF; p=$0; sub("/[^/]*$","",p); if (p==d) print f}' "$T/flat.txt" > "$T/names.txt"
-  echo "→ $dir ($(wc -l < "$T/names.txt") files)"
-  rclone copy "$FLAT" "$CARD/$dir" --files-from "$T/names.txt" --transfers 8
+awk 'NR==FNR { n=$0; sub(".*/","",n); s=$0; if (s ~ /\//) sub("/[^/]*$","",s); else s="."; src[n]=s; next }
+     { n=$0; sub(".*/","",n); d=$0; sub("/[^/]*$","",d)
+       if (!(n in src)) { print "NOT IN BACKUP: " $0 > "/dev/stderr"; next }
+       print src[n] "\t" d "\t" n }' "$T/index.txt" "$T/flat.txt" > "$T/pairs.tsv"
+cut -f1,2 "$T/pairs.tsv" | sort -u | while IFS=$'\t' read -r src dir; do
+  awk -F'\t' -v s="$src" -v d="$dir" '$1==s && $2==d {print $3}' "$T/pairs.tsv" > "$T/names.txt"
+  echo "→ $dir from $src ($(wc -l < "$T/names.txt") files)"
+  rclone copy "$FLAT/$src" "$CARD/$dir" --files-from "$T/names.txt" --transfers 8
 done
 
 # 3. Verify every manifest entry is on the card with the right size.
