@@ -1,0 +1,246 @@
+# S03 — Preview engine
+
+> Status: **accepted 2026-12-07** under the sign-off rule (blueprint §7): reviewer round found 10 findings incl. 2 blockers, all applied; the result was not re-reviewed. Grounded in S02 (pixel pipeline, including its §3.13 region
+> functions), `docs/spikes.md` K1 and K2 (measured 2026-12-07, Apple M1 Pro) and `docs/ENGINEERING.md`. Every
+> performance figure here is a budget to be measured, not a fact.
+
+## 1. Purpose
+
+Turn an edit document into pixels on screen fast enough to drag a slider. A core module `preview` owns all of it; the
+app and the CLI hold no pixel logic (ENGINEERING §2.2). The preview is never exported: export, CLI and goldens use the
+S02 CPU reference.
+
+## 2. Behaviour
+
+| # | Rule | Case |
+|---|---|---|
+| 1 | **Backends.** GPU path uses `wgpu` behind the cargo feature `gpu` (default on). The CPU path runs the same maths through S02's CPU functions. The build with `--no-default-features` compiles and uses the CPU path only. | `S03-A1`, `S03-A2` |
+| 2 | **CPU fallback** when any of: no usable adapter; feature `gpu` off; environment variable `RAWFLOW_NO_GPU=1`; `prefer_gpu = false`; a GPU failure (§2.4). `Backend::Cpu.reason` is `"no adapter"`, `"feature off"`, `"RAWFLOW_NO_GPU"`, `"prefer_gpu false"` or `"gpu lost"`. The app never refuses to open for lack of a GPU. | `S03-A1`–`S03-A4` |
+| 3 | **Notice.** On the CPU path the user sees one notice per app start: "Using the slower preview (no graphics acceleration)." | `S03-A5` |
+| 4 | **GPU failure** (device lost, shader or pipeline failure) during a render is handled inside the call: the engine renders that frame on the CPU and returns it with `Frame.backend = Cpu { reason: "gpu lost" }`. From then until the app restarts the whole engine is on the CPU path: `backend()` returns `Cpu { reason: "gpu lost" }` and later sessions do not retry the GPU. `E_PREVIEW_GPU_LOST` is not returned as an error; it is the code of the one-time notice `{ code: "E_PREVIEW_GPU_LOST", text }` (S09 event `preview_notice { code, text }`), `text` = the §2.3 notice. | `S03-A20` |
+| 5 | **Session.** `open` decodes once with `render::decode(path, wb_preset)`, keeps the full-resolution `Linear`, and records the file's size and mtime. Auto EV and auto WB gains are measured once at `open` on the full decoded pixels, exactly as export does (S02 §3.3, §3.5), and used for every scale and rectangle. The subject mask is computed lazily, at the first render whose `subject_lift` is above 0; a mask failure means "no mask", is logged and is never an error. All three are re-measured only on a new decode. | `S03-A6`, `S03-A34`, `S03-A40` |
+| 6 | **`wb_preset` change** decodes again (S02 §2.8): a render whose `params.wb_preset` differs from the session's decoded preset calls `render::decode` once, then renders. The UI shows a spinner on the photo until the new frame arrives. A `wb_preset` whose re-decode failed is remembered and not retried until `wb_preset` changes or the photo is reopened. | `S03-A8`, `S03-A33`, `S03-A37` |
+| 7 | **Memory.** Decoded images of at most 3 photos are held, within 1.5 GiB in total; least recently used is dropped first; the active photo is always kept. Decoded images and levels are allocated with `try_reserve`; a failed reservation is `E_PREVIEW_MEMORY` (§4). A render on a session whose image was dropped decodes it again (counted in `Stats.decodes`), unless the file's size or mtime differs from those recorded at `open`: then `E_PREVIEW_SESSION`. | `S03-A9`, `S03-A31`, `S03-A41` |
+| 8 | **Rendering model.** Every frame renders a source rectangle at scale `s` (§3.3): `s = min(1, displayed pixels / full-resolution pixels)` of the cropped, rotated output, so a frame's pixel density is never below what is displayed. Above 1:1 the UI magnifies the `s = 1` frame. | `S03-A7`, `S03-A38` |
+| 9 | **Source rectangle.** The whole output when it fits the viewport, else the visible part, plus the margin and `lens::max_shift` (§3.3). `View.center` is clamped so the rectangle stays inside the image. | `S03-A17`, `S03-A35`, `S03-A38` |
+| 10 | **Levels.** The engine keeps box-downscaled copies of the full decoded image for the scales in use, at most 2 per session (the `Fit` level and the current zoom level), each only while its long edge is ≤ 4096; for a larger level it downscales just the needed rectangle. At `s = 1` it reads the decoded image. | `S03-A16` |
+| 11 | **Region-aware develop.** Every render calls `render::develop_region` (S02 §3.13) with the rectangle's `origin` and the `full` image size; position-dependent steps (clarity radius, vignette centre, grain cells, subject-mask sampling) use `origin`, `full` and `scale`. | `S03-A17` |
+| 12 | **GPU render.** The uploaded texture is the source rectangle plus margin at scale `s` (`rgba16float`), re-uploaded when the view (zoom, pan, viewport) or the decode changes, not per slider step. No full-resolution texture is uploaded, so a photo's size never exceeds the adapter's `max_texture_dimension_2d`; the texture is bounded by the viewport plus margin (§3.3). Each render runs S02 stages 2–4 as shader passes, then stage 5 (§2.13), writes `rgba8unorm`, reads it back and returns the bytes. No intermediate stage is cached between renders (default; Q14). | `S03-A1`, `S03-A10`, `S03-A16` |
+| 13 | **Geometry.** Stage 5 is one bilinear resample of the display-encoded float frame through `geometry::output_to_source` (S02 §3.13), on the GPU, on the CPU preview path and in the CPU export alike (blueprint §3.6a: export stays in f32 through geometry and quantises once at the encoder). Preview and export geometry are the same maths. | `S03-A27`, `S03-A35` |
+| 14 | **Approximate below `s = 1`:** `nr` windows are fixed in pixels, the clarity radius is rounded, grain cells are clamped to 1 px, sharpen is skipped under sigma 0.3 (S02 §2.6, §3.4, §3.6, §3.8). A frame at `s = 1` equals the CPU export of the same rectangle within S02's tolerance, geometry included. | `S03-A17`, `S03-A35` |
+| 15 | **Transport.** The frame goes to the webview as raw bytes over Tauri IPC and is drawn on a canvas (K2 (b)). IPC wrapping is S09's. | `S03-A11` |
+| 16 | **CPU drag mode.** On the CPU path, a request with `dragging = true` renders at `s/2` (frame long edge at least 512), at any zoom. The engine has no timers: the full `s` frame follows when the caller sends `dragging = false`, on release or 150 ms after the last change (S09 owns that scheduling). The GPU path ignores `dragging`. | `S03-A12`, `S03-A13` |
+| 17 | **Latest wins, by id.** Per session and per kind (`render` and `hover` have independent id sequences) the engine remembers the highest `request_id` it has accepted; a request with a lower id returns `E_PREVIEW_SUPERSEDED` at once. At most one render is in flight; the one waiting slot always holds the highest id, and a request it replaces returns `E_PREVIEW_SUPERSEDED` (never shown; S09 drops it). The UI drops a frame older than the newest it has shown, and a frame whose `session` is not the active one. | `S03-A14`, `S03-A15`, `S03-A43` |
+| 18 | **Before / after.** `before = true` renders the "before" document (S05 defines it). A split view is two frames composed by the UI. | `S03-A19` |
+| 19 | **Histogram.** 256 bins each for R, G, B and luma (Rec. 709 weights, S02 §3.1 `Y`, on the display-encoded values; luma bin = `round(Y × 255)` clamped to 0..255) of the whole cropped output, from its own render at `s = min(1, 512 / output long edge)`. It does not read the displayed buffer, because the displayed frame may be part of the image and may carry overlays (Q15). An isolated clipped pixel can be averaged away in it. GPU path: the caller asks on every frame; CPU path: only on idle (150 ms after the last change; S09 schedules). | `S03-A21`, `S03-A22` |
+| 20 | **Clipping overlay**, computed on the displayed frame at its own scale. Two independent switches, default off. Highlight: a pixel with any channel ≥ 254 is drawn RGBA (255, 0, 0, 255). Shadow: a pixel with all channels ≤ 1 is drawn (0, 0, 255, 255). Where both would apply, highlights win. Never part of an export. | `S03-A23`, `S03-A24` |
+| 21 | **Preset hover** (S06): a render of the active photo with the hovered preset applied, long edge 320 px, latest wins by its own `request_id` sequence. | `S03-A25` |
+| 22 | **First frame on photo switch.** The UI shows the photo's base thumbnail (S04) at once, scaled up; for a RAW the engine also returns the camera's embedded JPEG (`rawler` exposes it) as a first `Frame` of `kind` Main with `backend` unchanged and a flag `embedded: true`, before the real frame replaces it. Target to record: open → first image ≤ 110 ms. | `S03-A26` |
+| 23 | **Parity** (adds to S02's stages 2–4 test): GPU frame vs CPU preview frame within S02 §3.11 (max ≤ 2/255, mean ≤ 0.25/255) for rotate 90, `flip_h`, straighten 5°, a crop, lens distortion, and all five combined on a hard-edged chart. No adapter → skipped with a logged notice. | `S03-A27` |
+| 24 | **Latency budgets** (§3.5) are measured and recorded, never asserted by a test. | `S03-A28` |
+| 25 | **Document entry points.** The UI never builds `Params`. `render_doc`, `histogram_doc`, `hover_doc` and `pick_white` (§3.1) take an `EditDoc`, resolve it themselves (load the preset the document names, call `resolve`) and call the `Params`-level functions, which stay for tests and for the `_doc` forms. S09 wraps the `_doc` forms one to one. A document whose preset is not installed gives S01's `E_PRESET_MISSING`. | `S03-A42`, `S03-A44`–`S03-A46` |
+
+**Preview fidelity rule (blueprint §3.6c).** At rest (`dragging: false`) a frame matches the export of the same
+rectangle within S02's parity tolerance; while dragging it may be coarser. One technique is allowed only while
+dragging on the CPU path and for thumbnails: a baked 33×33×33 lookup table of the per-pixel colour chain of the
+current document (built per photo, since auto exposure and white balance differ; only when clarity is 0 and the
+document has no neighbourhood step between the chain's ends), sampled trilinearly. It is never used at rest and never
+for export. Slider events are coalesced: the caller sends at most one request per animation frame (S09).
+
+## 3. Data and API contract
+
+### 3.1 API (names fixed; IPC wrapping is S09's)
+
+| Item | Contract |
+|---|---|
+| `preview::Engine::new(prefer_gpu: bool) -> Engine` | picks the backend (§2.1–2.2); never fails for lack of a GPU |
+| `engine.backend() -> Backend` | `Backend { Gpu { adapter: String }, Cpu { reason: String } }`; reasons §2.2 |
+| `engine.open(path, wb: WbPreset) -> Result<SessionId, PreviewError>` | decode once and measure (§2.5); `SessionId(u64)` |
+| `engine.render(session, &RenderRequest) -> Result<Frame, PreviewError>` | blocking; §2.6–2.20 |
+| `engine.histogram(session, &Params, look) -> Result<Histogram, PreviewError>` | §2.19 |
+| `engine.hover(session, request_id: u64, &Params, look) -> Result<Frame, PreviewError>` | §2.21, §2.17 |
+| `engine.render_doc(session, &DocRequest) -> Result<Frame, PreviewError>` | resolves `doc`, then as `render` |
+| `engine.histogram_doc(session, &EditDoc) -> Result<Histogram, PreviewError>` | resolves the document, then as `histogram` |
+| `engine.hover_doc(session, request_id: u64, &EditDoc, preset_id: &str) -> Result<Frame, PreviewError>` | the document with that preset applied at strength 1.0, as S05's apply-preset would write it, then as `hover` |
+| `engine.pick_white(session, &EditDoc, u: f32, v: f32) -> Result<[f32; 2], PreviewError>` | `(u, v)` in 0..1 of the displayed image, mapped with `geometry::view_to_source`; calls S02's `pick_white` on the session's decoded image |
+| `engine.close(session)` | drops the session; later calls with its id → `E_PREVIEW_SESSION` |
+| `engine.stats() -> Stats` | `Stats { decodes: u64, uploads: u64, held: Vec<SessionId> }` (Q16); public; used by tests and the diagnostics log |
+| S02 §3.13 functions used | `render::develop_region(px, w, h, origin: (u32, u32), full: (u32, u32), auto_ev, p, lut, seed, subject, scale)` (`develop` = `develop_region` with `origin = (0, 0)`, `full = (w, h)`); `geometry::output_to_source(x, y, &Geometry, orientation, knots, full) -> (f32, f32)`; `lens::max_shift(knots, w, h) -> f32` |
+| Failpoints (mechanism in S11) | `preview.gpu_fail` forces a GPU failure; `preview.alloc_fail` forces a failed `try_reserve` |
+
+### 3.2 Types
+
+| Field | Type | Range | Default |
+|---|---|---|---|
+| `RenderRequest.request_id` | `u64` | any; compared per session and kind (§2.17) | none (set by caller) |
+| `RenderRequest.params` | `Params` (S02 §3.10) | S01 ranges | none (set by caller) |
+| `RenderRequest.look` | `Option<Look>` (S01, S06) | — | `None` |
+| `RenderRequest.view` | `View` | below | none (set by caller) |
+| `RenderRequest.before`, `dragging` | `bool` | — | `false` |
+| `RenderRequest.clip_highlights`, `clip_shadows` | `bool` | — | `false` |
+| `DocRequest` | `{ request_id: u64, doc: EditDoc (S01), view: View, before, clip_highlights, clip_shadows, dragging: bool }` | as the `RenderRequest` fields of the same name | as `RenderRequest` |
+| `View.zoom` | `Fit \| Fill \| Ratio(f32)` | `Ratio` 0.05..=8.0 (1.0 = 100 %) | `Fit` |
+| `View.center` | `(f32, f32)` | each 0..1 of the cropped output; clamped so the rectangle stays inside | `(0.5, 0.5)` |
+| `View.viewport` | `(u32, u32)` device pixels | — | long edge 1600 assumed when unknown |
+| `Frame.request_id` | `u64` | the request it answers | — |
+| `Frame.session` | `SessionId` | the session it belongs to | — |
+| `Frame.kind` | `Main \| Hover` | `Main` from `render`, `Hover` from `hover` | — |
+| `Frame.width`, `height` | `u32` | §2.8–2.9, §3.3 | — |
+| `Frame.rgba` | `Vec<u8>` | `width·height·4` bytes, 8-bit sRGB, RGBA | — |
+| `Frame.backend` | `Backend` | backend that made this frame | — |
+| `Frame.ms` | `f32` | ≥ 0; from entry into `render` to the bytes being ready (render plus readback), IPC excluded | — |
+| `Histogram.r`, `g`, `b`, `luma` | `[u32; 256]` | sum of each array = pixels of the histogram render | — |
+| `Stats.decodes` | `u64` | `render::decode` calls since `Engine::new`, failed ones included | 0 |
+| `Stats.uploads` | `u64` | GPU texture uploads since `Engine::new` | 0 |
+| `Stats.held` | `Vec<SessionId>` | sessions whose decoded image is held, at most 3 | empty |
+
+### 3.3 Scale, rectangle and margin
+
+`out` = the cropped, rotated output at full resolution (`out_w × out_h`); `T` = the viewport (`T_w × T_h`) scaled down, if needed, so its long edge is at most 2560; a viewport under 512 on
+its long edge is treated as 512.
+
+| Zoom | `s` | Frame |
+|---|---|---|
+| `Fit` | `min(1, T_w / out_w, T_h / out_h)` (the whole output fits inside the viewport) | the whole output at `s` |
+| `Fill` | `min(1, max(T_w / out_w, T_h / out_h))` (the output covers the viewport) | the visible part when the output at `s` exceeds the viewport, else the whole output |
+| `Ratio(z)` | `min(z, 1)` | the visible part at `s`, never larger than the viewport (at `z > 1`: `viewport / z` output pixels, magnified by the UI) |
+| CPU drag | `s/2`, raised so the frame's long edge is at least 512 | as the zoom above |
+| histogram | `min(1, 512 / out_long)` | the whole output |
+| hover | `min(1, 320 / out_long)` | the whole output |
+
+**Margin** = `r + 16` full-resolution pixels, `r` = S02 §3.6 clarity radius of the full image (`max(⌊min(w,h)/150⌋, 2)`;
+0 when clarity is off): 3 for the `nr` colour window, `r` for clarity, 9 for the sharpen half-width (19 taps), 4 spare.
+**Source rectangle** = the bounding box of the frame's four corners mapped through `geometry::output_to_source`, grown by
+the margin and, when `distortion` is on, by `lens::max_shift(knots, w, h)`. **Bound:** the frame is at most `F_w × F_h`
+(the viewport, or the `Fit` frame when larger), and the bounding box of a rotated `F_w × F_h` box is at most
+`F_w + F_h` on each side, so each side of the texture is ≤ `F_w + F_h + 2·⌈(margin + max_shift)·s⌉` pixels, whatever the
+photo's size (Q16 covers a sum above the adapter's `max_texture_dimension_2d`).
+
+### 3.4 Spike evidence (quoted from `docs/spikes.md`, Apple M1 Pro, `wgpu` 31.0.1)
+
+| Measure | Source | p95 |
+|---|---|---|
+| CPU chain, one slider step | K1 synthetic 1600×1067 / real photo `DSC02341.ARW` 1600×1067 | 137.84 ms / 141.79 ms |
+| GPU render (`rgba16float`) | K1 synthetic / real | 6.66 ms / 5.20 ms |
+| GPU render + readback to `Vec<u8>` | K1 synthetic / real | 8.15 ms / 6.00 ms |
+| GPU setup (adapter, device, pipelines, upload), one-off | K1 synthetic / real | 134.7 ms / 118.8 ms (single runs) |
+| 1600×1067 RGBA8 (6.8 MB) raw IPC response → `ArrayBuffer`: fetch / fetch + draw + next animation frame | K2 (b) | 3 ms / 17 ms (±1 ms, webview clock rounded to whole ms) |
+| same over a custom URI protocol | K2 (b) | 3 ms / 17 ms (±1 ms) |
+
+K1 ran **four stand-in steps at 1600×1067** (exposure → bilateral NR → unsharp mask → 1024-entry curve LUT → sRGB → 8
+bit), not the real S02 chain, and **no geometry pass**. Its CPU chain is a floor, not a tuned figure. K1's four
+stand-in steps at 1600×1067 with no cached stage cost 6.66 ms p95 on the GPU (synthetic): this is why no intermediate
+stage is cached by default (§2.12, Q14). K1's four stand-in steps at 1600×1067 cost 137.84 ms (synthetic) and 141.79 ms
+(real) p95 on the CPU: this is why the CPU path has a half-scale drag mode (§2.16); its cost is unmeasured (Q5).
+
+### 3.5 Latency budgets (p95, owner's M1 Pro; measured in the Phase 1 slice, recorded beside K1 in `docs/spikes.md`)
+
+| Budget | Value | Evidence that it is plausible |
+|---|---|---|
+| slider step → pixels on screen, 1600 px `Fit` frame | ≤ 50 ms | the two lines below |
+| of which GPU render + readback | ≤ 15 ms | K1 8.15 ms synthetic, 6.00 ms real (four stand-in steps at 1600×1067) |
+| of which transport + canvas draw + frame wait | ≤ 20 ms | K2 raw IPC 17 ms (±1 ms), measured separately from K1 |
+| of which spare | the rest | — |
+| histogram render (512 px), per frame on the GPU path | to be measured | unmeasured |
+| preset hover render | ≤ 50 ms after the hover | unmeasured |
+| first real frame on photo switch, 24-megapixel RAW | ≤ 500 ms (decode dominates) | unmeasured |
+
+A texture is never larger than the adapter's `max_texture_dimension_2d`: a source rectangle that would exceed it on either
+side is rendered at the largest `s` that fits and the UI scales it (logged). A failed `try_reserve` at a re-decode is
+`E_PREVIEW_MEMORY` (`open` context) with the old decode kept. A render with a `wb_preset` whose re-decode is remembered
+as failed returns that same error without decoding.
+
+## 4. Failure modes
+
+No error writes a file, touches an original or changes the document. `PreviewError` passes S02's `RenderError` codes
+and S01's `E_PRESET_MISSING` through unchanged and adds `E_PREVIEW_MEMORY` (with `context`: `open` or `level`), `E_PREVIEW_SESSION` and `E_PREVIEW_SUPERSEDED`. `E_PREVIEW_GPU_LOST` is
+a notice code only (§2.4).
+
+| Code | When | The user sees | State left |
+|---|---|---|---|
+| `E_DECODE_UNSUPPORTED` | S02 §4, on `open` or a re-decode | "rawflow cannot open this kind of file or camera yet." | `open`: no session created. Re-decode: the error is returned, the old decode and the session are kept, the failed `wb_preset` is remembered (§2.6), the last good frame stays on screen with this message |
+| `E_DECODE_CORRUPT` | S02 §4 | "This file is damaged or incomplete and could not be read." | as above |
+| `E_RENDER_IO`, `E_RENDER_ENCODE` | S02 §4, on `render`, `histogram`, `hover` | S02 §4's text for the code | session open; the last good frame stays |
+| `E_LUT_MISSING` | S02 §4, on `render`, `histogram`, `hover` | "The look file of preset `<ref>` is missing. Reinstall the preset." as a banner | session open; the last good frame stays |
+| `E_PREVIEW_GPU_LOST` (notice, not returned) | device lost, or a shader or pipeline failure | "Using the slower preview (no graphics acceleration).", once per app start | whole engine on the CPU path until restart; the frame is returned from the CPU; document untouched |
+| `E_PRESET_MISSING` (S01) | a `_doc` call whose document names a preset that is not installed | S01's text for the code | session open; the last good frame stays |
+| `E_PICK_UNUSABLE` (S02) | `pick_white` at a spot with a channel mean < 1e-4 or > 0.98 | "That spot is too dark or too bright. Pick a grey area that is not clipped." | document unchanged |
+| `E_PREVIEW_MEMORY`, `context = open` | `try_reserve` for a decoded image fails at `open` | the base thumbnail with "This photo is too large to preview." | no session created |
+| `E_PREVIEW_MEMORY`, `context = level` | `try_reserve` for a level fails | "This photo is too large to preview at this zoom." | session open |
+| `E_PREVIEW_SESSION` | unknown or closed session id; or an evicted session's file changed size or mtime | never shown (logged) | the UI opens the photo again |
+| `E_PREVIEW_SUPERSEDED` | a request with a lower id than one accepted, or replaced in the waiting slot (§2.17) | never shown (S09 drops it) | none |
+| (no code) | subject mask computation fails | nothing (logged) | render proceeds with no mask |
+
+## 5. Acceptance cases
+
+Unless stated: auto EV 0, no preset, default `Params` (S02 §5 preface); "chart" = the S02 golden chart (256×128);
+"6000×4000" = a synthetic linear RGB image of that size with gradients, noise and hard edges (as K1's synthetic input),
+opened as a session; "within tolerance" = S02 §3.11 (per-channel max ≤ 2/255, mean ≤ 0.25/255); "CPU preview" = the
+engine's CPU path. GPU cases skip with a logged notice when no adapter exists.
+
+| Id | Case |
+|---|---|
+| S03-A1 | With `RAWFLOW_NO_GPU=1`, `Engine::new(true).backend()` is `Cpu { reason: "RAWFLOW_NO_GPU" }`, and its frame of the 6000×4000 image at `Fit`, viewport (1600, 1000), is within tolerance of the GPU engine's frame for the same request. |
+| S03-A2 | The `--no-default-features` build: `Engine::new(true).backend()` is `Cpu { reason: "feature off" }`; `open` + `render` of the chart returns `Ok(Frame)` with `rgba.len() = width·height·4`. |
+| S03-A3 | `Engine::new(false).backend()` is `Cpu { reason: "prefer_gpu false" }` on a machine with an adapter. |
+| S03-A4 | With no usable adapter, `Engine::new(true).backend()` is `Cpu { reason: "no adapter" }`, and `open` + `render` of the chart succeed. |
+| S03-A5 | UI: an app start with `Backend::Cpu` that also gets two `preview_notice` events with `E_PREVIEW_GPU_LOST` shows "Using the slower preview (no graphics acceleration)." exactly once; an app start with `Backend::Gpu` and no event shows it zero times. |
+| S03-A6 | Opening a RAW and rendering it 10 times with different `exposure_ev` leaves `stats().decodes = 1`. |
+| S03-A7 | 6000×4000 at `Fit`: viewport (800, 600) → frame 800×533; (1600, 1000) → 1600×1067; (5000, 3000) → 2560×1707; (400, 300) → 512×341. A 400×300 image at `Fit`, viewport (1600, 1000) → 400×300 (`s = 1`). |
+| S03-A8 | RAW opened with `AsShot`; renders with `wb_preset` `AsShot`, `Tungsten`, `Tungsten`, then `Tungsten` + `exposure_ev = 1` leave `stats().decodes = 2` (the open and the first `Tungsten`). |
+| S03-A9 | Open A, B, C (each 6000×4000, 288 MB as `f32` RGB; `decodes = 3`); render A; open D → `stats().held` = {A, C, D}; render B → `Ok(Frame)`, `decodes = 5`, `held` = {A, D, B}. With a 1.5 GiB budget and four 600 MB images opened in turn, `held` never holds more than 2 and always holds the active one. |
+| S03-A10 | GPU: 6000×4000 at `Fit`, viewport (1600, 1067), gives a frame within tolerance of the CPU preview frame for each bundled preset. |
+| S03-A11 | App: a 1600×1067 frame returned by `render` is drawn on the canvas with the same bytes (pixel read-back of the canvas equals `Frame.rgba`). |
+| S03-A12 | CPU path, 6000×4000, viewport (1600, 1000), `Fit`: `dragging = true` returns 800×533; the next request with `dragging = false` returns 1600×1067. At `Ratio(1.0)`, viewport (800, 600): `dragging = true` returns 512×384. UI: after the last drag step the app sends a `dragging = false` request 150 ms later, and one on release. |
+| S03-A13 | CPU path, `Fit`, viewport (800, 600): `dragging = true` returns long edge 512. GPU path, `Fit`, viewport (1600, 1000): `dragging = true` returns long edge 1600. |
+| S03-A14 | While request 1 is in flight, requests 2, 3 and 4 arrive in that order: exactly two renders run; 1 and 4 return frames with those `request_id`s; 2 and 3 return `E_PREVIEW_SUPERSEDED`, and the UI shows no message. |
+| S03-A15 | UI: after showing the frame of request 5, a frame of request 4 arriving later is not drawn; a frame whose `session` is not the active photo's is not drawn. |
+| S03-A16 | GPU, 6000×4000, viewport (1600, 1000): the first `Fit` render makes `stats().uploads = 1`; 20 renders with different `exposure_ev` leave it 1; `Ratio(1.0)` makes it 2; a pan of `center` makes it 3. `Ratio(0.5)` keeps a 3000×2000 level; `Ratio(0.8)` (level 4800 > 4096) keeps no zoom level and downscales only the rectangle. |
+| S03-A17 | 6000×4000 (r = 26, margin 42), no geometry edits, `nr.color = 100`, `clarity = 50`, `sharpen.amount = 100`, `sharpen.radius = 3.0` (k = 9), `vignette = −50`, `grain.amount = 50`, a hard edge crossing pixel (2600, 1700); `Ratio(1.0)`, viewport (800, 600), center (0.5, 0.5): the 800×600 frame equals pixels x 2600..3400, y 1700..2300 of the CPU export of the same document within tolerance, and frame pixel (0, 0) differs from export pixel (2600, 1700) by ≤ 2/255 per channel. Run on both backends. |
+| S03-A18 | A 12000×9000 (108 MP) image at `Ratio(1.0)`, viewport (1600, 1000), returns a 1600×1000 frame; the uploaded texture is at most 1600 + 1000 + 2·(60 + 16) pixels on each side (r = 60). |
+| S03-A19 | `before = true` gives the same bytes as `before = false` with `params` set to the "before" document's (S05); a split view shows both frames side by side. |
+| S03-A20 | GPU path, failpoint `preview.gpu_fail` on: that `render` returns `Ok(Frame)` with `backend = Cpu { reason: "gpu lost" }`, within tolerance of the GPU frame of the same request made before; `backend()` then returns `Cpu { reason: "gpu lost" }`; a session opened afterwards renders with `Cpu` and makes no GPU call; one `preview_notice` with `E_PREVIEW_GPU_LOST` is sent; the document file's BLAKE3 is unchanged. |
+| S03-A21 | A uniform image whose frame is (118, 118, 118) everywhere: `histogram` gives `r[118] = g[118] = b[118] = luma[118] =` the pixel count of the histogram render, every other bin 0. |
+| S03-A22 | UI: during a 10-step drag the GPU-path app asks for 10 histograms; the CPU-path app asks for none during it and one 150 ms after the last step. |
+| S03-A23 | A ramp image whose overlay-off frame holds every value 0..255: with `clip_highlights` only, exactly the pixels with any channel ≥ 254 differ from the overlay-off frame and are (255, 0, 0, 255); with `clip_shadows` only, exactly those with all channels ≤ 1 differ and are (0, 0, 255, 255); with both, the union differs. A 6000×4000 image of value 100 with one pixel at 255, at `Ratio(1.0)` with that pixel in view: the overlay marks it. |
+| S03-A24 | After renders with both clipping switches on, an S08 export of the same document is byte-identical to one made with both off, and `histogram` output is identical too. |
+| S03-A25 | `hover(session, 7, …)` with a preset returns a frame with `request_id = 7`, `kind = Hover`, long edge 320, within tolerance of the CPU preview of the same `Params` + preset at `s = 320 / out_long`. Hovers 8, 9, 10 sent while 7 is in flight: 10 returns a frame, 8 and 9 return `E_PREVIEW_SUPERSEDED`. |
+| S03-A26 | UI: switching to a photo shows its base thumbnail (S04) before the first `Frame` arrives, then replaces it with the first `Frame`. |
+| S03-A27 | GPU vs CPU preview within tolerance, at `s = 1`: the chart with separately rotate 90, `flip_h`, straighten 5°, crop `[0.25, 0.25, 0.5, 0.5]`; a RAW fixture with camera knots and `distortion = true`; and a hard-edged chart from that camera with all five at once. With no adapter the test passes and logs the skip. |
+| S03-A28 | The Phase 1 slice measures p95 for each §3.5 budget and records the numbers as measured in `docs/spikes.md` beside K1; no test asserts them. |
+| S03-A29 | `open` of a HEIC file returns `E_DECODE_UNSUPPORTED`, of a truncated JPEG `E_DECODE_CORRUPT`; no session is created and the original's BLAKE3 is unchanged. |
+| S03-A30 | `render` with a look whose LUT file is absent returns `E_LUT_MISSING`; the session still renders when the look is `None`; UI: the last good frame stays with the message as a banner. |
+| S03-A31 | Failpoint `preview.alloc_fail` at `open`: `E_PREVIEW_MEMORY` with `context = open`, no session; UI shows the base thumbnail with "This photo is too large to preview." At the level allocation of `Ratio(0.5)` on 6000×4000: `E_PREVIEW_MEMORY` with `context = level`, UI shows "This photo is too large to preview at this zoom.", and a later `Fit` render of the session succeeds. |
+| S03-A32 | `render` after `close(session)` and with a never-issued id each return `E_PREVIEW_SESSION`; UI: no message, the photo is opened again. |
+| S03-A33 | UI: after a `wb_preset` change the photo shows a spinner until the frame answering that change is drawn, and none after it. |
+| S03-A34 | RAW with `auto_wb = full` and auto EV: the `Fit` frame at viewport (800, 600) and the `Ratio(1.0)` frame at the centre each match the same rectangle of the CPU preview at `s = 1` fed the auto EV and WB gains measured at `open` on the full decoded image, within tolerance (the `Fit` frame after a box downscale of that render). |
+| S03-A35 | S03-A17 repeated on a RAW fixture with camera knots, `distortion = true` and straighten 5°: the region frame is within tolerance of the same rectangle of the CPU export (geometry included), edge pixel included. |
+| S03-A36 | 6000×4000, `Ratio(1.0)`, viewport (800, 600), `center = (0.99, 0.99)`: the frame is the bottom-right 800×600 pixels of the output (centre clamped). |
+| S03-A37 | A RAW opened with `AsShot` whose file is then replaced by a truncated copy: a render with `Tungsten` returns `E_DECODE_CORRUPT` and `decodes` rises by 1; a second render with `Tungsten` leaves `decodes` unchanged; a render with `AsShot` returns `Ok(Frame)` equal to the one before. |
+| S03-A38 | 6000×4000, viewport (800, 600): `Fit` → 800×533 whole output; `Fill` → 800×600 visible part (`s = 0.15`); `Ratio(0.5)` → 800×600 visible part at `s = 0.5`; `Ratio(1.0)` → 800×600; `Ratio(2.0)` → 400×300 at `s = 1`; a crop of 600×400 at `Ratio(1.0)` → 600×400. |
+| S03-A39 | `Frame.ms` is > 0 and below the wall time of the `render` call measured by the test; `Frame.session` is the session passed and `Frame.kind = Main`. |
+| S03-A40 | A RAW with `subject_lift = 1` and no subject model available: `render` returns `Ok(Frame)` equal to the frame with `subject_lift = 0`, and one log line records the mask failure. |
+| S03-A41 | Open A, B, C, D (A evicted); change A's file mtime; `render` on A returns `E_PREVIEW_SESSION` and `decodes` does not rise. |
+| S03-A42 | `render_doc` with a document naming an installed preset gives the same bytes as `render` with the `Params` that `resolve` returns for that document and preset; `histogram_doc` likewise equals `histogram`. |
+| S03-A43 | Requests 4 then 3 arrive in that order with nothing in flight: 3 returns `E_PREVIEW_SUPERSEDED` at once and 4's frame is the last one returned. `hover` id 1 after `render` id 10 is accepted. |
+| S03-A44 | `hover_doc(session, 3, doc, p)`, `p` the id of a bundled preset, gives the same bytes as `hover(session, 3, …)` with the `Params` resolved from `doc` with `p` applied at strength 1.0 as S05's apply-preset writes it. |
+| S03-A45 | `render_doc` with a document naming a preset that is not installed returns `E_PRESET_MISSING`; the session still renders a document with no preset; UI: the last good frame stays. |
+| S03-A46 | `pick_white(session, doc, 0.25, 0.1)` with `rotate = 90` returns the same value as S02's `pick_white` at `view_to_source(0.25, 0.1)` = `(0.1, 0.75)` on the decoded image; on a spot whose channel mean is 0.99 it returns `E_PICK_UNUSABLE`. |
+
+## 6. Non-goals
+
+- Display colour management beyond sRGB; soft proof; HDR output; video.
+- Tiled or progressive loading of huge images (the rectangle model bounds every texture, §3.3).
+- Caching rendered frames on disk.
+- The direct-surface route (a `wgpu` surface under a transparent webview): not specified for building (Q10).
+- Export, CLI and goldens (S02 CPU reference); IPC wrapping and request scheduling (S09); the failpoint mechanism (S11).
+
+## 7. Open questions
+
+| # | Question | Owner | Default applied in this sheet |
+|---|---|---|---|
+| Q5 | The half-scale CPU drag cost, the per-frame 512 px histogram render and a 2560 `Fit` frame are unmeasured (K1 and K2 used 1600×1067 only). K2's window was 3024 physical pixels wide, so the owner's `Fit` frame may be above 1600. | Phase 1 slice | the budgets of §3.5 and the scales of §3.3 as written; measured and recorded with S03-A28 |
+| Q10 | The direct-surface route stays an option until (a) the owner sees the surface under the HTML (`surface-hold`, K2 (a)) and (b) a build with `macOSPrivateApi` passes notarisation. Mac App Store rules do not matter: distribution is outside the store (blueprint §7). | owner | not built; frames go over the K2 (b) buffer route (§2.15) |
+| Q14 | "No intermediate stage is cached" rests on K1's four stand-in steps at 1600×1067. The real chain may cost more. | Phase 1 slice | no cache; revise if the measured real chain misses §3.5 |
+| Q15 | The histogram comes from its own 512 px render, not the displayed buffer as the blueprint's wording has it, because the displayed frame may be part of the image and may carry overlays. | owner | own render (§2.19) |
+| Q16 | Above a 2560 px viewport long edge, `Fit` and `Fill` frames are below display density (the clamp of §3.3). | Phase 1 slice | keep the clamp; raise it if the measured cost at 2560 leaves room |

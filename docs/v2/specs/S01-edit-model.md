@@ -1,0 +1,266 @@
+# S01 — Edit model, storage and schema v2
+
+> Status: draft for owner signature (2026-12-07); **accepted 2026-12-07** by the planning session under the sign-off rule (blueprint §7) after reviewer "no blocker"; Q1, Q2, Q4 accepted by the owner. Implements `docs/v2/BLUEPRINT.md` §3.3;
+> grounded in `look.rs` and `index.rs` at `d178220`. Other sheets take names, types and error codes from here.
+
+## 1. Purpose
+
+Fix, once, what a photo's edit is, where it is stored, how old data is read and how history works, so later sheets
+add to it without reworking it. Pixel maths is S02; folder scanning and filters are S04; merge rules are S07.
+
+## 2. Behaviour
+
+1. **Identity.** A photo is its original's BLAKE3 hash (64 lower-case hex). Paths are only locations. Two files with
+   equal bytes are one photo and share one edit. (`S01-A1`)
+2. **One document per photo.** The edit document (`EditDoc`, §3.1) holds everything that changes pixels. Rating and
+   flag are per-photo state beside it (§3.4), so undo never touches them. Setting a rating or flag to its current
+   value writes nothing. (`S01-A2`)
+3. **The preset reference moves inside the document** (`preset`; a v1 index column). One value then serves history,
+   undo of a preset change, copy/paste, the sidecar and the edit hash. `resolve(preset, edit)` keeps its two
+   arguments; the caller looks the preset up.
+4. **A photo with no stored document** renders as the implicit document `{"v":2,"preset":"true-natural@1.0.0"}` (v1
+   `DEFAULT_PRESET`). (`S01-A3`)
+5. **Ops are typed, at most one of each kind.** Pipeline order is fixed by the core (S02), never by list order. `heal`
+   and `mask` are reserved: a v2 document containing them is invalid; they arrive in a later version as
+   order-dependent list ops. (`S01-A4`, `S01-A5`)
+6. **Neutral.** Every op field (§3.2) has a neutral value at which it changes no pixel; an absent field is at its
+   default; default equals neutral except for `optics.distortion`. The document-level `strength` and
+   `normalize.auto_wb` are not op fields and have their own defaults (§3.1). (`S01-A6`)
+7. **Version rule.** `v` is the lowest schema version that can express the document. Any new field, op or enum value
+   is a new version (parsing is strict). The reader looks at `v` before strict parsing: absent → v1 P1 flat object; a
+   JSON integer 1 → migrate (§3.6); 2 → parse; above 2 → not parsed, kept byte for byte, read-only (`E_DOC_NEWER`);
+   anything else (0, negative, fraction, string, null) → `E_DOC_INVALID`. Every older version has a migration and a
+   fixture test. Presets and share codes follow the same rule (S06). (`S01-A7`–`S01-A10`)
+8. **Preset = partial document.** A preset's look is an op list limited to `basic`, `curve`, `detail`, `effects`, plus
+   its LUT. It never holds `geometry`, `optics`, `basic.wb_preset`, `basic.wb_pick`, `strength` or `subject_lift`. The preset-level
+   `normalize` (`exposure_target_ev`, `auto_wb`) of v1 stays: it is the look's intent, not a measurement of one photo.
+   (`S01-A11`; §7 Q1)
+9. **Strength** combines preset and photo as in v1, `preset × strength + photo`, extended to the new ops (§3.3). The
+   sum is not clamped here; S02 states each formula's domain. (`S01-A12`)
+10. **History.** Each committed change appends the whole new document; a cursor marks the current entry. The first
+    commit on a photo first appends the document it had before (`origin = initial`), so undo can reach the unedited
+    state. Undo and redo move the cursor over unpinned entries. A commit made after undo removes the unpinned entries
+    above the cursor, then appends. Entries are never modified. Pinned entries are skipped by undo and redo, survive
+    truncation and the bound, and return only through `restore`, which appends a copy. Bound: 200 unpinned entries per
+    photo; beyond it the oldest unpinned entry that is not the cursor is removed. A commit equal to the current
+    document writes nothing. `reset` commits the implicit document. (`S01-A13`–`S01-A18`)
+11. **Storage.** Photos stay where the user keeps them. One library database in app data maps hash → known paths and
+    holds state and history. `state()` checks the file system: a hash none of whose paths exists is **offline**
+    (`paths.present` is only a cache of that check). An offline photo's state stays editable; nothing is removed
+    because a file is absent. (`S01-A19`, `S01-A20`)
+12. **Revisions.** Each field group (`edit`, `rating`, `flag`) has a counter that rises by 1 on every local change of
+    that group (`snapshot` and no-op calls do not raise it). Sync alone may also set it, to an adopted remote winner's
+    value, and records the last writer's device per group (S07 §2.5, §3.4). The library has one device id. (`S01-A21`)
+13. **Migration from v1.** `migrate_v1` copies edits, flags and export state from every v1 per-shoot index into the
+    library, row by row, reading a copy so the v1 files are never opened; re-running does only what is left (§3.6).
+    From then on every CLI command that touches an edit, look, cull flag or export state (`edit *`, `look *`, `cull`,
+    `export`, `status`) goes through `Library` (§3.5); a v1 shoot id resolves to a hash through `migrations`, with no
+    v1 index opened; it stays the store for import, cull suggestions, backup, free-card and card restore only.
+    **The cull flag has one source:** after migration the library's `flag` is the truth; backup and free-card read
+    the reject flag through `Library` by hash, never from the v1 `cull` column (the code change is carried in S04).
+    (`S01-A22`–`S01-A27`, `S01-A34`–`S01-A37`)
+
+## 3. Data and API contract
+
+### 3.1 `EditDoc` v2 (JSON, `deny_unknown_fields` at every level)
+
+| Field | Type | Range | Default (absent) | No-effect value |
+|---|---|---|---|---|
+| `v` | integer | 2 (required) | — | — |
+| `preset` | string `id@version`; `id` = `[a-z0-9-]+`; ≤ 80 bytes | — | no preset | absent |
+| `strength` | f64 | 0..1.5 | 1.0 | 0 (no preset effect) |
+| `normalize.exposure_target_ev` | f64 | −2..2 | 0 | 0 |
+| `normalize.auto_wb` | `off` \| `assist` \| `full` | — | the preset's; `assist` with no preset | `off` |
+| `normalize.subject_lift` | f64 | 0..1.5 | 0 | 0 |
+| `ops` | list of single-key objects, ≤ 1 per kind (§3.2) | — | `[]` | `[]` |
+
+Canonical JSON (`to_canonical_json`): ops in the order `basic, curve, detail, effects, optics, geometry`; an op with
+every field at default is omitted; op fields at default, `strength` 1.0 and an empty `normalize` are omitted; an
+explicit `auto_wb` is always kept (its default depends on the preset). Equal edits give equal bytes. At most 64 KiB.
+Numbers are finite. (`S01-A28`)
+
+### 3.2 Ops (every field optional; absent = default)
+
+| Op.field | Type | Range | Default | Neutral | Source |
+|---|---|---|---|---|---|
+| `basic.exposure_ev` | f64 | −3..3 | 0 | 0 | v1 |
+| `basic.temp`, `.tint`, `.contrast`, `.skew`, `.highlights`, `.shadows`, `.whites`, `.blacks`, `.saturation`, `.vibrance` | f64 | −100..100 | 0 | 0 | v1 |
+| `basic.hsl.<hue>.h`, `.s`, `.l`; hue ∈ red orange yellow green aqua blue purple magenta | f64 | −100..100 | 0 | 0 | v1 |
+| `basic.split_tone.shadow_hue`, `.highlight_hue` | f64 | 0..360 | 0 | any while the resolved `_sat` (§3.3) is 0 | v1 |
+| `basic.split_tone.shadow_sat`, `.highlight_sat` | f64 | 0..100 | 0 | 0 | v1 |
+| `basic.split_tone.balance` | f64 | −100..100 | 0 | 0 | v1 |
+| `basic.monochrome` | bool | — | false | false | v1 |
+| `basic.wb_preset` | `as_shot` \| `daylight` \| `cloudy` \| `shade` \| `tungsten` \| `fluorescent` \| `flash` | — | `as_shot` | `as_shot` | new |
+| `basic.wb_pick` | `[r, b]` gains relative to green, set by the grey-point picker | each 0.25..4 | `[1,1]` | `[1,1]` | new |
+| `curve.luma`, `.r`, `.g`, `.b` | list of `[x, y]`; 2–16 points; x increasing by at least 1/1024 per point; first x = 0, last x = 1 | x, y ∈ 0..1 | `[[0,0],[1,1]]` | `[[0,0],[1,1]]` | new |
+| `detail.clarity`, `effects.vignette` | f64 | −100..100 | 0 | 0 | v1 `basic.clarity`, `.vignette` |
+| `detail.sharpen.amount` | f64 | 0..100 | 0 | 0 | new |
+| `detail.sharpen.radius`; `.masking` | f64 | 0.5..3.0; 0..100 | absent (S02: renders as 1.0; 0), so an explicit value is always kept | any while the resolved amount (§3.3) is 0 | new |
+| `detail.nr.luma`, `.color`, `effects.fade`, `effects.grain.amount` | f64 | 0..100 | 0 | 0 | nr new; v1 `basic.fade`, `.grain` |
+| `effects.grain.size` | f64 | 0.5..4.0 | absent (S02: renders as 1.0) | any while the resolved amount (§3.3) is 0 | v1 `basic.grain` |
+| `optics.distortion` | bool | — | **true** | false | v1 (always on) |
+| `geometry.rotate` | integer | 0, 90, 180, 270 | 0 | 0 | v1 |
+| `geometry.flip_h`, `.flip_v` | bool | — | false | false | new |
+| `geometry.straighten` | f64 | −45..45 | 0 | 0 | v1 |
+| `geometry.crop` | `[x, y, w, h]`, fractions of the rotated, flipped image | each 0..1; w, h ≥ 0.05; x+w ≤ 1; y+h ≤ 1 | `[0,0,1,1]` | `[0,0,1,1]` | v1 |
+
+UI "Auto" white balance sets `normalize.auto_wb = full`; the grey-point picker writes `basic.wb_pick` (§7 Q3).
+Aspect presets only write `crop`. N-tier fields (texture, dehaze, glow, perspective, grading) need a new version.
+
+### 3.3 Strength per field (`resolve`)
+
+| Fields | Rule |
+|---|---|
+| every f64 not listed below; LUT strength; preset `exposure_target_ev` | `preset × strength + photo` (v1) |
+| `split_tone.shadow_hue`, `.highlight_hue` | v1: the photo's hue when the photo's matching `_sat` ≠ 0, else the preset's; never scaled |
+| `grain.size` (v1), `sharpen.radius`, `sharpen.masking` (new) | the photo's when present in the photo's document, else the preset's, else the default; never scaled |
+| `monochrome` | v1: `max(photo, preset × clamp(strength, 0, 1))` |
+| `curve.*` | preset curve blended to identity per point, `y' = x + clamp(strength, 0, 1) × (y − x)`; the photo's curve is then applied to its output |
+| `geometry`, `optics`, `wb_preset`, `wb_pick`, `normalize.subject_lift` | the photo's; invalid in a preset |
+
+### 3.4 Library database (`<data_dir>/library/library.db`, SQLite, WAL, `synchronous=FULL`)
+
+`<data_dir>` is `shoot::data_dir()` (honours `RAWFLOW_DATA_DIR`). `meta.schema_version` = 1 is the database schema,
+separate from the document's `v`. S04 may add tables and columns, not change these.
+
+| Table | Columns (type, default) |
+|---|---|
+| `meta` | `key` TEXT PK, `value` TEXT. Keys: `schema_version`, `device_id` (32 hex, random; replaced only by S07 §2.16) |
+| `photos` | `hash` TEXT PK, `size` INTEGER, `added_at` TEXT (UTC ISO 8601) |
+| `paths` | `path` TEXT PK (absolute), `hash` TEXT → photos, `present` INTEGER 0/1, `seen_at` TEXT |
+| `state` | `hash` TEXT PK → photos, `doc_json` TEXT NULL (NULL = implicit document), `cursor` INTEGER NULL, `next_seq` INTEGER (1), `rating` INTEGER 0..5 (0), `flag` TEXT `''` \| `pick` \| `reject` (`''`), `look_source` TEXT `default` \| `auto` \| `manual` (`default`), `reason` TEXT NULL, `rev_edit`, `rev_rating`, `rev_flag` INTEGER ≥ 0 (0), `dev_edit`, `dev_rating`, `dev_flag` TEXT (last writer's device id; this device) |
+| `history` | `hash` TEXT, `seq` INTEGER (taken from `next_seq`, never reused), `doc_json` TEXT, `origin` TEXT, `label` TEXT NULL, `device` TEXT, `rev` INTEGER NULL (the `edit` revision the document had; set for `sync` and `sync_loser`), `doc_hash` TEXT NULL (BLAKE3 of the document; set for `sync_loser`, unique with `hash`, `rev`, `device`), `pinned` INTEGER 0/1, `created_at` TEXT; PK (`hash`, `seq`) |
+| `exports` | `hash` TEXT, `path` TEXT, `edit_hash` TEXT NULL (NULL = shown as changed), `exported_at` TEXT; PK (`hash`, `path`) (S08 extends) |
+| `migrations` | `source` TEXT (v1 index file name), `row_id` TEXT (v1 `photos.id`), `hash` TEXT NULL, `status` `ok` \| `skipped`, `why` TEXT NULL; PK (`source`, `row_id`) |
+| `migration_sources` | `source` TEXT PK, `size` INTEGER, `mtime_ns` INTEGER, `wal_size` INTEGER (0 = no `-wal`), `wal_mtime_ns` INTEGER: what the v1 index looked like at its last complete migration |
+
+`origin`, unpinned: `initial`, `edit`, `preset`, `paste`, `auto`, `reset`, `restore`, `migrate`, `sync` (S07). Pinned: `snapshot`,
+`sync_loser`, `migrate_other`, `unreadable` (its `doc_json` holds text that did not parse). Retention of `sync_loser`
+is S07's. `edit_hash` = BLAKE3 of canonical document ‖ 0 ‖ preset content fingerprint ‖ 0 ‖ `PIPELINE_VERSION` (v1
+rule; the preset is read from the document; the fingerprint is the empty string when the document has no preset;
+the hash is undefined only while a named preset is not installed). Every mutation is one transaction.
+(`S01-A29`)
+
+### 3.5 Core API (names are fixed; CLI and app only call these)
+
+Later sheets may add functions to `Library` (for example a batch commit in one transaction, S05); they may not
+rename or change the ones below.
+
+| Function | Result |
+|---|---|
+| `EditDoc::parse(&str) -> Result<Loaded, EditError>` | `Loaded::Current(EditDoc)` (migrated if older) or `Loaded::Newer { v, raw }` |
+| `EditDoc::set(&mut self, key, value) -> Result<(), EditError>` | key = `preset`, `strength`, `normalize.<f>` or `<op>.<path>`; curve value `x,y;x,y;…`; crop `x,y,w,h`. Every v1 bare key (`exposure_ev`, `rotate`, `clarity`, `grain.amount`, `auto_wb`, …) stays accepted and maps to its v2 path. Unknown key or unparsable value → `E_ARG` |
+| `EditDoc::to_canonical_json(&self) -> String`, `validate(&self) -> Result<(), EditError>` | §3.1; `validate` applies every rule of §3.1–3.2 and runs on parse, `set`, preset load, IPC, share code |
+| `Library::open(dir) -> Result<Library, EditError>`, `migrate_v1(dry_run) -> Result<MigrationReport, EditError>` | `open` creates the database if absent and does not migrate. `migrate_v1`: §3.6; the app at start and every CLI command call it before other work; `dry_run` writes no row |
+| `Library::state(hash) -> Result<PhotoState, EditError>` | document (`Current`, `Newer` or unreadable), rating, flag, look source, reason, revisions, paths, `offline` |
+| `Library::commit(hash, &EditDoc, origin, reason: Option<&str>) -> Result<bool, EditError>` | false = equal to current, nothing written. `origin = auto` sets `look_source = auto` and stores `reason`; `preset` sets `manual` and stores `reason`; `reset` sets `default` and NULL; other origins leave both |
+| `Library::undo(hash)`, `redo(hash)`, `reset(hash) -> Result<bool, EditError>` | false = nothing to undo or redo, or (`reset`) the current document already equals the implicit one; nothing written, no revision raised. `reset` commits the implicit document, `origin = reset`; on an unreadable document it first keeps the stored text as a pinned `unreadable` entry |
+| `Library::restore(hash, seq)`, `snapshot(hash, label)`, `history(hash)` | `restore` appends a copy, `origin = restore`; unknown seq → `E_HISTORY_UNKNOWN`. An `unreadable` entry → `E_DOC_PARSE`; an entry equal to the current document writes nothing. `snapshot` appends the current document pinned; `label` 1–80 chars, else `E_ARG` |
+| `Library::set_rating(hash, u8)`, `set_flag(hash, Flag)` | rating > 5 → `E_ARG`; `Flag` is an enum (the CLI maps an unknown word to `E_ARG`) |
+| `Library::mark_exported(hash, path, edit_hash) -> Result<(), EditError>`, `export_counts() -> Result<Counts, EditError>` | upserts the `exports` row. `Counts { total, exported, left, changed }` as v1: `left` = no `exports` row; `exported` = a row whose `edit_hash` equals the photo's current one; `changed` = rows, none equal |
+
+### 3.6 Migration from v1
+
+**Document** (also used by `parse`): no `v` → the object is a v1 `Basic` (P1 flat form; `{}` = empty). `v` = 1 →
+`basic.clarity` → `detail.clarity`; `basic.fade`, `.vignette`, `.grain` → `effects`; everything else unchanged;
+`v` = 2. The `develop` output (stages 2–4) of the migrated document equals v1's byte for byte; stage 5 changes once in v2 (S02 §2.4).
+
+**Index.** A run first deletes everything in `<data_dir>/library/tmp/`. Then, for each `<data_dir>/*.sqlite` in
+file-name order: stat the file and its `-wal`; if size and mtime of both equal its `migration_sources` row, skip it
+without copying or opening anything. Otherwise copy the file and any `-wal`/`-shm` into `library/tmp/`, stat again,
+and if anything changed during the copy discard the copy and leave the index for the next run. Else open the copy,
+migrate every `photos` row that has no `migrations` row with `status = ok`, and write the `migration_sources` row
+(the stat taken before the copy), all in one library transaction per index; then delete the copy. A `skipped`
+row is retried when its index next changes. A new import changes the index's mtime, so its rows are picked up by the
+next run.
+
+| v1 `photos` column | v2 |
+|---|---|
+| `blake3` | `photos.hash`; not 64 hex → row `skipped` (`E_MIGRATE_ROW`), retried when the index next changes |
+| `cache_path`, `src_path` | `paths` rows, `present` = the file exists now |
+| `preset` + `edit_json` | `state.doc_json` (migrated, `preset` from the column) and one `history` entry `origin = migrate` as cursor. If `edit_json` does not parse or validate, or `preset` fails the `id@version` pattern (for example an id with `_`): `doc_json` NULL (implicit document), the v1 `preset` and `edit_json` text kept as a pinned `unreadable` entry, row `ok`, reported in `MigrationReport` |
+| `cull` `keep` / `reject` / `''` or column absent | `flag` `pick` / `reject` / `''` |
+| `look_source`, `reason` (absent in P1/P2-era indexes) | same columns; absent → `default`, NULL |
+| `exported_hash`, `export_path` | one `exports` row; `edit_hash` = the v2 hash of the migrated document when v1 stored `exported_hash = edit_hash` and the preset is installed, else NULL |
+| `jpg_*`, `suggestion`; tables `backups`, `videos`, `scenes`, v1 `meta` | not migrated (§2.13) |
+
+A migrated row gets `rev_edit` 1 when its document is not the implicit one, `rev_flag` 1 when a flag is set, else 0.
+A hash already in the library with a different document (one photo in two shoots) keeps the first; the other becomes a
+pinned `migrate_other` entry labelled `from shoot <name>`.
+
+## 4. Failure modes
+
+`EditError` is one enum; each variant has the stable code below and carries the named data.
+
+| Code | When | The user sees | State left |
+|---|---|---|---|
+| `E_DOC_PARSE` | supplied text is not a JSON object; or a **stored** document is "unreadable": not a JSON object, or JSON that fails validation | "This photo's edit could not be read. It is shown unedited. Reset the photo to edit it again; the old edit is kept in its history." | stored bytes untouched; `commit`, `undo`, `redo`, export return this error until `reset` |
+| `E_DOC_INVALID` (path, why) | unknown field, bad `v`, two ops of a kind, `heal`/`mask`, bad curve, over 64 KiB, malformed `preset` reference | "Not a valid edit: `<path>`: `<why>`." | nothing written |
+| `E_DOC_RANGE` (path, value, lo, hi) | number outside its range or not finite | "`<field>` must be between `<lo>` and `<hi>`." | nothing written |
+| `E_DOC_NEWER` (v) | `v` > 2 | badge "Edited in a newer rawflow. Update rawflow to edit or export this photo." Shown unedited; rating and flag work | `doc_json` kept byte for byte; `commit`, `undo`, `redo`, `reset`, `restore`, `snapshot`, export refused |
+| `E_PRESET_MISSING` (ref) | `preset` is not installed | "Preset `<ref>` is not installed. Shown without it." Export of that photo is refused with the same text | document unchanged |
+| `E_ARG` (name, why) | bad key, value, rating, flag word or label | "`<name>`: `<why>`." | nothing written |
+| `E_HISTORY_UNKNOWN` (seq) | `restore` of a seq that does not exist | "That history entry no longer exists." | nothing written |
+| `E_PHOTO_UNKNOWN` (hash) | hash not in `photos` | "No such photo." | none |
+| `E_LIBRARY_NEWER` (version) | `meta.schema_version` above the app's | start screen: "This library was last used by a newer rawflow. Update rawflow to open it." | database not opened for writing |
+| `E_LIBRARY_BUSY` | lock not obtained within 5 s | "Another rawflow is using the library. Try again." | nothing written |
+| `E_LIBRARY_IO` (cause) | database unreadable or disk error | "The library could not be read: `<cause>`. Your photos are not affected." | no partial write |
+| `E_MIGRATE_ROW` (source, id, why) | a v1 row or a whole v1 index cannot be read | after migration: "Imported edits from N shoots (M photos). K skipped — show details." | row `skipped`, others migrated; v1 files untouched; retried when the index next changes |
+
+## 5. Acceptance cases
+
+| Id | Case |
+|---|---|
+| S01-A1 | Two paths with equal bytes resolve to one `state` row; an edit through either shows on both. |
+| S01-A2 | `undo` after `set_rating` leaves the rating; `rev_rating` rose by 1, `rev_edit` did not. `set_rating` to the current value and `set_rating(6)` (`E_ARG`) write nothing. |
+| S01-A3 | A photo with `doc_json` NULL has the same `edit_hash` and render as the stored implicit document. |
+| S01-A4 | A document with two `basic` ops, with `heal` or `mask`, over 64 KiB, with preset `Bad Ref`, or with a curve of 1 point, 17 points, equal x, two x values 0.0005 apart, or first x ≠ 0, fails with `E_DOC_INVALID`. |
+| S01-A5 | Ops given in any list order produce identical canonical JSON and identical render. |
+| S01-A6 | Property, on a document with no preset: each §3.2 field set to its neutral value renders byte-identical (CPU) to the document without it, except that `optics.distortion` absent equals `true`. |
+| S01-A7 | Fixtures `edit-p1-flat.json` (`{"exposure_ev":0.3}`) and `{}` parse to v2 documents. |
+| S01-A8 | Fixture `edit-v1-full.json` (every v1 field set, over a preset with grain and split tone) parses; the BLAKE3 of the migrated document's `develop` output (stages 2–4, 8-bit) equals the hash recorded from the v1 build (S02 §3.12, `v1-hashes.json`); its geometry is checked by S02's re-blessed geometry goldens. |
+| S01-A9 | `{"v":3,"ops":[{"future":{}}]}` gives `Loaded::Newer`; stored bytes are unchanged after open, `set_rating` and close; `commit` and `reset` return `E_DOC_NEWER`. |
+| S01-A10 | A v2 document with an unknown field, and `v` of `0`, `-1`, `2.5`, `"2"` or `null`, each fail with `E_DOC_INVALID` naming the path. |
+| S01-A11 | A preset whose look has `geometry`, `optics`, `wb_preset`, `wb_pick`, `strength` or `subject_lift` fails validation. |
+| S01-A12 | Preset contrast 40, strength 0.5, photo contrast 10 → 30. Strength 0 with a preset curve resolves to the photo's curve only; strength 1.5 uses the preset curve at 1.0. Photo `grain.size` 2 with no amount over a preset with grain → size 2. Photo hue with `_sat` 0 → the preset's hue. |
+| S01-A13 | One commit then `undo` gives the implicit document (the `initial` entry). Three commits, two undos, one redo: the current document is the second commit. |
+| S01-A14 | Commit after undo removes the unpinned entries above the cursor; a pinned entry among them survives; the new entry's `seq` is higher than any removed one. |
+| S01-A15 | Committing the current document returns false, appends nothing and leaves `rev_edit`. |
+| S01-A16 | 205 commits leave 200 unpinned entries, the newest; pinned entries are not counted. |
+| S01-A17 | `snapshot` then 300 commits: the snapshot remains; `restore(seq)` appends a copy and moves the cursor to it; `restore(9999)` returns `E_HISTORY_UNKNOWN`; a 0- or 81-char label returns `E_ARG`. |
+| S01-A18 | `undo` at the first entry and `redo` at the last return false and write nothing. |
+| S01-A19 | A file moved or renamed (same bytes, new path registered) shows its edits, rating and flag. |
+| S01-A20 | With every path of a photo deleted from disk, `state` reports `offline = true` whatever `present` held; `set_rating` and `commit` succeed; no row is deleted. |
+| S01-A21 | `commit`, `undo`, `redo`, `restore`, `reset` each raise `rev_edit` by 1 when they change the current document; `reset` on an unedited photo returns false and raises nothing; `snapshot` does not; `device_id` is the same after reopening. |
+| S01-A22 | A v1 index holding P1 flat, `{}` and v1 documents migrates; each photo's `develop` output has the hash recorded from the v1 build (S02 §3.12). An index without `cull`, `reason` and `look_source` columns migrates with the defaults. |
+| S01-A23 | `cull` `keep` → `pick`, `reject` → `reject`; `look_source`, `reason` carried; an up-to-date v1 export shows as exported, a changed one as changed. |
+| S01-A24 | One hash in two shoots with different edits: the first is current, the second is a pinned `migrate_other` entry labelled with its shoot. |
+| S01-A25 | The v1 index files (and any `-wal`/`-shm`) have the same BLAKE3 before and after migration; `library/tmp/` is empty afterwards. |
+| S01-A26 | Kill during migration (after index 1 of 3): the next run migrates the other two and nothing twice; totals equal an uninterrupted run. A photo imported into a v1 index afterwards is migrated by the next run. |
+| S01-A27 | A row with empty `blake3` is `skipped` (`E_MIGRATE_ROW`) and retried when its index next changes. A row whose `edit_json` is `{"exposure_ev":99}` migrates its flag and paths, gets the implicit document and a pinned `unreadable` entry; so does a row whose `preset` is `my_look@1`. `dry_run` writes no row. |
+| S01-A28 | Property: `to_canonical_json(parse(to_canonical_json(d)))` equals `to_canonical_json(d)`; an explicit `sharpen.radius` of 1.0 survives; an explicit `auto_wb` survives; NaN, infinity and out-of-range values give `E_DOC_RANGE` for every field. |
+| S01-A29 | A `commit` killed mid-transaction leaves the previous document, cursor and revision. |
+| S01-A30 | A library with `schema_version` 2 returns `E_LIBRARY_NEWER`, file unchanged. A second process holding the write lock for 6 s gives `E_LIBRARY_BUSY`. A database file of random bytes gives `E_LIBRARY_IO`. |
+| S01-A31 | A stored `doc_json` of `not json`, and one of `{"v":2,"bogus":1}`, each give `E_DOC_PARSE` on `commit` and `undo`; after `reset` the photo has the implicit document and a pinned `unreadable` entry holding the old text. |
+| S01-A32 | A document whose preset is not installed: `state` succeeds, render and export return `E_PRESET_MISSING`, the document is unchanged. An unknown hash gives `E_PHOTO_UNKNOWN`. |
+| S01-A33 | `set("exposure_ev","0.3")` equals `set("basic.exposure_ev","0.3")`; `set("clarity","10")` writes `detail.clarity`; `set("vibrancy","1")` and `set("basic.temp","warm")` return `E_ARG`. |
+| S01-A34 | After migration, CLI `edit set`, `cull` and `look auto` on a v1 shoot id change the library only (`look auto` stores `look_source = auto` and its reason; `edit set` leaves `look_source`); every v1 index file is byte-identical afterwards. |
+| S01-A35 | `mark_exported` with the current `edit_hash` moves a photo from `left` to `exported` in `export_counts`; a later `commit` moves it to `changed`; `undo` back to the exported document moves it to `exported` again. A document with no preset has a defined `edit_hash` (empty fingerprint). |
+| S01-A36 | A second `migrate_v1` with unchanged v1 indexes copies and opens nothing (`library/tmp/` is never written). A file left in `library/tmp/` by a killed run is deleted at the start of the next. An index modified during its copy is not recorded and is migrated by the next run. |
+| S01-A37 | After migration, a photo flagged `reject` in the library whose v1 `cull` is `''` is reported with `reject = true` by `backup::card_files` (which backup and free-card both read); one flagged `''` in the library with v1 `cull = reject` is not. |
+
+## 6. Non-goals
+
+- S02: formulas, kernels, colour spaces, pipeline order, Kelvin values of `wb_preset`. S04: folder scanning, when
+  hashes are computed, thumbnails, sort and filter queries, labels. S07: merge rules, sidecar format, tombstones,
+  `sync_loser` retention. S05: paste picker, drag grouping, snapshot UI, batch apply. S06: preset and share-code
+  format. S08: export options. Not in v2: local ops; moving the v1 card tables into the library.
+
+## 7. Open questions
+
+| # | Question | Owner | Proposed in this sheet |
+|---|---|---|---|
+| Q1 | Blueprint §3.3 rule 4: a preset never contains per-photo normalisation, yet every v1 preset has `normalize`. | **Decided 2026-12-07, owner: accepted as proposed** | Keep preset `normalize` as look intent; forbid only `subject_lift` (§2.8) |
+| Q2 | Blueprint §3.3 rule 5 calls history append-only. | **Decided 2026-12-07, owner: accepted as proposed** | Entries are immutable, but the redo tail is removed on a new commit and the bound removes the oldest (§2.10) |
+| Q3 | Does `temp`/`tint` ±100 span what the grey-point picker needs? | **Decided 2026-12-07, orchestrator:** no. v1 `wb_gains` at ±100 gives a red/blue ratio of only 1.62×; tungsten under a daylight setting needs about 3× | The picker writes the new field `basic.wb_pick` (§3.2), multiplied with the `temp`/`tint` gains |
+| Q4 | Default look of a newly opened photo. | **Decided 2026-12-07, owner: accepted as proposed** | `true-natural@1.0.0`, as v1 (§2.4) |
