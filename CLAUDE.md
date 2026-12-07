@@ -1,0 +1,71 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+rawflow is an open-source (GPL-3.0-or-later) RAW photo editor in Rust. v1 (phases P0–P4, done) is a
+CLI that takes a shoot from SD card to finished JPEGs: import → cull → back up → edit → export →
+free the card. **v2 (planned, not built) turns it into a desktop photo editor** (Tauri 2 app on the
+same core) with filmstrip editing, shareable presets and two-way sync.
+
+Authority order when documents disagree:
+1. `docs/v2/BLUEPRINT.md` and the spec sheets in `docs/v2/specs/` (v2 supersedes v1 where listed in blueprint §2).
+2. `docs/SPEC.md` (v1; its decisions log still holds for anything v2 does not override).
+3. `design/HANDOVER.md` for UI tokens and accessibility rules; the Stitch mockups show layout only.
+
+`docs/ENGINEERING.md` is the quality bar every change must meet. Read it before writing code.
+
+## Commands
+
+```bash
+cargo fmt --all --check
+cargo clippy --all-targets -- -D warnings
+cargo clippy --all-targets --no-default-features -- -D warnings   # the no-CLIP build must stay clean
+cargo test                                                        # needs rclone on PATH (tests/backup.rs)
+cargo test -p rawflow-core --test golden                          # one test file
+cargo test -p rawflow-core geometry_rotate_straighten_crop        # one test by name
+RAWFLOW_BLESS=1 cargo test -p rawflow-core --test golden          # regenerate goldens after an intended look change
+cargo run -q -p rawflow-cli -- presets validate presets           # CI gate for bundled presets
+python3 design/check_contrast.py                                  # theme contrast gate
+```
+
+CI (`.github/workflows/ci.yml`) runs fmt, both clippy builds, `cargo test` and `presets validate`
+on macOS. The toolchain is pinned in `rust-toolchain.toml`.
+
+Tests that need real photos are gated on `RAWFLOW_SAMPLES=<dir>`; owner photos, `out/` and `*.onnx`
+models are never committed. `RAWFLOW_DATA_DIR` and `RAWFLOW_CACHE_DIR` redirect the index and the
+working copy, which tests use to stay out of the real app data.
+
+## Architecture
+
+- `crates/core` (`rawflow_core`) holds all logic. `crates/cli` is a thin wrapper that prints JSON.
+  **The app and the CLI never contain logic the core lacks**; every operation is a core function
+  first, then a CLI command, then (v2) a Tauri command.
+- **Edit model** (`look.rs`): a photo's edit is an `EditDoc`, a versioned, ordered list of `Op`s
+  plus a strength. The preset reference (`id@version`) is stored beside it in the index, and
+  `resolve(preset, edit)` flattens the two into render `Params`. RAW files are never modified. Serde uses `deny_unknown_fields` throughout, so
+  adding a field is a schema change (see `docs/preset-schema.md`).
+- **Pipeline** (`render.rs`, order documented at the top of the file): decode with `rawler` →
+  scene-linear adjustments → sigmoid tone curve → sRGB encode → LUT → grain/vignette → lens
+  distortion → geometry → JPEG. `develop()` is the pure pixel function that golden tests exercise.
+- **Index** (`index.rs`): one SQLite database per shoot in app data; it is the edit store and holds
+  cull state, hashes (BLAKE3), backup and export status. The cache copy of the RAWs is disposable.
+- **Auto look** (`auto.rs`, `scene.rs`, `subject.rs`): EXIF rules plus optional CLIP scene tags
+  (`clip` cargo feature, ONNX Runtime) pick a preset per photo and record a reason string.
+- **Destructive commands** (`backup.rs`, `freecard.rs`, `card.rs`) are two-step: `--plan` then
+  `--apply <id>`, hash-verified only, with a human confirmation. Never add a `--force` that skips
+  verification (`docs/SPEC.md` §3c).
+- `presets/` is data only: JSON plus optional `.cube` LUTs, each with licence and attribution.
+  `presets/trademark-words.txt` blocks brand names in preset names.
+- `spikes/` is a separate throwaway crate, not a workspace member.
+
+## Project rules
+
+- Conventional commits. SPDX header `// SPDX-License-Identifier: GPL-3.0-or-later` in every source file.
+- Do not copy code from RapidRAW (AGPL-3.0). darktable (GPL-3.0) and MIT sources are fine with notices kept.
+- Bundle only presets, LUTs and models whose licence was read at the primary source.
+- UI work: show a wireframe and get the owner's OK before building a view. Visual results are judged
+  by the owner, never by an agent.
+- Record measured numbers as measured (`docs/spikes.md`, phase exit checks); do not trim them to fit a target.
+- Publishing the repo, releases, OAuth clients and pushing CI are owner-only.
