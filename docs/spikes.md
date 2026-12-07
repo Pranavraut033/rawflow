@@ -132,3 +132,114 @@ cargo run --release --manifest-path spikes/Cargo.toml --bin clip -- samples/shoo
 ```
 
 The CLIP model must first be converted with `uv run pull_onnx.py --id laion/CLIP-ViT-B-32-laion2B-s34B-b79K` from the `open_clip_inference` crate. That writes it to `~/.cache/open_clip_rs/`.
+
+## v2 Phase 0 — K1: preview latency, CPU vs `wgpu` (2026-12-07)
+
+Code: `spikes/src/bin/k1.rs`. Raw results: `spikes/out/k1.json` (not committed). Machine: Apple M1 Pro, Metal,
+`wgpu` 31.0.1, 8 rayon threads, release build. **First table: synthetic input**, 1600×1067 linear RGB (gradients,
+noise, hard edges). A real-photo run follows below.
+
+Chain, identical maths in both implementations: exposure → bilateral noise reduction (5×5, sigma 1.5 px, range sigma
+0.1 on luma) → unsharp mask (Gaussian sigma 1.0, 7 taps, amount 0.6) → 1024-entry tone-curve LUT → sRGB → 8 bit.
+One slider step = a new exposure value and the full chain, no cached stage. 100 steps after 5 warm-ups. The GPU time
+includes waiting until the GPU has finished the work (`on_submitted_work_done` + `poll(wait)`), not only the submit.
+
+| ms per slider step | min | median | p95 | max |
+|---|---|---|---|---|
+| CPU (Rust + rayon, f32) | 74.79 | 103.72 | **137.84** | 204.91 |
+| GPU render (`rgba16float` intermediates) | 2.76 | 4.35 | **6.66** | 7.67 |
+| GPU render + readback to a `Vec<u8>` | 3.09 | 4.87 | **8.15** | 21.86 |
+| GPU render (`rgba32float` intermediates) | 3.49 | 4.17 | 4.81 | 6.11 |
+
+One-off GPU setup (adapter, device, pipelines, source upload): 134.7 ms.
+
+**Target p95 ≤ 50 ms: the GPU path meets it (6.66 ms; 8.15 ms with readback). The CPU path misses it (137.84 ms).**
+
+GPU vs CPU difference on the 8-bit output, R, G and B of every pixel, at exposure −1, 0 and +1 EV (15,364,800 values):
+
+| Intermediate format | max | mean | values differing by 1 | by 2 or more |
+|---|---|---|---|---|
+| `rgba16float` | 1 | 0.0577 | 887,096 (5.8 %) | 0 |
+| `rgba32float` | 1 | 0.0000182 | 280 | 0 |
+
+**Repeated on a real photo** (`DSC02341.ARW`, Sony A6100, from `RAWFLOW_SAMPLES`, box-downscaled to 1600×1067; raw
+results `spikes/out/k1-real.json`; the synthetic run is kept as `k1-synthetic.json`):
+
+| ms per slider step, real photo | min | median | p95 | max |
+|---|---|---|---|---|
+| CPU (Rust + rayon, f32) | 68.71 | 93.05 | **141.79** | 347.85 |
+| GPU render (`rgba16float`) | 2.55 | 3.63 | **5.20** | 6.26 |
+| GPU render + readback | 3.08 | 4.63 | **6.00** | 7.64 |
+| GPU render (`rgba32float`) | 3.32 | 4.69 | 6.66 | 77.75 |
+
+GPU vs CPU on the real photo: `rgba16float` max 1, mean 0.0325, 500,023 values (3.3 %) differ by 1; `rgba32float`
+max 1, 127 values differ by 1; none by 2 or more. GPU setup 118.8 ms. The 77.75 ms and 347.85 ms maxima are single
+outliers (three sheet workers were running on the machine during this run); they are kept. Same conclusion: the
+GPU path meets the target, the CPU path does not.
+
+Limits of these numbers:
+- Four stand-in steps, not the v2 pipeline; one real photo. The real preview has more steps (HSL, clarity, LUT,
+  geometry) and S02's real kernels.
+- The CPU chain computes both `exp()` terms per tap, as the shader does, with no precomputed weight table and no
+  reduced-resolution drag mode. It is a floor for what a CPU fallback offers, not a tuned figure.
+- The 21.86 ms readback maximum is one outlier in 100 steps; it is kept.
+
+Licences read in the crate files under `~/.cargo/registry/src/`: `wgpu` 31.0.1 MIT OR Apache-2.0 (`LICENSE.MIT`,
+`LICENSE.APACHE`); `rayon` 1.12.0, `pollster` 1.0.3, `serde_json` MIT OR Apache-2.0; `bytemuck` 1.25.2 Zlib OR
+Apache-2.0 OR MIT. All fit GPL-3.0-or-later. This closes the "Assumed" row for `wgpu` in the blueprint §7 table.
+
+`wgpu` 31 API facts that differ from older examples (for S03): `request_adapter`/`request_device` return `Result`;
+`device.poll(PollType::wait_indefinitely())`; `get_current_texture()` returns an enum; presenting is
+`queue.present(frame)`; on macOS `create_surface` must run on the main thread.
+
+## v2 Phase 0 — K2: getting the preview on screen in Tauri 2 (2026-12-07)
+
+Code: `spikes/k2/` (own crate; static HTML, no npm). Raw results: `spikes/out/k2.json`. Tauri 2.13.0, wry 0.58.2,
+`wgpu` 31.0.1, same machine. Tauri and tauri-build: Apache-2.0 OR MIT (licence files read).
+
+**(a) `wgpu` surface on the Tauri window, webview on top.** The surface was created from the window's handle without
+error (`Bgra8UnormSrgb`, 3024×1768 physical; the requested 1700×1200 logical window was clamped to the screen).
+100 frames presented, each a full-screen blit of a 1600×1067 texture, present mode Fifo:
+
+| ms per frame | min | median | p95 | max |
+|---|---|---|---|---|
+| `get_current_texture` → present → GPU done | 2.52 | 8.33 | 8.86 | 17.10 |
+
+The median equals one 120 Hz refresh interval, so this measures vsync pacing, not cost. The webview still answered an
+IPC call after the 100 frames. Config used for a transparent webview: `app.macOSPrivateApi = true`, window
+`transparent = true`, cargo feature `tauri/macos-private-api`, page CSS `background: transparent`.
+**Not confirmed: whether the surface is actually visible under the HTML.** No agent judged that. The owner checks by eye:
+
+```bash
+cargo run --release --manifest-path spikes/k2/Cargo.toml -- surface-hold
+```
+
+A coloured pattern behind the text "K2 overlay" means yes. `macOSPrivateApi` enables a private macOS API. Whether that blocks Mac App Store distribution was not checked
+at a primary source (Tauri's config docs carry an App Store warning only for a different option); S03 and S09 must
+verify it before choosing this route.
+
+**(b) 1600×1067 RGBA8 buffer (6.8 MB) from Rust to a webview `<canvas>`** with `putImageData`, 100 frames after 5 warm-ups:
+
+| ms per frame | fetch: min / median / p95 / max | fetch + draw + next animation frame: min / median / p95 / max |
+|---|---|---|
+| raw IPC response (`tauri::ipc::Response` → `ArrayBuffer`) | 2 / 3 / 3 / 11 | 12 / 16 / 17 / 18 |
+| custom URI protocol (`fetch().arrayBuffer()`) | 2 / 2 / 3 / 3 | 15 / 17 / 17 / 18 |
+
+The webview's `performance.now()` is rounded to whole milliseconds, so these are ±1 ms. The total is dominated by
+waiting for the next animation frame. Both transports work.
+
+**Reading for S03 (to decide there, not here):** GPU render + readback (p95 8.15 ms) plus the buffer route (p95
+17 ms including the frame wait) is about 25 ms per slider step, inside the 50 ms target, with no private API and
+no reliance on a surface under the webview. Route (a) is faster on paper but its visibility is unconfirmed.
+
+Re-run:
+
+```bash
+cargo run --release --manifest-path spikes/Cargo.toml --bin k1
+```
+
+```bash
+cargo run --release --manifest-path spikes/k2/Cargo.toml -- buffer
+```
+
+With real photos: set `RAWFLOW_SAMPLES=<folder of ARW files>` before the K1 command.

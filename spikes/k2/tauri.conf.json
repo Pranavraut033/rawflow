@@ -1,0 +1,15 @@
+{
+  "productName": "rawflow-k2",
+  "version": "0.0.0",
+  "identifier": "dev.rawflow.k2spike",
+  "build": { "frontendDist": "./dist" },
+  "app": {
+    "withGlobalTauri": true,
+    "macOSPrivateApi": true,
+    "security": { "csp": null },
+    "windows": [
+      { "label": "main", "title": "K2", "width": 1700, "height": 1200, "transparent": true }
+    ]
+  },
+  "bundle": { "active": false }
+}

@@ -1,0 +1,18 @@
+# Throwaway K2 spike (v2 design): wgpu surface under a Tauri webview + frame transports. Not a workspace member.
+[package]
+name = "rawflow-k2"
+version = "0.0.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+
+[workspace]
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+tauri = { version = "2", features = ["macos-private-api", "custom-protocol"] }
+wgpu = "31"
+pollster = "1"
+serde_json = "1"

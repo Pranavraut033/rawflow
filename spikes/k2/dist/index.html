@@ -1,0 +1,53 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html>
+<head>
+<meta charset="utf-8">
+<title>K2</title>
+<style>
+  html, body { margin: 0; background: transparent; }
+  #label { position: fixed; top: 8px; left: 8px; padding: 6px 10px; font: bold 20px sans-serif; color: #fff; background: rgba(200, 0, 0, 0.7); }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<div id="label">K2 overlay</div>
+<canvas id="c" width="1600" height="1067"></canvas>
+<script>
+const { invoke } = window.__TAURI__.core;
+const W = 1600, H = 1067;
+const stat = (a) => { a = [...a].sort((x, y) => x - y); return { min_ms: a[0], median_ms: (a[49] + a[50]) / 2, p95_ms: a[94], max_ms: a[99] }; };
+
+// 5 warm-ups then 100 timed frames; fetch = request -> bytes in JS, total = request -> after putImageData + next rAF.
+async function bench(get) {
+  const ctx = document.getElementById('c').getContext('2d');
+  const f = [], t = [];
+  for (let i = 0; i < 105; i++) {
+    const t0 = performance.now();
+    const buf = await get(i);
+    const t1 = performance.now();
+    ctx.putImageData(new ImageData(new Uint8ClampedArray(buf), W, H), 0, 0);
+    await new Promise((r) => requestAnimationFrame(r));
+    const t2 = performance.now();
+    if (i >= 5) { f.push(t1 - t0); t.push(t2 - t0); }
+  }
+  return { n: 100, fetch: stat(f), total: stat(t) };
+}
+
+(async () => {
+  const mode = await invoke('get_mode');
+  setInterval(() => invoke('ping'), 200);
+  if (mode !== 'buffer') return;
+  const res = {};
+  const transports = [
+    ['ipc_raw', (i) => invoke('frame_raw', { i })],
+    ['custom_protocol', (i) => fetch(`frame://localhost/${i}`).then((r) => r.arrayBuffer())],
+  ];
+  for (const [name, get] of transports) {
+    try { res[name] = await bench(get); } catch (e) { res[name] = { error: String(e) }; }
+  }
+  await invoke('report', { results: res });
+})();
+</script>
+</body>
+</html>

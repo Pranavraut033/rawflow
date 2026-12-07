@@ -6,3 +6,4 @@
 *.arw
 *.onnx
 .DS_Store
+/spikes/out
