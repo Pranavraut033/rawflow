@@ -13,18 +13,19 @@ T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 
 rclone copyto "$LAYOUT/manifest.tsv" "$T/manifest.tsv"
 rclone lsf -R --files-only "$LAYOUT/files" > "$T/layout.txt"
-rclone lsf -R --files-only --exclude "_card-snapshots/**" "$FLAT" > "$T/index.txt"
+# path<TAB>size: names can repeat across trips (the camera's counter restarts after a format), so match on name+size.
+rclone lsf -R --files-only --format ps --separator $'\t' --exclude "_card-snapshots/**" "$FLAT" > "$T/index.txt"
 
 # 1. Sidecars/DB files that live only in the layout backup, at their original paths.
 rclone copy "$LAYOUT/files" "$CARD" --files-from "$T/layout.txt" --transfers 8
 
 # 2. Everything else comes from the photos backup: pair each card file with the
 #    remote subfolder holding its name, then copy per (remote folder, card folder).
-cut -f2 "$T/manifest.tsv" | grep -vxFf "$T/layout.txt" > "$T/flat.txt" || true
-awk 'NR==FNR { n=$0; sub(".*/","",n); s=$0; if (s ~ /\//) sub("/[^/]*$","",s); else s="."; src[n]=s; next }
-     { n=$0; sub(".*/","",n); d=$0; sub("/[^/]*$","",d)
-       if (!(n in src)) { print "NOT IN BACKUP: " $0 > "/dev/stderr"; next }
-       print src[n] "\t" d "\t" n }' "$T/index.txt" "$T/flat.txt" > "$T/pairs.tsv"
+awk -F'\t' 'NR==FNR {l[$1]=1; next} !($2 in l)' "$T/layout.txt" "$T/manifest.tsv" > "$T/flat.tsv"
+awk -F'\t' 'NR==FNR { n=$1; sub(".*/","",n); s=$1; if (s ~ /\//) sub("/[^/]*$","",s); else s="."; src[n "\t" $2]=s; next }
+     { n=$2; sub(".*/","",n); d=$2; sub("/[^/]*$","",d)
+       if (!((n "\t" $1) in src)) { print "NOT IN BACKUP: " $2 > "/dev/stderr"; next }
+       print src[n "\t" $1] "\t" d "\t" n }' "$T/index.txt" "$T/flat.tsv" > "$T/pairs.tsv"
 cut -f1,2 "$T/pairs.tsv" | sort -u | while IFS=$'\t' read -r src dir; do
   awk -F'\t' -v s="$src" -v d="$dir" '$1==s && $2==d {print $3}' "$T/pairs.tsv" > "$T/names.txt"
   echo "→ $dir from $src ($(wc -l < "$T/names.txt") files)"
