@@ -171,6 +171,96 @@ Nothing here is irreversible; most are still only on paper.
   (c) smaller, faster JPEGs with reduced colour resolution (not chosen; would sit behind a setting).
 - [ ] OK as chosen  **Your note:**
 
+### A19. How photos are named in the cloud
+- **Situation:** cloud copies can keep your folder layout or use a technical name.
+- **Chosen:** each original is stored under its content fingerprint. Renaming or moving a photo never causes a second upload, but the cloud folder cannot be browsed by hand; rawflow shows the names.
+- **Other options:** mirror your folders in the cloud (browsable, but a rename re-uploads).
+- [ ] OK as chosen  **Your note:**
+
+### A20. Two devices edit the same photo
+- **Situation:** both edits cannot be the current one.
+- **Chosen:** one wins by a counter, not by clock time. The other is kept in that photo's History as "from <device>" on every device; the 10 most recent such versions per photo are kept.
+- **Other options:** (a) keep both as two copies of the photo; (b) ask you each time.
+- [ ] OK as chosen  **Your note:**
+
+### A21. Rating, flag and settings clashes
+- **Situation:** the same clash can happen for a star rating, a pick/reject flag or a setting.
+- **Chosen:** the newer change wins and the other is not kept.
+- **Other options:** keep the losing rating in History too.
+- [ ] OK as chosen  **Your note:**
+
+### A22. Removing a photo from the cloud
+- **Situation:** "Remove from cloud" on one device could also ask the other devices.
+- **Chosen:** it moves the cloud copy to a cloud trash and stops other devices uploading it again. Nothing local is ever deleted by sync. The trash is emptied only on request and never the last copy. Deleting a preset is asked on each device.
+- **Other options:** ask on every device for every removal.
+- [ ] OK as chosen  **Your note:**
+
+### A23. Undo history across devices
+- **Situation:** a photo's undo steps could travel with it.
+- **Chosen:** only the current edit and the kept clash versions sync; undo steps stay on the device that made them.
+- **Other options:** sync the whole history (more data, more ways to clash).
+- [ ] OK as chosen  **Your note:**
+
+### A24. Preview sharpness when zoomed
+- **Situation:** a preview rendered small and stretched would hide sharpening and noise.
+- **Chosen:** the preview is always rendered at the size shown; at 100 % it matches the export.
+- **Other options:** one fixed preview size (faster, but misleading when zoomed).
+- [ ] OK as chosen  **Your note:**
+
+### A25. Colour profile in exports
+- **Situation:** files without a colour profile are guessed at by other apps.
+- **Chosen:** every export carries a standard sRGB profile. A default JPEG differs from a v1 JPEG only by this tag.
+- **Other options:** no profile embedded.
+- [ ] OK as chosen  **Your note:**
+
+### A26. One-time "changed" mark after the update
+- **Situation:** keeping full precision through rotation and lens correction changes export bytes slightly.
+- **Chosen:** accept it; photos exported by v1 show as "changed" once, and one re-export brings them up to date. Old exports stay valid files.
+- **Other options:** keep the old 8-bit geometry (loses precision; preview would differ from export).
+- [ ] OK as chosen  **Your note:**
+
+### A27. 8-bit and 16-bit exports of one photo
+- **Situation:** the two files should agree.
+- **Chosen:** both are rounded from the same full-precision image: they agree for at least 99.9 % of values and never differ by more than one level. 16-bit TIFF and PNG carry no camera data or GPS; JPEG does.
+- **Other options:** (a) derive 8-bit from the 16-bit file exactly, which would change every JPEG compared with v1; (b) write camera data into TIFF and PNG too.
+- [ ] OK as chosen  **Your note:**
+
+### A28. White-balance picker and presets
+- **Situation:** the temperature slider cannot fix strong colour casts.
+- **Chosen:** the grey-point picker stores its own correction. Daylight, Cloudy, Shade, Tungsten, Fluorescent and Flash use fixed temperatures (5500, 6500, 7500, 2850, 3800, 6000 K) and work on RAW files only; on JPEGs they are greyed out.
+- **Other options:** widen the slider instead.
+- [ ] OK as chosen  **Your note:**
+
+### A29. Tone curve
+- **Situation:** a brightness curve can be applied in two ways.
+- **Chosen:** it shifts brightness without multiplying colour, so lifting blacks does not colour the shadows.
+- **Other options:** scale colour with brightness (richer, but speckles in deep shadows).
+- [ ] OK as chosen  **Your note:**
+
+### A30. Camera JPEGs beside RAW files
+- **Situation:** a folder often has a JPEG and a RAW of the same shot.
+- **Chosen:** one tile per shot; the JPEG is hidden beside its RAW unless you turn on "show paired JPEGs".
+- **Other options:** always show both.
+- [ ] OK as chosen  **Your note:**
+
+### A31. Opening big folders
+- **Situation:** fingerprinting 1,000 photos on an external drive takes time.
+- **Chosen:** photos appear at once and are fingerprinted in the background; a photo is fingerprinted immediately when you first edit or rate it.
+- **Other options:** wait for all fingerprints before showing the folder.
+- [ ] OK as chosen  **Your note:**
+
+### A32. Limits
+- **Situation:** some sizes need a cap.
+- **Chosen:** 200 undo steps per photo; 5,000 photos per batch action; 2 GiB thumbnail cache; 1.5 GiB of opened photos in memory; shared preset file up to 8 MiB, preset code up to 16,384 characters, QR image up to 16 megapixels.
+- **Other options:** other numbers.
+- [ ] OK as chosen  **Your note:**
+
+### A33. Export never overwrites other files
+- **Situation:** an export name can clash with an existing file.
+- **Chosen:** rawflow replaces only a file it wrote itself and that has not changed since; anything else is kept and the new export gets "-2".
+- **Other options:** (a) ask each time; (b) overwrite.
+- [ ] OK as chosen  **Your note:**
+
 ## B. What to test in the app
 
 Filled in when the app runs: short steps, expected result, tick box, per workspace.
@@ -197,5 +287,5 @@ Filled in at the end.
 
 ## Where things stand
 
-- 2026-12-07: Phase 0 (spec sheets) in progress: 8 of 12 sheets accepted, app-shell sheet in
-  fix-up, three to go. No v2 product code yet. Performance study running.
+- 2026-12-07: Phase 0 (spec sheets): 9 of 12 sheets accepted and committed on `main` (not pushed).
+  Three sheets and the cross-check to go. No v2 product code yet.
