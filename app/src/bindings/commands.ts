@@ -6,9 +6,15 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { AddFolderReq } from "./AddFolderReq";
 import type { AppPaths } from "./AppPaths";
+import type { ApplyPresetBatchReq } from "./ApplyPresetBatchReq";
+import type { AutoBatchReq } from "./AutoBatchReq";
+import type { AutoDoc } from "./AutoDoc";
 import type { Backend } from "./Backend";
+import type { BatchReport } from "./BatchReport";
+import type { BeforeDocReq } from "./BeforeDocReq";
 import type { CommitReq } from "./CommitReq";
 import type { Counts } from "./Counts";
+import type { EditDoc } from "./EditDoc";
 import type { EnsureHashedReq } from "./EnsureHashedReq";
 import type { ExportPlan } from "./ExportPlan";
 import type { ExportPlanReq } from "./ExportPlanReq";
@@ -18,6 +24,7 @@ import type { Folder } from "./Folder";
 import type { HashPendingReq } from "./HashPendingReq";
 import type { HashReq } from "./HashReq";
 import type { Histogram } from "./Histogram";
+import type { HistoryEntry } from "./HistoryEntry";
 import type { Item } from "./Item";
 import type { JobCancelReq } from "./JobCancelReq";
 import type { JobDone } from "./JobDone";
@@ -25,20 +32,39 @@ import type { JobFailed } from "./JobFailed";
 import type { JobId } from "./JobId";
 import type { JobProgress } from "./JobProgress";
 import type { LibraryChanged } from "./LibraryChanged";
+import type { LocalGetReq } from "./LocalGetReq";
+import type { LocalSetReq } from "./LocalSetReq";
+import type { MenuAction } from "./MenuAction";
+import type { Meta } from "./Meta";
+import type { MetadataReq } from "./MetadataReq";
+import type { MigrateReq } from "./MigrateReq";
+import type { OriginLabelReq } from "./OriginLabelReq";
+import type { PasteBatchReq } from "./PasteBatchReq";
 import type { PhotoHashed } from "./PhotoHashed";
 import type { PhotoState } from "./PhotoState";
+import type { PickWhiteReq } from "./PickWhiteReq";
+import type { PresetEntry } from "./PresetEntry";
 import type { PreviewCloseReq } from "./PreviewCloseReq";
+import type { PreviewExplainReq } from "./PreviewExplainReq";
 import type { PreviewHistogramReq } from "./PreviewHistogramReq";
 import type { PreviewHoverReq } from "./PreviewHoverReq";
 import type { PreviewNotice } from "./PreviewNotice";
 import type { PreviewOpenReq } from "./PreviewOpenReq";
 import type { PreviewRenderReq } from "./PreviewRenderReq";
 import type { Query } from "./Query";
+import type { ReasonPartsReq } from "./ReasonPartsReq";
+import type { ResetGroupReq } from "./ResetGroupReq";
+import type { RestoreReq } from "./RestoreReq";
 import type { ScanReq } from "./ScanReq";
 import type { SessionId } from "./SessionId";
 import type { SetFlagReq } from "./SetFlagReq";
 import type { SetRatingReq } from "./SetRatingReq";
+import type { SettingsChanged } from "./SettingsChanged";
+import type { SettingsSetReq } from "./SettingsSetReq";
+import type { SnapshotReq } from "./SnapshotReq";
 import type { ThumbnailReq } from "./ThumbnailReq";
+import type { UndoBatchReq } from "./UndoBatchReq";
+import type { JsonValue } from "./serde_json/JsonValue";
 
 /** `library_add_folder` (quick) */
 export function libraryAddFolder(req: AddFolderReq): Promise<number> {
@@ -85,6 +111,51 @@ export function libraryCommit(req: CommitReq): Promise<boolean> {
   return invoke<boolean>("library_commit", { req });
 }
 
+/** `library_undo` (quick) */
+export function libraryUndo(req: HashReq): Promise<boolean> {
+  return invoke<boolean>("library_undo", { req });
+}
+
+/** `library_redo` (quick) */
+export function libraryRedo(req: HashReq): Promise<boolean> {
+  return invoke<boolean>("library_redo", { req });
+}
+
+/** `library_reset` (quick) */
+export function libraryReset(req: HashReq): Promise<boolean> {
+  return invoke<boolean>("library_reset", { req });
+}
+
+/** `library_restore` (quick) */
+export function libraryRestore(req: RestoreReq): Promise<boolean> {
+  return invoke<boolean>("library_restore", { req });
+}
+
+/** `library_snapshot` (quick) */
+export function librarySnapshot(req: SnapshotReq): Promise<null> {
+  return invoke<null>("library_snapshot", { req });
+}
+
+/** `library_history` (quick) */
+export function libraryHistory(req: HashReq): Promise<Array<HistoryEntry>> {
+  return invoke<Array<HistoryEntry>>("library_history", { req });
+}
+
+/** `library_undo_batch` (quick) */
+export function libraryUndoBatch(req: UndoBatchReq): Promise<BatchReport> {
+  return invoke<BatchReport>("library_undo_batch", { req });
+}
+
+/** `library_migrate_v1` (job, answers a JobId; progress and result arrive as events) */
+export function libraryMigrateV1(req: MigrateReq): Promise<JobId> {
+  return invoke<JobId>("library_migrate_v1", { req });
+}
+
+/** `library_metadata` (quick) */
+export function libraryMetadata(req: MetadataReq): Promise<Meta> {
+  return invoke<Meta>("library_metadata", { req });
+}
+
 /** `library_set_rating` (quick) */
 export function librarySetRating(req: SetRatingReq): Promise<null> {
   return invoke<null>("library_set_rating", { req });
@@ -113,6 +184,41 @@ export function exportPlan(req: ExportPlanReq): Promise<ExportPlan> {
 /** `export_run` (job, answers a JobId; progress and result arrive as events) */
 export function exportRun(req: ExportRunReq): Promise<JobId> {
   return invoke<JobId>("export_run", { req });
+}
+
+/** `workflow_paste_batch` (job, answers a JobId; progress and result arrive as events) */
+export function workflowPasteBatch(req: PasteBatchReq): Promise<JobId> {
+  return invoke<JobId>("workflow_paste_batch", { req });
+}
+
+/** `workflow_apply_preset_batch` (job, answers a JobId; progress and result arrive as events) */
+export function workflowApplyPresetBatch(req: ApplyPresetBatchReq): Promise<JobId> {
+  return invoke<JobId>("workflow_apply_preset_batch", { req });
+}
+
+/** `workflow_auto_batch` (job, answers a JobId; progress and result arrive as events) */
+export function workflowAutoBatch(req: AutoBatchReq): Promise<JobId> {
+  return invoke<JobId>("workflow_auto_batch", { req });
+}
+
+/** `workflow_auto` (quick) */
+export function workflowAuto(req: HashReq): Promise<AutoDoc> {
+  return invoke<AutoDoc>("workflow_auto", { req });
+}
+
+/** `edit_reset_group` (quick) */
+export function editResetGroup(req: ResetGroupReq): Promise<EditDoc> {
+  return invoke<EditDoc>("edit_reset_group", { req });
+}
+
+/** `edit_before_doc` (quick) */
+export function editBeforeDoc(req: BeforeDocReq): Promise<EditDoc> {
+  return invoke<EditDoc>("edit_before_doc", { req });
+}
+
+/** `edit_origin_label` (quick) */
+export function editOriginLabel(req: OriginLabelReq): Promise<string> {
+  return invoke<string>("edit_origin_label", { req });
 }
 
 /** `preview_backend` (quick) */
@@ -145,6 +251,46 @@ export function previewHistogram(req: PreviewHistogramReq): Promise<Histogram> {
   return invoke<Histogram>("preview_histogram", { req });
 }
 
+/** `preview_explain` (raw bytes, S09 §3.6) */
+export function previewExplain(req: PreviewExplainReq): Promise<ArrayBuffer> {
+  return invoke<ArrayBuffer>("preview_explain", { req });
+}
+
+/** `preview_pick_white` (quick) */
+export function previewPickWhite(req: PickWhiteReq): Promise<[number, number]> {
+  return invoke<[number, number]>("preview_pick_white", { req });
+}
+
+/** `auto_reason_parts` (quick) */
+export function autoReasonParts(req: ReasonPartsReq): Promise<Array<[string, Array<string>]>> {
+  return invoke<Array<[string, Array<string>]>>("auto_reason_parts", { req });
+}
+
+/** `preset_list` (quick) */
+export function presetList(): Promise<Array<PresetEntry>> {
+  return invoke<Array<PresetEntry>>("preset_list", { req: null });
+}
+
+/** `settings_get` (quick) */
+export function settingsGet(): Promise<JsonValue> {
+  return invoke<JsonValue>("settings_get", { req: null });
+}
+
+/** `settings_set` (quick) */
+export function settingsSet(req: SettingsSetReq): Promise<null> {
+  return invoke<null>("settings_set", { req });
+}
+
+/** `local_get` (quick) */
+export function localGet(req: LocalGetReq): Promise<JsonValue> {
+  return invoke<JsonValue>("local_get", { req });
+}
+
+/** `local_set` (quick) */
+export function localSet(req: LocalSetReq): Promise<null> {
+  return invoke<null>("local_set", { req });
+}
+
 /** `job_cancel` (quick) */
 export function jobCancel(req: JobCancelReq): Promise<boolean> {
   return invoke<boolean>("job_cancel", { req });
@@ -166,18 +312,42 @@ export interface Commands {
   libraryThumbnail(req: ThumbnailReq): Promise<string>;
   libraryState(req: HashReq): Promise<PhotoState>;
   libraryCommit(req: CommitReq): Promise<boolean>;
+  libraryUndo(req: HashReq): Promise<boolean>;
+  libraryRedo(req: HashReq): Promise<boolean>;
+  libraryReset(req: HashReq): Promise<boolean>;
+  libraryRestore(req: RestoreReq): Promise<boolean>;
+  librarySnapshot(req: SnapshotReq): Promise<null>;
+  libraryHistory(req: HashReq): Promise<Array<HistoryEntry>>;
+  libraryUndoBatch(req: UndoBatchReq): Promise<BatchReport>;
+  libraryMigrateV1(req: MigrateReq): Promise<JobId>;
+  libraryMetadata(req: MetadataReq): Promise<Meta>;
   librarySetRating(req: SetRatingReq): Promise<null>;
   librarySetFlag(req: SetFlagReq): Promise<null>;
   libraryExportCounts(): Promise<Counts>;
   libraryExportState(req: HashReq): Promise<ExportState>;
   exportPlan(req: ExportPlanReq): Promise<ExportPlan>;
   exportRun(req: ExportRunReq): Promise<JobId>;
+  workflowPasteBatch(req: PasteBatchReq): Promise<JobId>;
+  workflowApplyPresetBatch(req: ApplyPresetBatchReq): Promise<JobId>;
+  workflowAutoBatch(req: AutoBatchReq): Promise<JobId>;
+  workflowAuto(req: HashReq): Promise<AutoDoc>;
+  editResetGroup(req: ResetGroupReq): Promise<EditDoc>;
+  editBeforeDoc(req: BeforeDocReq): Promise<EditDoc>;
+  editOriginLabel(req: OriginLabelReq): Promise<string>;
   previewBackend(): Promise<Backend>;
   previewOpen(req: PreviewOpenReq): Promise<SessionId>;
   previewClose(req: PreviewCloseReq): Promise<null>;
   previewRender(req: PreviewRenderReq): Promise<ArrayBuffer>;
   previewHover(req: PreviewHoverReq): Promise<ArrayBuffer>;
   previewHistogram(req: PreviewHistogramReq): Promise<Histogram>;
+  previewExplain(req: PreviewExplainReq): Promise<ArrayBuffer>;
+  previewPickWhite(req: PickWhiteReq): Promise<[number, number]>;
+  autoReasonParts(req: ReasonPartsReq): Promise<Array<[string, Array<string>]>>;
+  presetList(): Promise<Array<PresetEntry>>;
+  settingsGet(): Promise<JsonValue>;
+  settingsSet(req: SettingsSetReq): Promise<null>;
+  localGet(req: LocalGetReq): Promise<JsonValue>;
+  localSet(req: LocalSetReq): Promise<null>;
   jobCancel(req: JobCancelReq): Promise<boolean>;
   appPaths(): Promise<AppPaths>;
 }
@@ -192,18 +362,42 @@ export const commands: Commands = {
   libraryThumbnail,
   libraryState,
   libraryCommit,
+  libraryUndo,
+  libraryRedo,
+  libraryReset,
+  libraryRestore,
+  librarySnapshot,
+  libraryHistory,
+  libraryUndoBatch,
+  libraryMigrateV1,
+  libraryMetadata,
   librarySetRating,
   librarySetFlag,
   libraryExportCounts,
   libraryExportState,
   exportPlan,
   exportRun,
+  workflowPasteBatch,
+  workflowApplyPresetBatch,
+  workflowAutoBatch,
+  workflowAuto,
+  editResetGroup,
+  editBeforeDoc,
+  editOriginLabel,
   previewBackend,
   previewOpen,
   previewClose,
   previewRender,
   previewHover,
   previewHistogram,
+  previewExplain,
+  previewPickWhite,
+  autoReasonParts,
+  presetList,
+  settingsGet,
+  settingsSet,
+  localGet,
+  localSet,
   jobCancel,
   appPaths,
 };
@@ -216,6 +410,8 @@ export interface EventMap {
   library_changed: LibraryChanged;
   photo_hashed: PhotoHashed;
   preview_notice: PreviewNotice;
+  settings_changed: SettingsChanged;
+  menu: MenuAction;
 }
 
 export function onJobProgress(handler: (payload: JobProgress) => void): Promise<UnlistenFn> {
@@ -240,5 +436,13 @@ export function onPhotoHashed(handler: (payload: PhotoHashed) => void): Promise<
 
 export function onPreviewNotice(handler: (payload: PreviewNotice) => void): Promise<UnlistenFn> {
   return listen<PreviewNotice>("preview_notice", (e) => handler(e.payload));
+}
+
+export function onSettingsChanged(handler: (payload: SettingsChanged) => void): Promise<UnlistenFn> {
+  return listen<SettingsChanged>("settings_changed", (e) => handler(e.payload));
+}
+
+export function onMenu(handler: (payload: MenuAction) => void): Promise<UnlistenFn> {
+  return listen<MenuAction>("menu", (e) => handler(e.payload));
 }
 

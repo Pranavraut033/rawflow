@@ -5,6 +5,7 @@ use rawflow_core::edit::EditError;
 use rawflow_core::export::ExportError;
 use rawflow_core::preview::PreviewError;
 use rawflow_core::render::RenderError;
+use rawflow_core::workflow::AutoError;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -82,7 +83,7 @@ impl IpcError {
     fn core(code: &str, message: String, detail: Value) -> Self {
         let Some(code) = ErrorCode::from_code(code) else {
             // A core code this shell does not list: a bug, shown as the generic error.
-            eprintln!("rawflow: unregistered error code {code}");
+            crate::log::bug("E_INTERNAL", &format!("unregistered error code {code}"));
             return Self::internal();
         };
         Self {
@@ -102,7 +103,10 @@ impl IpcError {
 
     /// The non-document parts of a request did not deserialise (logged as a bug; the core is not called).
     pub fn ipc_arg(cause: impl std::fmt::Display) -> Self {
-        eprintln!("rawflow: E_IPC_ARG: {cause}");
+        crate::log::bug(
+            "E_IPC_ARG",
+            &format!("bug: a request did not deserialise: {cause}"),
+        );
         Self {
             code: ErrorCode::E_IPC_ARG,
             message: SOMETHING_WRONG.to_string(),
@@ -122,6 +126,15 @@ impl IpcError {
 impl From<EditError> for IpcError {
     fn from(e: EditError) -> Self {
         Self::core(e.code(), e.to_string(), e.detail())
+    }
+}
+
+impl From<AutoError> for IpcError {
+    fn from(e: AutoError) -> Self {
+        match e {
+            AutoError::Edit(e) => e.into(),
+            AutoError::Render(e) => e.into(),
+        }
     }
 }
 
@@ -176,8 +189,7 @@ pub fn guard<T>(f: impl FnOnce() -> Result<T, IpcError>) -> Result<T, IpcError> 
                 .map(|s| (*s).to_string())
                 .or_else(|| p.downcast_ref::<String>().cloned())
                 .unwrap_or_default();
-            // ponytail: stderr only; the log file and its backtrace are a later phase (S09 §2 item 12).
-            eprintln!("rawflow: E_INTERNAL: panic: {what}");
+            crate::log::panic_line(&what);
             Err(IpcError::internal())
         }
     }

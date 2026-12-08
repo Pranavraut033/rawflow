@@ -4,22 +4,22 @@
 use crate::commands::AppState;
 use crate::error::{guard, ErrorCode, IpcError};
 use rawflow_core::export::ExportReport;
-use rawflow_core::library::{FolderId, Hash, HashReport, Progress, ScanReport};
+use rawflow_core::library::{BatchReport, FolderId, Hash, HashReport, Progress, ScanReport};
+use rawflow_core::migrate::MigrationReport;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use ts_rs::TS;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 pub struct JobId(#[ts(type = "number")] pub u64);
 
-/// The job kinds built so far. S09 §3.2 lists 19; the other 15 come with their phases:
-/// Migrate (Phase 2), PasteBatch, ApplyPresetBatch, AutoBatch (Phase 2), SyncRun, SyncSetup,
-/// DownloadOriginal, RemoveFromCloud, EmptyTrash (Phase 5), CardImport, CardCull, CardBackup,
-/// CardFree (Phase 4), UpscaleFetch, UpscaleRun (Phase 7).
+/// The job kinds built so far. S09 §3.2 lists 19; the other 12 come with their phases:
+/// SyncRun, SyncSetup, DownloadOriginal, RemoveFromCloud, EmptyTrash (Phase 5/6), CardImport, CardCull,
+/// CardBackup, CardFree (Phase 4), UpscaleFetch, UpscaleRun (Phase 7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum JobKind {
@@ -27,6 +27,10 @@ pub enum JobKind {
     HashPending,
     EnsureHashed,
     ExportRun,
+    Migrate,
+    PasteBatch,
+    ApplyPresetBatch,
+    AutoBatch,
 }
 
 impl JobKind {
@@ -35,6 +39,10 @@ impl JobKind {
         JobKind::HashPending,
         JobKind::EnsureHashed,
         JobKind::ExportRun,
+        JobKind::Migrate,
+        JobKind::PasteBatch,
+        JobKind::ApplyPresetBatch,
+        JobKind::AutoBatch,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -43,12 +51,16 @@ impl JobKind {
             Self::HashPending => "hash_pending",
             Self::EnsureHashed => "ensure_hashed",
             Self::ExportRun => "export_run",
+            Self::Migrate => "migrate",
+            Self::PasteBatch => "paste_batch",
+            Self::ApplyPresetBatch => "apply_preset_batch",
+            Self::AutoBatch => "auto_batch",
         }
     }
 
     /// `job_cancel` returns false for a job that is not cancellable (§3.2).
     fn cancellable(self) -> bool {
-        self != Self::EnsureHashed
+        !matches!(self, Self::EnsureHashed | Self::Migrate)
     }
 }
 
@@ -60,6 +72,10 @@ pub enum JobResult {
     HashPending(HashReport),
     EnsureHashed(Hash),
     ExportRun(ExportReport),
+    Migrate(MigrationReport),
+    PasteBatch(BatchReport),
+    ApplyPresetBatch(BatchReport),
+    AutoBatch(BatchReport),
 }
 
 // ---------- event payloads (§3.5) ----------
@@ -107,8 +123,18 @@ pub struct PreviewNotice {
     pub text: String,
 }
 
-/// Event name → payload type, for the generated `listen` helpers. `settings_changed` and `sync_status`
-/// arrive with their phases.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SettingsChanged {
+    pub keys: Vec<String>,
+}
+
+/// A native menu item was clicked (S10 §2.5): `action` is the `keys.json` row's action.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct MenuAction {
+    pub action: String,
+}
+
+/// Event name → payload type, for the generated `listen` helpers. `sync_status` arrives with its phase.
 pub const EVENTS: &[(&str, &str)] = &[
     ("job_progress", "JobProgress"),
     ("job_done", "JobDone"),
@@ -116,6 +142,8 @@ pub const EVENTS: &[(&str, &str)] = &[
     ("library_changed", "LibraryChanged"),
     ("photo_hashed", "PhotoHashed"),
     ("preview_notice", "PreviewNotice"),
+    ("settings_changed", "SettingsChanged"),
+    ("menu", "MenuAction"),
 ];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -126,6 +154,8 @@ pub enum Event {
     LibraryChanged(LibraryChanged),
     PhotoHashed(PhotoHashed),
     PreviewNotice(PreviewNotice),
+    SettingsChanged(SettingsChanged),
+    Menu(MenuAction),
 }
 
 impl Event {
@@ -137,19 +167,23 @@ impl Event {
             Self::LibraryChanged(_) => "library_changed",
             Self::PhotoHashed(_) => "photo_hashed",
             Self::PreviewNotice(_) => "preview_notice",
+            Self::SettingsChanged(_) => "settings_changed",
+            Self::Menu(_) => "menu",
         }
     }
 
-    pub fn payload(&self) -> Value {
-        let v = match self {
+    /// The JSON payload; a payload that cannot be serialised is an error, never `null`.
+    pub fn payload(&self) -> Result<Value, serde_json::Error> {
+        match self {
             Self::JobProgress(p) => serde_json::to_value(p),
             Self::JobDone(p) => serde_json::to_value(p),
             Self::JobFailed(p) => serde_json::to_value(p),
             Self::LibraryChanged(p) => serde_json::to_value(p),
             Self::PhotoHashed(p) => serde_json::to_value(p),
             Self::PreviewNotice(p) => serde_json::to_value(p),
-        };
-        v.unwrap_or(Value::Null)
+            Self::SettingsChanged(p) => serde_json::to_value(p),
+            Self::Menu(p) => serde_json::to_value(p),
+        }
     }
 }
 
@@ -172,6 +206,8 @@ struct Running {
     kind: JobKind,
     folder: Option<FolderId>,
     cancel: Arc<AtomicBool>,
+    /// Set when only the commit transaction is left: the job can no longer be cancelled.
+    commit_started: bool,
 }
 
 #[derive(Default)]
@@ -181,14 +217,91 @@ struct Inner {
 }
 
 /// Running jobs: kind, folder (scan) and cancel flag. One job per kind, one scan per folder (§3.2).
-#[derive(Default)]
+/// Jobs run on `max(2, cores − 2)` pool slots; quick commands never take one (S09 §2 item 5).
 pub struct JobTable {
     inner: Mutex<Inner>,
+    slots: Mutex<usize>,
+    slot_free: Condvar,
+    threads: usize,
+    quitting: AtomicBool,
+}
+
+impl Default for JobTable {
+    fn default() -> Self {
+        Self::with_cores(std::thread::available_parallelism().map_or(2, |n| n.get()))
+    }
+}
+
+/// One pool slot; freed on drop.
+struct Slot<'a>(&'a JobTable);
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        *self.0.slots.lock().unwrap_or_else(|p| p.into_inner()) += 1;
+        self.0.slot_free.notify_one();
+    }
 }
 
 impl JobTable {
+    /// A table for a machine with `cores` cores: `max(2, cores − 2)` job slots.
+    pub fn with_cores(cores: usize) -> Self {
+        let threads = cores.saturating_sub(2).max(2);
+        Self {
+            inner: Mutex::new(Inner::default()),
+            slots: Mutex::new(threads),
+            slot_free: Condvar::new(),
+            quitting: AtomicBool::new(false),
+            threads,
+        }
+    }
+
+    pub fn threads(&self) -> usize {
+        self.threads
+    }
+
+    fn take_slot(&self) -> Slot<'_> {
+        let mut free = self.slots.lock().unwrap_or_else(|p| p.into_inner());
+        while *free == 0 {
+            free = self.slot_free.wait(free).unwrap_or_else(|p| p.into_inner());
+        }
+        *free -= 1;
+        Slot(self)
+    }
+
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// From here `cancel` answers false for the job (a batch with nothing to hash is all commit).
+    pub fn mark_commit(&self, id: JobId) {
+        if let Some(r) = self.lock().running.iter_mut().find(|r| r.id == id) {
+            r.commit_started = true;
+        }
+    }
+
+    /// Marks the table as quitting: from here no job starts. True for the first call only.
+    pub fn start_quit(&self) -> bool {
+        !self.quitting.swap(true, Ordering::SeqCst)
+    }
+
+    /// Sets every cancel flag and refuses new jobs (quit, S09 §2 item 10).
+    pub fn cancel_all(&self) {
+        self.start_quit();
+        for r in &self.lock().running {
+            r.cancel.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// Waits until no job runs, at most `limit`. True when none is left.
+    pub fn wait_idle(&self, limit: Duration) -> bool {
+        let until = Instant::now() + limit;
+        while self.running() > 0 {
+            if Instant::now() >= until {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        true
     }
 
     fn begin(
@@ -197,6 +310,9 @@ impl JobTable {
         folder: Option<FolderId>,
     ) -> Result<(JobId, Arc<AtomicBool>), IpcError> {
         let mut t = self.lock();
+        if self.quitting.load(Ordering::SeqCst) {
+            return Err(IpcError::job_busy());
+        }
         if t.running
             .iter()
             .any(|r| r.kind == kind && r.folder == folder)
@@ -211,6 +327,7 @@ impl JobTable {
             kind,
             folder,
             cancel: cancel.clone(),
+            commit_started: false,
         });
         Ok((id, cancel))
     }
@@ -219,10 +336,11 @@ impl JobTable {
         self.lock().running.retain(|r| r.id != id);
     }
 
-    /// Sets the job's cancel flag. False for an unknown or ended job and for one that cannot be cancelled.
+    /// Sets the job's cancel flag. False for an unknown or ended job, one that cannot be cancelled and
+    /// a batch whose commit has started.
     pub fn cancel(&self, id: JobId) -> bool {
         match self.lock().running.iter().find(|r| r.id == id) {
-            Some(r) if r.kind.cancellable() => {
+            Some(r) if r.kind.cancellable() && !r.commit_started => {
                 r.cancel.store(true, Ordering::SeqCst);
                 true
             }
@@ -237,8 +355,9 @@ impl JobTable {
 
 // ---------- running a job ----------
 
-/// At most 10 `job_progress` per second per job: events at least this far apart.
-const PROGRESS_GAP: Duration = Duration::from_millis(110);
+/// At most 10 `job_progress` per second per job: events at least this far apart (at most 9 in any
+/// second), so the last step, always sent, still keeps a second's window at 10 or fewer.
+const PROGRESS_GAP: Duration = Duration::from_millis(120);
 
 /// What a job body sees: the cancel flag, the throttled progress sink, the event sink.
 pub struct Job {
@@ -253,6 +372,11 @@ pub struct Job {
 impl Job {
     pub fn emit(&self, e: Event) {
         self.events.emit(e);
+    }
+
+    /// Only the commit transaction is left: from here `job_cancel` answers false (§3.2).
+    pub fn commit_started(&self) {
+        self.state.jobs.mark_commit(self.id);
     }
 
     pub fn progress(&self, p: Progress) {
@@ -280,8 +404,8 @@ pub type JobOutput = (JobResult, Option<LibraryChanged>);
 
 /// Registers the job (single-flight; `E_JOB_BUSY` starts nothing), runs `body` on its own thread and returns
 /// the `JobId` at once. The entry leaves the table before `job_done` / `job_failed` is sent.
-// ponytail: one std thread per job; the `max(2, cores - 2)` pool with 2 threads kept for quick commands
-// (S09 §2 item 5) comes when concurrency matters.
+// ponytail: one std thread per job, parked until one of the `max(2, cores - 2)` slots is free; the 2
+// threads kept for quick commands are the ones Tauri runs `#[command(async)]` on, outside these slots.
 pub fn spawn(
     state: &Arc<AppState>,
     events: &Arc<dyn Emit>,
@@ -301,8 +425,14 @@ pub fn spawn(
     let spawned = std::thread::Builder::new()
         .name(format!("job-{}", kind.as_str()))
         .spawn(move || {
-            let r = guard(|| body(&job));
+            let r = {
+                let _slot = job.state.jobs.take_slot();
+                guard(|| body(&job))
+            };
             job.state.jobs.end(id);
+            if let Err(e) = &r {
+                crate::log::error(kind.as_str(), e);
+            }
             match r {
                 Ok((result, changed)) => {
                     if let Some(c) = changed {

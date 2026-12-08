@@ -16,13 +16,15 @@ path = "src/main.rs"
 tauri-build = "2"
 
 [dependencies]
-# ponytail: `clip` (ONNX scene detection, ~30 MB) stays off in Phase 1; no command uses the auto look yet.
-rawflow-core = { path = "../../crates/core", default-features = false, features = ["ts", "gpu"] }
+# `clip` (ONNX scene detection, ~30 MB) is on from Phase 3: Auto uses it when the model is installed (STATE entry 68).
+rawflow-core = { path = "../../crates/core", default-features = false, features = ["ts", "gpu", "clip"] }
+log = "0.4"
 tauri = { version = "2", features = ["protocol-asset"] }
 tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ts-rs = { version = "12", features = ["serde-json-impl"] }
+tauri-plugin-single-instance = "2"
 
 [features]
 # Set by the Tauri CLI for release builds (bundled UI instead of devUrl).

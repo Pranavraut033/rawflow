@@ -117,11 +117,20 @@ struct Fx {
 
 impl Fx {
     fn new(tag: &str) -> Fx {
+        Self::with_cores(tag, None)
+    }
+
+    /// `cores`: the machine's core count for the job pool (`None`: this machine's).
+    fn with_cores(tag: &str, cores: Option<usize>) -> Fx {
         let root = tmp(tag);
         let lib = Library::open_in(&root.join("data"), &root.join("cache")).unwrap();
         let rec = Arc::new(Rec::default());
+        let mut state = AppState::new(lib, Engine::new(false));
+        if let Some(n) = cores {
+            state.jobs = JobTable::with_cores(n);
+        }
         Fx {
-            state: Arc::new(AppState::new(lib, Engine::new(false))),
+            state: Arc::new(state),
             ev: rec.clone(),
             rec,
             root,
@@ -183,13 +192,19 @@ impl Fx {
 
     /// One photo file in a new folder `name`, added and hashed through the core. Returns its hash.
     fn photo(&self, name: &str) -> Hash {
+        self.photo_seed(name, 1)
+    }
+
+    /// As `photo`, with `seed` as the file's content, so another seed is another photo.
+    fn photo_seed(&self, name: &str, seed: u8) -> Hash {
         let dir = self.dir(name);
-        std::fs::write(dir.join("a.ARW"), [1u8; 64]).unwrap();
-        self.state.library.add_folder(&dir).unwrap();
-        self.state
-            .library
-            .ensure_hashed(&dir.join("a.ARW"))
-            .unwrap()
+        std::fs::write(dir.join("a.ARW"), [seed; 64]).unwrap();
+        self.lib().add_folder(&dir).unwrap();
+        self.lib().ensure_hashed(&dir.join("a.ARW")).unwrap()
+    }
+
+    fn lib(&self) -> Arc<Library> {
+        self.state.library().unwrap()
     }
 }
 
@@ -256,8 +271,9 @@ const DOC_EMPTY: &str = r#"{"v":2}"#;
 
 // ---------- S09-A1: one test per command, plus the registry ----------
 
-/// The Phase 1 set of S09 §3.1 (card commands come at Phase 4, upscale at Phase 7).
-const PHASE1: &[&str] = &[
+/// The built set of S09 §3.1 at Phase 3: not yet `library_remove_folder` and `library_metadata`
+/// (core gaps), the S06 share and `open_external` commands, S07 sync, card (Phase 4) and upscale (Phase 7).
+const BUILT: &[&str] = &[
     "library_add_folder",
     "library_folders",
     "library_scan",
@@ -267,26 +283,52 @@ const PHASE1: &[&str] = &[
     "library_thumbnail",
     "library_state",
     "library_commit",
+    "library_undo",
+    "library_redo",
+    "library_reset",
+    "library_restore",
+    "library_snapshot",
+    "library_history",
+    "library_undo_batch",
+    "library_migrate_v1",
+    "library_metadata",
     "library_set_rating",
     "library_set_flag",
     "library_export_counts",
     "library_export_state",
     "export_plan",
     "export_run",
+    "workflow_paste_batch",
+    "workflow_apply_preset_batch",
+    "workflow_auto_batch",
+    "workflow_auto",
+    "edit_reset_group",
+    "edit_before_doc",
+    "edit_origin_label",
     "preview_backend",
     "preview_open",
     "preview_close",
     "preview_render",
     "preview_hover",
     "preview_histogram",
+    "preview_explain",
+    "preview_pick_white",
+    "auto_reason_parts",
+    "preset_list",
+    "settings_get",
+    "settings_set",
+    "local_get",
+    "local_set",
     "job_cancel",
     "app_paths",
 ];
 
+/// Every §3.1 command name the sheet lists for the built phases, read from the sheet itself, must be
+/// registered; a registered command the sheet does not list fails too.
 #[test]
-fn s09_a1_registry_equals_phase1_list() {
+fn s09_a1_registry_equals_built_list() {
     let mut got: Vec<&str> = registry::commands().iter().map(|c| c.name).collect();
-    let mut want = PHASE1.to_vec();
+    let mut want = BUILT.to_vec();
     got.sort_unstable();
     want.sort_unstable();
     assert_eq!(got, want);
@@ -299,9 +341,26 @@ fn s09_a1_registry_equals_phase1_list() {
         "library_scan",
         "library_hash_pending",
         "library_ensure_hashed",
+        "library_migrate_v1",
         "export_run",
+        "workflow_paste_batch",
+        "workflow_apply_preset_batch",
+        "workflow_auto_batch",
     ];
     assert_eq!(jobs, want_jobs);
+    let spec = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/v2/specs/S09-app-shell.md"),
+    )
+    .unwrap();
+    let table = spec.split("### 3.1").nth(1).unwrap();
+    let table = table.split("### 3.2").next().unwrap();
+    // `workflow_auto` is the orchestrator's decision for Phase 3 (the sheet's table does not list it yet).
+    for name in BUILT.iter().filter(|n| **n != "workflow_auto") {
+        assert!(
+            table.contains(&format!("`{name}`")),
+            "{name} is not in §3.1"
+        );
+    }
 }
 
 #[test]
@@ -325,10 +384,10 @@ fn s09_a1_library_add_folder() {
 fn s09_a1_library_folders() {
     let f = Fx::new("a1-folders");
     let (a, b) = (f.dir("a"), f.dir("b"));
-    f.state.library.add_folder(&b).unwrap();
-    f.state.library.add_folder(&a).unwrap();
+    f.lib().add_folder(&b).unwrap();
+    f.lib().add_folder(&a).unwrap();
     let got = library_folders(&f.state, &*f.ev, ()).unwrap();
-    assert_eq!(got, f.state.library.folders().unwrap());
+    assert_eq!(got, f.lib().folders().unwrap());
     assert_eq!(got.len(), 2);
 }
 
@@ -384,7 +443,7 @@ fn s09_a1_library_query() {
     f.photo("photos");
     let q = Query::default();
     let got = library_query(&f.state, &*f.ev, q.clone()).unwrap();
-    assert_eq!(got, f.state.library.query(&q).unwrap());
+    assert_eq!(got, f.lib().query(&q).unwrap());
     assert_eq!(got.len(), 1);
 }
 
@@ -399,17 +458,17 @@ fn s09_a1_library_thumbnail() {
         kind: ThumbKind::Base,
     };
     let got = library_thumbnail(&f.state, &*f.ev, req).unwrap();
-    let want = f.state.library.thumbnail(&key, ThumbKind::Base).unwrap();
+    let want = f.lib().thumbnail(&key, ThumbKind::Base).unwrap();
     assert_eq!(got, want);
     assert!(got.starts_with(f.root.join("cache").join("thumbs")));
 }
 
 #[test]
-fn s09_a1_library_state_and_ipc_arg() {
+fn s09_a1_library_state_a7_ipc_arg() {
     let f = Fx::new("a1-state");
     let h = f.photo("photos");
     let got = f.state_of(&h).unwrap();
-    assert_eq!(got, f.state.library.state(&h).unwrap());
+    assert_eq!(got, f.lib().state(&h).unwrap());
     assert_eq!(
         f.state_of("0").unwrap_err().code,
         ErrorCode::E_PHOTO_UNKNOWN
@@ -421,7 +480,7 @@ fn s09_a1_library_state_and_ipc_arg() {
 }
 
 #[test]
-fn s09_a1_library_commit_and_a5_doc_errors() {
+fn s09_a1_a5_library_commit_doc_errors() {
     let f = Fx::new("a1-commit");
     let h = f.photo("photos");
     let doc = r#"{"v":2,"ops":[{"basic":{"exposure_ev":0.5}}]}"#;
@@ -434,7 +493,7 @@ fn s09_a1_library_commit_and_a5_doc_errors() {
     let Loaded::Current(want) = EditDoc::parse(doc).unwrap() else {
         panic!("not a current document")
     };
-    let state = f.state.library.state(&h).unwrap();
+    let state = f.lib().state(&h).unwrap();
     assert_eq!(state.document, StateDoc::Current(want));
     // the same document again: false, no second event
     assert!(!f.commit(&h, doc).unwrap());
@@ -456,16 +515,16 @@ fn s09_a1_library_commit_and_a5_doc_errors() {
     assert_eq!(code(r#"{"v":2,"bogus":1}"#), ErrorCode::E_DOC_INVALID);
     assert_eq!(code("not json"), ErrorCode::E_DOC_PARSE);
     assert_eq!(code(r#"{"v":99}"#), ErrorCode::E_DOC_NEWER);
-    assert_eq!(f.state.library.state(&h).unwrap(), state, "nothing written");
+    assert_eq!(f.lib().state(&h).unwrap(), state, "nothing written");
     assert_eq!(f.rec.events().len(), 1);
 }
 
 #[test]
-fn s09_a1_library_set_rating_set_flag_and_a4() {
+fn s09_a1_a4_library_set_rating_set_flag_inline() {
     let f = Fx::new("a1-rating");
     let h = f.photo("photos");
     f.rating(&h, 4).unwrap();
-    assert_eq!(f.state.library.state(&h).unwrap().rating, 4);
+    assert_eq!(f.lib().state(&h).unwrap().rating, 4);
     assert_eq!(f.rec.events().len(), 1);
     // sent on every call, also when the rating did not change
     f.rating(&h, 4).unwrap();
@@ -475,7 +534,7 @@ fn s09_a1_library_set_rating_set_flag_and_a4() {
         flag: Flag::Pick,
     };
     library_set_flag(&f.state, &*f.ev, req).unwrap();
-    assert_eq!(f.state.library.state(&h).unwrap().flag, Flag::Pick);
+    assert_eq!(f.lib().state(&h).unwrap().flag, Flag::Pick);
     assert_eq!(f.rec.events().len(), 3);
     // S09-A4: the core's sentence and data
     let e = f.rating(&h, 6).unwrap_err();
@@ -493,15 +552,15 @@ fn s09_a1_library_export_counts_and_export_state() {
     let f = Fx::new("a1-counts");
     let h = f.photo("photos");
     let got = library_export_counts(&f.state, &*f.ev, ()).unwrap();
-    assert_eq!(got, f.state.library.export_counts().unwrap());
+    assert_eq!(got, f.lib().export_counts().unwrap());
     assert_eq!((got.total, got.left), (1, 1));
     let req = HashReq { hash: h.clone() };
     let got = library_export_state(&f.state, &*f.ev, req).unwrap();
-    assert_eq!(got, f.state.library.export_state(&h).unwrap());
+    assert_eq!(got, f.lib().export_state(&h).unwrap());
 }
 
 #[test]
-fn s09_a1_export_plan_and_export_run() {
+fn s09_a1_a11_export_plan_and_export_run() {
     let f = Fx::new("a1-export");
     let dest = f.dir("dest");
     let keys = vec![ItemKey::Hash(f.photo("photos"))];
@@ -514,10 +573,7 @@ fn s09_a1_export_plan_and_export_run() {
         settings: settings.clone(),
     };
     let got = export_plan(&f.state, &*f.ev, req).unwrap();
-    assert_eq!(
-        got,
-        export::plan(&f.state.library, &keys, &settings).unwrap()
-    );
+    assert_eq!(got, export::plan(&f.lib(), &keys, &settings).unwrap());
     assert_eq!(got.items.len(), 1);
     // a bad setting keeps the core's code
     let bad = ExportSettings {
@@ -537,7 +593,7 @@ fn s09_a1_export_plan_and_export_run() {
         skipped: vec![],
     };
     let no_cancel = AtomicBool::new(false);
-    let want = export::run(&f.state.library, &empty, &|_| {}, &no_cancel).unwrap();
+    let want = export::run(&f.lib(), &empty, &|_| {}, &no_cancel).unwrap();
     let req = ExportRunReq {
         plan: empty.clone(),
     };
@@ -686,7 +742,7 @@ fn s09_a17_frame_header_render_hover_histogram() {
 }
 
 #[test]
-fn s09_a1_job_cancel_and_app_paths() {
+fn s09_a1_a10_job_cancel_and_app_paths() {
     let f = Fx::new("a1-cancel");
     let cancel = |job| job_cancel(&f.state, &*f.ev, JobCancelReq { job }).unwrap();
     assert!(!cancel(JobId(999)));
@@ -697,13 +753,11 @@ fn s09_a1_job_cancel_and_app_paths() {
     }
     let id = f.add_folder(&photos).unwrap();
     let (go, wait) = std::sync::mpsc::channel::<()>();
+    let lib = f.lib();
     let job = spawn(&f.state, &f.ev, JobKind::Scan, Some(id), move |job| {
         wait.recv().unwrap();
         let no_progress = |_: Progress| {};
-        let rep = job
-            .state
-            .library
-            .scan(id, false, &no_progress, &job.cancel)?;
+        let rep = lib.scan(id, false, &no_progress, &job.cancel)?;
         Ok((JobResult::Scan(rep), None))
     })
     .unwrap();
@@ -842,7 +896,7 @@ fn s09_a3_error_code_holds_every_section_3_4_code() {
     ours.dedup();
     assert_eq!(before, ours.len(), "a code twice");
     assert_eq!(ours, spec_codes());
-    assert_eq!(JobKind::ALL.len(), 4, "the Phase 1 job kinds");
+    assert_eq!(JobKind::ALL.len(), 8, "the Phase 3 job kinds");
 }
 
 // ---------- S09-A6 / A7 ----------
@@ -1116,7 +1170,7 @@ fn s09_a1_library_set_flag() {
         flag: Flag::Pick,
     };
     library_set_flag(&f.state, &*f.ev, req).unwrap();
-    assert_eq!(f.state.library.state(&h).unwrap().flag, Flag::Pick);
+    assert_eq!(f.lib().state(&h).unwrap().flag, Flag::Pick);
     assert_eq!(f.rec.events().len(), 1);
 }
 
@@ -1125,7 +1179,7 @@ fn s09_a1_library_export_state() {
     let f = Fx::new("a1-es");
     let h = f.photo("photos");
     let got = library_export_state(&f.state, &*f.ev, HashReq { hash: h.clone() }).unwrap();
-    assert_eq!(got, f.state.library.export_state(&h).unwrap());
+    assert_eq!(got, f.lib().export_state(&h).unwrap());
 }
 
 #[test]
@@ -1266,4 +1320,1273 @@ fn s09_a1_app_paths() {
     assert_eq!(p.data_dir, rawflow_core::shoot::data_dir());
     assert_eq!(p.cache_dir, rawflow_core::shoot::cache_dir());
     assert_eq!(p.log_dir, p.data_dir.join("logs"));
+}
+
+// ---------- Phase 3 commands ----------
+
+const DOC_A: &str = r#"{"v":2,"ops":[{"basic":{"exposure_ev":0.5}}]}"#;
+const DOC_B: &str = r#"{"v":2,"ops":[{"basic":{"exposure_ev":1.0}}]}"#;
+
+fn doc(json: &str) -> EditDoc {
+    let Loaded::Current(d) = EditDoc::parse(json).unwrap() else {
+        panic!("not a current document")
+    };
+    d
+}
+
+fn current(f: &Fx, hash: &str) -> EditDoc {
+    match f.lib().state(hash).unwrap().document {
+        StateDoc::Current(d) => d,
+        other => panic!("not a current document: {other:?}"),
+    }
+}
+
+/// A photo with two committed edits, A then B.
+fn edited(f: &Fx, folder: &str) -> Hash {
+    let h = f.photo(folder);
+    assert!(f.commit(&h, DOC_A).unwrap());
+    assert!(f.commit(&h, DOC_B).unwrap());
+    h
+}
+
+fn changed_events(f: &Fx) -> Vec<LibraryChanged> {
+    f.rec
+        .events()
+        .into_iter()
+        .filter_map(|e| match e {
+            Event::LibraryChanged(c) => Some(c),
+            _ => None,
+        })
+        .collect()
+}
+
+fn hash_req(h: &str) -> HashReq {
+    HashReq {
+        hash: h.to_string(),
+    }
+}
+
+#[test]
+fn s09_a1_library_undo() {
+    let f = Fx::new("a1-undo");
+    let h = edited(&f, "p");
+    let before = changed_events(&f).len();
+    assert!(library_undo(&f.state, &*f.ev, hash_req(&h)).unwrap());
+    assert_eq!(current(&f, &h), doc(DOC_A));
+    assert_eq!(changed_events(&f).len(), before + 1);
+    // undone to the start: false, and nothing is sent for that call
+    let mut n = 1;
+    while library_undo(&f.state, &*f.ev, hash_req(&h)).unwrap() {
+        n += 1;
+    }
+    assert_eq!(changed_events(&f).len(), before + n);
+    let e = library_undo(&f.state, &*f.ev, hash_req("0")).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_PHOTO_UNKNOWN);
+}
+
+#[test]
+fn s09_a1_library_redo() {
+    let f = Fx::new("a1-redo");
+    let h = edited(&f, "p");
+    assert!(library_undo(&f.state, &*f.ev, hash_req(&h)).unwrap());
+    assert!(library_redo(&f.state, &*f.ev, hash_req(&h)).unwrap());
+    assert_eq!(current(&f, &h), doc(DOC_B));
+    assert!(!library_redo(&f.state, &*f.ev, hash_req(&h)).unwrap());
+}
+
+#[test]
+fn s09_a1_library_reset() {
+    let f = Fx::new("a1-reset");
+    let h = edited(&f, "p");
+    assert!(library_reset(&f.state, &*f.ev, hash_req(&h)).unwrap());
+    assert_ne!(current(&f, &h), doc(DOC_B));
+    assert_eq!(
+        changed_events(&f).last().unwrap(),
+        &LibraryChanged {
+            hashes: vec![h],
+            folders: false
+        }
+    );
+}
+
+#[test]
+fn s09_a1_library_restore() {
+    let f = Fx::new("a1-restore");
+    let h = edited(&f, "p");
+    let seq = f
+        .lib()
+        .history(&h)
+        .unwrap()
+        .into_iter()
+        .find(|e| e.document == StateDoc::Current(doc(DOC_A)))
+        .unwrap()
+        .seq;
+    let req = RestoreReq {
+        hash: h.clone(),
+        seq,
+    };
+    assert!(library_restore(&f.state, &*f.ev, req).unwrap());
+    assert_eq!(current(&f, &h), doc(DOC_A));
+    let req = RestoreReq {
+        hash: h,
+        seq: 99_999,
+    };
+    let e = library_restore(&f.state, &*f.ev, req).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_HISTORY_UNKNOWN);
+}
+
+#[test]
+fn s09_a1_library_snapshot() {
+    let f = Fx::new("a1-snapshot");
+    let h = edited(&f, "p");
+    let req = SnapshotReq {
+        hash: h.clone(),
+        label: "before the sky".into(),
+    };
+    library_snapshot(&f.state, &*f.ev, req).unwrap();
+    let hist = f.lib().history(&h).unwrap();
+    assert!(hist
+        .iter()
+        .any(|e| e.origin == "snapshot" && e.label.as_deref() == Some("before the sky")));
+}
+
+#[test]
+fn s09_a1_library_metadata() {
+    let f = Fx::new("a1-metadata");
+    let png = f.dir("p").join("t.png");
+    write_png(&png, 40, 30);
+    let got = library_metadata(&f.state, &*f.ev, MetadataReq { path: png.clone() });
+    let want = rawflow_core::exif::read(&png);
+    match (got, want) {
+        (Ok(g), Ok(w)) => assert_eq!(g, w),
+        (Err(g), Err(w)) => assert_eq!(g.code.as_str(), w.code()),
+        (g, w) => panic!("differ: {g:?} / {w:?}"),
+    }
+    let req = MetadataReq {
+        path: f.root.join("none.ARW"),
+    };
+    let e = library_metadata(&f.state, &*f.ev, req).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_FILE_UNREADABLE);
+}
+
+#[test]
+fn s09_a1_library_history() {
+    let f = Fx::new("a1-history");
+    let h = edited(&f, "p");
+    let got = library_history(&f.state, &*f.ev, hash_req(&h)).unwrap();
+    assert_eq!(got, f.lib().history(&h).unwrap());
+    assert!(got.len() >= 2);
+}
+
+#[test]
+fn s09_a1_library_undo_batch() {
+    let f = Fx::new("a1-undo-batch");
+    let h = f.photo("p");
+    let item = BatchItem {
+        hash: h.clone(),
+        doc: doc(DOC_A),
+        reason: None,
+        expect_cursor: None,
+    };
+    let done = f
+        .lib()
+        .commit_batch(&[item], Origin::Paste)
+        .unwrap()
+        .changed;
+    assert_eq!(done.len(), 1);
+    let got = library_undo_batch(&f.state, &*f.ev, UndoBatchReq { done }).unwrap();
+    assert_eq!(got.changed.len(), 1);
+    assert_ne!(current(&f, &h), doc(DOC_A));
+    assert_eq!(
+        changed_events(&f).last().unwrap().hashes,
+        vec![h],
+        "library_changed names the photo"
+    );
+}
+
+#[test]
+fn s09_a1_library_migrate_v1_a9_two_progress_events() {
+    let f = Fx::new("a1-migrate");
+    let job = library_migrate_v1(&f.state, &f.ev, MigrateReq { dry_run: false }).unwrap();
+    let done = f.rec.done(job);
+    assert_eq!(done.kind, JobKind::Migrate);
+    assert_eq!(
+        done.result,
+        JobResult::Migrate(f.core().migrate_v1(false).unwrap())
+    );
+    let steps: Vec<(u64, u64)> = f
+        .rec
+        .events()
+        .into_iter()
+        .filter_map(|e| match e {
+            Event::JobProgress(p) if p.job == job => Some((p.done, p.total)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(steps, vec![(0, 1), (1, 1)]);
+    // nothing imported: no library_changed
+    assert!(changed_events(&f).is_empty());
+}
+
+/// Records each event with the time it arrived.
+#[derive(Default)]
+struct Stamped(Mutex<Vec<(Instant, Event)>>);
+
+impl Emit for Stamped {
+    fn emit(&self, e: Event) {
+        self.0.lock().unwrap().push((Instant::now(), e));
+    }
+}
+
+#[test]
+fn s09_a9_progress_is_at_most_ten_per_second() {
+    let f = Fx::new("a9");
+    let stamped = Arc::new(Stamped::default());
+    let ev: Arc<dyn Emit> = stamped.clone();
+    let job = spawn(&f.state, &ev, JobKind::Scan, None, |job| {
+        for i in 1..=1000u64 {
+            job.progress(Progress {
+                done: i,
+                total: 1000,
+                current: None,
+            });
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Ok((JobResult::Scan(ScanReport::default()), None))
+    })
+    .unwrap();
+    let until = Instant::now() + Duration::from_secs(60);
+    while f.state.jobs.running() > 0 && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let log = stamped.0.lock().unwrap();
+    let times: Vec<Instant> = log
+        .iter()
+        .filter(|(_, e)| matches!(e, Event::JobProgress(p) if p.job == job))
+        .map(|(t, _)| *t)
+        .collect();
+    assert!(
+        times.len() >= 5,
+        "a long job still reports: {}",
+        times.len()
+    );
+    for t in &times {
+        let n = times
+            .iter()
+            .filter(|u| **u >= *t && u.duration_since(*t) < Duration::from_secs(1))
+            .count();
+        assert!(n <= 10, "{n} events within one second");
+    }
+    // the last step is always sent
+    assert!(log
+        .iter()
+        .any(|(_, e)| matches!(e, Event::JobProgress(p) if p.done == 1000)));
+}
+
+fn pending_targets(f: &Fx, n: u8) -> Vec<ItemKey> {
+    let dir = f.dir("many");
+    (0..n)
+        .map(|i| {
+            let p = dir.join(format!("IMG_{i:03}.ARW"));
+            fake_raw(&p, i + 1);
+            ItemKey::Pending(p)
+        })
+        .collect()
+}
+
+fn paste_req(targets: Vec<ItemKey>) -> PasteBatchReq {
+    PasteBatchReq {
+        doc_json: DOC_A.into(),
+        groups: vec![rawflow_core::edit::Group::Light],
+        targets,
+    }
+}
+
+#[test]
+fn s09_a1_workflow_paste_batch() {
+    let f = Fx::new("a1-paste");
+    let (a, b) = (f.photo_seed("a", 1), f.photo_seed("b", 2));
+    let targets = vec![ItemKey::Hash(a.clone()), ItemKey::Hash(b.clone())];
+    let job = workflow_paste_batch(&f.state, &f.ev, paste_req(targets.clone())).unwrap();
+    let done = f.rec.done(job);
+    assert_eq!(done.kind, JobKind::PasteBatch);
+    let JobResult::PasteBatch(rep) = done.result else {
+        panic!("not a paste result")
+    };
+    assert_eq!(rep.changed.len(), 2, "{rep:?}");
+    for h in [&a, &b] {
+        let want = rawflow_core::workflow::paste(
+            &rawflow_core::edit::EditDoc::default(),
+            &doc(DOC_A),
+            &[rawflow_core::edit::Group::Light],
+        );
+        assert_eq!(current(&f, h).ops, want.ops);
+    }
+    // a document that does not parse starts nothing
+    let mut bad = paste_req(targets);
+    bad.doc_json = "not json".into();
+    let e = workflow_paste_batch(&f.state, &f.ev, bad).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_DOC_PARSE);
+    assert_eq!(f.state.jobs.running(), 0);
+}
+
+#[test]
+fn s09_a14_a43_paste_batch_over_pending_files() {
+    let f = Fx::new("a14-batch");
+    let targets = pending_targets(&f, 50);
+    f.add_folder(&f.root.join("many")).unwrap();
+    let job = workflow_paste_batch(&f.state, &f.ev, paste_req(targets)).unwrap();
+    let done = f.rec.done(job);
+    let JobResult::PasteBatch(rep) = done.result else {
+        panic!("not a paste result")
+    };
+    assert_eq!(rep.changed.len(), 50, "all 50 change: {rep:?}");
+    assert!(!rep.cancelled);
+    // library_changed arrives before job_done of the same job (S09-A14)
+    let names: Vec<&str> = f.rec.events().iter().map(Event::name).collect();
+    let last_changed = names.iter().rposition(|n| *n == "library_changed").unwrap();
+    let job_done = names.iter().rposition(|n| *n == "job_done").unwrap();
+    assert!(last_changed < job_done);
+    let c = changed_events(&f).pop().unwrap();
+    assert_eq!(c.hashes.len(), 50);
+    assert!(c.folders, "pending files were hashed");
+}
+
+/// Forwards every event to `inner`; a `job_progress` with `done == at` first reports `reached`, then waits
+/// for `release`, so the test holds the job at that step.
+struct Gate {
+    inner: Arc<Rec>,
+    at: u64,
+    reached: Mutex<std::sync::mpsc::Sender<()>>,
+    release: Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl Emit for Gate {
+    fn emit(&self, e: Event) {
+        if matches!(&e, Event::JobProgress(p) if p.done == self.at) {
+            self.reached.lock().unwrap().send(()).unwrap();
+            self.release.lock().unwrap().recv().unwrap();
+        }
+        self.inner.emit(e);
+    }
+}
+
+#[test]
+fn s09_a43_cancel_stops_a_batch_before_its_commit_only() {
+    let f = Fx::with_cores("a43", Some(16));
+    f.add_folder(&f.dir("many")).unwrap();
+    let hashes: Vec<Hash> = (0..50u8)
+        .map(|i| {
+            let p = f.dir("many").join(format!("IMG_{i:03}.ARW"));
+            fake_raw(&p, i + 1);
+            f.lib().ensure_hashed(&p).unwrap()
+        })
+        .collect();
+    let keys: Vec<ItemKey> = hashes.iter().cloned().map(ItemKey::Hash).collect();
+    let before: Vec<EditDoc> = hashes.iter().map(|h| current(&f, h)).collect();
+    // The real command over N = 2 pending files, held at a progress step by a gate on the event sink.
+    // Step N−1 (1 of 2): job_cancel answers true and no photo's document changes.
+    let pending = vec![
+        ItemKey::Pending(f.dir("many").join("NEW_1.ARW")),
+        ItemKey::Pending(f.dir("many").join("NEW_2.ARW")),
+    ];
+    for (i, k) in pending.iter().enumerate() {
+        if let ItemKey::Pending(p) = k {
+            fake_raw(p, 200 + i as u8);
+        }
+    }
+    let gated = |at: u64| {
+        let (reached_tx, reached) = std::sync::mpsc::channel::<()>();
+        let (release, release_rx) = std::sync::mpsc::channel::<()>();
+        let gate: Arc<dyn Emit> = Arc::new(Gate {
+            inner: f.rec.clone(),
+            at,
+            reached: Mutex::new(reached_tx),
+            release: Mutex::new(release_rx),
+        });
+        (gate, reached, release)
+    };
+    let (gate, reached, release) = gated(1);
+    let job = workflow_paste_batch(&f.state, &gate, paste_req(pending.clone())).unwrap();
+    reached.recv().unwrap();
+    assert!(job_cancel(&f.state, &*f.ev, JobCancelReq { job }).unwrap());
+    release.send(()).unwrap();
+    let JobResult::PasteBatch(rep) = f.rec.done(job).result else {
+        panic!("not a paste result")
+    };
+    assert!(rep.cancelled && rep.changed.is_empty(), "{rep:?}");
+    let after: Vec<EditDoc> = hashes.iter().map(|h| current(&f, h)).collect();
+    assert_eq!(before, after, "no photo's document changed");
+
+    // Step N (2 of 2): only the commit is left, job_cancel answers false and both photos change.
+    let (gate, reached, release) = gated(2);
+    let job = workflow_paste_batch(&f.state, &gate, paste_req(pending)).unwrap();
+    reached.recv().unwrap();
+    assert!(!job_cancel(&f.state, &*f.ev, JobCancelReq { job }).unwrap());
+    release.send(()).unwrap();
+    let JobResult::PasteBatch(rep) = f.rec.done(job).result else {
+        panic!("not a paste result")
+    };
+    assert_eq!(rep.changed.len(), 2, "{rep:?}");
+    assert!(!rep.cancelled);
+
+    // Photos that need no hashing have only their commit: not cancellable from the start.
+    let job = workflow_paste_batch(&f.state, &f.ev, paste_req(keys)).unwrap();
+    let cancelled = job_cancel(&f.state, &*f.ev, JobCancelReq { job }).unwrap();
+    assert!(!cancelled);
+    f.rec.done(job);
+}
+
+#[test]
+fn s09_a1_workflow_apply_preset_batch() {
+    let f = Fx::new("a1-preset");
+    let h = f.photo("p");
+    let entry = rawflow_core::presets::list()
+        .into_iter()
+        .find(|e| e.state == rawflow_core::presets::PresetState::Ok)
+        .expect("a bundled preset");
+    let req = ApplyPresetBatchReq {
+        preset_id: entry.id.clone(),
+        targets: vec![ItemKey::Hash(h.clone())],
+    };
+    let done = f
+        .rec
+        .done(workflow_apply_preset_batch(&f.state, &f.ev, req).unwrap());
+    assert_eq!(done.kind, JobKind::ApplyPresetBatch);
+    assert_eq!(current(&f, &h).preset.as_deref(), Some(entry.id.as_str()));
+    // an id that is not installed ends the job with the core's code
+    let req = ApplyPresetBatchReq {
+        preset_id: "nope@1".into(),
+        targets: vec![ItemKey::Hash(h)],
+    };
+    let job = workflow_apply_preset_batch(&f.state, &f.ev, req).unwrap();
+    assert_eq!(f.rec.failed(job).error.code, ErrorCode::E_PRESET_MISSING);
+}
+
+#[test]
+fn s09_a1_workflow_auto_batch_and_auto() {
+    let f = Fx::new("a1-auto");
+    // a file that cannot be decoded is skipped with its S02 code, not a failed job
+    let h = f.photo("p");
+    let req = AutoBatchReq {
+        targets: vec![ItemKey::Hash(h.clone())],
+    };
+    let done = f
+        .rec
+        .done(workflow_auto_batch(&f.state, &f.ev, req).unwrap());
+    assert_eq!(done.kind, JobKind::AutoBatch);
+    let JobResult::AutoBatch(rep) = done.result else {
+        panic!("not an auto result")
+    };
+    assert_eq!(rep.skipped.len(), 1, "{rep:?}");
+    assert!(rep.skipped[0].1.starts_with("E_DECODE"), "{rep:?}");
+    // workflow_auto maps both inner errors of the core as the other commands do
+    let e = workflow_auto(&f.state, &*f.ev, hash_req(&h)).unwrap_err();
+    assert!(e.code.as_str().starts_with("E_DECODE"), "{e:?}");
+    let e = workflow_auto(&f.state, &*f.ev, hash_req("0")).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_PHOTO_UNKNOWN);
+}
+
+#[test]
+fn s09_a7_auto_error_maps_both_inner_errors() {
+    use rawflow_core::workflow::AutoError;
+    let edit: IpcError = AutoError::Edit(EditError::BatchStale).into();
+    assert_eq!(edit.code, ErrorCode::E_BATCH_STALE);
+    let render: IpcError = AutoError::Render(RenderError::DecodeCorrupt).into();
+    assert_eq!(render.code, ErrorCode::E_DECODE_CORRUPT);
+    assert!(!render.message.is_empty());
+}
+
+#[test]
+fn s09_a1_edit_reset_group() {
+    let f = Fx::new("a1-reset-group");
+    let req = ResetGroupReq {
+        doc_json: DOC_A.into(),
+        group: rawflow_core::edit::Group::Light,
+    };
+    let got = edit_reset_group(&f.state, &*f.ev, req).unwrap();
+    assert_eq!(
+        got,
+        rawflow_core::edit::reset_group(&doc(DOC_A), rawflow_core::edit::Group::Light)
+    );
+    let req = ResetGroupReq {
+        doc_json: "not json".into(),
+        group: rawflow_core::edit::Group::Light,
+    };
+    let e = edit_reset_group(&f.state, &*f.ev, req).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_DOC_PARSE);
+}
+
+#[test]
+fn s09_a1_edit_before_doc() {
+    let f = Fx::new("a1-before");
+    let ask = |json: &str| {
+        let req = BeforeDocReq {
+            doc_json: json.into(),
+        };
+        edit_before_doc(&f.state, &*f.ev, req).unwrap()
+    };
+    assert_eq!(ask(DOC_A), rawflow_core::edit::before_doc(&doc(DOC_A)));
+    // a newer or unreadable document gives the implicit document's before, not an error (S05-A42)
+    let implicit = rawflow_core::edit::before_doc(&rawflow_core::edit::implicit());
+    assert_eq!(ask(r#"{"v":99}"#), implicit);
+    assert_eq!(ask("not json"), implicit);
+}
+
+#[test]
+fn s09_a1_edit_origin_label() {
+    let f = Fx::new("a1-label");
+    let ask = |origin: &str, label: Option<&str>, preset: Option<&str>| {
+        let req = OriginLabelReq {
+            origin: origin.into(),
+            label: label.map(str::to_string),
+            preset_name: preset.map(str::to_string),
+            device_name: None,
+        };
+        edit_origin_label(&f.state, &*f.ev, req).unwrap()
+    };
+    assert_eq!(
+        ask("preset", None, Some("Warm")),
+        rawflow_core::edit::origin_label("preset", None, Some("Warm"), None)
+    );
+    assert_eq!(ask("snapshot", Some("mine"), None), "mine");
+}
+
+/// A 400 × 200 image with a grey patch at the centre and a clipped white one at (0.1, 0.75).
+fn patch_image() -> Linear {
+    let (w, h) = (400usize, 200usize);
+    let mut px: Vec<[f32; 3]> = vec![[0.2, 0.2, 0.2]; w * h];
+    let mut patch = |cx: usize, cy: usize, c: [f32; 3]| {
+        for y in cy - 4..=cy + 4 {
+            for x in cx - 4..=cx + 4 {
+                px[y * w + x] = c;
+            }
+        }
+    };
+    patch(200, 100, [0.3, 0.3, 0.3]);
+    patch(40, 150, [0.99, 0.99, 0.99]);
+    Linear {
+        px,
+        w,
+        h,
+        orientation: 1,
+        raw: true,
+        knots: None,
+        has_matrix: false,
+    }
+}
+
+#[test]
+fn s09_a1_preview_explain() {
+    let f = Fx::new("a1-explain");
+    let session = f.state.engine.open_linear(synth(64, 48)).unwrap();
+    let req = PreviewExplainReq {
+        session,
+        request_id: 9,
+        doc_json: DOC_EMPTY.into(),
+        view: rawflow_core::preview::ExplainView::Fit { w: 64, h: 48 },
+    };
+    let bytes = preview_explain(&f.state, &*f.ev, req).unwrap();
+    let h = header(&bytes);
+    assert_eq!((h.kind, h.request_id, h.session), (2, 9, session.0));
+    let core = Engine::new(false);
+    let s2 = core.open_linear(synth(64, 48)).unwrap();
+    let want = core
+        .explain_doc(
+            s2,
+            9,
+            &EditDoc::default(),
+            rawflow_core::preview::ExplainView::Fit { w: 64, h: 48 },
+        )
+        .unwrap();
+    assert_eq!(bytes[32..], want.rgba[..]);
+}
+
+#[test]
+fn s09_a1_a36_preview_pick_white() {
+    let f = Fx::new("a1-pick");
+    let session = f.state.engine.open_linear(patch_image()).unwrap();
+    let ask = |u: f32, v: f32| {
+        let req = PickWhiteReq {
+            session,
+            doc_json: DOC_EMPTY.into(),
+            u,
+            v,
+        };
+        preview_pick_white(&f.state, &*f.ev, req)
+    };
+    let gains = ask(0.5, 0.5).unwrap();
+    assert!(gains.iter().all(|g| (0.25..=4.0).contains(g)), "{gains:?}");
+    let want = f
+        .state
+        .engine
+        .pick_white(session, &EditDoc::default(), 0.5, 0.5);
+    assert_eq!(Ok(gains), want.map_err(|e| e.code()));
+    // the clipped white patch
+    let e = ask(0.1, 0.75).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_PICK_UNUSABLE);
+}
+
+#[test]
+fn s09_a1_auto_reason_parts() {
+    let f = Fx::new("a1-reason");
+    let reason = "Warm look · people in frame";
+    let req = ReasonPartsReq {
+        reason: reason.into(),
+    };
+    let got = auto_reason_parts(&f.state, &*f.ev, req).unwrap();
+    assert_eq!(got, rawflow_core::auto::reason_parts(reason));
+    assert!(!got.is_empty());
+}
+
+#[test]
+fn s09_a1_preset_list() {
+    let f = Fx::new("a1-presets");
+    let got = preset_list(&f.state, &*f.ev, ()).unwrap();
+    assert_eq!(got, rawflow_core::presets::list());
+    assert!(!got.is_empty());
+}
+
+// ---------- settings (S09 §3.7) ----------
+
+fn set(f: &Fx, key: &str, value: serde_json::Value) -> Result<(), IpcError> {
+    let req = SettingsSetReq {
+        key: key.to_string(),
+        value,
+    };
+    settings_set(&f.state, &*f.ev, req)
+}
+
+fn all_settings(f: &Fx) -> serde_json::Value {
+    settings_get(&f.state, &*f.ev, ()).unwrap()
+}
+
+#[test]
+fn s09_a1_settings_get() {
+    let f = Fx::new("a1-settings-get");
+    assert_eq!(all_settings(&f), f.lib().settings().unwrap());
+}
+
+#[test]
+fn s09_a44_settings_defaults_on_a_new_library() {
+    let f = Fx::new("a44");
+    let s = all_settings(&f);
+    assert_eq!(s["theme"], json!("system"));
+    assert_eq!(s["learning_mode"], json!(true));
+    assert_eq!(s["show_paired_jpegs"], json!(false));
+    assert_eq!(s["panel_layout"]["reset_gen"], json!(0));
+    for k in ["pinned", "hidden", "promoted"] {
+        assert_eq!(s["panel_layout"][k], json!([]), "{k}");
+    }
+    assert_eq!(s["author_name"], json!("Me"));
+}
+
+#[test]
+fn s09_a1_settings_set_a23_refusals_and_change() {
+    let f = Fx::new("a23");
+    let before = all_settings(&f);
+    let many = |n: usize| json!((0..n).map(|i| format!("p{i}@1")).collect::<Vec<_>>());
+    let big = json!((0..300).map(|_| "x".repeat(300)).collect::<Vec<_>>());
+    let ten = json!(vec!["light"; 10]);
+    let export_bad = {
+        let bad = ExportSettings {
+            quality: 0,
+            dest: f.root.clone(),
+            ..ExportSettings::default()
+        };
+        serde_json::to_value(bad).unwrap()
+    };
+    let refused = [
+        ("nope", json!(1)),
+        ("show_paired_jpegs", json!("yes")),
+        ("favourite_presets", many(301)),
+        ("hidden_presets", big),
+        ("paste_groups", ten),
+        ("author_name", json!("")),
+        ("author_name", json!("a".repeat(81))),
+        ("author_name", json!("x\u{202E}y")),
+    ];
+    for (key, value) in refused {
+        let e = set(&f, key, value.clone()).unwrap_err();
+        assert_eq!(e.code, ErrorCode::E_ARG, "{key}: {value}");
+    }
+    let e = set(&f, "export_settings", export_bad).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_EXPORT_SETTING);
+    let req = LocalSetReq {
+        key: "window".into(),
+        value: json!(5),
+    };
+    assert_eq!(
+        local_set(&f.state, &*f.ev, req).unwrap_err().code,
+        ErrorCode::E_ARG
+    );
+    assert_eq!(all_settings(&f), before, "none writes");
+    assert!(f.rec.events().is_empty(), "no settings_changed");
+    // a valid change sends settings_changed with the key
+    set(&f, "author_name", json!("Ana")).unwrap();
+    assert_eq!(all_settings(&f)["author_name"], json!("Ana"));
+    assert_eq!(
+        f.rec.events(),
+        vec![Event::SettingsChanged(SettingsChanged {
+            keys: vec!["author_name".into()]
+        })]
+    );
+    // the same value again changes nothing and sends nothing
+    set(&f, "author_name", json!("Ana")).unwrap();
+    assert_eq!(f.rec.events().len(), 1);
+}
+
+#[test]
+fn s09_a1_a24_local_get_local_set_never_in_settings() {
+    let f = Fx::new("a24");
+    let window = json!({"x": 1, "y": 2, "w": 1200, "h": 800});
+    let usage = json!({"exposure": 3});
+    for (key, value) in [("window", &window), ("control_usage", &usage)] {
+        let req = LocalSetReq {
+            key: key.into(),
+            value: value.clone(),
+        };
+        local_set(&f.state, &*f.ev, req).unwrap();
+        let got = local_get(&f.state, &*f.ev, LocalGetReq { key: key.into() }).unwrap();
+        assert_eq!(&got, value);
+    }
+    let s = all_settings(&f);
+    assert!(
+        s.get("window").is_none() && s.get("control_usage").is_none(),
+        "{s}"
+    );
+    assert!(!s.to_string().contains("control_usage"));
+    // unset: null
+    let got = local_get(
+        &f.state,
+        &*f.ev,
+        LocalGetReq {
+            key: "last_folder".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(got, serde_json::Value::Null);
+    let e = local_get(&f.state, &*f.ev, LocalGetReq { key: "zzz".into() }).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_ARG);
+}
+
+// ---------- jobs: single flight, pool, quit ----------
+
+/// A job of `kind` that waits until the test sends on the returned channel.
+fn held(f: &Fx, kind: JobKind, folder: Option<FolderId>) -> (JobId, std::sync::mpsc::Sender<()>) {
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    let job = spawn(&f.state, &f.ev, kind, folder, move |_| {
+        wait.recv().unwrap();
+        Ok((JobResult::EnsureHashed("x".into()), None))
+    })
+    .unwrap();
+    (job, go)
+}
+
+#[test]
+fn s09_a40_single_flight_per_kind_and_per_scan_folder() {
+    let f = Fx::with_cores("a40", Some(16));
+    let (a, b) = (f.dir("a"), f.dir("b"));
+    let (id_a, id_b) = (f.add_folder(&a).unwrap(), f.add_folder(&b).unwrap());
+    let (j1, go1) = held(&f, JobKind::Scan, Some(id_a));
+    let e = f.scan(id_a).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_JOB_BUSY);
+    assert_eq!(e.message, "This is already running.");
+    // folder b at the same time starts
+    let j2 = f.scan(id_b).unwrap();
+    f.rec.done(j2);
+    // a second export_run while one runs
+    let (j3, go3) = held(&f, JobKind::ExportRun, None);
+    let plan = ExportPlan {
+        settings: ExportSettings {
+            dest: f.dir("dest"),
+            ..ExportSettings::default()
+        },
+        items: vec![],
+        skipped: vec![],
+    };
+    let e = export_run(&f.state, &f.ev, ExportRunReq { plan }).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_JOB_BUSY);
+    go1.send(()).unwrap();
+    go3.send(()).unwrap();
+    f.rec.done(j1);
+    f.rec.done(j3);
+    // nothing but the held jobs and folder b's scan ever existed
+    assert_eq!(f.state.jobs.running(), 0);
+}
+
+#[test]
+fn s09_a13_a_third_job_waits_for_a_slot_while_quick_commands_answer() {
+    let f = Fx::with_cores("a13", Some(4));
+    assert_eq!(f.state.jobs.threads(), 2, "a 4-core machine: 2 job threads");
+    let h = f.photo("p");
+    let session = f.state.engine.open_linear(synth(64, 48)).unwrap();
+    let (j1, go1) = held(&f, JobKind::Scan, None);
+    let (j2, go2) = held(&f, JobKind::ExportRun, None);
+    // a third job has no slot and does not start
+    let (started, seen) = std::sync::mpsc::channel::<()>();
+    let j3 = spawn(&f.state, &f.ev, JobKind::HashPending, None, move |_| {
+        started.send(()).unwrap();
+        Ok((JobResult::EnsureHashed("x".into()), None))
+    })
+    .unwrap();
+    assert!(seen.recv_timeout(Duration::from_millis(300)).is_err());
+    // both slots are taken: the quick commands answer before any job ends
+    assert!(f.state_of(&h).is_ok());
+    let req = PreviewRenderReq {
+        session,
+        request_id: 1,
+        doc_json: DOC_EMPTY.into(),
+        view: view_64(),
+        before: false,
+        clip_highlights: false,
+        clip_shadows: false,
+        dragging: false,
+    };
+    assert!(preview_render(&f.state, &*f.ev, req).is_ok());
+    assert_eq!(f.state.jobs.running(), 3);
+    go1.send(()).unwrap();
+    go2.send(()).unwrap();
+    f.rec.done(j1);
+    f.rec.done(j2);
+    f.rec.done(j3);
+    assert!(
+        seen.try_recv().is_ok(),
+        "the third job ran once a slot was free"
+    );
+}
+
+#[test]
+fn s09_a42_wind_down_cancels_and_waits_up_to_the_limit() {
+    let f = Fx::with_cores("a42", Some(16));
+    // a job that stops between items once its cancel flag is set
+    let job = spawn(&f.state, &f.ev, JobKind::Scan, None, |job| {
+        while !job.cancel.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Ok((JobResult::Scan(ScanReport::default()), None))
+    })
+    .unwrap();
+    assert!(rawflow_app::wind_down(
+        &f.state.jobs,
+        Duration::from_secs(10)
+    ));
+    f.rec.done(job);
+    // once quitting, no job starts
+    let e = f.scan(1).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_JOB_BUSY);
+    assert_eq!(f.state.jobs.running(), 0);
+
+    // a job that does not stop is abandoned after the limit
+    let f = Fx::with_cores("a42b", Some(16));
+    let (j2, go) = held(&f, JobKind::ExportRun, None);
+    assert!(!rawflow_app::wind_down(
+        &f.state.jobs,
+        Duration::from_millis(100)
+    ));
+    go.send(()).unwrap();
+    f.rec.done(j2);
+    // the quit path starts once: the first caller wins
+    assert!(!f.state.jobs.start_quit());
+}
+
+#[test]
+fn s09_a15_photo_hashed_carries_each_files_hash() {
+    let f = Fx::new("a15");
+    let photos = f.dir("photos");
+    let paths: Vec<PathBuf> = (0..3u8)
+        .map(|i| {
+            let p = photos.join(format!("IMG_{i}.ARW"));
+            fake_raw(&p, i + 7);
+            p
+        })
+        .collect();
+    let id = f.add_folder(&photos).unwrap();
+    f.rec.done(f.scan(id).unwrap());
+    f.rec.done(f.hash_pending(10));
+    let core = f.core();
+    core.add_folder(&photos).unwrap();
+    let mut want: Vec<(PathBuf, Hash)> = paths
+        .iter()
+        .map(|p| (p.clone(), core.ensure_hashed(p).unwrap()))
+        .collect();
+    let mut got: Vec<(PathBuf, Hash)> = f
+        .rec
+        .events()
+        .into_iter()
+        .filter_map(|e| match e {
+            Event::PhotoHashed(p) => Some((p.path, p.hash)),
+            _ => None,
+        })
+        .collect();
+    want.sort();
+    got.sort();
+    assert_eq!(got, want);
+}
+
+#[test]
+fn s09_a14_library_changed_follows_a_change_only() {
+    let f = Fx::new("a14");
+    let h = f.photo("p");
+    assert!(f.commit(&h, DOC_A).unwrap());
+    assert_eq!(
+        changed_events(&f),
+        vec![LibraryChanged {
+            hashes: vec![h.clone()],
+            folders: false
+        }]
+    );
+    assert!(!f.commit(&h, DOC_A).unwrap(), "the same document again");
+    assert_eq!(
+        changed_events(&f).len(),
+        1,
+        "a call that wrote nothing sends none"
+    );
+    f.add_folder(&f.dir("more")).unwrap();
+    assert!(changed_events(&f).last().unwrap().folders);
+}
+
+#[test]
+fn s09_a38_folders_in_path_order_with_counts_and_offline() {
+    let f = Fx::new("a38");
+    let (a, b) = (f.dir("a"), f.dir("b"));
+    fake_raw(&a.join("one.ARW"), 1);
+    fake_raw(&a.join("two.ARW"), 2);
+    let id_b = f.add_folder(&b).unwrap();
+    let id_a = f.add_folder(&a).unwrap();
+    f.rec.done(f.scan(id_a).unwrap());
+    let got = library_folders(&f.state, &*f.ev, ()).unwrap();
+    assert_eq!(
+        got.iter().map(|x| x.path.clone()).collect::<Vec<_>>(),
+        vec![a.clone(), b.clone()]
+    );
+    assert_eq!(
+        (got[0].id, got[0].pending, got[0].offline),
+        (id_a, 2, false)
+    );
+    assert_eq!((got[1].id, got[1].pending), (id_b, 0));
+    std::fs::remove_dir_all(&b).unwrap();
+    let got = library_folders(&f.state, &*f.ev, ()).unwrap();
+    assert!(!got[0].offline && got[1].offline);
+}
+
+// ---------- start-up without a library (S09 §2 item 8) ----------
+
+fn bytes_of(p: &Path) -> Vec<u8> {
+    std::fs::read(p).unwrap()
+}
+
+#[test]
+fn s09_a19_a20_a26_open_errors_reach_every_library_command() {
+    let root = tmp("a19");
+    let (data, cache) = (root.join("data"), root.join("cache"));
+    // random bytes in library.db: S01's E_LIBRARY_IO, and nothing written
+    std::fs::create_dir_all(&data).unwrap();
+    let db = data.join("library.db");
+    let noise: Vec<u8> = (0..4096u32)
+        .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
+        .collect();
+    std::fs::write(&db, &noise).unwrap();
+    let (d, c) = (data.clone(), cache.clone());
+    let state = Arc::new(AppState::with_opener(
+        move || Library::open_in(&d, &c),
+        Engine::new(false),
+    ));
+    let rec: Arc<dyn Emit> = Arc::new(Rec::default());
+    let e = library_folders(&state, &*rec, ()).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_LIBRARY_IO, "{e:?}");
+    assert!(!e.message.is_empty());
+    for e in [
+        library_query(&state, &*rec, Query::default()).unwrap_err(),
+        library_state(&state, &*rec, hash_req("0")).unwrap_err(),
+        library_migrate_v1(&state, &rec, MigrateReq { dry_run: false }).unwrap_err(),
+    ] {
+        assert_eq!(e.code, ErrorCode::E_LIBRARY_IO);
+    }
+    assert_eq!(bytes_of(&db), noise, "nothing written");
+    assert_eq!(state.jobs.running(), 0, "a failed open starts no job");
+}
+
+#[test]
+fn s09_a19_a20_a26_newer_library_is_not_retried_busy_is() {
+    use std::sync::atomic::AtomicUsize;
+    let root = tmp("a19b");
+    let calls = Arc::new(AtomicUsize::new(0));
+    let busy = Arc::new(AtomicBool::new(true));
+    let newer = Arc::new(AtomicBool::new(false));
+    let (c, b, n, dirs) = (calls.clone(), busy.clone(), newer.clone(), root.clone());
+    let open = move || {
+        c.fetch_add(1, Ordering::SeqCst);
+        if n.load(Ordering::SeqCst) {
+            return Err(EditError::LibraryNewer { version: 2 });
+        }
+        if b.load(Ordering::SeqCst) {
+            return Err(EditError::LibraryBusy);
+        }
+        Library::open_in(&dirs.join("data"), &dirs.join("cache"))
+    };
+    let state = AppState::with_opener(open, Engine::new(false));
+    let rec = Rec::default();
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    // busy: S01's text; the next command tries again (the UI's Retry is library_folders)
+    let e = library_folders(&state, &rec, ()).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_LIBRARY_BUSY);
+    assert_eq!(e.message, EditError::LibraryBusy.to_string());
+    let req = CommitReq {
+        hash: "0".into(),
+        doc_json: DOC_A.into(),
+        origin: Origin::Edit,
+        reason: None,
+    };
+    let e = library_commit(&state, &rec, req.clone()).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_LIBRARY_BUSY, "S09-A26 command half");
+    assert!(rec.events().is_empty());
+    let tries = calls.load(Ordering::SeqCst);
+    assert_eq!(tries, 3);
+    // the lock is released: the next command opens the library
+    busy.store(false, Ordering::SeqCst);
+    assert!(library_folders(&state, &rec, ()).unwrap().is_empty());
+    let after = calls.load(Ordering::SeqCst);
+    assert!(library_folders(&state, &rec, ()).is_ok());
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        after,
+        "open: not opened again"
+    );
+
+    // a newer library: S01's text, and never tried again
+    let state = AppState::with_opener(
+        {
+            newer.store(true, Ordering::SeqCst);
+            let calls = calls.clone();
+            let n = newer.clone();
+            move || {
+                calls.fetch_add(1, Ordering::SeqCst);
+                if n.load(Ordering::SeqCst) {
+                    Err(EditError::LibraryNewer { version: 2 })
+                } else {
+                    Err(EditError::LibraryBusy)
+                }
+            }
+        },
+        Engine::new(false),
+    );
+    let before = calls.load(Ordering::SeqCst);
+    for _ in 0..3 {
+        let e = library_folders(&state, &rec, ()).unwrap_err();
+        assert_eq!(e.code, ErrorCode::E_LIBRARY_NEWER);
+        assert_eq!(
+            e.message,
+            EditError::LibraryNewer { version: 2 }.to_string()
+        );
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), before, "not retried");
+}
+
+#[test]
+fn s09_a12_a_busy_library_is_the_commands_own_error_with_no_job() {
+    let rec = Arc::new(Rec::default());
+    let ev: Arc<dyn Emit> = rec.clone();
+    let state = Arc::new(AppState::with_opener(
+        || Err(EditError::LibraryBusy),
+        Engine::new(false),
+    ));
+    let e = library_migrate_v1(&state, &ev, MigrateReq { dry_run: false }).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_LIBRARY_BUSY);
+    assert_eq!(state.jobs.running(), 0, "no JobId, nothing in the table");
+    assert!(rec.events().is_empty(), "no job event");
+}
+
+#[test]
+fn s09_a12_an_export_to_a_busy_destination_is_the_commands_own_error_with_no_job() {
+    let f = Fx::new("a12-export");
+    let dest = f.dir("dest");
+    // another run holds the destination's lock
+    let held = export::lock_dest(&dest).unwrap();
+    let plan = ExportPlan {
+        settings: ExportSettings {
+            dest: dest.clone(),
+            ..ExportSettings::default()
+        },
+        items: vec![],
+        skipped: vec![],
+    };
+    let e = export_run(&f.state, &f.ev, ExportRunReq { plan: plan.clone() }).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_EXPORT_BUSY);
+    assert_eq!(f.state.jobs.running(), 0, "no JobId, nothing in the table");
+    assert!(f.rec.events().is_empty(), "no job event");
+    // once released, the same run starts a job
+    drop(held);
+    let job = export_run(&f.state, &f.ev, ExportRunReq { plan }).unwrap();
+    assert_eq!(f.rec.done(job).kind, JobKind::ExportRun);
+}
+
+// ---------- logging (S09 §2 item 12) ----------
+
+use rawflow_app::log as applog;
+
+#[test]
+fn s09_a32_eleven_mib_leaves_five_files_of_at_most_two_mib() {
+    let dir = tmp("a32");
+    let path = dir.join("logs").join("rawflow.log");
+    let mut w = applog::RotatingFile::new(path.clone(), applog::MAX_BYTES, applog::KEEP);
+    let line = format!("1700000000 ERROR E_ARG library_state {}", "x".repeat(70));
+    let lines = 11 * 1024 * 1024 / (line.len() + 1);
+    for _ in 0..lines {
+        w.write_line(&line).unwrap();
+    }
+    let mut names: Vec<String> = std::fs::read_dir(dir.join("logs"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "rawflow.log",
+            "rawflow.log.1",
+            "rawflow.log.2",
+            "rawflow.log.3",
+            "rawflow.log.4"
+        ]
+    );
+    for n in &names {
+        let len = std::fs::metadata(dir.join("logs").join(n)).unwrap().len();
+        assert!(len <= applog::MAX_BYTES, "{n}: {len}");
+    }
+}
+
+#[test]
+fn s09_a33_the_log_holds_the_file_name_and_code_not_the_folders() {
+    let e: IpcError = EditError::FileUnreadable {
+        path: "/Users/a/Photos/Trip/IMG_1.ARW".into(),
+        cause: "cannot read /Users/a/Photos/Trip/IMG_1.ARW: denied".into(),
+    }
+    .into();
+    let line = applog::error_line("library_ensure_hashed", &e);
+    assert!(line.contains("IMG_1.ARW"), "{line}");
+    assert!(line.contains("E_FILE_UNREADABLE"), "{line}");
+    assert!(!line.contains("/Users/a/Photos"), "{line}");
+    // through the writer, as the logger does
+    let dir = tmp("a33");
+    let path = dir.join("rawflow.log");
+    let mut w = applog::RotatingFile::new(path.clone(), applog::MAX_BYTES, applog::KEEP);
+    w.write_line(&line).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("IMG_1.ARW") && !text.contains("/Users/a/Photos"));
+    assert_eq!(
+        applog::last_component("/Users/a/Photos/Trip/IMG_1.ARW"),
+        "IMG_1.ARW"
+    );
+    assert_eq!(
+        applog::scrub("see /a/b/c.txt, and (/x/y)"),
+        "see c.txt, and (y)"
+    );
+}
+
+#[test]
+fn s09_a33_paths_with_spaces_key_values_urls_and_third_party_records() {
+    // an added folder whose name holds a space: replaced before the text is split into words
+    applog::add_root(Path::new("/Users/a/My Photos"));
+    let s = applog::scrub("cannot read /Users/a/My Photos/Trip/IMG_1.ARW now");
+    assert!(!s.contains("My Photos") && !s.contains("/Users/a"), "{s}");
+    assert!(s.contains("IMG_1.ARW"), "{s}");
+    assert_eq!(applog::scrub("opened /Users/a/My Photos"), "opened …");
+    // key=/path and file:///path
+    assert_eq!(applog::scrub("path=/Users/b/x/IMG_2.ARW"), "path=IMG_2.ARW");
+    assert_eq!(
+        applog::scrub("see file:///Users/b/x/IMG_3.ARW"),
+        "see file:IMG_3.ARW"
+    );
+    // the home folder, wherever it is, never reaches the log
+    if let Some(home) = std::env::var_os("HOME") {
+        applog::add_default_roots();
+        let h = home.to_string_lossy().into_owned();
+        let s = applog::scrub(&format!("x {h}/Pictures/a b/IMG_4.ARW y"));
+        assert!(!s.contains(&h) && s.contains("IMG_4.ARW"), "{s}");
+    }
+    // a record from any crate, through the installed logger, is scrubbed
+    let dir = tmp("a33-logger");
+    applog::init(&dir);
+    ::log::error!("third party: failed on /Users/z/q/secret.ARW");
+    let text = std::fs::read_to_string(dir.join("rawflow.log")).unwrap();
+    assert!(text.contains("secret.ARW"), "{text}");
+    assert!(!text.contains("/Users/z/q"), "{text}");
+}
+
+// ---------- native menu (S10 §2.5, test S10-A37) ----------
+
+/// The accelerator strings of `keys.json` use only what Tauri's parser takes: `CmdOrCtrl`, `Shift`,
+/// `Alt`, then one key. Parsing with muda itself needs a window system (and `muda` is not a
+/// dependency of this crate), so this checks the grammar and the one known trap, `Plus`.
+#[test]
+fn s10_a37_accelerator_strings_use_the_parser_grammar() {
+    let rows = rawflow_app::menu::rows().unwrap();
+    let menus = rawflow_app::menu::layout(&rows);
+    let registered: Vec<String> = menus
+        .iter()
+        .flat_map(|m| &m.items)
+        .filter_map(|i| i.accelerator.clone())
+        .collect();
+    assert!(!registered.is_empty());
+    {
+        for a in registered {
+            let parts: Vec<&str> = a.split('+').collect();
+            let (key, mods) = parts.split_last().unwrap();
+            assert!(!a.contains("Plus"), "{a}");
+            assert!(
+                mods.iter()
+                    .all(|m| ["CmdOrCtrl", "Shift", "Alt"].contains(m)),
+                "{a}"
+            );
+            let one = key.chars().count() == 1 && !key.contains('+');
+            let named = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].contains(key);
+            assert!(one || named, "{a}");
+        }
+    }
+    assert_eq!(rawflow_app::menu::accelerator_of("Cmd+Plus"), "CmdOrCtrl+=");
+}
+
+#[test]
+fn s10_a37_every_key_row_is_one_menu_item_with_no_forbidden_or_repeated_key() {
+    let rows = rawflow_app::menu::rows().unwrap();
+    let menus = rawflow_app::menu::layout(&rows);
+    let items: Vec<_> = menus.iter().flat_map(|m| &m.items).collect();
+    assert_eq!(items.len(), rows.len(), "one item per row");
+    for r in &rows {
+        let item = items.iter().find(|i| i.action == r.action).unwrap();
+        let menu = menus.iter().find(|m| m.items.contains(item)).unwrap();
+        assert_eq!(menu.name, r.menu);
+        // a bare-key row, and a row on a key the standard Edit items own (Undo, Redo, Copy, Paste,
+        // Select all), shows its keys in the text and registers nothing
+        let responder =
+            ["Cmd+Z", "Shift+Cmd+Z", "Cmd+C", "Cmd+V", "Cmd+A"].contains(&r.keys[0].as_str());
+        assert_eq!(
+            item.accelerator.is_some(),
+            r.accelerator && !responder,
+            "{}",
+            r.action
+        );
+        if item.accelerator.is_none() {
+            assert!(item.text.contains(&r.keys[0]), "{}", r.action);
+        }
+    }
+    let mut accelerators = std::collections::HashSet::new();
+    for i in &items {
+        if let Some(a) = &i.accelerator {
+            assert!(accelerators.insert(a.clone()), "{a} registered twice");
+        }
+    }
+    // the app menu holds Settings…
+    let app = menus.iter().find(|m| m.name == "rawflow").unwrap();
+    assert!(app.items.iter().any(|i| i.text == "Settings…"));
+    let mut seen = std::collections::HashSet::new();
+    for r in &rows {
+        for k in &r.keys {
+            assert!(seen.insert(k.clone()), "{k} appears twice");
+            for bad in ["Cmd+Q", "Cmd+W", "Cmd+H", "Cmd+M", "Cmd+Tab", "Cmd+Space"] {
+                assert_ne!(k, bad, "{} uses {bad}", r.action);
+            }
+        }
+    }
 }

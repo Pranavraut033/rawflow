@@ -9,27 +9,38 @@
 
 use crate::error::IpcError;
 use crate::jobs::{
-    spawn, Emit, Event, JobId, JobResult, LibraryChanged, PhotoHashed, PreviewNotice,
+    spawn, Emit, Event, Job, JobId, JobResult, LibraryChanged, PhotoHashed, PreviewNotice,
+    SettingsChanged,
 };
 use crate::jobs::{JobKind, JobTable};
-use rawflow_core::edit::{EditDoc, EditError, Loaded};
+use rawflow_core::edit::{self, EditDoc, EditError, Group, Loaded};
+use rawflow_core::exif;
 use rawflow_core::export::{self, ExportPlan, ExportSettings};
 use rawflow_core::library::{
-    Counts, ExportState, Flag, Folder, FolderId, Hash, Item, ItemKey, Library, Origin, PhotoState,
-    Query, ThumbKind,
+    BatchReport, Counts, ExportState, Flag, Folder, FolderId, Hash, HistoryEntry, Item, ItemKey,
+    Library, Meta, Origin, PhotoState, Progress, Query, Setting, ThumbKind,
 };
+use rawflow_core::presets::{self, PresetEntry};
 use rawflow_core::preview::{
-    Backend, DocRequest, Engine, Frame, FrameKind, Histogram, SessionId, View,
+    Backend, DocRequest, Engine, ExplainView, Frame, FrameKind, Histogram, SessionId, View,
 };
 use rawflow_core::render::WbPreset;
-use rawflow_core::shoot;
+use rawflow_core::workflow::{self, AutoDoc};
+use rawflow_core::{auto, shoot};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use ts_rs::TS;
 
+type Opener = Box<dyn Fn() -> Result<Library, EditError> + Send + Sync>;
+
+/// `AppState { library, engine, jobs }` (S09 §2 item 8). The library is "open, or the error it
+/// failed to open with": a start without a library still runs, every library command answers that
+/// error, and only `E_LIBRARY_BUSY` is tried again (by the next command).
 pub struct AppState {
-    pub library: Library,
+    library: Mutex<Result<Arc<Library>, IpcError>>,
+    opener: Option<Opener>,
     pub engine: Engine,
     pub jobs: JobTable,
 }
@@ -37,15 +48,59 @@ pub struct AppState {
 impl AppState {
     pub fn new(library: Library, engine: Engine) -> Self {
         Self {
-            library,
+            library: Mutex::new(Ok(Arc::new(library))),
+            opener: None,
+            engine,
+            jobs: JobTable::default(),
+        }
+    }
+
+    /// Opens with `open` now and again before a command whenever the last try ended `E_LIBRARY_BUSY`.
+    pub fn with_opener(
+        open: impl Fn() -> Result<Library, EditError> + Send + Sync + 'static,
+        engine: Engine,
+    ) -> Self {
+        let first = open().map(Arc::new).map_err(IpcError::from);
+        match &first {
+            Ok(lib) => hide_folders(lib),
+            Err(e) => crate::log::error("library_open", e),
+        }
+        Self {
+            library: Mutex::new(first),
+            opener: Some(Box::new(open)),
             engine,
             jobs: JobTable::default(),
         }
     }
 
     /// The library at `<data_dir>/library` (S09 §2 item 8, steps 1 and 3).
-    pub fn open_default() -> Result<Self, IpcError> {
-        Ok(Self::new(Library::open_default()?, Engine::new(true)))
+    pub fn open_default() -> Self {
+        Self::with_opener(Library::open_default, Engine::new(true))
+    }
+
+    /// The open library, or the error it failed to open with (a busy one is tried again first).
+    pub fn library(&self) -> Result<Arc<Library>, IpcError> {
+        let mut slot = self.library.lock().unwrap_or_else(|p| p.into_inner());
+        let busy = matches!(&*slot, Err(e) if e.code == crate::error::ErrorCode::E_LIBRARY_BUSY);
+        if let (true, Some(open)) = (busy, &self.opener) {
+            ::log::info!("library open: E_LIBRARY_BUSY before, trying again");
+            *slot = open().map(Arc::new).map_err(IpcError::from);
+            match &*slot {
+                Ok(lib) => {
+                    hide_folders(lib);
+                    ::log::info!("library open: retry succeeded");
+                }
+                Err(e) => ::log::info!("library open: retry failed with {}", e.code.as_str()),
+            }
+        }
+        slot.clone()
+    }
+}
+
+/// The log never holds the full path of an added folder (S09 §2 item 12).
+fn hide_folders(lib: &Library) {
+    for f in lib.folders().unwrap_or_default() {
+        crate::log::add_root(&f.path);
     }
 }
 
@@ -179,6 +234,111 @@ pub struct AppPaths {
     pub log_dir: PathBuf,
 }
 
+#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+pub struct MetadataReq {
+    pub path: PathBuf,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+pub struct RestoreReq {
+    pub hash: Hash,
+    #[ts(type = "number")]
+    pub seq: u64,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+pub struct SnapshotReq {
+    pub hash: Hash,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+pub struct UndoBatchReq {
+    #[ts(type = "Array<[string, number]>")]
+    pub done: Vec<(Hash, u64)>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+pub struct MigrateReq {
+    pub dry_run: bool,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+pub struct PasteBatchReq {
+    pub doc_json: String,
+    pub groups: Vec<Group>,
+    pub targets: Vec<ItemKey>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+pub struct ApplyPresetBatchReq {
+    pub preset_id: String,
+    pub targets: Vec<ItemKey>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+pub struct AutoBatchReq {
+    pub targets: Vec<ItemKey>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+pub struct ResetGroupReq {
+    pub doc_json: String,
+    pub group: Group,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+pub struct BeforeDocReq {
+    pub doc_json: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+pub struct OriginLabelReq {
+    pub origin: String,
+    pub label: Option<String>,
+    pub preset_name: Option<String>,
+    pub device_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+pub struct PreviewExplainReq {
+    pub session: SessionId,
+    #[ts(type = "number")]
+    pub request_id: u64,
+    pub doc_json: String,
+    pub view: ExplainView,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+pub struct PickWhiteReq {
+    pub session: SessionId,
+    pub doc_json: String,
+    pub u: f32,
+    pub v: f32,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+pub struct ReasonPartsReq {
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+pub struct SettingsSetReq {
+    pub key: String,
+    pub value: Value,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+pub struct LocalGetReq {
+    pub key: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+pub struct LocalSetReq {
+    pub key: String,
+    pub value: Value,
+}
+
 // ---------- library: quick ----------
 
 pub fn library_add_folder(
@@ -187,7 +347,8 @@ pub fn library_add_folder(
     req: AddFolderReq,
 ) -> Result<FolderId, IpcError> {
     // ponytail: sent even when the folder was already added; the core could return a wrote flag later.
-    let id = state.library.add_folder(&req.path)?;
+    let id = state.library()?.add_folder(&req.path)?;
+    crate::log::add_root(&req.path);
     changed(events, vec![], true);
     Ok(id)
 }
@@ -197,7 +358,7 @@ pub fn library_folders(
     _events: &dyn Emit,
     _req: (),
 ) -> Result<Vec<Folder>, IpcError> {
-    Ok(state.library.folders()?)
+    Ok(state.library()?.folders()?)
 }
 
 pub fn library_query(
@@ -205,7 +366,7 @@ pub fn library_query(
     _events: &dyn Emit,
     req: Query,
 ) -> Result<Vec<Item>, IpcError> {
-    Ok(state.library.query(&req)?)
+    Ok(state.library()?.query(&req)?)
 }
 
 pub fn library_thumbnail(
@@ -213,7 +374,7 @@ pub fn library_thumbnail(
     _events: &dyn Emit,
     req: ThumbnailReq,
 ) -> Result<PathBuf, IpcError> {
-    Ok(state.library.thumbnail(&req.key, req.kind)?)
+    Ok(state.library()?.thumbnail(&req.key, req.kind)?)
 }
 
 pub fn library_state(
@@ -221,7 +382,7 @@ pub fn library_state(
     _events: &dyn Emit,
     req: HashReq,
 ) -> Result<PhotoState, IpcError> {
-    Ok(state.library.state(&req.hash)?)
+    Ok(state.library()?.state(&req.hash)?)
 }
 
 pub fn library_commit(
@@ -231,12 +392,87 @@ pub fn library_commit(
 ) -> Result<bool, IpcError> {
     let doc = parse_doc(&req.doc_json)?;
     let wrote = state
-        .library
+        .library()?
         .commit(&req.hash, &doc, req.origin, req.reason.as_deref())?;
     if wrote {
         changed(events, vec![req.hash], false);
     }
     Ok(wrote)
+}
+
+pub fn library_undo(state: &AppState, events: &dyn Emit, req: HashReq) -> Result<bool, IpcError> {
+    let wrote = state.library()?.undo(&req.hash)?;
+    if wrote {
+        changed(events, vec![req.hash], false);
+    }
+    Ok(wrote)
+}
+
+pub fn library_redo(state: &AppState, events: &dyn Emit, req: HashReq) -> Result<bool, IpcError> {
+    let wrote = state.library()?.redo(&req.hash)?;
+    if wrote {
+        changed(events, vec![req.hash], false);
+    }
+    Ok(wrote)
+}
+
+pub fn library_reset(state: &AppState, events: &dyn Emit, req: HashReq) -> Result<bool, IpcError> {
+    let wrote = state.library()?.reset(&req.hash)?;
+    if wrote {
+        changed(events, vec![req.hash], false);
+    }
+    Ok(wrote)
+}
+
+pub fn library_restore(
+    state: &AppState,
+    events: &dyn Emit,
+    req: RestoreReq,
+) -> Result<bool, IpcError> {
+    let wrote = state.library()?.restore(&req.hash, req.seq)?;
+    if wrote {
+        changed(events, vec![req.hash], false);
+    }
+    Ok(wrote)
+}
+
+pub fn library_snapshot(
+    state: &AppState,
+    events: &dyn Emit,
+    req: SnapshotReq,
+) -> Result<(), IpcError> {
+    state.library()?.snapshot(&req.hash, &req.label)?;
+    changed(events, vec![req.hash], false);
+    Ok(())
+}
+
+pub fn library_history(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: HashReq,
+) -> Result<Vec<HistoryEntry>, IpcError> {
+    Ok(state.library()?.history(&req.hash)?)
+}
+
+pub fn library_undo_batch(
+    state: &AppState,
+    events: &dyn Emit,
+    req: UndoBatchReq,
+) -> Result<BatchReport, IpcError> {
+    let rep = state.library()?.undo_batch(&req.done)?;
+    let hashes: Vec<Hash> = rep.changed.iter().map(|(h, _)| h.clone()).collect();
+    if !hashes.is_empty() {
+        changed(events, hashes, false);
+    }
+    Ok(rep)
+}
+
+pub fn library_metadata(
+    _state: &AppState,
+    _events: &dyn Emit,
+    req: MetadataReq,
+) -> Result<Meta, IpcError> {
+    Ok(exif::read(&req.path)?)
 }
 
 pub fn library_set_rating(
@@ -245,7 +481,7 @@ pub fn library_set_rating(
     req: SetRatingReq,
 ) -> Result<(), IpcError> {
     // ponytail: sent even when the rating was unchanged; the core could return a wrote flag later.
-    state.library.set_rating(&req.hash, req.rating)?;
+    state.library()?.set_rating(&req.hash, req.rating)?;
     changed(events, vec![req.hash], false);
     Ok(())
 }
@@ -256,7 +492,7 @@ pub fn library_set_flag(
     req: SetFlagReq,
 ) -> Result<(), IpcError> {
     // ponytail: sent even when the flag was unchanged; the core could return a wrote flag later.
-    state.library.set_flag(&req.hash, req.flag)?;
+    state.library()?.set_flag(&req.hash, req.flag)?;
     changed(events, vec![req.hash], false);
     Ok(())
 }
@@ -266,7 +502,7 @@ pub fn library_export_counts(
     _events: &dyn Emit,
     _req: (),
 ) -> Result<Counts, IpcError> {
-    Ok(state.library.export_counts()?)
+    Ok(state.library()?.export_counts()?)
 }
 
 pub fn library_export_state(
@@ -274,7 +510,7 @@ pub fn library_export_state(
     _events: &dyn Emit,
     req: HashReq,
 ) -> Result<ExportState, IpcError> {
-    Ok(state.library.export_state(&req.hash)?)
+    Ok(state.library()?.export_state(&req.hash)?)
 }
 
 pub fn export_plan(
@@ -282,18 +518,112 @@ pub fn export_plan(
     _events: &dyn Emit,
     req: ExportPlanReq,
 ) -> Result<ExportPlan, IpcError> {
-    Ok(export::plan(&state.library, &req.keys, &req.settings)?)
+    Ok(export::plan(&*state.library()?, &req.keys, &req.settings)?)
 }
 
-// ---------- library and export: jobs ----------
+// ---------- edit, auto, presets, settings: quick ----------
+
+pub fn edit_reset_group(
+    _state: &AppState,
+    _events: &dyn Emit,
+    req: ResetGroupReq,
+) -> Result<EditDoc, IpcError> {
+    Ok(edit::reset_group(&parse_doc(&req.doc_json)?, req.group))
+}
+
+/// A newer or unreadable `doc_json` gives the implicit document's before, not an error (S05-A42).
+pub fn edit_before_doc(
+    _state: &AppState,
+    _events: &dyn Emit,
+    req: BeforeDocReq,
+) -> Result<EditDoc, IpcError> {
+    let doc = match EditDoc::parse(&req.doc_json) {
+        Ok(Loaded::Current(d)) => d,
+        _ => edit::implicit(),
+    };
+    Ok(edit::before_doc(&doc))
+}
+
+pub fn edit_origin_label(
+    _state: &AppState,
+    _events: &dyn Emit,
+    req: OriginLabelReq,
+) -> Result<String, IpcError> {
+    Ok(edit::origin_label(
+        &req.origin,
+        req.label.as_deref(),
+        req.preset_name.as_deref(),
+        req.device_name.as_deref(),
+    ))
+}
+
+/// The auto-look of one photo; the UI commits it with `library_commit`, origin `auto`.
+pub fn workflow_auto(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: HashReq,
+) -> Result<AutoDoc, IpcError> {
+    Ok(workflow::auto_one(&*state.library()?, &req.hash)?)
+}
+
+pub fn auto_reason_parts(
+    _state: &AppState,
+    _events: &dyn Emit,
+    req: ReasonPartsReq,
+) -> Result<Vec<(String, Vec<String>)>, IpcError> {
+    Ok(auto::reason_parts(&req.reason))
+}
+
+pub fn preset_list(
+    _state: &AppState,
+    _events: &dyn Emit,
+    _req: (),
+) -> Result<Vec<PresetEntry>, IpcError> {
+    Ok(presets::list())
+}
+
+pub fn settings_get(state: &AppState, _events: &dyn Emit, _req: ()) -> Result<Value, IpcError> {
+    Ok(state.library()?.settings()?)
+}
+
+pub fn settings_set(
+    state: &AppState,
+    events: &dyn Emit,
+    req: SettingsSetReq,
+) -> Result<(), IpcError> {
+    let setting = Setting::from_json(&req.key, req.value)?;
+    let keys = state.library()?.set_setting(setting)?;
+    if !keys.is_empty() {
+        events.emit(Event::SettingsChanged(SettingsChanged { keys }));
+    }
+    Ok(())
+}
+
+pub fn local_get(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: LocalGetReq,
+) -> Result<Value, IpcError> {
+    Ok(state
+        .library()?
+        .local_setting(&req.key)?
+        .unwrap_or(Value::Null))
+}
+
+pub fn local_set(state: &AppState, _events: &dyn Emit, req: LocalSetReq) -> Result<(), IpcError> {
+    Ok(state.library()?.set_local_setting(&req.key, &req.value)?)
+}
+
+// ---------- library, export and batches: jobs ----------
 
 pub fn library_scan(
     state: &Arc<AppState>,
     events: &Arc<dyn Emit>,
     req: ScanReq,
 ) -> Result<JobId, IpcError> {
+    let lib = state.library()?;
     spawn(state, events, JobKind::Scan, Some(req.folder), move |job| {
-        let rep = job.state.library.scan(
+        let rep = lib.scan(
             req.folder,
             req.show_paired_jpegs,
             &|p| job.progress(p),
@@ -312,9 +642,10 @@ pub fn library_hash_pending(
     events: &Arc<dyn Emit>,
     req: HashPendingReq,
 ) -> Result<JobId, IpcError> {
+    let lib = state.library()?;
     spawn(state, events, JobKind::HashPending, None, move |job| {
         let hashed: Mutex<Vec<Hash>> = Mutex::new(Vec::new());
-        let rep = job.state.library.hash_pending(
+        let rep = lib.hash_pending(
             req.max_files as usize,
             &req.visible,
             &|path, hash| {
@@ -344,8 +675,9 @@ pub fn library_ensure_hashed(
     events: &Arc<dyn Emit>,
     req: EnsureHashedReq,
 ) -> Result<JobId, IpcError> {
-    spawn(state, events, JobKind::EnsureHashed, None, move |job| {
-        let hash = job.state.library.ensure_hashed(&req.path)?;
+    let lib = state.library()?;
+    spawn(state, events, JobKind::EnsureHashed, None, move |_job| {
+        let hash = lib.ensure_hashed(&req.path)?;
         // ponytail: the core cannot say whether the file was new; an already hashed file also sends this.
         let ch = LibraryChanged {
             hashes: vec![hash.clone()],
@@ -360,18 +692,133 @@ pub fn export_run(
     events: &Arc<dyn Emit>,
     req: ExportRunReq,
 ) -> Result<JobId, IpcError> {
+    let lib = state.library()?;
+    // A busy destination is this command's own error, with no job (S09-A12); any other destination
+    // problem is the job's (S09-A11), so the run reports it.
+    let lock = match export::lock_dest(&req.plan.settings.dest) {
+        Ok(l) => Some(l),
+        Err(e @ export::ExportError::Busy) => return Err(e.into()),
+        Err(_) => None,
+    };
     spawn(state, events, JobKind::ExportRun, None, move |job| {
-        let rep = export::run(
-            &job.state.library,
-            &req.plan,
-            &|p| job.progress(p),
-            &job.cancel,
-        )?;
+        let rep = export::run_locked(&lib, &req.plan, lock, &|p| job.progress(p), &job.cancel)?;
         let ch = (!rep.written.is_empty()).then(|| LibraryChanged {
             hashes: rep.written.clone(),
             folders: false,
         });
         Ok((JobResult::ExportRun(rep), ch))
+    })
+}
+
+/// Two progress events, 0 of 1 and 1 of 1 (S09 §3.2). Not cancellable. The core names no photos it
+/// changed, so a run that imported any sends `folders: true` with no hashes.
+pub fn library_migrate_v1(
+    state: &Arc<AppState>,
+    events: &Arc<dyn Emit>,
+    req: MigrateReq,
+) -> Result<JobId, IpcError> {
+    let lib = state.library()?;
+    spawn(state, events, JobKind::Migrate, None, move |job| {
+        job.progress(Progress {
+            done: 0,
+            total: 1,
+            current: None,
+        });
+        let rep = lib.migrate_v1(req.dry_run)?;
+        job.progress(Progress {
+            done: 1,
+            total: 1,
+            current: None,
+        });
+        let ch = (!req.dry_run && rep.photos > 0).then(|| LibraryChanged {
+            hashes: vec![],
+            folders: true,
+        });
+        Ok((JobResult::Migrate(rep), ch))
+    })
+}
+
+/// Batch progress: the last step means only the commit transaction is left, so the job stops being
+/// cancellable (S09 §3.2). The core offers no hook at the commit itself.
+fn batch_progress(job: &Job, p: Progress) {
+    if p.done >= p.total {
+        job.commit_started();
+    }
+    job.progress(p);
+}
+
+fn has_pending(targets: &[ItemKey]) -> bool {
+    targets.iter().any(|k| matches!(k, ItemKey::Pending(_)))
+}
+
+/// `library_changed` after a batch: the photos it changed; `folders` when pending files were hashed.
+fn batch_changed(rep: &BatchReport, targets: &[ItemKey]) -> Option<LibraryChanged> {
+    let hashes: Vec<Hash> = rep.changed.iter().map(|(h, _)| h.clone()).collect();
+    let folders = has_pending(targets);
+    (!hashes.is_empty() || folders).then_some(LibraryChanged { hashes, folders })
+}
+
+pub fn workflow_paste_batch(
+    state: &Arc<AppState>,
+    events: &Arc<dyn Emit>,
+    req: PasteBatchReq,
+) -> Result<JobId, IpcError> {
+    let doc = parse_doc(&req.doc_json)?;
+    let lib = state.library()?;
+    let pending = has_pending(&req.targets);
+    let id = spawn(state, events, JobKind::PasteBatch, None, move |job| {
+        let rep = workflow::paste_batch(
+            &lib,
+            &doc,
+            &req.groups,
+            &req.targets,
+            &|p| batch_progress(job, p),
+            &job.cancel,
+        )?;
+        let ch = batch_changed(&rep, &req.targets);
+        Ok((JobResult::PasteBatch(rep), ch))
+    })?;
+    if !pending {
+        state.jobs.mark_commit(id); // nothing to hash: the commit is all there is
+    }
+    Ok(id)
+}
+
+pub fn workflow_apply_preset_batch(
+    state: &Arc<AppState>,
+    events: &Arc<dyn Emit>,
+    req: ApplyPresetBatchReq,
+) -> Result<JobId, IpcError> {
+    let lib = state.library()?;
+    let pending = has_pending(&req.targets);
+    let id = spawn(state, events, JobKind::ApplyPresetBatch, None, move |job| {
+        let rep = workflow::apply_preset_batch(
+            &lib,
+            &req.preset_id,
+            &req.targets,
+            &|p| batch_progress(job, p),
+            &job.cancel,
+        )?;
+        let ch = batch_changed(&rep, &req.targets);
+        Ok((JobResult::ApplyPresetBatch(rep), ch))
+    })?;
+    if !pending {
+        state.jobs.mark_commit(id);
+    }
+    Ok(id)
+}
+
+pub fn workflow_auto_batch(
+    state: &Arc<AppState>,
+    events: &Arc<dyn Emit>,
+    req: AutoBatchReq,
+) -> Result<JobId, IpcError> {
+    let lib = state.library()?;
+    spawn(state, events, JobKind::AutoBatch, None, move |job| {
+        let rep =
+            workflow::auto_batch(&lib, &req.targets, &|p| batch_progress(job, p), &job.cancel)?;
+        let ch = batch_changed(&rep, &req.targets);
+        Ok((JobResult::AutoBatch(rep), ch))
     })
 }
 
@@ -480,6 +927,28 @@ pub fn preview_histogram(
 ) -> Result<Histogram, IpcError> {
     let doc = parse_doc(&req.doc_json)?;
     Ok(state.engine.histogram_doc(req.session, &doc)?)
+}
+
+pub fn preview_explain(
+    state: &AppState,
+    events: &dyn Emit,
+    req: PreviewExplainReq,
+) -> Result<Vec<u8>, IpcError> {
+    let doc = parse_doc(&req.doc_json)?;
+    let r = state
+        .engine
+        .explain_doc(req.session, req.request_id, &doc, req.view);
+    notice(state, events);
+    Ok(frame_bytes(&r?))
+}
+
+pub fn preview_pick_white(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: PickWhiteReq,
+) -> Result<[f32; 2], IpcError> {
+    let doc = parse_doc(&req.doc_json)?;
+    Ok(state.engine.pick_white(req.session, &doc, req.u, req.v)?)
 }
 
 // ---------- shell ----------

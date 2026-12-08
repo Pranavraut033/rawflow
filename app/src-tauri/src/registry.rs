@@ -11,9 +11,14 @@ use crate::bindings::ts_name;
 use crate::commands::{self, *};
 use crate::error::{guard, IpcError};
 use crate::jobs::{Emit, Event, JobId};
+use rawflow_core::edit::EditDoc;
 use rawflow_core::export::ExportPlan;
-use rawflow_core::library::{Counts, ExportState, Folder, FolderId, Item, PhotoState, Query};
+use rawflow_core::library::{
+    BatchReport, Counts, ExportState, Folder, FolderId, HistoryEntry, Item, Meta, PhotoState, Query,
+};
+use rawflow_core::presets::PresetEntry;
 use rawflow_core::preview::{Backend, Histogram, SessionId};
+use rawflow_core::workflow::AutoDoc;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::path::PathBuf;
@@ -46,16 +51,39 @@ pub fn parse<T: DeserializeOwned>(v: Value) -> Result<T, IpcError> {
     serde_json::from_value(v).map_err(IpcError::ipc_arg)
 }
 
+/// Logs an error a command returned: its code and context (S09 §2 item 12). `E_JOB_BUSY` is not logged
+/// (§3.3); `E_IPC_ARG` and `E_INTERNAL` already were, where they arose, with their cause.
+fn logged<T>(command: &str, r: Result<T, IpcError>) -> Result<T, IpcError> {
+    use crate::error::ErrorCode::{E_INTERNAL, E_IPC_ARG, E_JOB_BUSY};
+    if let Err(e) = &r {
+        if !matches!(e.code, E_JOB_BUSY | E_IPC_ARG | E_INTERNAL) {
+            crate::log::error(command, e);
+        }
+    }
+    r
+}
+
 fn ts_req<T: TS>() -> Option<String> {
     let n = ts_name::<T>();
     (n != "null").then_some(n)
 }
 
-struct TauriEmit(tauri::AppHandle);
+pub struct TauriEmit(pub tauri::AppHandle);
 
 impl Emit for TauriEmit {
     fn emit(&self, e: Event) {
-        let _ = self.0.emit(e.name(), e.payload());
+        match e.payload() {
+            Ok(payload) => {
+                if let Err(err) = self.0.emit(e.name(), payload) {
+                    crate::log::bug("E_INTERNAL", &format!("event {} not sent: {err}", e.name()));
+                }
+            }
+            // Nothing is sent: a `null` payload would break the UI's typed listener.
+            Err(err) => crate::log::bug(
+                "E_INTERNAL",
+                &format!("event {} payload not serialised: {err}", e.name()),
+            ),
+        }
     }
 }
 
@@ -69,7 +97,10 @@ macro_rules! registry {
         ) -> Result<$res, IpcError> {
             let events: Arc<dyn Emit> = Arc::new(TauriEmit(app));
             let state: &Arc<AppState> = &state;
-            guard(|| commands::$name(state, &events, parse::<$req>(req)?))
+            logged(
+                stringify!($name),
+                guard(|| commands::$name(state, &events, parse::<$req>(req)?)),
+            )
         }
     };
     (@wrap Job, $name:ident, $req:ty, $res:ty) => {
@@ -84,8 +115,11 @@ macro_rules! registry {
         ) -> Result<tauri::ipc::Response, IpcError> {
             let events: Arc<dyn Emit> = Arc::new(TauriEmit(app));
             let state: &Arc<AppState> = &state;
-            guard(|| commands::$name(state, &events, parse::<$req>(req)?))
-                .map(tauri::ipc::Response::new)
+            logged(
+                stringify!($name),
+                guard(|| commands::$name(state, &events, parse::<$req>(req)?)),
+            )
+            .map(tauri::ipc::Response::new)
         }
     };
     (@res Raw, $res:ty) => {
@@ -117,7 +151,7 @@ macro_rules! registry {
     };
 }
 
-// Phase 1 (S09 §3.1). Later phases add their rows here; `exited_phase` in the S09-A1 test follows.
+// Phases 1 and 3 (S09 §3.1). Later phases add their rows here; `exited_phase` in the S09-A1 test follows.
 registry! {
     library_add_folder (AddFolderReq => FolderId) Quick;
     library_folders (() => Vec<Folder>) Quick;
@@ -128,18 +162,42 @@ registry! {
     library_thumbnail (ThumbnailReq => PathBuf) Quick;
     library_state (HashReq => PhotoState) Quick;
     library_commit (CommitReq => bool) Quick;
+    library_undo (HashReq => bool) Quick;
+    library_redo (HashReq => bool) Quick;
+    library_reset (HashReq => bool) Quick;
+    library_restore (RestoreReq => bool) Quick;
+    library_snapshot (SnapshotReq => ()) Quick;
+    library_history (HashReq => Vec<HistoryEntry>) Quick;
+    library_undo_batch (UndoBatchReq => BatchReport) Quick;
+    library_migrate_v1 (MigrateReq => JobId) Job;
+    library_metadata (MetadataReq => Meta) Quick;
     library_set_rating (SetRatingReq => ()) Quick;
     library_set_flag (SetFlagReq => ()) Quick;
     library_export_counts (() => Counts) Quick;
     library_export_state (HashReq => ExportState) Quick;
     export_plan (ExportPlanReq => ExportPlan) Quick;
     export_run (ExportRunReq => JobId) Job;
+    workflow_paste_batch (PasteBatchReq => JobId) Job;
+    workflow_apply_preset_batch (ApplyPresetBatchReq => JobId) Job;
+    workflow_auto_batch (AutoBatchReq => JobId) Job;
+    workflow_auto (HashReq => AutoDoc) Quick;
+    edit_reset_group (ResetGroupReq => EditDoc) Quick;
+    edit_before_doc (BeforeDocReq => EditDoc) Quick;
+    edit_origin_label (OriginLabelReq => String) Quick;
     preview_backend (() => Backend) Quick;
     preview_open (PreviewOpenReq => SessionId) Quick;
     preview_close (PreviewCloseReq => ()) Quick;
     preview_render (PreviewRenderReq => Vec<u8>) Raw;
     preview_hover (PreviewHoverReq => Vec<u8>) Raw;
     preview_histogram (PreviewHistogramReq => Histogram) Quick;
+    preview_explain (PreviewExplainReq => Vec<u8>) Raw;
+    preview_pick_white (PickWhiteReq => [f32; 2]) Quick;
+    auto_reason_parts (ReasonPartsReq => Vec<(String, Vec<String>)>) Quick;
+    preset_list (() => Vec<PresetEntry>) Quick;
+    settings_get (() => Value) Quick;
+    settings_set (SettingsSetReq => ()) Quick;
+    local_get (LocalGetReq => Value) Quick;
+    local_set (LocalSetReq => ()) Quick;
     job_cancel (JobCancelReq => bool) Quick;
     app_paths (() => AppPaths) Quick;
 }
