@@ -4,7 +4,14 @@
 //! (`{"schema":1,"command":…,"ok":…}`); logs go to stderr.
 //! Exit codes: 0 ok, 1 error, 2 bad usage, 3 partial failure, 4 refused-unsafe.
 
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
+use rawflow_core::edit::{self, EditError};
+use rawflow_core::export::{
+    self, ExportError, ExportFormat, ExportSettings, MetadataMode, Resize, Scope,
+};
+use rawflow_core::library::{
+    ExportState, FileKind, Flag, ItemKey, Library, Origin, Query, Sort, StateDoc, ThumbKind,
+};
 use rawflow_core::look::EditDoc;
 use rawflow_core::lut::Lut;
 use rawflow_core::presets;
@@ -13,6 +20,7 @@ use rawflow_core::shoot;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 #[derive(Parser)]
@@ -51,18 +59,17 @@ enum Cmd {
         #[arg(long)]
         preset: Option<String>,
     },
-    /// Batch export to JPEG.
-    Export {
-        /// Only photos never exported or changed since export (the default and only mode in P1).
-        #[arg(long)]
-        only_left: bool,
-        #[arg(long)]
-        out: Option<PathBuf>,
-        #[arg(long)]
-        size: Option<u32>,
-        /// Photos rendered at once (measured ≈0.7 GB RAM each).
-        #[arg(long, default_value_t = 3)]
-        jobs: usize,
+    /// Batch export to JPEG (or 16-bit TIFF, PNG); `--plan` prints what would be written.
+    Export(ExportArgs),
+    /// One photo by hash, path or `<shoot>/<id>`: state, rating, flag, thumbnail, EXIF.
+    Photo {
+        #[command(subcommand)]
+        cmd: PhotoCmd,
+    },
+    /// Folders of originals: add, scan, hash, query.
+    Library {
+        #[command(subcommand)]
+        cmd: LibraryCmd,
     },
     /// Choose looks (presets) per photo. `look auto` (rules + CLIP) comes in P3.
     Look {
@@ -248,6 +255,143 @@ enum EditCmd {
     },
     /// Clear all tweaks on a photo.
     Reset { id: String },
+    /// Keep the current edit in History under a name.
+    Snapshot {
+        photo: String,
+        /// 1 to 80 characters.
+        #[arg(long)]
+        label: String,
+    },
+    /// Step back one edit.
+    Undo { photo: String },
+    /// Step forward one edit.
+    Redo { photo: String },
+    /// Every kept edit of the photo, newest first.
+    History { photo: String },
+    /// Make a History entry the current edit again.
+    Restore {
+        photo: String,
+        #[arg(allow_negative_numbers = true)]
+        seq: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum PhotoCmd {
+    /// The photo's state: edit, rating, flag, look, paths.
+    Show { photo: String },
+    /// Rating 0 to 5.
+    Rate {
+        photo: String,
+        #[arg(allow_negative_numbers = true)]
+        rating: String,
+    },
+    /// none, pick or reject.
+    Flag { photo: String, flag: String },
+    /// Print the path of the photo's thumbnail.
+    Thumbnail {
+        photo: String,
+        #[arg(long)]
+        edited: bool,
+    },
+    /// left, changed or exported.
+    ExportState { photo: String },
+    /// Metadata read from an original on disk.
+    Exif { path: PathBuf },
+}
+
+#[derive(Subcommand)]
+enum LibraryCmd {
+    /// Add a folder of originals.
+    Add { dir: PathBuf },
+    /// The added folders.
+    Folders,
+    /// List a folder's files (hashing comes later: `library hash`).
+    Scan {
+        #[arg(allow_negative_numbers = true)]
+        folder: String,
+        /// Also list JPEGs paired with a RAW.
+        #[arg(long)]
+        paired_jpegs: bool,
+    },
+    /// Hash files the scan listed.
+    Hash {
+        /// Most files to hash in this run.
+        #[arg(long, default_value = "1000", allow_negative_numbers = true)]
+        max: String,
+    },
+    /// List photos.
+    Query(QueryArgs),
+}
+
+#[derive(Args)]
+struct QueryArgs {
+    #[arg(long, allow_negative_numbers = true)]
+    folder: Option<String>,
+    /// capture_time, name or rating.
+    #[arg(long)]
+    sort: Option<String>,
+    #[arg(long)]
+    desc: bool,
+    #[arg(long, allow_negative_numbers = true)]
+    min_rating: Option<String>,
+    /// Comma list of pick, reject, none.
+    #[arg(long)]
+    flag: Option<String>,
+    /// true or false.
+    #[arg(long)]
+    edited: Option<String>,
+    /// Comma list of left, changed, exported.
+    #[arg(long)]
+    export: Option<String>,
+    /// Comma list of raw, jpeg, png, tiff.
+    #[arg(long)]
+    kind: Option<String>,
+    /// true or false.
+    #[arg(long)]
+    offline: Option<String>,
+    /// Show JPEGs paired with a RAW.
+    #[arg(long)]
+    paired_jpegs: bool,
+}
+
+#[derive(Args)]
+struct ExportArgs {
+    /// Photos (hash, path or `<shoot>/<id>`); default every photo in the library.
+    ids: Vec<String>,
+    /// Folder to write to.
+    #[arg(long)]
+    dest: Option<PathBuf>,
+    /// v1 name of `--dest`.
+    #[arg(long)]
+    out: Option<PathBuf>,
+    /// jpeg, tiff16 or png16.
+    #[arg(long)]
+    format: Option<String>,
+    /// 1 to 100 (JPEG only).
+    #[arg(long, allow_negative_numbers = true)]
+    quality: Option<String>,
+    /// Longest edge in pixels, 256 to 20000 (v1 name: `--size`).
+    #[arg(long, alias = "size", allow_negative_numbers = true)]
+    long_edge: Option<String>,
+    /// File name template: `{name}`, `{seq}`, `{date}`, `{preset}`.
+    #[arg(long)]
+    name: Option<String>,
+    /// all, no-gps or none.
+    #[arg(long)]
+    metadata: Option<String>,
+    /// Export every photo again, not only the pending ones.
+    #[arg(long)]
+    all: bool,
+    /// Photos rendered at once, 1 to 8.
+    #[arg(long, allow_negative_numbers = true)]
+    jobs: Option<String>,
+    /// Print the plan and write nothing.
+    #[arg(long)]
+    plan: bool,
+    /// v1: only photos never exported or changed since export (what pending already means).
+    #[arg(long)]
+    only_left: bool,
 }
 
 /// (exit code, message) for failures.
@@ -255,6 +399,116 @@ type Fail = (u8, String);
 
 fn err<E: std::fmt::Display>(code: u8) -> impl Fn(E) -> Fail {
     move |e| (code, e.to_string())
+}
+
+/// A failure of a library-backed command: the core's stable code, its text and its data,
+/// printed in the envelope as `error`, `code`, `detail` (exit code 1).
+struct Coded {
+    code: Option<&'static str>,
+    msg: String,
+    detail: Value,
+}
+
+impl From<EditError> for Coded {
+    fn from(e: EditError) -> Self {
+        Coded {
+            code: Some(e.code()),
+            msg: e.to_string(),
+            detail: e.detail(),
+        }
+    }
+}
+
+impl From<ExportError> for Coded {
+    fn from(e: ExportError) -> Self {
+        match e {
+            ExportError::Library(e) => e.into(),
+            e => Coded {
+                code: Some(e.code()),
+                msg: e.to_string(),
+                detail: json!({}),
+            },
+        }
+    }
+}
+
+impl From<String> for Coded {
+    fn from(msg: String) -> Self {
+        Coded {
+            code: None,
+            msg,
+            detail: json!({}),
+        }
+    }
+}
+
+type Done = Result<(u8, Value), Coded>;
+
+/// A bad argument value, `E_ARG` as the core words it.
+fn arg(name: &str, why: &str) -> Coded {
+    EditError::Arg {
+        name: name.to_string(),
+        why: why.to_string(),
+    }
+    .into()
+}
+
+/// A number given as text; anything unparsable or too large for `T` is `E_ARG`.
+fn num<T: std::str::FromStr>(name: &str, v: &str) -> Result<T, Coded> {
+    v.trim()
+        .parse()
+        .map_err(|_| arg(name, "not a whole number in range"))
+}
+
+fn truth(name: &str, v: &str) -> Result<bool, Coded> {
+    match v {
+        "true" => Ok(true),
+        "false" => Ok(false),
+        _ => Err(arg(name, "use true or false")),
+    }
+}
+
+/// A comma list, each word through `one`.
+fn words<T>(
+    name: &str,
+    v: &str,
+    one: impl Fn(&str) -> Option<T>,
+    use_: &str,
+) -> Result<Vec<T>, Coded> {
+    v.split(',')
+        .map(|w| one(w.trim()).ok_or_else(|| arg(name, use_)))
+        .collect()
+}
+
+/// The envelope body of a library-backed command; the failure keeps the core's code.
+fn finish(r: Done) -> Result<(u8, Value), Fail> {
+    match r {
+        Ok(ok) => Ok(ok),
+        Err(c) => {
+            let mut body = json!({ "error": c.msg });
+            if let Some(code) = c.code {
+                body["code"] = json!(code);
+                body["detail"] = c.detail;
+            }
+            Ok((1, body))
+        }
+    }
+}
+
+/// The library, migrated first (S01 §3.6), as every library-backed command starts.
+fn open_lib() -> Result<Library, Coded> {
+    let lib = Library::open_default()?;
+    lib.migrate_v1(false)?;
+    Ok(lib)
+}
+
+/// The photo's current document; a newer or unreadable one is the core's error.
+fn current_doc(lib: &Library, hash: &str) -> Result<edit::EditDoc, Coded> {
+    match lib.state(hash)?.document {
+        StateDoc::Current(d) => Ok(d),
+        StateDoc::Newer { v, .. } => Err(EditError::DocNewer { v }.into()),
+        StateDoc::Unreadable { .. } => Err(EditError::DocParse.into()),
+    }
 }
 
 fn main() -> ExitCode {
@@ -306,8 +560,38 @@ fn command_name(c: &Cmd) -> &'static str {
         Cmd::Edit {
             cmd: EditCmd::Reset { .. },
         } => "edit reset",
+        Cmd::Edit {
+            cmd: EditCmd::Snapshot { .. },
+        } => "edit snapshot",
+        Cmd::Edit {
+            cmd: EditCmd::Undo { .. },
+        } => "edit undo",
+        Cmd::Edit {
+            cmd: EditCmd::Redo { .. },
+        } => "edit redo",
+        Cmd::Edit {
+            cmd: EditCmd::History { .. },
+        } => "edit history",
+        Cmd::Edit {
+            cmd: EditCmd::Restore { .. },
+        } => "edit restore",
+        Cmd::Photo { cmd } => match cmd {
+            PhotoCmd::Show { .. } => "photo show",
+            PhotoCmd::Rate { .. } => "photo rate",
+            PhotoCmd::Flag { .. } => "photo flag",
+            PhotoCmd::Thumbnail { .. } => "photo thumbnail",
+            PhotoCmd::ExportState { .. } => "photo export-state",
+            PhotoCmd::Exif { .. } => "photo exif",
+        },
+        Cmd::Library { cmd } => match cmd {
+            LibraryCmd::Add { .. } => "library add",
+            LibraryCmd::Folders => "library folders",
+            LibraryCmd::Scan { .. } => "library scan",
+            LibraryCmd::Hash { .. } => "library hash",
+            LibraryCmd::Query(_) => "library query",
+        },
         Cmd::Render { .. } => "render",
-        Cmd::Export { .. } => "export",
+        Cmd::Export(_) => "export",
         Cmd::Look {
             cmd: LookCmd::Set { .. },
         } => "look set",
@@ -396,70 +680,16 @@ fn run(cli: &Cli) -> Result<(u8, Value), Fail> {
             }
             Ok((0, v))
         }
-        Cmd::Edit { cmd } => {
-            let (name, ix) = shoot::open_shoot(cli.shoot.as_deref()).map_err(err(2))?;
-            let (id, edit) = match cmd {
-                EditCmd::Set { id, kv } => {
-                    let p = ix
-                        .get(id)
-                        .map_err(err(1))?
-                        .ok_or((2, format!("no photo {id} in shoot {name}")))?;
-                    let mut e = EditDoc::from_json(&p.edit_json).map_err(err(1))?;
-                    for pair in kv {
-                        let (k, val) = pair
-                            .split_once('=')
-                            .ok_or((2, format!("expected key=value, got {pair}")))?;
-                        e.set(k, val).map_err(err(2))?;
-                    }
-                    (id, e)
-                }
-                EditCmd::Reset { id } => (id, EditDoc::default()),
-            };
-            if !ix.set_edit(id, &edit.to_json()).map_err(err(1))? {
-                return Err((2, format!("no photo {id} in shoot {name}")));
-            }
-            Ok((
-                0,
-                json!({ "shoot": name, "id": id, "edit": serde_json::from_str::<Value>(&edit.to_json()).unwrap(), "counts": ix.counts().map_err(err(1))? }),
-            ))
-        }
+        Cmd::Edit { cmd } => finish(edit_cmd(cli, cmd).map(|v| (0, v))),
+        Cmd::Photo { cmd } => finish(photo_cmd(cli, cmd).map(|v| (0, v))),
+        Cmd::Library { cmd } => finish(library_cmd(cmd).map(|v| (0, v))),
         Cmd::Render {
             id,
             out,
             size,
             preset,
-        } => {
-            let (name, ix) = shoot::open_shoot(cli.shoot.as_deref()).map_err(err(2))?;
-            let p = ix
-                .get(id)
-                .map_err(err(1))?
-                .ok_or((2, format!("no photo {id} in shoot {name}")))?;
-            let edit = EditDoc::from_json(&p.edit_json).map_err(err(1))?;
-            let look = match preset {
-                Some(x) => presets::find(x).map_err(err(2))?,
-                None => presets::find(&p.preset).map_err(err(1))?,
-            };
-            let t = Instant::now();
-            let info = render::render(
-                p.cache_path.as_ref(),
-                &look,
-                &edit,
-                out,
-                *size,
-                seed(&p.blake3),
-            )
-            .map_err(err(1))?;
-            Ok((
-                0,
-                json!({ "id": id, "out": out, "info": info, "seconds": round2(t.elapsed().as_secs_f64()) }),
-            ))
-        }
-        Cmd::Export {
-            only_left: _,
-            out,
-            size,
-            jobs,
-        } => export(cli, out.clone(), *size, (*jobs).max(1)),
+        } => finish(render_cmd(cli, id, out, *size, preset.as_deref()).map(|v| (0, v))),
+        Cmd::Export(a) => finish(export_cmd(cli, a)),
         Cmd::Look {
             cmd:
                 LookCmd::Auto {
@@ -467,7 +697,7 @@ fn run(cli: &Cli) -> Result<(u8, Value), Fail> {
                     no_clip,
                     force,
                 },
-        } => look_auto(cli, ids, *no_clip, *force),
+        } => finish(look_auto(cli, ids, *no_clip, *force)),
         Cmd::Models { cmd } => models(cli, cmd),
         Cmd::Backup {
             remote,
@@ -547,24 +777,7 @@ fn run(cli: &Cli) -> Result<(u8, Value), Fail> {
         } => cull_suggest(cli, ids, (*jobs).max(1)),
         Cmd::Cull {
             cmd: CullCmd::Set { args },
-        } => {
-            let (name, ix) = shoot::open_shoot(cli.shoot.as_deref()).map_err(err(2))?;
-            let (flag, ids) = args.split_last().unwrap();
-            let flag = match flag.as_str() {
-                "keep" | "reject" => flag.as_str(),
-                "clear" => "",
-                f => return Err((2, format!("unknown flag {f}: use keep, reject or clear"))),
-            };
-            for id in ids {
-                if ix.get(id).map_err(err(1))?.is_none() {
-                    return Err((2, format!("no photo {id} in shoot {name}")));
-                }
-            }
-            for id in ids {
-                ix.set_cull(id, flag).map_err(err(1))?;
-            }
-            Ok((0, json!({ "shoot": name, "ids": ids, "cull": flag })))
-        }
+        } => finish(cull_set(cli, args).map(|v| (0, v))),
         Cmd::Review {
             out,
             size,
@@ -573,43 +786,7 @@ fn run(cli: &Cli) -> Result<(u8, Value), Fail> {
         } => review(cli, out, *size, (*jobs).max(1), *cull),
         Cmd::Look {
             cmd: LookCmd::Set { args, strength },
-        } => {
-            let (name, ix) = shoot::open_shoot(cli.shoot.as_deref()).map_err(err(2))?;
-            let (preset_id, ids) = args.split_last().unwrap();
-            let look = presets::find(preset_id).map_err(err(2))?;
-            if let Some(s) = strength {
-                if !(0.0..=1.5).contains(s) {
-                    return Err((2, format!("--strength {s} out of range 0..1.5")));
-                }
-            }
-            // Check every id first so a typo changes nothing.
-            let photos = ids
-                .iter()
-                .map(|id| {
-                    ix.get(id)
-                        .map_err(err(1))?
-                        .ok_or((2, format!("no photo {id} in shoot {name}")))
-                })
-                .collect::<Result<Vec<_>, Fail>>()?;
-            for (id, p) in ids.iter().zip(photos) {
-                if let Some(s) = strength {
-                    let mut e = EditDoc::from_json(&p.edit_json).map_err(err(1))?;
-                    e.strength = Some(*s);
-                    ix.set_edit(id, &e.to_json()).map_err(err(1))?;
-                }
-                ix.set_look(
-                    id,
-                    &look.preset.key(),
-                    "manual",
-                    Some(&format!("{} — chosen by you", look.preset.name)),
-                )
-                .map_err(err(1))?;
-            }
-            Ok((
-                0,
-                json!({ "shoot": name, "preset": look.preset.key(), "ids": ids, "strength": strength, "counts": ix.counts().map_err(err(1))? }),
-            ))
-        }
+        } => finish(look_set(cli, args, *strength).map(|v| (0, v))),
         Cmd::Presets { cmd } => match cmd {
             PresetsCmd::List => {
                 let list: Vec<Value> = presets::load_all()
@@ -773,163 +950,61 @@ fn models(cli: &Cli, cmd: &ModelsCmd) -> Result<(u8, Value), Fail> {
     }
 }
 
-/// Facts + (cached) scene scores → rules → look + reason, for each photo not chosen by hand.
-fn look_auto(cli: &Cli, ids: &[String], no_clip: bool, force: bool) -> Result<(u8, Value), Fail> {
-    use rawflow_core::auto::{decide, read_facts, Rules};
-    let (name, ix) = shoot::open_shoot(cli.shoot.as_deref()).map_err(err(2))?;
-    let rules = Rules::load().map_err(err(1))?;
-    let names: std::collections::BTreeMap<String, String> = presets::load_all()
-        .into_iter()
-        .map(|(k, l)| (k, l.preset.name))
-        .collect();
-    let all = ix.all().map_err(err(1))?;
-    let photos: Vec<_> = if ids.is_empty() {
-        all
+/// Facts + scene scores → rules → look + reason, for each photo not chosen by hand. Reads and
+/// writes the library only (`<photo>` as everywhere); the preset set is loaded once for the run.
+fn look_auto(cli: &Cli, ids: &[String], no_clip: bool, force: bool) -> Done {
+    use rawflow_core::auto::{apply, tally, Catalog, Models};
+    let lib = open_lib()?;
+    let catalog = Catalog::load();
+    let rules = catalog.rules()?;
+    let photos: Vec<(String, String)> = if ids.is_empty() {
+        // v1: every photo of the shoot (`--shoot`, else the most recent one).
+        lib.shoot_photos(cli.shoot.as_deref())?
+            .into_iter()
+            .map(|h| (h.clone(), h))
+            .collect()
     } else {
-        for id in ids {
-            if !all.iter().any(|p| &p.id == id) {
-                return Err((2, format!("no photo {id} in shoot {name}")));
-            }
-        }
-        all.into_iter().filter(|p| ids.contains(&p.id)).collect()
+        ids.iter()
+            .map(|id| Ok((id.clone(), lib.resolve_photo(id, cli.shoot.as_deref())?)))
+            .collect::<Result<_, Coded>>()?
     };
-    #[cfg(feature = "clip")]
-    let mut model = if no_clip || !rawflow_core::scene::model_present() {
-        None
-    } else {
-        Some(rawflow_core::scene::SceneModel::load().map_err(err(1))?)
-    };
-    #[cfg(not(feature = "clip"))]
-    let model: Option<()> = None;
-    let _ = no_clip;
-    let clip_on = model.is_some();
-    #[cfg(feature = "clip")]
-    let mut subject_model = if no_clip || !rawflow_core::subject::model_present() {
-        None
-    } else {
-        Some(rawflow_core::subject::SubjectModel::load().map_err(err(1))?)
-    };
+    let mut models = Models::load(no_clip)?;
+    let clip_on = models.scene_on();
     let t = Instant::now();
     let (mut out, mut failed, mut skipped) = (Vec::new(), Vec::new(), 0u32);
-    for p in &photos {
-        if p.look_source == "manual" && !force {
-            skipped += 1;
-            continue;
-        }
-        let res = (|| -> Result<Value, String> {
-            let (facts, preview) = read_facts(p.cache_path.as_ref())?;
-            let mid = rawflow_core::scene::SCORES_KEY;
-            let mut scores: Option<std::collections::BTreeMap<String, f32>> = None;
-            if clip_on {
-                if let Some(cached) = ix.scene_scores(&p.id, mid).map_err(|e| e.to_string())? {
-                    scores = serde_json::from_str(&cached).ok();
-                }
-                #[cfg(feature = "clip")]
-                if scores.is_none() {
-                    if let (Some(m), Some(img)) = (model.as_mut(), preview.as_ref()) {
-                        let s = m.scores(img)?;
-                        ix.put_scene_scores(&p.id, mid, &serde_json::to_string(&s).unwrap())
-                            .map_err(|e| e.to_string())?;
-                        scores = Some(s);
-                    }
-                }
-            }
-            let _ = &preview;
-            #[cfg_attr(not(feature = "clip"), allow(unused_mut))]
-            let mut d = decide(&rules, &facts, scores.as_ref(), &names);
-            let mut e = EditDoc::from_json(&p.edit_json)?;
-            e.strength = Some(d.strength);
-            #[cfg_attr(not(feature = "clip"), allow(unused_mut))]
-            let mut norm = d.normalize.clone();
-            #[cfg(feature = "clip")]
-            if d.wants_subject {
-                if let (Some(m), Some(img)) = (subject_model.as_mut(), preview.as_ref()) {
-                    let ev = preview_subject_ev(m, img)?;
-                    if ev > 0.05 {
-                        norm.subject_lift = Some((ev as f64 * 10.0).round() / 10.0);
-                        let note = format!(", people in shadow lifted ~+{ev:.1} EV");
-                        d.reason = match d.reason.find(" · ") {
-                            Some(k) => format!("{}{note}{}", &d.reason[..k], &d.reason[k..]),
-                            None => d.reason + &note,
-                        };
-                    }
-                }
-            }
-            e.normalize = Some(norm);
-            ix.set_edit(&p.id, &e.to_json())
-                .map_err(|e| e.to_string())?;
-            let key = presets::find(&d.preset)?.preset.key();
-            ix.set_look(&p.id, &key, "auto", Some(&d.reason))
-                .map_err(|e| e.to_string())?;
-            let mut top: Vec<(String, f32)> = scores.unwrap_or_default().into_iter().collect();
-            top.sort_by(|a, b| b.1.total_cmp(&a.1));
-            top.truncate(3);
-            Ok(
-                json!({ "id": p.id, "preset": d.preset, "strength": d.strength, "scene": d.scene, "scene_p": d.scene_p,
-                       "top": top, "facts": facts, "reason": d.reason }),
-            )
-        })();
-        match res {
-            Ok(v) => {
+    for (id, hash) in &photos {
+        match apply(&lib, hash, &catalog, &rules, &mut models, force) {
+            Ok(Some(d)) => {
                 if !cli.json {
-                    eprintln!("{}  {}", p.id, v["reason"].as_str().unwrap_or_default());
+                    eprintln!("{}  {}", id, d.reason);
                 }
-                out.push(v)
+                out.push((id, d));
             }
-            Err(e) => failed.push(json!({ "id": p.id, "error": e })),
+            Ok(None) => skipped += 1,
+            Err(e) => failed.push(json!({ "id": id, "error": e })),
         }
     }
-    let mut by_preset = std::collections::BTreeMap::<String, u32>::new();
-    let mut by_scene = std::collections::BTreeMap::<String, u32>::new();
-    for v in &out {
-        *by_preset
-            .entry(v["preset"].as_str().unwrap_or_default().to_string())
-            .or_default() += 1;
-        *by_scene
-            .entry(v["scene"].as_str().unwrap_or_default().to_string())
-            .or_default() += 1;
-    }
+    let decided: Vec<_> = out.iter().map(|(_, d)| d.clone()).collect();
+    let (by_preset, by_scene) = tally(&decided);
+    let out: Vec<Value> = out
+        .iter()
+        .map(|(id, d)| {
+            let mut v = json!(d);
+            v["id"] = json!(id);
+            v
+        })
+        .collect();
     let code = if failed.is_empty() { 0 } else { 3 };
     Ok((
         code,
         json!({
-            "shoot": name, "scene_detection": clip_on, "decided": out.len(), "skipped_manual": skipped, "failed": failed,
+            "shoot": cli.shoot, "scene_detection": clip_on, "decided": out.len(), "skipped_manual": skipped, "failed": failed,
             "by_preset": by_preset, "by_scene": by_scene, "seconds": round2(t.elapsed().as_secs_f64()),
             "photos": if cli.json { json!(out) } else { Value::Null },
             "note": if clip_on { Value::Null } else { json!("scene detection off: run `rawflow models fetch clip` for scene-aware looks") },
-            "counts": ix.counts().map_err(err(1))?,
+            "counts": lib.export_counts()?,
         }),
     ))
-}
-
-/// Subject lift estimate from the embedded preview (sRGB): mask + linearised luminance on 320².
-#[cfg(feature = "clip")]
-fn preview_subject_ev(
-    m: &mut rawflow_core::subject::SubjectModel,
-    img: &image::DynamicImage,
-) -> Result<f32, String> {
-    use rawflow_core::subject::{lift_ev, stats, SIZE};
-    let rgb = img.to_rgb8();
-    let small = image::imageops::resize(
-        &rgb,
-        SIZE as u32,
-        SIZE as u32,
-        image::imageops::FilterType::Triangle,
-    );
-    let lin = |c: u8| {
-        let c = c as f32 / 255.0;
-        if c <= 0.04045 {
-            c / 12.92
-        } else {
-            ((c + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    let lum: Vec<f32> = small
-        .pixels()
-        .map(|p| 0.2126 * lin(p[0]) + 0.7152 * lin(p[1]) + 0.0722 * lin(p[2]))
-        .collect();
-    let mask = m.mask(&rgb)?;
-    Ok(stats(&mask, &lum).map_or(0.0, |s| lift_ev(&s)))
 }
 
 /// Per-photo grain seed from its content hash, so re-exports are byte-identical.
@@ -937,86 +1012,376 @@ fn seed(blake3_hex: &str) -> u64 {
     u64::from_str_radix(blake3_hex.get(..16).unwrap_or("0"), 16).unwrap_or(0)
 }
 
-/// Render pending photos on `jobs` worker threads; the main thread owns the index and
-/// records each photo as soon as its JPEG is on disk, so an interrupted run resumes.
-fn export(
-    cli: &Cli,
-    out: Option<PathBuf>,
-    size: Option<u32>,
-    jobs: usize,
-) -> Result<(u8, Value), Fail> {
-    let (name, ix) = shoot::open_shoot(cli.shoot.as_deref()).map_err(err(2))?;
-    let out = out.unwrap_or_else(|| shoot::default_export_dir(&name));
-    std::fs::create_dir_all(&out).map_err(err(1))?;
-    let (pending, rejected): (Vec<_>, Vec<_>) = ix
-        .pending()
-        .map_err(err(1))?
-        .into_iter()
-        .partition(|p| p.cull != "reject");
-    // Never overwrite a file we did not write ourselves (e.g. a camera DSC….JPG on a
-    // case-insensitive disk when --out points at the cache or the card).
-    let clashes: Vec<String> = pending
-        .iter()
-        .map(|p| (p, out.join(format!("{}.jpg", p.id))))
-        .filter(|(p, d)| d.exists() && p.export_path.as_deref() != Some(&*d.display().to_string()))
-        .map(|(_, d)| d.display().to_string())
-        .collect();
-    if !clashes.is_empty() {
-        return Ok((
-            4,
-            json!({ "shoot": name, "out": out, "error": "refusing to overwrite files rawflow did not export", "refused": clashes }),
+/// The v2 document of a v1 one (S01 §3.6 migration, the one `edit::EditDoc::parse` has).
+fn v2(e: &EditDoc) -> Result<rawflow_core::edit::EditDoc, String> {
+    match rawflow_core::edit::EditDoc::parse(&e.to_json()).map_err(|e| e.to_string())? {
+        rawflow_core::edit::Loaded::Current(d) => Ok(d),
+        rawflow_core::edit::Loaded::Newer { .. } => Err("edit is from a newer rawflow".into()),
+    }
+}
+
+/// `rawflow export` (S08 §3.5): the flags become an `ExportSettings`, then `export::plan` and,
+/// without `--plan`, `export::run`. Nothing else happens here.
+fn export_cmd(cli: &Cli, a: &ExportArgs) -> Done {
+    let lib = open_lib()?;
+    let shoot_arg = cli.shoot.as_deref();
+    if a.dest.is_some() && a.out.is_some() && a.dest != a.out {
+        return Err(arg(
+            "dest",
+            "--dest and --out (its v1 name) name different folders",
         ));
     }
-    let looks = presets::load_all();
-    let t = Instant::now();
-    let queue = std::sync::Mutex::new(pending.iter());
-    let (tx, rx) = std::sync::mpsc::channel();
-    let mut failed = Vec::new();
-    let mut exported = 0u64;
-    std::thread::scope(|s| {
-        for _ in 0..jobs.min(pending.len()) {
-            let tx = tx.clone();
-            let (queue, looks, out) = (&queue, &looks, &out);
-            s.spawn(move || loop {
-                let Some(p) = queue.lock().unwrap().next() else {
-                    break;
-                };
-                let dst = out.join(format!("{}.jpg", p.id));
-                let pid = p.preset.split('@').next().unwrap_or_default();
-                let res = EditDoc::from_json(&p.edit_json).and_then(|e| {
-                    let look = looks
-                        .get(pid)
-                        .ok_or(format!("preset {pid} not found or invalid"))?;
-                    render::render(p.cache_path.as_ref(), look, &e, &dst, size, seed(&p.blake3))
-                        .map_err(|e| e.to_string())
-                });
-                let _ = tx.send((p, dst, res));
-            });
-        }
-        drop(tx);
-        for (p, dst, res) in rx {
-            match res {
-                Ok(_) => match ix.mark_exported(&p.id, &p.edit_hash, &dst.display().to_string()) {
-                    Ok(()) => {
-                        exported += 1;
-                        if !cli.json {
-                            eprintln!("[{exported}/{}] {}", pending.len(), p.id);
-                        }
-                    }
-                    Err(e) => failed.push(json!({ "id": p.id, "error": e.to_string() })),
-                },
-                Err(e) => failed.push(json!({ "id": p.id, "error": e })),
+    let dest = match a.dest.clone().or_else(|| a.out.clone()) {
+        Some(d) => d,
+        // v1 compatibility: a shoot invocation with no folder keeps v1's default folder.
+        None => match shoot_arg {
+            Some(s) => shoot::default_export_dir(s),
+            None => {
+                return Err(ExportError::Dest {
+                    dest: "(no --dest given)".into(),
+                }
+                .into())
             }
+        },
+    };
+    // v1 made the folder: a run does, a plan only says it will.
+    let will_create = export::prepare_dest(&dest, !a.plan)?;
+    let mut s = ExportSettings {
+        dest,
+        ..Default::default()
+    };
+    if let Some(f) = &a.format {
+        s.format = match f.as_str() {
+            "jpeg" => ExportFormat::Jpeg,
+            "tiff16" => ExportFormat::Tiff16,
+            "png16" => ExportFormat::Png16,
+            _ => return Err(setting("format", "use jpeg, tiff16 or png16")),
+        };
+    }
+    if let Some(q) = &a.quality {
+        s.quality = num("quality", q)?;
+    }
+    if let Some(n) = &a.long_edge {
+        s.resize = Resize::LongEdge(num("long-edge", n)?);
+    }
+    if let Some(n) = &a.name {
+        s.name = n.clone();
+    }
+    if let Some(m) = &a.metadata {
+        s.metadata = match m.as_str() {
+            "all" => MetadataMode::All,
+            "no-gps" => MetadataMode::NoGps,
+            "none" => MetadataMode::None,
+            _ => return Err(setting("metadata", "use all, no-gps or none")),
+        };
+    }
+    if a.all {
+        s.scope = Scope::All;
+    }
+    if let Some(j) = &a.jobs {
+        s.jobs = num("jobs", j)?;
+    }
+    let keys: Vec<ItemKey> = if a.ids.is_empty() {
+        // Every photo of the shoot that is not a reject (v1 skipped rejects too).
+        lib.default_selection(shoot_arg)?
+    } else {
+        a.ids
+            .iter()
+            .map(|id| Ok(ItemKey::Hash(lib.resolve_photo(id, shoot_arg)?)))
+            .collect::<Result<_, Coded>>()?
+    };
+    if a.plan {
+        let plan = export::plan_preview(&lib, &keys, &s)?;
+        return Ok((
+            0,
+            json!({ "dest": plan.settings.dest, "will_create": will_create, "plan": plan }),
+        ));
+    }
+    let plan = export::plan(&lib, &keys, &s)?;
+    let t = Instant::now();
+    let progress = |p: rawflow_core::library::Progress| {
+        if !cli.json {
+            eprintln!("[{}/{}]", p.done, p.total);
         }
-    });
-    let code = if failed.is_empty() { 0 } else { 3 };
+    };
+    let report = export::run(&lib, &plan, &progress, &AtomicBool::new(false))?;
+    let code = if report.failed.is_empty() && report.stopped.is_none() {
+        0
+    } else {
+        3
+    };
     Ok((
         code,
         json!({
-            "shoot": name, "out": out, "jobs": jobs, "pending": pending.len(), "skipped_rejects": rejected.len(), "exported": exported,
-            "failed": failed, "seconds": round2(t.elapsed().as_secs_f64()), "counts": ix.counts().map_err(err(1))?,
+            "dest": plan.settings.dest, "planned": plan.items.len(), "skipped": plan.skipped,
+            "report": report, "seconds": round2(t.elapsed().as_secs_f64()),
+            "counts": lib.export_counts()?,
         }),
     ))
+}
+
+fn setting(name: &str, why: &str) -> Coded {
+    ExportError::Setting {
+        name: name.to_string(),
+        why: why.to_string(),
+    }
+    .into()
+}
+
+/// `edit set|reset|snapshot|undo|redo|history|restore`: the photo goes through the core
+/// resolver, then one library call.
+fn edit_cmd(cli: &Cli, cmd: &EditCmd) -> Result<Value, Coded> {
+    let lib = open_lib()?;
+    let shoot_arg = cli.shoot.as_deref();
+    match cmd {
+        EditCmd::Set { id, kv } => {
+            let mut pairs = Vec::new();
+            for pair in kv {
+                pairs.push(
+                    pair.split_once('=')
+                        .ok_or_else(|| arg("kv", &format!("expected key=value, got {pair}")))?,
+                );
+            }
+            let hash = lib.resolve_photo(id, shoot_arg)?;
+            let mut doc = current_doc(&lib, &hash)?;
+            for (k, v) in pairs {
+                doc.set(k, v)?;
+            }
+            let changed = lib.commit(&hash, &doc, Origin::Edit, None)?;
+            Ok(json!({
+                "hash": hash, "changed": changed,
+                "edit": serde_json::from_str::<Value>(&doc.to_canonical_json()).unwrap_or(Value::Null),
+                "counts": lib.export_counts()?,
+            }))
+        }
+        EditCmd::Reset { id } => {
+            let hash = lib.resolve_photo(id, shoot_arg)?;
+            let changed = lib.reset(&hash)?;
+            Ok(json!({ "hash": hash, "changed": changed }))
+        }
+        EditCmd::Snapshot { photo, label } => {
+            let hash = lib.resolve_photo(photo, shoot_arg)?;
+            lib.snapshot(&hash, label)?;
+            Ok(json!({ "hash": hash, "label": label }))
+        }
+        EditCmd::Undo { photo } => {
+            let hash = lib.resolve_photo(photo, shoot_arg)?;
+            Ok(json!({ "hash": hash, "changed": lib.undo(&hash)? }))
+        }
+        EditCmd::Redo { photo } => {
+            let hash = lib.resolve_photo(photo, shoot_arg)?;
+            Ok(json!({ "hash": hash, "changed": lib.redo(&hash)? }))
+        }
+        EditCmd::History { photo } => {
+            let hash = lib.resolve_photo(photo, shoot_arg)?;
+            Ok(json!({ "hash": hash, "history": lib.history(&hash)? }))
+        }
+        EditCmd::Restore { photo, seq } => {
+            let n: u64 = num("seq", seq)?;
+            let hash = lib.resolve_photo(photo, shoot_arg)?;
+            Ok(json!({ "hash": hash, "seq": n, "changed": lib.restore(&hash, n)? }))
+        }
+    }
+}
+
+/// `cull set <photo>… keep|reject|clear`: the flag goes to the library, never the v1 index.
+fn cull_set(cli: &Cli, args: &[String]) -> Result<Value, Coded> {
+    let (word, ids) = args
+        .split_last()
+        .ok_or_else(|| arg("flag", "name the photos, then keep, reject or clear"))?;
+    let flag = match word.as_str() {
+        "keep" => Flag::Pick,
+        "reject" => Flag::Reject,
+        "clear" => Flag::None,
+        _ => return Err(arg("flag", "use keep, reject or clear")),
+    };
+    let lib = open_lib()?;
+    // Every id first, so a typo changes nothing.
+    let hashes = ids
+        .iter()
+        .map(|id| lib.resolve_photo(id, cli.shoot.as_deref()))
+        .collect::<Result<Vec<_>, _>>()?;
+    lib.set_flags(&hashes, flag)?;
+    Ok(json!({ "shoot": cli.shoot, "ids": ids, "hashes": hashes, "cull": word }))
+}
+
+/// `look set <photo>… <preset> [--strength s]`: the library, `origin = preset`.
+fn look_set(cli: &Cli, args: &[String], strength: Option<f64>) -> Result<Value, Coded> {
+    let (preset, ids) = args
+        .split_last()
+        .ok_or_else(|| arg("preset", "name the photos, then the preset"))?;
+    let lib = open_lib()?;
+    let hashes = ids
+        .iter()
+        .map(|id| lib.resolve_photo(id, cli.shoot.as_deref()))
+        .collect::<Result<Vec<_>, _>>()?;
+    let key = rawflow_core::auto::set_looks(
+        &lib,
+        &rawflow_core::auto::Catalog::load(),
+        &hashes,
+        preset,
+        strength,
+    )?;
+    Ok(json!({
+        "shoot": cli.shoot, "preset": key, "ids": ids, "hashes": hashes, "strength": strength,
+        "counts": lib.export_counts()?,
+    }))
+}
+
+/// `render <photo> --out f`: the photo's document from the library (so a migrated shoot shows
+/// its current edits), drawn with its own preset or `--preset`.
+fn render_cmd(
+    cli: &Cli,
+    id: &str,
+    out: &std::path::Path,
+    size: Option<u32>,
+    preset: Option<&str>,
+) -> Result<Value, Coded> {
+    let lib = open_lib()?;
+    let hash = lib.resolve_photo(id, cli.shoot.as_deref())?;
+    let st = lib.state(&hash)?;
+    let doc = current_doc(&lib, &hash)?;
+    let file = st
+        .paths
+        .iter()
+        .find(|p| p.exists())
+        .ok_or_else(|| "the original is not on disk".to_string())?;
+    let look = match (preset, &doc.preset) {
+        (Some(x), _) => presets::find(x)?,
+        (None, Some(p)) => presets::find(p)?,
+        (None, None) => presets::find(&edit::implicit().preset.unwrap_or_default())?,
+    };
+    let t = Instant::now();
+    let info =
+        render::render(file, &look, &doc, out, size, seed(&hash)).map_err(|e| e.to_string())?;
+    Ok(
+        json!({ "id": id, "hash": hash, "out": out, "info": info, "seconds": round2(t.elapsed().as_secs_f64()) }),
+    )
+}
+
+/// `photo …`: the photo goes through the core resolver, then one library call (`exif` needs none).
+fn photo_cmd(cli: &Cli, cmd: &PhotoCmd) -> Result<Value, Coded> {
+    if let PhotoCmd::Exif { path } = cmd {
+        return Ok(json!({ "path": path, "meta": rawflow_core::exif::read(path)? }));
+    }
+    let lib = open_lib()?;
+    let resolve = |p: &str| lib.resolve_photo(p, cli.shoot.as_deref());
+    match cmd {
+        PhotoCmd::Show { photo } => {
+            let hash = resolve(photo)?;
+            Ok(json!({ "hash": hash, "state": lib.state(&hash)? }))
+        }
+        PhotoCmd::Rate { photo, rating } => {
+            let n: u8 = num("rating", rating)?;
+            let hash = resolve(photo)?;
+            lib.set_rating(&hash, n)?;
+            Ok(json!({ "hash": hash, "rating": n }))
+        }
+        PhotoCmd::Flag { photo, flag } => {
+            let f = match flag.as_str() {
+                "none" => Flag::None,
+                "pick" => Flag::Pick,
+                "reject" => Flag::Reject,
+                _ => return Err(arg("flag", "use none, pick or reject")),
+            };
+            let hash = resolve(photo)?;
+            lib.set_flag(&hash, f)?;
+            Ok(json!({ "hash": hash, "flag": f }))
+        }
+        PhotoCmd::Thumbnail { photo, edited } => {
+            let hash = resolve(photo)?;
+            let kind = if *edited {
+                ThumbKind::Edited
+            } else {
+                ThumbKind::Base
+            };
+            let path = lib.thumbnail(&ItemKey::Hash(hash.clone()), kind)?;
+            Ok(json!({ "hash": hash, "path": path }))
+        }
+        PhotoCmd::ExportState { photo } => {
+            let hash = resolve(photo)?;
+            Ok(json!({ "hash": hash, "export_state": lib.export_state(&hash)? }))
+        }
+        PhotoCmd::Exif { .. } => Ok(Value::Null),
+    }
+}
+
+/// `library add|folders|scan|hash|query`: one library call each.
+fn library_cmd(cmd: &LibraryCmd) -> Result<Value, Coded> {
+    let lib = open_lib()?;
+    let no_cancel = AtomicBool::new(false);
+    match cmd {
+        LibraryCmd::Add { dir } => Ok(json!({ "folder": lib.add_folder(dir)? })),
+        LibraryCmd::Folders => Ok(json!({ "folders": lib.folders()? })),
+        LibraryCmd::Scan {
+            folder,
+            paired_jpegs,
+        } => {
+            let id: i64 = num("folder", folder)?;
+            // ponytail: the stored `show_paired_jpegs` setting has no core home yet; absent = false.
+            let report = lib.scan(id, *paired_jpegs, &|_| {}, &no_cancel)?;
+            Ok(json!({ "folder": id, "report": report }))
+        }
+        LibraryCmd::Hash { max } => {
+            let n: usize = num("max", max)?;
+            let report = lib.hash_pending(n, &[], &|_, _| {}, &|_| {}, &no_cancel)?;
+            Ok(json!({ "report": report }))
+        }
+        LibraryCmd::Query(a) => {
+            let mut q = Query {
+                folder: a.folder.as_deref().map(|f| num("folder", f)).transpose()?,
+                descending: a.desc,
+                show_paired_jpegs: a.paired_jpegs,
+                ..Default::default()
+            };
+            if let Some(s) = &a.sort {
+                q.sort = match s.as_str() {
+                    "capture_time" => Sort::CaptureTime,
+                    "name" => Sort::Name,
+                    "rating" => Sort::Rating,
+                    _ => return Err(arg("sort", "use capture_time, name or rating")),
+                };
+            }
+            if let Some(n) = &a.min_rating {
+                q.filter.min_rating = num("min-rating", n)?;
+            }
+            if let Some(v) = &a.flag {
+                let one = |w: &str| match w {
+                    "none" => Some(Flag::None),
+                    "pick" => Some(Flag::Pick),
+                    "reject" => Some(Flag::Reject),
+                    _ => None,
+                };
+                q.filter.flags = Some(words("flag", v, one, "use pick, reject or none")?);
+            }
+            if let Some(v) = &a.edited {
+                q.filter.edited = Some(truth("edited", v)?);
+            }
+            if let Some(v) = &a.export {
+                let one = |w: &str| match w {
+                    "left" => Some(ExportState::Left),
+                    "changed" => Some(ExportState::Changed),
+                    "exported" => Some(ExportState::Exported),
+                    _ => None,
+                };
+                q.filter.export = Some(words("export", v, one, "use left, changed or exported")?);
+            }
+            if let Some(v) = &a.kind {
+                let one = |w: &str| match w {
+                    "raw" => Some(FileKind::Raw),
+                    "jpeg" => Some(FileKind::Jpeg),
+                    "png" => Some(FileKind::Png),
+                    "tiff" => Some(FileKind::Tiff),
+                    _ => None,
+                };
+                q.filter.kinds = Some(words("kind", v, one, "use raw, jpeg, png or tiff")?);
+            }
+            if let Some(v) = &a.offline {
+                q.filter.offline = Some(truth("offline", v)?);
+            }
+            Ok(json!({ "items": lib.query(&q)? }))
+        }
+    }
 }
 
 fn round2(x: f64) -> f64 {
@@ -1126,6 +1491,7 @@ fn review(
                 }
                 let r = EditDoc::from_json(&p.edit_json).and_then(|e| {
                     let look = looks.get(pid).ok_or(format!("preset {pid} not found"))?;
+                    let e = v2(&e)?;
                     render::render(
                         p.cache_path.as_ref(),
                         look,

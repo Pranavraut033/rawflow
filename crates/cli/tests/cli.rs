@@ -1,0 +1,825 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The CLI is a thin wrapper: each test runs the built binary with `RAWFLOW_DATA_DIR`,
+//! `RAWFLOW_CACHE_DIR` and `HOME` pointing at a fresh temp dir, and compares what it prints and
+//! leaves behind with what the core calls give on their own. Cases: S01-A34, A37, A38, S04-A58,
+//! S08-A32, A51.
+
+use rawflow_core::edit::implicit;
+use rawflow_core::export::{ExportSettings, MetadataMode, Resize, Scope};
+use rawflow_core::index::Index;
+use rawflow_core::library::{Library, Query, StateDoc};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+static NEXT: AtomicU32 = AtomicU32::new(0);
+
+struct Env {
+    root: PathBuf,
+    data: PathBuf,
+    cache: PathBuf,
+    home: PathBuf,
+}
+
+impl Env {
+    fn new(tag: &str) -> Env {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let root = std::env::temp_dir().join(format!(
+            "rawflow-cli-{tag}-{}-{nanos}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::SeqCst)
+        ));
+        let e = Env {
+            data: root.join("data"),
+            cache: root.join("cache"),
+            home: root.join("home"),
+            root,
+        };
+        for d in [&e.data, &e.cache, &e.home] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        e
+    }
+
+    /// (exit code, the envelope on stdout)
+    fn rf(&self, args: &[&str]) -> (i32, Value) {
+        let o = Command::new(env!("CARGO_BIN_EXE_rawflow"))
+            .arg("--json")
+            .args(args)
+            .env("RAWFLOW_DATA_DIR", &self.data)
+            .env("RAWFLOW_CACHE_DIR", &self.cache)
+            .env("HOME", &self.home)
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&o.stdout);
+        let v: Value = serde_json::from_str(out.trim()).unwrap_or_else(|e| {
+            panic!(
+                "{args:?}: not one JSON object ({e}): {out}\n{}",
+                String::from_utf8_lossy(&o.stderr)
+            )
+        });
+        (o.status.code().unwrap_or(-1), v)
+    }
+
+    fn ok(&self, args: &[&str]) -> Value {
+        let (code, v) = self.rf(args);
+        assert_eq!((code, &v["ok"]), (0, &json!(true)), "{args:?}: {v}");
+        assert_eq!(v["schema"], json!(1), "{args:?}");
+        v
+    }
+
+    /// The envelope of a command that must fail with core code `code`.
+    fn fails(&self, args: &[&str], code: &str) -> Value {
+        let (exit, v) = self.rf(args);
+        assert_eq!(exit, 1, "{args:?}: {v}");
+        assert_eq!(
+            (&v["ok"], &v["code"]),
+            (&json!(false), &json!(code)),
+            "{args:?}: {v}"
+        );
+        assert_eq!(v["schema"], json!(1), "{args:?}");
+        v
+    }
+
+    fn lib(&self) -> Library {
+        Library::open_in(&self.data.join("library"), &self.cache).unwrap()
+    }
+
+    /// A v1 shoot `s` of `n` fake ARWs (`DSC0000<k>.ARW`) in `card`; returns the card folder.
+    fn shoot(&self, n: u8, first: Option<&Path>) -> PathBuf {
+        let card = self.root.join("card");
+        std::fs::create_dir_all(&card).unwrap();
+        for k in 1..=n {
+            let f = card.join(format!("DSC0000{k}.ARW"));
+            match first.filter(|_| k == 1) {
+                Some(raw) => {
+                    std::fs::copy(raw, &f).unwrap();
+                }
+                None => write_rand(&f, 50_000, k),
+            }
+        }
+        self.ok(&["--shoot", "s", "import", card.to_str().unwrap()]);
+        card
+    }
+
+    fn hash(&self, photo: &str) -> String {
+        let v = self.ok(&["photo", "show", photo]);
+        v["hash"].as_str().unwrap().to_string()
+    }
+}
+
+fn write_rand(p: &Path, n: usize, seed: u8) {
+    let mut x = u32::from(seed).wrapping_mul(2_654_435_761) | 1;
+    let v: Vec<u8> = (0..n)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            x as u8
+        })
+        .collect();
+    std::fs::write(p, v).unwrap();
+}
+
+/// Every file of the v1 indexes (`*.sqlite`, `-wal`, `-shm`) with its bytes.
+fn v1_files(data: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut v: Vec<(String, Vec<u8>)> = std::fs::read_dir(data)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().contains(".sqlite"))
+        .map(|e| {
+            (
+                e.file_name().to_string_lossy().into_owned(),
+                std::fs::read(e.path()).unwrap(),
+            )
+        })
+        .collect();
+    v.sort();
+    v
+}
+
+/// One ARW from `RAWFLOW_SAMPLES` (never the card at /Volumes/Sony A6100), if there is one.
+fn sample_arw() -> Option<PathBuf> {
+    let dir = PathBuf::from(std::env::var_os("RAWFLOW_SAMPLES")?);
+    if dir.starts_with("/Volumes/Sony A6100") {
+        return None;
+    }
+    let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            let hidden = p
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with('.'));
+            !hidden && p.extension().is_some_and(|x| x.eq_ignore_ascii_case("arw"))
+        })
+        .collect();
+    found.sort();
+    found.into_iter().next()
+}
+
+fn state_json(lib: &Library, hash: &str) -> Value {
+    serde_json::to_value(lib.state(hash).unwrap()).unwrap()
+}
+
+// ---------- S01 ----------
+
+#[test]
+fn s01_a38_photo_and_edit_wrappers() {
+    let e = Env::new("a38");
+    let card = e.shoot(3, None);
+    let h1 = e.hash("s/DSC00001");
+    let h2 = e.hash("s/DSC00002");
+
+    // `photo show <hash>` prints `state`.
+    let shown = e.ok(&["photo", "show", &h1]);
+    assert_eq!(shown["command"], json!("photo show"));
+    assert_eq!(shown["state"], state_json(&e.lib(), &h1));
+
+    // `photo rate <hash> 4`
+    let v = e.ok(&["photo", "rate", &h1, "4"]);
+    assert_eq!(
+        (&v["command"], &v["rating"]),
+        (&json!("photo rate"), &json!(4))
+    );
+    assert_eq!(e.lib().state(&h1).unwrap().rating, 4);
+
+    // `photo flag <path> reject`, the `src_path` of a migrated photo
+    let src = card.join("DSC00002.ARW");
+    e.ok(&["photo", "flag", src.to_str().unwrap(), "reject"]);
+    assert_eq!(state_json(&e.lib(), &h2)["flag"], json!("reject"));
+
+    // `edit snapshot <shoot>/<id> --label x`
+    e.ok(&["edit", "snapshot", "s/DSC00001", "--label", "x"]);
+    let kept = e.lib().history(&h1).unwrap();
+    assert!(
+        kept.iter()
+            .any(|h| h.pinned && h.label.as_deref() == Some("x")),
+        "{kept:?}"
+    );
+    let listed = e.ok(&["edit", "history", &h1]);
+    assert_eq!(listed["history"], serde_json::to_value(&kept).unwrap());
+
+    // `--shoot s edit reset <id>` resets the same photo as `edit reset s/<id>`
+    for (args, id) in [
+        (vec!["--shoot", "s", "edit", "reset", "DSC00001"], "bare"),
+        (vec!["edit", "reset", "s/DSC00001"], "qualified"),
+    ] {
+        e.ok(&["edit", "set", "s/DSC00001", "exposure_ev=0.3"]);
+        assert_ne!(
+            state_json(&e.lib(), &h1)["document"],
+            json!({ "Current": implicit() }),
+            "{id}"
+        );
+        let v = e.ok(&args);
+        assert_eq!(v["changed"], json!(true), "{id}");
+        assert_eq!(
+            e.lib().state(&h1).unwrap().document,
+            StateDoc::Current(implicit())
+        );
+        assert_eq!(v["hash"], json!(h1), "{id}");
+    }
+    // undo / redo / restore are one core call each
+    let v = e.ok(&["edit", "undo", &h1]);
+    assert_eq!(v["changed"], json!(true));
+    e.ok(&["edit", "redo", &h1]);
+    let first_seq = e.lib().history(&h1).unwrap().last().unwrap().seq;
+    e.ok(&["edit", "restore", &h1, &first_seq.to_string()]);
+    e.fails(&["edit", "restore", &h1, "99999"], "E_HISTORY_UNKNOWN");
+
+    // Errors: nothing is written.
+    let before = (e.lib().state(&h1).unwrap(), e.lib().history(&h1).unwrap());
+    let v = e.fails(&["photo", "rate", &h1, "6"], "E_ARG");
+    assert_eq!(v["command"], json!("photo rate"));
+    e.fails(&["photo", "rate", &h1, "300"], "E_ARG");
+    e.fails(&["photo", "rate", &h1, "-1"], "E_ARG");
+    e.fails(&["photo", "flag", &h1, "maybe"], "E_ARG");
+    let long = "x".repeat(81);
+    e.fails(&["edit", "snapshot", &h1, "--label", &long], "E_ARG");
+    e.fails(&["edit", "set", &h1, "vibrancy=1"], "E_ARG");
+    e.fails(&["photo", "show", "/no/such.ARW"], "E_ARG");
+    e.fails(&["photo", "show", &"a".repeat(64)], "E_PHOTO_UNKNOWN");
+    let after = (e.lib().state(&h1).unwrap(), e.lib().history(&h1).unwrap());
+    assert_eq!(before, after);
+
+    // the other `photo` commands print what the core call gives
+    let v = e.ok(&["photo", "export-state", &h1]);
+    assert_eq!(v["export_state"], json!("left"));
+}
+
+#[test]
+fn s01_a34_v1_commands_change_the_library_only() {
+    let e = Env::new("a34");
+    let sample = sample_arw();
+    e.shoot(2, sample.as_deref());
+    let h1 = e.hash("s/DSC00001");
+    let frozen = v1_files(&e.data);
+    assert!(!frozen.is_empty());
+
+    // `edit set` changes the document and leaves `look_source`.
+    let rev = state_json(&e.lib(), &h1)["rev_edit"].as_u64().unwrap();
+    e.ok(&[
+        "edit",
+        "set",
+        "s/DSC00001",
+        "exposure_ev=0.3",
+        "contrast=10",
+    ]);
+    let st = state_json(&e.lib(), &h1);
+    assert_eq!(st["look_source"], json!("default"));
+    assert_eq!(st["rev_edit"].as_u64().unwrap(), rev + 1, "{st}");
+
+    // `cull set` sets the library flag.
+    let v = e.ok(&["--shoot", "s", "cull", "set", "DSC00001", "reject"]);
+    assert_eq!(v["cull"], json!("reject"));
+    assert_eq!(state_json(&e.lib(), &h1)["flag"], json!("reject"));
+    e.ok(&["cull", "set", "s/DSC00001", "clear"]);
+    assert_eq!(state_json(&e.lib(), &h1)["flag"], json!("none"));
+
+    // `look auto` stores `look_source = auto` and its reason (a decodable RAW is needed).
+    let (code, v) = e.rf(&["look", "auto", "s/DSC00001", "--no-clip"]);
+    let st = state_json(&e.lib(), &h1);
+    if sample.is_some() {
+        assert_eq!((code, &v["decided"]), (0, &json!(1)), "{v}");
+        assert_eq!(st["look_source"], json!("auto"), "{st}");
+        assert!(
+            st["reason"].as_str().is_some_and(|r| r.contains(" — ")),
+            "{st}"
+        );
+    } else {
+        eprintln!("SKIP look auto decision: RAWFLOW_SAMPLES unset");
+        assert_eq!(
+            (code, v["failed"].as_array().map(Vec::len)),
+            (3, Some(1)),
+            "{v}"
+        );
+        assert_eq!(st["look_source"], json!("default"));
+    }
+
+    // Every v1 index file is byte-identical afterwards.
+    assert_eq!(v1_files(&e.data), frozen);
+}
+
+#[test]
+fn s01_a37_library_flag_wins_over_v1_cull_in_backup() {
+    let e = Env::new("a37");
+    let card = e.shoot(3, None);
+    // v1 `cull` of DSC00003 is `reject`; the library will say otherwise.
+    {
+        let ix = Index::open(&e.data.join("s.sqlite")).unwrap();
+        assert!(ix.set_cull("DSC00003", "reject").unwrap());
+    }
+    // DSC00002: library `reject`, v1 `cull` empty. DSC00003: library none, v1 `cull` reject.
+    e.ok(&["photo", "flag", "s/DSC00002", "reject"]);
+    e.ok(&["photo", "flag", "s/DSC00003", "none"]);
+    let _ = card;
+    let out = e.root.join("backup");
+    let dir = out.to_str().unwrap();
+    let v = e.ok(&["--shoot", "s", "backup", "--local", dir]);
+    assert_eq!(v["selected"], json!(2), "{v}");
+    let v = e.ok(&["--shoot", "s", "backup", "--local", dir, "--rejects"]);
+    assert_eq!(v["selected"], json!(3), "{v}");
+    assert!(out.join("s/rejects/DSC00002.ARW").exists());
+    assert!(!out.join("s/rejects/DSC00003.ARW").exists());
+    assert!(out.join("s/DSC00003.ARW").exists());
+}
+
+// ---------- S04 ----------
+
+/// A folder of originals: `A.ARW`, `A.JPG` (a pair) and `B.ARW`, all fake bytes.
+fn originals(e: &Env) -> PathBuf {
+    let dir = e.root.join("photos");
+    std::fs::create_dir_all(&dir).unwrap();
+    write_rand(&dir.join("A.ARW"), 30_000, 1);
+    write_rand(&dir.join("A.JPG"), 20_000, 2);
+    write_rand(&dir.join("B.ARW"), 30_000, 3);
+    dir
+}
+
+#[test]
+fn s04_a58_library_commands_equal_the_core_calls() {
+    let e = Env::new("a58");
+    let dir = originals(&e);
+    let dir_s = dir.to_str().unwrap();
+
+    // The same calls on a second, fresh library.
+    let twin = Env::new("a58-twin");
+    let core = Library::open_in(&twin.data.join("library"), &twin.cache).unwrap();
+    let never = AtomicBool::new(false);
+
+    let v = e.ok(&["library", "add", dir_s]);
+    let id = core.add_folder(&dir).unwrap();
+    assert_eq!(v["folder"], json!(id));
+    assert_eq!(
+        e.ok(&["library", "folders"])["folders"],
+        serde_json::to_value(core.folders().unwrap()).unwrap()
+    );
+
+    let v = e.ok(&["library", "scan", &id.to_string()]);
+    let want = core.scan(id, false, &|_| {}, &never).unwrap();
+    assert_eq!(v["report"], serde_json::to_value(want).unwrap());
+
+    let v = e.ok(&["library", "hash", "--max", "2"]);
+    let want = core
+        .hash_pending(2, &[], &|_, _| {}, &|_| {}, &never)
+        .unwrap();
+    assert_eq!(v["report"], serde_json::to_value(want).unwrap());
+
+    let v = e.ok(&["library", "query", "--min-rating", "3"]);
+    let q = Query {
+        filter: rawflow_core::library::Filter {
+            min_rating: 3,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    assert_eq!(
+        v["items"],
+        serde_json::to_value(core.query(&q).unwrap()).unwrap()
+    );
+    let all = e.ok(&["library", "query"]);
+    assert_eq!(
+        all["items"],
+        serde_json::to_value(core.query(&Query::default()).unwrap()).unwrap()
+    );
+
+    // The paired JPEG is listed only when asked for.
+    e.ok(&["library", "scan", &id.to_string(), "--paired-jpegs"]);
+    let v = e.ok(&["library", "query", "--paired-jpegs", "--kind", "jpeg"]);
+    let names: Vec<&str> = v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|i| i["name"].as_str())
+        .collect();
+    assert_eq!(names, ["A.JPG"], "{v}");
+    let v = e.ok(&["library", "query", "--kind", "jpeg"]);
+    assert_eq!(v["items"], json!([]));
+
+    // Errors.
+    e.fails(&["library", "query", "--min-rating", "6"], "E_ARG");
+    e.fails(&["library", "query", "--min-rating", "999"], "E_ARG");
+    e.fails(&["library", "query", "--sort", "size"], "E_ARG");
+    e.fails(&["library", "hash", "--max", "0"], "E_ARG");
+    e.fails(&["library", "hash", "--max", "-1"], "E_ARG");
+    e.fails(&["library", "scan", "99"], "E_ARG");
+    let before = e.ok(&["library", "folders"])["folders"].clone();
+    e.fails(&["library", "add", "/no/such/dir"], "E_FOLDER_MISSING");
+    assert_eq!(e.ok(&["library", "folders"])["folders"], before);
+}
+
+/// A 1×1 grey TIFF whose Exif IFD holds DateTimeOriginal `2024:05:06 07:08:09`.
+fn tiff_with_capture_time() -> Vec<u8> {
+    fn entry(tag: u16, kind: u16, count: u32, value: u32) -> Vec<u8> {
+        let mut e = Vec::new();
+        e.extend(tag.to_le_bytes());
+        e.extend(kind.to_le_bytes());
+        e.extend(count.to_le_bytes());
+        e.extend(value.to_le_bytes());
+        e
+    }
+    // IFD0 at 8 (10 entries, 126 bytes), pixel at 134, Exif IFD at 136 (18 bytes), text at 154.
+    let mut t = b"II*\0\x08\0\0\0".to_vec();
+    t.extend(10u16.to_le_bytes());
+    for (tag, kind, value) in [
+        (256u16, 3u16, 1u32),
+        (257, 3, 1),
+        (258, 3, 8),
+        (259, 3, 1),
+        (262, 3, 1),
+        (273, 4, 134),
+        (277, 3, 1),
+        (278, 3, 1),
+        (279, 4, 1),
+        (34665, 4, 136),
+    ] {
+        t.extend(entry(tag, kind, 1, value));
+    }
+    t.extend(0u32.to_le_bytes());
+    t.extend([0x80, 0]);
+    t.extend(1u16.to_le_bytes());
+    t.extend(entry(0x9003, 2, 20, 154));
+    t.extend(0u32.to_le_bytes());
+    t.extend(b"2024:05:06 07:08:09\0");
+    t
+}
+
+#[test]
+fn s04_a58_photo_exif() {
+    let e = Env::new("a58-exif");
+    e.fails(&["photo", "exif", "/no/such.ARW"], "E_FILE_UNREADABLE");
+    let f = e.root.join("minimal.tif");
+    std::fs::write(&f, tiff_with_capture_time()).unwrap();
+    let v = e.ok(&["photo", "exif", f.to_str().unwrap()]);
+    assert_eq!(
+        v["meta"]["captured_at"],
+        json!("2024-05-06T07:08:09"),
+        "{v}"
+    );
+    let want = rawflow_core::exif::read(&f).unwrap();
+    assert_eq!(v["meta"], serde_json::to_value(want).unwrap());
+}
+
+// ---------- S08 ----------
+
+#[test]
+fn s08_a32_export_flags_map_to_the_settings() {
+    let e = Env::new("a32");
+    let dir = originals(&e);
+    e.ok(&["library", "add", dir.to_str().unwrap()]);
+    let (a, b) = (dir.join("A.ARW"), dir.join("B.ARW"));
+    let (a, b) = (a.to_str().unwrap(), b.to_str().unwrap());
+    let dest = e.root.join("d");
+    std::fs::create_dir_all(&dest).unwrap();
+    let d = dest.to_str().unwrap();
+
+    // `--plan` prints the plan and writes nothing; the envelope names the command.
+    let v = e.ok(&["export", a, b, "--dest", d, "--plan"]);
+    assert_eq!(v["command"], json!("export"));
+    assert_eq!(std::fs::read_dir(&dest).unwrap().count(), 0);
+    let items = v["plan"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2, "{v}");
+    assert!(
+        items[0]["target_path"].as_str().unwrap().ends_with("A.jpg"),
+        "{v}"
+    );
+
+    // The flags give the settings of the struct.
+    let v = e.ok(&[
+        "export",
+        a,
+        b,
+        "--dest",
+        d,
+        "--plan",
+        "--all",
+        "--quality",
+        "80",
+        "--long-edge",
+        "2000",
+        "--name",
+        "{seq}-{name}",
+        "--metadata",
+        "no-gps",
+        "--jobs",
+        "2",
+    ]);
+    let want = ExportSettings {
+        dest: dest.clone(),
+        quality: 80,
+        resize: Resize::LongEdge(2000),
+        name: "{seq}-{name}".into(),
+        metadata: MetadataMode::NoGps,
+        scope: Scope::All,
+        jobs: 2,
+        ..Default::default()
+    };
+    assert_eq!(v["plan"]["settings"], serde_json::to_value(&want).unwrap());
+    assert!(v["plan"]["items"][0]["target_path"]
+        .as_str()
+        .unwrap()
+        .ends_with("0001-A.jpg"));
+    assert_eq!(std::fs::read_dir(&dest).unwrap().count(), 0);
+
+    // `--out` is `--dest`, `--size` is `--long-edge`.
+    let v = e.ok(&["export", a, "--out", d, "--size", "1000", "--plan"]);
+    assert_eq!(v["plan"]["settings"]["resize"], json!({ "LongEdge": 1000 }));
+    assert_eq!(v["plan"]["settings"]["dest"], json!(d));
+
+    // No folder given and none remembered.
+    e.fails(&["export", a, "--plan"], "E_EXPORT_DEST");
+    e.fails(&["export", a, "--dest", a, "--plan"], "E_EXPORT_DEST");
+    e.fails(&["export", a, "--dest", d, "--out", b, "--plan"], "E_ARG");
+    // v1 made the folder an explicit `--out` named: a plan says it will, a run does it.
+    let fresh_dir = e.root.join("not/yet");
+    let f = fresh_dir.to_str().unwrap();
+    let v = e.ok(&["export", a, "--out", f, "--plan"]);
+    assert_eq!(v["will_create"], json!(true), "{v}");
+    assert!(!fresh_dir.exists(), "--plan writes nothing");
+    let v = e.ok(&["export", a, "--dest", d, "--plan"]);
+    assert_eq!(v["will_create"], json!(false), "{v}");
+    let (_, v) = e.rf(&["export", a, "--out", f]);
+    assert_eq!(v["command"], json!("export"));
+    assert!(fresh_dir.is_dir(), "{v}");
+    // Numbers: too large for the type, or out of the core's range.
+    e.fails(
+        &["export", a, "--dest", d, "--plan", "--jobs", "300"],
+        "E_ARG",
+    );
+    e.fails(
+        &["export", a, "--dest", d, "--plan", "--quality", "-5"],
+        "E_ARG",
+    );
+    e.fails(
+        &["export", a, "--dest", d, "--plan", "--quality", "101"],
+        "E_EXPORT_SETTING",
+    );
+    e.fails(
+        &["export", a, "--dest", d, "--plan", "--metadata", "some"],
+        "E_EXPORT_SETTING",
+    );
+
+    // A v1 shoot invocation with neither `--out` nor `--dest`: `~/Pictures/rawflow/<shoot>`,
+    // with `HOME` in the temp dir.
+    // `--plan` writes nothing: the folder that is not there yet is reported as to be created.
+    let home_dest = e.home.join("Pictures/rawflow/s");
+    let v = e.ok(&["--shoot", "s", "export", a, "--plan"]);
+    assert_eq!(v["will_create"], json!(true), "{v}");
+    assert!(!home_dest.exists(), "--plan writes nothing");
+    // The run makes it, as v1 did (the fake RAW itself cannot be rendered).
+    let (_, v) = e.rf(&["--shoot", "s", "export", a]);
+    assert_eq!(v["command"], json!("export"));
+    assert!(home_dest.is_dir(), "{v}");
+    let v = e.ok(&["--shoot", "s", "export", a, "--plan"]);
+    assert_eq!(
+        v["plan"]["settings"]["dest"],
+        json!(home_dest.to_str().unwrap())
+    );
+    assert!(e.home.join("Pictures/rawflow").starts_with(&e.root));
+}
+
+#[test]
+fn s08_a51_formats() {
+    let e = Env::new("a51");
+    let dir = originals(&e);
+    e.ok(&["library", "add", dir.to_str().unwrap()]);
+    let a = dir.join("A.ARW");
+    let a = a.to_str().unwrap();
+    let dest = e.root.join("d");
+    std::fs::create_dir_all(&dest).unwrap();
+    let d = dest.to_str().unwrap();
+
+    e.fails(
+        &["export", a, "--dest", d, "--plan", "--format", "webp"],
+        "E_EXPORT_SETTING",
+    );
+    e.fails(
+        &["export", a, "--dest", d, "--plan", "--format", "tiff8"],
+        "E_EXPORT_SETTING",
+    );
+    let target = |v: &Value| {
+        v["plan"]["items"][0]["target_path"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let v = e.ok(&["export", a, "--dest", d, "--plan", "--format", "tiff16"]);
+    assert!(target(&v).ends_with("A.tif"), "{v}");
+    let v = e.ok(&["export", a, "--dest", d, "--plan", "--format", "png16"]);
+    assert!(target(&v).ends_with("A.png"), "{v}");
+    let v = e.ok(&["export", a, "--dest", d, "--plan"]);
+    assert!(target(&v).ends_with("A.jpg"), "{v}");
+    assert_eq!(std::fs::read_dir(&dest).unwrap().count(), 0);
+}
+
+// ---------- fix-up round 2 ----------
+
+impl Env {
+    /// A v1 shoot `name` of `n` fake ARWs whose bytes differ from every other shoot's.
+    fn shoot_named(&self, name: &str, n: u8, seed: u8) {
+        let card = self.root.join(format!("card-{name}"));
+        std::fs::create_dir_all(&card).unwrap();
+        for k in 1..=n {
+            write_rand(
+                &card.join(format!("DSC0000{k}.ARW")),
+                40_000,
+                seed.wrapping_add(k),
+            );
+        }
+        self.ok(&["--shoot", name, "import", card.to_str().unwrap()]);
+    }
+}
+
+fn plan_hashes(v: &Value) -> Vec<String> {
+    let mut h: Vec<String> = v["plan"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["hash"].as_str().unwrap().to_string())
+        .collect();
+    h.sort();
+    h
+}
+
+#[test]
+fn s01_a34_no_ids_means_the_chosen_shoots_photos() {
+    let e = Env::new("shoots");
+    e.shoot_named("s", 2, 1);
+    e.shoot_named("t", 2, 101);
+    let mut s = vec![e.hash("s/DSC00001"), e.hash("s/DSC00002")];
+    let mut t = vec![e.hash("t/DSC00001"), e.hash("t/DSC00002")];
+    s.sort();
+    t.sort();
+    let dest = e.root.join("d");
+    std::fs::create_dir_all(&dest).unwrap();
+    let d = dest.to_str().unwrap();
+
+    // export with no ids: only the chosen shoot (the most recent one without `--shoot`)
+    let v = e.ok(&["--shoot", "s", "export", "--dest", d, "--plan"]);
+    assert_eq!(plan_hashes(&v), s, "{v}");
+    let v = e.ok(&["export", "--dest", d, "--plan"]);
+    assert_eq!(plan_hashes(&v), t, "{v}");
+    // rejects stay out
+    e.ok(&["--shoot", "s", "cull", "set", "DSC00002", "reject"]);
+    let v = e.ok(&["--shoot", "s", "export", "--dest", d, "--plan"]);
+    assert_eq!(plan_hashes(&v), vec![e.hash("s/DSC00001")], "{v}");
+    e.fails(
+        &["--shoot", "nope", "export", "--dest", d, "--plan"],
+        "E_ARG",
+    );
+
+    // look auto with no ids: the same photos (fake RAWs cannot be decoded, so they fail by id)
+    let failed_ids = |v: &Value| -> Vec<String> {
+        let mut f: Vec<String> = v["failed"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x["id"].as_str().unwrap().to_string())
+            .collect();
+        f.sort();
+        f
+    };
+    if sample_arw().is_none() {
+        let (code, v) = e.rf(&["--shoot", "s", "look", "auto", "--no-clip"]);
+        assert_eq!((code, failed_ids(&v)), (3, s.clone()), "{v}");
+        let (code, v) = e.rf(&["look", "auto", "--no-clip"]);
+        assert_eq!((code, failed_ids(&v)), (3, t), "{v}");
+    }
+}
+
+#[test]
+fn s01_a34_look_auto_records_a_look_equal_to_the_document() {
+    let Some(sample) = sample_arw() else {
+        eprintln!("SKIP: RAWFLOW_SAMPLES unset");
+        return;
+    };
+    let e = Env::new("auto-equal");
+    e.shoot(1, Some(&sample));
+    let h = e.hash("s/DSC00001");
+    let (code, v) = e.rf(&["look", "auto", "s/DSC00001", "--no-clip"]);
+    assert_eq!((code, &v["decided"]), (0, &json!(1)), "{v}");
+    let st = state_json(&e.lib(), &h);
+    assert_eq!(st["look_source"], json!("auto"), "{st}");
+    let reason = st["reason"].as_str().unwrap().to_string();
+    let rev = st["rev_edit"].clone();
+    // a hand-made look that changes nothing in the document...
+    let lib = e.lib();
+    let StateDoc::Current(doc) = lib.state(&h).unwrap().document else {
+        panic!("not readable");
+    };
+    lib.commit(
+        &h,
+        &doc,
+        rawflow_core::library::Origin::Preset,
+        Some("by hand"),
+    )
+    .unwrap();
+    assert_eq!(state_json(&lib, &h)["look_source"], json!("manual"));
+    // ...and `look auto --force` decides the same document again: still recorded as auto
+    let (code, v) = e.rf(&["look", "auto", "s/DSC00001", "--no-clip", "--force"]);
+    assert_eq!((code, &v["decided"]), (0, &json!(1)), "{v}");
+    let st = state_json(&e.lib(), &h);
+    assert_eq!(st["look_source"], json!("auto"), "{st}");
+    assert_eq!(st["reason"], json!(reason));
+    assert_eq!(st["rev_edit"], rev, "no revision for an unchanged document");
+    // without --force the manual look is left alone
+    lib.commit(
+        &h,
+        &doc,
+        rawflow_core::library::Origin::Preset,
+        Some("by hand"),
+    )
+    .unwrap();
+    let (_, v) = e.rf(&["look", "auto", "s/DSC00001", "--no-clip"]);
+    assert_eq!(
+        (&v["decided"], &v["skipped_manual"]),
+        (&json!(0), &json!(1))
+    );
+    // one bad photo does not stop the run
+    let (code, v) = e.rf(&["look", "auto", "s/DSC00001", &"b".repeat(64), "--no-clip"]);
+    assert_eq!(code, 1, "an unknown photo is refused before the run: {v}");
+}
+
+#[test]
+fn s01_a34_look_set_after_migration_reaches_the_library() {
+    let e = Env::new("look-set");
+    e.shoot(2, None);
+    let h = e.hash("s/DSC00001");
+    let dest = e.root.join("d");
+    std::fs::create_dir_all(&dest).unwrap();
+    let d = dest.to_str().unwrap();
+    let edit_hash = |v: &Value| v["plan"]["items"][0]["edit_hash"].clone();
+    let before = edit_hash(&e.ok(&["export", "s/DSC00001", "--dest", d, "--plan"]));
+
+    let v = e.ok(&[
+        "look",
+        "set",
+        "s/DSC00001",
+        "s/DSC00002",
+        "night-city",
+        "--strength",
+        "0.5",
+    ]);
+    assert_eq!(v["command"], json!("look set"));
+    let st = state_json(&e.lib(), &h);
+    assert_eq!(st["look_source"], json!("manual"), "{st}");
+    assert_eq!(st["reason"], json!("Night City — chosen by you"), "{st}");
+    let doc = &st["document"]["Current"];
+    assert!(
+        doc["preset"].as_str().unwrap().starts_with("night-city@"),
+        "{doc}"
+    );
+    assert_eq!(doc["strength"], json!(0.5));
+    assert_eq!(e.ok(&["photo", "show", &h])["state"], st);
+    let after = edit_hash(&e.ok(&["export", "s/DSC00001", "--dest", d, "--plan"]));
+    assert_ne!(before, after, "the export sees the look");
+    // checked before anything is written
+    e.fails(
+        &["look", "set", "s/DSC00001", "no-such-look"],
+        "E_PRESET_MISSING",
+    );
+    e.fails(
+        &[
+            "look",
+            "set",
+            "s/DSC00001",
+            "true-natural",
+            "--strength",
+            "9",
+        ],
+        "E_ARG",
+    );
+    assert_eq!(state_json(&e.lib(), &h), st);
+    // the same look again changes no document but stays recorded
+    e.ok(&[
+        "look",
+        "set",
+        "s/DSC00001",
+        "night-city",
+        "--strength",
+        "0.5",
+    ]);
+    assert_eq!(state_json(&e.lib(), &h)["look_source"], json!("manual"));
+}
+
+#[test]
+fn s01_a34_render_reads_the_library() {
+    let Some(sample) = sample_arw() else {
+        eprintln!("SKIP: RAWFLOW_SAMPLES unset");
+        return;
+    };
+    let e = Env::new("render");
+    e.shoot(1, Some(&sample));
+    let out = e.root.join("r.jpg");
+    let o = out.to_str().unwrap();
+    e.ok(&["edit", "set", "s/DSC00001", "exposure_ev=0.5"]);
+    e.ok(&["render", "s/DSC00001", "--out", o, "--size", "256"]);
+    let a = std::fs::read(&out).unwrap();
+    e.ok(&["edit", "set", "s/DSC00001", "exposure_ev=-0.5"]);
+    e.ok(&["render", "s/DSC00001", "--out", o, "--size", "256"]);
+    assert_ne!(a, std::fs::read(&out).unwrap(), "the new edit is drawn");
+}
