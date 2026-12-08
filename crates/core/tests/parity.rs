@@ -5,9 +5,10 @@
 
 mod common;
 
+use rawflow_core::geometry;
 use rawflow_core::look::{self, Params};
 use rawflow_core::preview::{Backend, Engine, Frame, RenderRequest, View, Zoom};
-use rawflow_core::render::Linear;
+use rawflow_core::render::{self, Linear};
 use std::sync::Mutex;
 
 /// `RAWFLOW_NO_GPU` is process-wide: every engine of this file is made under this lock.
@@ -269,6 +270,921 @@ fn s03_gpu_cap_frame_on_cpu() {
     gpu.set_gpu_cap(64 << 20);
     let f = gpu.render(id, &fit(2, (1600, 1000))).unwrap();
     assert!(matches!(f.backend, Backend::Gpu { .. }), "{:?}", f.backend);
+}
+
+// ---------- Phase 2: every op, the geometry chain, the shader's noise ----------
+
+/// The golden chart of `golden.rs` (256×128, linear), as `preview.rs` builds it.
+fn chart() -> Linear {
+    let (w, h) = (256usize, 128usize);
+    let hsv = |h: f32, s: f32, v: f32| -> [f32; 3] {
+        let c = v * s;
+        let x = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
+        let (r, g, b) = match (h / 60.0) as u32 {
+            0 => (c, x, 0.0),
+            1 => (x, c, 0.0),
+            2 => (0.0, c, x),
+            3 => (0.0, x, c),
+            4 => (x, 0.0, c),
+            _ => (c, 0.0, x),
+        };
+        [r + v - c, g + v - c, b + v - c]
+    };
+    let mut px = vec![[0.0; 3]; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            let t = x as f32 / (w - 1) as f32;
+            px[y * w + x] = match y {
+                0..=31 => [0.18 * (t * 10.0 - 6.0).exp2(); 3],
+                32..=63 => hsv((x / 16) as f32 * 22.5, 0.35, 0.3),
+                64..=95 => hsv((x / 16) as f32 * 22.5, 0.85, 0.3),
+                96..=111 => hsv(
+                    20.0 + (x / 32) as f32 * 3.0,
+                    0.3 + (x / 32) as f32 * 0.05,
+                    0.12 + (x / 32) as f32 * 0.06,
+                ),
+                _ => hsv((x / 32) as f32 * 45.0, 0.2, 1.2 + t * 1.8),
+            };
+        }
+    }
+    Linear {
+        px,
+        w,
+        h,
+        orientation: 1,
+        raw: true,
+        knots: None,
+        has_matrix: false,
+    }
+}
+
+/// `chart` with multiplicative noise and a grey line every 16 px (S02 §3.12 `detail_chart`).
+fn detail_chart() -> Linear {
+    let mut lin = chart();
+    let mut s: u32 = 1;
+    for (i, p) in lin.px.iter_mut().enumerate() {
+        s = s.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let n = ((s >> 8) as f32 / 16_777_216.0 - 0.5) * 0.1;
+        *p = p.map(|c| c * (1.0 + n));
+        if (i % lin.w).is_multiple_of(16) {
+            *p = [0.9; 3];
+        }
+    }
+    lin
+}
+
+/// Params with auto white balance off (the preview's auto WB is measured on the decode).
+fn params() -> Params {
+    Params {
+        auto_wb: look::AutoWb::Off,
+        ..Default::default()
+    }
+}
+
+/// The export's pixels of `lin` under `p`: `develop` then the float stage 5, `quantize8`.
+fn reference(lin: &Linear, p: &Params) -> image::RgbImage {
+    let mut px = lin.px.clone();
+    let auto_ev = render::auto_exposure_ev(&lin.px) + p.exposure_target_ev;
+    let f = render::develop(&mut px, lin.w, lin.h, auto_ev, p, None, 0, None, 1.0);
+    let knots = lin.knots.as_deref().filter(|_| p.distortion);
+    render::quantize8(&geometry::apply(f, &p.geometry, lin.orientation, knots))
+}
+
+/// `(max, mean)` of the frame against an 8-bit image of the same size.
+fn diff_img(a: &Frame, b: &image::RgbImage) -> (u8, f64) {
+    assert_eq!((a.width, a.height), b.dimensions());
+    let (mut max, mut sum, mut n) = (0u8, 0u64, 0u64);
+    for (pa, pb) in a.rgba.chunks_exact(4).zip(b.pixels()) {
+        for (x, y) in pa.iter().zip(pb.0) {
+            let d = x.abs_diff(y);
+            max = max.max(d);
+            sum += d as u64;
+            n += 1;
+        }
+    }
+    (max, sum as f64 / n as f64)
+}
+
+/// One GPU-vs-CPU case at `s = 1` on the chart: the GPU frame, the CPU preview frame and the
+/// export's pixels. Prints `PARITY name: …` (S02 G3) and returns the failures. With `neutral`
+/// the op must also be visible: the CPU frame differs from the neutral one by more than 3.
+fn case(
+    name: &str,
+    gpu: &Engine,
+    cpu: &Engine,
+    lin: &Linear,
+    p: &Params,
+    neutral: Option<&Params>,
+) -> Vec<String> {
+    let mut bad = Vec::new();
+    let mut r = fit(1, (1600, 1000));
+    r.params = p.clone();
+    let (c, g) = (
+        cpu.open_linear(lin.clone()).unwrap(),
+        gpu.open_linear(lin.clone()).unwrap(),
+    );
+    let (fc, fg) = (cpu.render(c, &r).unwrap(), gpu.render(g, &r).unwrap());
+    if !matches!(fg.backend, Backend::Gpu { .. }) {
+        bad.push(format!("{name}: backend {:?}", fg.backend));
+    }
+    let (dg, dc) = (diff(&fc, &fg), diff_img(&fc, &reference(lin, p)));
+    eprintln!(
+        "PARITY {name}: gpu vs cpu max {} mean {:.4}; cpu preview vs export max {} mean {:.4}",
+        dg.0, dg.1, dc.0, dc.1
+    );
+    if !within(dg) {
+        bad.push(format!("{name}: gpu max {} mean {:.4}", dg.0, dg.1));
+    }
+    if dc.0 != 0 {
+        bad.push(format!("{name}: cpu preview vs export max {}", dc.0));
+    }
+    if let Some(n) = neutral {
+        let want = reference(lin, n);
+        let (dn, dgn) = (diff_img(&fc, &want), diff_img(&fg, &want));
+        if dn.0 <= 3 || dgn.0 <= 3 {
+            bad.push(format!(
+                "{name}: not visible, cpu {} gpu {} against neutral",
+                dn.0, dgn.0
+            ));
+        }
+    }
+    bad
+}
+
+fn curves(luma: &[[f32; 2]], r: &[[f32; 2]], g: &[[f32; 2]], b: &[[f32; 2]]) -> look::Curves {
+    look::Curves {
+        luma: luma.to_vec(),
+        r: r.to_vec(),
+        g: g.to_vec(),
+        b: b.to_vec(),
+    }
+}
+
+/// S02-A34: every new op, the GPU against the CPU, on the chart (`detail_chart` for `nr` and
+/// `sharpen`); each also visible against its neutral render.
+#[test]
+fn s02_a34_op_parity() {
+    let Some(gpu) = gpu() else {
+        return common::skip("gpu", "no adapter; S02-A34 op parity");
+    };
+    let cpu = engine(false, false);
+    let (chart, detail) = (chart(), detail_chart());
+    let p = params;
+    let ops: Vec<(&str, &Linear, Params)> = vec![
+        (
+            "nr_luma",
+            &detail,
+            Params {
+                nr_luma: 100.0,
+                ..p()
+            },
+        ),
+        (
+            "nr_color",
+            &detail,
+            Params {
+                nr_color: 100.0,
+                ..p()
+            },
+        ),
+        (
+            "nr_both",
+            &detail,
+            Params {
+                nr_luma: 60.0,
+                nr_color: 80.0,
+                exposure_ev: 0.5,
+                ..p()
+            },
+        ),
+        (
+            "sharpen",
+            &detail,
+            Params {
+                sharpen_amount: 100.0,
+                ..p()
+            },
+        ),
+        (
+            "sharpen_r3",
+            &detail,
+            Params {
+                sharpen_amount: 70.0,
+                sharpen_radius: 3.0,
+                ..p()
+            },
+        ),
+        (
+            "sharpen_masking",
+            &detail,
+            Params {
+                sharpen_amount: 100.0,
+                sharpen_masking: 60.0,
+                grain_amount: 30.0,
+                grain_size: 2.0,
+                ..p()
+            },
+        ),
+        (
+            "curve_luma",
+            &chart,
+            Params {
+                curves_photo: curves(&[[0.0, 0.1], [1.0, 1.0]], &[], &[], &[]),
+                ..p()
+            },
+        ),
+        (
+            "curve_luma_s",
+            &chart,
+            Params {
+                curves_photo: curves(&[[0.0, 0.0], [0.5, 0.6], [1.0, 1.0]], &[], &[], &[]),
+                ..p()
+            },
+        ),
+        (
+            "curve_rgb",
+            &chart,
+            Params {
+                curves_photo: curves(
+                    &[],
+                    &[[0.0, 0.0], [1.0, 0.5]],
+                    &[[0.0, 0.1], [0.5, 0.4], [1.0, 1.0]],
+                    &[[0.0, 0.0], [0.3, 0.5], [1.0, 0.9]],
+                ),
+                ..p()
+            },
+        ),
+        (
+            "curve_preset_and_photo",
+            &chart,
+            Params {
+                curves_preset: curves(
+                    &[[0.0, 0.05], [1.0, 1.0]],
+                    &[[0.0, 0.0], [1.0, 0.7]],
+                    &[],
+                    &[],
+                ),
+                curves_photo: curves(
+                    &[[0.0, 0.0], [0.4, 0.5], [1.0, 1.0]],
+                    &[],
+                    &[],
+                    &[[0.0, 0.2], [1.0, 1.0]],
+                ),
+                ..p()
+            },
+        ),
+        (
+            "wb_pick",
+            &chart,
+            Params {
+                wb_pick: [1.4, 0.7],
+                ..p()
+            },
+        ),
+        (
+            "flip_h",
+            &chart,
+            Params {
+                geometry: geometry::Geometry {
+                    flip_h: true,
+                    ..Default::default()
+                },
+                ..p()
+            },
+        ),
+        (
+            "flip_v",
+            &chart,
+            Params {
+                geometry: geometry::Geometry {
+                    flip_v: true,
+                    ..Default::default()
+                },
+                ..p()
+            },
+        ),
+    ];
+    let mut bad = Vec::new();
+    for (name, lin, params) in &ops {
+        bad.extend(case(name, &gpu, &cpu, lin, params, Some(&p())));
+    }
+    assert!(bad.is_empty(), "S02-A34:\n{}", bad.join("\n"));
+}
+
+/// S02-A34, the v1 slider ops one at a time on the chart (parity only; the new ops are above).
+#[test]
+fn s02_a34_v1_slider_parity() {
+    let Some(gpu) = gpu() else {
+        return common::skip("gpu", "no adapter; S02-A34 v1 sliders");
+    };
+    let cpu = engine(false, false);
+    let lin = chart();
+    let mut hsl = [[0.0; 3]; 8];
+    for (k, h) in hsl.iter_mut().enumerate() {
+        *h = [20.0, 30.0 - k as f32 * 8.0, -25.0];
+    }
+    let sliders: Vec<(&str, Params)> = vec![
+        (
+            "exposure",
+            Params {
+                exposure_ev: 1.0,
+                ..params()
+            },
+        ),
+        (
+            "temp",
+            Params {
+                temp: 40.0,
+                ..params()
+            },
+        ),
+        (
+            "tint",
+            Params {
+                tint: -30.0,
+                ..params()
+            },
+        ),
+        (
+            "contrast",
+            Params {
+                contrast: 40.0,
+                ..params()
+            },
+        ),
+        (
+            "skew",
+            Params {
+                skew: 30.0,
+                ..params()
+            },
+        ),
+        (
+            "highlights",
+            Params {
+                highlights: -60.0,
+                ..params()
+            },
+        ),
+        (
+            "shadows",
+            Params {
+                shadows: 60.0,
+                ..params()
+            },
+        ),
+        (
+            "whites",
+            Params {
+                whites: 40.0,
+                ..params()
+            },
+        ),
+        (
+            "blacks",
+            Params {
+                blacks: -40.0,
+                ..params()
+            },
+        ),
+        (
+            "saturation",
+            Params {
+                saturation: 40.0,
+                ..params()
+            },
+        ),
+        (
+            "vibrance",
+            Params {
+                vibrance: 50.0,
+                ..params()
+            },
+        ),
+        ("hsl", Params { hsl, ..params() }),
+        (
+            "clarity",
+            Params {
+                clarity: 50.0,
+                ..params()
+            },
+        ),
+        (
+            "split",
+            Params {
+                split: [30.0, 40.0, 210.0, 40.0, 20.0],
+                ..params()
+            },
+        ),
+        (
+            "fade",
+            Params {
+                fade: 50.0,
+                ..params()
+            },
+        ),
+        (
+            "vignette",
+            Params {
+                vignette: -50.0,
+                ..params()
+            },
+        ),
+        (
+            "grain",
+            Params {
+                grain_amount: 40.0,
+                grain_size: 2.0,
+                ..params()
+            },
+        ),
+        (
+            "mono",
+            Params {
+                mono: 1.0,
+                ..params()
+            },
+        ),
+    ];
+    let mut bad = Vec::new();
+    for (name, p) in &sliders {
+        bad.extend(case(name, &gpu, &cpu, &lin, p, None));
+    }
+    assert!(bad.is_empty(), "S02-A34 v1 sliders:\n{}", bad.join("\n"));
+}
+
+/// S02-A34, the other half: every bundled preset on the chart, with the v2 resolve (curves, `nr`
+/// and `sharpen` of the presets included).
+#[test]
+fn s02_a34_bundled_presets_on_chart() {
+    let Some(gpu) = gpu() else {
+        return common::skip("gpu", "no adapter; S02-A34 presets");
+    };
+    let cpu = engine(false, false);
+    let lin = chart();
+    let mut bad = Vec::new();
+    for (id, preset) in rawflow_core::presets::load_all() {
+        let mut p =
+            rawflow_core::edit::resolve(&preset.preset, &rawflow_core::edit::EditDoc::default());
+        p.auto_wb = look::AutoWb::Off;
+        let mut r = fit(1, (1600, 1000));
+        r.params = p;
+        r.look = Some(preset);
+        let (c, g) = (
+            cpu.open_linear(lin.clone()).unwrap(),
+            gpu.open_linear(lin.clone()).unwrap(),
+        );
+        let (fc, fg) = (cpu.render(c, &r).unwrap(), gpu.render(g, &r).unwrap());
+        let d = diff(&fc, &fg);
+        eprintln!("PARITY preset {id}: max {} mean {:.4}", d.0, d.1);
+        if !matches!(fg.backend, Backend::Gpu { .. }) || !within(d) {
+            bad.push(format!(
+                "{id}: max {} mean {:.4} {:?}",
+                d.0, d.1, fg.backend
+            ));
+        }
+        cpu.close(c);
+        gpu.close(g);
+    }
+    assert!(bad.is_empty(), "S02-A34 presets:\n{}", bad.join("\n"));
+}
+
+/// S02-A3, GPU half: neutral values written out give the bytes of `Params::default()`, and a
+/// neutral op adds no pass (the result stays byte-identical).
+#[test]
+fn s02_a3_neutral_params_gpu_bytes() {
+    let Some(gpu) = gpu() else {
+        return common::skip("gpu", "no adapter; S02-A3 GPU half");
+    };
+    let lin = detail_chart();
+    let id = gpu.open_linear(lin).unwrap();
+    let mut r = fit(1, (1600, 1000));
+    r.params = Params::default();
+    let base = gpu.render(id, &r).unwrap();
+    // Passes run: scene + display only; each op adds exactly its own passes (S02 §2.3).
+    let passes = |gpu: &Engine, p: Params, n: u64| {
+        let mut r = fit(n, (1600, 1000));
+        r.params = p;
+        gpu.render(id, &r).unwrap();
+        gpu.gpu_last_passes().unwrap()
+    };
+    assert_eq!(gpu.gpu_last_passes(), Some(2), "default: scene, display");
+    let sharp = Params {
+        sharpen_amount: 50.0,
+        ..Default::default()
+    };
+    let flip = Params {
+        geometry: geo(|g| g.flip_h = true),
+        ..Default::default()
+    };
+    let clar = Params {
+        clarity: 20.0,
+        ..Default::default()
+    };
+    let crop = Params {
+        geometry: geo(|g| g.crop = [0.25, 0.25, 0.5, 0.5]),
+        ..Default::default()
+    };
+    let nr = Params {
+        nr_luma: 50.0,
+        ..Default::default()
+    };
+    // scene, style, sharpen h, sharpen v, final.
+    assert_eq!(passes(&gpu, sharp, 10), 5);
+    // scene, display to float, resample.
+    assert_eq!(passes(&gpu, flip, 11), 3);
+    // scene, blur h, blur v, display.
+    assert_eq!(passes(&gpu, clar, 12), 4);
+    // A crop moves no pixel: no resample pass. `nr` is inside the scene pass.
+    assert_eq!(passes(&gpu, crop, 13), 2);
+    assert_eq!(passes(&gpu, nr, 14), 2);
+    r.request_id = 20;
+    r.params = Params {
+        nr_luma: 0.0,
+        nr_color: 0.0,
+        sharpen_amount: 0.0,
+        sharpen_radius: 2.0,
+        sharpen_masking: 40.0,
+        wb_pick: [1.0, 1.0],
+        curves_preset: curves(
+            &[[0.0, 0.0], [1.0, 1.0]],
+            &[[0.0, 0.0], [1.0, 1.0]],
+            &[],
+            &[],
+        ),
+        curves_photo: curves(
+            &[[0.0, 0.0], [1.0, 1.0]],
+            &[],
+            &[[0.0, 0.0], [1.0, 1.0]],
+            &[],
+        ),
+        geometry: geometry::Geometry::default(),
+        ..Default::default()
+    };
+    let neutral = gpu.render(id, &r).unwrap();
+    assert_eq!(base.rgba, neutral.rgba);
+    assert_eq!(
+        gpu.gpu_last_passes(),
+        Some(2),
+        "explicit neutral: no extra pass"
+    );
+}
+
+fn geo(f: impl FnOnce(&mut geometry::Geometry)) -> geometry::Geometry {
+    let mut g = geometry::Geometry::default();
+    f(&mut g);
+    g
+}
+
+/// S02-A55 and S03-A27: the geometry chain (lens distortion, rotate 90, `flip_h`, straighten 5°,
+/// crop), separately and all at once, on the hard-edged chart: GPU against the CPU preview, the
+/// CPU preview against the export's float stage 5.
+#[test]
+fn s02_a55_geometry_parity() {
+    let Some(gpu) = gpu() else {
+        return common::skip("gpu", "no adapter; S02-A55 geometry parity");
+    };
+    let cpu = engine(false, false);
+    let knots = vec![1.0f32, 1.04, 1.12];
+    let lens = |mut l: Linear| {
+        l.knots = Some(knots.clone());
+        l
+    };
+    let all = geo(|g| {
+        g.rotate = 90;
+        g.flip_h = true;
+        g.straighten = 5.0;
+        g.crop = [0.1, 0.1, 0.8, 0.8];
+    });
+    let cases: Vec<(&str, Linear, Params)> = vec![
+        (
+            "rotate90",
+            detail_chart(),
+            Params {
+                geometry: geo(|g| g.rotate = 90),
+                ..params()
+            },
+        ),
+        (
+            "rotate180",
+            detail_chart(),
+            Params {
+                geometry: geo(|g| g.rotate = 180),
+                ..params()
+            },
+        ),
+        (
+            "flip_h",
+            detail_chart(),
+            Params {
+                geometry: geo(|g| g.flip_h = true),
+                ..params()
+            },
+        ),
+        (
+            "straighten5",
+            detail_chart(),
+            Params {
+                geometry: geo(|g| g.straighten = 5.0),
+                ..params()
+            },
+        ),
+        (
+            "crop",
+            detail_chart(),
+            Params {
+                geometry: geo(|g| g.crop = [0.25, 0.25, 0.5, 0.5]),
+                ..params()
+            },
+        ),
+        ("lens", lens(detail_chart()), params()),
+        (
+            "lens_off",
+            lens(detail_chart()),
+            Params {
+                distortion: false,
+                ..params()
+            },
+        ),
+        (
+            "orientation6",
+            {
+                let mut l = detail_chart();
+                l.orientation = 6;
+                l
+            },
+            params(),
+        ),
+        (
+            "all five",
+            lens(detail_chart()),
+            Params {
+                geometry: all,
+                ..params()
+            },
+        ),
+        (
+            "all five + ops",
+            lens(detail_chart()),
+            Params {
+                geometry: all,
+                sharpen_amount: 80.0,
+                clarity: 40.0,
+                nr_luma: 50.0,
+                grain_amount: 20.0,
+                vignette: -30.0,
+                ..params()
+            },
+        ),
+    ];
+    let mut bad = Vec::new();
+    for (name, lin, p) in &cases {
+        bad.extend(case(&format!("geometry {name}"), &gpu, &cpu, lin, p, None));
+    }
+    assert!(bad.is_empty(), "S02-A55:\n{}", bad.join("\n"));
+}
+
+/// S03-A35 (the region half): a 1:1 frame off centre of a larger image with lens, rotate,
+/// `flip_h` and straighten, on both backends, against the same rectangle of the export.
+#[test]
+fn s03_a35_geometry_region_parity() {
+    let Some(gpu) = gpu() else {
+        return common::skip("gpu", "no adapter; S03-A35 region parity");
+    };
+    let cpu = engine(false, false);
+    let mut lin = synth(2000, 1500);
+    lin.knots = Some(vec![1.0, 1.03, 1.1]);
+    let p = Params {
+        geometry: geo(|g| {
+            g.rotate = 90;
+            g.flip_h = true;
+            g.straighten = 5.0;
+        }),
+        sharpen_amount: 60.0,
+        clarity: 30.0,
+        nr_luma: 50.0,
+        nr_color: 60.0,
+        vignette: -40.0,
+        grain_amount: 40.0,
+        grain_size: 2.0,
+        ..params()
+    };
+    let mut r = fit(1, (800, 600));
+    r.view.zoom = Zoom::Ratio(1.0);
+    r.view.center = (0.3, 0.6);
+    r.params = p.clone();
+    let (c, g) = (
+        cpu.open_linear(lin.clone()).unwrap(),
+        gpu.open_linear(lin.clone()).unwrap(),
+    );
+    let (fc, fg) = (cpu.render(c, &r).unwrap(), gpu.render(g, &r).unwrap());
+    assert!(
+        matches!(fg.backend, Backend::Gpu { .. }),
+        "{:?}",
+        fg.backend
+    );
+    assert_eq!((fc.width, fc.height), (800, 600));
+    let d = diff(&fc, &fg);
+    eprintln!(
+        "PARITY region geometry: gpu vs cpu max {} mean {:.4}",
+        d.0, d.1
+    );
+    assert!(within(d), "gpu vs cpu max {} mean {:.4}", d.0, d.1);
+    // The same rectangle of the export (the frame's offset: centre 0.3, 0.6 of the output).
+    let full = reference(&lin, &p);
+    let (ow, oh) = full.dimensions();
+    let at = |c: f32, n: u32, f: u32| {
+        ((c * n as f32 - f as f32 / 2.0).round().max(0.0) as u32).min(n - f)
+    };
+    let (x0, y0) = (at(0.3, ow, 800), at(0.6, oh, 600));
+    let want = image::imageops::crop_imm(&full, x0, y0, 800, 600).to_image();
+    for (name, f) in [("cpu", &fc), ("gpu", &fg)] {
+        let d = diff_img(f, &want);
+        eprintln!(
+            "PARITY region geometry: {name} vs export max {} mean {:.4}",
+            d.0, d.1
+        );
+        assert!(within(d), "{name} vs export max {} mean {:.4}", d.0, d.1);
+    }
+}
+
+/// Geometry at `s < 1`: a 6000×4000 frame at Fit with lens, rotate 90, straighten 5° and `flip_h`,
+/// the GPU against the CPU preview (both sample the same level).
+#[test]
+fn s03_geometry_below_one_parity() {
+    let Some(gpu) = gpu() else {
+        return common::skip("gpu", "no adapter; geometry at s < 1");
+    };
+    let cpu = engine(false, false);
+    let mut lin = synth(6000, 4000);
+    lin.knots = Some(vec![1.0, 1.03, 1.1]);
+    let mut r = fit(1, (1600, 1000));
+    r.params = Params {
+        geometry: geo(|g| {
+            g.rotate = 90;
+            g.flip_h = true;
+            g.straighten = 5.0;
+        }),
+        ..params()
+    };
+    let (c, g) = (
+        cpu.open_linear(lin.clone()).unwrap(),
+        gpu.open_linear(lin).unwrap(),
+    );
+    let (fc, fg) = (cpu.render(c, &r).unwrap(), gpu.render(g, &r).unwrap());
+    assert!(
+        matches!(fg.backend, Backend::Gpu { .. }),
+        "{:?}",
+        fg.backend
+    );
+    assert!(fc.width.max(fc.height) <= 1600 && fc.width.max(fc.height) > 600);
+    let d = diff(&fc, &fg);
+    eprintln!(
+        "PARITY geometry s<1 ({}x{}): gpu vs cpu max {} mean {:.4}",
+        fc.width, fc.height, d.0, d.1
+    );
+    assert!(within(d), "max {} mean {:.4}", d.0, d.1);
+}
+
+/// Auto white balance (measured on the decode, applied in the gain step) on the chart: GPU
+/// against CPU for a preset and for both modes.
+#[test]
+fn s02_a34_auto_wb_parity() {
+    let Some(gpu) = gpu() else {
+        return common::skip("gpu", "no adapter; auto WB parity");
+    };
+    let cpu = engine(false, false);
+    let lin = chart();
+    let looks = rawflow_core::presets::load_all();
+    let look = &looks["true-natural"];
+    let mut bad = Vec::new();
+    for (name, mode) in [
+        ("assist", look::AutoWb::Assist),
+        ("full", look::AutoWb::Full),
+    ] {
+        let mut p =
+            rawflow_core::edit::resolve(&look.preset, &rawflow_core::edit::EditDoc::default());
+        p.auto_wb = mode;
+        let mut r = fit(1, (1600, 1000));
+        r.params = p;
+        r.look = Some(look.clone());
+        let (c, g) = (
+            cpu.open_linear(lin.clone()).unwrap(),
+            gpu.open_linear(lin.clone()).unwrap(),
+        );
+        let (fc, fg) = (cpu.render(c, &r).unwrap(), gpu.render(g, &r).unwrap());
+        // The mode must change the picture against "off".
+        r.params.auto_wb = look::AutoWb::Off;
+        r.request_id = 2;
+        let off = cpu.render(c, &r).unwrap();
+        let (d, dv) = (diff(&fc, &fg), diff(&fc, &off));
+        eprintln!(
+            "PARITY auto_wb {name}: gpu vs cpu max {} mean {:.4}; vs off max {}",
+            d.0, d.1, dv.0
+        );
+        // "assist" leaves this chart alone (its gains deviate more than 0.15); "full" must show.
+        if !within(d) || (name == "full" && dv.0 <= 3) {
+            bad.push(format!("{name}: {d:?} vs off {}", dv.0));
+        }
+    }
+    assert!(bad.is_empty(), "auto WB:\n{}", bad.join("\n"));
+}
+
+/// S02-A1: the CPU export of a PNG of the chart gives the same JPEG bytes with a GPU engine
+/// alive and drawing, and with none.
+#[test]
+fn s02_a1_export_bytes_with_and_without_adapter() {
+    let Some(gpu) = gpu() else {
+        return common::skip("gpu", "no adapter; S02-A1 needs a machine with one");
+    };
+    let dir = common::tmp_dir("a1");
+    let lin = chart();
+    // An 8-bit PNG of the chart, sRGB-encoded.
+    let png = dir.join("chart.png");
+    image::RgbImage::from_fn(lin.w as u32, lin.h as u32, |x, y| {
+        let p = lin.px[y as usize * lin.w + x as usize];
+        image::Rgb(p.map(|c| (render::srgb_encode(c.clamp(0.0, 1.0)) * 255.0 + 0.5) as u8))
+    })
+    .save(&png)
+    .unwrap();
+    let looks = rawflow_core::presets::load_all();
+    let look = &looks["true-natural"];
+    let doc = rawflow_core::edit::EditDoc::default();
+    let export = |name: &str| {
+        let out = dir.join(name);
+        render::render(&png, look, &doc, &out, None, 42).unwrap();
+        std::fs::read(out).unwrap()
+    };
+    // With an adapter: the GPU engine is alive and has drawn the same photo.
+    let id = gpu.open_linear(lin.clone()).unwrap();
+    let f = gpu.render(id, &fit(1, (1600, 1000))).unwrap();
+    assert!(matches!(f.backend, Backend::Gpu { .. }));
+    let with = export("with.jpg");
+    // With none: an engine that found no adapter (`RAWFLOW_NO_GPU`), and no GPU engine drawing.
+    drop(gpu);
+    let none = engine(true, true);
+    assert!(matches!(none.backend(), Backend::Cpu { .. }));
+    let without = export("without.jpg");
+    assert_eq!(with, without);
+    assert!(!with.is_empty());
+}
+
+/// S02-A35: the shader's `noise(seed, x, y)` equals the CPU's bit for bit for 10⁶ triples, and
+/// the grain cell index the shader reads equals `(x as f32 / size) as u32`.
+#[test]
+fn s02_a35_noise_and_grain_cells_bit_exact() {
+    let Some(gpu) = gpu() else {
+        return common::skip("gpu", "no adapter; S02-A35");
+    };
+    // 10⁶ triples: a 64-bit LCG for the seed and the cell, the edges of u32 forced in.
+    let mut s: u64 = 0x2545_F491_4F6C_DD1D;
+    let mut next = || {
+        s = s
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        s
+    };
+    let edge = [
+        0u32,
+        1,
+        2,
+        0xffff,
+        0x1_0000,
+        0x7fff_ffff,
+        0x8000_0000,
+        u32::MAX,
+    ];
+    let triples: Vec<[u32; 4]> = (0..1_000_000)
+        .map(|i| {
+            let (a, b) = (next(), next());
+            let mut t = [a as u32, (a >> 32) as u32, b as u32, (b >> 32) as u32];
+            if i < 512 {
+                t[2] = edge[i % 8];
+                t[3] = edge[i / 8 % 8];
+                t[0] = edge[i / 64 % 8];
+            }
+            t
+        })
+        .collect();
+    let got = gpu.gpu_probe_noise(&triples).expect("a GPU probe");
+    assert_eq!(got.len(), triples.len());
+    let bad = triples
+        .iter()
+        .zip(&got)
+        .filter(|(t, g)| {
+            let seed = t[0] as u64 | (t[1] as u64) << 32;
+            render::noise(seed, t[2], t[3]).to_bits() != **g
+        })
+        .count();
+    eprintln!("A35: {} of {} noise values differ", bad, triples.len());
+    assert_eq!(bad, 0);
+    for size in [1.0f32, 1.5, 2.7, 4.0] {
+        for n in [1600usize, 6000] {
+            let got = gpu.gpu_probe_cells(size, n).expect("a GPU probe");
+            let want: Vec<u32> = (0..n).map(|x| (x as f32 / size) as u32).collect();
+            assert_eq!(got, want, "size {size} width {n}");
+        }
+    }
 }
 
 #[test]

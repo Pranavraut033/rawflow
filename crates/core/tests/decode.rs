@@ -1,0 +1,655 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! S02 stage 1 (decode) and the non-RAW rules of §2 item 10. Test names start with the case id.
+//! Real RAW checks live in `samples.rs` (they need `RAWFLOW_SAMPLES`).
+
+mod common;
+
+use rawflow_core::edit;
+use rawflow_core::edit::{AutoWb, Basic, EditDoc, Normalize, Op, Optics, WbPreset};
+use rawflow_core::look::{Params, Preset};
+use rawflow_core::render::{self, Linear, Look, RenderError};
+use std::path::{Path, PathBuf};
+
+fn neutral() -> Look {
+    let preset: Preset = serde_json::from_str(
+        r#"{"schema":1,"id":"neutral","name":"Neutral","version":"1","attribution":{"authors":[{"name":"rawflow"}]}}"#,
+    )
+    .unwrap();
+    Look { preset, lut: None }
+}
+
+/// A document with `auto_wb = off` and one `basic` op.
+fn doc(f: impl FnOnce(&mut Basic)) -> EditDoc {
+    let mut b = Basic::default();
+    f(&mut b);
+    EditDoc {
+        normalize: Some(Normalize {
+            auto_wb: Some(AutoWb::Off),
+            ..Default::default()
+        }),
+        ops: vec![Op::Basic(b)],
+        ..Default::default()
+    }
+}
+
+fn dir(tag: &str) -> PathBuf {
+    common::tmp_dir(tag)
+}
+
+fn grey_png(d: &Path, v: u8) -> PathBuf {
+    let p = d.join("grey.png");
+    image::RgbImage::from_pixel(32, 32, image::Rgb([v; 3]))
+        .save(&p)
+        .unwrap();
+    p
+}
+
+fn srgb(c: f32) -> f32 {
+    render::srgb_encode(c.clamp(0.0, 1.0))
+}
+
+/// The golden chart (golden.rs) as an 8-bit sRGB image, red scaled by `red`.
+fn chart_rgb(red: f32) -> image::RgbImage {
+    const W: usize = 256;
+    const H: usize = 128;
+    let hsv = |h: f32, s: f32, v: f32| -> [f32; 3] {
+        let c = v * s;
+        let x = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
+        let (r, g, b) = match (h / 60.0) as u32 {
+            0 => (c, x, 0.0),
+            1 => (x, c, 0.0),
+            2 => (0.0, c, x),
+            3 => (0.0, x, c),
+            4 => (x, 0.0, c),
+            _ => (c, 0.0, x),
+        };
+        [r + v - c, g + v - c, b + v - c]
+    };
+    image::RgbImage::from_fn(W as u32, H as u32, |x, y| {
+        let (x, y) = (x as usize, y as usize);
+        let t = x as f32 / (W - 1) as f32;
+        let lin = match y {
+            0..=31 => [0.18 * (t * 10.0 - 6.0).exp2(); 3],
+            32..=63 => hsv((x / 16) as f32 * 22.5, 0.35, 0.3),
+            64..=95 => hsv((x / 16) as f32 * 22.5, 0.85, 0.3),
+            96..=111 => hsv(
+                20.0 + (x / 32) as f32 * 3.0,
+                0.3 + (x / 32) as f32 * 0.05,
+                0.12 + (x / 32) as f32 * 0.06,
+            ),
+            _ => hsv((x / 32) as f32 * 45.0, 0.2, 1.2 + t * 1.8),
+        };
+        let q = |c: f32| (srgb(c) * 255.0 + 0.5) as u8;
+        image::Rgb([q(lin[0] * red), q(lin[1]), q(lin[2])])
+    })
+}
+
+/// A JPEG of `img` with an EXIF APP1 segment holding only the orientation tag.
+fn jpeg_with_orientation(img: &image::RgbImage, orientation: Option<u8>) -> Vec<u8> {
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 95)
+        .encode_image(img)
+        .unwrap();
+    let Some(o) = orientation else { return jpeg };
+    let mut exif = b"Exif\0\0".to_vec();
+    exif.extend([b'M', b'M', 0, 42, 0, 0, 0, 8, 0, 1]);
+    exif.extend([0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, o, 0, 0, 0, 0, 0, 0]);
+    let mut out = jpeg.get(..2).unwrap().to_vec(); // SOI
+    out.extend([0xFF, 0xE1]);
+    out.extend(((exif.len() + 2) as u16).to_be_bytes());
+    out.extend(exif);
+    out.extend(jpeg.get(2..).unwrap());
+    out
+}
+
+fn px_of(l: &Linear) -> [f32; 3] {
+    l.px[0]
+}
+
+#[test]
+fn s02_a8_png_decode() {
+    let d = dir("a8");
+    let l = render::decode(&grey_png(&d, 118), render::WbPreset::AsShot).unwrap();
+    assert!(!l.raw && l.knots.is_none() && !l.has_matrix);
+    for c in px_of(&l) {
+        assert!((c - 0.18116).abs() < 1e-4, "{c}");
+    }
+    let p16 = d.join("w16.png");
+    image::ImageBuffer::<image::Rgb<u16>, Vec<u16>>::from_pixel(4, 4, image::Rgb([65535; 3]))
+        .save(&p16)
+        .unwrap();
+    let l = render::decode(&p16, render::WbPreset::AsShot).unwrap();
+    assert_eq!(px_of(&l), [1.0; 3]);
+    let pa = d.join("alpha0.png");
+    image::RgbaImage::from_pixel(4, 4, image::Rgba([255, 255, 255, 0]))
+        .save(&pa)
+        .unwrap();
+    let l = render::decode(&pa, render::WbPreset::AsShot).unwrap();
+    assert_eq!(px_of(&l), [0.0; 3]);
+}
+
+#[test]
+fn s02_a43_alpha_on_encoded_value() {
+    let d = dir("a43");
+    let p = d.join("a128.png");
+    image::RgbaImage::from_pixel(4, 4, image::Rgba([255, 255, 255, 128]))
+        .save(&p)
+        .unwrap();
+    let l = render::decode(&p, render::WbPreset::AsShot).unwrap();
+    for c in px_of(&l) {
+        assert!((c - 0.2159).abs() < 1e-4, "{c}");
+    }
+}
+
+#[test]
+fn s02_a9_a17_grey_png_exports_as_itself() {
+    let d = dir("a9");
+    let p = grey_png(&d, 118);
+    let q = |doc: &EditDoc| {
+        let (f, _) = render::frame(&p, &neutral(), doc, 1).unwrap();
+        render::quantize8(&f)
+    };
+    let img = q(&doc(|_| {}));
+    assert!(
+        img.pixels().all(|p| p.0 == [118; 3]),
+        "{:?}",
+        img.get_pixel(0, 0)
+    );
+    let img = q(&doc(|b| b.exposure_ev = Some(1.0)));
+    assert!(
+        img.pixels().all(|p| p.0 == [167; 3]),
+        "{:?}",
+        img.get_pixel(0, 0)
+    );
+}
+
+#[test]
+fn s02_a10_exif_orientation_of_a_jpeg() {
+    let d = dir("a10");
+    let img = image::RgbImage::from_fn(40, 24, |x, y| {
+        image::Rgb([(x * 6) as u8, (y * 10) as u8, 128])
+    });
+    let export = |name: &str, o: Option<u8>| {
+        let src = d.join(format!("{name}.jpg"));
+        std::fs::write(&src, jpeg_with_orientation(&img, o)).unwrap();
+        let out = d.join(format!("{name}-out.jpg"));
+        let look = neutral();
+        render::render(&src, &look, &doc(|_| {}), &out, None, 1).unwrap();
+        image::open(&out).unwrap().to_rgb8()
+    };
+    let plain = export("plain", None);
+    let six = export("six", Some(6));
+    let two = export("two", Some(2));
+    assert_eq!(plain.dimensions(), (40, 24));
+    assert_eq!(six.dimensions(), (24, 40));
+    assert_eq!(
+        two.dimensions(),
+        (40, 24),
+        "orientation 2 does not turn the picture"
+    );
+    // Rotated as v1's rotate90 (the two JPEG round trips differ by a little only).
+    let turned = image::imageops::rotate90(&plain);
+    let sum: u64 = turned
+        .as_raw()
+        .iter()
+        .zip(six.as_raw())
+        .map(|(a, b)| u64::from(a.abs_diff(*b)))
+        .sum();
+    let mean = sum as f64 / turned.as_raw().len() as f64;
+    assert!(mean < 3.0, "mean difference {mean}");
+}
+
+fn linear(raw: bool, knots: Option<Vec<f32>>, has_matrix: bool) -> Linear {
+    Linear {
+        px: vec![[0.18; 3]; 16 * 16],
+        w: 16,
+        h: 16,
+        orientation: 1,
+        raw,
+        knots,
+        has_matrix,
+    }
+}
+
+#[test]
+fn s02_a11_ignored_by_file_kind() {
+    let d = dir("a11");
+    let jpg = d.join("a.jpg");
+    std::fs::write(
+        &jpg,
+        jpeg_with_orientation(&image::RgbImage::new(16, 16), None),
+    )
+    .unwrap();
+    let (_, info) = render::frame(&jpg, &neutral(), &EditDoc::default(), 1).unwrap();
+    assert_eq!(
+        info.ignored,
+        [
+            "basic.wb_preset",
+            "normalize.exposure_target_ev",
+            "optics.distortion"
+        ]
+    );
+    let look = neutral();
+    let none = EditDoc::default();
+    let (_, info) = render::frame_from_linear(linear(true, None, true), &look, &none, 1);
+    assert_eq!(info.ignored, ["optics.distortion"]);
+    let (_, info) =
+        render::frame_from_linear(linear(true, Some(vec![0.0; 9]), true), &look, &none, 1);
+    assert!(info.ignored.is_empty(), "{:?}", info.ignored);
+    // A RAW without a colour matrix cannot honour `wb_preset`.
+    let (_, info) =
+        render::frame_from_linear(linear(true, Some(vec![0.0; 9]), false), &look, &none, 1);
+    assert_eq!(info.ignored, ["basic.wb_preset"]);
+}
+
+fn small_jpeg(d: &Path, red: f32) -> PathBuf {
+    let p = d.join(format!("chart-{red}.jpg"));
+    std::fs::write(&p, jpeg_with_orientation(&chart_rgb(red), None)).unwrap();
+    p
+}
+
+#[test]
+fn s02_a12_wb_preset_ignored_on_a_jpeg() {
+    let p = small_jpeg(&dir("a12"), 1.0);
+    let look = neutral();
+    let (a, _) =
+        render::frame(&p, &look, &doc(|b| b.wb_preset = Some(WbPreset::AsShot)), 1).unwrap();
+    let (b, info) = render::frame(
+        &p,
+        &look,
+        &doc(|b| b.wb_preset = Some(WbPreset::Tungsten)),
+        1,
+    )
+    .unwrap();
+    assert_eq!(a.px, b.px);
+    assert!(info.ignored.contains(&"basic.wb_preset"));
+}
+
+#[test]
+fn s02_a13_auto_wb_applies_to_a_jpeg() {
+    let p = small_jpeg(&dir("a13"), 1.2);
+    let look = neutral();
+    let with = |m: AutoWb| EditDoc {
+        normalize: Some(Normalize {
+            auto_wb: Some(m),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let (full, info) = render::frame(&p, &look, &with(AutoWb::Full), 1).unwrap();
+    let (off, _) = render::frame(&p, &look, &with(AutoWb::Off), 1).unwrap();
+    assert_ne!(full.px, off.px);
+    assert!(!info.ignored.contains(&"normalize.auto_wb"));
+}
+
+#[test]
+fn s02_a14_pick_temp_tint_apply_to_a_jpeg() {
+    let p = Params {
+        wb_pick: [2.0, 1.0],
+        ..Default::default()
+    };
+    let (one, two) = (
+        render::wb_multipliers(&Params::default()),
+        render::wb_multipliers(&p),
+    );
+    assert_eq!((two[0], two[1], two[2]), (one[0] * 2.0, one[1], one[2]));
+    let path = small_jpeg(&dir("a14"), 1.0);
+    let look = neutral();
+    let (base, _) = render::frame(&path, &look, &doc(|_| {}), 1).unwrap();
+    for set in [
+        (|b: &mut Basic| b.temp = Some(50.0)) as fn(&mut Basic),
+        |b| b.tint = Some(50.0),
+        |b| b.wb_pick = Some([2.0, 1.0]),
+    ] {
+        let (f, _) = render::frame(&path, &look, &doc(set), 1).unwrap();
+        assert_ne!(f.px, base.px);
+    }
+}
+
+#[test]
+fn s02_a15_a16_no_auto_exposure_and_no_target_on_a_jpeg() {
+    let d = dir("a15");
+    let p = d.join("dark.jpg");
+    let v = (srgb(0.045) * 255.0 + 0.5) as u8;
+    std::fs::write(
+        &p,
+        jpeg_with_orientation(
+            &image::RgbImage::from_pixel(64, 64, image::Rgb([v; 3])),
+            None,
+        ),
+    )
+    .unwrap();
+    let look = neutral();
+    let (_, info) = render::frame(&p, &look, &doc(|_| {}), 1).unwrap();
+    assert_eq!(info.auto_ev, 0.0);
+    let target = |ev: f64| EditDoc {
+        normalize: Some(Normalize {
+            exposure_target_ev: Some(ev),
+            auto_wb: Some(AutoWb::Off),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let (a, _) = render::frame(&p, &look, &target(0.0), 1).unwrap();
+    let (b, info) = render::frame(&p, &look, &target(1.0), 1).unwrap();
+    assert_eq!(a.px, b.px);
+    assert!(info.ignored.contains(&"normalize.exposure_target_ev"));
+}
+
+#[test]
+fn s02_a18_highlight_desaturation_is_raw_only() {
+    let v = [1.0, 0.8, 0.8];
+    let on = render::highlight_desat(v, true);
+    assert!(on.iter().all(|c| (c - 0.9).abs() < 1e-6), "{on:?}");
+    assert_eq!(render::highlight_desat(v, false), v);
+}
+
+#[test]
+fn s02_a19_distortion_is_ignored_without_knots() {
+    let p = small_jpeg(&dir("a19"), 1.0);
+    let look = neutral();
+    let with = |on: bool| EditDoc {
+        ops: vec![Op::Optics(Optics {
+            distortion: Some(on),
+        })],
+        ..Default::default()
+    };
+    let (a, info) = render::frame(&p, &look, &with(true), 1).unwrap();
+    let (b, _) = render::frame(&p, &look, &with(false), 1).unwrap();
+    assert_eq!(a.px, b.px);
+    assert!(info.ignored.contains(&"optics.distortion"));
+    let (a, info) = render::frame_from_linear(linear(true, None, true), &look, &with(true), 1);
+    let (b, _) = render::frame_from_linear(linear(true, None, true), &look, &with(false), 1);
+    assert_eq!(a.px, b.px);
+    assert!(info.ignored.contains(&"optics.distortion"));
+}
+
+#[test]
+fn s02_a22_wb_gains_are_v1_bit_for_bit() {
+    for temp in [-100.0f32, 0.0, 100.0] {
+        for tint in [-100.0f32, 0.0, 100.0] {
+            let p = Params {
+                temp,
+                tint,
+                ..Default::default()
+            };
+            let want = render::wb_gains(temp, tint);
+            let got = render::wb_multipliers(&p);
+            assert_eq!(
+                got.map(f32::to_bits),
+                want.map(f32::to_bits),
+                "{temp} {tint}"
+            );
+        }
+    }
+}
+
+#[test]
+fn s02_a36_bad_files_give_codes_and_change_nothing() {
+    let d = dir("a36");
+    let look = neutral();
+    let mut jpeg = jpeg_with_orientation(&chart_rgb(1.0), None);
+    // The `image` decoder fills in the missing part of a JPEG cut after its headers (measured: a cut
+    // at 50% or 90% still decodes); a cut inside the headers is the damage it reports.
+    jpeg.truncate(jpeg.len() / 10);
+    let cases = [
+        ("cut.jpg", jpeg, "E_DECODE_CORRUPT"),
+        (
+            "photo.heic",
+            b"\0\0\0\x18ftypheic\0\0\0\0mif1heic".to_vec(),
+            "E_DECODE_UNSUPPORTED",
+        ),
+    ];
+    for (name, bytes, code) in cases {
+        let src = d.join(name);
+        std::fs::write(&src, &bytes).unwrap();
+        let before = blake3::hash(&bytes);
+        let out = d.join("out.jpg");
+        std::fs::write(&out, b"previous export").unwrap();
+        let err = render::render(&src, &look, &EditDoc::default(), &out, None, 1).unwrap_err();
+        let e = &err;
+        assert_eq!(e.code(), code, "{name}: {e}");
+        assert_eq!(std::fs::read(&out).unwrap(), b"previous export");
+        assert!(!out.with_extension("jpg.tmp").exists());
+        assert_eq!(blake3::hash(&std::fs::read(&src).unwrap()), before);
+    }
+}
+
+#[test]
+fn s02_a37_cct_to_xy() {
+    let (x, y) = render::cct_to_xy(6500.0);
+    assert!(
+        (x - 0.313).abs() < 0.002 && (y - 0.324).abs() < 0.003,
+        "{x} {y}"
+    );
+}
+
+#[test]
+fn s02_a38_wb_preset_coeffs() {
+    assert_eq!(render::wb_preset_coeffs(None, 2850.0), None);
+    let m = [
+        [3.2404542, -1.5371385, -0.4985314],
+        [-0.969_266, 1.8760108, 0.041556],
+        [0.0556434, -0.2040259, 1.0572252],
+    ];
+    let c = render::wb_preset_coeffs(Some(&m), 6500.0).unwrap();
+    assert!(c.iter().all(|v| v.is_finite() && *v > 0.0), "{c:?}");
+    assert_eq!((c[1], c[3]), (1.0, 1.0));
+}
+
+#[test]
+fn s02_a39_develop_ignores_wb_preset() {
+    let one = |wb| {
+        let p = Params {
+            wb_preset: wb,
+            ..Default::default()
+        };
+        let mut px: Vec<[f32; 3]> = (0..64).map(|i| [i as f32 / 64.0, 0.3, 0.2]).collect();
+        render::quantize8(&render::develop(&mut px, 8, 8, 0.0, &p, None, 1, None, 1.0))
+    };
+    let a = one(render::WbPreset::AsShot);
+    assert_eq!(a, one(render::WbPreset::Tungsten));
+}
+
+#[test]
+fn s02_a42_panic_guard() {
+    let r: Result<(), RenderError> = render::guard(|| panic!("a decoder gave up"));
+    assert_eq!(r, Err(RenderError::DecodeUnsupported));
+    assert_eq!(render::guard(|| Ok(3)), Ok(3));
+}
+
+#[test]
+fn s02_a48_rawler_errors_map_to_codes() {
+    use rawler::RawlerError;
+    assert_eq!(
+        render::raw_err(RawlerError::DecoderFailed("x".into())).code(),
+        "E_DECODE_CORRUPT"
+    );
+    let unsupported = RawlerError::Unsupported {
+        what: "x".into(),
+        model: "m".into(),
+        make: "k".into(),
+        mode: "r".into(),
+    };
+    assert_eq!(render::raw_err(unsupported).code(), "E_DECODE_UNSUPPORTED");
+    // A file that cannot be opened is an I/O error, not a damaged file.
+    use std::os::unix::fs::PermissionsExt;
+    let d = dir("a48");
+    let p = d.join("locked.arw");
+    std::fs::write(&p, b"not a raw").unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::File::open(&p).is_ok() {
+        return; // running as root: the file is readable anyway
+    }
+    let e = render::decode(&p, render::WbPreset::AsShot).unwrap_err();
+    assert_eq!(e.code(), "E_RENDER_IO", "{e}");
+}
+
+#[test]
+fn s02_a36_jpeg_cut_anywhere_is_corrupt() {
+    let d = dir("a36cuts");
+    let jpeg = jpeg_with_orientation(&chart_rgb(1.0), None);
+    for cut in [
+        jpeg.len() / 10,
+        jpeg.len() / 2,
+        jpeg.len() * 9 / 10,
+        jpeg.len() - 20,
+    ] {
+        let p = d.join("cut.jpg");
+        std::fs::write(&p, jpeg.get(..cut).unwrap()).unwrap();
+        let e = render::decode(&p, render::WbPreset::AsShot).unwrap_err();
+        assert_eq!(
+            e.code(),
+            "E_DECODE_CORRUPT",
+            "cut at {cut} of {}",
+            jpeg.len()
+        );
+    }
+    let p = d.join("whole.jpg");
+    std::fs::write(&p, &jpeg).unwrap();
+    assert!(render::decode(&p, render::WbPreset::AsShot).is_ok());
+    // Camera JPEGs (Sony) are zero-padded after the EOI marker, by up to ~32 KB.
+    let mut padded = jpeg.clone();
+    padded.resize(jpeg.len() + 31_424, 0);
+    let p = d.join("padded.JPG");
+    std::fs::write(&p, &padded).unwrap();
+    assert!(render::decode(&p, render::WbPreset::AsShot).is_ok());
+}
+
+#[test]
+fn s02_a10_orientation_2_is_unchanged_and_6_turns() {
+    let d = dir("a10b");
+    let img = image::RgbImage::from_fn(40, 24, |x, y| {
+        image::Rgb([(x * 6) as u8, (y * 10) as u8, 128])
+    });
+    let export = |name: &str, o: Option<u8>| {
+        let src = d.join(format!("{name}.jpg"));
+        std::fs::write(&src, jpeg_with_orientation(&img, o)).unwrap();
+        let out = d.join(format!("{name}-out.jpg"));
+        render::render(&src, &neutral(), &doc(|_| {}), &out, None, 1).unwrap();
+        image::open(&out).unwrap().to_rgb8()
+    };
+    let (plain, two, six) = (
+        export("p", None),
+        export("t", Some(2)),
+        export("s", Some(6)),
+    );
+    assert!(
+        two.as_raw() == plain.as_raw(),
+        "orientation 2 changed pixels"
+    );
+    // The whole frame is `rotate90` of the unrotated export, up to the two JPEG round trips.
+    let turned = image::imageops::rotate90(&plain);
+    assert_eq!(six.dimensions(), turned.dimensions());
+    let max = turned
+        .as_raw()
+        .iter()
+        .zip(six.as_raw())
+        .map(|(a, b)| a.abs_diff(*b))
+        .max()
+        .unwrap();
+    println!("S02-A10 orientation 6 vs rotate90: max abs difference {max}");
+    assert!(max <= 6, "max difference {max} (measured 3)");
+}
+
+#[test]
+fn s02_a36_encoder_error_is_render_encode() {
+    let e = render::encode_jpeg(&image::RgbImage::new(0, 0)).unwrap_err();
+    assert_eq!(e, RenderError::Encode);
+    assert_eq!(e.code(), "E_RENDER_ENCODE");
+    // A size beyond 16 bit is an error, not a silently wrapped size.
+    let wide = render::encode_jpeg(&image::RgbImage::new(65536, 1)).unwrap_err();
+    assert_eq!(wide, RenderError::Encode);
+    let tall = render::encode_jpeg(&image::RgbImage::new(1, 65536)).unwrap_err();
+    assert_eq!(tall, RenderError::Encode);
+}
+
+/// W6: from `PIPELINE_VERSION` 4 the tables are on by default (nothing in this binary switches it).
+#[test]
+fn exact_math_is_off_by_default() {
+    assert!(!render::exact_math());
+}
+
+/// Stage 5 applies the flips (S02 A33): they are not listed as ignored, and `frame` mirrors the frame.
+#[test]
+fn flips_are_applied_by_stage_5_and_not_ignored() {
+    let look = neutral();
+    let two_by_one = || Linear {
+        px: vec![[0.1; 3], [0.5; 3]],
+        w: 2,
+        h: 1,
+        orientation: 1,
+        raw: false,
+        knots: None,
+        has_matrix: false,
+    };
+    let with = |h: bool, v: bool| EditDoc {
+        ops: vec![Op::Geometry(edit::Geometry {
+            flip_h: Some(h),
+            flip_v: Some(v),
+            ..Default::default()
+        })],
+        ..Default::default()
+    };
+    let (plain, _) = render::frame_from_linear(two_by_one(), &look, &with(false, false), 1);
+    let (flipped, info) = render::frame_from_linear(two_by_one(), &look, &with(true, true), 1);
+    assert!(
+        info.ignored.iter().all(|i| !i.starts_with("geometry.")),
+        "{:?}",
+        info.ignored
+    );
+    assert_eq!((flipped.w, flipped.h), (2, 1));
+    assert_eq!(flipped.px, [plain.px[1], plain.px[0]]);
+    assert_ne!(plain.px[0], plain.px[1]);
+    assert_eq!((info.width, info.height), (2, 1));
+}
+
+#[test]
+fn nonfinite_or_unordered_curves_are_the_identity() {
+    let ramp: Vec<f32> = (0..1024).map(|i| i as f32 / 1023.0).collect();
+    for pts in [
+        vec![[0.0, 0.0], [f32::NAN, 0.5], [1.0, 1.0]],
+        vec![[0.0, 0.0], [0.5, f32::INFINITY], [1.0, 1.0]],
+        vec![[0.0, 0.0], [0.5, 0.2], [0.5, 0.4], [1.0, 1.0]],
+        vec![[0.0, 0.0], [0.7, 0.2], [0.5, 0.4], [1.0, 1.0]],
+    ] {
+        assert_eq!(render::curve_table(&pts), ramp, "{pts:?}");
+    }
+}
+
+#[test]
+fn s02_a37_cct_hand_values() {
+    for (k, x, y) in [
+        (2850.0, 0.44752, 0.40764),
+        (3800.0, 0.38980, 0.38237),
+        (7500.0, 0.30036, 0.31031),
+    ] {
+        let (cx, cy) = render::cct_to_xy(k);
+        assert!(
+            (cx - x).abs() < 2e-5 && (cy - y).abs() < 2e-5,
+            "{k}: {cx} {cy}"
+        );
+    }
+}
+
+#[test]
+fn wb_pick_multiplier_by_hand() {
+    // Patch (0.2, 0.1, 0.8): G/R = 0.5, G/B = 0.125 clamps to 0.25.
+    let lin = Linear {
+        px: vec![[0.2, 0.1, 0.8]; 100],
+        w: 10,
+        h: 10,
+        orientation: 1,
+        raw: false,
+        knots: None,
+        has_matrix: false,
+    };
+    let [r, b] = render::pick_white(&lin, &Params::default(), 0.5, 0.5).unwrap();
+    assert!((r - 0.5).abs() < 1e-4 && (b - 0.25).abs() < 1e-4, "{r} {b}");
+    let m = render::wb_multipliers(&Params {
+        wb_pick: [r, b],
+        ..Default::default()
+    });
+    let g = render::wb_gains(0.0, 0.0);
+    assert!((m[0] - g[0] * 0.5).abs() < 1e-4 && (m[2] - g[2] * 0.25).abs() < 1e-4 && m[1] == g[1]);
+}

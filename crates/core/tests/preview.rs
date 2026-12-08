@@ -352,7 +352,7 @@ fn oriented_jpeg(o: u16) -> PathBuf {
     path
 }
 
-/// Mirrored EXIF orientations of JPEG/PNG/TIFF render upright (S02 §3.2).
+/// Mirrored EXIF orientations of JPEG/PNG/TIFF are left unchanged (S02 §3.2).
 #[test]
 fn s02_mirrored_orientations() {
     let e = Engine::new(false);
@@ -362,12 +362,11 @@ fn s02_mirrored_orientations() {
         let i = ((y * f.width + x) * 4) as usize;
         ((f.width, f.height), f.rgba[i] > f.rgba[i + 2])
     };
-    // 2: mirrored, so red is on the right.
-    assert_eq!(red_at(2, (28, 8)), ((32, 16), true));
-    assert_eq!(red_at(2, (4, 8)), ((32, 16), false));
-    // 5: transposed, so the left half (red) becomes the top.
-    assert_eq!(red_at(5, (8, 4)), ((16, 32), true));
-    assert_eq!(red_at(5, (8, 28)), ((16, 32), false));
+    // 2 and 5: no mirror and no turn, so red stays on the left of the 32×16 image.
+    for o in [2, 5] {
+        assert_eq!(red_at(o, (4, 8)), ((32, 16), true), "{o}");
+        assert_eq!(red_at(o, (28, 8)), ((32, 16), false), "{o}");
+    }
 }
 
 #[test]
@@ -441,10 +440,9 @@ fn s03_zero_size_straighten_strip() {
     let e = Engine::new(false);
     let id = e.open_linear(synth(20000, 100)).unwrap();
     let p = Params {
-        geometry: rawflow_core::look::Geometry {
-            rotate: None,
-            straighten: Some(10.0),
-            crop: None,
+        geometry: rawflow_core::geometry::Geometry {
+            straighten: 10.0,
+            ..Default::default()
         },
         ..Default::default()
     };
@@ -481,6 +479,8 @@ fn s03_a29_open_errors() {
     assert_eq!(code(&jpg), Some("E_DECODE_CORRUPT"));
     assert!(e.stats().held.is_empty());
     assert_eq!((blake(&heic), blake(&jpg)), (h0, j0));
+    // A failed decode counts too (S03 §3.2).
+    assert_eq!(e.stats().decodes, 2);
 }
 
 #[test]
@@ -533,7 +533,18 @@ fn s03_a39_frame_ms_session_kind() {
 #[test]
 fn s03_a40_no_subject_model() {
     if rawflow_core::subject::model_present() {
-        return common::skip("model", "S03-A40 assumes no subject model is installed");
+        // The model is installed (S02-A20 needs it): re-run this test alone in a child whose data
+        // dir is empty, so no model is found there. Env changes stay out of this process.
+        let empty = common::tmp_dir("a40-data");
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["s03_a40_no_subject_model", "--exact", "--test-threads=1"])
+            .env("RAWFLOW_DATA_DIR", &empty)
+            .output()
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&empty);
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && text.contains("1 passed"), "{text}");
+        return;
     }
     let e = Engine::new(false);
     let id = e.open_linear(chart()).unwrap();
@@ -634,6 +645,365 @@ fn s03_a42_doc_forms_match_params() {
         e.histogram_doc(s, &missing).unwrap_err().code(),
         "E_PRESET_MISSING"
     );
+}
+
+/// Frame of `wb` at `id`, exposure 0, with an increasing request id.
+fn wb_frame(
+    e: &Engine,
+    id: SessionId,
+    n: &mut u64,
+    wb: WbPreset,
+    ev: f32,
+) -> Result<rawflow_core::preview::Frame, PreviewError> {
+    *n += 1;
+    let p = Params {
+        wb_preset: wb,
+        exposure_ev: ev,
+        ..Default::default()
+    };
+    e.render(id, &req(*n, p, Zoom::Fit, (800, 600)))
+}
+
+/// S03-A8: `AsShot`, `Tungsten`, `Tungsten`, `Tungsten` + exposure leave `decodes = 2` for a RAW
+/// with a camera matrix; a non-RAW ignores `wb_preset` (S02 §2.10): `decodes` stays 1.
+fn check_wb_redecode(path: &Path, raw: bool) {
+    let e = Engine::new(false);
+    let id = e.open(path, WbPreset::AsShot).unwrap();
+    let mut n = 0;
+    wb_frame(&e, id, &mut n, WbPreset::AsShot, 0.0).unwrap();
+    assert_eq!(e.stats().decodes, 1, "as shot: the open's decode");
+    let after = if raw { 2 } else { 1 };
+    wb_frame(&e, id, &mut n, WbPreset::Tungsten, 0.0).unwrap();
+    assert_eq!(e.stats().decodes, after, "first Tungsten");
+    wb_frame(&e, id, &mut n, WbPreset::Tungsten, 0.0).unwrap();
+    wb_frame(&e, id, &mut n, WbPreset::Tungsten, 1.0).unwrap();
+    assert_eq!(
+        e.stats().decodes,
+        after,
+        "same preset, other exposure: no decode"
+    );
+}
+
+#[test]
+fn s03_a8_wb_preset_redecodes_once() {
+    check_wb_redecode(&tiff("a8", 64, 48), false);
+    let Some(arw) = first_arw() else {
+        return common::skip(
+            "samples",
+            "RAWFLOW_SAMPLES unset or absent; S03-A8 RAW half",
+        );
+    };
+    check_wb_redecode(&arw, true);
+}
+
+/// S03-A37: a failed re-decode is returned, counted once, remembered per preset; the old decode
+/// stays and renders as before.
+fn check_failed_redecode(path: &Path, keep: usize) {
+    let e = Engine::new(false);
+    let id = e.open(path, WbPreset::AsShot).unwrap();
+    let mut n = 0;
+    let before = wb_frame(&e, id, &mut n, WbPreset::AsShot, 0.0).unwrap();
+    // The file is replaced by a truncated copy after the open.
+    let bytes = std::fs::read(path).unwrap();
+    let cut = std::env::temp_dir().join(format!(
+        "rawflow-preview-{}-cut-{}",
+        std::process::id(),
+        path.file_name().unwrap().to_string_lossy()
+    ));
+    std::fs::write(&cut, &bytes[..keep.min(bytes.len())]).unwrap();
+    std::fs::rename(&cut, path).unwrap();
+    let err = wb_frame(&e, id, &mut n, WbPreset::Tungsten, 0.0).unwrap_err();
+    eprintln!("S03-A37: truncated {} → {}", path.display(), err.code());
+    assert!(
+        ["E_DECODE_CORRUPT", "E_DECODE_UNSUPPORTED"].contains(&err.code()),
+        "{err:?}"
+    );
+    assert_eq!(e.stats().decodes, 2, "the failed decode counts");
+    let again = wb_frame(&e, id, &mut n, WbPreset::Tungsten, 0.0).unwrap_err();
+    assert_eq!(again, err);
+    assert_eq!(e.stats().decodes, 2, "a failed preset is not retried");
+    let back = wb_frame(&e, id, &mut n, WbPreset::AsShot, 0.0).unwrap();
+    assert_eq!(back.rgba, before.rgba, "the old decode renders as before");
+    assert_eq!(e.stats().decodes, 2);
+}
+
+#[test]
+fn s03_a37_failed_wb_decode_is_remembered() {
+    // A non-RAW never re-decodes for `wb_preset`, so a replaced file is not even read again.
+    let path = tiff("a37", 64, 48);
+    let e = Engine::new(false);
+    let id = e.open(&path, WbPreset::AsShot).unwrap();
+    let mut n = 0;
+    let before = wb_frame(&e, id, &mut n, WbPreset::AsShot, 0.0).unwrap();
+    std::fs::write(&path, [0u8; 100]).unwrap();
+    let after = wb_frame(&e, id, &mut n, WbPreset::Tungsten, 0.0).unwrap();
+    assert_eq!(before.rgba, after.rgba);
+    assert_eq!(e.stats().decodes, 1);
+    let Some(arw) = first_arw() else {
+        return common::skip(
+            "samples",
+            "RAWFLOW_SAMPLES unset or absent; S03-A37 RAW half",
+        );
+    };
+    let dir = common::tmp_dir("a37");
+    let copy = dir.join("copy.ARW");
+    std::fs::copy(arw, &copy).unwrap();
+    check_failed_redecode(&copy, 4096);
+}
+
+/// The preview at rest (`s = 1`) of the file under `edits` on `Engine::new(prefer_gpu)` against
+/// `quantize8` of `render::frame` with the seed export uses: `(max, mean)` per channel value.
+fn preview_vs_frame(path: &Path, edits: &[(&str, &str)], prefer_gpu: bool) -> (u8, f64) {
+    use rawflow_core::{edit, render};
+    let looks = rawflow_core::presets::load_all();
+    let look = &looks["true-natural"];
+    let mut doc = edit::EditDoc::default();
+    for (k, v) in edits {
+        doc.set(k, v).unwrap();
+    }
+    let seed = render::grain_seed(&blake(path));
+    let (f, _) = render::frame(path, look, &doc, seed).unwrap();
+    let want = render::quantize8(&f);
+    let e = Engine::new(prefer_gpu);
+    let id = e.open(path, WbPreset::AsShot).unwrap();
+    let mut r = req(
+        1,
+        edit::resolve(&look.preset, &doc),
+        Zoom::Fit,
+        (1600, 1000),
+    );
+    r.look = Some(look.clone());
+    let got = e.render(id, &r).unwrap();
+    assert_eq!((got.width, got.height), want.dimensions());
+    if prefer_gpu {
+        assert!(
+            matches!(got.backend, Backend::Gpu { .. }),
+            "{:?}",
+            got.backend
+        );
+    }
+    let (mut max, mut sum, mut n) = (0u8, 0u64, 0u64);
+    for (a, b) in got
+        .rgba
+        .chunks_exact(4)
+        .flat_map(|p| p[..3].to_vec())
+        .zip(want.as_raw())
+    {
+        let d = a.abs_diff(*b);
+        max = max.max(d);
+        sum += d as u64;
+        n += 1;
+    }
+    (max, sum as f64 / n as f64)
+}
+
+/// Runs `preview_vs_frame` on the CPU path (exact) and, with an adapter, the GPU path.
+fn check_vs_frame(name: &str, path: &Path, edits: &[(&str, &str)]) {
+    let c = preview_vs_frame(path, edits, false);
+    eprintln!("PREVIEW-VS-FRAME {name} cpu: max {} mean {:.4}", c.0, c.1);
+    assert_eq!(c.0, 0, "{name}: CPU preview equals export");
+    // Built without the `gpu` feature there is no GPU half to run (S03-A2): not a skip.
+    if !cfg!(feature = "gpu") {
+        return;
+    }
+    if !matches!(Engine::new(true).backend(), Backend::Gpu { .. }) {
+        return common::skip("gpu", "no adapter; GPU half of the preview-vs-export case");
+    }
+    let g = preview_vs_frame(path, edits, true);
+    eprintln!("PREVIEW-VS-FRAME {name} gpu: max {} mean {:.4}", g.0, g.1);
+    assert!(
+        g.0 <= 2 && g.1 <= 0.25,
+        "{name}: gpu max {} mean {:.4}",
+        g.0,
+        g.1
+    );
+}
+
+/// S02 §2.10 (A15, A16, A18), S03 §2.14: a dark JPEG with a bright patch. A RAW's auto exposure
+/// would lift it, and a RAW's highlight desaturation would pale the patch; neither happens for a
+/// JPEG, in the preview as in the export, on both backends. `exposure_target_ev` is ignored.
+#[test]
+fn s03_non_raw_preview_equals_export() {
+    let dir = common::tmp_dir("nonraw");
+    let jpg = dir.join("dark.jpg");
+    image::RgbImage::from_fn(512, 384, |x, y| {
+        if (200..300).contains(&x) && (150..250).contains(&y) {
+            image::Rgb([255, 200, 190]) // bright and coloured: desaturation would change it
+        } else {
+            image::Rgb([
+                (10 + x / 16) as u8,
+                (14 + y / 24) as u8,
+                (20 + ((x ^ y) & 7)) as u8,
+            ])
+        }
+    })
+    .save(&jpg)
+    .unwrap();
+    check_vs_frame("dark jpeg", &jpg, &[]);
+    check_vs_frame(
+        "dark jpeg, target ev",
+        &jpg,
+        &[("normalize.exposure_target_ev", "1")],
+    );
+}
+
+/// The preview's grain seed is the export's (`render::grain_seed` of the file's BLAKE3): grain 50
+/// at rest equals `render::frame` with that seed, on both backends.
+#[test]
+fn s03_grain_seed_is_the_exports() {
+    let dir = common::tmp_dir("grainseed");
+    let png = dir.join("grey.png");
+    image::RgbImage::from_fn(256, 192, |x, y| {
+        image::Rgb([(60 + x / 2) as u8, (90 + y / 3) as u8, 128])
+    })
+    .save(&png)
+    .unwrap();
+    check_vs_frame("grain 50", &png, &[("grain.amount", "50")]);
+}
+
+/// A session without a file keeps its image whatever `wb_preset` says.
+#[test]
+fn s03_open_linear_ignores_wb_preset() {
+    let e = Engine::new(false);
+    let id = e.open_linear(chart()).unwrap();
+    let mut n = 0;
+    let a = wb_frame(&e, id, &mut n, WbPreset::AsShot, 0.0).unwrap();
+    let b = wb_frame(&e, id, &mut n, WbPreset::Tungsten, 0.0).unwrap();
+    assert_eq!(a.rgba, b.rgba);
+    assert_eq!(e.stats().decodes, 0);
+}
+
+/// `chart` with multiplicative noise and a grey line every 16 px (S02 §3.12 `detail_chart`).
+fn detail_chart() -> Linear {
+    let mut lin = chart();
+    let mut s: u32 = 1;
+    for (i, p) in lin.px.iter_mut().enumerate() {
+        s = s.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let n = ((s >> 8) as f32 / 16_777_216.0 - 0.5) * 0.1;
+        *p = p.map(|c| c * (1.0 + n));
+        if (i % lin.w).is_multiple_of(16) {
+            *p = [0.9; 3];
+        }
+    }
+    lin
+}
+
+/// S03-A27 at `s = 1` on the hard-edged chart (synthetic lens knots stand in for the RAW
+/// fixture with camera knots): the CPU preview of every geometry case equals `quantize8` of the
+/// export's float stage 5 (`geometry::apply` on `develop`), byte for byte (S02 §3.9, S03 §2.13);
+/// the GPU frame is within max 2/255 and mean 0.25/255 of it, or the GPU half is skipped.
+#[test]
+fn s03_a27_geometry_cpu_exact_gpu_within_tolerance() {
+    use rawflow_core::geometry::{self, Geometry};
+    let knots = vec![1.0f32, 1.04, 1.12];
+    let g = |f: fn(&mut Geometry)| {
+        let mut g = Geometry::default();
+        f(&mut g);
+        g
+    };
+    let cases: Vec<(&str, Geometry, bool, u16)> = vec![
+        ("rotate90", g(|g| g.rotate = 90), false, 1),
+        ("rotate270", g(|g| g.rotate = 270), false, 1),
+        ("orientation6", Geometry::default(), false, 6),
+        ("orientation3", Geometry::default(), false, 3),
+        ("flip_h", g(|g| g.flip_h = true), false, 1),
+        ("flip_v", g(|g| g.flip_v = true), false, 1),
+        ("straighten5", g(|g| g.straighten = 5.0), false, 1),
+        ("crop", g(|g| g.crop = [0.25, 0.25, 0.5, 0.5]), false, 1),
+        ("lens", Geometry::default(), true, 1),
+        (
+            "all five",
+            g(|g| {
+                g.rotate = 90;
+                g.flip_h = true;
+                g.straighten = 5.0;
+                g.crop = [0.1, 0.1, 0.8, 0.8];
+            }),
+            true,
+            1,
+        ),
+    ];
+    let e = Engine::new(false);
+    let gpu = Engine::new(true);
+    let on_gpu = matches!(gpu.backend(), Backend::Gpu { .. });
+    let neutral = {
+        let id = e.open_linear(detail_chart()).unwrap();
+        e.render(id, &fit(1, (1600, 1000))).unwrap()
+    };
+    for (name, geo, lens, orientation) in cases {
+        let mut lin = detail_chart();
+        lin.orientation = orientation;
+        lin.knots = lens.then(|| knots.clone());
+        let p = Params {
+            geometry: geo,
+            contrast: 20.0,
+            auto_wb: rawflow_core::look::AutoWb::Off,
+            ..Default::default()
+        };
+        let mut px = lin.px.clone();
+        let auto_ev = rawflow_core::render::auto_exposure_ev(&lin.px);
+        let f =
+            rawflow_core::render::develop(&mut px, lin.w, lin.h, auto_ev, &p, None, 0, None, 1.0);
+        let want = rawflow_core::render::quantize8(&geometry::apply(
+            f,
+            &p.geometry,
+            orientation,
+            lin.knots.as_deref(),
+        ));
+        let id = e.open_linear(lin.clone()).unwrap();
+        let r = req(1, p, Zoom::Fit, (1600, 1000));
+        let got = e.render(id, &r).unwrap();
+        if on_gpu {
+            let g = gpu.open_linear(lin).unwrap();
+            let fg = gpu.render(g, &r).unwrap();
+            assert!(matches!(fg.backend, Backend::Gpu { .. }), "{name}");
+            assert_eq!((fg.width, fg.height), want.dimensions(), "{name}");
+            let (mut max, mut sum, mut n) = (0u8, 0u64, 0u64);
+            for (a, b) in fg
+                .rgba
+                .chunks_exact(4)
+                .flat_map(|p| p[..3].to_vec())
+                .zip(want.as_raw())
+            {
+                let d = a.abs_diff(*b);
+                max = max.max(d);
+                sum += d as u64;
+                n += 1;
+            }
+            let mean = sum as f64 / n as f64;
+            eprintln!("PREVIEW-GPU {name}: max {max} mean {mean:.4} against the export");
+            assert!(max <= 2 && mean <= 0.25, "{name}: max {max} mean {mean:.4}");
+        }
+        assert_eq!((got.width, got.height), want.dimensions(), "{name}");
+        let max = got
+            .rgba
+            .chunks_exact(4)
+            .flat_map(|p| p[..3].to_vec())
+            .zip(want.as_raw())
+            .map(|(a, b)| a.abs_diff(*b))
+            .max()
+            .unwrap();
+        eprintln!("PREVIEW-CPU {name}: max {max} against the export's float stage 5");
+        assert_eq!(max, 0, "{name}");
+    }
+    // The flips show in the preview.
+    let flipped = {
+        let id = e.open_linear(detail_chart()).unwrap();
+        let mut p = Params::default();
+        p.geometry.flip_h = true;
+        e.render(id, &req(1, p, Zoom::Fit, (1600, 1000))).unwrap()
+    };
+    let (w, row) = (neutral.width as usize, neutral.width as usize * 4);
+    for y in [0usize, 40, 100] {
+        for x in [0usize, 7, 100, 255] {
+            let a = &neutral.rgba[y * row + x * 4..][..3];
+            let b = &flipped.rgba[y * row + (w - 1 - x) * 4..][..3];
+            assert_eq!(a, b, "flip_h mirrors ({x}, {y})");
+        }
+    }
+    if cfg!(feature = "gpu") && !on_gpu {
+        common::skip("gpu", "no adapter; S03-A27 GPU half");
+    }
 }
 
 fn pct(v: &mut [f32], p: usize) -> f32 {

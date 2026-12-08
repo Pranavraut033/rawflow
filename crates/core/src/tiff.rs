@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Just enough TIFF walking to read the few ARW tags rawler doesn't expose
 //! (Sony maker-note focus point and correction flag, SubIFD lens-correction knots).
+#![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 pub struct Tiff<'a> {
     b: &'a [u8],
@@ -18,7 +19,7 @@ impl<'a> Tiff<'a> {
     }
 
     pub fn u16(&self, o: usize) -> Option<u16> {
-        let x: [u8; 2] = self.b.get(o..o + 2)?.try_into().ok()?;
+        let x: [u8; 2] = self.b.get(o..o.checked_add(2)?)?.try_into().ok()?;
         Some(if self.le {
             u16::from_le_bytes(x)
         } else {
@@ -27,7 +28,7 @@ impl<'a> Tiff<'a> {
     }
 
     pub fn u32(&self, o: usize) -> Option<u32> {
-        let x: [u8; 4] = self.b.get(o..o + 4)?.try_into().ok()?;
+        let x: [u8; 4] = self.b.get(o..o.checked_add(4)?)?.try_into().ok()?;
         Some(if self.le {
             u32::from_le_bytes(x)
         } else {
@@ -70,7 +71,8 @@ impl<'a> Tiff<'a> {
         let Some(off) = self.u32(f) else {
             return Vec::new();
         };
-        (0..count as usize)
+        // ponytail: a hostile count would loop ~4e9 times; real files have a handful of SubIFDs.
+        (0..(count as usize).min(64))
             .filter_map(|i| self.u32(off as usize + 4 * i).map(|v| v as usize))
             .collect()
     }

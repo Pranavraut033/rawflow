@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Preview passes (S03 §2.12): S02 stages 2–4 with the formulas, order and skip rules of
-// render.rs `develop_region`. fs_scene: stages 2–3 per pixel. fs_blur_h / fs_blur_v: the
-// clarity box blur of luma. fs_display: stage 4 per pixel, written as rgba8unorm.
+// Preview passes (S03 §2.12): S02 stages 2–5 with the formulas, order and skip rules of
+// render.rs `develop_region`. fs_scene: stages 2–3 per pixel (nr, curve included). fs_blur_h /
+// fs_blur_v: the clarity box blur of luma. fs_display: stage 4 per pixel; fs_style, fs_sh_h,
+// fs_sh_v, fs_final: the same with sharpen between the vignette and the grain. fs_geo: stage 5,
+// one bilinear resample of the float frame through a map of source positions built from
+// `geometry::Mapper` (the same maths as the CPU), written as rgba8unorm.
 
 struct U {
     a: vec4<f32>,      // gain, subject EV, mono, hsl on
@@ -15,7 +18,12 @@ struct U {
     geo: vec4<f32>,    // origin x, origin y, full w, full h
     grain: vec4<f32>,  // amount
     dims: vec4<i32>,   // rectangle w, h, clarity radius (0 = off), LUT size
-    seed: vec4<u32>,   // seed low, seed high, has mask
+    seed: vec4<u32>,   // seed low, seed high, has mask, probe mode
+    nrl: vec4<f32>,    // nr luma half: amount, sigma d, sigma r, on
+    nrc: vec4<f32>,    // nr colour half: amount, sigma d, sigma r, on
+    ex: vec4<f32>,     // sharpen amount, masking threshold, half-width k, raw (desaturate)
+    kern: array<vec4<f32>, 5>, // sharpen taps, 2k+1 of them
+    cm: vec4<u32>,     // curve mask: bit set*4 + (luma, r, g, b)
 };
 
 @group(0) @binding(0) var<uniform> u: U;
@@ -24,6 +32,7 @@ struct U {
 @group(0) @binding(3) var lut: texture_3d<f32>;
 @group(0) @binding(4) var cells_x: texture_2d<u32>;
 @group(0) @binding(5) var cells_y: texture_2d<u32>;
+@group(0) @binding(6) var curves: texture_2d<f32>;
 
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
     let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
@@ -155,9 +164,80 @@ fn enc(c: f32) -> f32 {
     return 1.055 * pow(c, 1.0 / 2.4) - 0.055;
 }
 
+// The clamped, desaturated pixel `nr` and the gain step read (render.rs `clamp_desat`).
+fn src_px(p: vec2<i32>) -> vec3<f32> {
+    let v = max(ld(t0, p).rgb, vec3<f32>(0.0));
+    if (u.ex.w != 0.0) { return desaturate(v); }
+    return v;
+}
+
+// Bilateral window of render.rs `nr_denoise`: (Σw·Y, Σw·C1, Σw·C2, Σw), rows then columns.
+fn nr_window(p: vec2<i32>, hw: i32, sd: f32, sr: f32, key: f32) -> vec4<f32> {
+    var num = vec3<f32>(0.0);
+    var den = 0.0;
+    let two_sr2 = 2.0 * sr * sr;
+    let two_sd2 = 2.0 * sd * sd;
+    for (var dy = -hw; dy <= hw; dy++) {
+        for (var dx = -hw; dx <= hw; dx++) {
+            let v = src_px(p + vec2<i32>(dx, dy));
+            let yq = luma(v);
+            let d = sqrt(max(yq, 0.0)) - key;
+            let wt = exp(-f32(dx * dx + dy * dy) / two_sd2) * exp(-(d * d) / two_sr2);
+            num += wt * vec3<f32>(yq, v.r - yq, v.b - yq);
+            den += wt;
+        }
+    }
+    return vec4<f32>(num, den);
+}
+
+fn nr(p: vec2<i32>, v: vec3<f32>) -> vec3<f32> {
+    let y0 = luma(v);
+    let key = sqrt(max(y0, 0.0));
+    var y_new = y0;
+    var c1 = v.r - y0;
+    var c2 = v.b - y0;
+    if (u.nrl.w != 0.0) {
+        let w = nr_window(p, 2, u.nrl.y, u.nrl.z, key);
+        y_new = y0 + u.nrl.x * (w.x / w.w - y0);
+    }
+    if (u.nrc.w != 0.0) {
+        let w = nr_window(p, 3, u.nrc.y, u.nrc.z, key);
+        c1 = c1 + u.nrc.x * (w.y / w.w - c1);
+        c2 = c2 + u.nrc.x * (w.z / w.w - c2);
+    }
+    let r = y_new + c1;
+    let b = y_new + c2;
+    return vec3<f32>(r, (y_new - 0.2126 * r - 0.0722 * b) / 0.7152, b);
+}
+
+// ---------- curve (S02 §3.7): 1024-entry tables, row set*4 + (luma, r, g, b) ----------
+
+fn cv(row: i32, x: f32) -> f32 {
+    let s = clamp(x, 0.0, 1.0) * 1023.0;
+    let i = i32(s);
+    let a = textureLoad(curves, vec2<i32>(i, row), 0).r;
+    let b = textureLoad(curves, vec2<i32>(min(i + 1, 1023), row), 0).r;
+    return a + (b - a) * (s - f32(i));
+}
+fn curve_set(which: i32, v0: vec3<f32>) -> vec3<f32> {
+    var v = v0;
+    let base = which * 4;
+    let m = u.cm.x >> u32(base);
+    if ((m & 1u) != 0u) {
+        let y = luma(v);
+        let d = cv(base, y) - y;
+        v = clamp(v + vec3<f32>(d), vec3<f32>(0.0), vec3<f32>(1.0));
+    }
+    if ((m & 2u) != 0u) { v.r = cv(base + 1, v.r); }
+    if ((m & 4u) != 0u) { v.g = cv(base + 2, v.g); }
+    if ((m & 8u) != 0u) { v.b = cv(base + 3, v.b); }
+    return v;
+}
+
 @fragment fn fs_scene(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let p = vec2<i32>(pos.xy);
-    var v = desaturate(max(ld(t0, p).rgb, vec3<f32>(0.0)));
+    var v = src_px(p);
+    if (u.nrl.w != 0.0 || u.nrc.w != 0.0) { v = nr(p, v); }
     var lift = 0.0;
     if (u.seed.z != 0u) {
         lift = u.a.y * mask_sample((u.geo.x + f32(p.x)) / u.geo.z, (u.geo.y + f32(p.y)) / u.geo.w);
@@ -176,7 +256,12 @@ fn enc(c: f32) -> f32 {
         v = v + (m - v) * u.a.z;
     }
     let s = sigmoid_rgb(v);
-    return vec4<f32>(enc(s.r), enc(s.g), enc(s.b), 1.0);
+    var e = vec3<f32>(enc(s.r), enc(s.g), enc(s.b));
+    if (u.cm.x != 0u) {
+        e = curve_set(0, e);
+        e = curve_set(1, e);
+    }
+    return vec4<f32>(e, 1.0);
 }
 
 // ---------- stage 4: display-encoded ----------
@@ -246,16 +331,38 @@ fn mul64(a: vec2<u32>, b: vec2<u32>) -> vec2<u32> {
 fn xor_shr(z: vec2<u32>, s: u32) -> vec2<u32> {
     return z ^ vec2<u32>((z.x >> s) | (z.y << (32u - s)), z.y >> s);
 }
-fn noise(x: u32, y: u32) -> f32 {
-    var z = u.seed.xy ^ mul64(vec2<u32>(y, x), vec2<u32>(0x7F4A7C15u, 0x9E3779B9u));
+fn noise_with(seed: vec2<u32>, x: u32, y: u32) -> f32 {
+    var z = seed ^ mul64(vec2<u32>(y, x), vec2<u32>(0x7F4A7C15u, 0x9E3779B9u));
     z = mul64(xor_shr(z, 30u), vec2<u32>(0x1CE4E5B9u, 0xBF58476Du));
     z = mul64(xor_shr(z, 27u), vec2<u32>(0x133111EBu, 0x94D049BBu));
     z = xor_shr(z, 31u);
     return f32(z.y >> 8u) / 8388608.0 - 1.0;
 }
+fn noise(x: u32, y: u32) -> f32 { return noise_with(u.seed.xy, x, y); }
 
-@fragment fn fs_display(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
-    let p = vec2<i32>(pos.xy);
+// Grain at rectangle pixel `p`; the cell indices come from the CPU (S02 §3.11).
+fn grain(p: vec2<i32>, v: vec3<f32>) -> vec3<f32> {
+    if (u.grain.x > 0.0) {
+        let cx = textureLoad(cells_x, vec2<i32>(p.x, 0), 0).r;
+        let cy = textureLoad(cells_y, vec2<i32>(p.y, 0), 0).r;
+        let l = clamp(luma(v), 0.0, 1.0);
+        return v + noise(cx, cy) * (u.grain.x / 100.0 * 0.08 * 4.0 * l * (1.0 - l));
+    }
+    return v;
+}
+
+// Test probe (S02-A35): `seed.w` 1 = noise of the (seed low, seed high, x, y) texels of
+// `cells_x`, 0 = the first component of each texel, both as raw u32 bits.
+@fragment fn fs_probe(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<u32> {
+    let t = textureLoad(cells_x, vec2<i32>(pos.xy), 0);
+    if (u.seed.w == 1u) {
+        return vec4<u32>(bitcast<u32>(noise_with(t.xy, t.z, t.w)), 0u, 0u, 0u);
+    }
+    return vec4<u32>(t.x, 0u, 0u, 0u);
+}
+
+// Stage 4 up to the vignette (clarity, LUT, split tone, fade, vignette).
+fn style(p: vec2<i32>) -> vec3<f32> {
     var v = ld(t0, p).rgb;
     if (u.dims.z > 0) {
         let l = luma(v);
@@ -282,11 +389,67 @@ fn noise(x: u32, y: u32) -> f32 {
         let r2 = (dx * dx + dy * dy) / (cx * cx + cy * cy);
         v = v * max(1.0 + u.disp.w / 100.0 * 0.6 * r2 * sqrt(r2), 0.0);
     }
-    if (u.grain.x > 0.0) {
-        let cx = textureLoad(cells_x, vec2<i32>(p.x, 0), 0).r;
-        let cy = textureLoad(cells_y, vec2<i32>(p.y, 0), 0).r;
-        let l = clamp(luma(v), 0.0, 1.0);
-        v = v + noise(cx, cy) * (u.grain.x / 100.0 * 0.08 * 4.0 * l * (1.0 - l));
-    }
-    return vec4<f32>(v, 1.0);
+    return v;
+}
+
+// Without sharpen: stage 4 whole, grain included.
+@fragment fn fs_display(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let p = vec2<i32>(pos.xy);
+    return vec4<f32>(grain(p, style(p)), 1.0);
+}
+
+// With sharpen: the styled frame, then the blur of its luma, then `fs_final`.
+@fragment fn fs_style(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    return vec4<f32>(style(vec2<i32>(pos.xy)), 1.0);
+}
+
+fn tap(i: i32) -> f32 { return u.kern[i / 4][i % 4]; }
+
+@fragment fn fs_sh_h(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let p = vec2<i32>(pos.xy);
+    let k = i32(u.ex.z);
+    var s = 0.0;
+    for (var j = 0; j <= 2 * k; j++) { s += tap(j) * luma(ld(t0, p + vec2<i32>(j - k, 0)).rgb); }
+    return vec4<f32>(s, 0.0, 0.0, 1.0);
+}
+
+@fragment fn fs_sh_v(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let p = vec2<i32>(pos.xy);
+    let k = i32(u.ex.z);
+    var s = 0.0;
+    for (var j = 0; j <= 2 * k; j++) { s += tap(j) * ld(t0, p + vec2<i32>(0, j - k)).r; }
+    return vec4<f32>(s, 0.0, 0.0, 1.0);
+}
+
+fn smooth_step(a: f32, b: f32, x: f32) -> f32 {
+    let t = clamp((x - a) / (b - a), 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+// t0 = the styled frame, t1 = the blurred luma: unsharp mask (S02 §3.8), then grain.
+@fragment fn fs_final(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let p = vec2<i32>(pos.xy);
+    let v = ld(t0, p).rgb;
+    let d = luma(v) - ld(t1, p).r;
+    var m = 1.0;
+    if (u.ex.y > 0.0) { m = smooth_step(u.ex.y, 2.0 * u.ex.y, abs(d)); }
+    let add = 1.5 * u.ex.x * m * d;
+    let s = clamp(v + vec3<f32>(add), vec3<f32>(0.0), vec3<f32>(1.0));
+    return vec4<f32>(grain(p, s), 1.0);
+}
+
+// ---------- stage 5: one bilinear resample (geometry.rs `bilinear`) ----------
+
+// t0 = the float frame of the rectangle, t1 = source position of each output pixel in level
+// coordinates (`geometry::Mapper`), `geo.xy` = the rectangle's origin.
+@fragment fn fs_geo(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let p = vec2<i32>(pos.xy);
+    let m = textureLoad(t1, p, 0).rg - u.geo.xy;
+    let f0 = floor(m);
+    let f = m - f0;
+    let lim = vec2<f32>(f32(u.dims.x), f32(u.dims.y));
+    let i0 = vec2<i32>(clamp(f0, vec2<f32>(-1.0), lim));
+    let top = ld(t0, i0).rgb * (1.0 - f.x) + ld(t0, i0 + vec2<i32>(1, 0)).rgb * f.x;
+    let bot = ld(t0, i0 + vec2<i32>(0, 1)).rgb * (1.0 - f.x) + ld(t0, i0 + vec2<i32>(1, 1)).rgb * f.x;
+    return vec4<f32>(top * (1.0 - f.y) + bot * f.y, 1.0);
 }

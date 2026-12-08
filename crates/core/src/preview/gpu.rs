@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! wgpu path of the preview (S03 §2.12): S02 stages 2–4 as four fragment passes over the
-//! uploaded rectangle (`rgba16float`), written as `rgba8unorm` and read back. Device setup,
-//! formats and readback follow spike K1 (`spikes/src/bin/k1.rs`).
+//! wgpu path of the preview (S03 §2.12): S02 stages 2–5 as fragment passes over the uploaded
+//! rectangle (`rgba16float`): scene (with `nr` and `curve`), the clarity blur when on, stage 4,
+//! the sharpen passes when on, and the stage-5 resample when the geometry moves pixels; written
+//! as `rgba8unorm` and read back. A neutral op adds no pass (S02 §2.3). Device setup, formats and
+//! readback follow spike K1 (`spikes/src/bin/k1.rs`).
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use crate::look::Params;
+use crate::look::{Curves, Params};
 use crate::lut::Lut;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -14,6 +16,8 @@ const HALF: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const OUT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// Uploaded rectangles kept (the main view and the histogram or hover render).
 const SLOTS: usize = 2;
+/// Stage-5 maps kept: the main view, the histogram and the hover render.
+const MAPS: usize = 3;
 
 /// Device lost, or a shader, pipeline or validation failure (S03 §2.4).
 pub(super) struct GpuLost;
@@ -37,6 +41,11 @@ pub(super) struct Uni {
     grain: [f32; 4],
     dims: [i32; 4],
     seed: [u32; 4],
+    nrl: [f32; 4],
+    nrc: [f32; 4],
+    ex: [f32; 4],
+    kern: [[f32; 4]; 5],
+    cm: [u32; 4],
 }
 
 pub(super) struct UniIn<'a> {
@@ -50,16 +59,78 @@ pub(super) struct UniIn<'a> {
     pub clarity_r: usize,
     pub lut: Option<&'a Lut>,
     pub seed: u64,
+    /// `rendered_width / full_width` (S02 §2.6): scales the `nr` windows and the sharpen sigma.
+    pub scale: f32,
+    pub curves: Option<&'a CurveTex>,
+    /// A RAW decode: highlight desaturation runs; a JPEG, PNG or TIFF skips it (S02 §2.10).
+    pub raw: bool,
+}
+
+/// The `curve` tables of the preset's then the photo's curves (S02 §3.7): rows `set·4 + (luma,
+/// r, g, b)` of 1024 entries, built by `render::curve_table`; identity channels stay 0 and unset
+/// in `mask`.
+pub(super) struct CurveTex {
+    data: Vec<f32>,
+    mask: u32,
+}
+
+use crate::render::CURVE_N;
+
+impl CurveTex {
+    /// `None` when every channel of both curve sets is the identity (no work, S02 §2.3).
+    pub(super) fn new(preset: &Curves, photo: &Curves) -> Option<CurveTex> {
+        let mut data = vec![0f32; CURVE_N * 8];
+        let mut mask = 0u32;
+        let sets = [preset, photo];
+        for (si, set) in sets.into_iter().enumerate() {
+            for (ci, points) in [&set.luma, &set.r, &set.g, &set.b].into_iter().enumerate() {
+                // The CPU's own identity rule and table (render.rs `curve_channel`).
+                let Some(table) = crate::render::curve_channel(points) else {
+                    continue;
+                };
+                let row = si * 4 + ci;
+                mask |= 1 << row;
+                if let Some(dst) = data.get_mut(row * CURVE_N..(row + 1) * CURVE_N) {
+                    for (d, t) in dst.iter_mut().zip(&table) {
+                        *d = *t;
+                    }
+                }
+            }
+        }
+        (mask != 0).then_some(CurveTex { data, mask })
+    }
 }
 
 impl Uni {
     /// The per-render constants, computed on the CPU exactly as `render::develop_region` does.
     pub(super) fn new(i: &UniIn) -> Uni {
         let p = i.p;
-        let wb = crate::render::wb_gains(p.temp, p.tint);
-        let auto = p.wb_auto.unwrap_or([1.0; 3]);
-        let wb = [wb[0] * auto[0], wb[1] * auto[1], wb[2] * auto[2]];
+        let wb = crate::render::wb_multipliers(p);
         let sig = crate::render::Sigmoid::new(p.contrast, p.skew);
+        // `detail.nr` halves from the CPU's own `nr_halves` (skipped ones are `None`).
+        let nr_half = |h: Option<crate::render::NrHalf>| {
+            h.map_or([0.0; 4], |h| [h.amount, h.sigma_d, h.sigma_r, 1.0])
+        };
+        let [nl, nc] = crate::render::nr_halves(p.nr_luma, p.nr_color, i.scale).map(nr_half);
+        // `detail.sharpen` (render.rs `sharpen_plan`).
+        let mut ex = [0f32; 4];
+        let mut kern = [[0f32; 4]; 5];
+        let amount = p.sharpen_amount.clamp(0.0, 100.0);
+        if amount > 0.0 {
+            if let Some(taps) = crate::render::sharpen_kernel(p.sharpen_radius, i.scale) {
+                ex = [
+                    amount / 100.0,
+                    0.08 * p.sharpen_masking.clamp(0.0, 100.0) / 100.0,
+                    (taps.len() / 2) as f32,
+                    0.0,
+                ];
+                for (k, t) in taps.into_iter().enumerate() {
+                    if let Some(c) = kern.get_mut(k / 4).and_then(|v| v.get_mut(k % 4)) {
+                        *c = t;
+                    }
+                }
+            }
+        }
         let hsl_on = p.hsl.iter().any(|a| a.iter().any(|&v| v != 0.0));
         let split = crate::render::split_colours(&p.split);
         let (sh, hi, bal) = split.unwrap_or(([0.0; 3], [0.0; 3], 0.0));
@@ -109,11 +180,25 @@ impl Uni {
                 u32::from(i.subject_ev.is_some()),
                 0,
             ],
+            nrl: nl,
+            nrc: nc,
+            ex: [ex[0], ex[1], ex[2], if i.raw { 1.0 } else { 0.0 }],
+            kern,
+            cm: [i.curves.map_or(0, |c| c.mask), 0, 0, 0],
         }
     }
 }
 
-/// One uploaded rectangle with its intermediates and readback buffer.
+/// The `rgba8unorm` target and readback buffer of a frame size.
+struct Out {
+    w: u32,
+    h: u32,
+    tex: wgpu::Texture,
+    view: wgpu::TextureView,
+    rb: wgpu::Buffer,
+}
+
+/// One uploaded rectangle with its intermediates; the output is made at the frame size.
 struct Slot {
     key: Key,
     w: u32,
@@ -122,10 +207,11 @@ struct Slot {
     a: wgpu::TextureView,
     b: wgpu::TextureView,
     c: wgpu::TextureView,
-    out: wgpu::Texture,
-    out_view: wgpu::TextureView,
-    rb: wgpu::Buffer,
+    out: Option<Out>,
 }
+
+/// Identity of a stage-5 source-position map (decode, level, frame, geometry).
+pub(super) type GeoKey = Vec<u64>;
 
 pub(super) struct Gpu {
     name: String,
@@ -135,7 +221,17 @@ pub(super) struct Gpu {
     scene: wgpu::RenderPipeline,
     blur_h: wgpu::RenderPipeline,
     blur_v: wgpu::RenderPipeline,
-    display: wgpu::RenderPipeline,
+    /// Stage 4 whole, to `rgba8unorm` (no geometry pass) or to float (geometry pass).
+    display_o: wgpu::RenderPipeline,
+    display_h: wgpu::RenderPipeline,
+    /// Stage 4 up to the vignette, then the sharpen passes; `final_*` as `display_*`.
+    style: wgpu::RenderPipeline,
+    sh_h: wgpu::RenderPipeline,
+    sh_v: wgpu::RenderPipeline,
+    final_o: wgpu::RenderPipeline,
+    final_h: wgpu::RenderPipeline,
+    geo: wgpu::RenderPipeline,
+    probe: wgpu::RenderPipeline,
     ubuf: wgpu::Buffer,
     /// 1×1 stand-ins for unused bindings.
     dummy_f: wgpu::TextureView,
@@ -147,10 +243,17 @@ pub(super) struct Gpu {
     lut: Option<(String, wgpu::TextureView)>,
     /// The last subject mask, by decode generation (one mask per decode).
     mask: Option<(u64, wgpu::TextureView)>,
+    /// The last curve tables, by their content.
+    curves: Option<(Vec<f32>, wgpu::TextureView)>,
+    /// The source-position maps (`Rg32Float`, frame size) by identity, least recently used first,
+    /// at most `MAPS`.
+    maps: Vec<(GeoKey, u32, u32, wgpu::TextureView)>,
+    /// Passes the last `draw` ran (test stat: a neutral op adds none, S02 §2.3).
+    last_passes: usize,
 }
 
-fn bpr(w: u32) -> u32 {
-    (w * 4).div_ceil(256) * 256
+fn bpr(w: u32, bytes: u32) -> u32 {
+    (w * bytes).div_ceil(256) * 256
 }
 
 /// f32 → IEEE half, round to nearest even (no `half` crate in core).
@@ -230,6 +333,7 @@ impl Gpu {
                 entry(3, tex(float, wgpu::TextureViewDimension::D3)),
                 entry(4, tex(wgpu::TextureSampleType::Uint, d2)),
                 entry(5, tex(wgpu::TextureSampleType::Uint, d2)),
+                entry(6, tex(float, d2)),
             ],
         });
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -264,11 +368,21 @@ impl Gpu {
                 cache: None,
             })
         };
-        let (scene, blur_h, blur_v, display) = (
+        let (scene, blur_h, blur_v) = (
             pipe("fs_scene", HALF),
             pipe("fs_blur_h", HALF),
             pipe("fs_blur_v", HALF),
-            pipe("fs_display", OUT),
+        );
+        let (display_o, display_h) = (pipe("fs_display", OUT), pipe("fs_display", HALF));
+        let (style, sh_h, sh_v) = (
+            pipe("fs_style", HALF),
+            pipe("fs_sh_h", HALF),
+            pipe("fs_sh_v", HALF),
+        );
+        let (final_o, final_h) = (pipe("fs_final", OUT), pipe("fs_final", HALF));
+        let (geo, probe) = (
+            pipe("fs_geo", OUT),
+            pipe("fs_probe", wgpu::TextureFormat::R32Uint),
         );
         let ubuf = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
@@ -309,12 +423,23 @@ impl Gpu {
             scene,
             blur_h,
             blur_v,
-            display,
+            display_o,
+            display_h,
+            style,
+            sh_h,
+            sh_v,
+            final_o,
+            final_h,
+            geo,
+            probe,
             ubuf,
             failed,
             slots: Vec::new(),
             lut: None,
             mask: None,
+            curves: None,
+            maps: Vec::new(),
+            last_passes: 0,
         };
         // A shader or pipeline failure shows up here, through the error handler.
         g.device
@@ -375,10 +500,6 @@ impl Gpu {
         };
         let rt = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT;
         let view = |t: wgpu::Texture| t.create_view(&Default::default());
-        let out = target(
-            OUT,
-            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-        );
         let slot = Slot {
             key,
             w,
@@ -387,14 +508,7 @@ impl Gpu {
             a: view(target(HALF, rt)),
             b: view(target(HALF, rt)),
             c: view(target(HALF, rt)),
-            out_view: out.create_view(&Default::default()),
-            out,
-            rb: self.device.create_buffer(&wgpu::BufferDescriptor {
-                label: None,
-                size: (bpr(w) * h) as u64,
-                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }),
+            out: None,
         };
         if self.slots.len() >= SLOTS {
             self.slots.remove(0);
@@ -408,18 +522,55 @@ impl Gpu {
         if self.mask.as_ref().is_some_and(|m| m.0 == gen) {
             self.mask = None;
         }
+        self.maps.retain(|m| m.0.first() != Some(&gen));
     }
 
-    /// Run the passes on the uploaded `key` and read the RGBA8 result back. `lut` and `mask`
-    /// carry their identity; the textures are baked again only when it changes.
-    pub(super) fn draw(
-        &mut self,
-        key: &Key,
-        u: &Uni,
-        lut: Option<(&str, &Lut)>,
-        mask: Option<(u64, &[f32])>,
-        cells: Option<(&[u32], &[u32])>,
-    ) -> Result<Vec<u8>, GpuLost> {
+    /// Is the source-position map `key` uploaded? Marks it most recently used.
+    pub(super) fn has_map(&mut self, key: &GeoKey) -> bool {
+        let Some(i) = self.maps.iter().position(|m| &m.0 == key) else {
+            return false;
+        };
+        let m = self.maps.remove(i);
+        self.maps.push(m);
+        true
+    }
+
+    /// Upload the stage-5 map: for each pixel of the `w × h` frame, its source position in level
+    /// coordinates (`geometry::Mapper`, the CPU's own maths).
+    pub(super) fn set_map(&mut self, key: GeoKey, (w, h): (usize, usize), map: &[[f32; 2]]) {
+        let t = texture(
+            &self.device,
+            &self.queue,
+            (w as u32, h as u32, 1),
+            wgpu::TextureFormat::Rg32Float,
+            bytemuck::cast_slice(map),
+            8,
+        );
+        if self.maps.len() >= MAPS {
+            self.maps.remove(0);
+        }
+        self.maps.push((key, w as u32, h as u32, t));
+    }
+
+    /// Run the passes on the uploaded rectangle and read the RGBA8 result back (the frame size
+    /// with a map, else the rectangle's). `lut`, `mask`, `curves` and the map carry their identity;
+    /// the textures are baked again only when it changes.
+    pub(super) fn draw(&mut self, a: &Draw) -> Result<Vec<u8>, GpuLost> {
+        let (key, u, lut, mask, cells) = (a.key, a.u, a.lut, a.mask, a.cells);
+        if let Some(c) = a.curves {
+            if self.curves.as_ref().is_none_or(|k| k.0 != c.data) {
+                let data: Vec<u8> = c.data.iter().flat_map(|v| v.to_le_bytes()).collect();
+                let t = texture(
+                    &self.device,
+                    &self.queue,
+                    (CURVE_N as u32, 8, 1),
+                    wgpu::TextureFormat::R32Float,
+                    &data,
+                    4,
+                );
+                self.curves = Some((c.data.clone(), t));
+            }
+        }
         if let Some((id, l)) = lut {
             if self.lut.as_ref().is_none_or(|c| c.0 != id) {
                 // ponytail: the table is baked by `Lut::apply` on the grid over 0..1 (the fields
@@ -464,12 +615,31 @@ impl Gpu {
                 self.mask = Some((gen, t));
             }
         }
-        let Some(s) = self.slots.iter().find(|s| &s.key == key) else {
-            return Err(GpuLost);
+        let i = self
+            .slots
+            .iter()
+            .position(|s| &s.key == key)
+            .ok_or(GpuLost)?;
+        let map_v = match a.geo {
+            Some(k) => match self.maps.iter().find(|m| &m.0 == k) {
+                Some((_, w, h, v)) => Some(((*w, *h), v)),
+                None => return Err(GpuLost),
+            },
+            None => None,
         };
+        let slot_dims = self.slots.get(i).map(|s| (s.w, s.h)).ok_or(GpuLost)?;
+        let (ow, oh) = map_v.map_or(slot_dims, |m| m.0);
+        if let Some(s) = self.slots.get_mut(i) {
+            if s.out.as_ref().is_none_or(|o| (o.w, o.h) != (ow, oh)) {
+                s.out = Some(make_target(&self.device, (ow, oh), OUT, 4));
+            }
+        }
+        let s = self.slots.get(i).ok_or(GpuLost)?;
+        let out = s.out.as_ref().ok_or(GpuLost)?;
         let (d, q) = (&self.device, &self.queue);
         let lut_v = lut.and(self.lut.as_ref().map(|c| &c.1));
         let mask_v = mask.and(self.mask.as_ref().map(|c| &c.1));
+        let curves_v = a.curves.and(self.curves.as_ref().map(|c| &c.1));
         let cell_v = |c: &[u32]| {
             let data: Vec<u8> = c.iter().flat_map(|v| v.to_le_bytes()).collect();
             texture(
@@ -516,21 +686,43 @@ impl Gpu {
                         binding: 5,
                         resource: tv(cy.as_ref().unwrap_or(&self.dummy_u)),
                     },
+                    wgpu::BindGroupEntry {
+                        binding: 6,
+                        resource: tv(curves_v.unwrap_or(&self.dummy_f)),
+                    },
                 ],
             })
         };
-        let clarity = u.dims[2] > 0;
-        let mut passes = vec![(
-            &self.scene,
-            group(&s.src, mask_v.unwrap_or(&self.dummy_f)),
-            &s.a,
-        )];
+        let dummy = &self.dummy_f;
+        let (clarity, sharpen) = (u.dims[2] > 0, u.ex[0] > 0.0);
+        let mut passes = vec![(&self.scene, group(&s.src, mask_v.unwrap_or(dummy)), &s.a)];
         if clarity {
-            passes.push((&self.blur_h, group(&s.a, &self.dummy_f), &s.b));
-            passes.push((&self.blur_v, group(&s.b, &self.dummy_f), &s.c));
+            passes.push((&self.blur_h, group(&s.a, dummy), &s.b));
+            passes.push((&self.blur_v, group(&s.b, dummy), &s.c));
         }
-        let blur = if clarity { &s.c } else { &self.dummy_f };
-        passes.push((&self.display, group(&s.a, blur), &s.out_view));
+        let blur = if clarity { &s.c } else { dummy };
+        // Stage 4 ends in the output, or, with a map, in a float texture the resample reads
+        // (the rectangle's textures a, b, c are reused; none is read by the pass that writes it).
+        let float = &self.display_h;
+        let last = if sharpen {
+            passes.push((&self.style, group(&s.a, blur), &s.b));
+            passes.push((&self.sh_h, group(&s.b, dummy), &s.a));
+            passes.push((&self.sh_v, group(&s.a, dummy), &s.c));
+            match map_v {
+                Some(_) => passes.push((&self.final_h, group(&s.b, &s.c), &s.a)),
+                None => passes.push((&self.final_o, group(&s.b, &s.c), &out.view)),
+            }
+            &s.a
+        } else {
+            match map_v {
+                Some(_) => passes.push((float, group(&s.a, blur), &s.b)),
+                None => passes.push((&self.display_o, group(&s.a, blur), &out.view)),
+            }
+            &s.b
+        };
+        if let Some((_, map)) = map_v {
+            passes.push((&self.geo, group(last, map), &out.view));
+        }
 
         let mut enc = d.create_command_encoder(&Default::default());
         for (pipe, group, target) in &passes {
@@ -554,55 +746,204 @@ impl Gpu {
             rp.set_bind_group(0, group, &[]);
             rp.draw(0..3, 0..1);
         }
-        let row = bpr(s.w);
-        enc.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo {
-                texture: &s.out,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            wgpu::TexelCopyBufferInfo {
-                buffer: &s.rb,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(row),
-                    rows_per_image: Some(s.h),
-                },
-            },
-            wgpu::Extent3d {
-                width: s.w,
-                height: s.h,
-                depth_or_array_layers: 1,
-            },
-        );
-        crate::failpoint!("preview.gpu_fail", GpuLost);
-        q.submit([enc.finish()]);
-        let mapped = Arc::new(Mutex::new(None));
-        let m2 = mapped.clone();
-        let slice = s.rb.slice(..);
-        slice.map_async(wgpu::MapMode::Read, move |r| {
-            *m2.lock().unwrap_or_else(|p| p.into_inner()) = Some(r.is_ok());
-        });
-        // ponytail: an unbounded wait; a hung driver hangs this render (and the session's lane)
-        // with no timeout. Upgrade: `PollType::Wait` with a timeout, treated as GPU lost.
-        let polled = d.poll(wgpu::PollType::wait_indefinitely());
-        let ok = *mapped.lock().unwrap_or_else(|p| p.into_inner()) == Some(true);
-        if polled.is_err() || !ok || self.failed.load(Ordering::SeqCst) {
-            return Err(GpuLost);
-        }
-        let out = {
-            let view = slice.get_mapped_range().map_err(|_| GpuLost)?;
-            let w = s.w as usize * 4;
-            let mut out = Vec::with_capacity(w * s.h as usize);
-            for r in view.chunks(row as usize).take(s.h as usize) {
-                out.extend_from_slice(r.get(..w).unwrap_or_default());
-            }
-            out
-        };
-        s.rb.unmap();
-        Ok(out)
+        let n_passes = passes.len();
+        let rows = read_back(d, q, &self.failed, enc, out, 4);
+        self.last_passes = n_passes;
+        rows
     }
+
+    /// Passes the last `draw` ran.
+    pub(super) fn last_passes(&self) -> usize {
+        self.last_passes
+    }
+
+    /// Test probe (S02-A35): run `fs_probe` over `texels` (`comps` u32 per texel, 1 or 4, a
+    /// `w × h` grid) and return the first u32 of each result texel. `noise` = true treats a texel
+    /// as `(seed low, seed high, x, y)` and returns the shader's `noise` bits; false returns the
+    /// texel's first component as the shader reads it.
+    pub(super) fn probe(
+        &mut self,
+        noise: bool,
+        texels: &[u32],
+        (w, h): (u32, u32),
+    ) -> Result<Vec<u32>, GpuLost> {
+        let comps = if noise { 4 } else { 1 };
+        let input = texture(
+            &self.device,
+            &self.queue,
+            (w, h, 1),
+            if noise {
+                wgpu::TextureFormat::Rgba32Uint
+            } else {
+                wgpu::TextureFormat::R32Uint
+            },
+            &texels
+                .iter()
+                .flat_map(|v| v.to_le_bytes())
+                .collect::<Vec<u8>>(),
+            4 * comps,
+        );
+        let uni = Uni {
+            seed: [0, 0, 0, u32::from(noise)],
+            ..Uni::default()
+        };
+        self.queue
+            .write_buffer(&self.ubuf, 0, bytemuck::bytes_of(&uni));
+        let out = make_target(&self.device, (w, h), wgpu::TextureFormat::R32Uint, 4);
+        let d = &self.device;
+        let tv = wgpu::BindingResource::TextureView;
+        let entry = |binding, r| wgpu::BindGroupEntry {
+            binding,
+            resource: r,
+        };
+        let group = d.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &self.bgl,
+            entries: &[
+                entry(0, self.ubuf.as_entire_binding()),
+                entry(1, tv(&self.dummy_f)),
+                entry(2, tv(&self.dummy_f)),
+                entry(3, tv(&self.dummy_3d)),
+                entry(4, tv(&input)),
+                entry(5, tv(&self.dummy_u)),
+                entry(6, tv(&self.dummy_f)),
+            ],
+        });
+        let mut enc = d.create_command_encoder(&Default::default());
+        {
+            let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: None,
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &out.view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            rp.set_pipeline(&self.probe);
+            rp.set_bind_group(0, &group, &[]);
+            rp.draw(0..3, 0..1);
+        }
+        let bytes = read_back(d, &self.queue, &self.failed, enc, &out, 4)?;
+        Ok(bytes
+            .chunks_exact(4)
+            .filter_map(|c| c.try_into().ok().map(u32::from_le_bytes))
+            .collect())
+    }
+}
+
+/// An `rgba8unorm` (or other `bytes`-per-texel) render target with its readback buffer.
+fn make_target(
+    d: &wgpu::Device,
+    (w, h): (u32, u32),
+    format: wgpu::TextureFormat,
+    bytes: u32,
+) -> Out {
+    let tex = d.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    Out {
+        w,
+        h,
+        view: tex.create_view(&Default::default()),
+        tex,
+        rb: d.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: (bpr(w, bytes) * h) as u64,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        }),
+    }
+}
+
+/// Copy `out` to its buffer, submit `enc`, wait, and return the rows of `w · bytes` bytes.
+fn read_back(
+    d: &wgpu::Device,
+    q: &wgpu::Queue,
+    failed: &AtomicBool,
+    mut enc: wgpu::CommandEncoder,
+    out: &Out,
+    bytes: u32,
+) -> Result<Vec<u8>, GpuLost> {
+    let row = bpr(out.w, bytes);
+    enc.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture: &out.tex,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &out.rb,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(row),
+                rows_per_image: Some(out.h),
+            },
+        },
+        wgpu::Extent3d {
+            width: out.w,
+            height: out.h,
+            depth_or_array_layers: 1,
+        },
+    );
+    crate::failpoint!("preview.gpu_fail", GpuLost);
+    q.submit([enc.finish()]);
+    let mapped = Arc::new(Mutex::new(None));
+    let m2 = mapped.clone();
+    let slice = out.rb.slice(..);
+    slice.map_async(wgpu::MapMode::Read, move |r| {
+        *m2.lock().unwrap_or_else(|p| p.into_inner()) = Some(r.is_ok());
+    });
+    // ponytail: an unbounded wait; a hung driver hangs this render (and the session's lane)
+    // with no timeout. Upgrade: `PollType::Wait` with a timeout, treated as GPU lost.
+    let polled = d.poll(wgpu::PollType::wait_indefinitely());
+    let ok = *mapped.lock().unwrap_or_else(|p| p.into_inner()) == Some(true);
+    if polled.is_err() || !ok || failed.load(Ordering::SeqCst) {
+        return Err(GpuLost);
+    }
+    let rows = {
+        let view = slice.get_mapped_range().map_err(|_| GpuLost)?;
+        let w = (out.w * bytes) as usize;
+        let mut rows = Vec::with_capacity(w * out.h as usize);
+        for r in view.chunks(row as usize).take(out.h as usize) {
+            rows.extend_from_slice(r.get(..w).unwrap_or_default());
+        }
+        rows
+    };
+    out.rb.unmap();
+    Ok(rows)
+}
+
+/// What `Gpu::draw` runs: the uploaded rectangle `key` and the per-render inputs.
+pub(super) struct Draw<'a> {
+    pub key: &'a Key,
+    pub u: &'a Uni,
+    pub lut: Option<(&'a str, &'a Lut)>,
+    pub mask: Option<(u64, &'a [f32])>,
+    pub cells: Option<(&'a [u32], &'a [u32])>,
+    pub curves: Option<&'a CurveTex>,
+    /// Stage 5: the map set with `set_map`, when the geometry moves pixels.
+    pub geo: Option<&'a GeoKey>,
 }
 
 /// A sampled texture filled with `data` (`bpp` bytes per texel); 3D for `Rgba32Float` (the LUT).

@@ -3,14 +3,12 @@
 //! the GPU (feature `gpu`) or the CPU, latest request wins. Never exported: export, CLI and
 //! goldens use S02's CPU reference.
 //!
-//! Phase 1 limits:
-//! - ponytail: stage 5 runs on the 8-bit frame, not as one float resample through
-//!   `geometry::output_to_source`. Orientation, rotate and crop are whole-pixel moves (exact);
-//!   straighten goes through v1 `apply_geometry` on the whole scaled image, for both backends.
-//!   Upgrade: S02 §3.13 `output_to_source` with the float stage 5 (Phase 2).
-//! - ponytail: lens distortion is not applied in the preview (S02 §3.13 `lens::max_shift` and the
-//!   float stage 5 bring it, Phase 2).
-//! - ponytail: `wb_preset` decodes as shot (S02 §3.5 is Phase 2), so no re-decode on its change.
+//! Stage 5 (S02 §3.9, S03 §2.13) is one bilinear resample of the display-encoded float frame:
+//! each frame pixel's source position comes from `geometry::Mapper` (lens, orientation, rotate,
+//! flips, straighten, crop), on the CPU path and on the GPU (the same positions, uploaded as a map).
+//! A geometry that moves no pixel (at most a crop) adds no pass and no resample.
+//!
+//! Limits:
 //! - ponytail: `before` is ignored until S05 defines the "before" document (Phase 3).
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
@@ -18,9 +16,10 @@
 mod gpu;
 
 use crate::edit::{EditDoc, EditError};
-use crate::look::{AutoWb, Geometry, Params};
+use crate::geometry::{self, Mapper};
+use crate::look::{AutoWb, Params};
 use crate::lut::Lut;
-use crate::render::{self, Linear, Look, RenderError, WbPreset};
+use crate::render::{self, Frame32, Linear, Look, RenderError, WbPreset};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -36,9 +35,16 @@ const MAX_HELD: usize = 3;
 const BUDGET: u64 = 3 << 29; // 1.5 GiB
 /// A level is kept only while its long edge is at most this (S03 §2.10).
 const LEVEL_MAX: usize = 4096;
-/// Grain seed of the preview. ponytail: export seeds from the photo hash; the preview has no
-/// hash in its API yet (S03 is silent), so its grain pattern differs from export's.
+/// Grain seed of a session without a file (`open_linear`); a file's session uses the seed export
+/// uses, `render::grain_seed` of the file's BLAKE3.
 const SEED: u64 = 0;
+
+/// The grain seed export uses for the photo at `path`: from its BLAKE3 (0 if unreadable).
+fn file_seed(path: &Path) -> u64 {
+    let hash = std::fs::File::open(path)
+        .and_then(|f| blake3::Hasher::new().update_reader(f).map(|h| h.finalize()));
+    hash.map_or(SEED, |h| render::grain_seed(h.to_hex().as_str()))
+}
 
 /// Which backend renders (S03 §3.1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -250,7 +256,13 @@ struct Session {
     id: SessionId,
     /// File and its size/mtime at `open`; `None` for `open_linear` (cannot be decoded again).
     source: Option<(PathBuf, Stamp)>,
-    wb: WbPreset,
+    /// The `wb_preset` of the held decode (S03 §2.6).
+    wb: Mutex<WbPreset>,
+    /// Grain seed (export's, from the file's BLAKE3).
+    seed: u64,
+    /// A `wb_preset` whose decode failed and its error: not tried again until `wb_preset`
+    /// changes (S03 §2.6).
+    failed: Mutex<Option<(WbPreset, RenderError)>>,
     /// Serialises renders on this session.
     work: Mutex<()>,
     lanes: Mutex<Lanes>,
@@ -355,106 +367,81 @@ enum Target {
 /// Where a frame comes from (S03 §3.3).
 struct Plan {
     s: f32,
-    /// Clockwise quarter turns of orientation + rotate.
-    q: u8,
-    straighten: Option<f64>,
     /// Decoded image scaled by `s`.
     level: (usize, usize),
-    /// The frame: visible part of the scaled, cropped output.
+    /// The frame: visible part of the scaled, cropped output (`geometry::output_size` of `level`).
     frame: Rect,
-    /// What the frame needs, in level coordinates (whole level when straightened).
+    /// Whether stage 5 moves pixels (orientation, rotate, flip, straighten or lens): the frame is
+    /// then a resample of the rectangle; else (at most a crop) it is the rectangle `need`, copied.
+    resample: bool,
+    /// What the frame reads, in level coordinates.
     need: Rect,
-    /// `need` grown by the margin, clamped to the level.
+    /// `need` grown by the margin (and the lens shift), clamped to the level.
     grow: Rect,
 }
 
-fn quarter_turns(orientation: u16, rotate: Option<u32>) -> u8 {
-    let o = match orientation {
-        6 => 1,
-        3 => 2,
-        8 => 3,
-        _ => 0,
-    };
-    let r = match rotate.unwrap_or(0) {
-        90 => 1,
-        180 => 2,
-        270 => 3,
-        _ => 0,
-    };
-    (o + r) % 4
+/// The lens knots in use: the photo's, when `optics.distortion` is on.
+fn lens_knots<'a>(lin: &'a Linear, p: &Params) -> Option<&'a [f32]> {
+    lin.knots.as_deref().filter(|_| p.distortion)
 }
 
-fn turned((w, h): (usize, usize), q: u8) -> (usize, usize) {
-    if q % 2 == 1 {
-        (h, w)
-    } else {
-        (w, h)
-    }
+/// Does stage 5 move pixels other than by a crop (S02 §3.9 "identity", "whole-pixel moves")?
+fn moves_pixels(g: &geometry::Geometry, orientation: u16, knots: Option<&[f32]>) -> bool {
+    matches!(orientation, 3 | 6 | 8)
+        || matches!(g.rotate, 90 | 180 | 270)
+        || g.flip_h
+        || g.flip_v
+        || g.straighten.abs() > 0.01
+        || knots.is_some_and(|k| k.len() >= 2)
 }
 
-/// v1 straighten size (render.rs `straighten`).
-fn straight_dims((w, h): (usize, usize), deg: f64) -> (usize, usize) {
-    let (w, h) = (w as f32, h as f32);
-    let (s, c) = (deg as f32).to_radians().sin_cos();
-    let k = 1.0 / (c.abs() + s.abs() * w.max(h) / w.min(h));
-    (((w * k) as usize).max(1), ((h * k) as usize).max(1))
+/// The source position of every pixel of the plan's frame, in level coordinates (S02 §3.13
+/// `output_to_source`); the CPU resample and the GPU's map texture read the same values.
+fn source_map(lin: &Linear, p: &Params, pl: &Plan) -> Vec<[f32; 2]> {
+    let mapper = Mapper::new(&p.geometry, lin.orientation, lens_knots(lin, p), pl.level);
+    let f = pl.frame;
+    let mut map = vec![[0f32; 2]; f.w * f.h];
+    map.par_chunks_mut(f.w.max(1))
+        .enumerate()
+        .for_each(|(j, row)| {
+            for (i, m) in row.iter_mut().enumerate() {
+                let (x, y) = mapper.map((f.x + i) as f32, (f.y + j) as f32);
+                *m = [x, y];
+            }
+        });
+    map
 }
 
-/// v1 crop rounding (render.rs `apply_geometry`).
-fn crop_rect((iw, ih): (usize, usize), crop: Option<[f64; 4]>) -> Rect {
-    let (iw, ih) = (iw.max(1), ih.max(1));
-    let Some([x, y, w, h]) = crop else {
-        return Rect {
-            x: 0,
-            y: 0,
-            w: iw,
-            h: ih,
-        };
-    };
-    let (fw, fh) = (iw as f64, ih as f64);
-    let (cx, cy) = (
-        ((x * fw) as usize).min(iw.saturating_sub(1)),
-        ((y * fh) as usize).min(ih.saturating_sub(1)),
-    );
-    Rect {
-        x: cx,
-        y: cy,
-        w: ((w * fw) as usize).max(1).min(iw - cx),
-        h: ((h * fh) as usize).max(1).min(ih - cy),
-    }
+/// The identity of `source_map` for the GPU's cache: decode, level, frame and geometry.
+#[cfg(feature = "gpu")]
+fn map_key(gen: u64, lin: &Linear, p: &Params, pl: &Plan) -> Vec<u64> {
+    let g = &p.geometry;
+    let mut key = vec![
+        gen,
+        pl.level.0 as u64,
+        pl.level.1 as u64,
+        pl.frame.x as u64,
+        pl.frame.y as u64,
+        pl.frame.w as u64,
+        pl.frame.h as u64,
+        u64::from(lin.orientation),
+        u64::from(lens_knots(lin, p).is_some()),
+        u64::from(g.rotate),
+        u64::from(g.flip_h),
+        u64::from(g.flip_v),
+        g.straighten.to_bits(),
+    ];
+    key.extend(g.crop.iter().map(|c| c.to_bits()));
+    key
 }
 
-/// The cropped output of a `dims` image (before orientation and rotate).
-fn output(dims: (usize, usize), q: u8, g: &Geometry, st: Option<f64>) -> Rect {
-    let b = turned(dims, q);
-    crop_rect(st.map_or(b, |a| straight_dims(b, a)), g.crop)
-}
-
-/// Pixel of the unturned `w × h` image that lands at `(x, y)` after `q` clockwise turns
-/// (the index maps of `image::imageops::rotate90/180/270`).
-fn unturn(x: usize, y: usize, q: u8, (w, h): (usize, usize)) -> (usize, usize) {
-    match q {
-        1 => (y, h.saturating_sub(1 + x)),
-        2 => (w.saturating_sub(1 + x), h.saturating_sub(1 + y)),
-        3 => (w.saturating_sub(1 + y), x),
-        _ => (x, y),
-    }
-}
-
-fn unturn_rect(r: Rect, q: u8, dims: (usize, usize)) -> Rect {
-    let a = unturn(r.x, r.y, q, dims);
-    let b = unturn(
-        r.x + r.w.saturating_sub(1),
-        r.y + r.h.saturating_sub(1),
-        q,
-        dims,
-    );
-    Rect {
-        x: a.0.min(b.0),
-        y: a.1.min(b.1),
-        w: a.0.abs_diff(b.0) + 1,
-        h: a.1.abs_diff(b.1) + 1,
-    }
+/// Stage 5 on the CPU path: the frame's pixels as bilinear samples of the developed rectangle `r`.
+fn resample(f: &Frame32, r: Rect, map: &[[f32; 2]], (w, h): (usize, usize)) -> Frame32 {
+    let mut px = vec![[0f32; 3]; w * h];
+    px.par_iter_mut().zip(map.par_iter()).for_each(|(o, m)| {
+        *o = geometry::bilinear(f, m[0] - r.x as f32, m[1] - r.y as f32);
+    });
+    Frame32 { px, w, h }
 }
 
 /// `T` of S03 §3.3: long edge at most 2560, a long edge under 512 treated as 512.
@@ -473,10 +460,9 @@ fn target_size((vw, vh): (u32, u32)) -> (f32, f32) {
 
 fn plan(lin: &Linear, p: &Params, target: Target, cpu: bool) -> Plan {
     let g = &p.geometry;
-    let q = quarter_turns(lin.orientation, g.rotate);
-    let st = g.straighten.filter(|a| a.abs() > 0.01);
-    let out = output((lin.w, lin.h), q, g, st);
-    let (ow, oh) = (out.w as f32, out.h as f32);
+    let knots = lens_knots(lin, p);
+    let out = geometry::output_size(g, lin.orientation, (lin.w, lin.h));
+    let (ow, oh) = (out.0 as f32, out.1 as f32);
     let (s, region, center) = match target {
         Target::Whole(edge) => ((edge / ow.max(oh)).min(1.0), (ow, oh), (0.5, 0.5)),
         Target::View { view, dragging } => {
@@ -505,9 +491,9 @@ fn plan(lin: &Linear, p: &Params, target: Target, cpu: bool) -> Plan {
         ((lin.w as f32 * s).round() as usize).max(1),
         ((lin.h as f32 * s).round() as usize).max(1),
     );
-    let crop = output(level, q, g, st);
-    let fw = ((region.0 * s).round() as usize).clamp(1, crop.w);
-    let fh = ((region.1 * s).round() as usize).clamp(1, crop.h);
+    let crop = geometry::output_size(g, lin.orientation, level);
+    let fw = ((region.0 * s).round() as usize).clamp(1, crop.0);
+    let fh = ((region.1 * s).round() as usize).clamp(1, crop.1);
     let at = |c: f32, n: usize, f: usize| {
         ((c.clamp(0.0, 1.0) * n as f32 - f as f32 / 2.0)
             .round()
@@ -515,35 +501,75 @@ fn plan(lin: &Linear, p: &Params, target: Target, cpu: bool) -> Plan {
             .min(n - f)
     };
     let frame = Rect {
-        x: at(center.0, crop.w, fw),
-        y: at(center.1, crop.h, fh),
+        x: at(center.0, crop.0, fw),
+        y: at(center.1, crop.1, fh),
         w: fw,
         h: fh,
     };
-    let turned_level = turned(level, q);
-    let need_turned = if st.is_some() {
-        Rect {
-            x: 0,
-            y: 0,
-            w: turned_level.0,
-            h: turned_level.1,
+    let resample = moves_pixels(g, lin.orientation, knots);
+    let mapper = Mapper::new(g, lin.orientation, knots, level);
+    let whole = Rect {
+        x: 0,
+        y: 0,
+        w: level.0,
+        h: level.1,
+    };
+    let need = if resample {
+        // The bounding box of the frame's edge mapped through the geometry, one pixel more for the
+        // bilinear neighbours (the lens shift is in the margin below).
+        let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+        let steps = 32;
+        for k in 0..=steps {
+            let t = k as f32 / steps as f32;
+            let (x, y) = (
+                frame.x as f32 + t * (fw - 1) as f32,
+                frame.y as f32 + t * (fh - 1) as f32,
+            );
+            let (x1, y1) = (
+                frame.x as f32 + (fw - 1) as f32,
+                frame.y as f32 + (fh - 1) as f32,
+            );
+            for (px, py) in [(x, frame.y as f32), (x, y1), (frame.x as f32, y), (x1, y)] {
+                let (sx, sy) = mapper.map(px, py);
+                lo = [lo[0].min(sx), lo[1].min(sy)];
+                hi = [hi[0].max(sx), hi[1].max(sy)];
+            }
+        }
+        if lo.iter().chain(&hi).all(|v| v.is_finite()) {
+            let a = |v: f32, n: usize| (v.floor() as i64 - 1).clamp(0, n as i64 - 1) as usize;
+            let b = |v: f32, n: usize, a: usize| {
+                ((v.ceil() as i64 + 2).max(0) as usize).clamp(a + 1, n)
+            };
+            let (x0, y0) = (a(lo[0], level.0), a(lo[1], level.1));
+            let (x1, y1) = (b(hi[0], level.0, x0), b(hi[1], level.1, y0));
+            Rect {
+                x: x0,
+                y: y0,
+                w: x1 - x0,
+                h: y1 - y0,
+            }
+        } else {
+            whole
         }
     } else {
+        // At most a crop: the frame is a copy of the rectangle at the crop's offset.
+        let (sx, sy) = mapper.map(frame.x as f32, frame.y as f32);
         Rect {
-            x: crop.x + frame.x,
-            y: crop.y + frame.y,
+            x: (sx.round().max(0.0) as usize).min(level.0 - 1),
+            y: (sy.round().max(0.0) as usize).min(level.1 - 1),
             w: fw,
             h: fh,
         }
     };
-    let need = unturn_rect(need_turned, q, level);
-    // Margin (S03 §3.3): clarity radius of the full image + 16, in full-resolution pixels.
+    // Margin (S03 §3.3): clarity radius of the full image + 16, in full-resolution pixels, plus
+    // the largest lens shift.
     let r = if p.clarity != 0.0 {
         (lin.w.min(lin.h) / 150).max(2)
     } else {
         0
     };
-    let m = ((r + 16) as f32 * s).ceil() as usize;
+    let shift = crate::lens::max_shift(knots, level.0, level.1).ceil() as usize;
+    let m = ((r + 16) as f32 * s).ceil() as usize + shift;
     let (gx, gy) = (need.x.saturating_sub(m), need.y.saturating_sub(m));
     let grow = Rect {
         x: gx,
@@ -553,10 +579,9 @@ fn plan(lin: &Linear, p: &Params, target: Target, cpu: bool) -> Plan {
     };
     Plan {
         s,
-        q,
-        straighten: st,
         level,
         frame,
+        resample,
         need,
         grow,
     }
@@ -637,28 +662,6 @@ fn region(
     box_rect(&px, level, level, r)
 }
 
-/// Stage 5 on the 8-bit image of `pl.need` (see the module's Phase 1 limits).
-fn finish(img: image::RgbImage, pl: &Plan, g: &Geometry) -> image::RgbImage {
-    use image::imageops;
-    let img = match pl.q {
-        1 => imageops::rotate90(&img),
-        2 => imageops::rotate180(&img),
-        3 => imageops::rotate270(&img),
-        _ => img,
-    };
-    let Some(st) = pl.straighten else {
-        return img;
-    };
-    let g = Geometry {
-        rotate: None,
-        straighten: Some(st),
-        crop: g.crop,
-    };
-    let img = render::apply_geometry(img, &g);
-    let f = pl.frame;
-    imageops::crop_imm(&img, f.x as u32, f.y as u32, f.w as u32, f.h as u32).to_image()
-}
-
 /// Clipping overlay (S03 §2.20); highlights win.
 fn overlay(rgba: &mut [u8], highlights: bool, shadows: bool) {
     if !highlights && !shadows {
@@ -678,6 +681,8 @@ fn overlay(rgba: &mut [u8], highlights: bool, shadows: bool) {
 struct Job<'a> {
     p: Params,
     auto_ev: f32,
+    /// Grain seed of the session.
+    seed: u64,
     /// The LUT and its identity (preset key and LUT file), the GPU's bake cache key.
     lut: Option<(String, &'a Lut)>,
     subject: Option<(&'a [f32], f32)>,
@@ -770,15 +775,23 @@ impl Engine {
     /// Decode once and measure (S03 §2.5).
     pub fn open(&self, path: &Path, wb: WbPreset) -> Result<SessionId, PreviewError> {
         let st = stamp(path);
-        let lin = render::decode(path, wb)?;
+        let lin = render::decode(path, wb);
+        // A failed decode counts too (S03 §3.2).
         self.decodes.fetch_add(1, Ordering::SeqCst);
-        self.start(lin, Some((path.to_path_buf(), st)), wb)
+        self.start(lin?, Some((path.to_path_buf(), st)), wb, file_seed(path))
     }
 
     /// A session on an already decoded image (tests; it cannot be decoded again once dropped).
     #[doc(hidden)]
     pub fn open_linear(&self, lin: Linear) -> Result<SessionId, PreviewError> {
-        self.start(lin, None, WbPreset::AsShot)
+        self.start(lin, None, WbPreset::AsShot, SEED)
+    }
+
+    /// Test stat: the passes the GPU ran for the last frame (`None` without a GPU).
+    #[cfg(feature = "gpu")]
+    #[doc(hidden)]
+    pub fn gpu_last_passes(&self) -> Option<usize> {
+        lock(&self.gpu).as_ref().map(|g| g.last_passes())
     }
 
     /// Test hook: the byte budget of held decodes (default 1.5 GiB).
@@ -812,11 +825,41 @@ impl Engine {
         Some((l.max, l.running, l.waiting))
     }
 
+    /// Test probe (S02-A35): the shader's grain `noise` bits for each `[seed low, seed high, x, y]`;
+    /// `None` without a GPU.
+    #[cfg(feature = "gpu")]
+    #[doc(hidden)]
+    pub fn gpu_probe_noise(&self, triples: &[[u32; 4]]) -> Option<Vec<u32>> {
+        let w = 1024usize;
+        let h = triples.len().div_ceil(w).max(1);
+        let mut texels: Vec<u32> = triples.iter().flatten().copied().collect();
+        texels.resize(w * h * 4, 0);
+        let mut out = lock(&self.gpu)
+            .as_mut()?
+            .probe(true, &texels, (w as u32, h as u32))
+            .ok()?;
+        out.truncate(triples.len());
+        Some(out)
+    }
+
+    /// Test probe (S02-A35): the grain cell indices of `n` pixels at `size`, built as a render
+    /// builds them, uploaded, and read back through the shader; `None` without a GPU.
+    #[cfg(feature = "gpu")]
+    #[doc(hidden)]
+    pub fn gpu_probe_cells(&self, size: f32, n: usize) -> Option<Vec<u32>> {
+        let cells = grain_cells(0, n, size);
+        lock(&self.gpu)
+            .as_mut()?
+            .probe(false, &cells, (n as u32, 1))
+            .ok()
+    }
+
     fn start(
         &self,
         lin: Linear,
         source: Option<(PathBuf, Stamp)>,
         wb: WbPreset,
+        seed: u64,
     ) -> Result<SessionId, PreviewError> {
         let id = SessionId(self.next.fetch_add(1, Ordering::SeqCst));
         self.hold(id, lin, false)?;
@@ -825,7 +868,9 @@ impl Engine {
             Arc::new(Session {
                 id,
                 source,
-                wb,
+                seed,
+                wb: Mutex::new(wb),
+                failed: Mutex::new(None),
                 work: Mutex::new(()),
                 lanes: Mutex::default(),
                 cv: Condvar::new(),
@@ -877,26 +922,53 @@ impl Engine {
         Ok(d)
     }
 
-    /// The session's decode, decoding again if it was dropped (S03 §2.7).
-    fn decoded(&self, sess: &Session) -> Result<Arc<Decoded>, PreviewError> {
-        {
+    /// The session's decode for `wb_preset = want`: the held one, decoding again if it was dropped
+    /// (S03 §2.7) or if `want` is not the preset it was decoded with (S03 §2.6; no stamp check,
+    /// the file is read as it is now). A failed decode is remembered per preset and not retried,
+    /// the old decode stays. A session without a file keeps its image whatever `want` is.
+    fn decoded(&self, sess: &Session, want: WbPreset) -> Result<Arc<Decoded>, PreviewError> {
+        let held = {
             let mut held = lock(&self.held);
-            if let Some(i) = held.iter().position(|(id, _)| *id == sess.id) {
-                let e = held.remove(i);
-                let d = e.1.clone();
-                held.push(e);
-                return Ok(d);
-            }
+            held.iter()
+                .position(|(id, _)| *id == sess.id)
+                .map(|i| held.remove(i))
+                .map(|e| {
+                    let d = e.1.clone();
+                    held.push(e);
+                    d
+                })
+        };
+        let cur = *lock(&sess.wb);
+        let want = if sess.source.is_some() { want } else { cur };
+        // `wb_preset` is ignored for a non-RAW and for a RAW without a camera matrix (S02 §2.10).
+        let ignored = |d: &Decoded| !d.lin.raw || !d.lin.has_matrix;
+        if let Some(d) = held.as_ref().filter(|d| want == cur || ignored(d)) {
+            return Ok(d.clone());
         }
         let Some((path, st)) = &sess.source else {
             return Err(PreviewError::Session);
         };
-        if stamp(path) != *st {
+        {
+            let mut failed = lock(&sess.failed);
+            match failed.as_ref() {
+                Some((w, e)) if *w == want => return Err(e.clone().into()),
+                Some(_) => *failed = None,
+                None => {}
+            }
+        }
+        if held.is_none() && stamp(path) != *st {
             return Err(PreviewError::Session);
         }
-        let lin = render::decode(path, sess.wb)?;
+        let lin = render::decode(path, want);
         self.decodes.fetch_add(1, Ordering::SeqCst);
-        self.hold(sess.id, lin, true)
+        let lin = lin.inspect_err(|e| *lock(&sess.failed) = Some((want, e.clone())))?;
+        let d = self.hold(sess.id, lin, true)?;
+        *lock(&sess.wb) = want;
+        #[cfg(feature = "gpu")]
+        if let (Some(old), Some(g)) = (&held, lock(&self.gpu).as_mut()) {
+            g.forget(old.gen);
+        }
+        Ok(d)
     }
 
     fn session(&self, id: SessionId) -> Result<Arc<Session>, PreviewError> {
@@ -1095,14 +1167,19 @@ impl Engine {
         }
         let _gate = self.gate.read().unwrap_or_else(|p| p.into_inner());
         let _work = lock(&sess.work);
-        let dec = self.decoded(sess)?;
+        let dec = self.decoded(sess, p.wb_preset)?;
         let mut p = p.clone();
         p.wb_auto = match p.auto_wb {
             AutoWb::Off => None,
             AutoWb::Assist => dec.wb_assist,
             AutoWb::Full => dec.wb_full,
         };
-        let auto_ev = dec.auto_ev + p.exposure_target_ev;
+        // Non-RAW: no auto exposure and no target (S02 §2.10), as export.
+        let auto_ev = if dec.lin.raw {
+            dec.auto_ev + p.exposure_target_ev
+        } else {
+            0.0
+        };
         let mask = if p.subject_lift > 0.0 {
             dec.subject
                 .get_or_init(|| {
@@ -1139,14 +1216,14 @@ impl Engine {
                     .map(|t| (format!("{}|{lr}", l.preset.key()), t))
             }),
             auto_ev,
+            seed: sess.seed,
             fit,
             p,
         };
-        let (img, backend) = self.develop(&dec, &job)?;
-        Ok((finish(img, &job.pl, &job.p.geometry), backend))
+        self.develop(&dec, &job)
     }
 
-    /// Stages 2–4 of `job.pl.grow`, trimmed to `job.pl.need`, on the GPU when there is one.
+    /// Stages 2–5 of `job.pl.grow`: the frame, on the GPU when there is one.
     fn develop(&self, dec: &Decoded, j: &Job) -> Result<(image::RgbImage, Backend), PreviewError> {
         #[cfg(feature = "gpu")]
         if let Some(out) = self.develop_gpu(dec, j)? {
@@ -1163,9 +1240,10 @@ impl Engine {
             j.auto_ev,
             &j.p,
             j.lut.as_ref().map(|l| l.1),
-            SEED,
+            j.seed,
             j.subject,
             j.pl.s,
+            dec.lin.raw,
         );
         let backend = match self.backend() {
             // ponytail: a rectangle above the adapter's texture limit or `gpu_cap` renders on the
@@ -1174,7 +1252,14 @@ impl Engine {
             Backend::Gpu { .. } => cpu("texture limit"),
             b => b,
         };
-        Ok((trim(render::quantize8(&f), j), backend))
+        let img = if j.pl.resample {
+            let map = source_map(&dec.lin, &j.p, &j.pl);
+            let fr = j.pl.frame;
+            render::quantize8(&resample(&f, g, &map, (fr.w, fr.h)))
+        } else {
+            trim(render::quantize8(&f), j)
+        };
+        Ok((img, backend))
     }
 
     #[cfg(feature = "gpu")]
@@ -1188,7 +1273,11 @@ impl Engine {
             return Ok(None);
         };
         let (r, (lw, lh)) = (j.pl.grow, j.pl.level);
-        if !g.fits(r.w, r.h) || (r.w * r.h) as u64 > self.gpu_cap.load(Ordering::SeqCst) {
+        let fr = j.pl.frame;
+        if !g.fits(r.w, r.h)
+            || !g.fits(fr.w, fr.h)
+            || (r.w * r.h) as u64 > self.gpu_cap.load(Ordering::SeqCst)
+        {
             eprintln!(
                 "preview: {}×{} exceeds the GPU limit; this frame on the CPU",
                 r.w, r.h
@@ -1208,11 +1297,9 @@ impl Engine {
         };
         let cells = (j.p.grain_amount > 0.0).then(|| {
             let size = render::grain_cell(j.p.grain_size, j.pl.s);
-            let cells = |o: usize, n: usize| -> Vec<u32> {
-                (o..o + n).map(|x| (x as f32 / size) as u32).collect()
-            };
-            (cells(r.x, r.w), cells(r.y, r.h))
+            (grain_cells(r.x, r.w, size), grain_cells(r.y, r.h, size))
         });
+        let curves = gpu::CurveTex::new(&j.p.curves_preset, &j.p.curves_photo);
         let uni = gpu::Uni::new(&gpu::UniIn {
             p: &j.p,
             auto_ev: j.auto_ev,
@@ -1222,11 +1309,30 @@ impl Engine {
             size: (r.w, r.h),
             clarity_r,
             lut: j.lut.as_ref().map(|l| l.1),
-            seed: SEED,
+            seed: j.seed,
+            scale: j.pl.s,
+            curves: curves.as_ref(),
+            raw: dec.lin.raw,
         });
         let cells = cells.as_ref().map(|(x, y)| (x.as_slice(), y.as_slice()));
         let lut = j.lut.as_ref().map(|(k, l)| (k.as_str(), *l));
-        match g.draw(&key, &uni, lut, j.subject.map(|s| (dec.gen, s.0)), cells) {
+        // Stage 5: the map of source positions, built once per (decode, level, frame, geometry).
+        let geo =
+            j.pl.resample
+                .then(|| map_key(dec.gen, &dec.lin, &j.p, &j.pl));
+        if let Some(k) = geo.as_ref().filter(|k| !g.has_map(k)) {
+            g.set_map(k.clone(), (fr.w, fr.h), &source_map(&dec.lin, &j.p, &j.pl));
+        }
+        let drawn = g.draw(&gpu::Draw {
+            key: &key,
+            u: &uni,
+            lut,
+            mask: j.subject.map(|s| (dec.gen, s.0)),
+            cells,
+            curves: curves.as_ref(),
+            geo: geo.as_ref(),
+        });
+        match drawn {
             Ok(rgba) => {
                 let rgb: Vec<u8> = rgba
                     .chunks_exact(4)
@@ -1235,8 +1341,19 @@ impl Engine {
                 let backend = Backend::Gpu {
                     adapter: g.name().to_string(),
                 };
-                Ok(image::RgbImage::from_raw(r.w as u32, r.h as u32, rgb)
-                    .map(|img| (trim(img, j), backend)))
+                let (w, h) = if j.pl.resample {
+                    (fr.w, fr.h)
+                } else {
+                    (r.w, r.h)
+                };
+                let img = image::RgbImage::from_raw(w as u32, h as u32, rgb);
+                Ok(img.map(|img| {
+                    if j.pl.resample {
+                        (img, backend)
+                    } else {
+                        (trim(img, j), backend)
+                    }
+                }))
             }
             Err(gpu::GpuLost) => {
                 // S03 §2.4: this frame and every later one on the CPU, one notice.
@@ -1248,6 +1365,13 @@ impl Engine {
             }
         }
     }
+}
+
+#[cfg(feature = "gpu")]
+/// The grain cell index of the `n` pixels from `o`: the CPU's `(x as f32 / size) as u32` (S02 §3.6),
+/// which the GPU reads from a texture and never computes.
+fn grain_cells(o: usize, n: usize, size: f32) -> Vec<u32> {
+    (o..o + n).map(|x| (x as f32 / size) as u32).collect()
 }
 
 /// `job.pl.need` out of the developed `job.pl.grow` image.

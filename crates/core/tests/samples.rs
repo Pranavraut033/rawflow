@@ -5,6 +5,28 @@
 mod common;
 
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+
+static LOCK: Mutex<()> = Mutex::new(());
+
+/// Serialises the tests that render, because `render::set_exact_math` is process-wide; the previous
+/// value is restored when the guard drops, also on panic.
+struct MathGuard {
+    _lock: MutexGuard<'static, ()>,
+    prev: bool,
+}
+
+fn lock() -> MathGuard {
+    let _lock = LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let prev = rawflow_core::render::exact_math();
+    MathGuard { _lock, prev }
+}
+
+impl Drop for MathGuard {
+    fn drop(&mut self) {
+        rawflow_core::render::set_exact_math(self.prev);
+    }
+}
 
 /// Every file under `dir` with its BLAKE3, sorted by path.
 fn snapshot(dir: &Path) -> Vec<(PathBuf, String)> {
@@ -103,4 +125,220 @@ fn s11_a17_samples_untouched_by_reading() {
         }
     }
     assert_eq!(before, snapshot(&dir), "the sample set changed");
+}
+
+// ---------- S02 stage 1 on real RAWs, S11-A13 on full-size frames, multi-maker decode ----------
+
+use rawflow_core::edit::EditDoc;
+use rawflow_core::render::{self, WbPreset};
+
+fn arws(dir: &Path) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
+        .unwrap()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| ext(p) == "arw")
+        .collect();
+    v.sort();
+    v
+}
+
+/// What v1's `decode` made of an ARW: rawler's linear develop, as-shot white balance.
+fn v1_decode(p: &Path) -> Vec<[f32; 3]> {
+    use rawler::decoders::RawDecodeParams;
+    use rawler::imgop::develop::{Intermediate, ProcessingStep, RawDevelop};
+    use rawler::rawsource::RawSource;
+    let src = RawSource::new(p).unwrap();
+    let dec = rawler::get_decoder(&src).unwrap();
+    let raw = dec
+        .raw_image(&src, &RawDecodeParams::default(), false)
+        .unwrap();
+    let steps = [
+        ProcessingStep::Rescale,
+        ProcessingStep::Demosaic,
+        ProcessingStep::CropActiveArea,
+        ProcessingStep::WhiteBalance,
+        ProcessingStep::Calibrate,
+        ProcessingStep::CropDefault,
+    ];
+    match RawDevelop::new_with(&steps)
+        .develop_intermediate(&raw)
+        .unwrap()
+    {
+        Intermediate::ThreeColor(img) => img.data,
+        _ => panic!("not a three-colour image"),
+    }
+}
+
+fn mean_rb(px: &[[f32; 3]]) -> f64 {
+    let (r, b) = px.iter().fold((0f64, 0f64), |(r, b), p| {
+        (r + f64::from(p[0]), b + f64::from(p[2]))
+    });
+    r / b
+}
+
+/// S02-A23: `as_shot` is v1's decode; the presets are ordered by colour temperature and repeatable.
+#[test]
+fn s02_a23_wb_presets_decode() {
+    let _g = lock();
+    let Some(dir) = samples_or_skip() else { return };
+    let Some(arw) = arws(&dir).into_iter().next() else {
+        return common::skip("samples", "no ARW in RAWFLOW_SAMPLES; S02-A23");
+    };
+    let as_shot = render::decode(&arw, WbPreset::AsShot).unwrap();
+    assert!(
+        as_shot.px == v1_decode(&arw),
+        "as_shot differs from the v1 decode"
+    );
+    assert!(as_shot.raw && as_shot.has_matrix);
+    // Tungsten 2850 K, fluorescent 3800 K, daylight 5500 K, flash 6000 K, cloudy 6500 K, shade 7500 K.
+    let order = [
+        WbPreset::Tungsten,
+        WbPreset::Fluorescent,
+        WbPreset::Daylight,
+        WbPreset::Flash,
+        WbPreset::Cloudy,
+        WbPreset::Shade,
+    ];
+    let mut means = Vec::new();
+    for wb in order {
+        let a = render::decode(&arw, wb).unwrap();
+        let b = render::decode(&arw, wb).unwrap();
+        assert!(a.px == b.px, "{wb:?} decodes differently on a second run");
+        means.push(mean_rb(&a.px));
+    }
+    println!("S02-A23 mean R/B tungsten→shade: {means:.4?}");
+    // S02 §5 A23 words this as "falls"; measured, it rises (warm light is neutralised by less red, so the
+    // R/B gain grows with the colour temperature). The direction is asserted as measured.
+    assert!(
+        means.windows(2).all(|w| w[1] > w[0]),
+        "mean R/B must rise strictly from tungsten to shade: {means:?}"
+    );
+}
+
+/// S02-A48 (sample clause): an ARW cut to its first 4096 bytes is an error, never a frame, never a panic.
+#[test]
+fn s02_a48_truncated_arw() {
+    let _g = lock();
+    let Some(dir) = samples_or_skip() else { return };
+    let Some(arw) = arws(&dir).into_iter().next() else {
+        return common::skip("samples", "no ARW in RAWFLOW_SAMPLES; S02-A48");
+    };
+    use std::io::Read;
+    let mut head = vec![0u8; 4096];
+    std::fs::File::open(&arw)
+        .unwrap()
+        .read_exact(&mut head)
+        .unwrap();
+    let cut = common::tmp_dir("a48").join("cut.arw");
+    std::fs::write(&cut, &head).unwrap();
+    let e = render::decode(&cut, WbPreset::AsShot).unwrap_err();
+    println!("S02-A48 truncated ARW (4096 bytes): {}", e.code());
+    // Recorded on the first run: rawler finds no decoder for 4096 bytes of a Sony file.
+    assert_eq!(e.code(), "E_DECODE_UNSUPPORTED");
+    let look = rawflow_core::presets::find("true-natural").unwrap();
+    assert!(render::frame(&cut, &look, &EditDoc::default(), 1).is_err());
+}
+
+/// S11-A13 on real photos: three full-size ARW frames, `exact_math` on and off, at most 1/255.
+#[test]
+fn s11_a13_invisible_on_sample_arws() {
+    let _g = lock();
+    let Some(dir) = samples_or_skip() else { return };
+    let files: Vec<PathBuf> = arws(&dir).into_iter().take(3).collect();
+    if files.is_empty() {
+        return common::skip("samples", "no ARW in RAWFLOW_SAMPLES; S11-A13");
+    }
+    let look = rawflow_core::presets::find("true-natural").unwrap();
+    let mut worst = 0f32;
+    for f in &files {
+        render::set_exact_math(true);
+        let (exact, _) = render::frame(f, &look, &EditDoc::default(), 7).unwrap();
+        render::set_exact_math(false);
+        let (fast, _) = render::frame(f, &look, &EditDoc::default(), 7).unwrap();
+        assert_eq!((exact.w, exact.h), (fast.w, fast.h));
+        let flat = |fr: &render::Frame32| fr.px.iter().flatten().copied().collect::<Vec<f32>>();
+        let (a, b) = (flat(&exact), flat(&fast));
+        let (w, h) = (exact.w as u32, exact.h as u32);
+        common::invisible_check((w, h, &a), (w, h, &b))
+            .unwrap_or_else(|e| panic!("{}: {e}", f.display()));
+        let m = a
+            .iter()
+            .zip(&b)
+            .map(|(x, y)| (x - y).abs())
+            .fold(0f32, f32::max);
+        println!(
+            "S11-A13 {} {w}x{h}: max difference {:.3}/255 ({m:e})",
+            f.display(),
+            m * 255.0
+        );
+        worst = worst.max(m);
+    }
+    println!(
+        "S11-A13 sample ARWs: max difference {:.3}/255",
+        worst * 255.0
+    );
+}
+
+/// Blueprint Phase 2: rawler decodes three or more makers. One line per file; a failing file is
+/// printed, not unwrapped; the test fails only when fewer than three distinct extensions decode.
+#[test]
+fn makers_decode() {
+    let _g = lock();
+    let Some(dir) = std::env::var_os("RAWFLOW_SAMPLES_MAKERS")
+        .map(PathBuf::from)
+        .filter(|p| p.is_dir())
+    else {
+        return common::skip("samples", "RAWFLOW_SAMPLES_MAKERS unset or not a folder");
+    };
+    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            !p.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with('.'))
+                && ["cr2", "nef", "orf", "rw2", "pef", "dng", "arw"].contains(&ext(p).as_str())
+        })
+        .collect();
+    files.sort();
+    let look = rawflow_core::presets::find("true-natural").unwrap();
+    let mut decoded = std::collections::BTreeSet::new();
+    for f in &files {
+        let name = f
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let maker = name.split(['-', '.']).next().unwrap_or("?").to_string();
+        let t = std::time::Instant::now();
+        let (frame, _) = match render::frame(f, &look, &EditDoc::default(), 1) {
+            Ok(r) => r,
+            Err(e) => {
+                println!("{maker} {name} FAIL {} {e}", e.code());
+                continue;
+            }
+        };
+        let ms = t.elapsed().as_millis();
+        let n = (frame.w * frame.h) as f64;
+        let mean: Vec<f64> = (0..3)
+            .map(|c| frame.px.iter().map(|p| f64::from(p[c])).sum::<f64>() / n)
+            .collect();
+        let finite = frame.px.iter().flatten().all(|v| v.is_finite());
+        let ok = !frame.px.is_empty() && finite && mean.iter().all(|m| (0.01..0.99).contains(m));
+        println!(
+            "{maker} {name} {} {} {} {:.4} {:.4} {:.4} {ms} {}",
+            frame.w,
+            frame.h,
+            if finite { "finite" } else { "NOT-FINITE" },
+            mean[0],
+            mean[1],
+            mean[2],
+            if ok { "PASS" } else { "FAIL" }
+        );
+        if ok {
+            decoded.insert(ext(f));
+        }
+    }
+    assert!(
+        decoded.len() >= 3,
+        "only {} distinct extensions decode: {decoded:?}",
+        decoded.len()
+    );
 }

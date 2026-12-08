@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! `.cube` 3D LUTs: strict parser, tetrahedral interpolation, HaldCLUT conversion.
 //! Display-referred (sRGB-encoded) input only in v1 (research/editing-presets.md §4).
+#![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use std::path::Path;
 
@@ -41,7 +42,9 @@ impl Lut {
                 continue;
             }
             let mut it = line.split_whitespace();
-            let head = it.next().unwrap();
+            let Some(head) = it.next() else {
+                continue;
+            };
             let nums = |it: std::str::SplitWhitespace| -> Result<[f32; 3], String> {
                 let v: Vec<f32> = it
                     .map(|x| x.parse::<f32>())
@@ -57,7 +60,15 @@ impl Lut {
                 }
             };
             match head {
-                "TITLE" => title = Some(line[5..].trim().trim_matches('"').to_string()),
+                "TITLE" => {
+                    title = Some(
+                        line.get(5..)
+                            .unwrap_or_default()
+                            .trim()
+                            .trim_matches('"')
+                            .to_string(),
+                    )
+                }
                 "LUT_3D_SIZE" => {
                     size = it
                         .next()
@@ -94,7 +105,7 @@ impl Lut {
                 data.len()
             ));
         }
-        if (0..3).any(|i| max[i] <= min[i]) {
+        if min.iter().zip(&max).any(|(lo, hi)| hi <= lo) {
             return Err("DOMAIN_MAX must exceed DOMAIN_MIN".into());
         }
         Ok(Self {
@@ -125,11 +136,18 @@ impl Lut {
         }
     }
 
+    // proven: data holds size³ entries (parse, identity, from_hald and resample all build it so),
+    // and apply keeps r, g, b below size (i0 ≤ size - 2, so the +1 neighbours stay in range).
+    #[allow(clippy::indexing_slicing)]
     fn at(&self, r: usize, g: usize, b: usize) -> [f32; 3] {
         self.data[(b * self.size + g) * self.size + r]
     }
 
     /// Tetrahedral interpolation (as in darktable's lut3d default).
+    // proven: the per-channel arrays have 3 entries (k in 0..3); i0 ≤ size - 2 and f in 0..=1
+    // (the input is clamped), so every `at` call and weight index is in range. Hot per-pixel path:
+    // no allocation, no change to the arithmetic.
+    #[allow(clippy::indexing_slicing)]
     pub fn apply(&self, c: [f32; 3]) -> [f32; 3] {
         let n = (self.size - 1) as f32;
         let mut i0 = [0usize; 3];
@@ -193,6 +211,9 @@ impl Lut {
         if w != h {
             return Err("HaldCLUT must be square".into());
         }
+        if level < 2 {
+            return Err("HaldCLUT must be at least level 2 (a 1×1 image has no grid)".into());
+        }
         let size = (level * level) as usize; // may exceed MAX_SIZE; callers resample()
                                              // Hald order: red fastest, then green, then blue — same as .cube.
         let data = img
@@ -215,6 +236,8 @@ impl Lut {
     }
 
     /// Re-grid to `n`³ by sampling this LUT (keeps bundled files small: 33³ ≈ 1 MB).
+    // proven: the per-channel arrays have 3 entries (k in 0..3, the index array is [r, g, b]).
+    #[allow(clippy::indexing_slicing)]
     pub fn resample(&self, n: usize) -> Self {
         let s = (n - 1) as f32;
         let mut data = Vec::with_capacity(n * n * n);
@@ -256,6 +279,7 @@ impl Lut {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
 

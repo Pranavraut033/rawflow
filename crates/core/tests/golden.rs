@@ -4,12 +4,14 @@
 //! within a small tolerance. Regenerate after an intended look change with `RAWFLOW_BLESS=1`.
 //! These guard the maths against regressions; whether a look is *good* is judged by the owner
 //! on real photos (contact sheet), not here.
+#![allow(clippy::type_complexity)]
 
 mod common;
 
 use rawflow_core::look::{resolve, EditDoc};
 use rawflow_core::presets;
 use rawflow_core::render::{develop, quantize8};
+use std::io::Write;
 use std::path::PathBuf;
 
 const W: usize = 256;
@@ -60,6 +62,41 @@ fn check(name: &str, img: &image::RgbImage) -> Result<(), String> {
     let path = golden_dir().join(format!("{name}.png"));
     if std::env::var_os("RAWFLOW_BLESS").is_some() {
         std::fs::create_dir_all(golden_dir()).unwrap();
+        if let Ok(old) = image::open(&path) {
+            // Old-vs-new per channel (0..255), to stderr directly: the test harness does not capture it.
+            let old = old.into_rgb8();
+            if old.as_raw() == img.as_raw() {
+                return Ok(()); // unchanged: leave the file alone
+            }
+            // Only the stage-5 goldens that change by design (straighten) may be re-blessed.
+            let by_design = name.ends_with("straighten");
+            if old.dimensions() == img.dimensions() {
+                let (mut max, mut sum) = ([0u8; 3], [0u64; 3]);
+                for (a, b) in img.pixels().zip(old.pixels()) {
+                    for (((m, s), x), y) in max.iter_mut().zip(&mut sum).zip(a.0).zip(b.0) {
+                        let d = x.abs_diff(y);
+                        *m = (*m).max(d);
+                        *s += d as u64;
+                    }
+                }
+                let n = (img.width() * img.height()) as f64;
+                let mean = sum.map(|s| s as f64 / n);
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "BLESS {name}: old-vs-new max {max:?} mean [{:.4}, {:.4}, {:.4}]",
+                    mean[0],
+                    mean[1],
+                    mean[2]
+                );
+            } else {
+                let _ = writeln!(std::io::stderr(), "BLESS {name}: size changed");
+            }
+            if !by_design {
+                return Err(format!(
+                    "{name}: would change a golden that must not change"
+                ));
+            }
+        }
         img.save(&path).unwrap();
         return Ok(());
     }
@@ -89,7 +126,11 @@ fn check(name: &str, img: &image::RgbImage) -> Result<(), String> {
     Ok(())
 }
 
-fn render(preset_id: &str, edits: &[(&str, &str)]) -> image::RgbImage {
+/// The `develop` frame of `chart` under the preset and edits, with the resolved params.
+fn developed(
+    preset_id: &str,
+    edits: &[(&str, &str)],
+) -> (rawflow_core::look::Params, rawflow_core::render::Frame32) {
     static LOOKS: std::sync::OnceLock<
         std::collections::BTreeMap<String, rawflow_core::render::Look>,
     > = std::sync::OnceLock::new();
@@ -100,18 +141,23 @@ fn render(preset_id: &str, edits: &[(&str, &str)]) -> image::RgbImage {
     }
     let p = resolve(&look.preset, &e);
     let mut px = chart();
-    let img = quantize8(&develop(
-        &mut px,
-        W,
-        H,
-        0.0,
-        &p,
-        look.lut.as_ref(),
-        42,
-        None,
-        1.0,
-    ));
-    rawflow_core::render::apply_geometry(img, &p.geometry)
+    let f = develop(&mut px, W, H, 0.0, &p, look.lut.as_ref(), 42, None, 1.0);
+    (p, f)
+}
+
+/// The v1 path: quantise, then the 8-bit `apply_geometry` (what `v1-hashes.json` records).
+fn render(preset_id: &str, edits: &[(&str, &str)]) -> image::RgbImage {
+    let (p, f) = developed(preset_id, edits);
+    rawflow_core::render::apply_geometry(
+        quantize8(&f),
+        &rawflow_core::look::Geometry::from(&p.geometry),
+    )
+}
+
+/// The float stage-5 path (S02 §3.9): `geometry::apply` on the frame, then quantise.
+fn render_f(preset_id: &str, edits: &[(&str, &str)]) -> image::RgbImage {
+    let (p, f) = developed(preset_id, edits);
+    quantize8(&rawflow_core::geometry::apply(f, &p.geometry, 1, None))
 }
 
 const SLIDERS: &[(&str, &str, &str)] = &[
@@ -141,9 +187,10 @@ const SLIDERS: &[(&str, &str, &str)] = &[
 
 #[test]
 fn golden_presets_and_sliders() {
+    set_exact_math(true); // goldens are blessed on the formulas
     let mut failures = Vec::new();
     for id in presets::load_all().keys() {
-        if let Err(e) = check(&format!("preset-{id}"), &render(id, &[])) {
+        if let Err(e) = check(&format!("preset-{id}"), &render_f(id, &[])) {
             failures.push(e);
         }
     }
@@ -153,7 +200,7 @@ fn golden_presets_and_sliders() {
         } else {
             "true-natural"
         };
-        if let Err(e) = check(&format!("slider-{name}"), &render(base, &[(k, v)])) {
+        if let Err(e) = check(&format!("slider-{name}"), &render_f(base, &[(k, v)])) {
             failures.push(e);
         }
     }
@@ -193,6 +240,7 @@ fn every_slider_changes_output() {
 /// Strength 0 must give the plain baseline for any preset (the slider "always works").
 #[test]
 fn strength_zero_is_neutral() {
+    rawflow_core::render::set_exact_math(true); // two renders compared byte for byte: one mode throughout
     let base = render("true-natural", &[("strength", "0")]);
     let teal = render("teal-amber", &[("strength", "0")]);
     assert_eq!(base.as_raw(), teal.as_raw());
@@ -214,6 +262,7 @@ fn s02_a2_v1_hashes_exact() {
             "v1 hashes are for macOS arm64; tolerance goldens apply",
         );
     }
+    rawflow_core::render::set_exact_math(true);
     let file = golden_dir().join("v1-hashes.json");
     let doc: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
@@ -284,4 +333,485 @@ fn s02_a2_v1_hashes_exact() {
         "entry count differs from v1-hashes.json"
     );
     assert!(mismatched.is_empty(), "differ from v1: {mismatched:?}");
+}
+
+/// S02-A51 / A2 (W9), on every platform: float stage 5 on the `develop` frame then `quantize8` equals v1's
+/// 8-bit `apply_geometry` of the quantised frame, byte for byte, for the identity, rotate 90 and crop
+/// (whole-pixel moves). Both sides come from the same frame in the same run: no recorded hash, no skip.
+#[test]
+fn s02_a51_float_whole_pixel_moves_equal_v1_apply_geometry() {
+    set_exact_math(true);
+    let (_, frame) = developed("true-natural", &[]);
+    let v1_img = quantize8(&frame);
+    for (name, g) in [
+        ("identity", rawflow_core::geometry::Geometry::default()),
+        (
+            "rotate90",
+            rawflow_core::geometry::Geometry {
+                rotate: 90,
+                ..Default::default()
+            },
+        ),
+        (
+            "crop",
+            rawflow_core::geometry::Geometry {
+                crop: [0.25, 0.25, 0.5, 0.5],
+                ..Default::default()
+            },
+        ),
+    ] {
+        let float = quantize8(&rawflow_core::geometry::apply(frame.clone(), &g, 1, None));
+        let v1 = rawflow_core::render::apply_geometry(
+            v1_img.clone(),
+            &rawflow_core::look::Geometry::from(&g),
+        );
+        assert_eq!(float.dimensions(), v1.dimensions(), "{name}");
+        assert!(
+            float.as_raw() == v1.as_raw(),
+            "{name}: bytes differ from v1"
+        );
+    }
+}
+
+// ---------- S02 new ops (stages 1–4, Phase 2) ----------
+
+use rawflow_core::edit;
+use rawflow_core::render::{set_exact_math, srgb_encode};
+
+/// `chart` with multiplicative noise, plus a 1-pixel grey line every 16 px (S02 §3.12).
+fn detail_chart() -> Vec<[f32; 3]> {
+    let mut s: u32 = 1;
+    let mut px = chart();
+    for (i, p) in px.iter_mut().enumerate() {
+        s = s.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let n = ((s >> 8) as f32 / 16_777_216.0 - 0.5) * 0.1;
+        *p = p.map(|c| c * (1.0 + n));
+        if (i % W).is_multiple_of(16) {
+            *p = [0.9; 3];
+        }
+    }
+    px
+}
+
+fn looks() -> &'static std::collections::BTreeMap<String, rawflow_core::render::Look> {
+    static LOOKS: std::sync::OnceLock<
+        std::collections::BTreeMap<String, rawflow_core::render::Look>,
+    > = std::sync::OnceLock::new();
+    LOOKS.get_or_init(presets::load_all)
+}
+
+fn doc_of(edits: &[(&str, &str)]) -> edit::EditDoc {
+    let mut d = edit::EditDoc::default();
+    for (k, v) in edits {
+        d.set(k, v).unwrap();
+    }
+    d
+}
+
+/// `develop` + `quantize8` of `px` (a `W × H` chart) under `true-natural` and the v2 `edits`.
+fn render2(px: Vec<[f32; 3]>, edits: &[(&str, &str)]) -> image::RgbImage {
+    let look = &looks()["true-natural"];
+    let p = edit::resolve(&look.preset, &doc_of(edits));
+    let mut px = px;
+    let f = develop(&mut px, W, H, 0.0, &p, look.lut.as_ref(), 42, None, 1.0);
+    quantize8(&rawflow_core::geometry::apply(f, &p.geometry, 1, None))
+}
+
+fn max_diff(a: &image::RgbImage, b: &image::RgbImage) -> u8 {
+    a.as_raw()
+        .iter()
+        .zip(b.as_raw())
+        .map(|(x, y)| x.abs_diff(*y))
+        .max()
+        .unwrap_or(0)
+}
+
+const CURVE_LUMA: &[(&str, &str)] = &[("curve.luma", "0,0;0.25,0.18;0.75,0.82;1,1")];
+const CURVE_LIFT: &[(&str, &str)] = &[("curve.luma", "0,0.1;1,1")];
+const CURVE_RGB: &[(&str, &str)] = &[
+    ("curve.r", "0,0;0.5,0.6;1,1"),
+    ("curve.g", "0,0.05;1,1"),
+    ("curve.b", "0,0;1,0.8"),
+];
+const WB_PICK: &[(&str, &str)] = &[("basic.wb_pick", "1.4,0.8")];
+const FLIP_H: &[(&str, &str)] = &[("geometry.flip_h", "true")];
+const FLIP_V: &[(&str, &str)] = &[("geometry.flip_v", "true")];
+const NR_LUMA: &[(&str, &str)] = &[("detail.nr.luma", "70")];
+const NR_COLOR: &[(&str, &str)] = &[("detail.nr.color", "80")];
+const SHARPEN: &[(&str, &str)] = &[("detail.sharpen.amount", "80")];
+const SHARPEN_MASKING: &[(&str, &str)] = &[
+    ("detail.sharpen.amount", "80"),
+    ("detail.sharpen.masking", "50"),
+];
+
+/// Name, edits, and whether it renders `detail_chart` (else `chart`).
+const NEW_GOLDENS: &[(&str, &[(&str, &str)], bool)] = &[
+    ("curve_luma", CURVE_LUMA, false),
+    ("curve_luma_lift", CURVE_LIFT, false),
+    ("curve_rgb", CURVE_RGB, false),
+    ("flip_h", FLIP_H, false),
+    ("flip_v", FLIP_V, false),
+    ("wb_pick", WB_PICK, false),
+    ("nr_luma", NR_LUMA, true),
+    ("nr_color", NR_COLOR, true),
+    ("sharpen", SHARPEN, true),
+    ("sharpen_masking", SHARPEN_MASKING, true),
+];
+
+fn new_golden(name: &str) -> image::RgbImage {
+    let (_, edits, detail) = NEW_GOLDENS.iter().find(|g| g.0 == name).unwrap();
+    render2(if *detail { detail_chart() } else { chart() }, edits)
+}
+
+/// S02 §3.12 / A27 / A31: the new ops' goldens, each differing from the neutral render (detail ones by max > 3).
+#[test]
+fn s02_a27_goldens_new_ops() {
+    set_exact_math(true);
+    let neutral = render2(detail_chart(), &[]);
+    let mut failures = Vec::new();
+    for (name, _, detail) in NEW_GOLDENS {
+        let img = new_golden(name);
+        if let Err(e) = check(name, &img) {
+            failures.push(e);
+        }
+        let base = if *detail {
+            &neutral
+        } else {
+            &render2(chart(), &[])
+        };
+        let d = max_diff(&img, base);
+        if *detail && d <= 3 {
+            failures.push(format!(
+                "{name}: differs from the neutral render by only {d}"
+            ));
+        }
+        assert_ne!(img.as_raw(), base.as_raw(), "{name} had no effect");
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// S02-A21: the full export of a PNG of the chart, each v1 single-slider edit.
+#[test]
+fn s02_a21_goldens_nonraw() {
+    set_exact_math(true);
+    let dir = common::tmp_dir("nonraw");
+    let png = dir.join("chart.png");
+    let q = |c: f32| (srgb_encode(c.clamp(0.0, 1.0)) * 255.0 + 0.5) as u8;
+    image::RgbImage::from_fn(W as u32, H as u32, |x, y| {
+        image::Rgb(chart()[y as usize * W + x as usize].map(q))
+    })
+    .save(&png)
+    .unwrap();
+    let mut failures = Vec::new();
+    for (name, k, v) in SLIDERS {
+        let base = if *name == "strength-half" {
+            "teal-amber"
+        } else {
+            "true-natural"
+        };
+        let out = dir.join(format!("{name}.jpg"));
+        rawflow_core::render::render(&png, &looks()[base], &doc_of(&[(k, v)]), &out, None, 42)
+            .unwrap();
+        let img = image::open(&out).unwrap().into_rgb8();
+        if let Err(e) = check(&format!("nonraw_{name}"), &img) {
+            failures.push(e);
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// S02-A51: `flip_h` only equals v1's 8-bit render mirrored with `flip_horizontal`; `flip_v` likewise.
+#[test]
+fn s02_a51_flips_equal_v1_mirrored() {
+    set_exact_math(true);
+    let base = render("true-natural", &[]);
+    // `render2` resolves through the v2 document (the v1 `look::EditDoc` has no flips).
+    let h = render2(chart(), FLIP_H);
+    assert_eq!(h.as_raw(), image::imageops::flip_horizontal(&base).as_raw());
+    let v = render2(chart(), FLIP_V);
+    assert_eq!(v.as_raw(), image::imageops::flip_vertical(&base).as_raw());
+}
+
+/// S02-A52: with straighten 5° the float stage-5 output is not v1's `apply_geometry` output (one
+/// resample before quantising, not two after); its golden is `slider-straighten`. Prints the difference.
+#[test]
+fn s02_a52_straighten_differs_from_v1() {
+    set_exact_math(true);
+    let new = render_f("true-natural", &[("straighten", "5")]);
+    let v1 = render("true-natural", &[("straighten", "5")]);
+    assert_eq!(new.dimensions(), v1.dimensions());
+    assert_ne!(new.as_raw(), v1.as_raw());
+    let (mut max, mut sum) = ([0u8; 3], [0u64; 3]);
+    for (a, b) in new.pixels().zip(v1.pixels()) {
+        for (((m, s), x), y) in max.iter_mut().zip(&mut sum).zip(a.0).zip(b.0) {
+            let d = x.abs_diff(y);
+            *m = (*m).max(d);
+            *s += d as u64;
+        }
+    }
+    let n = (new.width() * new.height()) as f64;
+    println!(
+        "S02-A52 straighten 5, float vs v1 apply_geometry: max {max:?} mean [{:.4}, {:.4}, {:.4}] (0..255)",
+        sum[0] as f64 / n,
+        sum[1] as f64 / n,
+        sum[2] as f64 / n
+    );
+}
+
+fn dev(p: &rawflow_core::look::Params, px: Vec<[f32; 3]>, scale: f32) -> image::RgbImage {
+    let mut px = px;
+    quantize8(&develop(&mut px, W, H, 0.0, p, None, 42, None, scale))
+}
+
+fn params(f: impl FnOnce(&mut rawflow_core::look::Params)) -> rawflow_core::look::Params {
+    let mut p = rawflow_core::look::Params::default();
+    f(&mut p);
+    p
+}
+
+/// S02-A3: `Params` with every new field written out at a neutral value renders as `Params::default()`;
+/// and each new op at its own neutral value changes no byte.
+#[test]
+fn s02_a3_neutral_params_change_nothing() {
+    set_exact_math(true);
+    use rawflow_core::look::{AutoWb, Curves, Params};
+    let explicit = Params {
+        exposure_target_ev: 0.0,
+        auto_wb: AutoWb::default(),
+        exposure_ev: 0.0,
+        temp: 0.0,
+        tint: 0.0,
+        contrast: 0.0,
+        skew: 0.0,
+        highlights: 0.0,
+        shadows: 0.0,
+        whites: 0.0,
+        blacks: 0.0,
+        saturation: 0.0,
+        vibrance: 0.0,
+        hsl: [[0.0; 3]; 8],
+        split: [0.0; 5],
+        clarity: 0.0,
+        fade: 0.0,
+        vignette: 0.0,
+        grain_amount: 0.0,
+        grain_size: 0.0,
+        mono: 0.0,
+        lut_strength: 0.0,
+        geometry: rawflow_core::geometry::Geometry::default(),
+        wb_auto: None,
+        subject_lift: 0.0,
+        nr_luma: 0.0,
+        nr_color: 0.0,
+        sharpen_amount: 0.0,
+        sharpen_radius: 3.0,
+        sharpen_masking: 100.0,
+        wb_pick: [1.0, 1.0],
+        curves_preset: Curves {
+            luma: vec![[0.0, 0.0], [1.0, 1.0]],
+            r: vec![[0.0, 0.0], [0.5, 0.5], [1.0, 1.0]],
+            ..Default::default()
+        },
+        curves_photo: Curves {
+            g: vec![[0.0, 0.0], [1.0, 1.0]],
+            b: vec![[0.0, 0.0], [1.0, 1.0]],
+            ..Default::default()
+        },
+        distortion: true,
+        wb_preset: rawflow_core::render::WbPreset::AsShot,
+    };
+    let base = dev(&Params::default(), detail_chart(), 1.0);
+    assert_eq!(dev(&explicit, detail_chart(), 1.0).as_raw(), base.as_raw());
+    // One op at a time, through the document (explicit neutral values).
+    for edits in [
+        &[("curve.luma", "0,0;1,1"), ("curve.r", "0,0;0.5,0.5;1,1")][..],
+        &[("detail.nr.luma", "0"), ("detail.nr.color", "0")],
+        &[
+            ("detail.sharpen.amount", "0"),
+            ("detail.sharpen.masking", "80"),
+        ],
+        &[("basic.wb_pick", "1,1"), ("basic.wb_preset", "as_shot")],
+        &[("optics.distortion", "true")],
+    ] {
+        assert_eq!(
+            render2(detail_chart(), edits).as_raw(),
+            render2(detail_chart(), &[]).as_raw(),
+            "{edits:?}"
+        );
+    }
+}
+
+fn pool<T: Send>(threads: usize, f: impl FnOnce() -> T + Send) -> T {
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .build()
+        .unwrap()
+        .install(f)
+}
+
+/// S02-A5: every golden (v1 and new) renders to the same bytes with 1 and with 8 rayon threads.
+#[test]
+fn s02_a5_goldens_equal_for_1_and_8_threads() {
+    set_exact_math(true);
+    let all = || {
+        let mut v: Vec<(String, image::RgbImage)> = Vec::new();
+        for id in presets::load_all().keys() {
+            v.push((format!("preset-{id}"), render(id, &[])));
+        }
+        for (name, k, val) in SLIDERS {
+            v.push((
+                format!("slider-{name}"),
+                render("true-natural", &[(k, val)]),
+            ));
+        }
+        for (name, k, val) in SLIDERS {
+            v.push((
+                format!("float-slider-{name}"),
+                render_f("true-natural", &[(k, val)]),
+            ));
+        }
+        for (name, _, _) in NEW_GOLDENS {
+            v.push(((*name).to_string(), new_golden(name)));
+        }
+        // Stage-5 parts that run rows in parallel: the resize and a lens resample (synthetic knots).
+        let (p, frame) = developed("true-natural", &[("straighten", "5")]);
+        let g = &p.geometry;
+        let resized = rawflow_core::geometry::resize(frame.clone(), 100);
+        v.push(("resize-100".to_string(), quantize8(&resized)));
+        let knots = [1.0f32, 1.01, 1.03];
+        let lens = rawflow_core::geometry::apply(frame, g, 1, Some(&knots));
+        v.push(("lens-knots-straighten".to_string(), quantize8(&lens)));
+        v
+    };
+    let (one, eight) = (pool(1, all), pool(8, all));
+    for ((name, a), (_, b)) in one.iter().zip(&eight) {
+        assert_eq!(a.as_raw(), b.as_raw(), "{name}");
+    }
+    assert_eq!(one.len(), eight.len());
+}
+
+/// S02-A6: at scale 0.5 a sharpen radius of 0.5 (σ 0.25) is skipped, 1.0 (σ 0.5) is not.
+#[test]
+fn s02_a6_small_sigma_is_skipped() {
+    set_exact_math(true);
+    let at = |amount: f32, radius: f32| {
+        dev(
+            &params(|p| {
+                p.sharpen_amount = amount;
+                p.sharpen_radius = radius;
+            }),
+            detail_chart(),
+            0.5,
+        )
+    };
+    let off = at(0.0, 1.0);
+    assert!(
+        at(100.0, 0.5).as_raw() == off.as_raw(),
+        "σ 0.25 was not skipped"
+    );
+    assert!(
+        at(100.0, 1.0).as_raw() != off.as_raw(),
+        "σ 0.5 had no effect"
+    );
+}
+
+/// S02-A26: `nr` leaves a uniform image alone; colour only keeps `Y`.
+#[test]
+fn s02_a26_nr_keeps_uniform_images_and_luma() {
+    set_exact_math(true);
+    let uniform = vec![[0.18f32; 3]; W * H];
+    let nr = params(|p| {
+        p.nr_luma = 100.0;
+        p.nr_color = 100.0;
+    });
+    assert_eq!(
+        dev(&nr, uniform.clone(), 1.0).as_raw(),
+        dev(&rawflow_core::look::Params::default(), uniform, 1.0).as_raw()
+    );
+    let lum = |p: &[f32; 3]| 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
+    let src: Vec<[f32; 3]> = detail_chart().iter().map(|p| p.map(|c| c * 0.3)).collect();
+    let mut px = src.clone();
+    rawflow_core::render::denoise(&mut px, W, H, 0.0, 100.0, 1.0);
+    assert_ne!(px, src, "colour nr did nothing");
+    let worst = src
+        .iter()
+        .zip(&px)
+        .map(|(a, b)| (lum(a) - lum(b)).abs())
+        .fold(0f32, f32::max);
+    assert!(worst <= 1e-5, "Y changed by {worst}");
+}
+
+/// S02-A31: sharpen leaves a uniform image alone, and with masking 100 an image of Y span ≤ 0.04.
+#[test]
+fn s02_a31_sharpen_cases() {
+    set_exact_math(true);
+    let sharp = |masking: f32| {
+        params(|p| {
+            p.sharpen_amount = 100.0;
+            p.sharpen_masking = masking;
+        })
+    };
+    let none = rawflow_core::look::Params::default();
+    let uniform = vec![[0.18f32; 3]; W * H];
+    assert_eq!(
+        dev(&sharp(0.0), uniform.clone(), 1.0).as_raw(),
+        dev(&none, uniform, 1.0).as_raw()
+    );
+    let ramp: Vec<[f32; 3]> = (0..W * H)
+        .map(|i| [0.17 + 0.02 * (i % W) as f32 / (W - 1) as f32; 3])
+        .collect();
+    let (masked, plain) = (
+        dev(&sharp(100.0), ramp.clone(), 1.0),
+        dev(&none, ramp.clone(), 1.0),
+    );
+    let span = srgb_encode(0.19) - srgb_encode(0.17);
+    assert!(span <= 0.04, "{span}");
+    assert!(
+        masked.as_raw() == plain.as_raw(),
+        "masking 100 changed a flat-ish image"
+    );
+}
+
+/// S02-A44: grain cell sizes at scale.
+#[test]
+fn s02_a44_grain_cells_at_scale() {
+    set_exact_math(true);
+    let grain = |size: f32| {
+        params(|p| {
+            p.grain_amount = 40.0;
+            p.grain_size = size;
+        })
+    };
+    let one = dev(&grain(1.0), chart(), 1.0);
+    assert!(dev(&grain(2.0), chart(), 0.25).as_raw() == one.as_raw());
+    assert!(dev(&grain(0.5), chart(), 1.0).as_raw() != one.as_raw());
+}
+
+/// S02-A46: amounts are read clamped to 0..100.
+#[test]
+fn s02_a46_amounts_are_clamped() {
+    set_exact_math(true);
+    let with = |f: fn(&mut rawflow_core::look::Params, f32), v: f32| {
+        dev(&params(|p| f(p, v)), detail_chart(), 1.0)
+    };
+    let cases: [(fn(&mut rawflow_core::look::Params, f32), f32, f32); 4] = [
+        (|p, v| p.nr_luma = v, 150.0, 100.0),
+        (|p, v| p.nr_color = v, 150.0, 100.0),
+        (|p, v| p.sharpen_amount = v, 130.0, 100.0),
+        (
+            |p, v| {
+                p.sharpen_amount = 80.0;
+                p.sharpen_masking = v;
+            },
+            -20.0,
+            0.0,
+        ),
+    ];
+    for (i, (f, over, clamped)) in cases.into_iter().enumerate() {
+        assert_eq!(
+            with(f, over).as_raw(),
+            with(f, clamped).as_raw(),
+            "case {i}"
+        );
+    }
 }

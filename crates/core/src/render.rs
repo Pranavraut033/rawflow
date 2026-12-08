@@ -8,8 +8,9 @@
 //! → lens distortion (camera's knots) → orientation, rotate, straighten, crop, resize
 //! → JPEG q90 (+ EXIF).
 //! Slider maths are our own simple formulas (not ported from darktable or RapidRAW).
+#![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use crate::look::{resolve, EditDoc, Geometry, Params, Preset};
+use crate::look::{Geometry, Params, Preset};
 use crate::lut::Lut;
 use rawler::decoders::RawDecodeParams;
 use rawler::imgop::develop::{Intermediate, ProcessingStep, RawDevelop};
@@ -17,6 +18,8 @@ use rawler::rawsource::RawSource;
 use rayon::prelude::*;
 use serde::Serialize;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
@@ -30,6 +33,8 @@ pub enum RenderError {
     /// The cause, as text.
     Io(String),
     Encode,
+    /// The grey-point picker found a channel mean below 1e-4 or above 0.98.
+    PickUnusable,
 }
 
 impl RenderError {
@@ -40,6 +45,7 @@ impl RenderError {
             Self::LutMissing(_) => "E_LUT_MISSING",
             Self::Io(_) => "E_RENDER_IO",
             Self::Encode => "E_RENDER_ENCODE",
+            Self::PickUnusable => "E_PICK_UNUSABLE",
         }
     }
 }
@@ -60,6 +66,10 @@ impl std::fmt::Display for RenderError {
             ),
             Self::Io(cause) => write!(f, "The file could not be read or written: {cause}."),
             Self::Encode => write!(f, "The photo could not be saved as JPEG."),
+            Self::PickUnusable => write!(
+                f,
+                "That spot is too dark or too bright. Pick a grey area that is not clipped."
+            ),
         }
     }
 }
@@ -115,7 +125,8 @@ fn io_err(e: std::io::Error) -> RenderError {
     }
 }
 
-fn raw_err(e: rawler::RawlerError) -> RenderError {
+/// The code of a rawler error (S02 §3.2).
+pub fn raw_err(e: rawler::RawlerError) -> RenderError {
     match e {
         rawler::RawlerError::Unsupported { .. } => RenderError::DecodeUnsupported,
         rawler::RawlerError::DecoderFailed(_) => RenderError::DecodeCorrupt,
@@ -132,12 +143,68 @@ fn img_err(e: image::ImageError) -> RenderError {
 
 /// Stage 1 (S02 §3.2): RAW through rawler as v1, JPEG/PNG/TIFF through `image`.
 pub fn decode(path: &Path, wb: WbPreset) -> Result<Linear, RenderError> {
-    // ponytail: Phase 1 decodes every `wb` as shot; S02 §3.5 white-balance presets land in Phase 2.
-    let _ = wb;
+    decode_with(path, wb).map(|(lin, _)| lin)
+}
+
+/// `decode`, and whether a requested `wb` preset had no usable coefficients (S02 §3.5 "Ignored").
+fn decode_with(path: &Path, wb: WbPreset) -> Result<(Linear, bool), RenderError> {
     if is_raster(path) {
-        guard(|| decode_image(path))
+        guard(|| decode_image(path).map(|lin| (lin, false)))
     } else {
-        guard(|| decode_raw(path))
+        guard(|| decode_raw(path, wb))
+    }
+}
+
+/// Colour temperature of a `wb_preset` (S02 §3.5); `None` for as shot.
+fn wb_kelvin(wb: WbPreset) -> Option<f32> {
+    match wb {
+        WbPreset::AsShot => None,
+        WbPreset::Daylight => Some(5500.0),
+        WbPreset::Cloudy => Some(6500.0),
+        WbPreset::Shade => Some(7500.0),
+        WbPreset::Tungsten => Some(2850.0),
+        WbPreset::Fluorescent => Some(3800.0),
+        WbPreset::Flash => Some(6000.0),
+    }
+}
+
+/// Planckian locus `(x, y)` for a colour temperature, Kim et al. cubic approximation (S02 §3.5, D4:
+/// the 1667–4000 K x term is `−0.2343580e6/T²`). Worked in f64, returned as f32.
+pub fn cct_to_xy(kelvin: f32) -> (f32, f32) {
+    let t = f64::from(kelvin);
+    let x = if t <= 4000.0 {
+        -0.266_123_9e9 / (t * t * t) - 0.234_358_0e6 / (t * t) + 0.877_695_6e3 / t + 0.179_910
+    } else {
+        -3.025_846_9e9 / (t * t * t) + 2.107_037_9e6 / (t * t) + 0.222_634_7e3 / t + 0.240_390
+    };
+    let y = if t <= 2222.0 {
+        -1.106_381_4 * x * x * x - 1.348_110_20 * x * x + 2.185_558_32 * x - 0.202_196_83
+    } else if t <= 4000.0 {
+        -0.954_947_6 * x * x * x - 1.374_185_93 * x * x + 2.091_370_15 * x - 0.167_488_67
+    } else {
+        3.081_758_0 * x * x * x - 5.873_386_70 * x * x + 3.751_129_97 * x - 0.370_014_83
+    };
+    (x as f32, y as f32)
+}
+
+/// Camera-space white-balance coefficients `[r, g, b, g]` for `kelvin` (S02 §3.5); `None` when
+/// there is no matrix or the result is not usable.
+pub fn wb_preset_coeffs(matrix: Option<&[[f32; 3]; 3]>, kelvin: f32) -> Option<[f32; 4]> {
+    let m = matrix?;
+    let (x, y) = cct_to_xy(kelvin);
+    let [r, g, b] = rawler::imgop::xyz::xy_whitepoint_to_wb_coeff(x, y, m);
+    let ok = [r, g, b].iter().all(|c| c.is_finite() && *c > 0.0);
+    // Divided by its own G: the G entries are exactly 1.
+    ok.then(|| [r / g, 1.0, b / g, 1.0])
+}
+
+/// The 3×3 XYZ→camera matrix of a RAW (S02 §3.5): the D65 one; `None` when rawler has none for D65.
+fn camera_matrix(raw: &rawler::RawImage) -> Option<[[f32; 3]; 3]> {
+    use rawler::imgop::xyz::Illuminant;
+    let found = raw.color_matrix_find_first([Illuminant::D65]);
+    match found?.1.as_slice() {
+        [a, b, c, d, e, f, g, h, i] => Some([[*a, *b, *c], [*d, *e, *f], [*g, *h, *i]]),
+        _ => None,
     }
 }
 
@@ -153,11 +220,20 @@ pub(crate) fn is_raster(path: &Path) -> bool {
     )
 }
 
-fn decode_raw(path: &Path) -> Result<Linear, RenderError> {
+fn decode_raw(path: &Path, wb: WbPreset) -> Result<(Linear, bool), RenderError> {
     let src = RawSource::new(path).map_err(io_err)?;
     let dec = rawler::get_decoder(&src).map_err(raw_err)?;
     let params = RawDecodeParams::default();
-    let raw = dec.raw_image(&src, &params, false).map_err(raw_err)?;
+    let mut raw = dec.raw_image(&src, &params, false).map_err(raw_err)?;
+    // S02 §3.5: `wb_preset` sets the camera-space coefficients before rawler's WhiteBalance step.
+    let matrix = camera_matrix(&raw);
+    let mut wb_unusable = false;
+    if let Some(kelvin) = wb_kelvin(wb) {
+        match wb_preset_coeffs(matrix.as_ref(), kelvin) {
+            Some(c) => raw.wb_coeffs = c,
+            None => wb_unusable = true,
+        }
+    }
     // rawler's RawImage.orientation is not set for Sony; EXIF is (spikes.md S1).
     let orientation = dec
         .raw_metadata(&src, &params)
@@ -176,11 +252,10 @@ fn decode_raw(path: &Path) -> Result<Linear, RenderError> {
     let Intermediate::ThreeColor(img) = linear.develop_intermediate(&raw).map_err(raw_err)? else {
         return Err(RenderError::DecodeUnsupported);
     };
-    // ponytail: `has_matrix` only gates the `wb_preset` coefficients (S02 §3.5, Phase 2); set it there.
-    let has_matrix = false;
+    let has_matrix = matrix.is_some();
     drop(raw);
     let (w, h) = (img.dim().w, img.dim().h);
-    Ok(Linear {
+    let lin = Linear {
         px: img.data,
         w,
         h,
@@ -188,11 +263,39 @@ fn decode_raw(path: &Path) -> Result<Linear, RenderError> {
         raw: true,
         knots: crate::lens::knots_for(src.buf()),
         has_matrix,
-    })
+    };
+    Ok((lin, wb_unusable))
+}
+
+/// A JPEG that does not end with its EOI marker `FF D9` was cut short (S02 §3.2, A36). Cameras pad
+/// the file with zero bytes after the marker (Sony: up to ~32 KB), so trailing zeros are skipped first.
+/// ponytail: looks at the last 256 KiB only; padding longer than that reads as damaged.
+fn check_jpeg_end(path: &Path) -> Result<(), RenderError> {
+    use std::io::{Read, Seek, SeekFrom};
+    let is_jpeg = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("jpg") || e.eq_ignore_ascii_case("jpeg"));
+    if !is_jpeg {
+        return Ok(());
+    }
+    let mut f = std::fs::File::open(path).map_err(io_err)?;
+    let len = f.metadata().map_err(io_err)?.len();
+    f.seek(SeekFrom::Start(len.saturating_sub(256 * 1024)))
+        .map_err(io_err)?;
+    let mut tail = Vec::new();
+    f.read_to_end(&mut tail).map_err(io_err)?;
+    let end = tail.iter().rposition(|&b| b != 0).map_or(0, |i| i + 1);
+    if tail.get(..end).is_some_and(|t| t.ends_with(&[0xFF, 0xD9])) {
+        Ok(())
+    } else {
+        Err(RenderError::DecodeCorrupt)
+    }
 }
 
 fn decode_image(path: &Path) -> Result<Linear, RenderError> {
     use image::ImageDecoder;
+    check_jpeg_end(path)?;
     let mut dec = image::ImageReader::open(path)
         .map_err(io_err)?
         .with_guessed_format()
@@ -201,22 +304,20 @@ fn decode_image(path: &Path) -> Result<Linear, RenderError> {
         .map_err(img_err)?;
     let exif = dec.orientation().map_or(1, |o| o.to_exif());
     let img = image::DynamicImage::from_decoder(dec).map_err(img_err)?;
-    // Mirrored EXIF orientations: the mirror is applied here, leaving a pure rotation (1/3/6/8)
-    // for stage 5. 5 (transpose) = mirror, then 270° clockwise; 7 (transverse) = mirror, then 90°.
-    let (img, orientation) = match exif {
-        2 => (img.fliph(), 1),
-        4 => (img.flipv(), 1),
-        5 => (img.fliph(), 8),
-        7 => (img.fliph(), 6),
-        o @ (3 | 6 | 8) => (img, u16::from(o)),
-        _ => (img, 1),
+    // S02 §3.2: 3, 6 and 8 rotate (in stage 5); every other value, mirrored ones included, is unchanged.
+    let orientation = match exif {
+        o @ (3 | 6 | 8) => u16::from(o),
+        _ => 1,
     };
     let img = img.into_rgba32f();
     let (w, h) = (img.width() as usize, img.height() as usize);
     let px = img
         .as_raw()
         .par_chunks_exact(4)
-        .map(|c| [0, 1, 2].map(|i| srgb_decode(c[i] * c[3])))
+        .map(|c| match c {
+            [r, g, b, a] => [*r, *g, *b].map(|x| srgb_decode(x * a)),
+            _ => [0.0; 3],
+        })
         .collect();
     Ok(Linear {
         px,
@@ -240,7 +341,8 @@ fn srgb_decode(c: f32) -> f32 {
 /// Quantise to 8 bit (S02 §3.9): `⌊clamp(v,0,1)·255 + 0.5⌋`.
 pub fn quantize8(f: &Frame32) -> image::RgbImage {
     let out: Vec<u8> = f.px.iter().flat_map(|v| v.map(to_u8)).collect();
-    image::RgbImage::from_raw(f.w as u32, f.h as u32, out).expect("buffer size")
+    // The buffer is exactly w·h·3 bytes, so `from_raw` cannot refuse it.
+    image::RgbImage::from_raw(f.w as u32, f.h as u32, out).unwrap_or_default()
 }
 
 /// Quantise to 16 bit (S02 §3.9), RGB row-major: `⌊clamp(v,0,1)·65535 + 0.5⌋`.
@@ -266,83 +368,197 @@ pub struct RenderInfo {
     pub orientation: u16,
     /// EV added to the subject (people) by the automatic lift; 0 = none.
     pub subject_ev: f32,
+    /// Fields of the document that this file kind cannot honour (S02 §3.10); no pixel changes, no error.
+    pub ignored: Vec<&'static str>,
 }
 
-/// Render one ARW to a JPEG at `out` (written to a temp file, then renamed).
-/// `seed` makes grain identical between re-exports of the same photo.
-pub fn render(
+/// What stages 1–4 leave for stage 5.
+struct Staged {
+    frame: Frame32,
+    info: RenderInfo,
+    p: Params,
+    knots: Option<Vec<f32>>,
+    orientation: u16,
+}
+
+/// Stages 1–5 of the file at `arw` up to crop (S02 §3.10): the display-encoded float frame after lens
+/// mapping, orientation, rotate, flips, straighten and crop (one resample); no resize, not quantised.
+/// `RenderInfo.width`/`height` are the size of that frame.
+pub fn frame(
     arw: &Path,
     look: &Look,
-    edit: &EditDoc,
-    out: &Path,
-    max_size: Option<u32>,
+    edit: &crate::edit::EditDoc,
     seed: u64,
-) -> Result<RenderInfo, Error> {
+) -> Result<(Frame32, RenderInfo), RenderError> {
+    Ok(geometry_stage(staged(arw, look, edit, seed)?))
+}
+
+/// `frame` for a decoded image in hand (S02 §3.10): a RAW or non-RAW `Linear`, no file.
+pub fn frame_from_linear(
+    lin: Linear,
+    look: &Look,
+    edit: &crate::edit::EditDoc,
+    seed: u64,
+) -> (Frame32, RenderInfo) {
+    geometry_stage(stages(lin, false, look, edit, seed))
+}
+
+/// Stage 5 up to crop (S02 §3.9): `geometry::apply` skips the resample when it is the identity.
+fn geometry_stage(s: Staged) -> (Frame32, RenderInfo) {
+    let Staged {
+        frame,
+        mut info,
+        p,
+        knots,
+        orientation,
+    } = s;
+    let t = timing::start();
+    let knots = knots.as_deref().filter(|_| p.distortion);
+    let frame = crate::geometry::apply(frame, &p.geometry, orientation, knots);
+    timing::add("geometry", t);
+    info.width = frame.w as u32;
+    info.height = frame.h as u32;
+    (frame, info)
+}
+
+fn staged(
+    arw: &Path,
+    look: &Look,
+    edit: &crate::edit::EditDoc,
+    seed: u64,
+) -> Result<Staged, RenderError> {
+    let wb = crate::edit::resolve(&look.preset, edit).wb_preset;
+    let t = timing::start();
+    let (lin, wb_unusable) = decode_with(arw, wb)?;
+    timing::add("decode", t);
+    Ok(stages(lin, wb_unusable, look, edit, seed))
+}
+
+fn stages(
+    lin: Linear,
+    wb_unusable: bool,
+    look: &Look,
+    edit: &crate::edit::EditDoc,
+    seed: u64,
+) -> Staged {
     let Linear {
         mut px,
         w,
         h,
         orientation,
+        raw,
         knots,
-        ..
-    } = decode(arw, WbPreset::AsShot)?;
-    let mut p = resolve(&look.preset, edit);
+        has_matrix,
+    } = lin;
+    let t = timing::start();
+    let mut p = crate::edit::resolve(&look.preset, edit);
     p.wb_auto = wb_assist(&px, p.auto_wb);
-    let auto_ev = auto_exposure_ev(&px) + p.exposure_target_ev;
+    // Non-RAW: no camera data, so no auto exposure and no target (S02 §2 item 10).
+    let auto_ev = if raw {
+        auto_exposure_ev(&px) + p.exposure_target_ev
+    } else {
+        0.0
+    };
     let total_ev = auto_ev + p.exposure_ev;
     let subject = subject_mask(&px, w, h, (auto_ev + p.exposure_ev).exp2(), p.subject_lift);
     let subject_ev = subject.as_ref().map_or(0.0, |s| s.1);
-    let mut out_img = quantize8(&develop(
+    timing::add("scene_linear", t); // auto EV, auto WB and subject mask are measured in stage 2
+    let mut ignored = Vec::new();
+    if !raw || !has_matrix || wb_unusable {
+        ignored.push("basic.wb_preset");
+    }
+    if !raw {
+        ignored.push("normalize.exposure_target_ev");
+    }
+    if !raw || knots.is_none() {
+        ignored.push("optics.distortion");
+    }
+    let frame = develop_core(
         &mut px,
         w,
         h,
+        ((0, 0), (w as u32, h as u32)),
         auto_ev,
         &p,
         look.lut.as_ref(),
         seed,
         subject.as_ref().map(|(m, e)| (m.as_slice(), *e)),
         1.0,
-    ));
+        raw,
+    );
     drop(px);
-    // Lens distortion, with the camera's own knots, when the camera corrected its JPEG.
-    if let Some(k) = knots {
-        out_img = crate::lens::undistort(&out_img, &k);
-    }
-
-    out_img = match orientation {
-        3 => image::imageops::rotate180(&out_img),
-        6 => image::imageops::rotate90(&out_img),
-        8 => image::imageops::rotate270(&out_img),
-        _ => out_img,
-    };
-    out_img = apply_geometry(out_img, &p.geometry);
-    if let Some(m) = max_size {
-        if out_img.width().max(out_img.height()) > m {
-            out_img = image::DynamicImage::ImageRgb8(out_img)
-                .resize(m, m, image::imageops::FilterType::Triangle)
-                .into_rgb8();
-        }
-    }
-    let (ow, oh) = out_img.dimensions();
-    let tmp = out.with_extension("jpg.tmp");
-    let mut jpeg = Vec::new();
-    jpeg_encoder::Encoder::new(&mut jpeg, 90).encode(
-        &out_img,
-        ow as u16,
-        oh as u16,
-        jpeg_encoder::ColorType::Rgb,
-    )?;
-    let jpeg = crate::exif::with_exif(&jpeg, arw, ow, oh).unwrap_or(jpeg); // ponytail: EXIF is best effort
-    std::fs::write(&tmp, &jpeg)?;
-    std::fs::rename(&tmp, out)?;
-    Ok(RenderInfo {
-        width: ow,
-        height: oh,
+    let info = RenderInfo {
+        width: w as u32,
+        height: h as u32,
         auto_ev,
         total_ev,
         orientation,
         subject_ev,
-    })
+        ignored,
+    };
+    Staged {
+        frame,
+        info,
+        p,
+        knots,
+        orientation,
+    }
+}
+
+/// JPEG quality 90 (S02 §3.9); an encoder error is `E_RENDER_ENCODE`.
+#[doc(hidden)]
+pub fn encode_jpeg(img: &image::RgbImage) -> Result<Vec<u8>, RenderError> {
+    let (w, h) = (u16::try_from(img.width()), u16::try_from(img.height()));
+    let (Ok(w), Ok(h)) = (w, h) else {
+        return Err(RenderError::Encode); // JPEG sizes are 16 bit
+    };
+    let mut jpeg = Vec::new();
+    jpeg_encoder::Encoder::new(&mut jpeg, 90)
+        .encode(img, w, h, jpeg_encoder::ColorType::Rgb)
+        .map_err(|_| RenderError::Encode)?;
+    Ok(jpeg)
+}
+
+/// Render one file to a JPEG at `out` (written to a temp file, then renamed).
+/// `seed` makes grain identical between re-exports of the same photo.
+pub fn render(
+    arw: &Path,
+    look: &Look,
+    edit: &crate::edit::EditDoc,
+    out: &Path,
+    max_size: Option<u32>,
+    seed: u64,
+) -> Result<RenderInfo, RenderError> {
+    let (frame, mut info) = geometry_stage(staged(arw, look, edit, seed)?);
+    let t = timing::start();
+    let frame = match max_size {
+        Some(m) => crate::geometry::resize(frame, m),
+        None => frame,
+    };
+    timing::add("resize", t);
+    let t = timing::start();
+    let out_img = quantize8(&frame);
+    timing::add("quantize", t);
+    drop(frame);
+    let t = timing::start();
+    let (ow, oh) = out_img.dimensions();
+    let tmp = out.with_extension("jpg.tmp");
+    let jpeg = encode_jpeg(&out_img)?;
+    let jpeg = crate::exif::with_exif(&jpeg, arw, ow, oh).unwrap_or(jpeg); // ponytail: EXIF is best effort
+    let io = |e: std::io::Error| RenderError::Io(e.to_string());
+    std::fs::write(&tmp, &jpeg).map_err(io)?;
+    std::fs::File::open(&tmp)
+        .and_then(|f| f.sync_all())
+        .map_err(io)?;
+    std::fs::rename(&tmp, out).map_err(io)?;
+    timing::add("encode", t); // JPEG encode, EXIF, write and rename
+    timing::flush(
+        &arw.file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
+    );
+    info.width = ow;
+    info.height = oh;
+    Ok(info)
 }
 
 /// Stages 2–4: everything between the linear image and the display-encoded float frame. Pure
@@ -372,11 +588,18 @@ pub fn develop(
         seed,
         subject,
         scale,
+        true,
     )
 }
 
+/// The grain seed of a photo from its BLAKE3 hex digest (export and the CLI derive it this way).
+pub fn grain_seed(blake3_hex: &str) -> u64 {
+    u64::from_str_radix(blake3_hex.get(..16).unwrap_or("0"), 16).unwrap_or(0)
+}
+
 /// `develop` on a `w × h` rectangle whose top-left is `origin` in a full image of size `full`
-/// (both at `scale`; S02 §3.13). Position-dependent steps use full-image coordinates.
+/// (both at `scale`; S02 §3.13). Position-dependent steps use full-image coordinates. `raw` =
+/// false (a decoded JPEG, PNG or TIFF) skips the highlight desaturation (S02 §2.10).
 #[allow(clippy::too_many_arguments)]
 pub fn develop_region(
     px: &mut [[f32; 3]],
@@ -390,18 +613,69 @@ pub fn develop_region(
     seed: u64,
     subject: Option<(&[f32], f32)>,
     scale: f32,
+    raw: bool,
+) -> Frame32 {
+    develop_core(
+        px,
+        w,
+        h,
+        (origin, full),
+        auto_ev,
+        p,
+        lut,
+        seed,
+        subject,
+        scale,
+        raw,
+    )
+}
+
+/// The white-balance multipliers of the gain step (S02 §3.5): `auto · wb_gains(temp, tint) · pick`.
+pub fn wb_multipliers(p: &Params) -> [f32; 3] {
+    let gains = wb_gains(p.temp, p.tint);
+    let auto = p.wb_auto.unwrap_or([1.0; 3]);
+    let pick = [p.wb_pick[0], 1.0, p.wb_pick[1]];
+    let mut out = [0.0; 3];
+    for (((o, a), g), k) in out.iter_mut().zip(auto).zip(gains).zip(pick) {
+        *o = a * g * k;
+    }
+    out
+}
+
+/// `develop_region`; `raw` = false (a decoded JPEG, PNG or TIFF) skips the highlight desaturation (S02 §2.10).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn develop_core(
+    px: &mut [[f32; 3]],
+    w: usize,
+    h: usize,
+    (origin, full): ((u32, u32), (u32, u32)),
+    auto_ev: f32,
+    p: &Params,
+    lut: Option<&Lut>,
+    seed: u64,
+    subject: Option<(&[f32], f32)>,
+    scale: f32,
+    raw: bool,
 ) -> Frame32 {
     let (ox, oy) = (origin.0 as usize, origin.1 as usize);
     let (fw, fh) = (full.0 as usize, full.1 as usize);
     let gain = (auto_ev + p.exposure_ev).exp2();
-    let wb = wb_gains(p.temp, p.tint);
-    let wb: [f32; 3] = std::array::from_fn(|i| wb[i] * p.wb_auto.map_or(1.0, |a| a[i]));
-    let curve = Sigmoid::new(p.contrast, p.skew);
+    let wb = wb_multipliers(p);
+    let fast = !exact_math();
+    let curve = if fast {
+        Sigmoid::new(p.contrast, p.skew).with_table()
+    } else {
+        Sigmoid::new(p.contrast, p.skew)
+    };
+    let curves = CurveOps::new(&p.curves_preset, &p.curves_photo);
+    let nr = nr_halves(p.nr_luma, p.nr_color, scale);
     let hsl_on = p.hsl.iter().any(|a| a.iter().any(|&v| v != 0.0));
+    let clamp_desat = |c: [f32; 3]| highlight_desat(c.map(|x| x.max(0.0)), raw);
 
-    // Scene-linear → display-encoded, in place.
-    px.par_iter_mut().enumerate().for_each(|(i, c)| {
-        let mut v = desaturate_highlights(c.map(|x| x.max(0.0)));
+    // Scene-linear → display-encoded, in place. Stages 2 and 3 are one pass; with
+    // `RAWFLOW_TIMINGS` they run as two passes so each can be timed (same per-pixel maths, same bytes).
+    // `nr` reads neighbours, so when it runs the clamp and desaturation are a pass of their own first.
+    let scene = |i: usize, mut v: [f32; 3]| -> [f32; 3] {
         // Subject lift: extra EV only where the (feathered) person mask is.
         let lift = match subject {
             Some((mask, ev)) => {
@@ -414,7 +688,8 @@ pub fn develop_region(
             None => 0.0,
         };
         let g = gain * lift.exp2();
-        v = std::array::from_fn(|i| v[i] * g * wb[i]);
+        let ([a, b, c], [x, y, z]) = (v, wb);
+        v = [a * g * x, b * g * y, c * g * z];
         if lift > 0.0 {
             // Brightening reads as paler; give lifted skin back some colour (+15% per EV).
             let l = luma(&v);
@@ -429,8 +704,38 @@ pub fn develop_region(
             let m = 0.35 * v[0] + 0.5 * v[1] + 0.15 * v[2];
             v = v.map(|c| c + (m - c) * p.mono);
         }
-        *c = curve.apply_rgb(v).map(srgb_encode);
-    });
+        v
+    };
+    let encode = |c: f32| if fast { srgb_fast(c) } else { srgb_encode(c) };
+    let tone = |v: [f32; 3]| {
+        let e = curve.apply_rgb(v).map(encode);
+        match &curves {
+            Some(c) => c.apply(e),
+            None => e,
+        }
+    };
+    let nr_on = nr.iter().any(Option::is_some);
+    // With `nr` the prepass below already clamped and desaturated.
+    let pre = |c: [f32; 3]| if nr_on { c } else { clamp_desat(c) };
+    let t = timing::start();
+    if nr_on {
+        px.par_iter_mut().for_each(|c| *c = clamp_desat(*c));
+        nr_denoise(px, w, h, &nr);
+    }
+    if timing::on() {
+        px.par_iter_mut()
+            .enumerate()
+            .for_each(|(i, c)| *c = scene(i, pre(*c)));
+        timing::add("scene_linear", t);
+        let t = timing::start();
+        px.par_iter_mut().for_each(|c| *c = tone(*c));
+        timing::add("tone", t);
+    } else {
+        px.par_iter_mut()
+            .enumerate()
+            .for_each(|(i, c)| *c = tone(scene(i, pre(*c))));
+    }
+    let t_display = timing::start();
 
     if p.clarity != 0.0 {
         clarity(px, w, h, (fw.min(fh) / 150).max(2), p.clarity);
@@ -441,44 +746,136 @@ pub fn develop_region(
     let fade = (p.fade / 100.0 * 0.15).clamp(0.0, 0.15);
     let (cx, cy) = (fw as f32 / 2.0, fh as f32 / 2.0);
     let grain_size = grain_cell(p.grain_size, scale);
+    // LUT, split tone, fade and vignette at full-image position `(x, y)`.
+    let styled = |x: usize, y: usize, mut v: [f32; 3]| -> [f32; 3] {
+        if let (Some(l), true) = (lut, lut_s > 0.0) {
+            let t = l.apply(v.map(|c| c.clamp(0.0, 1.0)));
+            let ([a, b, c], [x, y, z]) = (v, t);
+            v = [
+                a + (x - a) * lut_s,
+                b + (y - b) * lut_s,
+                c + (z - c) * lut_s,
+            ];
+        }
+        if let Some((sh, hi, bal)) = split {
+            let l = luma(&v).clamp(0.0, 1.0);
+            let ws = (1.0 - l).powi(2) * (1.0 - bal).clamp(0.0, 2.0);
+            let wh = l.powi(2) * (1.0 + bal).clamp(0.0, 2.0);
+            let ([a, b, c], [s0, s1, s2], [h0, h1, h2]) = (v, sh, hi);
+            v = [
+                a + s0 * ws + h0 * wh,
+                b + s1 * ws + h1 * wh,
+                c + s2 * ws + h2 * wh,
+            ];
+        }
+        if fade > 0.0 {
+            v = v.map(|c| fade + c * (1.0 - fade));
+        }
+        if p.vignette != 0.0 {
+            let r2 = ((x as f32 - cx).powi(2) + (y as f32 - cy).powi(2)) / (cx * cx + cy * cy);
+            let k = (1.0 + p.vignette / 100.0 * 0.6 * r2 * r2.sqrt()).max(0.0);
+            v = v.map(|c| c * k);
+        }
+        v
+    };
+    let grained = |x: usize, y: usize, mut v: [f32; 3]| -> [f32; 3] {
+        if p.grain_amount > 0.0 {
+            let n = noise(
+                seed,
+                (x as f32 / grain_size) as u32,
+                (y as f32 / grain_size) as u32,
+            );
+            let l = luma(&v).clamp(0.0, 1.0);
+            let a = p.grain_amount / 100.0 * 0.08 * 4.0 * l * (1.0 - l);
+            v = v.map(|c| c + n * a);
+        }
+        v
+    };
+    let sharp = sharpen_plan(p, scale);
     let mut out = vec![[0f32; 3]; w * h];
     out.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
         let y = y + oy;
         for (x, o) in row.iter_mut().enumerate() {
-            let mut v = px[(y - oy) * w + x];
-            let x = x + ox;
-            if let (Some(l), true) = (lut, lut_s > 0.0) {
-                let t = l.apply(v.map(|c| c.clamp(0.0, 1.0)));
-                v = std::array::from_fn(|i| v[i] + (t[i] - v[i]) * lut_s);
-            }
-            if let Some((sh, hi, bal)) = split {
-                let l = luma(&v).clamp(0.0, 1.0);
-                let ws = (1.0 - l).powi(2) * (1.0 - bal).clamp(0.0, 2.0);
-                let wh = l.powi(2) * (1.0 + bal).clamp(0.0, 2.0);
-                v = std::array::from_fn(|i| v[i] + sh[i] * ws + hi[i] * wh);
-            }
-            if fade > 0.0 {
-                v = v.map(|c| fade + c * (1.0 - fade));
-            }
-            if p.vignette != 0.0 {
-                let r2 = ((x as f32 - cx).powi(2) + (y as f32 - cy).powi(2)) / (cx * cx + cy * cy);
-                let k = (1.0 + p.vignette / 100.0 * 0.6 * r2 * r2.sqrt()).max(0.0);
-                v = v.map(|c| c * k);
-            }
-            if p.grain_amount > 0.0 {
-                let n = noise(
-                    seed,
-                    (x as f32 / grain_size) as u32,
-                    (y as f32 / grain_size) as u32,
-                );
-                let l = luma(&v).clamp(0.0, 1.0);
-                let a = p.grain_amount / 100.0 * 0.08 * 4.0 * l * (1.0 - l);
-                v = v.map(|c| c + n * a);
-            }
-            *o = v;
+            let v = px.get((y - oy) * w + x).copied().unwrap_or_default();
+            let v = styled(x + ox, y, v);
+            // `sharpen` sits between the vignette and the grain; it reads neighbours, so with it
+            // on the grain is a pass of its own below.
+            *o = if sharp.is_some() {
+                v
+            } else {
+                grained(x + ox, y, v)
+            };
         }
     });
+    if let Some(s) = &sharp {
+        sharpen(&mut out, w, h, s);
+        out.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+            for (x, o) in row.iter_mut().enumerate() {
+                *o = grained(x + ox, y + oy, *o);
+            }
+        });
+    }
+    timing::add("display", t_display);
     Frame32 { px: out, w, h }
+}
+
+/// Per-stage timers (S11 §3.1, §3.5): with `RAWFLOW_TIMINGS=1`, `render` prints one JSON line per
+/// stage to stderr, in the fixed order of `STAGES`. Durations are collected per calling thread.
+pub(crate) mod timing {
+    use std::cell::RefCell;
+    use std::sync::OnceLock;
+    use std::time::Instant;
+
+    pub const STAGES: [&str; 8] = [
+        "decode",
+        "scene_linear",
+        "tone",
+        "display",
+        "geometry",
+        "resize",
+        "quantize",
+        "encode",
+    ];
+
+    thread_local! {
+        static MS: RefCell<[f64; 8]> = const { RefCell::new([0.0; 8]) };
+    }
+
+    pub fn on() -> bool {
+        static ON: OnceLock<bool> = OnceLock::new();
+        *ON.get_or_init(|| std::env::var("RAWFLOW_TIMINGS").is_ok_and(|v| v == "1"))
+    }
+
+    pub fn start() -> Option<Instant> {
+        on().then(Instant::now)
+    }
+
+    /// Adds the time since `t` to `stage` (no-op when timers are off).
+    pub fn add(stage: &str, t: Option<Instant>) {
+        let (Some(t), Some(i)) = (t, STAGES.iter().position(|s| *s == stage)) else {
+            return;
+        };
+        let ms = t.elapsed().as_secs_f64() * 1000.0;
+        MS.with(|m| {
+            if let Some(v) = m.borrow_mut().get_mut(i) {
+                *v += ms;
+            }
+        });
+    }
+
+    /// Prints and clears this thread's stage times, labelled with `photo`.
+    pub fn flush(photo: &str) {
+        if !on() {
+            return;
+        }
+        let ms = MS.with(|m| std::mem::take(&mut *m.borrow_mut()));
+        for (stage, ms) in STAGES.iter().zip(ms) {
+            eprintln!(
+                "{}",
+                serde_json::json!({ "stage": stage, "ms": ms, "photo": photo })
+            );
+        }
+    }
 }
 
 /// Grain cell size (S02 §3.6): `grain_size` if > 0 else 1; below `scale` 1, `max(size·scale, 1)`.
@@ -506,8 +903,12 @@ pub(crate) fn subject_mask(
         return None;
     }
     let small = image::RgbImage::from_fn(SIZE as u32, SIZE as u32, |x, y| {
-        let c =
-            px[(y as usize * h / SIZE) * w + x as usize * w / SIZE].map(|v| (v * gain).max(0.0));
+        let at = (y as usize * h / SIZE) * w + x as usize * w / SIZE;
+        let c = px
+            .get(at)
+            .copied()
+            .unwrap_or_default()
+            .map(|v| (v * gain).max(0.0));
         image::Rgb(c.map(|v| to_u8(srgb_encode(v.min(1.0)))))
     });
     // One model per worker thread: loading it per photo made a 259-photo run take 25 min.
@@ -526,7 +927,8 @@ pub(crate) fn subject_mask(
     let guide: Vec<f32> = (0..n * n)
         .map(|k| {
             let (x, y) = ((k % n) * w / n, (k / n) * h / n);
-            (luma(&px[y * w + x]) * gain).clamp(0.0, 1.0).sqrt()
+            let p = px.get(y * w + x).copied().unwrap_or_default();
+            (luma(&p) * gain).clamp(0.0, 1.0).sqrt()
         })
         .collect();
     let up: Vec<f32> = (0..n * n)
@@ -581,15 +983,16 @@ pub(crate) fn wb_assist(px: &[[f32; 3]], mode: crate::look::AutoWb) -> Option<[f
     let step = 7; // subsample
     let mut e = [0f64; 3];
     for w in px.windows(2).step_by(step) {
-        let (a, b) = (w[0], w[1]);
+        let [a, b] = w else { continue };
+        let (a, b) = (*a, *b);
         if a.iter()
             .chain(b.iter())
             .any(|&c| !(0.002..0.95).contains(&c))
         {
             continue; // skip clipped and near-black pixels
         }
-        for c in 0..3 {
-            e[c] += ((a[c] - b[c]).abs() as f64).powi(2);
+        for ((ec, x), y) in e.iter_mut().zip(a).zip(b) {
+            *ec += ((x - y).abs() as f64).powi(2);
         }
     }
     if e.iter().any(|&v| v <= 0.0) {
@@ -597,7 +1000,7 @@ pub(crate) fn wb_assist(px: &[[f32; 3]], mode: crate::look::AutoWb) -> Option<[f
     }
     let e = e.map(|v| v.sqrt());
     let mean = (e[0] + e[1] + e[2]) / 3.0;
-    let mut g: [f32; 3] = std::array::from_fn(|c| (mean / e[c]) as f32);
+    let mut g: [f32; 3] = e.map(|x| (mean / x) as f32);
     let l = luma(&g);
     g = g.map(|x| x / l);
     let dev = g.iter().map(|x| (x - 1.0).abs()).fold(0f32, f32::max);
@@ -609,7 +1012,7 @@ pub(crate) fn wb_assist(px: &[[f32; 3]], mode: crate::look::AutoWb) -> Option<[f
 }
 
 /// Temp warms (R up, B down), tint +ve goes magenta (G down); normalised to keep luminance.
-pub(crate) fn wb_gains(temp: f32, tint: f32) -> [f32; 3] {
+pub fn wb_gains(temp: f32, tint: f32) -> [f32; 3] {
     let g = [
         (temp / 100.0 * 0.35).exp2(),
         (-tint / 100.0 * 0.25).exp2(),
@@ -662,17 +1065,23 @@ fn hsl(v: [f32; 3], adj: &[[f32; 3]; 8]) -> [f32; 3] {
     }
     let (mut hue, mut s, mut val) = rgb_to_hsv(v, mx, mn);
     let i = HUE_CENTRES.iter().rposition(|&c| c <= hue).unwrap_or(7);
-    let (c0, c1) = (
-        HUE_CENTRES[i],
-        if i == 7 { 360.0 } else { HUE_CENTRES[i + 1] },
-    );
+    let c0 = HUE_CENTRES.get(i).copied().unwrap_or(0.0);
+    let c1 = if i == 7 {
+        360.0
+    } else {
+        HUE_CENTRES.get(i + 1).copied().unwrap_or(360.0)
+    };
     let t = (hue - c0) / (c1 - c0);
     let j = (i + 1) % 8;
-    let mix = |k: usize| adj[i][k] * (1.0 - t) + adj[j][k] * t;
-    hue = (hue + mix(0) / 100.0 * 30.0).rem_euclid(360.0);
+    let ([a0, a1, a2], [b0, b1, b2]) = (
+        adj.get(i).copied().unwrap_or_default(),
+        adj.get(j).copied().unwrap_or_default(),
+    );
+    let mix = |a: f32, b: f32| a * (1.0 - t) + b * t;
+    hue = (hue + mix(a0, b0) / 100.0 * 30.0).rem_euclid(360.0);
     let sat0 = s;
-    s = (s * (1.0 + mix(1) / 100.0)).clamp(0.0, 1.0);
-    val *= (mix(2) / 100.0 * sat0).exp2();
+    s = (s * (1.0 + mix(a1, b1) / 100.0)).clamp(0.0, 1.0);
+    val *= (mix(a2, b2) / 100.0 * sat0).exp2();
     hsv_to_rgb(hue, s, val)
 }
 
@@ -733,21 +1142,26 @@ fn clarity(px: &mut [[f32; 3]], w: usize, h: usize, r: usize, amount: f32) {
 pub(crate) fn box_blur(src: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
     let pass = |src: &[f32], w: usize, h: usize| -> Vec<f32> {
         let mut out = vec![0f32; w * h];
-        out.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
-            let s = &src[y * w..(y + 1) * w];
-            let mut acc: f32 = (0..=r).map(|i| s[i.min(w - 1)]).sum::<f32>() + s[0] * r as f32;
-            for x in 0..w {
-                row[x] = acc / (2 * r + 1) as f32;
-                acc += s[(x + r + 1).min(w - 1)] - s[x.saturating_sub(r)];
-            }
-        });
+        out.par_chunks_mut(w)
+            .zip(src.par_chunks(w))
+            .for_each(|(row, s)| {
+                let at = |i: usize| s.get(i).copied().unwrap_or_default();
+                let mut acc: f32 =
+                    (0..=r).map(|i| at(i.min(w - 1))).sum::<f32>() + at(0) * r as f32;
+                for (x, o) in row.iter_mut().enumerate() {
+                    *o = acc / (2 * r + 1) as f32;
+                    acc += at((x + r + 1).min(w - 1)) - at(x.saturating_sub(r));
+                }
+            });
         out
     };
     let transpose = |src: &[f32], w: usize, h: usize| -> Vec<f32> {
         let mut t = vec![0f32; w * h];
-        t.par_chunks_mut(h)
-            .enumerate()
-            .for_each(|(x, col)| (0..h).for_each(|y| col[y] = src[y * w + x]));
+        t.par_chunks_mut(h).enumerate().for_each(|(x, col)| {
+            for (y, c) in col.iter_mut().enumerate() {
+                *c = src.get(y * w + x).copied().unwrap_or_default();
+            }
+        });
         t
     };
     let a = pass(src, w, h);
@@ -756,7 +1170,8 @@ pub(crate) fn box_blur(src: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
 }
 
 /// Deterministic per-pixel noise in −1..1.
-fn noise(seed: u64, x: u32, y: u32) -> f32 {
+#[doc(hidden)]
+pub fn noise(seed: u64, x: u32, y: u32) -> f32 {
     let mut z = seed ^ ((x as u64) << 32 | y as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
@@ -765,6 +1180,8 @@ fn noise(seed: u64, x: u32, y: u32) -> f32 {
 }
 
 /// User rotate (90° steps) → straighten (crop to the largest same-aspect rect) → crop.
+// ponytail: only preview.rs (until the GPU/preview cluster) and v1-hash tests use this
+#[doc(hidden)]
 pub fn apply_geometry(mut img: image::RgbImage, g: &Geometry) -> image::RgbImage {
     img = match g.rotate.unwrap_or(0) {
         90 => image::imageops::rotate90(&img),
@@ -798,11 +1215,10 @@ fn straighten(src: &image::RgbImage, deg: f32) -> image::RgbImage {
     buf.par_chunks_mut(ow as usize * 3)
         .enumerate()
         .for_each(|(y, row)| {
-            for x in 0..ow as usize {
+            for (x, o) in row.chunks_exact_mut(3).enumerate() {
                 let (dx, dy) = (x as f32 - ow as f32 / 2.0, y as f32 - oh as f32 / 2.0);
                 let (sx, sy) = (c * dx - s * dy + w / 2.0, s * dx + c * dy + h / 2.0);
-                let px = bilinear(src, sx, sy);
-                row[x * 3..x * 3 + 3].copy_from_slice(&px);
+                o.copy_from_slice(&bilinear(src, sx, sy));
             }
         });
     out
@@ -822,11 +1238,13 @@ pub(crate) fn bilinear(img: &image::RgbImage, x: f32, y: f32) -> [u8; 3] {
         get(x0, y0 + 1),
         get(x0 + 1, y0 + 1),
     );
-    std::array::from_fn(|i| {
-        let top = a[i] as f32 * (1.0 - fx) + b[i] as f32 * fx;
-        let bot = c[i] as f32 * (1.0 - fx) + d[i] as f32 * fx;
+    let ch = |a: u8, b: u8, c: u8, d: u8| {
+        let top = a as f32 * (1.0 - fx) + b as f32 * fx;
+        let bot = c as f32 * (1.0 - fx) + d as f32 * fx;
         (top * (1.0 - fy) + bot * fy + 0.5) as u8
-    })
+    };
+    let ([a0, a1, a2], [b0, b1, b2], [c0, c1, c2], [d0, d1, d2]) = (a, b, c, d);
+    [ch(a0, b0, c0, d0), ch(a1, b1, c1, d1), ch(a2, b2, c2, d2)]
 }
 
 /// EV shift that moves median luminance to 0.18, clamped to ±2 EV, capped so the 99.5th
@@ -844,32 +1262,80 @@ pub fn auto_exposure_ev(px: &[[f32; 3]]) -> f32 {
         return 0.0; // ponytail: (almost) everything clipped, leave as shot
     }
     l.sort_unstable_by(f32::total_cmp);
-    let median = l[l.len() / 2].max(1e-4);
-    let p995 = l[l.len() * 995 / 1000].max(1e-4);
+    let at = |i: usize| l.get(i).copied().unwrap_or_default();
+    let median = at(l.len() / 2).max(1e-4);
+    let p995 = at(l.len() * 995 / 1000).max(1e-4);
     let ev = (0.18 / median).log2().clamp(-2.0, 2.0);
     ev.min((4.0 / p995).log2())
 }
 
 /// y = x^c / (x^c + k): mid-grey 0.18 → target t (skew moves t), asymptote 1.
 /// Applied 60% on the max channel (keeps hue) and 40% per channel (lets highlights go white).
-pub(crate) struct Sigmoid {
+pub struct Sigmoid {
     pub(crate) c: f32,
     pub(crate) k: f32,
+    /// `f(x')` at the nodes of the log2-spaced axis (S02 §2 "Speed"); `None` = the exact formula.
+    table: Option<Vec<f32>>,
 }
 
+/// Sigmoid table axis: `SIG_OCTAVES` octaves from `2^SIG_LO`, `SIG_PER_OCTAVE` cells each, linear
+/// inside a cell (the node `k` is `x' = 2^(SIG_LO + k / 128) · (1 + (k % 128) / 128)`), so the
+/// lookup needs no `log2`. Outside `2^SIG_LO ..= 16` the exact formula runs.
+const SIG_LO: i32 = -28;
+const SIG_OCTAVES: usize = 32;
+const SIG_PER_OCTAVE: usize = 128;
+
 impl Sigmoid {
-    pub(crate) fn new(contrast: f32, skew: f32) -> Self {
+    pub fn new(contrast: f32, skew: f32) -> Self {
         let c = 1.5 * (1.0 + contrast / 200.0);
         let t = (0.18 * (skew / 100.0).exp2()).clamp(0.05, 0.5);
         let m = 0.18f32.powf(c);
         Self {
             c,
             k: m * (1.0 - t) / t,
+            table: None,
         }
     }
-    fn apply(&self, x: f32) -> f32 {
+
+    /// The same curve read from the table (`exact_math` off). Built per render: it depends on contrast and skew.
+    #[doc(hidden)]
+    pub fn with_table(mut self) -> Self {
+        let nodes = SIG_OCTAVES * SIG_PER_OCTAVE + 1;
+        let table = (0..nodes)
+            .map(|k| {
+                let octave = (k / SIG_PER_OCTAVE) as i32 + SIG_LO;
+                let m = (k % SIG_PER_OCTAVE) as f32 / SIG_PER_OCTAVE as f32;
+                self.apply_exact(2f32.powi(octave) * (1.0 + m))
+            })
+            .collect();
+        self.table = Some(table);
+        self
+    }
+
+    /// `f(x) = x'^c / (x'^c + k)`, `x' = max(x, 0)`, by the formula.
+    #[doc(hidden)]
+    pub fn apply_exact(&self, x: f32) -> f32 {
         let xc = x.max(0.0).powf(self.c);
         xc / (xc + self.k)
+    }
+
+    /// `f(x)`: from the table when there is one and `x'` is inside its axis, else exact.
+    pub fn apply(&self, x: f32) -> f32 {
+        if let Some(t) = &self.table {
+            let x = x.max(0.0);
+            if (1.0 / 268_435_456.0..=16.0).contains(&x) {
+                let bits = x.to_bits();
+                let octave = (bits >> 23) as i32 - 127;
+                let mant = bits & 0x7F_FFFF;
+                let q = (octave - SIG_LO) as usize * SIG_PER_OCTAVE + (mant >> 16) as usize;
+                let frac = (mant & 0xFFFF) as f32 / 65536.0;
+                if let Some(&a) = t.get(q) {
+                    let b = t.get(q + 1).copied().unwrap_or(a);
+                    return a + (b - a) * frac;
+                }
+            }
+        }
+        self.apply_exact(x)
     }
     fn apply_rgb(&self, v: [f32; 3]) -> [f32; 3] {
         let n = v[0].max(v[1]).max(v[2]);
@@ -877,11 +1343,12 @@ impl Sigmoid {
             return [0.0; 3];
         }
         let r = self.apply(n) / n;
-        std::array::from_fn(|i| 0.6 * v[i] * r + 0.4 * self.apply(v[i]))
+        v.map(|c| 0.6 * c * r + 0.4 * self.apply(c))
     }
 }
 
-fn srgb_encode(c: f32) -> f32 {
+/// sRGB encode by the formula (S02 §3.6).
+pub fn srgb_encode(c: f32) -> f32 {
     if c <= 0.003_130_8 {
         12.92 * c
     } else {
@@ -889,11 +1356,459 @@ fn srgb_encode(c: f32) -> f32 {
     }
 }
 
+/// `exact_math` (S02 §2 "Speed"): true makes the pipeline use the formulas instead of the tables.
+/// Default false (tables on) from `PIPELINE_VERSION` 4; tests that compare bytes switch it on.
+static EXACT_MATH: AtomicBool = AtomicBool::new(false);
+
+/// For tests only.
+pub fn set_exact_math(on: bool) {
+    EXACT_MATH.store(on, Ordering::Relaxed);
+}
+
+pub fn exact_math() -> bool {
+    EXACT_MATH.load(Ordering::Relaxed)
+}
+
+const SRGB_NODES: usize = 4096;
+
+fn srgb_nodes() -> &'static [f32] {
+    static T: OnceLock<Vec<f32>> = OnceLock::new();
+    T.get_or_init(|| {
+        (0..SRGB_NODES)
+            .map(|i| srgb_encode(i as f32 / (SRGB_NODES - 1) as f32))
+            .collect()
+    })
+}
+
+/// sRGB encode from a 4096-entry table over 0..1, linear between entries; input clamped to 0..1.
+#[doc(hidden)]
+pub fn srgb_encode_table(c: f32) -> f32 {
+    let t = c.clamp(0.0, 1.0) * (SRGB_NODES - 1) as f32;
+    let i = (t as usize).min(SRGB_NODES - 2);
+    let nodes = srgb_nodes();
+    let a = nodes.get(i).copied().unwrap_or(0.0);
+    let b = nodes.get(i + 1).copied().unwrap_or(a);
+    a + (b - a) * (t - i as f32)
+}
+
+fn srgb_fast(c: f32) -> f32 {
+    srgb_encode_table(c)
+}
+
+/// Highlight desaturation (S02 §3.3); `raw` = false (a JPEG, PNG or TIFF) leaves the pixel as it is.
+#[doc(hidden)]
+pub fn highlight_desat(v: [f32; 3], raw: bool) -> [f32; 3] {
+    if raw {
+        desaturate_highlights(v)
+    } else {
+        v
+    }
+}
+
+// ---------- curve (S02 §3.7) ----------
+
+pub(crate) const CURVE_N: usize = 1024;
+
+/// The 1024-entry table of a curve: monotone cubic Hermite (Fritsch–Carlson) in f64 through
+/// `points`, sampled at `x = i / 1023`, each entry rounded to f32. Fewer than 2 points, a non-finite
+/// value or x values that do not strictly increase: the identity.
+#[doc(hidden)]
+pub fn curve_table(points: &[[f32; 2]]) -> Vec<f32> {
+    let xs: Vec<f64> = points.iter().map(|p| f64::from(p[0])).collect();
+    let ys: Vec<f64> = points.iter().map(|p| f64::from(p[1])).collect();
+    let n = xs.len();
+    let bad = points.iter().flatten().any(|v| !v.is_finite())
+        || xs.windows(2).any(|w| !matches!(w, [a, b] if b > a));
+    if n < 2 || bad {
+        return (0..CURVE_N)
+            .map(|i| i as f32 / (CURVE_N - 1) as f32)
+            .collect();
+    }
+    // Secants, then tangents: one-sided at the ends, the mean inside, 0 where the secants disagree in sign.
+    let d: Vec<f64> = xs
+        .windows(2)
+        .zip(ys.windows(2))
+        .map(|(x, y)| match (x, y) {
+            ([x0, x1], [y0, y1]) => (y1 - y0) / (x1 - x0),
+            _ => 0.0,
+        })
+        .collect();
+    let at = |v: &[f64], i: usize| v.get(i).copied().unwrap_or(0.0);
+    let mut m: Vec<f64> = (0..n)
+        .map(|k| {
+            if k == 0 {
+                at(&d, 0)
+            } else if k == n - 1 {
+                at(&d, n - 2)
+            } else if at(&d, k - 1) * at(&d, k) <= 0.0 {
+                0.0
+            } else {
+                (at(&d, k - 1) + at(&d, k)) / 2.0
+            }
+        })
+        .collect();
+    for k in 0..n - 1 {
+        let dk = at(&d, k);
+        let (mk, mk1) = (at(&m, k), at(&m, k + 1));
+        let (a, b) = if dk == 0.0 {
+            (0.0, 0.0)
+        } else {
+            (mk / dk, mk1 / dk)
+        };
+        let (mut new_k, mut new_k1) = (mk, mk1);
+        if dk == 0.0 {
+            (new_k, new_k1) = (0.0, 0.0);
+        } else if a * a + b * b > 9.0 {
+            let tau = 3.0 / (a * a + b * b).sqrt();
+            (new_k, new_k1) = (tau * a * dk, tau * b * dk);
+        }
+        if let Some(s) = m.get_mut(k) {
+            *s = new_k;
+        }
+        if let Some(s) = m.get_mut(k + 1) {
+            *s = new_k1;
+        }
+    }
+    let mut seg = 0;
+    (0..CURVE_N)
+        .map(|i| {
+            let x = i as f64 / (CURVE_N - 1) as f64;
+            while seg + 2 < n && x > at(&xs, seg + 1) {
+                seg += 1;
+            }
+            let (x0, x1) = (at(&xs, seg), at(&xs, seg + 1));
+            let (y0, y1) = (at(&ys, seg), at(&ys, seg + 1));
+            let h = x1 - x0;
+            let t = (x - x0) / h;
+            let (t2, t3) = (t * t, t * t * t);
+            let y = (2.0 * t3 - 3.0 * t2 + 1.0) * y0
+                + (t3 - 2.0 * t2 + t) * h * at(&m, seg)
+                + (-2.0 * t3 + 3.0 * t2) * y1
+                + (t3 - t2) * h * at(&m, seg + 1);
+            y as f32
+        })
+        .collect()
+}
+
+/// The table of one channel curve, `None` when the curve is the identity (every point on `y = x`).
+pub(crate) fn curve_channel(points: &[[f32; 2]]) -> Option<Vec<f32>> {
+    let identity = points.len() < 2
+        || points.iter().all(|[x, y]| x == y)
+        || points.iter().flatten().any(|v| !v.is_finite())
+        || points
+            .windows(2)
+            .any(|w| !matches!(w, [[a, _], [b, _]] if b > a));
+    (!identity).then(|| curve_table(points))
+}
+
+fn curve_lookup(table: &[f32], x: f32) -> f32 {
+    let s = x.clamp(0.0, 1.0) * (CURVE_N - 1) as f32;
+    let i = s as usize;
+    let a = table.get(i).copied().unwrap_or(0.0);
+    let b = table.get((i + 1).min(CURVE_N - 1)).copied().unwrap_or(a);
+    a + (b - a) * (s - i as f32)
+}
+
+/// The tables of one `Curves` (luma first, then r, g, b); `None` entries are identities.
+struct CurveSet {
+    luma: Option<Vec<f32>>,
+    rgb: [Option<Vec<f32>>; 3],
+}
+
+impl CurveSet {
+    fn new(c: &crate::look::Curves) -> Option<Self> {
+        let set = Self {
+            luma: curve_channel(&c.luma),
+            rgb: [&c.r, &c.g, &c.b].map(|p| curve_channel(p)),
+        };
+        (set.luma.is_some() || set.rgb.iter().any(Option::is_some)).then_some(set)
+    }
+
+    fn apply(&self, mut v: [f32; 3]) -> [f32; 3] {
+        if let Some(t) = &self.luma {
+            let y = luma(&v);
+            let d = curve_lookup(t, y) - y;
+            v = v.map(|c| (c + d).clamp(0.0, 1.0));
+        }
+        for (c, t) in v.iter_mut().zip(&self.rgb) {
+            if let Some(t) = t {
+                *c = curve_lookup(t, *c);
+            }
+        }
+        v
+    }
+}
+
+/// The preset's curves, then the photo's (S02 §3.7), or `None` when every channel is the identity.
+struct CurveOps(Vec<CurveSet>);
+
+impl CurveOps {
+    fn new(preset: &crate::look::Curves, photo: &crate::look::Curves) -> Option<Self> {
+        let sets: Vec<CurveSet> = [preset, photo]
+            .into_iter()
+            .filter_map(CurveSet::new)
+            .collect();
+        (!sets.is_empty()).then_some(Self(sets))
+    }
+
+    fn apply(&self, v: [f32; 3]) -> [f32; 3] {
+        self.0.iter().fold(v, |v, s| s.apply(v))
+    }
+}
+
+/// `curve` on one display-encoded pixel: the preset's curves, then the photo's.
+#[doc(hidden)]
+pub fn apply_curves(
+    preset: &crate::look::Curves,
+    photo: &crate::look::Curves,
+    v: [f32; 3],
+) -> [f32; 3] {
+    CurveOps::new(preset, photo).map_or(v, |c| c.apply(v))
+}
+
+// ---------- detail.nr (S02 §3.4) ----------
+
+/// One half of `nr`: window `(2·half+1)²`, spatial sigma, range sigma and amount 0..1.
+#[derive(Clone, Copy)]
+pub(crate) struct NrHalf {
+    pub(crate) half: usize,
+    pub(crate) sigma_d: f32,
+    pub(crate) sigma_r: f32,
+    pub(crate) amount: f32,
+}
+
+/// The luma half (5×5) and the colour half (7×7), `None` when skipped (amount 0 or `σd < 0.3`).
+pub(crate) fn nr_halves(nr_luma: f32, nr_color: f32, scale: f32) -> [Option<NrHalf>; 2] {
+    let (luma, color) = (nr_luma.clamp(0.0, 100.0), nr_color.clamp(0.0, 100.0));
+    let make = |amount: f32, half: usize, sigma_d: f32, sigma_r: f32| {
+        (amount > 0.0 && sigma_d >= 0.3).then_some(NrHalf {
+            half,
+            sigma_d,
+            sigma_r,
+            amount: amount / 100.0,
+        })
+    };
+    [
+        make(luma, 2, 1.5 * scale, 0.02 + 0.10 * luma / 100.0),
+        make(color, 3, 2.5 * scale, 0.10),
+    ]
+}
+
+/// `(taps, σd)` of the two halves of `nr` at `scale`; `None` for a skipped half.
+#[doc(hidden)]
+pub fn nr_kernels(nr_luma: f32, nr_color: f32, scale: f32) -> [Option<(usize, f32)>; 2] {
+    nr_halves(nr_luma, nr_color, scale).map(|h| h.map(|h| ((2 * h.half + 1).pow(2), h.sigma_d)))
+}
+
+/// `detail.nr` alone, in place, on clamped scene-linear pixels (S02 §3.4).
+#[doc(hidden)]
+pub fn denoise(px: &mut [[f32; 3]], w: usize, h: usize, nr_luma: f32, nr_color: f32, scale: f32) {
+    let halves = nr_halves(nr_luma, nr_color, scale);
+    if halves.iter().any(Option::is_some) {
+        nr_denoise(px, w, h, &halves);
+    }
+}
+
+/// Bilateral noise reduction on clamped, desaturated scene-linear pixels (S02 §3.4). Each output
+/// pixel sums its window in a fixed order (rows, then columns), so thread count does not matter.
+fn nr_denoise(px: &mut [[f32; 3]], w: usize, h: usize, halves: &[Option<NrHalf>; 2]) {
+    let [luma_half, color_half] = *halves;
+    let ys: Vec<f32> = px.par_iter().map(luma).collect();
+    let spatial = |nh: &NrHalf| -> Vec<f32> {
+        let k = nh.half as i64;
+        (-k..=k)
+            .flat_map(|dy| {
+                (-k..=k).map(move |dx| {
+                    (-((dx * dx + dy * dy) as f32) / (2.0 * nh.sigma_d * nh.sigma_d)).exp()
+                })
+            })
+            .collect()
+    };
+    let (sp_l, sp_c) = (
+        luma_half.as_ref().map(spatial),
+        color_half.as_ref().map(spatial),
+    );
+    let src: &[[f32; 3]] = px;
+    let out: Vec<[f32; 3]> = (0..w * h)
+        .into_par_iter()
+        .map(|i| {
+            let (x, y) = ((i % w) as i64, (i / w) as i64);
+            let p = src.get(i).copied().unwrap_or_default();
+            let y0 = ys.get(i).copied().unwrap_or_default();
+            let key = y0.max(0.0).sqrt();
+            // Σ w·X over the window for the values `val(q)` gives (up to three), and Σ w.
+            let window = |nh: &NrHalf, sp: &[f32], val: &dyn Fn(usize) -> [f32; 2]| -> [f32; 2] {
+                let k = nh.half as i64;
+                let two_sr2 = 2.0 * nh.sigma_r * nh.sigma_r;
+                let (mut num, mut den) = ([0f32; 2], 0f32);
+                let mut taps = sp.iter();
+                for dy in -k..=k {
+                    let yy = (y + dy).clamp(0, h as i64 - 1) as usize;
+                    for dx in -k..=k {
+                        let xx = (x + dx).clamp(0, w as i64 - 1) as usize;
+                        let q = yy * w + xx;
+                        let sq = ys.get(q).copied().unwrap_or_default().max(0.0).sqrt();
+                        let d = sq - key;
+                        let wt = taps.next().copied().unwrap_or(0.0) * (-(d * d) / two_sr2).exp();
+                        for (n, v) in num.iter_mut().zip(val(q)) {
+                            *n += wt * v;
+                        }
+                        den += wt;
+                    }
+                }
+                num.map(|n| n / den)
+            };
+            let c1 = p[0] - y0;
+            let c2 = p[2] - y0;
+            let mut y_new = y0;
+            if let (Some(nh), Some(sp)) = (&luma_half, &sp_l) {
+                let [bil, _] = window(nh, sp, &|q| [ys.get(q).copied().unwrap_or_default(), 0.0]);
+                y_new = y0 + nh.amount * (bil - y0);
+            }
+            let (mut c1_new, mut c2_new) = (c1, c2);
+            if let (Some(nh), Some(sp)) = (&color_half, &sp_c) {
+                let [b1, b2] = window(nh, sp, &|q| {
+                    let v = src.get(q).copied().unwrap_or_default();
+                    let yq = ys.get(q).copied().unwrap_or_default();
+                    [v[0] - yq, v[2] - yq]
+                });
+                c1_new = c1 + nh.amount * (b1 - c1);
+                c2_new = c2 + nh.amount * (b2 - c2);
+            }
+            let (r, b) = (y_new + c1_new, y_new + c2_new);
+            [r, (y_new - 0.2126 * r - 0.0722 * b) / 0.7152, b]
+        })
+        .collect();
+    px.copy_from_slice(&out);
+}
+
+// ---------- detail.sharpen (S02 §3.8) ----------
+
+/// Gaussian taps `−k..k`, `k = min(⌈3σ⌉, 9)`, `σ = radius · scale`, normalised to sum 1; `None` when `σ < 0.3`.
+#[doc(hidden)]
+pub fn sharpen_kernel(radius: f32, scale: f32) -> Option<Vec<f32>> {
+    let sigma = radius * scale;
+    if sigma.is_nan() || sigma < 0.3 {
+        return None;
+    }
+    let k = ((3.0 * sigma).ceil() as i64).min(9);
+    let taps: Vec<f32> = (-k..=k)
+        .map(|i| (-((i * i) as f32) / (2.0 * sigma * sigma)).exp())
+        .collect();
+    let sum: f32 = taps.iter().sum();
+    Some(taps.into_iter().map(|t| t / sum).collect())
+}
+
+struct SharpenPlan {
+    kernel: Vec<f32>,
+    /// `amount / 100`.
+    amount: f32,
+    /// The masking threshold `0.08 · masking / 100`; 0 = no masking.
+    threshold: f32,
+}
+
+fn sharpen_plan(p: &Params, scale: f32) -> Option<SharpenPlan> {
+    let amount = p.sharpen_amount.clamp(0.0, 100.0);
+    if amount <= 0.0 {
+        return None;
+    }
+    Some(SharpenPlan {
+        kernel: sharpen_kernel(p.sharpen_radius, scale)?,
+        amount: amount / 100.0,
+        threshold: 0.08 * p.sharpen_masking.clamp(0.0, 100.0) / 100.0,
+    })
+}
+
+fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
+    let u = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    u * u * (3.0 - 2.0 * u)
+}
+
+/// Unsharp mask on `Y`, display-encoded, in place (not clamped before, clamped to 0..1 after).
+fn sharpen(px: &mut [[f32; 3]], w: usize, h: usize, s: &SharpenPlan) {
+    if w == 0 || h == 0 {
+        return;
+    }
+    let k = s.kernel.len() / 2;
+    let y: Vec<f32> = px.par_iter().map(luma).collect();
+    let mut tmp = vec![0f32; w * h];
+    tmp.par_chunks_mut(w)
+        .zip(y.par_chunks(w))
+        .for_each(|(out, row)| {
+            for (x, o) in out.iter_mut().enumerate() {
+                let mut acc = 0f32;
+                for (j, wt) in s.kernel.iter().enumerate() {
+                    let xx = (x + j).saturating_sub(k).min(w - 1);
+                    acc += wt * row.get(xx).copied().unwrap_or_default();
+                }
+                *o = acc;
+            }
+        });
+    let mut blur = vec![0f32; w * h];
+    blur.par_chunks_mut(w).enumerate().for_each(|(yy, out)| {
+        for (x, o) in out.iter_mut().enumerate() {
+            let mut acc = 0f32;
+            for (j, wt) in s.kernel.iter().enumerate() {
+                let row = (yy + j).saturating_sub(k).min(h - 1);
+                acc += wt * tmp.get(row * w + x).copied().unwrap_or_default();
+            }
+            *o = acc;
+        }
+    });
+    px.par_iter_mut()
+        .zip(y.par_iter().zip(blur.par_iter()))
+        .for_each(|(v, (&y0, &b))| {
+            let d = y0 - b;
+            let m = if s.threshold > 0.0 {
+                smoothstep(s.threshold, 2.0 * s.threshold, d.abs())
+            } else {
+                1.0
+            };
+            let add = 1.5 * s.amount * m * d;
+            *v = v.map(|c| (c + add).clamp(0.0, 1.0));
+        });
+}
+
+// ---------- grey-point picker (S02 §3.5) ----------
+
+/// The `[G/R, G/B]` gains that make the 5×5 mean around `(u, v)` (0..1 of the decoded frame) grey,
+/// measured after `auto · wb_gains` only (no pick, exposure, lift, desaturation or `nr`).
+pub fn pick_white(lin: &Linear, p: &Params, u: f32, v: f32) -> Result<[f32; 2], RenderError> {
+    let (w, h) = (lin.w, lin.h);
+    if w == 0 || h == 0 {
+        return Err(RenderError::PickUnusable);
+    }
+    let at = |t: f32, n: usize| ((t.clamp(0.0, 1.0) * n as f32) as usize).min(n - 1) as i64;
+    let (cx, cy) = (at(u, w), at(v, h));
+    let gains = wb_gains(p.temp, p.tint);
+    let auto = p.wb_auto.unwrap_or([1.0; 3]);
+    let mut mean = [0f32; 3];
+    for dy in -2..=2i64 {
+        for dx in -2..=2i64 {
+            let x = (cx + dx).clamp(0, w as i64 - 1) as usize;
+            let y = (cy + dy).clamp(0, h as i64 - 1) as usize;
+            let c = lin.px.get(y * w + x).copied().unwrap_or_default();
+            for (((m, c), g), a) in mean.iter_mut().zip(c).zip(gains).zip(auto) {
+                *m += c * (a * g) / 25.0;
+            }
+        }
+    }
+    if mean
+        .iter()
+        .any(|&m| m.is_nan() || !(1e-4..=0.98).contains(&m))
+    {
+        return Err(RenderError::PickUnusable);
+    }
+    let [r, g, b] = mean;
+    Ok([(g / r).clamp(0.25, 4.0), (g / b).clamp(0.25, 4.0)])
+}
+
 fn to_u8(v: f32) -> u8 {
     (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
 
@@ -975,6 +1890,70 @@ mod tests {
             .iter()
             .all(|&v| (v - 1.0).abs() < 1e-5));
         assert!(noise(1, 2, 3) == noise(1, 2, 3) && noise(1, 2, 3) != noise(2, 2, 3));
+    }
+
+    /// A grey `w × h` frame whose columns left of `edge` are `lo` and the rest `hi`.
+    fn step(w: usize, h: usize, edge: usize, lo: f32, hi: f32) -> Vec<[f32; 3]> {
+        (0..w * h)
+            .map(|i| [if i % w < edge { lo } else { hi }; 3])
+            .collect()
+    }
+
+    #[test]
+    fn sharpen_matches_an_independent_f64_loop() {
+        let (w, h, amount, masking) = (32usize, 8usize, 0.8f64, 50.0f64);
+        let mut px = step(w, h, 16, 0.2, 0.8);
+        let plan = SharpenPlan {
+            kernel: sharpen_kernel(1.0, 1.0).unwrap(),
+            amount: amount as f32,
+            threshold: (0.08 * masking / 100.0) as f32,
+        };
+        sharpen(&mut px, w, h, &plan);
+        // σ = 1: k = 3, taps exp(−i²/2) normalised, clamped columns.
+        let taps: Vec<f64> = (-3i64..=3)
+            .map(|i| (-((i * i) as f64) / 2.0).exp())
+            .collect();
+        let sum: f64 = taps.iter().sum();
+        let y = |x: i64| if x.clamp(0, 31) < 16 { 0.2f64 } else { 0.8 };
+        let t = 0.08 * masking / 100.0;
+        for x in [14usize, 15, 16, 17] {
+            let blur: f64 = taps
+                .iter()
+                .enumerate()
+                .map(|(j, wt)| wt / sum * y(x as i64 + j as i64 - 3))
+                .sum();
+            let d = y(x as i64) - blur;
+            let u = ((d.abs() - t) / t).clamp(0.0, 1.0);
+            let m = u * u * (3.0 - 2.0 * u);
+            let want = (y(x as i64) + 1.5 * amount * m * d).clamp(0.0, 1.0);
+            let got = f64::from(px[4 * w + x][0]);
+            assert!((got - want).abs() < 1e-5, "x {x}: {got} vs {want}");
+        }
+    }
+
+    #[test]
+    fn nr_luma_matches_an_independent_f64_loop() {
+        let (w, h) = (32usize, 8usize);
+        let mut px = step(w, h, 16, 0.2, 0.8);
+        denoise(&mut px, w, h, 50.0, 0.0, 1.0);
+        let (sd, sr) = (1.5f64, 0.02 + 0.10 * 50.0 / 100.0);
+        let y = |x: i64| if x.clamp(0, 31) < 16 { 0.2f64 } else { 0.8 };
+        for x in [15i64, 16] {
+            let key = y(x).sqrt();
+            let (mut num, mut den) = (0.0, 0.0);
+            for dy in -2i64..=2 {
+                for dx in -2i64..=2 {
+                    let sq = y(x + dx).sqrt();
+                    let wt = (-((dx * dx + dy * dy) as f64) / (2.0 * sd * sd)).exp()
+                        * (-(sq - key).powi(2) / (2.0 * sr * sr)).exp();
+                    num += wt * y(x + dx);
+                    den += wt;
+                }
+            }
+            let want = y(x) + 0.5 * (num / den - y(x));
+            let got = f64::from(px[4 * w + x as usize][0]);
+            assert!((got - want).abs() < 1e-5, "x {x}: {got} vs {want}");
+        }
     }
 
     #[test]
