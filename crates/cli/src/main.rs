@@ -10,13 +10,14 @@ use rawflow_core::export::{
     self, ExportError, ExportFormat, ExportSettings, MetadataMode, Resize, Scope,
 };
 use rawflow_core::library::{
-    ExportState, FileKind, Flag, ItemKey, Library, Origin, Query, Sort, StateDoc, ThumbKind,
+    ExportState, FileKind, Flag, ItemKey, Library, Origin, Query, Sort, ThumbKind,
 };
 use rawflow_core::look::EditDoc;
 use rawflow_core::lut::Lut;
 use rawflow_core::presets;
 use rawflow_core::render;
 use rawflow_core::shoot;
+use rawflow_core::workflow;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -262,6 +263,17 @@ enum EditCmd {
         #[arg(long)]
         label: String,
     },
+    /// Paste groups of one photo's edit onto others (one transaction; origin `paste`).
+    Paste {
+        /// The photo the edit is taken from.
+        #[arg(long)]
+        from: String,
+        /// Comma-separated: preset, light, wb, colour, detail, effects, geometry, optics, normalize.
+        #[arg(long)]
+        groups: String,
+        #[arg(required = true)]
+        ids: Vec<String>,
+    },
     /// Step back one edit.
     Undo { photo: String },
     /// Step forward one edit.
@@ -504,11 +516,7 @@ fn open_lib() -> Result<Library, Coded> {
 
 /// The photo's current document; a newer or unreadable one is the core's error.
 fn current_doc(lib: &Library, hash: &str) -> Result<edit::EditDoc, Coded> {
-    match lib.state(hash)?.document {
-        StateDoc::Current(d) => Ok(d),
-        StateDoc::Newer { v, .. } => Err(EditError::DocNewer { v }.into()),
-        StateDoc::Unreadable { .. } => Err(EditError::DocParse.into()),
-    }
+    Ok(workflow::current_doc(lib, hash)?)
 }
 
 fn main() -> ExitCode {
@@ -563,6 +571,9 @@ fn command_name(c: &Cmd) -> &'static str {
         Cmd::Edit {
             cmd: EditCmd::Snapshot { .. },
         } => "edit snapshot",
+        Cmd::Edit {
+            cmd: EditCmd::Paste { .. },
+        } => "edit paste",
         Cmd::Edit {
             cmd: EditCmd::Undo { .. },
         } => "edit undo",
@@ -1163,6 +1174,27 @@ fn edit_cmd(cli: &Cli, cmd: &EditCmd) -> Result<Value, Coded> {
             let hash = lib.resolve_photo(photo, shoot_arg)?;
             lib.snapshot(&hash, label)?;
             Ok(json!({ "hash": hash, "label": label }))
+        }
+        EditCmd::Paste { from, groups, ids } => {
+            // Every group and photo first, so a typo changes nothing.
+            let groups = groups
+                .split(',')
+                .map(edit::Group::parse)
+                .collect::<Result<Vec<_>, _>>()?;
+            let source = current_doc(&lib, &lib.resolve_photo(from, shoot_arg)?)?;
+            let targets = ids
+                .iter()
+                .map(|id| Ok(ItemKey::Hash(lib.resolve_photo(id, shoot_arg)?)))
+                .collect::<Result<Vec<_>, Coded>>()?;
+            let report = workflow::paste_batch(
+                &lib,
+                &source,
+                &groups,
+                &targets,
+                &|_| {},
+                &AtomicBool::new(false),
+            )?;
+            Ok(json!(report))
         }
         EditCmd::Undo { photo } => {
             let hash = lib.resolve_photo(photo, shoot_arg)?;

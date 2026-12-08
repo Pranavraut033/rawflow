@@ -7,7 +7,7 @@
 use rawflow_core::edit::implicit;
 use rawflow_core::export::{ExportSettings, MetadataMode, Resize, Scope};
 use rawflow_core::index::Index;
-use rawflow_core::library::{Library, Query, StateDoc};
+use rawflow_core::library::{ItemKey, Library, Query, StateDoc};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -822,4 +822,98 @@ fn s01_a34_render_reads_the_library() {
     e.ok(&["edit", "set", "s/DSC00001", "exposure_ev=-0.5"]);
     e.ok(&["render", "s/DSC00001", "--out", o, "--size", "256"]);
     assert_ne!(a, std::fs::read(&out).unwrap(), "the new edit is drawn");
+}
+
+// ---------- S05 ----------
+
+#[test]
+fn s05_a36_edit_paste_and_history_wrappers() {
+    let e = Env::new("s05a36");
+    e.shoot(3, None);
+    let (a, b, c) = (
+        e.hash("s/DSC00001"),
+        e.hash("s/DSC00002"),
+        e.hash("s/DSC00003"),
+    );
+    e.ok(&["edit", "set", &a, "contrast=20", "temp=5", "clarity=10"]);
+
+    // one `paste_batch` call: the JSON is the BatchReport the core gives
+    let v = e.ok(&[
+        "edit", "paste", "--from", &a, "--groups", "light,wb", &b, &c,
+    ]);
+    assert_eq!(v["command"], json!("edit paste"));
+    let lib = e.lib();
+    let seq = |h: &str| lib.history(h).unwrap()[0].seq;
+    assert_eq!(v["changed"], json!([[b, seq(&b)], [c, seq(&c)]]));
+    assert_eq!(v["unchanged"], json!([]));
+    assert_eq!(v["skipped"], json!([]));
+    assert_eq!(v["cancelled"], json!(false));
+    assert_eq!(lib.history(&b).unwrap()[0].origin, "paste");
+    // only the chosen groups moved: light and wb arrived, detail did not
+    let StateDoc::Current(doc) = lib.state(&b).unwrap().document else {
+        panic!("not a current document");
+    };
+    let now = serde_json::to_value(&doc).unwrap();
+    assert_eq!(
+        now["ops"][0]["basic"],
+        json!({ "temp": 5.0, "contrast": 20.0 })
+    );
+    assert_eq!(now["ops"].as_array().unwrap().len(), 1, "{now}");
+    // a second run changes nothing, and prints what the core call prints for it
+    let again = e.ok(&[
+        "edit", "paste", "--from", &a, "--groups", "light,wb", &b, &c,
+    ]);
+    let source = lib.state(&a).unwrap();
+    let StateDoc::Current(source) = source.document else {
+        panic!("not a current document");
+    };
+    let groups = [
+        rawflow_core::edit::Group::Light,
+        rawflow_core::edit::Group::Wb,
+    ];
+    let targets = [ItemKey::Hash(b.clone()), ItemKey::Hash(c.clone())];
+    let core = rawflow_core::workflow::paste_batch(
+        &lib,
+        &source,
+        &groups,
+        &targets,
+        &|_| {},
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    for field in ["changed", "unchanged", "skipped", "cancelled"] {
+        assert_eq!(
+            again[field],
+            serde_json::to_value(&core).unwrap()[field],
+            "{field}"
+        );
+    }
+    assert_eq!(again["unchanged"], json!([b, c]));
+
+    // an unknown group is E_ARG and nothing is written
+    let before = (lib.state(&b).unwrap(), lib.history(&b).unwrap());
+    let v = e.fails(
+        &["edit", "paste", "--from", &a, "--groups", "lite", &b],
+        "E_ARG",
+    );
+    assert_eq!(v["command"], json!("edit paste"));
+    e.fails(
+        &["edit", "paste", "--from", &a, "--groups", "light,", &b],
+        "E_ARG",
+    );
+    assert_eq!((lib.state(&b).unwrap(), lib.history(&b).unwrap()), before);
+
+    // undo, redo, history and restore print the core results
+    assert_eq!(e.ok(&["edit", "undo", &b])["changed"], json!(true));
+    assert_eq!(e.ok(&["edit", "redo", &b])["changed"], json!(true));
+    assert_eq!(e.ok(&["edit", "redo", &b])["changed"], json!(false));
+    let listed = e.ok(&["edit", "history", &b]);
+    assert_eq!(
+        listed["history"],
+        serde_json::to_value(lib.history(&b).unwrap()).unwrap()
+    );
+    let first = lib.history(&b).unwrap().last().unwrap().seq;
+    let v = e.ok(&["edit", "restore", &b, &first.to_string()]);
+    assert_eq!(v["changed"], json!(true));
+    assert_eq!(lib.history(&b).unwrap()[0].origin, "restore");
 }
