@@ -483,6 +483,174 @@ Nothing here is irreversible; most are still only on paper.
 - **Other options:** a Sonnet phase session that plans its own phase (cheaper, weaker plans).
 - [ ] OK as chosen  **Your note:**
 
+### A70. Sync, sharing and enlarge parts of app-shell cases wait for their phase
+- **Situation:** The test plan put eight app-shell cases in Phase 3 and said Phase 3 builds the sync and preset-sharing functions "only as far as these cases need". Those cases need a real sync run (status events while syncing), the cloud sign-in with its rclone process, preset files and QR import, and the link opener; sync is Phase 6, sharing Phase 5, enlarge Phase 7.
+- **Chosen:** no stand-in sync or sharing code now. The checks for sync status move to Phase 6, the link opener and preset files to Phase 5, and the sync and enlarge parts of four other checks to Phases 6 and 7. The rest of each case is tested now. The test plan is updated.
+- **Other options:** build cut-down sync and sharing functions in Phase 3 that Phases 5–6 would rewrite.
+- [ ] OK as chosen  **Your note:**
+
+### A71. Start, Export and Settings screens get their own wireframe
+- **Situation:** the approved wireframe covers Edit and Library and says Export/Sync and Settings follow later; Phase 3's cases include the Start screen, the Export tab and Settings.
+- **Chosen:** drawn in design/wireframes/v2-start-export-settings.html; the owner approved it in the session on 2026-12-08 ("Wireframe approved, build Start, Export and Settings"); the three screens are built to it.
+- **Other options:** build them from the spec text without a picture (breaks the wireframe rule).
+- [ ] OK as chosen  **Your note:**
+
+### A72. Auto on one photo gets its own command
+- **Situation:** the app had only the many-photos Auto; pressing A or the Auto button on one photo needs a one-photo call.
+- **Chosen:** a core function that works out the auto look for one photo without saving it, and a command for it; the app then saves it as one undoable step labelled Auto, with its reason.
+- **Other options:** use the many-photos Auto with one photo (its result is a batch report, not a step you can undo with ⌘Z).
+- [ ] OK as chosen  **Your note:**
+
+### A73. The presets panel lists the built-in presets with the final list format
+- **Situation:** the Edit view shows presets in Phase 3; the new preset format and its list come in Phase 5.
+- **Chosen:** the list uses Phase 5's entry format, filled from today's preset files (all marked built-in).
+- **Other options:** a temporary list format replaced in Phase 5.
+- [ ] OK as chosen  **Your note:**
+
+### A74. One table drives keyboard shortcuts and the menu bar
+- **Situation:** The spec wants every shortcut also in the macOS menu bar, with no key used twice.
+- **Chosen:** the shortcut table is one data file the app's key handling and the menu bar both read; Tab, Space and Esc stay ordinary focus/press/close keys and are not menu items.
+- **Other options:** two lists kept in step by hand.
+- [ ] OK as chosen  **Your note:**
+
+### A75. Small dialogs inside Edit are built from the spec text
+- **Situation:** the paste picker, "show details" after a batch, the shortcut overlay and the history list are not drawn in the wireframe; they live inside the approved Edit view.
+- **Chosen:** built from the spec text as part of the Edit view, no separate wireframe.
+- **Other options:** draw and wait for each.
+- [ ] OK as chosen  **Your note:**
+
+### A76. The app uses scene detection for Auto
+- **Situation:** Phase 1 left scene detection out of the app (about 30 MB) because nothing used Auto.
+- **Chosen:** on, as in the command-line tool; without the model file Auto uses the rules only.
+- **Other options:** rules only in the app (smaller, but Auto picks differ from the command line).
+- [ ] OK as chosen  **Your note:**
+
+### A77. A library that cannot open shows on the first call, not through a start command
+- **Situation:** the start screen must show "newer library", "damaged" and "in use" with Retry; there is no start command.
+- **Chosen:** the app no longer quits when the library cannot open; every library call answers with that error, and for "in use" the next call tries again, so Retry is simply asking again. Nothing is written when it fails.
+- **Other options:** a dedicated start command (not in S09).
+- [ ] OK as chosen  **Your note:**
+
+### A78. The "?" sample pictures never slow the main photo view
+- **Situation:** the two small sample pictures behind "?" shared the main view's stored copy of the photo, so asking for them could make the main view redo work it had already done.
+- **Chosen:** the samples are always made by the processor (not the graphics chip) and keep nothing; they come out slightly larger than the 480 × 320 pane (512 px on the long side) and are shrunk to fit.
+- **Other options:** a third stored copy per photo (more memory); samples on the graphics chip with their own storage.
+- [ ] OK as chosen  **Your note:**
+
+### A79. The app always runs the v1 import at start; Start stays blank for 300 ms
+- **Situation:** there is no command that says "v1 data waits to be imported", and the spec says a first run must open Library, not Start.
+- **Chosen:** Start always runs the import job (a run that finds nothing is quick) and stays a plain background for its first 300 ms; if the run found nothing, Library opens without the card ever showing; otherwise the card shows progress and then the summary.
+- **Other options:** a separate "is there v1 data" check command (one more command for one screen); always show the card briefly (a flash on every start).
+- [ ] OK as chosen  **Your note:**
+
+### A80. Removing a folder waits for Phase 4
+- **Situation:** the app's "remove folder" command (and its test of removing a folder while it is being read) needs the library's folder-removal step, which the plan puts in Phase 4 with the rest of the Library screen.
+- **Chosen:** that case moves to Phase 4; Phase 3 has no remove-folder command.
+- **Other options:** build the folder-removal step now, ahead of its own tests.
+- [ ] OK as chosen  **Your note:**
+
+### A81. Copy, Paste, Select All, Undo and Redo in the Edit menu are the standard Mac items
+- **Situation:** the same keys mean "copy edits", "paste edits" and "undo the photo" in the photo view, but text in a search or name field must copy and undo as text. A custom menu item would catch the key before the text field.
+- **Chosen:** the Edit menu uses the standard Mac items for those five; the photo-view meanings of ⌘C, ⌘V, ⌘A, ⌘Z, ⇧⌘Z are handled by the app's own key handling outside text fields and appear in their menus without a shortcut of their own.
+- **Other options:** custom items that forward to the text field (fragile in the web view).
+- [ ] OK as chosen  **Your note:**
+
+### A82. Log lines hide folder names, including paths with spaces
+- **Situation:** log lines may hold full paths, which name the user and their folders.
+- **Chosen:** every log line, from any library, has paths cut to their last part; the home folder, app folders and added photo folders are replaced first so paths with spaces are caught.
+- **Other options:** cut only rawflow's own messages.
+- [ ] OK as chosen  **Your note:**
+
+### A83. An error in the help line leaves after 8 seconds
+- **Situation:** the spec says how long the Auto reason stays (8 s) but not how an error message leaves the help line.
+- **Chosen:** errors also stay 8 s (or until cleared), then the line falls back to what was there.
+- **Other options:** keep the error until the next action; a close button.
+- [ ] OK as chosen  **Your note:**
+
+### A84. Toasts stay until closed
+- **Situation:** the spec does not say whether toasts (e.g. "1 photo could not be read") disappear by themselves.
+- **Chosen:** they stay until closed or replaced, so a slow reader never misses one, and an Undo in a toast does not vanish.
+- **Other options:** auto-hide after a few seconds.
+- [ ] OK as chosen  **Your note:**
+
+### A85. Export covers the photos the Library is showing
+- **Situation:** the Export screen must know which photos to plan, but picking several photos in the Library arrives in Phase 4, and the wireframe's "Selected" choice has no counterpart in the export settings.
+- **Chosen:** Export plans over the photos the Library currently shows (the open folder, or all folders), then applies the export setting "Pending" or "All".
+- **Other options:** export only the photo open in Edit; wait for Phase 4 selection.
+- [ ] OK as chosen  **Your note:**
+
+### A86. "Open folder" after an export is shown but switched off
+- **Situation:** opening the export folder in Finder needs the opener permission, which arrives with sharing in Phase 5.
+- **Chosen:** the button is drawn disabled with that reason; the same for "Show" next to the app's folders in Settings.
+- **Other options:** hide the buttons until Phase 5.
+- [ ] OK as chosen  **Your note:**
+
+### A87. Start's Quit closes the window
+- **Situation:** Start needs a Quit button, and closing the only window quits the app (with the same 10-second wind-down as ⌘Q).
+- **Chosen:** Quit closes the window.
+- **Other options:** a dedicated quit command.
+- [ ] OK as chosen  **Your note:**
+
+### A88. Theme choices are the four "Studio" colour sets
+- **Situation:** Settings offers System, Light, Dark and High contrast; the design file holds 12 named themes with those variants each.
+- **Chosen:** the app uses the "Studio" theme's dark, light and high-contrast colours; picking among the 12 named themes is not offered yet.
+- **Other options:** a theme picker now.
+- [ ] OK as chosen  **Your note:**
+
+### A89. "?" samples are asked for again once the photo holds still for 250 ms
+- **Situation:** when a "?" sample is replaced by a newer one, the spec says ask again "once the main view is idle", but the panel cannot see the photo view's render queue.
+- **Chosen:** it asks again when the document has not changed for 250 ms.
+- **Other options:** a "main view idle" signal from the photo view.
+- [ ] OK as chosen  **Your note:**
+
+### A90. A control that was promoted once is never promoted again by itself
+- **Situation:** one of the spec's test situations has Whites already promoted, and without a rule it would be promoted again at the next start.
+- **Chosen:** a control listed as promoted is not promoted again, even if it was unpinned since.
+- **Other options:** promote again whenever it is not pinned.
+- [ ] OK as chosen  **Your note:**
+
+### A91. A typed value is saved when you leave the field
+- **Situation:** another part says a typed value is saved on Enter and leaving the field right after saves nothing; it does not say what happens if you type and click away without Enter.
+- **Chosen:** leaving the field saves the typed value once; after Enter, leaving saves nothing.
+- **Other options:** discard a typed value without Enter.
+- [ ] OK as chosen  **Your note:**
+
+### A92. Settings' "Show everything" and "Reset layout" use the panel's own steps
+- **Situation:** both are in the Edit panel's menu and in Settings.
+- **Chosen:** Settings runs the same steps and shows the same notice, with Undo, as the app's message at the bottom of the window.
+- **Other options:** Settings switches to Edit first.
+- [ ] OK as chosen  **Your note:**
+
+### A93. Pasting on the open photo uses the batch paste with one photo
+- **Situation:** the spec says pasting on the open photo saves through the ordinary save, but the core's paste exists only as the batch paste.
+- **Chosen:** the open photo is pasted as a batch of one, which still makes one undoable step labelled Paste.
+- **Other options:** a separate one-photo paste command.
+- [ ] OK as chosen  **Your note:**
+
+### A94. "Nothing to undo", "Nothing copied yet" and the slower-preview notice use the help line's error slot
+- **Situation:** they must always show, and the help line hides control text and tips when learning mode is off.
+- **Chosen:** they use the slot errors use, which always shows and clears after 8 s.
+- **Other options:** a separate always-on status slot.
+- [ ] OK as chosen  **Your note:**
+
+### A95. A missing preset leaves the controls working
+- **Situation:** one part of the spec says a photo whose preset is not installed turns its controls off; another part says edits keep working and a banner shows.
+- **Chosen:** the second rule: the banner shows and every control works.
+- **Other options:** switch the controls off until the preset is installed.
+- [ ] OK as chosen  **Your note:**
+
+### A96. The white-balance picker works only when the whole photo is in view
+- **Situation:** the picker request carries a point on the photo but not the view, so a click while zoomed in would land on the wrong spot.
+- **Chosen:** clicking to pick while zoomed in is refused with a help-line message; Enter picks the centre of the view.
+- **Other options:** send the view with the pick (a command change).
+- [ ] OK as chosen  **Your note:**
+
+### A97. Several photos can be chosen in the Edit filmstrip
+- **Situation:** "Apply to N selected" and Auto on several photos need a selection, and the Library's multi-select is Phase 4.
+- **Chosen:** ⌘-click, ⇧-click and ⌘A choose photos in the Edit filmstrip, and an "Auto on N selected" button sits beside "Apply to N selected".
+- **Other options:** wait for Phase 4's selection.
+- [ ] OK as chosen  **Your note:**
+
 ## B. What to test in the app
 
 Filled in when the app runs: short steps, expected result, tick box, per workspace.
@@ -495,7 +663,17 @@ Filled in when the app runs: short steps, expected result, tick box, per workspa
 - [ ] Approve presets on real photos, in batches (when built).
 - [ ] Create the Google and Microsoft app registrations for cloud sign-in (before sync can use them).
 - [ ] Sign and notarise the release with your Apple Developer ID.
-- [ ] Test with two people who have never used a RAW editor (five set tasks).
+- [ ] Test with two people who have never used a RAW editor, and yourself (about 1 hour): each does five set tasks in
+      the app — open a folder, fix a dark photo, apply and adjust a preset, crop, export. Write down the time for each
+      task and every place someone got stuck.
+- [ ] Edit 20 of your own photos in the app without the command line (`cd app && npx tauri dev`) and note what got in
+      the way; judge how every Phase 3 screen looks (Start, Library empty state, Edit, Export, Settings, the "?"
+      samples, tips) — no one has looked at them in a real window yet.
+- [ ] Real-window checks for Phase 3 (about 30 min, steps in `docs/v2/specs/S11-tests.md` §5a, Phase 3 rows): start
+      the app twice and shrink the window; the security test page; quit during a 100-photo export; start with the
+      network off; pick Dark and restart (no flash of the wrong theme); Tab through Edit (order and focus ring); check
+      the four colour modes; the two "?" samples fill within 1 s after a drag.
+- [ ] Write the real About and licences text for Settings (the current text is a placeholder).
 - [ ] Test sync between two real machines.
 - [ ] Scan the four preset QR test images with your phone (10 min): steps in `docs/spikes.md`, section "K3 remaining (c)";
       files in `/Volumes/ExtSSD/rawflow-spikes/k3/`.
@@ -539,3 +717,11 @@ Filled in at the end.
   load, and the new command-line commands. Export is about 40 % faster one photo at a time (1.9 s → 1.1 s a photo).
   Committed on `main` (not pushed). Not met: auto-look is not three times faster (A68). Your checks are in Part C
   (eight contact sheets, a speed re-run on an idle Mac). Phase 3 (the Edit screen) is next.
+- 2026-12-08: Phase 3 done: the editor in the app. Every editing tool in the right panel (it adapts to the tools you
+  use), undo and redo, history, copy and paste of edits to one or many photos, before/after and split view,
+  histogram and clipping warnings, zoom, crop, the white-balance picker, Auto with its reason, learning mode (help
+  line, "?" samples on your own photo, tips), keyboard shortcuts and the menu bar from one table, and the Start,
+  Export and Settings screens (to the wireframe you approved). Committed on `main` (not pushed). Not met: nobody has
+  looked at the screens in a real window yet, and the timed first-time-user test is yours (Part C); sync, sharing
+  and removing a folder arrive in their own phases (A70, A80).
+

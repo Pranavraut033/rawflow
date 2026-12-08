@@ -72,6 +72,14 @@ eslint-plugin-react-hooks 7.1.1 MIT; @tauri-apps/api 2.13.0 Apache-2.0 OR MIT; @
 Apache-2.0; @tauri-apps/cli 2.13.0 Apache-2.0 OR MIT. All fit GPL-3.0-or-later. Spikes (`spikes/`, not shipped): see
 `docs/spikes.md` K3/K6 for qrcode, rqrr, flate2, base64, crc32fast, ort.
 
+## New dependencies in Phase 3 (licence read, why, what it replaces)
+
+- `log` 0.4.35 (core and app) — MIT OR Apache-2.0 (read in the crate's LICENSE files) — the logging facade the app's
+  rotating log file plugs into (S09 §2 item 12); replaces nothing.
+- `tauri-plugin-single-instance` 2.5.5 (app) — Apache-2.0 OR MIT (read in the crate's `Cargo.toml` and LICENSE files)
+  — one app process, the second start focuses the first window (S09-A25); replaces nothing. Adds about 420 lines of
+  Linux/Windows-only dependencies to `Cargo.lock` (zbus and friends), not compiled on macOS.
+
 ## Decided by default — owner may overturn
 
 Each entry: the situation, what was chosen, the other options, and what it changes for the user.
@@ -466,6 +474,181 @@ the whole run.
 Already accepted by the owner (2026-12-07): presets keep their exposure target and auto-white-balance setting;
 history drops the redo steps after a new edit and the oldest beyond 200; new photos start with the "True Natural" look.
 
+**62. Sync, sharing and enlarge parts of app-shell cases wait for their phase (Phase 3 run)**
+- Situation: S11 put eight app-shell cases in Phase 3 and said Phase 3 builds the sync and preset-sharing functions "only as far as these cases need". Those cases need a real sync run (status events while syncing), the cloud sign-in with its rclone process, preset files and QR import, and the link opener; sync is Phase 6, sharing Phase 5, enlarge Phase 7.
+- Chosen: no stand-in sync or sharing code now. S09-A16 (sync status events) moves to Phase 6, S09-A28 and A37 (link opener, preset file import/export) to Phase 5; the sync/enlarge clauses of A10, A12, A24 and A43 join those cases' tests in Phases 6 and 7. The rest of each case is tested now. S11 §3.3 updated.
+- Other options: build cut-down sync and sharing functions in Phase 3 that Phases 5–6 would rewrite.
+- For the user: nothing you can see changes; these checks run when sync and sharing exist. Listed as not met at the Phase 3 exit.
+
+**63. Start, Export and Settings screens get their own wireframe (Phase 3 run; approved by the owner 2026-12-08)**
+- Situation: the approved wireframe covers Edit and Library and says Export/Sync and Settings follow later; Phase 3's cases include the Start screen, the Export tab and Settings.
+- Chosen: drawn in `design/wireframes/v2-start-export-settings.html`; the owner approved it in the session on 2026-12-08 ("Wireframe approved, build Start, Export and Settings"); the three screens are built to it.
+- Other options: build them from the spec text without a picture (breaks the wireframe rule).
+- For the user: nothing to do; you approved it.
+
+**64. Auto on one photo gets its own command (Phase 3 run; S10 Q6)**
+- Situation: the app had only the many-photos Auto; pressing A or the Auto button on one photo needs a one-photo call.
+- Chosen: a core function that works out the auto look for one photo without saving it, and a command for it; the app then saves it as one undoable step labelled Auto, with its reason.
+- Other options: use the many-photos Auto with one photo (its result is a batch report, not a step you can undo with ⌘Z).
+- For the user: A and the Auto button behave like any other edit: one ⌘Z undoes them.
+
+**65. The presets panel lists the built-in presets with the final list format (Phase 3 run)**
+- Situation: the Edit view shows presets in Phase 3; the new preset format and its list come in Phase 5.
+- Chosen: the list uses Phase 5's entry format, filled from today's preset files (all marked built-in).
+- Other options: a temporary list format replaced in Phase 5.
+- For the user: you see and apply the current presets; saving and sharing your own comes in Phase 5.
+
+**66. One table drives keyboard shortcuts and the menu bar (Phase 3 run)**
+- Situation: S10 wants every shortcut also in the macOS menu bar, with no key used twice.
+- Chosen: the shortcut table is one data file the app's key handling and the menu bar both read; Tab, Space and Esc stay ordinary focus/press/close keys and are not menu items.
+- Other options: two lists kept in step by hand.
+- For the user: every shortcut is listed in the menus; the shortcut overlay and the menus cannot disagree.
+
+**67. Small dialogs inside Edit are built from the spec text (Phase 3 run)**
+- Situation: the paste picker, "show details" after a batch, the shortcut overlay and the history list are not drawn in the wireframe; they live inside the approved Edit view.
+- Chosen: built from the S05/S10 text as part of the Edit view, no separate wireframe.
+- Other options: draw and wait for each.
+- For the user: judge them with the rest of Edit when you edit your 20 photos.
+
+**68. The app uses scene detection for Auto (Phase 3 run)**
+- Situation: Phase 1 left scene detection out of the app (about 30 MB) because nothing used Auto.
+- Chosen: on, as in the command-line tool; without the model file Auto uses the rules only.
+- Other options: rules only in the app (smaller, but Auto picks differ from the command line).
+- For the user: Auto picks the same look in the app as `rawflow look auto`; the app is about 30 MB larger.
+
+**69. A library that cannot open shows on the first call, not through a start command (Phase 3 run)**
+- Situation: the start screen must show "newer library", "damaged" and "in use" with Retry; S09 has no start command.
+- Chosen: the app no longer quits when the library cannot open; every library call answers with that error, and for "in use" the next call tries again, so Retry is simply asking again. Nothing is written when it fails.
+- Other options: a dedicated start command (not in S09).
+- For the user: you see the reason on screen instead of the app closing at once.
+
+**70. "?" explain renders always run on the CPU and keep nothing (Phase 3 run)**
+- Situation: an explain Fit render shared the main view's cached Fit level and GPU upload, so a "?" render could force the main view to re-downscale and re-upload.
+- Chosen: explain Fit and Crop always render on the CPU from the decode (box-downscaled on the fly), keep no level and upload nothing; an explain Fit frame is the same size as a main Fit at viewport (480, 320), so its long edge is at least 512 (512×341 on a 3:2 photo) and the pane scales it down.
+- Other options: a third cached level slot (more memory per session); GPU explain with its own texture key.
+
+**71. The app always runs the v1 import at start; Start stays blank for 300 ms (Phase 3 run)**
+- Situation: there is no command that says "v1 data waits to be imported", and S10 says a first run must open Library, not Start.
+- Chosen: Start always runs the import job (a run that finds nothing is quick) and stays a plain background for its first 300 ms; if the run found nothing, Library opens without the card ever showing; otherwise the card shows progress and then the summary.
+- Other options: a separate "is there v1 data" check command (one more command for one screen); always show the card briefly (a flash on every start).
+
+**72. Removing a folder waits for Phase 4 (Phase 3 run)**
+- Situation: the app's "remove folder" command (and its test of removing a folder while it is being read) needs the library's folder-removal step, which the plan puts in Phase 4 with the rest of the Library screen.
+- Chosen: that case moves to Phase 4; Phase 3 has no remove-folder command.
+- Other options: build the folder-removal step now, ahead of its own tests.
+
+**73. Copy, Paste, Select All, Undo and Redo in the Edit menu are the standard Mac items (Phase 3 run)**
+- Situation: the same keys mean "copy edits", "paste edits" and "undo the photo" in the photo view, but text in a search or name field must copy and undo as text. A custom menu item would catch the key before the text field.
+- Chosen: the Edit menu uses the standard Mac items for those five; the photo-view meanings of ⌘C, ⌘V, ⌘A, ⌘Z, ⇧⌘Z are handled by the app's own key handling outside text fields and appear in their menus without a shortcut of their own.
+- Other options: custom items that forward to the text field (fragile in the web view).
+
+**74. Log lines hide folder names, including paths with spaces (Phase 3 run)**
+- Situation: log lines may hold full paths, which name the user and their folders.
+- Chosen: every log line, from any library, has paths cut to their last part; the home folder, app folders and added photo folders are replaced first so paths with spaces are caught.
+- Other options: cut only rawflow's own messages.
+
+**75. An error in the help line leaves after 8 seconds (Phase 3 run)**
+- Situation: the spec says how long the Auto reason stays (8 s) but not how an error message leaves the help line.
+- Chosen: errors also stay 8 s (or until cleared), then the line falls back to what was there.
+- Other options: keep the error until the next action; a close button.
+
+**76. Toasts stay until closed (Phase 3 run)**
+- Situation: the spec does not say whether toasts (e.g. "1 photo could not be read") disappear by themselves.
+- Chosen: they stay until closed or replaced, so a slow reader never misses one, and an Undo in a toast does not vanish.
+- Other options: auto-hide after a few seconds.
+
+**77. Export covers the photos the Library is showing (Phase 3 run)**
+- Situation: the Export screen must know which photos to plan, but picking several photos in the Library arrives in Phase 4, and the wireframe's "Selected" choice has no counterpart in the export settings.
+- Chosen: Export plans over the photos the Library currently shows (the open folder, or all folders), then applies the export setting "Pending" or "All".
+- Other options: export only the photo open in Edit; wait for Phase 4 selection.
+
+**78. "Open folder" after an export is shown but switched off (Phase 3 run)**
+- Situation: opening the export folder in Finder needs the opener permission, which arrives with sharing in Phase 5.
+- Chosen: the button is drawn disabled with that reason; the same for "Show" next to the app's folders in Settings.
+- Other options: hide the buttons until Phase 5.
+
+**79. Start's Quit closes the window (Phase 3 run)**
+- Situation: Start needs a Quit button, and closing the only window quits the app (with the same 10-second wind-down as ⌘Q).
+- Chosen: Quit closes the window.
+- Other options: a dedicated quit command.
+
+**80. Theme choices are the four "Studio" colour sets (Phase 3 run)**
+- Situation: Settings offers System, Light, Dark and High contrast; design/themes.json holds 12 named themes with those variants each.
+- Chosen: the app uses the "Studio" theme's dark, light and high-contrast colours; picking among the 12 named themes is not offered yet.
+- Other options: a theme picker now.
+
+**81. "?" samples are asked for again once the photo holds still for 250 ms (Phase 3 run)**
+- Situation: when a "?" sample is replaced by a newer one, S12 says ask again "once the main view is idle", but the panel cannot see the photo view's render queue.
+- Chosen: it asks again when the document has not changed for 250 ms.
+- Other options: a "main view idle" signal from the photo view.
+
+**82. A control that was promoted once is never promoted again by itself (Phase 3 run)**
+- Situation: S10-A29's starting state has Whites already promoted, and without a rule it would be promoted again at the next start.
+- Chosen: a control listed as promoted is not promoted again, even if it was unpinned since.
+- Other options: promote again whenever it is not pinned.
+
+**83. A typed value commits when you leave the field (Phase 3 run)**
+- Situation: S05 says a typed value commits on Enter and the blur right after commits nothing; it does not say what happens if you type and click away without Enter.
+- Chosen: leaving the field commits the typed value once; after Enter, leaving commits nothing.
+- Other options: discard a typed value without Enter.
+
+**84. Settings' "Show everything" and "Reset layout" use the panel's own steps (Phase 3 run)**
+- Situation: both are in the Edit panel's menu and in Settings.
+- Chosen: Settings runs the same steps and shows the same notice, with Undo, as the app's message at the bottom of the window.
+- Other options: Settings switches to Edit first.
+
+**85. Pasting on the open photo uses the batch paste with one photo (Phase 3 run)**
+- Situation: S10 says paste on the active photo commits through the ordinary save, but the core's paste exists only as the batch paste.
+- Chosen: the open photo is pasted as a batch of one, which still makes one undoable step labelled Paste.
+- Other options: a separate one-photo paste command.
+
+**86. "Nothing to undo", "Nothing copied yet" and the slower-preview notice use the help line's error slot (Phase 3 run)**
+- Situation: they must always show, and the help line hides control text and tips when learning mode is off.
+- Chosen: they use the slot errors use, which always shows and clears after 8 s.
+- Other options: a separate always-on status slot.
+
+**87. A missing preset leaves the controls working (Phase 3 run)**
+- Situation: S10 §4 says a photo whose preset is not installed turns its controls off; S05 says edits keep working and a banner shows.
+- Chosen: S05's rule: the banner shows and every control works (S10 §4's wording is corrected).
+- Other options: switch the controls off until the preset is installed.
+
+**88. The white-balance picker works at Fit only (Phase 3 run)**
+- Situation: the picker request carries a point on the photo but not the view, so a click while zoomed in would land on the wrong spot.
+- Chosen: clicking to pick while zoomed in is refused with a help-line message; Enter picks the centre of the view.
+- Other options: send the view with the pick (a command change).
+
+**89. Several photos can be chosen in the Edit filmstrip (Phase 3 run)**
+- Situation: "Apply to N selected" and Auto on several photos need a selection, and the Library's multi-select is Phase 4.
+- Chosen: ⌘-click, ⇧-click and ⌘A choose photos in the Edit filmstrip, and an "Auto on N selected" button sits beside "Apply to N selected".
+- Other options: wait for Phase 4's selection.
+
+**Spec wording (Phase 3 run)** — settled while building; folded into the sheets at the SAFE POINT (S03, S05, S06, S09, S10, S11, S12 edited).
+- S05 §2.10: an item whose document equals the current one is `unchanged`; with origin `auto` or `preset` its look
+  source and reason are still stored (as `Library::commit`), and `undo_batch` has nothing to undo for it.
+- S05 §3.3 `resolve_keys`: a `Pending` key that hashes to a hash already in the list collapses onto it (reported once,
+  under the first key); only `E_FILE_UNREADABLE` from hashing is a skip, any other error ends the batch.
+- S05 §3.3 `BatchItem.expect_cursor`: `Some(0)` means "the photo has no history yet".
+- S05 §2.4 `reset_group`: `Preset` and `Normalize` return the document unchanged (reset only by "Reset all").
+- S05 §2.13 / S10 Q6: `workflow::auto_one(&Library, hash) -> Result<AutoDoc, AutoError>` (`AutoDoc { doc, reason,
+  expect_cursor }`; `AutoError` = `EditError` or S02 `RenderError`, same codes as `auto_batch` skips); command
+  `workflow_auto` (Q) in S09 §3.1. A scene-model error falls back to rules only.
+- S05 §2.9: single-photo paste reads its target inside the writing transaction.
+- S09 §3.7: `set_setting` returns the keys whose value changed (the command sends `settings_changed` with them);
+  a write of an unchanged value writes nothing and does not raise `rev`. `Setting::from_json(key, value)` is the
+  boundary for untyped input (unknown key or wrong type → `E_ARG`). `apply_remote_settings` breaks an equal
+  `(rev, device)` by the higher BLAKE3 of the canonical JSON (S07 `pick`), and refuses `rev > i64::MAX`, a `vv` over
+  64 entries, a non-32-hex device or a `vv` value < 1 (`E_ARG`). `settings()` gives the default for a stored known key
+  whose value is invalid.
+- S06 §3.5 `PresetEntry` (Phase 3 loader): v1 presets have no category (`""`); a file that fails or repeats an id is a
+  `Problem` row whose `id` is its file name; `schema` > 1 gives `NeedsNewer`.
+- S12 §2.2: the auto-look fragment ", people in shadow lifted ~+N.N EV" has no text key and is shown as written.
+- S11 §3.3: S09-A16 → Phase 6, S09-A28 and A37 → Phase 5; sync/upscale clauses of A10, A12, A24, A43 → 6/7 (entry 62).
+- S10 §2.5: keys.json is the table; Tab, ⇧Tab, Space, Esc are platform keys, not menu items (entry 66).
+- S03-A47: "returns a 480×320 Frame" → "returns a Frame with kind = Explain equal to render_doc at Fit with viewport (480, 320) (long edge at least 512, as every Fit level; the pane scales it down)". Explain Fit renders are not retained as the session's Fit level and do not replace the Main upload.
+- S03-A34: the Fit half compares against a CPU render at the same Fit scale (box downscale of the full Linear, then develop) fed the gains measured at open, not a downscale of the s = 1 sRGB render.
+
+- S09-A41 → Phase 4 (entry 72). S10 §4: `E_PRESET_MISSING` keeps the controls working (entry 87). S09 §3.1: `workflow_auto` row added.
+
 ## Conflicts between the performance plan and accepted sheets (for the planning session)
 
 - §3.6c item 10 composes resize into the one geometry resample. S02 keeps resize as its own `Triangle` pass on the
@@ -522,6 +705,16 @@ history drops the redo steps after a new edit and the oldest beyond 200; new pho
     after-run.
 14. Mirrored phone or scanner pictures now stay as stored in the preview too (checklist A57): look at one if you have it.
 
+15. First-time-user test (Phase 3 exit, owner task): you and two people who have never used a RAW editor each do five
+    set tasks in the app — open a folder, fix a dark photo, apply and adjust a preset, crop, export — with the time and
+    every stumble written down.
+16. Edit 20 of your own photos in the app without the command line and note what got in the way (checklist Part C).
+17. Real-window checks (S11 §5a, Phase 3 rows): start the app twice and shrink the window (S09-A25); the CSP test page and
+    thumbnail-vs-original check (S09-A27, A29); quit during a 100-photo export (S09-A42); start offline and watch for
+    outgoing connections (S09-A31); Dark then restart, no theme flash (S10-A19); Tab through Edit (S10-A39); contrast in
+    the four theme modes (S10-A40); the two "?" panes fill within 1 s after a drag (S12-A17).
+18. Write the real About and licences text for Settings (the current wording is a placeholder written by the build).
+
 ## Known gaps
 
 - K1 measured four stand-in steps, not the real pipeline, on one synthetic image and one real photo (`DSC02341.ARW`).
@@ -557,7 +750,35 @@ history drops the redo steps after a new edit and the oldest beyond 200; new pho
   - A photo's reject flag is stored by content, so the same file in two shoots shares one flag.
   - `look auto --only-left` is accepted and ignored (as in v1); exporting a reject by name exports it.
 
+- Phase 3 (2026-12-08):
+  - No end-to-end driver for the real window: every Phase 3 screen is tested in jsdom against mocked commands and the
+    command layer is tested in Rust; nobody has looked at the screens in the built app (owner tasks 15–17).
+  - App test `s09_a13` (third job waits for a slot) failed once while other builds loaded the machine and passed 6 times
+    after; timing-sensitive.
+  - The S08-A27 full-disk test builds its 6 MB disk image under `/private/tmp`: hdiutil refused to attach an image on the
+    external disk that `TMPDIR` pointed at.
+  - Tests still leave temporary folders behind; the gate script points `TMPDIR` at `/Volumes/ExtSSD/rawflow-tmp`.
+  - A batch cancel is "too late" from the last progress step on (the core has no commit-start hook); a cancel racing
+    the final check can return true and still commit.
+  - The two quick-command threads S09 reserves are Tauri's own async pool, not a separate pool; S09-A13's test proves only
+    that a third job waits for a slot.
+  - A menu accelerator string that Tauri's parser rejects is caught only at run time (the item then has no shortcut and
+    a log line says so); no test parses them with Tauri's own parser.
+  - Crop, rotate and the white-balance picker do not raise their control's usage count (the panel cannot see them).
+  - `strength` has no "?" (it lives in the presets panel); S12-A16's `strength` clause is untested.
+  - The tone curve is edited as a list of points, not drawn.
+  - The "Auto on N selected" button and filmstrip multi-select are not in the wireframe (entry 89).
+
 ## Notes for the next session
+
+- 2026-12-08: Phase 3 (Editor) exited by its own session under the lean run (§6.1a), planned on Opus, built by Sonnet
+  workers in clusters W1–W5 (core workflow, settings, guidance, preview, app commands) and F0–F3 (shell, Edit, panel,
+  Start/Export/Settings); plan in `docs/v2/PLAN-phase3.md`. All gates pass with `RAWFLOW_NO_SKIP=1` and `RAWFLOW_AB=1`
+  (logs: `/Volumes/ExtSSD/rawflow-p3-gates/`; `tools/phase-gates.sh 3` runs them all): workspace tests 1754 s, core
+  no-default 1320 s (failed first on a presets-folder test race and a test that assumed Auto always changes a photo;
+  both fixed in tests, then passed). `cases` Phase 3 dry run: 0 unhomed. App: 153+ component tests. Entries 62–89;
+  owner tasks 15–18; nobody has looked at the Phase 3 screens in a real window yet. Gate runs need
+  `TMPDIR=/Volumes/ExtSSD/rawflow-tmp` (the internal disk fills up). Next: Phase 4 (Library and workflow screens).
 
 - 2026-12-08: Phase 2 exited by its own session under the lean run (§6.1a). All gates pass with `RAWFLOW_NO_SKIP=1`
   (logs: `/Volumes/ExtSSD/rawflow-p2-gates/`); `cases` Phase 2 dry run: 0 unhomed; S11-A9 A/B harness passes with
@@ -571,7 +792,7 @@ history drops the redo steps after a new edit and the oldest beyond 200; new pho
 
 - S01–S12 accepted (2026-12-08). Consistency pass done in 3 rounds (see the Sheets table); S11 maps all 565 case ids. Phase 0 stops here at SAFE POINT: the owner tasks below (appetite, blueprint Unknowns) are open.
 
-exited_phase: 2
+exited_phase: 3
 
 (Read by S11's `cases` check; the planning session raises it at each phase exit.)
 

@@ -143,6 +143,8 @@ Backspace, context menu "Reset") sets the S01 §3.2 default (`optics.distortion`
 - Usage counts are never sent anywhere (S09 §3.7). The panel never changes by itself during a session.
 
 ### 2.5 Keyboard map (decided keys first; each key has one action)
+
+The table is shipped as data in `app/src/keys.json`, which the key handler and the native menu both read; Tab, ⇧Tab, Space and Esc are platform keys, not menu items. ⌘Z, ⇧⌘Z, ⌘C, ⌘V and ⌘A are handled by the app outside text fields; the native Edit menu keeps the standard Undo, Redo, Cut, Copy, Paste and Select All items for text (STATE entry 73).
 Every key is also a menu item in the macOS menu bar. ⌘-combinations are menu accelerators; native menus show a bare key
 as text only and do not register it, the web layer handles it. No key is one of ⌘Q, ⌘W, ⌘H, ⌘M, ⌘Tab, ⌘Space.
 
@@ -260,7 +262,8 @@ the other codes per view. "Text" is the `message` of the owning sheet.
 | Library | `E_LIBRARY_BUSY` | dialog with S01's text | view read again at the next success or window focus |
 | Library | `E_DOC_NEWER`, `E_DOC_PARSE`, `E_BATCH_STALE`, `E_FILE_UNREADABLE`, `E_PHOTO_UNKNOWN`, `E_DECODE_UNSUPPORTED`, `E_DECODE_CORRUPT`, `E_RENDER_IO` (auto batch) skipped in a batch | "show details" dialog after the batch | other photos changed; Undo offered |
 | Library | `E_ARG`, `E_PRESET_MISSING`, `E_DOC_INVALID`, `E_DOC_RANGE` refusing a whole batch | dialog with the text | no photo changed; no Undo |
-| Edit | `E_DOC_NEWER`, `E_DOC_PARSE`, `E_PRESET_MISSING` | banner on the photo with S01's text | controls disabled (S05 §2.16); rating and flag work |
+| Edit | `E_DOC_NEWER`, `E_DOC_PARSE` | banner on the photo with S01's text | controls disabled (S05 §2.16); rating and flag work |
+| Edit | `E_PRESET_MISSING` | banner on the photo with S01's text | controls keep working (S05-A33) |
 | Edit | `E_DOC_INVALID`, `E_DOC_RANGE`, `E_ARG` | inline by the control | nothing committed; control shows the stored value |
 | Edit | `E_DECODE_UNSUPPORTED`, `E_DECODE_CORRUPT`, `E_LUT_MISSING`, `E_RENDER_IO`, `E_RENDER_ENCODE` | banner on the photo | last good frame or base thumbnail stays |
 | Edit | `E_PICK_UNUSABLE`; `E_PREVIEW_GPU_LOST` | help line (the last once, `preview_notice`) | nothing changed; slower preview continues |

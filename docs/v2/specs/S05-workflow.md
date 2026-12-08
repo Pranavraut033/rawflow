@@ -47,7 +47,7 @@ function that the CLI and the app call; the UI holds view state only (engineerin
    A single photo that cannot be committed returns its error: paste onto a newer document gives `E_DOC_NEWER`; a
    pending file that cannot be hashed gives `E_FILE_UNREADABLE` (S04). (`S05-A18`, `S05-A19`, `S05-A50`, `S05-A56`,
    `S05-A57`)
-10. **Batch.** Entry points take item keys (S04: `ItemKey`, `Hash(hex)` or `Pending(path)`). `workflow::resolve_keys`
+10. **Batch.** (An item whose document equals the current one is `unchanged`; with origin `auto` or `preset` its look source and reason are still stored, and `undo_batch` has nothing to undo for it. A single-photo paste reads its target inside the writing transaction.) Entry points take item keys (S04: `ItemKey`, `Hash(hex)` or `Pending(path)`). `workflow::resolve_keys`
     removes duplicates (keeps the first) and calls `Library::ensure_hashed` (S04) for pending ones before the
     transaction; a file that cannot be hashed is skipped with `E_FILE_UNREADABLE` (S04). `commit_batch` is one
     transaction. A photo whose stored document is newer (`E_DOC_NEWER`) or unreadable (`E_DOC_PARSE`) is skipped and
@@ -139,9 +139,10 @@ function that the CLI and the app call; the UI holds view state only (engineerin
 | `Library::commit_batch(items: &[BatchItem], origin) -> Result<BatchReport, EditError>` | one transaction; 1..5000 items, each hash once; `origin` and each item's `reason` act as in `Library::commit` (S01 §3.5) |
 | `Library::undo_batch(done: &[(Hash, u64)]) -> Result<BatchReport, EditError>` | one transaction; 1..5000 pairs; `changed` = (hash, the `seq` now at the cursor); `unchanged` always empty; `skipped` codes `E_BATCH_STALE`, `E_DOC_NEWER`, `E_DOC_PARSE` |
 | `workflow::paste_batch(source: &EditDoc, groups: &[Group], targets: &[ItemKey], progress, cancel)`, `workflow::apply_preset_batch(preset_id: &str, targets: &[ItemKey], progress, cancel)`, `workflow::auto_batch(targets: &[ItemKey], progress, cancel)` | each `-> Result<BatchReport, EditError>`; resolve keys, read targets, build items, call `commit_batch`; cancel is checked only until `commit_batch` starts; a cancel before it returns with no photo changed; §2.9, §2.12, §2.13 |
-| `workflow::resolve_keys(&[ItemKey], progress, cancel) -> (Vec<Hash>, Vec<(ItemKey, code)>)` | removes duplicates (keeps the first); hashes pending keys through `Library::ensure_hashed` (S04) before the transaction, reporting one step per pending key hashed; the second list holds `E_FILE_UNREADABLE` skips |
+| `workflow::resolve_keys(&[ItemKey], progress, cancel) -> (Vec<Hash>, Vec<(ItemKey, code)>)` | removes duplicates (keeps the first; a `Pending` key that hashes to a hash already in the list collapses onto it); hashes pending keys through `Library::ensure_hashed` (S04) before the transaction, reporting one step per pending key hashed; the second list holds `E_FILE_UNREADABLE` skips; any other hashing error ends the batch |
 | `Library::history(hash) -> Result<Vec<HistoryEntry>, EditError>` | newest first |
-| `edit::reset_group(&EditDoc, Group) -> EditDoc`, `edit::before_doc(&EditDoc) -> EditDoc` | pure; the result passes `validate` |
+| `edit::reset_group(&EditDoc, Group) -> EditDoc`, `edit::before_doc(&EditDoc) -> EditDoc` | pure; the result passes `validate`; `reset_group` leaves `Preset` and `Normalize` as they are (only "Reset all" resets them) |
+| `workflow::auto_one(&Library, hash) -> Result<AutoDoc, AutoError>` | the auto look for one photo, not saved (command `workflow_auto`, S09); `AutoError` is `EditError` or S02 `RenderError`, the codes `auto_batch` skips with |
 | `edit::origin_label(origin, label: Option<&str>, preset_name: Option<&str>, device_name: Option<&str>) -> String` | pure; §3.4 |
 | `Library::restore`, `undo`, `redo`, `reset`, `commit` | S01 §3.5, unchanged |
 
@@ -150,7 +151,7 @@ function that the CLI and the app call; the UI holds view state only (engineerin
 | `BatchItem` | `hash` | `Hash` | a hash | required |
 | | `doc` | `EditDoc` | valid | required |
 | | `reason` | `Option<String>` | as `Library::commit` | `None` |
-| | `expect_cursor` | `Option<u64>` | the `seq` current when `doc` was computed; `None` = not checked | `None` |
+| | `expect_cursor` | `Option<u64>` | the `seq` current when `doc` was computed (`Some(0)` = the photo has no history yet); `None` = not checked | `None` |
 | `HistoryEntry` | `seq` | u64 | ≥ 1 | required |
 | | `origin`, `device`, `created_at` | S01 §3.4 values; `String`; UTC ISO 8601 | as S01 | required |
 | | `label` | `Option<String>` | 1–80 chars | `None` |
