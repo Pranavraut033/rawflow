@@ -24,6 +24,30 @@ export interface FrameError {
 const KINDS = ["main", "hover", "explain"] as const;
 const BACKENDS = ["gpu", "cpu"] as const;
 
+/** The newest request id drawn per frame kind, for one session (S09 §2 item 7). */
+export interface FrameOrder {
+  session: number | null;
+  last: Partial<Record<ParsedFrame["kind"], number>>;
+}
+
+export const noFrames: FrameOrder = { session: null, last: {} };
+
+/**
+ * Whether to draw `f`: only a frame of the active session, and only one whose id is higher than the
+ * newest drawn for the same (session, kind). Returns the order to keep when it is drawn, null to drop it.
+ */
+export function acceptFrame(
+  order: FrameOrder,
+  activeSession: number | null,
+  f: Pick<ParsedFrame, "session" | "requestId" | "kind">,
+): FrameOrder | null {
+  if (f.session !== activeSession) return null;
+  const last = order.session === f.session ? order.last : {};
+  const prev = last[f.kind];
+  if (prev !== undefined && f.requestId <= prev) return null;
+  return { session: f.session, last: { ...last, [f.kind]: f.requestId } };
+}
+
 /** Never throws: a bad buffer comes back as `{ error }` so React code can show it. */
 export function parseFrame(buf: ArrayBuffer): ParsedFrame | FrameError {
   if (buf.byteLength < FRAME_HEADER_BYTES) {

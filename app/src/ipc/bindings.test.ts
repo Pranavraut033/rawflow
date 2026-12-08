@@ -17,8 +17,8 @@ it("S09-A3 bindings: ErrorCode holds every §3.4 code", () => {
   for (const code of ["E_DOC_RANGE", "E_PREVIEW_SESSION", "E_SYNC_BUSY", "E_UPSCALE_TOO_LARGE", "E_IPC_ARG", "E_V1"]) {
     expect(ERROR_CODES).toContain(code);
   }
-  // the Phase 1 job kinds and commands
-  expect(JOB_KINDS).toHaveLength(4);
-  expect(JOB_KINDS).toContain("scan");
-  expect(COMMAND_NAMES).toHaveLength(23);
+  // the exact built set is checked against the registry by cargo test (S09-A1); here: no duplicates, and the
+  // Phase 1 and Phase 3 kinds are present
+  for (const kind of ["scan", "auto_batch", "migrate", "paste_batch"]) expect(JOB_KINDS).toContain(kind);
+  expect(new Set(COMMAND_NAMES).size).toBe(COMMAND_NAMES.length);
 });

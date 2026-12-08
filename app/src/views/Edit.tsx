@@ -1,285 +1,229 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { useCallback, useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
-import type { EditDoc } from "../bindings/EditDoc";
+// The Edit view (S10 §2.7.3): presets and history on the left, tools, the photo with its action bar, the right
+// column, the filmstrip. `Workspace` is one photo (it restarts on a photo switch); the filmstrip and the
+// selection live above it.
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import type { BatchReport } from "../bindings/BatchReport";
+import type { Group } from "../bindings/Group";
 import type { Item } from "../bindings/Item";
-import { chip } from "../components/ui";
-import { errorCode, errorText, useApi } from "../ipc/client";
-import { parseFrame } from "../ipc/frame";
-import { latency } from "../perf/latency";
+import type { ItemKey } from "../bindings/ItemKey";
+import { Dialog } from "../components/Dialog";
+import { btn } from "../components/ui";
+import { errorText, useApi } from "../ipc/client";
+import { useAction } from "../keys";
 import { useApp } from "../state/app";
-import { EMPTY_DOC, EXPOSURE, itemId, readExposure, withExposure } from "../state/doc";
-import { itemStates, useThumbnail } from "./Library";
+import { itemId } from "../state/doc";
+import { useHelp } from "../state/help";
+import { ActionBar, type BatchNote } from "./edit/ActionBar";
+import { Canvas } from "./edit/Canvas";
+import { EditContext } from "./edit/context";
+import { Filmstrip } from "./edit/Filmstrip";
+import { Info } from "./edit/Info";
+import { DEFAULT_GROUPS, PastePicker } from "./edit/PastePicker";
+import { Panel } from "./edit/panel/Panel";
+import { PresetsPanel } from "./edit/PresetsPanel";
+import { useEditSession, type Flush } from "./edit/session";
+import { ToolStrip } from "./edit/ToolStrip";
+import { TopBar } from "./edit/TopBar";
 
-/** Everything the render loop needs between renders; refs so a slider drag never waits for React. */
-interface Live {
-  session: number | null;
-  /** Request id of the frame on screen; older frames are dropped (S03 row 17). */
-  lastDrawn: number;
-  nextId: number;
-  /** Slider input time by request id, for the latency readout. */
-  starts: Map<number, number>;
-  doc: EditDoc;
-  hash: string | null;
-  ev: number;
-  committed: number;
-  /** Changed since the last release. */
-  dirty: boolean;
-  /** Commits run one after the other, so the latest document is written last. */
-  chain: Promise<unknown>;
-}
+const REASON: Record<string, string> = {
+  E_DOC_NEWER: "its edit is from a newer version",
+  E_DOC_PARSE: "its edit cannot be read",
+  E_BATCH_STALE: "Changed since; not undone.",
+  E_FILE_UNREADABLE: "the file cannot be read",
+};
 
-const fmt = (ev: number) => `${ev > 0 ? "+" : ""}${ev.toFixed(2)}`;
+const photos = (n: number) => `${n} photo${n === 1 ? "" : "s"}`;
 
-function EditPhoto({ item }: { item: Item }) {
-  const { commands } = useApi();
-  const { ensureHashed } = useApp();
-  // The item object is replaced on every library refresh; this photo's session must not restart for that.
-  const [initial] = useState(item);
-  const { src: thumb } = useThumbnail(initial.key, true);
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const stage = useRef<HTMLDivElement>(null);
-  const live = useRef<Live>({
-    session: null,
-    lastDrawn: -1,
-    nextId: 0,
-    starts: new Map(),
-    doc: EMPTY_DOC,
-    hash: null,
-    ev: 0,
-    committed: 0,
-    dirty: false,
-    chain: Promise.resolve(),
-  });
-  const [drawn, setDrawn] = useState(false);
-  const [banner, setBanner] = useState<string | null>(null);
-  const [ev, setEv] = useState(0);
-  const [editable, setEditable] = useState(false);
-
-  /** Draw a frame unless it is older than the one shown or belongs to another session (S03-A15). */
-  const draw = useCallback((buf: ArrayBuffer, id: number) => {
-    const f = parseFrame(buf);
-    if ("error" in f) return setBanner(f.error);
-    const l = live.current;
-    if (f.session !== l.session || f.requestId < l.lastDrawn) return void l.starts.delete(id);
-    const cv = canvas.current;
-    const ctx = cv?.getContext("2d");
-    if (!cv || !ctx) return;
-    // Assigning width or height clears the canvas and reallocates it: only when the size changed.
-    if (cv.width !== f.width) cv.width = f.width;
-    if (cv.height !== f.height) cv.height = f.height;
-    ctx.putImageData(new ImageData(f.rgba, f.width, f.height), 0, 0);
-    l.lastDrawn = f.requestId;
-    setDrawn(true);
-    const t0 = l.starts.get(id);
-    // Older requests will never be drawn now: forget their start times.
-    for (const k of l.starts.keys()) if (k <= id) l.starts.delete(k);
-    // ponytail: the rAF callback runs before the paint, so this under-reports by about one compositing step.
-    if (t0 !== undefined) requestAnimationFrame(() => latency.record(performance.now() - t0, f.backend));
-  }, []);
-
-  const render = useCallback(
-    (doc: EditDoc, dragging: boolean, t0?: number) => {
-      const l = live.current;
-      if (l.session === null) return;
-      const id = ++l.nextId;
-      if (t0 !== undefined) l.starts.set(id, t0);
-      const dpr = window.devicePixelRatio || 1;
-      const viewport: [number, number] = [
-        Math.round((stage.current?.clientWidth || 1600) * dpr),
-        Math.round((stage.current?.clientHeight || 1067) * dpr),
-      ];
-      commands
-        .previewRender({
-          session: l.session,
-          request_id: id,
-          doc_json: JSON.stringify(doc),
-          view: { zoom: "fit", center: [0.5, 0.5], viewport },
-          before: false,
-          clip_highlights: false,
-          clip_shadows: false,
-          dragging,
-        })
-        .then((buf) => draw(buf, id))
-        .catch((e) => {
-          l.starts.delete(id);
-          if (errorCode(e) !== "E_PREVIEW_SUPERSEDED") setBanner(errorText(e));
-        });
-    },
-    [commands, draw],
-  );
-
-  /** Release (pointer, key, blur or cancel): one full-quality render and one commit, however many events fire. */
-  const release = useCallback(() => {
-    const l = live.current;
-    if (!l.dirty) return;
-    l.dirty = false;
-    render(l.doc, false);
-    if (l.hash && l.ev !== l.committed) {
-      const { hash, doc, ev } = { hash: l.hash, doc: JSON.stringify(l.doc), ev: l.ev };
-      l.chain = l.chain
-        .then(() => commands.libraryCommit({ hash, doc_json: doc, origin: "edit", reason: null }))
-        .then(
-          (ok) => {
-            if (ok !== false) l.committed = ev;
-          },
-          (e) => {
-            l.dirty = true; // a later release tries again
-            setBanner(errorText(e));
-          },
-        );
-    }
-  }, [commands, render]);
-
-  // Declared before the session effect so it runs first on unmount: an unreleased drag is still committed.
-  useEffect(() => release, [release]);
-
-  useEffect(() => {
-    const l = live.current;
-    let dead = false;
-    const abort = new AbortController();
-    /** The stored document of a hashed photo becomes the current one, then it is rendered. */
-    const load = async (hash: string) => {
-      const st = await commands.libraryState({ hash });
-      if (dead) return;
-      l.hash = hash;
-      if ("Current" in st.document) {
-        l.doc = st.document.Current;
-        l.ev = l.committed = readExposure(l.doc);
-        setEv(l.ev);
-        setEditable(true);
-      } else {
-        setBanner("This photo's edits are from a newer version or cannot be read, so the controls are off.");
-      }
-      render(l.doc, false);
-    };
-    (async () => {
-      if (initial.path === null) throw new Error("This photo's file is not available.");
-      const session = await commands.previewOpen({ path: initial.path, wb: "as_shot" });
-      if (dead) {
-        commands.previewClose({ session }).catch(() => {});
-        return;
-      }
-      l.session = session;
-      if ("Hash" in initial.key) return load(initial.key.Hash);
-      // Pending: show it with the default look; the slider waits for the hash.
-      render(l.doc, false);
-      return load(await ensureHashed(initial.path, abort.signal));
-    })().catch((e) => !dead && setBanner(errorText(e)));
-    return () => {
-      dead = true;
-      abort.abort();
-      if (l.session !== null) commands.previewClose({ session: l.session }).catch(() => {});
-      l.session = null;
-    };
-  }, [commands, render, ensureHashed, initial]);
-
-  const apply = (v: number, t0: number) => {
-    const l = live.current;
-    l.ev = Math.round(v * 100) / 100;
-    l.dirty = true;
-    l.doc = withExposure(l.doc, l.ev);
-    setEv(l.ev);
-    render(l.doc, true, t0);
-  };
-
-  const reset = () => {
-    apply(0, performance.now());
-    release();
-  };
-
-  return (
-    <>
-      <section className="flex min-h-0 min-w-0 items-center justify-center bg-rf-photo-surround p-2">
-        <div ref={stage} className="relative flex h-full w-full items-center justify-center">
-          {!drawn && thumb && <img src={thumb} alt={initial.name} className="max-h-full max-w-full object-contain" />}
-          <canvas
-            ref={canvas}
-            role="img"
-            aria-label={`${initial.name}, edited preview`}
-            aria-hidden={!drawn}
-            className={drawn ? "max-h-full max-w-full object-contain" : "hidden"}
-          />
-          {banner && (
-            <div role="alert" className="absolute inset-x-2 top-2 rounded bg-rf-bg p-2 text-rf-danger">
-              ⚠ {banner}
-            </div>
-          )}
-        </div>
-      </section>
-      <aside className="flex flex-col gap-3 overflow-auto border-l border-rf-line bg-rf-surface p-3">
-        <b>Light</b>
-        <div className="flex flex-col gap-1">
-          <div className="flex justify-between">
-            <label htmlFor="exposure">Exposure</label>
-            <output htmlFor="exposure">{fmt(ev)} EV</output>
-          </div>
-          <input
-            id="exposure"
-            type="range"
-            min={EXPOSURE.min}
-            max={EXPOSURE.max}
-            step={EXPOSURE.step}
-            value={ev}
-            disabled={!editable}
-            aria-valuetext={`${fmt(ev)} EV`}
-            className="h-6 w-full accent-rf-accent"
-            onChange={(e: ChangeEvent<HTMLInputElement>) => apply(Number(e.target.value), performance.now())}
-            onPointerUp={release}
-            onPointerCancel={release}
-            onLostPointerCapture={release}
-            onKeyUp={release}
-            onBlur={release}
-            onDoubleClick={reset}
-            onKeyDown={(e) => e.key === "Backspace" && reset()}
-          />
-        </div>
-        {["Contrast", "Highlights", "Shadows"].map((name) => (
-          <div key={name} className="flex flex-col gap-1">
-            <label htmlFor={name}>{name}</label>
-            <input id={name} type="range" disabled className="h-6 w-full" />
-          </div>
-        ))}
-      </aside>
-    </>
-  );
-}
-
-function Thumb({
+function Workspace({
   item,
+  flush,
   selected,
-  tabStop,
-  onSelect,
+  batch,
+  setBatch,
 }: {
-  item: Item;
-  selected: boolean;
-  tabStop: boolean;
-  onSelect(): void;
+  item: Item | null;
+  flush: Flush;
+  /** The photos selected in the filmstrip, the active one included. */
+  selected: Item[];
+  batch: BatchNote | null;
+  setBatch(b: BatchNote | null): void;
 }) {
-  const { src, ref } = useThumbnail(item.key);
-  const states = itemStates(item);
+  const { commands } = useApi();
+  const { items, watch, setSetting } = useApp();
+  const help = useHelp();
+  const s = useEditSession(item, flush);
+  const [picker, setPicker] = useState<"paste" | "apply" | null>(null);
+  const [details, setDetails] = useState(false);
+  const groups: Group[] = s.pasteGroups ?? DEFAULT_GROUPS;
+  const edit = s.api.disabled === null;
+  const here = item !== null;
+
+  const nameOf = (k: ItemKey) =>
+    items.find((i) => ("Hash" in k ? "Hash" in i.key && i.key.Hash === k.Hash : i.path === k.Pending))?.name ?? ("Hash" in k ? k.Hash : k.Pending);
+
+  const note = (lead: string, rep: BatchReport): BatchNote => ({
+    text: `${lead}. ${rep.skipped.length} skipped — show details.`,
+    changed: rep.changed,
+    skipped: rep.skipped.map(([k, code]) => [nameOf(k), code]),
+  });
+
+  /** Paste to, or Auto on, every selected photo: a job; its result is the line under the photo (S05 §2.10). */
+  const runBatch = async (kind: "paste" | "auto", g: Group[]) => {
+    flush.all();
+    const targets = selected.map((i) => i.key);
+    try {
+      const job =
+        kind === "paste"
+          ? await commands.workflowPasteBatch({ doc_json: JSON.stringify(s.api.doc), groups: g, targets })
+          : await commands.workflowAutoBatch({ targets });
+      const { result } = await watch.wait(job);
+      if (result.kind !== "paste_batch" && result.kind !== "auto_batch") return;
+      const rep = result.value;
+      if (rep.cancelled) return setBatch({ text: "Cancelled. No photo was changed.", changed: [], skipped: [] });
+      const n = rep.changed.length + rep.unchanged.length;
+      setBatch(note(kind === "paste" ? `Pasted to ${photos(n)}` : `Auto applied to ${photos(n)}`, rep));
+    } catch (e) {
+      help.error(errorText(e));
+    }
+  };
+
+  const undoBatch = async () => {
+    if (!batch) return;
+    try {
+      const rep = await commands.libraryUndoBatch({ done: batch.changed });
+      setBatch({ ...note(`Undid ${photos(rep.changed.length)}`, rep), changed: [] }); // once: the action goes (S05 §2.11)
+    } catch (e) {
+      help.error(errorText(e));
+    }
+  };
+
+  const confirmPicker = (g: Group[]) => {
+    const mode = picker;
+    setPicker(null);
+    void setSetting("paste_groups", g);
+    if (mode === "paste") s.paste(g);
+    else void runBatch("paste", g);
+  };
+
+  // `\` shows the before frame while it is held (keys.ts hears the press only).
+  const { setView } = s;
+  useEffect(() => {
+    const up = (e: KeyboardEvent) => e.key === "\\" && setView({ hold: false });
+    const off = () => setView({ hold: false });
+    window.addEventListener("keyup", up);
+    window.addEventListener("blur", off);
+    return () => {
+      window.removeEventListener("keyup", up);
+      window.removeEventListener("blur", off);
+    };
+  }, [setView]);
+
+  useAction("edit.undo", () => s.step("undo"), edit);
+  useAction("edit.redo", () => s.step("redo"), edit);
+  useAction("edit.copy", s.copy, s.api.hash !== null);
+  useAction("edit.paste", () => s.paste(groups), edit);
+  useAction("edit.paste_picker", () => setPicker("paste"), edit);
+  useAction("edit.auto", s.auto, edit);
+  useAction("edit.reset_all", s.reset, edit || s.status === "unreadable");
+  useAction("view.before_hold", (k) => s.setView((v) => ({ hold: k === null ? !v.hold : true })), here);
+  useAction("view.split", () => s.setView((v) => ({ split: !v.split })), here);
+  useAction("view.zoom_toggle", s.zoomToggle, here);
+  useAction("view.zoom_in", s.zoomIn, here);
+  useAction("view.zoom_out", s.zoomOut, here);
+  useAction("view.clipping", () => s.setView((v) => ({ clipH: !(v.clipH || v.clipS), clipS: !(v.clipH || v.clipS) })), here);
+  useAction(
+    "view.pan",
+    (k) => s.pan(k === "Alt+ArrowLeft" ? -1 : k === "Alt+ArrowRight" ? 1 : 0, k === "Alt+ArrowUp" ? -1 : k === "Alt+ArrowDown" ? 1 : 0),
+    here,
+  );
+  useAction("tool.crop", () => s.setView((v) => ({ cropping: !v.cropping, picking: false })), edit);
+  useAction("tool.wb_picker", () => s.setView((v) => ({ picking: !v.picking, cropping: false })), edit);
+  useAction("photo.rotate_left", () => s.rotate(-1), edit);
+  useAction("photo.rotate_right", () => s.rotate(1), edit);
+  useAction("photo.rate", (k) => k !== null && s.rate(Number(k)), here);
+  useAction("photo.pick", () => s.flag("pick"), here);
+  useAction("photo.reject", () => s.flag("reject"), here);
+  useAction("photo.unflag", () => s.flag("none"), here);
+  useAction("photo.open", () => s.stage.current?.focus(), here);
+
   return (
-    <div
-      ref={ref}
-      role="option"
-      aria-selected={selected}
-      aria-label={[item.name, ...states].join(", ")}
-      tabIndex={tabStop ? 0 : -1}
-      onClick={onSelect}
-      className={`flex w-28 shrink-0 flex-col border bg-rf-surface ${selected ? "border-rf-text outline-2 outline-rf-accent" : "border-rf-line"}`}
-    >
-      <div className="flex h-14 items-center justify-center bg-rf-photo-surround">
-        {src && <img src={src} alt="" className="max-h-full max-w-full" />}
+    <EditContext.Provider value={s.api}>
+      <TopBar s={s} />
+      <div className="grid min-h-0 grid-cols-[220px_auto_minmax(0,1fr)_300px]">
+        <PresetsPanel s={s} />
+        <ToolStrip s={s} />
+        <section aria-label="Photo and actions" className="flex min-h-0 min-w-0 flex-col">
+          {item ? (
+            <Canvas item={item} s={s} />
+          ) : (
+            <p className="flex-1 bg-rf-photo-surround p-4">Choose a photo in the filmstrip, or press G for the grid.</p>
+          )}
+          <ActionBar
+            s={s}
+            selected={selected.length}
+            batch={batch}
+            onPicker={setPicker}
+            onAutoSelected={() => void runBatch("auto", groups)}
+            onUndoBatch={() => void undoBatch()}
+            onDetails={() => setDetails(true)}
+          />
+        </section>
+        <aside aria-label="Edit controls" className="flex min-h-0 flex-col gap-3 overflow-auto border-l border-rf-line bg-rf-surface p-3">
+          <Info s={s} />
+          <Panel />
+        </aside>
       </div>
-      <span className="truncate px-1 text-xs">{item.name}</span>
-      {states.length > 0 && <span className={chip}>{states[0]}</span>}
-    </div>
+      {picker && (
+        <PastePicker
+          initial={groups}
+          action={picker === "paste" ? "Paste" : `Apply to ${photos(selected.length)}`}
+          onConfirm={confirmPicker}
+          onClose={() => setPicker(null)}
+        />
+      )}
+      {details && batch && (
+        <Dialog title="Skipped photos" onClose={() => setDetails(false)}>
+          {batch.skipped.length === 0 ? (
+            <p>No photo was skipped.</p>
+          ) : (
+            <ul>
+              {batch.skipped.map(([name, code]) => (
+                <li key={name}>
+                  {name}: {REASON[code] ?? code}
+                </li>
+              ))}
+            </ul>
+          )}
+          <button type="button" className={btn} onClick={() => setDetails(false)}>
+            Close
+          </button>
+        </Dialog>
+      )}
+    </EditContext.Provider>
   );
 }
 
 export function Edit() {
-  const { items, selected, selectedId, select, setView } = useApp();
+  const { items, selected, selectedId, select } = useApp();
   const strip = useRef<HTMLDivElement>(null);
-  const cur = items.findIndex((i) => itemId(i) === selectedId);
+  const flushes = useRef(new Set<() => void>());
+  const flush = useMemo<Flush>(
+    () => ({
+      all: () => [...flushes.current].forEach((f) => f()),
+      on: (fn) => {
+        flushes.current.add(fn);
+        return () => void flushes.current.delete(fn);
+      },
+    }),
+    [],
+  );
+  const ids = items.map(itemId);
+  const cur = ids.indexOf(selectedId ?? "");
+  /** The photos selected besides the active one, and the end the ⇧-arrows extend from. */
+  const [others, setOthers] = useState<Set<string>>(new Set());
+  const [edge, setEdge] = useState(0);
+  const [batch, setBatch] = useState<BatchNote | null>(null);
 
   // Entering Edit: focus the current photo in the filmstrip (a11y: focus must not fall to the page).
   useEffect(() => {
@@ -287,49 +231,52 @@ export function Edit() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- on entering the view only
   }, []);
 
-  const onStripKey =(e: KeyboardEvent) => {
-    const step = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
-    if (!step || cur < 0) return;
-    e.preventDefault();
-    const i = Math.min(items.length - 1, Math.max(0, cur + step));
-    select(itemId(items[i]));
-    (strip.current?.children[i] as HTMLElement | undefined)?.focus();
+  const range = (a: number, b: number) => new Set(ids.slice(Math.min(a, b), Math.max(a, b) + 1));
+
+  /** Change the active photo: what is waiting in a control is committed to the old one first (S05-A46). */
+  const go = (i: number) => {
+    const to = Math.min(ids.length - 1, Math.max(0, i));
+    const id = ids[to];
+    if (id === undefined) return;
+    flush.all();
+    select(id);
+    setOthers(new Set());
+    setEdge(to);
+    (strip.current?.children[to] as HTMLElement | undefined)?.focus();
   };
 
+  const pick = (id: string, e: MouseEvent) => {
+    const i = ids.indexOf(id);
+    if (e.metaKey || e.ctrlKey) {
+      if (id !== selectedId) setOthers((o) => new Set(o.has(id) ? [...o].filter((x) => x !== id) : [...o, id]));
+    } else if (e.shiftKey && cur >= 0) {
+      setOthers(range(cur, i));
+      setEdge(i);
+    } else {
+      go(i);
+    }
+  };
+
+  const extend = (dir: number) => {
+    if (cur < 0) return;
+    const to = Math.min(ids.length - 1, Math.max(0, edge + dir));
+    setEdge(to);
+    setOthers(range(cur, to));
+  };
+
+  useAction("photo.prev", () => go(cur < 0 ? 0 : cur - 1));
+  useAction("photo.next", () => go(cur < 0 ? 0 : cur + 1));
+  useAction("select.all", () => setOthers(new Set(ids)));
+  useAction("select.none", () => setOthers(new Set()));
+  useAction("select.extend", (k) => extend(k === "Shift+ArrowLeft" ? -1 : 1));
+
+  const all = new Set(selectedId ? [...others, selectedId] : []);
+  const chosen = items.filter((i) => all.has(itemId(i)));
+
   return (
-    <div
-      className="grid h-full grid-rows-[1fr_auto]"
-      onKeyDown={(e) => {
-        // Single-key shortcut: not while a control has the keys (WCAG 2.1.4).
-        if (e.metaKey || e.ctrlKey || e.altKey) return;
-        if ((e.key === "g" || e.key === "G") && !(e.target instanceof HTMLInputElement)) setView("library");
-      }}
-    >
-      <div className="grid min-h-0 grid-cols-[1fr_300px]">
-        {selected ? (
-          <EditPhoto key={itemId(selected)} item={selected} />
-        ) : (
-          <p className="col-span-2 p-4">Choose a photo in the filmstrip, or press G for the grid.</p>
-        )}
-      </div>
-      <div
-        ref={strip}
-        role="listbox"
-        aria-label="Filmstrip"
-        aria-orientation="horizontal"
-        onKeyDown={onStripKey}
-        className="flex gap-2 overflow-x-auto border-t border-rf-line bg-rf-surface p-2"
-      >
-        {items.map((item, i) => (
-          <Thumb
-            key={itemId(item)}
-            item={item}
-            selected={itemId(item) === selectedId}
-            tabStop={cur < 0 ? i === 0 : i === cur}
-            onSelect={() => select(itemId(item))}
-          />
-        ))}
-      </div>
+    <div className="grid h-full grid-rows-[auto_minmax(0,1fr)_auto]">
+      <Workspace key={selected ? itemId(selected) : "none"} item={selected} flush={flush} selected={chosen} batch={batch} setBatch={setBatch} />
+      <Filmstrip ref={strip} items={items} activeId={selectedId} selected={all} onPick={pick} />
     </div>
   );
 }

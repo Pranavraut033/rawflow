@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Typed mock of the generated wrapper layer (src/bindings/commands.ts) for Vitest component tests (S11 item 10).
 // A command without an answer rejects, so a test never silently calls something it did not set up.
+// A test that renders <App/> passes Start only if `libraryMigrateV1` answers and a `migrate` `job_done` follows
+// (see the setup in App.test.tsx); without it Start shows its error card.
 import type { Commands, EventMap } from "../bindings/commands";
 
 export interface Call {

@@ -3,8 +3,10 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { Item } from "../bindings/Item";
 import type { ItemKey } from "../bindings/ItemKey";
 import { ExportControl } from "../components/ExportControl";
+import { Dialog } from "../components/Dialog";
 import { btn, btnPrimary, chip } from "../components/ui";
-import { errorText, useApi } from "../ipc/client";
+import { errorCode, errorText, useApi } from "../ipc/client";
+import { useAction } from "../keys";
 import { useApp } from "../state/app";
 import { itemId } from "../state/doc";
 
@@ -92,9 +94,14 @@ function Tile({
   );
 }
 
+/** Folder problems the user must read and answer: a dialog, nothing removed (S10 §4). */
+const FOLDER_DIALOG = ["E_FOLDER_MISSING", "E_FOLDER_DENIED", "E_FOLDER_NESTED", "E_LIBRARY_BUSY"];
+
 export function Library() {
   const { commands, pickFolder } = useApi();
-  const { items, folderCount, loadFailed, jobs, selectedId, selected, select, openEdit, setNotice } = useApp();
+  const { items, folders, currentFolder, chooseFolder, folderCount, loadFailed, jobs, selectedId, selected, select, openEdit, setNotice } =
+    useApp();
+  const [problem, setProblem] = useState<string | null>(null);
   const grid = useRef<HTMLUListElement>(null);
   const reading = Object.values(jobs).some((j) => j.kind === "scan" || j.kind === "hash_pending");
   const cur = Math.max(0, items.findIndex((i) => itemId(i) === selectedId));
@@ -105,16 +112,29 @@ export function Library() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- on entering the view only
   }, []);
 
+  function report(e: unknown) {
+    if (FOLDER_DIALOG.includes(errorCode(e) ?? "")) setProblem(errorText(e));
+    else setNotice({ text: errorText(e), alert: true });
+  }
+
   async function addFolder() {
     try {
       const path = await pickFolder();
       if (!path) return;
       const folder = await commands.libraryAddFolder({ path });
+      await commands.localSet({ key: "last_folder", value: folder }); // at once, before the scan
+      chooseFolder(folder);
       await commands.libraryScan({ folder, show_paired_jpegs: false });
     } catch (e) {
-      setNotice({ text: errorText(e), alert: true });
+      report(e);
     }
   }
+
+  function scan(folder: number) {
+    commands.libraryScan({ folder, show_paired_jpegs: false }).catch(report);
+  }
+
+  useAction("file.add_folder", () => void addFolder());
 
   function move(to: number) {
     const i = Math.min(items.length - 1, Math.max(0, to));
@@ -135,6 +155,17 @@ export function Library() {
     }
   }
 
+  const failure = problem && (
+    <Dialog title="Cannot use this folder" role="alertdialog" onClose={() => setProblem(null)}>
+      <p>{problem}</p>
+      <div>
+        <button type="button" className={btnPrimary} onClick={() => setProblem(null)}>
+          OK
+        </button>
+      </div>
+    </Dialog>
+  );
+
   if (items.length === 0 && !reading && loadFailed) {
     return <p className="p-4">The library could not be read. The reason is in the message below.</p>;
   }
@@ -142,9 +173,10 @@ export function Library() {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3">
         <p>{folderCount > 0 ? "No photos here. Choose another folder." : "Add a folder of photos to begin."}</p>
-        <button type="button" className={btnPrimary} onClick={addFolder}>
+        <button type="button" className={btnPrimary} autoFocus onClick={addFolder}>
           Add folder…
         </button>
+        {failure}
       </div>
     );
   }
@@ -177,12 +209,34 @@ export function Library() {
         </ul>
       </section>
       <aside className="flex flex-col gap-3 border-l border-rf-line bg-rf-surface p-2">
+        {/* ponytail: a plain folder list; the sidebar with smart lists is Phase 4. */}
+        <nav aria-label="Folders">
+          <ul className="flex flex-col gap-1">
+            <li>
+              <button type="button" className={currentFolder === null ? btnPrimary : btn} onClick={() => chooseFolder(null)}>
+                All folders
+              </button>
+            </li>
+            {folders.map((f) => (
+              <li key={f.id} className="flex items-center gap-1">
+                <button type="button" className={currentFolder === f.id ? btnPrimary : btn} onClick={() => chooseFolder(f.id)}>
+                  {f.path}
+                  {f.offline ? " (offline)" : ""}
+                </button>
+                <button type="button" className={btn} aria-label={`Scan ${f.path}`} onClick={() => scan(f.id)}>
+                  Scan
+                </button>
+              </li>
+            ))}
+          </ul>
+        </nav>
         <b>{selected ? selected.name : "No photo selected"}</b>
         <button type="button" className={btn} disabled={!selected} onClick={() => selected && openEdit(itemId(selected))}>
           Open in Edit (Enter)
         </button>
         <ExportControl item={selected} />
       </aside>
+      {failure}
     </div>
   );
 }

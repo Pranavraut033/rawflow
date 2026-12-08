@@ -13,6 +13,8 @@ import {
   onLibraryChanged,
   onPhotoHashed,
   onPreviewNotice,
+  onSettingsChanged,
+  onMenu,
   type Commands,
   type EventMap,
 } from "../bindings/commands";
@@ -38,6 +40,8 @@ const subscribe: { [K in keyof EventMap]: (h: (p: EventMap[K]) => void) => Promi
   library_changed: onLibraryChanged,
   photo_hashed: onPhotoHashed,
   preview_notice: onPreviewNotice,
+  settings_changed: onSettingsChanged,
+  menu: onMenu,
 };
 
 const events: Events = {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "./App";
 import type { Commands } from "./bindings/commands";
@@ -9,6 +9,7 @@ import type { JobDone } from "./bindings/JobDone";
 import type { JobKind } from "./bindings/JobKind";
 import type { PhotoState } from "./bindings/PhotoState";
 import { ApiContext, type Api } from "./ipc/client";
+import { KEY_ROWS } from "./keys";
 import { createCommandsMock, createEventsMock } from "./ipc/mock";
 import { latency } from "./perf/latency";
 
@@ -65,12 +66,26 @@ afterEach(() => {
 });
 
 function setup(answers: Partial<Commands>) {
+  const events = createEventsMock();
   const mock = createCommandsMock({
+    libraryMigrateV1: async () => {
+      // start-up's v1 import finds nothing, so Start hands over to Library at once
+      setTimeout(() =>
+        events.emit("job_done", {
+          kind: "migrate",
+          job: 900,
+          result: { kind: "migrate", value: { shoots: 0, photos: 0, skipped: [], unreadable: [] } },
+        }),
+      );
+      return 900;
+    },
     libraryQuery: async () => [photo],
     libraryFolders: async () => [],
+    localGet: async () => null,
+    localSet: async () => null,
+    settingsGet: async () => ({}),
     ...answers,
   });
-  const events = createEventsMock();
   const api: Api = { commands: mock.commands, events, pickFolder: async () => "/out", assetUrl: (p) => `asset:${p}` };
   render(
     <ApiContext.Provider value={api}>
@@ -233,6 +248,40 @@ it("a11y: entering Edit focuses the selected filmstrip photo", async () => {
   const strip = screen.getByRole("listbox", { name: "Filmstrip" });
   expect(strip.contains(document.activeElement)).toBe(true);
   expect(document.activeElement).toHaveAttribute("aria-selected", "true");
+});
+
+it("S10-A36 view keys open Export and Settings, Esc returns, Presets and Sync toast, ? lists every key", async () => {
+  setup({});
+  await screen.findByRole("option", { name: "a.arw" });
+  const press = (init: KeyboardEventInit) => fireEvent.keyDown(document.activeElement ?? document.body, init);
+  press({ key: "e", metaKey: true });
+  expect(await screen.findByRole("heading", { name: "Export" })).toBeInTheDocument();
+  press({ key: "Escape" });
+  expect(await screen.findByRole("option", { name: "a.arw" })).toBeInTheDocument();
+  press({ key: ",", metaKey: true });
+  expect(await screen.findByRole("heading", { name: "Settings" })).toBeInTheDocument();
+  press({ key: "Escape" });
+  expect(await screen.findByRole("option", { name: "a.arw" })).toBeInTheDocument();
+  press({ key: "P", code: "KeyP", metaKey: true, shiftKey: true });
+  expect(screen.getByText("Coming in a later version.").closest("[role=status]")).not.toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  press({ key: "ß", code: "KeyS", altKey: true, metaKey: true });
+  expect(screen.getByText("Coming in a later version.")).toBeInTheDocument();
+
+  const before = document.activeElement;
+  press({ key: "?", shiftKey: true });
+  const dlg = await screen.findByRole("dialog", { name: "Keyboard shortcuts" });
+  for (const row of KEY_ROWS) expect(within(dlg).getAllByText(row.label).length, row.action).toBeGreaterThan(0);
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(before);
+});
+
+it("S10-A2 Start keeps the workspaces out of the tab order", async () => {
+  // The placeholder Start is done at once; the contract is that no workspace button exists until onReady.
+  setup({ localGet: () => new Promise(() => {}) });
+  expect(screen.queryByRole("navigation", { name: "Workspace" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Library" })).toBeNull();
 });
 
 it("a failed library query shows an alert, not the empty state", async () => {

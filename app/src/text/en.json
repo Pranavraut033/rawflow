@@ -1,0 +1,343 @@
+{
+  "text_v": 1,
+  "lang": "en",
+  "text": {
+    "auto": {
+      "label": "Auto",
+      "sentence": "picks a preset and a strength for this photo from what it shows and the camera settings.",
+      "example": "a snowy scene gets a bright preset so the snow stays white."
+    },
+    "basic.exposure_ev": {
+      "label": "Exposure",
+      "sentence": "makes the whole photo brighter or darker, like letting in more or less light.",
+      "example": "a dark indoor photo looks like daytime when you drag right.",
+      "push": [-1.5, 1.5]
+    },
+    "basic.contrast": {
+      "label": "Contrast",
+      "sentence": "makes the gap between the dark and bright parts bigger or smaller.",
+      "example": "a flat, foggy-looking photo gets more punch when you drag right.",
+      "push": [-60, 60]
+    },
+    "basic.highlights": {
+      "label": "Highlights",
+      "sentence": "brings back detail in the brightest parts.",
+      "example": "a white sky turns blue again when you drag left.",
+      "push": [-80, 80]
+    },
+    "basic.shadows": {
+      "label": "Shadows",
+      "sentence": "brightens or darkens the dark parts without touching the bright ones.",
+      "example": "a face in the shade becomes visible when you drag right.",
+      "push": [-80, 80]
+    },
+    "basic.whites": {
+      "label": "Whites",
+      "sentence": "sets how bright the very brightest points of the photo get.",
+      "example": "a dull snow scene looks crisp when you drag right.",
+      "push": [-80, 80]
+    },
+    "basic.blacks": {
+      "label": "Blacks",
+      "sentence": "sets how dark the very darkest points of the photo get.",
+      "example": "a washed-out photo gains deep blacks when you drag left.",
+      "push": [-80, 80]
+    },
+    "basic.skew": {
+      "label": "Midtone balance",
+      "sentence": "moves the middle tones toward darker or brighter, leaving the ends alone.",
+      "example": "a grey-looking portrait gets lighter skin when you drag right.",
+      "push": [-80, 80]
+    },
+    "curve": {
+      "label": "Tone curve",
+      "sentence": "changes brightness by bending a line from dark (left) to bright (right); red, green and blue have one too.",
+      "example": "a gentle S shape gives deeper shadows and brighter highlights.",
+      "push": [
+        [[0, 0], [0.25, 0.32], [0.75, 0.68], [1, 1]],
+        [[0, 0], [0.25, 0.18], [0.75, 0.82], [1, 1]]
+      ]
+    },
+    "basic.temp": {
+      "label": "Temperature",
+      "sentence": "makes the colours warmer (more yellow) or cooler (more blue).",
+      "example": "an orange photo taken under house lights looks natural when you drag left.",
+      "push": [-60, 60]
+    },
+    "basic.vibrance": {
+      "label": "Vibrance",
+      "sentence": "boosts dull colours more than strong ones, so skin stays natural.",
+      "example": "a grey-blue sky turns bluer while faces stay the same.",
+      "push": [-80, 80]
+    },
+    "basic.tint": {
+      "label": "Tint",
+      "sentence": "shifts the colours toward green or toward magenta.",
+      "example": "a green cast from office lights goes away when you drag right.",
+      "push": [-60, 60]
+    },
+    "basic.wb_preset": {
+      "label": "White balance",
+      "sentence": "sets the kind of light the photo was taken in; works on RAW files only.",
+      "example": "choose Tungsten for a photo taken under warm house lights.",
+      "push": ["tungsten", "shade"]
+    },
+    "wb_picker": {
+      "label": "White balance picker",
+      "sentence": "click something that should be grey or white, and the colours are corrected around it.",
+      "example": "click a white wall and a yellow cast disappears.",
+      "push": [[0.8, 1.25], [1.25, 0.8]]
+    },
+    "basic.saturation": {
+      "label": "Saturation",
+      "sentence": "makes every colour stronger or weaker by the same amount.",
+      "example": "drag fully left and the photo turns black and white.",
+      "push": [-80, 80]
+    },
+    "basic.hsl": {
+      "label": "HSL",
+      "sentence": "changes the hue, saturation or brightness of one colour range, such as only the blues.",
+      "example": "make a blue sky deeper without changing skin.",
+      "push": [-60, 60]
+    },
+    "basic.split_tone": {
+      "label": "Split toning",
+      "sentence": "adds one colour to the shadows and another colour to the highlights.",
+      "example": "blue shadows with warm highlights give a film look.",
+      "push": [
+        {"shadow_hue": 220, "shadow_sat": 40, "highlight_hue": 40, "highlight_sat": 40},
+        {"shadow_hue": 40, "shadow_sat": 40, "highlight_hue": 220, "highlight_sat": 40}
+      ]
+    },
+    "basic.monochrome": {
+      "label": "Black and white",
+      "sentence": "turns the photo into black and white.",
+      "example": "a busy, colourful street becomes a calm, graphic picture.",
+      "push": [false, true]
+    },
+    "basic.hsl.tab_hue": {
+      "label": "Hue",
+      "sentence": "shifts one colour toward its neighbours, such as green toward yellow.",
+      "example": "move green toward yellow for autumn-looking leaves."
+    },
+    "basic.hsl.tab_saturation": {
+      "label": "Saturation",
+      "sentence": "makes one colour stronger or weaker and leaves the others alone.",
+      "example": "tone down a bright red shirt that pulls the eye."
+    },
+    "basic.hsl.tab_luminance": {
+      "label": "Luminance",
+      "sentence": "makes one colour brighter or darker and leaves the others alone.",
+      "example": "darken the blue of the sky so white clouds stand out."
+    },
+    "detail.sharpen.amount": {
+      "label": "Sharpening amount",
+      "sentence": "makes edges and fine detail look crisper.",
+      "example": "eyelashes and leaf edges look sharper at 1:1 when you drag right.",
+      "push": [0, 100]
+    },
+    "detail.sharpen.radius": {
+      "label": "Sharpening radius",
+      "sentence": "sets how thick the sharpened edges are: small for fine detail, large for soft detail.",
+      "example": "use a small radius for hair and a large one for a misty landscape.",
+      "push": [0.5, 3.0],
+      "with": {"detail.sharpen.amount": 80}
+    },
+    "detail.sharpen.masking": {
+      "label": "Sharpening masking",
+      "sentence": "limits sharpening to clear edges, so smooth areas like sky and skin stay smooth.",
+      "example": "a portrait keeps soft skin but sharp eyes when you drag right.",
+      "push": [0, 90],
+      "with": {"detail.sharpen.amount": 80}
+    },
+    "detail.nr.luma": {
+      "label": "Noise reduction, luminance",
+      "sentence": "smooths the grainy speckle you see in dark or high-ISO photos.",
+      "example": "a night photo taken at ISO 6400 looks cleaner when you drag right.",
+      "push": [0, 80]
+    },
+    "detail.nr.color": {
+      "label": "Noise reduction, colour",
+      "sentence": "removes the coloured blotches that appear in dark areas.",
+      "example": "red and green specks in a night sky turn plain dark.",
+      "push": [0, 80]
+    },
+    "detail.clarity": {
+      "label": "Clarity",
+      "sentence": "adds or removes punch in mid-sized detail and texture.",
+      "example": "clouds and rock texture stand out when you drag right.",
+      "push": [-80, 80]
+    },
+    "effects.vignette": {
+      "label": "Vignette",
+      "sentence": "darkens or lightens the corners of the photo.",
+      "example": "darker corners draw the eye to a subject in the middle.",
+      "push": [-80, 80]
+    },
+    "effects.grain.amount": {
+      "label": "Grain amount",
+      "sentence": "adds film-like grain on top of the photo.",
+      "example": "a clean digital photo looks as if it was shot on film.",
+      "push": [0, 80]
+    },
+    "effects.grain.size": {
+      "label": "Grain size",
+      "sentence": "sets how big the grain specks are.",
+      "example": "large grain looks like old, fast film.",
+      "push": [0.5, 4.0],
+      "with": {"effects.grain.amount": 60}
+    },
+    "effects.fade": {
+      "label": "Fade",
+      "sentence": "lifts the darkest parts toward grey for a soft, faded look.",
+      "example": "a photo looks like an old print when you drag right.",
+      "push": [0, 80]
+    },
+    "geometry.crop": {
+      "label": "Crop",
+      "sentence": "cuts away the edges to improve the framing or change the shape.",
+      "example": "crop to 1:1 for a square post on social media.",
+      "push": [[0, 0, 1, 1], [0.2, 0.2, 0.6, 0.6]]
+    },
+    "geometry.rotate": {
+      "label": "Rotate",
+      "sentence": "turns the photo a quarter turn left or right.",
+      "example": "fix a portrait photo that shows up lying on its side.",
+      "push": [270, 90]
+    },
+    "geometry.flip_h": {
+      "label": "Flip horizontal",
+      "sentence": "mirrors the photo from left to right.",
+      "example": "text in a mirror selfie reads the right way round.",
+      "push": [false, true]
+    },
+    "geometry.flip_v": {
+      "label": "Flip vertical",
+      "sentence": "mirrors the photo from top to bottom.",
+      "example": "turn a photo of a lake reflection the right way up.",
+      "push": [false, true]
+    },
+    "geometry.straighten": {
+      "label": "Straighten",
+      "sentence": "tilts the photo by a small angle to make it level.",
+      "example": "a tilted horizon at the beach becomes level.",
+      "push": [-10, 10]
+    },
+    "optics.distortion": {
+      "label": "Distortion correction",
+      "sentence": "corrects the bending that wide lenses add to straight lines.",
+      "example": "a door frame that bows outward becomes straight.",
+      "push": [false, true]
+    },
+    "strength": {
+      "label": "Strength",
+      "sentence": "sets how strongly the chosen preset is applied, from none to extra strong.",
+      "example": "at 50 % a bold preset becomes a gentle one.",
+      "push": [0.25, 1.5]
+    },
+    "tip.highlights_clipped": {
+      "text": "The brightest parts have lost their detail; try Light › Highlights, dragged left."
+    },
+    "tip.shadows_clipped": {
+      "text": "The darkest parts have lost their detail; try Light › Shadows, dragged right."
+    },
+    "tip.dark_photo": {
+      "text": "This photo looks dark; try Light › Exposure, dragged right."
+    },
+    "tip.high_iso_noise": {
+      "text": "This photo was taken at high ISO; try Detail › More › Noise reduction, luminance."
+    },
+    "tip.dont_show_again": {
+      "text": "Don't show again"
+    },
+    "tip.show_it": {
+      "text": "Show it"
+    },
+    "help.no_change": {
+      "text": "No visible change on this photo."
+    },
+    "help.updating": {
+      "text": "Updating…"
+    },
+    "auto.preset": {
+      "text": "Auto chose the preset {name} at {pct} % strength."
+    },
+    "auto.scene": {
+      "text": "Scene detected: {scene}; Auto is {p} % sure."
+    },
+    "auto.no_scene": {
+      "text": "Auto could not tell what the photo shows, so it chose a neutral look."
+    },
+    "auto.rules_only": {
+      "text": "Scene detection is not installed, so Auto used the camera settings only."
+    },
+    "auto.focal": {
+      "text": "Focal length {n} mm: small numbers are wide views, big numbers are zoomed in."
+    },
+    "auto.iso": {
+      "text": "ISO {n}: how much the camera boosted the light; high numbers mean more noise."
+    },
+    "auto.warm_light_kept": {
+      "text": "The warm colour of the light is kept, not corrected away."
+    },
+    "auto.snow_bright": {
+      "text": "The photo was brightened so the snow looks white, not grey."
+    },
+    "auto.wb_checked": {
+      "text": "The colours were checked and gently corrected for indoor light."
+    },
+    "auto.long_exposure": {
+      "text": "A slow shutter and a high ISO suggest a photo taken at night."
+    },
+    "auto.high_iso_soft": {
+      "text": "The look is applied more gently because high ISO adds noise."
+    },
+    "auto.flash": {
+      "text": "Flash was used, so the camera's own colour setting is kept."
+    },
+    "upscale.standard": {
+      "label": "Standard",
+      "what": "enlarges with a classic resize filter and light sharpening; it invents nothing.",
+      "size": "none: built in",
+      "speed": "{s_per_mp} s per output megapixel",
+      "best_for": "small enlargements up to about 1.5×, and when the result must stay truthful.",
+      "avoid_for": "big enlargements: the result stays soft."
+    },
+    "upscale.fast": {
+      "label": "Fast",
+      "what": "a small AI model that guesses the missing detail quickly.",
+      "size": "{size_mb} MB",
+      "speed": "{s_per_mp} s per output megapixel",
+      "best_for": "everyday photos, phone or compressed JPEGs, noisy shots, and quick batches.",
+      "avoid_for": "fine natural texture like leaves, fabric or skin that must stay real: it smooths it."
+    },
+    "upscale.detailed": {
+      "label": "Detailed",
+      "what": "a larger AI model that draws strong, crisp detail.",
+      "size": "{size_mb} MB",
+      "speed": "{s_per_mp} s per output megapixel",
+      "best_for": "landscapes, buildings and old low-resolution files.",
+      "avoid_for": "close portraits (waxy skin), text and regular patterns (invented detail), sharp high-ISO RAW photos (smeared grain)."
+    },
+    "upscale.faithful": {
+      "label": "Faithful",
+      "what": "a slower, careful AI model that stays closer to the detail the photo really has.",
+      "size": "{size_mb} MB",
+      "speed": "{s_per_mp} s per output megapixel",
+      "best_for": "clean, well-exposed photos going to print.",
+      "avoid_for": "noisy or heavily compressed photos, and large batches: it is slow."
+    },
+    "upscale.honesty": {
+      "text": "This model invents plausible detail."
+    },
+    "upscale.speed_unmeasured": {
+      "text": "Not measured on this machine yet."
+    },
+    "upscale.no_runtime": {
+      "text": "This build has no AI models. Choose Standard."
+    },
+    "upscale.download_prompt": {
+      "text": "Download {name} ({size_mb} MB)? Licence: {licence}. It is kept on this computer only."
+    }
+  }
+}

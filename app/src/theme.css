@@ -2,7 +2,8 @@
 /*
  * Colours come only from design/themes.json (design/HANDOVER.md "Tokens to CSS variables"): variable name =
  * `--rf-` + token name. Written by hand from theme "studio", variant "dark" (the default, "studio/dark").
- * The other themes and variants arrive with the theme setting (S10); they set the same variables.
+ * `theme-light` and `theme-high-contrast` on <html> (theme-boot.js, Settings) select the other two variants of
+ * "studio"; `theme-dark` is the default below. The other named themes are not offered yet.
  */
 :root {
   --rf-bg: #1e1e1e;
@@ -18,6 +19,44 @@
   --rf-danger: #e37863;
   --rf-danger-button: #c42b1c;
   --rf-success: #91d98d;
+  --rf-on-danger: #ffffff;
+  color-scheme: dark;
+}
+
+/* studio/light */
+:root.theme-light {
+  --rf-bg: #ffffff;
+  --rf-surface: #f3f3f3;
+  --rf-line: #e5e5e5;
+  --rf-text: #1f1f1f;
+  --rf-muted: #616161;
+  --rf-photo-surround: #7a7a7a;
+  --rf-accent: #005fb8;
+  --rf-on-accent: #ffffff;
+  --rf-info: #0059ba;
+  --rf-warning: #5d3000;
+  --rf-danger: #c62d0d;
+  --rf-danger-button: #c42b1c;
+  --rf-success: #025e12;
+  --rf-on-danger: #ffffff;
+  color-scheme: light;
+}
+
+/* studio/high-contrast */
+:root.theme-high-contrast {
+  --rf-bg: #000000;
+  --rf-surface: #0c0c0c;
+  --rf-line: #6fc3df;
+  --rf-text: #ffffff;
+  --rf-muted: #cccccc;
+  --rf-photo-surround: #2d2d2d;
+  --rf-accent: #f38518;
+  --rf-on-accent: #000000;
+  --rf-info: #75c3ff;
+  --rf-warning: #ffe96c;
+  --rf-danger: #ff7070;
+  --rf-danger-button: #b5200d;
+  --rf-success: #85ec9c;
   --rf-on-danger: #ffffff;
   color-scheme: dark;
 }

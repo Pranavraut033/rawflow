@@ -1,15 +1,32 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // App state as plain React: library items, current view, selected photo, job progress, the export job.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import type { Folder } from "../bindings/Folder";
+import type { IpcError } from "../bindings/IpcError";
 import type { Item } from "../bindings/Item";
 import type { ItemKey } from "../bindings/ItemKey";
 import type { JobProgress } from "../bindings/JobProgress";
 import type { Query } from "../bindings/Query";
+import type { Setting } from "../bindings/Setting";
+import type { JsonValue } from "../bindings/serde_json/JsonValue";
 import { errorCode, errorText, useApi } from "../ipc/client";
 import { itemId } from "./doc";
 import { abortable, JobWatch } from "./jobs";
 
-export type ViewName = "library" | "edit";
+export type ViewName = "start" | "library" | "edit" | "export" | "settings";
+
+/** The synced settings (S09 §3.7) by key, each with its typed value. Absent until the settings are read. */
+export type Settings = Partial<{ [S in Setting as S["key"]]: S["value"] }>;
+
+/** S09 §3.9: kept as read at start-up, never refreshed mid-run (S10-A31). */
+const FROZEN_SETTINGS = ["panel_layout", "control_usage"];
+
+/** One toast at a time (S10 §2.7). */
+export interface ToastData {
+  text: string;
+  action?: { label: string; onClick(): void };
+}
+
 export interface Notice {
   text: string;
   /** true: `role="alert"`; false: `role="status"`. */
@@ -25,14 +42,14 @@ export interface ExportState {
   msg: Notice | null;
 }
 
-// ponytail: one fixed query (every folder, by capture time); filters and folders come with the full Library.
-const QUERY: Query = {
-  folder: null,
+// ponytail: one fixed query (by capture time) for the open folder or all folders; filters come with the full Library.
+const query = (folder: number | null): Query => ({
+  folder,
   sort: "capture_time",
   descending: false,
   show_paired_jpegs: false,
   filter: { min_rating: 0, flags: null, edited: null, export: null, kinds: null, offline: null },
-};
+});
 
 const REFRESH_DEBOUNCE_MS = 100;
 
@@ -40,10 +57,27 @@ interface AppState {
   items: Item[];
   /** Folders the user has added; tells "no folder yet" from "folder without photos". */
   folderCount: number;
+  folders: Folder[];
+  /** The folder the grid shows; null is "All folders". */
+  currentFolder: number | null;
+  chooseFolder(id: number | null): void;
+  /**
+   * Start calls this when it is done (S09 §2 item 8): reads `last_folder`, the folders and the settings,
+   * then opens Library. Safe to call twice.
+   */
+  openLibrary(): Promise<void>;
   /** The last query or folder list failed: the empty state would be a lie. */
   loadFailed: boolean;
   view: ViewName;
   setView(v: ViewName): void;
+  /** Esc: from Export or Settings back to the workspace they were opened from. */
+  back(): void;
+  /** Synced settings; `panel_layout` is the start-up copy (S10-A31). Empty until Library opens. */
+  settings: Settings;
+  /** Saves one setting; resolves with the error to show inline, or null. */
+  setSetting(key: string, value: JsonValue): Promise<IpcError | null>;
+  toast: ToastData | null;
+  showToast(t: ToastData | null): void;
   selectedId: string | null;
   selected: Item | null;
   select(id: string): void;
@@ -72,20 +106,41 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<Item[]>([]);
   const [folderCount, setFolderCount] = useState(0);
   const [loadFailed, setLoadFailed] = useState(false);
-  const [view, setView] = useState<ViewName>("library");
+  const [folders, setFolders] = useState<Folder[]>([]);
+  const [currentFolder, setCurrentFolder] = useState<number | null>(null);
+  const [view, setViewState] = useState<ViewName>("start");
+  const [settings, setSettings] = useState<Settings>({});
+  const [toast, showToast] = useState<ToastData | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [jobs, setJobs] = useState<Record<number, JobProgress>>({});
   const [notice, setNotice] = useState<Notice | null>(null);
   const [exportState, setExportState] = useState<ExportState | null>(null);
   const [watch] = useState(() => new JobWatch());
   const seq = useRef(0);
+  const folderRef = useRef<number | null>(null);
+  const viewRef = useRef<ViewName>("start");
+  const origin = useRef<ViewName>("library");
+  const opening = useRef<Promise<void> | null>(null);
+  /** Every library command answers with the open error until Start is done (STATE entries 69, 71). */
+  const ready = useRef(false);
 
-  const refresh = useCallback(() => {
+  const setView = useCallback((v: ViewName) => {
+    if ((viewRef.current === "library" || viewRef.current === "edit") && v !== viewRef.current) origin.current = viewRef.current;
+    viewRef.current = v;
+    setViewState(v);
+  }, []);
+  const back = useCallback(() => {
+    if (viewRef.current === "export" || viewRef.current === "settings") setView(origin.current);
+  }, [setView]);
+
+  const refresh = useCallback((): Promise<void> => {
+    if (!ready.current) return Promise.resolve();
     const n = ++seq.current;
-    Promise.all([commands.libraryQuery(QUERY), commands.libraryFolders()])
+    return Promise.all([commands.libraryQuery(query(folderRef.current)), commands.libraryFolders()])
       .then(([it, fo]) => {
         if (n !== seq.current) return; // a newer refresh is in flight
         setItems(it);
+        setFolders(fo);
         setFolderCount(fo.length);
         setLoadFailed(false);
       })
@@ -96,8 +151,47 @@ export function AppProvider({ children }: { children: ReactNode }) {
       });
   }, [commands]);
 
+  const openLibrary = useCallback(() => {
+    opening.current ??= (async () => {
+      const [last, fo, st] = await Promise.all([
+        commands.localGet({ key: "last_folder" }).catch(() => null),
+        commands.libraryFolders().catch(() => [] as Folder[]),
+        commands.settingsGet().catch(() => null),
+      ]);
+      // S09-A22: a folder that is set, still listed and plugged in; else "All folders".
+      const f = typeof last === "number" ? fo.find((x) => x.id === last) : undefined;
+      folderRef.current = f && !f.offline ? f.id : null;
+      setCurrentFolder(folderRef.current);
+      if (typeof st === "object" && st !== null && !Array.isArray(st)) setSettings(st as Settings);
+      ready.current = true;
+      await refresh();
+      setView("library");
+    })();
+    return opening.current;
+  }, [commands, refresh, setView]);
+
+  const chooseFolder = useCallback(
+    (id: number | null) => {
+      folderRef.current = id;
+      setCurrentFolder(id);
+      void refresh();
+    },
+    [refresh],
+  );
+
+  const setSetting = useCallback(
+    async (key: string, value: JsonValue): Promise<IpcError | null> => {
+      try {
+        await commands.settingsSet({ key, value });
+        return null;
+      } catch (e) {
+        return e as IpcError;
+      }
+    },
+    [commands],
+  );
+
   useEffect(() => {
-    refresh();
     let timer: ReturnType<typeof setTimeout> | undefined;
     // A scan sends many library_changed events; one query per burst.
     const refreshSoon = () => {
@@ -112,6 +206,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
       });
     const offs = [
       events.on("library_changed", refreshSoon),
+      events.on("settings_changed", ({ keys }) => {
+        commands
+          .settingsGet()
+          .then((fresh) => {
+            if (typeof fresh !== "object" || fresh === null || Array.isArray(fresh)) return;
+            const f = fresh as Record<string, unknown>;
+            setSettings((cur) => {
+              const next: Record<string, unknown> = { ...cur };
+              for (const k of keys) if (!FROZEN_SETTINGS.includes(k) && k in f) next[k] = f[k];
+              return next as Settings;
+            });
+          })
+          .catch(() => {}); // not open yet: openLibrary reads everything
+      }),
       events.on("job_progress", (p) => setJobs((j) => ({ ...j, [p.job]: p }))),
       events.on("job_done", (d) => {
         ended(d.job);
@@ -136,7 +244,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       clearTimeout(timer);
       offs.forEach((off) => off());
     };
-  }, [events, refresh, watch]);
+  }, [events, commands, refresh, watch]);
 
   const ensureHashed = useCallback(
     async (path: string, signal?: AbortSignal): Promise<string> => {
@@ -213,9 +321,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
     () => ({
       items,
       folderCount,
+      folders,
+      currentFolder,
+      chooseFolder,
+      openLibrary,
       loadFailed,
       view,
       setView,
+      back,
+      settings,
+      setSetting,
+      toast,
+      showToast,
       selectedId,
       selected: items.find((i) => itemId(i) === selectedId) ?? null,
       select: setSelectedId,
@@ -231,7 +348,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       exportState,
       exportPhoto,
     }),
-    [items, folderCount, loadFailed, view, selectedId, jobs, watch, ensureHashed, notice, exportState, exportPhoto],
+    [items, folderCount, folders, currentFolder, chooseFolder, openLibrary, loadFailed, view, setView, back, settings, setSetting, toast, selectedId, jobs, watch, ensureHashed, notice, exportState, exportPhoto],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

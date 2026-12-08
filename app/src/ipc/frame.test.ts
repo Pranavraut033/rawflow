@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { expect, it } from "vitest";
-import { parseFrame } from "./frame";
+import { acceptFrame, noFrames, parseFrame } from "./frame";
 
 /** Builds a buffer the way the shell's `frame_bytes` lays it out. */
 function buildFrame(o: { id: number; session: number; w: number; h: number; kind?: number; backend?: number }): ArrayBuffer {
@@ -39,4 +39,24 @@ it("rejects a short buffer and a wrong length without throwing", () => {
   expect(parseFrame(new ArrayBuffer(31))).toHaveProperty("error");
   const bad = buildFrame({ id: 1, session: 1, w: 2, h: 2 });
   expect(parseFrame(bad.slice(0, bad.byteLength - 1))).toHaveProperty("error");
+});
+
+it("S09-A18 frame ordering per session and kind", () => {
+  const f = (session: number, requestId: number, kind: "main" | "hover") => ({ session, requestId, kind });
+  let o = noFrames;
+  const draw = (active: number, fr: ReturnType<typeof f>) => {
+    const next = acceptFrame(o, active, fr);
+    if (next) o = next;
+    return next !== null;
+  };
+  expect(draw(1, f(1, 5, "main"))).toBe(true);
+  expect(draw(1, f(1, 4, "main"))).toBe(false);
+  expect(draw(1, f(1, 5, "main"))).toBe(false); // not higher
+  // Switched to photo B (session 2): A's late frame 40 is dropped, B's frame 1 is drawn.
+  expect(draw(2, f(1, 40, "main"))).toBe(false);
+  expect(draw(2, f(2, 1, "main"))).toBe(true);
+  // Hover has its own order.
+  expect(draw(2, f(2, 40, "main"))).toBe(true);
+  expect(draw(2, f(2, 3, "hover"))).toBe(true);
+  expect(draw(2, f(2, 2, "hover"))).toBe(false);
 });

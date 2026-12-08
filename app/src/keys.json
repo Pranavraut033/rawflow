@@ -1,0 +1,375 @@
+{
+ "_note": "S10 §2.5 as data (Phase 3, STATE entry 66). 'accelerator' true = registered as a native menu accelerator; false = shown as text in the menu item, handled by the web layer. Tab, Shift+Tab, Space and Esc are the platform's focus, press and close keys, not menu items.",
+ "keys": [
+  {
+   "action": "view.library",
+   "keys": [
+    "G"
+   ],
+   "label": "Library grid",
+   "menu": "View",
+   "accelerator": false
+  },
+  {
+   "action": "view.edit",
+   "keys": [
+    "E"
+   ],
+   "label": "Edit (loupe)",
+   "menu": "View",
+   "accelerator": false
+  },
+  {
+   "action": "photo.prev",
+   "keys": [
+    "ArrowLeft"
+   ],
+   "label": "Previous photo",
+   "menu": "Photo",
+   "accelerator": false
+  },
+  {
+   "action": "photo.next",
+   "keys": [
+    "ArrowRight"
+   ],
+   "label": "Next photo",
+   "menu": "Photo",
+   "accelerator": false
+  },
+  {
+   "action": "photo.rate",
+   "keys": [
+    "0",
+    "1",
+    "2",
+    "3",
+    "4",
+    "5"
+   ],
+   "label": "Rating 0–5",
+   "menu": "Photo",
+   "accelerator": false
+  },
+  {
+   "action": "photo.pick",
+   "keys": [
+    "P"
+   ],
+   "label": "Pick",
+   "menu": "Photo",
+   "accelerator": false
+  },
+  {
+   "action": "photo.reject",
+   "keys": [
+    "X"
+   ],
+   "label": "Reject",
+   "menu": "Photo",
+   "accelerator": false
+  },
+  {
+   "action": "photo.unflag",
+   "keys": [
+    "U"
+   ],
+   "label": "Unflag",
+   "menu": "Photo",
+   "accelerator": false
+  },
+  {
+   "action": "edit.undo",
+   "keys": [
+    "Cmd+Z"
+   ],
+   "label": "Undo",
+   "menu": "Edit",
+   "accelerator": true
+  },
+  {
+   "action": "edit.redo",
+   "keys": [
+    "Shift+Cmd+Z"
+   ],
+   "label": "Redo",
+   "menu": "Edit",
+   "accelerator": true
+  },
+  {
+   "action": "edit.copy",
+   "keys": [
+    "Cmd+C"
+   ],
+   "label": "Copy edits",
+   "menu": "Edit",
+   "accelerator": true
+  },
+  {
+   "action": "edit.paste",
+   "keys": [
+    "Cmd+V"
+   ],
+   "label": "Paste edits",
+   "menu": "Edit",
+   "accelerator": true
+  },
+  {
+   "action": "edit.paste_picker",
+   "keys": [
+    "Shift+Cmd+V"
+   ],
+   "label": "Paste edits…",
+   "menu": "Edit",
+   "accelerator": true
+  },
+  {
+   "action": "view.before_hold",
+   "keys": [
+    "\\"
+   ],
+   "label": "Show before (hold)",
+   "menu": "View",
+   "accelerator": false
+  },
+  {
+   "action": "view.split",
+   "keys": [
+    "Y"
+   ],
+   "label": "Before / after split",
+   "menu": "View",
+   "accelerator": false
+  },
+  {
+   "action": "view.zoom_toggle",
+   "keys": [
+    "Z"
+   ],
+   "label": "Fit ↔ 1:1",
+   "menu": "View",
+   "accelerator": false
+  },
+  {
+   "action": "view.clipping",
+   "keys": [
+    "J"
+   ],
+   "label": "Clipping warnings",
+   "menu": "View",
+   "accelerator": false
+  },
+  {
+   "action": "tool.crop",
+   "keys": [
+    "R"
+   ],
+   "label": "Crop",
+   "menu": "Photo",
+   "accelerator": false
+  },
+  {
+   "action": "go.export",
+   "keys": [
+    "Cmd+E"
+   ],
+   "label": "Export…",
+   "menu": "File",
+   "accelerator": true
+  },
+  {
+   "action": "help.shortcuts",
+   "keys": [
+    "?"
+   ],
+   "label": "Keyboard shortcuts",
+   "menu": "Help",
+   "accelerator": false
+  },
+  {
+   "action": "go.settings",
+   "keys": [
+    "Cmd+,"
+   ],
+   "label": "Settings…",
+   "menu": "rawflow",
+   "accelerator": true
+  },
+  {
+   "action": "photo.open",
+   "keys": [
+    "Enter"
+   ],
+   "label": "Open in Edit",
+   "menu": "Photo",
+   "accelerator": false
+  },
+  {
+   "action": "file.add_folder",
+   "keys": [
+    "Cmd+O"
+   ],
+   "label": "Add folder…",
+   "menu": "File",
+   "accelerator": true
+  },
+  {
+   "action": "select.all",
+   "keys": [
+    "Cmd+A"
+   ],
+   "label": "Select all",
+   "menu": "Edit",
+   "accelerator": true
+  },
+  {
+   "action": "select.none",
+   "keys": [
+    "Shift+Cmd+A"
+   ],
+   "label": "Select none",
+   "menu": "Edit",
+   "accelerator": true
+  },
+  {
+   "action": "edit.auto",
+   "keys": [
+    "A"
+   ],
+   "label": "Auto",
+   "menu": "Photo",
+   "accelerator": false
+  },
+  {
+   "action": "tool.wb_picker",
+   "keys": [
+    "W"
+   ],
+   "label": "White balance picker",
+   "menu": "Photo",
+   "accelerator": false
+  },
+  {
+   "action": "view.zoom_in",
+   "keys": [
+    "Cmd+Plus",
+    "Cmd+="
+   ],
+   "label": "Zoom in",
+   "menu": "View",
+   "accelerator": true
+  },
+  {
+   "action": "view.zoom_out",
+   "keys": [
+    "Cmd+-"
+   ],
+   "label": "Zoom out",
+   "menu": "View",
+   "accelerator": true
+  },
+  {
+   "action": "edit.reset_control",
+   "keys": [
+    "Backspace"
+   ],
+   "label": "Reset control",
+   "menu": "Edit",
+   "accelerator": false
+  },
+  {
+   "action": "view.pan",
+   "keys": [
+    "Alt+ArrowLeft",
+    "Alt+ArrowRight",
+    "Alt+ArrowUp",
+    "Alt+ArrowDown"
+   ],
+   "label": "Pan",
+   "menu": "View",
+   "accelerator": false
+  },
+  {
+   "action": "select.extend",
+   "keys": [
+    "Shift+ArrowLeft",
+    "Shift+ArrowRight"
+   ],
+   "label": "Extend selection",
+   "menu": "Edit",
+   "accelerator": false
+  },
+  {
+   "action": "go.card",
+   "keys": [
+    "Shift+Cmd+I"
+   ],
+   "label": "Import from card…",
+   "menu": "File",
+   "accelerator": true
+  },
+  {
+   "action": "go.upscale",
+   "keys": [
+    "Alt+Cmd+U"
+   ],
+   "label": "Upscale…",
+   "menu": "Photo",
+   "accelerator": true
+  },
+  {
+   "action": "photo.rotate_left",
+   "keys": [
+    "Cmd+["
+   ],
+   "label": "Rotate left",
+   "menu": "Photo",
+   "accelerator": true
+  },
+  {
+   "action": "photo.rotate_right",
+   "keys": [
+    "Cmd+]"
+   ],
+   "label": "Rotate right",
+   "menu": "Photo",
+   "accelerator": true
+  },
+  {
+   "action": "edit.reset_all",
+   "keys": [
+    "Alt+Cmd+R"
+   ],
+   "label": "Reset all",
+   "menu": "Photo",
+   "accelerator": true
+  },
+  {
+   "action": "go.preset_search",
+   "keys": [
+    "Cmd+F"
+   ],
+   "label": "Find preset",
+   "menu": "Edit",
+   "accelerator": true
+  },
+  {
+   "action": "go.presets",
+   "keys": [
+    "Shift+Cmd+P"
+   ],
+   "label": "Presets",
+   "menu": "Window",
+   "accelerator": true
+  },
+  {
+   "action": "go.sync",
+   "keys": [
+    "Alt+Cmd+S"
+   ],
+   "label": "Sync",
+   "menu": "Window",
+   "accelerator": true
+  }
+ ]
+}

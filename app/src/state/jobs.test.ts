@@ -28,6 +28,18 @@ it("wait before done", async () => {
   expect((await p).job).toBe(3);
 });
 
+it("S09-A39 job_done before the command answers is applied when the id arrives", async () => {
+  const w = new JobWatch();
+  w.done(done(9)); // the event comes first
+  const id = await Promise.resolve(9); // then the command answers with the id
+  expect((await w.wait(id)).job).toBe(9);
+  // A job that ended is not kept for a second waiter.
+  let again = false;
+  void w.wait(9).then(() => (again = true));
+  await Promise.resolve();
+  expect(again).toBe(false);
+});
+
 it("keeps only the newest 64 finished jobs", async () => {
   const w = new JobWatch();
   for (let i = 0; i < 70; i++) w.done(done(i));
