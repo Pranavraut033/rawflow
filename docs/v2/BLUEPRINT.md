@@ -373,6 +373,23 @@ sync status) need the app shell from Phase 3.
 | Reviewer | `rawflow-reviewer` (sonnet, read-only) | reads each code cluster and each spec sheet after the verdict; returns ranked findings |
 | Owner | Pranav | approves wireframes, renders, presets, spec sheets; all outward-facing steps |
 
+### 6.1a Lean run (owner, 2026-12-08; applies from Phase 3, and to the end of Phase 2)
+
+Phases 0–2 used about 45 % of a weekly Max allowance. The owner asked for a cheaper run:
+
+- **No planning layer.** Each phase session is its own planner. At its SAFE POINT it does what the planning
+  session used to do: copy new "Decided by default" entries into `docs/v2/REVIEW-CHECKLIST.md` Part A in plain
+  English (Situation / Chosen / Other options / checkbox), new owner tasks into Part C, fold settled spec wording
+  into the sheets, raise `exited_phase`, update "Where things stand", run `/clock-out` (commit on `main`, only the
+  run's files, never `.claude/launch.json`, no push), then propose the next phase as a session card for the owner
+  to start. It sends no progress messages to other sessions.
+- **Sonnet by default.** Phase sessions from Phase 3 on run on Sonnet. Opus only for a hard design call
+  (one subagent, named in the plan) and for the Phase 6 sync review.
+- **Review where it pays.** `rawflow-reviewer` (sonnet) runs on clusters that touch the core, files on disk,
+  migrations, export, sync or anything destructive. UI and mechanical clusters whose checks pass skip it.
+- **Fewer turns.** Read only the sheets in play, by section. One fix-up round, then the orchestrator fixes it
+  itself. Long measurements run in the background while unrelated clusters work.
+
 ### 6.2 Phase 0 clusters (spec sheets, in `docs/v2/specs/`)
 
 Each sheet uses one template: Purpose · Behaviour · Data and API contract (types, ranges, defaults,
@@ -488,6 +505,7 @@ workers commit nothing.
 | 2026-12-07 | Build by delegated workers; Opus allowed for spec sheets, recipes and copy | Owner |
 | 2026-12-07 | New presets are original, parametric and project-owned (CC0) | Only two redistributable LUT sources are verified |
 | 2026-12-07 | "No rawflow account; offline works; cloud optional" is a stated guarantee | Resolves the conflict between "no account" and provider sign-in |
+| 2026-12-08 | Lean run (§6.1a): no planning layer, Sonnet phase sessions, reviewer only on core and risky clusters | Owner: Phases 0–2 used too much of the Max allowance |
 
 **Sign-off rule (owner, 2026-12-07; for the build run started that day only, not a standing rule —
 a later run asks the owner again): do not stop to ask for sign-off.** Spec sheets are accepted by

@@ -345,6 +345,54 @@ Nothing here is irreversible; most are still only on paper.
 - **Other options:** show an error window now; refresh only when something really changed.
 - [ ] OK as chosen  **Your note:**
 
+### A48. New tools are tuned after you see them
+- **Situation:** each new tool (flip, curve, sharpen, noise reduction, white-balance presets and picker) has a stored test picture, and you judge how the tools look from a contact sheet.
+- **Chosen:** the test pictures are stored as each tool is built; the contact sheets go to `/Volumes/ExtSSD/rawflow-spikes/phase2-contact/`. Until you accept a sheet, its tool can still be tuned without affecting anything else.
+- **Other options:** stop Phase 2 until you have looked at every sheet.
+- [ ] OK as chosen  **Your note:**
+
+### A49. Colour-temperature formula
+- **Situation:** the white-balance formula in the spec was written from memory and had one wrong digit.
+- **Chosen:** corrected to the published value (the patent and Wikipedia agree). No visible change.
+- **Other options:** keep the old digit (an error far too small to see).
+- [ ] OK as chosen  **Your note:**
+
+### A50. Colour profile inside every export
+- **Situation:** every exported photo needs an sRGB colour profile with a licence we have read.
+- **Chosen:** a small free (CC0) profile, 736 bytes, the accurate variant because exports can be 16-bit. Colours look the same in every app.
+- **Other options:** an even smaller one meant for 8-bit only; the newer v4 profile (older apps ignore it); the official 3 KB profile (licence has conditions).
+- [ ] OK as chosen  **Your note:**
+
+### A51. No faster JPEG encoder for now
+- **Situation:** a faster JPEG encoder would help only if encoding takes much of the export time.
+- **Chosen:** not adopted: saving the JPEG is 13 % of export time; reading the RAW and straightening/cropping are 26 % each, so speed work goes there.
+- **Other options:** try a faster encoder now and measure.
+- [ ] OK as chosen  **Your note:**
+
+### A52. Photos from other camera makers
+- **Situation:** all your photos are Sony; rawflow must also read other makers' RAW files.
+- **Chosen:** five free (CC0) sample files from raw.pixls.us: Canon, Nikon, Olympus, Panasonic, Pentax. Kept outside git in `/Volumes/ExtSSD/rawflow-samples-makers/` with their sources.
+- **Other options:** use photos from friends' cameras.
+- [ ] OK as chosen  **Your note:**
+
+### A53. Start screen and the slow first picture wait for Phase 3
+- **Situation:** the error start screen and the faster first picture (A43, A47) were pencilled in for Phase 2, but their tests belong to Phase 3's Edit and Library work.
+- **Chosen:** both move to Phase 3. Until then a broken library quits without a window, and a photo takes about half a second to show.
+- **Other options:** build them now without their tests.
+- [ ] OK as chosen  **Your note:**
+
+### A54. Presets keep their file format until Phase 5
+- **Situation:** the new tools could go into presets, but the new preset file format is Phase 5's job.
+- **Chosen:** preset files are unchanged now; the core can already apply new-style presets, so Phase 5 only adds the file format. Bundled presets look the same.
+- **Other options:** change the preset file now (a second format change later).
+- [ ] OK as chosen  **Your note:**
+
+### A55. Safety checks inside the pixel loops
+- **Situation:** the project's safety rule (no crash on a bad index) now covers the loops that touch every pixel, which also decide export speed.
+- **Chosen:** the loops are rewritten safely; every test picture must stay identical to the byte, and export time is measured before and after.
+- **Other options:** exempt the pixel loops from the rule.
+- [ ] OK as chosen  **Your note:**
+
 ## B. What to test in the app
 
 Filled in when the app runs: short steps, expected result, tick box, per workspace.
