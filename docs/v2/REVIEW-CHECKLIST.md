@@ -261,6 +261,42 @@ Nothing here is irreversible; most are still only on paper.
 - **Other options:** (a) ask each time; (b) overwrite.
 - [ ] OK as chosen  **Your note:**
 
+### A34. Which controls show first in the Edit panel
+- **Situation:** the short default set was named; every other tool needed a place.
+- **Chosen:** on the front: Auto, Exposure, Contrast, Highlights, Shadows, Temperature, Vibrance, Crop, Rotate. Everything else sits behind "More" in its group (Light, Colour, Detail, Effects, Geometry, Optics). Detail, Effects and Optics show only their header and "More".
+- **Other options:** add Whites/Blacks or Clarity to the front.
+- [ ] OK as chosen  **Your note:**
+
+### A35. When the panel adapts (detail of A1)
+- **Situation:** "a tool you keep using moves to the front" needed exact rules.
+- **Chosen:** a tool changed in 3 different app runs is added at the end of its group at the next start, at most 2 per start, with one notice and Undo. Undo means it is never added again. "Show everything" pins all tools; "Reset layout" returns to the default on every device. The panel never changes under your mouse.
+- **Other options:** (a) a higher threshold; (b) promote during a session; (c) no cap per start.
+- [ ] OK as chosen  **Your note:**
+
+### A36. Learning-mode tips
+- **Situation:** learning mode shows occasional one-line tips.
+- **Chosen:** four tips to start (highlights clipped, shadows clipped, photo dark, high ISO without noise reduction); at most one on screen, one per photo, three per app run; "don't show again" is remembered on this device only.
+- **Other options:** (a) more tips; (b) sync dismissed tips between devices.
+- [ ] OK as chosen  **Your note:**
+
+### A37. Upscaling details (detail of A17)
+- **Situation:** the method, size limit and file handling were left to the spec sheet.
+- **Chosen:** Standard is Lanczos plus light sharpening (your Backlot settings). AI models run at 4× then scale down, in 256 px tiles with soft blended seams. Output limit: 200 megapixels and 20,000 px on the long edge. An upscale always writes a new file and records the model name and checksum. Which model fills each role is decided after a speed and licence test.
+- **Other options:** (a) a larger limit (needs more memory); (b) hard tile edges (faster, visible grid).
+- [ ] OK as chosen  **Your note:**
+
+### A38. Small choices from the cross-check
+- **Situation:** checking all twelve sheets against each other found places where two sheets disagreed.
+- **Chosen:** old-style export commands with no output folder keep using v1's folder; re-exporting never overwrites an enlarged copy; a preset another device chose to keep after a delete comes back for good; the 1,000-photo scroll test allows no frame longer than one screen refresh.
+- **Other options:** make old commands name a folder (breaks v1 scripts); allow slightly slower frames in the scroll test.
+- [ ] OK as chosen  **Your note:**
+
+### A39. How sync tells an update from a clash
+- **Situation:** the first rule flagged a false clash when one device made two edits while the other was closed.
+- **Chosen:** version vectors, as Syncthing uses: each synced value carries one counter per device, so rawflow can tell exactly whether one copy already contains the other's changes. A real clash still keeps the losing edit in History. Every library action also gets a command-line command (rate, flag, add folder, scan, search), so it can be scripted.
+- **Other options:** a list of the last 16 versions, as CouchDB does (simpler, but a device more than 16 edits behind would see a false clash); a rawflow server that orders edits, as Figma does (needs an account and hosting).
+- [ ] OK as chosen  **Your note:**
+
 ## B. What to test in the app
 
 Filled in when the app runs: short steps, expected result, tick box, per workspace.
@@ -287,5 +323,5 @@ Filled in at the end.
 
 ## Where things stand
 
-- 2026-12-07: Phase 0 (spec sheets): 9 of 12 sheets accepted and committed on `main` (not pushed).
-  Three sheets and the cross-check to go. No v2 product code yet.
+- 2026-12-08: Phase 0 done: all 12 spec sheets accepted and cross-checked (three rounds), committed on
+  `main` (not pushed). Phase 1 (remaining spikes, first working slice) starting.
