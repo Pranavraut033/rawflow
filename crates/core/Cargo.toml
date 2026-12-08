@@ -15,14 +15,24 @@ serde_json = "1"
 rawler = "0.8"
 rayon = "1.11"
 jpeg-encoder = "0.7"
-image = { version = "0.25", default-features = false }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "tiff"] }
 ort = { version = "=2.0.0-rc.15", optional = true }
 ureq = { version = "3", optional = true }
+wgpu = { version = "31", optional = true }
+pollster = { version = "1", optional = true }
+bytemuck = { version = "1", features = ["derive"], optional = true }
+ts-rs = { version = "12", optional = true }
 
 [features]
-default = ["clip"]
+default = ["clip", "gpu"]
 # CLIP scene detection (ONNX Runtime, ~30 MB in the binary). Without it, look auto is rules-only.
 clip = ["dep:ort", "dep:ureq"]
+# GPU preview (S03 §2.1). Off: the preview engine uses the CPU path only.
+gpu = ["dep:wgpu", "dep:pollster", "dep:bytemuck"]
+# TypeScript bindings for the app (S09 §3.9); the app crate turns it on, the CLI never does.
+ts = ["dep:ts-rs"]
+# Test-only failpoints (S11 §2.2); off in release builds.
+failpoints = []
 
 [dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }

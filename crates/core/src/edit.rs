@@ -1,0 +1,1120 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! v2 edit document (spec S01 §3.1–3.3, §3.5, §3.6): strict parse, validation, canonical JSON, `set`,
+//! the `EditError` enum of the whole library and the bridge to the unchanged v1 pipeline (`to_v1`).
+#![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+use crate::look as v1;
+use crate::presets;
+use crate::render::Look;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+use std::collections::BTreeMap;
+use std::sync::OnceLock;
+
+/// The document of a photo that has none stored (S01 §2.4).
+pub const IMPLICIT_PRESET: &str = "true-natural@1.0.0";
+/// Largest document, in bytes (S01 §3.1).
+pub const MAX_BYTES: usize = 64 * 1024;
+
+pub fn implicit() -> EditDoc {
+    EditDoc {
+        preset: Some(IMPLICIT_PRESET.to_string()),
+        ..Default::default()
+    }
+}
+
+// ---------- types ----------
+
+macro_rules! opt_struct {
+    ($(#[$m:meta])* $name:ident { $($f:ident : $t:ty),* $(,)? }) => {
+        $(#[$m])*
+        #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+        #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+        #[serde(deny_unknown_fields)]
+        pub struct $name {
+            $(
+                #[serde(default, skip_serializing_if = "Option::is_none")]
+                #[cfg_attr(feature = "ts", ts(optional))]
+                pub $f: Option<$t>,
+            )*
+        }
+    };
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum AutoWb {
+    Off,
+    Assist,
+    Full,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum WbPreset {
+    AsShot,
+    Daylight,
+    Cloudy,
+    Shade,
+    Tungsten,
+    Fluorescent,
+    Flash,
+}
+
+opt_struct!(Basic {
+    exposure_ev: f64,
+    temp: f64,
+    tint: f64,
+    contrast: f64,
+    skew: f64,
+    highlights: f64,
+    shadows: f64,
+    whites: f64,
+    blacks: f64,
+    saturation: f64,
+    vibrance: f64,
+    hsl: Hsl,
+    split_tone: SplitTone,
+    monochrome: bool,
+    wb_preset: WbPreset,
+    wb_pick: [f64; 2],
+});
+opt_struct!(Hsl {
+    red: HslAdj,
+    orange: HslAdj,
+    yellow: HslAdj,
+    green: HslAdj,
+    aqua: HslAdj,
+    blue: HslAdj,
+    purple: HslAdj,
+    magenta: HslAdj,
+});
+opt_struct!(HslAdj {
+    h: f64,
+    s: f64,
+    l: f64,
+});
+opt_struct!(SplitTone {
+    shadow_hue: f64,
+    shadow_sat: f64,
+    highlight_hue: f64,
+    highlight_sat: f64,
+    balance: f64,
+});
+opt_struct!(
+    /// Points `[x, y]`, 2–16, x increasing, first x 0, last x 1.
+    Curve {
+        luma: Vec<[f64; 2]>,
+        r: Vec<[f64; 2]>,
+        g: Vec<[f64; 2]>,
+        b: Vec<[f64; 2]>,
+    }
+);
+opt_struct!(Detail {
+    clarity: f64,
+    sharpen: Sharpen,
+    nr: Nr,
+});
+opt_struct!(Sharpen {
+    amount: f64,
+    radius: f64,
+    masking: f64,
+});
+opt_struct!(Nr {
+    luma: f64,
+    color: f64,
+});
+opt_struct!(Effects {
+    vignette: f64,
+    fade: f64,
+    grain: Grain,
+});
+opt_struct!(Grain {
+    amount: f64,
+    size: f64,
+});
+opt_struct!(Optics { distortion: bool });
+opt_struct!(
+    /// `crop` = [x, y, w, h] as fractions of the rotated, flipped image.
+    Geometry {
+        rotate: u32,
+        flip_h: bool,
+        flip_v: bool,
+        straighten: f64,
+        crop: [f64; 4],
+    }
+);
+opt_struct!(Normalize {
+    exposure_target_ev: f64,
+    auto_wb: AutoWb,
+    subject_lift: f64,
+});
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+#[allow(clippy::large_enum_variant)] // ponytail: at most six ops per photo; size is irrelevant
+pub enum Op {
+    Basic(Basic),
+    Curve(Curve),
+    Detail(Detail),
+    Effects(Effects),
+    Optics(Optics),
+    Geometry(Geometry),
+}
+
+impl Op {
+    /// Canonical order (S01 §3.1).
+    fn rank(&self) -> u8 {
+        match self {
+            Op::Basic(_) => 0,
+            Op::Curve(_) => 1,
+            Op::Detail(_) => 2,
+            Op::Effects(_) => 3,
+            Op::Optics(_) => 4,
+            Op::Geometry(_) => 5,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct EditDoc {
+    pub v: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub preset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub strength: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub normalize: Option<Normalize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ops: Vec<Op>,
+}
+
+impl Default for EditDoc {
+    fn default() -> Self {
+        Self {
+            v: 2,
+            preset: None,
+            strength: None,
+            normalize: None,
+            ops: Vec::new(),
+        }
+    }
+}
+
+/// A stored document as read: current, or written by a newer rawflow (kept byte for byte).
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub enum Loaded {
+    Current(EditDoc),
+    Newer { v: u64, raw: String },
+}
+
+// ---------- errors ----------
+
+/// One enum for the whole library: S01 §4, S04 §4 and S05 §4. Texts: `Display`; data: `detail()`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum EditError {
+    LibraryNewer {
+        version: u32,
+    },
+    LibraryIo {
+        cause: String,
+    },
+    LibraryBusy,
+    DocNewer {
+        v: u64,
+    },
+    DocParse,
+    PresetMissing {
+        r#ref: String,
+    },
+    DocInvalid {
+        path: String,
+        why: String,
+    },
+    DocRange {
+        path: String,
+        value: f64,
+        lo: f64,
+        hi: f64,
+    },
+    Arg {
+        name: String,
+        why: String,
+    },
+    HistoryUnknown {
+        seq: i64,
+    },
+    PhotoUnknown {
+        hash: String,
+    },
+    MigrateRow {
+        source: String,
+        id: String,
+        why: String,
+    },
+    FolderMissing {
+        path: String,
+    },
+    FolderDenied {
+        path: String,
+    },
+    FolderNested {
+        path: String,
+        parent: String,
+    },
+    FileUnreadable {
+        path: String,
+        cause: String,
+    },
+    FormatUnsupported {
+        path: String,
+    },
+    BatchStale,
+}
+
+fn name_of(p: &str) -> String {
+    std::path::Path::new(p)
+        .file_name()
+        .map_or_else(|| p.to_string(), |n| n.to_string_lossy().into_owned())
+}
+
+impl EditError {
+    /// Stable code (S09 §3.4).
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::LibraryNewer { .. } => "E_LIBRARY_NEWER",
+            Self::LibraryIo { .. } => "E_LIBRARY_IO",
+            Self::LibraryBusy => "E_LIBRARY_BUSY",
+            Self::DocNewer { .. } => "E_DOC_NEWER",
+            Self::DocParse => "E_DOC_PARSE",
+            Self::PresetMissing { .. } => "E_PRESET_MISSING",
+            Self::DocInvalid { .. } => "E_DOC_INVALID",
+            Self::DocRange { .. } => "E_DOC_RANGE",
+            Self::Arg { .. } => "E_ARG",
+            Self::HistoryUnknown { .. } => "E_HISTORY_UNKNOWN",
+            Self::PhotoUnknown { .. } => "E_PHOTO_UNKNOWN",
+            Self::MigrateRow { .. } => "E_MIGRATE_ROW",
+            Self::FolderMissing { .. } => "E_FOLDER_MISSING",
+            Self::FolderDenied { .. } => "E_FOLDER_DENIED",
+            Self::FolderNested { .. } => "E_FOLDER_NESTED",
+            Self::FileUnreadable { .. } => "E_FILE_UNREADABLE",
+            Self::FormatUnsupported { .. } => "E_FORMAT_UNSUPPORTED",
+            Self::BatchStale => "E_BATCH_STALE",
+        }
+    }
+
+    /// The named data as a JSON object (`{}` when none), keyed as the sheets name it.
+    pub fn detail(&self) -> Value {
+        match self {
+            Self::LibraryNewer { version } => json!({ "version": version }),
+            Self::LibraryIo { cause } => json!({ "cause": cause }),
+            Self::DocNewer { v } => json!({ "v": v }),
+            Self::PresetMissing { r#ref } => json!({ "ref": r#ref }),
+            Self::DocInvalid { path, why } => json!({ "path": path, "why": why }),
+            Self::DocRange {
+                path,
+                value,
+                lo,
+                hi,
+            } => json!({ "path": path, "value": value, "lo": lo, "hi": hi }),
+            Self::Arg { name, why } => json!({ "name": name, "why": why }),
+            Self::HistoryUnknown { seq } => json!({ "seq": seq }),
+            Self::PhotoUnknown { hash } => json!({ "hash": hash }),
+            Self::MigrateRow { source, id, why } => {
+                json!({ "source": source, "id": id, "why": why })
+            }
+            Self::FolderMissing { path }
+            | Self::FolderDenied { path }
+            | Self::FormatUnsupported { path } => json!({ "path": path }),
+            Self::FolderNested { path, parent } => json!({ "path": path, "parent": parent }),
+            Self::FileUnreadable { path, cause } => json!({ "path": path, "cause": cause }),
+            Self::LibraryBusy | Self::DocParse | Self::BatchStale => json!({}),
+        }
+    }
+}
+
+impl std::fmt::Display for EditError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::LibraryNewer { .. } => write!(
+                f,
+                "This library was last used by a newer rawflow. Update rawflow to open it."
+            ),
+            Self::LibraryIo { cause } => write!(
+                f,
+                "The library could not be read: {cause}. Your photos are not affected."
+            ),
+            Self::LibraryBusy => write!(f, "Another rawflow is using the library. Try again."),
+            Self::DocNewer { .. } => write!(
+                f,
+                "Edited in a newer rawflow. Update rawflow to edit or export this photo."
+            ),
+            Self::DocParse => write!(
+                f,
+                "This photo's edit could not be read. It is shown unedited. Reset the photo to edit it again; the old edit is kept in its history."
+            ),
+            Self::PresetMissing { r#ref } => {
+                write!(f, "Preset {} is not installed. Shown without it.", r#ref)
+            }
+            Self::DocInvalid { path, why } => write!(f, "Not a valid edit: {path}: {why}."),
+            Self::DocRange { path, lo, hi, .. } => {
+                write!(f, "{path} must be between {lo} and {hi}.")
+            }
+            Self::Arg { name, why } => write!(f, "{name}: {why}."),
+            Self::HistoryUnknown { .. } => write!(f, "That history entry no longer exists."),
+            Self::PhotoUnknown { .. } => write!(f, "No such photo."),
+            // SPEC-GAP: S01 line 218 gives the summary sentence (N shoots, M photos, K skipped), data the variant does not carry.
+            Self::MigrateRow { source, id, why } => {
+                write!(f, "Could not import {source}, photo {id}: {why}.")
+            }
+            Self::FolderMissing { path } => write!(
+                f,
+                "Folder {path} was not found. It is shown offline with what was last known; plug it in and open it again."
+            ),
+            Self::FolderDenied { .. } => write!(
+                f,
+                "rawflow may not read this folder. Allow it in System Settings → Privacy & Security → Files and Folders."
+            ),
+            Self::FolderNested { parent, .. } => write!(
+                f,
+                "This folder is already in the library, inside {}.",
+                name_of(parent)
+            ),
+            Self::FileUnreadable { path, cause } => {
+                write!(f, "{} could not be opened: {cause}.", name_of(path))
+            }
+            Self::FormatUnsupported { path } => {
+                write!(f, "{} is not a supported photo format.", name_of(path))
+            }
+            Self::BatchStale => write!(f, "Changed since; not undone."),
+        }
+    }
+}
+
+impl std::error::Error for EditError {}
+
+fn invalid(path: &str, why: &str) -> EditError {
+    EditError::DocInvalid {
+        path: path.to_string(),
+        why: why.to_string(),
+    }
+}
+
+/// A short plain reason for a serde message (the raw text is not for the user).
+fn reason(msg: &str) -> &'static str {
+    if msg.starts_with("unknown variant") {
+        "unknown op"
+    } else if msg.starts_with("unknown field") {
+        "unknown field"
+    } else if msg.starts_with("missing field") {
+        "missing field"
+    } else if msg.contains("single key") {
+        "an op is an object with exactly one key"
+    } else {
+        "wrong type"
+    }
+}
+
+/// A serde message from a v1 document as `E_DOC_INVALID`; the path is the field serde names, else `$`.
+fn bad(msg: &str) -> EditError {
+    let path = match msg.split('`').nth(1) {
+        Some(n) if msg.starts_with("unknown") => n,
+        _ => "$",
+    };
+    invalid(path, reason(msg))
+}
+
+/// Path segment of a document: an object key, or an element of an array (not named in the path).
+enum Seg {
+    Key(String),
+    Elem,
+}
+
+/// Why a v2 document value does not deserialise, with the full path of the offending field:
+/// descend while a single child (alone, in its chain of parents) still fails.
+fn bad_doc(val: &Value, msg: &str) -> EditError {
+    let (mut path, mut cur) = (Vec::<Seg>::new(), val);
+    loop {
+        let kids: Vec<(Seg, &Value)> = match cur {
+            Value::Object(m) => m.iter().map(|(k, v)| (Seg::Key(k.clone()), v)).collect(),
+            Value::Array(a) => a.iter().map(|v| (Seg::Elem, v)).collect(),
+            _ => Vec::new(),
+        };
+        let mut next = None;
+        for (seg, v) in kids {
+            path.push(seg);
+            let alone = path.iter().rev().fold(v.clone(), |acc, s| match s {
+                Seg::Key(k) => Value::Object(Map::from_iter([(k.clone(), acc)])),
+                Seg::Elem => Value::Array(vec![acc]),
+            });
+            let mut root = alone;
+            if let Value::Object(m) = &mut root {
+                m.insert("v".to_string(), json!(2));
+            }
+            if serde_json::from_value::<EditDoc>(root).is_err() {
+                next = Some(v);
+                break;
+            }
+            path.pop();
+        }
+        match next {
+            Some(v) => cur = v,
+            None => break,
+        }
+    }
+    let names: Vec<&str> = path
+        .iter()
+        .filter_map(|s| match s {
+            Seg::Key(k) => Some(k.as_str()),
+            Seg::Elem => None,
+        })
+        .collect();
+    let at = if names.is_empty() {
+        "$".to_string()
+    } else {
+        names.join(".")
+    };
+    invalid(&at, reason(msg))
+}
+
+// ---------- ranges ----------
+
+/// Allowed range of a numeric field, by its full path (S01 §3.1–3.2).
+fn range(p: &str) -> (f64, f64) {
+    match p {
+        "strength" | "normalize.subject_lift" => (0.0, 1.5),
+        "normalize.exposure_target_ev" => (-2.0, 2.0),
+        "basic.exposure_ev" => (-3.0, 3.0),
+        "basic.split_tone.shadow_hue" | "basic.split_tone.highlight_hue" => (0.0, 360.0),
+        "basic.split_tone.shadow_sat"
+        | "basic.split_tone.highlight_sat"
+        | "detail.sharpen.amount"
+        | "detail.sharpen.masking"
+        | "detail.nr.luma"
+        | "detail.nr.color"
+        | "effects.fade"
+        | "effects.grain.amount" => (0.0, 100.0),
+        "detail.sharpen.radius" => (0.5, 3.0),
+        "effects.grain.size" => (0.5, 4.0),
+        "geometry.straighten" => (-45.0, 45.0),
+        "geometry.crop.w" | "geometry.crop.h" => (0.05, 1.0),
+        _ if p.starts_with("geometry.crop.") || p.starts_with("curve.") => (0.0, 1.0),
+        _ if p.starts_with("basic.wb_pick.") => (0.25, 4.0),
+        _ => (-100.0, 100.0),
+    }
+}
+
+type Nums = Vec<(String, f64)>;
+
+fn n(o: &mut Nums, k: &str, v: Option<f64>) {
+    if let Some(v) = v {
+        o.push((k.to_string(), v));
+    }
+}
+
+/// `id@version`: id `[a-z0-9-]+`, at most 80 bytes in all.
+/// SPEC-GAP: S01 line 70 gives no character set for the version; taken as `[0-9A-Za-z.+_-]+`.
+fn check_ref(r: &str) -> Result<(), EditError> {
+    let ok = r.len() <= 80
+        && r.split_once('@').is_some_and(|(id, ver)| {
+            !id.is_empty()
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                && !ver.is_empty()
+                && ver
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'+' | b'_' | b'-'))
+        });
+    if ok {
+        Ok(())
+    } else {
+        Err(invalid(
+            "preset",
+            "must be id@version, id of a-z 0-9 -, at most 80 bytes",
+        ))
+    }
+}
+
+impl EditDoc {
+    /// Every numeric field present, with its full path.
+    fn nums(&self) -> Nums {
+        let mut o = Vec::new();
+        n(&mut o, "strength", self.strength);
+        if let Some(m) = &self.normalize {
+            n(&mut o, "normalize.exposure_target_ev", m.exposure_target_ev);
+            n(&mut o, "normalize.subject_lift", m.subject_lift);
+        }
+        for op in &self.ops {
+            match op {
+                Op::Basic(b) => {
+                    let all = [
+                        ("exposure_ev", b.exposure_ev),
+                        ("temp", b.temp),
+                        ("tint", b.tint),
+                        ("contrast", b.contrast),
+                        ("skew", b.skew),
+                        ("highlights", b.highlights),
+                        ("shadows", b.shadows),
+                        ("whites", b.whites),
+                        ("blacks", b.blacks),
+                        ("saturation", b.saturation),
+                        ("vibrance", b.vibrance),
+                    ];
+                    for (k, v) in all {
+                        n(&mut o, &format!("basic.{k}"), v);
+                    }
+                    if let Some(h) = &b.hsl {
+                        let hues = [
+                            ("red", &h.red),
+                            ("orange", &h.orange),
+                            ("yellow", &h.yellow),
+                            ("green", &h.green),
+                            ("aqua", &h.aqua),
+                            ("blue", &h.blue),
+                            ("purple", &h.purple),
+                            ("magenta", &h.magenta),
+                        ];
+                        for (hue, a) in hues {
+                            let Some(a) = a else { continue };
+                            for (k, v) in [("h", a.h), ("s", a.s), ("l", a.l)] {
+                                n(&mut o, &format!("basic.hsl.{hue}.{k}"), v);
+                            }
+                        }
+                    }
+                    if let Some(s) = &b.split_tone {
+                        let all = [
+                            ("shadow_hue", s.shadow_hue),
+                            ("shadow_sat", s.shadow_sat),
+                            ("highlight_hue", s.highlight_hue),
+                            ("highlight_sat", s.highlight_sat),
+                            ("balance", s.balance),
+                        ];
+                        for (k, v) in all {
+                            n(&mut o, &format!("basic.split_tone.{k}"), v);
+                        }
+                    }
+                    if let Some([r, b]) = b.wb_pick {
+                        n(&mut o, "basic.wb_pick.r", Some(r));
+                        n(&mut o, "basic.wb_pick.b", Some(b));
+                    }
+                }
+                Op::Curve(c) => {
+                    let all = [("luma", &c.luma), ("r", &c.r), ("g", &c.g), ("b", &c.b)];
+                    for (name, pts) in all {
+                        for (i, &[x, y]) in pts.iter().flatten().enumerate() {
+                            n(&mut o, &format!("curve.{name}.{i}.x"), Some(x));
+                            n(&mut o, &format!("curve.{name}.{i}.y"), Some(y));
+                        }
+                    }
+                }
+                Op::Detail(d) => {
+                    n(&mut o, "detail.clarity", d.clarity);
+                    if let Some(s) = &d.sharpen {
+                        n(&mut o, "detail.sharpen.amount", s.amount);
+                        n(&mut o, "detail.sharpen.radius", s.radius);
+                        n(&mut o, "detail.sharpen.masking", s.masking);
+                    }
+                    if let Some(r) = &d.nr {
+                        n(&mut o, "detail.nr.luma", r.luma);
+                        n(&mut o, "detail.nr.color", r.color);
+                    }
+                }
+                Op::Effects(e) => {
+                    n(&mut o, "effects.vignette", e.vignette);
+                    n(&mut o, "effects.fade", e.fade);
+                    if let Some(g) = &e.grain {
+                        n(&mut o, "effects.grain.amount", g.amount);
+                        n(&mut o, "effects.grain.size", g.size);
+                    }
+                }
+                Op::Optics(_) => {}
+                Op::Geometry(g) => {
+                    n(&mut o, "geometry.straighten", g.straighten);
+                    if let Some([x, y, w, h]) = g.crop {
+                        n(&mut o, "geometry.crop.x", Some(x));
+                        n(&mut o, "geometry.crop.y", Some(y));
+                        n(&mut o, "geometry.crop.w", Some(w));
+                        n(&mut o, "geometry.crop.h", Some(h));
+                    }
+                }
+            }
+        }
+        o
+    }
+
+    /// Every rule of S01 §3.1–3.2. Runs on parse and `set`; callers run it on preset load, IPC and share code.
+    pub fn validate(&self) -> Result<(), EditError> {
+        if self.v != 2 {
+            return Err(invalid("v", "must be 2"));
+        }
+        if let Some(r) = &self.preset {
+            check_ref(r)?;
+        }
+        let twice = self
+            .ops
+            .iter()
+            .enumerate()
+            .any(|(i, a)| self.ops.iter().skip(i + 1).any(|b| a.rank() == b.rank()));
+        if twice {
+            return Err(invalid("ops", "two ops of the same kind"));
+        }
+        for (path, value) in self.nums() {
+            let (lo, hi) = range(&path);
+            if !(lo..=hi).contains(&value) {
+                return Err(EditError::DocRange {
+                    path,
+                    value,
+                    lo,
+                    hi,
+                });
+            }
+        }
+        for op in &self.ops {
+            match op {
+                Op::Curve(c) => check_curves(c)?,
+                Op::Geometry(g) => {
+                    if g.rotate.is_some_and(|r| ![0, 90, 180, 270].contains(&r)) {
+                        return Err(invalid("geometry.rotate", "must be 0, 90, 180 or 270"));
+                    }
+                    if let Some([x, y, w, h]) = g.crop {
+                        if x + w > 1.0 + 1e-9 || y + h > 1.0 + 1e-9 {
+                            return Err(invalid("geometry.crop", "x+w and y+h must be at most 1"));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if self.to_canonical_json().len() > MAX_BYTES {
+            return Err(invalid("$", "over 64 KiB"));
+        }
+        Ok(())
+    }
+
+    /// Read a stored or supplied document (S01 §2.7); older versions are migrated (§3.6).
+    pub fn parse(s: &str) -> Result<Loaded, EditError> {
+        let val: Value = serde_json::from_str(s).map_err(|_| EditError::DocParse)?;
+        let Value::Object(obj) = &val else {
+            return Err(EditError::DocParse);
+        };
+        let ver = match obj.get("v") {
+            None => 1,
+            Some(Value::Number(x)) => match x.as_u64() {
+                Some(x @ 1..) => x,
+                _ => return Err(invalid("v", "must be 1 or 2")),
+            },
+            Some(_) => return Err(invalid("v", "must be 1 or 2")),
+        };
+        if ver > 2 {
+            return Ok(Loaded::Newer {
+                v: ver,
+                raw: s.to_string(),
+            });
+        }
+        if s.len() > MAX_BYTES {
+            return Err(invalid("$", "over 64 KiB"));
+        }
+        let doc = if ver == 2 {
+            serde_json::from_value(val.clone()).map_err(|e| bad_doc(&val, &e.to_string()))?
+        } else {
+            from_v1(&v1::EditDoc::from_json(s).map_err(|e| bad(&e))?)?
+        };
+        doc.validate()?;
+        Ok(Loaded::Current(doc))
+    }
+
+    /// Canonical JSON (S01 §3.1): ops in fixed order, defaults omitted, explicit `auto_wb`,
+    /// `sharpen.radius`, `sharpen.masking` and `grain.size` kept. Equal edits give equal bytes.
+    /// Callers validate first: a non-finite number has no JSON form (debug builds assert).
+    pub fn to_canonical_json(&self) -> String {
+        // Cannot fail: string keys only, and finite numbers for a validated document.
+        serde_json::to_string(&self.canonical()).unwrap_or_else(|e| {
+            debug_assert!(false, "canonical document does not serialise: {e}");
+            String::new()
+        })
+    }
+
+    /// The document with ops in fixed order and every field at its default left out.
+    fn canonical(&self) -> EditDoc {
+        debug_assert!(
+            self.nums().iter().all(|(_, v)| v.is_finite()),
+            "canonical form of a document with a non-finite number"
+        );
+        let mut d = self.clone();
+        d.ops.sort_by_key(Op::rank);
+        // Cannot fail (derived `Serialize`, string keys); on a bug, return the document unpruned.
+        let Ok(mut root) = serde_json::to_value(&d) else {
+            debug_assert!(false, "document does not serialise");
+            return d;
+        };
+        if let Some(m) = root.as_object_mut() {
+            for k in ["strength", "normalize"] {
+                if m.get_mut(k).is_some_and(|x| prune(x, k)) {
+                    m.remove(k);
+                }
+            }
+            if let Some(Value::Array(ops)) = m.get_mut("ops") {
+                ops.retain_mut(|op| match op.as_object_mut() {
+                    Some(o) => {
+                        o.retain(|k, x| !prune(x, k));
+                        !o.is_empty()
+                    }
+                    None => true,
+                });
+            }
+        }
+        // Typed again, so keys come out in struct order and an empty `ops` is left out.
+        // Cannot fail: pruning only removes optional fields of a document that was typed.
+        serde_json::from_value(root).unwrap_or_else(|e| {
+            debug_assert!(false, "pruned document does not parse: {e}");
+            d
+        })
+    }
+
+    /// `edit set`: `preset`, `strength`, `normalize.<f>`, `<op>.<path>` or a v1 bare key (S01 §3.5).
+    /// The document changes only when the whole result validates.
+    pub fn set(&mut self, key: &str, value: &str) -> Result<(), EditError> {
+        let arg = |why: &str| EditError::Arg {
+            name: key.to_string(),
+            why: why.to_string(),
+        };
+        let path = expand_key(key).ok_or_else(|| arg("unknown key"))?;
+        let leaf = leaf(key, &path, value)?;
+        let parts: Vec<&str> = path.split('.').collect();
+        let mut root = serde_json::to_value(&*self).map_err(|e| arg(&e.to_string()))?;
+        if matches!(parts.first(), Some(&("preset" | "strength" | "normalize"))) {
+            put(&mut root, &parts, leaf);
+        } else if let Some(m) = root.as_object_mut() {
+            if let Value::Array(ops) = m.entry("ops").or_insert_with(|| json!([])) {
+                let at = ops
+                    .iter()
+                    .position(|o| parts.first().is_some_and(|h| o.get(*h).is_some()))
+                    .unwrap_or_else(|| {
+                        ops.push(json!({}));
+                        ops.len() - 1
+                    });
+                if let Some(op) = ops.get_mut(at) {
+                    put(op, &parts, leaf);
+                }
+            }
+        }
+        let mut new: EditDoc = serde_json::from_value(root).map_err(|e| arg(&e.to_string()))?;
+        new.ops.sort_by_key(Op::rank);
+        new.validate()?;
+        *self = new;
+        Ok(())
+    }
+}
+
+fn check_curves(c: &Curve) -> Result<(), EditError> {
+    for (name, pts) in [("luma", &c.luma), ("r", &c.r), ("g", &c.g), ("b", &c.b)] {
+        let Some(pts) = pts else { continue };
+        let path = format!("curve.{name}");
+        if !(2..=16).contains(&pts.len()) {
+            return Err(invalid(&path, "needs 2 to 16 points"));
+        }
+        let x = |p: Option<&[f64; 2]>| p.map(|&[x, _]| x);
+        if x(pts.first()) != Some(0.0) || x(pts.last()) != Some(1.0) {
+            return Err(invalid(&path, "first x must be 0 and last x 1"));
+        }
+        // ponytail: 1e-12 slack so a step of exactly 1/1024 written in decimal is accepted.
+        if pts
+            .windows(2)
+            .any(|w| matches!(w, [[a, _], [b, _]] if *b - *a < 1.0 / 1024.0 - 1e-12))
+        {
+            return Err(invalid(&path, "x must increase by at least 1/1024"));
+        }
+    }
+    Ok(())
+}
+
+/// True when the value (or whole object, after pruning) is at its default and can be left out.
+fn prune(v: &mut Value, path: &str) -> bool {
+    if let Value::Object(m) = v {
+        m.retain(|k, x| !prune(x, &format!("{path}.{k}")));
+        return m.is_empty();
+    }
+    let is = |want: &[f64]| {
+        v.as_array().is_some_and(|a| {
+            a.len() == want.len() && a.iter().zip(want).all(|(x, w)| x.as_f64() == Some(*w))
+        })
+    };
+    match path {
+        // Absent means "S02's default" or "the preset's": an explicit value is information.
+        "detail.sharpen.radius"
+        | "detail.sharpen.masking"
+        | "effects.grain.size"
+        | "normalize.auto_wb" => false,
+        "strength" => v.as_f64() == Some(1.0),
+        "optics.distortion" => *v == Value::Bool(true),
+        "geometry.crop" => is(&[0.0, 0.0, 1.0, 1.0]),
+        "basic.wb_pick" => is(&[1.0, 1.0]),
+        "basic.wb_preset" => *v == "as_shot",
+        _ if path.starts_with("curve.") => v.as_array().is_some_and(|a| {
+            a.len() == 2
+                && a.iter().zip([[0.0, 0.0], [1.0, 1.0]]).all(|(p, w)| {
+                    p.as_array()
+                        .is_some_and(|p| p.iter().zip(w).all(|(x, w)| x.as_f64() == Some(w)))
+                })
+        }),
+        _ => *v == Value::Bool(false) || v.as_f64() == Some(0.0),
+    }
+}
+
+/// A v1 bare key or a v2 path → the full v2 path.
+fn expand_key(key: &str) -> Option<String> {
+    let first = key.split('.').next()?;
+    Some(match first {
+        "preset" | "strength" | "normalize" | "basic" | "curve" | "detail" | "effects"
+        | "optics" | "geometry" => key.to_string(),
+        "exposure_ev" | "temp" | "tint" | "contrast" | "skew" | "highlights" | "shadows"
+        | "whites" | "blacks" | "saturation" | "vibrance" | "hsl" | "split_tone" | "monochrome" => {
+            format!("basic.{key}")
+        }
+        "clarity" => format!("detail.{key}"),
+        "fade" | "vignette" | "grain" => format!("effects.{key}"),
+        "rotate" | "straighten" | "crop" => format!("geometry.{key}"),
+        "auto_wb" | "subject_lift" => format!("normalize.{key}"),
+        _ => return None,
+    })
+}
+
+/// The JSON value of `value` for the field at `path`.
+fn leaf(key: &str, path: &str, value: &str) -> Result<Value, EditError> {
+    let arg = |why: &str| EditError::Arg {
+        name: key.to_string(),
+        why: why.to_string(),
+    };
+    let list = |s: &str| {
+        s.split(',')
+            .map(|x| x.trim().parse::<f64>().ok().filter(|f| f.is_finite()))
+            .collect::<Option<Vec<f64>>>()
+    };
+    match path {
+        "preset" | "basic.wb_preset" | "normalize.auto_wb" => Ok(json!(value)),
+        "geometry.rotate" => value
+            .trim()
+            .parse::<u32>()
+            .map(|r| json!(r))
+            .map_err(|_| arg("must be 0, 90, 180 or 270")),
+        "geometry.crop" => list(value)
+            .filter(|l| l.len() == 4)
+            .map(|l| json!(l))
+            .ok_or_else(|| arg("use x,y,w,h")),
+        "basic.wb_pick" => list(value)
+            .filter(|l| l.len() == 2)
+            .map(|l| json!(l))
+            .ok_or_else(|| arg("use r,b")),
+        p if p.starts_with("curve.") => value
+            .split(';')
+            .map(|pt| list(pt).filter(|l| l.len() == 2))
+            .collect::<Option<Vec<_>>>()
+            .map(|l| json!(l))
+            .ok_or_else(|| arg("use x,y;x,y;…")),
+        _ => match value {
+            "true" => Ok(json!(true)),
+            "false" => Ok(json!(false)),
+            _ => {
+                let f = value
+                    .trim()
+                    .parse::<f64>()
+                    .map_err(|_| arg("not a number"))?;
+                if f.is_finite() {
+                    Ok(json!(f))
+                } else {
+                    let (lo, hi) = range(path);
+                    Err(EditError::DocRange {
+                        path: path.to_string(),
+                        value: f,
+                        lo,
+                        hi,
+                    })
+                }
+            }
+        },
+    }
+}
+
+/// Set `root[parts…] = leaf`, making objects on the way.
+fn put(cur: &mut Value, parts: &[&str], leaf: Value) {
+    let Some((first, rest)) = parts.split_first() else {
+        *cur = leaf;
+        return;
+    };
+    if !cur.is_object() {
+        *cur = Value::Object(Map::new());
+    }
+    if let Value::Object(m) = cur {
+        put(m.entry(*first).or_insert(Value::Null), rest, leaf);
+    }
+}
+
+// ---------- v1 bridge ----------
+
+fn obj<T: Serialize>(x: &T) -> Map<String, Value> {
+    match serde_json::to_value(x) {
+        Ok(Value::Object(m)) => m,
+        _ => Map::new(),
+    }
+}
+
+fn from_map<T: serde::de::DeserializeOwned>(m: Map<String, Value>) -> Result<T, EditError> {
+    serde_json::from_value(Value::Object(m)).map_err(|e| bad(&e.to_string()))
+}
+
+impl From<v1::AutoWb> for AutoWb {
+    fn from(a: v1::AutoWb) -> Self {
+        match a {
+            v1::AutoWb::Off => Self::Off,
+            v1::AutoWb::Assist => Self::Assist,
+            v1::AutoWb::Full => Self::Full,
+        }
+    }
+}
+
+impl From<AutoWb> for v1::AutoWb {
+    fn from(a: AutoWb) -> Self {
+        match a {
+            AutoWb::Off => Self::Off,
+            AutoWb::Assist => Self::Assist,
+            AutoWb::Full => Self::Full,
+        }
+    }
+}
+
+/// v1 (and P1 flat) → v2 (S01 §3.6): `clarity` → `detail`; `fade`, `vignette`, `grain` → `effects`.
+fn from_v1(d: &v1::EditDoc) -> Result<EditDoc, EditError> {
+    let mut basic = obj(&d.basic());
+    let (mut detail, mut effects) = (Map::new(), Map::new());
+    if let Some(x) = basic.remove("clarity") {
+        detail.insert("clarity".to_string(), x);
+    }
+    for k in ["fade", "vignette", "grain"] {
+        if let Some(x) = basic.remove(k) {
+            effects.insert(k.to_string(), x);
+        }
+    }
+    let mut doc = EditDoc {
+        strength: d.strength,
+        normalize: d.normalize.as_ref().map(|m| Normalize {
+            exposure_target_ev: m.exposure_target_ev,
+            auto_wb: m.auto_wb.map(Into::into),
+            subject_lift: m.subject_lift,
+        }),
+        ..Default::default()
+    };
+    let (b, dt, ef): (Basic, Detail, Effects) =
+        (from_map(basic)?, from_map(detail)?, from_map(effects)?);
+    let g: Geometry = from_map(obj(&d.geometry()))?;
+    if b != Basic::default() {
+        doc.ops.push(Op::Basic(b));
+    }
+    if dt != Detail::default() {
+        doc.ops.push(Op::Detail(dt));
+    }
+    if ef != Effects::default() {
+        doc.ops.push(Op::Effects(ef));
+    }
+    if g != Geometry::default() {
+        doc.ops.push(Op::Geometry(g));
+    }
+    Ok(doc)
+}
+
+const NEUTRAL: &str = r#"{"schema":1,"id":"neutral","name":"Neutral","version":"1","attribution":{"authors":[{"name":"rawflow"}]}}"#;
+
+/// ponytail: `presets::load_all` reads every preset and LUT file; cached for the process once it
+/// found some (an empty result is retried on the next call). Installing presets (Phase 5) must
+/// invalidate it.
+static PRESETS: OnceLock<BTreeMap<String, Look>> = OnceLock::new();
+
+fn look_for(doc: &EditDoc) -> Result<Look, EditError> {
+    let Some(r) = &doc.preset else {
+        // No preset: no adjustments, no LUT.
+        let preset = serde_json::from_str(NEUTRAL).map_err(|e| bad(&e.to_string()))?;
+        return Ok(Look { preset, lut: None });
+    };
+    let missing = || EditError::PresetMissing { r#ref: r.clone() };
+    let (id, version) = r.split_once('@').ok_or_else(missing)?;
+    // ponytail: exactly one installed version per id (the bundled one); another installed version
+    // is as good as missing. Pinning several versions waits for S06 (Phase 5).
+    let find =
+        |all: &BTreeMap<String, Look>| all.get(id).filter(|l| l.preset.version == version).cloned();
+    let found = match PRESETS.get() {
+        Some(all) => find(all),
+        None => {
+            let all = presets::load_all();
+            let found = find(&all);
+            if !all.is_empty() {
+                let _ = PRESETS.set(all);
+            }
+            found
+        }
+    };
+    found.ok_or_else(missing)
+}
+
+/// The v1 inputs that render `doc`: the preset's `Look` (neutral with no preset) and the v1 document.
+// ponytail: v1 cannot render `curve`, `detail.sharpen`, `detail.nr`, `basic.wb_preset`, `basic.wb_pick`,
+// `geometry.flip_h`, `geometry.flip_v` and `optics.distortion = false`; they are dropped here and
+// rendered from Phase 2 (S02).
+pub fn to_v1(doc: &EditDoc) -> Result<(Look, v1::EditDoc), EditError> {
+    doc.validate()?;
+    let look = look_for(doc)?;
+    // Defaults left out, so an explicit neutral value gives the same v1 document as an absent one.
+    let doc = &doc.canonical();
+    let (mut b, mut d, mut e, mut g) = (
+        Basic::default(),
+        Detail::default(),
+        Effects::default(),
+        Geometry::default(),
+    );
+    for op in &doc.ops {
+        match op {
+            Op::Basic(x) => b = x.clone(),
+            Op::Detail(x) => d = x.clone(),
+            Op::Effects(x) => e = x.clone(),
+            Op::Geometry(x) => g = x.clone(),
+            Op::Curve(_) | Op::Optics(_) => {}
+        }
+    }
+    let mut bm = obj(&b);
+    bm.remove("wb_preset");
+    bm.remove("wb_pick");
+    if let Some(c) = d.clarity {
+        bm.insert("clarity".to_string(), json!(c));
+    }
+    bm.extend(obj(&e));
+    let basic: v1::Basic = from_map(bm)?;
+    let mut gm = obj(&g);
+    gm.remove("flip_h");
+    gm.remove("flip_v");
+    let geometry: v1::Geometry = from_map(gm)?;
+    let mut out = v1::EditDoc {
+        v: 1,
+        strength: doc.strength,
+        normalize: doc.normalize.as_ref().map(|m| v1::NormalizeEdit {
+            exposure_target_ev: m.exposure_target_ev,
+            auto_wb: m.auto_wb.map(Into::into),
+            subject_lift: m.subject_lift,
+        }),
+        ops: Vec::new(),
+    };
+    if basic != v1::Basic::default() {
+        out.ops.push(v1::Op::Basic(basic));
+    }
+    if geometry != v1::Geometry::default() {
+        out.ops.push(v1::Op::Geometry(geometry));
+    }
+    Ok((look, out))
+}

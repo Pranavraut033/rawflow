@@ -5,16 +5,41 @@ pub mod auto;
 pub mod backup;
 pub mod card;
 pub mod cull;
+pub mod edit;
 pub mod exif;
+pub mod export;
 pub mod faces;
+#[cfg(feature = "failpoints")]
+pub mod failpoint;
 pub mod freecard;
 pub mod index;
 pub mod lens;
+pub mod library;
 pub mod look;
 pub mod lut;
 pub mod presets;
+pub mod preview;
 pub mod render;
 pub mod scene;
 pub mod shoot;
 pub mod subject;
 pub mod tiff;
+
+/// Test-only failpoint (S11 §2.2; see `failpoint` with the `failpoints` feature). Expands to nothing without the `failpoints` feature.
+#[macro_export]
+macro_rules! failpoint {
+    ($name:literal) => {{
+        #[cfg(feature = "failpoints")]
+        {
+            let _ = $crate::failpoint::hit($name);
+        }
+    }};
+    ($name:literal, $err:expr) => {{
+        #[cfg(feature = "failpoints")]
+        {
+            if $crate::failpoint::hit($name) {
+                return Err($err.into());
+            }
+        }
+    }};
+}

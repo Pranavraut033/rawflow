@@ -20,6 +20,236 @@ use std::path::Path;
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
+/// Pipeline errors with the stable codes of S02 §4. `Display` is the sentence the user sees.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RenderError {
+    DecodeUnsupported,
+    DecodeCorrupt,
+    /// The preset ref whose LUT file is absent.
+    LutMissing(String),
+    /// The cause, as text.
+    Io(String),
+    Encode,
+}
+
+impl RenderError {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::DecodeUnsupported => "E_DECODE_UNSUPPORTED",
+            Self::DecodeCorrupt => "E_DECODE_CORRUPT",
+            Self::LutMissing(_) => "E_LUT_MISSING",
+            Self::Io(_) => "E_RENDER_IO",
+            Self::Encode => "E_RENDER_ENCODE",
+        }
+    }
+}
+
+impl std::fmt::Display for RenderError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::DecodeUnsupported => {
+                write!(f, "rawflow cannot open this kind of file or camera yet.")
+            }
+            Self::DecodeCorrupt => write!(
+                f,
+                "This file is damaged or incomplete and could not be read."
+            ),
+            Self::LutMissing(r) => write!(
+                f,
+                "The look file of preset {r} is missing. Reinstall the preset."
+            ),
+            Self::Io(cause) => write!(f, "The file could not be read or written: {cause}."),
+            Self::Encode => write!(f, "The photo could not be saved as JPEG."),
+        }
+    }
+}
+
+impl std::error::Error for RenderError {}
+
+/// White-balance preset of the decode (S01 §3.2).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum WbPreset {
+    #[default]
+    AsShot,
+    Daylight,
+    Cloudy,
+    Shade,
+    Tungsten,
+    Fluorescent,
+    Flash,
+}
+
+/// Stage 1 output (S02 §3.10): linear sRGB primaries, f32, decoded orientation.
+#[derive(Debug, Clone)]
+pub struct Linear {
+    pub px: Vec<[f32; 3]>,
+    pub w: usize,
+    pub h: usize,
+    pub orientation: u16,
+    pub raw: bool,
+    pub knots: Option<Vec<f32>>,
+    pub has_matrix: bool,
+}
+
+/// Display-encoded float frame (S02 §3.10), not clamped.
+#[derive(Debug, Clone)]
+pub struct Frame32 {
+    pub px: Vec<[f32; 3]>,
+    pub w: usize,
+    pub h: usize,
+}
+
+/// Panic guard (S02 §3.2): a panic inside `f` becomes `E_DECODE_UNSUPPORTED`.
+pub fn guard<T>(f: impl FnOnce() -> Result<T, RenderError>) -> Result<T, RenderError> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
+        .unwrap_or(Err(RenderError::DecodeUnsupported))
+}
+
+fn io_err(e: std::io::Error) -> RenderError {
+    if e.kind() == std::io::ErrorKind::UnexpectedEof {
+        RenderError::DecodeCorrupt
+    } else {
+        RenderError::Io(e.to_string())
+    }
+}
+
+fn raw_err(e: rawler::RawlerError) -> RenderError {
+    match e {
+        rawler::RawlerError::Unsupported { .. } => RenderError::DecodeUnsupported,
+        rawler::RawlerError::DecoderFailed(_) => RenderError::DecodeCorrupt,
+    }
+}
+
+fn img_err(e: image::ImageError) -> RenderError {
+    match e {
+        image::ImageError::Unsupported(_) => RenderError::DecodeUnsupported,
+        image::ImageError::IoError(e) => io_err(e),
+        _ => RenderError::DecodeCorrupt,
+    }
+}
+
+/// Stage 1 (S02 §3.2): RAW through rawler as v1, JPEG/PNG/TIFF through `image`.
+pub fn decode(path: &Path, wb: WbPreset) -> Result<Linear, RenderError> {
+    // ponytail: Phase 1 decodes every `wb` as shot; S02 §3.5 white-balance presets land in Phase 2.
+    let _ = wb;
+    if is_raster(path) {
+        guard(|| decode_image(path))
+    } else {
+        guard(|| decode_raw(path))
+    }
+}
+
+/// JPEG, PNG or TIFF by extension (decoded by `image`); anything else goes to rawler.
+pub(crate) fn is_raster(path: &Path) -> bool {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase);
+    matches!(
+        ext.as_deref(),
+        Some("jpg" | "jpeg" | "png" | "tif" | "tiff")
+    )
+}
+
+fn decode_raw(path: &Path) -> Result<Linear, RenderError> {
+    let src = RawSource::new(path).map_err(io_err)?;
+    let dec = rawler::get_decoder(&src).map_err(raw_err)?;
+    let params = RawDecodeParams::default();
+    let raw = dec.raw_image(&src, &params, false).map_err(raw_err)?;
+    // rawler's RawImage.orientation is not set for Sony; EXIF is (spikes.md S1).
+    let orientation = dec
+        .raw_metadata(&src, &params)
+        .map_err(raw_err)?
+        .exif
+        .orientation
+        .unwrap_or(1);
+    let linear = RawDevelop::new_with(&[
+        ProcessingStep::Rescale,
+        ProcessingStep::Demosaic,
+        ProcessingStep::CropActiveArea,
+        ProcessingStep::WhiteBalance,
+        ProcessingStep::Calibrate,
+        ProcessingStep::CropDefault,
+    ]);
+    let Intermediate::ThreeColor(img) = linear.develop_intermediate(&raw).map_err(raw_err)? else {
+        return Err(RenderError::DecodeUnsupported);
+    };
+    // ponytail: `has_matrix` only gates the `wb_preset` coefficients (S02 §3.5, Phase 2); set it there.
+    let has_matrix = false;
+    drop(raw);
+    let (w, h) = (img.dim().w, img.dim().h);
+    Ok(Linear {
+        px: img.data,
+        w,
+        h,
+        orientation,
+        raw: true,
+        knots: crate::lens::knots_for(src.buf()),
+        has_matrix,
+    })
+}
+
+fn decode_image(path: &Path) -> Result<Linear, RenderError> {
+    use image::ImageDecoder;
+    let mut dec = image::ImageReader::open(path)
+        .map_err(io_err)?
+        .with_guessed_format()
+        .map_err(io_err)?
+        .into_decoder()
+        .map_err(img_err)?;
+    let exif = dec.orientation().map_or(1, |o| o.to_exif());
+    let img = image::DynamicImage::from_decoder(dec).map_err(img_err)?;
+    // Mirrored EXIF orientations: the mirror is applied here, leaving a pure rotation (1/3/6/8)
+    // for stage 5. 5 (transpose) = mirror, then 270° clockwise; 7 (transverse) = mirror, then 90°.
+    let (img, orientation) = match exif {
+        2 => (img.fliph(), 1),
+        4 => (img.flipv(), 1),
+        5 => (img.fliph(), 8),
+        7 => (img.fliph(), 6),
+        o @ (3 | 6 | 8) => (img, u16::from(o)),
+        _ => (img, 1),
+    };
+    let img = img.into_rgba32f();
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    let px = img
+        .as_raw()
+        .par_chunks_exact(4)
+        .map(|c| [0, 1, 2].map(|i| srgb_decode(c[i] * c[3])))
+        .collect();
+    Ok(Linear {
+        px,
+        w,
+        h,
+        orientation,
+        raw: false,
+        knots: None,
+        has_matrix: false,
+    })
+}
+
+fn srgb_decode(c: f32) -> f32 {
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// Quantise to 8 bit (S02 §3.9): `⌊clamp(v,0,1)·255 + 0.5⌋`.
+pub fn quantize8(f: &Frame32) -> image::RgbImage {
+    let out: Vec<u8> = f.px.iter().flat_map(|v| v.map(to_u8)).collect();
+    image::RgbImage::from_raw(f.w as u32, f.h as u32, out).expect("buffer size")
+}
+
+/// Quantise to 16 bit (S02 §3.9), RGB row-major: `⌊clamp(v,0,1)·65535 + 0.5⌋`.
+pub fn quantize16(f: &Frame32) -> Vec<u16> {
+    f.px.iter()
+        .flat_map(|v| v.map(|c| (c.clamp(0.0, 1.0) * 65535.0 + 0.5) as u16))
+        .collect()
+}
+
 /// A preset ready to render: parsed JSON plus its loaded LUT.
 #[derive(Debug, Clone)]
 pub struct Look {
@@ -48,43 +278,22 @@ pub fn render(
     max_size: Option<u32>,
     seed: u64,
 ) -> Result<RenderInfo, Error> {
-    let src = RawSource::new(arw)?;
-    let dec = rawler::get_decoder(&src)?;
-    let params = RawDecodeParams::default();
-    let raw = dec.raw_image(&src, &params, false)?;
-    // rawler's RawImage.orientation is not set for Sony; EXIF is (spikes.md S1).
-    let orientation = dec
-        .raw_metadata(&src, &params)?
-        .exif
-        .orientation
-        .unwrap_or(1);
-    let linear = RawDevelop::new_with(&[
-        ProcessingStep::Rescale,
-        ProcessingStep::Demosaic,
-        ProcessingStep::CropActiveArea,
-        ProcessingStep::WhiteBalance,
-        ProcessingStep::Calibrate,
-        ProcessingStep::CropDefault,
-    ]);
-    let Intermediate::ThreeColor(mut img) = linear.develop_intermediate(&raw)? else {
-        return Err("expected a 3-colour image".into());
-    };
-    drop(raw);
-    let (w, h) = (img.dim().w, img.dim().h);
-    let mut p = resolve(&look.preset, edit);
-    p.wb_auto = wb_assist(&img.data, p.auto_wb);
-    let auto_ev = auto_exposure_ev(&img.data) + p.exposure_target_ev;
-    let total_ev = auto_ev + p.exposure_ev;
-    let subject = subject_mask(
-        &img.data,
+    let Linear {
+        mut px,
         w,
         h,
-        (auto_ev + p.exposure_ev).exp2(),
-        p.subject_lift,
-    );
+        orientation,
+        knots,
+        ..
+    } = decode(arw, WbPreset::AsShot)?;
+    let mut p = resolve(&look.preset, edit);
+    p.wb_auto = wb_assist(&px, p.auto_wb);
+    let auto_ev = auto_exposure_ev(&px) + p.exposure_target_ev;
+    let total_ev = auto_ev + p.exposure_ev;
+    let subject = subject_mask(&px, w, h, (auto_ev + p.exposure_ev).exp2(), p.subject_lift);
     let subject_ev = subject.as_ref().map_or(0.0, |s| s.1);
-    let mut out_img = develop(
-        &mut img.data,
+    let mut out_img = quantize8(&develop(
+        &mut px,
         w,
         h,
         auto_ev,
@@ -92,10 +301,11 @@ pub fn render(
         look.lut.as_ref(),
         seed,
         subject.as_ref().map(|(m, e)| (m.as_slice(), *e)),
-    );
-    drop(img);
+        1.0,
+    ));
+    drop(px);
     // Lens distortion, with the camera's own knots, when the camera corrected its JPEG.
-    if let Some(k) = crate::lens::knots_for(src.buf()) {
+    if let Some(k) = knots {
         out_img = crate::lens::undistort(&out_img, &k);
     }
 
@@ -135,8 +345,9 @@ pub fn render(
     })
 }
 
-/// Everything between the linear image and 8-bit output. Pure function of its inputs, so the
-/// golden tests can drive it with a synthetic chart. `px` is reused as scratch space.
+/// Stages 2–4: everything between the linear image and the display-encoded float frame. Pure
+/// function of its inputs, so the golden tests can drive it with a synthetic chart. `px` is
+/// reused as scratch space. `scale` = rendered width / full width (S02 §2.6).
 #[allow(clippy::too_many_arguments)] // ponytail: one call site + golden tests; a struct would only rename the list
 pub fn develop(
     px: &mut [[f32; 3]],
@@ -147,7 +358,41 @@ pub fn develop(
     lut: Option<&Lut>,
     seed: u64,
     subject: Option<(&[f32], f32)>,
-) -> image::RgbImage {
+    scale: f32,
+) -> Frame32 {
+    develop_region(
+        px,
+        w,
+        h,
+        (0, 0),
+        (w as u32, h as u32),
+        auto_ev,
+        p,
+        lut,
+        seed,
+        subject,
+        scale,
+    )
+}
+
+/// `develop` on a `w × h` rectangle whose top-left is `origin` in a full image of size `full`
+/// (both at `scale`; S02 §3.13). Position-dependent steps use full-image coordinates.
+#[allow(clippy::too_many_arguments)]
+pub fn develop_region(
+    px: &mut [[f32; 3]],
+    w: usize,
+    h: usize,
+    origin: (u32, u32),
+    full: (u32, u32),
+    auto_ev: f32,
+    p: &Params,
+    lut: Option<&Lut>,
+    seed: u64,
+    subject: Option<(&[f32], f32)>,
+    scale: f32,
+) -> Frame32 {
+    let (ox, oy) = (origin.0 as usize, origin.1 as usize);
+    let (fw, fh) = (full.0 as usize, full.1 as usize);
     let gain = (auto_ev + p.exposure_ev).exp2();
     let wb = wb_gains(p.temp, p.tint);
     let wb: [f32; 3] = std::array::from_fn(|i| wb[i] * p.wb_auto.map_or(1.0, |a| a[i]));
@@ -160,7 +405,10 @@ pub fn develop(
         // Subject lift: extra EV only where the (feathered) person mask is.
         let lift = match subject {
             Some((mask, ev)) => {
-                let (u, y) = ((i % w) as f32 / w as f32, (i / w) as f32 / h as f32);
+                let (u, y) = (
+                    (ox + i % w) as f32 / fw as f32,
+                    (oy + i / w) as f32 / fh as f32,
+                );
                 ev * crate::subject::sample(mask, u, y)
             }
             None => 0.0,
@@ -185,22 +433,20 @@ pub fn develop(
     });
 
     if p.clarity != 0.0 {
-        clarity(px, w, h, p.clarity);
+        clarity(px, w, h, (fw.min(fh) / 150).max(2), p.clarity);
     }
 
     let lut_s = p.lut_strength.clamp(0.0, 1.5);
     let split = split_colours(&p.split);
     let fade = (p.fade / 100.0 * 0.15).clamp(0.0, 0.15);
-    let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0);
-    let grain_size = if p.grain_size > 0.0 {
-        p.grain_size
-    } else {
-        1.0
-    };
-    let mut out = vec![0u8; w * h * 3];
-    out.par_chunks_mut(w * 3).enumerate().for_each(|(y, row)| {
-        for x in 0..w {
-            let mut v = px[y * w + x];
+    let (cx, cy) = (fw as f32 / 2.0, fh as f32 / 2.0);
+    let grain_size = grain_cell(p.grain_size, scale);
+    let mut out = vec![[0f32; 3]; w * h];
+    out.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        let y = y + oy;
+        for (x, o) in row.iter_mut().enumerate() {
+            let mut v = px[(y - oy) * w + x];
+            let x = x + ox;
             if let (Some(l), true) = (lut, lut_s > 0.0) {
                 let t = l.apply(v.map(|c| c.clamp(0.0, 1.0)));
                 v = std::array::from_fn(|i| v[i] + (t[i] - v[i]) * lut_s);
@@ -229,18 +475,26 @@ pub fn develop(
                 let a = p.grain_amount / 100.0 * 0.08 * 4.0 * l * (1.0 - l);
                 v = v.map(|c| c + n * a);
             }
-            for i in 0..3 {
-                row[x * 3 + i] = to_u8(v[i]);
-            }
+            *o = v;
         }
     });
-    image::RgbImage::from_raw(w as u32, h as u32, out).expect("buffer size")
+    Frame32 { px: out, w, h }
+}
+
+/// Grain cell size (S02 §3.6): `grain_size` if > 0 else 1; below `scale` 1, `max(size·scale, 1)`.
+pub(crate) fn grain_cell(grain_size: f32, scale: f32) -> f32 {
+    let size = if grain_size > 0.0 { grain_size } else { 1.0 };
+    if scale < 1.0 {
+        (size * scale).max(1.0)
+    } else {
+        size
+    }
 }
 
 /// Feathered person mask for this photo + the stored lift EV, if lift is on and the model is here.
 /// The EV is decided once by `look auto` (and shown in the reason); render only finds the mask.
 #[cfg(feature = "clip")]
-fn subject_mask(
+pub(crate) fn subject_mask(
     px: &[[f32; 3]],
     w: usize,
     h: usize,
@@ -288,7 +542,13 @@ fn subject_mask(
 }
 
 #[cfg(not(feature = "clip"))]
-fn subject_mask(_: &[[f32; 3]], _: usize, _: usize, _: f32, _: f32) -> Option<(Vec<f32>, f32)> {
+pub(crate) fn subject_mask(
+    _: &[[f32; 3]],
+    _: usize,
+    _: usize,
+    _: f32,
+    _: f32,
+) -> Option<(Vec<f32>, f32)> {
     None
 }
 
@@ -313,7 +573,7 @@ fn desaturate_highlights(p: [f32; 3]) -> [f32; 3] {
 /// should be neutral. Returns per-channel gains (luminance-preserving) or None.
 /// `Assist`: apply half the correction, only when it is mild (≤ 15% per channel).
 /// `Full`: apply it, limited to about ±20%. `Off`: as shot.
-fn wb_assist(px: &[[f32; 3]], mode: crate::look::AutoWb) -> Option<[f32; 3]> {
+pub(crate) fn wb_assist(px: &[[f32; 3]], mode: crate::look::AutoWb) -> Option<[f32; 3]> {
     use crate::look::AutoWb;
     if mode == AutoWb::Off || px.len() < 64 {
         return None;
@@ -349,7 +609,7 @@ fn wb_assist(px: &[[f32; 3]], mode: crate::look::AutoWb) -> Option<[f32; 3]> {
 }
 
 /// Temp warms (R up, B down), tint +ve goes magenta (G down); normalised to keep luminance.
-fn wb_gains(temp: f32, tint: f32) -> [f32; 3] {
+pub(crate) fn wb_gains(temp: f32, tint: f32) -> [f32; 3] {
     let g = [
         (temp / 100.0 * 0.35).exp2(),
         (-tint / 100.0 * 0.25).exp2(),
@@ -444,7 +704,7 @@ fn hsv_to_rgb(h: f32, s: f32, v: f32) -> [f32; 3] {
 }
 
 /// Split-tone offsets: (shadow rgb, highlight rgb, balance −1..1), or None when off.
-fn split_colours(s: &[f32; 5]) -> Option<([f32; 3], [f32; 3], f32)> {
+pub(crate) fn split_colours(s: &[f32; 5]) -> Option<([f32; 3], [f32; 3], f32)> {
     if s[1] == 0.0 && s[3] == 0.0 {
         return None;
     }
@@ -457,8 +717,7 @@ fn split_colours(s: &[f32; 5]) -> Option<([f32; 3], [f32; 3], f32)> {
 }
 
 /// Local contrast: add back luminance detail (L − box blur), strongest in mid-tones.
-fn clarity(px: &mut [[f32; 3]], w: usize, h: usize, amount: f32) {
-    let r = (w.min(h) / 150).max(2);
+fn clarity(px: &mut [[f32; 3]], w: usize, h: usize, r: usize, amount: f32) {
     let l: Vec<f32> = px.par_iter().map(luma).collect();
     let blur = box_blur(&l, w, h, r);
     let k = amount / 100.0 * 0.6;
@@ -532,7 +791,8 @@ fn straighten(src: &image::RgbImage, deg: f32) -> image::RgbImage {
     let (w, h) = (src.width() as f32, src.height() as f32);
     let (s, c) = deg.to_radians().sin_cos();
     let k = 1.0 / (c.abs() + s.abs() * w.max(h) / w.min(h));
-    let (ow, oh) = ((w * k) as u32, (h * k) as u32);
+    // At least 1×1: a thin strip at a small scale would otherwise straighten to nothing.
+    let (ow, oh) = (((w * k) as u32).max(1), ((h * k) as u32).max(1));
     let mut out = image::RgbImage::new(ow, oh);
     let buf: &mut [u8] = &mut out;
     buf.par_chunks_mut(ow as usize * 3)
@@ -592,13 +852,13 @@ pub fn auto_exposure_ev(px: &[[f32; 3]]) -> f32 {
 
 /// y = x^c / (x^c + k): mid-grey 0.18 → target t (skew moves t), asymptote 1.
 /// Applied 60% on the max channel (keeps hue) and 40% per channel (lets highlights go white).
-struct Sigmoid {
-    c: f32,
-    k: f32,
+pub(crate) struct Sigmoid {
+    pub(crate) c: f32,
+    pub(crate) k: f32,
 }
 
 impl Sigmoid {
-    fn new(contrast: f32, skew: f32) -> Self {
+    pub(crate) fn new(contrast: f32, skew: f32) -> Self {
         let c = 1.5 * (1.0 + contrast / 200.0);
         let t = (0.18 * (skew / 100.0).exp2()).clamp(0.05, 0.5);
         let m = 0.18f32.powf(c);

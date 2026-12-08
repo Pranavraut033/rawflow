@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "id": "fixture-grain-split",
+  "name": "Fixture Grain Split",
+  "version": "1.0.0",
+  "description": "Test fixture: grain and split tone together (S01-A8).",
+  "tags": [
+    "fixture"
+  ],
+  "normalize": {
+    "exposure_target_ev": 0.0
+  },
+  "adjust": {
+    "fade": 25,
+    "contrast": -15,
+    "tint": 5,
+    "saturation": -10,
+    "vignette": -20,
+    "grain": {
+      "amount": 30,
+      "size": 1.5
+    },
+    "split_tone": {
+      "shadow_hue": 200,
+      "shadow_sat": 25,
+      "highlight_hue": 45,
+      "highlight_sat": 20,
+      "balance": 10
+    }
+  },
+  "attribution": {
+    "authors": [
+      {
+        "name": "rawflow contributors",
+        "role": "creator",
+        "links": null
+      }
+    ],
+    "license": "CC0-1.0",
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "trademark_note": "Generic name; no affiliation with any film stock, camera or game.",
+    "verified": true,
+    "verified_by": "rawflow maintainers",
+    "notes": "Starting recipe from research/editing-presets.md \u00a76; tuned on real shoots."
+  }
+}
