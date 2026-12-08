@@ -5,6 +5,7 @@
 //! vision tower only (89 MB). Text embeddings for the fixed scene prompts are precomputed into
 //! `presets/scene-embeddings.json` (scripts/embed-scenes.py), so users never need the text model.
 //! The model is an opt-in download (SPEC §5a #6); without it `look auto` is rules-only.
+#![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use crate::presets::presets_dir;
 use serde::Deserialize;
@@ -90,6 +91,9 @@ pub fn pick(scores: &BTreeMap<String, f32>, min_p: f32, min_margin: f32) -> Opti
 }
 
 /// CLIP preprocessing: shortest edge → 224 (bicubic), centre crop 224², normalise, CHW.
+// proven: out has 3 * 224 * 224 values and the loops keep c < 3 and y, x < 224; the crop origin
+// (rw - 224) / 2 with rw >= 224 keeps every pixel read inside r.
+#[allow(clippy::indexing_slicing)]
 pub fn preprocess(img: &image::DynamicImage) -> Vec<f32> {
     const MEAN: [f32; 3] = [0.481_454_66, 0.457_827_5, 0.408_210_73];
     const STD: [f32; 3] = [0.268_629_54, 0.261_302_6, 0.275_777_1];
@@ -149,7 +153,9 @@ impl SceneModel {
             .session
             .run(ort::inputs!["pixel_values" => input])
             .map_err(|e| e.to_string())?;
-        let (_, emb) = out["image_embeds"]
+        let (_, emb) = out
+            .get("image_embeds")
+            .ok_or("scene model has no image_embeds output")?
             .try_extract_tensor::<f32>()
             .map_err(|e| e.to_string())?;
         Ok(softmax_scores(emb, &self.text))
@@ -191,7 +197,10 @@ pub fn fetch_model(
     {
         return Ok(dst.to_path_buf());
     }
-    std::fs::create_dir_all(dst.parent().unwrap()).map_err(|e| e.to_string())?;
+    let parent = dst
+        .parent()
+        .ok_or_else(|| format!("{} has no folder", dst.display()))?;
+    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     let tmp = dst.with_extension("part");
     let resp = ureq::get(url)
         .call()
@@ -205,8 +214,11 @@ pub fn fetch_model(
         if k == 0 {
             break;
         }
-        h.update(&buf[..k]);
-        w.write_all(&buf[..k]).map_err(|e| e.to_string())?;
+        let chunk = buf
+            .get(..k)
+            .ok_or("download reader returned more bytes than the buffer holds")?;
+        h.update(chunk);
+        w.write_all(chunk).map_err(|e| e.to_string())?;
         n += k as u64;
     }
     drop(w);
@@ -219,6 +231,7 @@ pub fn fetch_model(
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
 

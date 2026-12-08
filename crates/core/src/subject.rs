@@ -5,6 +5,7 @@
 //! the copy hosted in rembg's release assets. Opt-in download like the scene model.
 //! Chosen over the 4.6 MB `u2netp` after a side-by-side on the owner's 14 rejected photos:
 //! u2netp often picked clouds or bridges, human_seg found the people (docs/p3-subject.md).
+#![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use std::path::PathBuf;
 
@@ -29,16 +30,26 @@ pub fn guided(p: &[f32], i: &[f32], n: usize, r: usize, eps: f32) -> Vec<f32> {
     let ii: Vec<f32> = i.iter().map(|x| x * x).collect();
     let ip: Vec<f32> = i.iter().zip(p).map(|(a, b)| a * b).collect();
     let (mi, mp, mii, mip) = (b(i), b(p), b(&ii), b(&ip));
-    let mut a = vec![0f32; n * n];
-    let mut bb = vec![0f32; n * n];
-    for k in 0..n * n {
-        let var = mii[k] - mi[k] * mi[k];
-        a[k] = (mip[k] - mi[k] * mp[k]) / (var + eps);
-        bb[k] = mp[k] - a[k] * mi[k];
-    }
+    let a: Vec<f32> = mii
+        .iter()
+        .zip(&mi)
+        .zip(mip.iter().zip(&mp))
+        .map(|((&mii, &mi), (&mip, &mp))| {
+            let var = mii - mi * mi;
+            (mip - mi * mp) / (var + eps)
+        })
+        .collect();
+    let bb: Vec<f32> = mp
+        .iter()
+        .zip(&a)
+        .zip(&mi)
+        .map(|((&mp, &a), &mi)| mp - a * mi)
+        .collect();
     let (ma, mb) = (b(&a), b(&bb));
-    (0..n * n)
-        .map(|k| (ma[k] * i[k] + mb[k]).clamp(0.0, 1.0))
+    ma.iter()
+        .zip(&mb)
+        .zip(i)
+        .map(|((&ma, &mb), &i)| (ma * i + mb).clamp(0.0, 1.0))
         .collect()
 }
 
@@ -57,7 +68,10 @@ pub fn refine(p: &[f32], i: &[f32], n: usize) -> Vec<f32> {
         return q;
     }
     inside.sort_unstable_by(f32::total_cmp);
-    let med = inside[inside.len() / 2].max(0.02); // sqrt-luminance
+    let Some(&mid) = inside.get(inside.len() / 2) else {
+        return q;
+    };
+    let med = mid.max(0.02); // sqrt-luminance
     q.iter()
         .zip(i)
         .map(|(m, v)| {
@@ -79,6 +93,8 @@ pub fn model_present() -> bool {
 }
 
 /// U-2-Net preprocessing (as rembg): resize to 320², divide by the image max, ImageNet mean/std.
+// proven: r is SIZE × SIZE, so i < SIZE² and c < 3; out holds 3 * SIZE² values. Per-image loop.
+#[allow(clippy::indexing_slicing)]
 pub fn preprocess(img: &image::RgbImage) -> Vec<f32> {
     const MEAN: [f32; 3] = [0.485, 0.456, 0.406];
     const STD: [f32; 3] = [0.229, 0.224, 0.225];
@@ -123,8 +139,8 @@ pub fn stats(mask: &[f32], lum: &[f32]) -> Option<SubjectStats> {
     all.sort_unstable_by(f32::total_cmp);
     Some(SubjectStats {
         coverage: subj.len() as f32 / mask.len() as f32,
-        subject_median: subj[subj.len() / 2].max(1e-5),
-        frame_median: all[all.len() / 2].max(1e-5),
+        subject_median: (*subj.get(subj.len() / 2)?).max(1e-5),
+        frame_median: (*all.get(all.len() / 2)?).max(1e-5),
     })
 }
 
@@ -141,6 +157,9 @@ pub fn lift_ev(s: &SubjectStats) -> f32 {
 }
 
 /// Soften the 320² mask so the lift blends into its surroundings (box blur, 2 passes).
+// proven: mask is SIZE² (SubjectModel::mask checks its length), so every index a * n + d and
+// b * n + a stays below n² = SIZE².
+#[allow(clippy::indexing_slicing)]
 pub fn feather(mask: &[f32]) -> Vec<f32> {
     let n = SIZE;
     let r = 6usize; // ≈2% of the frame per pass; softer edges hide the mask
@@ -172,6 +191,9 @@ pub fn feather(mask: &[f32]) -> Vec<f32> {
 
 /// Bilinear sample of a square n² mask (n = √len: SIZE² from the model, REFINED² after the
 /// guided filter) at normalised coordinates (u, v) in 0..1.
+// proven: mask is a square grid (callers pass SIZE² or REFINED²), so side * side == mask.len() and
+// x0, x1, y0, y1 are all below side. Hot per-pixel path: no allocation, same arithmetic.
+#[allow(clippy::indexing_slicing)]
 pub fn sample(mask: &[f32], u: f32, v: f32) -> f32 {
     let side = (mask.len() as f64).sqrt().round() as usize;
     let n = side as f32 - 1.0;
@@ -205,6 +227,9 @@ impl SubjectModel {
     }
 
     /// Person mask, SIZE×SIZE, normalised to 0..1.
+    // proven: out[0] is the fused mask of the pinned U-2-Net (its BLAKE3 is checked at fetch);
+    // the length check below makes the SIZE² contract that feather and sample rely on hold.
+    #[allow(clippy::indexing_slicing)]
     pub fn mask(&mut self, img: &image::RgbImage) -> Result<Vec<f32>, String> {
         let input = ort::value::Tensor::from_array(([1usize, 3, SIZE, SIZE], preprocess(img)))
             .map_err(|e| e.to_string())?;
@@ -215,6 +240,13 @@ impl SubjectModel {
         let (_, m) = out[0]
             .try_extract_tensor::<f32>()
             .map_err(|e| e.to_string())?;
+        if m.len() != SIZE * SIZE {
+            return Err(format!(
+                "subject model gave {} mask values, expected {}",
+                m.len(),
+                SIZE * SIZE
+            ));
+        }
         let (lo, hi) = m
             .iter()
             .fold((f32::MAX, f32::MIN), |(a, b), &x| (a.min(x), b.max(x)));
@@ -223,6 +255,7 @@ impl SubjectModel {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
 

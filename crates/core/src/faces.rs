@@ -5,7 +5,7 @@
 //! - YOLOX-S (Apache-2.0, opt-in download) for COCO animals.
 //!
 //! Licences and sources: crates/core/models/NOTICE.md.
-
+#![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 #![cfg_attr(not(feature = "clip"), allow(dead_code))] // detectors need ONNX Runtime
 
 use std::path::PathBuf;
@@ -60,6 +60,8 @@ pub struct Animal {
 
 /// Eye aspect ratio from Face Mesh landmarks (478×3, crop pixel units), mean of both eyes.
 /// ≈0.25–0.35 open, below ≈0.15 closed (Soukupová & Čech 2016 use 6 points per eye).
+// proven: callers pass at least 478 * 3 values (ear() checks it); the largest index used is 387.
+#[allow(clippy::indexing_slicing)]
 pub fn eye_aspect_ratio(lm: &[f32]) -> f32 {
     let p = |i: usize| (lm[3 * i], lm[3 * i + 1]);
     let d = |a: usize, b: usize| {
@@ -94,6 +96,9 @@ fn nms<T>(mut v: Vec<([f32; 4], f32, T)>, thr: f32) -> Vec<([f32; 4], f32, T)> {
 
 /// Letterbox into a 640² BGR planar float tensor (0..255), image at the top-left.
 /// Returns the tensor and the scale used.
+// proven: rw and rh are clamped to S, so every pixel index y * S + x is below S * S and the
+// three planes fit in the 3 * S * S tensor.
+#[allow(clippy::indexing_slicing)]
 fn letterbox_bgr(img: &image::RgbImage, pad: f32) -> (Vec<f32>, f32) {
     const S: usize = 640;
     let k = S as f32 / img.width().max(img.height()) as f32;
@@ -163,6 +168,9 @@ mod detect {
         }
 
         /// YuNet faces (score ≥ 0.6), decoded as OpenCV's FaceDetectorYN does.
+        // proven: cls, obj, bb and kps are length-checked against n = cls.len() below, so the
+        // loop indices are in range; `i` in the eye decode stays below n.
+        #[allow(clippy::indexing_slicing)]
         pub fn faces(&mut self, img: &image::RgbImage) -> Result<Vec<Face>, String> {
             let (t, k) = letterbox_bgr(img, 0.0);
             let input = ort::value::Tensor::from_array(([1usize, 3, 640, 640], t))
@@ -175,13 +183,19 @@ mod detect {
             let mut dets = Vec::new();
             for s in [8usize, 16, 32] {
                 let get = |n: &str| -> Result<Vec<f32>, String> {
-                    Ok(out[format!("{n}_{s}").as_str()]
+                    Ok(out
+                        .get(format!("{n}_{s}").as_str())
+                        .ok_or_else(|| format!("face model has no {n}_{s} output"))?
                         .try_extract_tensor::<f32>()
                         .map_err(|e| e.to_string())?
                         .1
                         .to_vec())
                 };
                 let (cls, obj, bb, kps) = (get("cls")?, get("obj")?, get("bbox")?, get("kps")?);
+                let n = cls.len();
+                if obj.len() < n || bb.len() < 4 * n || kps.len() < 10 * n {
+                    return Err(format!("face model output at stride {s} is too short"));
+                }
                 let cols = 640 / s;
                 for i in 0..cls.len() {
                     let score = (cls[i].clamp(0.0, 1.0) * obj[i].clamp(0.0, 1.0)).sqrt();
@@ -213,6 +227,8 @@ mod detect {
 
         /// Eye aspect ratio for one face, from Face Mesh on a square crop (1.5× the face box).
         /// None when the mesh doesn't see a face there.
+        // proven: t has 256 * 256 * 3 values and the indices (y, x < 256, c < 3) stay inside it.
+        #[allow(clippy::indexing_slicing)]
         pub fn ear(&mut self, img: &image::RgbImage, f: &Face) -> Result<Option<f32>, String> {
             let (iw, ih) = (img.width() as f32, img.height() as f32);
             let (cx, cy) = (
@@ -241,18 +257,30 @@ mod detect {
                 .mesh
                 .run(ort::inputs!["input_12" => input])
                 .map_err(|e| e.to_string())?;
-            let presence = out["Identity_1"]
+            let presence = *out
+                .get("Identity_1")
+                .ok_or("face mesh has no Identity_1 output")?
                 .try_extract_tensor::<f32>()
                 .map_err(|e| e.to_string())?
-                .1[0];
+                .1
+                .first()
+                .ok_or("face mesh presence output is empty")?;
             if 1.0 / (1.0 + (-presence).exp()) < 0.5 {
                 return Ok(None);
             }
-            let lm = out["Identity"]
+            let lm = out
+                .get("Identity")
+                .ok_or("face mesh has no Identity output")?
                 .try_extract_tensor::<f32>()
                 .map_err(|e| e.to_string())?
                 .1
                 .to_vec();
+            if lm.len() < 478 * 3 {
+                return Err(format!(
+                    "face mesh gave {} landmarks, expected 478",
+                    lm.len() / 3
+                ));
+            }
             Ok(Some(eye_aspect_ratio(&lm)))
         }
 
@@ -262,6 +290,10 @@ mod detect {
         }
 
         /// YOLOX detections limited to `classes` (COCO id, name).
+        // proven: o has at least 85 * ROWS values (checked below), so each row slice
+        // o[row * 85..row * 85 + 85] is in range; class ids are below 80 (checked below), so the
+        // d[5 + id] reads stay inside the 85-value row.
+        #[allow(clippy::indexing_slicing)]
         pub fn coco(
             &mut self,
             img: &image::RgbImage,
@@ -276,11 +308,23 @@ mod detect {
             let out = sess
                 .run(ort::inputs!["images" => input])
                 .map_err(|e| e.to_string())?;
-            let o = out["output"]
+            let o = out
+                .get("output")
+                .ok_or("animal model has no output")?
                 .try_extract_tensor::<f32>()
                 .map_err(|e| e.to_string())?
                 .1
                 .to_vec();
+            // 80² + 40² + 20² grid cells, 85 values each (strides 8, 16, 32 on a 640² input).
+            if o.len() < 85 * (80 * 80 + 40 * 40 + 20 * 20) {
+                return Err(format!(
+                    "animal model output has {} values, too few",
+                    o.len()
+                ));
+            }
+            if classes.iter().any(|c| c.0 >= 80) {
+                return Err("COCO class ids are below 80".into());
+            }
             let (iw, ih) = (img.width() as f32, img.height() as f32);
             let mut dets = Vec::new();
             let mut row = 0usize;
@@ -322,6 +366,7 @@ mod detect {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
 
@@ -361,6 +406,7 @@ mod tests {
 #[cfg(feature = "clip")]
 #[test]
 #[ignore]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 fn real_faces() {
     let mut d = Detectors::load().unwrap();
     for p in std::env::var("RAWFLOW_PREVIEWS")

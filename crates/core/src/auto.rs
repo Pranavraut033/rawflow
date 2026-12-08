@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! `look auto`: pick a preset per photo from EXIF facts + CLIP scene, with a human reason
 //! (SPEC §3 "Dynamic apply" levels 1–2; P3). Rules are data in `presets/rules.json`.
+#![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use crate::edit::{EditDoc, EditError, Loaded};
+use crate::library::{Library, Origin, StateDoc};
 use crate::look::{AutoWb, NormalizeEdit};
+use crate::render::Look;
 use rawler::decoders::RawDecodeParams;
 use rawler::rawsource::RawSource;
 use serde::{Deserialize, Serialize};
@@ -131,18 +135,27 @@ fn one() -> f64 {
 
 impl Rules {
     pub fn load() -> Result<Self, String> {
+        Self::load_with(&crate::presets::load_all())
+    }
+
+    /// `load` against a preset set the caller already holds (once per run, not once per photo).
+    pub fn load_with(presets: &BTreeMap<String, Look>) -> Result<Self, String> {
         let p = crate::presets::presets_dir().join("rules.json");
         let r: Rules = serde_json::from_str(
             &std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?,
         )
         .map_err(|e| format!("{}: {e}", p.display()))?;
-        r.check()?;
+        r.check_with(presets)?;
         Ok(r)
     }
 
     /// Structural checks (presets exist, fallback present, ranges).
     pub fn check(&self) -> Result<(), String> {
-        let presets = crate::presets::load_all();
+        self.check_with(&crate::presets::load_all())
+    }
+
+    /// `check` against a preset set the caller already holds.
+    pub fn check_with(&self, presets: &BTreeMap<String, Look>) -> Result<(), String> {
         let mut errs = Vec::new();
         if self.schema != 1 {
             errs.push("schema must be 1".to_string());
@@ -195,6 +208,275 @@ impl Cond {
     }
 }
 
+/// The preset set, loaded once for a whole `look auto` run: the rules check, the display names
+/// `decide` needs and the stored `id@version` key of a chosen preset all read from it.
+pub struct Catalog {
+    looks: BTreeMap<String, Look>,
+    names: BTreeMap<String, String>,
+}
+
+impl Catalog {
+    pub fn load() -> Self {
+        let looks = crate::presets::load_all();
+        let names = looks
+            .iter()
+            .map(|(k, l)| (k.clone(), l.preset.name.clone()))
+            .collect();
+        Self { looks, names }
+    }
+
+    pub fn rules(&self) -> Result<Rules, String> {
+        Rules::load_with(&self.looks)
+    }
+
+    /// Preset id → display name.
+    pub fn names(&self) -> &BTreeMap<String, String> {
+        &self.names
+    }
+
+    /// The `id@version` key `presets::find(id)` would give; accepts `id` or a stored key.
+    pub fn key(&self, id: &str) -> Result<String, String> {
+        crate::presets::find_in(&self.looks, id).map(|l| l.preset.key())
+    }
+}
+
+/// The models of a `look auto` run, loaded once (none without the `clip` feature or `no_clip`).
+pub struct Models {
+    #[cfg(feature = "clip")]
+    scene: Option<crate::scene::SceneModel>,
+    #[cfg(feature = "clip")]
+    subject: Option<crate::subject::SubjectModel>,
+}
+
+impl Models {
+    pub fn load(no_clip: bool) -> Result<Self, String> {
+        #[cfg(feature = "clip")]
+        {
+            let scene = if no_clip || !crate::scene::model_present() {
+                None
+            } else {
+                Some(crate::scene::SceneModel::load()?)
+            };
+            let subject = if no_clip || !crate::subject::model_present() {
+                None
+            } else {
+                Some(crate::subject::SubjectModel::load()?)
+            };
+            Ok(Self { scene, subject })
+        }
+        #[cfg(not(feature = "clip"))]
+        {
+            let _ = no_clip;
+            Ok(Self {})
+        }
+    }
+
+    /// Whether scene detection is on for this run.
+    pub fn scene_on(&self) -> bool {
+        #[cfg(feature = "clip")]
+        {
+            self.scene.is_some()
+        }
+        #[cfg(not(feature = "clip"))]
+        {
+            false
+        }
+    }
+
+    #[cfg(feature = "clip")]
+    fn scene_scores(
+        &mut self,
+        preview: Option<&image::DynamicImage>,
+    ) -> Result<Option<BTreeMap<String, f32>>, String> {
+        match (self.scene.as_mut(), preview) {
+            (Some(m), Some(img)) => Ok(Some(m.scores(img)?)),
+            _ => Ok(None),
+        }
+    }
+
+    #[cfg(not(feature = "clip"))]
+    fn scene_scores(
+        &mut self,
+        _: Option<&image::DynamicImage>,
+    ) -> Result<Option<BTreeMap<String, f32>>, String> {
+        Ok(None)
+    }
+
+    /// Subject lift estimate from the embedded preview (sRGB): mask + linearised luminance on 320².
+    #[cfg(feature = "clip")]
+    fn subject_ev(&mut self, preview: Option<&image::DynamicImage>) -> Result<Option<f32>, String> {
+        use crate::subject::{lift_ev, stats, SIZE};
+        let (Some(m), Some(img)) = (self.subject.as_mut(), preview) else {
+            return Ok(None);
+        };
+        let rgb = img.to_rgb8();
+        let small = image::imageops::resize(
+            &rgb,
+            SIZE as u32,
+            SIZE as u32,
+            image::imageops::FilterType::Triangle,
+        );
+        let lin = |c: u8| {
+            let c = c as f32 / 255.0;
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        let lum: Vec<f32> = small
+            .pixels()
+            .map(|p| 0.2126 * lin(p.0[0]) + 0.7152 * lin(p.0[1]) + 0.0722 * lin(p.0[2]))
+            .collect();
+        let mask = m.mask(&rgb)?;
+        Ok(Some(stats(&mask, &lum).map_or(0.0, |s| lift_ev(&s))))
+    }
+
+    #[cfg(not(feature = "clip"))]
+    fn subject_ev(&mut self, _: Option<&image::DynamicImage>) -> Result<Option<f32>, String> {
+        Ok(None)
+    }
+}
+
+/// What `apply` decided for one photo (the fields `look auto --json` prints per photo).
+#[derive(Debug, Clone, Serialize)]
+pub struct Decided {
+    pub preset: String,
+    pub strength: f64,
+    pub scene: String,
+    pub scene_p: Option<f32>,
+    pub top: Vec<(String, f32)>,
+    pub facts: Facts,
+    pub reason: String,
+}
+
+/// Decide the look of one photo and store it (`origin = auto`: `look_source`, `reason`, preset,
+/// strength, normalize). `Ok(None)` = skipped because the look was chosen by hand and `force` is
+/// off. The photo counts as decided only when the library write succeeded.
+pub fn apply(
+    lib: &Library,
+    hash: &str,
+    catalog: &Catalog,
+    rules: &Rules,
+    models: &mut Models,
+    force: bool,
+) -> Result<Option<Decided>, String> {
+    let st = lib.state(hash).map_err(|e| e.to_string())?;
+    if st.look_source == "manual" && !force {
+        return Ok(None);
+    }
+    let file = st
+        .paths
+        .iter()
+        .find(|p| p.exists())
+        .ok_or("the original is not on disk")?;
+    let (facts, preview) = read_facts(file)?;
+    let scores = models.scene_scores(preview.as_ref())?;
+    #[cfg_attr(not(feature = "clip"), allow(unused_mut))]
+    let mut d = decide(rules, &facts, scores.as_ref(), &catalog.names);
+    #[cfg_attr(not(feature = "clip"), allow(unused_mut))]
+    let mut norm = d.normalize.clone();
+    if d.wants_subject {
+        if let Some(ev) = models.subject_ev(preview.as_ref())? {
+            if ev > 0.05 {
+                norm.subject_lift = Some((ev as f64 * 10.0).round() / 10.0);
+                let note = format!(", people in shadow lifted ~+{ev:.1} EV");
+                d.reason = match d.reason.find(" · ") {
+                    Some(k) => format!(
+                        "{}{note}{}",
+                        d.reason.get(..k).unwrap_or_default(),
+                        d.reason.get(k..).unwrap_or_default()
+                    ),
+                    None => d.reason + &note,
+                };
+            }
+        }
+    }
+    // The strength and normalize of a v1 document, taken through the v1 → v2 path of `parse`.
+    let v1 = crate::look::EditDoc {
+        strength: Some(d.strength),
+        normalize: Some(norm),
+        ..Default::default()
+    };
+    let chosen = match EditDoc::parse(&v1.to_json()).map_err(|e| e.to_string())? {
+        Loaded::Current(c) => c,
+        Loaded::Newer { .. } => return Err("edit is from a newer rawflow".into()),
+    };
+    let mut doc = match st.document {
+        StateDoc::Current(c) => c,
+        StateDoc::Newer { v, .. } => return Err(EditError::DocNewer { v }.to_string()),
+        StateDoc::Unreadable { .. } => return Err(EditError::DocParse.to_string()),
+    };
+    doc.strength = chosen.strength;
+    doc.normalize = chosen.normalize;
+    doc.preset = Some(catalog.key(&d.preset)?);
+    lib.commit(hash, &doc, Origin::Auto, Some(&d.reason))
+        .map_err(|e| e.to_string())?;
+    let mut top: Vec<(String, f32)> = scores.unwrap_or_default().into_iter().collect();
+    top.sort_by(|a, b| b.1.total_cmp(&a.1));
+    top.truncate(3);
+    Ok(Some(Decided {
+        preset: d.preset,
+        strength: d.strength,
+        scene: d.scene,
+        scene_p: d.scene_p,
+        top,
+        facts,
+        reason: d.reason,
+    }))
+}
+
+/// `look set`: the preset (and, when given, the strength 0 to 1.5) of every photo, stored with
+/// `origin = preset` so `look_source` is `manual`. Everything is checked before the first write.
+/// Returns the stored `id@version` key.
+pub fn set_looks(
+    lib: &Library,
+    catalog: &Catalog,
+    hashes: &[String],
+    preset: &str,
+    strength: Option<f64>,
+) -> Result<String, EditError> {
+    let key = catalog.key(preset).map_err(|_| EditError::PresetMissing {
+        r#ref: preset.to_string(),
+    })?;
+    if strength.is_some_and(|s| !(0.0..=1.5).contains(&s)) {
+        return Err(EditError::Arg {
+            name: "strength".into(),
+            why: "must be between 0 and 1.5".into(),
+        });
+    }
+    let id = key.split('@').next().unwrap_or(&key);
+    let name = catalog.names.get(id).map_or(id, String::as_str);
+    let reason = format!("{name} — chosen by you");
+    let mut docs = Vec::new();
+    for h in hashes {
+        let doc = match lib.state(h)?.document {
+            StateDoc::Current(c) => c,
+            StateDoc::Newer { v, .. } => return Err(EditError::DocNewer { v }),
+            StateDoc::Unreadable { .. } => return Err(EditError::DocParse),
+        };
+        docs.push(doc);
+    }
+    for (h, mut doc) in hashes.iter().zip(docs) {
+        doc.preset = Some(key.clone());
+        if strength.is_some() {
+            doc.strength = strength;
+        }
+        lib.commit(h, &doc, Origin::Preset, Some(&reason))?;
+    }
+    Ok(key)
+}
+
+/// Photos per chosen preset and per scene, for the summary of a run.
+pub fn tally(decided: &[Decided]) -> (BTreeMap<String, u32>, BTreeMap<String, u32>) {
+    let (mut by_preset, mut by_scene) = (BTreeMap::new(), BTreeMap::new());
+    for d in decided {
+        *by_preset.entry(d.preset.clone()).or_default() += 1;
+        *by_scene.entry(d.scene.clone()).or_default() += 1;
+    }
+    (by_preset, by_scene)
+}
+
 /// The chosen look for one photo.
 #[derive(Debug, Clone, Serialize)]
 pub struct Decision {
@@ -219,11 +501,22 @@ pub fn decide(
     let picked =
         scores.and_then(|s| crate::scene::pick(s, rules.scene_min_p, rules.scene_min_margin));
     let scene = picked.as_ref().map_or("none".to_string(), |p| p.0.clone());
+    // `check` guarantees a last rule that matches everything; this stands in for it only when
+    // `rules` was built by hand with none.
+    let none = Rule {
+        cond: Cond::default(),
+        preset: "true-natural".to_string(),
+        strength: 1.0,
+        exposure_target_ev: 0.0,
+        auto_wb: None,
+        why: "{scene}".to_string(),
+    };
     let rule = rules
         .rules
         .iter()
         .find(|r| r.cond.matches(facts, &scene))
-        .unwrap_or_else(|| rules.rules.last().expect("checked"));
+        .or_else(|| rules.rules.last())
+        .unwrap_or(&none);
     let mut strength = rule.strength;
     let mut target = rule.exposure_target_ev;
     let mut wb = rule.auto_wb;
@@ -291,6 +584,7 @@ pub fn decide(
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
 
@@ -361,5 +655,56 @@ mod tests {
     #[test]
     fn bundled_rules_are_valid() {
         Rules::load().unwrap();
+    }
+
+    /// Two photos decided with the bundled rules: the reasons are pinned, and the preset set
+    /// loaded once (`Catalog`) gives the same rules, names and keys as loading it per photo.
+    #[test]
+    fn two_photos_keep_their_reasons_with_one_preset_load() {
+        let day = Facts {
+            iso: Some(100),
+            shutter_s: Some(0.004),
+            aperture: Some(5.6),
+            focal_mm: Some(35.0),
+            hour: Some(12),
+            ..Default::default()
+        };
+        let night = Facts {
+            iso: Some(6400),
+            shutter_s: Some(0.1),
+            focal_mm: Some(24.0),
+            hour: Some(21),
+            ..Default::default()
+        };
+        let per_photo = |f: &Facts| {
+            let names: BTreeMap<String, String> = crate::presets::load_all()
+                .into_iter()
+                .map(|(k, l)| (k, l.preset.name))
+                .collect();
+            let d = decide(&Rules::load().unwrap(), f, None, &names);
+            let key = crate::presets::find(&d.preset).unwrap().preset.key();
+            (d.reason, key)
+        };
+        let cat = Catalog::load();
+        let (rules, names) = (cat.rules().unwrap(), cat.names());
+        let once = |f: &Facts| {
+            let d = decide(&rules, f, None, names);
+            let key = cat.key(&d.preset).unwrap();
+            (d.reason, key)
+        };
+        let want = [
+            (
+                "True Natural 100% — no clear scene, scene detection off (rules only) · 35 mm, ISO 100",
+                "true-natural@1.0.0",
+            ),
+            (
+                "Night City 64% — long exposure at high ISO (likely night), softer look at high ISO, scene detection off (rules only) · 24 mm, ISO 6400",
+                "night-city@1.0.0",
+            ),
+        ];
+        for (f, (reason, key)) in [&day, &night].into_iter().zip(want) {
+            assert_eq!(per_photo(f), (reason.to_string(), key.to_string()));
+            assert_eq!(once(f), per_photo(f));
+        }
     }
 }

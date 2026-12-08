@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Cull suggestions (SPEC §3e): sharpness where it matters, judged within the burst.
 //! Suggestions only; the human flag (`cull set`) is never changed here.
+#![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use rawler::decoders::RawDecodeParams;
 use rawler::imgop::develop::{Intermediate, ProcessingStep, RawDevelop};
@@ -17,6 +18,8 @@ pub struct Grey {
 }
 
 impl Grey {
+    // proven: callers keep x < w and y < h, and px holds w * h samples (read_raw builds it so).
+    #[allow(clippy::indexing_slicing)]
     pub fn at(&self, x: usize, y: usize) -> f32 {
         self.px[y * self.w + x]
     }
@@ -54,12 +57,17 @@ pub fn read_raw(arw: &Path) -> Result<RawFacts, String> {
     let (mw, mh) = (m.width, m.height);
     let (w, h) = (mw / 2, mh / 2);
     let mut px = vec![0f32; w * h];
-    for y in 0..h {
-        for x in 0..w {
-            let i = 2 * y * mw + 2 * x;
-            let s = m.data[i] + m.data[i + 1] + m.data[i + mw] + m.data[i + mw + 1];
-            px[y * w + x] = (s * 0.25).max(0.0).sqrt();
-        }
+    let sample = |i: usize| {
+        m.data
+            .get(i)
+            .copied()
+            .ok_or_else(|| "raw image is shorter than its size".to_string())
+    };
+    for (k, out) in px.iter_mut().enumerate() {
+        let (y, x) = (k / w, k % w);
+        let i = 2 * y * mw + 2 * x;
+        let s = sample(i)? + sample(i + 1)? + sample(i + mw)? + sample(i + mw + 1)?;
+        *out = (s * 0.25).max(0.0).sqrt();
     }
     let grey = upright(Grey { w, h, px }, orientation);
     let focus = focus_raw.and_then(|[fw, fh, fx, fy]| {
@@ -90,6 +98,9 @@ pub fn rotate_norm(u: f32, v: f32, orientation: u16) -> (f32, f32) {
     }
 }
 
+// proven: read_raw builds g.px as w * h samples; source and destination indices stay below w * h
+// (the 6/8 maps send x < w to y < w and y < h to x < h).
+#[allow(clippy::indexing_slicing)]
 fn upright(g: Grey, orientation: u16) -> Grey {
     let (w, h) = (g.w, g.h);
     match orientation {
@@ -158,6 +169,9 @@ pub fn focus_location(b: &[u8]) -> Option<[u32; 4]> {
 /// edges, peak fine-scale gradient ÷ gradient after a 5×5 box blur. A crisp step gives ≈2.5, a soft
 /// edge → 1. Content-independent, unlike raw high-frequency energy, which ranked smooth sharp
 /// skin below noisy dark foliage on the owner's shoot. None if the region is small or edgeless.
+// proven: ax >= 3 and bx + 3 < w (likewise y), so every sat/fg index is inside its (rw+1)*(rh+1) or
+// fw*fh buffer; edges has at least 12 * 12 entries, so k >= 1 and top, r and r[len/2] are in range.
+#[allow(clippy::indexing_slicing)]
 pub fn sharpness(g: &Grey, x0: f32, y0: f32, x1: f32, y1: f32) -> Option<f32> {
     let cx = |v: f32| (v.clamp(0.0, 1.0) * (g.w - 1) as f32) as usize;
     let cy = |v: f32| (v.clamp(0.0, 1.0) * (g.h - 1) as f32) as usize;
@@ -236,7 +250,7 @@ pub fn global_sharpness(g: &Grey) -> Option<f32> {
         return None;
     }
     v.sort_unstable_by(f32::total_cmp);
-    Some(v[(v.len() * 9 / 10).min(v.len() - 1)])
+    v.get((v.len() * 9 / 10).min(v.len() - 1)).copied()
 }
 
 // ---------- bursts ----------
@@ -276,10 +290,9 @@ pub fn bursts(
 ) -> Vec<usize> {
     let mut out = Vec::with_capacity(frames.len());
     let mut b = 0;
-    for i in 0..frames.len() {
-        if i > 0 {
-            let (t0, a) = frames[i - 1];
-            let (t1, c) = frames[i];
+    let mut prev: Option<(Option<i64>, Option<&[f32]>)> = None;
+    for &(t1, c) in frames {
+        if let Some((t0, a)) = prev {
             let same = matches!((t0, t1), (Some(x), Some(y)) if (y - x).abs() <= max_gap_s)
                 && matches!((a, c), (Some(a), Some(c)) if thumb_corr(a, c) >= min_corr);
             if !same {
@@ -287,6 +300,7 @@ pub fn bursts(
             }
         }
         out.push(b);
+        prev = Some((t1, c));
     }
     out
 }
@@ -477,6 +491,8 @@ pub fn mark_soft_faces(faces: &mut [FaceNote], t: &Tuning) {
 }
 
 /// Group into bursts and turn measurements into suggestions (input in shooting order).
+// proven: `burst` has one entry per frame (bursts() returns frames.len() values) and i < j <= ms.len().
+#[allow(clippy::indexing_slicing)]
 pub fn decide(ms: &[Measure], t: &Tuning) -> Vec<Suggestion> {
     let frames: Vec<_> = ms.iter().map(|m| (m.time, m.thumb.as_deref())).collect();
     let burst = bursts(&frames, t.burst_gap_s, t.burst_corr);
@@ -579,6 +595,7 @@ pub fn decide(ms: &[Measure], t: &Tuning) -> Vec<Suggestion> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
 
@@ -737,6 +754,7 @@ mod tests {
 /// `RAWFLOW_SAMPLE=/path/DSC01406.ARW cargo test -p rawflow-core --release real_arw -- --ignored --nocapture`
 #[test]
 #[ignore]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 fn real_arw() {
     let p = std::env::var("RAWFLOW_SAMPLE").unwrap();
     let t = std::time::Instant::now();
@@ -757,6 +775,7 @@ fn real_arw() {
 /// `RAWFLOW_SAMPLES="a.ARW b.ARW" RAWFLOW_OUT=dir cargo test -p rawflow-core --release dump_focus_crops -- --ignored`
 #[test]
 #[ignore]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 fn dump_focus_crops() {
     let out = std::env::var("RAWFLOW_OUT").unwrap();
     for p in std::env::var("RAWFLOW_SAMPLES").unwrap().split_whitespace() {

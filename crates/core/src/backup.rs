@@ -7,8 +7,11 @@
 //! `rclone check` against a crypt remote prints "N hashes could not be checked", calls the files
 //! matching and exits 0. So: remotes without a hash get `cryptcheck`, and any "could not be
 //! checked" count fails the whole batch.
+#![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use crate::edit::EditError;
 use crate::index::Index;
+use crate::library::{Flag, Library};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -45,10 +48,39 @@ pub struct CardFile {
     pub reject: bool,
 }
 
+/// The library, only when one exists (reading must not create it).
+fn existing_library() -> Result<Option<Library>, Error> {
+    existing_library_in(&crate::shoot::data_dir())
+}
+
+fn existing_library_in(data_dir: &Path) -> Result<Option<Library>, Error> {
+    if !data_dir.join("library/library.db").exists() {
+        return Ok(None);
+    }
+    Ok(Some(Library::open(&data_dir.join("library"))?))
+}
+
+/// S01-A37: a photo the library knows is a reject when the library says so (the v1 `cull`
+/// column is ignored); one it does not know (or no library at all) keeps the v1 `cull`.
+fn is_reject(lib: Option<&Library>, blake3: &str, cull: &str) -> Result<bool, Error> {
+    let Some(lib) = lib else {
+        return Ok(cull == "reject");
+    };
+    match lib.state(blake3) {
+        Ok(s) => Ok(s.flag == Flag::Reject),
+        Err(EditError::PhotoUnknown { .. }) => Ok(cull == "reject"),
+        Err(e) => Err(e.into()),
+    }
+}
+
 pub fn card_files(ix: &Index) -> Result<Vec<CardFile>, Error> {
+    card_files_with(ix, existing_library()?.as_ref())
+}
+
+fn card_files_with(ix: &Index, lib: Option<&Library>) -> Result<Vec<CardFile>, Error> {
     let mut out = Vec::new();
     for p in ix.all()? {
-        let reject = p.cull == "reject";
+        let reject = is_reject(lib, &p.blake3, &p.cull)?;
         let name = |s: &str| {
             Path::new(s)
                 .file_name()
@@ -127,8 +159,8 @@ pub fn remote_hashes(remote: &str) -> Result<Vec<String>, Error> {
         .into());
     }
     let v: serde_json::Value = serde_json::from_slice(&o.stdout)?;
-    Ok(v["Hashes"]
-        .as_array()
+    Ok(v.get("Hashes")
+        .and_then(|h| h.as_array())
         .map(|a| {
             a.iter()
                 .filter_map(|h| h.as_str().map(String::from))
@@ -151,7 +183,7 @@ pub fn unchecked_hashes(stderr: &str) -> u64 {
         .lines()
         .filter_map(|l| {
             let i = l.find(" hashes could not be checked")?;
-            l[..i]
+            l.get(..i)?
                 .rsplit(|c: char| !c.is_ascii_digit())
                 .next()?
                 .parse::<u64>()
@@ -298,7 +330,13 @@ pub fn backup_rclone(ix: &Index, shoot: &str, remote: &str, o: &Opts) -> Result<
         };
         let names: Vec<String> = fs
             .iter()
-            .map(|f| f.local.file_name().unwrap().to_string_lossy().into_owned())
+            .map(|f| {
+                f.local
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned()
+            })
             .collect();
         let list = tempfile_in_data("copy")?.with_extension("list");
         std::fs::write(&list, names.join("\n") + "\n")?;
@@ -384,7 +422,9 @@ pub fn backup_local(ix: &Index, shoot: &str, dir: &Path, o: &Opts) -> Result<Rep
         if dst.exists() && have(&dst).as_deref() == Some(want.as_str()) {
             rep.already_verified += 1;
         } else {
-            std::fs::create_dir_all(dst.parent().unwrap())?;
+            if let Some(parent) = dst.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
             let tmp = dst.with_extension("part");
             std::fs::copy(&f.local, &tmp)?;
             if have(&tmp).as_deref() != Some(want.as_str()) {
@@ -410,8 +450,65 @@ pub fn backup_local(ix: &Index, shoot: &str, dir: &Path, o: &Opts) -> Result<Rep
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
+
+    fn rejects(files: &[CardFile]) -> Vec<(String, bool)> {
+        files
+            .iter()
+            .map(|f| (f.photo.clone().unwrap_or_default(), f.reject))
+            .collect()
+    }
+
+    #[test]
+    fn reject_flag_reads_the_library_and_falls_back_to_v1_cull() {
+        let root = std::env::temp_dir().join(format!("rawflow-backup-unit-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("photos")).unwrap();
+        // no library file: none is opened, none is created
+        assert!(existing_library_in(&root).unwrap().is_none());
+        assert!(!root.join("library").exists());
+        let ix = Index::open_in_memory().unwrap();
+        let add = |id: &str, hash: &str, cull: &str| {
+            ix.add_photo(id, &format!("/card/{id}.ARW"), "/cache/x.ARW", 1, hash)
+                .unwrap();
+            ix.set_cull(id, cull).unwrap();
+        };
+        add("U1", &"a".repeat(64), "reject");
+        assert_eq!(
+            rejects(&card_files_with(&ix, None).unwrap()),
+            [("U1".to_string(), true)]
+        );
+        // a library that does not know the photo: the v1 `cull` still decides
+        let lib = Library::open_in(&root.join("library"), &root.join("cache")).unwrap();
+        assert!(existing_library_in(&root).unwrap().is_some());
+        assert_eq!(
+            rejects(&card_files_with(&ix, Some(&lib)).unwrap()),
+            [("U1".to_string(), true)]
+        );
+        // photos the library knows: its flag wins over `cull`, both ways
+        let hashed = |name: &str, seed: u8| {
+            let p = root.join("photos").join(name);
+            std::fs::write(&p, [seed; 64]).unwrap();
+            lib.add_folder(&root.join("photos")).ok();
+            lib.ensure_hashed(&p).unwrap()
+        };
+        let (h2, h3) = (hashed("U2.ARW", 2), hashed("U3.ARW", 3));
+        add("U2", &h2, "");
+        add("U3", &h3, "reject");
+        lib.set_flag(&h2, Flag::Reject).unwrap();
+        lib.set_flag(&h3, Flag::None).unwrap();
+        let mut got = rejects(&card_files_with(&ix, Some(&lib)).unwrap());
+        got.sort();
+        assert_eq!(
+            got,
+            [
+                ("U1".to_string(), true),
+                ("U2".to_string(), true),
+                ("U3".to_string(), false)
+            ]
+        );
+    }
 
     #[test]
     fn parses_unchecked_hashes_and_joins() {

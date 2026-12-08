@@ -1,23 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Export (S08 §3.1–3.4), Phase 1 subset: JPEG only, `plan` then a serial `run`.
+//! Export (S08): `plan` writes nothing, `run` renders `jobs` photos at once to JPEG, 16-bit TIFF or 16-bit
+//! PNG with the CPU pipeline (S02), and never replaces a file it did not write.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
-// ponytail: Phase 1 slice. Not built yet: `Tiff16`/`Png16`, `enlarge`, `E_EXPORT_WOULD_OVERWRITE` (an original
-// in `dest` is a foreign file and gets `-2`), the `.rawflow-export.lock` (`E_EXPORT_BUSY`), per-destination
-// pending beyond "reuse this photo's done path", parallel `jobs`. A changed edit is rendered and recorded as
-// it is now (not `E_EXPORT_PLAN`); `E_EXPORT_PLAN` is for an item that does not match the library or `dest`.
 
-use crate::edit::{self, EditError};
+use crate::edit::{self, EditDoc, EditError};
 use crate::failpoint;
+use crate::geometry;
 use crate::library::{
-    iso_utc, kind_of, ExportMeta, ExportRow, ExportRowState, ExportState, FileKind, ItemKey,
-    Library, Progress, StateDoc,
+    iso_utc, kind_of, ExportMeta, ExportRow, ExportRowState, FileKind, ItemKey, Library, Meta,
+    Progress, StateDoc,
 };
-use crate::render::{self, RenderError};
-use crate::shoot;
+use crate::render::{self, Frame32, Look, RenderError};
+use crate::{exif, shoot};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::mpsc;
+
+/// The sRGB profile every export embeds (S08 §2 item 2; CC0, see `assets/README.md`).
+const SRGB_ICC: &[u8] = include_bytes!("../assets/sRGB-v2-magic.icc");
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -91,7 +94,7 @@ pub enum Resize {
     LongEdge(u32),
 }
 
-/// S12 owns the rules; Phase 1 accepts only `None`.
+/// S12 owns the rules; until Phase 7 only `None` is accepted.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum Enlarge {
@@ -131,6 +134,12 @@ pub struct ExportSettings {
     pub jobs: u8,
 }
 
+/// `min(4, max(1, cores / 2))` (S08 §2 item 18).
+#[doc(hidden)]
+pub fn default_jobs(cores: usize) -> u8 {
+    (cores / 2).clamp(1, 4) as u8
+}
+
 impl Default for ExportSettings {
     fn default() -> Self {
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
@@ -143,7 +152,7 @@ impl Default for ExportSettings {
             name: "{name}".to_string(),
             metadata: MetadataMode::All,
             scope: Scope::Pending,
-            jobs: (cores / 2).clamp(1, 4) as u8,
+            jobs: default_jobs(cores),
         }
     }
 }
@@ -265,9 +274,7 @@ fn validate_settings(s: &ExportSettings) -> Result<(), ExportError> {
     if !(1..=8).contains(&s.jobs) {
         return Err(setting("jobs", "must be 1 to 8"));
     }
-    if s.format != ExportFormat::Jpeg {
-        return Err(setting("format", "only jpeg can be exported yet"));
-    }
+    // S12 owns `enlarge` (Phase 7).
     if s.enlarge != Enlarge::None {
         return Err(setting("enlarge", "not available yet"));
     }
@@ -339,44 +346,98 @@ fn lower_file_name(p: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// A file this photo exported before and nobody changed since: its row's `file_hash` equals the file's.
-/// A `writing` row counts too, for a crashed run that the next `run` will repair: its target is ours when it
-/// holds the new file (renamed, not yet `done`) or the previous file recorded in the row's `tmp` (`prev=`).
-fn is_ours(path: &Path, hash: &str, rows: &[ExportRow]) -> bool {
-    if !path.is_file() {
-        return false;
+/// The canonicalised folder, or the folder as given when it cannot be resolved.
+fn canon_dir(dir: &Path) -> PathBuf {
+    std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf())
+}
+
+/// Every `paths` row of the library by lower-cased file name: the originals an export target could replace.
+struct Originals(HashMap<String, Vec<PathBuf>>);
+
+impl Originals {
+    fn load(lib: &Library) -> Result<Self, EditError> {
+        let mut m: HashMap<String, Vec<PathBuf>> = HashMap::new();
+        for p in lib.all_paths()? {
+            m.entry(lower_file_name(&p)).or_default().push(p);
+        }
+        Ok(Self(m))
     }
-    let Ok(now) = shoot::hash_file(path) else {
-        return false;
-    };
-    rows.iter().any(|r| {
-        r.hash == hash
-            && r.path == path
-            && !r.meta.file_hash.is_empty()
-            && match r.meta.state {
-                ExportRowState::Done => r.meta.file_hash == now,
-                ExportRowState::Writing => {
-                    r.meta.file_hash == now
-                        || r.meta
-                            .tmp
-                            .as_deref()
-                            .and_then(|t| split_tmp(t).1)
-                            .is_some_and(|p| p == now)
-                }
-            }
+
+    /// Is `<dest>/<file>` the canonical path of a known original?
+    fn has(&self, dest_canon: &Path, file: &str) -> bool {
+        self.0
+            .get(&file.to_lowercase())
+            .is_some_and(|named| names_target(named, dest_canon, file))
+    }
+}
+
+/// Does one of `named` (paths with the file name of `file`) canonicalise to `<dest_canon>/<file>`? The
+/// canonicalised folder plus the file name, lower-cased, on both sides (S08 §2 item 6).
+fn names_target(named: &[PathBuf], dest_canon: &Path, file: &str) -> bool {
+    let key = |dir: &Path, name: &str| dir.join(name).to_string_lossy().to_lowercase();
+    let want = key(dest_canon, file);
+    named.iter().any(|p| {
+        let name = p.file_name().map(|n| n.to_string_lossy().into_owned());
+        let dir = p.parent().map(canon_dir);
+        matches!((dir, name), (Some(d), Some(n)) if key(&d, &n) == want)
     })
 }
 
-/// First free `<base>.<ext>`, `<base>-2.<ext>`, …; names compare lower-cased. Our own unchanged file is reused.
+/// `names_target` against a fresh query of the library for that one name (`run`: an original may have been
+/// added since the plan).
+fn original_named(lib: &Library, dest_canon: &Path, file: &str) -> Result<bool, EditError> {
+    Ok(names_target(&lib.paths_named(file)?, dest_canon, file))
+}
+
+/// A file this photo exported before and nobody changed since (`rows` are the photo's). `plan` looks at the
+/// size and the modification time only (`full` false: no file is read); `run` compares the BLAKE3 of the file
+/// with the row's `file_hash`. A `writing` row counts too, for a crashed run that the next `run` will repair:
+/// its target is ours when it holds the new file (renamed, not yet `done`) or the previous file recorded in
+/// the row's `tmp` (`prev=`); that rare case is always hashed.
+fn is_ours(path: &Path, rows: &[ExportRow], full: bool) -> bool {
+    let Ok(m) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !m.is_file() {
+        return false;
+    }
+    let mine = |r: &&ExportRow| r.path == path && !r.meta.file_hash.is_empty();
+    let hash = std::cell::OnceCell::new();
+    let now = || hash.get_or_init(|| shoot::hash_file(path).ok()).clone();
+    rows.iter().filter(mine).any(|r| match r.meta.state {
+        ExportRowState::Done if !full => {
+            let modified = m
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| iso_utc(d.as_secs() as i64));
+            m.len() == r.meta.bytes && modified.is_some_and(|t| t <= r.exported_at)
+        }
+        ExportRowState::Done => now().is_some_and(|h| r.meta.file_hash == h),
+        ExportRowState::Writing => now().is_some_and(|h| {
+            r.meta.file_hash == h
+                || r.meta
+                    .tmp
+                    .as_deref()
+                    .and_then(|t| split_tmp(t).1)
+                    .is_some_and(|p| p == h)
+        }),
+    })
+}
+
+/// First free `<base>.<ext>`, `<base>-2.<ext>`, …; names compare lower-cased. Our own unchanged file is
+/// reused. A candidate that is the path of a known original refuses the photo (`E_EXPORT_WOULD_OVERWRITE`).
+#[allow(clippy::too_many_arguments)] // one plan call site and one run call site
 fn pick_target(
+    is_original: &dyn Fn(&str) -> Result<bool, EditError>,
     dest: &Path,
     base: &str,
     ext: &str,
-    hash: &str,
     rows: &[ExportRow],
+    full: bool,
     existing: &HashSet<String>,
     used: &HashSet<String>,
-) -> (PathBuf, Action) {
+) -> Result<(PathBuf, Action), ExportError> {
     let mut n = 1u32;
     loop {
         let file = if n == 1 {
@@ -387,14 +448,19 @@ fn pick_target(
         let path = dest.join(&file);
         let lname = file.to_lowercase();
         n += 1;
+        if is_original(&file)? {
+            return Err(ExportError::WouldOverwrite {
+                path: path.to_string_lossy().into_owned(),
+            });
+        }
         if used.contains(&lname) {
             continue;
         }
         if !existing.contains(&lname) {
-            return (path, Action::Write);
+            return Ok((path, Action::Write));
         }
-        if is_ours(&path, hash, rows) {
-            return (path, Action::Overwrite);
+        if is_ours(&path, rows, full) {
+            return Ok((path, Action::Overwrite));
         }
     }
 }
@@ -409,17 +475,141 @@ fn is_library_failure(e: &EditError) -> bool {
     matches!(e, EditError::LibraryIo { .. } | EditError::LibraryBusy)
 }
 
+/// The settings that make a `done` row "the same output" (S08 §2 items 8 and 12), the size aside: the edit
+/// hash, `format`, `quality` and `metadata` (both only for JPEG: 16-bit files ignore them), `enlarge`, `format_v`.
+fn same_output(r: &ExportRow, edit_hash: &str, s: &ExportSettings) -> bool {
+    let m = &r.meta;
+    r.edit_hash.as_deref() == Some(edit_hash)
+        && m.state == ExportRowState::Done
+        && m.format == s.format
+        && (s.format != ExportFormat::Jpeg || (m.quality == s.quality && m.metadata == s.metadata))
+        && m.enlarge.is_none()
+        && m.format_v == 1
+        && !m.file_hash.is_empty()
+}
+
+/// Size `Resize::LongEdge(n)` gives a frame of `w`×`h`: the short edge is `round(short × n / long)`, at
+/// least 1; a long edge of `n` or less is unchanged (S08 §2 item 3).
+fn resized(w: usize, h: usize, resize: Resize) -> (usize, usize) {
+    match resize {
+        Resize::LongEdge(n) if w.max(h) > n as usize => {
+            let ratio = (f64::from(n) / w as f64).min(f64::from(n) / h as f64);
+            (
+                ((w as f64 * ratio).round() as usize).max(1),
+                ((h as f64 * ratio).round() as usize).max(1),
+            )
+        }
+        _ => (w, h),
+    }
+}
+
+/// Does the written size of `r` equal what `s` would produce for this photo now? The size of the decoded
+/// original comes from `photo_meta`; for a RAW that is the sensor size, so a RAW matches within 2 % (at least
+/// 64 px). An unknown size matches (nothing to compare).
+fn size_ok(
+    lib: &Library,
+    hash: &str,
+    doc: &EditDoc,
+    s: &ExportSettings,
+    r: &ExportRow,
+    raw: bool,
+) -> bool {
+    let Ok(Some((w, h, orientation))) = lib.photo_size(hash) else {
+        return true;
+    };
+    if r.meta.width == 0 || r.meta.height == 0 {
+        return true;
+    }
+    let Ok((look, _)) = edit::to_v1(doc) else {
+        return true;
+    };
+    let g = edit::resolve(&look.preset, doc).geometry;
+    let (gw, gh) = geometry::output_size(&g, orientation, (w as usize, h as usize));
+    let (ew, eh) = resized(gw, gh, s.resize);
+    // the long edge is exactly `n` when a resize shrank the photo
+    let shrunk_to = match s.resize {
+        Resize::LongEdge(n) if gw.max(gh) > n as usize => Some(n as usize),
+        _ => None,
+    };
+    size_matches((r.meta.width, r.meta.height), (ew, eh), shrunk_to, raw)
+}
+
+/// Is the written size `row` the expected `exp`? Exact, except that a RAW's expected size comes from the
+/// sensor size and is matched within 2 % (at least 64 px) when the settings keep the original size; when a
+/// resize shrank the photo to `shrunk_to`, the long edge is exact and only the short edge has the tolerance.
+fn size_matches(row: (u32, u32), exp: (usize, usize), shrunk_to: Option<usize>, raw: bool) -> bool {
+    let near = |a: usize, b: usize| {
+        if raw {
+            a.abs_diff(b) <= (b / 50).max(64)
+        } else {
+            a == b
+        }
+    };
+    let (rw, rh) = (row.0 as usize, row.1 as usize);
+    match shrunk_to {
+        Some(n) => rw.max(rh) == n && near(rw.min(rh), exp.0.min(exp.1)),
+        None => near(rw, exp.0) && near(rh, exp.1),
+    }
+}
+
 /// Writes nothing. Per-photo problems go to `skipped`; a library failure fails the plan.
 pub fn plan(
     lib: &Library,
     keys: &[ItemKey],
     s: &ExportSettings,
 ) -> Result<ExportPlan, ExportError> {
+    plan_inner(lib, keys, s, false)
+}
+
+/// `plan` for a preview (`rawflow export --plan`): a `dest` that does not exist yet is not an
+/// error, because `prepare_dest(dest, true)` would create it before the run.
+pub fn plan_preview(
+    lib: &Library,
+    keys: &[ItemKey],
+    s: &ExportSettings,
+) -> Result<ExportPlan, ExportError> {
+    plan_inner(lib, keys, s, true)
+}
+
+/// v1 made the folder it exported to. `create`: make it (and its parents) when it is missing;
+/// otherwise only look. `Ok(true)` = the folder was missing (made, or to be made); a folder that
+/// exists must be a writable one, else `E_EXPORT_DEST`, as an empty path is.
+pub fn prepare_dest(dest: &Path, create: bool) -> Result<bool, ExportError> {
+    if dest.as_os_str().is_empty() {
+        return check_dest(dest).map(|()| false);
+    }
+    if std::fs::symlink_metadata(dest).is_ok() {
+        return check_dest(dest).map(|()| false);
+    }
+    if create {
+        std::fs::create_dir_all(dest).map_err(|_| ExportError::Dest {
+            dest: dest.to_string_lossy().into_owned(),
+        })?;
+        check_dest(dest)?;
+    }
+    Ok(true)
+}
+
+fn plan_inner(
+    lib: &Library,
+    keys: &[ItemKey],
+    s: &ExportSettings,
+    missing_dest_ok: bool,
+) -> Result<ExportPlan, ExportError> {
     validate_settings(s)?;
     fill_name(&s.name, "x", 1, "2000-01-01", "none")?;
-    check_dest(&s.dest)?;
-    let rows = lib.export_rows()?;
-    let existing = lower_names(&s.dest);
+    if !(missing_dest_ok && !s.dest.as_os_str().is_empty() && !s.dest.exists()) {
+        check_dest(&s.dest)?;
+    }
+    // Targets and rows hold the canonical folder, so `dest` given as `./d`, `d/../d` or a symlink is one place.
+    let dest_canon = canon_dir(&s.dest);
+    let mut by_hash: HashMap<String, Vec<ExportRow>> = HashMap::new();
+    for r in lib.export_rows()? {
+        by_hash.entry(r.hash.clone()).or_default().push(r);
+    }
+    let originals = Originals::load(lib)?;
+    let fps = crate::presets::fingerprints();
+    let existing = lower_names(&dest_canon);
     let mut used = HashSet::new();
     let mut seen = HashSet::new();
     let mut out = ExportPlan {
@@ -442,7 +632,18 @@ pub fn plan(
         if !seen.insert(hash.clone()) {
             continue;
         }
-        match plan_one(lib, &hash, s, &rows, &existing, &used, out.items.len() + 1)? {
+        let ctx = Ctx {
+            lib,
+            s,
+            by_hash: &by_hash,
+            fps: &fps,
+            originals: &originals,
+            existing: &existing,
+            used: &used,
+            dest_canon: &dest_canon,
+            seq: out.items.len() + 1,
+        };
+        match plan_one(&ctx, &hash)? {
             Outcome::Item(item) => {
                 used.insert(lower_file_name(&item.target_path));
                 out.items.push(*item);
@@ -454,107 +655,157 @@ pub fn plan(
     Ok(out)
 }
 
-fn plan_one(
-    lib: &Library,
-    hash: &str,
-    s: &ExportSettings,
-    rows: &[ExportRow],
-    existing: &HashSet<String>,
-    used: &HashSet<String>,
+/// What `plan_one` reads from the plan in progress.
+struct Ctx<'a> {
+    lib: &'a Library,
+    s: &'a ExportSettings,
+    /// The `exports` rows by photo.
+    by_hash: &'a HashMap<String, Vec<ExportRow>>,
+    /// Preset fingerprints, read once for the plan.
+    fps: &'a HashMap<String, String>,
+    originals: &'a Originals,
+    existing: &'a HashSet<String>,
+    used: &'a HashSet<String>,
+    dest_canon: &'a Path,
     seq: usize,
-) -> Result<Outcome, ExportError> {
+}
+
+/// The capture date `YYYY-MM-DD`: from the library, else read from the original, else the file's mtime
+/// date. The mtime date is the UTC date, not the local one: the local time zone needs a tz source and std has
+/// none (a new dependency was decided against). A file saved at 23:30 UTC is dated that UTC day.
+fn date_of(lib: &Library, hash: &str, source: &Path) -> Result<String, EditError> {
+    let day = |c: String| c.get(..10).map(str::to_string);
+    if let Some(d) = lib.captured_at(hash)?.and_then(day) {
+        return Ok(d);
+    }
+    if let Some(d) = exif::read(source)
+        .ok()
+        .and_then(|m| m.captured_at)
+        .and_then(day)
+    {
+        return Ok(d);
+    }
+    Ok(std::fs::metadata(source)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .and_then(|d| iso_utc(d.as_secs() as i64).get(..10).map(str::to_string))
+        .unwrap_or_default())
+}
+
+fn plan_one(c: &Ctx, hash: &str) -> Result<Outcome, ExportError> {
+    let (lib, s) = (c.lib, c.s);
     let st = match lib.state(hash) {
         Ok(st) => st,
         Err(e) if is_library_failure(&e) => return Err(e.into()),
         Err(e) => return Ok(Outcome::Skip(e.code().to_string())),
     };
-    if s.scope == Scope::Pending && lib.export_state(hash)? == ExportState::Exported {
-        return Ok(Outcome::Drop);
-    }
-    let skip = |c: &str| Ok(Outcome::Skip(c.to_string()));
-    let Some(source) = st.paths.iter().find(|p| p.exists()) else {
-        return skip("E_EXPORT_OFFLINE");
-    };
-    // ponytail: JPEG/PNG/TIFF sources need S02 decode of non-RAW.
-    if kind_of(source) != Some(FileKind::Raw) {
-        return skip("E_FORMAT_UNSUPPORTED");
-    }
+    let skip = |code: &str| Ok(Outcome::Skip(code.to_string()));
     let doc = match st.document {
         StateDoc::Current(d) => d,
         StateDoc::Newer { .. } => return skip("E_DOC_NEWER"),
         StateDoc::Unreadable { .. } => return skip("E_DOC_PARSE"),
     };
-    let Some(edit_hash) = lib.edit_hash_of(&doc) else {
+    let Some(edit_hash) = crate::library::hash_doc(&doc, c.fps) else {
         return skip("E_PRESET_MISSING");
     };
-    // S08 §2 item 8: a photo that already has a done export in `dest` goes to that same path,
-    // whatever the template yields now, so `{seq}` or `{preset}` changing never leaves a twin.
-    let reuse = rows
-        .iter()
-        .filter(|r| {
-            r.hash == hash
-                && r.meta.state == ExportRowState::Done
-                && r.meta.format == s.format
-                && r.path.parent() == Some(s.dest.as_path())
-        })
-        .max_by(|a, b| a.exported_at.cmp(&b.exported_at))
-        .and_then(|r| {
-            let lname = lower_file_name(&r.path);
-            let there = r.path.exists();
-            let free = !used.contains(&lname)
-                && if there {
-                    is_ours(&r.path, hash, rows)
-                } else {
-                    !existing.contains(&lname)
-                };
-            free.then(|| {
-                let action = if there {
-                    Action::Overwrite
-                } else {
-                    Action::Write
-                };
-                (r.path.clone(), action)
-            })
-        });
-    let (target_path, action) = match reuse {
-        Some(x) => x,
-        None => {
-            let stem = source
-                .file_stem()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            let date = match lib
-                .captured_at(hash)?
-                .and_then(|c| c.get(..10).map(str::to_string))
-            {
-                Some(d) => d,
-                // ponytail: UTC date of the file's mtime; the local time zone needs a tz source.
-                None => std::fs::metadata(source)
-                    .and_then(|m| m.modified())
-                    .ok()
-                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                    .and_then(|d| iso_utc(d.as_secs() as i64).get(..10).map(str::to_string))
-                    .unwrap_or_default(),
-            };
-            let preset = doc
-                .preset
-                .as_deref()
-                .map_or("none", |p| p.split('@').next().unwrap_or(p));
-            // a name that is bad for this photo only (a long stem) skips this photo
-            let base = match fill_name(&s.name, &stem, seq, &date, preset) {
-                Ok(b) => b,
-                Err(e) => return skip(e.code()),
-            };
-            pick_target(&s.dest, &base, s.format.ext(), hash, rows, existing, used)
-        }
+    let rows: &[ExportRow] = c.by_hash.get(hash).map_or(&[], Vec::as_slice);
+    // S08 §2 item 8: pending is per destination.
+    let here = |r: &&ExportRow| {
+        r.meta.state == ExportRowState::Done && r.path.parent() == Some(c.dest_canon)
     };
-    Ok(Outcome::Item(Box::new(PlanItem {
-        hash: hash.to_string(),
-        source_path: source.clone(),
-        target_path,
-        action,
-        edit_hash,
-    })))
+    let raw = st
+        .paths
+        .iter()
+        .find(|p| p.exists())
+        .is_some_and(|p| kind_of(p) == Some(FileKind::Raw));
+    if s.scope == Scope::Pending {
+        let current = rows
+            .iter()
+            .filter(here)
+            .any(|r| same_output(r, &edit_hash, s) && size_ok(lib, hash, &doc, s, r, raw));
+        if current {
+            return Ok(Outcome::Drop);
+        }
+    }
+    let Some(source) = st.paths.iter().find(|p| p.exists()) else {
+        return skip("E_EXPORT_OFFLINE");
+    };
+    if kind_of(source).is_none() {
+        return skip("E_FORMAT_UNSUPPORTED");
+    }
+    // A photo that already has a done export of this format in `dest` goes to that same path, whatever the
+    // template yields now, so `{seq}` or `{preset}` changing never leaves a twin.
+    let again = rows
+        .iter()
+        .filter(here)
+        .filter(|r| r.meta.format == s.format && r.meta.enlarge.is_none())
+        .max_by(|a, b| a.exported_at.cmp(&b.exported_at));
+    if let Some(r) = again {
+        let file = lower_file_name(&r.path);
+        if c.originals.has(c.dest_canon, &file) {
+            return skip("E_EXPORT_WOULD_OVERWRITE");
+        }
+        let there = r.path.exists();
+        let free = !c.used.contains(&file)
+            && if there {
+                is_ours(&r.path, rows, false)
+            } else {
+                !c.existing.contains(&file)
+            };
+        if free {
+            let action = if there {
+                Action::Overwrite
+            } else {
+                Action::Write
+            };
+            return Ok(Outcome::Item(Box::new(PlanItem {
+                hash: hash.to_string(),
+                source_path: source.clone(),
+                target_path: r.path.clone(),
+                action,
+                edit_hash,
+            })));
+        }
+    }
+    let stem = source
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let date = if s.name.contains("{date}") {
+        date_of(lib, hash, source)?
+    } else {
+        String::new()
+    };
+    let preset = doc
+        .preset
+        .as_deref()
+        .map_or("none", |p| p.split('@').next().unwrap_or(p));
+    // a name that is bad for this photo only (a long stem) skips this photo
+    let base = match fill_name(&s.name, &stem, c.seq, &date, preset) {
+        Ok(b) => b,
+        Err(e) => return skip(e.code()),
+    };
+    match pick_target(
+        &|f| Ok(c.originals.has(c.dest_canon, f)),
+        c.dest_canon,
+        &base,
+        s.format.ext(),
+        rows,
+        false,
+        c.existing,
+        c.used,
+    ) {
+        Ok((target_path, action)) => Ok(Outcome::Item(Box::new(PlanItem {
+            hash: hash.to_string(),
+            source_path: source.clone(),
+            target_path,
+            action,
+            edit_hash,
+        }))),
+        Err(ExportError::Library(e)) => Err(e.into()),
+        Err(e) => skip(e.code()),
+    }
 }
 
 /// How one photo of a run ended badly.
@@ -563,6 +814,9 @@ enum Fail {
     Photo(String),
     /// The run stops with this code (disk full, or the library failed while recording).
     Stop(String),
+    /// The file is placed but its `done` row could not be recorded (S08 §2 item 15, A44): the photo is in
+    /// `failed` with the library code and the run stops; the next run repairs the row.
+    Record(String),
     /// The library failed before anything was written for this photo: the run fails.
     Lib(EditError),
 }
@@ -604,18 +858,12 @@ fn io_fail(e: &std::io::Error, code: &str) -> Fail {
     })
 }
 
-fn render_fail(e: &(dyn std::error::Error + 'static)) -> Fail {
-    if let Some(r) = e.downcast_ref::<RenderError>() {
-        return match r {
-            RenderError::Io(cause) if cause.contains("No space left") => {
-                Fail::Stop("E_EXPORT_DISK_FULL".to_string())
-            }
-            _ => Fail::Photo(r.code().to_string()),
-        };
-    }
-    match e.downcast_ref::<std::io::Error>() {
-        Some(io) => io_fail(io, "E_RENDER_IO"),
-        None => Fail::Photo("E_RENDER_IO".to_string()),
+fn render_fail(r: &RenderError) -> Fail {
+    match r {
+        RenderError::Io(cause) if cause.contains("No space left") => {
+            Fail::Stop("E_EXPORT_DISK_FULL".to_string())
+        }
+        _ => Fail::Photo(r.code().to_string()),
     }
 }
 
@@ -666,8 +914,6 @@ fn hard_link(from: &Path, to: &Path) -> std::io::Result<()> {
 
 fn remove_tmp(tmp: &Path) {
     let _ = std::fs::remove_file(tmp);
-    // render's own temp file: `<tmp with its extension replaced>.jpg.tmp`, so it carries the run id too
-    let _ = std::fs::remove_file(tmp.with_extension("jpg.tmp"));
 }
 
 fn new_run_id() -> String {
@@ -685,6 +931,73 @@ fn new_run_id() -> String {
         .get(..8)
         .unwrap_or_default()
         .to_string()
+}
+
+/// The OS lock on `<dest>/.rawflow-export.lock` that makes one run per destination (S08 §2 item 13).
+/// The file is removed with the lock; a run that opened the old file after that notices (same file check)
+/// and opens again.
+struct DestLock {
+    file: Option<std::fs::File>,
+    path: PathBuf,
+}
+
+#[cfg(unix)]
+fn same_file(f: &std::fs::File, path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (f.metadata(), std::fs::metadata(path)) {
+        (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+        _ => false,
+    }
+}
+
+#[cfg(not(unix))]
+fn same_file(_: &std::fs::File, path: &Path) -> bool {
+    path.exists()
+}
+
+impl DestLock {
+    fn take(dest: &Path) -> Result<Self, ExportError> {
+        let path = dest.join(".rawflow-export.lock");
+        let bad = || ExportError::Dest {
+            dest: dest.to_string_lossy().into_owned(),
+        };
+        for _ in 0..8 {
+            let file = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(&path)
+                .map_err(|_| bad())?;
+            match file.try_lock() {
+                Ok(()) => {}
+                Err(std::fs::TryLockError::WouldBlock) => return Err(ExportError::Busy),
+                // A file system without locks (some shares): go on unlocked.
+                Err(std::fs::TryLockError::Error(e))
+                    if e.kind() == std::io::ErrorKind::Unsupported =>
+                {
+                    return Ok(Self { file: None, path });
+                }
+                Err(std::fs::TryLockError::Error(_)) => return Err(bad()),
+            }
+            if same_file(&file, &path) {
+                return Ok(Self {
+                    file: Some(file),
+                    path,
+                });
+            }
+        }
+        Err(ExportError::Busy)
+    }
+}
+
+impl Drop for DestLock {
+    fn drop(&mut self) {
+        // Removed while the lock is still held; closing the file releases it.
+        if self.file.as_ref().is_some_and(|f| same_file(f, &self.path)) {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
 }
 
 /// Rows left in `writing` under `dest` (S08 §2 item 11). A complete target becomes `done`; an old file
@@ -736,9 +1049,10 @@ fn repair(lib: &Library, dest: &Path) -> Result<(), ExportError> {
     Ok(())
 }
 
-type RenderFn<'a> = &'a dyn Fn(&Path, &Path) -> Result<(u32, u32), String>;
+type RenderFn<'a> = &'a (dyn Fn(&Path, &Path) -> Result<(u32, u32), String> + Sync);
 
-/// Serial; cancel is checked between photos. The photo in flight finishes.
+/// Renders `plan.settings.jobs` photos at once; cancel is checked before each photo starts and the photos
+/// in flight finish. Results are recorded in plan order, so the report does not depend on `jobs`.
 pub fn run(
     lib: &Library,
     plan: &ExportPlan,
@@ -760,6 +1074,8 @@ pub fn run_with(
     run_inner(lib, plan, progress, cancel, Some(render))
 }
 
+type Done = (usize, usize, Result<bool, Fail>);
+
 fn run_inner(
     lib: &Library,
     plan: &ExportPlan,
@@ -767,39 +1083,105 @@ fn run_inner(
     cancel: &AtomicBool,
     render: Option<RenderFn>,
 ) -> Result<ExportReport, ExportError> {
-    let dest = &plan.settings.dest;
-    check_dest(dest)?;
-    repair(lib, dest)?;
+    let s = &plan.settings;
+    check_dest(&s.dest)?;
+    // the canonical folder, as the plan's targets and the rows hold it
+    let dest_canon = canon_dir(&s.dest);
+    let _lock = DestLock::take(&dest_canon)?;
+    // preset fingerprints are read once for the run: a preset edited after this point is the next run's
+    let fps = crate::presets::fingerprints();
+    repair(lib, &dest_canon)?;
     let run_id = new_run_id();
     let names: HashSet<String> = plan
         .items
         .iter()
         .map(|i| lower_file_name(&i.target_path))
         .collect();
-    let total = plan.items.len() as u64;
-    let mut rep = ExportReport::default();
-    for (i, item) in plan.items.iter().enumerate() {
-        if cancel.load(Ordering::Relaxed) {
-            rep.cancelled = true;
+    let total = plan.items.len();
+    let jobs = usize::from(s.jobs.clamp(1, 8)).min(total.max(1));
+    let next = AtomicUsize::new(0);
+    // A stop code or a library failure: no photo starts after it.
+    let halt = AtomicBool::new(false);
+    let cancelled = AtomicBool::new(false);
+    let work = |worker: usize, tx: mpsc::Sender<Done>, ack: mpsc::Receiver<()>| loop {
+        if halt.load(Ordering::SeqCst) {
             break;
         }
-        failpoint!("export.before_render");
-        match run_one(lib, &plan.settings, item, &names, &run_id, render) {
-            // S08 §2 item 12: already done with this edit and these settings: nothing is written
-            Ok(false) => {}
-            Ok(true) => rep.written.push(item.hash.clone()),
-            Err(Fail::Photo(code)) => rep.failed.push((item.hash.clone(), code)),
-            Err(Fail::Stop(code)) => {
-                rep.stopped = Some(code);
-                break;
+        if cancel.load(Ordering::SeqCst) {
+            if next.load(Ordering::SeqCst) < total {
+                cancelled.store(true, Ordering::SeqCst);
             }
-            Err(Fail::Lib(e)) => return Err(e.into()),
+            break;
         }
-        progress(Progress {
-            done: i as u64 + 1,
-            total,
-            current: item.target_path.file_name().map(PathBuf::from),
-        });
+        let i = next.fetch_add(1, Ordering::SeqCst);
+        let Some(item) = plan.items.get(i) else { break };
+        let r = run_one(lib, s, item, &names, &run_id, &dest_canon, &fps, render);
+        if tx.send((worker, i, r)).is_err() {
+            break;
+        }
+        // The next photo starts after `progress` has seen this one (so a cancel set there is in time).
+        if ack.recv().is_err() {
+            break;
+        }
+    };
+    let work = &work;
+    let mut slots: Vec<Option<Result<bool, Fail>>> = (0..total).map(|_| None).collect();
+    std::thread::scope(|sc| {
+        let (tx, rx) = mpsc::channel::<Done>();
+        let mut acks = Vec::new();
+        for w in 0..jobs {
+            let (atx, arx) = mpsc::channel();
+            acks.push(atx);
+            let tx = tx.clone();
+            sc.spawn(move || work(w, tx, arx));
+        }
+        drop(tx);
+        for (n, (w, i, r)) in rx.into_iter().enumerate() {
+            let done = n as u64 + 1;
+            if matches!(r, Err(Fail::Stop(_) | Fail::Record(_) | Fail::Lib(_))) {
+                halt.store(true, Ordering::SeqCst);
+            }
+            if let Some(slot) = slots.get_mut(i) {
+                *slot = Some(r);
+            }
+            progress(Progress {
+                done,
+                total: total as u64,
+                current: plan
+                    .items
+                    .get(i)
+                    .and_then(|it| it.target_path.file_name().map(PathBuf::from)),
+            });
+            if let Some(a) = acks.get(w) {
+                let _ = a.send(());
+            }
+        }
+    });
+    let mut rep = ExportReport {
+        cancelled: cancelled.load(Ordering::SeqCst),
+        ..ExportReport::default()
+    };
+    for (item, slot) in plan.items.iter().zip(slots) {
+        match slot {
+            // S08 §2 item 12: already done with this edit and these settings: nothing is written
+            None | Some(Ok(false)) => {}
+            Some(Ok(true)) => rep.written.push(item.hash.clone()),
+            Some(Err(Fail::Photo(code))) => rep.failed.push((item.hash.clone(), code)),
+            // A photo that ends the run is in `failed` with its code too, except for a full disk (it is
+            // still waiting, S08-A27). A library failure is a stop, not an `Err`: the files already written
+            // stay in the report.
+            Some(Err(Fail::Stop(code) | Fail::Record(code))) => {
+                if code != "E_EXPORT_DISK_FULL" {
+                    rep.failed.push((item.hash.clone(), code.clone()));
+                }
+                rep.stopped.get_or_insert(code);
+            }
+            Some(Err(Fail::Lib(e))) => {
+                let code = e.code().to_string();
+                rep.failed.push((item.hash.clone(), code.clone()));
+                rep.stopped.get_or_insert(code);
+            }
+        }
     }
     Ok(rep)
 }
@@ -827,16 +1209,118 @@ fn restore_row(lib: &Library, hash: &str, path: &Path, prev: Option<&ExportRow>)
     };
 }
 
+/// 16-bit RGB samples as the `image` encoders take them: native-endian bytes.
+fn bytes16(frame: &Frame32) -> Vec<u8> {
+    let q = render::quantize16(frame);
+    let mut out = Vec::with_capacity(q.len() * 2);
+    for v in &q {
+        out.extend_from_slice(&v.to_ne_bytes());
+    }
+    out
+}
+
+/// The file bytes of a float frame (S08 §2 item 2): `quantize8` and the JPEG encoder at `quality`, or
+/// `quantize16` and the TIFF or PNG encoder at `Rgb16`; the sRGB profile is embedded in all three. `app1`
+/// is the EXIF segment of a JPEG. The same frame gives the same bytes on every run.
+#[doc(hidden)]
+pub fn encode_frame(
+    frame: &Frame32,
+    format: ExportFormat,
+    quality: u8,
+    app1: Option<&[u8]>,
+) -> Result<Vec<u8>, RenderError> {
+    use image::ImageEncoder;
+    fn enc<E>(_: E) -> RenderError {
+        RenderError::Encode
+    }
+    let dims = |f: &Frame32| match (u32::try_from(f.w), u32::try_from(f.h)) {
+        (Ok(w), Ok(h)) if w > 0 && h > 0 => Ok((w, h)),
+        _ => Err(RenderError::Encode),
+    };
+    let (w, h) = dims(frame)?;
+    match format {
+        ExportFormat::Jpeg => {
+            let img = render::quantize8(frame);
+            let (w16, h16) = match (u16::try_from(w), u16::try_from(h)) {
+                (Ok(a), Ok(b)) => (a, b),
+                _ => return Err(RenderError::Encode),
+            };
+            let mut jpeg = Vec::new();
+            let mut e = jpeg_encoder::Encoder::new(&mut jpeg, quality);
+            e.add_icc_profile(SRGB_ICC).map_err(enc)?;
+            e.encode(&img, w16, h16, jpeg_encoder::ColorType::Rgb)
+                .map_err(enc)?;
+            match app1 {
+                Some(a) => exif::insert_app1(&jpeg, a).ok_or(RenderError::Encode),
+                None => Ok(jpeg),
+            }
+        }
+        ExportFormat::Tiff16 => {
+            let bytes = bytes16(frame);
+            let mut out = std::io::Cursor::new(Vec::new());
+            let mut e = image::codecs::tiff::TiffEncoder::new(&mut out);
+            e.set_icc_profile(SRGB_ICC.to_vec()).map_err(enc)?;
+            e.write_image(&bytes, w, h, image::ExtendedColorType::Rgb16)
+                .map_err(enc)?;
+            Ok(out.into_inner())
+        }
+        ExportFormat::Png16 => {
+            let bytes = bytes16(frame);
+            let mut out = Vec::new();
+            let mut e = image::codecs::png::PngEncoder::new(&mut out);
+            e.set_icc_profile(SRGB_ICC.to_vec()).map_err(enc)?;
+            e.write_image(&bytes, w, h, image::ExtendedColorType::Rgb16)
+                .map_err(enc)?;
+            Ok(out)
+        }
+    }
+}
+
+/// Stage 1–5, resize, quantise, encode (EXIF for a JPEG); returns the file bytes and their size.
+fn produce(
+    source: &Path,
+    look: &Look,
+    doc: &EditDoc,
+    s: &ExportSettings,
+    seed: u64,
+) -> Result<(Vec<u8>, u32, u32), Fail> {
+    let (frame, _) = render::frame(source, look, doc, seed).map_err(|e| render_fail(&e))?;
+    let t = render::timing::start();
+    let frame = match s.resize {
+        Resize::Original => frame,
+        Resize::LongEdge(n) => geometry::resize(frame, n),
+    };
+    render::timing::add("resize", t);
+    let app1 = (s.format == ExportFormat::Jpeg).then(|| {
+        // best effort: an original whose EXIF cannot be read gets a block without fields
+        let meta = match s.metadata {
+            MetadataMode::None => Meta::default(),
+            _ => exif::read(source).unwrap_or_default(),
+        };
+        exif::app1(&meta, s.metadata)
+    });
+    // ponytail: "encode" here is quantise + encode + EXIF (v1's also held write and rename).
+    let t = render::timing::start();
+    let bytes = encode_frame(&frame, s.format, s.quality, app1.as_deref());
+    render::timing::add("encode", t);
+    render::timing::flush(&source.file_name().unwrap_or_default().to_string_lossy());
+    let bytes = bytes.map_err(|e| render_fail(&e))?;
+    Ok((bytes, frame.w as u32, frame.h as u32))
+}
+
 /// `Ok(true)` = written, `Ok(false)` = already done and unchanged.
+#[allow(clippy::too_many_arguments)] // one call site; a struct would only rename the list
 fn run_one(
     lib: &Library,
     s: &ExportSettings,
     item: &PlanItem,
     plan_names: &HashSet<String>,
     run_id: &str,
+    dest_canon: &Path,
+    fps: &HashMap<String, String>,
     render: Option<RenderFn>,
 ) -> Result<bool, Fail> {
-    let dest = s.dest.as_path();
+    let dest = dest_canon;
     // The plan is not trusted: the target must be directly in `dest`, the source must be the library's.
     if item.target_path.parent() != Some(dest) {
         return Err(plan_fail());
@@ -847,27 +1331,47 @@ fn run_one(
         StateDoc::Newer { .. } => return Err(Fail::Photo("E_DOC_NEWER".to_string())),
         StateDoc::Unreadable { .. } => return Err(Fail::Photo("E_DOC_PARSE".to_string())),
     };
-    // Rendered from this one value and recorded with its hash, even when it changed since the plan.
-    let edit_hash = lib
-        .edit_hash_of(&doc)
+    // Hashed, rendered and recorded from this one value (S08 §2 item 9); a different hash than the plan's
+    // means the photo changed since (item 14).
+    let edit_hash = crate::library::hash_doc(&doc, fps)
         .ok_or_else(|| Fail::Photo("E_PRESET_MISSING".to_string()))?;
-    let (look, v1doc) = edit::to_v1(&doc).map_err(|e| Fail::Photo(e.code().to_string()))?;
+    if edit_hash != item.edit_hash {
+        return Err(plan_fail());
+    }
+    failpoint!("export.after_hash");
+    let (look, _) = edit::to_v1(&doc).map_err(|e| {
+        // a preset that is installed but whose LUT file is gone fails to load: E_LUT_MISSING, no fallback
+        if let Some(id) = doc
+            .preset
+            .as_deref()
+            .map(|p| p.split('@').next().unwrap_or(p))
+        {
+            if let Err(l) = crate::presets::check_lut(id) {
+                return render_fail(&l);
+            }
+        }
+        Fail::Photo(e.code().to_string())
+    })?;
     let Some(source) = st.paths.iter().find(|p| p.is_file()) else {
         return Err(Fail::Photo(ExportError::Offline.code().to_string()));
     };
     if *source != item.source_path {
         return Err(plan_fail());
     }
-    let rows = lib.export_rows().map_err(lib_fail)?;
+    let rows = lib.export_rows_for(&item.hash).map_err(lib_fail)?;
     let mut target = item.target_path.clone();
     if let Some(p) = done_row(&rows, &item.hash, &target) {
         let m = &p.meta;
-        let same = p.edit_hash.as_deref() == Some(edit_hash.as_str())
-            && m.format == s.format
-            && m.quality == s.quality
-            && m.metadata == s.metadata
-            && m.enlarge.is_none()
-            && m.format_v == 1
+        let same = same_output(p, &edit_hash, s)
+            && (render.is_some()
+                || size_ok(
+                    lib,
+                    &item.hash,
+                    &doc,
+                    s,
+                    p,
+                    kind_of(source) == Some(FileKind::Raw),
+                ))
             && std::fs::metadata(&target).is_ok_and(|f| f.len() == m.bytes)
             && shoot::hash_file(&target).is_ok_and(|h| h == m.file_hash);
         if same {
@@ -878,7 +1382,7 @@ fn run_one(
     let mut tmp_name = target.clone().into_os_string();
     tmp_name.push(format!(".{run_id}.rawflow-tmp"));
     let tmp = PathBuf::from(tmp_name);
-    if tmp.symlink_metadata().is_ok() || tmp.with_extension("jpg.tmp").symlink_metadata().is_ok() {
+    if tmp.symlink_metadata().is_ok() {
         return Err(Fail::Photo(
             ExportError::Dest {
                 dest: String::new(),
@@ -888,15 +1392,19 @@ fn run_one(
         ));
     }
     let seed = u64::from_str_radix(item.hash.get(..16).unwrap_or("0"), 16).unwrap_or(0);
-    let max = match s.resize {
-        Resize::Original => None,
-        Resize::LongEdge(n) => Some(n),
-    };
+    failpoint!("export.before_render");
     let rendered = match render {
         Some(f) => f(&item.source_path, &tmp).map_err(code_fail),
-        None => render::render(&item.source_path, &look, &v1doc, &tmp, max, seed)
-            .map(|i| (i.width, i.height))
-            .map_err(|e| render_fail(e.as_ref())),
+        None => {
+            let (bytes, w, h) = produce(&item.source_path, &look, &doc, s, seed)?;
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&tmp)
+                .and_then(|mut f| f.write_all(&bytes).and_then(|()| f.sync_all()))
+                .map(|()| (w, h))
+                .map_err(|e| io_fail(&e, "E_RENDER_IO"))
+        }
     };
     let (width, height) = match rendered {
         Ok(wh) => wh,
@@ -945,26 +1453,63 @@ fn run_one(
     );
     // The target again, immediately before the rename: our own unchanged file is replaced; anything else
     // (a foreign file, or ours changed by the user since) is kept and this photo goes to the next free name.
+    // A target that is the path of a known original (also one added since the plan) refuses the photo.
     let base = target
         .file_stem()
         .map(|b| b.to_string_lossy().into_owned())
         .unwrap_or_default();
+    let refuse = |lib: &Library, target: &Path, prev: Option<&ExportRow>, code: Fail| {
+        remove_tmp(&tmp);
+        restore_row(lib, &item.hash, target, prev);
+        Err(code)
+    };
     for _ in 0..50 {
+        let file = target
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        // asked again each time, for this name only: an original may have been added since the plan
+        match original_named(lib, dest_canon, &file) {
+            Ok(false) => {}
+            Ok(true) => {
+                let code = ExportError::WouldOverwrite {
+                    path: String::new(),
+                }
+                .code();
+                return refuse(lib, &target, prev.as_ref(), Fail::Photo(code.to_string()));
+            }
+            Err(e) => return refuse(lib, &target, prev.as_ref(), lib_fail(e)),
+        }
         let exists = target.symlink_metadata().is_ok();
         let ours = exists
             && prev
                 .as_ref()
                 .is_some_and(|p| shoot::hash_file(&target).is_ok_and(|h| h == p.meta.file_hash));
         if exists && !ours {
-            let (new, _) = pick_target(
+            let picked = pick_target(
+                &|f| original_named(lib, dest_canon, f),
                 dest,
                 &base,
                 s.format.ext(),
-                &item.hash,
                 &rows,
+                true,
                 &lower_names(dest),
                 plan_names,
             );
+            let new = match picked {
+                Ok((new, _)) => new,
+                Err(ExportError::Library(e)) => {
+                    return refuse(lib, &target, prev.as_ref(), lib_fail(e));
+                }
+                Err(e) => {
+                    return refuse(
+                        lib,
+                        &target,
+                        prev.as_ref(),
+                        Fail::Photo(e.code().to_string()),
+                    );
+                }
+            };
             let new_prev = prev_of(&new);
             meta.tmp = Some(tmp_field(
                 &tmp,
@@ -1021,7 +1566,8 @@ fn run_one(
             restore_row(lib, &item.hash, &target, prev.as_ref());
             return Err(io_fail(&e, "E_EXPORT_DEST"));
         }
-        // ponytail: plain fsync of the directory; macOS F_FULLFSYNC needs libc, which is not a dependency.
+        // `File::sync_all` already uses F_FULLFSYNC on macOS, so the file itself is durable; this fsync of the
+        // directory is best effort (its error is ignored).
         let _ = std::fs::File::open(dest).and_then(|d| d.sync_all());
         failpoint!(
             "export.after_rename",
@@ -1033,7 +1579,13 @@ fn run_one(
         return lib
             .record_export(&item.hash, &target, &edit_hash, meta)
             .map(|()| true)
-            .map_err(rec_fail);
+            .map_err(|e| {
+                if is_library_failure(&e) {
+                    Fail::Record(e.code().to_string())
+                } else {
+                    rec_fail(e)
+                }
+            });
     }
     remove_tmp(&tmp);
     restore_row(lib, &item.hash, &target, prev.as_ref());
@@ -1044,4 +1596,22 @@ fn run_one(
         .code()
         .to_string(),
     ))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::indexing_slicing)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_resize_to_another_long_edge_is_not_current_for_a_raw() {
+        // exported at LongEdge 2000, the settings now say 2048: not current (the 2 % rule is not for this)
+        assert!(!size_matches((2000, 1333), (2048, 1365), Some(2048), true));
+        assert!(size_matches((2048, 1363), (2048, 1365), Some(2048), true));
+        // the sensor size is only a hint for Original
+        assert!(size_matches((6000, 4000), (6048, 4024), None, true));
+        assert!(!size_matches((3000, 2000), (6048, 4024), None, true));
+        // other files are exact
+        assert!(!size_matches((2048, 1364), (2048, 1365), Some(2048), false));
+    }
 }

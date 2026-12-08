@@ -3,6 +3,7 @@
 //! `plan` lists exactly the card files that are backed up and verified; `apply` re-checks every
 //! one (re-hash the card file, re-verify each remote copy) and deletes only if nothing changed
 //! and a human confirmed. There is no force switch.
+#![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use crate::backup::{self, CardFile, Kind};
 use crate::index::Index;
@@ -64,7 +65,11 @@ pub fn plan(ix: &Index, shoot: &str, rejects_without_backup: bool) -> Result<Pla
 }
 
 fn plan_id(files: &[PlanFile]) -> Result<String, Error> {
-    Ok(blake3::hash(serde_json::to_string(files)?.as_bytes()).to_hex()[..16].to_string())
+    Ok(blake3::hash(serde_json::to_string(files)?.as_bytes())
+        .to_hex()
+        .chars()
+        .take(16)
+        .collect())
 }
 
 /// The plan the index gives right now (nothing written).
@@ -81,8 +86,9 @@ fn derive(ix: &Index, shoot: &str, rejects_without_backup: bool) -> Result<Plan,
     }
     let mut files = Vec::new();
     let mut skipped = Vec::new();
-    for f in backup::card_files(ix)? {
-        let why = eligible(&f, copies.get(&f.card_path), rejects_without_backup);
+    let all = backup::card_files(ix)?;
+    for f in &all {
+        let why = eligible(f, copies.get(&f.card_path), rejects_without_backup);
         match why {
             Ok(()) => files.push(PlanFile {
                 card_path: f.card_path.clone(),
@@ -93,16 +99,16 @@ fn derive(ix: &Index, shoot: &str, rejects_without_backup: bool) -> Result<Plan,
                 copies: copies.get(&f.card_path).cloned().unwrap_or_default(),
             }),
             Err(why) => skipped.push(Skip {
-                card_path: f.card_path,
+                card_path: f.card_path.clone(),
                 why,
             }),
         }
     }
     // A RAW+JPG pair is one photo (SPEC §3): both go, or neither.
-    let skipped_photos: BTreeSet<String> = backup::card_files(ix)?
-        .into_iter()
+    let skipped_photos: BTreeSet<String> = all
+        .iter()
         .filter(|f| skipped.iter().any(|s| s.card_path == f.card_path))
-        .filter_map(|f| f.photo)
+        .filter_map(|f| f.photo.clone())
         .collect();
     let (keep, pair_skips): (Vec<_>, Vec<_>) = files
         .into_iter()

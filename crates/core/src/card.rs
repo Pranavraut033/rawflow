@@ -13,6 +13,7 @@
 //! flat folder, `rejects/` or `videos/`. It only adds: an existing file is never overwritten
 //! (same size = already there, different size = conflict, reported). Then it checks every size
 //! against the manifest. Ported from the prototype `scripts/restore-card.sh`.
+#![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use crate::backup::{self, join, rclone, Method};
 use crate::index::Index;
@@ -272,7 +273,7 @@ pub fn restore(remote: &str, shoot: &str, card: &Path) -> Result<RestoreReport, 
     }
     for path in todo {
         match std::fs::metadata(card.join(&path)) {
-            Ok(md) if md.len() == manifest[&path] => rep.restored += 1,
+            Ok(md) if manifest.get(&path) == Some(&md.len()) => rep.restored += 1,
             Ok(_) => rep.wrong_size.push(path),
             Err(_) => rep.missing.push(path),
         }
@@ -281,6 +282,7 @@ pub fn restore(remote: &str, shoot: &str, card: &Path) -> Result<RestoreReport, 
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
 
