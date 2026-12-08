@@ -14,6 +14,10 @@ pub const DEFAULT_PRESET: &str = "true-natural";
 /// Data files that live next to presets but are not presets (look auto).
 pub const NON_PRESET_FILES: [&str; 3] = ["rules.json", "scenes.json", "scene-embeddings.json"];
 
+/// Serialises the unit tests (any module) that set or read RAWFLOW_PRESETS_DIR.
+#[cfg(test)]
+pub(crate) static PRESETS_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Bundled presets folder. Override with RAWFLOW_PRESETS_DIR.
 /// ponytail: points at the source tree until P6 packaging installs presets next to the binary.
 pub fn presets_dir() -> PathBuf {
@@ -226,6 +230,85 @@ pub fn load_all() -> BTreeMap<String, Look> {
         .collect()
 }
 
+/// Whether a preset can be used (S06 §3.5).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub enum PresetState {
+    Ok,
+    NeedsNewer,
+    Problem(String),
+}
+
+/// One row of the Edit panel's preset list (S06 §3.5).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct PresetEntry {
+    /// The `id@version` form the edit documents use.
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    /// The v1 preset schema has no category.
+    pub category: String,
+    pub builtin: bool,
+    pub has_lut: bool,
+    pub state: PresetState,
+}
+
+/// Every bundled preset, a file that fails to load as a `Problem` entry (S06 §3.5).
+pub fn list() -> Vec<PresetEntry> {
+    let dir = presets_dir();
+    let tm = trademark_words(&dir);
+    let mut seen = std::collections::HashSet::new();
+    preset_files(&dir)
+        .iter()
+        .map(|f| {
+            let file = f
+                .file_name()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            // A problem row: the file name is its id, never a preset id.
+            let problem = |name: String, version: String, state: PresetState| PresetEntry {
+                id: file.clone(),
+                name,
+                version,
+                category: String::new(),
+                builtin: true,
+                has_lut: false,
+                state,
+            };
+            let newer = std::fs::read(f)
+                .ok()
+                .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+                .and_then(|v| v.get("schema").and_then(|s| s.as_u64()))
+                .is_some_and(|s| s > 1);
+            if newer {
+                return problem(file.clone(), String::new(), PresetState::NeedsNewer);
+            }
+            match load_checked(f, &tm) {
+                Ok(l) if seen.insert(l.preset.id.clone()) => PresetEntry {
+                    id: l.preset.key(),
+                    name: l.preset.name.clone(),
+                    version: l.preset.version.clone(),
+                    category: String::new(),
+                    builtin: true,
+                    has_lut: l.lut.is_some(),
+                    state: PresetState::Ok,
+                },
+                Ok(l) => problem(
+                    l.preset.name,
+                    l.preset.version,
+                    PresetState::Problem("E_PRESET_INVALID".to_string()),
+                ),
+                Err(_) => problem(
+                    file.clone(),
+                    String::new(),
+                    PresetState::Problem("E_PRESET_INVALID".to_string()),
+                ),
+            }
+        })
+        .collect()
+}
+
 pub fn find(id: &str) -> Result<Look, String> {
     find_in(&load_all(), id).cloned()
 }
@@ -269,10 +352,8 @@ pub fn check_lut(id: &str) -> Result<(), crate::render::RenderError> {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
 
-    /// Serialises the tests that set or read RAWFLOW_PRESETS_DIR.
-    static LOCK: Mutex<()> = Mutex::new(());
+    use super::PRESETS_ENV_LOCK as LOCK;
 
     fn fixtures() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/bad-presets")
@@ -303,6 +384,46 @@ mod tests {
         assert_eq!(err.code(), "E_LUT_MISSING");
         assert!(without.is_ok());
         assert!(unknown.is_ok());
+    }
+
+    #[test]
+    fn list_gives_bundled_ok_and_bad_files_as_problems() {
+        let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let bundled = list();
+        assert_eq!(bundled.len(), preset_files(&presets_dir()).len());
+        let tn = bundled.iter().find(|e| e.id.starts_with("true-natural@"));
+        assert!(
+            tn.is_some_and(|e| e.builtin && e.state == PresetState::Ok && !e.version.is_empty())
+        );
+        assert!(bundled.iter().all(|e| e.state == PresetState::Ok));
+        let old = std::env::var_os("RAWFLOW_PRESETS_DIR");
+        std::env::set_var("RAWFLOW_PRESETS_DIR", fixtures());
+        let bad = list();
+        let dir = std::env::temp_dir().join(format!("rawflow-list-newer-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("future.json"), r#"{"schema":2,"id":"future"}"#).unwrap();
+        std::env::set_var("RAWFLOW_PRESETS_DIR", &dir);
+        let newer = list();
+        match old {
+            Some(v) => std::env::set_var("RAWFLOW_PRESETS_DIR", v),
+            None => std::env::remove_var("RAWFLOW_PRESETS_DIR"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        let problem = PresetState::Problem("E_PRESET_INVALID".into());
+        let e = bad.iter().find(|e| e.id == "bad-id.json").unwrap();
+        assert_eq!(e.state, problem);
+        // The second file with a duplicate id is a problem row named by its file.
+        let dup = bad.iter().find(|e| e.id == "dup-b.json").unwrap();
+        assert_eq!(dup.state, problem);
+        assert!(bad
+            .iter()
+            .any(|e| e.id.starts_with("dup@") && e.state == PresetState::Ok));
+        assert!(bad
+            .iter()
+            .all(|e| e.state == PresetState::Ok || e.id.ends_with(".json")));
+        assert_eq!(newer.len(), 1);
+        assert_eq!(newer[0].id, "future.json");
+        assert_eq!(newer[0].state, PresetState::NeedsNewer);
     }
 
     /// Exit criterion: every bad fixture is rejected for its reason; bundled presets all pass.

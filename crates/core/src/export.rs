@@ -262,7 +262,7 @@ fn setting(name: &str, why: &str) -> ExportError {
     }
 }
 
-fn validate_settings(s: &ExportSettings) -> Result<(), ExportError> {
+pub(crate) fn validate_settings(s: &ExportSettings) -> Result<(), ExportError> {
     if !(1..=100).contains(&s.quality) {
         return Err(setting("quality", "must be 1 to 100"));
     }
@@ -290,7 +290,7 @@ fn check_dest(dest: &Path) -> Result<(), ExportError> {
 }
 
 /// The template with its tokens filled; the result must be one valid file name (S08 §2 item 5).
-fn fill_name(
+pub(crate) fn fill_name(
     t: &str,
     name: &str,
     seq: usize,
@@ -936,7 +936,7 @@ fn new_run_id() -> String {
 /// The OS lock on `<dest>/.rawflow-export.lock` that makes one run per destination (S08 §2 item 13).
 /// The file is removed with the lock; a run that opened the old file after that notices (same file check)
 /// and opens again.
-struct DestLock {
+pub struct DestLock {
     file: Option<std::fs::File>,
     path: PathBuf,
 }
@@ -1049,6 +1049,24 @@ fn repair(lib: &Library, dest: &Path) -> Result<(), ExportError> {
     Ok(())
 }
 
+/// Takes `dest`'s export lock before a run starts, so a busy destination is the caller's own error
+/// (S09-A12: `export_run` answers `E_EXPORT_BUSY` with no job). Hand it to `run_locked`.
+pub fn lock_dest(dest: &Path) -> Result<DestLock, ExportError> {
+    check_dest(dest)?;
+    DestLock::take(&canon_dir(dest))
+}
+
+/// `run` with the destination lock already taken by `lock_dest` for the plan's `dest` (`None`: `run` takes it).
+pub fn run_locked(
+    lib: &Library,
+    plan: &ExportPlan,
+    lock: Option<DestLock>,
+    progress: &dyn Fn(Progress),
+    cancel: &AtomicBool,
+) -> Result<ExportReport, ExportError> {
+    run_inner(lib, plan, progress, cancel, None, lock)
+}
+
 type RenderFn<'a> = &'a (dyn Fn(&Path, &Path) -> Result<(u32, u32), String> + Sync);
 
 /// Renders `plan.settings.jobs` photos at once; cancel is checked before each photo starts and the photos
@@ -1059,7 +1077,7 @@ pub fn run(
     progress: &dyn Fn(Progress),
     cancel: &AtomicBool,
 ) -> Result<ExportReport, ExportError> {
-    run_inner(lib, plan, progress, cancel, None)
+    run_inner(lib, plan, progress, cancel, None, None)
 }
 
 /// `run` with the render replaced by `render(source, out) -> (width, height)` or an error code (tests).
@@ -1071,7 +1089,7 @@ pub fn run_with(
     cancel: &AtomicBool,
     render: RenderFn,
 ) -> Result<ExportReport, ExportError> {
-    run_inner(lib, plan, progress, cancel, Some(render))
+    run_inner(lib, plan, progress, cancel, Some(render), None)
 }
 
 type Done = (usize, usize, Result<bool, Fail>);
@@ -1082,12 +1100,16 @@ fn run_inner(
     progress: &dyn Fn(Progress),
     cancel: &AtomicBool,
     render: Option<RenderFn>,
+    lock: Option<DestLock>,
 ) -> Result<ExportReport, ExportError> {
     let s = &plan.settings;
     check_dest(&s.dest)?;
     // the canonical folder, as the plan's targets and the rows hold it
     let dest_canon = canon_dir(&s.dest);
-    let _lock = DestLock::take(&dest_canon)?;
+    let _lock = match lock {
+        Some(l) if l.path.parent() == Some(dest_canon.as_path()) => l,
+        _ => DestLock::take(&dest_canon)?,
+    };
     // preset fingerprints are read once for the run: a preset edited after this point is the next run's
     let fps = crate::presets::fingerprints();
     repair(lib, &dest_canon)?;

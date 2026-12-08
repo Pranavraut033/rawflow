@@ -8,8 +8,8 @@
 //! flips, straighten, crop), on the CPU path and on the GPU (the same positions, uploaded as a map).
 //! A geometry that moves no pixel (at most a crop) adds no pass and no resample.
 //!
-//! Limits:
-//! - ponytail: `before` is ignored until S05 defines the "before" document (Phase 3).
+//! `before` (S03 §2.18) is resolved by the `_doc` forms: `render_doc` with `before` renders
+//! `edit::before_doc(doc)`. `render` takes `Params` as given, so its `before` is the caller's.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 #[cfg(feature = "gpu")]
@@ -102,6 +102,17 @@ pub struct DocRequest {
     pub clip_highlights: bool,
     pub clip_shadows: bool,
     pub dragging: bool,
+}
+
+/// What an explain render shows (S03 §3.1), both centred at (0.5, 0.5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum ExplainView {
+    /// The whole output, as `Fit` with a viewport of `w × h`.
+    Fit { w: u32, h: u32 },
+    /// `w × h` output pixels at `s = 1`, on the CPU.
+    Crop1to1 { w: u32, h: u32 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -211,6 +222,15 @@ fn resolve_doc(doc: &EditDoc) -> Result<(Look, Params), PreviewError> {
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// The auto white-balance gains of the decode for `p.auto_wb` (measured at decode time).
+fn auto_gains(p: &Params, dec: &Decoded) -> Option<[f32; 3]> {
+    match p.auto_wb {
+        AutoWb::Off => None,
+        AutoWb::Assist => dec.wb_assist,
+        AutoWb::Full => dec.wb_full,
+    }
 }
 
 /// `try_reserve` with the `preview.alloc_fail` failpoint (S11 §3.4).
@@ -362,6 +382,8 @@ enum Target {
     },
     /// The whole output with this long edge (at most `s = 1`).
     Whole(f32),
+    /// `w × h` output pixels at `s = 1`, centred (S03 §3.1 `Crop1to1`).
+    Crop(u32, u32),
 }
 
 /// Where a frame comes from (S03 §3.3).
@@ -465,6 +487,7 @@ fn plan(lin: &Linear, p: &Params, target: Target, cpu: bool) -> Plan {
     let (ow, oh) = (out.0 as f32, out.1 as f32);
     let (s, region, center) = match target {
         Target::Whole(edge) => ((edge / ow.max(oh)).min(1.0), (ow, oh), (0.5, 0.5)),
+        Target::Crop(w, h) => (1.0, (w.max(1) as f32, h.max(1) as f32), (0.5, 0.5)),
         Target::View { view, dragging } => {
             let (tw, th) = target_size(view.viewport);
             let (s, rw, rh) = match view.zoom {
@@ -630,6 +653,7 @@ fn region(
     level: (usize, usize),
     r: Rect,
     fit: bool,
+    keep: bool,
 ) -> Result<Vec<[f32; 3]>, PreviewError> {
     let full = (dec.lin.w, dec.lin.h);
     if level == full || level.0.max(level.1) > LEVEL_MAX {
@@ -639,6 +663,8 @@ fn region(
         let mut levels = lock(&dec.levels);
         match levels.iter().find(|l| (l.w, l.h) == level) {
             Some(l) => l.px.clone(),
+            // Not retained (explain, S03 §3.1): computed from the decode, the levels untouched.
+            None if !keep => return box_rect(&dec.lin.px, full, level, r),
             None => {
                 let whole = Rect {
                     x: 0,
@@ -688,6 +714,8 @@ struct Job<'a> {
     subject: Option<(&'a [f32], f32)>,
     pl: Plan,
     fit: bool,
+    /// An explain frame (S03 §3.1): always the CPU, and it keeps no level.
+    cpu_only: bool,
 }
 
 pub struct Engine {
@@ -702,6 +730,8 @@ pub struct Engine {
     decodes: AtomicU64,
     uploads: AtomicU64,
     budget: AtomicU64,
+    /// Size of the rectangle the last frame developed (test stat, S03-A18).
+    last_rect: Mutex<(usize, usize)>,
     /// Largest rectangle (pixels) developed on the GPU; larger frames go to the CPU.
     #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
     gpu_cap: AtomicU64,
@@ -756,6 +786,7 @@ impl Engine {
             decodes: AtomicU64::new(0),
             uploads: AtomicU64::new(0),
             budget: AtomicU64::new(BUDGET),
+            last_rect: Mutex::new((0, 0)),
             gpu_cap: AtomicU64::new(GPU_MAX_PX),
             gate: RwLock::new(()),
         }
@@ -792,6 +823,37 @@ impl Engine {
     #[doc(hidden)]
     pub fn gpu_last_passes(&self) -> Option<usize> {
         lock(&self.gpu).as_ref().map(|g| g.last_passes())
+    }
+
+    /// Test stat: `(w, h)` of the rectangle (source plus margin) the last frame developed; on the
+    /// GPU the size of the uploaded texture (S03-A18).
+    #[doc(hidden)]
+    pub fn last_rect(&self) -> (usize, usize) {
+        *lock(&self.last_rect)
+    }
+
+    /// Test stat: `(w, h)` of the levels the session's decode keeps (S03 §2.10).
+    #[doc(hidden)]
+    pub fn levels(&self, session: SessionId) -> Vec<(usize, usize)> {
+        let held = lock(&self.held);
+        let Some((_, d)) = held.iter().find(|(i, _)| *i == session) else {
+            return Vec::new();
+        };
+        let levels = lock(&d.levels);
+        levels.iter().map(|l| (l.w, l.h)).collect()
+    }
+
+    /// Test stat: what `open` measured on the full decode, `(auto_ev, assist gains, full gains)`
+    /// (S03 §2.5, S03-A34).
+    #[doc(hidden)]
+    #[allow(clippy::type_complexity)]
+    pub fn measured(
+        &self,
+        session: SessionId,
+    ) -> Option<(f32, Option<[f32; 3]>, Option<[f32; 3]>)> {
+        let held = lock(&self.held);
+        let (_, d) = held.iter().find(|(i, _)| *i == session)?;
+        Some((d.auto_ev, d.wb_assist, d.wb_full))
     }
 
     /// Test hook: the byte budget of held decodes (default 1.5 GiB).
@@ -1007,7 +1069,7 @@ impl Engine {
             view: req.view,
             dragging: req.dragging,
         };
-        let (img, backend) = self.draw(&sess, &req.params, req.look.as_ref(), target)?;
+        let (img, backend) = self.draw(&sess, &req.params, req.look.as_ref(), target, false)?;
         let mut f = frame(img, backend);
         overlay(&mut f.rgba, req.clip_highlights, req.clip_shadows);
         Ok(f.done(req.request_id, session, FrameKind::Main, t0))
@@ -1024,7 +1086,7 @@ impl Engine {
         let t0 = Instant::now();
         let sess = self.session(session)?;
         let _slot = sess.enter(FrameKind::Hover, request_id)?;
-        let (img, backend) = self.draw(&sess, p, look, Target::Whole(320.0))?;
+        let (img, backend) = self.draw(&sess, p, look, Target::Whole(320.0), false)?;
         Ok(frame(img, backend).done(request_id, session, FrameKind::Hover, t0))
     }
 
@@ -1036,7 +1098,7 @@ impl Engine {
         look: Option<&Look>,
     ) -> Result<Histogram, PreviewError> {
         let sess = self.session(session)?;
-        let (img, _) = self.draw(&sess, p, look, Target::Whole(512.0))?;
+        let (img, _) = self.draw(&sess, p, look, Target::Whole(512.0), false)?;
         let mut h = Histogram {
             r: vec![0; 256],
             g: vec![0; 256],
@@ -1063,7 +1125,9 @@ impl Engine {
 
     /// `render` of a document (S03 §2.25): resolves it, then as `render`.
     pub fn render_doc(&self, session: SessionId, req: &DocRequest) -> Result<Frame, PreviewError> {
-        let (look, params) = resolve_doc(&req.doc)?;
+        // `before` renders S05's "before" document (S03 §2.18).
+        let before = req.before.then(|| crate::edit::before_doc(&req.doc));
+        let (look, params) = resolve_doc(before.as_ref().unwrap_or(&req.doc))?;
         self.render(
             session,
             &RenderRequest {
@@ -1110,6 +1174,54 @@ impl Engine {
         };
         let (look, params) = resolve_doc(&doc)?;
         self.hover(session, request_id, &params, Some(&look))
+    }
+
+    /// S12's "?" renders (S03 §3.1): `Fit` is `render_doc` at `Fit` with viewport `w × h`;
+    /// `Crop1to1` is the centre `w × h` output pixels at `s = 1`, on the CPU. Own latest-wins
+    /// lane; it waits for a render in flight rather than cancelling it.
+    pub fn explain_doc(
+        &self,
+        session: SessionId,
+        request_id: u64,
+        doc: &EditDoc,
+        view: ExplainView,
+    ) -> Result<Frame, PreviewError> {
+        let t0 = Instant::now();
+        let (look, params) = resolve_doc(doc)?;
+        let sess = self.session(session)?;
+        let _slot = sess.enter(FrameKind::Explain, request_id)?;
+        let target = match view {
+            ExplainView::Fit { w, h } => Target::View {
+                view: View {
+                    zoom: Zoom::Fit,
+                    center: (0.5, 0.5),
+                    viewport: (w, h),
+                },
+                dragging: false,
+            },
+            ExplainView::Crop1to1 { w, h } => Target::Crop(w, h),
+        };
+        let (img, backend) = self.draw(&sess, &params, Some(&look), target, true)?;
+        Ok(frame(img, backend).done(request_id, session, FrameKind::Explain, t0))
+    }
+
+    /// The grey-point picker (S03 §3.1): `(u, v)` in 0..1 of the displayed image, mapped to the
+    /// decoded image with `geometry::view_to_source`, then S02's `pick_white`.
+    pub fn pick_white(
+        &self,
+        session: SessionId,
+        doc: &EditDoc,
+        u: f32,
+        v: f32,
+    ) -> Result<[f32; 2], PreviewError> {
+        let (_, mut p) = resolve_doc(doc)?;
+        let sess = self.session(session)?;
+        let _work = lock(&sess.work);
+        let dec = self.decoded(&sess, p.wb_preset)?;
+        p.wb_auto = auto_gains(&p, &dec);
+        let lin = &dec.lin;
+        let (su, sv) = geometry::view_to_source(u, v, &p.geometry, lin.orientation, lin.w, lin.h);
+        Ok(render::pick_white(lin, &p, su, sv)?)
     }
 
     /// The camera's embedded JPEG of the session's RAW, upright, as a `Main` frame of that
@@ -1159,6 +1271,7 @@ impl Engine {
         p: &Params,
         look: Option<&Look>,
         target: Target,
+        explain: bool,
     ) -> Result<(image::RgbImage, Backend), PreviewError> {
         if let Some(l) = look {
             if l.preset.lut.is_some() && l.lut.is_none() {
@@ -1169,11 +1282,7 @@ impl Engine {
         let _work = lock(&sess.work);
         let dec = self.decoded(sess, p.wb_preset)?;
         let mut p = p.clone();
-        p.wb_auto = match p.auto_wb {
-            AutoWb::Off => None,
-            AutoWb::Assist => dec.wb_assist,
-            AutoWb::Full => dec.wb_full,
-        };
+        p.wb_auto = auto_gains(&p, &dec);
         // Non-RAW: no auto exposure and no target (S02 §2.10), as export.
         let auto_ev = if dec.lin.raw {
             dec.auto_ev + p.exposure_target_ev
@@ -1195,7 +1304,8 @@ impl Engine {
         } else {
             None
         };
-        let gpu_on = matches!(self.backend(), Backend::Gpu { .. });
+        let cpu_only = explain || matches!(target, Target::Crop(..));
+        let gpu_on = matches!(self.backend(), Backend::Gpu { .. }) && !cpu_only;
         let fit = matches!(
             target,
             Target::View {
@@ -1218,6 +1328,7 @@ impl Engine {
             auto_ev,
             seed: sess.seed,
             fit,
+            cpu_only,
             p,
         };
         self.develop(&dec, &job)
@@ -1225,12 +1336,13 @@ impl Engine {
 
     /// Stages 2–5 of `job.pl.grow`: the frame, on the GPU when there is one.
     fn develop(&self, dec: &Decoded, j: &Job) -> Result<(image::RgbImage, Backend), PreviewError> {
+        *lock(&self.last_rect) = (j.pl.grow.w, j.pl.grow.h);
         #[cfg(feature = "gpu")]
         if let Some(out) = self.develop_gpu(dec, j)? {
             return Ok(out);
         }
         let (g, (lw, lh)) = (j.pl.grow, j.pl.level);
-        let mut px = region(dec, j.pl.level, g, j.fit)?;
+        let mut px = region(dec, j.pl.level, g, j.fit, !j.cpu_only)?;
         let f = render::develop_region(
             &mut px,
             g.w,
@@ -1249,6 +1361,7 @@ impl Engine {
             // ponytail: a rectangle above the adapter's texture limit or `gpu_cap` renders on the
             // CPU for that frame only; S03 §3.5's "largest s that fits" is the upgrade (Phase 3,
             // S03-A18).
+            Backend::Gpu { .. } if j.cpu_only => cpu("explain"),
             Backend::Gpu { .. } => cpu("texture limit"),
             b => b,
         };
@@ -1268,6 +1381,9 @@ impl Engine {
         dec: &Decoded,
         j: &Job,
     ) -> Result<Option<(image::RgbImage, Backend)>, PreviewError> {
+        if j.cpu_only {
+            return Ok(None);
+        }
         let mut slot = lock(&self.gpu);
         let Some(g) = slot.as_mut() else {
             return Ok(None);
@@ -1286,7 +1402,7 @@ impl Engine {
         }
         let key = (dec.gen, [lw, lh, r.x, r.y, r.w, r.h]);
         if !g.has(&key) {
-            let px = region(dec, j.pl.level, r, j.fit)?;
+            let px = region(dec, j.pl.level, r, j.fit, !j.cpu_only)?;
             g.upload(key, &px, r.w, r.h);
             self.uploads.fetch_add(1, Ordering::SeqCst);
         }

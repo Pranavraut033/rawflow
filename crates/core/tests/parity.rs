@@ -1198,3 +1198,160 @@ fn s03_a13_gpu_ignores_dragging() {
     let f = gpu.render(id, &r).unwrap();
     assert_eq!(f.width.max(f.height), 1600);
 }
+
+// ---------- Phase 3: uploads, levels, region frames, a 108 MP photo ----------
+
+/// The 6000×4000 and 108 MP cases are held one at a time, to bound the memory of a test run.
+static HEAVY: Mutex<()> = Mutex::new(());
+
+fn req_at(id: u64, zoom: Zoom, center: (f32, f32), viewport: (u32, u32)) -> RenderRequest {
+    let mut r = fit(id, viewport);
+    r.view.zoom = zoom;
+    r.view.center = center;
+    r
+}
+
+#[test]
+fn s03_a16_gpu_uploads_and_levels() {
+    let _heavy = HEAVY.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(gpu) = gpu() else {
+        return common::skip("gpu", "no adapter; S03-A16");
+    };
+    let s = gpu.open_linear(synth(6000, 4000)).unwrap();
+    let mut id = 0;
+    let mut go = |zoom: Zoom, center: (f32, f32), ev: f32| {
+        id += 1;
+        let mut r = req_at(id, zoom, center, (1600, 1000));
+        r.params.exposure_ev = ev;
+        let f = gpu.render(s, &r).unwrap();
+        assert!(matches!(f.backend, Backend::Gpu { .. }), "{:?}", f.backend);
+        gpu.stats().uploads
+    };
+    let mid = (0.5, 0.5);
+    assert_eq!(go(Zoom::Fit, mid, 0.0), 1);
+    for i in 1..=20 {
+        assert_eq!(go(Zoom::Fit, mid, i as f32 * 0.05), 1, "step {i}");
+    }
+    assert_eq!(go(Zoom::Ratio(1.0), mid, 0.0), 2);
+    assert_eq!(go(Zoom::Ratio(1.0), (0.3, 0.6), 0.0), 3);
+    // 0.8 would be 4800×3200, above 4096: only its rectangle is downscaled, no zoom level is kept.
+    go(Zoom::Ratio(0.8), mid, 0.0);
+    assert_eq!(gpu.levels(s), vec![(1500, 1000)], "only the Fit level");
+    go(Zoom::Ratio(0.5), mid, 0.0);
+    let mut levels = gpu.levels(s);
+    levels.sort();
+    assert_eq!(levels, vec![(1500, 1000), (3000, 2000)]);
+}
+
+/// S03-A47 on a GPU engine: `Crop1to1` is a CPU render and uploads nothing.
+#[test]
+fn s03_a47_gpu_engine_crops_on_cpu() {
+    let Some(gpu) = gpu() else {
+        return common::skip("gpu", "no adapter; S03-A47 crop on a GPU engine");
+    };
+    let s = gpu.open_linear(synth(1200, 800)).unwrap();
+    let doc = rawflow_core::edit::EditDoc::default();
+    let view = rawflow_core::preview::ExplainView::Crop1to1 { w: 240, h: 160 };
+    let f = gpu.explain_doc(s, 1, &doc, view).unwrap();
+    assert_eq!((f.width, f.height), (240, 160));
+    assert!(matches!(f.backend, Backend::Cpu { .. }), "{:?}", f.backend);
+    assert_eq!(gpu.stats().uploads, 0);
+    assert!(matches!(gpu.backend(), Backend::Gpu { .. }));
+}
+
+/// S03-A17: a frame at `s = 1` equals the same rectangle of the export's frame, on both backends.
+#[test]
+fn s03_a17_region_frame_equals_the_exports() {
+    use rawflow_core::edit;
+    let _heavy = HEAVY.lock().unwrap_or_else(|e| e.into_inner());
+    let looks = rawflow_core::presets::load_all();
+    let look = &looks["true-natural"];
+    let mut doc = edit::EditDoc::default();
+    for (k, v) in [
+        ("detail.nr.color", "100"),
+        ("clarity", "50"),
+        ("detail.sharpen.amount", "100"),
+        ("detail.sharpen.radius", "3.0"),
+        ("vignette", "-50"),
+        ("grain.amount", "50"),
+    ] {
+        doc.set(k, v).unwrap();
+    }
+    let lin = synth(6000, 4000);
+    // The export's pixels x 2600..3400, y 1700..2300 (seed 0, as `open_linear` sessions use).
+    let want = {
+        let (f, _) = render::frame_from_linear(lin.clone(), look, &doc, 0);
+        image::imageops::crop_imm(&render::quantize8(&f), 2600, 1700, 800, 600).to_image()
+    };
+    let mut r = req_at(1, Zoom::Ratio(1.0), (0.5, 0.5), (800, 600));
+    r.params = edit::resolve(&look.preset, &doc);
+    r.look = Some(look.clone());
+    let cpu = engine(false, false);
+    let gpu = gpu();
+    let mut engines = vec![("cpu", cpu)];
+    engines.extend(gpu.map(|g| ("gpu", g)));
+    let on_gpu = engines.len() == 2;
+    for (name, e) in engines {
+        let s = e.open_linear(lin.clone()).unwrap();
+        let f = e.render(s, &r).unwrap();
+        assert_eq!(
+            matches!(f.backend, Backend::Gpu { .. }),
+            name == "gpu",
+            "{:?}",
+            f.backend
+        );
+        let d = diff_img(&f, &want);
+        eprintln!("S03-A17 {name}: max {} mean {:.4}", d.0, d.1);
+        assert!(within(d), "{name}: max {} mean {:.4}", d.0, d.1);
+        let corner = f
+            .rgba
+            .iter()
+            .zip(want.get_pixel(0, 0).0)
+            .map(|(a, b)| a.abs_diff(b));
+        assert!(corner.max().is_some_and(|m| m <= 2), "{name}: frame (0, 0)");
+    }
+    if !on_gpu {
+        common::skip("gpu", "no adapter; S03-A17 GPU half");
+    }
+}
+
+/// S03-A18: a 108 MP photo at 1:1 renders a 1600×1000 frame from a texture bounded by the frame
+/// and the margin, not by the photo.
+#[test]
+fn s03_a18_108_megapixel_texture_is_bounded() {
+    let _heavy = HEAVY.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(gpu) = gpu() else {
+        return common::skip("gpu", "no adapter; S03-A18");
+    };
+    let (w, h) = (12000usize, 9000usize);
+    let mut px = vec![[0.4f32; 3]; w * h];
+    for (y, row) in px.chunks_mut(w).enumerate() {
+        for (x, p) in row.iter_mut().enumerate() {
+            if x % 200 < 4 {
+                *p = [0.9; 3];
+            } else {
+                *p = [x as f32 / w as f32, y as f32 / h as f32, 0.4];
+            }
+        }
+    }
+    let lin = Linear {
+        px,
+        w,
+        h,
+        orientation: 1,
+        raw: true,
+        knots: None,
+        has_matrix: false,
+    };
+    let s = gpu.open_linear(lin).unwrap();
+    // Clarity on: r = 9000 / 150 = 60, margin 76.
+    let mut r = req_at(1, Zoom::Ratio(1.0), (0.5, 0.5), (1600, 1000));
+    r.params.clarity = 30.0;
+    let f = gpu.render(s, &r).unwrap();
+    assert!(matches!(f.backend, Backend::Gpu { .. }), "{:?}", f.backend);
+    assert_eq!((f.width, f.height), (1600, 1000));
+    let (tw, th) = gpu.last_rect();
+    eprintln!("S03-A18 texture {tw}×{th}");
+    let bound = 1600 + 1000 + 2 * (60 + 16);
+    assert!(tw <= bound && th <= bound, "{tw}×{th} above {bound}");
+}

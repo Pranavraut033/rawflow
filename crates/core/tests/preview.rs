@@ -4,9 +4,11 @@
 
 mod common;
 
+use rawflow_core::edit::EditDoc;
 use rawflow_core::look::Params;
 use rawflow_core::preview::{
-    Backend, DocRequest, Engine, FrameKind, PreviewError, RenderRequest, SessionId, View, Zoom,
+    Backend, DocRequest, Engine, ExplainView, Frame, FrameKind, PreviewError, RenderRequest,
+    SessionId, View, Zoom,
 };
 use rawflow_core::render::{Linear, WbPreset};
 use std::path::{Path, PathBuf};
@@ -1056,4 +1058,699 @@ fn preview_latency_samples() {
             pct(&mut wall, 95),
         );
     }
+}
+
+// ---------- Phase 3: before, explain, picker, clipping, histogram, regions ----------
+
+/// The linear value a neutral pipeline shows as the 8-bit value `v`.
+fn lin8(v: usize) -> f32 {
+    let c = v as f32 / 255.0;
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// Params that change no pixel of a non-RAW image: the defaults, but no auto white balance
+/// (its gains follow the image's colours).
+fn flat() -> Params {
+    Params {
+        auto_wb: rawflow_core::look::AutoWb::Off,
+        ..Default::default()
+    }
+}
+
+/// A decoded image that is not a RAW: no auto exposure, no highlight desaturation.
+fn plain(px: Vec<[f32; 3]>, w: usize, h: usize) -> Linear {
+    Linear {
+        raw: false,
+        ..linear(px, w, h)
+    }
+}
+
+fn doc_with(edits: &[(&str, &str)]) -> EditDoc {
+    let mut d = EditDoc::default();
+    for (k, v) in edits {
+        d.set(k, v).unwrap();
+    }
+    d
+}
+
+fn doc_req(id: u64, doc: &EditDoc, zoom: Zoom, viewport: (u32, u32)) -> DocRequest {
+    DocRequest {
+        request_id: id,
+        doc: doc.clone(),
+        view: View {
+            zoom,
+            center: (0.5, 0.5),
+            viewport,
+        },
+        before: false,
+        clip_highlights: false,
+        clip_shadows: false,
+        dragging: false,
+    }
+}
+
+/// `(max, mean)` of the frame's RGB values against an 8-bit image of the same size.
+fn diff_img(a: &Frame, b: &image::RgbImage) -> (u8, f64) {
+    assert_eq!((a.width, a.height), b.dimensions());
+    let (mut max, mut sum, mut n) = (0u8, 0u64, 0u64);
+    for (pa, pb) in a.rgba.chunks_exact(4).zip(b.pixels()) {
+        for (x, y) in pa.iter().zip(pb.0) {
+            let d = x.abs_diff(y);
+            max = max.max(d);
+            sum += d as u64;
+            n += 1;
+        }
+    }
+    (max, sum as f64 / n as f64)
+}
+
+#[test]
+fn s03_a19_before_is_the_before_document() {
+    use rawflow_core::edit;
+    let e = Engine::new(false);
+    let s = e.open_linear(chart()).unwrap();
+    let doc = doc_with(&[("exposure_ev", "1"), ("contrast", "30"), ("rotate", "90")]);
+    let before = edit::before_doc(&doc);
+    let mut r = doc_req(1, &doc, Zoom::Fit, (1600, 1000));
+    r.before = true;
+    let b = e.render_doc(s, &r).unwrap();
+    let a = e
+        .render_doc(s, &doc_req(2, &before, Zoom::Fit, (1600, 1000)))
+        .unwrap();
+    assert_eq!(b.rgba, a.rgba);
+    // The same bytes as `render` with the "before" document's resolved params.
+    let (look, v1) = edit::to_v1(&before).unwrap();
+    let mut rr = req(
+        3,
+        rawflow_core::look::resolve(&look.preset, &v1),
+        Zoom::Fit,
+        (1600, 1000),
+    );
+    rr.look = Some(look);
+    assert_eq!(b.rgba, e.render(s, &rr).unwrap().rgba);
+    // The edits are off, the geometry (rotate 90: 128×256) stays.
+    let after = e
+        .render_doc(s, &doc_req(4, &doc, Zoom::Fit, (1600, 1000)))
+        .unwrap();
+    assert_ne!(after.rgba, b.rgba);
+    assert_eq!((b.width, b.height), (after.width, after.height));
+    assert_eq!((b.width, b.height), (128, 256));
+}
+
+#[test]
+fn s03_a21_uniform_histogram() {
+    let e = Engine::new(false);
+    let s = e
+        .open_linear(plain(vec![[lin8(118); 3]; 600 * 400], 600, 400))
+        .unwrap();
+    let f = e.render(s, &fit(1, (1600, 1000))).unwrap();
+    assert!(f.rgba.chunks_exact(4).all(|p| p == [118, 118, 118, 255]));
+    let h = e.histogram(s, &flat(), None).unwrap();
+    // The histogram render is 512×341 (s = 512/600).
+    let n = 512 * 341;
+    for bins in [&h.r, &h.g, &h.b, &h.luma] {
+        assert_eq!(bins.iter().sum::<u32>(), n);
+        assert_eq!(bins[118], n);
+    }
+}
+
+#[test]
+fn s03_a23_clipping_overlay() {
+    // The pipeline's default tone curve is not the identity and never quite reaches white, so the
+    // ramps are fine and row 1 runs to 1e6 in linear light: the frame holds every value
+    // 0..=255, which is checked.
+    let (w, h) = (2048usize, 3usize);
+    let mut px = Vec::new();
+    for row in 0..h {
+        for x in 0..w {
+            let t = x as f32 / (w - 1) as f32;
+            let l = t * t;
+            px.push(match row {
+                0 => [l; 3],
+                1 => [1.0 + t.powi(4) * 1e6, lin8(128), lin8(10)],
+                _ => [0.0, l, 0.0],
+            });
+        }
+    }
+    let e = Engine::new(false);
+    let s = e.open_linear(plain(px, w, h)).unwrap();
+    let mut id = 0;
+    let mut go = |hi: bool, sh: bool| {
+        id += 1;
+        let mut r = req(id, flat(), Zoom::Fit, (2560, 1000));
+        r.clip_highlights = hi;
+        r.clip_shadows = sh;
+        e.render(s, &r).unwrap()
+    };
+    let off = go(false, false);
+    assert_eq!((off.width, off.height), (2048, 3));
+    let mut seen = [false; 256];
+    for c in off.rgba.chunks_exact(4).flat_map(|p| &p[..3]) {
+        seen[*c as usize] = true;
+    }
+    let missing: Vec<usize> = (0..256).filter(|&v| !seen[v]).collect();
+    assert!(missing.is_empty(), "the frame lacks {missing:?}");
+    let want = |hi: bool, sh: bool| {
+        let mut v = off.rgba.clone();
+        for p in v.chunks_exact_mut(4) {
+            if hi && p[..3].iter().any(|&c| c >= 254) {
+                p.copy_from_slice(&[255, 0, 0, 255]);
+            } else if sh && p[..3].iter().all(|&c| c <= 1) {
+                p.copy_from_slice(&[0, 0, 255, 255]);
+            }
+        }
+        v
+    };
+    let changed = |a: &[u8]| {
+        a.chunks_exact(4)
+            .zip(off.rgba.chunks_exact(4))
+            .filter(|(x, y)| x != y)
+            .count()
+    };
+    // Exactly the pixels that qualify differ: none of the ramp's pixels is already red or blue.
+    let n_hi = off
+        .rgba
+        .chunks_exact(4)
+        .filter(|p| p[..3].iter().any(|&c| c >= 254))
+        .count();
+    let n_sh = off
+        .rgba
+        .chunks_exact(4)
+        .filter(|p| p[..3].iter().all(|&c| c <= 1))
+        .count();
+    assert!(n_hi > 0 && n_sh > 0, "{n_hi} {n_sh}");
+    for (hi, sh, count) in [
+        (true, false, n_hi),
+        (false, true, n_sh),
+        (true, true, n_hi + n_sh),
+    ] {
+        let f = go(hi, sh);
+        assert_eq!(f.rgba, want(hi, sh), "highlights {hi} shadows {sh}");
+        assert_eq!(changed(&f.rgba), count, "highlights {hi} shadows {sh}");
+    }
+
+    // One clipped pixel on a 6000×4000 of 100, in view at 1:1.
+    let (w, h) = (6000usize, 4000usize);
+    let mut px = vec![[lin8(100); 3]; w * h];
+    px[2000 * w + 3000] = [1e6; 3];
+    let big = e.open_linear(plain(px, w, h)).unwrap();
+    let mut r = req(1, flat(), Zoom::Ratio(1.0), (800, 600));
+    let off = e.render(big, &r).unwrap();
+    let at = (300 * 800 + 400) * 4;
+    assert!(off.rgba[at..at + 3].iter().all(|&c| c >= 254));
+    r.request_id = 2;
+    r.clip_highlights = true;
+    let f = e.render(big, &r).unwrap();
+    assert_eq!((f.width, f.height), (800, 600));
+    let red: Vec<usize> = f
+        .rgba
+        .chunks_exact(4)
+        .enumerate()
+        .filter(|(_, p)| *p == [255, 0, 0, 255])
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(red, vec![300 * 800 + 400]);
+}
+
+#[test]
+fn s03_a24_clipping_is_never_exported() {
+    use rawflow_core::{edit, render};
+    let path = tiff("a24", 640, 480);
+    let looks = rawflow_core::presets::load_all();
+    let look = &looks["true-natural"];
+    let doc = EditDoc::default();
+    let seed = render::grain_seed(&blake(&path));
+    let export = || {
+        let (f, _) = render::frame(&path, look, &doc, seed).unwrap();
+        render::quantize8(&f)
+    };
+    let first = export();
+    let e = Engine::new(false);
+    let id = e.open(&path, WbPreset::AsShot).unwrap();
+    let p = edit::resolve(&look.preset, &doc);
+    let h0 = e.histogram(id, &p, Some(look)).unwrap();
+    let mut r = req(1, p.clone(), Zoom::Fit, (1600, 1000));
+    r.look = Some(look.clone());
+    let plain = e.render(id, &r).unwrap();
+    r.request_id = 2;
+    r.clip_highlights = true;
+    r.clip_shadows = true;
+    let marked = e.render(id, &r).unwrap();
+    assert_ne!(plain.rgba, marked.rgba, "the overlay marks something");
+    // The no-export guarantee is structural: `render::frame` (export) and `histogram` take no clip
+    // flags, so the overlay can only exist on the preview frame. Re-taking the histogram after
+    // the overlay render and the export checks that nothing it drew leaked into either.
+    let h1 = e.histogram(id, &p, Some(look)).unwrap();
+    assert_eq!(h0, h1);
+    assert_eq!(first.as_raw(), export().as_raw());
+}
+
+/// Box downscale of the linear image to `w × h`: the spans of the engine's levels (`i·n/ln`).
+fn box_lin(lin: &Linear, (w, h): (usize, usize)) -> rawflow_core::render::Frame32 {
+    let span = |i: usize, n: usize, ln: usize| {
+        let a = (i * n / ln).min(n - 1);
+        (a, ((i + 1) * n / ln).clamp(a + 1, n))
+    };
+    let mut px = Vec::with_capacity(w * h);
+    for j in 0..h {
+        let (y0, y1) = span(j, lin.h, h);
+        for i in 0..w {
+            let (x0, x1) = span(i, lin.w, w);
+            let mut acc = [0f32; 3];
+            for y in y0..y1 {
+                for p in &lin.px[y * lin.w + x0..y * lin.w + x1] {
+                    for (a, v) in acc.iter_mut().zip(p) {
+                        *a += v;
+                    }
+                }
+            }
+            let n = ((x1 - x0) * (y1 - y0)) as f32;
+            px.push(acc.map(|a| a / n));
+        }
+    }
+    rawflow_core::render::Frame32 { px, w, h }
+}
+
+/// Offset of a centred `f` pixels inside `n` pixels, as the engine's frame placement rounds it.
+fn centred(n: usize, f: usize) -> usize {
+    ((n as f32 / 2.0 - f as f32 / 2.0).round() as usize).min(n - f)
+}
+
+/// S03-A34: auto WB (`full`) and auto EV are measured on the full decode at `open`, so the `Fit`
+/// frame and the 1:1 frame match the export's float frame (the `Fit` one box-downscaled).
+#[test]
+fn s03_a34_auto_wb_and_ev_from_the_full_decode() {
+    use rawflow_core::{edit, render};
+    let Some(arw) = first_arw() else {
+        return common::skip(
+            "samples",
+            "RAWFLOW_SAMPLES unset or absent; S03-A34 needs a RAW",
+        );
+    };
+    let looks = rawflow_core::presets::load_all();
+    let look = &looks["true-natural"];
+    let doc = doc_with(&[("auto_wb", "full")]);
+    let seed = render::grain_seed(&blake(&arw));
+    let (f, _) = render::frame(&arw, look, &doc, seed).unwrap();
+    let want = render::quantize8(&f);
+    let (ow, oh) = (f.w, f.h);
+    let e = Engine::new(false);
+    let id = e.open(&arw, WbPreset::AsShot).unwrap();
+    let mk = |n: u64, zoom| {
+        let mut r = req(n, edit::resolve(&look.preset, &doc), zoom, (800, 600));
+        r.look = Some(look.clone());
+        r
+    };
+    let one = e.render(id, &mk(1, Zoom::Ratio(1.0))).unwrap();
+    let (fw, fh) = (one.width, one.height);
+    let x0 = centred(ow, fw as usize) as u32;
+    let y0 = centred(oh, fh as usize) as u32;
+    let crop = image::imageops::crop_imm(&want, x0, y0, fw, fh).to_image();
+    let d1 = diff_img(&one, &crop);
+    let fit_req = mk(2, Zoom::Fit);
+    let fitted = e.render(id, &fit_req).unwrap();
+    // The reference for `Fit`: a CPU render at the same scale, the full decode box-downscaled and
+    // developed with the auto EV and WB gains the engine measured at open on the full decode. (Not
+    // a downscale of the sRGB export: that is a different space.)
+    let lin = render::decode(&arw, WbPreset::AsShot).unwrap();
+    let (auto_ev, _, full) = e.measured(id).unwrap();
+    let mut p = fit_req.params.clone();
+    p.wb_auto = full;
+    let ev = auto_ev + p.exposure_target_ev;
+    let s = (800.0 / ow as f32).min(600.0 / oh as f32).min(1.0);
+    let level = (
+        ((lin.w as f32 * s).round() as usize).max(1),
+        ((lin.h as f32 * s).round() as usize).max(1),
+    );
+    let mut small = box_lin(&lin, level);
+    let dev = render::develop_region(
+        &mut small.px,
+        level.0,
+        level.1,
+        (0, 0),
+        (level.0 as u32, level.1 as u32),
+        ev,
+        &p,
+        look.lut.as_ref(),
+        seed,
+        None,
+        s,
+        lin.raw,
+    );
+    let knots = lin.knots.as_deref().filter(|_| p.distortion);
+    let dev = rawflow_core::geometry::apply(dev, &p.geometry, lin.orientation, knots);
+    let d2 = diff_img(&fitted, &render::quantize8(&dev));
+    eprintln!(
+        "S03-A34 1:1 max {} mean {:.4}; Fit (same-scale CPU reference) max {} mean {:.4}",
+        d1.0, d1.1, d2.0, d2.1
+    );
+    assert!(d2.0 <= 2 && d2.1 <= 0.25, "Fit frame {d2:?}");
+    assert!(d1.0 <= 2 && d1.1 <= 0.25, "1:1 frame {d1:?}");
+    assert_eq!(e.stats().decodes, 1);
+}
+
+/// 6000×4000 of mid grey with a red pixel at (5200, 3400) and a blue one at (5999, 3999), the
+/// corners of the bottom-right 800×600; green decoys sit just outside it.
+fn corner_markers() -> Linear {
+    let (w, h) = (6000usize, 4000usize);
+    let mut px = vec![[lin8(100); 3]; w * h];
+    px[3400 * w + 5200] = [8.0, 0.0, 0.0];
+    px[3999 * w + 5999] = [0.0, 0.0, 8.0];
+    for (x, y) in [
+        (5199, 3400),
+        (5200, 3399),
+        (5199, 3399),
+        (5199, 3999),
+        (5999, 3399),
+    ] {
+        px[y * w + x] = [0.0, 8.0, 0.0];
+    }
+    plain(px, w, h)
+}
+
+#[test]
+fn s03_a36_a38_region_sizes_and_clamped_centre() {
+    let e = Engine::new(false);
+    let s = e.open_linear(corner_markers()).unwrap();
+    let mut id = 0;
+    let mut go = |zoom: Zoom, center: (f32, f32), crop: Option<[f64; 4]>| {
+        id += 1;
+        let mut r = req(id, flat(), zoom, (800, 600));
+        r.view.center = center;
+        if let Some(c) = crop {
+            r.params.geometry.crop = c;
+        }
+        e.render(s, &r).unwrap()
+    };
+    // A36: the centre clamps, the frame is the bottom-right 800×600.
+    let f = go(Zoom::Ratio(1.0), (0.99, 0.99), None);
+    assert_eq!((f.width, f.height), (800, 600));
+    // Only the two corner markers are in it: red first, blue last, no decoy.
+    let hot: Vec<usize> = f
+        .rgba
+        .chunks_exact(4)
+        .enumerate()
+        .filter(|(_, p)| p[..3].iter().any(|&c| c >= 200))
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(hot, vec![0, 800 * 600 - 1]);
+    let (first, last) = (&f.rgba[..3], &f.rgba[f.rgba.len() - 4..][..3]);
+    assert!(
+        first[0] >= 200 && first[1] < 100 && first[2] < 100,
+        "{first:?}"
+    );
+    assert!(last[2] >= 200 && last[0] < 100 && last[1] < 100, "{last:?}");
+    // A38.
+    let c = (0.5, 0.5);
+    let fit = go(Zoom::Fit, c, None);
+    assert_eq!(size(&fit), (800, 533));
+    assert_eq!(size(&go(Zoom::Fill, c, None)), (800, 600));
+    assert!(e.levels(s).contains(&(900, 600)), "Fill s = 0.15");
+    assert_eq!(size(&go(Zoom::Ratio(0.5), c, None)), (800, 600));
+    assert!(e.levels(s).contains(&(3000, 2000)), "Ratio(0.5) s = 0.5");
+    assert_eq!(size(&go(Zoom::Ratio(1.0), c, None)), (800, 600));
+    assert_eq!(size(&go(Zoom::Ratio(2.0), c, None)), (400, 300));
+    let crop = go(Zoom::Ratio(1.0), c, Some([0.45, 0.45, 0.1, 0.1]));
+    assert_eq!(size(&crop), (600, 400));
+}
+
+#[test]
+fn s03_a45_missing_preset_keeps_the_session() {
+    let e = Engine::new(false);
+    let s = e.open_linear(chart()).unwrap();
+    let missing = EditDoc {
+        preset: Some("no-such-preset@1".into()),
+        ..Default::default()
+    };
+    let err = e
+        .render_doc(s, &doc_req(1, &missing, Zoom::Fit, (800, 600)))
+        .unwrap_err();
+    assert_eq!(err.code(), "E_PRESET_MISSING");
+    let f = e
+        .render_doc(s, &doc_req(2, &EditDoc::default(), Zoom::Fit, (800, 600)))
+        .unwrap();
+    assert_eq!(f.request_id, 2);
+}
+
+#[test]
+fn s03_a46_pick_white_through_the_view() {
+    use rawflow_core::{edit, geometry, look, render};
+    let (w, h) = (400usize, 200usize);
+    let mut px: Vec<[f32; 3]> = (0..w * h)
+        .map(|i| [0.1 + 0.4 * (i % w) as f32 / w as f32, 0.2, 0.3])
+        .collect();
+    let mut patch = |cx: usize, cy: usize, c: [f32; 3]| {
+        for y in cy - 4..=cy + 4 {
+            for x in cx - 4..=cx + 4 {
+                px[y * w + x] = c;
+            }
+        }
+    };
+    // Source (0.1, 0.75) is pixel (40, 150); the view (0.5, 0.5) is the centre pixel (200, 100).
+    patch(40, 150, [0.4, 0.3, 0.2]);
+    patch(200, 100, [0.99; 3]);
+    let lin = plain(px, w, h);
+    let doc = doc_with(&[("rotate", "90"), ("auto_wb", "off")]);
+    let (look, v1) = edit::to_v1(&doc).unwrap();
+    let p = look::resolve(&look.preset, &v1);
+    let (su, sv) = geometry::view_to_source(0.25, 0.1, &p.geometry, 1, w, h);
+    assert!(
+        (su - 0.1).abs() < 1e-5 && (sv - 0.75).abs() < 1e-5,
+        "{su} {sv}"
+    );
+    let want = render::pick_white(&lin, &p, 0.1, 0.75).unwrap();
+    let e = Engine::new(false);
+    let s = e.open_linear(lin).unwrap();
+    let got = e.pick_white(s, &doc, 0.25, 0.1).unwrap();
+    assert_eq!(got, want);
+    assert!(
+        (got[0] - 0.75).abs() < 1e-3 && (got[1] - 1.5).abs() < 1e-3,
+        "{got:?}"
+    );
+    // The centre patch is 0.99 in every channel: too bright.
+    assert_eq!(
+        e.pick_white(s, &doc, 0.5, 0.5).unwrap_err().code(),
+        "E_PICK_UNUSABLE"
+    );
+
+    // auto_wb = full: the view picks the same source pixel, but the measured full-decode gains
+    // enter the result. Expected from `measured` and the 5×5 mean of the patch (40, 150), not via
+    // render::pick_white.
+    let mut px2: Vec<[f32; 3]> = (0..w * h)
+        .map(|i| {
+            let (x, y) = (i % w, i / w);
+            [
+                0.1 + 0.4 * x as f32 / w as f32,
+                0.2 + 0.1 * ((x * 7 + y * 3) % 11) as f32 / 11.0,
+                0.3 + 0.12 * ((x * 5 + y * 13) % 7) as f32 / 7.0,
+            ]
+        })
+        .collect();
+    for y in 146..=154 {
+        for x in 36..=44 {
+            px2[y * w + x] = [0.4, 0.3, 0.2];
+        }
+    }
+    let doc_full = doc_with(&[("rotate", "90"), ("auto_wb", "full")]);
+    let s2 = e.open_linear(plain(px2, w, h)).unwrap();
+    let (_, _, full) = e.measured(s2).unwrap();
+    let full = full.expect("the full-decode gains were measured");
+    assert!(
+        full.iter().any(|g| (g - 1.0).abs() > 1e-3),
+        "a non-trivial gain: {full:?}"
+    );
+    let (_, v1) = edit::to_v1(&doc_full).unwrap();
+    let pf = look::resolve(&look.preset, &v1);
+    let wb = render::wb_gains(pf.temp, pf.tint);
+    let m: Vec<f32> = [0.4f32, 0.3, 0.2]
+        .iter()
+        .zip(full.iter().zip(wb))
+        .map(|(c, (a, g))| c * a * g)
+        .collect();
+    let want = [
+        (m[1] / m[0]).clamp(0.25, 4.0),
+        (m[1] / m[2]).clamp(0.25, 4.0),
+    ];
+    let got = e.pick_white(s2, &doc_full, 0.25, 0.1).unwrap();
+    assert!(
+        (got[0] - want[0]).abs() < 1e-4 && (got[1] - want[1]).abs() < 1e-4,
+        "{got:?} vs {want:?}"
+    );
+    let off = e.pick_white(s2, &doc, 0.25, 0.1).unwrap();
+    assert!(
+        (off[0] - got[0]).abs() > 1e-3 || (off[1] - got[1]).abs() > 1e-3,
+        "full differs from off: {off:?} {got:?}"
+    );
+}
+
+/// Spin until the lane is in `want`, for at most 5 s; panics with the lane's state.
+fn wait_lane(
+    e: &Engine,
+    session: SessionId,
+    kind: FrameKind,
+    want: Option<(Option<u64>, bool, Option<u64>)>,
+) {
+    let t0 = Instant::now();
+    while e.lane(session, kind) != want {
+        assert!(
+            t0.elapsed() < Duration::from_secs(5),
+            "lane {kind:?}: wanted {want:?}, still {:?} after 5 s",
+            e.lane(session, kind)
+        );
+        std::thread::yield_now();
+    }
+}
+
+#[test]
+fn s03_a47_explain_fit_and_crop() {
+    use rawflow_core::{edit, look, render};
+    let doc = doc_with(&[("auto_wb", "off")]);
+    let e = Arc::new(Engine::new(false));
+
+    // Fit: the frame render_doc makes at the same viewport.
+    // The engine treats a viewport long edge under 512 as 512 (S03 §3.3), so on a 1200×800 image
+    // Fit{480,320} is 512×341 on both paths.
+    let s = e.open_linear(synth(1200, 800)).unwrap();
+    let x = e
+        .explain_doc(s, 1, &doc, ExplainView::Fit { w: 480, h: 320 })
+        .unwrap();
+    assert_eq!(
+        (x.kind, x.request_id, size(&x)),
+        (FrameKind::Explain, 1, (512, 341))
+    );
+    eprintln!("S03-A47 explain Fit{{480,320}} on 1200x800: {:?}", size(&x));
+    let m = e
+        .render_doc(s, &doc_req(1, &doc, Zoom::Fit, (480, 320)))
+        .unwrap();
+    assert_eq!(size(&m), size(&x));
+    assert_eq!(
+        x.rgba, m.rgba,
+        "explain Fit is render_doc Fit, byte for byte"
+    );
+
+    // Explain Fit keeps nothing: Main's Fit level and uploads stay, and the next Main Fit does not
+    // downscale again.
+    let l = e.open_linear(synth(3000, 2000)).unwrap();
+    e.render_doc(l, &doc_req(1, &doc, Zoom::Fit, (1600, 1000)))
+        .unwrap();
+    let (levels, uploads) = (e.levels(l), e.stats().uploads);
+    assert_eq!(levels, vec![(1500, 1000)]);
+    let x = e
+        .explain_doc(l, 1, &doc, ExplainView::Fit { w: 480, h: 320 })
+        .unwrap();
+    assert_eq!(size(&x), (512, 341));
+    assert_eq!(
+        e.levels(l),
+        levels,
+        "explain did not replace Main's Fit level"
+    );
+    assert_eq!(e.stats().uploads, uploads, "explain uploaded nothing");
+    e.render_doc(l, &doc_req(2, &doc, Zoom::Fit, (1600, 1000)))
+        .unwrap();
+    assert_eq!(e.levels(l), levels, "the next Main Fit reused the level");
+    assert_eq!(e.stats().uploads, uploads);
+
+    // Crop1to1: S02's develop_region of the centre pixels (here with 64 px of context, cropped).
+    let (iw, ih) = (1000usize, 700usize);
+    let lin = plain(synth(iw, ih).px, iw, ih);
+    let s = e.open_linear(lin.clone()).unwrap();
+    let doc = doc_with(&[
+        ("auto_wb", "off"),
+        ("exposure_ev", "0.5"),
+        ("contrast", "20"),
+        ("clarity", "30"),
+        ("vignette", "-40"),
+        ("grain.amount", "30"),
+    ]);
+    let x = e
+        .explain_doc(s, 2, &doc, ExplainView::Crop1to1 { w: 240, h: 160 })
+        .unwrap();
+    assert_eq!(size(&x), (240, 160));
+    let (look, v1) = edit::to_v1(&doc).unwrap();
+    let p = look::resolve(&look.preset, &v1);
+    let (x0, y0) = (380usize, 270usize); // round(1000/2 − 120), round(700/2 − 80)
+    let (gx, gy, gw, gh) = (x0 - 64, y0 - 64, 240 + 128, 160 + 128);
+    let mut px: Vec<[f32; 3]> = (0..gh)
+        .flat_map(|j| lin.px[(gy + j) * iw + gx..][..gw].to_vec())
+        .collect();
+    let f = render::develop_region(
+        &mut px,
+        gw,
+        gh,
+        (gx as u32, gy as u32),
+        (iw as u32, ih as u32),
+        0.0,
+        &p,
+        look.lut.as_ref(),
+        0,
+        None,
+        1.0,
+        false,
+    );
+    let want = image::imageops::crop_imm(&render::quantize8(&f), 64, 64, 240, 160).to_image();
+    assert_eq!(diff_img(&x, &want).0, 0);
+    // It left the session's levels alone.
+    assert!(e.levels(s).is_empty());
+
+    // With a Main render in flight: it is not cancelled, and the cached levels do not change.
+    let big = e.open_linear(synth(1200, 800)).unwrap();
+    let main = |n: u64, zoom| doc_req(n, &doc, zoom, (480, 320));
+    e.render_doc(big, &main(1, Zoom::Fit)).unwrap();
+    e.render_doc(big, &main(2, Zoom::Ratio(0.5))).unwrap();
+    let mut levels = e.levels(big);
+    levels.sort();
+    assert_eq!(levels, vec![(512, 341), (600, 400)]);
+    let gate = e.pause();
+    let spawn_main = {
+        let e = e.clone();
+        let r = main(3, Zoom::Ratio(0.5));
+        std::thread::spawn(move || e.render_doc(big, &r))
+    };
+    wait_lane(&e, big, FrameKind::Main, Some((Some(3), true, None)));
+    let spawn_explain = |n: u64, view: ExplainView| {
+        let (e, doc) = (e.clone(), doc.clone());
+        std::thread::spawn(move || e.explain_doc(big, n, &doc, view))
+    };
+    let fit_x = spawn_explain(1, ExplainView::Fit { w: 480, h: 320 });
+    wait_lane(&e, big, FrameKind::Explain, Some((Some(1), true, None)));
+    assert_eq!(e.lane(big, FrameKind::Main), Some((Some(3), true, None)));
+    drop(gate);
+    assert_eq!(spawn_main.join().unwrap().unwrap().request_id, 3);
+    assert_eq!(fit_x.join().unwrap().unwrap().kind, FrameKind::Explain);
+    e.explain_doc(big, 2, &doc, ExplainView::Crop1to1 { w: 240, h: 160 })
+        .unwrap();
+    let mut after = e.levels(big);
+    after.sort();
+    assert_eq!(after, levels);
+
+    // Latest wins on the explain lane while a hover is in flight.
+    let gate = e.pause();
+    let hover = {
+        let e = e.clone();
+        std::thread::spawn(move || e.hover(big, 7, &Params::default(), None))
+    };
+    wait_lane(&e, big, FrameKind::Hover, Some((Some(7), true, None)));
+    let first = spawn_explain(11, ExplainView::Fit { w: 480, h: 320 });
+    wait_lane(&e, big, FrameKind::Explain, Some((Some(11), true, None)));
+    let second = spawn_explain(12, ExplainView::Fit { w: 480, h: 320 });
+    wait_lane(
+        &e,
+        big,
+        FrameKind::Explain,
+        Some((Some(12), true, Some(12))),
+    );
+    let third = spawn_explain(13, ExplainView::Fit { w: 480, h: 320 });
+    assert_eq!(
+        second.join().unwrap().unwrap_err(),
+        PreviewError::Superseded
+    );
+    assert_eq!(e.lane(big, FrameKind::Hover), Some((Some(7), true, None)));
+    drop(gate);
+    assert_eq!(hover.join().unwrap().unwrap().request_id, 7);
+    assert_eq!(first.join().unwrap().unwrap().request_id, 11);
+    assert_eq!(third.join().unwrap().unwrap().request_id, 13);
 }

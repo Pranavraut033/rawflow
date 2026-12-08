@@ -316,11 +316,55 @@ pub struct HistoryEntry {
     pub label: Option<String>,
     pub device: String,
     pub created_at: String,
+    /// The `edit` revision the document had (set for `sync` and `sync_loser`, S01 §3.4).
+    pub rev: Option<u64>,
     pub pinned: bool,
     pub is_cursor: bool,
     pub readable: bool,
     pub document: StateDoc,
 }
+
+/// One photo of `commit_batch` (S05 §3.3).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct BatchItem {
+    pub hash: Hash,
+    pub doc: EditDoc,
+    /// As in `Library::commit`.
+    pub reason: Option<String>,
+    /// The cursor `seq` current when `doc` was computed; `Some(0)` = the photo had no history yet;
+    /// `None` = not checked.
+    pub expect_cursor: Option<u64>,
+}
+
+/// What a batch did (S05 §3.3): every item is in exactly one of the three lists.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct BatchReport {
+    /// The photo and the history `seq` the batch wrote (`undo_batch`: the `seq` now at the cursor).
+    pub changed: Vec<(Hash, u64)>,
+    pub unchanged: Vec<Hash>,
+    /// A stable code per skipped photo.
+    pub skipped: Vec<(ItemKey, String)>,
+    /// The cancel flag stopped the batch before its commit; nothing was written.
+    pub cancelled: bool,
+}
+
+/// What a batch writes for one photo, from the document the transaction read.
+pub(crate) struct Planned {
+    pub doc: EditDoc,
+    pub reason: Option<String>,
+    pub expect_cursor: Option<u64>,
+}
+
+enum Outcome {
+    Changed(u64),
+    Unchanged,
+    Skipped(&'static str),
+}
+
+/// S05 §2.10: items per batch.
+const MAX_BATCH: usize = 5000;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -371,6 +415,7 @@ pub type Ratio = (u32, u32);
 
 /// The GPS IFD entries of an original (S04 §3 `Meta.gps`), as read; written back by S08 §2 item 4.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Gps {
     pub version: Option<[u8; 4]>,
     pub lat_ref: Option<String>,
@@ -385,6 +430,7 @@ pub struct Gps {
 
 /// S04 §3 `Meta`: the fields of `photo_meta`, plus the ones S08 §2 item 4 writes. `exif::read` fills it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Meta {
     pub captured_at: Option<String>,
     pub width: u32,
@@ -689,6 +735,9 @@ fn export_state_of(
 
 // ---------- the library ----------
 
+mod settings;
+pub use settings::{PanelLayout, Setting, Theme};
+
 pub struct Library {
     conn: Mutex<Connection>,
     device: String,
@@ -773,7 +822,7 @@ fn append_edit(
     st: &StateRow,
     device: &str,
     a: &Append,
-) -> Result<(), EditError> {
+) -> Result<i64, EditError> {
     let t = now();
     let insert = |seq: i64, text: &str, origin: Origin| {
         tx.execute(
@@ -827,7 +876,7 @@ fn append_edit(
             reason
         ],
     )?;
-    Ok(())
+    Ok(seq)
 }
 
 /// Undo and redo: the cursor moves, nothing is appended.
@@ -845,6 +894,128 @@ fn move_cursor(
         params![hash, text, seq, st.rev_edit + 1, device],
     )?;
     Ok(())
+}
+
+/// What `commit` does to one photo inside a transaction (S01 §2.10), shared with `commit_batch`.
+/// `Some(seq)` = the entry written; `None` = `doc` equals `current`, no entry and no revision (with
+/// `origin` `Auto` or `Preset` the look source and reason are still stored).
+#[allow(clippy::too_many_arguments)] // ponytail: two callers; a struct would only rename the list
+fn write_doc(
+    tx: &Transaction,
+    device: &str,
+    hash: &str,
+    st: &StateRow,
+    current: &EditDoc,
+    doc: &EditDoc,
+    origin: Origin,
+    reason: Option<&str>,
+) -> Result<Option<u64>, EditError> {
+    let canon = doc.to_canonical_json();
+    if current.to_canonical_json() == canon {
+        let (source, why) = match origin {
+            Origin::Auto => ("auto", reason.map(str::to_string)),
+            Origin::Preset => ("manual", reason.map(str::to_string)),
+            _ => return Ok(None),
+        };
+        if st.look_source != source || st.reason != why {
+            tx.execute(
+                "UPDATE state SET look_source = ?2, reason = ?3 WHERE hash = ?1",
+                params![hash, source, why],
+            )?;
+        }
+        return Ok(None);
+    }
+    let prior = st
+        .cursor
+        .is_none()
+        .then(|| st.doc_json.clone().unwrap_or_else(implicit_text));
+    let a = Append {
+        canon: &canon,
+        origin,
+        reason,
+        prior,
+    };
+    let seq = append_edit(tx, hash, st, device, &a)?;
+    Ok(Some(seq.max(0) as u64))
+}
+
+/// S05 §2.10: 1 to 5,000 photos, each once; otherwise `E_ARG` and nothing is written.
+fn check_batch<'a>(hashes: impl Iterator<Item = &'a str>, n: usize) -> Result<(), EditError> {
+    if !(1..=MAX_BATCH).contains(&n) {
+        return Err(arg("items", "give 1 to 5000 photos"));
+    }
+    let mut seen = HashSet::new();
+    for h in hashes {
+        if !seen.insert(h) {
+            return Err(arg("items", "a photo is given twice"));
+        }
+    }
+    Ok(())
+}
+
+/// One photo of `commit_batch`: an unknown, newer or unreadable photo or a changed cursor is
+/// skipped, never an error of the batch.
+fn batch_one(
+    tx: &Transaction,
+    device: &str,
+    hash: &str,
+    origin: Origin,
+    plan: impl FnOnce(&EditDoc) -> Planned,
+) -> Result<Outcome, EditError> {
+    let st = match state_row(tx, hash) {
+        Ok(st) => st,
+        Err(EditError::PhotoUnknown { .. }) => return Ok(Outcome::Skipped("E_PHOTO_UNKNOWN")),
+        Err(e) => return Err(e),
+    };
+    let current = match readable(&st) {
+        Ok(d) => d,
+        Err(e) => return Ok(Outcome::Skipped(e.code())),
+    };
+    let p = plan(&current);
+    p.doc.validate()?;
+    if let Some(want) = p.expect_cursor {
+        if st.cursor.map_or(0, |c| c.max(0) as u64) != want {
+            return Ok(Outcome::Skipped("E_BATCH_STALE"));
+        }
+    }
+    let wrote = write_doc(
+        tx,
+        device,
+        hash,
+        &st,
+        &current,
+        &p.doc,
+        origin,
+        p.reason.as_deref(),
+    )?;
+    Ok(wrote.map_or(Outcome::Unchanged, Outcome::Changed))
+}
+
+/// One photo of `undo_batch`: undone only while its cursor is still `seq`, the entry the batch wrote.
+fn undo_one(tx: &Transaction, device: &str, hash: &str, seq: u64) -> Result<Outcome, EditError> {
+    let st = match state_row(tx, hash) {
+        Ok(st) => st,
+        Err(EditError::PhotoUnknown { .. }) => return Ok(Outcome::Skipped("E_PHOTO_UNKNOWN")),
+        Err(e) => return Err(e),
+    };
+    if let Err(e) = readable(&st) {
+        return Ok(Outcome::Skipped(e.code()));
+    }
+    let Some(cursor) = st.cursor.filter(|&c| i64::try_from(seq) == Ok(c)) else {
+        return Ok(Outcome::Skipped("E_BATCH_STALE"));
+    };
+    let to: Option<(i64, String)> = tx
+        .query_row(
+            "SELECT seq, doc_json FROM history WHERE hash = ?1 AND pinned = 0 AND seq < ?2 ORDER BY seq DESC LIMIT 1",
+            params![hash, cursor],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((prev, text)) = to else {
+        return Ok(Outcome::Skipped("E_BATCH_STALE"));
+    };
+    move_cursor(tx, hash, &st, device, prev, &text)?;
+    Ok(Outcome::Changed(prev.max(0) as u64))
 }
 
 /// A pinned entry (`snapshot`, `unreadable`, `migrate_other`): takes the next `seq`, moves no cursor.
@@ -1112,6 +1283,7 @@ impl Library {
         conn.query_row("PRAGMA journal_mode=WAL", [], |r| r.get::<_, String>(0))?;
         conn.pragma_update(None, "synchronous", "FULL")?;
         conn.execute_batch(SCHEMA)?;
+        settings::ensure(&conn)?;
         if !known {
             conn.execute(
                 "INSERT OR IGNORE INTO meta(key, value) VALUES('schema_version', '1')",
@@ -1811,6 +1983,14 @@ impl Library {
     // ----- state -----
 
     pub fn state(&self, hash: &str) -> Result<PhotoState, EditError> {
+        self.state_and_cursor(hash).map(|s| s.0)
+    }
+
+    /// `state` and the history `seq` the cursor is on (`None` = no history yet), read together.
+    pub(crate) fn state_and_cursor(
+        &self,
+        hash: &str,
+    ) -> Result<(PhotoState, Option<u64>), EditError> {
         let (st, paths) = self.with(|c| {
             let st = state_row(c, hash)?;
             let paths = c
@@ -1821,19 +2001,23 @@ impl Library {
         })?;
         let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
         let offline = !paths.iter().any(|p| p.exists());
-        Ok(PhotoState {
-            hash: hash.to_string(),
-            document: load_doc(&st.doc_json),
-            rating: st.rating,
-            flag: st.flag,
-            look_source: st.look_source,
-            reason: st.reason,
-            rev_edit: st.rev_edit.max(0) as u64,
-            rev_rating: st.rev_rating.max(0) as u64,
-            rev_flag: st.rev_flag.max(0) as u64,
-            paths,
-            offline,
-        })
+        let cursor = st.cursor.map(|c| c.max(0) as u64);
+        Ok((
+            PhotoState {
+                hash: hash.to_string(),
+                document: load_doc(&st.doc_json),
+                rating: st.rating,
+                flag: st.flag,
+                look_source: st.look_source,
+                reason: st.reason,
+                rev_edit: st.rev_edit.max(0) as u64,
+                rev_rating: st.rev_rating.max(0) as u64,
+                rev_flag: st.rev_flag.max(0) as u64,
+                paths,
+                offline,
+            },
+            cursor,
+        ))
     }
 
     /// `false` = equal to the current document, no history entry and no revision. With
@@ -1846,42 +2030,112 @@ impl Library {
         reason: Option<&str>,
     ) -> Result<bool, EditError> {
         doc.validate()?;
-        let canon = doc.to_canonical_json();
         let device = &self.device;
         self.with(|c| {
             let tx = write_tx(c)?;
             let st = state_row(&tx, hash)?;
-            if readable(&st)?.to_canonical_json() == canon {
-                // A look chosen by `auto` or by hand is still recorded when it changes nothing in
-                // the document: `look_source` and `reason` only; no history entry, no revision.
-                let (source, why) = match origin {
-                    Origin::Auto => ("auto", reason.map(str::to_string)),
-                    Origin::Preset => ("manual", reason.map(str::to_string)),
-                    _ => return Ok(false),
-                };
-                if st.look_source != source || st.reason != why {
-                    tx.execute(
-                        "UPDATE state SET look_source = ?2, reason = ?3 WHERE hash = ?1",
-                        params![hash, source, why],
-                    )?;
-                    tx.commit()?;
-                }
-                return Ok(false);
+            let current = readable(&st)?;
+            // A look chosen by `auto` or by hand is still recorded when it changes nothing in
+            // the document: `look_source` and `reason` only; no history entry, no revision.
+            let wrote = write_doc(&tx, device, hash, &st, &current, doc, origin, reason)?;
+            if wrote.is_some() {
+                failpoint!("commit.in_tx");
             }
-            let prior = st
-                .cursor
-                .is_none()
-                .then(|| st.doc_json.clone().unwrap_or_else(implicit_text));
-            let a = Append {
-                canon: &canon,
-                origin,
-                reason,
-                prior,
-            };
-            append_edit(&tx, hash, &st, device, &a)?;
-            failpoint!("commit.in_tx");
             tx.commit()?;
-            Ok(true)
+            Ok(wrote.is_some())
+        })
+    }
+
+    /// `commit` for several photos in one transaction (S05 §2.10). A photo that is unknown,
+    /// newer, unreadable or whose cursor is not `expect_cursor` is skipped and reported; an invalid
+    /// document, a repeated hash or a count outside 1..=5000 fails the batch with nothing written.
+    pub fn commit_batch(
+        &self,
+        items: &[BatchItem],
+        origin: Origin,
+    ) -> Result<BatchReport, EditError> {
+        check_batch(items.iter().map(|i| i.hash.as_str()), items.len())?;
+        for it in items {
+            it.doc.validate()?;
+        }
+        self.batch(
+            items,
+            origin,
+            |it| it.hash.as_str(),
+            |it, _| Planned {
+                doc: it.doc.clone(),
+                reason: it.reason.clone(),
+                expect_cursor: it.expect_cursor,
+            },
+        )
+    }
+
+    /// `commit_batch` where each photo's new document is made from the one the transaction reads
+    /// (paste, apply preset: S05 §2.12). Same checks and report.
+    pub(crate) fn commit_batch_with(
+        &self,
+        hashes: &[Hash],
+        origin: Origin,
+        plan: impl Fn(&EditDoc) -> Planned,
+    ) -> Result<BatchReport, EditError> {
+        check_batch(hashes.iter().map(String::as_str), hashes.len())?;
+        self.batch(hashes, origin, |h| h.as_str(), |_, cur| plan(cur))
+    }
+
+    fn batch<I>(
+        &self,
+        items: &[I],
+        origin: Origin,
+        hash: impl Fn(&I) -> &str,
+        plan: impl Fn(&I, &EditDoc) -> Planned,
+    ) -> Result<BatchReport, EditError> {
+        let device = &self.device;
+        let half = items.len().div_ceil(2);
+        self.with(|c| {
+            let tx = write_tx(c)?;
+            let mut rep = BatchReport::default();
+            for (n, it) in items.iter().enumerate() {
+                let h = hash(it);
+                match batch_one(&tx, device, h, origin, |cur| plan(it, cur))? {
+                    Outcome::Changed(seq) => rep.changed.push((h.to_string(), seq)),
+                    Outcome::Unchanged => rep.unchanged.push(h.to_string()),
+                    Outcome::Skipped(code) => rep
+                        .skipped
+                        .push((ItemKey::Hash(h.to_string()), code.to_string())),
+                }
+                if n + 1 == half {
+                    failpoint!("commit_batch.mid");
+                }
+            }
+            tx.commit()?;
+            Ok(rep)
+        })
+    }
+
+    /// Undoes a batch (S05 §2.11): `done` is the `changed` list of its report. Each photo whose
+    /// cursor is still the `seq` the batch wrote goes back one entry; the others are skipped
+    /// (`E_BATCH_STALE`, `E_DOC_NEWER`, `E_DOC_PARSE`). `changed` holds the `seq` now at the cursor.
+    pub fn undo_batch(&self, done: &[(Hash, u64)]) -> Result<BatchReport, EditError> {
+        check_batch(done.iter().map(|d| d.0.as_str()), done.len())?;
+        let device = &self.device;
+        let half = done.len().div_ceil(2);
+        self.with(|c| {
+            let tx = write_tx(c)?;
+            let mut rep = BatchReport::default();
+            for (n, (h, seq)) in done.iter().enumerate() {
+                match undo_one(&tx, device, h, *seq)? {
+                    Outcome::Changed(now) => rep.changed.push((h.clone(), now)),
+                    Outcome::Unchanged => rep.unchanged.push(h.clone()),
+                    Outcome::Skipped(code) => rep
+                        .skipped
+                        .push((ItemKey::Hash(h.clone()), code.to_string())),
+                }
+                if n + 1 == half {
+                    failpoint!("undo_batch.mid");
+                }
+            }
+            tx.commit()?;
+            Ok(rep)
         })
     }
 
@@ -2033,7 +2287,7 @@ impl Library {
             let st = state_row(c, hash)?;
             let rows = c
                 .prepare(
-                    "SELECT seq, origin, label, device, created_at, pinned, doc_json
+                    "SELECT seq, origin, label, device, created_at, pinned, doc_json, rev
                      FROM history WHERE hash = ?1 ORDER BY seq DESC",
                 )?
                 .query_map([hash], |r| {
@@ -2045,29 +2299,33 @@ impl Library {
                         r.get::<_, String>(4)?,
                         r.get::<_, i64>(5)? != 0,
                         r.get::<_, String>(6)?,
+                        r.get::<_, Option<i64>>(7)?,
                     ))
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(rows
                 .into_iter()
-                .map(|(seq, origin, label, device, created_at, pinned, text)| {
-                    let readable = origin != "unreadable";
-                    HistoryEntry {
-                        seq: seq.max(0) as u64,
-                        is_cursor: st.cursor == Some(seq),
-                        document: if readable {
-                            load_doc(&Some(text))
-                        } else {
-                            StateDoc::Unreadable { text }
-                        },
-                        origin,
-                        label,
-                        device,
-                        created_at,
-                        pinned,
-                        readable,
-                    }
-                })
+                .map(
+                    |(seq, origin, label, device, created_at, pinned, text, rev)| {
+                        let readable = origin != "unreadable";
+                        HistoryEntry {
+                            seq: seq.max(0) as u64,
+                            is_cursor: st.cursor == Some(seq),
+                            document: if readable {
+                                load_doc(&Some(text))
+                            } else {
+                                StateDoc::Unreadable { text }
+                            },
+                            origin,
+                            label,
+                            device,
+                            created_at,
+                            rev: rev.map(|r| r.max(0) as u64),
+                            pinned,
+                            readable,
+                        }
+                    },
+                )
                 .collect())
         })
     }

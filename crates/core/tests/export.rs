@@ -1910,7 +1910,9 @@ fn s08_a27_a_full_disk_stops_the_run() {
     assert_eq!(r.written.len(), 1);
     let one = std::fs::metadata(&p.items[0].target_path).unwrap().len();
     // the volume: one file fits, three do not
-    let root = photos.parent().unwrap();
+    // On the system volume: hdiutil may refuse to attach an image that lives on an external disk
+    // (TMPDIR on another volume), and the image is only 6 MB.
+    let root = PathBuf::from("/private/tmp").join(format!("rawflow-a27-{}", std::process::id()));
     let (dmg, mnt) = (root.join("a27.dmg"), root.join("mnt"));
     std::fs::create_dir_all(&mnt).unwrap();
     hdiutil(&[

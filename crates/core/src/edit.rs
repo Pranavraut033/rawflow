@@ -24,6 +24,191 @@ pub fn implicit() -> EditDoc {
     }
 }
 
+/// The "before" document (S05 §2.14): the implicit document with `doc`'s geometry and optics ops
+/// kept, so before and after line up. A newer or unreadable stored document has no `EditDoc`; its
+/// before is `implicit()` (S05-A42), which the caller passes instead.
+pub fn before_doc(doc: &EditDoc) -> EditDoc {
+    let mut b = implicit();
+    b.ops = doc
+        .ops
+        .iter()
+        .filter(|o| matches!(o, Op::Geometry(_) | Op::Optics(_)))
+        .cloned()
+        .collect();
+    b
+}
+
+// ---------- groups (S05 §3.2) ----------
+
+/// A set of fields that paste and reset move together. Every field of S01 §3.1–3.2 is in exactly one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum Group {
+    Preset,
+    Light,
+    Wb,
+    Colour,
+    Detail,
+    Effects,
+    Geometry,
+    Optics,
+    Normalize,
+}
+
+impl Group {
+    /// The groups pasted by default: the "yes" rows of S05 §3.2, in table order.
+    pub const PASTE_DEFAULT: [Group; 6] = [
+        Group::Preset,
+        Group::Light,
+        Group::Wb,
+        Group::Colour,
+        Group::Detail,
+        Group::Effects,
+    ];
+
+    /// A group id as written in S05 §3.2; anything else is `E_ARG`.
+    pub fn parse(name: &str) -> Result<Group, EditError> {
+        serde_json::from_value(Value::String(name.to_string())).map_err(|_| EditError::Arg {
+            name: name.to_string(),
+            why: "not a group; use preset, light, wb, colour, detail, effects, geometry, optics or normalize".to_string(),
+        })
+    }
+}
+
+macro_rules! op_of {
+    ($get:ident, $put:ident, $var:ident, $ty:ty) => {
+        fn $get(d: &EditDoc) -> $ty {
+            d.ops
+                .iter()
+                .find_map(|o| match o {
+                    Op::$var(x) => Some(x.clone()),
+                    _ => None,
+                })
+                .unwrap_or_default()
+        }
+
+        /// Replaces the op; an op with no field left is dropped.
+        fn $put(d: &mut EditDoc, v: $ty) {
+            d.ops.retain(|o| !matches!(o, Op::$var(_)));
+            if v != <$ty>::default() {
+                d.ops.push(Op::$var(v));
+            }
+        }
+    };
+}
+
+op_of!(basic_of, put_basic, Basic, Basic);
+op_of!(curve_of_doc, put_curve, Curve, Curve);
+op_of!(detail_of, put_detail, Detail, Detail);
+op_of!(effects_of, put_effects, Effects, Effects);
+op_of!(optics_of, put_optics, Optics, Optics);
+op_of!(geometry_of, put_geometry, Geometry, Geometry);
+
+/// For every field of group `g`, `dst` takes `src`'s value; a field absent in `src` becomes absent
+/// in `dst` (S05 §2.8). The one field-to-group table: paste and reset both use it.
+pub(crate) fn copy_group(dst: &mut EditDoc, src: &EditDoc, g: Group) {
+    match g {
+        Group::Preset => {
+            dst.preset = src.preset.clone();
+            dst.strength = src.strength;
+        }
+        Group::Light => {
+            let (mut b, s) = (basic_of(dst), basic_of(src));
+            b.exposure_ev = s.exposure_ev;
+            b.contrast = s.contrast;
+            b.skew = s.skew;
+            b.highlights = s.highlights;
+            b.shadows = s.shadows;
+            b.whites = s.whites;
+            b.blacks = s.blacks;
+            put_basic(dst, b);
+            put_curve(dst, curve_of_doc(src));
+        }
+        Group::Wb => {
+            let (mut b, s) = (basic_of(dst), basic_of(src));
+            b.temp = s.temp;
+            b.tint = s.tint;
+            b.wb_preset = s.wb_preset;
+            b.wb_pick = s.wb_pick;
+            put_basic(dst, b);
+            let mut n = dst.normalize.take().unwrap_or_default();
+            n.auto_wb = src.normalize.as_ref().and_then(|m| m.auto_wb);
+            dst.normalize = Some(n);
+        }
+        Group::Colour => {
+            let (mut b, s) = (basic_of(dst), basic_of(src));
+            b.saturation = s.saturation;
+            b.vibrance = s.vibrance;
+            b.hsl = s.hsl;
+            b.split_tone = s.split_tone;
+            b.monochrome = s.monochrome;
+            put_basic(dst, b);
+        }
+        Group::Detail => put_detail(dst, detail_of(src)),
+        Group::Effects => put_effects(dst, effects_of(src)),
+        Group::Geometry => put_geometry(dst, geometry_of(src)),
+        Group::Optics => put_optics(dst, optics_of(src)),
+        Group::Normalize => {
+            let mut n = dst.normalize.take().unwrap_or_default();
+            let s = src.normalize.clone().unwrap_or_default();
+            n.exposure_target_ev = s.exposure_target_ev;
+            n.subject_lift = s.subject_lift;
+            dst.normalize = Some(n);
+        }
+    }
+    if dst.normalize == Some(Normalize::default()) {
+        dst.normalize = None;
+    }
+    dst.ops.sort_by_key(Op::rank);
+}
+
+/// `doc` with the fields of group `g` removed (S05 §2.4). Colour is the header of `wb` and `colour`
+/// together; `preset` and `normalize` are left to "Reset all" and come back unchanged.
+pub fn reset_group(doc: &EditDoc, g: Group) -> EditDoc {
+    let none = EditDoc::default();
+    let mut out = doc.clone();
+    match g {
+        Group::Preset | Group::Normalize => {}
+        Group::Colour => {
+            copy_group(&mut out, &none, Group::Wb);
+            copy_group(&mut out, &none, Group::Colour);
+        }
+        g => copy_group(&mut out, &none, g),
+    }
+    out
+}
+
+/// The history label of an entry (S05 §3.4). `origin` is the history row's text, which has more
+/// values than `library::Origin` (`snapshot`, `sync_loser`, `unreadable`, `migrate_other`).
+/// `label` is the shoot, device or snapshot name; the device name falls back to `device_name`.
+/// SPEC-GAP: S05 §3.4 gives no text for a missing name; "Preset", "another shoot" and "another
+/// device" stand in.
+pub fn origin_label(
+    origin: &str,
+    label: Option<&str>,
+    preset_name: Option<&str>,
+    device_name: Option<&str>,
+) -> String {
+    let device = label.or(device_name).unwrap_or("another device");
+    match origin {
+        "initial" => "Original".to_string(),
+        "edit" => "Edit".to_string(),
+        "preset" => preset_name.map_or_else(|| "Preset".to_string(), |n| format!("Preset: {n}")),
+        "paste" => "Paste".to_string(),
+        "auto" => "Auto".to_string(),
+        "reset" => "Reset".to_string(),
+        "migrate" => "Imported from v1".to_string(),
+        "migrate_other" => format!("From shoot {}", label.unwrap_or("another shoot")),
+        "snapshot" => label.unwrap_or("Snapshot").to_string(),
+        "sync" => format!("Synced from {device}"),
+        "sync_loser" => format!("From {device}"),
+        "unreadable" => "Unreadable edit".to_string(),
+        "restore" => "Restored".to_string(),
+        other => other.to_string(),
+    }
+}
+
 // ---------- types ----------
 
 macro_rules! opt_struct {

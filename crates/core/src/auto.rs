@@ -4,14 +4,18 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use crate::edit::{EditDoc, EditError, Loaded};
-use crate::library::{Library, Origin, StateDoc};
+use crate::library::{Library, Origin, PhotoState, StateDoc};
 use crate::look::{AutoWb, NormalizeEdit};
-use crate::render::Look;
+use crate::render::{Look, RenderError};
+use crate::workflow::AutoError;
 use rawler::decoders::RawDecodeParams;
 use rawler::rawsource::RawSource;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
+
+mod reason;
+pub use reason::{reason_parts, FRAGMENTS};
 
 /// What we know about one photo before choosing a look.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -28,10 +32,23 @@ pub struct Facts {
 
 /// Read EXIF facts and the embedded preview (for CLIP) from an ARW.
 pub fn read_facts(arw: &Path) -> Result<(Facts, Option<image::DynamicImage>), String> {
-    let src = RawSource::new(arw).map_err(|e| e.to_string())?;
-    let dec = rawler::get_decoder(&src).map_err(|e| e.to_string())?;
+    read_facts_typed(arw).map_err(|e| e.to_string())
+}
+
+/// `read_facts` with the S02 code of a failure: rawler's errors classified by `render::raw_err`,
+/// a file that cannot be opened `E_RENDER_IO`, a JPEG, PNG or TIFF `E_DECODE_UNSUPPORTED` (no RAW metadata).
+pub(crate) fn read_facts_typed(
+    arw: &Path,
+) -> Result<(Facts, Option<image::DynamicImage>), RenderError> {
+    if crate::render::is_raster(arw) {
+        return Err(RenderError::DecodeUnsupported);
+    }
+    let src = RawSource::new(arw).map_err(|e| RenderError::Io(e.to_string()))?;
+    let dec = rawler::get_decoder(&src).map_err(crate::render::raw_err)?;
     let params = RawDecodeParams::default();
-    let md = dec.raw_metadata(&src, &params).map_err(|e| e.to_string())?;
+    let md = dec
+        .raw_metadata(&src, &params)
+        .map_err(crate::render::raw_err)?;
     let e = &md.exif;
     let rat = |r: Option<rawler::formats::tiff::Rational>| {
         r.filter(|r| r.d != 0).map(|r| r.n as f64 / r.d as f64)
@@ -361,23 +378,52 @@ pub fn apply(
     models: &mut Models,
     force: bool,
 ) -> Result<Option<Decided>, String> {
-    let st = lib.state(hash).map_err(|e| e.to_string())?;
+    let (st, cursor) = lib.state_and_cursor(hash).map_err(|e| e.to_string())?;
     if st.look_source == "manual" && !force {
         return Ok(None);
     }
+    let c = compute(&st, cursor, catalog, rules, models).map_err(|e| e.to_string())?;
+    lib.commit(hash, &c.doc, Origin::Auto, Some(&c.decided.reason))
+        .map_err(|e| e.to_string())?;
+    Ok(Some(c.decided))
+}
+
+/// The auto-look of one photo, not stored: what `apply` would commit.
+pub(crate) struct Computed {
+    pub decided: Decided,
+    /// The photo's document with `preset`, `strength` and `normalize` set; its ops kept.
+    pub doc: EditDoc,
+    /// The cursor `seq` the document was computed at (`Some(0)` = no history yet).
+    pub expect_cursor: Option<u64>,
+}
+
+/// Decide the look of one photo from `st` (read with `Library::state_and_cursor`). Writes nothing.
+pub(crate) fn compute(
+    st: &PhotoState,
+    cursor: Option<u64>,
+    catalog: &Catalog,
+    rules: &Rules,
+    models: &mut Models,
+) -> Result<Computed, AutoError> {
+    let mut doc = match &st.document {
+        StateDoc::Current(c) => c.clone(),
+        StateDoc::Newer { v, .. } => return Err(EditError::DocNewer { v: *v }.into()),
+        StateDoc::Unreadable { .. } => return Err(EditError::DocParse.into()),
+    };
     let file = st
         .paths
         .iter()
         .find(|p| p.exists())
-        .ok_or("the original is not on disk")?;
-    let (facts, preview) = read_facts(file)?;
-    let scores = models.scene_scores(preview.as_ref())?;
+        .ok_or_else(|| RenderError::Io("the original is not on disk".to_string()))?;
+    let (facts, preview) = read_facts_typed(file)?;
+    // A model that fails on this photo means rules only for it, as a missing model does.
+    let scores = models.scene_scores(preview.as_ref()).unwrap_or(None);
     #[cfg_attr(not(feature = "clip"), allow(unused_mut))]
     let mut d = decide(rules, &facts, scores.as_ref(), &catalog.names);
     #[cfg_attr(not(feature = "clip"), allow(unused_mut))]
     let mut norm = d.normalize.clone();
     if d.wants_subject {
-        if let Some(ev) = models.subject_ev(preview.as_ref())? {
+        if let Some(ev) = models.subject_ev(preview.as_ref()).unwrap_or(None) {
             if ev > 0.05 {
                 norm.subject_lift = Some((ev as f64 * 10.0).round() / 10.0);
                 let note = format!(", people in shadow lifted ~+{ev:.1} EV");
@@ -398,32 +444,35 @@ pub fn apply(
         normalize: Some(norm),
         ..Default::default()
     };
-    let chosen = match EditDoc::parse(&v1.to_json()).map_err(|e| e.to_string())? {
+    let chosen = match EditDoc::parse(&v1.to_json())? {
         Loaded::Current(c) => c,
-        Loaded::Newer { .. } => return Err("edit is from a newer rawflow".into()),
-    };
-    let mut doc = match st.document {
-        StateDoc::Current(c) => c,
-        StateDoc::Newer { v, .. } => return Err(EditError::DocNewer { v }.to_string()),
-        StateDoc::Unreadable { .. } => return Err(EditError::DocParse.to_string()),
+        Loaded::Newer { v, .. } => return Err(EditError::DocNewer { v }.into()),
     };
     doc.strength = chosen.strength;
     doc.normalize = chosen.normalize;
-    doc.preset = Some(catalog.key(&d.preset)?);
-    lib.commit(hash, &doc, Origin::Auto, Some(&d.reason))
-        .map_err(|e| e.to_string())?;
+    doc.preset = Some(
+        catalog
+            .key(&d.preset)
+            .map_err(|_| EditError::PresetMissing {
+                r#ref: d.preset.clone(),
+            })?,
+    );
     let mut top: Vec<(String, f32)> = scores.unwrap_or_default().into_iter().collect();
     top.sort_by(|a, b| b.1.total_cmp(&a.1));
     top.truncate(3);
-    Ok(Some(Decided {
-        preset: d.preset,
-        strength: d.strength,
-        scene: d.scene,
-        scene_p: d.scene_p,
-        top,
-        facts,
-        reason: d.reason,
-    }))
+    Ok(Computed {
+        decided: Decided {
+            preset: d.preset,
+            strength: d.strength,
+            scene: d.scene,
+            scene_p: d.scene_p,
+            top,
+            facts,
+            reason: d.reason,
+        },
+        doc,
+        expect_cursor: Some(cursor.unwrap_or(0)),
+    })
 }
 
 /// `look set`: the preset (and, when given, the strength 0 to 1.5) of every photo, stored with
@@ -654,6 +703,9 @@ mod tests {
 
     #[test]
     fn bundled_rules_are_valid() {
+        let _env = crate::presets::PRESETS_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         Rules::load().unwrap();
     }
 
@@ -661,6 +713,9 @@ mod tests {
     /// loaded once (`Catalog`) gives the same rules, names and keys as loading it per photo.
     #[test]
     fn two_photos_keep_their_reasons_with_one_preset_load() {
+        let _env = crate::presets::PRESETS_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let day = Facts {
             iso: Some(100),
             shutter_s: Some(0.004),
