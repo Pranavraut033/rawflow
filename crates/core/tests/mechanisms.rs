@@ -337,3 +337,40 @@ fn s11_a17_card_path_is_an_error() {
     assert!(common::samples_dir_from(Some("/Volumes/Sony A6100/DCIM")).is_err());
     assert_eq!(common::samples_dir_from(None), Ok(None));
 }
+
+// S11-A9: the A/B harness end to end, HEAD against itself, on 3 sample RAWs copied to a temp dir.
+// Two release builds, so it runs only with RAWFLOW_AB=1 (phase exit on the owner's Mac); CI skips.
+#[test]
+fn s11_a9_ab_harness_head_vs_head_is_equal() {
+    if std::env::var_os("RAWFLOW_AB").is_none_or(|v| v != "1") {
+        return common::skip("slow", "S11-A9 builds twice; set RAWFLOW_AB=1");
+    }
+    let Some(dir) = common::samples_dir().unwrap() else {
+        return common::skip("samples", "RAWFLOW_SAMPLES not set");
+    };
+    let photos = common::tmp_dir("a9-photos");
+    let mut raws: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("arw")))
+        .collect();
+    raws.sort();
+    for p in raws.iter().take(3) {
+        std::fs::copy(p, photos.join(p.file_name().unwrap())).unwrap();
+    }
+    let out = Command::new("bash")
+        .args(["tools/ab-compare.sh", "HEAD", "HEAD"])
+        .arg(&photos)
+        .current_dir(root())
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{text}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(text.contains("A/B: all equal"), "{text}");
+    let _ = std::fs::remove_dir_all(&photos);
+}

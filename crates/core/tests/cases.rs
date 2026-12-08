@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! S11 §2.1: every acceptance case has a home. `cases` returns the ids that have none (and the
 //! documentation gaps: an id cited with no row, an id missing from S11 §3.3).
-//! Run `cargo test -p rawflow-core --test cases -- --ignored --nocapture` for the Phase 1 list.
+//! Run `cargo test -p rawflow-core --test cases -- --ignored --nocapture` for the Phase 2 list.
 
 mod common;
 
@@ -125,10 +125,18 @@ fn rust_tests(text: &str) -> Vec<Id> {
             }
         }
         if attrs.contains("test]") && !attrs.contains("#[ignore") {
-            out.push((
-                name[1..3].parse().unwrap_or(0),
-                name[5..5 + digits].parse().unwrap_or(0),
-            ));
+            let sheet = name[1..3].parse().unwrap_or(0);
+            out.push((sheet, name[5..5 + digits].parse().unwrap_or(0)));
+            // Chained ids of the same sheet: `s08_a47_a48_a49_…` homes A47, A48 and A49.
+            let mut rest = &name[5 + digits..];
+            while let Some(r) = rest.strip_prefix("_a") {
+                let n = r.chars().take_while(char::is_ascii_digit).count();
+                if n == 0 || r.as_bytes().get(n) != Some(&b'_') {
+                    break;
+                }
+                out.push((sheet, r[..n].parse().unwrap_or(0)));
+                rest = &r[n..];
+            }
         }
     }
     out
@@ -300,12 +308,12 @@ fn cases_all_homed() {
     assert!(missing.is_empty(), "cases without a home: {missing:#?}");
 }
 
-/// Phase 1 progress: prints what is still unhomed for phase 1 (not a gate).
+/// Phase progress: prints what is still unhomed for the phase being built (not a gate).
 #[test]
 #[ignore]
-fn cases_dry_run_phase1() {
-    let v = real(Some(1));
-    println!("{} unhomed for phase 1:", v.len());
+fn cases_dry_run_phase2() {
+    let v = real(Some(2));
+    println!("{} unhomed for phase 2:", v.len());
     for id in &v {
         println!("{id}");
     }
@@ -393,6 +401,23 @@ fn s11_a14_trailing_underscore_matters() {
         ..f
     };
     assert!(f.run(None).is_empty());
+}
+
+#[test]
+fn s11_a14_chained_ids_each_count() {
+    let f = Fixture {
+        map: "| S99-A1 | t.rs | 1 | |\n| S99-A10 | t.rs | 1 | |\n",
+        sheet: "| S99-A1 | one |\n| S99-A10 | ten |\n",
+        rust: "#[test]\nfn s99_a10_a1_x() {}\n",
+        ..BASE
+    };
+    assert!(f.run(None).is_empty());
+    // `a10x` is a word, not an id: A10 stays unhomed.
+    let f = Fixture {
+        rust: "#[test]\nfn s99_a1_a10x() {}\n",
+        ..f
+    };
+    assert_eq!(f.run(None), ["S99-A10"]);
 }
 
 #[test]

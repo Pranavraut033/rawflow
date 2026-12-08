@@ -52,6 +52,11 @@ build() {
     git -C "$root" worktree remove --force "$wt" 2>/dev/null || true
     rm -rf "$wt" "$ab/target-$name"
     git -C "$root" worktree add -f --detach "$wt" "$ref" -q
+    # The bundled *.onnx models are never committed (CLAUDE.md): link this checkout's copies in.
+    mkdir -p "$wt/crates/core/models"
+    for m in "$root"/crates/core/models/*.onnx; do
+        if [[ -e $m && ! -e $wt/crates/core/models/${m##*/} ]]; then ln -s "$m" "$wt/crates/core/models/"; fi
+    done
     (cd "$wt" && CARGO_TARGET_DIR="$ab/target-$name" cargo build --release -q -p rawflow-cli)
 }
 
