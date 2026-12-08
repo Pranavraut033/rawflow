@@ -393,6 +393,96 @@ Nothing here is irreversible; most are still only on paper.
 - **Other options:** exempt the pixel loops from the rule.
 - [ ] OK as chosen  **Your note:**
 
+### A56. No "link-time optimised" build
+- **Situation:** a build setting that can make the program a little faster was to be kept if it gained 5 % with identical pictures.
+- **Chosen:** dropped. The optimised build cannot be linked at all, because of a component the scene-recognition library ships pre-built, so there is no speed number.
+- **Other options:** work around the link error by hand, or measure only the build without scene recognition.
+- [ ] OK as chosen  **Your note:**
+
+### A57. Mirrored photos stay as stored
+- **Situation:** a phone or scanner picture can be tagged "mirrored". The spec says such pictures are shown and exported as stored; the Phase 1 preview un-mirrored them.
+- **Chosen:** follow the spec, in the preview and the export alike, and the same as for camera RAW files. Turned pictures (90°, 180°, 270°) still turn.
+- **Other options:** un-mirror them everywhere.
+- [ ] OK as chosen  **Your note:**
+
+### A58. White-balance presets need the camera's daylight colour table
+- **Situation:** Tungsten, Shade and the other white-balance presets use the camera's colour table for daylight. A few cameras list only other tables.
+- **Chosen:** on such a camera the presets do nothing and the photo keeps "As shot". Your Sony and all five test cameras have the daylight table.
+- **Other options:** convert another table to daylight, which the RAW decoder itself does not do.
+- [ ] OK as chosen  **Your note:**
+
+### A59. Export date for files without a capture date
+- **Situation:** the date in an export file name comes from the capture date. A screenshot or scan without one uses the date the file was last changed, which the spec wants in your local time.
+- **Chosen:** that fallback uses UTC (world time), to avoid a new add-on library. Photos with a capture date are unaffected.
+- **Other options:** add a time-zone library and use local time.
+- [ ] OK as chosen  **Your note:**
+
+### A60. Your edits to exported files are never written over
+- **Situation:** if you change an exported JPEG in another app and export again, the spec says both "write it again" and "never destroy your file".
+- **Chosen:** a deleted export is written again under the same name; a changed one is kept and the new export gets "-2".
+- **Other options:** overwrite your changed file.
+- [ ] OK as chosen  **Your note:**
+
+### A61. A database problem stops an export batch
+- **Situation:** if the library cannot record a finished export (disk or database problem), the spec did not say whether the batch goes on.
+- **Chosen:** that photo is listed as failed, the batch stops, and the report still lists every photo already written. The next export tidies up.
+- **Other options:** carry on with the next photo.
+- [ ] OK as chosen  **Your note:**
+
+### A62. When an export counts as "already done"
+- **Situation:** a RAW's decoded size can differ from the camera's recorded size by a few pixels.
+- **Chosen:** at "Original size" a small difference still counts as done; when you set a long edge, it must match exactly. TIFF and PNG exports are not redone when only the JPEG quality or the metadata choice changes, since neither affects them.
+- **Other options:** redo every export after any settings change.
+- [ ] OK as chosen  **Your note:**
+
+### A63. Auto-look re-scores scenes on each run
+- **Situation:** v1 kept its scene-recognition scores per shoot; the new library has no place for them yet.
+- **Chosen:** no score memory. A repeat auto-look run costs about 75 ms more per photo (about 9 s per 124 photos).
+- **Other options:** add a score table to the library now.
+- [ ] OK as chosen  **Your note:**
+
+### A64. Auto-look always records its choice
+- **Situation:** when auto-look picks the look a photo already has, nothing changed, so nothing was recorded and the photo did not show as auto-chosen.
+- **Chosen:** the choice and its reason are stored without adding an undo step.
+- **Other options:** add an undo step too.
+- [ ] OK as chosen  **Your note:**
+
+### A65. Your v1 commands keep working on old shoots
+- **Situation:** export and auto-look now run on the new library, where old shoots belong to no folder.
+- **Chosen:** with no photo names they act on the chosen or newest old shoot (rejects left out); a missing output folder is created, as in v1.
+- **Other options:** require adding the folder to the library first.
+- [ ] OK as chosen  **Your note:**
+
+### A66. Damaged JPEG files are refused
+- **Situation:** the picture decoder fills a cut-off JPEG with grey without complaint.
+- **Chosen:** a JPEG without its proper ending is reported as damaged instead of exported half grey.
+- **Other options:** export what is there.
+- [ ] OK as chosen  **Your note:**
+
+### A67. One planned speed-up left out
+- **Situation:** the plan had an item "skip work that cannot change a pixel", to be decided once export was
+  timed. After the other speed-ups a photo exports in about 1.1 s (was 1.9 s); that item could save at most a
+  quarter of it, and the slow parts left (reading the RAW, writing the JPEG) are untouched by it.
+- **Chosen:** not built now.
+- **Other options:** build it now for a small further gain.
+- [ ] OK as chosen  **Your note:**
+
+### A68. Auto-look did not get 3× faster
+- **Situation:** the target was three times faster. Measured: about 11 s for 124 photos without scene tags
+  (was 14 s) and 22 s with them (was 21 s), on a busy machine.
+- **Chosen:** recorded as missed; it works and is no slower without scene tags.
+- **Other options:** read previews only when needed, save all choices in one go, and remember scene scores
+  between runs (needs a new table in the library).
+- [ ] OK as chosen  **Your note:**
+
+### A69. Each phase is planned by the stronger model, built by the cheaper ones
+- **Situation:** to save allowance, phases from 3 on were to run wholly on the cheaper Sonnet model, planning
+  included. You then asked for planning and briefs on Opus.
+- **Chosen:** each phase session runs on Opus and writes its own plan and briefs; the building is handed to
+  Sonnet or Haiku workers.
+- **Other options:** a Sonnet phase session that plans its own phase (cheaper, weaker plans).
+- [ ] OK as chosen  **Your note:**
+
 ## B. What to test in the app
 
 Filled in when the app runs: short steps, expected result, tick box, per workspace.
@@ -419,6 +509,13 @@ Filled in when the app runs: short steps, expected result, tick box, per workspa
       ("Phase 1: the real preview engine"). Layout is reduced for now: no folders panel, filters, presets or histogram.
 - [ ] Read the Real-ESRGAN weights' licence terms at their source (decides whether A44's downloads can be offered).
 - [ ] When you next push CI: add the kill-test step and the app checks listed in `docs/v2/STATE.md`, "Owner tasks", item 11.
+- [ ] Phase 2 contact sheets (15 min): eight pictures in `/Volumes/ExtSSD/rawflow-spikes/phase2-contact/` (mirror
+      flips, crop to a shape, tone curve, sharpening, noise reduction, white-balance presets, white-balance picker, and
+      JPEG/PNG/TIFF files with and without an edit). Say for each whether it looks right; `README.txt` there names every
+      tile, and `make-sheets.sh` remakes them.
+- [ ] Re-run the export speed sweep and the after-numbers on an otherwise idle Mac (steps in `docs/spikes.md`,
+      "v2 Phase 2 — task one" and "§3.6c after-numbers"): other apps used about 7 cores during the agent's runs, so
+      the best number of parallel exports and the exact gains are not settled.
 - [ ] Choose the public name.
 
 ## D. Not built
@@ -437,3 +534,8 @@ Filled in at the end.
   the GPU preview engine (slider step about 10 ms in the engine; target 50 ms), and the upscale and QR tests.
   Committed on `main` (not pushed). Not met: the first picture after opening a photo takes 0.4–0.5 s (target 0.11 s).
   Your checks are in Part C. Phase 2 (new editing tools, undo history, JPEG/PNG/TIFF input) starting.
+- 2026-12-08: Phase 2 done: the new editing tools (mirror flips, crop to a shape, tone curve, sharpening, noise
+  reduction, white-balance presets and picker), undo history, JPEG/PNG/TIFF input, old edits and presets still
+  load, and the new command-line commands. Export is about 40 % faster one photo at a time (1.9 s → 1.1 s a photo).
+  Committed on `main` (not pushed). Not met: auto-look is not three times faster (A68). Your checks are in Part C
+  (eight contact sheets, a speed re-run on an idle Mac). Phase 3 (the Edit screen) is next.

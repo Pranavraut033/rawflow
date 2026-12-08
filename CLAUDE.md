@@ -33,6 +33,11 @@ python3 design/check_contrast.py                                  # theme contra
 CI (`.github/workflows/ci.yml`) runs fmt, both clippy builds, `cargo test` and `presets validate`
 on macOS. The toolchain is pinned in `rust-toolchain.toml`.
 
+Phase-exit gates run with `RAWFLOW_NO_SKIP=1` (any skip panics) and `cargo test --no-fail-fast`; that needs
+`RAWFLOW_SAMPLES`, `RAWFLOW_SAMPLES_SEP`, `RAWFLOW_SAMPLES_MAKERS`, `RAWFLOW_DATA_DIR` pointing at a dir whose
+`models/` holds the subject model (S02-A20), and `RAWFLOW_AB=1` (S11-A9, two release builds, ~5 min). A test half
+that a feature compiles out (GPU without `gpu`, subject model without `clip`) is absent, never a skip.
+
 Tests that need real photos are gated on `RAWFLOW_SAMPLES=<dir>`; owner photos, `out/` and `*.onnx`
 models are never committed. `RAWFLOW_DATA_DIR` and `RAWFLOW_CACHE_DIR` redirect the index and the
 working copy, which tests use to stay out of the real app data.

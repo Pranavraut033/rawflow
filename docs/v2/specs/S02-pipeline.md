@@ -102,7 +102,7 @@ decode and encode ends, not the op definitions.
 | RAW | as v1 (render.rs 51–73): `rawler` steps Rescale, Demosaic, CropActiveArea, WhiteBalance, Calibrate, CropDefault → 3-colour linear sRGB primaries; WB coefficients as-shot, or from `wb_preset_coeffs` (§3.5); orientation from EXIF (default 1). Anything other than a 3-colour result → `E_DECODE_UNSUPPORTED` |
 | Panic guard | a function taking a closure (`FnOnce() -> Result<T, RenderError>`) runs it inside `std::panic::catch_unwind`; a panic (for example `imgop/develop.rs` 185, 194, 220 `todo!`/`panic!`, 254 `expect`, 257 `unimplemented!`, 261 `assert_eq!`) → `E_DECODE_UNSUPPORTED`. `decode` runs every rawler call through it. The one sanctioned use of `catch_unwind`: ENGINEERING §2.3, no panic may reach the caller on user data |
 | JPEG, PNG, TIFF 8/16 bit | `image` crate; values / 255 or / 65535; alpha applied on the encoded values, `c · alpha` (alpha 0..1), before the sRGB decode `c ≤ 0.04045 → c/12.92`, else `((c+0.055)/1.055)^2.4`. Embedded ICC ignored. EXIF orientation applied as v1 does for RAW |
-| EXIF orientation (both) | 3 → rotate 180, 6 → rotate 90, 8 → rotate 270, any other value → unchanged (render.rs 102–107) |
+| EXIF orientation (both) | 3 → rotate 180, 6 → rotate 90, 8 → rotate 270, any other value → unchanged, including the mirrored 2, 4, 5, 7 (render.rs 102–107; Phase 2, STATE 49). A JPEG must end with its EOI marker `FF D9` once trailing zero bytes (camera padding) are skipped, else `E_DECODE_CORRUPT` |
 
 rawler errors (`RawlerError`, `lib.rs` 120–127, two variants) and file errors map to codes as follows:
 
@@ -160,7 +160,7 @@ rawler applies it in camera space before `cam2rgb` (`imgop/develop.rs` 269–285
 | CCT | daylight 5500 K, cloudy 6500 K, shade 7500 K, tungsten 2850 K, fluorescent 3800 K, flash 6000 K |
 | `render::cct_to_xy(kelvin: f32) -> (f32, f32)` | Planckian locus, Kim et al. cubic approximation, one formula for all six. `x`: 1667 ≤ T ≤ 4000: `−0.2661239e9/T³ − 0.2343580e6/T² + 0.8776956e3/T + 0.179910`; 4000 < T ≤ 25000: `−3.0258469e9/T³ + 2.1070379e6/T² + 0.2226347e3/T + 0.240390`. `y`: 1667 ≤ T ≤ 2222: `−1.1063814x³ − 1.34811020x² + 2.18555832x − 0.20219683`; 2222 < T ≤ 4000: `−0.9549476x³ − 1.37418593x² + 2.09137015x − 0.16748867`; 4000 < T ≤ 25000: `3.0817580x³ − 5.87338670x² + 3.75112997x − 0.37001483` (§7 Q1) |
 | `render::wb_preset_coeffs(matrix: Option<&[[f32; 3]; 3]>, kelvin: f32) -> Option<[f32; 4]>` | `None` (= ignored) when `matrix` is `None`. Else `(x, y) = cct_to_xy(kelvin)`; `c_T = rawler::imgop::xyz::xy_whitepoint_to_wb_coeff(x, y, matrix)` (`pub`, `xyz.rs` 201–213: `1 / (matrix · xy_to_XYZ(x, y))` per channel, 0 where that product is ≤ 0), divided by its G; `None` if any channel is ≤ 0 or not finite; else `Some([c_T.r, c_T.g, c_T.b, c_T.g])` |
-| Matrix | `matrix` = the XYZ→camera matrix rawler's Calibrate uses (D65, else one Bradford-adapted to D65, `develop.rs` 230–259); `has_matrix` is true exactly when `RawImage::color_matrix_find_first` (`rawimage.rs` 724) returns a matrix with 3 rows (9 entries). A camera with one colour matrix uses it for every CCT (accepted approximation) |
+| Matrix | `matrix` = the camera's D65 XYZ→camera matrix (Phase 2, STATE 50: no Bradford adaptation); `has_matrix` is true exactly when the camera lists a D65 matrix with 3 rows (9 entries); a camera without one keeps as-shot and lists `basic.wb_preset` in `ignored`. A camera with one colour matrix uses it for every CCT (accepted approximation) |
 | Ignored | `wb_preset` is ignored (rawler as v1) and listed in `ignored` when the file is non-RAW, `has_matrix` is false, or `wb_preset_coeffs` returns `None` |
 
 **Grey-point picker** `pick_white(linear, &Params, u, v)`: `(u, v)` in 0..1 of the decoded buffer's frame; pixel
@@ -200,7 +200,7 @@ render.rs 531–535): `dx = (u − 0.5)·ow`, `dy = (v − 0.5)·oh`, `u = (cos�
 | Luma first | `Y' = table_luma(Y)`; `v = clamp(v + (Y' − Y), 0, 1)` on all three channels (additive shift, no threshold) |
 | Then r, g, b | `R = table_r(R)`, `G = table_g(G)`, `B = table_b(B)` |
 | Preset, photo | `curves_preset` (already blended by strength, S01 §3.3) runs first (luma, then r, g, b), then `curves_photo` (luma, then r, g, b) |
-| Skip | a channel whose points are `[[0,0],[1,1]]` (after the blend) |
+| Skip | a channel whose points are `[[0,0],[1,1]]` (after the blend), or whose points all have `x == y`; a channel whose x values do not strictly rise, or with a non-finite point, is the identity |
 
 ### 3.8 `detail.sharpen` (new; display-encoded, after vignette, before grain; input not clamped, may leave 0..1)
 
@@ -229,7 +229,7 @@ the same function and the same pass, so their geometry is the same maths.
 
 | Item | Contract |
 |---|---|
-| `render::render(arw: &Path, look: &Look, edit: &EditDoc, out: &Path, max_size: Option<u32>, seed: u64) -> Result<RenderInfo, RenderError>` | v1's parameters (render.rs 43–50); `arw` is now any supported file. The new steps need no extra parameter: their fields come from `edit`, and `scale = 1`. The wrapper: `frame` → resize → `quantize8` → JPEG |
+| `render::render(arw: &Path, look: &Look, edit: &EditDoc, out: &Path, max_size: Option<u32>, seed: u64) -> Result<RenderInfo, RenderError>` | v1's parameters (render.rs 43–50); `arw` is now any supported file. The new steps need no extra parameter: their fields come from `edit`, and `scale = 1`. The wrapper: `frame` → resize → `quantize8` → JPEG. Encoder errors (including a side over 65 535 px) are `E_RENDER_ENCODE`; `.tmp` write, sync and rename errors are `E_RENDER_IO`. `RenderInfo.width/height` are the encoded size (after stage 5 and resize) |
 | `render::frame(arw: &Path, look: &Look, edit: &EditDoc, seed: u64) -> Result<(Frame32, RenderInfo), RenderError>` | `render`'s inputs minus `out` and `max_size`; stages 1–5 up to crop (no resize, not quantised) |
 | `Frame32 { px: Vec<[f32; 3]>, w: usize, h: usize }` | display-encoded float frame, not clamped |
 | `render::develop(px: &mut [[f32; 3]], w: usize, h: usize, auto_ev: f32, p: &Params, lut: Option<&Lut>, seed: u64, subject: Option<(&[f32], f32)>, scale: f32) -> Frame32` | v1's parameters (render.rs 141–150) plus `scale` (§2.6); v1 call sites pass 1.0. Stages 2–4; a pure function of its inputs. The goldens call `develop` then `quantize8`; stage 2–4 maths is unchanged, so their recorded v1 hashes (§3.12) still match exactly |
@@ -264,7 +264,7 @@ the same function and the same pass, so their geometry is the same maths.
 
 | Function | Contract |
 |---|---|
-| `render::develop_region(px, w, h, origin: (u32, u32), full: (u32, u32), auto_ev, p, lut, seed, subject, scale) -> Frame32` | stages 2–4 on a rectangle of the image: `px` is `w × h` pixels whose top-left is `origin` in the full image of size `full` (both at `scale`). Every position-dependent step uses full-image coordinates: clarity radius from `full`, vignette centre `full/2`, grain cells and subject-mask sampling from `origin + (x, y)`. `develop` is `develop_region` with `origin = (0, 0)`, `full = (w, h)`. A region with a margin of at least the chain's reach gives the same pixels as the same rectangle of a whole-image `develop` |
+| `render::develop_region(px, w, h, origin: (u32, u32), full: (u32, u32), auto_ev, p, lut, seed, subject, scale, raw: bool) -> Frame32` | stages 2–4 on a rectangle of the image: `px` is `w × h` pixels whose top-left is `origin` in the full image of size `full` (both at `scale`). Every position-dependent step uses full-image coordinates: clarity radius from `full`, vignette centre `full/2`, grain cells and subject-mask sampling from `origin + (x, y)`. `develop` is `develop_region` with `origin = (0, 0)`, `full = (w, h)`. A region with a margin of at least the chain's reach gives the same pixels as the same rectangle of a whole-image `develop` |
 | `geometry::output_to_source(x, y, &Geometry, orientation, knots, full) -> (f32, f32)` | maps a pixel of the oriented, rotated, flipped, straightened, cropped, undistorted output to a position in the decoded buffer (`view_to_source` in pixels, then the lens-distortion mapping of `lens.rs`) |
 | `lens::max_shift(knots, w, h) -> f32` | the largest displacement in pixels that the knots cause anywhere in a `w × h` image; 0 without knots |
 
@@ -299,7 +299,7 @@ State left by every `RenderError`: nothing written (output file unchanged, `.jpg
 | S02-A7 | A linear grey 0.18 patch encodes to 118 with `exposure_ev = 0` and to 166 with `exposure_ev = 1`. |
 | S02-A8 | An 8-bit sRGB value 118 decodes to linear 0.18116 ± 1e-4; a 16-bit value 65535 decodes to 1.0; a PNG pixel with alpha 0 decodes to 0. |
 | S02-A9 | An 8-bit PNG of uniform grey 118, document with no preset and `auto_wb = off`, exports as 118. |
-| S02-A10 | JPEG with EXIF orientation 6 and size W×H exports H×W, rotated 90° as v1's `rotate90`; orientation 2 exports unrotated. |
+| S02-A10 | JPEG with EXIF orientation 6 and size W×H exports H×W, rotated 90° as v1's `rotate90`; orientation 2 exports unchanged (not mirrored). |
 | S02-A11 | `ignored` for a default document: any JPEG → `basic.wb_preset`, `normalize.exposure_target_ev`, `optics.distortion`; a `Linear` with `raw = true`, `knots = None` → `optics.distortion`; `raw = true` with knots and `has_matrix = true` → empty. |
 | S02-A12 | JPEG: `wb_preset = tungsten` gives the same bytes as `as_shot`; `ignored` contains `basic.wb_preset`. |
 | S02-A13 | JPEG of the chart with a +20 % red cast: `auto_wb = full` and `off` give different bytes; `ignored` lacks `normalize.auto_wb`. |
@@ -312,7 +312,7 @@ State left by every `RenderError`: nothing written (output file unchanged, `.jpg
 | S02-A20 | JPEG with a person, `clip` feature and model present: `subject_lift = 1` gives different bytes than 0. |
 | S02-A21 | The full export of a PNG of the chart with each v1 single-slider edit matches its stored golden `nonraw_<edit>`. |
 | S02-A22 | With auto off and `wb_pick = [1,1]`: the WB gains equal v1 `wb_gains(temp, tint)` bit for bit for temp, tint ∈ {−100, 0, 100}. |
-| S02-A23 | With `RAWFLOW_SAMPLES` set (else skipped, logged): for one ARW, `decode(path, AsShot)` gives the same `px` as the v1 decode; the mean R/B of the decoded image falls strictly from tungsten 2850 K through fluorescent, daylight, flash, cloudy to shade 7500 K; each preset's decode is identical across two runs. |
+| S02-A23 | With `RAWFLOW_SAMPLES` set (else skipped, logged): for one ARW, `decode(path, AsShot)` gives the same `px` as the v1 decode; the mean R/B of the decoded image rises strictly from tungsten 2850 K through fluorescent, daylight, flash, cloudy to shade 7500 K; each preset's decode is identical across two runs. |
 | S02-A24 | Picker on a uniform patch whose WB output is `(0.25, 0.2, 0.1)` returns `[0.8, 2.0]`; on `(0.01, 0.2, 0.2)` returns `[4.0, 1.0]` (20 clamped). |
 | S02-A25 | Picker: a channel mean of 5e-5 or of 0.99 returns `E_PICK_UNUSABLE`; `(u, v) = (0, 0)` on a uniform image succeeds (clamped window). |
 | S02-A26 | `nr` luma 100 and colour 100 on a uniform image leave the 8-bit output unchanged; with only `color = 100`, each pixel's `Y` changes by ≤ 1e-5 (Y ≤ 1). |
@@ -337,7 +337,7 @@ State left by every `RenderError`: nothing written (output file unchanged, `.jpg
 | S02-A45 | At `scale = 0.5`, the `nr` luma half reads exactly 25 taps with σd = 0.75, and the colour half 49 taps with σd = 1.25. |
 | S02-A46 | `nr_luma = 150` renders as 100; `sharpen_amount = 130` renders as 100; `sharpen_masking = −20` renders as 0. |
 | S02-A47 | `curve.luma = [[0,0.1],[1,1]]` maps pixel `(5e-4, 0, 0)` to `(0.1005, 0.1, 0.1)` ± 1e-4 (additive shift, not a saturated colour); golden `curve_luma_lift` passes. |
-| S02-A48 | `RawlerError::DecoderFailed(_)` maps to `E_DECODE_CORRUPT`, `RawlerError::Unsupported{..}` to `E_DECODE_UNSUPPORTED`, an `io::Error` of kind `PermissionDenied` from `RawSource::new` to `E_RENDER_IO`; with `RAWFLOW_SAMPLES` set, an ARW truncated to its first 4096 bytes gives `E_DECODE_CORRUPT` or `E_DECODE_UNSUPPORTED` (which one rawler reports is recorded when the test first runs, then asserted); it never panics and never gives a frame. |
+| S02-A48 | `RawlerError::DecoderFailed(_)` maps to `E_DECODE_CORRUPT`, `RawlerError::Unsupported{..}` to `E_DECODE_UNSUPPORTED`, an `io::Error` of kind `PermissionDenied` from `RawSource::new` to `E_RENDER_IO`; with `RAWFLOW_SAMPLES` set, an ARW truncated to its first 4096 bytes gives `E_DECODE_CORRUPT` or `E_DECODE_UNSUPPORTED` (measured: `E_DECODE_UNSUPPORTED`); it never panics and never gives a frame. |
 | S02-A49 | `quantize8` maps 0 → 0, 1 → 255, 0.5 → 128, 0.00196 → 0, 0.00197 → 1, −0.2 → 0, 1.3 → 255; `quantize16` maps 0 → 0, 1 → 65535, 0.5 → 32768, 7.6e-6 → 0, 7.7e-6 → 1, −0.2 → 0, 1.3 → 65535. |
 | S02-A50 | A horizontal float ramp `v = i/4095`, `i` = 0..4095: `quantize16` gives 4096 distinct values and `quantize8` 256; `quantize8` equals `round(quantize16/257)` for ≥ 99.9 % of pixels and never differs from it by more than 1 (two roundings of the same float, neither derived from the other). |
 | S02-A51 | Float stage 5 on the `develop` frame of `chart` with rotate 90, and with crop `[0.25, 0.25, 0.5, 0.5]`, then `quantize8`, matches the v1 `apply_geometry` hashes in `v1-hashes.json`; `flip_h` only equals v1's 8-bit render mirrored with `image::imageops::flip_horizontal`. |
@@ -355,4 +355,4 @@ State left by every `RenderError`: nothing written (output file unchanged, `.jpg
 
 | # | Question | Owner | Proposed in this sheet |
 |---|---|---|---|
-| Q1 | The CCT → `(x, y)` coefficients in §3.5 were written from memory; check them against the primary source before the `wb_preset` checks of S02-A23 are relied on. | orchestrator, Phase 2 | S02-A37 bounds the 6500 K value meanwhile |
+| Q1 | **Resolved 2026-12-08:** checked against the patent's MathML and Wikipedia (one digit corrected, STATE 40); S02-A37 asserts 2850, 3800, 6500 and 7500 K. Was: the CCT → `(x, y)` coefficients in §3.5 were written from memory; check them against the primary source before the `wb_preset` checks of S02-A23 are relied on. | orchestrator, Phase 2 | S02-A37 bounds the 6500 K value meanwhile |

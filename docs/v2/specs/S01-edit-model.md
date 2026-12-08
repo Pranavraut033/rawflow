@@ -198,6 +198,12 @@ A migrated row gets `rev_edit` 1 and `vv_edit` `{<this device>: 1}` when its doc
 A hash already in the library with a different document (one photo in two shoots) keeps the first; the other becomes a
 pinned `migrate_other` entry whose `label` is the shoot name (S05 §3.4 adds "From shoot").
 
+**Settled in the Phase 2 build (2026-12-08; STATE 57).**
+- §3.5 `commit`: with `origin` Auto or Preset and a document equal to the current one, `look_source` and `reason` are still written, with no history entry and no revision bump; `commit` returns `false`.
+- §3.5 `restore` drops the redo tail beyond the restored point, like a commit.
+- §3.5 CLI: `look auto` and `export` with no ids act on the `--shoot` (or newest migrated) shoot. `library remove` is not built yet (no core call; STATE known gaps).
+- v1 migration holds `library/migrate.lock` for its whole run, so a second process waits instead of removing the first one's copies.
+
 ## 4. Failure modes
 
 `EditError` is one enum; each variant has the stable code below and carries the named data.

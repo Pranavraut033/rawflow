@@ -383,8 +383,9 @@ Phases 0–2 used about 45 % of a weekly Max allowance. The owner asked for a ch
   into the sheets, raise `exited_phase`, update "Where things stand", run `/clock-out` (commit on `main`, only the
   run's files, never `.claude/launch.json`, no push), then propose the next phase as a session card for the owner
   to start. It sends no progress messages to other sessions.
-- **Sonnet by default.** Phase sessions from Phase 3 on run on Sonnet. Opus only for a hard design call
-  (one subagent, named in the plan) and for the Phase 6 sync review.
+- **Plan on Opus, build on Sonnet/Haiku (owner, 2026-12-08).** From Phase 3 on, each phase session runs on Opus:
+  it writes its own `PLAN-phase<N>.md` and the briefs, and makes the hard design calls; the build clusters go to
+  delegate workers on Sonnet (judgment) or Haiku (fixed patterns). Opus also for the Phase 6 sync review.
 - **Review where it pays.** `rawflow-reviewer` (sonnet) runs on clusters that touch the core, files on disk,
   migrations, export, sync or anything destructive. UI and mechanical clusters whose checks pass skip it.
 - **Fewer turns.** Read only the sheets in play, by section. One fix-up round, then the orchestrator fixes it
@@ -506,6 +507,7 @@ workers commit nothing.
 | 2026-12-07 | New presets are original, parametric and project-owned (CC0) | Only two redistributable LUT sources are verified |
 | 2026-12-07 | "No rawflow account; offline works; cloud optional" is a stated guarantee | Resolves the conflict between "no account" and provider sign-in |
 | 2026-12-08 | Lean run (§6.1a): no planning layer, Sonnet phase sessions, reviewer only on core and risky clusters | Owner: Phases 0–2 used too much of the Max allowance |
+| 2026-12-08 | Owner: phase planning and briefs on Opus; building on Sonnet/Haiku workers (§6.1a; replaces "Sonnet phase sessions" above) | Owner: plans and briefs decide the quality of every cluster; the alternative was a Sonnet phase session that plans its own phase |
 
 **Sign-off rule (owner, 2026-12-07; for the build run started that day only, not a standing rule —
 a later run asks the owner again): do not stop to ask for sign-off.** Spec sheets are accepted by

@@ -152,6 +152,12 @@ side is rendered at the largest `s` that fits and the UI scales it (logged). A f
 `E_PREVIEW_MEMORY` (`open` context) with the old decode kept. A render with a `wb_preset` whose re-decode is remembered
 as failed returns that same error without decoding.
 
+**Settled in the Phase 2 build (2026-12-08).**
+- §2.6: a session holds one decode; a render whose `wb_preset` differs re-decodes once, and switching back re-decodes again. A `wb_preset` that S02 §2.10 ignores (non-RAW, RAW without a D65 matrix) causes no re-decode. A preset whose decode failed is not retried until `wb_preset` changes.
+- §2.14: a non-RAW session previews with auto EV 0, no `exposure_target_ev` and no highlight desaturation, as export does. Grain uses the export's seed (from the file's BLAKE3), so `open` hashes the whole file.
+- §3.2 `Stats.decodes` counts a failed first decode in `open`.
+- Geometry on the GPU samples a map of source positions built on the CPU by `geometry::Mapper` (one bilinear sample in the shader); the map cache holds 3 maps (main, histogram, hover).
+
 ## 4. Failure modes
 
 No error writes a file, touches an original or changes the document. `PreviewError` passes S02's `RenderError` codes

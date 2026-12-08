@@ -408,3 +408,136 @@ Cannot run here: OAuth client apps are the owner's to create.
 **Must prove:** (1) the Google scope `drive.file` avoids the 100-user cap and the unverified-app screen; (2) a Microsoft app works for personal accounts without publisher verification (blueprint §7 rows "`drive.file` avoids the 100-user cap and unverified screen" and "Microsoft app works for personal accounts without publisher verification").
 **Steps (owner):** Google: 1. new Cloud project `rawflow-k5`; OAuth consent screen, External, add only the scope `https://www.googleapis.com/auth/drive.file`; publish to "In production" (not Testing). 2. OAuth client type Desktop. 3. `rclone config` new remote `rawflow-k5-gdrive` with that client id and secret, scope `drive.file`. 4. From a Google account that is not yours (a friend's, or a second account not listed as a test user) run `rclone lsd rawflow-k5-gdrive:` and upload one file. Write down whether an "unverified app" screen appears, the screen text, and whether sign-in completes. 5. Check the consent screen page for any user cap message. **Weak evidence:** one outside account cannot prove the absence of a 100-user cap (the cap only shows after 100 grants); this step shows only that the unverified screen is absent for one user, and Google's published policy for `drive.file` has to be read for the cap. 6. Teardown: delete the Google Cloud project `rawflow-k5` (this removes the consent screen and client), then `rclone config delete rawflow-k5-gdrive`. Microsoft: 1. Entra "App registrations", new app, supported accounts "Personal Microsoft accounts only" (or "any directory and personal"), redirect `http://localhost:53682/`, no publisher verification. 2. `rclone config` new remote `rawflow-k5-onedrive` with its client id. 3. Sign in with a personal Microsoft account that did not create the app; `rclone lsd rawflow-k5-onedrive:`. Write down any "unverified publisher" notice and whether it completes. 4. Teardown: delete the app registration in Entra, remove the app's access at https://account.live.com/consent/Manage, then `rclone config delete rawflow-k5-onedrive`.
 **Pass:** Google sign-in for an outside account completes with no unverified-app block and no cap message; Microsoft sign-in completes (a notice is acceptable, a block is not). **Fail:** a block or cap appears. That reopens S07 only (sign-in route: bring-your-own client id).
+
+## v2 Phase 2 — task one: per-stage timers and `export --jobs` sweep (2026-12-08)
+
+Rule 0 of Phase 2: measure before changing anything. Machine: M1 Pro, 8 cores (6 performance + 2 efficiency), 16 GB.
+Input: a temp copy of `/Volumes/ExtSSD/rawflow-samples-sep` (124 ARW, 3.1 GB) at `/Volumes/ExtSSD/rawflow-p2-sweep/src`,
+imported once (82.05 s), every run restored from the same index snapshot. `rawflow export --out <dir> --jobs N`, full
+size, JPEG q90. Binaries: `base` = release build of the tree before any Phase 2 change; `timers` = the same plus the
+`RAWFLOW_TIMINGS` stage timers (`render::timing`). One run per row.
+
+**Background load, not controlled:** during every run other processes on this Mac (a Backlot `esbuild` and three
+playwright drivers, running for days) used about 3.6 cores together (`ps`, 170 % + 80 % + 69 % + 40 %). They were not
+stopped (not ours). Treat differences under about 25 % between single runs as noise.
+
+| Run | Binary | jobs | Timers | Wall (s) |
+|---|---|---|---|---|
+| base3 | base | 3 | off | 143.15 |
+| off3 | timers | 3 | off | 180.85 |
+| t1 | timers | 1 | on | 235.13 |
+| t2 | timers | 2 | on | 179.27 |
+| t3 | timers | 3 | on | 140.07 |
+| t4 | timers | 4 | on | 133.29 |
+| t5 | timers | 5 | on | 145.83 |
+| t6 | timers | 6 | on | 164.44 |
+| t7 | timers | 7 | on | 155.81 |
+| t8 | timers | 8 | on | 190.90 |
+
+Mean ms per photo and stage (124 photos each; with `jobs` > 1 photos overlap, so a stage's time includes waiting for
+cores shared with the other photos in flight, and the sum exceeds wall / 124):
+
+| jobs | decode | scene_linear | tone | display | geometry | resize | quantize | encode | sum |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | 497 | 136 | 378 | 28 | 493 | 0 | 110 | 244 | 1886 |
+| 2 | 797 | 178 | 470 | 65 | 792 | 0 | 156 | 403 | 2861 |
+| 3 | 1188 | 249 | 468 | 66 | 800 | 0 | 139 | 447 | 3358 |
+| 4 | 1444 | 435 | 588 | 195 | 922 | 0 | 164 | 516 | 4263 |
+| 5 | 2297 | 549 | 796 | 221 | 1206 | 0 | 191 | 572 | 5831 |
+| 6 | 3111 | 794 | 886 | 350 | 1627 | 0 | 320 | 774 | 7862 |
+| 7 | 3765 | 877 | 1133 | 393 | 1433 | 0 | 270 | 833 | 8704 |
+| 8 | 5294 | 1075 | 1455 | 700 | 2213 | 0 | 409 | 1013 | 12159 |
+
+Stage boundaries (S11 §3.1): `decode` = rawler decode + demosaic; `scene_linear` = resolve, WB assist, auto EV, subject
+mask and the scene-linear pass; `tone` = sigmoid + sRGB encode pass (timed runs split the fused stage 2/3 loop into two
+passes; same bytes); `display` = LUT, grain, vignette; `geometry` = v1 8-bit lens + orientation + `apply_geometry`;
+`resize` = 0 because full-size export does not resize; `quantize` = `quantize8`; `encode` = JPEG encode + EXIF +
+write + rename.
+
+**Bytes:** every JPEG of `off3`, `t1`, `t3` and `t8` is byte-identical to `base3` (SHA-256 of the sorted per-file
+SHA-256 list). The timers change no output.
+
+**Reading:** at `jobs` 1 a photo takes 1.9 s of which decode is 26 %, the v1 8-bit stage 5 (`geometry`) 26 %, tone 20 %
+and encode 13 %; stage 5 is single-threaded today, which is why §3.6c item 5 (parallel float stage 5) is the largest
+single target after decode. What the wall times support, given the noise above: `jobs` 1 and 2 are clearly slower
+(235 s, 179 s); `jobs` 3, 4 and 5 are flat within noise (140, 133, 146 s); 6–8 are slower again (156–191 s), as
+photos in flight only add contention and memory traffic once the per-photo passes already use the cores. That is
+consistent with S08's default `min(4, cores/2)` = 4 on this Mac but does not single out 4. Owner task: re-run
+`sweep.sh` on an idle machine.
+
+**Noise check (re-run of the jobs-3 pair, same load):** base 149.58 s, timers off 156.68 s (first pair: 143.15 s and
+180.85 s). The 26 % gap of the first pair did not repeat (4.7 % the second time); with the timers on, `t3` took
+140.07 s. The timers' cost when off is one cached env check per photo and per region; no slowdown is claimed or ruled
+out below the noise of this machine.
+
+**§3.6c item 6 before-number (`look auto`, baseline binary, 124 photos, index restored from the snapshot):** 20.73 s
+with CLIP scene tags, 13.96 s with `--no-clip` (rules only). One run each. Outputs kept beside the baseline binary
+(`/Volumes/ExtSSD/rawflow-p2-baseline/lookauto-{clip,noclip}.json`) for the after-compare.
+
+**§3.6c item 7 (LTO):** `CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1` and `…LTO=thin` both fail
+to link `rawflow-cli`: undefined `___isPlatformVersionAtLeast`, referenced from `libort_sys` (`CoreMLVersion`,
+`Execution::LoadModel`). No timing exists. Dropped (STATE entry 48).
+
+### v2 Phase 2 — S02-A52: float stage 5 vs v1 8-bit stage 5 (measured 2026-12-08)
+
+Old-vs-new absolute difference on the re-blessed goldens, 0–255 scale, per channel R, G, B:
+
+| Golden | max | mean |
+|---|---|---|
+| `slider-straighten` (5° straighten, RAW chart) | 1, 1, 1 | 0.0498, 0.0450, 0.0481 |
+| `nonraw_straighten` (non-RAW input) | 8, 5, 9 | 0.1992, 0.1796, 0.2389 |
+
+No golden covers lens distortion, so no lens golden was re-blessed. Identity, rotate 90 and crop stay byte-equal to
+`v1-hashes.json` on the float path (`s02_a2_v1_hashes_exact`).
+
+Tables vs exact formulas (the `PIPELINE_VERSION` 4 default): largest difference on the golden `develop` frames is
+0.005/255 (2.1e-5 float), at `sharpen_masking`; on the sample ARWs ≤ 0.004/255.
+
+### v2 Phase 2 — §3.6c after-numbers (measured 2026-12-08)
+
+Same input and method as "task one" above (124 ARW of the sweep copy, every run from the same index snapshot,
+`export --out <dir> --jobs N`, full size, JPEG q90, one run per row). Binary: release build of the Phase 2 tree
+(`PIPELINE_VERSION` 4, tables on). **Load was worse than for the before-numbers:** load average 14–26 during the
+runs; other processes (esbuild, playwright drivers, an Android emulator, not ours) used about 7 cores. The
+after-numbers are therefore, if anything, pessimistic; the noise note above (about 25 % between single runs) holds.
+
+| Run | jobs | Timers | Wall (s) | Before (s) |
+|---|---|---|---|---|
+| p2t1 | 1 | on | 136.83 | 235.13 (t1) |
+| p2t1b | 1 | on | 143.40 | |
+| p2t3 | 3 | on | 105.76 | 140.07 (t3) |
+| p2t3b | 3 | on | 109.34 | |
+| p2off3 | 3 | off | 120.85 | 143.15 / 149.58 (base3, base3b) |
+
+(p2t1/p2t3 were run before the timers were wired into the v2 export path and printed nothing; p2t1b/p2t3b are the
+same runs with the timers printing. "encode" in v2 is quantise + JPEG encode + EXIF; v1's held write and rename.)
+
+Mean ms per photo and stage:
+
+| Build, jobs | decode | scene_linear | tone | display | geometry | resize | quantize + encode | sum |
+|---|---|---|---|---|---|---|---|---|
+| v1 tree, 1 | 497 | 136 | 378 | 28 | 493 | 0 | 354 | 1886 |
+| Phase 2, 1 | 433 | 128 | 152 | 27 | 121 | 0 | 241 | 1102 |
+| v1 tree, 3 | 1188 | 249 | 468 | 66 | 800 | 0 | 586 | 3358 |
+| Phase 2, 3 | 1126 | 343 | 273 | 127 | 238 | 0 | 449 | 2556 |
+
+**Bytes:** p2t1, p2t3, p2off3, p2t1b and p2t3b are byte-identical to each other (SHA-256 of the sorted per-file list,
+`cc76123a…`): 1 job vs 3 and timers on vs off change nothing. They differ from v1 (`180506fa…`), as the one
+`PIPELINE_VERSION` 3→4 bump allows (S02-A52 above).
+
+**Per item (§3.6c, kept or dropped by these numbers):**
+- **Item 5 + 10** (parallel, single float resample for lens, straighten and crop): geometry 493 → 121 ms per photo at
+  1 job (4.1×). Kept (target ≥ 5 % of export wall time; the stage alone is 20 % of the old per-photo time).
+- **Item 9** (lookup tables for the sRGB encode and the tone curve): tone 378 → 152 ms at 1 job (2.5×; the blueprint
+  estimate was 3–5× on the main pass). Largest difference against the exact formulas 0.005/255 (above). Kept, on by
+  default (invisible tier).
+- **Item 8** (skip work that cannot change a pixel): not built. After items 5, 9 and 10 the stages it would touch
+  (scene_linear 128 ms, tone 152 ms) are 25 % of a photo; decode (39 %, `rawler`) and encode (22 %, item 11 dropped)
+  are the large ones and item 8 does not reach them. Dropped for Phase 2 by the timers (STATE entry 60).
+- **Item 6** (`look auto`): presets and LUTs load once per run (`auto::Catalog`); preview decode is not lazy and the
+  writes are not one transaction. 22.00 s with CLIP (before 20.73 s, no gain: v2 has no CLIP score cache, entry 56),
+  10.69 s with `--no-clip` (before 13.96 s, 1.31×). **Target ≥ 3× not met** (STATE entry 61).
+- **Item 7** (LTO): dropped, link failure (entry 48). **Item 11** (faster JPEG encoder): not adopted (entry 42).
+
+**Overall:** export at 1 job 235 → 137–143 s (−40 %); at 3 jobs 140 → 106–109 s with timers, 143–150 → 121 s without
+(−17 to −23 %). Owner task 13 (re-run on an idle Mac) still applies.

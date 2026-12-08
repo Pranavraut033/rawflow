@@ -307,6 +307,162 @@ Each entry: the situation, what was chosen, the other options, and what it chang
 - Other options: a start screen with the error (S10 §2.7.1, Phase 2); a core "did it write" flag.
 - For the user: a broken library shows nothing when the app is double-clicked; the grid may refresh a little more often than needed.
 
+**39. New tools' reference pictures are fixed before the owner sees them (Phase 2 run, 2026-12-08)**
+- Situation: each new tool (flip, curve, sharpen, noise reduction, white-balance presets and picker) needs a stored reference picture for its test, and the owner judges how the tools look from a contact sheet. The run does not stop for sign-off.
+- Chosen: the reference pictures are stored when the tool is built; the contact sheets are made afterwards by the orchestrator in `/Volumes/ExtSSD/rawflow-spikes/phase2-contact/`. S02 §2 item 4 allows the new tools' settings to be tuned until the owner's sheet is accepted; a change after that raises the pipeline version.
+- Other options: stop Phase 2 until the owner has looked at every sheet.
+- For the user: if a tool looks wrong on its sheet, say so; it can still be tuned without breaking anything.
+
+**40. One digit of the colour-temperature formula corrected (Phase 2 run)**
+- Situation: S02 §3.5 gives the first x term of the colour-temperature curve as `0.2343589e6`; the formula was written from memory (Known gaps).
+- Chosen: `0.2343580e6`, as both primary sources print it (US 7024034 B2 equation text at patents.google.com, and Wikipedia "Planckian locus", both read 2026-12-08). The other coefficients match. The branches are picked by the temperature alone, as Wikipedia writes them (the patent picks the y branch from x; the result is the same within the ranges).
+- Other options: keep the spec's digit (a 9 × 10⁻⁷ error in the coefficient, far below anything visible).
+- For the user: no visible change; the white-balance presets follow the published formula exactly.
+
+**41. Bundled colour profile (S08 Q1, Phase 2 run)**
+- Situation: every export must carry an sRGB colour profile whose licence is read at the source.
+- Chosen: `sRGB-v2-magic.icc` (736 bytes) from Compact-ICC-Profiles by saucecontrol, CC0 1.0 (the repository's licence file and readme read 2026-12-08), saved as `crates/core/assets/sRGB-v2-magic.icc` with its source and SHA-256 in `crates/core/assets/README.md`. The v2 profile reads in every viewer; its 182-point curve is the collection's accurate variant, chosen because exports can be 16-bit.
+- Other options: `sRGB-v2-micro.icc` (456 bytes; its author calls it adequate for 8-bit images only); `sRGB-v4.icc` (exact curve but older viewers ignore v4); the ICC's own `sRGB2014.icc` (3 KB, licence with conditions).
+- For the user: exported photos show the same colours in every app.
+
+**42. Faster JPEG encoder not adopted (S08 Q2, blueprint §3.6c item 11, Phase 2 run)**
+- Situation: a faster JPEG encoder could cut export time, if encoding is a large share of it.
+- Chosen: not adopted in Phase 2. Measured at `jobs` 1 on 124 photos: encode (with EXIF, write and rename) is 244 ms of 1886 ms per photo (13 %); decode and the v1 geometry step are 26 % each. A new encoder would also be a new dependency with its own licence check and an output-difference check.
+- Other options: try `mozjpeg` or `jpeg-encoder` now and measure.
+- For the user: export speed comes from the parallel geometry step instead; the encoder can be revisited later.
+
+**43. RAW files from other camera makers, for the decode check (Phase 2 run)**
+- Situation: the blueprint asks that photos from at least three camera makers decode; the owner's photos are all Sony.
+- Chosen: five public-domain (CC0) files from raw.pixls.us — Canon EOS 6D (CR2), Nikon D750 (NEF), Olympus E-M10 (ORF), Panasonic DMC-GH4 (RW2), Pentax K-5 (PEF) — in `/Volumes/ExtSSD/rawflow-samples-makers/` (outside git), with source URLs and SHA-256 in `SOURCES.txt` there. Each file's CC0 mark was read in the site's repository table and none of these cameras is in its non-CC0 list. The test reads them through a new variable `RAWFLOW_SAMPLES_MAKERS`.
+- Other options: ask the owner for photos from friends' cameras.
+- For the user: rawflow is checked against five other makers' files, not only Sony.
+
+**44. Start screen stays out of Phase 2 (Phase 2 run)**
+- Situation: the Phase 2 brief mentions S10 §2.7.1 (the start screen), but every S10 case is Phase 3 in S11.
+- Chosen: not built in Phase 2; a library that cannot open still quits with no window (entry 38).
+- Other options: build it now without its cases.
+- For the user: unchanged until Phase 3.
+
+**45. Slow first image after opening a photo stays (entry 34, Phase 2 run)**
+- Situation: entry 34 planned the fix for Phase 2, but no Phase 2 case covers it and the preview code is busy with the new tools on the graphics card.
+- Chosen: deferred to Phase 3, when the Edit view is built.
+- Other options: fix it in the preview cluster now.
+- For the user: about half a second still passes before a photo shows.
+
+**46. Presets stay in the v1 file format during Phase 2 (Phase 2 run)**
+- Situation: the new tools (curve, sharpen, noise reduction) could be part of presets, but the v2 preset file format belongs to S06 (Phase 5).
+- Chosen: preset files are unchanged. The core can already combine a preset made of new-style steps with a photo's edit (tested with presets built in memory), so Phase 5 only adds the file format.
+- Other options: extend the preset file now (a second format change in Phase 5).
+- For the user: bundled presets look the same; presets that use curves come with Phase 5.
+
+**47. Safety rules on the pixel loops are checked by bytes and time (Phase 2 run)**
+- Situation: ENGINEERING §1 brings every core module under the "no crash on bad index" lint in Phase 2, including the per-pixel loops that set export speed.
+- Chosen: the loops are rewritten with iterators or checked reads; every reference picture and the v1 byte hashes must stay identical, and export time is measured before and after (`docs/spikes.md`).
+- Other options: exempt the pixel loops from the lint.
+- For the user: no change in pictures; any slowdown is recorded.
+
+**48. Link-time optimisation not adopted (blueprint §3.6c item 7, Phase 2 run)**
+- Situation: item 7 keeps a link-time-optimised release build if it is at least 5 % faster with identical output.
+- Chosen: dropped. Both `lto = "fat"` (with one codegen unit) and `lto = "thin"` fail to link the release CLI: ONNX Runtime's prebuilt objects (from `ort-sys`) need the symbol `___isPlatformVersionAtLeast`, which the optimised link does not provide. No speed number exists, because no binary was produced. `Cargo.toml` is unchanged.
+- Other options: pass the compiler runtime library to the linker by hand, or measure the no-CLIP build only (not the build that ships).
+- For the user: no change; this can be retried if ONNX Runtime is updated.
+
+**49. Mirrored camera orientations are left as stored (Phase 2 run)**
+- Situation: a JPEG or TIFF can carry an EXIF orientation that mirrors the picture (values 2, 4, 5, 7). S02 §3.2 says those values leave the image unchanged; Phase 1's preview un-mirrored them, so preview and export disagreed.
+- Chosen: the spec. Orientations 3, 6 and 8 still turn the picture; 2, 4, 5 and 7 leave it as stored, in preview and export, the same as for RAW files.
+- Other options: mirror them in both preview and export (and amend S02 §3.2 and A10).
+- For the user: a phone or scanner photo tagged "mirrored" now shows and exports unmirrored. This is rare and differs from v1's preview.
+
+**50. White-balance presets need the camera's daylight colour table (Phase 2 run)**
+- Situation: Tungsten, Shade and the other presets turn a colour temperature into camera colours through the camera's colour table for daylight (D65). A few cameras list only other tables.
+- Chosen: daylight table only. A camera without one keeps "As shot", and the preset is listed as ignored.
+- Other options: adapt another listed table to daylight (Bradford), which rawler itself does not do.
+- For the user: on such a camera the preset buttons do nothing yet. All five test makers and the Sony files have the daylight table.
+
+**51. Export date for photos without a capture date is in UTC (Phase 2 run)**
+- Situation: the `{date}` part of an export name comes from the capture date; a screenshot or scan without one falls back to the file's change time. S08 asks for the local date, but the standard library has no time-zone source and a new dependency was not worth it for this.
+- Chosen: the fallback uses the UTC date (photos with a capture date are unaffected).
+- Other options: add a time-zone crate and use the local date.
+- For the user: a file without a capture date changed late in the evening may be named with the next day's date.
+
+**52. A file you changed in the export folder is never written over (Phase 2 run)**
+- Situation: S08-A24 says a changed export target is "written again"; S08 §2.10 and A38 say no file of the user is destroyed.
+- Chosen: if the earlier export was deleted, the new one goes to the same name; if it was changed by you, it is kept and the new export gets "-2".
+- Other options: overwrite your edited file.
+- For the user: your edits to exported files are safe; you may see a "-2" copy.
+
+**53. A database failure during export stops the run but reports what was written (Phase 2 run)**
+- Situation: if recording an export in the library fails after the file is written, S08 is unclear whether the run stops.
+- Chosen: that photo is listed as failed, the run stops, and the report still lists every photo already written. The next run repairs the half-recorded rows.
+- Other options: carry on with the next photo.
+- For the user: a disk or database problem stops the batch early instead of producing many failures.
+
+**54. Re-export after a size change (Phase 2 run)**
+- Situation: whether a RAW needs exporting again depends on the output size; the decoded RAW can differ from the camera's recorded size by a few pixels.
+- Chosen: at "Original size" a 2 % (at least 64 px) difference still counts as current; when you set a long edge, the long edge must match exactly.
+- Other options: always re-export.
+- For the user: changing the long edge from 2000 to 2048 re-exports, as you would expect.
+
+**55. 16-bit TIFF/PNG exports ignore the quality and metadata settings when deciding what to redo (Phase 2 run)**
+- Situation: TIFF and PNG are lossless and carry no EXIF in Phase 2, so quality and metadata do not change their bytes.
+- Chosen: changing quality or metadata does not mark 16-bit exports as out of date.
+- Other options: treat every setting change as a reason to re-export.
+- For the user: a scope-"All" export with a new JPEG quality leaves existing TIFFs alone.
+
+**56. Re-running "look auto" re-scores scenes (Phase 2 run)**
+- Situation: v1 kept CLIP scene scores in its per-shoot index; v2 edits live in the library, which has no place for them yet.
+- Chosen: no score cache. A re-run with CLIP costs about 75 ms more per photo (cold CLIP about 130 ms per photo, measured from the 124-photo set).
+- Other options: add a scene-score table to the library (a schema change).
+- For the user: re-running auto-look on a large shoot takes a little longer.
+
+**57. "look auto" records its choice even when the look is unchanged (Phase 2 run)**
+- Situation: if auto-look picks the look the photo already has, the edit does not change, and nothing was being recorded.
+- Chosen: the choice and its reason are stored without a new history step or revision.
+- Other options: also add a history step.
+- For the user: every photo auto-look decided shows "auto" and its reason.
+
+**58. Plain `rawflow export` keeps working on v1 shoots (Phase 2 run)**
+- Situation: export now runs on the v2 library; migrated v1 photos belong to no library folder.
+- Chosen: `export` with no photo names exports the chosen (`--shoot`) or newest migrated shoot, minus rejects; a missing `--out` folder is created, and `--plan` reports it as "will be created".
+- Other options: require `library add` first.
+- For the user: your v1 commands still work after the upgrade.
+
+**59. Truncated JPEG files are refused (Phase 2 run)**
+- Situation: the image decoder fills a cut-off JPEG with grey and does not report an error.
+- Chosen: a JPEG without its end marker gives "file is damaged" (E_DECODE_CORRUPT).
+- Other options: export the partial picture.
+- For the user: a damaged JPEG is reported instead of exporting half-grey. Cameras pad a JPEG with zero bytes after
+  its end marker (Sony: up to about 32 KB); those are skipped first, so real camera JPEGs open.
+
+**60. "Skip work that cannot change a pixel" not built (§3.6c item 8, Phase 2 run)**
+- Situation: item 8 was to be decided from the stage timers. After the tables and the float geometry, a photo takes
+  1102 ms at 1 job; the stages item 8 would touch (scene-linear 128 ms, tone 152 ms) are 25 % of it; decode (39 %)
+  and encode (22 %) are the large ones and item 8 does not reach them (`docs/spikes.md`, §3.6c after-numbers).
+- Chosen: not built in Phase 2.
+- Other options: build it now for at most part of 280 ms per photo, with its own byte-equal proof.
+- For the user: nothing changes; export is already about 40 % faster at 1 job.
+
+**61. "look auto" is not 3× faster (§3.6c item 6 target missed, Phase 2 run)**
+- Situation: the target was ≥ 3×. Measured under heavy background load: 22.00 s with CLIP (before 20.73 s) and
+  10.69 s without (before 13.96 s, 1.31×). Presets load once per run; the preview decode is not lazy and the writes
+  are not one transaction; v2 has no CLIP score cache (entry 56).
+- Chosen: recorded as missed; the command works and is not slower without CLIP.
+- Other options: lazy preview decode, one transaction and a scene-score table in the library (a schema change).
+- For the user: auto-look on 124 photos takes about 11 s, or 22 s with scene tags.
+
+**Spec wording (Phase 2 run).** Settled while building; folded into the sheets at the safe point:
+S02 A23 (blue/red ratio *rises* from Tungsten to Shade, measured 0.297 → 1.630); A48 (cut RAW → E_DECODE_UNSUPPORTED);
+§3.2 and A10 (orientations 2, 4, 5, 7 unchanged, entry 49); §3.5 (camera table = daylight only, entry 50); §3.7 (a curve
+whose x values do not rise, or with a non-finite point, counts as the identity); §3.10 (`render` returns `RenderError`,
+encoder errors are E_RENDER_ENCODE; `RenderInfo.width/height` are the size after stage 5 and resize); §3.13
+(`develop_region` takes `raw`); sharpen radius default 1.0; tables are the default from `PIPELINE_VERSION` 4, exact
+formulas a test switch. S01 §3.5 `commit` (entry 57); `restore` drops the redo tail like a commit. S03 §2.6 (one held
+decode per session; switching back re-decodes; an ignored `wb_preset` does not re-decode). S08 §2.8/§2.12 (entry 55),
+§2.10/A24 (entry 52), §2.15 (entry 53), §3.1/A7 (entry 51), §3.5 (no ids = shoot photos minus rejects, `will_create`,
+`--dest` ≠ `--out` is E_ARG; numeric flags too large for their type give E_ARG, out-of-range values E_EXPORT_SETTING),
+A23 (kill after the third rename: 8 left; after the third record: 7 left). Migration holds `library/migrate.lock` for
+the whole run.
+
 Already accepted by the owner (2026-12-07): presets keep their exposure target and auto-white-balance setting;
 history drops the redo steps after a new edit and the oldest beyond 200; new photos start with the "True Natural" look.
 
@@ -358,6 +514,14 @@ history drops the redo steps after a new edit and the oldest beyond 200; new pho
     --test fp_mechanisms -- --test-threads=1`, and the app gates `cd app && npm ci && npm run typecheck && npm run lint
     && npm test && npm run bindings:check`.
 
+12. Phase 2 contact sheets: judge the eight sheets in `/Volumes/ExtSSD/rawflow-spikes/phase2-contact/` (flips, aspect
+    crop, curve, sharpen, noise reduction, WB presets, WB picker, JPEG/PNG/TIFF input); `README.txt` there lists what
+    each tile is; `make-sheets.sh` remakes them from the release CLI.
+13. Re-run the `--jobs` sweep and the §3.6c after-numbers on an idle Mac (`docs/spikes.md`, "v2 Phase 2 — task one"
+    and "§3.6c after-numbers"): background apps used about 3.6 cores during the before-run and about 7 during the
+    after-run.
+14. Mirrored phone or scanner pictures now stay as stored in the preview too (checklist A57): look at one if you have it.
+
 ## Known gaps
 
 - K1 measured four stand-in steps, not the real pipeline, on one synthetic image and one real photo (`DSC02341.ARW`).
@@ -377,13 +541,37 @@ history drops the redo steps after a new edit and the oldest beyond 200; new pho
   not through the webview. The owner runs it (task 5).
 - Whether a build using macOS's private transparency feature passes notarisation is unverified (only matters for entry 9's other option).
 
+- Phase 2 (2026-12-08):
+  - `library remove` is not built (no core call; S04-A58 does not list it). `rawflow status` still reads the v1 index, so
+    it is stale after migration; `look set`, `render`, `export`, `look auto`, `edit`, `cull` use the library.
+  - Preview at zoom below 100 %: the tile margin scales with the zoom but noise reduction and sharpening reach a fixed
+    number of pixels, so the outermost 1–2 px of a tile can differ from a full render (S03 calls zoomed-out views
+    approximate).
+  - The GPU wait runs under one engine-wide lock: a hung graphics driver stalls every open photo, not one.
+  - S03-A27 uses made-up lens values, not a RAW with the camera's own, until such a fixture exists.
+  - The old 8-bit geometry (`render::apply_geometry`, `straighten`, `lens::undistort`) stays only for the v1 byte-hash
+    tests; nothing renders with it.
+  - The exact/table maths switch is one process-wide setting that tests flip under a lock.
+  - Export on exFAT/SMB: a kill between claiming the name and the rename can leave an empty file, which the next run
+    treats as yours and avoids with "-2". Two exports recorded in the same second fall back to name order.
+  - A photo's reject flag is stored by content, so the same file in two shoots shares one flag.
+  - `look auto --only-left` is accepted and ignored (as in v1); exporting a reject by name exports it.
+
 ## Notes for the next session
+
+- 2026-12-08: Phase 2 exited by its own session under the lean run (§6.1a). All gates pass with `RAWFLOW_NO_SKIP=1`
+  (logs: `/Volumes/ExtSSD/rawflow-p2-gates/`); `cases` Phase 2 dry run: 0 unhomed; S11-A9 A/B harness passes with
+  `RAWFLOW_AB=1` (it now links the uncommitted `*.onnx` models into its worktrees). `PIPELINE_VERSION` 3→4 once.
+  §3.6c: items 5, 9, 10 kept (export 1886 → 1102 ms a photo at 1 job), 7 and 11 dropped, 8 not built (entry 60),
+  6 missed its 3× target (entry 61). Owner tasks 12–14 open (contact sheets, idle re-run, mirrored pictures).
+  Gate env needs `RAWFLOW_DATA_DIR=/Volumes/ExtSSD/rawflow-gate-data` (models linked there) so S02-A20 runs; S03-A40
+  re-runs itself with an empty data dir. Phase 3 runs on Opus for planning (BLUEPRINT §6.1a, owner 2026-12-08).
 
 - 2026-12-08: Phase 1 exited by the planning session under the no-sign-off rule (all gates pass; committed b797092..fdd33c6). Its owner checks (real window, slider latency, preview vs export, K3 scan, K4/K5, K6 crops) are owner tasks 5–11 and do not block Phase 2. Missed target: first image within 110 ms (entry 34).
 
 - S01–S12 accepted (2026-12-08). Consistency pass done in 3 rounds (see the Sheets table); S11 maps all 565 case ids. Phase 0 stops here at SAFE POINT: the owner tasks below (appetite, blueprint Unknowns) are open.
 
-exited_phase: 1
+exited_phase: 2
 
 (Read by S11's `cases` check; the planning session raises it at each phase exit.)
 

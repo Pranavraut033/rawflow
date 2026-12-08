@@ -193,6 +193,14 @@ the existing envelope `{"schema":1,"command":"export","ok":…}` with the plan o
 working: `--out <dir>` is `--dest <dir>`, and a v1 shoot invocation with neither `--out` nor `--dest` (and none
 remembered) uses v1's default `~/Pictures/rawflow/<shoot>` instead of `E_EXPORT_DEST`.
 
+**Settled in the Phase 2 build (2026-12-08; STATE 51–55, 58).**
+- §2.8, §2.12: for 16-bit TIFF/PNG, `quality` and `metadata` are recorded but do not make a row pending or a repeat.
+- §2.12 size match: at `Original` size a RAW row matches within 2 % (at least 64 px) of `photo_meta`; when the settings resize, the long edge must match exactly.
+- §2.15: a record failure after the file is placed puts the photo in `failed` and stops the run; `run` returns `Ok(report)` with `stopped`, and photos already written stay in `written`.
+- §3.1: the `{date}` mtime fallback is the UTC date.
+- §3.5 CLI: with no ids, `export` takes the photos of the `--shoot` (or newest migrated) shoot minus rejects, or every library-folder photo minus rejects when nothing is migrated. A missing `--dest`/`--out` is created by a run; `--plan` reports it as `will_create`. `--dest` and `--out` with different values give `E_ARG`. A numeric flag too large for its type gives `E_ARG`; an in-type value out of range gives `E_EXPORT_SETTING`.
+- `plan` compares an existing target by size and mtime; `run` checks its BLAKE3 before trusting it. The lock file stays after a run and is reused.
+
 ## 4. Failure modes
 
 | Code | When | The user sees | State left |
@@ -227,7 +235,7 @@ RAW itself, all `Left`, in a read-write folder `/p`; `dest` is an empty folder `
 | S08-A4 | `jobs` 1 and 8 plan fine; 0 and 9 fail with `E_EXPORT_SETTING`. With `jobs` 2 never more than 2 renders are in flight (counted in a test hook). |
 | S08-A5 | A (6000×4000) with `LongEdge(3000)` writes 3000×2000. A with crop `[0,0,0.5,1]` and `LongEdge(2000)` writes 1500×2000. `Original` with that crop writes 3000×4000. |
 | S08-A6 | A 1000×800 photo with `LongEdge(4000)` writes 1000×800. A with `LongEdge(6000)` writes 6000×4000, equal to `Original`. |
-| S08-A7 | `DSC01234.ARW`, captured 2026-03-05, preset `true-natural@1.0.0`, third item to be written, template `{name}_{seq}_{date}_{preset}` → `DSC01234_0003_2026-03-05_true-natural.jpg`. With no capture date and a file mtime on 2025-12-31 `{date}` is `2025-12-31`; with no preset `{preset}` is `none`. |
+| S08-A7 | `DSC01234.ARW`, captured 2026-03-05, preset `true-natural@1.0.0`, third item to be written, template `{name}_{seq}_{date}_{preset}` → `DSC01234_0003_2026-03-05_true-natural.jpg`. With no capture date and a file mtime on 2025-12-31 (UTC) `{date}` is `2025-12-31`; the mtime fallback uses the UTC date (STATE 51); with no preset `{preset}` is `none`. |
 | S08-A8 | Templates `{foo}`, `{name}/x`, `{name}\x`, `..`, the empty string and a template giving a 201-byte name each fail `plan` with `E_EXPORT_NAME`; `/d` stays empty and no `exports` row exists. |
 | S08-A9 | `/d/DSC01.jpg` exists and rawflow did not write it: A's target is `/d/DSC01-2.jpg`, action `Write`, and the foreign file keeps its bytes. If `DSC01-2.jpg` also exists, the target is `DSC01-3.jpg`. |
 | S08-A10 | A known original `/p/IMG.jpg` and `dest` `/p` with template `{name}`: that photo is in `skipped` with `E_EXPORT_WOULD_OVERWRITE`, the original's bytes are unchanged, and B and C are still planned. |
@@ -243,8 +251,8 @@ RAW itself, all `Left`, in a read-write folder `/p`; `dest` is an empty folder `
 | S08-A20 | A `Pending(path)` key of a file that cannot be hashed goes to `skipped` with `E_FILE_UNREADABLE`. B's file is cut to 100 bytes after the plan: `run` puts B in `failed` with `E_DECODE_CORRUPT` or `E_DECODE_UNSUPPORTED` (as S02-A48), writes A and C, and leaves no `tmp` file. |
 | S08-A21 | `dest` that does not exist, and `dest` read-only: `plan` returns `E_EXPORT_DEST`. `dest` removed after the plan: `run` returns `E_EXPORT_DEST` and writes nothing. |
 | S08-A22 | A `writing` row whose `tmp` is `/d/x.jpg.1a2b3c4d.rawflow-tmp` (file present) and no target: when `run` starts the row and the tmp file are gone. For each photo the target appears by rename only (a hook that kills after the tmp write leaves the old target intact). |
-| S08-A23 | 10 photos, `jobs` 2, killed after 3 are written: at most 2 `tmp` files remain and no target is partial; a new `Pending` plan has 7 items; after its `run` the 3 first files are byte-identical to before, no `tmp` file remains and `export_counts.left` is 0. |
-| S08-A24 | `run` of a plan, then `run` of the same plan again with nothing changed: the second report has no `written` and no target file is modified. A new `All` plan with `quality` 80 then exports all three again. A target deleted or changed in size after the first run is written again. |
+| S08-A23 | 10 photos, `jobs` 2, killed after 3 are written: at most 2 `tmp` files remain and no target is partial; a new `Pending` plan has 7 items (killed after the third rename but before its record: 8 items, the third file's `writing` row is repaired); after its `run` the 3 first files are byte-identical to before, no `tmp` file remains and `export_counts.left` is 0. |
+| S08-A24 | `run` of a plan, then `run` of the same plan again with nothing changed: the second report has no `written` and no target file is modified. A new `All` plan with `quality` 80 then exports all three again. A target deleted after the first run is written again to the same path; a target changed by the user is kept and the new render goes to `-2` (§2.10). |
 | S08-A25 | 10 photos, `jobs` 1, cancel set inside `progress` after the first photo: `written` has 1 hash, `cancelled` true, the 9 others stay `Left`, no `tmp` file remains. |
 | S08-A26 | `progress` is called after each photo, `done` rises 1 each call to `total` = 3, `current` is the photo's file name. |
 | S08-A27 | `dest` on a volume with room for 1 file out of 3: `run` ends with `stopped` = `E_EXPORT_DISK_FULL` and `written` of length 1; 1 file and 1 `exports` row exist; no `tmp` file; the other 2 are still pending. |
