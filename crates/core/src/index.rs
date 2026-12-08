@@ -5,13 +5,14 @@
 //! `edit_hash` (what the photo should look like now) and `exported_hash`
 //! (what it looked like when last exported).
 //! Left = never exported; Changed = exported but hashes differ; Exported = equal.
+#![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use std::path::Path;
 
 /// Bump when pipeline output changes, so every photo becomes "changed".
-pub const PIPELINE_VERSION: u32 = 3; // 3: lens distortion correction
+pub const PIPELINE_VERSION: u32 = 4; // 4: float stage 5 (one resample), table sRGB/sigmoid; 3: lens distortion correction
 pub const DEFAULT_PRESET: &str = "true-natural@1.0.0";
 
 pub struct Index {
@@ -418,6 +419,7 @@ fn row_to_photo(r: &rusqlite::Row) -> rusqlite::Result<Photo> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::indexing_slicing)] // ENGINEERING §2 rule 3: allowed in tests
 mod tests {
     use super::*;
 

@@ -12,11 +12,13 @@ pub mod faces;
 #[cfg(feature = "failpoints")]
 pub mod failpoint;
 pub mod freecard;
+pub mod geometry;
 pub mod index;
 pub mod lens;
 pub mod library;
 pub mod look;
 pub mod lut;
+pub mod migrate;
 pub mod presets;
 pub mod preview;
 pub mod render;

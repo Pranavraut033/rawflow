@@ -693,7 +693,15 @@ fn p1_commit_writes_history_and_revisions() {
         .unwrap()
         .map(Result::unwrap)
         .collect();
-    assert_eq!(rows, [(1, "edit".to_string()), (2, "auto".to_string())]);
+    // S01 §2 item 4: the first commit appends the unedited document as `initial` (S01-A13).
+    assert_eq!(
+        rows,
+        [
+            (1, "initial".to_string()),
+            (2, "edit".to_string()),
+            (3, "auto".to_string())
+        ]
+    );
     let vv: String = db
         .query_row("SELECT vv_edit FROM state WHERE hash=?1", [&h], |r| {
             r.get(0)
@@ -1011,4 +1019,75 @@ fn p1_sample_raw_scan_hash_thumbnail() {
             _ => panic!(),
         }
     );
+}
+
+#[test]
+fn fix2_commit_that_changes_nothing_still_records_the_look() {
+    let (lib, photos) = fresh("look-noop");
+    let a = photos.join("a.jpg");
+    jpeg(&a, 8, 8, 1);
+    lib.add_folder(&photos).unwrap();
+    let h = hash_of(&lib, &a);
+    let doc = match lib.state(&h).unwrap().document {
+        StateDoc::Current(d) => d,
+        other => panic!("{other:?}"),
+    };
+    let before = lib.state(&h).unwrap();
+    assert_eq!(before.look_source, "default");
+    // The decided look equals the current document: no entry, no revision, but source and reason.
+    assert!(!lib.commit(&h, &doc, Origin::Auto, Some("why")).unwrap());
+    let st = lib.state(&h).unwrap();
+    assert_eq!(
+        (st.look_source.as_str(), st.reason.as_deref(), st.rev_edit),
+        ("auto", Some("why"), before.rev_edit)
+    );
+    assert_eq!(lib.history(&h).unwrap().len(), 0);
+    // by hand likewise; a plain edit leaves both alone
+    assert!(!lib.commit(&h, &doc, Origin::Preset, Some("mine")).unwrap());
+    let st = lib.state(&h).unwrap();
+    assert_eq!(
+        (st.look_source.as_str(), st.reason.as_deref()),
+        ("manual", Some("mine"))
+    );
+    assert!(!lib.commit(&h, &doc, Origin::Edit, None).unwrap());
+    let st = lib.state(&h).unwrap();
+    assert_eq!(
+        (st.look_source.as_str(), st.reason.as_deref()),
+        ("manual", Some("mine"))
+    );
+}
+
+#[test]
+fn fix2_set_flags_is_one_transaction() {
+    let (lib, photos) = fresh("flags");
+    let (a, b) = (photos.join("a.jpg"), photos.join("b.jpg"));
+    jpeg(&a, 8, 8, 1);
+    jpeg(&b, 8, 8, 2);
+    lib.add_folder(&photos).unwrap();
+    let (ha, hb) = (hash_of(&lib, &a), hash_of(&lib, &b));
+    lib.set_flags(&[ha.clone(), hb.clone()], Flag::Reject)
+        .unwrap();
+    assert_eq!(lib.state(&ha).unwrap().flag, Flag::Reject);
+    assert_eq!(lib.state(&hb).unwrap().rev_flag, 1);
+    // an unknown hash in the list changes none of them
+    let err = lib
+        .set_flags(&[ha.clone(), "f".repeat(64)], Flag::Pick)
+        .err()
+        .unwrap();
+    assert_eq!(err.code(), "E_PHOTO_UNKNOWN");
+    assert_eq!(lib.state(&ha).unwrap().flag, Flag::Reject);
+    lib.set_flags(&[ha.clone(), hb.clone()], Flag::Reject)
+        .unwrap();
+    assert_eq!(
+        lib.state(&ha).unwrap().rev_flag,
+        1,
+        "same value writes nothing"
+    );
+}
+
+#[test]
+fn fix2_shoot_photos_without_a_migrated_shoot_is_e_arg() {
+    let (lib, _) = fresh("shoot-none");
+    assert_eq!(lib.shoot_photos(None).err().unwrap().code(), "E_ARG");
+    assert_eq!(lib.shoot_photos(Some("x")).err().unwrap().code(), "E_ARG");
 }

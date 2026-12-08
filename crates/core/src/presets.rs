@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Preset library on disk + the validator used by `rawflow presets validate` and CI (SPEC §3d).
+#![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use crate::look::{validate_basic, Preset};
 use crate::lut::Lut;
@@ -206,7 +207,10 @@ pub fn fingerprints() -> std::collections::HashMap<String, String> {
                 h.update(&b);
             }
         }
-        out.insert(id.to_string(), h.finalize().to_hex()[..16].to_string());
+        out.insert(
+            id.to_string(),
+            h.finalize().to_hex().chars().take(16).collect(),
+        );
     }
     out
 }
@@ -223,24 +227,88 @@ pub fn load_all() -> BTreeMap<String, Look> {
 }
 
 pub fn find(id: &str) -> Result<Look, String> {
-    // Accept `id` or the stored `id@version` key.
+    find_in(&load_all(), id).cloned()
+}
+
+/// `find` in a set already loaded: accepts `id` or the stored `id@version` key.
+pub fn find_in<'a>(looks: &'a BTreeMap<String, Look>, id: &str) -> Result<&'a Look, String> {
     let id = id.split('@').next().unwrap_or(id);
-    load_all()
-        .remove(id)
+    looks
+        .get(id)
         .ok_or_else(|| format!("no valid preset {id:?} in {}", presets_dir().display()))
 }
 
+/// S02-A36: `Err(RenderError::LutMissing(path))` when the preset `id` exists under `presets_dir()` and names a LUT
+/// file that does not exist; `Ok(())` otherwise (no such preset, no LUT, or the LUT exists).
+pub fn check_lut(id: &str) -> Result<(), crate::render::RenderError> {
+    for f in preset_files(&presets_dir()) {
+        let Ok(bytes) = std::fs::read(&f) else {
+            continue;
+        };
+        let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+            continue;
+        };
+        if v.get("id").and_then(|x| x.as_str()) != Some(id) {
+            continue;
+        }
+        let Some(lut) = v.pointer("/lut/file").and_then(|x| x.as_str()) else {
+            return Ok(());
+        };
+        let lp = f.parent().unwrap_or(Path::new(".")).join(lut);
+        if lp.exists() {
+            return Ok(());
+        }
+        return Err(crate::render::RenderError::LutMissing(
+            lp.display().to_string(),
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    /// Serialises the tests that set or read RAWFLOW_PRESETS_DIR.
+    static LOCK: Mutex<()> = Mutex::new(());
 
     fn fixtures() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/bad-presets")
     }
 
+    #[test]
+    fn check_lut_reports_only_a_missing_lut_file() {
+        let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("rawflow-check-lut-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("missing-lut.json"),
+            r#"{"id":"missing-lut","lut":{"file":"gone.cube"}}"#,
+        )
+        .unwrap();
+        std::fs::write(dir.join("no-lut.json"), r#"{"id":"no-lut"}"#).unwrap();
+        let old = std::env::var_os("RAWFLOW_PRESETS_DIR");
+        std::env::set_var("RAWFLOW_PRESETS_DIR", &dir);
+        let missing = check_lut("missing-lut");
+        let without = check_lut("no-lut");
+        let unknown = check_lut("no-such-preset");
+        match old {
+            Some(v) => std::env::set_var("RAWFLOW_PRESETS_DIR", v),
+            None => std::env::remove_var("RAWFLOW_PRESETS_DIR"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        let err = missing.unwrap_err();
+        assert_eq!(err.code(), "E_LUT_MISSING");
+        assert!(without.is_ok());
+        assert!(unknown.is_ok());
+    }
+
     /// Exit criterion: every bad fixture is rejected for its reason; bundled presets all pass.
     #[test]
     fn rejects_each_bad_fixture_and_accepts_bundled() {
+        let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let r = validate(&[fixtures()]);
         let expect = [
             ("unverified.json", "verified must be true"),

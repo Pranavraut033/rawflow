@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Shoot locations (index, cache, export) and import.
+#![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use crate::index::Index;
 use serde::Serialize;
@@ -48,7 +49,7 @@ pub fn open_shoot(shoot: Option<&str>) -> Result<(String, Index), Error> {
             newest
                 .path()
                 .file_stem()
-                .unwrap()
+                .ok_or("shoot file has no name")?
                 .to_string_lossy()
                 .into_owned()
         }
@@ -117,8 +118,11 @@ fn copy_verified(src: &Path, dst: &Path) -> Result<(String, u64), Error> {
         if k == 0 {
             break;
         }
-        h.update(&buf[..k]);
-        w.write_all(&buf[..k])?;
+        let chunk = buf
+            .get(..k)
+            .ok_or("reader returned more bytes than the buffer holds")?;
+        h.update(chunk);
+        w.write_all(chunk)?;
         n += k as u64;
     }
     w.sync_all()?;
@@ -167,7 +171,11 @@ pub fn import(src: &Path, shoot: &str) -> Result<ImportReport, Error> {
             continue;
         }
         rep.photos_found += 1;
-        let id = f.file_stem().unwrap().to_string_lossy().into_owned();
+        let id = f
+            .file_stem()
+            .ok_or_else(|| format!("{} has no file name", f.display()))?
+            .to_string_lossy()
+            .into_owned();
         let size = f.metadata()?.len();
         let pair = ["JPG", "jpg"]
             .iter()
@@ -223,6 +231,7 @@ pub fn import(src: &Path, shoot: &str) -> Result<ImportReport, Error> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
 

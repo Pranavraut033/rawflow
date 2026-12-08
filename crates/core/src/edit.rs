@@ -4,6 +4,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use crate::look as v1;
+use crate::look::{Curves, Params};
 use crate::presets;
 use crate::render::Look;
 use serde::{Deserialize, Serialize};
@@ -1117,4 +1118,264 @@ pub fn to_v1(doc: &EditDoc) -> Result<(Look, v1::EditDoc), EditError> {
         out.ops.push(v1::Op::Geometry(geometry));
     }
     Ok((look, out))
+}
+
+// ---------- resolve (S01 §3.3) ----------
+
+impl From<WbPreset> for crate::render::WbPreset {
+    fn from(w: WbPreset) -> Self {
+        match w {
+            WbPreset::AsShot => Self::AsShot,
+            WbPreset::Daylight => Self::Daylight,
+            WbPreset::Cloudy => Self::Cloudy,
+            WbPreset::Shade => Self::Shade,
+            WbPreset::Tungsten => Self::Tungsten,
+            WbPreset::Fluorescent => Self::Fluorescent,
+            WbPreset::Flash => Self::Flash,
+        }
+    }
+}
+
+/// The `basic`, `detail` and `effects` fields of an op list as f32, absent = 0 (v1 `flat`, extended).
+struct Flat {
+    p: Params,
+    sharpen_radius: Option<f32>,
+    sharpen_masking: Option<f32>,
+}
+
+impl Flat {
+    fn of(ops: &[Op]) -> Self {
+        let f = |x: Option<f64>| x.unwrap_or(0.0) as f32;
+        let (mut b, mut d, mut e) = (Basic::default(), Detail::default(), Effects::default());
+        for op in ops {
+            match op {
+                Op::Basic(x) => b = x.clone(),
+                Op::Detail(x) => d = x.clone(),
+                Op::Effects(x) => e = x.clone(),
+                Op::Curve(_) | Op::Optics(_) | Op::Geometry(_) => {}
+            }
+        }
+        let mut p = Params {
+            exposure_ev: f(b.exposure_ev),
+            temp: f(b.temp),
+            tint: f(b.tint),
+            contrast: f(b.contrast),
+            skew: f(b.skew),
+            highlights: f(b.highlights),
+            shadows: f(b.shadows),
+            whites: f(b.whites),
+            blacks: f(b.blacks),
+            saturation: f(b.saturation),
+            vibrance: f(b.vibrance),
+            clarity: f(d.clarity),
+            fade: f(e.fade),
+            vignette: f(e.vignette),
+            mono: if b.monochrome.unwrap_or(false) {
+                1.0
+            } else {
+                0.0
+            },
+            ..Default::default()
+        };
+        if let Some(h) = &b.hsl {
+            let all = [
+                &h.red, &h.orange, &h.yellow, &h.green, &h.aqua, &h.blue, &h.purple, &h.magenta,
+            ];
+            for (out, a) in p.hsl.iter_mut().zip(all) {
+                if let Some(a) = a {
+                    *out = [f(a.h), f(a.s), f(a.l)];
+                }
+            }
+        }
+        if let Some(s) = &b.split_tone {
+            p.split = [
+                f(s.shadow_hue),
+                f(s.shadow_sat),
+                f(s.highlight_hue),
+                f(s.highlight_sat),
+                f(s.balance),
+            ];
+        }
+        if let Some(g) = &e.grain {
+            p.grain_amount = f(g.amount);
+            p.grain_size = f(g.size);
+        }
+        if let Some(n) = &d.nr {
+            p.nr_luma = f(n.luma);
+            p.nr_color = f(n.color);
+        }
+        let (mut sharpen_radius, mut sharpen_masking) = (None, None);
+        if let Some(s) = &d.sharpen {
+            p.sharpen_amount = f(s.amount);
+            sharpen_radius = s.radius.map(|r| r as f32);
+            sharpen_masking = s.masking.map(|m| m as f32);
+        }
+        Flat {
+            p,
+            sharpen_radius,
+            sharpen_masking,
+        }
+    }
+}
+
+fn curve_of(ops: &[Op]) -> Option<&Curve> {
+    ops.iter().find_map(|o| match o {
+        Op::Curve(c) => Some(c),
+        _ => None,
+    })
+}
+
+/// A curve's points as f32; the preset's are blended to the diagonal, `y' = x + k (y − x)`.
+fn points(pts: &Option<Vec<[f64; 2]>>, k: f64) -> Vec<[f32; 2]> {
+    pts.iter()
+        .flatten()
+        .map(|&[x, y]| [x as f32, (x + k * (y - x)) as f32])
+        .collect()
+}
+
+fn curves(c: Option<&Curve>, k: f64) -> Curves {
+    c.map_or_else(Curves::default, |c| Curves {
+        luma: points(&c.luma, k),
+        r: points(&c.r, k),
+        g: points(&c.g, k),
+        b: points(&c.b, k),
+    })
+}
+
+/// The resolved parameters of `doc` over the v1 preset `preset` (S01 §3.3): the preset's
+/// `adjust` becomes v2 ops by the mapping of `from_v1` (S01 §3.6), then `resolve_ops`.
+pub fn resolve(preset: &v1::Preset, doc: &EditDoc) -> Params {
+    let adjust = v1::EditDoc {
+        ops: vec![v1::Op::Basic(preset.adjust.clone())],
+        ..Default::default()
+    };
+    let ops = from_v1(&adjust).map(|d| d.ops).unwrap_or_default();
+    let lut = preset.lut.as_ref().map_or(0.0, |l| l.strength as f32);
+    resolve_ops(&ops, &preset.normalize, lut, doc)
+}
+
+/// `resolve` for a preset given as ops: every field is `preset × strength + photo` (v1 arithmetic)
+/// except the ones S01 §3.3 lists (hues, `grain.size`, `sharpen.radius`, `sharpen.masking`, `monochrome`,
+/// curves, and the photo-only fields).
+pub fn resolve_ops(
+    preset_ops: &[Op],
+    preset_normalize: &v1::Normalize,
+    lut_strength: f32,
+    doc: &EditDoc,
+) -> Params {
+    let s = doc.strength.unwrap_or(1.0) as f32;
+    let (pa, pb) = (Flat::of(preset_ops), Flat::of(&doc.ops));
+    let (a, b) = (&pa.p, &pb.p);
+    let norm = doc.normalize.as_ref();
+    let g = doc.ops.iter().find_map(|o| match o {
+        Op::Geometry(g) => Some(g.clone()),
+        _ => None,
+    });
+    let g = g.unwrap_or_default();
+    let basic = doc.ops.iter().find_map(|o| match o {
+        Op::Basic(b) => Some(b.clone()),
+        _ => None,
+    });
+    let basic = basic.unwrap_or_default();
+    let mut p = Params {
+        exposure_target_ev: (preset_normalize.exposure_target_ev * s as f64
+            + norm.and_then(|n| n.exposure_target_ev).unwrap_or(0.0))
+            as f32,
+        auto_wb: norm
+            .and_then(|n| n.auto_wb)
+            .map_or(preset_normalize.auto_wb, Into::into),
+        subject_lift: norm.and_then(|n| n.subject_lift).unwrap_or(0.0) as f32,
+        exposure_ev: a.exposure_ev * s + b.exposure_ev,
+        temp: a.temp * s + b.temp,
+        tint: a.tint * s + b.tint,
+        contrast: a.contrast * s + b.contrast,
+        skew: a.skew * s + b.skew,
+        highlights: a.highlights * s + b.highlights,
+        shadows: a.shadows * s + b.shadows,
+        whites: a.whites * s + b.whites,
+        blacks: a.blacks * s + b.blacks,
+        saturation: a.saturation * s + b.saturation,
+        vibrance: a.vibrance * s + b.vibrance,
+        clarity: a.clarity * s + b.clarity,
+        fade: a.fade * s + b.fade,
+        vignette: a.vignette * s + b.vignette,
+        grain_amount: a.grain_amount * s + b.grain_amount,
+        grain_size: if b.grain_size > 0.0 {
+            b.grain_size
+        } else {
+            a.grain_size
+        },
+        mono: b.mono.max(a.mono * s.clamp(0.0, 1.0)),
+        lut_strength: lut_strength * s,
+        geometry: crate::geometry::Geometry {
+            rotate: g.rotate.unwrap_or(0),
+            straighten: g.straighten.unwrap_or(0.0),
+            crop: g.crop.unwrap_or([0.0, 0.0, 1.0, 1.0]),
+            flip_h: g.flip_h.unwrap_or(false),
+            flip_v: g.flip_v.unwrap_or(false),
+        },
+        nr_luma: a.nr_luma * s + b.nr_luma,
+        nr_color: a.nr_color * s + b.nr_color,
+        sharpen_amount: a.sharpen_amount * s + b.sharpen_amount,
+        sharpen_radius: pb
+            .sharpen_radius
+            .or(pa.sharpen_radius)
+            .unwrap_or(Params::default().sharpen_radius),
+        sharpen_masking: pb.sharpen_masking.or(pa.sharpen_masking).unwrap_or(0.0),
+        wb_pick: basic
+            .wb_pick
+            .map_or([1.0, 1.0], |[r, b]| [r as f32, b as f32]),
+        wb_preset: basic.wb_preset.map_or(Default::default(), Into::into),
+        curves_preset: curves(curve_of(preset_ops), f64::from(s.clamp(0.0, 1.0))),
+        curves_photo: curves(curve_of(&doc.ops), 1.0),
+        distortion: doc
+            .ops
+            .iter()
+            .find_map(|o| match o {
+                Op::Optics(x) => x.distortion,
+                _ => None,
+            })
+            .unwrap_or(true),
+        ..Default::default()
+    };
+    for ((out, x), y) in p.hsl.iter_mut().zip(&a.hsl).zip(&b.hsl) {
+        *out = [x[0] * s + y[0], x[1] * s + y[1], x[2] * s + y[2]];
+    }
+    // Split tone: the photo's hue wins if it set one; saturations add.
+    let pick = |pa: f32, pb: f32, sb: f32| if sb != 0.0 { pb } else { pa };
+    p.split = [
+        pick(a.split[0], b.split[0], b.split[1]),
+        a.split[1] * s + b.split[1],
+        pick(a.split[2], b.split[2], b.split[3]),
+        a.split[3] * s + b.split[3],
+        a.split[4] * s + b.split[4],
+    ];
+    p
+}
+
+/// A preset's op list holds no `geometry`, `optics`, `basic.wb_preset` or `basic.wb_pick` (S01 §2.8).
+pub fn validate_preset_ops(ops: &[Op]) -> Result<(), EditError> {
+    const WHY: &str = "not allowed in a preset";
+    for op in ops {
+        match op {
+            Op::Geometry(_) => return Err(invalid("geometry", WHY)),
+            Op::Optics(_) => return Err(invalid("optics", WHY)),
+            Op::Basic(b) if b.wb_preset.is_some() => {
+                return Err(invalid("basic.wb_preset", WHY));
+            }
+            Op::Basic(b) if b.wb_pick.is_some() => {
+                return Err(invalid("basic.wb_pick", WHY));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// A preset's `normalize` keeps `exposure_target_ev` and `auto_wb`; `subject_lift` is the photo's (S01 §2.8).
+pub fn validate_preset_normalize(n: &Normalize) -> Result<(), EditError> {
+    if n.subject_lift.is_some() {
+        return Err(invalid("normalize.subject_lift", "not allowed in a preset"));
+    }
+    Ok(())
 }

@@ -4,7 +4,10 @@
 //! A photo's edit is an ordered, versioned op list so advanced mode can append new op kinds
 //! (masks, heal…) later without a migration: `{"v":1,"strength":0.8,"ops":[{"basic":{…}},{"geometry":{…}}]}`.
 //! Preset `adjust` uses the same `Basic` fields. Photo tweaks add on top of `preset × strength`.
+#![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use crate::geometry;
+use crate::render::WbPreset;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -146,7 +149,8 @@ impl EditDoc {
         if d.normalize == Some(NormalizeEdit::default()) {
             d.normalize = None;
         }
-        serde_json::to_string(&d).expect("edit serializes")
+        // Cannot fail: string keys and finite numbers only.
+        serde_json::to_string(&d).unwrap_or_default()
     }
 
     pub fn basic(&self) -> Basic {
@@ -244,7 +248,7 @@ impl EditDoc {
                 self.put_geometry(g);
             }
             _ => {
-                let mut v = serde_json::to_value(self.basic()).unwrap();
+                let mut v = serde_json::to_value(self.basic()).map_err(|e| e.to_string())?;
                 let leaf = match value {
                     "true" => Value::Bool(true),
                     "false" => Value::Bool(false),
@@ -270,7 +274,9 @@ fn set_path(root: &mut Value, path: &str, leaf: Value) {
         if !cur.is_object() {
             *cur = Value::Object(Map::new());
         }
-        let obj = cur.as_object_mut().unwrap();
+        let Some(obj) = cur.as_object_mut() else {
+            return;
+        };
         if i == parts.len() - 1 {
             obj.insert((*p).to_string(), leaf);
             return;
@@ -324,7 +330,11 @@ pub fn validate_basic(b: &Basic) -> Result<(), String> {
         }
     }
     let mut errs = Vec::new();
-    walk(&serde_json::to_value(b).unwrap(), "", &mut errs);
+    walk(
+        &serde_json::to_value(b).map_err(|e| e.to_string())?,
+        "",
+        &mut errs,
+    );
     if errs.is_empty() {
         Ok(())
     } else {
@@ -436,8 +446,17 @@ impl Preset {
 
 // ---------- resolved parameters the pipeline reads ----------
 
+/// Per-channel curve points `[x, y]` (S02 §3.7). An empty list is the identity.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Curves {
+    pub luma: Vec<[f32; 2]>,
+    pub r: Vec<[f32; 2]>,
+    pub g: Vec<[f32; 2]>,
+    pub b: Vec<[f32; 2]>,
+}
+
 /// Plain f32 parameters after combining `preset × strength + photo tweaks`.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Params {
     pub exposure_target_ev: f32,
     pub auto_wb: AutoWb,
@@ -464,11 +483,81 @@ pub struct Params {
     /// 0 = colour, 1 = full monochrome; a preset's mono fades in with strength.
     pub mono: f32,
     pub lut_strength: f32,
-    pub geometry: Geometry,
+    pub geometry: geometry::Geometry,
     /// Per-channel auto-WB gains measured on the photo (None = as shot). Set by `render`.
     pub wb_auto: Option<[f32; 3]>,
     /// EV added inside the person mask (0 = off).
     pub subject_lift: f32,
+    /// `detail.nr` luma and colour amounts (S02 §3.4); read clamped to 0..100.
+    pub nr_luma: f32,
+    pub nr_color: f32,
+    /// `detail.sharpen` (S02 §3.8): amount and masking read clamped to 0..100; radius 1.0 when unset.
+    pub sharpen_amount: f32,
+    pub sharpen_radius: f32,
+    pub sharpen_masking: f32,
+    /// Picker gains `[r, b]` relative to green (S01 §3.2); `[1, 1]` = none.
+    pub wb_pick: [f32; 2],
+    /// Curves of the preset (already blended by strength) and of the photo (S02 §3.7).
+    pub curves_preset: Curves,
+    pub curves_photo: Curves,
+    /// `optics.distortion` (S01 §3.2): lens correction on or off.
+    pub distortion: bool,
+    /// Read by `render::decode` only (S02 §3.5).
+    pub wb_preset: WbPreset,
+}
+
+impl Default for Params {
+    /// Every field neutral.
+    fn default() -> Self {
+        Self {
+            exposure_target_ev: 0.0,
+            auto_wb: AutoWb::default(),
+            exposure_ev: 0.0,
+            temp: 0.0,
+            tint: 0.0,
+            contrast: 0.0,
+            skew: 0.0,
+            highlights: 0.0,
+            shadows: 0.0,
+            whites: 0.0,
+            blacks: 0.0,
+            saturation: 0.0,
+            vibrance: 0.0,
+            hsl: [[0.0; 3]; 8],
+            split: [0.0; 5],
+            clarity: 0.0,
+            fade: 0.0,
+            vignette: 0.0,
+            grain_amount: 0.0,
+            grain_size: 0.0,
+            mono: 0.0,
+            lut_strength: 0.0,
+            geometry: geometry::Geometry::default(),
+            wb_auto: None,
+            subject_lift: 0.0,
+            nr_luma: 0.0,
+            nr_color: 0.0,
+            sharpen_amount: 0.0,
+            sharpen_radius: 1.0,
+            sharpen_masking: 0.0,
+            wb_pick: [1.0, 1.0],
+            curves_preset: Curves::default(),
+            curves_photo: Curves::default(),
+            distortion: true,
+            wb_preset: WbPreset::default(),
+        }
+    }
+}
+
+impl From<&geometry::Geometry> for Geometry {
+    /// The v1 8-bit stage-5 path (`render::apply_geometry`) from resolved geometry; flips are not v1.
+    fn from(g: &geometry::Geometry) -> Self {
+        Self {
+            rotate: (g.rotate != 0).then_some(g.rotate),
+            straighten: (g.straighten != 0.0).then_some(g.straighten),
+            crop: (g.crop != [0.0, 0.0, 1.0, 1.0]).then_some(g.crop),
+        }
+    }
 }
 
 fn flat(b: &Basic) -> Params {
@@ -499,9 +588,9 @@ fn flat(b: &Basic) -> Params {
         let all = [
             &h.red, &h.orange, &h.yellow, &h.green, &h.aqua, &h.blue, &h.purple, &h.magenta,
         ];
-        for (i, a) in all.iter().enumerate() {
+        for (out, a) in p.hsl.iter_mut().zip(all) {
             if let Some(a) = a {
-                p.hsl[i] = [f(a.h), f(a.s), f(a.l)];
+                *out = [f(a.h), f(a.s), f(a.l)];
             }
         }
     }
@@ -565,15 +654,19 @@ pub fn resolve(preset: &Preset, edit: &EditDoc) -> Params {
         },
         mono: b.mono.max(a.mono * s.clamp(0.0, 1.0)),
         lut_strength: preset.lut.as_ref().map_or(0.0, |l| l.strength as f32) * s,
-        geometry: edit.geometry(),
+        geometry: {
+            let g = edit.geometry();
+            geometry::Geometry {
+                rotate: g.rotate.unwrap_or(0),
+                straighten: g.straighten.unwrap_or(0.0),
+                crop: g.crop.unwrap_or([0.0, 0.0, 1.0, 1.0]),
+                ..Default::default()
+            }
+        },
         ..Default::default()
     };
-    for i in 0..8 {
-        p.hsl[i] = [
-            a.hsl[i][0] * s + b.hsl[i][0],
-            a.hsl[i][1] * s + b.hsl[i][1],
-            a.hsl[i][2] * s + b.hsl[i][2],
-        ];
+    for ((out, x), y) in p.hsl.iter_mut().zip(&a.hsl).zip(&b.hsl) {
+        *out = [x[0] * s + y[0], x[1] * s + y[1], x[2] * s + y[2]];
     }
     // Split tone: the photo's hue wins if it set one; saturations add.
     let pick = |pa: f32, pb: f32, sb: f32| if sb != 0.0 { pb } else { pa };
@@ -588,6 +681,7 @@ pub fn resolve(preset: &Preset, edit: &EditDoc) -> Params {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
 

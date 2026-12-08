@@ -7,6 +7,8 @@
 //! Phase 2 (S02); Phase 1 does not render those fields, so only the document half (the v1 `Params`
 //! and the canonical form) is checked.
 
+mod common;
+
 use rawflow_core::edit::{self, Curve, EditDoc, EditError, Loaded, Op, Optics};
 use rawflow_core::look::{self, resolve};
 use rawflow_core::presets;
@@ -870,4 +872,685 @@ fn s01_a33_every_v1_bare_key_maps_to_its_v2_path() {
         assert_eq!(d.set(k, v).unwrap_err().code(), c, "{k}={v}");
         assert_eq!(d, before);
     }
+}
+
+// ---------- the library: history, revisions, state, open errors (S01 §3.4, §3.5, §4) ----------
+
+use rawflow_core::export::{self, ExportSettings};
+use rawflow_core::library::{Counts, Flag, HistoryEntry, ItemKey, Library, Origin, StateDoc};
+
+/// A library under `<root>/data/library` (v1 indexes would sit in `<root>/data`) with an added
+/// `<root>/photos` folder.
+struct Rig {
+    lib: Library,
+    root: PathBuf,
+}
+
+fn rig(tag: &str) -> Rig {
+    let root = common::tmp_dir(tag).canonicalize().unwrap();
+    let lib = Library::open_in(&root.join("data/library"), &root.join("cache")).unwrap();
+    std::fs::create_dir_all(root.join("photos")).unwrap();
+    lib.add_folder(&root.join("photos")).unwrap();
+    Rig { lib, root }
+}
+
+fn lib_jpeg(path: &Path, seed: u8) {
+    let img = image::RgbImage::from_fn(8, 8, |x, y| {
+        let s = seed.wrapping_mul(53);
+        image::Rgb([
+            s.wrapping_add((x as u8).wrapping_mul(7)),
+            (y as u8).wrapping_mul(5) ^ s,
+            s.wrapping_mul(3),
+        ])
+    });
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    img.save_with_format(path, image::ImageFormat::Jpeg)
+        .unwrap();
+}
+
+impl Rig {
+    fn db(&self) -> rusqlite::Connection {
+        rusqlite::Connection::open(self.root.join("data/library/library.db")).unwrap()
+    }
+
+    /// A new JPEG in the folder, hashed.
+    fn photo(&self, name: &str, seed: u8) -> String {
+        let p = self.root.join("photos").join(name);
+        lib_jpeg(&p, seed);
+        self.lib.ensure_hashed(&p).unwrap()
+    }
+
+    fn history(&self, h: &str) -> Vec<HistoryEntry> {
+        self.lib.history(h).unwrap()
+    }
+
+    fn revs(&self, h: &str) -> (u64, u64, u64) {
+        let s = self.lib.state(h).unwrap();
+        (s.rev_edit, s.rev_rating, s.rev_flag)
+    }
+
+    /// The current document as canonical JSON.
+    fn current(&self, h: &str) -> String {
+        match self.lib.state(h).unwrap().document {
+            StateDoc::Current(d) => d.to_canonical_json(),
+            other => panic!("not a current document: {other:?}"),
+        }
+    }
+
+    fn set_stored(&self, h: &str, text: &str) {
+        self.db()
+            .execute("UPDATE state SET doc_json = ?2 WHERE hash = ?1", [h, text])
+            .unwrap();
+    }
+}
+
+fn ev(x: f64) -> EditDoc {
+    let mut d = EditDoc::default();
+    d.set("exposure_ev", &x.to_string()).unwrap();
+    d
+}
+
+fn canon_ev(x: f64) -> String {
+    ev(x).to_canonical_json()
+}
+
+fn seqs(h: &[HistoryEntry]) -> Vec<u64> {
+    h.iter().map(|e| e.seq).collect()
+}
+
+fn unpinned_seqs(h: &[HistoryEntry]) -> Vec<u64> {
+    h.iter().filter(|e| !e.pinned).map(|e| e.seq).collect()
+}
+
+fn origins(h: &[HistoryEntry]) -> Vec<&str> {
+    h.iter().map(|e| e.origin.as_str()).collect()
+}
+
+fn implicit_json() -> String {
+    edit::implicit().to_canonical_json()
+}
+
+fn err_code<T: std::fmt::Debug>(r: Result<T, EditError>) -> &'static str {
+    r.unwrap_err().code()
+}
+
+#[test]
+fn s01_a1_equal_bytes_are_one_photo() {
+    let r = rig("a1");
+    let a = r.root.join("photos/a.jpg");
+    let b = r.root.join("photos/copy/b.jpg");
+    lib_jpeg(&a, 1);
+    std::fs::create_dir_all(b.parent().unwrap()).unwrap();
+    std::fs::copy(&a, &b).unwrap();
+    let ha = r.lib.ensure_hashed(&a).unwrap();
+    let hb = r.lib.ensure_hashed(&b).unwrap();
+    assert_eq!(ha, hb);
+    let rows: i64 = r
+        .db()
+        .query_row("SELECT COUNT(*) FROM state", [], |x| x.get(0))
+        .unwrap();
+    assert_eq!(rows, 1, "one state row");
+    assert!(r.lib.commit(&hb, &ev(0.3), Origin::Edit, None).unwrap());
+    for h in [&ha, &hb] {
+        assert_eq!(r.current(h), canon_ev(0.3));
+        assert_eq!(r.lib.state(h).unwrap().paths.len(), 2);
+    }
+}
+
+#[test]
+fn s01_a2_rating_is_outside_the_edit_history() {
+    let r = rig("a2");
+    let h = r.photo("a.jpg", 1);
+    r.lib.commit(&h, &ev(0.3), Origin::Edit, None).unwrap();
+    assert_eq!(r.revs(&h), (1, 0, 0));
+    r.lib.set_rating(&h, 4).unwrap();
+    assert_eq!(
+        r.revs(&h),
+        (1, 1, 0),
+        "rev_rating rose by 1, rev_edit did not"
+    );
+    assert!(r.lib.undo(&h).unwrap());
+    let st = r.lib.state(&h).unwrap();
+    assert_eq!(st.rating, 4, "undo leaves the rating");
+    assert_eq!((st.rev_edit, st.rev_rating), (2, 1));
+    // the current value, and a rating out of range, write nothing
+    let (revs, entries) = (r.revs(&h), r.history(&h).len());
+    r.lib.set_rating(&h, 4).unwrap();
+    assert_eq!(err_code(r.lib.set_rating(&h, 6)), "E_ARG");
+    assert_eq!((r.revs(&h), r.history(&h).len()), (revs, entries));
+    assert_eq!(r.lib.state(&h).unwrap().rating, 4);
+    // the same for a flag
+    r.lib.set_flag(&h, Flag::Pick).unwrap();
+    let flagged = r.revs(&h);
+    assert_eq!(flagged, (revs.0, revs.1, revs.2 + 1));
+    r.lib.set_flag(&h, Flag::Pick).unwrap();
+    assert_eq!(r.revs(&h), flagged);
+}
+
+#[test]
+fn s01_a13_undo_reaches_the_unedited_state() {
+    let r = rig("a13");
+    let h = r.photo("a.jpg", 1);
+    assert!(r.lib.commit(&h, &ev(0.1), Origin::Edit, None).unwrap());
+    let hist = r.history(&h);
+    assert_eq!(origins(&hist), ["edit", "initial"], "newest first");
+    assert_eq!(hist[1].document, StateDoc::Current(edit::implicit()));
+    assert!(r.lib.undo(&h).unwrap());
+    assert_eq!(
+        r.lib.state(&h).unwrap().document,
+        StateDoc::Current(edit::implicit())
+    );
+    // three commits, two undos, one redo: the second commit
+    let h2 = r.photo("b.jpg", 2);
+    for x in [0.1, 0.2, 0.3] {
+        r.lib.commit(&h2, &ev(x), Origin::Edit, None).unwrap();
+    }
+    assert!(r.lib.undo(&h2).unwrap());
+    assert!(r.lib.undo(&h2).unwrap());
+    assert!(r.lib.redo(&h2).unwrap());
+    assert_eq!(r.current(&h2), canon_ev(0.2));
+    assert_eq!(
+        r.history(&h2)
+            .iter()
+            .filter(|e| e.is_cursor)
+            .map(|e| e.document.clone())
+            .collect::<Vec<_>>(),
+        [StateDoc::Current(ev(0.2))]
+    );
+}
+
+#[test]
+fn s01_a14_commit_after_undo_drops_the_unpinned_tail() {
+    let r = rig("a14");
+    let h = r.photo("a.jpg", 1);
+    for x in [0.1, 0.2, 0.3] {
+        r.lib.commit(&h, &ev(x), Origin::Edit, None).unwrap();
+    }
+    r.lib.snapshot(&h, "keep").unwrap();
+    assert_eq!(seqs(&r.history(&h)), [5, 4, 3, 2, 1]);
+    assert!(r.lib.undo(&h).unwrap());
+    assert!(r.lib.undo(&h).unwrap());
+    assert!(r.lib.commit(&h, &ev(0.9), Origin::Edit, None).unwrap());
+    let hist = r.history(&h);
+    assert_eq!(seqs(&hist), [6, 5, 2, 1], "the pinned entry survives");
+    assert!(hist[1].pinned && hist[1].origin == "snapshot");
+    assert!(hist[0].seq > 4, "higher than any removed seq");
+    assert!(hist[0].is_cursor);
+    assert_eq!(r.current(&h), canon_ev(0.9));
+}
+
+#[test]
+fn s01_a15_equal_commit_writes_nothing() {
+    let r = rig("a15");
+    let h = r.photo("a.jpg", 1);
+    assert!(r.lib.commit(&h, &ev(0.4), Origin::Edit, None).unwrap());
+    let (revs, hist) = (r.revs(&h), r.history(&h));
+    assert!(!r.lib.commit(&h, &ev(0.4), Origin::Edit, None).unwrap());
+    assert!(!r.lib.commit(&h, &ev(0.4), Origin::Auto, Some("x")).unwrap());
+    assert_eq!(r.revs(&h), revs);
+    assert_eq!(r.history(&h), hist);
+    // A look chosen by `auto` is recorded even when the document is the same (round 2): the
+    // source and the reason only, no entry and no revision.
+    let st = r.lib.state(&h).unwrap();
+    assert_eq!(
+        (st.look_source.as_str(), st.reason.as_deref()),
+        ("auto", Some("x"))
+    );
+}
+
+#[test]
+fn s01_a16_history_is_bounded_at_200_unpinned() {
+    let r = rig("a16");
+    let h = r.photo("a.jpg", 1);
+    r.lib.snapshot(&h, "pinned").unwrap();
+    for i in 1..=205 {
+        assert!(r
+            .lib
+            .commit(&h, &ev(f64::from(i) / 100.0), Origin::Edit, None)
+            .unwrap());
+    }
+    let hist = r.history(&h);
+    // seq 1 is the snapshot, 2 the initial entry, 3..=207 the commits: the newest 200 stay
+    assert_eq!(hist.iter().filter(|e| e.pinned).count(), 1);
+    let mut want: Vec<u64> = (8..=207).collect();
+    want.reverse();
+    assert_eq!(unpinned_seqs(&hist), want);
+    assert!(hist.iter().any(|e| e.pinned && e.seq == 1));
+    assert_eq!(r.current(&h), canon_ev(2.05));
+    assert!(hist.iter().any(|e| e.is_cursor && e.seq == 207));
+}
+
+#[test]
+fn s01_a17_snapshot_survives_and_restore_appends() {
+    let r = rig("a17");
+    let h = r.photo("a.jpg", 1);
+    r.lib.commit(&h, &ev(0.01), Origin::Edit, None).unwrap();
+    r.lib.snapshot(&h, "first look").unwrap();
+    let snap = r.history(&h).into_iter().find(|e| e.pinned).unwrap();
+    assert_eq!(snap.label.as_deref(), Some("first look"));
+    assert_eq!(snap.document, StateDoc::Current(ev(0.01)));
+    assert_eq!(r.revs(&h).0, 1, "snapshot raises no revision");
+    for i in 2..=301 {
+        r.lib
+            .commit(&h, &ev(f64::from(i) / 200.0), Origin::Edit, None)
+            .unwrap();
+    }
+    let hist = r.history(&h);
+    assert!(
+        hist.iter().any(|e| e.seq == snap.seq && e.pinned),
+        "the snapshot remains"
+    );
+    assert_eq!(hist.iter().filter(|e| !e.pinned).count(), 200);
+    // restore: a copy is appended and the cursor moves to it
+    let old = hist.iter().rev().find(|e| !e.pinned).unwrap().clone();
+    let rev = r.revs(&h).0;
+    assert!(r.lib.restore(&h, old.seq).unwrap());
+    let hist = r.history(&h);
+    let newest = &hist[0];
+    assert_eq!(
+        (newest.origin.as_str(), newest.is_cursor),
+        ("restore", true)
+    );
+    assert_eq!(newest.document, old.document);
+    assert!(newest.seq > old.seq);
+    assert_eq!(r.revs(&h).0, rev + 1);
+    // the entry the cursor is on writes nothing
+    let before = r.history(&h);
+    assert!(!r.lib.restore(&h, newest.seq).unwrap());
+    assert_eq!(r.history(&h), before);
+    assert_eq!(err_code(r.lib.restore(&h, 9999)), "E_HISTORY_UNKNOWN");
+    // a label of 0 or 81 characters is E_ARG; 80 (counted in characters) is fine
+    assert_eq!(err_code(r.lib.snapshot(&h, "")), "E_ARG");
+    assert_eq!(err_code(r.lib.snapshot(&h, &"x".repeat(81))), "E_ARG");
+    r.lib.snapshot(&h, &"é".repeat(80)).unwrap();
+    assert_eq!(r.history(&h).len(), before.len() + 1);
+}
+
+#[test]
+fn s01_a17_restore_drops_the_redo_tail_like_a_commit() {
+    let r = rig("a17t");
+    let h = r.photo("a.jpg", 1);
+    r.lib.commit(&h, &ev(0.1), Origin::Edit, None).unwrap();
+    r.lib.commit(&h, &ev(0.2), Origin::Edit, None).unwrap();
+    assert!(r.lib.undo(&h).unwrap());
+    let initial = r.history(&h).into_iter().find(|e| e.origin == "initial");
+    assert!(r.lib.restore(&h, initial.unwrap().seq).unwrap());
+    assert_eq!(r.current(&h), implicit_json());
+    // undoing the restore goes back to the document it replaced
+    assert!(r.lib.undo(&h).unwrap());
+    assert_eq!(r.current(&h), canon_ev(0.1));
+}
+
+#[test]
+fn s01_a18_undo_and_redo_at_the_ends_write_nothing() {
+    let r = rig("a18");
+    let h = r.photo("a.jpg", 1);
+    assert!(!r.lib.undo(&h).unwrap(), "no history yet");
+    assert!(!r.lib.redo(&h).unwrap());
+    r.lib.commit(&h, &ev(0.1), Origin::Edit, None).unwrap();
+    assert!(!r.lib.redo(&h).unwrap(), "redo at the last entry");
+    assert!(r.lib.undo(&h).unwrap());
+    let (revs, hist) = (r.revs(&h), r.history(&h));
+    assert!(!r.lib.undo(&h).unwrap(), "undo at the first entry");
+    assert_eq!((r.revs(&h), r.history(&h)), (revs, hist));
+    assert!(r.lib.redo(&h).unwrap());
+    let (revs, hist) = (r.revs(&h), r.history(&h));
+    assert!(!r.lib.redo(&h).unwrap());
+    assert_eq!((r.revs(&h), r.history(&h)), (revs, hist));
+}
+
+#[test]
+fn s01_a19_a_moved_file_keeps_its_state() {
+    let r = rig("a19");
+    let old = r.root.join("photos/a.jpg");
+    let h = r.photo("a.jpg", 1);
+    r.lib.commit(&h, &ev(0.3), Origin::Edit, None).unwrap();
+    r.lib.set_rating(&h, 3).unwrap();
+    r.lib.set_flag(&h, Flag::Reject).unwrap();
+    let new = r.root.join("photos/2026/renamed.jpg");
+    std::fs::create_dir_all(new.parent().unwrap()).unwrap();
+    std::fs::rename(&old, &new).unwrap();
+    assert_eq!(r.lib.ensure_hashed(&new).unwrap(), h);
+    let st = r.lib.state(&h).unwrap();
+    assert_eq!(r.current(&h), canon_ev(0.3));
+    assert_eq!((st.rating, st.flag), (3, Flag::Reject));
+    assert!(!st.offline);
+    assert!(st.paths.contains(&new));
+}
+
+#[test]
+fn s01_a20_offline_state_stays_editable() {
+    let r = rig("a20");
+    let h = r.photo("a.jpg", 1);
+    let count = |t: &str| -> i64 {
+        r.db()
+            .query_row(&format!("SELECT COUNT(*) FROM {t}"), [], |x| x.get(0))
+            .unwrap()
+    };
+    let rows = || (count("photos"), count("paths"), count("state"));
+    let before = rows();
+    for p in r.lib.state(&h).unwrap().paths {
+        std::fs::remove_file(p).unwrap();
+    }
+    r.db().execute("UPDATE paths SET present = 1", []).unwrap();
+    assert!(r.lib.state(&h).unwrap().offline, "whatever `present` held");
+    r.db().execute("UPDATE paths SET present = 0", []).unwrap();
+    assert!(r.lib.state(&h).unwrap().offline);
+    r.lib.set_rating(&h, 5).unwrap();
+    assert!(r.lib.commit(&h, &ev(0.2), Origin::Edit, None).unwrap());
+    assert_eq!(rows(), before, "no row is deleted");
+    assert_eq!(r.lib.state(&h).unwrap().rating, 5);
+}
+
+#[test]
+fn s01_a21_every_change_of_the_document_raises_rev_edit_by_one() {
+    let r = rig("a21");
+    let h = r.photo("a.jpg", 1);
+    let rev = || r.revs(&h).0;
+    assert_eq!(rev(), 0);
+    assert!(r.lib.commit(&h, &ev(0.1), Origin::Edit, None).unwrap());
+    assert_eq!(rev(), 1);
+    assert!(r.lib.commit(&h, &ev(0.2), Origin::Edit, None).unwrap());
+    assert_eq!(rev(), 2);
+    assert!(r.lib.undo(&h).unwrap());
+    assert_eq!(rev(), 3);
+    assert!(r.lib.redo(&h).unwrap());
+    assert_eq!(rev(), 4);
+    let first = r
+        .history(&h)
+        .into_iter()
+        .find(|e| e.document == StateDoc::Current(ev(0.1)))
+        .unwrap();
+    assert!(r.lib.restore(&h, first.seq).unwrap());
+    assert_eq!(rev(), 5);
+    r.lib.snapshot(&h, "s").unwrap();
+    assert_eq!(rev(), 5, "snapshot does not raise it");
+    assert!(r.lib.reset(&h).unwrap());
+    assert_eq!(rev(), 6);
+    assert_eq!(r.current(&h), implicit_json());
+    // unedited: reset returns false and raises nothing
+    assert!(!r.lib.reset(&h).unwrap());
+    assert_eq!(rev(), 6);
+    let fresh = r.photo("b.jpg", 2);
+    assert!(!r.lib.reset(&fresh).unwrap());
+    assert_eq!(r.revs(&fresh), (0, 0, 0));
+    // the version vector and the writer follow the revision
+    let vv: String = r
+        .db()
+        .query_row("SELECT vv_edit FROM state WHERE hash = ?1", [&h], |x| {
+            x.get(0)
+        })
+        .unwrap();
+    assert_eq!(vv, format!("{{\"{}\":6}}", r.lib.device_id()));
+    // the device id survives a reopen
+    let id = r.lib.device_id().to_string();
+    let again = Library::open_in(&r.root.join("data/library"), &r.root.join("cache")).unwrap();
+    assert_eq!(again.device_id(), id);
+}
+
+#[test]
+fn s01_a9_newer_document_refuses_every_edit_call() {
+    let r = rig("a9");
+    let h = r.photo("a.jpg", 1);
+    r.lib.commit(&h, &ev(0.1), Origin::Edit, None).unwrap();
+    let newer = r#"{"v":3,"ops":[{"future":{}}]}"#;
+    r.set_stored(&h, newer);
+    let (revs, hist) = (r.revs(&h), r.history(&h));
+    assert_eq!(
+        err_code(r.lib.commit(&h, &ev(0.2), Origin::Edit, None)),
+        "E_DOC_NEWER"
+    );
+    assert_eq!(err_code(r.lib.undo(&h)), "E_DOC_NEWER");
+    assert_eq!(err_code(r.lib.redo(&h)), "E_DOC_NEWER");
+    assert_eq!(err_code(r.lib.reset(&h)), "E_DOC_NEWER");
+    assert_eq!(err_code(r.lib.restore(&h, 1)), "E_DOC_NEWER");
+    assert_eq!(err_code(r.lib.snapshot(&h, "x")), "E_DOC_NEWER");
+    // rating and flag work; nothing else moved, the bytes are kept
+    r.lib.set_rating(&h, 2).unwrap();
+    r.lib.set_flag(&h, Flag::Pick).unwrap();
+    assert_eq!(r.history(&h), hist);
+    assert_eq!(r.revs(&h).0, revs.0);
+    let stored: String = r
+        .db()
+        .query_row("SELECT doc_json FROM state WHERE hash = ?1", [&h], |x| {
+            x.get(0)
+        })
+        .unwrap();
+    assert_eq!(stored, newer);
+}
+
+#[test]
+fn s01_a31_unreadable_document_is_kept_until_reset() {
+    let r = rig("a31");
+    let h = r.photo("a.jpg", 1);
+    r.lib.commit(&h, &ev(0.1), Origin::Edit, None).unwrap();
+    for text in ["not json", r#"{"v":2,"bogus":1}"#] {
+        r.set_stored(&h, text);
+        assert!(matches!(
+            r.lib.state(&h).unwrap().document,
+            StateDoc::Unreadable { .. }
+        ));
+        let (revs, hist) = (r.revs(&h), r.history(&h));
+        assert_eq!(
+            err_code(r.lib.commit(&h, &ev(0.5), Origin::Edit, None)),
+            "E_DOC_PARSE"
+        );
+        assert_eq!(err_code(r.lib.undo(&h)), "E_DOC_PARSE");
+        assert_eq!(err_code(r.lib.redo(&h)), "E_DOC_PARSE");
+        assert_eq!(err_code(r.lib.snapshot(&h, "x")), "E_DOC_PARSE");
+        // restore does not overwrite the unreadable bytes either
+        let good = hist.iter().find(|e| e.readable).unwrap().seq;
+        assert_eq!(err_code(r.lib.restore(&h, good)), "E_DOC_PARSE");
+        assert_eq!((r.revs(&h), r.history(&h)), (revs, hist), "nothing written");
+        assert!(r.lib.reset(&h).unwrap());
+        assert_eq!(r.current(&h), implicit_json());
+        assert_eq!(r.revs(&h).0, revs.0 + 1);
+        let kept = r
+            .history(&h)
+            .into_iter()
+            .find(|e| {
+                e.origin == "unreadable"
+                    && e.document
+                        == StateDoc::Unreadable {
+                            text: text.to_string(),
+                        }
+            })
+            .expect("a pinned unreadable entry holds the old text");
+        assert!(kept.pinned && !kept.readable);
+        // an unreadable entry cannot be restored
+        assert_eq!(err_code(r.lib.restore(&h, kept.seq)), "E_DOC_PARSE");
+        // the photo edits again
+        assert!(r.lib.commit(&h, &ev(0.1), Origin::Edit, None).unwrap());
+    }
+}
+
+#[test]
+fn s01_a32_missing_preset_and_unknown_photo() {
+    let r = rig("a32");
+    let raw = r.root.join("photos/A.ARW");
+    std::fs::write(&raw, [7u8; 64]).unwrap();
+    let h = r.lib.ensure_hashed(&raw).unwrap();
+    let mut doc = ev(0.3);
+    doc.set("preset", "no-such-look@1.0.0").unwrap();
+    assert!(r.lib.commit(&h, &doc, Origin::Preset, Some("x")).unwrap());
+    let st = r.lib.state(&h).unwrap();
+    assert_eq!(st.document, StateDoc::Current(doc.clone()));
+    assert_eq!(
+        err_code(edit::to_v1(&doc)),
+        "E_PRESET_MISSING",
+        "render looks the preset up"
+    );
+    let dest = r.root.join("dest");
+    std::fs::create_dir_all(&dest).unwrap();
+    let s = ExportSettings {
+        dest,
+        ..ExportSettings::default()
+    };
+    let key = ItemKey::Hash(h.clone());
+    let plan = export::plan(&r.lib, std::slice::from_ref(&key), &s).unwrap();
+    assert!(plan.items.is_empty());
+    assert_eq!(plan.skipped, [(key, "E_PRESET_MISSING".to_string())]);
+    assert_eq!(r.lib.edit_hash(&h).unwrap(), None);
+    assert_eq!(r.lib.state(&h).unwrap().document, st.document, "unchanged");
+    // an unknown hash
+    let unknown = "0".repeat(64);
+    assert_eq!(err_code(r.lib.state(&unknown)), "E_PHOTO_UNKNOWN");
+    assert_eq!(
+        err_code(r.lib.commit(&unknown, &ev(0.1), Origin::Edit, None)),
+        "E_PHOTO_UNKNOWN"
+    );
+    assert_eq!(err_code(r.lib.undo(&unknown)), "E_PHOTO_UNKNOWN");
+    assert_eq!(err_code(r.lib.reset(&unknown)), "E_PHOTO_UNKNOWN");
+    assert_eq!(err_code(r.lib.history(&unknown)), "E_PHOTO_UNKNOWN");
+    assert_eq!(err_code(r.lib.set_rating(&unknown, 1)), "E_PHOTO_UNKNOWN");
+}
+
+#[test]
+fn s01_a35_export_state_follows_the_document() {
+    let r = rig("a35");
+    let h = r.photo("a.jpg", 1);
+    let counts = |left, exported, changed| Counts {
+        total: 1,
+        left,
+        exported,
+        changed,
+    };
+    assert_eq!(r.lib.export_counts().unwrap(), counts(1, 0, 0));
+    let first = r.lib.edit_hash(&h).unwrap().unwrap();
+    r.lib
+        .mark_exported(&h, &r.root.join("out/a.jpg"), &first)
+        .unwrap();
+    assert_eq!(r.lib.export_counts().unwrap(), counts(0, 1, 0));
+    assert!(r.lib.commit(&h, &ev(0.2), Origin::Edit, None).unwrap());
+    assert_eq!(r.lib.export_counts().unwrap(), counts(0, 0, 1));
+    assert!(r.lib.undo(&h).unwrap());
+    assert_eq!(r.lib.export_counts().unwrap(), counts(0, 1, 0));
+    // a document with no preset has a defined hash: the fingerprint is the empty string
+    let bare = EditDoc::default();
+    let want = {
+        let mut b = blake3::Hasher::new();
+        b.update(bare.to_canonical_json().as_bytes());
+        b.update(&[0]);
+        b.update(&[0]);
+        b.update(&rawflow_core::index::PIPELINE_VERSION.to_le_bytes());
+        b.finalize().to_hex().to_string()
+    };
+    assert_eq!(r.lib.edit_hash_of(&bare), Some(want));
+}
+
+// ----- S01-A30: opening the library -----
+
+#[test]
+fn s01_a30_newer_library_is_left_unchanged() {
+    let root = common::tmp_dir("a30n");
+    let dir = root.join("library");
+    drop(Library::open_in(&dir, &root.join("cache")).unwrap());
+    let db = rusqlite::Connection::open(dir.join("library.db")).unwrap();
+    db.execute(
+        "UPDATE meta SET value = '2' WHERE key = 'schema_version'",
+        [],
+    )
+    .unwrap();
+    drop(db);
+    let file = dir.join("library.db");
+    let before = std::fs::read(&file).unwrap();
+    let e = Library::open_in(&dir, &root.join("cache")).err().unwrap();
+    assert_eq!(e.code(), "E_LIBRARY_NEWER");
+    assert_eq!(e.detail()["version"], 2);
+    assert_eq!(std::fs::read(&file).unwrap(), before, "file unchanged");
+    let db = rusqlite::Connection::open(&file).unwrap();
+    let v: String = db
+        .query_row(
+            "SELECT value FROM meta WHERE key = 'schema_version'",
+            [],
+            |x| x.get(0),
+        )
+        .unwrap();
+    assert_eq!(v, "2");
+}
+
+#[test]
+fn s01_a30_unreadable_database_is_a_library_io_error() {
+    let root = common::tmp_dir("a30io");
+    let dir = root.join("library");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut rng = Lcg(7);
+    let junk: Vec<u8> = (0..4096).map(|_| rng.below(256) as u8).collect();
+    std::fs::write(dir.join("library.db"), &junk).unwrap();
+    let e = Library::open_in(&dir, &root.join("cache")).err().unwrap();
+    assert_eq!(e.code(), "E_LIBRARY_IO");
+    assert_eq!(std::fs::read(dir.join("library.db")).unwrap(), junk);
+}
+
+/// The second process of `s01_a30_busy_library`: holds the write lock for 6 s.
+#[test]
+fn s01_a30_lock_holder() {
+    let Some(dir) = std::env::var_os("RAWFLOW_LOCK_HOLDER").map(PathBuf::from) else {
+        return;
+    };
+    let db = rusqlite::Connection::open(dir.join("library.db")).unwrap();
+    db.execute_batch("BEGIN IMMEDIATE").unwrap();
+    std::fs::write(dir.join("locked"), b"1").unwrap();
+    std::thread::sleep(std::time::Duration::from_secs(6));
+    db.execute_batch("COMMIT").unwrap();
+}
+
+#[test]
+fn s01_a30_busy_library() {
+    let root = common::tmp_dir("a30b");
+    let dir = root.join("library");
+    drop(Library::open_in(&dir, &root.join("cache")).unwrap());
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "s01_a30_lock_holder", "--test-threads=1"])
+        .env("RAWFLOW_LOCK_HOLDER", &dir)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let start = std::time::Instant::now();
+    while !dir.join("locked").exists() {
+        assert!(
+            start.elapsed().as_secs() < 30,
+            "the lock holder never started"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let t = std::time::Instant::now();
+    let e = Library::open_in(&dir, &root.join("cache")).err().unwrap();
+    let waited = t.elapsed();
+    assert_eq!(e.code(), "E_LIBRARY_BUSY");
+    assert!(
+        waited >= std::time::Duration::from_secs(4) && waited < std::time::Duration::from_secs(6),
+        "gave up after the 5 s timeout, not at once or after the holder: {waited:?}"
+    );
+    assert!(child.wait().unwrap().success());
+    // once the lock is gone the library opens
+    Library::open_in(&dir, &root.join("cache")).unwrap();
+}
+
+#[test]
+fn s01_a30_a_no_op_write_while_another_process_holds_the_lock_is_busy() {
+    let r = rig("a30w");
+    let h = r.photo("a.jpg", 1);
+    let dir = r.root.join("data/library");
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "s01_a30_lock_holder", "--test-threads=1"])
+        .env("RAWFLOW_LOCK_HOLDER", &dir)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let start = std::time::Instant::now();
+    while !dir.join("locked").exists() {
+        assert!(
+            start.elapsed().as_secs() < 30,
+            "the lock holder never started"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    // the rating is already 0: nothing would be written, yet the lock is asked for first
+    assert_eq!(err_code(r.lib.set_rating(&h, 0)), "E_LIBRARY_BUSY");
+    assert!(child.wait().unwrap().success());
+    assert_eq!(r.revs(&h), (0, 0, 0));
+    assert_eq!(r.lib.state(&h).unwrap().rating, 0);
 }

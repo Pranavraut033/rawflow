@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! v2 library (S01 §3.4–3.5, S04 §3): `library.db`, folders, scan, hashing, query, thumbnails, state, exports.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
-// ponytail: Phase 1 slice. Not built yet: v1 migration (`migrate_v1`, Phase 2), the library lock
-// (`E_LIBRARY_BUSY`), undo/redo/restore/snapshot/history/reset (Phase 2), `remove_folder`, merging a
-// parent over added folders, schema migrations, the 2 GiB thumbnail cap and `edited` thumbnails.
+// ponytail: Not built yet: `remove_folder`, merging a parent over added folders, schema migrations,
+// the 2 GiB thumbnail cap and `edited` thumbnails.
 
 use crate::edit::{implicit, EditDoc, EditError, Loaded};
 use crate::export::{ExportFormat, MetadataMode};
 use crate::failpoint;
 use crate::index::PIPELINE_VERSION;
+use crate::migrate::{self, MigrationReport};
 use crate::{presets, shoot};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -23,13 +23,21 @@ pub type FolderId = i64;
 
 impl From<rusqlite::Error> for EditError {
     fn from(e: rusqlite::Error) -> Self {
-        EditError::LibraryIo {
-            cause: e.to_string(),
+        use rusqlite::ErrorCode::{DatabaseBusy, DatabaseLocked};
+        match &e {
+            rusqlite::Error::SqliteFailure(f, _)
+                if matches!(f.code, DatabaseBusy | DatabaseLocked) =>
+            {
+                EditError::LibraryBusy
+            }
+            _ => EditError::LibraryIo {
+                cause: e.to_string(),
+            },
         }
     }
 }
 
-fn io_err(e: impl std::fmt::Display) -> EditError {
+pub(crate) fn io_err(e: impl std::fmt::Display) -> EditError {
     EditError::LibraryIo {
         cause: e.to_string(),
     }
@@ -110,7 +118,7 @@ pub enum Flag {
 }
 
 impl Flag {
-    fn as_db(self) -> &'static str {
+    pub(crate) fn as_db(self) -> &'static str {
         match self {
             Self::None => "",
             Self::Pick => "pick",
@@ -298,6 +306,22 @@ pub struct PhotoState {
     pub offline: bool,
 }
 
+/// One `history` row (S01 §3.4), as `history` lists it. `document` is `Unreadable` for an
+/// `unreadable` entry and for text that does not parse; `readable` is false only for the first.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct HistoryEntry {
+    pub seq: u64,
+    pub origin: String,
+    pub label: Option<String>,
+    pub device: String,
+    pub created_at: String,
+    pub pinned: bool,
+    pub is_cursor: bool,
+    pub readable: bool,
+    pub document: StateDoc,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Counts {
@@ -342,6 +366,73 @@ pub struct ExportRow {
     pub meta: ExportMeta,
 }
 
+/// A rational as read from EXIF: numerator and denominator.
+pub type Ratio = (u32, u32);
+
+/// The GPS IFD entries of an original (S04 §3 `Meta.gps`), as read; written back by S08 §2 item 4.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Gps {
+    pub version: Option<[u8; 4]>,
+    pub lat_ref: Option<String>,
+    pub lat: Option<[Ratio; 3]>,
+    pub lon_ref: Option<String>,
+    pub lon: Option<[Ratio; 3]>,
+    pub alt_ref: Option<u8>,
+    pub alt: Option<Ratio>,
+    pub timestamp: Option<[Ratio; 3]>,
+    pub date_stamp: Option<String>,
+}
+
+/// S04 §3 `Meta`: the fields of `photo_meta`, plus the ones S08 §2 item 4 writes. `exif::read` fills it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Meta {
+    pub captured_at: Option<String>,
+    pub width: u32,
+    pub height: u32,
+    pub orientation: u16,
+    pub camera: Option<String>,
+    pub lens: Option<String>,
+    pub iso: Option<u32>,
+    pub shutter_s: Option<f64>,
+    pub aperture: Option<f64>,
+    pub focal_mm: Option<f64>,
+    pub make: Option<String>,
+    pub model: Option<String>,
+    pub offset_time_original: Option<String>,
+    pub artist: Option<String>,
+    pub copyright: Option<String>,
+    pub exposure_time: Option<Ratio>,
+    pub fnumber: Option<Ratio>,
+    pub focal_length: Option<Ratio>,
+    pub gps: Option<Gps>,
+}
+
+impl Default for Meta {
+    fn default() -> Self {
+        Self {
+            captured_at: None,
+            width: 0,
+            height: 0,
+            orientation: 1,
+            camera: None,
+            lens: None,
+            iso: None,
+            shutter_s: None,
+            aperture: None,
+            focal_mm: None,
+            make: None,
+            model: None,
+            offset_time_original: None,
+            artist: None,
+            copyright: None,
+            exposure_time: None,
+            fnumber: None,
+            focal_length: None,
+            gps: None,
+        }
+    }
+}
+
 // ---------- time ----------
 
 /// `YYYY-MM-DDTHH:MM:SS` (UTC) of Unix seconds.
@@ -365,14 +456,14 @@ pub(crate) fn iso_utc(secs: i64) -> String {
     )
 }
 
-fn now() -> String {
+pub(crate) fn now() -> String {
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
     iso_utc(secs)
 }
 
-fn mtime_ns(m: &std::fs::Metadata) -> i64 {
+pub(crate) fn mtime_ns(m: &std::fs::Metadata) -> i64 {
     m.modified()
         .ok()
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
@@ -534,7 +625,7 @@ fn read_meta(path: &Path, kind: FileKind) -> FileMeta {
 
 // ---------- documents and hashes ----------
 
-fn load_doc(raw: &Option<String>) -> StateDoc {
+pub(crate) fn load_doc(raw: &Option<String>) -> StateDoc {
     match raw {
         None => StateDoc::Current(implicit()),
         Some(s) => match EditDoc::parse(s) {
@@ -547,7 +638,7 @@ fn load_doc(raw: &Option<String>) -> StateDoc {
 
 /// S01 §3.4: canonical document, 0, preset fingerprint, 0, pipeline version. `None` while the
 /// named preset is not installed.
-fn hash_doc(doc: &EditDoc, fps: &HashMap<String, String>) -> Option<String> {
+pub(crate) fn hash_doc(doc: &EditDoc, fps: &HashMap<String, String>) -> Option<String> {
     let fp = match &doc.preset {
         None => "",
         Some(r) => fps.get(r.split('@').next().unwrap_or(r))?.as_str(),
@@ -601,29 +692,33 @@ fn export_state_of(
 pub struct Library {
     conn: Mutex<Connection>,
     device: String,
+    /// `<data_dir>/library`: holds `library.db` and `tmp/`; its parent holds the v1 indexes.
+    dir: PathBuf,
     cache_dir: PathBuf,
 }
 
-struct StateRow {
-    doc_json: Option<String>,
-    next_seq: i64,
+pub(crate) struct StateRow {
+    pub(crate) doc_json: Option<String>,
+    pub(crate) cursor: Option<i64>,
+    pub(crate) next_seq: i64,
     rating: u8,
-    flag: Flag,
+    pub(crate) flag: Flag,
     look_source: String,
     reason: Option<String>,
-    rev_edit: i64,
+    pub(crate) rev_edit: i64,
     rev_rating: i64,
     rev_flag: i64,
 }
 
-fn state_row(c: &Connection, hash: &str) -> Result<StateRow, EditError> {
+pub(crate) fn state_row(c: &Connection, hash: &str) -> Result<StateRow, EditError> {
     c.query_row(
-        "SELECT doc_json, next_seq, rating, flag, look_source, reason, rev_edit, rev_rating, rev_flag
+        "SELECT doc_json, next_seq, rating, flag, look_source, reason, rev_edit, rev_rating, rev_flag, cursor
          FROM state WHERE hash = ?1",
         [hash],
         |r| {
             Ok(StateRow {
                 doc_json: r.get(0)?,
+                cursor: r.get(9)?,
                 next_seq: r.get(1)?,
                 rating: r.get::<_, i64>(2)?.clamp(0, 5) as u8,
                 flag: Flag::from_db(&r.get::<_, String>(3)?),
@@ -639,6 +734,141 @@ fn state_row(c: &Connection, hash: &str) -> Result<StateRow, EditError> {
     .ok_or_else(|| EditError::PhotoUnknown {
         hash: hash.to_string(),
     })
+}
+
+/// A write transaction that takes the lock at once, so the 5 s busy timeout applies (a read
+/// transaction upgraded to a write one gets `E_LIBRARY_BUSY` without waiting).
+pub(crate) fn write_tx(c: &mut Connection) -> Result<Transaction<'_>, EditError> {
+    Ok(c.transaction_with_behavior(TransactionBehavior::Immediate)?)
+}
+
+/// S01 §2.10: unpinned entries kept per photo.
+const MAX_UNPINNED: i64 = 200;
+
+fn implicit_text() -> String {
+    implicit().to_canonical_json()
+}
+
+/// The stored document, or the error that refuses an edit of it (`E_DOC_NEWER`, `E_DOC_PARSE`).
+fn readable(st: &StateRow) -> Result<EditDoc, EditError> {
+    match load_doc(&st.doc_json) {
+        StateDoc::Current(d) => Ok(d),
+        StateDoc::Newer { v, .. } => Err(EditError::DocNewer { v }),
+        StateDoc::Unreadable { .. } => Err(EditError::DocParse),
+    }
+}
+
+/// One new current document: what `commit`, `reset` and `restore` write (S01 §2.10).
+struct Append<'a> {
+    canon: &'a str,
+    origin: Origin,
+    reason: Option<&'a str>,
+    /// The photo's document from before its first entry, kept as `initial`.
+    prior: Option<String>,
+}
+
+fn append_edit(
+    tx: &Transaction,
+    hash: &str,
+    st: &StateRow,
+    device: &str,
+    a: &Append,
+) -> Result<(), EditError> {
+    let t = now();
+    let insert = |seq: i64, text: &str, origin: Origin| {
+        tx.execute(
+            "INSERT INTO history(hash, seq, doc_json, origin, label, device, rev, doc_hash, pinned, created_at)
+             VALUES(?1, ?2, ?3, ?4, NULL, ?5, NULL, NULL, 0, ?6)",
+            params![hash, seq, text, origin.as_str(), device, t],
+        )
+    };
+    let mut seq = st.next_seq;
+    if let Some(prior) = &a.prior {
+        insert(seq, prior, Origin::Initial)?;
+        seq += 1;
+    }
+    // the unpinned entries above the cursor (a redo tail) go first
+    if let Some(c) = st.cursor {
+        tx.execute(
+            "DELETE FROM history WHERE hash = ?1 AND pinned = 0 AND seq > ?2",
+            params![hash, c],
+        )?;
+    }
+    insert(seq, a.canon, a.origin)?;
+    let unpinned: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM history WHERE hash = ?1 AND pinned = 0",
+        [hash],
+        |r| r.get(0),
+    )?;
+    if unpinned > MAX_UNPINNED {
+        tx.execute(
+            "DELETE FROM history WHERE hash = ?1 AND pinned = 0 AND seq IN
+               (SELECT seq FROM history WHERE hash = ?1 AND pinned = 0 AND seq != ?2 ORDER BY seq LIMIT ?3)",
+            params![hash, seq, unpinned - MAX_UNPINNED],
+        )?;
+    }
+    let (look_source, reason) = match a.origin {
+        Origin::Auto => ("auto".to_string(), a.reason.map(str::to_string)),
+        Origin::Preset => ("manual".to_string(), a.reason.map(str::to_string)),
+        Origin::Reset => ("default".to_string(), None),
+        _ => (st.look_source.clone(), st.reason.clone()),
+    };
+    tx.execute(
+        "UPDATE state SET doc_json = ?2, cursor = ?3, next_seq = ?4, rev_edit = ?5, dev_edit = ?6,
+           vv_edit = json_set(vv_edit, '$.\"' || ?6 || '\"', ?5), look_source = ?7, reason = ?8 WHERE hash = ?1",
+        params![
+            hash,
+            a.canon,
+            seq,
+            seq + 1,
+            st.rev_edit + 1,
+            device,
+            look_source,
+            reason
+        ],
+    )?;
+    Ok(())
+}
+
+/// Undo and redo: the cursor moves, nothing is appended.
+fn move_cursor(
+    tx: &Transaction,
+    hash: &str,
+    st: &StateRow,
+    device: &str,
+    seq: i64,
+    text: &str,
+) -> Result<(), EditError> {
+    tx.execute(
+        "UPDATE state SET doc_json = ?2, cursor = ?3, rev_edit = ?4, dev_edit = ?5,
+           vv_edit = json_set(vv_edit, '$.\"' || ?5 || '\"', ?4) WHERE hash = ?1",
+        params![hash, text, seq, st.rev_edit + 1, device],
+    )?;
+    Ok(())
+}
+
+/// A pinned entry (`snapshot`, `unreadable`, `migrate_other`): takes the next `seq`, moves no cursor.
+pub(crate) fn insert_pinned(
+    tx: &Transaction,
+    hash: &str,
+    text: &str,
+    origin: &str,
+    label: Option<&str>,
+    device: &str,
+) -> Result<(), EditError> {
+    let seq: i64 = tx.query_row("SELECT next_seq FROM state WHERE hash = ?1", [hash], |r| {
+        r.get(0)
+    })?;
+    tx.execute(
+        "INSERT INTO history(hash, seq, doc_json, origin, label, device, rev, doc_hash, pinned, created_at)
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, NULL, NULL, 1, ?7)",
+        params![hash, seq, text, origin, label, device, now()],
+    )?;
+    tx.execute(
+        "UPDATE state SET next_seq = ?2 WHERE hash = ?1",
+        params![hash, seq + 1],
+    )?;
+    Ok(())
 }
 
 fn new_device_id() -> String {
@@ -854,26 +1084,39 @@ impl Library {
         std::fs::create_dir_all(dir).map_err(io_err)?;
         let conn = Connection::open(dir.join("library.db"))?;
         conn.busy_timeout(Duration::from_secs(5))?;
-        conn.query_row("PRAGMA journal_mode=WAL", [], |r| r.get::<_, String>(0))?;
-        conn.pragma_update(None, "synchronous", "FULL")?;
-        conn.execute_batch(SCHEMA)?;
-        let version: Option<String> = conn
+        // The version is read before anything is written, so a newer library is left as it was.
+        let has_meta = conn
             .query_row(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'",
+                [],
+                |_| Ok(true),
+            )
+            .optional()?
+            .unwrap_or(false);
+        let version: Option<String> = if has_meta {
+            conn.query_row(
                 "SELECT value FROM meta WHERE key='schema_version'",
                 [],
                 |r| r.get(0),
             )
-            .optional()?;
+            .optional()?
+        } else {
+            None
+        };
+        let known = version.is_some();
         match version.map(|v| v.parse::<u32>()) {
             Some(Ok(v)) if v > 1 => return Err(EditError::LibraryNewer { version: v }),
-            Some(Ok(_)) => {}
+            Some(Ok(_)) | None => {}
             Some(Err(_)) => return Err(io_err("meta.schema_version is not a number")),
-            None => {
-                conn.execute(
-                    "INSERT OR IGNORE INTO meta(key, value) VALUES('schema_version', '1')",
-                    [],
-                )?;
-            }
+        }
+        conn.query_row("PRAGMA journal_mode=WAL", [], |r| r.get::<_, String>(0))?;
+        conn.pragma_update(None, "synchronous", "FULL")?;
+        conn.execute_batch(SCHEMA)?;
+        if !known {
+            conn.execute(
+                "INSERT OR IGNORE INTO meta(key, value) VALUES('schema_version', '1')",
+                [],
+            )?;
         }
         conn.execute(
             "INSERT OR IGNORE INTO meta(key, value) VALUES('device_id', ?1)",
@@ -886,6 +1129,8 @@ impl Library {
         Ok(Library {
             conn: Mutex::new(conn),
             device,
+            // absolute, so the library dir of a bare name still has a parent (the v1 indexes)
+            dir: std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf()),
             cache_dir: cache_dir.to_path_buf(),
         })
     }
@@ -894,12 +1139,20 @@ impl Library {
         &self.device
     }
 
+    pub(crate) fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    pub(crate) fn device(&self) -> &str {
+        &self.device
+    }
+
     fn lock(&self) -> MutexGuard<'_, Connection> {
         self.conn.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     /// Run `f` on the connection. One lock per call: `f` must not call another `Library` method.
-    fn with<R>(
+    pub(crate) fn with<R>(
         &self,
         f: impl FnOnce(&mut Connection) -> Result<R, EditError>,
     ) -> Result<R, EditError> {
@@ -1583,7 +1836,8 @@ impl Library {
         })
     }
 
-    /// `false` = equal to the current document, nothing written.
+    /// `false` = equal to the current document, no history entry and no revision. With
+    /// `origin` `Auto` or `Preset` the look source and reason are still stored in that case.
     pub fn commit(
         &self,
         hash: &str,
@@ -1595,44 +1849,226 @@ impl Library {
         let canon = doc.to_canonical_json();
         let device = &self.device;
         self.with(|c| {
-            let tx = c.transaction()?;
+            let tx = write_tx(c)?;
             let st = state_row(&tx, hash)?;
-            match load_doc(&st.doc_json) {
-                StateDoc::Newer { v, .. } => return Err(EditError::DocNewer { v }),
-                StateDoc::Unreadable { .. } => return Err(EditError::DocParse),
-                StateDoc::Current(cur) if cur.to_canonical_json() == canon => return Ok(false),
-                StateDoc::Current(_) => {}
+            if readable(&st)?.to_canonical_json() == canon {
+                // A look chosen by `auto` or by hand is still recorded when it changes nothing in
+                // the document: `look_source` and `reason` only; no history entry, no revision.
+                let (source, why) = match origin {
+                    Origin::Auto => ("auto", reason.map(str::to_string)),
+                    Origin::Preset => ("manual", reason.map(str::to_string)),
+                    _ => return Ok(false),
+                };
+                if st.look_source != source || st.reason != why {
+                    tx.execute(
+                        "UPDATE state SET look_source = ?2, reason = ?3 WHERE hash = ?1",
+                        params![hash, source, why],
+                    )?;
+                    tx.commit()?;
+                }
+                return Ok(false);
             }
-            let seq = st.next_seq;
-            let rev = st.rev_edit + 1;
-            let (look_source, reason) = match origin {
-                Origin::Auto => ("auto".to_string(), reason.map(str::to_string)),
-                Origin::Preset => ("manual".to_string(), reason.map(str::to_string)),
-                Origin::Reset => ("default".to_string(), None),
-                _ => (st.look_source, st.reason),
+            let prior = st
+                .cursor
+                .is_none()
+                .then(|| st.doc_json.clone().unwrap_or_else(implicit_text));
+            let a = Append {
+                canon: &canon,
+                origin,
+                reason,
+                prior,
             };
-            tx.execute(
-                "INSERT INTO history(hash, seq, doc_json, origin, label, device, rev, doc_hash, pinned, created_at)
-                 VALUES(?1, ?2, ?3, ?4, NULL, ?5, NULL, NULL, 0, ?6)",
-                params![hash, seq, canon, origin.as_str(), device, now()],
-            )?;
-            tx.execute(
-                "UPDATE state SET doc_json = ?2, cursor = ?3, next_seq = ?4, rev_edit = ?5, dev_edit = ?6,
-                   vv_edit = json_set(vv_edit, '$.\"' || ?6 || '\"', ?5), look_source = ?7, reason = ?8 WHERE hash = ?1",
-                params![
-                    hash,
-                    canon,
-                    seq,
-                    seq + 1,
-                    rev,
-                    device,
-                    look_source,
-                    reason
-                ],
-            )?;
+            append_edit(&tx, hash, &st, device, &a)?;
             failpoint!("commit.in_tx");
             tx.commit()?;
             Ok(true)
+        })
+    }
+
+    /// Moves the cursor to the previous unpinned entry. `false` = nothing to undo.
+    pub fn undo(&self, hash: &str) -> Result<bool, EditError> {
+        self.step(hash, false)
+    }
+
+    /// Moves the cursor to the next unpinned entry. `false` = nothing to redo.
+    pub fn redo(&self, hash: &str) -> Result<bool, EditError> {
+        self.step(hash, true)
+    }
+
+    fn step(&self, hash: &str, forward: bool) -> Result<bool, EditError> {
+        let sql = if forward {
+            "SELECT seq, doc_json FROM history WHERE hash = ?1 AND pinned = 0 AND seq > ?2 ORDER BY seq LIMIT 1"
+        } else {
+            "SELECT seq, doc_json FROM history WHERE hash = ?1 AND pinned = 0 AND seq < ?2 ORDER BY seq DESC LIMIT 1"
+        };
+        let device = &self.device;
+        self.with(|c| {
+            let tx = write_tx(c)?;
+            let st = state_row(&tx, hash)?;
+            readable(&st)?;
+            let Some(cursor) = st.cursor else {
+                return Ok(false);
+            };
+            let to: Option<(i64, String)> = tx
+                .query_row(sql, params![hash, cursor], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()?;
+            let Some((seq, text)) = to else {
+                return Ok(false);
+            };
+            move_cursor(&tx, hash, &st, device, seq, &text)?;
+            tx.commit()?;
+            Ok(true)
+        })
+    }
+
+    /// Commits the implicit document, `origin = reset`. `false` = it is the current one already.
+    /// An unreadable stored document is kept first, as a pinned `unreadable` entry.
+    pub fn reset(&self, hash: &str) -> Result<bool, EditError> {
+        let canon = implicit_text();
+        let device = &self.device;
+        self.with(|c| {
+            let tx = write_tx(c)?;
+            let mut st = state_row(&tx, hash)?;
+            let mut prior = None;
+            match load_doc(&st.doc_json) {
+                StateDoc::Newer { v, .. } => return Err(EditError::DocNewer { v }),
+                StateDoc::Current(cur) => {
+                    if cur.to_canonical_json() == canon {
+                        return Ok(false);
+                    }
+                    prior = st
+                        .cursor
+                        .is_none()
+                        .then(|| st.doc_json.clone().unwrap_or_else(implicit_text));
+                }
+                StateDoc::Unreadable { text } => {
+                    insert_pinned(&tx, hash, &text, "unreadable", None, device)?;
+                    st.next_seq += 1;
+                }
+            }
+            let a = Append {
+                canon: &canon,
+                origin: Origin::Reset,
+                reason: None,
+                prior,
+            };
+            append_edit(&tx, hash, &st, device, &a)?;
+            tx.commit()?;
+            Ok(true)
+        })
+    }
+
+    /// Appends a copy of entry `seq` as the current document, `origin = restore`, as a commit
+    /// does. `false` = it equals the current document, nothing written. An unreadable stored
+    /// document is left as it is until `reset`.
+    pub fn restore(&self, hash: &str, seq: u64) -> Result<bool, EditError> {
+        let unknown = || EditError::HistoryUnknown {
+            seq: i64::try_from(seq).unwrap_or(i64::MAX),
+        };
+        let at = i64::try_from(seq).map_err(|_| unknown())?;
+        let device = &self.device;
+        self.with(|c| {
+            let tx = write_tx(c)?;
+            let st = state_row(&tx, hash)?;
+            let current = readable(&st)?;
+            let entry: Option<(String, String)> = tx
+                .query_row(
+                    "SELECT origin, doc_json FROM history WHERE hash = ?1 AND seq = ?2",
+                    params![hash, at],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            let (origin, text) = entry.ok_or_else(unknown)?;
+            let doc = match EditDoc::parse(&text) {
+                Ok(Loaded::Current(d)) if origin != "unreadable" => d,
+                Ok(Loaded::Newer { v, .. }) => return Err(EditError::DocNewer { v }),
+                _ => return Err(EditError::DocParse),
+            };
+            let canon = doc.to_canonical_json();
+            if current.to_canonical_json() == canon {
+                return Ok(false);
+            }
+            let prior = st
+                .cursor
+                .is_none()
+                .then(|| st.doc_json.clone().unwrap_or_else(implicit_text));
+            let a = Append {
+                canon: &canon,
+                origin: Origin::Restore,
+                reason: None,
+                prior,
+            };
+            append_edit(&tx, hash, &st, device, &a)?;
+            tx.commit()?;
+            Ok(true)
+        })
+    }
+
+    /// Appends the current document as a pinned entry. `label` is 1 to 80 characters.
+    pub fn snapshot(&self, hash: &str, label: &str) -> Result<(), EditError> {
+        if !(1..=80).contains(&label.chars().count()) {
+            return Err(arg("label", "must be 1 to 80 characters"));
+        }
+        let device = &self.device;
+        self.with(|c| {
+            let tx = write_tx(c)?;
+            let st = state_row(&tx, hash)?;
+            let doc = readable(&st)?;
+            insert_pinned(
+                &tx,
+                hash,
+                &doc.to_canonical_json(),
+                "snapshot",
+                Some(label),
+                device,
+            )?;
+            tx.commit()?;
+            Ok(())
+        })
+    }
+
+    /// Newest first.
+    pub fn history(&self, hash: &str) -> Result<Vec<HistoryEntry>, EditError> {
+        self.with(|c| {
+            let st = state_row(c, hash)?;
+            let rows = c
+                .prepare(
+                    "SELECT seq, origin, label, device, created_at, pinned, doc_json
+                     FROM history WHERE hash = ?1 ORDER BY seq DESC",
+                )?
+                .query_map([hash], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, Option<String>>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, i64>(5)? != 0,
+                        r.get::<_, String>(6)?,
+                    ))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(rows
+                .into_iter()
+                .map(|(seq, origin, label, device, created_at, pinned, text)| {
+                    let readable = origin != "unreadable";
+                    HistoryEntry {
+                        seq: seq.max(0) as u64,
+                        is_cursor: st.cursor == Some(seq),
+                        document: if readable {
+                            load_doc(&Some(text))
+                        } else {
+                            StateDoc::Unreadable { text }
+                        },
+                        origin,
+                        label,
+                        device,
+                        created_at,
+                        pinned,
+                        readable,
+                    }
+                })
+                .collect())
         })
     }
 
@@ -1642,7 +2078,7 @@ impl Library {
         }
         let device = &self.device;
         self.with(|c| {
-            let tx = c.transaction()?;
+            let tx = write_tx(c)?;
             let st = state_row(&tx, hash)?;
             if st.rating == rating {
                 return Ok(());
@@ -1658,10 +2094,32 @@ impl Library {
         })
     }
 
+    /// `set_flag` for several photos in one transaction: an unknown hash changes none of them.
+    pub fn set_flags(&self, hashes: &[Hash], flag: Flag) -> Result<(), EditError> {
+        let device = &self.device;
+        self.with(|c| {
+            let tx = write_tx(c)?;
+            for hash in hashes {
+                let st = state_row(&tx, hash)?;
+                if st.flag == flag {
+                    continue;
+                }
+                let rev = st.rev_flag + 1;
+                tx.execute(
+                    "UPDATE state SET flag = ?2, rev_flag = ?3, dev_flag = ?4,
+                       vv_flag = json_set(vv_flag, '$.\"' || ?4 || '\"', ?3) WHERE hash = ?1",
+                    params![hash, flag.as_db(), rev, device],
+                )?;
+            }
+            tx.commit()?;
+            Ok(())
+        })
+    }
+
     pub fn set_flag(&self, hash: &str, flag: Flag) -> Result<(), EditError> {
         let device = &self.device;
         self.with(|c| {
-            let tx = c.transaction()?;
+            let tx = write_tx(c)?;
             let st = state_row(&tx, hash)?;
             if st.flag == flag {
                 return Ok(());
@@ -1675,6 +2133,171 @@ impl Library {
             tx.commit()?;
             Ok(())
         })
+    }
+
+    // ----- v1 migration, photo arguments -----
+
+    /// S01 §3.6; see `migrate`.
+    pub fn migrate_v1(&self, dry_run: bool) -> Result<MigrationReport, EditError> {
+        migrate::run(self, dry_run)
+    }
+
+    /// The most recently changed migrated index (`<shoot>.sqlite`), as v1's default shoot.
+    fn newest_source(&self) -> Result<Option<String>, EditError> {
+        self.with(|c| {
+            Ok(c.query_row(
+                "SELECT source FROM migration_sources ORDER BY mtime_ns DESC, source DESC LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?)
+        })
+    }
+
+    /// The photos of a migrated v1 shoot, in v1 row order, each once. `None` = the most recent
+    /// migrated shoot (the rule `resolve_photo` uses for a bare id). A shoot that was never
+    /// migrated, or no migrated shoot at all, is `E_ARG`.
+    pub fn shoot_photos(&self, shoot: Option<&str>) -> Result<Vec<Hash>, EditError> {
+        let source = match shoot {
+            Some(s) => format!("{s}.sqlite"),
+            None => self
+                .newest_source()?
+                .ok_or_else(|| arg("shoot", "no migrated shoot"))?,
+        };
+        self.with(|c| {
+            let known = c
+                .query_row(
+                    "SELECT 1 FROM migration_sources WHERE source = ?1",
+                    [&source],
+                    |_| Ok(true),
+                )
+                .optional()?
+                .is_some();
+            if !known {
+                return Err(arg("shoot", "not a migrated shoot"));
+            }
+            let rows = c
+                .prepare(
+                    "SELECT hash FROM migrations WHERE source = ?1 AND status = 'ok' AND hash IS NOT NULL
+                     ORDER BY rowid",
+                )?
+                .query_map([&source], |r| r.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut seen = HashSet::new();
+            Ok(rows.into_iter().filter(|h| seen.insert(h.clone())).collect())
+        })
+    }
+
+    /// What `export` takes when no photo is named, never a reject: the photos of the migrated
+    /// shoot `shoot`, or (`None`) of the most recent migrated shoot, or with none migrated every
+    /// photo of the added folders.
+    pub fn default_selection(&self, shoot: Option<&str>) -> Result<Vec<ItemKey>, EditError> {
+        let hashes = match (shoot, self.newest_source()?) {
+            (None, None) => {
+                let q = Query {
+                    filter: Filter {
+                        flags: Some(vec![Flag::None, Flag::Pick]),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                return Ok(self.query(&q)?.into_iter().map(|i| i.key).collect());
+            }
+            _ => self.shoot_photos(shoot)?,
+        };
+        let mut keys = Vec::new();
+        for h in hashes {
+            if self.state(&h)?.flag != Flag::Reject {
+                keys.push(ItemKey::Hash(h));
+            }
+        }
+        Ok(keys)
+    }
+
+    /// S01 §3.5 "CLI": 64 lower-case hex is a hash; `<shoot>/<id>`, or a bare v1 `<id>` with
+    /// `shoot`, goes through `migrations`; anything else is a file path.
+    pub fn resolve_photo(&self, photo: &str, shoot: Option<&str>) -> Result<Hash, EditError> {
+        let is_hash = photo.len() == 64
+            && photo
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        if is_hash {
+            let known = self.with(|c| {
+                Ok(
+                    c.query_row("SELECT 1 FROM photos WHERE hash = ?1", [photo], |_| {
+                        Ok(true)
+                    })
+                    .optional()?
+                    .unwrap_or(false),
+                )
+            })?;
+            return if known {
+                Ok(photo.to_string())
+            } else {
+                Err(EditError::PhotoUnknown {
+                    hash: photo.to_string(),
+                })
+            };
+        }
+        let via_index = |shoot: &str, id: &str| -> Result<Option<Hash>, EditError> {
+            self.with(|c| {
+                let source = format!("{shoot}.sqlite");
+                let migrated = c
+                    .query_row(
+                        "SELECT 1 FROM migration_sources WHERE source = ?1",
+                        [&source],
+                        |_| Ok(true),
+                    )
+                    .optional()?
+                    .is_some();
+                if !migrated {
+                    return Ok(None);
+                }
+                let hash: Option<Option<String>> = c
+                    .query_row(
+                        "SELECT hash FROM migrations WHERE source = ?1 AND row_id = ?2 AND status = 'ok'",
+                        params![source, id],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                hash.flatten()
+                    .map(Some)
+                    .ok_or_else(|| arg("photo", "no such photo in that shoot"))
+            })
+        };
+        if let Some((s, id)) = photo.split_once('/') {
+            if let Some(h) = via_index(s, id)? {
+                return Ok(h);
+            }
+        } else if let Some(s) = shoot {
+            return via_index(s, photo)?.ok_or_else(|| arg("shoot", "not a migrated shoot"));
+        } else {
+            // v1's default: the most recently changed index (`shoot::open_shoot(None)`)
+            if let Some(src) = self.newest_source()? {
+                let name = src.strip_suffix(".sqlite").unwrap_or(&src);
+                return via_index(name, photo)?.ok_or_else(|| arg("shoot", "not a migrated shoot"));
+            }
+        }
+        let path = std::path::absolute(photo).map_err(|_| arg("photo", "not a photo"))?;
+        if !path.exists() {
+            return Err(arg("photo", "no such photo or file"));
+        }
+        match self.ensure_hashed(&path) {
+            // not in an added folder: a path the migration recorded still names its photo
+            Err(EditError::Arg { .. }) => {
+                let canon = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+                let known: Option<String> = self.with(|c| {
+                    Ok(c.query_row(
+                        "SELECT hash FROM paths WHERE path IN (?1, ?2) ORDER BY path = ?2 DESC LIMIT 1",
+                        params![path.to_string_lossy(), canon.to_string_lossy()],
+                        |r| r.get(0),
+                    )
+                    .optional()?)
+                })?;
+                known.ok_or_else(|| arg("path", "outside every added folder"))
+            }
+            other => other,
+        }
     }
 
     // ----- exports -----
@@ -1803,12 +2426,21 @@ impl Library {
     }
 
     pub fn export_rows(&self) -> Result<Vec<ExportRow>, EditError> {
+        self.export_rows_where(None)
+    }
+
+    /// The `exports` rows of one photo.
+    pub fn export_rows_for(&self, hash: &str) -> Result<Vec<ExportRow>, EditError> {
+        self.export_rows_where(Some(hash))
+    }
+
+    fn export_rows_where(&self, only: Option<&str>) -> Result<Vec<ExportRow>, EditError> {
         self.with(|c| {
             Ok(c.prepare(
                 "SELECT hash, path, edit_hash, exported_at, format, width, height, quality, bytes, metadata, enlarge,
-                   format_v, file_hash, state, tmp FROM exports ORDER BY hash, path",
+                   format_v, file_hash, state, tmp FROM exports WHERE ?1 IS NULL OR hash = ?1 ORDER BY hash, path",
             )?
-            .query_map([], |r| {
+            .query_map([only], |r| {
                 let format: Option<String> = r.get(4)?;
                 let metadata: Option<String> = r.get(9)?;
                 let state: String = r.get(13)?;
@@ -1837,6 +2469,70 @@ impl Library {
                 })
             })?
             .collect::<Result<_, _>>()?)
+        })
+    }
+
+    /// Every `paths` row, present or not: the originals an export target could replace (S08 §2 item 6).
+    pub fn all_paths(&self) -> Result<Vec<PathBuf>, EditError> {
+        self.with(|c| {
+            Ok(c.prepare("SELECT path FROM paths")?
+                .query_map([], |r| r.get::<_, String>(0).map(PathBuf::from))?
+                .collect::<Result<Vec<PathBuf>, _>>()?)
+        })
+    }
+
+    /// The `paths` rows whose file name equals `name` when both are lower-cased (a target's name against the
+    /// originals, S08 §2 item 6). An ASCII name is narrowed in SQL (`LIKE` ignores ASCII case); any other
+    /// name scans every row.
+    pub fn paths_named(&self, name: &str) -> Result<Vec<PathBuf>, EditError> {
+        let want = name.to_lowercase();
+        let rows: Vec<String> = self.with(|c| {
+            let mut st;
+            let q = if name.is_ascii() {
+                let like = format!(
+                    "%/{}",
+                    name.replace('\\', "\\\\")
+                        .replace('%', "\\%")
+                        .replace('_', "\\_")
+                );
+                st = c.prepare("SELECT path FROM paths WHERE path LIKE ?1 ESCAPE '\\'")?;
+                st.query_map([like], |r| r.get::<_, String>(0))?
+                    .collect::<Result<Vec<_>, _>>()?
+            } else {
+                st = c.prepare("SELECT path FROM paths")?;
+                st.query_map([], |r| r.get::<_, String>(0))?
+                    .collect::<Result<Vec<_>, _>>()?
+            };
+            Ok(q)
+        })?;
+        Ok(rows
+            .into_iter()
+            .map(PathBuf::from)
+            .filter(|p| {
+                p.file_name()
+                    .is_some_and(|n| n.to_string_lossy().to_lowercase() == want)
+            })
+            .collect())
+    }
+
+    /// `(width, height, orientation)` of a hashed photo as `photo_meta` holds them; `None` when the
+    /// size is unknown (0). Export compares a row's size against what the settings would give.
+    pub fn photo_size(&self, hash: &str) -> Result<Option<(u32, u32, u16)>, EditError> {
+        self.with(|c| {
+            let r = c
+                .query_row(
+                    "SELECT width, height, orientation FROM photo_meta WHERE hash = ?1",
+                    [hash],
+                    |r| {
+                        Ok((
+                            r.get::<_, u32>(0)?,
+                            r.get::<_, u32>(1)?,
+                            r.get::<_, u16>(2)?,
+                        ))
+                    },
+                )
+                .optional()?;
+            Ok(r.filter(|(w, h, _)| *w > 0 && *h > 0))
         })
     }
 
