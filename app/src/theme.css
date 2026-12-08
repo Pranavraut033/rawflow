@@ -1,0 +1,41 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/*
+ * Colours come only from design/themes.json (design/HANDOVER.md "Tokens to CSS variables"): variable name =
+ * `--rf-` + token name. Written by hand from theme "studio", variant "dark" (the default, "studio/dark").
+ * The other themes and variants arrive with the theme setting (S10); they set the same variables.
+ */
+:root {
+  --rf-bg: #1e1e1e;
+  --rf-surface: #252526;
+  --rf-line: #3c3c3c;
+  --rf-text: #d4d4d4;
+  --rf-muted: #a0a0a0;
+  --rf-photo-surround: #2d2d2d;
+  --rf-accent: #0e639c;
+  --rf-on-accent: #ffffff;
+  --rf-info: #5bb7ff;
+  --rf-warning: #f9d38e;
+  --rf-danger: #e37863;
+  --rf-danger-button: #c42b1c;
+  --rf-success: #91d98d;
+  --rf-on-danger: #ffffff;
+  color-scheme: dark;
+}
+
+/* Tailwind utilities for the tokens: bg-rf-bg, text-rf-muted, border-rf-line, ... */
+@theme inline {
+  --color-rf-bg: var(--rf-bg);
+  --color-rf-surface: var(--rf-surface);
+  --color-rf-line: var(--rf-line);
+  --color-rf-text: var(--rf-text);
+  --color-rf-muted: var(--rf-muted);
+  --color-rf-photo-surround: var(--rf-photo-surround);
+  --color-rf-accent: var(--rf-accent);
+  --color-rf-on-accent: var(--rf-on-accent);
+  --color-rf-info: var(--rf-info);
+  --color-rf-warning: var(--rf-warning);
+  --color-rf-danger: var(--rf-danger);
+  --color-rf-danger-button: var(--rf-danger-button);
+  --color-rf-success: var(--rf-success);
+  --color-rf-on-danger: var(--rf-on-danger);
+}

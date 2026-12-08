@@ -1,0 +1,6 @@
+dist
+node_modules
+# written by tauri-build
+src-tauri/gen
+# local build settings (target dir on the external disk)
+.cargo
