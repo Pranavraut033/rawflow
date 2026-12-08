@@ -16,7 +16,7 @@ Pixel maths is S02; the edit and `exports` table are S01; item selection and `Ex
 
 1. **Settings.** `ExportSettings` (§3.1) is stored as the UI setting `export_settings`. Each field has a range checked
    when a plan is made; a value outside its range gives `E_EXPORT_SETTING` and nothing starts. `dest` is asked the
-   first time and remembered. (`S08-A1`–`S08-A4`)
+   first time and remembered in the local setting `export_dest` (S09), never synced. (`S08-A1`–`S08-A4`)
 2. **Output.** `format` (§3.1) picks the file. `Jpeg` (default): `quantize8`, then the JPEG encoder at `quality`;
    8-bit sRGB. `Tiff16` and `Png16`: `quantize16`, then the `image` crate's TIFF or PNG encoder with colour type
    `Rgb16` (sRGB-encoded, no compression option, `quality` ignored); no new crate, the core's `image` dependency gains
@@ -27,15 +27,16 @@ Pixel maths is S02; the edit and `exports` table are S01; item selection and `Ex
    **Colour profile.** Every exported file, in all three formats, carries an embedded sRGB ICC profile (the `image`
    crate's `set_icc_profile`, present for JPEG, PNG and TIFF in 0.25.10: `codecs/jpeg/encoder.rs` 752, `png.rs` 780,
    `tiff.rs` 612). One profile file is bundled in the core; its licence is read at the source before it is added
-   (ENGINEERING §2.10). It is written whatever `metadata` says (it is not personal data). Pixels are unchanged; a
-   default JPEG therefore differs from v1's file only by this profile segment. (`S08-A53`)
+   (ENGINEERING §2.10). It is written whatever `metadata` says (it is not personal data). The profile does not
+   change pixels: an export differs from the same export without it only by this segment. (Pixels themselves change
+   once, with PIPELINE_VERSION 4, S02 §2.4.) (`S08-A53`)
 3. **Resize.** `Original` keeps the size after geometry (rotate, flip, straighten, crop). `LongEdge(n)` scales so the
    long edge is `n` px and the short edge is `round(short × n / long)`, at least 1, with the `Triangle` filter (as v1).
    A photo whose long edge is `n` or less is not changed: never upscale. (`S08-A5`, `S08-A6`)
    **Enlarge hook (S12).** After resize and before quantise, an optional `enlarge` step (§3.1) hands the float frame
    to `upscale::enlarge(&Frame32, &EnlargeSpec) -> Result<Frame32, UpscaleError>` (S12 owns its rules, models and
-   errors). With `enlarge = None` (default) nothing changes. An enlarged export always gets a new file name (the name
-   template plus `-up<factor>` or `-up<long edge>`), so it never replaces a normal export; `enlarge` is part of the
+   errors). With `enlarge = None` (default) nothing changes. An export the enlarge step changes always gets a new file
+   name (the name template plus `-up<factor>` or `-up<long edge>`), so it never replaces a normal export; an enlarge that is a no-op for a photo counts as `enlarge = None` (S12 §2.3 item 4); `enlarge` is part of the
    "already done" test and the `exports` row (`enlarge` TEXT NULL, the model name and model hash S12 records). (`S08-A54`)
 4. **Metadata (JPEG only).** v2 writes EXIF only into JPEG. A 16-bit file carries no EXIF block, so no GPS can leak;
    `metadata` is ignored for it and the UI greys it with "Metadata is written to JPEG only." (`S08-A50`). For JPEG:
@@ -45,7 +46,7 @@ Pixel maths is S02; the edit and `exports` table are S01; item selection and `Ex
    Artist, Copyright, Orientation = 1, ColorSpace = sRGB. `NoGps` writes the same without the GPS IFD. `None` writes
    only Orientation = 1 and ColorSpace = sRGB. A field the original lacks is left out. (`S08-A13`–`S08-A15`)
 5. **Name.** The target file name is the `name` template with its tokens filled (§3.1) plus the extension. A bad token
-   or a result that is not one valid file name, or is over 200 bytes before `.jpg`, makes the plan fail with
+   or a result that is not one valid file name, or is over 200 bytes before the extension, makes the plan fail with
    `E_EXPORT_NAME`; nothing starts. The extension is `.jpg`, `.tif` or `.png` by `format`; the 200-byte limit is
    before the extension. (`S08-A7`, `S08-A8`)
 6. **Targets never destroy anything.** "Is the path of an original" compares canonical paths (the canonicalised folder
@@ -62,11 +63,11 @@ Pixel maths is S02; the edit and `exports` table are S01; item selection and `Ex
    row of this photo exists for the target path and the file exists, else `Write`. `All` = every selected photo.
    (`S08-A17`–`S08-A19`, `S08-A21`)
 8. **Pending is per destination.** A photo is pending for `dest` when no `done` row under `dest` has the photo's
-   current edit hash together with this plan's `format`, `quality`, size, `metadata` and `format_v`. A photo that already
-   has a `done` row under `dest` of this `format` (the one with the latest `exported_at`) is exported again to that same path, whatever the
+   current edit hash together with this plan's `format`, `quality`, size, `metadata`, `enlarge` and `format_v`. A photo that already
+   has a `done` row under `dest` of this `format` and the same `enlarge` value (NULL for a normal export, or an enlarge that is a no-op) (the one with the latest `exported_at`) is exported again to that same path, whatever the
    name template now yields, so `{seq}` or `{preset}` changing never leaves a stale twin; new names come only from
-   exporting to another folder. The library's export filter (S01 `export_counts`, S04 `export_state`) stays global: a
-   photo counts as exported when any destination is up to date. (`S08-A17`, `S08-A40`, `S08-A41`)
+   exporting to another folder. The library's export filter (S01 `export_counts`, S04 `export_state`) stays global and
+   counts only rows with `state = done`: a photo counts as exported when any destination has an up-to-date `done` row. (`S08-A17`, `S08-A40`, `S08-A41`)
 9. **Run, per photo, in this order.** Load the document once, compute its edit hash from that value, compare with the
    item's `edit_hash` (`E_EXPORT_PLAN` on a difference, behaviour 14), render from the same value → write
    `<target>.<run id>.rawflow-tmp` (run id = 8 hex, made by `run`) → fsync → `Library::record_export` with
@@ -84,7 +85,7 @@ Pixel maths is S02; the edit and `exports` table are S01; item selection and `Ex
     named in `writing` rows. A kill leaves only such `tmp` files and never a half-written target. (`S08-A22`, `S08-A23`,
     `S08-A37`, `S08-A42`)
 12. **Repeat.** `run` skips an item when the `exports` row for (hash, target path) is `done` with the item's
-    `edit_hash` and the `format`, `quality`, `width`, `height`, `metadata` and `format_v` this plan would produce, and the file
+    `edit_hash` and the `format`, `quality`, `width`, `height`, `metadata`, `enlarge` and `format_v` this plan would produce, and the file
     exists with the recorded `bytes`. So the same plan again writes nothing, a new `Pending` plan does only what is
     left, and a new `All` plan with another quality or `metadata` exports again. (`S08-A23`, `S08-A24`, `S08-A36`)
 13. **One run per destination.** `run` takes an OS file lock on `<dest>/.rawflow-export.lock`; a second run to the same
@@ -110,8 +111,9 @@ Pixel maths is S02; the edit and `exports` table are S01; item selection and `Ex
     (`S08-A32`)
 
 **Speed (blueprint §3.6c).** Within one photo, resize and quantise run in parallel over rows, and stage 5 (S02) is
-parallel over rows, so the serial tail after the render uses all cores; `jobs` photos run at once on top. Only
-changes of S02's *exact* tier apply to export by default. A faster JPEG encoder for Apple Silicon is not adopted:
+parallel over rows, so the serial tail after the render uses all cores; `jobs` photos run at once on top. Changes
+of S02's *exact* and *invisible* tiers apply to export by default (S02 §2, "Speed"); a *visible*-tier change applies
+only behind the "Faster processing" setting, off by default. A faster JPEG encoder for Apple Silicon is not adopted:
 §7 question.
 
 ## 3. Data and API contract
@@ -146,11 +148,11 @@ changes of S02's *exact* tier apply to export by default. A faster JPEG encoder 
 | `export::run(&ExportPlan, progress: &dyn Fn(Progress), cancel: &AtomicBool) -> Result<ExportReport, ExportError>` | `Progress { done: u64, total: u64, current: Option<PathBuf> }` (S04 §3.2); `total` = `items.len()` |
 | `ExportReport { written: Vec<Hash>, failed: Vec<(Hash, String)>, cancelled: bool, stopped: Option<String> }` | `cancelled` false unless the flag stopped the run; `stopped` = the code that ended the run early (None) |
 | `ExportError` | the codes of §3.3 plus `Library(EditError)`, which keeps the inner code: `plan` and `run` fail as a whole with `E_LIBRARY_IO` or `E_LIBRARY_BUSY` |
-| `Library::record_export(hash, path, edit_hash, ExportMeta) -> Result<(), EditError>` | new (S01 allows additions); does what `mark_exported` does and fills the §3.4 columns; `ExportMeta { format, width: u32, height: u32, quality: u8, bytes: u64, metadata, format_v: u32, file_hash: String, state, tmp: Option<String> }`; S01's `mark_exported` stays and leaves them NULL |
+| `Library::record_export(hash, path, edit_hash, ExportMeta) -> Result<(), EditError>` | new (S01 allows additions); does what `mark_exported` does and fills the §3.4 columns; `ExportMeta { format, width: u32, height: u32, quality: u8, bytes: u64, metadata, enlarge: Option<String>, format_v: u32, file_hash: String, state, tmp: Option<String> }`; S01's `mark_exported` stays and leaves them NULL |
 | `Library::delete_export(hash, path) -> Result<(), EditError>` | new; deletes that one `exports` row |
 
 Codes in `skipped`, `failed` and `stopped` are strings, whichever enum they come from (`EditError`, `RenderError`,
-`ExportError`). The user sees one line after a run: "Exported N photos. K skipped — show details." (N =
+`ExportError`, and from Phase 7 S12's `UpscaleError`). The user sees one line after a run: "Exported N photos. K skipped — show details." (N =
 `written.len()`, K = `skipped` plus `failed`) and the list with each reason.
 
 ### 3.3 Codes
@@ -158,7 +160,11 @@ Codes in `skipped`, `failed` and `stopped` are strings, whichever enum they come
 `ExportError` codes: `E_EXPORT_DEST`, `E_EXPORT_DISK_FULL`, `E_EXPORT_WOULD_OVERWRITE`, `E_EXPORT_OFFLINE`,
 `E_EXPORT_NAME`, `E_EXPORT_PLAN`, `E_EXPORT_SETTING` (name, why), `E_EXPORT_BUSY`. Per-photo codes taken from S01 and
 S04: `E_DOC_NEWER`, `E_DOC_PARSE` (a stored document that fails validation is S01's "unreadable"), `E_PRESET_MISSING`,
-`E_FILE_UNREADABLE`, `E_PHOTO_UNKNOWN`, `E_FORMAT_UNSUPPORTED`. §4 gives each one's meaning.
+`E_FILE_UNREADABLE`, `E_PHOTO_UNKNOWN`, `E_FORMAT_UNSUPPORTED`; and from S02 (`RenderError`): `E_DECODE_UNSUPPORTED`,
+`E_DECODE_CORRUPT`, `E_LUT_MISSING`, `E_RENDER_IO`, `E_RENDER_ENCODE`. From S12 (`UpscaleError`, when `enlarge` is
+set): `E_UPSCALE_TOO_LARGE` and `E_ARG` from `output_size` (`LongEdge` over 4× that photo's long edge) (plan, in
+`skipped`), `E_UPSCALE_MEMORY`, `E_UPSCALE_NO_MODEL` and `E_UPSCALE_HASH` (run, in `failed`); S12
+§4 gives their meaning. §4 gives each one's meaning.
 
 ### 3.4 `exports` table (S01 §3.4), additive
 
@@ -169,8 +175,9 @@ S04: `E_DOC_NEWER`, `E_DOC_PARSE` (a stored document that fails validation is S0
 | `quality` | INTEGER NULL | 1..=100 | NULL |
 | `bytes` | INTEGER NULL | ≥ 1, the written file size | NULL |
 | `metadata` | TEXT NULL | `all` \| `no_gps` \| `none` | NULL |
+| `enlarge` | TEXT NULL | NULL (no enlarge) \| `standard` \| `<role>;<model name>;<model sha256>` (S12 §3); compared as a string by items 8 and 12 | NULL |
 | `format_v` | INTEGER NULL | 1 = this sheet's output rules | NULL |
-| `file_hash` | TEXT NULL | 64 lower-case hex, BLAKE3 of the written JPEG | NULL |
+| `file_hash` | TEXT NULL | 64 lower-case hex, BLAKE3 of the written file (JPEG, TIFF or PNG) | NULL |
 | `state` | TEXT | `writing` \| `done` | `done` |
 | `tmp` | TEXT NULL | path of the temp file while `writing` | NULL |
 
@@ -181,9 +188,10 @@ exported as JPEG and then as TIFF to one folder has two rows (different paths) a
 
 `rawflow export [ids…] --dest <dir> [--format jpeg|tiff16|png16] [--quality n] [--long-edge px] [--name tpl] [--metadata all|no-gps|none] [--all]
 [--jobs n] [--plan]`. `--all` = `scope All`; `--long-edge px` = `LongEdge(px)`; absent flags take the stored setting,
-then the default (`--format` default `jpeg`; an unknown value → `E_EXPORT_SETTING`). `--plan` prints the plan as JSON and writes nothing; otherwise the report is printed. Every JSON
-document carries `"v": 1` at the top level. No `--dest` and no remembered `dest` → `E_EXPORT_DEST`. The v1 flags keep
-working.
+then the default (`--format` default `jpeg`; an unknown value → `E_EXPORT_SETTING`). `--plan` prints the plan as JSON and writes nothing; otherwise the report is printed. Output uses
+the existing envelope `{"schema":1,"command":"export","ok":…}` with the plan or report inside it. No `--dest` and no remembered `dest` → `E_EXPORT_DEST`. The v1 flags keep
+working: `--out <dir>` is `--dest <dir>`, and a v1 shoot invocation with neither `--out` nor `--dest` (and none
+remembered) uses v1's default `~/Pictures/rawflow/<shoot>` instead of `E_EXPORT_DEST`.
 
 ## 4. Failure modes
 
@@ -195,15 +203,16 @@ working.
 | `E_EXPORT_DISK_FULL` | a write fails with no space | "The disk is full. N photos were exported; the rest are waiting." | run stops, `stopped` is set; written files stay with their rows; no `tmp` file; the rest stay pending |
 | `E_EXPORT_WOULD_OVERWRITE` | target is the canonical path of a known original (per photo, in `skipped`; in `failed` when found in `run`) | "`<name>` would replace an original. Choose another folder or name." | original untouched; other photos go on |
 | `E_EXPORT_OFFLINE` | no present path for the photo (per photo) | "The original is not on disk. Reconnect it and export again." | nothing written for that photo |
-| `E_EXPORT_NAME` | unknown token, empty result, `/`, `\`, NUL, `.` or `..` in the result, or over 200 bytes before `.jpg` | "The file name pattern is not valid: `<why>`." | nothing starts; nothing written |
+| `E_EXPORT_NAME` | unknown token, empty result, `/`, `\`, NUL, `.` or `..` in the result, or over 200 bytes before the extension | "The file name pattern is not valid: `<why>`." | nothing starts; nothing written |
 | `E_EXPORT_PLAN` | the edit hash at render time differs from the item's `edit_hash` (per photo, in `failed`) | "`<name>` was edited after the plan. It is not exported yet; export again." | no file written for it; row unchanged; included by the next plan |
 | `E_LIBRARY_IO`, `E_LIBRARY_BUSY` (via `Library(EditError)`) | the library fails in `plan` or `run` | S01's text | `plan`: nothing written; `run`: stops, written files stay, `writing` rows are repaired by the next run |
 | `E_PHOTO_UNKNOWN` | a `Hash` key the library does not hold (per key, in `skipped`) | S01's text | nothing written |
-| `E_FORMAT_UNSUPPORTED` | the original's format cannot be decoded (per photo) | S04's text | nothing written for it |
+| `E_FORMAT_UNSUPPORTED` | the original's extension is not in S04 item 1 (per photo) | S04's text | nothing written for it |
 | `E_DOC_NEWER` | document `v` above 2 (per photo) | S01's text | nothing written |
 | `E_DOC_PARSE` | stored document unreadable (per photo) | S01's text | nothing written |
 | `E_PRESET_MISSING` | the document's preset is not installed (per photo) | S01's text | nothing written; document unchanged |
-| `E_FILE_UNREADABLE` | the file cannot be hashed or decoded, at plan or in `run` | S04's text | nothing written for it; others go on |
+| `E_FILE_UNREADABLE` | a `Pending` key's file cannot be read or hashed at plan (per key, in `skipped`) | S04's text | nothing written for it; others go on |
+| `E_DECODE_UNSUPPORTED`, `E_DECODE_CORRUPT`, `E_LUT_MISSING`, `E_RENDER_IO`, `E_RENDER_ENCODE` (S02) | the render in `run` fails (per photo, in `failed`) | S02's text | nothing written for it; others go on |
 
 ## 5. Acceptance cases
 
@@ -231,7 +240,7 @@ RAW itself, all `Left`, in a read-write folder `/p`; `dest` is an empty folder `
 | S08-A17 | Export A, B, C; edit B; a `Pending` plan has 1 item (B, `Overwrite`) and `skipped` is empty. |
 | S08-A18 | After A17, a plan with scope `All` has 3 items, all `Overwrite`. |
 | S08-A19 | A offline, B newer document (`v` 3), C unreadable document, D preset not installed, E ok: the plan has 1 item (E) and `skipped` holds `E_EXPORT_OFFLINE`, `E_DOC_NEWER`, `E_DOC_PARSE`, `E_PRESET_MISSING`; after `run` the line is "Exported 1 photos. 4 skipped — show details." |
-| S08-A20 | A `Pending(path)` key of a file that cannot be hashed goes to `skipped` with `E_FILE_UNREADABLE`. B's file is cut to 100 bytes after the plan: `run` puts B in `failed` with `E_FILE_UNREADABLE`, writes A and C, and leaves no `tmp` file. |
+| S08-A20 | A `Pending(path)` key of a file that cannot be hashed goes to `skipped` with `E_FILE_UNREADABLE`. B's file is cut to 100 bytes after the plan: `run` puts B in `failed` with `E_DECODE_CORRUPT` or `E_DECODE_UNSUPPORTED` (as S02-A48), writes A and C, and leaves no `tmp` file. |
 | S08-A21 | `dest` that does not exist, and `dest` read-only: `plan` returns `E_EXPORT_DEST`. `dest` removed after the plan: `run` returns `E_EXPORT_DEST` and writes nothing. |
 | S08-A22 | A `writing` row whose `tmp` is `/d/x.jpg.1a2b3c4d.rawflow-tmp` (file present) and no target: when `run` starts the row and the tmp file are gone. For each photo the target appears by rename only (a hook that kills after the tmp write leaves the old target intact). |
 | S08-A23 | 10 photos, `jobs` 2, killed after 3 are written: at most 2 `tmp` files remain and no target is partial; a new `Pending` plan has 7 items; after its `run` the 3 first files are byte-identical to before, no `tmp` file remains and `export_counts.left` is 0. |
@@ -243,19 +252,19 @@ RAW itself, all `Left`, in a read-write folder `/p`; `dest` is an empty folder `
 | S08-A29 | The same photo exported with a GPU adapter and with none (GPU disabled in a test hook) gives byte-identical files. |
 | S08-A30 | The same 3 photos exported with `jobs` 1 and with `jobs` 8 give byte-identical files. |
 | S08-A31 | After `run`, each `exports` row is `done` with `width` and `height` equal to the decoded file's size, `quality` and `metadata` equal to the settings, `format_v` 1, `file_hash` equal to the BLAKE3 of the file, `bytes` equal to its size, `tmp` NULL; `export_state` of the photo is `Exported`. A later export with another `quality` and unchanged edit leaves the state `Exported`. |
-| S08-A32 | `rawflow export --dest /d --plan` prints plan JSON and `/d` stays empty; `--all --quality 80 --long-edge 2000 --name "{seq}-{name}" --metadata no-gps --jobs 2` gives the same settings as the struct; a v1 invocation still works. Every JSON output has `"v": 1`; with no `--dest` and none remembered the call returns `E_EXPORT_DEST`. |
+| S08-A32 | `rawflow export --dest /d --plan` prints plan JSON and `/d` stays empty; `--all --quality 80 --long-edge 2000 --name "{seq}-{name}" --metadata no-gps --jobs 2` gives the same settings as the struct; a v1 invocation still works. Every JSON output has `"schema": 1` and `"command": "export"`; with no `--dest` and none remembered the call returns `E_EXPORT_DEST`, except a v1 shoot invocation with neither `--out` nor `--dest`, which exports to `~/Pictures/rawflow/<shoot>`; `--out /d` acts as `--dest /d`. |
 | S08-A33 | `/d/dsc01.JPG` exists (foreign): A named `DSC01` gets `DSC01-2.jpg`. A and B named `IMG` and `img` (different case) in one plan get `IMG.jpg` and `img-2.jpg`. |
 | S08-A34 | Keys A, B, A: the plan has 2 items, A first. Keys A, B, C with B offline: A gets `{seq}` 0001 and C gets 0002. The 10000th item gets `10000`. |
 | S08-A35 | The tmp file of a run is named `<target>.<8 hex>.rawflow-tmp` (not `.jpg.tmp`), the 8 hex differ between two runs; the encoder gets the setting's `quality` (90 by default). |
 | S08-A36 | Export A, B, C with `All`, then export again with scope `All` and `metadata = None`: all 3 files are rewritten and hold no GPS and no `Model`; rows have `metadata` `none`. |
-| S08-A37 | Kill (failpoint) between the rename and the final `done` update of A: the next `run` of a `Pending` plan writes no `A-2.jpg`, the row of A is `done` (file BLAKE3 equals `file_hash`) and A is not listed again. |
+| S08-A37 | Kill (failpoint) between the rename and the final `done` update of A: the next `run` of a `Pending` plan writes no `A-2.jpg`, the row of A is `done` (file BLAKE3 equals `file_hash`) and A is not listed again. Killed after the `writing` row and before the rename: `export_state` of A is `Left` (or `Changed`), not `Exported`. |
 | S08-A38 | Export A; the user edits `/d/A.jpg` in another program; A is edited in rawflow and exported again: `/d/A.jpg` keeps the user's bytes and the new render is `/d/A-2.jpg` with its own `done` row. |
 | S08-A39 | Plan for A with `/d/A.jpg` absent (action `Write`); a foreign `/d/A.jpg` is created before `run`: it keeps its bytes and A is written as `/d/A-2.jpg`. |
 | S08-A40 | Export A, B, C to `/d1`; a `Pending` plan to `/d2` has 3 items. Edit B: a `Pending` plan to `/d1` has 1 item; `export_counts.exported` is 2 while `/d2` is still out of date and `changed` 1. |
 | S08-A41 | Template `{seq}-{name}`, A, B, C exported to `/d` as `0001-A.jpg`, `0002-B.jpg`, `0003-C.jpg`; edit B and export `Pending`: the plan has 1 item whose target is `/d/0002-B.jpg` (not `0001-B.jpg`), and no other file appears. |
 | S08-A42 | A second `run` started while one holds `/d`: it returns `E_EXPORT_BUSY` and writes nothing. A user file `/d/notes.rawflow-tmp` is untouched by a run, as is a `*.rawflow-tmp` file no `writing` row names. |
 | S08-A43 | `dest` given as a symlink to the folder `/p` of originals, template `{name}`, original `/p/IMG.JPG`: the target `IMG.jpg` is refused with `E_EXPORT_WOULD_OVERWRITE`. The same for an original `img.jpg` and a target `IMG.jpg`. An original added to `paths` at the target between `plan` and `run` is refused in `run` (A in `failed`). |
-| S08-A44 | A library failing with `E_LIBRARY_IO` during `plan` returns `Err(Library(E_LIBRARY_IO))`, nothing written. A `Hash` key not in the library goes to `skipped` with `E_PHOTO_UNKNOWN`; a file of a format S04 cannot decode with `E_FORMAT_UNSUPPORTED`. `record_export` failing for A after its file is written puts A in `failed` with the library code; the next `run` repairs the row. |
+| S08-A44 | A library failing with `E_LIBRARY_IO` during `plan` returns `Err(Library(E_LIBRARY_IO))`, nothing written. A `Hash` key not in the library goes to `skipped` with `E_PHOTO_UNKNOWN`; a file whose extension is not in S04 item 1 goes to `skipped` with `E_FORMAT_UNSUPPORTED`; a truncated RAW goes to `failed` with `E_DECODE_CORRUPT`. `record_export` failing for A after its file is written puts A in `failed` with the library code; the next `run` repairs the row. |
 | S08-A46 | A 4096-pixel-wide horizontal float ramp 0..1 exported as `Tiff16` and as `Png16`: each file reads back as 16-bit RGB with 4096 distinct levels per channel (more than 256), and the values equal `quantize16` of the frame exactly. |
 | S08-A47 | One photo exported as `Jpeg` and as `Tiff16` comes from the same float frame: decoding the 16-bit file and re-quantising each value with `⌊q16/65535·255 + 0.5⌋` equals `quantize8` of the frame for at least 99.9 % of values and never differs by more than 1. |
 | S08-A48 | `Tiff16` exports of one photo with `quality` 1 and with `quality` 100 are byte-identical; so are the `Png16` ones. |

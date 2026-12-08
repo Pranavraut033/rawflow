@@ -8,20 +8,20 @@ logged below. **This rule covers only the run started 2026-12-07; a later run mu
 
 | Sheet | Tier | Status | Rounds | Worker context at end | Notes |
 |---|---|---|---|---|---|
-| S01 Edit model | orchestrator | **accepted** | reviewer ×2 | reviewer 0.14 M | 266 lines, 37 cases. Amended after acceptance for later sheets (`wb_pick`, `sync` origin, `dev_*`, `history.rev`/`doc_hash`, `restore` edge cases, curve point spacing) |
+| S01 Edit model | orchestrator | **accepted** | reviewer ×2 | reviewer 0.14 M | 277 lines, 38 cases. Amended after acceptance for later sheets (`wb_pick`, `sync` origin, `dev_*`, `history.rev`/`doc_hash`, `restore` edge cases, curve point spacing) |
 | K1, K2 spikes | sonnet | done, numbers in `docs/spikes.md` | 1 | 3.1 M (delegate count) | GPU p95 6.66 ms synthetic, 5.20 ms real photo (target 50); buffer route p95 17 ms |
-| S02 Pipeline | opus | **accepted** | draft, 12 decisions, reviewer fix-up (12 findings), 16-bit amendment | 0.25 M | 341 lines; the 16-bit amendment and the colour-space table were not re-reviewed |
-| S03 Preview | opus | **accepted** | draft, 12 decisions, reviewer fix-up (10 findings, 2 blockers) | 0.14 M | 239 lines; the rewritten zoom model was not re-reviewed |
-| S04 Library | sonnet | **accepted** | draft, 10 decisions, reviewer fix-up (10 findings, 1 blocker) | 0.12 M | 285 lines |
-| S05 Workflow | sonnet | **accepted** | draft, 10 decisions, reviewer fix-up (10 findings, 2 blockers) | 0.09 M | 269 lines, 59 cases |
-| S06 Presets | sonnet | **accepted** | draft, 24 decisions, reviewer fix-up (10 findings, 2 blockers) | 0.12 M | 301 lines, 81 cases |
-| S07 Sync | orchestrator | **accepted** | reviewer ×2 (12 findings with 2 blockers, then 8 with none) | reviewer 0.07 M | 243 lines, 27 cases |
-| S08 Export | sonnet | **accepted** | draft, 13 decisions, reviewer fix-up (8 findings, 2 blockers), 16-bit amendment | 0.12 M | 267 lines, 53 cases |
-| S09 App shell | opus | accepted | accepted after 3 fix-ups; adds E_JOB_BUSY, settings tables, `ts` feature | 0.43 M | 317 lines |
-| S10 Views | sonnet | pending | | | after the safe point |
-| S11 Tests | sonnet | pending | | | after the safe point |
-| S12 Guidance | sonnet | pending | | | after S10 |
-| Consistency pass | multi-agent workflow | pending | | | covers every sheet, including the parts not re-reviewed |
+| S02 Pipeline | opus | **accepted** | draft, 12 decisions, reviewer fix-up (12 findings), 16-bit amendment | 0.25 M | 358 lines, 55 cases; the 16-bit amendment and the colour-space table were not re-reviewed |
+| S03 Preview | opus | **accepted** | draft, 12 decisions, reviewer fix-up (10 findings, 2 blockers) | 0.14 M | 249 lines, 47 cases; the rewritten zoom model was not re-reviewed |
+| S04 Library | sonnet | **accepted** | draft, 10 decisions, reviewer fix-up (10 findings, 1 blocker) | 0.12 M | 306 lines, 57 cases |
+| S05 Workflow | sonnet | **accepted** | draft, 10 decisions, reviewer fix-up (10 findings, 2 blockers) | 0.09 M | 276 lines, 59 cases |
+| S06 Presets | sonnet | **accepted** | draft, 24 decisions, reviewer fix-up (10 findings, 2 blockers) | 0.12 M | 303 lines, 67 cases |
+| S07 Sync | orchestrator | **accepted** | reviewer ×2 (12 findings with 2 blockers, then 8 with none) | reviewer 0.07 M | 277 lines, 29 cases |
+| S08 Export | sonnet | **accepted** | draft, 13 decisions, reviewer fix-up (8 findings, 2 blockers), 16-bit amendment | 0.12 M | 289 lines, 54 cases |
+| S09 App shell | opus | accepted | accepted after 3 fix-ups; adds E_IPC_ARG, E_INTERNAL, E_JOB_BUSY, E_V1, settings tables, `ts` feature | 0.43 M | 332 lines, 45 cases |
+| S10 Views | sonnet | accepted | accepted after 1 fix-up; orchestrator decided Q4 (one `pinned` order) and Q5 (UI edits document JSON, core validates) | 1.0 M | 368 lines, 56 cases |
+| S11 Tests | sonnet | accepted | accepted after 1 fix-up; orchestrator decided 7 open items; S10 rows added by orchestrator | 2.2 M | 283 lines, 18 cases |
+| S12 Guidance | opus | accepted | accepted after 2 fix-ups; orchestrator decided Q4 (`LongEdge` no larger than the input writes nothing); S12 rows added to S11 and S03-A47 (`explain_doc`) by orchestrator | | 308 lines, 40 cases |
+| Consistency pass | multi-agent workflow | done | 3 rounds over S01–S12, 5 dimensions (API names, errors, storage, case mapping, numbers), each finding verified before fixing; confirmed 77 / 43 / 41 (majors 31 / 14 / 8); round 3 checked against a closed list (39 of 41 resolved by editors, last 2 fixed by the orchestrator), no fourth sweep run, so new minor gaps may remain | finders and verifiers 3.35 M; editors and checkers 5.79 M; closed-list check 0.42 M | lists in the run's scratchpad (`consistency-findings*.json`) |
 
 Every reviewer finding was applied; "not re-reviewed" means the text written in the last fix-up round has not had
 its own reviewer pass. Sheets are over the 250-line target where reviewer fixes needed the room.
@@ -100,7 +100,7 @@ Each entry: the situation, what was chosen, the other options, and what it chang
 - Situation: files without a colour profile are guessed at by other apps.
 - Chosen: every export carries a standard sRGB profile.
 - Other options: none embedded.
-- For the user: colours look the same in other apps. A default JPEG differs from a v1 JPEG only by this tag.
+- For the user: colours look the same in other apps. The tag itself does not change any pixel.
 
 **13. One-time "changed" mark after the update**
 - Situation: keeping precision through rotation and lens correction changes export bytes slightly.
@@ -156,14 +156,57 @@ Each entry: the situation, what was chosen, the other options, and what it chang
 - Other options: a different split or count.
 - For the user: none until the presets are built in Phase 5.
 
-Already accepted by the owner (2026-12-07): presets keep their exposure target and auto-white-balance setting;
-history drops the redo steps after a new edit and the oldest beyond 200; new photos start with the "True Natural" look.
-
 **22. Speed rules**
 - Situation: you asked for "lightning fast without compromising quality".
 - Chosen: speed-ups that change nothing are always on; ones that change any pixel by at most 1/255 (lookup tables for two curves) are on by default after a measured gain; anything larger would sit behind a "Faster processing" switch, off by default (none planned). All pixel-changing items land with the precision change of entry 13, so exports show "changed" once.
 - Other options: exact maths only; or allow bigger differences by default.
 - For the user: faster exports and sliders with no visible difference.
+
+**23. Which controls show first in the Edit panel**
+- Situation: the blueprint names the short default set; the rest needed a place.
+- Chosen: front: Auto, Exposure, Contrast, Highlights, Shadows, Temperature, Vibrance, Crop, Rotate. Everything else sits behind "More" in its group (Light, Colour, Detail, Effects, Geometry, Optics). Detail, Effects and Optics show only their header and "More".
+- Other options: add Whites/Blacks or Clarity to the front.
+- For the user: a short panel on first run; every tool is one click away.
+
+**24. How the panel adapts**
+- Situation: the blueprint says a tool you keep using moves to the front, starting at "3 separate sessions".
+- Chosen: a tool changed in 3 different app runs is added at the end of its group at the next start, at most 2 per start, with one notice and Undo. Undo means it is never added again. "Show everything" pins all tools; "Reset layout" returns to the default and also clears the counts on your other devices at their next start.
+- Other options: a higher threshold; promote mid-session; no cap.
+- For the user: the panel changes only when the app starts, never under your mouse.
+
+**25. Learning-mode tips**
+- Situation: learning mode shows occasional one-line tips.
+- Chosen: four tips to start (highlights clipped, shadows clipped, photo dark, high ISO without noise reduction); at most one on screen, one per photo, three per app run; "don't show again" is remembered on this device only.
+- Other options: more tips; sync dismissed tips.
+- For the user: a few hints at the start, which go away when you dismiss them.
+
+**26. Upscale details**
+- Situation: the blueprint leaves the exact method, size limit and file handling to S12.
+- Chosen: Standard is Lanczos plus light sharpening (the owner's Backlot settings). AI models run at 4×, then scale down, in 256 px tiles with soft blended seams. The output limit is 200 MP and 20,000 px on the long edge. The upscale always writes a new file and records the model name and its checksum. Which model fills each role is decided after spike K6.
+- Other options: a larger limit (memory); hard tile edges (visible grid).
+- For the user: enlargements never replace a file and say which model made them.
+- Also chosen: asking for a long edge no larger than the photo writes nothing and says "already large enough".
+
+**27. Test hooks**
+- Situation: several sheets test "the app was killed half-way" and need a way to stop the code at a named point.
+- Chosen: a small switchable hook in the core (compiled only for tests, no new library). For kill tests, the command-line tool is run and aborted at the named point.
+- Other options: an outside library for this.
+- For the user: none (tests only).
+
+**28. Choices made in the consistency pass**
+- Situation: checking the sheets against each other turned up places where two sheets disagreed on what the user sees.
+- Chosen: an old-style export command with no output folder still uses v1's folder `~/Pictures/rawflow/<shoot>`. Re-exporting a photo never overwrites its enlarged copy (`-up` files are tracked apart). A preset kept by another device after a delete comes back for good. The 1,000-photo scroll test allows no frame longer than one screen refresh, as the blueprint says.
+- Other options: make old commands name a folder (breaks v1 scripts); allow frames up to 1.5 refreshes to absorb timing noise in the test.
+- For the user: old export commands keep working, enlarged copies are never lost, and scrolling must be perfectly smooth on the owner's Mac.
+
+**29. Sync conflict check and CLI names (planning-session read, 2026-12-08)**
+- Situation: a photo edited twice on one device while the other device was closed showed as a false conflict; and the library and cull functions had no stated CLI commands.
+- Chosen (at the planning session's direction): each synced value carries a version vector `vv` (one counter per device, at most 64 entries) beside its `(rev, device)`; a newer vector on one side is adopted with no conflict, two vectors that each lack the other's change are a conflict and `pick` decides. New columns `state.vv_*` (S01), `preset_revs.vv` (S07), `ui_settings.vv` (S09). `merge3` is now `merge(local, remote)`. Review choices: equal content is never a conflict; a version the winner already contains is never kept as a loser; a vector over 64 entries drops its smallest entries (may turn a no-conflict into a conflict); a copied library re-stamps its unsynced changes so they compare as concurrent; which of two copies keeps the device id depends on which syncs first; unknown UI-setting keys from a newer app are kept, not dropped. CLI: `photo show|rate|flag|thumbnail|export-state <photo>`, `photo exif <path>`, `edit snapshot|reset <photo>`, `library add|remove|folders|scan|hash|query`; `<photo>` is a hash, a path or a v1 `<shoot>/<id>`.
+- Other options: a bounded ancestry list of the last 16 versions, as CouchDB does (no new columns, but a device more than 16 uploads behind gets a false conflict).
+- For the user: no spurious "From <device>" entries in History; every library action can be scripted.
+
+Already accepted by the owner (2026-12-07): presets keep their exposure target and auto-white-balance setting;
+history drops the redo steps after a new edit and the oldest beyond 200; new photos start with the "True Natural" look.
 
 ## Conflicts between the performance plan and accepted sheets (for the planning session)
 
@@ -175,6 +218,21 @@ history drops the redo steps after a new edit and the oldest beyond 200; new pho
   path is the default and is bounded against the exact path (S02 §2, "Speed").
 - §3.6c item 12 (baked 3D table for the CPU fallback preview) is limited to dragging and thumbnails, because S03's
   rule is that a frame at rest matches export within the parity tolerance; a 33³ table is not proved to meet it.
+
+- Blueprint §5 says Phase 3 passes every S10 case, but S10's Library, Presets, Sync and Card views are built in
+  Phases 4–6 (blueprint §5's own rows). S11 maps each S10 case to the phase that builds its view; Phase 3 covers
+  Edit, Start, the adaptive panel, the keys and the Library workspace's empty, offline and open-folder states
+  (S09-A22, A31); Phase 4 builds the rest of the Library view.
+- Blueprint §5 says Phase 3 passes every S09 case, but S09-A35 (rclone sidecar in the built bundle) is Phase 7
+  packaging. S11 maps it to Phase 7.
+- Blueprint §5 row 7 lists "Guided mode". S12 ships learning mode (§3.2a item 3; S12-A1–A19) in Phase 3 with the
+  Edit workspace; Phase 7 keeps only the N-tier guidance items (histogram coaching, colour-blind aids).
+- Blueprint §5 row 7 lists "export options". The tier-M export options (resize, naming, metadata, only-what-changed,
+  16-bit TIFF/PNG, ICC; S08-A1–A53) are built and tested in Phase 2 (S11 §7 item 4), and the Export view in Phase 3
+  (S10-A15, A16, A47). Phase 7 keeps only the Enlarge hook (S08-A54) and N-tier export extras.
+- Blueprint §5 puts spike K6 in Phase 1; S12 says "before Phase 7". Both hold; Phase 1 is the plan.
+- Blueprint §5 lists batch apply under Phase 4, but its Phase 3 exit requires every S05 case. S11 maps the batch
+  core and its S05 cases (A20, A22, A41, A59) to Phase 3; Phase 4 adds only the Library multi-select screens (S10-A49).
 
 ## Owner tasks the run cannot do
 
@@ -191,13 +249,19 @@ history drops the redo steps after a new edit and the oldest beyond 200; new pho
 - The colour-temperature formula in S02 was written from memory; it must be checked against its source before the
   white-balance preset tests are fixed (Phase 2).
 - Unrun spikes: K3 (does a preset fit a QR code), K4 (OneDrive hash check), K5 (own Google/Microsoft sign-in).
-- No EXIF reader exists in the core (`exif.rs` only writes); S04 schedules `exif::read` for Phase 4, and S08's metadata
-  rules depend on it.
+- No EXIF reader exists in the core (`exif.rs` only writes); S04 schedules `exif::read` for Phase 2, because S08's metadata
+  and `{date}` rules (S08-A7, A13, A15, A36, Phase 2) depend on it; S04 calls it when a file is hashed from Phase 4.
 - Which sRGB profile file is bundled (its licence must be read first), the rclone version to bundle, and whether a
   real-window test driver exists for Tauri 2 on macOS are open until their phase.
 - Whether a build using macOS's private transparency feature passes notarisation is unverified (only matters for entry 9's other option).
 
 ## Notes for the next session
+
+- S01–S12 accepted (2026-12-08). Consistency pass done in 3 rounds (see the Sheets table); S11 maps all 565 case ids. Phase 0 stops here at SAFE POINT: the owner tasks below (appetite, blueprint Unknowns) are open.
+
+exited_phase: 0
+
+(Read by S11's `cases` check; the planning session raises it at each phase exit.)
 
 - Owner: all work stays on `main` (no `v2` branch); no commits by build sessions unless the owner asks. The planning
   session runs `/clock-out` at each SAFE POINT.

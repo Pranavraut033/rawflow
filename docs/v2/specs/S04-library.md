@@ -34,16 +34,17 @@ Pixel maths is S02; edit storage is S01; sync is S07; grid layout and keys are S
    (`S04-A5`, `S04-A45`)
 7. `scan` is idempotent and resumable: each `pending_files` insert is committed, so a kill keeps the rows already written and
    the next `scan` adds only the rest. (`S04-A6`) `scan` and `hash_pending` take a `cancel` flag; cancelled work returns
-   `Ok` with what was done (already committed) and `ScanReport.cancelled = true`. (`S04-A7`)
+   `Ok` with what was done (already committed) and `ScanReport.cancelled` / `HashReport.cancelled` = true. (`S04-A7`)
 8. The vanished pass is one transaction and runs only after a complete listing (not cancelled, no subfolder that failed to
    list). A known path no longer on disk counts as `vanished`: its `paths` row gets `present = 0`; nothing is deleted (S01
    §2.11). A pending file no longer on disk: its `pending_files` row is deleted and it counts as `vanished`.
-   (`S04-A16`, `S04-A41`, `S04-A52`)
+   (`S04-A16`, `S04-A52`)
 9. `remove_folder` is one transaction: it deletes that folder's `folders`, `pending_files` and `pairs` rows and sets
    `paths.folder_id` = NULL on its rows; files on disk and `photos`, `state`, `history` rows (the edits) stay. A photo none
    of whose paths belongs to a folder is not returned by `query`; adding the folder again and `scan` shows it with its
    edits. A kill leaves the old rows or the new state, never half (failpoints `remove_folder.mid` and `merge_folders.mid`;
-   mechanism in S11). (`S04-A18`, `S04-A51`)
+   mechanism in S11). (`S04-A18`, `S04-A51`) Exception: a hash with a `remote_photos` row (S07) and no path is returned by
+   `query` with `folder = None` as an offline item named from that row.
 10. A folder whose path does not exist now (unplugged drive) is shown offline with its last known contents; `scan` returns
     `E_FOLDER_MISSING`; nothing is deleted. When the path exists again, the next `scan` finds the files known.
     (`S04-A17`, `S04-A33`)
@@ -64,8 +65,9 @@ Pixel maths is S02; edit storage is S01; sync is S07; grid layout and keys are S
     up to 50 hashed files per transaction (hashing happens outside the transaction; a kill loses at most the uncommitted
     batch, which the next call hashes again); every query uses prepared statements; the database keeps `synchronous=FULL`
     (S01). Thumbnails are decoded and encoded off the UI thread; the grid and filmstrip ask only for visible items plus
-    the next and previous 20 in view order (prefetch), and the cache key rules of item 26 are the content-plus-edit
-    keys of the blueprint. Target to record: a 1,000-photo folder scrolls with no dropped frames.
+    the next and previous 20 in view order (prefetch), and the cache keys are item 25's: `edited` is the blueprint's
+    content-plus-edit key (§3.6c item 4); `base` is keyed by path, size and mtime because it must exist before hashing, a
+    deliberate departure (a moved file regenerates its `base`). Target to record: a 1,000-photo folder scrolls with no dropped frames.
 13a. A file that fails in `hash_pending` goes into `HashReport.failed`, is skipped for this call, and its row stays with
     `pending_files.fail_count` raised by 1; rows with `fail_count` ≥ 3 are tried last. A pending file that no longer exists
     has its row deleted there. (`S04-A47`)
@@ -107,8 +109,8 @@ Pixel maths is S02; edit storage is S01; sync is S07; grid layout and keys are S
 | rating | 0–5 | rating ≥ n |
 | flag | `pick`, `reject`, `unflagged` | S01 `flag` (`''` = unflagged) |
 | edited | yes / no | yes = S01 `doc_json` is not NULL and differs from the implicit document; a newer or unreadable document = yes (`S04-A24`, `S04-A49`) |
-| export state | `left`, `changed`, `exported` | `Library::export_state(hash)`, S01 `export_counts` semantics; preset not installed or document newer or unreadable: `changed` if the photo has any `exports` row, else `left` (`S04-A25`, `S04-A48`, `S04-A49`) |
-| kind | `raw`, `jpeg`, `png`, `tiff` | `photo_meta.kind`, or `pending_files.kind` |
+| export state | `left`, `changed`, `exported` | `Library::export_state(hash)`, S01 `export_counts` semantics; preset not installed or document newer or unreadable: `changed` if the photo has any `exports` row with `state = done`, else `left` (`S04-A25`, `S04-A48`, `S04-A49`) |
+| kind | `raw`, `jpeg`, `png`, `tiff` | `photo_meta.kind`, or `pending_files.kind`; for a cloud-only photo (item 9 exception), from the extension of `remote_photos.name` (item 1's extension → kind table) |
 | offline | yes / no | S01 `offline`; for a pending photo, its file is not on disk |
 
 **Thumbnails**
@@ -137,8 +139,8 @@ Pixel maths is S02; edit storage is S01; sync is S07; grid layout and keys are S
     (`derive`, used by `plan` and `apply`), `card.rs` near line 85, `backup.rs` near lines 271 and 366, and their CLI
     wrappers. S04's kind is a new enum `library::FileKind { Raw, Jpeg, Png, Tiff }`. (`S04-A32`, `S04-A56`)
 30. Capture time and file metadata come from a new core function `exif::read(path) -> Result<Meta, EditError>` added in
-    Phase 4 (none exists today; its dependency is chosen then with its licence line, ENGINEERING §2.10), called when a file
-    is hashed. `captured_at` is the camera's local time, no zone, ISO 8601 `YYYY-MM-DDTHH:MM:SS`. A file that can be hashed
+    Phase 2 (export metadata and `{date}`, S08 §2.4; none exists today; its dependency is chosen then with its licence line,
+    ENGINEERING §2.10). S04 calls it when a file is hashed, from Phase 4. `captured_at` is the camera's local time, no zone, ISO 8601 `YYYY-MM-DDTHH:MM:SS`. A file that can be hashed
     but not decoded (a 0-byte RAW is listed, hashes, fails to decode) gets a `photo_meta` row with `kind` from its extension,
     `width` = `height` = 0, `orientation` 1, the rest NULL, and the "cannot open" tile. (`S04-A35`)
 
@@ -184,27 +186,29 @@ Pixel maths is S02; edit storage is S01; sync is S07; grid layout and keys are S
 | `add_folder(path) -> Result<FolderId, EditError>` | inserts a `folders` row and returns its id; a path already added returns its id; a path that does not exist → `E_FOLDER_MISSING`; inside an added folder → `E_FOLDER_NESTED`; nothing written on error |
 | `remove_folder(FolderId) -> Result<(), EditError>` | item 9; unknown id → `E_ARG` |
 | `scan(FolderId, show_paired_jpegs: bool, progress, cancel) -> Result<ScanReport, EditError>` | `ScanReport { listed, new_pending, known, pending, vanished, unreadable, cancelled }`: integers ≥ 0, `cancelled` bool (false); `known` = files matched in `paths`; `pending` = all `pending_files` rows of the folder after the scan; `unreadable` = entries whose `stat` failed; idempotent, resumable, cancellable |
-| `hash_pending(max_files, visible: &[PathBuf], on_hashed: &dyn Fn(&Path, &Hash), progress, cancel: &AtomicBool) -> Result<HashReport, EditError>` | hashes at most `max_files` (≥ 1) pending files, one at a time, the `visible` paths first (items 13, 13a); `on_hashed` is called after each commit; `HashReport { hashed: u64, failed: Vec<(PathBuf, code)> }` |
+| `hash_pending(max_files, visible: &[PathBuf], on_hashed: &dyn Fn(&Path, &Hash), progress, cancel: &AtomicBool) -> Result<HashReport, EditError>` | hashes at most `max_files` (≥ 1) pending files, one at a time, the `visible` paths first (items 13, 13a); `on_hashed` is called after each commit; `HashReport { hashed: u64, failed: Vec<(PathBuf, code)>, cancelled: bool }` |
 | `ensure_hashed(path) -> Result<Hash, EditError>` | the hash of that file, hashing it now if pending; no read when already hashed and unchanged |
-| `query(&Query) -> Result<Vec<Item>, EditError>` | `Query { folder, sort, descending, filter }`; one `Item` per photo or pending path |
+| `query(&Query) -> Result<Vec<Item>, EditError>` | `Query { folder, sort, descending, show_paired_jpegs, filter }`; one `Item` per photo or pending path |
 | `thumbnail(key, kind) -> Result<PathBuf, EditError>` | path of a thumbnail file; `kind` = `base` \| `edited`; regenerates a missing or corrupt one |
 | `folders() -> Result<Vec<Folder>, EditError>` | every added folder, in path order: `Folder { id: FolderId, path: PathBuf, offline: bool, photos: u64, pending: u64 }`; `offline` = the path does not exist now; added for S09 (`library_folders`) |
 | `export_state(hash) -> Result<ExportState, EditError>` | `ExportState { Left, Changed, Exported }`, same meaning as S01 `export_counts`; unknown hash → `E_PHOTO_UNKNOWN` |
 
 Types: `Hash` = 64 lower-case hex string; `FolderId` = i64; `Flag` = `None | Pick | Reject` (S01 `flag` column `''`, `pick`,
-`reject`); `Meta` = the fields of `photo_meta`; `ItemKey` = `Hash(hex)` \| `Pending(path)`.
+`reject`); `Meta` = the fields of `photo_meta` plus `make`, `model`, `offset_time_original`, `artist`, `copyright` (Option<String>)
+and `gps` (Option of the raw GPS IFD entries), which are not stored in `photo_meta` and are used by S08 §2 item 4; `ItemKey` = `Hash(hex)` \| `Pending(path)`.
 
 `progress: &dyn Fn(Progress)`, `Progress { done: u64, total: u64, current: Option<PathBuf> }`; `cancel: &AtomicBool`.
 `Query`: `folder: Option<FolderId>` (None = all folders); `sort` = `capture_time` (default) \| `name` \| `rating`; `descending`
 bool (false); `show_paired_jpegs` bool (false); `filter: Filter { min_rating: u8 (0), flags: Option<Vec<Flag>>, edited: Option<bool>, export:
 Option<Vec<ExportState>>, kinds: Option<Vec<FileKind>>, offline: Option<bool> }`, the item 23 terms; None = no restriction.
 `Item.path` = the first present path inside the queried folder, else the first present path in path order, else the first
-known path. `Item { key, path, kind, captured_at, rating, flag, edited, export_state, offline }`:
+known path. `Item { key, path, name, kind, captured_at, rating, flag, edited, export_state, offline }`:
 
 | Field | Type | Range | Pending photo |
 |---|---|---|---|
 | `key` | `Hash(hex)` \| `Pending(path)` | 64 hex, or a path | `Pending(path)` |
-| `path` | string | absolute | its path |
+| `path` | string NULL | absolute; NULL for a cloud-only photo (S07 `remote_photos`, no path) | its path |
+| `name` | string | file name | the path's file name; for a cloud-only photo `remote_photos.name` |
 | `kind` | `raw` \| `jpeg` \| `png` \| `tiff` | — | from the extension |
 | `captured_at` | string NULL | ISO 8601 | NULL (read at hashing) |
 | `rating` | integer | 0–5 | 0 |
@@ -212,6 +216,16 @@ known path. `Item { key, path, kind, captured_at, rating, flag, edited, export_s
 | `edited` | bool | — | false |
 | `export_state` | `left` \| `changed` \| `exported` | — | `left` |
 | `offline` | bool | — | true when the file is not on disk |
+
+**CLI** (thin wrappers, JSON in the envelope of S08 §3.5, one core call each; `<photo>` as S01 §3.5): `library add
+<dir>` → `add_folder`; `library remove <folder-id>` → `remove_folder`; `library folders` → `folders`; `library scan
+<folder-id> [--paired-jpegs]` → `scan` (absent flag: the stored `show_paired_jpegs` setting); `library hash [--max n]`
+→ `hash_pending` (no `visible` paths; the CLI's `--max` default is 1000); `library query [--folder id] [--sort
+capture_time|name|rating] [--desc] [--min-rating n] [--flag pick,reject,none] [--edited true|false] [--export
+left,changed,exported] [--kind raw,jpeg,png,tiff] [--offline true|false] [--paired-jpegs]` → `query` (`--paired-jpegs`
+sets `Query.show_paired_jpegs`; `--flag none` = `Flag::None`); `photo export-state <photo>` →
+`export_state`; `photo thumbnail <photo> [--edited]` → `thumbnail` (prints the path); `photo exif <path>` →
+`exif::read`. (`S04-A58`)
 
 ## 4. Failure modes
 
@@ -222,9 +236,9 @@ New `EditError` variants; S01 §4 codes (`E_LIBRARY_IO`, `E_ARG`, `E_PHOTO_UNKNO
 | `E_FOLDER_MISSING` (path) | `add_folder` or `scan` on a path that does not exist now | "Folder `<path>` was not found. It is shown offline with what was last known; plug it in and open it again." | folder shown offline; no row deleted; `add_folder` writes nothing |
 | `E_FOLDER_DENIED` (path) | no permission to read the folder, for example the macOS privacy prompt was declined | "rawflow may not read this folder. Allow it in System Settings → Privacy & Security → Files and Folders." | rows already written stay; nothing deleted |
 | `E_FOLDER_NESTED` (path, parent) | `add_folder` of a folder inside an added folder | "This folder is already in the library, inside `<parent name>`." | nothing written |
-| `E_FILE_UNREADABLE` (path, cause) | a listed file cannot be read or decoded (hashing, `thumbnail`) | tile "cannot open" with "`<name>` could not be opened: `<cause>`." | `pending_files` or `paths` row stays; the tile stays in the grid; no thumbnail written |
-| `E_FORMAT_UNSUPPORTED` (path) | `ensure_hashed` or `thumbnail` on a path whose extension is not in item 1 | "`<name>` is not a supported photo format." | nothing written |
-| `E_ARG` (name, why) | filter rating above 5; `remove_folder` with an unknown id | "`<name>`: `<why>`." | nothing written |
+| `E_FILE_UNREADABLE` (path, cause) | a listed file cannot be read or decoded (hashing, `thumbnail`), or `exif::read` on a path that is missing or cannot be read | tile "cannot open" with "`<name>` could not be opened: `<cause>`." | `pending_files` or `paths` row stays; the tile stays in the grid; no thumbnail written |
+| `E_FORMAT_UNSUPPORTED` (path) | `ensure_hashed`, `thumbnail` or `exif::read` on a path whose extension is not in item 1 | "`<name>` is not a supported photo format." | nothing written |
+| `E_ARG` (name, why) | filter rating above 5; `remove_folder` with an unknown id; `hash_pending` with `max_files` 0; `ensure_hashed` on a missing path or one outside every added folder | "`<name>`: `<why>`." | nothing written |
 | `E_PHOTO_UNKNOWN` (hash) | `thumbnail` with a `Hash` key not in `photos` | "No such photo." | none |
 | `E_LIBRARY_IO` (cause) | a database migration (item 28) fails, or the database cannot be read | "The library could not be read: `<cause>`. Your photos are not affected." | old database file in place, no partial write |
 
@@ -279,6 +293,7 @@ New `EditError` variants; S01 §4 codes (`E_LIBRARY_IO`, `E_ARG`, `E_PHOTO_UNKNO
 | S04-A55 | The `library.db.bak-vN` made by `VACUUM INTO` opens as SQLite with the same rows while a second connection holds a read; opening a version N database with `Library::open` migrates it. |
 | S04-A56 | With `library.db` unreadable, `card_files` returns that error and the `backup` command stops before any upload; a photo with `migrations.status = skipped` and v1 `cull` = `reject` has `reject = true`. |
 | S04-A57 | With `/p` added: `add_folder("/pp")` succeeds; `add_folder("/p/")` returns the id of `/p`; `add_folder("/p/sub")` returns `E_FOLDER_NESTED`; a symlink to `/p` canonicalises to `/p`. |
+| S04-A58 | `library add <dir>`, `library scan <id>`, `library hash --max 2` and `library query --min-rating 3` each print the envelope with the values the core call returns on an identical fresh copy of the library, and leave the library as that call does; `library scan <id> --paired-jpegs` then `library query --paired-jpegs --kind jpeg` lists the paired JPEG; `library query --min-rating 6` and `library hash --max 0` give `E_ARG`; `library add /no/such/dir` gives `E_FOLDER_MISSING` and writes nothing; `photo exif /no/such.ARW` gives `E_FILE_UNREADABLE`; `photo exif` on a minimal TIFF built in the test with `DateTimeOriginal` set prints that capture time. |
 
 ## 6. Non-goals
 

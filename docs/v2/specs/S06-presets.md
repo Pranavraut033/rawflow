@@ -57,9 +57,10 @@ safe to open (data, never code), must show who made it before anything is instal
 8. **Edit and delete a user preset.** `preset::update` rewrites the file and raises the patch number of `version`; photos using
    it show as "changed" through the fingerprint (S01 §3.4 `edit_hash`). Deleting asks first, naming the photos that use it
    (`Library::preset_usage`: photos whose current document references the id; history is not counted): "Used by N photos. They
-   will be shown without it." Order: the sync tombstone (S07), then the JSON file, then its LUT if no other installed preset
-   references it. A start that finds a `deleted` tombstone written by this device with the file still present finishes the
-   removal. Built-in presets cannot be edited or deleted (`E_PRESET_BUILTIN`); they can be hidden (UI setting `hidden_presets`,
+   will be shown without it." Order: the local tombstone row (S07 §3.4 `tombstones`), then the JSON file, then its LUT if no other installed preset
+   references it. A start that finds a `deleted` tombstone written by this device whose `(rev, device)` equals this device's
+   `preset_revs` pair or wins over it (S07 §3.5 `register_wins`; an equal pair is this device's own delete), with the
+   file still present, finishes the removal. Built-in presets cannot be edited or deleted (`E_PRESET_BUILTIN`); they can be hidden (UI setting `hidden_presets`,
    list of ids). (`S06-A20`–`S06-A23`, `S06-A57`, `S06-A58`)
 9. **Browse.** Favourites = UI setting `favourite_presets` (list of ids). Search is a case-insensitive substring match over name,
    tags and category name. Hover preview renders the active photo with the preset applied to an in-memory document and commits
@@ -104,7 +105,7 @@ safe to open (data, never code), must show who made it before anything is instal
     `presets import <arg>`: prints the credit view as JSON and installs only with `--yes`; without it nothing is installed and
     the exit code is 0. The argument is a path when a file exists there; otherwise a code when it starts with `RF`; otherwise
     `E_PRESET_IO` ("No such file."); an unreadable file is `E_PRESET_IO`. `presets export` of an unknown id → `E_PRESET_UNKNOWN`.
-    `presets list` prints a JSON array of `{ id, name, version, category, builtin, has_lut }` (`preset::list` plus `state`).
+    `presets list` prints a JSON array of `{ id, name, version, category, builtin, has_lut }` (`preset::list` without `state`).
     The CLI calls the core functions of §3.5 and holds no rule. (`S06-A49`, `S06-A50`, `S06-A64`, `S06-A65`, `S06-A80`)
 17. **Sync loser presets** (S07 §2.6): id = the first 55 bytes of the original id + `-` + 8 hex; name = the original name cut so
     the whole stays within 60 characters, followed by ` (from <device name cut to 20 characters>)`. It passes `validate`. Shared
@@ -167,7 +168,7 @@ As v1 (`docs/preset-schema.md` "Attribution", `look.rs` 393–428) except `deriv
 | Item | Where | Rule |
 |---|---|---|
 | Built-in presets | `presets/` in the repository, inside the app | read-only; ids reserved |
-| User presets | `<data_dir>/presets/<id>.json` | `data_dir` as S01 §3.4; id = `slug(name)` + `-` + 6 hex (≤ 64 bytes) |
+| User presets | `<data_dir>/presets/<id>.json` | `data_dir` as S01 §3.4; id as §3.1 (`[a-z0-9-]+`, 1–64 bytes, not a built-in id); `from_edit` and clash renaming in `install` create `slug(name)` + `-` + 6 hex, sync losers `<55 bytes>-<8 hex>` (S07 §2.6) |
 | `slug(name)` | function | lower-case; ASCII letters and digits kept; every other run of characters becomes one `-`; leading and trailing `-` removed; cut to 50 bytes; empty result → `preset` |
 | User LUTs | `<data_dir>/presets/luts/<id>.cube` | `.cube` ≤ 5 MiB, `LUT_3D_SIZE` ≤ 65 |
 | `author_name` | UI setting, string | default "Me" |
@@ -185,18 +186,19 @@ As v1 (`docs/preset-schema.md` "Attribution", `look.rs` 393–428) except `deriv
 | `preset::list() -> Vec<PresetEntry>` | `PresetEntry { id, name, version, category, builtin: bool, has_lut: bool, state: Ok \| NeedsNewer \| Problem(code) }` |
 | `preset::same(a, a_lut, b, b_lut) -> bool`, `preset::fingerprint(&Preset, lut: Option<&[u8]>) -> String`, `preset::slug(&str) -> String` | behaviours 5 and 6, §3.4 |
 | `share::credit(&Preset) -> Credit` | `Credit { name, description: Option<String>, authors: Vec<CreditAuthor { name, role: Option<String>, links: Vec<CreditLink { label, url, clickable: bool }> }>, license: Option<String>, verified: "Verified by rawflow" \| "Not verified", lineage: Vec<String> }`; the CLI prints it as JSON, the app renders it, neither adds a rule |
-| `preset::delete(id)` | behaviour 8; a built-in id gives `E_PRESET_BUILTIN`, an unknown id `E_PRESET_UNKNOWN` |
+| `share::open_link(credit: &Credit, author: usize, link: usize, open: impl FnOnce(&str)) -> Result<(), PresetError>` | out of range or `clickable` false → `E_ARG`; otherwise passes the URL `credit.authors[author].links[link]` to `open` |
+| `preset::delete(id) -> Result<(), PresetError>` | behaviour 8; a built-in id gives `E_PRESET_BUILTIN`, an unknown id `E_PRESET_UNKNOWN` |
 | `Library::preset_usage(id) -> Result<u64, EditError>` | photos whose current document references the id |
 | `share::to_file(&Preset, lut: Option<&[u8]>) -> Result<Vec<u8>, PresetError>` | behaviour 10 |
 | `share::from_file(&[u8]) -> Result<Imported, PresetError>` | `Imported { preset: Preset, lut: Option<Vec<u8>> }` in the plain form; installs nothing |
 | `share::to_code(&Preset) -> Result<String, PresetError>`, `share::from_code(&str) -> Result<Preset, PresetError>` | behaviour 11; `from_code` installs nothing |
 | `share::to_qr_png(&str, px: u32) -> Result<Vec<u8>, PresetError>` | `px` 256..=2048, default 768; outside → `E_PRESET_INVALID` (path `px`) |
 | `share::from_qr_image(&[u8]) -> Result<Preset, PresetError>` | PNG or JPEG; installs nothing |
-| `share::import_path(path) -> Result<Imported, PresetError>`, `share::export_path(id, path, kind: ExportKind) -> Result<(), PresetError>` | path-level forms for the app and CLI (the UI has no file access, S09): `import_path` reads a file of at most 20 MiB and treats it as a QR image when it starts with the PNG or JPEG magic bytes, else as a preset file; `ExportKind { File, QrPng { px } }`; unreadable or unwritable path → `E_PRESET_IO`. `export_path` never overwrites: an existing target → `E_PRESET_IO` with `why: "exists"`; with `overwrite: true` it replaces the file only when the target is not a known original (S01 `paths`) and not inside `<data_dir>` (else `E_PRESET_IO`, `why: "protected"`). They add no rule to `from_file`, `from_qr_image`, `to_file`, `to_qr_png` |
+| `share::import_path(path) -> Result<Imported, PresetError>`, `share::export_path(id, path, kind: ExportKind, overwrite: bool) -> Result<(), PresetError>` | path-level forms for the app and CLI (the UI has no file access, S09): `import_path` reads a file of at most 20 MiB and treats it as a QR image when it starts with the PNG or JPEG magic bytes, else as a preset file; `ExportKind { File, QrPng { px } }`; unreadable or unwritable path → `E_PRESET_IO`. `export_path` never overwrites: an existing target → `E_PRESET_IO` with `why: "exists"`; with `overwrite: true` it replaces the file only when the target is not a known original (S01 `paths`) and not inside `<data_dir>` (else `E_PRESET_IO`, `why: "protected"`). They add no rule to `from_file`, `from_qr_image`, `to_file`, `to_qr_png` |
 
 ## 4. Failure modes
 
-Every error leaves nothing installed and nothing changed (no file half written, no setting or photo touched). `PresetError` is one enum.
+Every error leaves nothing installed and nothing changed (no file half written, no setting or photo touched). `PresetError` is one enum: the codes below plus `Library(EditError)`, which keeps the inner code: `E_ARG` (used by `share::open_link` for an out-of-range index or a link with `clickable` false), and `E_LIBRARY_IO` / `E_LIBRARY_BUSY` when `install`, `update` or `delete` cannot write the `preset_revs` or `tombstones` row (S07 §3.4); nothing is installed or changed.
 
 | Code | When | The user sees |
 |---|---|---|
@@ -205,7 +207,7 @@ Every error leaves nothing installed and nothing changed (no file half written, 
 | `E_PRESET_RESERVED_ID` | a file in `<data_dir>/presets/` carries a built-in id (not loaded; listed under "Presets with problems") | "The id `<id>` belongs to a built-in preset, so this file was not loaded." |
 | `E_PRESET_BUILTIN` | edit or delete of a built-in | "Built-in presets cannot be changed or deleted. You can hide this one." |
 | `E_PRESET_UNKNOWN` (id) | delete or update of an id that is not installed | "No such preset." |
-| `E_PRESET_IO` (cause) | disk error while reading or writing preset files; unreadable file; CLI import argument that is neither a file nor a code ("No such file.") | "The preset could not be saved or read: `<cause>`. Nothing was changed." |
+| `E_PRESET_IO` (cause, why) | disk error while reading or writing preset files; unreadable file; CLI import argument that is neither a file nor a code ("No such file."); `why` is `exists` (`export_path` target exists, no overwrite), `protected` (overwrite refused: known original or inside `<data_dir>`), or absent (any other I/O error) | "The preset could not be saved or read: `<cause>`. Nothing was changed."; for `why` `exists`: "A file with this name already exists." (the UI asks to replace); for `why` `protected`: "This file cannot be replaced." |
 | `E_SHARE_CORRUPT` | wrong prefix grammar, bad base64 (padding, length, trailing bits), bad DEFLATE, bytes after the stream, CRC mismatch, decoded `schema` not 2 or a `lut`, QR text that is not a code | "This code is damaged or is not a rawflow preset code. Copy it again in full." |
 | `E_SHARE_NEWER` | prefix `RF` + a number above 1 | "This code was made by a newer rawflow. Update rawflow to import it." |
 | `E_SHARE_TOO_LARGE` | raw code input over 32,768 characters; code over 16,384 characters after whitespace removal (encode or decode); inflating passes 65,536 bytes; plain JSON file over 64 KiB | "This preset or code is too large to share or import." |

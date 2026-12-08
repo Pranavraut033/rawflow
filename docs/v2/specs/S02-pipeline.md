@@ -72,7 +72,8 @@ goldens and on both real sample sets, with a measured gain, on by default; *visi
   are checked on the exact path; a sweep test compares table and exact for every f32 bit pattern in each table's
   input range (bound: ≤ 1/4096 after encoding) and an A/B test bounds the full image at ≤ 1/255 per channel.
 - They land together with the float geometry of §3.6a under the one `PIPELINE_VERSION` bump to 4 (§2.4) and the one
-  re-bless. Nothing here changes the GPU parity rule (§3.11).
+  re-bless. A faster JPEG encoder (blueprint §3.6c item 11), if S08 §7 adopts it before Phase 2 exit, lands in the
+  same bump. Nothing here changes the GPU parity rule (§3.11).
 
 ## 3. Data and API contract
 
@@ -254,7 +255,7 @@ the same function and the same pass, so their geometry is the same maths.
 | Charts | `chart` (existing, 256×128). `detail_chart` (256×128, built in `golden.rs`): `chart` × `(1 + n)` per pixel, `n` from the LCG `s = s·1664525 + 1013904223` (u32 wrapping, seed 1, one draw per pixel, row-major), `n = ((s >> 8) as f32 / 16777216.0 − 0.5)·0.1`; plus a 1-pixel 0.9-grey vertical line every 16 px |
 | Goldens | one golden and one neutral test per op; v1 ops keep theirs. New on `chart`: `curve_luma`, `curve_luma_lift` (`curve.luma = [[0,0.1],[1,1]]`), `curve_rgb`, `flip_h`, `flip_v`, `wb_pick`, and `nonraw_<edit>` for each v1 single-slider edit (full export of a PNG of `chart`). New on `detail_chart`: `nr_luma`, `nr_color`, `sharpen`, `sharpen_masking`, each also asserting that its output differs from the neutral render by more than the tolerance (max > 3) |
 | Tolerance | a render passes its golden when the maximum per-channel difference is ≤ 3 and the mean ≤ 0.3 (`check`, `golden.rs` 74–86) |
-| v1 byte identity | the first step of Phase 2, before any pipeline code changes, records the BLAKE3 of the 8-bit output of every existing golden render, every S01 migration fixture render, and v1 `apply_geometry` of the 8-bit `chart` render with rotate 90 and with crop `[0.25, 0.25, 0.5, 0.5]` in `crates/core/tests/golden/v1-hashes.json` (committed). `S02-A2` asserts an exact match. The hashes hold for the pinned toolchain on macOS arm64 (the CI platform); elsewhere the test falls back to the tolerance and logs that it did |
+| v1 byte identity | the first task of Phase 1, before any change under `crates/core`, records the BLAKE3 of the 8-bit output of every existing golden render, every S01 migration fixture render, and v1 `apply_geometry` of the 8-bit `chart` render with rotate 90 and with crop `[0.25, 0.25, 0.5, 0.5]` in `crates/core/tests/golden/v1-hashes.json` (committed). `S02-A2` asserts an exact match. The hashes hold for the pinned toolchain on macOS arm64 (the CI platform); elsewhere the test falls back to the tolerance and logs that it did |
 | Byte-identical | other "byte-identical" cases (here and in S01) compare two renders made in the same test run |
 | RAW samples | `wb_preset` checks on a real RAW run only when `RAWFLOW_SAMPLES` is set (else skipped with a logged notice); they are checks, not committed goldens (owner photos are never committed) |
 | Determinism | every golden equal for 1 and 8 rayon threads |
@@ -326,7 +327,7 @@ State left by every `RenderError`: nothing written (output file unchanged, `.jpg
 | S02-A35 | The shader's `noise(seed, x, y)` equals the CPU's bit for bit for 10⁶ `(seed, x, y)` triples; for `size` ∈ {1, 1.5, 2.7, 4} and widths 1600 and 6000, the cell index the shader reads for every x and y equals the CPU's `(x as f32 / size) as u32`. |
 | S02-A36 | A truncated JPEG gives `E_DECODE_CORRUPT`, a HEIC file `E_DECODE_UNSUPPORTED`, a preset whose LUT file is absent `E_LUT_MISSING`; in each case the output path is unchanged and the original's BLAKE3 is unchanged. |
 | S02-A37 | `cct_to_xy(6500)` gives x = 0.313 ± 0.002 and y = 0.324 ± 0.003. |
-| S02-A38 | `wb_preset_coeffs(None, as_shot, 2850)` is `None`; with a 3×3 matrix (the sRGB D65 XYZ→RGB matrix) and 6500 K it returns `Some` with every entry finite and > 0, the G entry and the 4th entry equal to 1. |
+| S02-A38 | `wb_preset_coeffs(None, 2850)` is `None`; with a 3×3 matrix (the sRGB D65 XYZ→RGB matrix) and 6500 K it returns `Some` with every entry finite and > 0, the G entry and the 4th entry equal to 1. |
 | S02-A39 | Changing only `wb_preset` on a RAW changes the output only through a new `decode`: `develop` with the same `Linear` and `Params` differing only in `wb_preset` gives identical bytes. |
 | S02-A40 | `view_to_source(0.25, 0.1)` with `rotate = 90`, orientation 1, no straighten, full crop → `(0.1, 0.75)`; with orientation 6 and `rotate = 0` → the same. |
 | S02-A41 | `view_to_source(0.25, 0.1)` with `flip_h` → `(0.75, 0.1)`; with `rotate = 90` and `flip_h` → `(0.1, 0.25)`; with crop `[0.5, 0, 0.5, 1]` only, `(0.5, 0.5)` → `(0.75, 0.5)`. |

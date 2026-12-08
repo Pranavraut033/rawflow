@@ -62,6 +62,7 @@ for export. Slider events are coalesced: the caller sends at most one request pe
 | `engine.render_doc(session, &DocRequest) -> Result<Frame, PreviewError>` | resolves `doc`, then as `render` |
 | `engine.histogram_doc(session, &EditDoc) -> Result<Histogram, PreviewError>` | resolves the document, then as `histogram` |
 | `engine.hover_doc(session, request_id: u64, &EditDoc, preset_id: &str) -> Result<Frame, PreviewError>` | the document with that preset applied at strength 1.0, as S05's apply-preset would write it, then as `hover` |
+| `engine.explain_doc(session, request_id: u64, &EditDoc, ExplainView) -> Result<Frame, PreviewError>` | S12's "?" renders. `ExplainView = Fit { w: 480, h: 320 } \| Crop1to1 { w: 240, h: 160 }`, both centred at (0.5, 0.5); `Crop1to1` is rendered on the CPU with S02 `develop_region`. Its own latest-wins lane per (session, `Explain`); it never changes the session's cached zoom level and never cancels a `Main` render |
 | `engine.pick_white(session, &EditDoc, u: f32, v: f32) -> Result<[f32; 2], PreviewError>` | `(u, v)` in 0..1 of the displayed image, mapped with `geometry::view_to_source`; calls S02's `pick_white` on the session's decoded image |
 | `engine.close(session)` | drops the session; later calls with its id → `E_PREVIEW_SESSION` |
 | `engine.stats() -> Stats` | `Stats { decodes: u64, uploads: u64, held: Vec<SessionId> }` (Q16); public; used by tests and the diagnostics log |
@@ -84,11 +85,12 @@ for export. Slider events are coalesced: the caller sends at most one request pe
 | `View.viewport` | `(u32, u32)` device pixels | — | long edge 1600 assumed when unknown |
 | `Frame.request_id` | `u64` | the request it answers | — |
 | `Frame.session` | `SessionId` | the session it belongs to | — |
-| `Frame.kind` | `Main \| Hover` | `Main` from `render`, `Hover` from `hover` | — |
+| `Frame.kind` | `Main \| Hover \| Explain` | `Main` from `render`, `Hover` from `hover`, `Explain` from `explain_doc` | — |
 | `Frame.width`, `height` | `u32` | §2.8–2.9, §3.3 | — |
 | `Frame.rgba` | `Vec<u8>` | `width·height·4` bytes, 8-bit sRGB, RGBA | — |
 | `Frame.backend` | `Backend` | backend that made this frame | — |
 | `Frame.ms` | `f32` | ≥ 0; from entry into `render` to the bytes being ready (render plus readback), IPC excluded | — |
+| `Frame.embedded` | `bool` | true only for item 22's first frame, the camera's embedded JPEG | false |
 | `Histogram.r`, `g`, `b`, `luma` | `[u32; 256]` | sum of each array = pixels of the histogram render | — |
 | `Stats.decodes` | `u64` | `render::decode` calls since `Engine::new`, failed ones included | 0 |
 | `Stats.uploads` | `u64` | GPU texture uploads since `Engine::new` | 0 |
@@ -186,13 +188,13 @@ engine's CPU path. GPU cases skip with a logged notice when no adapter exists.
 | S03-A4 | With no usable adapter, `Engine::new(true).backend()` is `Cpu { reason: "no adapter" }`, and `open` + `render` of the chart succeed. |
 | S03-A5 | UI: an app start with `Backend::Cpu` that also gets two `preview_notice` events with `E_PREVIEW_GPU_LOST` shows "Using the slower preview (no graphics acceleration)." exactly once; an app start with `Backend::Gpu` and no event shows it zero times. |
 | S03-A6 | Opening a RAW and rendering it 10 times with different `exposure_ev` leaves `stats().decodes = 1`. |
-| S03-A7 | 6000×4000 at `Fit`: viewport (800, 600) → frame 800×533; (1600, 1000) → 1600×1067; (5000, 3000) → 2560×1707; (400, 300) → 512×341. A 400×300 image at `Fit`, viewport (1600, 1000) → 400×300 (`s = 1`). |
+| S03-A7 | 6000×4000 at `Fit`: viewport (800, 600) → frame 800×533; (1600, 1067) → 1600×1067; (5000, 3000) → 2304×1536; (400, 300) → 512×341. A 400×300 image at `Fit`, viewport (1600, 1000) → 400×300 (`s = 1`). |
 | S03-A8 | RAW opened with `AsShot`; renders with `wb_preset` `AsShot`, `Tungsten`, `Tungsten`, then `Tungsten` + `exposure_ev = 1` leave `stats().decodes = 2` (the open and the first `Tungsten`). |
 | S03-A9 | Open A, B, C (each 6000×4000, 288 MB as `f32` RGB; `decodes = 3`); render A; open D → `stats().held` = {A, C, D}; render B → `Ok(Frame)`, `decodes = 5`, `held` = {A, D, B}. With a 1.5 GiB budget and four 600 MB images opened in turn, `held` never holds more than 2 and always holds the active one. |
 | S03-A10 | GPU: 6000×4000 at `Fit`, viewport (1600, 1067), gives a frame within tolerance of the CPU preview frame for each bundled preset. |
 | S03-A11 | App: a 1600×1067 frame returned by `render` is drawn on the canvas with the same bytes (pixel read-back of the canvas equals `Frame.rgba`). |
-| S03-A12 | CPU path, 6000×4000, viewport (1600, 1000), `Fit`: `dragging = true` returns 800×533; the next request with `dragging = false` returns 1600×1067. At `Ratio(1.0)`, viewport (800, 600): `dragging = true` returns 512×384. UI: after the last drag step the app sends a `dragging = false` request 150 ms later, and one on release. |
-| S03-A13 | CPU path, `Fit`, viewport (800, 600): `dragging = true` returns long edge 512. GPU path, `Fit`, viewport (1600, 1000): `dragging = true` returns long edge 1600. |
+| S03-A12 | CPU path, 6000×4000, viewport (1600, 1067), `Fit`: `dragging = true` returns 800×533; the next request with `dragging = false` returns 1600×1067. At `Ratio(1.0)`, viewport (800, 600): `dragging = true` returns 512×384. UI: after the last drag step the app sends a `dragging = false` request 150 ms later, and one on release. |
+| S03-A13 | CPU path, `Fit`, viewport (800, 600): `dragging = true` returns long edge 512. GPU path, `Fit`, viewport (1600, 1067): `dragging = true` returns long edge 1600. |
 | S03-A14 | While request 1 is in flight, requests 2, 3 and 4 arrive in that order: exactly two renders run; 1 and 4 return frames with those `request_id`s; 2 and 3 return `E_PREVIEW_SUPERSEDED`, and the UI shows no message. |
 | S03-A15 | UI: after showing the frame of request 5, a frame of request 4 arriving later is not drawn; a frame whose `session` is not the active photo's is not drawn. |
 | S03-A16 | GPU, 6000×4000, viewport (1600, 1000): the first `Fit` render makes `stats().uploads = 1`; 20 renders with different `exposure_ev` leave it 1; `Ratio(1.0)` makes it 2; a pan of `center` makes it 3. `Ratio(0.5)` keeps a 3000×2000 level; `Ratio(0.8)` (level 4800 > 4096) keeps no zoom level and downscales only the rectangle. |
@@ -226,6 +228,7 @@ engine's CPU path. GPU cases skip with a logged notice when no adapter exists.
 | S03-A44 | `hover_doc(session, 3, doc, p)`, `p` the id of a bundled preset, gives the same bytes as `hover(session, 3, …)` with the `Params` resolved from `doc` with `p` applied at strength 1.0 as S05's apply-preset writes it. |
 | S03-A45 | `render_doc` with a document naming a preset that is not installed returns `E_PRESET_MISSING`; the session still renders a document with no preset; UI: the last good frame stays. |
 | S03-A46 | `pick_white(session, doc, 0.25, 0.1)` with `rotate = 90` returns the same value as S02's `pick_white` at `view_to_source(0.25, 0.1)` = `(0.1, 0.75)` on the decoded image; on a spot whose channel mean is 0.99 it returns `E_PICK_UNUSABLE`. |
+| S03-A47 | `explain_doc(session, 1, doc, Fit { w: 480, h: 320 })` returns a 480×320 `Frame` with `kind = Explain` equal to `render_doc` of the same document at `Fit` with viewport (480, 320); with a `Main` render in flight, an `explain_doc` call does not cancel it and the session's cached zoom level is unchanged after; `Crop1to1 { w: 240, h: 160 }` equals S02 `develop_region` of the centre 240×160 output pixels at `s = 1`; two `explain_doc` calls with ids 2 then 3 make 2 return `E_PREVIEW_SUPERSEDED` while a `hover` in flight is untouched. |
 
 ## 6. Non-goals
 

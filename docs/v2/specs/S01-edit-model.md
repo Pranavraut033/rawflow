@@ -128,7 +128,7 @@ separate from the document's `v`. S04 may add tables and columns, not change the
 | `meta` | `key` TEXT PK, `value` TEXT. Keys: `schema_version`, `device_id` (32 hex, random; replaced only by S07 §2.16) |
 | `photos` | `hash` TEXT PK, `size` INTEGER, `added_at` TEXT (UTC ISO 8601) |
 | `paths` | `path` TEXT PK (absolute), `hash` TEXT → photos, `present` INTEGER 0/1, `seen_at` TEXT |
-| `state` | `hash` TEXT PK → photos, `doc_json` TEXT NULL (NULL = implicit document), `cursor` INTEGER NULL, `next_seq` INTEGER (1), `rating` INTEGER 0..5 (0), `flag` TEXT `''` \| `pick` \| `reject` (`''`), `look_source` TEXT `default` \| `auto` \| `manual` (`default`), `reason` TEXT NULL, `rev_edit`, `rev_rating`, `rev_flag` INTEGER ≥ 0 (0), `dev_edit`, `dev_rating`, `dev_flag` TEXT (last writer's device id; this device) |
+| `state` | `hash` TEXT PK → photos, `doc_json` TEXT NULL (NULL = implicit document), `cursor` INTEGER NULL, `next_seq` INTEGER (1), `rating` INTEGER 0..5 (0), `flag` TEXT `''` \| `pick` \| `reject` (`''`), `look_source` TEXT `default` \| `auto` \| `manual` (`default`), `reason` TEXT NULL, `rev_edit`, `rev_rating`, `rev_flag` INTEGER ≥ 0 (0), `dev_edit`, `dev_rating`, `dev_flag` TEXT (last writer's device id; this device), `vv_edit`, `vv_rating`, `vv_flag` TEXT (JSON version vector, S07 §3.2; `{}`; a local change sets this device's entry to the new `rev`) |
 | `history` | `hash` TEXT, `seq` INTEGER (taken from `next_seq`, never reused), `doc_json` TEXT, `origin` TEXT, `label` TEXT NULL, `device` TEXT, `rev` INTEGER NULL (the `edit` revision the document had; set for `sync` and `sync_loser`), `doc_hash` TEXT NULL (BLAKE3 of the document; set for `sync_loser`, unique with `hash`, `rev`, `device`), `pinned` INTEGER 0/1, `created_at` TEXT; PK (`hash`, `seq`) |
 | `exports` | `hash` TEXT, `path` TEXT, `edit_hash` TEXT NULL (NULL = shown as changed), `exported_at` TEXT; PK (`hash`, `path`) (S08 extends) |
 | `migrations` | `source` TEXT (v1 index file name), `row_id` TEXT (v1 `photos.id`), `hash` TEXT NULL, `status` `ok` \| `skipped`, `why` TEXT NULL; PK (`source`, `row_id`) |
@@ -157,7 +157,17 @@ rename or change the ones below.
 | `Library::undo(hash)`, `redo(hash)`, `reset(hash) -> Result<bool, EditError>` | false = nothing to undo or redo, or (`reset`) the current document already equals the implicit one; nothing written, no revision raised. `reset` commits the implicit document, `origin = reset`; on an unreadable document it first keeps the stored text as a pinned `unreadable` entry |
 | `Library::restore(hash, seq)`, `snapshot(hash, label)`, `history(hash)` | `restore` appends a copy, `origin = restore`; unknown seq → `E_HISTORY_UNKNOWN`. An `unreadable` entry → `E_DOC_PARSE`; an entry equal to the current document writes nothing. `snapshot` appends the current document pinned; `label` 1–80 chars, else `E_ARG` |
 | `Library::set_rating(hash, u8)`, `set_flag(hash, Flag)` | rating > 5 → `E_ARG`; `Flag` is an enum (the CLI maps an unknown word to `E_ARG`) |
-| `Library::mark_exported(hash, path, edit_hash) -> Result<(), EditError>`, `export_counts() -> Result<Counts, EditError>` | upserts the `exports` row. `Counts { total, exported, left, changed }` as v1: `left` = no `exports` row; `exported` = a row whose `edit_hash` equals the photo's current one; `changed` = rows, none equal |
+| `Library::mark_exported(hash, path, edit_hash) -> Result<(), EditError>`, `export_counts() -> Result<Counts, EditError>` | upserts the `exports` row. `Counts { total, exported, left, changed }` as v1: `left` = no `exports` row with `state = done`; `exported` = a `done` row whose `edit_hash` equals the photo's current one; `changed` = `done` rows, none equal |
+
+**CLI** (thin wrappers, JSON in the envelope of S08 §3.5, one core call each after the core resolver). `<photo>` is
+resolved by `Library::resolve_photo(arg, shoot: Option<&str>) -> Result<Hash, EditError>`, in this order: exactly 64
+lower-case hex → a hash (not in `photos` → `E_PHOTO_UNKNOWN`); `<shoot>/<id>` where `<shoot>` is a migrated v1 index,
+or a bare v1 `<id>` in the shoot of the global `--shoot` option (default the most recent shoot, as v1) → through
+`migrations` (no row → `E_ARG`); otherwise a file path, made absolute, → S04 `ensure_hashed` (a missing path or one
+outside every added folder → `E_ARG`). S05 item 17's `<id>` is this `<photo>`. A numeric argument out of range,
+including one too large for its type, gives `E_ARG` in the envelope, not a usage error. `photo show <photo>` → `state`; `photo rate <photo> <0-5>` → `set_rating`;
+`photo flag <photo> none|pick|reject` → `set_flag` (`none` = `Flag::None`, stored `''`); `edit snapshot <photo> --label <text>` → `snapshot`; `edit reset
+<photo>` → `reset`; `edit undo|redo|history|restore` as S05 item 17. (`S01-A38`)
 
 ### 3.6 Migration from v1
 
@@ -184,9 +194,9 @@ next run.
 | `exported_hash`, `export_path` | one `exports` row; `edit_hash` = the v2 hash of the migrated document when v1 stored `exported_hash = edit_hash` and the preset is installed, else NULL |
 | `jpg_*`, `suggestion`; tables `backups`, `videos`, `scenes`, v1 `meta` | not migrated (§2.13) |
 
-A migrated row gets `rev_edit` 1 when its document is not the implicit one, `rev_flag` 1 when a flag is set, else 0.
+A migrated row gets `rev_edit` 1 and `vv_edit` `{<this device>: 1}` when its document is not the implicit one, and `rev_flag` 1 and `vv_flag` `{<this device>: 1}` when a flag is set; otherwise 0 and `{}`.
 A hash already in the library with a different document (one photo in two shoots) keeps the first; the other becomes a
-pinned `migrate_other` entry labelled `from shoot <name>`.
+pinned `migrate_other` entry whose `label` is the shoot name (S05 §3.4 adds "From shoot").
 
 ## 4. Failure modes
 
@@ -232,7 +242,7 @@ pinned `migrate_other` entry labelled `from shoot <name>`.
 | S01-A19 | A file moved or renamed (same bytes, new path registered) shows its edits, rating and flag. |
 | S01-A20 | With every path of a photo deleted from disk, `state` reports `offline = true` whatever `present` held; `set_rating` and `commit` succeed; no row is deleted. |
 | S01-A21 | `commit`, `undo`, `redo`, `restore`, `reset` each raise `rev_edit` by 1 when they change the current document; `reset` on an unedited photo returns false and raises nothing; `snapshot` does not; `device_id` is the same after reopening. |
-| S01-A22 | A v1 index holding P1 flat, `{}` and v1 documents migrates; each photo's `develop` output has the hash recorded from the v1 build (S02 §3.12). An index without `cull`, `reason` and `look_source` columns migrates with the defaults. |
+| S01-A22 | A v1 index holding P1 flat, `{}` and v1 documents migrates; each photo's `develop` output has the hash recorded from the v1 build (S02 §3.12). An index without `cull`, `reason` and `look_source` columns migrates with the defaults. A migrated edited and flagged photo has `rev_edit` = `rev_flag` = 1 and `vv_edit` = `vv_flag` = `{<device_id>: 1}`; an unedited, unflagged one has 0 and `{}`. |
 | S01-A23 | `cull` `keep` → `pick`, `reject` → `reject`; `look_source`, `reason` carried; an up-to-date v1 export shows as exported, a changed one as changed. |
 | S01-A24 | One hash in two shoots with different edits: the first is current, the second is a pinned `migrate_other` entry labelled with its shoot. |
 | S01-A25 | The v1 index files (and any `-wal`/`-shm`) have the same BLAKE3 before and after migration; `library/tmp/` is empty afterwards. |
@@ -248,6 +258,7 @@ pinned `migrate_other` entry labelled `from shoot <name>`.
 | S01-A35 | `mark_exported` with the current `edit_hash` moves a photo from `left` to `exported` in `export_counts`; a later `commit` moves it to `changed`; `undo` back to the exported document moves it to `exported` again. A document with no preset has a defined `edit_hash` (empty fingerprint). |
 | S01-A36 | A second `migrate_v1` with unchanged v1 indexes copies and opens nothing (`library/tmp/` is never written). A file left in `library/tmp/` by a killed run is deleted at the start of the next. An index modified during its copy is not recorded and is migrated by the next run. |
 | S01-A37 | After migration, a photo flagged `reject` in the library whose v1 `cull` is `''` is reported with `reject = true` by `backup::card_files` (which backup and free-card both read); one flagged `''` in the library with v1 `cull = reject` is not. |
+| S01-A38 | `photo rate <hash> 4`, `photo flag <path> reject` (a `src_path` of a migrated photo) and `edit snapshot <shoot>/<id> --label x` print the envelope with the core result and leave the library as the core calls do; `--shoot <s> edit reset <id>` with a bare v1 id resets the same photo as `edit reset <s>/<id>`; `photo show <hash>` prints `state`; `photo rate <hash> 6` and `edit snapshot <hash> --label` with 81 characters give `E_ARG`; `photo show /no/such.ARW` gives `E_ARG`; an unknown hash gives `E_PHOTO_UNKNOWN`; nothing is written on an error. |
 
 ## 6. Non-goals
 

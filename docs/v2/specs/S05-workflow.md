@@ -29,17 +29,21 @@ function that the CLI and the app call; the UI holds view state only (engineerin
 5. **Reset all** calls `Library::reset` (S01 §3.5). (`S05-A10`)
 6. **Copy** (Cmd+C) stores a copy of the active photo's `EditDoc` in the app clipboard: memory only, not the system
    clipboard, lost on quit. Later edits to the source do not change it. Copy from a photo whose document is newer or
-   unreadable is refused (`E_DOC_NEWER` / `E_DOC_PARSE`); the clipboard is unchanged. (`S05-A17`, `S05-A38`)
+   unreadable is refused (`E_DOC_NEWER` / `E_DOC_PARSE`); the clipboard is unchanged. Copy reads the document through
+   the existing `library_state` / `EditDoc::parse` path, and the UI shows the error that path returns. Paste with nothing
+   copied is a UI state: no core call, help line "Nothing copied yet". (`S05-A16`, `S05-A17`, `S05-A38`)
 7. **Paste** (Cmd+V) pastes the groups last chosen; the first time, the groups marked "yes" in §3.2. Shift+Cmd+V opens
    the picker: one checkbox per group, defaults from §3.2. With no group ticked the Paste button is disabled. The
    choice is the UI setting `paste_groups` (list of group ids), stored in the UI settings object `settings/ui.json`
    that S07 syncs. (`S05-A13`, `S05-A15`)
-8. **Paste function.** `paste(target, source, groups)` (§3.3) replaces, for each chosen group, every field of the group
+8. **Paste function.** `workflow::paste(target, source, groups)` (§3.3) replaces, for each chosen group, every field of the group
    in the target by the source's value; an absent source field makes the target field absent. Fields of other groups
    are untouched. (`S05-A11`, `S05-A12`, `S05-A14`)
 9. **Paste to the active photo** is one `commit`, origin `paste`. **Paste to several selected photos** and **Apply to
    selected** (the active photo's document pasted to the rest of the selection, through the same picker) call
-   `workflow::paste_batch(source, groups, targets)`, which resolves keys, reads the targets and calls `commit_batch`.
+   `workflow::paste_batch(source, groups, targets, progress, cancel)`, which resolves keys, reads the targets and calls
+   `commit_batch`. Paste to several photos passes the clipboard document as `source`; Apply to selected passes the
+   active photo's current document.
    A single photo that cannot be committed returns its error: paste onto a newer document gives `E_DOC_NEWER`; a
    pending file that cannot be hashed gives `E_FILE_UNREADABLE` (S04). (`S05-A18`, `S05-A19`, `S05-A50`, `S05-A56`,
    `S05-A57`)
@@ -59,7 +63,7 @@ function that the CLI and the app call; the UI holds view state only (engineerin
     photo's `rev_edit` rises by 1. A redo tail removed by the batch's commit is not brought back. The pairs of the last
     batch are view state, kept for the session; the app clears them after an undo, so the action cannot be used
     twice. (`S05-A23`, `S05-A53`–`S05-A55`)
-12. **Apply a preset to several photos.** `workflow::apply_preset_batch(preset_id, targets)` first checks that the
+12. **Apply a preset to several photos.** `workflow::apply_preset_batch(preset_id, targets, progress, cancel)` first checks that the
     preset is installed (else `E_PRESET_MISSING`, nothing written to any photo), then sets `preset` to the chosen
     `id@version` and `strength` to 1.0 on each photo, leaves ops untouched, origin `preset`, reason "<preset name> —
     chosen by you", through `commit_batch`. Paste and apply-preset read the targets inside the transaction that
@@ -68,7 +72,8 @@ function that the CLI and the app call; the UI holds view state only (engineerin
     the reason string the core returns; the reason is shown in the help line. On a selection,
     `workflow::auto_batch(targets, progress, cancel)` runs the auto-look per photo outside the transaction (it decodes
     pixels), sets `preset`, `strength` and `normalize`, leaves the photo's ops untouched, and builds each `BatchItem`
-    with its own reason and `expect_cursor` (the cursor when it was computed), then calls `commit_batch`. A cancel
+    with its own reason and `expect_cursor` (the cursor when it was computed), then calls `commit_batch`. A photo that
+    cannot be decoded (S02: `E_DECODE_UNSUPPORTED`, `E_DECODE_CORRUPT`, `E_RENDER_IO`) is `skipped` with that code. A cancel
     before the commit writes nothing. The user sees "Auto applied to N photos. K skipped — show details."
     (`S05-A25`, `S05-A41`, `S05-A51`, `S05-A52`)
 14. **Before / after.** "Before" is `edit::before_doc(&EditDoc) -> EditDoc` (pure): the implicit document (S01 §2.4)
@@ -130,11 +135,11 @@ function that the CLI and the app call; the UI holds view state only (engineerin
 
 | Function | Result |
 |---|---|
-| `paste(target: &EditDoc, source: &EditDoc, groups: &[Group]) -> EditDoc` | pure; no I/O; the result passes `EditDoc::validate` when both inputs do; `groups` empty → `target` unchanged |
+| `workflow::paste(target: &EditDoc, source: &EditDoc, groups: &[Group]) -> EditDoc` | pure; no I/O; the result passes `EditDoc::validate` when both inputs do; `groups` empty → `target` unchanged |
 | `Library::commit_batch(items: &[BatchItem], origin) -> Result<BatchReport, EditError>` | one transaction; 1..5000 items, each hash once; `origin` and each item's `reason` act as in `Library::commit` (S01 §3.5) |
 | `Library::undo_batch(done: &[(Hash, u64)]) -> Result<BatchReport, EditError>` | one transaction; 1..5000 pairs; `changed` = (hash, the `seq` now at the cursor); `unchanged` always empty; `skipped` codes `E_BATCH_STALE`, `E_DOC_NEWER`, `E_DOC_PARSE` |
-| `workflow::paste_batch(source: Hash, groups: &[Group], targets: &[ItemKey])`, `workflow::apply_preset_batch(preset_id: &str, targets: &[ItemKey])`, `workflow::auto_batch(targets: &[ItemKey], progress, cancel)` | each `-> Result<BatchReport, EditError>`; resolve keys, read targets, build items, call `commit_batch`; §2.9, §2.12, §2.13 |
-| `workflow::resolve_keys(&[ItemKey]) -> (Vec<Hash>, Vec<(ItemKey, code)>)` | removes duplicates (keeps the first); hashes pending keys through `Library::ensure_hashed` (S04) before the transaction; the second list holds `E_FILE_UNREADABLE` skips |
+| `workflow::paste_batch(source: &EditDoc, groups: &[Group], targets: &[ItemKey], progress, cancel)`, `workflow::apply_preset_batch(preset_id: &str, targets: &[ItemKey], progress, cancel)`, `workflow::auto_batch(targets: &[ItemKey], progress, cancel)` | each `-> Result<BatchReport, EditError>`; resolve keys, read targets, build items, call `commit_batch`; cancel is checked only until `commit_batch` starts; a cancel before it returns with no photo changed; §2.9, §2.12, §2.13 |
+| `workflow::resolve_keys(&[ItemKey], progress, cancel) -> (Vec<Hash>, Vec<(ItemKey, code)>)` | removes duplicates (keeps the first); hashes pending keys through `Library::ensure_hashed` (S04) before the transaction, reporting one step per pending key hashed; the second list holds `E_FILE_UNREADABLE` skips |
 | `Library::history(hash) -> Result<Vec<HistoryEntry>, EditError>` | newest first |
 | `edit::reset_group(&EditDoc, Group) -> EditDoc`, `edit::before_doc(&EditDoc) -> EditDoc` | pure; the result passes `validate` |
 | `edit::origin_label(origin, label: Option<&str>, preset_name: Option<&str>, device_name: Option<&str>) -> String` | pure; §3.4 |
@@ -153,16 +158,17 @@ function that the CLI and the app call; the UI holds view state only (engineerin
 | | `pinned`, `is_cursor`, `readable` | bool | `readable` false only for `unreadable` | false, false, true |
 | `BatchReport` | `changed` | `Vec<(Hash, u64)>` | hash, the history `seq` the batch wrote; each hash once | empty |
 | | `unchanged` | `Vec<Hash>` | each hash once | empty |
-| | `skipped` | `Vec<(Hash, code)>` | `code` is a stable code (S01 §4 or §4 below) | empty |
+| | `skipped` | `Vec<(ItemKey, code)>` | a hashed photo as `Hash(hex)`; `code` is a stable code (S01 §4 or §4 below) | empty |
+| | `cancelled` | bool | true when the cancel flag stopped the batch before its commit | false |
 | View state | `divider` | f64 | 0..1 | 0.5 |
 | View state | `last_batch` | `Vec<(Hash, u64)>` | session only | empty |
 | App clipboard | `doc` | `Option<EditDoc>` | memory only | `None` |
 | UI setting | `paste_groups` | `Vec<Group>` | any subset of `Group` | the six "yes" groups |
 
-Every hash in `items` appears in exactly one of `changed`, `unchanged`, `skipped`. An unknown hash is `skipped` with
+Every hash in `items`, and every key in the targets of a `workflow` batch, appears in exactly one of `changed`, `unchanged`, `skipped`. An unknown hash is `skipped` with
 `E_PHOTO_UNKNOWN`.
 
-### 3.4 History labels (`edit::origin_label`; `<name>` is `preset_name`, `device_name` or the shoot name in `label`)
+### 3.4 History labels (`edit::origin_label`; `<name>` is `preset_name` or the shoot name in `label`; `<device>` is the device name in `label` for both `sync` and `sync_loser`, else `device_name`)
 
 | Origin | Label | Origin | Label |
 |---|---|---|---|
@@ -180,11 +186,12 @@ Codes are S01 §4 unless marked new or S04. "Help line" is the one-line status a
 
 | Code | When | The user sees | State left |
 |---|---|---|---|
-| `E_CLIPBOARD_EMPTY` (new) | paste with nothing copied | help line "Nothing copied yet" | nothing written |
+| Paste with nothing copied (UI, not a code) | paste with nothing copied | help line "Nothing copied yet" | nothing written; no core call |
 | `E_DOC_NEWER` | commit, undo, redo, reset, restore on, or copy from, a newer photo; in a batch | S01's badge text; copy: help line "This photo's edit cannot be copied."; batch: "K skipped — show details" | document bytes kept; clipboard unchanged; others in the batch committed |
 | `E_DOC_PARSE` | commit, undo, redo, copy on an unreadable photo; `restore` of an `unreadable` entry; in a batch | S01 §4 text; copy: as above; restore: the tooltip of §2.15 | stored bytes untouched until "Reset"; clipboard unchanged; others committed |
 | `E_BATCH_STALE` (new) | `undo_batch`: the photo's cursor is no longer the `seq` the batch wrote; `commit_batch`: cursor differs from `expect_cursor` | "Changed since; not undone." (in "show details") | that photo untouched; others processed |
 | `E_FILE_UNREADABLE` (S04) | a pending file cannot be hashed: in a batch; on a single commit or paste | in a batch "show details"; single: S04's text | batch: item skipped, others committed; single: nothing written |
+| `E_DECODE_UNSUPPORTED`, `E_DECODE_CORRUPT`, `E_RENDER_IO` (S02) | `auto_batch` cannot decode a photo for its auto-look | in "show details" with S02's text | that photo `skipped` with the code; others committed |
 | `E_DOC_INVALID`, `E_DOC_RANGE` | an item of `commit_batch` fails `validate` | S01 §4 text | whole batch fails; nothing written |
 | `E_PRESET_MISSING` | apply preset with a preset that is not installed | S01's text for the ref | nothing written to any photo |
 | `E_ARG` | batch of 0 or over 5,000 items; a hash twice in `commit_batch`; unknown group name (CLI) | "`<name>`: `<why>`." | nothing written |
@@ -212,8 +219,8 @@ Codes are S01 §4 unless marked new or S04. "Help line" is the one-line status a
 | S05-A13 | The first Cmd+V pastes `preset, light, wb, colour, detail, effects`; target `geometry`, `optics`, `normalize.exposure_target_ev` and `normalize.subject_lift` are unchanged; `normalize.auto_wb` takes the source's value (`wb` group). |
 | S05-A14 | Source has no `basic.contrast`, target has 30: `paste(target, source, [light])` removes `basic.contrast` from the target; a source with no `geometry` and groups `[geometry]` removes the target's crop. |
 | S05-A15 | The picker with only `light` ticked, then Cmd+V on another photo pastes `light` only; after the app restarts Cmd+V still pastes `light` only. |
-| S05-A16 | Cmd+V with nothing copied returns `E_CLIPBOARD_EMPTY`, shows "Nothing copied yet" and writes nothing. |
-| S05-A17 | Copy a photo, then set its `basic.contrast` to 50: pasting gives the target the contrast the source had at copy time. |
+| S05-A16 | Cmd+V with nothing copied makes no core call, shows "Nothing copied yet" and writes nothing. |
+| S05-A17 | Copy a photo, then set its `basic.contrast` to 50: pasting gives the target the contrast the source had at copy time. Copy, edit the source, then paste to 2 selected photos: both get the copy-time value. |
 | S05-A18 | Paste onto the active photo adds one entry with origin `paste`; pasting a document equal to its own adds none. |
 | S05-A19 | `commit_batch` of 3 photos, one already equal: `changed` has 2 `(hash, seq)` pairs, `unchanged` 1, `skipped` none, origin `paste`; `rev_edit` rose by 1 on the 2 changed only. |
 | S05-A20 | A batch of 5 photos where one holds `{"v":3,"ops":[{"future":{}}]}` and one holds `not json`: 3 changed, `skipped` has `E_DOC_NEWER` and `E_DOC_PARSE` for those two, their stored bytes are unchanged, the user sees "Pasted to 3 photos. 2 skipped — show details." |
@@ -246,7 +253,7 @@ Codes are S01 §4 unless marked new or S04. "Help line" is the one-line status a
 | S05-A47 | `commit_batch` with the same hash in two items returns `E_ARG`, no photo changes; `resolve_keys` of `[Hash(a), Pending(p), Hash(a)]` returns `a` once. |
 | S05-A48 | `commit_batch` of 3 items where the second has `basic.contrast` 150 returns `E_DOC_RANGE`, no photo changes. |
 | S05-A49 | `commit_batch` of 3 items, the second with `expect_cursor` Some(5) while that photo's cursor is 6: it is `skipped` with `E_BATCH_STALE`, the other two are changed; `expect_cursor` None skips no check. |
-| S05-A50 | `paste_batch(a, [light], [b, c, d])`: each target equals `paste(target, a's document, [light])`, origin `paste`; with `a` also in the targets, `a` is `unchanged`. |
+| S05-A50 | `paste_batch(a's document, [light], [b, c, d])`: each target equals `paste(target, a's document, [light])`, origin `paste`; with `a` also in the targets, `a` is `unchanged`. |
 | S05-A51 | `auto_batch` on 3 photos with ops set: each has `preset`, `strength`, `normalize` from the auto-look, its ops unchanged, origin `auto`, its own reason; a photo edited by another commit while the others are computed is `skipped` with `E_BATCH_STALE`. |
 | S05-A52 | `auto_batch` cancelled before the commit returns with no photo changed. |
 | S05-A53 | After a batch to 3 photos, `undo_batch` returns `changed` as (hash, seq now at the cursor) for 3 photos, `unchanged` empty, and `rev_edit` of each rose by 1; the app's last-batch list is then empty. |
