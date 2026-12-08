@@ -379,9 +379,11 @@ history drops the redo steps after a new edit and the oldest beyond 200; new pho
 
 ## Notes for the next session
 
+- 2026-12-08: Phase 1 exited by the planning session under the no-sign-off rule (all gates pass; committed b797092..fdd33c6). Its owner checks (real window, slider latency, preview vs export, K3 scan, K4/K5, K6 crops) are owner tasks 5–11 and do not block Phase 2. Missed target: first image within 110 ms (entry 34).
+
 - S01–S12 accepted (2026-12-08). Consistency pass done in 3 rounds (see the Sheets table); S11 maps all 565 case ids. Phase 0 stops here at SAFE POINT: the owner tasks below (appetite, blueprint Unknowns) are open.
 
-exited_phase: 0
+exited_phase: 1
 
 (Read by S11's `cases` check; the planning session raises it at each phase exit.)
 

@@ -384,4 +384,8 @@ Filled in at the end.
 ## Where things stand
 
 - 2026-12-08: Phase 0 done: all 12 spec sheets accepted and cross-checked (three rounds), committed on
-  `main` (not pushed). Phase 1 (remaining spikes, first working slice) starting.
+  `main` (not pushed).
+- 2026-12-08: Phase 1 done: a first working app (add a folder, open a photo, drag Exposure, export a JPEG),
+  the GPU preview engine (slider step about 10 ms in the engine; target 50 ms), and the upscale and QR tests.
+  Committed on `main` (not pushed). Not met: the first picture after opening a photo takes 0.4–0.5 s (target 0.11 s).
+  Your checks are in Part C. Phase 2 (new editing tools, undo history, JPEG/PNG/TIFF input) starting.
