@@ -26,6 +26,52 @@ logged below. **This rule covers only the run started 2026-12-07; a later run mu
 Every reviewer finding was applied; "not re-reviewed" means the text written in the last fix-up round has not had
 its own reviewer pass. Sheets are over the 250-line target where reviewer fixes needed the room.
 
+## Phase 1 build (2026-12-08, run stopped at SAFE POINT; nothing committed)
+
+| Cluster | Worker | Rounds | Result |
+|---|---|---|---|
+| v1 hashes, fixtures, `failpoint` | orchestrator | — | `tests/golden/v1-hashes.json` recorded before any core change; golden 4/4 incl. `s02_a2_v1_hashes_exact` |
+| S: spikes K3, K6, baseline | sonnet | 2 (reviewer 9 items) | numbers in `docs/spikes.md`; K4, K5 are owner tasks |
+| A: pipeline split + preview engine (S02/S03) | opus | 2 (reviewer 12 items) | GPU + CPU engine, latest-wins lanes, parity ≤ 2/255; engine latency beside K1 in `docs/spikes.md` |
+| B1: edit document (S01 subset) | sonnet | 2 (reviewer 7 items) | `edit.rs`, 14 tests |
+| B2: library + export (S04/S08 subset) | sonnet | 2 (reviewer 1 blocker + 9) | 25 library, 19 export, 4 failpoint tests |
+| C: test mechanisms (S11) | sonnet | 2 (reviewer 6 items) | kill/rerun, skip log, invisible check, `cases` check, `tools/ab-compare.sh` |
+| D: Tauri shell, commands, bindings (S09) | sonnet | 2 (reviewer 9 items) | 23 commands, 33 tests (+1 ignored writer), `bindings_are_current` |
+| E: UI slice (S10 Library/Edit subset) | sonnet | 2 (reviewer 15 items) | 21 component tests incl. S03-A11/A15/A26 |
+
+Round-2 fixes of every cluster were checked by their tests, not by a second full review. B2's no-clobber fix had a
+focused re-review; it found one more blocker (export over a file that appears late on exFAT), fixed by the
+orchestrator with a test that fails on the old code (entry 31). Gates run at the safe
+point with no worker editing (`CARGO_TARGET_DIR` on ExtSSD, `RAWFLOW_SAMPLES` set): `cargo fmt
+--all --check`; clippy default, `--no-default-features` and `-p rawflow-core --features failpoints,ts` (`-D warnings`,
+no-panic lints on every new v2 module); `cargo test` (workspace) and `cargo test -p rawflow-core
+--no-default-features`; `fp_preview`/`fp_export`/`fp_mechanisms` with `--features failpoints -- --test-threads=1`;
+`cases -- --ignored` (Phase 1 dry run); `presets validate presets`; in `app/`: typecheck, lint, test, bindings:check;
+`design/check_contrast.py`. All pass. One test fixed by the orchestrator at the gate: `preview::gpu::tests::f16_rounding`
+asserted a non-tie as a tie (the code was right); and `s09_a34_thin_slice_sample_arw`'s job wait went from 60 s to
+300 s (a debug 24 MP decode and export takes about 30 s alone and over 60 s under the parallel workspace run). Run with
+`RAWFLOW_NO_SKIP=1`: no test skipped (GPU, samples, rclone all present). `npm run build` bundles the frontend.
+
+Phase 1 exit as far as an agent can take it: the slice runs through the command layer on a real ARW
+(`s09_a34_thin_slice_sample_arw`) and through component tests; the real window, the in-app slider latency and every
+visual judgement are owner tasks 5–7 below. Missed and logged: open → first image ≤ 110 ms (entry 34).
+
+## New dependencies in Phase 1 (licence read, why, what it replaces)
+
+Rust (`app/src-tauri` only; the core and CLI gain none):
+- `tauri` 2.13.0, `tauri-build` 2.8.0 — Apache-2.0 OR MIT (read in the crate files) — the desktop shell (S09); replace nothing.
+- `tauri-plugin-dialog` 2.9.0 — Apache-2.0 OR MIT (read by the orchestrator in the crate's `Cargo.toml` and licence files) — native folder picker; replaces nothing. It pulls in `tauri-plugin-fs` 2.8.0 (Apache-2.0 OR MIT, read the same way); the fs plugin is not registered and no fs capability is granted.
+- `ts-rs` 12.0.1 (already a core dependency behind the `ts` feature) gains the `serde-json-impl` feature for the generated bindings.
+
+npm (`app/`, all `devDependencies`, licences from `npm view`, not from the source repositories):
+vite 8.4.2 MIT; @vitejs/plugin-react 6.3.1 MIT; typescript 6.0.3 Apache-2.0 (7.x is outside typescript-eslint's peer
+range); react 19.3.1 MIT; react-dom 19.3.1 MIT; @types/react 19.3.3 MIT; @types/react-dom 19.3.0 MIT; tailwindcss 4.3.5
+MIT; @tailwindcss/vite 4.3.5 MIT; vitest 5.1.2 MIT; jsdom 31.0.1 MIT; @testing-library/react 16.3.3 MIT;
+@testing-library/jest-dom 8.0.0 MIT; @testing-library/dom 10.4.2 MIT; eslint 10.16.0 MIT; typescript-eslint 8.75.0 MIT;
+eslint-plugin-react-hooks 7.1.1 MIT; @tauri-apps/api 2.13.0 Apache-2.0 OR MIT; @tauri-apps/plugin-dialog 2.9.0 MIT OR
+Apache-2.0; @tauri-apps/cli 2.13.0 Apache-2.0 OR MIT. All fit GPL-3.0-or-later. Spikes (`spikes/`, not shipped): see
+`docs/spikes.md` K3/K6 for qrcode, rqrr, flate2, base64, crc32fast, ort.
+
 ## Decided by default — owner may overturn
 
 Each entry: the situation, what was chosen, the other options, and what it changes for the user.
@@ -205,6 +251,62 @@ Each entry: the situation, what was chosen, the other options, and what it chang
 - Other options: a bounded ancestry list of the last 16 versions, as CouchDB does (no new columns, but a device more than 16 uploads behind gets a false conflict).
 - For the user: no spurious "From <device>" entries in History; every library action can be scripted.
 
+**30. Phase 1 draws new-style edits through the v1 pipeline (Phase 1 run, 2026-12-08)**
+- Situation: the slice needs a live preview and an export now, but the new pixel stages (S02's lens, white-balance presets, new ops) are Phase 2 work.
+- Chosen: a v2 edit document is converted to v1 settings (`edit::to_v1`) before drawing. New ops are read and stored but not drawn yet. A white-balance preset decodes "as shot". The preview has no lens correction, its grain pattern uses seed 0, and its "before" view is ignored.
+- Other options: build the new stages now (doubles Phase 1); block the slice until Phase 2.
+- For the user: in Phase 1 only Exposure (and the v1 look settings) change the picture; every other new control does nothing on screen yet.
+
+**31. Phase 1 export is the smallest safe version (Phase 1 run)**
+- Situation: S08 describes a full export system (formats, resize, naming, metadata, locks); the slice needs one JPEG.
+- Chosen: JPEG only, from RAW files only (camera JPEGs are skipped with "format unsupported"), quality fixed at 90, one photo at a time. Files are written to a temporary name first and moved into place only when complete; an existing file is never overwritten, and a second run with nothing changed writes nothing. No "would overwrite" or "export busy" errors and no lock yet. The folder is flushed to disk after the move, but not with macOS's stronger flush (`F_FULLFSYNC`).
+- Other options: build all of S08 now (Phase 2 per the plan).
+- Also chosen (after a focused re-review found a blocker): on drives without hard links (exFAT SD cards, FAT, some network shares) the export first claims the name with an exclusive create and then moves the file over its own placeholder, so a file that appears at the last moment is kept and the photo gets the next name. One small window remains: when re-exporting over rawflow's own earlier file, a save the user makes to that file in the same instant can be lost (closing it needs a system call that is not in the standard library). New test hooks `export.before_link` and `export.no_hard_link` (add to S11 §3.4).
+- For the user: export makes a correct full-size JPEG and never damages an existing file, but has no options yet.
+
+**32. Library pieces left for later (Phase 1 run)**
+- Situation: S01/S04 include v1 import, a library lock, undo/redo, removing a folder, settings tables and a thumbnail size cap.
+- Chosen: none of these are in Phase 1. The export folder is chosen in a dialog each time. No single-instance guard and no log file in the app yet. The thumbnail of an edited photo still shows the unedited image.
+- Other options: build them now (each belongs to a later phase in S11).
+- For the user: opening the app twice on one library is not prevented yet; edited thumbnails look unedited until Phase 2/4.
+
+**33. Test fixture preset (Phase 1 run)**
+- Situation: the parity tests need a preset with both grain and split tone; no bundled preset has both.
+- Chosen: a test-only preset `crates/core/tests/fixtures/preset-grain-split.json`, not shipped.
+- Other options: add grain to a bundled preset (changes a look the owner approved).
+- For the user: none.
+
+**34. First image after opening a photo is slower than S03 asks (Phase 1 run)**
+- Situation: S03 §2.22 wants the camera's built-in preview on screen within 110 ms of opening. The review asked that the built-in preview belong to the open photo's session, and a session exists only after the full RAW decode (about 330–510 ms on the owner's Mac).
+- Chosen: keep it tied to the session (no wrong-photo flash) and accept the slower first image in Phase 1. Fix in Phase 2: `open` hands out the session at once and decodes in the background.
+- Other options: show the built-in preview by file path before the session exists (fast, but a quick photo switch could briefly show the wrong photo).
+- For the user: after clicking a photo, about half a second passes before anything shows.
+
+**35. Spec wording the run settled (Phase 1 run; for the planning session to fold into the sheets)**
+- Colour lookup tables are read with tetrahedral interpolation, not trilinear (S02/S03): it matches v1's bytes.
+- An edit's preset version may use `0-9 A-Z a-z . + _ -`. A rotation other than 0/90/180/270 is "document invalid". The migrate-row error has a plain display text.
+- A new test hook name `preview.lane_free` is used by the preview tests; add it to S11 §3.4.
+- K3: a preset QR code does not fit the 842-byte figure in the blueprint (lines 446 and 601), so "capacity is not the limit" is wrong; S06 should round curve values. Numbers in `docs/spikes.md`.
+- K6: there is no official ONNX release; the available conversions take fixed 128 px input, so S12's 256 px tiles are not possible as written; the "Faithful" role has no model; licences still need reading at the source.
+
+**36. App security settings and the trust in paths from the window (Phase 1 run)**
+- Situation: S09 §3.8's content-security rule has no source for Tauri's message channel, so big preview frames would silently take a slow fallback route. Separately, the window passes file paths (folder to add, photo to open, export folder) that are not tied to a dialog result.
+- Chosen: the rule now also allows `connect-src ipc: http://ipc.localhost` and `http://asset.localhost` for images (S09 §3.8 needs the same amendment). Paths from the window are trusted as S09 says; the core still refuses to export over an original or outside the chosen folder.
+- Other options: keep the strict rule (slow previews); add a core rule that the export folder cannot be a photo's own folder or the app's data folder.
+- For the user: previews use the fast route; only code inside the app's own bundle can ask for other folders.
+
+**37. The Phase 1 app is a reduced version of the approved wireframe (Phase 1 run)**
+- Situation: the wireframe shows the full Library and Edit views; the slice needs only add folder, grid, one slider, canvas and export.
+- Chosen: Library has the grid, the add-folder step, progress and an export action; Edit has the canvas, the filmstrip, a working Exposure slider (−3 to +3 EV in 0.05 steps) and Export…. Contrast, Highlights and Shadows show as disabled sliders. No folders panel, filter chips, presets panel, histogram or tool strip yet. The full-quality picture is drawn when the slider is released, not after 150 ms of stillness. Scan progress says "n of total" without a failed count.
+- Other options: build the full views now (Phases 3–4 per S11).
+- For the user: the first app only shows the core path; most buttons in the wireframe are not there yet.
+
+**38. App behaviour choices in the shell (Phase 1 run)**
+- Situation: a few S09 behaviours needed a Phase 1 answer.
+- Chosen: if the library cannot be opened at start, the app prints the error and quits with no window (no start screen yet). The "library changed" signal is sent after every add-folder, rating and flag, even if nothing changed (the core does not yet say whether it wrote). Quitting during an export does not wait for it; the half-written temporary file is cleaned up on the next start.
+- Other options: a start screen with the error (S10 §2.7.1, Phase 2); a core "did it write" flag.
+- For the user: a broken library shows nothing when the app is double-clicked; the grid may refresh a little more often than needed.
+
 Already accepted by the owner (2026-12-07): presets keep their exposure target and auto-white-balance setting;
 history drops the redo steps after a new edit and the oldest beyond 200; new photos start with the "True Natural" look.
 
@@ -241,6 +343,20 @@ history drops the redo steps after a new edit and the oldest beyond 200; new pho
 2. Judge wireframes, preset batches and the contact sheet for each new tool when they are collected (later phases).
 3. Create the Google and Microsoft sign-in apps before sync is built (Phase 6).
 4. Sign and notarise the final app with your Developer ID (Phase 7).
+5. Phase 1 slice in the real window (no agent has launched the window; this command is untested): `cd app && npm install && npx tauri dev`, add a folder of copies from
+   `/Volumes/ExtSSD/rawflow-samples`, open a photo, drag Exposure, release, Export… one JPEG. Judge how it looks against
+   `design/wireframes/v2-edit-library.html` (the layout is reduced: no folders panel, filter chips, presets panel,
+   histogram or tool strip yet).
+6. In-app latency: open the app with `?perf` (dev builds show it anyway), drag Exposure for a few seconds and copy the
+   help-line "Slider → screen p50 / p95" into `docs/spikes.md` under "Phase 1: the real preview engine". Also say
+   whether big frames arrive fast (the fast IPC route is unconfirmed until a window runs; STATE entry 36).
+7. S03-A28 and the preview-vs-export check: compare the Edit view at rest with the exported JPEG of the same photo by eye.
+8. K3 QR scan: scan the images in `/Volumes/ExtSSD/rawflow-spikes/k3/` with your phone (`docs/spikes.md` K3).
+9. K4 and K5 setup as written in `docs/spikes.md` (agents never use your rclone remotes).
+10. K6: judge the crops `/Volumes/ExtSSD/rawflow-spikes/k6/*-crop.jpg`, and read the model licences at their source.
+11. CI (owner-only push): add a step `cargo test -p rawflow-core --features failpoints --test fp_preview --test fp_export
+    --test fp_mechanisms -- --test-threads=1`, and the app gates `cd app && npm ci && npm run typecheck && npm run lint
+    && npm test && npm run bindings:check`.
 
 ## Known gaps
 
@@ -253,6 +369,12 @@ history drops the redo steps after a new edit and the oldest beyond 200; new pho
   and `{date}` rules (S08-A7, A13, A15, A36, Phase 2) depend on it; S04 calls it when a file is hashed from Phase 4.
 - Which sRGB profile file is bundled (its licence must be read first), the rclone version to bundle, and whether a
   real-window test driver exists for Tauri 2 on macOS are open until their phase.
+- Phase 1 slice gaps (decided entries 30–36): no embedded first image within 110 ms; the scan progress shows no
+  failed count (`JobProgress` has no `failed` field); no tile spinner, no idle full-quality render (only on release),
+  no re-open after `E_PREVIEW_SESSION`, no virtual grid (every tile asks for its thumbnail at once).
+- No end-to-end driver for the real Tauri window (S09 Q12, S11 `app/e2e/`): the thin slice is tested through the
+  command layer (`s09_a34_thin_slice_sample_arw`, gated on `RAWFLOW_SAMPLES`) and through jsdom component tests,
+  not through the webview. The owner runs it (task 5).
 - Whether a build using macOS's private transparency feature passes notarisation is unverified (only matters for entry 9's other option).
 
 ## Notes for the next session

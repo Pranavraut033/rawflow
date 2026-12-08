@@ -235,7 +235,7 @@ K2 (`docs/spikes.md`, 1600×1067 RGBA8 buffer, 6.8 MB, 100 frames): raw IPC resp
 
 | Item | Rule |
 |---|---|
-| Content; CSP | only the bundled UI; `default-src 'self'; img-src 'self' asset: blob: data:; style-src 'self' 'unsafe-inline'` |
+| Content; CSP | only the bundled UI; `default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' asset: http://asset.localhost blob: data:; style-src 'self' 'unsafe-inline'` (the `connect-src` entry is what lets large preview frames use Tauri's fast message channel; Phase 1) |
 | Capabilities | no file-system, shell or HTTP permission for the UI; the dialog plugin; the opener plugin with an `http`/`https` scope only, and no other opener permission |
 | Asset protocol | scoped to `<cache_dir>/thumbs/` only |
 | Read paths | `library_add_folder`, `preview_open`, `share_import_path` take any path the user chose in the dialog plugin |

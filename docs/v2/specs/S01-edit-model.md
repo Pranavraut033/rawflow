@@ -67,7 +67,7 @@ add to it without reworking it. Pixel maths is S02; folder scanning and filters 
 | Field | Type | Range | Default (absent) | No-effect value |
 |---|---|---|---|---|
 | `v` | integer | 2 (required) | — | — |
-| `preset` | string `id@version`; `id` = `[a-z0-9-]+`; ≤ 80 bytes | — | no preset | absent |
+| `preset` | string `id@version`; `id` = `[a-z0-9-]+`, `version` = `[0-9A-Za-z.+_-]+`; ≤ 80 bytes | — | no preset | absent |
 | `strength` | f64 | 0..1.5 | 1.0 | 0 (no preset effect) |
 | `normalize.exposure_target_ev` | f64 | −2..2 | 0 | 0 |
 | `normalize.auto_wb` | `off` \| `assist` \| `full` | — | the preset's; `assist` with no preset | `off` |

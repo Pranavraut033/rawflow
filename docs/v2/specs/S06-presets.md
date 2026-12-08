@@ -45,7 +45,7 @@ safe to open (data, never code), must show who made it before anything is instal
    schema-2 rewrite have the same fingerprint, so photos do not show "changed". (`S06-A54`)
 7. **Save as preset** (`preset::from_edit`) flattens the active photo into a new preset: amount fields `preset × strength + photo`
    (S01 §3.3) for the chosen groups, each result clamped to its S01 range; shape fields by S01 §3.3's selectors; when the blended
-   preset curve and the photo's curve are both not identity, the new curve is their composition sampled at 16 points `x = i/15`;
+   preset curve and the photo's curve are both not identity, the new curve is their composition sampled at 16 points `x = i/15`; every stored curve coordinate is rounded to 4 decimals (K3: unrounded f64 curve values push the worst-case code past what survives a 640 px social image);
    a LUT of the source preset is copied with strength `lut.strength × photo strength`, clamped to 1.5. Groups offered (S05):
    `light` (`basic.exposure_ev`, `contrast`, `skew`, `highlights`, `shadows`, `whites`, `blacks`, all of `curve`), `colour`
    (`basic.saturation`, `vibrance`, `hsl`, `split_tone`, `monochrome`), `detail`, `effects`, and `preset` (include the look of the

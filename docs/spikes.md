@@ -192,6 +192,28 @@ Apache-2.0 OR MIT. All fit GPL-3.0-or-later. This closes the "Assumed" row for `
 `device.poll(PollType::wait_indefinitely())`; `get_current_texture()` returns an enum; presenting is
 `queue.present(frame)`; on macOS `create_surface` must run on the main thread.
 
+### Phase 1: the real preview engine, beside K1 (2026-12-08)
+
+Engine only (`rawflow_core::preview::Engine`, the full v1 chain through `to_v1`, S03 drag mode off), release build,
+Apple M1 Pro (Metal), `DSC02341.ARW`, view Fit 1600×1067, 50 Exposure steps, no app window. `Frame.ms` is the
+engine's time from entering `render` to the RGBA bytes being ready. Two runs are kept as measured; the second is
+after the review fixes (texture caching, per-session embedded preview).
+
+| run | backend | Frame.ms p50 | p95 | open → embedded preview | open → first real frame |
+|---|---|---|---|---|---|
+| 1 | GPU | 8.61 | 10.94 | 208.2 ms | 536.0 ms |
+| 1 | CPU | 37.55 | 58.49 | 20.5 ms | 446.4 ms |
+| 2 | GPU | 9.32 | 10.48 | 528.1 ms | 558.4 ms |
+| 2 | CPU | 29.12 | 45.50 | 368.3 ms | 394.3 ms |
+
+- Slider step target p95 ≤ 50 ms (goal ≤ 16 ms): GPU meets both; CPU meets the target in run 2 (45.50) but not in
+  run 1 (58.49), and misses the goal.
+- S11 row 3, open → first image ≤ 110 ms: **missed** for the embedded preview (368–528 ms in run 2), because the
+  session id, and with it the embedded preview, arrives only after the full RAW decode (STATE.md entry 34). The app
+  shows the base thumbnail at once on a hashed photo (S03-A26), which is not timed here.
+- **In-app slider → screen latency is not measured yet.** The app has a readout (help line, with `?perf` in the URL
+  or in a dev build: "Slider → screen p50 / p95"); it needs the real window, so it is an owner task (STATE.md).
+
 ## v2 Phase 0 — K2: getting the preview on screen in Tauri 2 (2026-12-07)
 
 Code: `spikes/k2/` (own crate; static HTML, no npm). Raw results: `spikes/out/k2.json`. Tauri 2.13.0, wry 0.58.2,
@@ -243,3 +265,146 @@ cargo run --release --manifest-path spikes/k2/Cargo.toml -- buffer
 ```
 
 With real photos: set `RAWFLOW_SAMPLES=<folder of ARW files>` before the K1 command.
+
+## v2 Phase 1 — v1 cull/auto-look baseline (2026-12-08)
+
+Frozen v1 binary `/Volumes/ExtSSD/rawflow-v1-bin/rawflow` (not rebuilt), the 124 ARW of `/Volumes/ExtSSD/rawflow-samples-sep`
+(S11 §7 item 3). Source folder before and after: 124 ARW, 127 files, 3,028,044 KB, same sizes and mtimes (read-only held).
+
+Commands (all from the repo root; `D` = `RAWFLOW_DATA_DIR=/Volumes/ExtSSD/rawflow-spikes/baseline/data RAWFLOW_CACHE_DIR=/Volumes/ExtSSD/rawflow-spikes/baseline/cache`):
+
+```bash
+ln -s "$HOME/Library/Application Support/rawflow/models" /Volumes/ExtSSD/rawflow-spikes/baseline/data/models   # CLIP visible to the redirected data dir
+D /Volumes/ExtSSD/rawflow-v1-bin/rawflow --shoot baseline import /Volumes/ExtSSD/rawflow-samples-sep
+D /Volumes/ExtSSD/rawflow-v1-bin/rawflow --json --shoot baseline cull suggest
+D /Volumes/ExtSSD/rawflow-v1-bin/rawflow --shoot baseline look auto
+python3 spikes/baseline_compare.py        # the gate: prints the counts, exit 1 if either is below baseline - 1, exit 2 if an owner file changed
+```
+
+The script has the baseline (cull 48, look 107) hard-coded, reads the v1 looks from `spikes/baseline/v1-looks.json` (ids and preset ids only; created only when absent and the binary is the frozen v1 one), and verifies the owner files by SHA-256 (exit 2 on mismatch):
+`cull-review-result.json` `9763d8e03d5e5342a3929271493f08492554dc9d511d34ca83a9a95f0579175b`, `tweak-review-result.json` `a2268cf4a89b337401b67c5684e792965f5317aeb6ac5f83ff0dceae8e9e7fca`, `tweak2-review-result.json` `ff6bf96ca5708435f5a00977160dda8c3df94c7414282f0ac1c841bcee7bf28a`. Re-run with the v1 binary after the change: PASS (48 / 107).
+
+| Step | Wall time | Notes |
+|---|---|---|
+| import | 90.99 s | 124 imported, 3,100,537,856 bytes copied into the cache; max RSS 14.5 MB |
+| `cull suggest` | 24.9 s | 124 measured; tags: ok 90, best_of_burst 10, blurry 16, eyes_closed 4, softer 4; max RSS 1.69 GB |
+| `look auto` | 30.1 s | **ran with CLIP** (`scene_detection: true`); looks: vivid-landscape 51, muted-slide 35, warm-negative-400 24, true-natural 14 |
+
+**Metric.** Owner files hold no preset names. Format: `cull-review-result.json` has `rejected` (list of ids; 94 of the shoot's 259), `reasons`;
+`tweak-review-result.json` and `tweak2-review-result.json` have only `total`, `accepted` and `reasons` (id → reason tags).
+- *Cull:* owner reject = id in `cull-review-result.json` `rejected`; every other photo = owner pick. v1 suggests reject = `suggestion.tag` in {`blurry`, `eyes_closed`, `softer`}. A photo agrees when both say reject or both say not.
+- *Look-stability proxy (not the owner's look choice):* **the owner's actual look choice is not measurable from these files** (no preset names, no per-photo ✓/✗). The proxy: flagged = id has an entry in `tweak2-review-result.json` `reasons` (latest round); the v1 look per photo (`preset` id@version) is stored in `spikes/baseline/v1-looks.json`. A photo agrees when (flagged) == (its look differs from the stored v1 look). By construction the v1 build agrees on exactly the photos not flagged in tweak2 (124 − 17 = 107); a later build loses a point for changing a look the owner did not flag and gains one for changing a flagged look. It measures stability of looks the owner did not complain about, nothing more.
+- Gate: later runs fail when either agreement count drops by more than 1 below the numbers below.
+
+**Result (v1):** photos compared **124**; **cull agreement 48** (both reject 21, v1-only 3, owner-only 73; owner rejects 94, v1 suggests 24); **look-stability proxy 107** (17 flagged in tweak2, 45 in round 1, none outside the folder).
+Caveats: the review files' `total`/`accepted`/`reasons` do not reconcile (tweak2: 123 − 108 = 15 but 17 ids have reasons; round 1: 201 − 163 = 38 but 45), so "flagged" = has reasons; tweak2 total is 123, not 124. Cull agreement is low because v1 `cull suggest` only suggests blur, bursts and closed eyes while the owner rejected on exposure, colour and framing too.
+
+## v2 Phase 1 — K3 remaining: share-code size and QR scan (2026-12-08)
+
+Code: `spikes/src/bin/k3.rs`; run: `cargo run --release --manifest-path spikes/Cargo.toml --bin k3 -- presets /Volumes/ExtSSD/rawflow-spikes/k3`. Images and `*.code.txt` are in `/Volumes/ExtSSD/rawflow-spikes/k3/` (not in the repo).
+
+**(a) Payload.** Each of the 19 `presets/*.json` is migrated to schema 2 by S06 §3.2 (`adjust` → `look.ops` `basic`/`detail`/`effects`, `grain` → `effects.grain.amount`, `derived_from` → `{id:"",version:"",name,authors:[]}` with its licence, source and changes lines appended to `attribution.notes`, no `category`, so default `utility`), canonical minified (S06 §3.1 order, defaults omitted, every number printed as an f64), then `RF1.` + base64url(raw deflate level 9 + CRC-32 big endian). Each code was decoded back and compared. Three forms: *verbose* (as stored), *S06 as written* (`verified` false, no `verified_by`; notes and `trademark_note` kept), *dropped* (also no `notes`, `trademark_note`). Key order inside `derived_from` entries follows the master list (id, name, version), not S06's (id, version, name): same length, deflate size may differ by a few bytes. LUT presets are file-only in S06; measured anyway.
+
+| Preset | File B | Verbose code chars | S06: JSON B / deflate+CRC B / code chars | Dropped: JSON B / deflate+CRC B / code chars | ≤ 2,331 |
+|---|---|---|---|---|---|
+| clean-bright | 919 | 636 | 712 / 452 / 607 | 452 / 288 / 388 | yes |
+| cool-negative | 912 | 571 | 632 / 402 / 540 | 461 / 292 / 394 | yes |
+| faded-retro | 916 | 595 | 666 / 418 / 562 | 495 / 311 / 419 | yes |
+| film-grain-mono (LUT) | 1685 | 968 | 1141 / 638 / 855 | 847 / 497 / 667 | yes |
+| film-soft-negative (LUT) | 1684 | 952 | 1140 / 627 / 840 | 846 / 484 / 650 | yes |
+| film-vivid-slide (LUT) | 1680 | 952 | 1131 / 626 / 839 | 837 / 483 / 648 | yes |
+| golden-hour-boost | 899 | 563 | 614 / 395 / 531 | 443 / 287 / 387 | yes |
+| mono-classic | 851 | 555 | 616 / 394 / 530 | 445 / 284 / 383 | yes |
+| mono-hicon-street | 878 | 592 | 653 / 421 / 566 | 482 / 311 / 419 | yes |
+| moody-dark | 978 | 612 | 684 / 433 / 582 | 513 / 321 / 432 | yes |
+| muted-slide | 1011 | 636 | 712 / 450 / 604 | 454 / 287 / 387 | yes |
+| neon-coast | 1085 | 635 | 738 / 452 / 607 | 567 / 339 / 456 | yes |
+| night-city | 915 | 591 | 659 / 415 / 558 | 488 / 304 / 410 | yes |
+| street-mono-landscape (LUT) | 1406 | 740 | 951 / 496 / 666 | 829 / 441 / 592 | yes |
+| street-mono-standard (LUT) | 1401 | 740 | 946 / 495 / 664 | 824 / 439 / 590 | yes |
+| teal-amber | 1098 | 626 | 737 / 443 / 595 | 566 / 334 / 450 | yes |
+| true-natural | 768 | 510 | 539 / 354 / 476 | 368 / 244 / 330 | yes |
+| vivid-landscape | 935 | 568 | 636 / 401 / 539 | 465 / 291 / 392 | yes |
+| warm-negative-400 | 1112 | 683 | 789 / 489 / 656 | 550 / 337 / 454 | yes |
+| synthetic LEAN-v2, curves 2 decimals | – | 1650 | 2630 / 1191 / 1592 | 2245 / 970 / 1298 | yes |
+| synthetic LEAN-v2, curves 3 decimals | – | 1715 | 2729 / 1239 / 1656 | 2344 / 1020 / 1364 | yes |
+| synthetic WORST-v2, curves 4 decimals | – | 2055 | 3475 / 1493 / 1995 | 3090 / 1290 / 1724 | yes |
+| synthetic WORST-v2, full-precision f64 | – | 2720 | 4695 / 1990 / 2658 | 4310 / 1780 / 2378 | **NO** (both forms) |
+
+All 19 real presets are within the limit (longest real shareable: warm-negative-400, 656 characters S06 form). The worst-case v2 preset (all `basic` sliders, 8 hues × h/s/l, split tone, monochrome, four 16-point curves, detail, effects, 8 tags, 280-character description, two authors with four links each, two parents with authors, 300-character notes) is **my construction** and larger than the blueprint's 842-byte figure: 1,290 deflate bytes / 1,724 characters without notes. Curves at 4 decimals; the full-precision f64 variant (curve values like 0.06666666666666667) is an upper-bound stress, not what a UI writes, and exceeds 2,331 (2,378). The "LEAN" rows keep the same numbers with short strings; (no `links`, no description or tags, no lineage authors) even with 2-decimal curves they are 970 bytes, so I could not reproduce the blueprint's 842 without removing numeric content. Reading: precision of curve values is the main risk; S06 should round curve points to ≤ 4 (better 3) decimals before sharing.
+
+**(b) QR images** (byte mode, EC level M, smallest version; PNG 1080 px square, module = floor(1080/(modules+8)); phone = that PNG centred in a 1170×2532 white canvas; social = JPEG quality 70 at 1080 px, and Lanczos3-resized to 640 px then JPEG 70). `rqrr` decode, machine check only; PNG/phone are decoded from the in-memory raster that was written, JPEGs from the decoded file bytes.
+
+| Code (chars, QR version) | qr.png | phone.png | social 1080 | social 640 |
+|---|---|---|---|---|
+| `c850`: film-grain-mono S06 form, 855 chars (LUT preset, size test only), v23 | decodes | decodes | decodes | decodes |
+| `longest`: warm-negative-400 S06 form, 656 chars, v20 | decodes | decodes | decodes | decodes |
+| `lean`: LEAN-v2 curves 2 dec, dropped, 1,298 chars (970 B), v30 | decodes | decodes | decodes | **no grid found** |
+| `worst`: WORST-v2 4 dec, dropped, 1,724 chars (1,290 B), v35 | decodes | decodes | decodes | **grid found, no decode** |
+
+"About 850 bytes" was read as a code of about 850 characters (`c850`); the blueprint's 842-byte deflate size is not reachable by my payloads (see above), so `lean` (970 B deflate) is the nearest deflate-size test. A 640 px-wide share of a 137+ module code fails on a machine decoder (3.5–4 px per module after resize). No phone camera was used.
+
+**Licences** (read with `curl` at each repository, 2026-12-08): `qrcode` 0.15.0 `MIT OR Apache-2.0` (Cargo.toml; `LICENSE-MIT.txt` "Copyright (c) 2016 kennytm", MIT text); `rqrr` 0.11.0 `(MIT OR Apache-2.0) AND ISC` (Cargo.toml; `LICENSE-MIT` "Copyright 2019 Moritz Wanzenböck", `LICENSE-ISC` quirc, Daniel Beer, ISC text); `flate2` 1.1.11 `MIT OR Apache-2.0` (Cargo.toml; LICENSE-MIT "Copyright (c) 2014-2026 Alex Crichton"); `base64` 0.23.1 `MIT OR Apache-2.0` (Cargo.toml; LICENSE-MIT "Copyright (c) 2025 Alice Maz, Marshall Pierce"); `crc32fast` 1.5.6 `MIT OR Apache-2.0` (Cargo.toml; LICENSE-MIT "Copyright (c) 2018 Sam Rijs, Alex Crichton and contributors"). URLs: `https://raw.githubusercontent.com/{kennytm/qrcode-rust/master/Cargo.toml, WanzenBug/rqrr/master/{Cargo.toml,LICENSE-MIT,LICENSE-ISC}, rust-lang/flate2-rs/main/Cargo.toml, marshallpierce/rust-base64/master/Cargo.toml, srijs/rust-crc32fast/master/Cargo.toml}`. All MIT, Apache-2.0 or ISC: compatible with GPL-3.0. Not read: rqrr's new transitive crates `g2p`, `g2gen`, `g2poly`, `lru`.
+
+**(c) Owner task: phone scan.** Files are in `/Volumes/ExtSSD/rawflow-spikes/k3/`. On the Mac open `lean-phone.png`, `worst-phone.png`, `c850-phone.png`, `longest-phone.png` full screen (Preview), one at a time (send to the phone with AirDrop and open in Photos full screen for a second pass). Scan with the iPhone Camera app and, if you have one, a second scanner app. For each of the four: write down whether it scanned, how many seconds, the device and app, and whether the text it shows starts `RF1.`. Then repeat with `*-social1080.jpg` and `*-social640.jpg` (these stand for a screenshot sent through a chat app) and write down which fail. Pass: `longest` and `c850` scan from the phone screen image; `worst` and `lean` scan or you accept limiting codes. A failure reopens only S06 (round curve points, or QR only for short codes and a file for the rest).
+
+## v2 Phase 1 — K6: upscale models (2026-12-08)
+
+Code: `spikes/src/bin/k6.rs` (build with feature `coreml` on for the CoreML rows; the CPU rows were built without it), `spikes/k6/prep.py`. Photo: camera JPEG `DSC02341.JPG` (6000×4000 = 24.0 MP) from `/Volumes/ExtSSD/rawflow-samples`, linked read-only into `/Volumes/ExtSSD/rawflow-spikes/k6/`. `ort` =2.0.0-rc.15, M1 Pro, `/usr/bin/time -l`. Pipeline: tiles with overlap, linear feathered blend over the overlap, written band by band (no 384 MP buffer; the peak includes a float band of 0.2 GB at 128 px tiles). Wall time covers the tile loop; model load is listed separately.
+
+**Official ONNX:** none. Real-ESRGAN (xinntao) publishes `.pth` and ncnn files only; SwinIR and Swin2SR publish `.pth`. `torch` is not installed here (`import torch` fails), so no local conversion; nothing large was installed (a conversion would need torch + the repos, several GB; not attempted).
+
+| Role | Model file | Size | SHA-256 | Source URL |
+|---|---|---|---|---|
+| Fast | `real_esrgan_general_x4v3.onnx` + `.data` (zip `real_esrgan_general_x4v3-onnx-float.zip`, 4,541,756 B) | 165,681 + 4,836,096 B | onnx `604aa55f73e84ffc2e423289c5e3973478476a67c8bf0b6ac85d8ed1958dd35e`, data `512d0ec9940c2e9d85d27f2952f12a0b77b7841dc22df4ce9f3ea458bc98f37f`, zip `b9201fd659b77335fcd746bde63d30a989c86a6f479744127a7678df806682c5` | `https://qaihub-public-assets.s3.us-west-2.amazonaws.com/qai-hub-models/models/real_esrgan_general_x4v3/releases/v0.68.0/real_esrgan_general_x4v3-onnx-float.zip` (listed in `https://huggingface.co/qualcomm/Real-ESRGAN-General-x4v3/raw/main/release_assets.json`) |
+| Detailed | `real_esrgan_x4plus.onnx` + `.data` (zip 62,176,233 B) | 3,318,007 + 66,737,664 B | onnx `880d0e5c6c805f4ea9b46603aa765c54b510990cb5377597fd0be414ed5fc16b`, data `28fada125730d3c87d504d48dd8332837f65811ec431a570ea4919ba3eee3287`, zip `c3fa2805b924272fc881de98cfbbeb343e9d1192fa93f2b1dfe8753b9ab65018` | `https://qaihub-public-assets.s3.us-west-2.amazonaws.com/qai-hub-models/models/real_esrgan_x4plus/releases/v0.68.0/real_esrgan_x4plus-onnx-float.zip` |
+| Faithful | `swin2sr-realworld-x4-64-bsrgan-psnr.onnx` (Xenova conversion of `caidas/swin2SR-realworld-sr-x4-64-bsrgan-psnr`) | 52,772,645 B | `f496dc73dcc01d778b1a12eb4c4038d6b27cd1c0b5bcd4258455ed6d7816c835` | `https://huggingface.co/Xenova/swin2SR-realworld-sr-x4-64-bsrgan-psnr/resolve/main/onnx/model.onnx` |
+
+**Licences (read at source).**
+- Fast and Detailed weights/code: Real-ESRGAN `https://raw.githubusercontent.com/xinntao/Real-ESRGAN/master/LICENSE` is "BSD 3-Clause License, Copyright (c) 2021, Xintao Wang" (redistribution of binary form must reproduce the notice; no endorsement). The third-party ONNX conversions are Qualcomm's: their Hugging Face cards (`https://huggingface.co/qualcomm/Real-ESRGAN-General-x4v3/raw/main/README.md`, same for `Real-ESRGAN-x4plus`) carry `license: bsd-3-clause`, and their `LICENSE` file reads: "The license of the original trained model can be found at https://github.com/xinntao/Real-ESRGAN/blob/master/LICENSE." So both licences allow offering a download link; compatible with GPL-3.0. Round 2: Real-ESRGAN's README (`https://raw.githubusercontent.com/xinntao/Real-ESRGAN/master/README.md`) makes **no statement about the weights' or training data's terms** (only "trained with pure synthetic data" and the repo licence badge), and the Qualcomm zips contain no licence file (entries: `metadata.json`, `.onnx`, `.data`). So the weights/training-data terms are **not established**; BSD-3-Clause is the repo and card licence only.
+- Runtime: `ort` `v2.0.0-rc.15` `LICENSE-MIT` (`https://raw.githubusercontent.com/pykeio/ort/v2.0.0-rc.15/LICENSE-MIT`): "MIT License, Copyright (c) 2023-2026 pyke.io, Copyright (c) 2020 Nicolas Bigaouette" (only the MIT file was read; the crate is declared dual-licensed, not re-checked). ONNX Runtime (`https://raw.githubusercontent.com/microsoft/onnxruntime/main/LICENSE`): "MIT License, Copyright (c) Microsoft Corporation". The prebuilt ONNX Runtime binary that `ort` downloads was not inspected; its third-party notices were not read. MIT is compatible with GPL-3.0.
+- Faithful: Swin2SR code `https://raw.githubusercontent.com/mv-lab/swin2sr/main/LICENSE` is Apache-2.0 (the same text was returned for SwinIR, JingyunLiang/SwinIR, "Copyright [2021] [SwinIR Authors]"); the weights' card `https://huggingface.co/caidas/swin2SR-realworld-sr-x4-64-bsrgan-psnr/raw/main/README.md` says `license: apache-2.0`. **The Xenova ONNX repo's own card has no licence field** (only `base_model`), so by the rule in the brief it does not yet count as an allowed third-party conversion; Apache-2.0 would let us convert ourselves (needs torch).
+
+**Measurements** (24 MP, 4×, overlap = 16 px at 128 px tiles; **the Qualcomm ONNX files have a fixed 128×128 input (output 512×512), so S12's 256 px tiles are not possible with them**; 1,944 tiles per photo):
+
+| Model, EP | Run | Time at 24 MP | Max RSS / peak footprint | Per tile (model) | Load |
+|---|---|---|---|---|---|
+| general-x4v3, CPU only (`--no-default-features`) | full, round 2 | **25.2 s** (28.4 s process: user 7.58 s, sys 1.51 s) | 462 MB / 439 MB | mean 10.7 ms | ~1 s |
+| general-x4v3, CoreML (default features) | full, round 2 | **24.4 s** (27.5 s process: user 7.54 s, sys 1.38 s) | 457 MB / 434 MB | mean 10.6 ms | ~1 s |
+| x4plus, CPU only (`--no-default-features`) | full, round 2 | **118.2 s** (123.8 s process: user 4.46 s, sys 1.07 s) | 662 MB / 739 MB | mean 58.7 ms | 4.7 s |
+| x4plus, CoreML (default features) | full, round 2 | **118.6 s** (123.7 s process: user 4.42 s, sys 1.07 s) | 724 MB / 701 MB | mean 58.8 ms | ~4 s |
+| *round 1, same models* | CPU full: 31.5 s / 119.6 s; CoreML 36-tile samples: ≈ 26 s / ≈ 118 s extrapolated | RSS 415 MB, 579 MB (full); **sample runs 457 MB, 725 MB: sample, not comparable** | | | |
+| Swin2SR (Xenova), CPU | **crashed** | not measured | 4.9–5.8 GB max RSS, ~24–26 GB peak footprint before the process was killed (`signal: Invalid argument`) | – | 15–34 s |
+
+Round-2 commands (repo root; background; exact):
+`CARGO_TARGET_DIR=/Volumes/ExtSSD/rawflow-target/spikes cargo build --release --manifest-path spikes/Cargo.toml --bin k6 --no-default-features` then `/usr/bin/time -l /Volumes/ExtSSD/rawflow-target/spikes/release/k6 <onnx> cpu 128 16 /Volumes/ExtSSD/rawflow-spikes/k6/DSC02341.JPG /Volumes/ExtSSD/rawflow-spikes/k6/r2-<model>-cpu full`; and `... cargo build --release --manifest-path spikes/Cargo.toml --bin k6` (default = `coreml` on) then the same run with `coreml` in place of `cpu` and prefix `r2-<model>-coreml`. `<onnx>` is the `.onnx` path of each zip under `/Volumes/ExtSSD/rawflow-models/`. The CPU-only binary cannot register CoreML (it panics if asked), so those rows are the CPU provider alone.
+CoreML timings equal CPU-only timings within noise, and instructions retired match (97.2 G vs 96.5 G for general-x4v3), so the CoreML provider evidently did not take the graph (no ORT log checked). The re-measure confirms the odd CPU profile on the CPU-only build too: user time is 7.6 s of 28 s wall (4.5 s of 124 s for x4plus), and cycles elapsed / wall ≈ 1 GHz, i.e. the cores are mostly idle while the model runs. I do not know where the work runs (a matrix unit used by the CPU provider's kernels is a guess, not verified); the wall times are real measurements, but "CPU-bound" should not be assumed. Round 1 and round 2 CPU-only builds differ by about 20 % for general-x4v3 (31.5 s vs 25.2 s): run-to-run noise on this machine. Swin2SR: ONNX has dynamic H/W (`pixel_values` [-1,-1,-1,-1]); at 256 px tiles (3×3 sample) and at 128 px tiles (2×2 sample) the first run exhausted memory and was killed, two attempts, so no time or memory figure; likely the exported graph materialises huge attention buffers; needs a fixed-shape smaller-tile export or a different export, not tried. Peak for a real 384 MP RGB8 output file buffer would add 1.15 GB.
+
+Output crops for the owner (1024×1024 output px, centre of the processed region, JPEG 92; no visual judgement made): `/Volumes/ExtSSD/rawflow-spikes/k6/x4v3-cpu-crop.jpg`, `x4plus-cpu-crop.jpg` (full runs), `x4v3-coreml-crop.jpg`, `x4plus-coreml-crop.jpg` (sample regions), plus `test-x4v3-crop.jpg`, `test-x4plus-crop.jpg` (early tests). None for Swin2SR.
+
+**Role table**
+
+| Role | Model | Status |
+|---|---|---|
+| Standard | Lanczos + sharpen | no model |
+| Fast | Real-ESRGAN general-x4v3 (Qualcomm ONNX) | **licence pending: weights/training-data terms not read** (repo and card say BSD-3-Clause); runs, 128 px tiles |
+| Detailed | Real-ESRGAN x4plus (Qualcomm ONNX) | **licence pending: weights/training-data terms not read**; runs, 128 px tiles |
+| Faithful | Swin2SR real-world x4 | **none yet**: ONNX exists (Xenova, licence not stated) but did not run in 24 GB; SwinIR has `.pth` only |
+
+S12 must change "256 px tiles" to the model's fixed tile (128 px) for the Real-ESRGAN pair.
+
+## v2 Phase 1 — K4: OneDrive hash check (owner task)
+
+Cannot run here: no OneDrive remote exists and none may be created by the agent.
+
+**Must prove:** `rclone check` verifies local ↔ OneDrive by QuickXorHash (blueprint §7 "`rclone check` verifies local ↔ OneDrive by QuickXorHash"; fallback `check --download`).
+**Steps (owner):** 1. `rclone config`: new remote named `rawflow-k4-onedrive`, type `onedrive`, personal account; do not touch any existing remote. 2. `rclone backend features rawflow-k4-onedrive:` and write down whether `QuickXorHash` is in `Hashes`. 3. Make a test folder with exactly these 5 files: an empty file (0 bytes), 1 byte, 1 KB, 1 MB and 50 MB (random content), and run `rclone copy <folder> rawflow-k4-onedrive:rawflow-k4-test`. 4. `rclone check <folder> rawflow-k4-onedrive:rawflow-k4-test --one-way -v`. rclone's source (`fs/operations/check.go`) ends a check with the lines `0 differences found` and `5 matching files`, and adds `5 hashes could not be checked` **only when no common hash was usable (size-only comparison)**. A real hash check has no "hashes could not be checked" line. Copy the last lines of the log into the result. 5. Change one byte in a local copy of one file (keep its size), run `rclone check` again: it must print `1 differences found` and `<hash name> differ` for that file (not `sizes differ`). 6. `rclone check ... --download` on the unchanged folder: pass = `0 differences found`, `5 matching files`, no error lines; on the changed copy pass = `contents differ` for that file and `1 differences found`. 7. `rclone purge rawflow-k4-onedrive:rawflow-k4-test` and `rclone config delete rawflow-k4-onedrive`.
+**Pass:** step 2 lists QuickXorHash, step 4 reports `0 differences found` and `5 matching files` with no `hashes could not be checked` line, step 5 reports 1 difference, step 6 passes as stated. **Fail:** hash not listed or checks compare size only: only `--download` works. That reopens S07 only (verification cost for OneDrive, free-card rule).
+
+## v2 Phase 1 — K5: sign-in with own client IDs (owner task)
+
+Cannot run here: OAuth client apps are the owner's to create.
+
+**Must prove:** (1) the Google scope `drive.file` avoids the 100-user cap and the unverified-app screen; (2) a Microsoft app works for personal accounts without publisher verification (blueprint §7 rows "`drive.file` avoids the 100-user cap and unverified screen" and "Microsoft app works for personal accounts without publisher verification").
+**Steps (owner):** Google: 1. new Cloud project `rawflow-k5`; OAuth consent screen, External, add only the scope `https://www.googleapis.com/auth/drive.file`; publish to "In production" (not Testing). 2. OAuth client type Desktop. 3. `rclone config` new remote `rawflow-k5-gdrive` with that client id and secret, scope `drive.file`. 4. From a Google account that is not yours (a friend's, or a second account not listed as a test user) run `rclone lsd rawflow-k5-gdrive:` and upload one file. Write down whether an "unverified app" screen appears, the screen text, and whether sign-in completes. 5. Check the consent screen page for any user cap message. **Weak evidence:** one outside account cannot prove the absence of a 100-user cap (the cap only shows after 100 grants); this step shows only that the unverified screen is absent for one user, and Google's published policy for `drive.file` has to be read for the cap. 6. Teardown: delete the Google Cloud project `rawflow-k5` (this removes the consent screen and client), then `rclone config delete rawflow-k5-gdrive`. Microsoft: 1. Entra "App registrations", new app, supported accounts "Personal Microsoft accounts only" (or "any directory and personal"), redirect `http://localhost:53682/`, no publisher verification. 2. `rclone config` new remote `rawflow-k5-onedrive` with its client id. 3. Sign in with a personal Microsoft account that did not create the app; `rclone lsd rawflow-k5-onedrive:`. Write down any "unverified publisher" notice and whether it completes. 4. Teardown: delete the app registration in Entra, remove the app's access at https://account.live.com/consent/Manage, then `rclone config delete rawflow-k5-onedrive`.
+**Pass:** Google sign-in for an outside account completes with no unverified-app block and no cap message; Microsoft sign-in completes (a notice is acceptable, a block is not). **Fail:** a block or cap appears. That reopens S07 only (sign-in route: bring-your-own client id).

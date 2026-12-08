@@ -184,7 +184,7 @@ render.rs 531–535): `dx = (u − 0.5)·ow`, `dy = (v − 0.5)·oh`, `u = (cos�
 | sRGB encode | `c ≤ 0.0031308 → 12.92c`, else `1.055c^(1/2.4) − 0.055` | 624–630 | never |
 | **`curve`** | §3.7 | new | §3.7 |
 | clarity | `r = max(⌊min(w,h)/150⌋, 2)`; `L = Y`; `B` = box blur of L, radius r, horizontal then vertical pass, each a running sum along the row, coordinates clamped; `lc = clamp(L,0,1)`; `v += (L−B)·(clarity/100·0.6)·4·lc(1−lc)` | 187–189, 459–497 | `clarity = 0` |
-| LUT | `s = clamp(lut_strength, 0, 1.5)`; `t = Lut::apply(clamp(v,0,1))` (lut.rs, trilinear); `v += (t−v)s` | 191, 204–207 | no LUT or `s ≤ 0` |
+| LUT | `s = clamp(lut_strength, 0, 1.5)`; `t = Lut::apply(clamp(v,0,1))` (lut.rs, tetrahedral, as v1; Phase 1 verified it reproduces v1's bytes); `v += (t−v)s` | 191, 204–207 | no LUT or `s ≤ 0` |
 | split tone | `tint(hue,sat) = (hsv(hue mod 360,1,1) − Y(·))·sat/100·0.25`; `bal = balance/100`; `l = clamp(Y,0,1)`; `ws = (1−l)²·clamp(1−bal,0,2)`; `wh = l²·clamp(1+bal,0,2)`; `v += tint_sh·ws + tint_hi·wh` | 192, 208–213, 446–457 | both `_sat` 0 |
 | fade | `f = clamp(fade/100·0.15, 0, 0.15)`; `v = f + v(1−f)` | 193, 214–216 | `f = 0` |
 | vignette | `c = (w/2, h/2)`; `r2 = |p−c|²/(cx²+cy²)`; `v ·= max(1 + vignette/100·0.6·r2·sqrt(r2), 0)` | 194, 217–221 | `vignette = 0` |
@@ -246,7 +246,7 @@ the same function and the same pass, so their geometry is the same maths.
 | Format; evidence | intermediates `rgba16float`. K1 (synthetic 1600×1067, 4 stand-in steps, ±1 EV): `rgba16float` max 1/255, mean 0.0577/255, 5.8 % of values differ by 1, none by 2; `rgba32float` max 1, mean 0.0000182 |
 | Tolerance | defined on the 8-bit result: the preview's `rgba8unorm` frame against `quantize8` of the CPU `Frame32`. Every op, every bundled preset, and the geometry chain (lens distortion + rotate 90 + `flip_h` + straighten 5° + crop) on the golden chart: per-channel max ≤ 2/255 and mean ≤ 0.25/255; no adapter → test skipped with a logged notice |
 | Grain | the CPU's `cx`, `cy` (§3.6) go to the GPU as two `R32Uint` textures (w×1, h×1); the shader does no division. It computes the same `noise(seed, cx, cy)` (WGSL has no 64-bit integer: the u64 operations are done on u32 pairs) |
-| LUT | manual trilinear from a 3D texture read with `textureLoad` (no sampler), the same arithmetic as `Lut::apply` |
+| LUT | manual tetrahedral interpolation from a 3D texture read with `textureLoad` (no sampler), the same arithmetic as `Lut::apply` |
 
 ### 3.12 Goldens and tests (`crates/core/tests/golden.rs`)
 

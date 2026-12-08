@@ -108,8 +108,9 @@ holds only the text for each `auto.*` key. No change to `decide`.
    `D = Y − blur(Y)`, `v += 0.8·D` on R, G, B where `|D| > 3/255`, else unchanged; result clamped 0..1. Always
    available, no download.
 7. **Model path.** The frame is clamped to 0..1 (already sRGB-encoded, which is what these models are trained on).
-   Input tiles are 256×256 px; neighbours overlap by 32 px (stride 224); the last tile in a row or column is moved back
-   to end at the edge. An input smaller than a tile is edge-padded to 256 px, then the output cropped. Per tile:
+   Input tiles are the model's fixed input size `t` from the manifest (128 px for the Real-ESRGAN ONNX files of K6;
+   256 px for a model without a fixed size); neighbours overlap by `t/8` px; the last tile in a row or column is moved back
+   to end at the edge. An input smaller than a tile is edge-padded to `t`, then the output cropped. Per tile:
    - run the model at its native 4× (`ModelProvider::run4x`); resample that tile's 4× output with Lanczos-3 to the
      target scale `s` = output / input;
    - add it into an output-size accumulator at integer offset `round(x·s)` (`x` = the tile's input origin, per axis)

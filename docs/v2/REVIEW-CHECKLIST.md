@@ -297,6 +297,54 @@ Nothing here is irreversible; most are still only on paper.
 - **Other options:** a list of the last 16 versions, as CouchDB does (simpler, but a device more than 16 edits behind would see a false clash); a rawflow server that orders edits, as Figma does (needs an account and hosting).
 - [ ] OK as chosen  **Your note:**
 
+### A40. Phase 1 preview draws only the old tools
+- **Situation:** the first working slice needed a live preview before the new tools exist.
+- **Chosen:** in Phase 1 an edit is converted to v1 settings before drawing; only Exposure and the v1 look settings change the picture. The new tools (curves, sharpening, noise reduction, white-balance presets, flips) are stored but drawn from Phase 2.
+- **Other options:** build all new tools now (doubles Phase 1); hold the slice until Phase 2.
+- [ ] OK as chosen  **Your note:**
+
+### A41. Phase 1 export is minimal
+- **Situation:** the full export system (formats, resize, naming, metadata) is Phase 2 work.
+- **Chosen:** Phase 1 exports one full-size JPEG at quality 90, from RAW files only. It writes to a temporary name first and never overwrites an existing file.
+- **Other options:** build all export options now.
+- [ ] OK as chosen  **Your note:**
+
+### A42. Things left for later phases
+- **Situation:** undo/redo, removing a folder, importing v1 edits, the settings screen, the app log and stopping a second copy of the app opening are scheduled for later phases.
+- **Chosen:** none are in the Phase 1 slice. Edited photos still show unedited thumbnails until Phase 2/4.
+- **Other options:** build them now.
+- [ ] OK as chosen  **Your note:**
+
+### A43. First picture after opening a photo
+- **Situation:** the camera's built-in preview should appear within about 0.1 s of a click.
+- **Chosen:** in Phase 1 it appears after about half a second, because it waits for the full RAW decode. This avoids briefly showing the previous photo after a quick switch. Phase 2 makes it instant.
+- **Other options:** show it at once by file name (faster, small risk of a wrong-photo flash).
+- [ ] OK as chosen  **Your note:**
+
+### A44. Upscaling models
+- **Situation:** the upscale test found working models for Fast and Detailed, none for Faithful, and no published terms for the trained weights.
+- **Chosen:** Fast (about 25 s per 24 MP photo) and Detailed (about 2 min) use Real-ESRGAN; they are offered for download only after their weights' terms are confirmed. Faithful stays hidden until a model runs within memory (Swin2SR crashed at about 24 GB). Tiles follow the model's fixed size (128 px).
+- **Other options:** ship Standard only; convert Swin2SR ourselves with a smaller tile (needs PyTorch, several GB).
+- [ ] OK as chosen  **Your note:**
+
+### A45. App security setting and file paths from the window
+- **Situation:** the app's security rule (which content the window may load) blocked the fast channel for big preview frames, so previews would have quietly fallen back to a slow route. The window also hands the core file paths (folder to add, photo, export folder) that are not checked against a file-picker result.
+- **Chosen:** the rule now allows the app's own message channel and image route; nothing from the internet is allowed. Paths from the window are trusted, because only the app's own bundled code can send them; the core still refuses to export over an original or outside the chosen folder.
+- **Other options:** keep the strict rule (slow previews); also forbid exporting into a photo's own folder or the app's data folder.
+- [ ] OK as chosen  **Your note:**
+
+### A46. The first app shows only the core path
+- **Situation:** your approved wireframe shows the full Library and Edit views; Phase 1 only needs add a folder, see the grid, move one slider and export.
+- **Chosen:** Library has the grid, adding a folder, progress and Export. Edit has the picture, the filmstrip, a working Exposure slider (−3 to +3) and Export…; Contrast, Highlights and Shadows show greyed out. No folders panel, filters, presets panel, histogram or tool strip yet; they arrive in Phases 3–4. The sharp picture is drawn when you let go of the slider.
+- **Other options:** build the full views now.
+- [ ] OK as chosen  **Your note:**
+
+### A47. Small app behaviours for now
+- **Situation:** a few app behaviours needed an answer before the full start screen exists.
+- **Chosen:** if the library cannot be opened, the app quits without a window (a start screen with the error comes in Phase 2). The grid refreshes after every add, rating and flag, even when nothing changed. Quitting during an export does not wait; the half-written temporary file is removed at the next start.
+- **Other options:** show an error window now; refresh only when something really changed.
+- [ ] OK as chosen  **Your note:**
+
 ## B. What to test in the app
 
 Filled in when the app runs: short steps, expected result, tick box, per workspace.
@@ -311,6 +359,18 @@ Filled in when the app runs: short steps, expected result, tick box, per workspa
 - [ ] Sign and notarise the release with your Apple Developer ID.
 - [ ] Test with two people who have never used a RAW editor (five set tasks).
 - [ ] Test sync between two real machines.
+- [ ] Scan the four preset QR test images with your phone (10 min): steps in `docs/spikes.md`, section "K3 remaining (c)";
+      files in `/Volumes/ExtSSD/rawflow-spikes/k3/`.
+- [ ] OneDrive check (10 min, throwaway rclone remote): steps in `docs/spikes.md`, section "K4".
+- [ ] Google and Microsoft sign-in apps, tried from someone else's account: steps in `docs/spikes.md`, section "K5".
+- [ ] Compare the upscale sample crops in `/Volumes/ExtSSD/rawflow-spikes/k6/` (Fast vs Detailed).
+- [ ] Try the Phase 1 app (20 min): `cd app && npm install && npx tauri dev`, add a folder of copies from
+      `/Volumes/ExtSSD/rawflow-samples`, open a photo, drag Exposure, release, export one JPEG. Check that the preview
+      follows your hand without stutter (no one has watched the fast route in a real window yet), compare the Edit view
+      at rest with the exported JPEG by eye, and copy the "Slider → screen p50 / p95" line into `docs/spikes.md`
+      ("Phase 1: the real preview engine"). Layout is reduced for now: no folders panel, filters, presets or histogram.
+- [ ] Read the Real-ESRGAN weights' licence terms at their source (decides whether A44's downloads can be offered).
+- [ ] When you next push CI: add the kill-test step and the app checks listed in `docs/v2/STATE.md`, "Owner tasks", item 11.
 - [ ] Choose the public name.
 
 ## D. Not built
