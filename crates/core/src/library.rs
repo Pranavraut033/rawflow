@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! v2 library (S01 §3.4–3.5, S04 §3): `library.db`, folders, scan, hashing, query, thumbnails, state, exports.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
-// ponytail: Not built yet: `remove_folder`, merging a parent over added folders, schema migrations,
-// the 2 GiB thumbnail cap and `edited` thumbnails.
 
 use crate::edit::{implicit, EditDoc, EditError, Loaded};
 use crate::export::{ExportFormat, MetadataMode};
@@ -41,6 +39,14 @@ pub(crate) fn io_err(e: impl std::fmt::Display) -> EditError {
     EditError::LibraryIo {
         cause: e.to_string(),
     }
+}
+
+fn folder_exists(c: &Connection, id: FolderId) -> Result<bool, EditError> {
+    Ok(
+        c.query_row("SELECT 1 FROM folders WHERE id = ?1", [id], |_| Ok(()))
+            .optional()?
+            .is_some(),
+    )
 }
 
 fn arg(name: &str, why: &str) -> EditError {
@@ -558,115 +564,10 @@ CREATE TABLE IF NOT EXISTS photo_meta(
 
 // ---------- file metadata ----------
 
-struct FileMeta {
-    width: u32,
-    height: u32,
-    orientation: u16,
-    captured_at: Option<String>,
-    camera: Option<String>,
-    lens: Option<String>,
-    iso: Option<u32>,
-    shutter_s: Option<f64>,
-    aperture: Option<f64>,
-    focal_mm: Option<f64>,
-}
-
-impl Default for FileMeta {
-    fn default() -> Self {
-        Self {
-            width: 0,
-            height: 0,
-            orientation: 1,
-            captured_at: None,
-            camera: None,
-            lens: None,
-            iso: None,
-            shutter_s: None,
-            aperture: None,
-            focal_mm: None,
-        }
-    }
-}
-
-fn ratio(r: &rawler::formats::tiff::Rational) -> Option<f64> {
-    (r.d != 0 && r.n != 0).then(|| f64::from(r.n) / f64::from(r.d))
-}
-
-fn raw_meta(path: &Path) -> Option<FileMeta> {
-    use rawler::decoders::RawDecodeParams;
-    let src = rawler::rawsource::RawSource::new(path).ok()?;
-    let dec = rawler::get_decoder(&src).ok()?;
-    let params = RawDecodeParams::default();
-    let md = dec.raw_metadata(&src, &params).ok()?;
-    let (width, height) = dec
-        .raw_image(&src, &params, true)
-        .map_or((0, 0), |i| (i.width as u32, i.height as u32));
-    let e = &md.exif;
-    // "2026:03:05 10:00:00" -> "2026-03-05T10:00:00"
-    let captured_at = e.date_time_original.as_ref().map(|s| {
-        s.trim()
-            .replacen(':', "-", 2)
-            .replacen(' ', "T", 1)
-            .to_string()
-    });
-    let lens = e
-        .lens_model
-        .clone()
-        .or_else(|| md.lens.as_ref().map(|l| l.lens_model.clone()));
-    Some(FileMeta {
-        width,
-        height,
-        orientation: e.orientation.filter(|o| (1..=8).contains(o)).unwrap_or(1),
-        captured_at,
-        camera: (!md.model.is_empty()).then(|| md.model.clone()),
-        lens,
-        iso: e.iso_speed_ratings.map(u32::from).or(e.iso_speed),
-        shutter_s: e.exposure_time.as_ref().and_then(ratio),
-        aperture: e.fnumber.as_ref().and_then(ratio),
-        focal_mm: e.focal_length.as_ref().and_then(ratio),
-    })
-}
-
-fn orientation_exif(o: image::metadata::Orientation) -> u16 {
-    use image::metadata::Orientation as O;
-    match o {
-        O::NoTransforms => 1,
-        O::FlipHorizontal => 2,
-        O::Rotate180 => 3,
-        O::FlipVertical => 4,
-        O::Rotate90FlipH => 5,
-        O::Rotate90 => 6,
-        O::Rotate270FlipH => 7,
-        O::Rotate270 => 8,
-    }
-}
-
-fn image_meta(path: &Path) -> Option<FileMeta> {
-    use image::ImageDecoder;
-    let mut dec = image::ImageReader::open(path)
-        .ok()?
-        .with_guessed_format()
-        .ok()?
-        .into_decoder()
-        .ok()?;
-    let (width, height) = dec.dimensions();
-    Some(FileMeta {
-        width,
-        height,
-        orientation: dec.orientation().map_or(1, orientation_exif),
-        ..FileMeta::default()
-    })
-}
-
-/// A decoder that panics on a damaged file gives the defaults, as an unreadable one does.
-fn read_meta(path: &Path, kind: FileKind) -> FileMeta {
-    std::panic::catch_unwind(|| match kind {
-        FileKind::Raw => raw_meta(path),
-        _ => image_meta(path),
-    })
-    .ok()
-    .flatten()
-    .unwrap_or_default()
+/// S04 item 30: `exif::read` when a file is hashed; a file it cannot read gives the defaults
+/// (0 × 0, orientation 1, the rest NULL).
+fn read_meta(path: &Path) -> Meta {
+    crate::exif::read(path).unwrap_or_default()
 }
 
 // ---------- documents and hashes ----------
@@ -744,6 +645,8 @@ pub struct Library {
     /// `<data_dir>/library`: holds `library.db` and `tmp/`; its parent holds the v1 indexes.
     dir: PathBuf,
     cache_dir: PathBuf,
+    /// Bytes in `<cache_dir>/thumbs`: seeded by a scan at open, plus each write (S04 item 27).
+    thumb_bytes: AtomicU64,
 }
 
 pub(crate) struct StateRow {
@@ -1065,6 +968,22 @@ fn inside(path: &Path, parent: &Path) -> bool {
     path.starts_with(parent)
 }
 
+/// S04 item 15: `Pending(path)` becomes `Hash(hash)` in a selection; a key that is then there twice
+/// stays once, at its first place.
+pub fn swap_key(selection: &[ItemKey], path: &Path, hash: &str) -> Vec<ItemKey> {
+    let from = ItemKey::Pending(path.to_path_buf());
+    let to = ItemKey::Hash(hash.to_string());
+    let mut seen = HashSet::new();
+    let mut out = Vec::with_capacity(selection.len());
+    for k in selection {
+        let k = if *k == from { &to } else { k };
+        if seen.insert(k) {
+            out.push(k.clone());
+        }
+    }
+    out
+}
+
 struct Found {
     path: PathBuf,
     kind: FileKind,
@@ -1214,8 +1133,12 @@ fn decode_base(path: &Path, kind: FileKind) -> Result<image::DynamicImage, Strin
                 .ok()
                 .flatten()
                 .or_else(|| dec.thumbnail_image(&src, &p).ok().flatten())
-                .or_else(|| dec.full_image(&src, &p).ok().flatten())
-                .ok_or("no embedded preview")?;
+                .or_else(|| dec.full_image(&src, &p).ok().flatten());
+            // S04 item 25 / PLAN 102: no embedded preview, so the pipeline renders the unedited file.
+            // ponytail: a full demosaic then a resize, not a half-size one; render.rs has no half-size decode.
+            let Some(img) = img else {
+                return render_image(path, &implicit(), "").map(image::DynamicImage::ImageRgb8);
+            };
             let o = dec
                 .raw_metadata(&src, &p)
                 .ok()
@@ -1241,6 +1164,194 @@ fn decode_base(path: &Path, kind: FileKind) -> Result<image::DynamicImage, Strin
     .unwrap_or_else(|_| Err("decoder failed".to_string()))
 }
 
+/// S04 item 28: from version `at`, each script in one transaction, after a `VACUUM INTO` backup
+/// `library.db.bak-v<at>` (never a file copy); the two newest backups stay. A failing script
+/// leaves the database as it was before that step and is `E_LIBRARY_IO`. Steps already done stay:
+/// each is its own transaction with its own backup, so a failure at step 2 leaves version 2.
+fn migrate(
+    conn: &mut Connection,
+    dir: &Path,
+    mut at: usize,
+    scripts: &[&str],
+) -> Result<(), EditError> {
+    for script in scripts.iter().skip(at.saturating_sub(1)) {
+        let bak = dir.join(format!("library.db.bak-v{at}"));
+        // VACUUM INTO refuses an existing file, e.g. the one a failed step left
+        let _ = std::fs::remove_file(&bak);
+        conn.execute("VACUUM INTO ?1", [bak.to_string_lossy()])?;
+        let mut baks: Vec<(u64, PathBuf)> = std::fs::read_dir(dir)
+            .map_err(io_err)?
+            .flatten()
+            .filter_map(|e| {
+                let n = e.file_name().to_string_lossy().into_owned();
+                let v = n.strip_prefix("library.db.bak-v")?.parse().ok()?;
+                Some((v, e.path()))
+            })
+            .collect();
+        baks.sort();
+        baks.reverse();
+        for (_, old) in baks.iter().skip(2) {
+            std::fs::remove_file(old).map_err(io_err)?;
+        }
+        let tx = write_tx(conn)?;
+        tx.execute_batch(script)?;
+        tx.execute(
+            "UPDATE meta SET value = ?1 WHERE key = 'schema_version'",
+            [(at + 1).to_string()],
+        )?;
+        tx.commit()?;
+        at += 1;
+    }
+    Ok(())
+}
+
+/// S04 item 24.
+const THUMB_EDGE: u32 = 512;
+/// S04 item 27: 2 GiB.
+const THUMB_CAP: u64 = 2 << 30;
+/// S04 item 27: a thumbnail read touches its mtime at most this often.
+const TOUCH_AFTER: Duration = Duration::from_secs(3600);
+
+/// The CPU pipeline's picture of `doc` at 512 px on the long edge (S04 item 25, PLAN 102), as
+/// `export` renders: `render::frame`, then `geometry::resize`.
+fn render_image(path: &Path, doc: &EditDoc, hash: &str) -> Result<image::RgbImage, String> {
+    let (look, _) = crate::edit::to_v1(doc).map_err(|e| e.code().to_string())?;
+    let seed = crate::render::grain_seed(hash);
+    let (frame, _) = crate::render::guard(|| crate::render::frame(path, &look, doc, seed))
+        .map_err(|e| e.code().to_string())?;
+    Ok(crate::render::quantize8(&crate::geometry::resize(
+        frame, THUMB_EDGE,
+    )))
+}
+
+/// JPEG quality 80 (S04 item 24), written to a temp file and renamed.
+fn write_thumb(img: &image::RgbImage, out: &Path) -> Result<(), String> {
+    // a name of its own, so two writers of one thumbnail never share a temp file
+    static N: AtomicU64 = AtomicU64::new(0);
+    let tmp = out.with_extension(format!(
+        "{}-{}.tmp",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    ));
+    jpeg_encoder::Encoder::new_file(&tmp, 80)
+        .and_then(|e| {
+            e.encode(
+                img.as_raw(),
+                img.width() as u16,
+                img.height() as u16,
+                jpeg_encoder::ColorType::Rgb,
+            )
+        })
+        .map_err(|e| e.to_string())?;
+    // another writer may have made the same thumbnail first: then the target is there
+    match std::fs::rename(&tmp, out) {
+        Ok(()) => Ok(()),
+        Err(_) if out.exists() => {
+            let _ = std::fs::remove_file(&tmp);
+            Ok(())
+        }
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// After a thumbnail write: add its size to the running total and, only when that is over `cap`,
+/// scan the folder, evict and reset the total.
+fn account(total: &AtomicU64, dir: &Path, out: &Path, cap: u64) {
+    let size = std::fs::metadata(out).map_or(0, |m| m.len());
+    if total.fetch_add(size, Ordering::Relaxed) + size > cap {
+        total.store(enforce_cap(dir, cap, Some(out)), Ordering::Relaxed);
+    }
+}
+
+/// Whether `out` is a readable thumbnail. Its mtime is its recency (S04 item 27): touched when
+/// it is older than an hour.
+fn cached(out: &Path) -> bool {
+    if image::open(out).is_err() {
+        return false;
+    }
+    let old = std::fs::metadata(out)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|e| e > TOUCH_AFTER);
+    if old {
+        let _ = std::fs::File::options()
+            .write(true)
+            .open(out)
+            .and_then(|f| f.set_modified(SystemTime::now()));
+    }
+    true
+}
+
+/// S04 item 27: removes the least recently used files until `dir` holds at most `cap` bytes;
+/// `keep` (the file just written) stays; temp files (`*.tmp`, a write in progress) are neither
+/// counted nor removed. Returns the bytes left.
+fn enforce_cap(dir: &Path, cap: u64, keep: Option<&Path>) -> u64 {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut files: Vec<(SystemTime, u64, PathBuf)> = rd
+        .flatten()
+        .filter(|e| e.path().extension().is_none_or(|x| x != "tmp"))
+        .filter_map(|e| {
+            let m = e.metadata().ok()?;
+            m.is_file()
+                .then(|| (m.modified().unwrap_or(UNIX_EPOCH), m.len(), e.path()))
+        })
+        .collect();
+    let mut total: u64 = files.iter().map(|f| f.1).sum();
+    files.sort();
+    for (_, len, p) in files {
+        if total <= cap {
+            break;
+        }
+        if keep != Some(p.as_path()) && std::fs::remove_file(&p).is_ok() {
+            total -= len;
+        }
+    }
+    total
+}
+
+/// The file name of a `base` thumbnail: BLAKE3 of path, size and mtime (S04 item 25).
+fn base_name(path: &Path, size: u64, mtime: i64) -> String {
+    let mut h = blake3::Hasher::new();
+    h.update(path.to_string_lossy().as_bytes());
+    h.update(&size.to_le_bytes());
+    h.update(&mtime.to_le_bytes());
+    format!("{}.jpg", h.finalize().to_hex())
+}
+
+/// The `edited` thumbnail of a photo, made when missing. `None` = there is none to make (no edit, a
+/// newer or unreadable document, a preset that is not installed, the original off disk or a failed
+/// render): the caller returns `base`.
+fn edited_thumb(
+    dir: &Path,
+    hash: &str,
+    doc_json: &Option<String>,
+    paths: &[PathBuf],
+    cap: u64,
+    total: &AtomicU64,
+) -> Option<PathBuf> {
+    let StateDoc::Current(doc) = load_doc(doc_json) else {
+        return None;
+    };
+    if !is_edited(doc_json) {
+        return None;
+    }
+    let edit_hash = hash_doc(&doc, &presets::fingerprints())?;
+    let name = blake3::hash(format!("{hash}{edit_hash}").as_bytes()).to_hex();
+    let out = dir.join(format!("{name}.jpg"));
+    if cached(&out) {
+        return Some(out);
+    }
+    let src = paths.iter().find(|p| p.exists())?;
+    let img = render_image(src, &doc, hash).ok()?;
+    std::fs::create_dir_all(dir).ok()?;
+    write_thumb(&img, &out).ok()?;
+    account(total, dir, &out, cap);
+    Some(out)
+}
+
 impl Library {
     /// `<dir>/library.db`; thumbnails go to `shoot::cache_dir()`.
     pub fn open(dir: &Path) -> Result<Library, EditError> {
@@ -1252,8 +1363,24 @@ impl Library {
     }
 
     pub fn open_in(dir: &Path, cache_dir: &Path) -> Result<Library, EditError> {
+        Self::open_scripts(dir, cache_dir, &[])
+    }
+
+    /// `open_in` with test migration scripts in place of the real, empty list (S04 item 28).
+    #[cfg(feature = "failpoints")]
+    #[doc(hidden)]
+    pub fn open_with_migrations(
+        dir: &Path,
+        cache_dir: &Path,
+        scripts: &[&str],
+    ) -> Result<Library, EditError> {
+        Self::open_scripts(dir, cache_dir, scripts)
+    }
+
+    /// `scripts[i]` migrates version i+1 to i+2; the newest version is `1 + scripts.len()`.
+    fn open_scripts(dir: &Path, cache_dir: &Path, scripts: &[&str]) -> Result<Library, EditError> {
         std::fs::create_dir_all(dir).map_err(io_err)?;
-        let conn = Connection::open(dir.join("library.db"))?;
+        let mut conn = Connection::open(dir.join("library.db"))?;
         conn.busy_timeout(Duration::from_secs(5))?;
         // The version is read before anything is written, so a newer library is left as it was.
         let has_meta = conn
@@ -1275,10 +1402,19 @@ impl Library {
             None
         };
         let known = version.is_some();
+        let mut at = 1;
         match version.map(|v| v.parse::<u32>()) {
-            Some(Ok(v)) if v > 1 => return Err(EditError::LibraryNewer { version: v }),
-            Some(Ok(_)) | None => {}
+            Some(Ok(0)) => return Err(io_err("meta.schema_version is below 1")),
+            Some(Ok(v)) if v as usize > 1 + scripts.len() => {
+                return Err(EditError::LibraryNewer { version: v })
+            }
+            Some(Ok(v)) => at = v as usize,
+            None => {}
             Some(Err(_)) => return Err(io_err("meta.schema_version is not a number")),
+        }
+        // before any write, so a failed step leaves `library.db` as it was
+        if known {
+            migrate(&mut conn, dir, at, scripts)?;
         }
         conn.query_row("PRAGMA journal_mode=WAL", [], |r| r.get::<_, String>(0))?;
         conn.pragma_update(None, "synchronous", "FULL")?;
@@ -1298,12 +1434,14 @@ impl Library {
             conn.query_row("SELECT value FROM meta WHERE key='device_id'", [], |r| {
                 r.get(0)
             })?;
+        let thumb_bytes = AtomicU64::new(enforce_cap(&cache_dir.join("thumbs"), THUMB_CAP, None));
         Ok(Library {
             conn: Mutex::new(conn),
             device,
             // absolute, so the library dir of a bare name still has a parent (the v1 indexes)
             dir: std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf()),
             cache_dir: cache_dir.to_path_buf(),
+            thumb_bytes,
         })
     }
 
@@ -1342,27 +1480,25 @@ impl Library {
             return Err(missing());
         }
         self.with(|c| {
-            let tx = c.transaction()?;
+            let tx = write_tx(c)?;
             let rows: Vec<(i64, String)> = tx
                 .prepare("SELECT id, path FROM folders")?
                 .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
                 .collect::<Result<_, _>>()?;
+            let mut children = Vec::new();
             for (id, p) in rows {
                 let p = PathBuf::from(p);
                 if p == canon {
                     return Ok(id);
                 }
-                // ponytail: a parent of an added folder is refused too; merging them is later (S04 item 4).
-                if inside(&canon, &p) || inside(&p, &canon) {
-                    let (path, parent) = if inside(&canon, &p) {
-                        (&canon, &p)
-                    } else {
-                        (&p, &canon)
-                    };
+                if inside(&canon, &p) {
                     return Err(EditError::FolderNested {
-                        path: path.to_string_lossy().into_owned(),
-                        parent: parent.to_string_lossy().into_owned(),
+                        path: canon.to_string_lossy().into_owned(),
+                        parent: p.to_string_lossy().into_owned(),
                     });
+                }
+                if inside(&p, &canon) {
+                    children.push(id);
                 }
             }
             tx.execute(
@@ -1370,8 +1506,44 @@ impl Library {
                 params![canon.to_string_lossy(), now()],
             )?;
             let id = tx.last_insert_rowid();
+            // S04 item 4: a parent of added folders takes over their rows, then their `folders` rows go
+            for child in &children {
+                for table in ["paths", "pending_files", "pairs"] {
+                    tx.execute(
+                        &format!("UPDATE {table} SET folder_id = ?1 WHERE folder_id = ?2"),
+                        params![id, child],
+                    )?;
+                }
+                failpoint!("merge_folders.mid");
+                tx.execute("DELETE FROM folders WHERE id = ?1", [child])?;
+            }
             tx.commit()?;
             Ok(id)
+        })
+    }
+
+    /// S04 item 9: one transaction deletes the folder's `folders`, `pending_files` and `pairs` rows and
+    /// sets `paths.folder_id` to NULL on its rows; files, `photos`, `state` and `history` stay.
+    pub fn remove_folder(&self, id: FolderId) -> Result<(), EditError> {
+        self.with(|c| {
+            let tx = write_tx(c)?;
+            let known = tx
+                .query_row("SELECT 1 FROM folders WHERE id = ?1", [id], |_| Ok(()))
+                .optional()?
+                .is_some();
+            if !known {
+                return Err(arg("folder", "unknown folder id"));
+            }
+            tx.execute("DELETE FROM pending_files WHERE folder_id = ?1", [id])?;
+            failpoint!("remove_folder.mid");
+            tx.execute("DELETE FROM pairs WHERE folder_id = ?1", [id])?;
+            tx.execute(
+                "UPDATE paths SET folder_id = NULL WHERE folder_id = ?1",
+                [id],
+            )?;
+            tx.execute("DELETE FROM folders WHERE id = ?1", [id])?;
+            tx.commit()?;
+            Ok(())
         })
     }
 
@@ -1453,8 +1625,12 @@ impl Library {
                     rep.cancelled = true;
                     break;
                 }
-                self.with(|c| {
-                    let tx = c.transaction()?;
+                // a folder removed mid-scan (S04 item 9) stops the scan: nothing more is written
+                let alive = self.with(|c| {
+                    let tx = write_tx(c)?;
+                    if !folder_exists(&tx, id)? {
+                        return Ok(false);
+                    }
                     for f in chunk {
                         let p = f.path.to_string_lossy();
                         let known: Option<(Option<i64>, Option<i64>)> = tx
@@ -1491,8 +1667,16 @@ impl Library {
                         }
                     }
                     tx.commit()?;
-                    Ok(())
+                    Ok(true)
                 })?;
+                if !alive {
+                    // E_ARG when it vanished before any write, else stop as cancelled
+                    if n == 0 {
+                        return Err(arg("folder", "unknown folder id"));
+                    }
+                    rep.cancelled = true;
+                    break;
+                }
                 failpoint!("scan.after_row");
                 progress(Progress {
                     done: ((n + 1) * batch).min(listing.found.len()) as u64,
@@ -1503,7 +1687,12 @@ impl Library {
         }
         // items 8 and 19: one transaction, only after a complete listing
         self.with(|c| {
-            let tx = c.transaction()?;
+            let tx = write_tx(c)?;
+            if !folder_exists(&tx, id)? {
+                rep.cancelled = true;
+                rep.pending = 0;
+                return Ok(());
+            }
             if !rep.cancelled && listing.complete {
                 let listed: HashSet<String> = listing
                     .found
@@ -1597,12 +1786,13 @@ impl Library {
             Ok(h) => h,
             Err(e) => return fail(e.to_string()),
         };
+        failpoint!("hash_pending.mid_stat");
         match std::fs::metadata(path) {
             Ok(m2) if m2.len() == m1.len() && mtime_ns(&m2) == mtime_ns(&m1) => {}
             _ => return Ok(Hashed::Skipped),
         }
         let (size, mtime) = (m1.len() as i64, mtime_ns(&m1));
-        let meta = read_meta(path, p.kind);
+        let meta = read_meta(path);
         failpoint!("hash_pending.before_move");
         let device = &self.device;
         self.with(|c| {
@@ -1781,7 +1971,6 @@ impl Library {
         struct Row {
             item: Item,
             time: String,
-            pending: bool,
             path: String,
         }
         let mut rows: Vec<Row> = Vec::new();
@@ -1793,9 +1982,16 @@ impl Library {
                     r.folder_id.is_some() && (q.folder.is_none() || r.folder_id == q.folder)
                 })
                 .collect();
-            let Some(pick) = scope.iter().find(|r| r.present).or(scope.first()) else {
+            // item 9: the first present path in the folder, else the first present one, else the first known
+            let Some(first) = scope.first().copied() else {
                 continue;
             };
+            let pick = scope
+                .iter()
+                .copied()
+                .find(|r| r.present)
+                .or_else(|| all.iter().find(|r| r.present))
+                .unwrap_or(first);
             if !q.show_paired_jpegs && data.pairs.contains(&pick.path) {
                 continue;
             }
@@ -1826,7 +2022,6 @@ impl Library {
             rows.push(Row {
                 item,
                 time,
-                pending: false,
                 path: pick.path.clone(),
             });
         }
@@ -1851,8 +2046,8 @@ impl Library {
                     offline: !exists(&path),
                     path: Some(path),
                 },
-                time: String::new(),
-                pending: true,
+                // S04 item 22: a pending photo sorts by its file mtime until it is hashed
+                time: iso_utc(pf.mtime_ns / 1_000_000_000),
                 path: pf.path.clone(),
             });
         }
@@ -1870,19 +2065,14 @@ impl Library {
         });
         rows.sort_by(|a, b| {
             let by_key = match q.sort {
-                // pending rows come after the known times, by name
-                Sort::CaptureTime => a.pending.cmp(&b.pending).then_with(|| {
-                    let o = if a.pending {
-                        natural_key(&a.item.name).cmp(&natural_key(&b.item.name))
-                    } else {
-                        a.time.cmp(&b.time)
-                    };
+                Sort::CaptureTime => {
+                    let o = a.time.cmp(&b.time);
                     if q.descending {
                         o.reverse()
                     } else {
                         o
                     }
-                }),
+                }
                 Sort::Name => {
                     let o = natural_key(&a.item.name).cmp(&natural_key(&b.item.name));
                     if q.descending {
@@ -1907,76 +2097,109 @@ impl Library {
 
     // ----- thumbnails -----
 
+    /// S04 items 24–27. `Edited` of a photo with no edit, of a pending file, or of a document that cannot
+    /// be rendered (newer, unreadable, preset not installed) is the `base` thumbnail.
     pub fn thumbnail(&self, key: &ItemKey, kind: ThumbKind) -> Result<PathBuf, EditError> {
-        // ponytail: `Edited` returns the base thumbnail in Phase 1; the 2 GiB LRU cap (S04 item 27) is later.
-        let _ = kind;
+        self.thumb(key, kind, THUMB_CAP)
+    }
+
+    /// `thumbnail` with another cache cap in bytes, so a test needs no 2 GiB.
+    #[cfg(feature = "failpoints")]
+    #[doc(hidden)]
+    pub fn thumbnail_capped(
+        &self,
+        key: &ItemKey,
+        kind: ThumbKind,
+        cap: u64,
+    ) -> Result<PathBuf, EditError> {
+        self.thumb(key, kind, cap)
+    }
+
+    fn thumb(&self, key: &ItemKey, kind: ThumbKind, cap: u64) -> Result<PathBuf, EditError> {
         let dir = self.cache_dir.join("thumbs");
-        let (name, src): (String, Option<PathBuf>) = match key {
+        // each known path with the size and mtime the last scan or hash saw
+        type Known = (PathBuf, Option<i64>, Option<i64>);
+        let (hash, doc_json, known): (&str, Option<String>, Vec<Known>) = match key {
             ItemKey::Hash(h) => {
-                let paths = self.with(|c| {
-                    let known: bool = c
-                        .query_row("SELECT 1 FROM photos WHERE hash = ?1", [h], |_| Ok(true))
-                        .optional()?
-                        .unwrap_or(false);
-                    if !known {
-                        return Err(EditError::PhotoUnknown { hash: h.clone() });
-                    }
-                    Ok(c.prepare(
-                        "SELECT path FROM paths WHERE hash = ?1 ORDER BY present DESC, path",
-                    )?
-                    .query_map([h], |r| r.get::<_, String>(0))?
-                    .collect::<Result<Vec<_>, _>>()?)
+                let (doc_json, known) = self.with(|c| {
+                    let st = state_row(c, h)?;
+                    let known = c
+                        .prepare(
+                            "SELECT path, size, mtime_ns FROM paths WHERE hash = ?1 ORDER BY present DESC, path",
+                        )?
+                        .query_map([h], |r| {
+                            Ok((PathBuf::from(r.get::<_, String>(0)?), r.get(1)?, r.get(2)?))
+                        })?
+                        .collect::<Result<Vec<_>, _>>()?;
+                    Ok((st.doc_json, known))
                 })?;
-                let src = paths.into_iter().map(PathBuf::from).find(|p| p.exists());
-                (h.clone(), src)
+                (h, doc_json, known)
             }
             ItemKey::Pending(p) => {
                 kind_of(p).ok_or_else(|| EditError::FormatUnsupported {
                     path: p.to_string_lossy().into_owned(),
                 })?;
-                let m = std::fs::metadata(p).map_err(|e| EditError::FileUnreadable {
-                    path: p.to_string_lossy().into_owned(),
-                    cause: e.to_string(),
-                })?;
-                let mut h = blake3::Hasher::new();
-                h.update(p.to_string_lossy().as_bytes());
-                h.update(&m.len().to_le_bytes());
-                h.update(&mtime_ns(&m).to_le_bytes());
-                (h.finalize().to_hex().to_string(), Some(p.clone()))
+                ("", None, vec![(p.clone(), None, None)])
             }
         };
-        let out = dir.join(format!("{name}.jpg"));
-        if image::open(&out).is_ok() {
-            return Ok(out);
+        let paths: Vec<PathBuf> = known.iter().map(|k| k.0.clone()).collect();
+        // a hashed photo's original is a path still at the size and mtime its `paths` row has;
+        // a changed file is off disk as far as this photo is concerned
+        let live: Vec<PathBuf> = known
+            .iter()
+            .filter(|(p, s, m)| match key {
+                ItemKey::Pending(_) => p.exists(),
+                ItemKey::Hash(_) => std::fs::metadata(p)
+                    .is_ok_and(|md| *s == Some(md.len() as i64) && *m == Some(mtime_ns(&md))),
+            })
+            .map(|k| k.0.clone())
+            .collect();
+        if kind == ThumbKind::Edited {
+            if let Some(out) = edited_thumb(&dir, hash, &doc_json, &live, cap, &self.thumb_bytes) {
+                return Ok(out);
+            }
         }
-        let src = src.ok_or_else(|| EditError::FileUnreadable {
-            path: name.clone(),
-            cause: "the original is not on disk".to_string(),
-        })?;
+        let Some(src) = live.first() else {
+            // the original is off disk (an unplugged drive): the `base` made when it was there
+            for (p, size, mtime) in &known {
+                if let (Some(s), Some(m)) = (size, mtime) {
+                    let out = dir.join(base_name(p, *s as u64, *m));
+                    if cached(&out) {
+                        return Ok(out);
+                    }
+                }
+            }
+            return Err(EditError::FileUnreadable {
+                path: paths
+                    .first()
+                    .map_or_else(|| hash.to_string(), |p| p.to_string_lossy().into_owned()),
+                cause: "the original is not on disk".to_string(),
+            });
+        };
         let unreadable = |cause: String| EditError::FileUnreadable {
             path: src.to_string_lossy().into_owned(),
             cause,
         };
-        let fkind = kind_of(&src).ok_or_else(|| EditError::FormatUnsupported {
+        let fkind = kind_of(src).ok_or_else(|| EditError::FormatUnsupported {
             path: src.to_string_lossy().into_owned(),
         })?;
-        let img = decode_base(&src, fkind).map_err(unreadable)?;
+        // item 25: `base` is keyed by path, size and mtime, so it exists before hashing
+        let m = std::fs::metadata(src).map_err(|e| unreadable(e.to_string()))?;
+        let out = dir.join(base_name(src, m.len(), mtime_ns(&m)));
+        if cached(&out) {
+            return Ok(out);
+        }
+        let img = decode_base(src, fkind).map_err(unreadable)?;
         let rgb = img
-            .resize(512, 512, image::imageops::FilterType::Triangle)
+            .resize(
+                THUMB_EDGE,
+                THUMB_EDGE,
+                image::imageops::FilterType::Triangle,
+            )
             .into_rgb8();
         std::fs::create_dir_all(&dir).map_err(|e| unreadable(e.to_string()))?;
-        let tmp = dir.join(format!("{name}.jpg.tmp"));
-        jpeg_encoder::Encoder::new_file(&tmp, 85)
-            .and_then(|e| {
-                e.encode(
-                    rgb.as_raw(),
-                    rgb.width() as u16,
-                    rgb.height() as u16,
-                    jpeg_encoder::ColorType::Rgb,
-                )
-            })
-            .map_err(|e| unreadable(e.to_string()))?;
-        std::fs::rename(&tmp, &out).map_err(|e| unreadable(e.to_string()))?;
+        write_thumb(&rgb, &out).map_err(unreadable)?;
+        account(&self.thumb_bytes, &dir, &out, cap);
         Ok(out)
     }
 
@@ -2830,6 +3053,7 @@ struct PendRow {
     path: String,
     folder_id: i64,
     kind: String,
+    mtime_ns: i64,
 }
 
 struct QueryData {
@@ -2895,12 +3119,16 @@ fn load_query_data(c: &Connection) -> Result<QueryData, EditError> {
         exports.entry(h).or_default().push(e);
     }
     let pending = c
-        .prepare("SELECT path, folder_id, kind FROM pending_files ORDER BY path")?
+        .prepare(
+            "SELECT p.path, p.folder_id, p.kind, p.mtime_ns FROM pending_files p
+             JOIN folders f ON f.id = p.folder_id ORDER BY p.path",
+        )?
         .query_map([], |r| {
             Ok(PendRow {
                 path: r.get(0)?,
                 folder_id: r.get(1)?,
                 kind: r.get(2)?,
+                mtime_ns: r.get(3)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
