@@ -1,0 +1,190 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>rawflow v2 wireframes: Card (Import, Cull, Back up, Free card)</title>
+<style>
+/* Wireframe only: greys, no theme tokens. Final colours come from design/themes.json. */
+body { font: 13px/1.4 system-ui, sans-serif; background: #f4f4f4; color: #222; margin: 24px; }
+h1 { font-size: 18px; } h2 { font-size: 15px; margin: 32px 0 8px; } h3 { font-size: 13px; margin: 14px 0 6px; }
+.note { color: #555; max-width: 1000px; }
+.row { display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-start; }
+.win { border: 2px solid #333; background: #fff; width: 1100px; display: grid; grid-template: 40px 44px 1fr 26px / 1fr; height: 420px; }
+.win > div { border: 1px solid #999; padding: 8px; overflow: hidden; }
+.top { display: flex; gap: 16px; align-items: center; background: #e9e9e9; }
+.steps { display: flex; gap: 6px; align-items: center; }
+.st { padding: 3px 10px; border: 1px solid #999; border-radius: 12px; background: #fff; }
+.st.on { background: #333; color: #fff; }
+.st.done::before { content: "✓ "; }
+.help { background: #f0f0f0; color: #444; }
+.b { display: inline-block; border: 1px solid #333; border-radius: 4px; padding: 3px 12px; background: #fff; }
+.b.main { background: #333; color: #fff; }
+.b.danger { border: 2px solid #000; font-weight: bold; }
+.b.off { color: #999; border-color: #bbb; }
+.bar { height: 10px; border: 1px solid #777; background: linear-gradient(90deg,#555 0 40%,#fff 40%); margin: 6px 0; }
+.box { border: 1px solid #777; padding: 10px; margin-bottom: 8px; }
+.err { border-left: 3px solid #333; padding-left: 8px; margin: 6px 0; }
+.grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+.tile { border: 1px solid #999; height: 70px; background: #ddd; font-size: 11px; padding: 3px; position: relative; }
+.tile .ck { position: absolute; top: 3px; right: 3px; background: #fff; border: 1px solid #333; padding: 0 3px; }
+.f { display: grid; grid-template-columns: 140px 1fr; gap: 6px 8px; align-items: center; margin-bottom: 6px; }
+.in { border: 1px solid #777; padding: 1px 6px; background: #fff; }
+.dlg { width: 520px; background: #fff; border: 2px solid #000; padding: 14px; box-sizing: border-box; }
+.list div { border-bottom: 1px dotted #bbb; padding: 2px 0; }
+.btns { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
+</style>
+</head>
+<body>
+<h1>rawflow v2 wireframes: Card (for owner review, 2026-12-09)</h1>
+<p class="note">Layout and content only, drawn from S10 §2.7.8 and HANDOVER "Screens and flow". The Card screen runs the
+rawflow 1 card flows as four steps. It opens from the top bar ("Import from card…", ⇧⌘I) inside the main window; Back
+and Esc return to Library. Every destructive step is plan → confirm → apply and is never skipped. Statuses are
+icon + text; every action has a key or Tab stop. Sizes: 1100 × 700 window. Nothing here formats the card; Free card
+deletes only the files in a verified plan.</p>
+
+<h2>0. Frame shared by every step</h2>
+<div class="win">
+  <div class="top"><span class="b">← Back</span><b>Card</b><span>Shoot: 2026-12-09 Lisbon</span></div>
+  <div class="steps"><span class="st done">1 Import</span>→<span class="st on">2 Cull</span>→<span class="st">3 Back up</span>→<span class="st">4 Free card</span>
+    <span class="note" style="margin-left:auto">Steps can be visited in any order; each shows what it still needs.</span></div>
+  <div>(step content, below)</div>
+  <div class="help">Help line: what the focused control does; job progress milestones go to a status region, errors to an alert region.</div>
+</div>
+
+<h2>1. Import</h2>
+<div class="row">
+  <div class="win" style="width:540px;height:300px;grid-template: 1fr 26px / 1fr">
+    <div><h3>Empty — no card chosen</h3>
+      <div class="box">Insert the card, then choose its folder (usually the card itself, with a DCIM folder inside).</div>
+      <span class="b main">Choose card folder…</span>
+      <p class="note">Photos are copied to rawflow's working copy, checked by hash, and appear in Library as a new folder.
+      The card is not changed.</p></div>
+    <div class="help">⌘O also chooses the folder.</div>
+  </div>
+  <div class="win" style="width:540px;height:300px;grid-template: 1fr 26px / 1fr">
+    <div><h3>Running</h3>
+      <div>Copying from <b>/Volumes/CARD</b>… 84 of 212 photos</div><div class="bar" role="progressbar"></div>
+      <div>Videos: 3 (counted; copied only when you back up with videos)</div>
+      <span class="b">Cancel</span>
+      <p class="note">Cancel keeps what is copied; importing again copies only the rest.</p></div>
+    <div class="help"></div>
+  </div>
+  <div class="win" style="width:540px;height:300px;grid-template: 1fr 26px / 1fr">
+    <div><h3>Done</h3>
+      <div>✓ Imported 212 photos (5.1 GB), 40 already imported, 12 RAW + JPEG pairs.</div>
+      <div class="err">⚠ 2 files have the same name as an imported photo but different content and were not imported:
+        DSC01001.ARW, DSC01002.ARW</div>
+      <span class="b main">Next: Cull →</span> <span class="b">Open in Library</span></div>
+    <div class="help"></div>
+  </div>
+  <div class="win" style="width:540px;height:300px;grid-template: 1fr 26px / 1fr">
+    <div><h3>Error</h3>
+      <div class="err">⚠ The card folder was removed while copying. 84 photos were copied and checked.
+        (rawflow 1's message, as it was given)</div>
+      <span class="b main">Try again</span> <span class="b">Choose another folder…</span></div>
+    <div class="help"></div>
+  </div>
+</div>
+
+<h2>2. Cull (suggestions, then your own picks)</h2>
+<div class="row">
+  <div class="win" style="height:440px">
+    <div class="top"><span class="b main">Suggest rejects</span><span>Finds soft, blurry and eyes-closed shots, and the best of each burst.</span></div>
+    <div><b>9 suggested rejects</b> — untick any you want to keep, then Confirm. Nothing is deleted.</div>
+    <div>
+      <div class="grid">
+        <div class="tile">DSC0101 <span class="ck">☑</span><br>✦ Suggested reject: softer than best of burst by 38% — faces</div>
+        <div class="tile">DSC0102 <span class="ck">☑</span><br>✦ Suggested reject: blurry</div>
+        <div class="tile">DSC0103 <span class="ck">☐</span><br>✦ Suggested reject: eyes closed (2 of 3 faces)</div>
+        <div class="tile">DSC0104 <span class="ck">☑</span><br>✦ Suggested reject: blurry</div>
+        <div class="tile">DSC0110 <span class="ck">☑</span><br>✦ Suggested reject: softer by 21%</div>
+        <div class="tile">DSC0111 <span class="ck">☑</span><br>✦ …</div>
+      </div>
+      <div class="btns"><span class="b">Show all photos</span><span class="b main">Confirm 8 rejects</span></div>
+    </div>
+    <div class="help">← → move · Space untick/tick · P keep · X reject · U clear · Z zoom · Enter confirms</div>
+  </div>
+</div>
+<div class="row" style="margin-top:12px">
+  <div class="win" style="width:540px;height:260px;grid-template: 1fr 26px / 1fr">
+    <div><h3>Running</h3><div>Looking at photos… 40 of 212</div><div class="bar"></div><span class="b">Cancel</span></div><div class="help"></div></div>
+  <div class="win" style="width:540px;height:260px;grid-template: 1fr 26px / 1fr">
+    <div><h3>Nothing flagged</h3><div>✓ No photo looks soft or blurry. Every photo is kept.</div>
+      <span class="b main">Next: Back up →</span></div><div class="help"></div></div>
+  <div class="win" style="width:540px;height:260px;grid-template: 1fr 26px / 1fr">
+    <div><h3>Done (after Confirm)</h3><div>✓ 8 photos marked Rejected. Undo (⌘Z) puts them back.
+      Rejects only hide photos; the "Suggested rejects" list in Library shows this result.</div>
+      <span class="b main">Next: Back up →</span></div><div class="help"></div></div>
+  <div class="win" style="width:540px;height:260px;grid-template: 1fr 26px / 1fr">
+    <div><h3>Error</h3><div class="err">⚠ 3 photos could not be looked at: DSC0120.ARW … (show details). The rest were.</div>
+      <span class="b">Try again</span></div><div class="help"></div></div>
+</div>
+
+<h2>3. Back up (plan, confirm, apply)</h2>
+<div class="row">
+  <div class="win" style="width:540px;height:380px;grid-template: 1fr 26px / 1fr">
+    <div><h3>Choose destination (plan)</h3>
+      <div class="f"><span>Destination</span><span>◉ Folder on a drive <span class="b">Choose…</span><br>○ rclone remote <span class="in">name:</span></span></div>
+      <div class="f"><span>Include</span><span>☐ Rejects (into "rejects/") &nbsp; ☐ Videos (into "videos/")</span></div>
+      <div class="box">Plan: 204 photos, 4.8 GB to <b>/Volumes/Backup/2026-12-09 Lisbon</b>. 8 rejects and 3 videos left out.
+        40 already backed up and checked.</div>
+      <span class="b main">Back up 204 photos</span>
+      <p class="note">Signing in to Google Drive or OneDrive and a list of remotes come with Sync (Phase 6); here a remote is one you set up with rclone.</p></div>
+    <div class="help"></div>
+  </div>
+  <div class="win" style="width:540px;height:380px;grid-template: 1fr 26px / 1fr">
+    <div><h3>Running</h3><div>Copying and checking… 120 of 204</div><div class="bar"></div>
+      <span class="b">Cancel</span><p class="note">You can go to Edit; the backup keeps running and shows in the top bar.
+      Cancel keeps what is checked; starting again does only the rest.</p></div><div class="help"></div></div>
+  <div class="win" style="width:540px;height:380px;grid-template: 1fr 26px / 1fr">
+    <div><h3>Done with failures</h3><div>✓ 201 photos copied and checked. ⚠ 3 failed:</div>
+      <div class="list"><div>DSC0130.ARW — local copy differs from the import hash; import the card again</div><div>…</div></div>
+      <span class="b main">Retry failed</span> <span class="b">Next: Free card →</span>
+      <div class="err">The remote gives no hashes, so files could not be checked there. Keep a local copy instead?
+        <span class="b">Back up to a folder…</span></div></div><div class="help"></div></div>
+  <div class="win" style="width:540px;height:380px;grid-template: 1fr 26px / 1fr">
+    <div><h3>Error / offline</h3><div class="err">⚠ The destination is not reachable (offline or unplugged). Nothing was lost;
+      starting again resumes.</div><span class="b main">Try again</span> <span class="b">Choose another destination</span></div><div class="help"></div></div>
+</div>
+
+<h2>4. Free card (plan, confirm, apply)</h2>
+<div class="row">
+  <div class="win" style="width:540px;height:340px;grid-template: 1fr 26px / 1fr">
+    <div><h3>Plan</h3>
+      <div class="box">212 files (5.1 GB) are backed up and checked on: /Volumes/Backup.
+        <br>14 files are not and stay on the card (show why).</div>
+      <div>☐ Also delete rejects that have no backup (8)</div>
+      <span class="b danger">Free card…</span>
+      <p class="note">Disabled, with the reason beside it, when nothing is verified yet ("Back up first") or no card is mounted.</p></div>
+    <div class="help"></div>
+  </div>
+  <div style="width:560px;height:340px;background:#bbb;display:flex;align-items:center;justify-content:center">
+    <div class="dlg" role="alertdialog">
+      <b>Delete 212 files (5.1 GB) from card "CARD"?</b>
+      <p>They are verified on: /Volumes/Backup. This cannot be undone on the card.</p>
+      <div class="err">⚠ /Volumes/Backup will be the only copy. Consider also keeping a second copy.</div>
+      <div class="list"><div>DSC0001.ARW · DSC0001.JPG · DSC0002.ARW · … (scrollable list of every file)</div></div>
+      <div class="btns"><span class="b" style="outline:2px solid #000">Cancel</span><span style="flex:1"></span><span class="b danger">Delete 212 files</span></div>
+      <p class="note">Focus starts on Cancel; Enter never deletes; Esc cancels; the danger button is at the far end.
+      Applying re-checks every file against the plan; if anything changed nothing is deleted and a fresh plan is made.</p>
+    </div>
+  </div>
+  <div class="win" style="width:540px;height:300px;grid-template: 1fr 26px / 1fr">
+    <div><h3>Running / done</h3><div>Deleting… 150 of 212</div><div class="bar"></div>
+      <div>✓ Freed 5.1 GB: 212 files deleted. ⚠ 1 could not be deleted (card removed): DSC0212.ARW</div>
+      <span class="b main">Done</span></div><div class="help"></div></div>
+  <div class="win" style="width:540px;height:300px;grid-template: 1fr 26px / 1fr">
+    <div><h3>Refused (something changed)</h3><div class="err">⚠ Something changed since the plan; nothing was deleted.
+      DSC0005.ARW: size changed on the card.</div><span class="b main">Make a new plan</span></div><div class="help"></div></div>
+</div>
+
+<h2>Notes for review</h2>
+<ul class="note">
+  <li>A card is found by choosing its folder; there is no automatic card detection in this phase.</li>
+  <li>Import adds the shoot's working copy to Library as a folder, so the photos show there at once (named after the shoot).</li>
+  <li>The confirm in the Free card dialog is the person's confirmation that rawflow 1 asked for by typing "yes" in the terminal.</li>
+  <li>The "only copy" warning shows every time the plan has no second copy (rawflow 1 showed it once per destination).</li>
+</ul>
+</body>
+</html>

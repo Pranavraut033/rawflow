@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Above the grid: filter chips (toggle buttons, no counts), the result count, sort and the thumbnail size (S10 §2.7.2).
+import { useState } from "react";
+import type { Sort } from "../../bindings/Sort";
+import { btn, btnPrimary } from "../../components/ui";
+import { useApp, type LibView } from "../../state/app";
+
+const control = "min-h-6 rounded border border-rf-line bg-rf-bg px-2 py-1 text-rf-text";
+
+type Chip = "kept" | "rejected" | "edited" | "exported";
+const CHIPS: Array<[Chip, string]> = [
+  ["kept", "✓ Kept"],
+  ["rejected", "✗ Rejected"],
+  ["edited", "✎ Edited"],
+  ["exported", "⇪ Exported"],
+];
+
+export function FilterBar({ size, onSize }: { size: number; onSize(n: number): void }) {
+  const { items, lib, setLib } = useApp();
+  /** The rating the "★ ≥ n" chip switches on; the menu beside it changes it. */
+  const [stars, setStars] = useState(3);
+  // A smart list sets these terms itself; the chip would say one thing and the query another.
+  const taken: Partial<Record<Chip, boolean>> = {
+    edited: lib.smart === "unedited" || lib.smart === "unexported",
+    exported: lib.smart === "unexported",
+  };
+  const n = items.length;
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-b border-rf-line p-2">
+      {CHIPS.map(([id, label]) => (
+        <button
+          key={id}
+          type="button"
+          className={lib[id] ? btnPrimary : btn}
+          aria-pressed={lib[id]}
+          disabled={taken[id]}
+          onClick={() => setLib({ [id]: !lib[id] } as Partial<LibView>)}
+        >
+          {label}
+        </button>
+      ))}
+      <button type="button" className={lib.minRating > 0 ? btnPrimary : btn} aria-pressed={lib.minRating > 0} onClick={() => setLib({ minRating: lib.minRating > 0 ? 0 : stars })}>
+        ★ ≥ {lib.minRating > 0 ? lib.minRating : stars}
+      </button>
+      <select
+        aria-label="Minimum rating"
+        className={control}
+        value={lib.minRating}
+        onChange={(e) => {
+          const r = Number(e.target.value);
+          if (r > 0) setStars(r);
+          setLib({ minRating: r });
+        }}
+      >
+        <option value={0}>★ any rating</option>
+        {[1, 2, 3, 4, 5].map((r) => (
+          <option key={r} value={r}>
+            ★ ≥ {r}
+          </option>
+        ))}
+      </select>
+      <b>
+        {n} photo{n === 1 ? "" : "s"}
+      </b>
+      <span className="ml-auto flex items-center gap-2">
+        <select aria-label="Sort by" className={control} value={lib.sort} onChange={(e) => setLib({ sort: e.target.value as Sort })}>
+          <option value="capture_time">Capture time</option>
+          <option value="name">Name</option>
+          <option value="rating">Rating</option>
+        </select>
+        <select aria-label="Sort order" className={control} value={lib.descending ? "down" : "up"} onChange={(e) => setLib({ descending: e.target.value === "down" })}>
+          <option value="up">Ascending</option>
+          <option value="down">Descending</option>
+        </select>
+        <label className="flex items-center gap-1">
+          Size
+          <input type="range" min={96} max={320} step={8} value={size} onChange={(e) => onSize(Number(e.target.value))} />
+        </label>
+      </span>
+    </div>
+  );
+}

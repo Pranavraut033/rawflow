@@ -205,7 +205,7 @@ function Workspace({
 }
 
 export function Edit() {
-  const { items, selected, selectedId, select } = useApp();
+  const { items, selected, selectedId, selectedItems, selectOne, toggleSel, selectTo, extendBy, selectAll, selectNone } = useApp();
   const strip = useRef<HTMLDivElement>(null);
   const flushes = useRef(new Set<() => void>());
   const flush = useMemo<Flush>(
@@ -220,9 +220,6 @@ export function Edit() {
   );
   const ids = items.map(itemId);
   const cur = ids.indexOf(selectedId ?? "");
-  /** The photos selected besides the active one, and the end the ⇧-arrows extend from. */
-  const [others, setOthers] = useState<Set<string>>(new Set());
-  const [edge, setEdge] = useState(0);
   const [batch, setBatch] = useState<BatchNote | null>(null);
 
   // Entering Edit: focus the current photo in the filmstrip (a11y: focus must not fall to the page).
@@ -231,46 +228,34 @@ export function Edit() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- on entering the view only
   }, []);
 
-  const range = (a: number, b: number) => new Set(ids.slice(Math.min(a, b), Math.max(a, b) + 1));
-
-  /** Change the active photo: what is waiting in a control is committed to the old one first (S05-A46). */
+  /** Change the active photo (and the selection to it alone): what is waiting in a control is committed to the old one first (S05-A46). */
   const go = (i: number) => {
     const to = Math.min(ids.length - 1, Math.max(0, i));
     const id = ids[to];
     if (id === undefined) return;
     flush.all();
-    select(id);
-    setOthers(new Set());
-    setEdge(to);
+    selectOne(id);
     (strip.current?.children[to] as HTMLElement | undefined)?.focus();
   };
 
   const pick = (id: string, e: MouseEvent) => {
-    const i = ids.indexOf(id);
     if (e.metaKey || e.ctrlKey) {
-      if (id !== selectedId) setOthers((o) => new Set(o.has(id) ? [...o].filter((x) => x !== id) : [...o, id]));
+      if (id !== selectedId) toggleSel(id);
     } else if (e.shiftKey && cur >= 0) {
-      setOthers(range(cur, i));
-      setEdge(i);
+      selectTo(id);
     } else {
-      go(i);
+      go(ids.indexOf(id));
     }
-  };
-
-  const extend = (dir: number) => {
-    if (cur < 0) return;
-    const to = Math.min(ids.length - 1, Math.max(0, edge + dir));
-    setEdge(to);
-    setOthers(range(cur, to));
   };
 
   useAction("photo.prev", () => go(cur < 0 ? 0 : cur - 1));
   useAction("photo.next", () => go(cur < 0 ? 0 : cur + 1));
-  useAction("select.all", () => setOthers(new Set(ids)));
-  useAction("select.none", () => setOthers(new Set()));
-  useAction("select.extend", (k) => extend(k === "Shift+ArrowLeft" ? -1 : 1));
+  useAction("select.all", selectAll);
+  useAction("select.none", selectNone);
+  useAction("select.extend", (k) => cur >= 0 && extendBy(k === "Shift+ArrowLeft" ? -1 : 1));
 
-  const all = new Set(selectedId ? [...others, selectedId] : []);
+  // The shared selection (STATE entry 99), and the active photo even when it is not in it.
+  const all = new Set(selectedId ? [...selectedItems.map(itemId), selectedId] : []);
   const chosen = items.filter((i) => all.has(itemId(i)));
 
   return (

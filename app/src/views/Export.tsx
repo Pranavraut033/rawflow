@@ -57,7 +57,7 @@ function Field({ label, htmlFor, error, children }: { label: string; htmlFor?: s
 /** S10 §2.7.5: settings on the left; plan, progress and results on the right. */
 export function Export() {
   const { commands, pickFolder } = useApi();
-  const { items, jobs, watch, settings, setSetting, setView } = useApp();
+  const { items, selectedItems, jobs, watch, settings, setSetting, setView } = useApp();
   const stored = settings.export_settings;
   const [form, setForm] = useState<Form>(() => {
     if (!stored) return DEFAULTS;
@@ -74,7 +74,8 @@ export function Export() {
   const [run, setRun] = useState<RunState>({ at: "idle" });
   const [again, setAgain] = useState(0);
   const [dialog, setDialog] = useState<{ title: string; lines: string[] } | null>(null);
-  const keys = items.map((i) => i.key);
+  // PLAN entry 99: the selection when there is one, else the photos shown.
+  const keys = (selectedItems.length > 0 ? selectedItems : items).map((i) => i.key);
   const keyJson = JSON.stringify(keys);
   const itemsRef = useRef(items);
   itemsRef.current = items;

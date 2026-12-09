@@ -11,6 +11,7 @@ import { BACK, useAction, useKeyRouter } from "./keys";
 import { LatencyReadout } from "./perf/Readout";
 import { AppProvider, useApp, type ViewName } from "./state/app";
 import { HelpProvider } from "./state/help";
+import { Card } from "./views/Card";
 import { Edit } from "./views/Edit";
 import { Export } from "./views/Export";
 import { Library } from "./views/Library";
@@ -24,13 +25,18 @@ const HELP: Record<ViewName, string> = {
   edit: "← → change photo in the filmstrip · double-click or Backspace resets the slider · G opens the grid",
   export: "Esc goes back",
   settings: "Changes apply at once · Esc goes back",
+  card: "Esc goes back · ⌘O chooses the card folder · Cull: ← → move, Space tick, P keep, X reject, U clear",
 };
 
-const LATER = { text: "Coming in a later version." };
+const OFFLINE_HELP = "Reconnect the drive to see changes; its photos are shown as last known.";
+
+const LATER ={ text: "Coming in a later version." };
 
 function Shell() {
   const { commands } = useApi();
-  const { view, setView, back, items, selected, jobs, notice, openLibrary, toast, showToast, settings } = useApp();
+  const { view, setView, back, items, selected, jobs, notice, openLibrary, toast, showToast, settings, folders, currentFolder } = useApp();
+  // S10 §2.7.2 offline state: the current folder, or a shown photo's folder, is unplugged.
+  const offline = folders.some((f) => f.offline && f.id === currentFolder) || items.some((i) => i.offline);
   // The stored theme (start-up and every `settings_changed`) is applied here, not only while Settings is open.
   useEffect(() => {
     if (settings.theme) syncTheme(settings.theme);
@@ -40,8 +46,11 @@ function Shell() {
   const tab = (v: ViewName) => (view === v ? btnPrimary : btn);
   const live = view !== "start"; // no workspace is reachable before Start is done (S10-A2)
   const away = view === "export" || view === "settings";
+  // A card job keeps running while another view is open; it shows here with its Cancel (Card has its own).
+  const cardJob = view === "card" ? undefined : Object.values(jobs).find((j) => j.kind.startsWith("card_"));
 
   useKeyRouter();
+  useAction("go.card", () => setView("card"), live);
   useAction("view.library", () => setView("library"), live);
   useAction("view.edit", () => setView("edit"), live);
   useAction("go.export", () => setView("export"), live);
@@ -49,7 +58,7 @@ function Shell() {
   useAction("go.presets", () => showToast(LATER), live);
   useAction("go.sync", () => showToast(LATER), live);
   useAction("help.shortcuts", () => setOverlay(true), live);
-  useAction(BACK, back, away);
+  useAction(BACK, back, away || view === "card");
 
   return (
     <div className="grid h-full grid-rows-[auto_1fr_auto] bg-rf-bg text-rf-text">
@@ -77,6 +86,18 @@ function Shell() {
               onCancel={() => commands.jobCancel({ job: reading.job }).catch(() => {})}
             />
           )}
+          {cardJob && (
+            <Progress
+              label="Card…"
+              progress={cardJob}
+              onCancel={() => commands.jobCancel({ job: cardJob.job }).catch(() => {})}
+            />
+          )}
+          {live && view !== "card" && (
+            <button type="button" className={btn} onClick={() => setView("card")}>
+              Import from card…
+            </button>
+          )}
           {view === "edit" && <ExportControl item={selected} />}
           {away && (
             <button type="button" className={btn} onClick={back}>
@@ -96,9 +117,10 @@ function Shell() {
         {view === "edit" && <Edit />}
         {view === "export" && <Export />}
         {view === "settings" && <Settings />}
+        {view === "card" && <Card />}
       </main>
       <footer className="flex flex-wrap gap-x-4 border-t border-rf-line bg-rf-surface px-3 py-1 text-sm">
-        <HelpLine fallback={HELP[view]} />
+        <HelpLine fallback={view === "library" && offline ? OFFLINE_HELP : HELP[view]} />
         <span role="status">{notice && !notice.alert ? notice.text : ""}</span>
         <span role="alert">{notice?.alert ? `⚠ ${notice.text}` : ""}</span>
         <LatencyReadout />
