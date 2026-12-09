@@ -328,6 +328,42 @@ fn s01_a37_library_flag_wins_over_v1_cull_in_backup() {
     assert!(out.join("s/DSC00003.ARW").exists());
 }
 
+/// S04-A32 is S01-A37 through `backup::card_files`: the library flag wins over the v1 `cull`.
+#[test]
+fn s04_a32_card_files_take_the_library_reject_flag() {
+    s01_a37_library_flag_wins_over_v1_cull_in_backup();
+}
+
+#[test]
+fn s04_a56_unreadable_library_stops_backup_and_unknown_photo_keeps_v1_cull() {
+    let e = Env::new("a56");
+    e.shoot(2, None);
+    {
+        let ix = Index::open(&e.data.join("s.sqlite")).unwrap();
+        assert!(ix.set_cull("DSC00002", "reject").unwrap());
+    }
+    // A library that does not hold the photo (its v1 row was never brought in): v1 `cull` stands.
+    e.ok(&["library", "folders"]);
+    let out = e.root.join("backup");
+    let dir = out.to_str().unwrap();
+    let v = e.ok(&["--shoot", "s", "backup", "--local", dir, "--rejects"]);
+    assert_eq!(v["selected"], json!(2), "{v}");
+    assert!(out.join("s/rejects/DSC00002.ARW").exists());
+    assert!(out.join("s/DSC00001.ARW").exists());
+
+    // An unreadable library aborts the command before any upload; it is never read as "not rejected".
+    let out2 = e.root.join("backup2");
+    let lib_db = e.data.join("library/library.db");
+    for f in ["library.db-wal", "library.db-shm"] {
+        let _ = std::fs::remove_file(e.data.join("library").join(f));
+    }
+    std::fs::write(&lib_db, b"not a database, not at all, just bytes........").unwrap();
+    let (code, v) = e.rf(&["--shoot", "s", "backup", "--local", out2.to_str().unwrap()]);
+    assert_ne!(code, 0, "{v}");
+    assert_eq!(v["ok"], json!(false), "{v}");
+    assert!(!out2.join("s").exists(), "nothing uploaded: {v}");
+}
+
 // ---------- S04 ----------
 
 /// A folder of originals: `A.ARW`, `A.JPG` (a pair) and `B.ARW`, all fake bytes.
@@ -410,6 +446,17 @@ fn s04_a58_library_commands_equal_the_core_calls() {
     let before = e.ok(&["library", "folders"])["folders"].clone();
     e.fails(&["library", "add", "/no/such/dir"], "E_FOLDER_MISSING");
     assert_eq!(e.ok(&["library", "folders"])["folders"], before);
+
+    // `library remove` is `remove_folder`: the folder goes, an unknown id is E_ARG.
+    let v = e.ok(&["library", "remove", &id.to_string()]);
+    assert_eq!(v["folder"], json!(id));
+    core.remove_folder(id).unwrap();
+    assert_eq!(
+        e.ok(&["library", "folders"])["folders"],
+        serde_json::to_value(core.folders().unwrap()).unwrap()
+    );
+    e.fails(&["library", "remove", &id.to_string()], "E_ARG");
+    assert_eq!(e.ok(&["library", "query"])["items"], json!([]));
 }
 
 /// A 1×1 grey TIFF whose Exif IFD holds DateTimeOriginal `2024:05:06 07:08:09`.

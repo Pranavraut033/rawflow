@@ -316,6 +316,11 @@ enum PhotoCmd {
 enum LibraryCmd {
     /// Add a folder of originals.
     Add { dir: PathBuf },
+    /// Remove an added folder from the library (files and edits stay).
+    Remove {
+        #[arg(allow_negative_numbers = true)]
+        folder: String,
+    },
     /// The added folders.
     Folders,
     /// List a folder's files (hashing comes later: `library hash`).
@@ -596,6 +601,7 @@ fn command_name(c: &Cmd) -> &'static str {
         },
         Cmd::Library { cmd } => match cmd {
             LibraryCmd::Add { .. } => "library add",
+            LibraryCmd::Remove { .. } => "library remove",
             LibraryCmd::Folders => "library folders",
             LibraryCmd::Scan { .. } => "library scan",
             LibraryCmd::Hash { .. } => "library hash",
@@ -658,7 +664,10 @@ fn run(cli: &Cli) -> Result<(u8, Value), Fail> {
             if !src.is_dir() {
                 return Err((2, format!("not a folder: {}", src.display())));
             }
-            let name = cli.shoot.clone().unwrap_or_else(|| default_shoot_name(src));
+            let name = cli
+                .shoot
+                .clone()
+                .unwrap_or_else(|| shoot::default_name(src));
             let t = Instant::now();
             let r = shoot::import(src, &name).map_err(err(1))?;
             let code = if r.conflicts.is_empty() { 0 } else { 3 };
@@ -722,11 +731,19 @@ fn run(cli: &Cli) -> Result<(u8, Value), Fail> {
                 videos: *videos,
             };
             let t = Instant::now();
-            let r = match (remote, local) {
-                (Some(rm), _) => rawflow_core::backup::backup_rclone(&ix, &name, rm, &o),
-                (None, Some(dir)) => rawflow_core::backup::backup_local(&ix, &name, dir, &o),
+            let dest = match (remote, local) {
+                (Some(rm), _) => rawflow_core::backup::Dest::Remote(rm.clone()),
+                (None, Some(dir)) => rawflow_core::backup::Dest::Local(dir.clone()),
                 _ => unreachable!("clap requires one"),
-            }
+            };
+            let r = rawflow_core::backup::run(
+                &ix,
+                &name,
+                &dest,
+                &o,
+                &|_| {},
+                &std::sync::atomic::AtomicBool::new(false),
+            )
             .map_err(err(1))?;
             let code = if r.failed.is_empty() { 0 } else { 3 };
             let mut v = serde_json::to_value(&r).unwrap();
@@ -1344,6 +1361,11 @@ fn library_cmd(cmd: &LibraryCmd) -> Result<Value, Coded> {
     let no_cancel = AtomicBool::new(false);
     match cmd {
         LibraryCmd::Add { dir } => Ok(json!({ "folder": lib.add_folder(dir)? })),
+        LibraryCmd::Remove { folder } => {
+            let id: i64 = num("folder", folder)?;
+            lib.remove_folder(id)?;
+            Ok(json!({ "folder": id }))
+        }
         LibraryCmd::Folders => Ok(json!({ "folders": lib.folders()? })),
         LibraryCmd::Scan {
             folder,
@@ -1418,55 +1440,6 @@ fn library_cmd(cmd: &LibraryCmd) -> Result<Value, Coded> {
 
 fn round2(x: f64) -> f64 {
     (x * 100.0).round() / 100.0
-}
-
-/// `YYYY-MM-DD` of the oldest ARW's mtime (camera clock), else the folder name.
-fn default_shoot_name(src: &std::path::Path) -> String {
-    fn oldest(dir: &std::path::Path, best: &mut Option<std::time::SystemTime>) {
-        let Ok(rd) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for e in rd.flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                oldest(&p, best);
-            } else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("arw")) {
-                if let Ok(m) = e.metadata().and_then(|m| m.modified()) {
-                    *best = Some(best.map_or(m, |b| b.min(m)));
-                }
-            }
-        }
-    }
-    let mut best = None;
-    oldest(src, &mut best);
-    match best {
-        Some(t) => {
-            let days = t
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs()
-                / 86_400;
-            civil_date(days as i64)
-        }
-        None => src
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "shoot".into()),
-    }
-}
-
-/// Days since 1970-01-01 → `YYYY-MM-DD` (UTC; Howard Hinnant's algorithm).
-fn civil_date(z: i64) -> String {
-    let z = z + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
-    format!("{y:04}-{m:02}-{d:02}")
 }
 
 fn html_escape(s: &str) -> String {
@@ -1602,80 +1575,30 @@ fn review(
 fn cull_suggest(cli: &Cli, ids: &[String], jobs: usize) -> Result<(u8, Value), Fail> {
     use rawflow_core::cull;
     let (name, ix) = shoot::open_shoot(cli.shoot.as_deref()).map_err(err(2))?;
-    let photos = if ids.is_empty() {
-        ix.all().map_err(err(1))?
-    } else {
-        ids.iter()
-            .map(|id| {
-                ix.get(id)
-                    .map_err(err(1))?
-                    .ok_or((2, format!("no photo {id} in shoot {name}")))
-            })
-            .collect::<Result<Vec<_>, Fail>>()?
-    };
-    let t = cull::Tuning::default();
     let start = Instant::now();
-    let queue = std::sync::Mutex::new(photos.iter().enumerate());
-    let results = std::sync::Mutex::new(vec![None; photos.len()]);
-    let mut failed = Vec::new();
-    #[cfg(feature = "clip")]
-    let animals = rawflow_core::faces::yolox_present();
-    #[cfg(not(feature = "clip"))]
-    let animals = false;
-    std::thread::scope(|s| {
-        let hs: Vec<_> = (0..jobs.min(photos.len()))
-            .map(|_| {
-                s.spawn(|| {
-                    #[cfg(feature = "clip")]
-                    let mut det = rawflow_core::faces::Detectors::load().ok();
-                    let mut errs = Vec::new();
-                    loop {
-                        let Some((i, p)) = queue.lock().unwrap().next() else {
-                            break;
-                        };
-                        #[cfg(feature = "clip")]
-                        let r = cull::measure(&p.id, p.cache_path.as_ref(), det.as_mut(), &t);
-                        #[cfg(not(feature = "clip"))]
-                        let r: Result<cull::Measure, String> =
-                            Err("built without the `clip` feature".into());
-                        match r {
-                            Ok(m) => results.lock().unwrap()[i] = Some(m),
-                            Err(e) => errs.push(json!({ "id": p.id, "error": e })),
-                        }
-                    }
-                    errs
-                })
-            })
-            .collect();
-        for h in hs {
-            failed.extend(h.join().unwrap_or_default());
-        }
-    });
-    let ms: Vec<cull::Measure> = results
-        .into_inner()
-        .unwrap()
-        .into_iter()
-        .flatten()
-        .collect();
-    let sugg = cull::decide(&ms, &t);
-    let mut tags = std::collections::BTreeMap::<String, u64>::new();
-    let mut per = Vec::new();
-    for (m, s) in ms.iter().zip(&sugg) {
-        *tags.entry(s.tag.clone()).or_default() += 1;
-        let js = serde_json::to_string(s).map_err(err(1))?;
-        ix.set_suggestion(&m.id, &js).map_err(err(1))?;
-        if cli.json {
-            per.push(json!({ "id": m.id, "suggestion": s }));
-        }
-    }
-    let code = if failed.is_empty() { 0 } else { 3 };
+    let r = cull::suggest(
+        &ix,
+        ids,
+        jobs,
+        &|_| {},
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .map_err(|e| match e {
+        cull::Error::NoPhoto(id) => (2, format!("no photo {id} in shoot {name}")),
+        e => (1, e.to_string()),
+    })?;
+    let code = if r.failed.is_empty() { 0 } else { 3 };
     let mut v = json!({
-        "shoot": name, "measured": ms.len(), "failed": failed, "tags": tags,
-        "bursts": sugg.iter().map(|s| s.burst).collect::<std::collections::BTreeSet<_>>().len(),
-        "animals_model": animals, "tuning": t, "seconds": round2(start.elapsed().as_secs_f64()),
+        "shoot": name, "measured": r.measured, "failed": r.failed, "tags": r.tags,
+        "bursts": r.bursts,
+        "animals_model": r.animals_model, "tuning": r.tuning, "seconds": round2(start.elapsed().as_secs_f64()),
     });
     if cli.json {
-        v["photos"] = json!(per);
+        v["photos"] = json!(r
+            .photos
+            .iter()
+            .map(|p| json!({ "id": p.id, "suggestion": p.suggestion }))
+            .collect::<Vec<_>>());
     }
     Ok((code, v))
 }
@@ -1777,30 +1700,19 @@ fn free_card(
     }
     // §3c #5: warn once per remote when the cloud would be the only copy.
     let mut c = config();
-    let has_local = p
-        .files
-        .iter()
-        .any(|f| f.copies.iter().any(|x| x.remote.starts_with("local:")));
     let mut warnings = Vec::new();
-    if !has_local {
-        let remotes: std::collections::BTreeSet<String> = p
-            .files
-            .iter()
-            .flat_map(|f| f.copies.iter().map(|x| x.remote.clone()))
-            .collect();
-        for r in remotes {
-            let seen = c["warned_only_copy"]
-                .as_array()
-                .is_some_and(|a| a.iter().any(|x| x == r.as_str()));
-            if !seen {
-                warnings.push(format!(
-                    "{r} will be the only copy of these photos. Consider also keeping a local copy (rawflow backup --local <folder>)."
-                ));
-                if !c["warned_only_copy"].is_array() {
-                    c["warned_only_copy"] = json!([]);
-                }
-                c["warned_only_copy"].as_array_mut().unwrap().push(json!(r));
+    for r in freecard::only_copy(&p) {
+        let seen = c["warned_only_copy"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|x| x == r.as_str()));
+        if !seen {
+            warnings.push(format!(
+                "{r} will be the only copy of these photos. Consider also keeping a local copy (rawflow backup --local <folder>)."
+            ));
+            if !c["warned_only_copy"].is_array() {
+                c["warned_only_copy"] = json!([]);
             }
+            c["warned_only_copy"].as_array_mut().unwrap().push(json!(r));
         }
     }
     for w in &warnings {
@@ -1847,14 +1759,5 @@ fn free_card(
                         "errors": out.errors, "warnings": warnings }),
             ))
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn civil_date_known_days() {
-        assert_eq!(super::civil_date(0), "1970-01-01");
-        assert_eq!(super::civil_date(20_708), "2026-09-12");
     }
 }
