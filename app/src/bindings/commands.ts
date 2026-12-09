@@ -10,8 +10,15 @@ import type { ApplyPresetBatchReq } from "./ApplyPresetBatchReq";
 import type { AutoBatchReq } from "./AutoBatchReq";
 import type { AutoDoc } from "./AutoDoc";
 import type { Backend } from "./Backend";
+import type { BackupPlan } from "./BackupPlan";
 import type { BatchReport } from "./BatchReport";
 import type { BeforeDocReq } from "./BeforeDocReq";
+import type { CardBackupReq } from "./CardBackupReq";
+import type { CardCullReq } from "./CardCullReq";
+import type { CardFreeApplyReq } from "./CardFreeApplyReq";
+import type { CardFreePlan } from "./CardFreePlan";
+import type { CardFreePlanReq } from "./CardFreePlanReq";
+import type { CardImportReq } from "./CardImportReq";
 import type { CommitReq } from "./CommitReq";
 import type { Counts } from "./Counts";
 import type { EditDoc } from "./EditDoc";
@@ -301,6 +308,41 @@ export function appPaths(): Promise<AppPaths> {
   return invoke<AppPaths>("app_paths", { req: null });
 }
 
+/** `library_remove_folder` (quick) */
+export function libraryRemoveFolder(req: number): Promise<null> {
+  return invoke<null>("library_remove_folder", { req });
+}
+
+/** `card_import` (job, answers a JobId; progress and result arrive as events) */
+export function cardImport(req: CardImportReq): Promise<JobId> {
+  return invoke<JobId>("card_import", { req });
+}
+
+/** `card_cull` (job, answers a JobId; progress and result arrive as events) */
+export function cardCull(req: CardCullReq): Promise<JobId> {
+  return invoke<JobId>("card_cull", { req });
+}
+
+/** `card_backup_plan` (quick) */
+export function cardBackupPlan(req: CardBackupReq): Promise<BackupPlan> {
+  return invoke<BackupPlan>("card_backup_plan", { req });
+}
+
+/** `card_backup_apply` (job, answers a JobId; progress and result arrive as events) */
+export function cardBackupApply(req: CardBackupReq): Promise<JobId> {
+  return invoke<JobId>("card_backup_apply", { req });
+}
+
+/** `card_free_plan` (quick) */
+export function cardFreePlan(req: CardFreePlanReq): Promise<CardFreePlan> {
+  return invoke<CardFreePlan>("card_free_plan", { req });
+}
+
+/** `card_free_apply` (job, answers a JobId; progress and result arrive as events) */
+export function cardFreeApply(req: CardFreeApplyReq): Promise<JobId> {
+  return invoke<JobId>("card_free_apply", { req });
+}
+
 /** All commands as one object, so tests can swap it (`src/ipc/mock.ts`). */
 export interface Commands {
   libraryAddFolder(req: AddFolderReq): Promise<number>;
@@ -350,6 +392,13 @@ export interface Commands {
   localSet(req: LocalSetReq): Promise<null>;
   jobCancel(req: JobCancelReq): Promise<boolean>;
   appPaths(): Promise<AppPaths>;
+  libraryRemoveFolder(req: number): Promise<null>;
+  cardImport(req: CardImportReq): Promise<JobId>;
+  cardCull(req: CardCullReq): Promise<JobId>;
+  cardBackupPlan(req: CardBackupReq): Promise<BackupPlan>;
+  cardBackupApply(req: CardBackupReq): Promise<JobId>;
+  cardFreePlan(req: CardFreePlanReq): Promise<CardFreePlan>;
+  cardFreeApply(req: CardFreeApplyReq): Promise<JobId>;
 }
 
 export const commands: Commands = {
@@ -400,6 +449,13 @@ export const commands: Commands = {
   localSet,
   jobCancel,
   appPaths,
+  libraryRemoveFolder,
+  cardImport,
+  cardCull,
+  cardBackupPlan,
+  cardBackupApply,
+  cardFreePlan,
+  cardFreeApply,
 };
 
 /** Event payloads by event name (S09 §3.5). */

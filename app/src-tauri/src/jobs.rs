@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Jobs (S09 §3.2) and events (§3.5): `JobTable`, single-flight, throttled progress, `Emit`.
 
+use crate::card::{BackupReport, CardImportResult, CullReport, FreeResult};
 use crate::commands::AppState;
 use crate::error::{guard, ErrorCode, IpcError};
 use rawflow_core::export::ExportReport;
@@ -17,9 +18,9 @@ use ts_rs::TS;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 pub struct JobId(#[ts(type = "number")] pub u64);
 
-/// The job kinds built so far. S09 §3.2 lists 19; the other 12 come with their phases:
-/// SyncRun, SyncSetup, DownloadOriginal, RemoveFromCloud, EmptyTrash (Phase 5/6), CardImport, CardCull,
-/// CardBackup, CardFree (Phase 4), UpscaleFetch, UpscaleRun (Phase 7).
+/// The job kinds built so far. S09 §3.2 lists 19; the other 7 come with their phases:
+/// SyncRun, SyncSetup, DownloadOriginal, RemoveFromCloud, EmptyTrash (Phase 5/6), UpscaleFetch,
+/// UpscaleRun (Phase 7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum JobKind {
@@ -31,6 +32,10 @@ pub enum JobKind {
     PasteBatch,
     ApplyPresetBatch,
     AutoBatch,
+    CardImport,
+    CardCull,
+    CardBackup,
+    CardFree,
 }
 
 impl JobKind {
@@ -43,6 +48,10 @@ impl JobKind {
         JobKind::PasteBatch,
         JobKind::ApplyPresetBatch,
         JobKind::AutoBatch,
+        JobKind::CardImport,
+        JobKind::CardCull,
+        JobKind::CardBackup,
+        JobKind::CardFree,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -55,10 +64,15 @@ impl JobKind {
             Self::PasteBatch => "paste_batch",
             Self::ApplyPresetBatch => "apply_preset_batch",
             Self::AutoBatch => "auto_batch",
+            Self::CardImport => "card_import",
+            Self::CardCull => "card_cull",
+            Self::CardBackup => "card_backup",
+            Self::CardFree => "card_free",
         }
     }
 
-    /// `job_cancel` returns false for a job that is not cancellable (§3.2).
+    /// `job_cancel` returns false for a job that is not cancellable (§3.2). The four card jobs are
+    /// cancellable (STATE entry 105, over §3.2).
     fn cancellable(self) -> bool {
         !matches!(self, Self::EnsureHashed | Self::Migrate)
     }
@@ -76,6 +90,10 @@ pub enum JobResult {
     PasteBatch(BatchReport),
     ApplyPresetBatch(BatchReport),
     AutoBatch(BatchReport),
+    CardImport(CardImportResult),
+    CardCull(CullReport),
+    CardBackup(BackupReport),
+    CardFree(FreeResult),
 }
 
 // ---------- event payloads (§3.5) ----------
@@ -208,6 +226,10 @@ struct Running {
     cancel: Arc<AtomicBool>,
     /// Set when only the commit transaction is left: the job can no longer be cancelled.
     commit_started: bool,
+    /// The folder a `card_import` is scanning, once known: seen by single-flight and `stop_scan`.
+    scanning: Option<FolderId>,
+    /// Set when the job holds a pool slot and runs its body.
+    started: bool,
 }
 
 #[derive(Default)]
@@ -313,10 +335,10 @@ impl JobTable {
         if self.quitting.load(Ordering::SeqCst) {
             return Err(IpcError::job_busy());
         }
-        if t.running
-            .iter()
-            .any(|r| r.kind == kind && r.folder == folder)
-        {
+        if t.running.iter().any(|r| {
+            (r.kind == kind && r.folder == folder)
+                || (kind == JobKind::Scan && folder.is_some() && r.scanning == folder)
+        }) {
             return Err(IpcError::job_busy());
         }
         t.next += 1;
@@ -328,8 +350,22 @@ impl JobTable {
             folder,
             cancel: cancel.clone(),
             commit_started: false,
+            scanning: None,
+            started: false,
         });
         Ok((id, cancel))
+    }
+
+    fn mark_started(&self, id: JobId) {
+        if let Some(r) = self.lock().running.iter_mut().find(|r| r.id == id) {
+            r.started = true;
+        }
+    }
+
+    fn mark_scanning(&self, id: JobId, folder: FolderId) {
+        if let Some(r) = self.lock().running.iter_mut().find(|r| r.id == id) {
+            r.scanning = Some(folder);
+        }
     }
 
     fn end(&self, id: JobId) {
@@ -351,9 +387,45 @@ impl JobTable {
     pub fn running(&self) -> usize {
         self.lock().running.len()
     }
+
+    /// Sets the cancel flag of every running scan of `folder` (a `library_scan` or a `card_import`
+    /// scanning it) and waits until each has stopped (S09 §3.2: `library_remove_folder` during that
+    /// folder's scan). A job that never got a pool slot counts as stopped. Gives up with `E_JOB_BUSY`
+    /// after `STOP_WAIT` or when the app is quitting; the folder is then left in place.
+    // ponytail: polls every 10 ms; a scan stops between rows, so the wait is short.
+    pub fn stop_scan(&self, folder: FolderId) -> Result<(), IpcError> {
+        let ids: Vec<JobId> = self
+            .lock()
+            .running
+            .iter()
+            .filter(|r| {
+                (r.kind == JobKind::Scan && r.folder == Some(folder)) || r.scanning == Some(folder)
+            })
+            .map(|r| {
+                r.cancel.store(true, Ordering::SeqCst);
+                r.id
+            })
+            .collect();
+        let until = Instant::now() + STOP_WAIT;
+        while self
+            .lock()
+            .running
+            .iter()
+            .any(|r| ids.contains(&r.id) && r.started)
+        {
+            if Instant::now() >= until || self.quitting.load(Ordering::SeqCst) {
+                return Err(IpcError::job_busy());
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Ok(())
+    }
 }
 
 // ---------- running a job ----------
+
+/// How long `stop_scan` waits for a scan to stop.
+const STOP_WAIT: Duration = Duration::from_secs(30);
 
 /// At most 10 `job_progress` per second per job: events at least this far apart (at most 9 in any
 /// second), so the last step, always sent, still keeps a second's window at 10 or fewer.
@@ -377,6 +449,11 @@ impl Job {
     /// Only the commit transaction is left: from here `job_cancel` answers false (§3.2).
     pub fn commit_started(&self) {
         self.state.jobs.mark_commit(self.id);
+    }
+
+    /// This job is now scanning `folder`: another scan of it is `E_JOB_BUSY`, `stop_scan` stops it.
+    pub fn scanning(&self, folder: FolderId) {
+        self.state.jobs.mark_scanning(self.id, folder);
     }
 
     pub fn progress(&self, p: Progress) {
@@ -427,6 +504,7 @@ pub fn spawn(
         .spawn(move || {
             let r = {
                 let _slot = job.state.jobs.take_slot();
+                job.state.jobs.mark_started(id);
                 guard(|| body(&job))
             };
             job.state.jobs.end(id);

@@ -151,7 +151,7 @@ macro_rules! registry {
     };
 }
 
-// Phases 1 and 3 (S09 §3.1). Later phases add their rows here; `exited_phase` in the S09-A1 test follows.
+// Phases 1, 3 and 4 (S09 §3.1). Later phases add their rows here; `exited_phase` in the S09-A1 test follows.
 registry! {
     library_add_folder (AddFolderReq => FolderId) Quick;
     library_folders (() => Vec<Folder>) Quick;
@@ -200,4 +200,11 @@ registry! {
     local_set (LocalSetReq => ()) Quick;
     job_cancel (JobCancelReq => bool) Quick;
     app_paths (() => AppPaths) Quick;
+    library_remove_folder (FolderId => ()) Quick;
+    card_import (CardImportReq => JobId) Job;
+    card_cull (CardCullReq => JobId) Job;
+    card_backup_plan (CardBackupReq => BackupPlan) Quick;
+    card_backup_apply (CardBackupReq => JobId) Job;
+    card_free_plan (CardFreePlanReq => CardFreePlan) Quick;
+    card_free_apply (CardFreeApplyReq => JobId) Job;
 }

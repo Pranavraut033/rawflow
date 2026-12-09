@@ -33,6 +33,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use ts_rs::TS;
 
+pub use crate::card::*;
+
 type Opener = Box<dyn Fn() -> Result<Library, EditError> + Send + Sync>;
 
 /// `AppState { library, engine, jobs }` (S09 §2 item 8). The library is "open, or the error it
@@ -351,6 +353,20 @@ pub fn library_add_folder(
     crate::log::add_root(&req.path);
     changed(events, vec![], true);
     Ok(id)
+}
+
+/// A scan of the folder that is running is cancelled and waited for first (S09 §3.2), so no row of it
+/// is written after the folder is gone.
+pub fn library_remove_folder(
+    state: &AppState,
+    events: &dyn Emit,
+    req: FolderId,
+) -> Result<(), IpcError> {
+    let lib = state.library()?;
+    state.jobs.stop_scan(req)?;
+    lib.remove_folder(req)?;
+    changed(events, vec![], true);
+    Ok(())
 }
 
 pub fn library_folders(

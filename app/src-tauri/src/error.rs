@@ -114,6 +114,15 @@ impl IpcError {
         }
     }
 
+    /// A v1 card function failed (S09 §3.3): `message` is v1's own text. v1 errors carry no code, so no `detail`.
+    pub fn v1(e: impl std::fmt::Display) -> Self {
+        Self {
+            code: ErrorCode::E_V1,
+            message: e.to_string(),
+            detail: None,
+        }
+    }
+
     pub fn job_busy() -> Self {
         Self {
             code: ErrorCode::E_JOB_BUSY,

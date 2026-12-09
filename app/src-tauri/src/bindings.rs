@@ -90,6 +90,13 @@ fn export_types(dir: &Path) -> Result<(), String> {
     export::<LocalGetReq>(dir)?;
     export::<LocalSetReq>(dir)?;
     export::<AppPaths>(dir)?;
+    export::<CardImportReq>(dir)?;
+    export::<CardCullReq>(dir)?;
+    export::<CardBackupReq>(dir)?;
+    export::<CardFreePlanReq>(dir)?;
+    export::<CardFreeApplyReq>(dir)?;
+    export::<BackupPlan>(dir)?;
+    export::<CardFreePlan>(dir)?;
     export::<HistoryEntry>(dir)?;
     export::<BatchReport>(dir)?;
     export::<MigrationReport>(dir)?;

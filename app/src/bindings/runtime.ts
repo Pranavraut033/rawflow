@@ -84,6 +84,10 @@ export const JOB_KINDS = [
   "paste_batch",
   "apply_preset_batch",
   "auto_batch",
+  "card_import",
+  "card_cull",
+  "card_backup",
+  "card_free",
 ] as const;
 
 export const COMMAND_NAMES = [
@@ -134,6 +138,13 @@ export const COMMAND_NAMES = [
   "local_set",
   "job_cancel",
   "app_paths",
+  "library_remove_folder",
+  "card_import",
+  "card_cull",
+  "card_backup_plan",
+  "card_backup_apply",
+  "card_free_plan",
+  "card_free_apply",
 ] as const;
 
 export const EVENT_NAMES = [

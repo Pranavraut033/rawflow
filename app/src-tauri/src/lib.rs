@@ -3,12 +3,14 @@
 //! app state and window setup only; every rule lives in the core (ENGINEERING §2.2).
 //!
 //! - `commands`: the plain command functions and `AppState` (tested without a window)
+//! - `card`: the v1 card commands (import, cull, back up, free the card), re-exported by `commands`
 //! - `registry`: the one command table (Tauri wrappers, handler, generator input)
 //! - `jobs`: `JobTable`, jobs, events; `error`: `IpcError` and the code registry
 //! - `bindings`: TypeScript generation into `app/src/bindings/`
 //! - `log`: the rotating log file; `menu`: the native menu from `keys.json`
 
 pub mod bindings;
+pub mod card;
 pub mod commands;
 pub mod error;
 pub mod jobs;

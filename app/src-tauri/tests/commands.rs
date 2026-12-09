@@ -271,8 +271,8 @@ const DOC_EMPTY: &str = r#"{"v":2}"#;
 
 // ---------- S09-A1: one test per command, plus the registry ----------
 
-/// The built set of S09 §3.1 at Phase 3: not yet `library_remove_folder` and `library_metadata`
-/// (core gaps), the S06 share and `open_external` commands, S07 sync, card (Phase 4) and upscale (Phase 7).
+/// The built set of S09 §3.1 at Phase 4: not yet the S06 share and `open_external` commands, S07 sync
+/// and upscale (Phase 7). Card commands live in `tests/card.rs`.
 const BUILT: &[&str] = &[
     "library_add_folder",
     "library_folders",
@@ -321,6 +321,13 @@ const BUILT: &[&str] = &[
     "local_set",
     "job_cancel",
     "app_paths",
+    "library_remove_folder",
+    "card_import",
+    "card_cull",
+    "card_backup_plan",
+    "card_backup_apply",
+    "card_free_plan",
+    "card_free_apply",
 ];
 
 /// Every §3.1 command name the sheet lists for the built phases, read from the sheet itself, must be
@@ -346,6 +353,10 @@ fn s09_a1_registry_equals_built_list() {
         "workflow_paste_batch",
         "workflow_apply_preset_batch",
         "workflow_auto_batch",
+        "card_import",
+        "card_cull",
+        "card_backup_apply",
+        "card_free_apply",
     ];
     assert_eq!(jobs, want_jobs);
     let spec = std::fs::read_to_string(
@@ -389,6 +400,77 @@ fn s09_a1_library_folders() {
     let got = library_folders(&f.state, &*f.ev, ()).unwrap();
     assert_eq!(got, f.lib().folders().unwrap());
     assert_eq!(got.len(), 2);
+}
+
+#[test]
+fn s09_a1_library_remove_folder() {
+    let f = Fx::new("a1-remove");
+    let photos = f.dir("photos");
+    fake_raw(&photos.join("A.ARW"), 1);
+    let id = f.add_folder(&photos).unwrap();
+    f.rec.done(f.scan(id).unwrap());
+    assert_eq!(f.lib().folders().unwrap()[0].pending, 1);
+    let before = f.rec.events().len();
+    library_remove_folder(&f.state, &*f.ev, id).unwrap();
+    assert!(f.lib().folders().unwrap().is_empty());
+    assert!(library_query(&f.state, &*f.ev, Query::default())
+        .unwrap()
+        .is_empty());
+    let want = Event::LibraryChanged(LibraryChanged {
+        hashes: vec![],
+        folders: true,
+    });
+    assert_eq!(f.rec.events()[before..], [want]);
+    // an unknown folder is the core's E_ARG, and sends nothing
+    let e = library_remove_folder(&f.state, &*f.ev, id).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_ARG);
+    assert_eq!(f.rec.events().len(), before + 1);
+}
+
+/// The scan is held after its first batch of 500 rows by a gate on the event sink; the removal cancels it,
+/// waits for it to stop, then removes the folder. The scan's result says `cancelled`, no row of the folder is left.
+#[test]
+fn s09_a41_remove_folder_during_scan_cancels_it() {
+    let f = Fx::with_cores("a41", Some(16));
+    let photos = f.dir("photos");
+    for i in 0..1200u32 {
+        fake_raw(&photos.join(format!("IMG_{i:04}.ARW")), 7);
+    }
+    let id = f.add_folder(&photos).unwrap();
+    let (reached_tx, reached) = std::sync::mpsc::channel::<()>();
+    let (release, release_rx) = std::sync::mpsc::channel::<()>();
+    let gate: Arc<dyn Emit> = Arc::new(Gate {
+        inner: f.rec.clone(),
+        at: 500,
+        reached: Mutex::new(reached_tx),
+        release: Mutex::new(release_rx),
+    });
+    let req = ScanReq {
+        folder: id,
+        show_paired_jpegs: false,
+    };
+    let job = library_scan(&f.state, &gate, req).unwrap();
+    reached.recv().unwrap();
+    assert_eq!(f.lib().folders().unwrap()[0].pending, 500);
+    let (state, ev) = (f.state.clone(), f.ev.clone());
+    let remover = std::thread::spawn(move || library_remove_folder(&state, &*ev, id));
+    // ponytail: a pause, not a signal, lets the remover set the cancel flag before the scan goes on.
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        !remover.is_finished(),
+        "the removal did not wait for the scan"
+    );
+    assert!(f.lib().folders().unwrap().len() == 1);
+    release.send(()).unwrap();
+    remover.join().unwrap().unwrap();
+    let JobResult::Scan(rep) = f.rec.done(job).result else {
+        panic!("not a scan result")
+    };
+    assert!(rep.cancelled, "{rep:?}");
+    assert!(f.lib().folders().unwrap().is_empty());
+    let items = library_query(&f.state, &*f.ev, Query::default()).unwrap();
+    assert!(items.is_empty(), "pending rows of folder {id} remain");
+    assert_eq!(f.state.jobs.running(), 0);
 }
 
 #[test]
@@ -896,7 +978,10 @@ fn s09_a3_error_code_holds_every_section_3_4_code() {
     ours.dedup();
     assert_eq!(before, ours.len(), "a code twice");
     assert_eq!(ours, spec_codes());
-    assert_eq!(JobKind::ALL.len(), 8, "the Phase 3 job kinds");
+    assert_eq!(JobKind::ALL.len(), 12, "the Phase 4 job kinds");
+    for k in ["card_import", "card_cull", "card_backup", "card_free"] {
+        assert!(JobKind::ALL.iter().any(|j| j.as_str() == k), "{k}");
+    }
 }
 
 // ---------- S09-A6 / A7 ----------
