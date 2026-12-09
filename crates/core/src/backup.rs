@@ -11,11 +11,12 @@
 
 use crate::edit::EditError;
 use crate::index::Index;
-use crate::library::{Flag, Library};
+use crate::library::{Flag, Library, Progress};
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
@@ -255,11 +256,118 @@ pub struct Report {
     pub failed: Vec<serde_json::Value>,
     /// Card layout for `card restore` (§3c); null when the card is not mounted.
     pub layout: Option<crate::card::LayoutReport>,
+    /// Stopped early on request; a re-run does only the rest.
+    pub cancelled: bool,
 }
 
 pub struct Opts {
     pub rejects: bool,
     pub videos: bool,
+}
+
+/// Where a backup goes: an rclone remote (or any path rclone accepts) or a local folder.
+#[derive(Debug, Clone)]
+pub enum Dest {
+    Remote(String),
+    Local(PathBuf),
+}
+
+/// One file a backup would cover. `sub` is "", "rejects" or "videos".
+#[derive(Debug, Clone, Serialize)]
+pub struct PlanEntry {
+    pub name: String,
+    pub size: u64,
+    pub sub: String,
+}
+
+/// What a backup would do now. Nothing was written or uploaded to make it.
+#[derive(Debug, Default, Serialize)]
+pub struct BackupPlan {
+    pub dest: String,
+    /// Files the options select (`files.len()`), and their bytes.
+    pub selected: u64,
+    pub bytes: u64,
+    pub rejects_left_out: u64,
+    pub videos_left_out: u64,
+    /// Of `selected`, already verified at this destination.
+    pub already_verified: u64,
+    pub files: Vec<PlanEntry>,
+}
+
+/// Card paths already verified on `remote` (the rclone done-set; local uses a key `local:<dir>`).
+fn verified_on(ix: &Index, remote: &str) -> Result<HashSet<String>, Error> {
+    Ok(ix
+        .backups()?
+        .into_iter()
+        .filter(|b| b.remote == remote && b.state == "verified")
+        .map(|b| b.card_path)
+        .collect())
+}
+
+/// Local copy at `dst` exists and hashes to `want`.
+fn local_has(dst: &Path, want: &str) -> bool {
+    dst.exists() && crate::shoot::hash_file(dst).ok().as_deref() == Some(want)
+}
+
+/// Key the index files a destination's verified rows under.
+fn dest_key(dest: &Dest) -> String {
+    match dest {
+        Dest::Remote(r) => r.clone(),
+        Dest::Local(d) => format!("local:{}", d.display()),
+    }
+}
+
+/// A selection preview: which files `run` would cover and which the index already has verified
+/// at `dest`. Read-only and quick: no hashing, no index write, no copy, no rclone call. So a
+/// missing or changed cache copy, an unreachable folder or a missing rclone shows only at `run`.
+pub fn plan(ix: &Index, shoot: &str, dest: &Dest, o: &Opts) -> Result<BackupPlan, Error> {
+    let files = card_files(ix)?;
+    let done = verified_on(ix, &dest_key(dest))?;
+    let root = match dest {
+        Dest::Remote(r) => join(r, shoot),
+        Dest::Local(d) => d.join(shoot).display().to_string(),
+    };
+    let mut p = BackupPlan {
+        dest: root,
+        rejects_left_out: files
+            .iter()
+            .filter(|f| f.kind != Kind::Video && f.reject && !o.rejects)
+            .count() as u64,
+        videos_left_out: files
+            .iter()
+            .filter(|f| f.kind == Kind::Video && !o.videos)
+            .count() as u64,
+        ..Default::default()
+    };
+    for (sub, f) in selection(&files, o) {
+        p.selected += 1;
+        p.bytes += f.size;
+        if done.contains(&f.card_path) {
+            p.already_verified += 1;
+        }
+        p.files.push(PlanEntry {
+            name: f.name.clone(),
+            size: f.size,
+            sub: sub.into(),
+        });
+    }
+    Ok(p)
+}
+
+/// Back up to `dest`; progress per verified file, cancel checked between files (between
+/// rclone batches for a remote). Cancelled → `Ok` with `cancelled: true`; a re-run does the rest.
+pub fn run(
+    ix: &Index,
+    shoot: &str,
+    dest: &Dest,
+    o: &Opts,
+    progress: &dyn Fn(Progress),
+    cancel: &AtomicBool,
+) -> Result<Report, Error> {
+    match dest {
+        Dest::Remote(r) => backup_rclone_with(ix, shoot, r, o, progress, cancel),
+        Dest::Local(d) => backup_local_with(ix, shoot, d, o, progress, cancel),
+    }
 }
 
 /// Which files go where: (sub-folder, file) for this run.
@@ -292,23 +400,47 @@ fn check_local(ix: &Index, f: &CardFile) -> Result<(), String> {
 
 /// Upload + verify to an rclone remote. Idempotent: re-runs do only what's left.
 pub fn backup_rclone(ix: &Index, shoot: &str, remote: &str, o: &Opts) -> Result<Report, Error> {
+    backup_rclone_with(ix, shoot, remote, o, &|_| {}, &AtomicBool::new(false))
+}
+
+/// `backup_rclone` with progress per file worked on and a cancel flag checked before each rclone
+/// batch (one per sub-folder and source folder). A running rclone call is not interrupted, so
+/// cancel can wait for a whole batch.
+pub fn backup_rclone_with(
+    ix: &Index,
+    shoot: &str,
+    remote: &str,
+    o: &Opts,
+    progress: &dyn Fn(Progress),
+    cancel: &AtomicBool,
+) -> Result<Report, Error> {
     let root = join(remote, shoot);
     let method = pick_method(remote)?;
-    let done: std::collections::HashSet<String> = ix
-        .backups()?
-        .into_iter()
-        .filter(|b| b.remote == remote && b.state == "verified")
-        .map(|b| b.card_path)
-        .collect();
+    let done = verified_on(ix, remote)?;
     let files = card_files(ix)?;
     let mut rep = Report {
         dest: root.clone(),
         method: Some(method),
         ..Default::default()
     };
+    // Progress counts the files this run works on (not the already verified), failures included.
+    let sel = selection(&files, o);
+    let total = sel
+        .iter()
+        .filter(|(_, f)| !done.contains(&f.card_path))
+        .count() as u64;
+    let mut seen = 0u64;
+    let mut tick = |f: &CardFile| {
+        seen += 1;
+        progress(Progress {
+            done: seen,
+            total,
+            current: Some(PathBuf::from(&f.card_path)),
+        });
+    };
     // (sub, source dir) → names
     let mut groups: BTreeMap<(&str, PathBuf), Vec<&CardFile>> = BTreeMap::new();
-    for (sub, f) in selection(&files, o) {
+    for (sub, f) in sel {
         rep.selected += 1;
         if done.contains(&f.card_path) {
             rep.already_verified += 1;
@@ -317,12 +449,17 @@ pub fn backup_rclone(ix: &Index, shoot: &str, remote: &str, o: &Opts) -> Result<
         if let Err(e) = check_local(ix, f) {
             rep.failed
                 .push(serde_json::json!({ "file": f.card_path, "error": e }));
+            tick(f);
             continue;
         }
         let dir = f.local.parent().unwrap_or(Path::new("/")).to_path_buf();
         groups.entry((sub, dir)).or_default().push(f);
     }
     for ((sub, dir), fs) in groups {
+        if cancel.load(Ordering::Relaxed) {
+            rep.cancelled = true;
+            return Ok(rep); // layout backup waits for the re-run
+        }
         let dst = if sub.is_empty() {
             root.clone()
         } else {
@@ -364,6 +501,7 @@ pub fn backup_rclone(ix: &Index, shoot: &str, remote: &str, o: &Opts) -> Result<
                 )?;
                 rep.verified += 1;
                 rep.bytes += f.size;
+                tick(f);
             } else {
                 ix.set_backup(&f.card_path, remote, &remote_path, "unverified", None)?;
                 let why = if copy.status.success() {
@@ -379,6 +517,7 @@ pub fn backup_rclone(ix: &Index, shoot: &str, remote: &str, o: &Opts) -> Result<
                 };
                 rep.failed
                     .push(serde_json::json!({ "file": f.card_path, "error": why }));
+                tick(f);
             }
         }
     }
@@ -399,19 +538,47 @@ fn method_name(m: Method) -> &'static str {
 
 /// "Keep a local copy instead": copy into `<dir>/<shoot>/…` and re-hash with BLAKE3.
 pub fn backup_local(ix: &Index, shoot: &str, dir: &Path, o: &Opts) -> Result<Report, Error> {
+    backup_local_with(ix, shoot, dir, o, &|_| {}, &AtomicBool::new(false))
+}
+
+/// `backup_local` with progress per verified file and a cancel flag checked between files.
+pub fn backup_local_with(
+    ix: &Index,
+    shoot: &str,
+    dir: &Path,
+    o: &Opts,
+    progress: &dyn Fn(Progress),
+    cancel: &AtomicBool,
+) -> Result<Report, Error> {
     let key = format!("local:{}", dir.display());
     let root = dir.join(shoot);
     let files = card_files(ix)?;
+    let sel = selection(&files, o);
+    let total = sel.len() as u64;
+    let mut seen = 0u64;
+    let mut tick = |f: &CardFile| {
+        seen += 1;
+        progress(Progress {
+            done: seen,
+            total,
+            current: Some(PathBuf::from(&f.card_path)),
+        });
+    };
     let mut rep = Report {
         dest: root.display().to_string(),
         ..Default::default()
     };
-    for (sub, f) in selection(&files, o) {
+    for (sub, f) in sel {
+        if cancel.load(Ordering::Relaxed) {
+            rep.cancelled = true;
+            break;
+        }
         rep.selected += 1;
         let dst = root.join(sub).join(&f.name);
         if let Err(e) = check_local(ix, f) {
             rep.failed
                 .push(serde_json::json!({ "file": f.card_path, "error": e }));
+            tick(f);
             continue;
         }
         let want = match f.blake3.clone() {
@@ -419,7 +586,7 @@ pub fn backup_local(ix: &Index, shoot: &str, dir: &Path, o: &Opts) -> Result<Rep
             None => crate::shoot::hash_file(&f.local)?, // video hashed just now
         };
         let have = |p: &Path| crate::shoot::hash_file(p).ok();
-        if dst.exists() && have(&dst).as_deref() == Some(want.as_str()) {
+        if local_has(&dst, &want) {
             rep.already_verified += 1;
         } else {
             if let Some(parent) = dst.parent() {
@@ -432,6 +599,7 @@ pub fn backup_local(ix: &Index, shoot: &str, dir: &Path, o: &Opts) -> Result<Rep
                 rep.failed.push(
                     serde_json::json!({ "file": f.card_path, "error": "copy did not verify" }),
                 );
+                tick(f);
                 continue;
             }
             std::fs::rename(&tmp, &dst)?;
@@ -445,6 +613,7 @@ pub fn backup_local(ix: &Index, shoot: &str, dir: &Path, o: &Opts) -> Result<Rep
             "verified",
             Some("blake3"),
         )?;
+        tick(f);
     }
     Ok(rep)
 }

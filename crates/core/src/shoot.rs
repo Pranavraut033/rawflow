@@ -3,10 +3,12 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use crate::index::Index;
+use crate::library::Progress;
 use serde::Serialize;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
@@ -77,6 +79,8 @@ pub struct ImportReport {
     pub bytes_copied: u64,
     /// Same file name, different content (e.g. Sony counter reset). Not imported.
     pub conflicts: Vec<String>,
+    /// Stopped early on request; what was copied stays, a re-run does the rest.
+    pub cancelled: bool,
 }
 
 const VIDEO_EXT: [&str; 3] = ["mp4", "mts", "mov"];
@@ -142,8 +146,68 @@ pub fn hash_file(p: &Path) -> std::io::Result<String> {
     Ok(h.finalize().to_hex().to_string())
 }
 
+/// `YYYY-MM-DD` of the oldest ARW's mtime (camera clock), else the folder name.
+pub fn default_name(src: &Path) -> String {
+    fn oldest(dir: &Path, best: &mut Option<std::time::SystemTime>) {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                oldest(&p, best);
+            } else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("arw")) {
+                if let Ok(m) = e.metadata().and_then(|m| m.modified()) {
+                    *best = Some(best.map_or(m, |b| b.min(m)));
+                }
+            }
+        }
+    }
+    let mut best = None;
+    oldest(src, &mut best);
+    match best {
+        Some(t) => {
+            let days = t
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs()
+                / 86_400;
+            civil_date(days as i64)
+        }
+        None => src
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "shoot".into()),
+    }
+}
+
+/// Days since 1970-01-01 → `YYYY-MM-DD` (UTC; Howard Hinnant's algorithm).
+fn civil_date(z: i64) -> String {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
 /// Import every ARW under `src` (recursively) into the shoot's cache + index. Idempotent.
 pub fn import(src: &Path, shoot: &str) -> Result<ImportReport, Error> {
+    import_with(src, shoot, &|_| {}, &AtomicBool::new(false))
+}
+
+/// `import` with a progress call per photo file and a cancel flag checked between files.
+/// Cancelled → `Ok` with what was copied (`cancelled: true`); a re-run copies only the rest.
+pub fn import_with(
+    src: &Path,
+    shoot: &str,
+    progress: &dyn Fn(Progress),
+    cancel: &AtomicBool,
+) -> Result<ImportReport, Error> {
     let cache = cache_dir().join(shoot);
     std::fs::create_dir_all(&cache)?;
     std::fs::create_dir_all(data_dir())?;
@@ -160,7 +224,22 @@ pub fn import(src: &Path, shoot: &str) -> Result<ImportReport, Error> {
         ..Default::default()
     };
 
+    let total = files.iter().filter(|f| ext(f) == "arw").count() as u64;
+    let mut done = 0u64;
+    let mut tick = |f: &Path| {
+        done += 1;
+        progress(Progress {
+            done,
+            total,
+            current: Some(f.to_path_buf()),
+        });
+    };
+
     for f in &files {
+        if cancel.load(Ordering::Relaxed) {
+            rep.cancelled = true;
+            break;
+        }
         let e = ext(f);
         if VIDEO_EXT.contains(&e.as_str()) {
             rep.videos += 1;
@@ -209,6 +288,7 @@ pub fn import(src: &Path, shoot: &str) -> Result<ImportReport, Error> {
             } else {
                 rep.conflicts.push(f.display().to_string());
             }
+            tick(f);
             continue;
         }
         let (hash, n) = copy_verified(f, &dst)?;
@@ -226,6 +306,7 @@ pub fn import(src: &Path, shoot: &str) -> Result<ImportReport, Error> {
             ix.set_jpg(&id, &j.display().to_string(), jn, &jh)?;
         }
         rep.imported += 1;
+        tick(f);
     }
     Ok(rep)
 }
@@ -234,6 +315,12 @@ pub fn import(src: &Path, shoot: &str) -> Result<ImportReport, Error> {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn civil_date_known_days() {
+        assert_eq!(civil_date(0), "1970-01-01");
+        assert_eq!(civil_date(20_708), "2026-09-12");
+    }
 
     /// Fake ARWs (import doesn't decode): pairs, videos, re-import, and a name clash.
     #[test]

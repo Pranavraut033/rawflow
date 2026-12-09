@@ -594,6 +594,196 @@ pub fn decide(ms: &[Measure], t: &Tuning) -> Vec<Suggestion> {
     out
 }
 
+#[derive(Debug)]
+pub enum Error {
+    /// An id in `ids` is not in the index.
+    NoPhoto(String),
+    Other(String),
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::NoPhoto(id) => write!(f, "no photo {id}"),
+            Error::Other(m) => f.write_str(m),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<rusqlite::Error> for Error {
+    fn from(e: rusqlite::Error) -> Self {
+        Error::Other(e.to_string())
+    }
+}
+
+impl From<serde_json::Error> for Error {
+    fn from(e: serde_json::Error) -> Self {
+        Error::Other(e.to_string())
+    }
+}
+
+/// One stored suggestion; `blake3` is the index row's hash (= the library hash).
+#[derive(Debug, Serialize)]
+pub struct PhotoSuggestion {
+    pub id: String,
+    pub blake3: String,
+    /// The working copy the app hashes into the library before it sets a flag.
+    pub path: String,
+    pub suggestion: Suggestion,
+}
+
+/// What `suggest` did (the CLI prints most of it).
+#[derive(Debug, Serialize)]
+pub struct SuggestReport {
+    pub measured: usize,
+    pub failed: Vec<serde_json::Value>,
+    pub tags: std::collections::BTreeMap<String, u64>,
+    pub bursts: usize,
+    pub animals_model: bool,
+    pub tuning: Tuning,
+    pub photos: Vec<PhotoSuggestion>,
+    /// Cancel was requested: nothing was decided or stored (`photos` is empty, `tags` and
+    /// `bursts` are empty/0); `measured` is how many photos were measured before it stopped.
+    pub cancelled: bool,
+}
+
+fn locked<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Measure photos (all, or `ids`) on `jobs` threads, group bursts, store the suggestions.
+/// Progress per photo; cancel stops taking new photos (a photo being measured finishes first).
+/// Cancelled → `Ok` with `cancelled: true`, nothing decided or stored. Without the `clip`
+/// feature every photo fails (same message as ever).
+pub fn suggest(
+    ix: &crate::index::Index,
+    ids: &[String],
+    jobs: usize,
+    progress: &(dyn Fn(crate::library::Progress) + Sync),
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<SuggestReport, Error> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let photos = if ids.is_empty() {
+        ix.all()?
+    } else {
+        ids.iter()
+            .map(|id| -> Result<_, Error> { ix.get(id)?.ok_or_else(|| Error::NoPhoto(id.clone())) })
+            .collect::<Result<Vec<_>, Error>>()?
+    };
+    let hashes: std::collections::HashMap<&str, (&str, &str)> = photos
+        .iter()
+        .map(|p| (p.id.as_str(), (p.blake3.as_str(), p.cache_path.as_str())))
+        .collect();
+    let t = Tuning::default();
+    let total = photos.len() as u64;
+    let done = AtomicU64::new(0);
+    let queue = std::sync::Mutex::new(photos.iter().enumerate());
+    let results = std::sync::Mutex::new(vec![None; photos.len()]);
+    let mut failed = Vec::new();
+    #[cfg(feature = "clip")]
+    let animals = crate::faces::yolox_present();
+    #[cfg(not(feature = "clip"))]
+    let animals = false;
+    std::thread::scope(|s| {
+        let hs: Vec<_> = (0..jobs.max(1).min(photos.len()))
+            .map(|_| {
+                s.spawn(|| {
+                    #[cfg(feature = "clip")]
+                    let mut det = crate::faces::Detectors::load().ok();
+                    let mut errs = Vec::new();
+                    loop {
+                        if cancel.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        let Some((i, p)) = locked(&queue).next() else {
+                            break;
+                        };
+                        #[cfg(feature = "clip")]
+                        let r = measure(&p.id, p.cache_path.as_ref(), det.as_mut(), &t);
+                        #[cfg(not(feature = "clip"))]
+                        let r: Result<Measure, String> =
+                            Err("built without the `clip` feature".into());
+                        match r {
+                            Ok(m) => {
+                                if let Some(slot) = locked(&results).get_mut(i) {
+                                    *slot = Some(m);
+                                }
+                            }
+                            Err(e) => errs.push(serde_json::json!({ "id": p.id, "error": e })),
+                        }
+                        progress(crate::library::Progress {
+                            done: done.fetch_add(1, Ordering::Relaxed) + 1,
+                            total,
+                            current: Some(p.cache_path.clone().into()),
+                        });
+                    }
+                    errs
+                })
+            })
+            .collect();
+        for h in hs {
+            match h.join() {
+                Ok(errs) => failed.extend(errs),
+                Err(_) => failed.push(serde_json::json!({
+                    "id": null,
+                    "error": "a worker stopped unexpectedly; the photo it was measuring is not counted",
+                })),
+            }
+        }
+    });
+    let ms: Vec<Measure> = results
+        .into_inner()
+        .unwrap_or_else(|e| e.into_inner())
+        .into_iter()
+        .flatten()
+        .collect();
+    let cancelled = cancel.load(Ordering::Relaxed);
+    if cancelled {
+        return Ok(SuggestReport {
+            measured: ms.len(),
+            failed,
+            tags: Default::default(),
+            bursts: 0,
+            animals_model: animals,
+            tuning: t,
+            photos: Vec::new(),
+            cancelled,
+        });
+    }
+    let sugg = decide(&ms, &t);
+    let mut tags = std::collections::BTreeMap::<String, u64>::new();
+    let mut per = Vec::new();
+    for (m, s) in ms.iter().zip(&sugg) {
+        *tags.entry(s.tag.clone()).or_default() += 1;
+        let (blake3, path) = hashes
+            .get(m.id.as_str())
+            .ok_or_else(|| Error::Other(format!("measured {} is not in the photo list", m.id)))?;
+        ix.set_suggestion(&m.id, &serde_json::to_string(s)?)?;
+        per.push(PhotoSuggestion {
+            id: m.id.clone(),
+            blake3: blake3.to_string(),
+            path: path.to_string(),
+            suggestion: s.clone(),
+        });
+    }
+    Ok(SuggestReport {
+        measured: ms.len(),
+        failed,
+        tags,
+        bursts: sugg
+            .iter()
+            .map(|s| s.burst)
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        animals_model: animals,
+        tuning: t,
+        photos: per,
+        cancelled,
+    })
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod tests {

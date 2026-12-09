@@ -7,9 +7,11 @@
 
 use crate::backup::{self, CardFile, Kind};
 use crate::index::Index;
+use crate::library::Progress;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
@@ -289,11 +291,39 @@ pub struct Outcome {
     pub deleted: Vec<String>,
     pub bytes: u64,
     pub errors: Vec<Skip>,
+    /// Stopped between files on request; what was deleted was verified and stays deleted.
+    pub cancelled: bool,
+}
+
+/// Remotes that would hold the only copy of the plan's files: none when the plan has a
+/// `local:` copy, else every remote in it (sorted).
+pub fn only_copy(plan: &Plan) -> Vec<String> {
+    let copies = || plan.files.iter().flat_map(|f| f.copies.iter());
+    if copies().any(|c| c.remote.starts_with("local:")) {
+        return Vec::new();
+    }
+    copies()
+        .map(|c| c.remote.clone())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
 }
 
 /// Delete exactly the plan's files. Call only after `precheck` returned nothing and a human
 /// confirmed; this re-runs `precheck` itself anyway and refuses on any problem.
 pub fn apply(ix: &Index, plan: &Plan) -> Result<Result<Outcome, Vec<Skip>>, Error> {
+    apply_with(ix, plan, &|_| {}, &AtomicBool::new(false))
+}
+
+/// `apply` with progress per deleted file and a cancel flag checked after the precheck and
+/// between files. The precheck (re-hash every card file, re-verify every remote copy) is not
+/// interruptible, so cancel waits for it; cancelled → `Ok` with `cancelled: true`.
+pub fn apply_with(
+    ix: &Index,
+    plan: &Plan,
+    progress: &dyn Fn(Progress),
+    cancel: &AtomicBool,
+) -> Result<Result<Outcome, Vec<Skip>>, Error> {
     let problems = precheck(ix, plan)?;
     if !problems.is_empty() {
         return Ok(Err(problems));
@@ -303,12 +333,24 @@ pub fn apply(ix: &Index, plan: &Plan) -> Result<Result<Outcome, Vec<Skip>>, Erro
         deleted: Vec::new(),
         bytes: 0,
         errors: Vec::new(),
+        cancelled: false,
     };
+    let total = plan.files.len() as u64;
     for f in &plan.files {
+        // First pass is the "after the precheck, before any delete" check.
+        if cancel.load(Ordering::Relaxed) {
+            out.cancelled = true;
+            break;
+        }
         match std::fs::remove_file(&f.card_path) {
             Ok(()) => {
                 out.deleted.push(f.card_path.clone());
                 out.bytes += f.size;
+                progress(Progress {
+                    done: out.deleted.len() as u64,
+                    total,
+                    current: Some(PathBuf::from(&f.card_path)),
+                });
             }
             Err(e) => out.errors.push(Skip {
                 card_path: f.card_path.clone(),
