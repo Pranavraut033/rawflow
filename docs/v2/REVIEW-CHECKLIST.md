@@ -651,6 +651,108 @@ Nothing here is irreversible; most are still only on paper.
 - **Other options:** wait for Phase 4's selection.
 - [ ] OK as chosen  **Your note:**
 
+### A98. The Card screens were drawn first and waited for your OK
+- **Situation:** The Library wireframe you approved has no screens for importing from a card, culling, backing up and freeing the card.
+- **Chosen:** A new wireframe (design/wireframes/v2-card.html) was drawn and sent to you; you approved it on 2026-12-09 and the screens were built to it.
+- **Other options:** Build the screens from the written spec without a drawing.
+- [ ] OK as chosen  **Your note:**
+
+### A99. A card is a folder you choose
+- **Situation:** Import needs to know where the card is; finding a mounted card by itself was not specified.
+- **Chosen:** "Choose card folder…" opens the folder dialog. There is no automatic card detection.
+- **Other options:** List mounted drives that hold a DCIM folder and offer them.
+- [ ] OK as chosen  **Your note:**
+
+### A100. Imported photos show in Library at once
+- **Situation:** Rawflow 1's import copies photos into a working copy that Library did not know about.
+- **Chosen:** The import also adds that working copy to Library as a folder and reads it, so the photos appear straight away (if it sits inside a folder you already added, that folder is read instead).
+- **Other options:** Bring them in only through the rawflow 1 migration; leave imported photos out of Library.
+- [ ] OK as chosen  **Your note:**
+
+### A101. rawflow 1 logic moved out of the command-line tool
+- **Situation:** Suggesting rejects, naming a shoot and the "only copy" warning were written inside the command-line tool, and the app may not hold logic of its own.
+- **Chosen:** They moved into the shared core, with a backup preview that writes nothing and progress and Cancel for import, backup and freeing the card. The command-line tool prints what it printed before.
+- **Other options:** Have the app run the command-line tool.
+- [ ] OK as chosen  **Your note:**
+
+### A102. Back up goes to a folder or to an rclone remote you type
+- **Situation:** Signing in to Google Drive or OneDrive and listing remotes belong to sync, which comes later.
+- **Chosen:** You pick a folder on a drive, or type the name of an rclone remote you set up yourself. Before anything runs, the screen shows what would be copied.
+- **Other options:** List your rclone remotes now.
+- [ ] OK as chosen  **Your note:**
+
+### A103. In the app, the delete dialog is your confirmation for freeing the card
+- **Situation:** Rawflow 1 makes you type "yes" in a terminal before it deletes from the card; the app has no terminal.
+- **Chosen:** An alert dialog with the focus on Cancel; Enter never deletes, and the Delete button sits at the far end. Applying re-checks every file and deletes nothing if anything changed. The "this will be the only copy" warning shows every time, not only once per destination.
+- **Other options:** Also make you type "yes" in the dialog.
+- [ ] OK as chosen  **Your note:**
+
+### A104. "Suggested rejects" is the last cull of this session
+- **Situation:** The spec defines that smart list as the result of the cull step, which lives in rawflow 1's shoot files, not in Library.
+- **Chosen:** The app remembers the last cull result while it runs, matched to Library photos by their content; confirming the suggestions marks each photo Rejected. After a restart the list is empty until you cull again.
+- **Other options:** Store suggestions in the library (a database change).
+- [ ] OK as chosen  **Your note:**
+
+### A105. The Card screen works on the shoot just imported, else the newest
+- **Situation:** Cull, Back up and Free card act on one shoot, and the screen has no shoot picker.
+- **Chosen:** The shoot imported in this session, otherwise the most recent shoot; its name shows at the top.
+- **Other options:** A shoot picker.
+- [ ] OK as chosen  **Your note:**
+
+### A106. The library upgrade mechanism exists but has nothing to upgrade yet
+- **Situation:** The spec asks for step-by-step database upgrades with a backup before each step, but nothing has shipped, so the database is still at its first version.
+- **Chosen:** The mechanism is built and tested with test-only steps; the real list of steps is empty. Each step keeps its own backup, and steps that finished stay if a later one fails.
+- **Other options:** Write a dummy second version now.
+- [ ] OK as chosen  **Your note:**
+
+### A107. One selection for Library and the Edit filmstrip
+- **Situation:** Phase 3 gave the filmstrip its own selection (A97) and made Export cover the photos Library shows, both until Library could select.
+- **Chosen:** One selection shared by Library and the filmstrip. "Export…" exports the selection, or the photos shown when nothing is selected.
+- **Other options:** A separate selection in each workspace.
+- [ ] OK as chosen  **Your note:**
+
+### A108. Filter chips show no counts
+- **Situation:** The wireframe shows counts on chips ("Kept 120"); the written spec says no number on a chip.
+- **Chosen:** The spec's rule: the result count shows once, above the grid.
+- **Other options:** Counts on the chips as drawn.
+- [ ] OK as chosen  **Your note:**
+
+### A109. Keeping your selection while photos are being read
+- **Situation:** A newly added photo is known by its file path until its content is read, then by its content; your selection must survive that switch.
+- **Chosen:** The rule lives in the core (with its tests) and the app applies the same rule itself, tested with the same cases, so it does not ask the core once per photo.
+- **Other options:** Ask the core for every photo.
+- [ ] OK as chosen  **Your note:**
+
+### A110. Edited thumbnails are made when first asked for
+- **Situation:** The spec says a thumbnail of the edited photo is made in the background after a change, without saying who starts it.
+- **Chosen:** Asking for an edited thumbnail that does not exist yet makes it; the app asks again for the visible tiles after each change.
+- **Other options:** The core starts a background render after every save.
+- [ ] OK as chosen  **Your note:**
+
+### A111. Card tests never touch your real folders, card or cloud
+- **Situation:** Rawflow 1's card code finds its shoots and plans through app-wide folders and may call rclone.
+- **Chosen:** Every card test points those folders at a temporary folder first, uses a fake card folder, and backs up only to a temporary folder or a fake rclone.
+- **Other options:** None considered safe.
+- [ ] OK as chosen  **Your note:**
+
+### A112. A RAW without a built-in preview gets its thumbnail from a full render
+- **Situation:** The spec says such a file's thumbnail comes from a quick half-size decode, which the pipeline does not have.
+- **Chosen:** A full render at the default look, scaled down, the first time the thumbnail is asked for (1–3 s for such a file; a plain tile shows meanwhile). No test file without a preview exists, so this path is untested.
+- **Other options:** Add a half-size decode to the pipeline.
+- [ ] OK as chosen  **Your note:**
+
+### A113. Card steps show real progress and can be cancelled
+- **Situation:** The spec said the card steps show only start and end and cannot be cancelled; the approved wireframe shows "84 of 212" with Cancel.
+- **Chosen:** Progress per file, and Cancel stops between files. What was copied, checked or deleted stays, and running again does only the rest.
+- **Other options:** Follow the spec as written.
+- [ ] OK as chosen  **Your note:**
+
+### A114. Reading a folder that is removed meanwhile stops cleanly
+- **Situation:** A folder could be removed from Library while it was still being read, which left ghost tiles.
+- **Chosen:** Reading checks the folder still exists before each batch and stops if it is gone; the grid never shows leftovers of a removed folder.
+- **Other options:** Lock folders while they are read.
+- [ ] OK as chosen  **Your note:**
+
 ## B. What to test in the app
 
 Filled in when the app runs: short steps, expected result, tick box, per workspace.
@@ -695,6 +797,13 @@ Filled in when the app runs: short steps, expected result, tick box, per workspa
       "v2 Phase 2 — task one" and "§3.6c after-numbers"): other apps used about 7 cores during the agent's runs, so
       the best number of parallel exports and the exact gains are not settled.
 - [ ] Choose the public name.
+- [ ] Phase 4 speed check (10 min, on the M1 Pro): in the built app open a folder of 1,000 photos (and one of 300),
+      scroll top to bottom in about 5 s, and note whether anything stutters; record the frame times in `docs/spikes.md`.
+      Not met yet: nobody has measured it (the target is no dropped frames).
+- [ ] Look at the Library workspace and the four Card screens in a real window (folders with "Remove from library…",
+      chips, the selection panel, the Info card, the Free card dialog): nobody has seen them outside the test runner.
+- [ ] Run the card flow once on a copy of a real card (never your only copy): import, cull, back up to a folder, free
+      the copy; check the photos appear in Library and "Suggested rejects" fills.
 
 ## D. Not built
 
@@ -724,4 +833,12 @@ Filled in at the end.
   Export and Settings screens (to the wireframe you approved). Committed on `main` (not pushed). Not met: nobody has
   looked at the screens in a real window yet, and the timed first-time-user test is yours (Part C); sync, sharing
   and removing a folder arrive in their own phases (A70, A80).
+- 2026-12-09: Phase 4 done: the full Library workspace (folders with offline marks and "Remove from library…", smart
+  lists, filter chips, sort, thumbnail size, a grid that draws only what is on screen, selection by keyboard and mouse
+  shared with the Edit filmstrip, ratings and flags on the selection, photos read in the background with the visible
+  ones first, the Info card) and the Card screens you approved (Import, Cull, Back up, Free card, each planned and
+  confirmed before it acts). Removing or merging folders and the database upgrade steps are crash-safe. All checks pass
+  with nothing skipped. Committed on `main` (not pushed). Not met: the 1,000-photo scroll speed is not measured, and
+  nobody has looked at these screens in a real window yet (Part C). A RAW with no built-in preview gets a slower
+  thumbnail (A112). Phase 5 (presets and sharing) is next.
 

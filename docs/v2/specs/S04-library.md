@@ -43,7 +43,8 @@ Pixel maths is S02; edit storage is S01; sync is S07; grid layout and keys are S
    `paths.folder_id` = NULL on its rows; files on disk and `photos`, `state`, `history` rows (the edits) stay. A photo none
    of whose paths belongs to a folder is not returned by `query`; adding the folder again and `scan` shows it with its
    edits. A kill leaves the old rows or the new state, never half (failpoints `remove_folder.mid` and `merge_folders.mid`;
-   mechanism in S11). (`S04-A18`, `S04-A51`) Exception: a hash with a `remote_photos` row (S07) and no path is returned by
+   mechanism in S11). A scan whose folder is removed while it runs stops (as cancelled; `E_ARG` if nothing was written yet)
+   and `query` never returns pending rows of a removed folder. (`S04-A18`, `S04-A51`) Exception: a hash with a `remote_photos` row (S07) and no path is returned by
    `query` with `folder = None` as an offline item named from that row.
 10. A folder whose path does not exist now (unplugged drive) is shown offline with its last known contents; `scan` returns
     `E_FOLDER_MISSING`; nothing is deleted. When the path exists again, the next `scan` finds the files known.
@@ -67,7 +68,8 @@ Pixel maths is S02; edit storage is S01; sync is S07; grid layout and keys are S
     (S01). Thumbnails are decoded and encoded off the UI thread; the grid and filmstrip ask only for visible items plus
     the next and previous 20 in view order (prefetch), and the cache keys are item 25's: `edited` is the blueprint's
     content-plus-edit key (§3.6c item 4); `base` is keyed by path, size and mtime because it must exist before hashing, a
-    deliberate departure (a moved file regenerates its `base`). Target to record: a 1,000-photo folder scrolls with no dropped frames.
+    deliberate departure (a moved file regenerates its `base`). Under the `failpoints` test feature `scan` commits per row
+    (S11 `scan.after_row`); the production 500-row batches are tested by a cancel between batches (Phase 4 run). Target to record: a 1,000-photo folder scrolls with no dropped frames.
 13a. A file that fails in `hash_pending` goes into `HashReport.failed`, is skipped for this call, and its row stays with
     `pending_files.fail_count` raised by 1; rows with `fail_count` ≥ 3 are tried last. A pending file that no longer exists
     has its row deleted there. (`S04-A47`)
@@ -119,7 +121,9 @@ Pixel maths is S02; edit storage is S01; sync is S07; grid layout and keys are S
 25. `base`: the embedded preview (RAW) or a decode (other kinds), unedited; file key = BLAKE3 of `path ‖ size ‖ mtime_ns`, so
     it exists before hashing. `edited`: the CPU pipeline render of the current document; file key = `hash ‖ edit_hash`; made in
     the background after a commit. The grid shows `edited` when it exists, else `base`. `thumbnail(Pending, edited)` returns
-    the `base` thumbnail. A RAW with no embedded preview gets its `base` from a half-size decode made in the background; a
+    the `base` thumbnail. For a `Hash` key only a path whose size and mtime equal its `paths` row is read; `edited` falls
+    back to `base` when the document is newer, unreadable, its preset missing, or the render fails (Phase 4 run). For a `Hash` key only a path whose size and mtime equal its `paths` row is read; `edited` falls
+    back to `base` when the document is newer, unreadable, its preset missing, or the render fails (Phase 4 run). A RAW with no embedded preview gets its `base` from a half-size decode made in the background; a
     neutral placeholder tile shows until then. (`S04-A26`, `S04-A27`, `S04-A42`)
 26. A missing or corrupt thumbnail is regenerated and is never an error to the user. (`S04-A28`)
 27. Cache cap 2 GiB; least-recently-used files are removed first. Recency is the thumbnail file's mtime, touched on read at
@@ -129,7 +133,8 @@ Pixel maths is S02; edit storage is S01; sync is S07; grid layout and keys are S
 28. `Library::open` creates the §3.1 tables when absent, with `meta.schema_version` = 1 (nothing has shipped). (`S04-A31`)
     Schema migrations run inside `Library::open` (S01's "does not migrate" refers to `migrate_v1`). From version N to N+1:
     one SQL script in one transaction. Before it runs, SQLite's online backup (`VACUUM INTO 'library.db.bak-vN'`, never a
-    file copy) writes `library.db.bak-vN`; the two newest are kept. A failed migration leaves the old file in place and
+    file copy) writes `library.db.bak-vN`; the two newest are kept. Each step is its own transaction with its own backup; steps that completed stay when a later
+    one fails; a `schema_version` below 1 is `E_LIBRARY_IO` (Phase 4 run). A failed migration leaves the old file in place and
     returns `E_LIBRARY_IO`. (`S04-A30`, `S04-A55`)
 29. Code change (`crates/core/src/backup.rs`): `card_files(ix: &Index)` (line 48) becomes `card_files(ix: &Index, lib: &Library)`;
     line 51 `let reject = p.cull == "reject";` becomes the library `flag == reject` for `p.blake3`; a hash the library does
@@ -288,7 +293,7 @@ New `EditError` variants; S01 §4 codes (`E_LIBRARY_IO`, `E_ARG`, `E_PHOTO_UNKNO
 | S04-A50 | `scan(…, true)` then `Query.show_paired_jpegs` true lists the JPEG; with it false the JPEG is hidden again and its `pending_files` or `paths` rows and its `pairs` row are kept. |
 | S04-A51 | Kill at failpoint `remove_folder.mid`, and at `merge_folders.mid` (`add_folder("/p")` over `/p/a`, `/p/b`): every row equals its state before the call; re-running completes. |
 | S04-A52 | A pending file deleted from disk: `scan` deletes its row, `vanished` = 1, `pending` equals the remaining rows. A cancelled `scan`, or one with an unreadable subfolder `sub/`, leaves every `paths.present` and every `pending_files` row as it was. |
-| S04-A53 | 5 RAW files with mode 000: `scan` lists 5, `unreadable` = 0 (no content read); one entry removed between listing and `stat` gives `unreadable` = 1. |
+| S04-A53 | (Phase 4 run: the removed-entry clause is tested with entries that cannot be stat'ed.) 5 RAW files with mode 000: `scan` lists 5, `unreadable` = 0 (no content read); one entry removed between listing and `stat` gives `unreadable` = 1. |
 | S04-A54 | A pending photo (mtime 12:00; `DateTimeOriginal` 09:00 once read) among photos at 10:00 and 11:00 sorts last under capture-time sort; after `hash_pending` ends and the grid re-queries it sorts first, with no re-query in between. |
 | S04-A55 | The `library.db.bak-vN` made by `VACUUM INTO` opens as SQLite with the same rows while a second connection holds a read; opening a version N database with `Library::open` migrates it. |
 | S04-A56 | With `library.db` unreadable, `card_files` returns that error and the `backup` command stops before any upload; a photo with `migrations.status = skipped` and v1 `cull` = `reject` has `reject = true`. |

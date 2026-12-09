@@ -622,6 +622,91 @@ history drops the redo steps after a new edit and the oldest beyond 200; new pho
 - Chosen: ⌘-click, ⇧-click and ⌘A choose photos in the Edit filmstrip, and an "Auto on N selected" button sits beside "Apply to N selected".
 - Other options: wait for Phase 4's selection.
 
+**90. The Card screens wait for the owner's OK on a new wireframe (Phase 4 run)**
+- Situation: the approved Library wireframe has no Card screens (Import, Cull, Back up, Free card).
+- Chosen: drawn in `design/wireframes/v2-card.html` on 2026-12-09 and sent to the owner; the core functions and the six card commands are built meanwhile, only the screens wait. **Owner approved it 2026-12-09**, so the screens are built.
+- Other options: build the screens from S10's text without a wireframe.
+
+**91. A card is a folder the person chooses (Phase 4 run)**
+- Situation: Import needs a source; detecting a mounted card automatically is not specified.
+- Chosen: "Choose card folder…" opens the folder dialog; no automatic detection.
+- Other options: list mounted volumes that hold a DCIM folder.
+
+**92. An imported shoot shows in Library at once (Phase 4 run)**
+- Situation: rawflow 1's import copies photos into a working copy that Library does not know about.
+- Chosen: the import job also adds the shoot's working-copy folder to Library and scans it (if it sits inside a folder already added, that folder is scanned instead).
+- Other options: run the rawflow 1 migration after each import; leave imported photos out of Library.
+
+**93. rawflow 1 logic that lived in the command-line tool moves into the core (Phase 4 run)**
+- Situation: the cull suggestion loop, the default shoot name and the "only copy" check were written inside the command-line tool, and the app may not hold logic the core lacks.
+- Chosen: they become core functions (plus a backup plan that writes nothing, and progress and cancel for import, backup and free card); the command-line tool calls them and prints what it printed before.
+- Other options: let the app call the command-line tool.
+
+**94. Back up offers a folder or a typed rclone remote (Phase 4 run)**
+- Situation: the Back up screen needs a destination; signing in to Google Drive or OneDrive and listing remotes belong to sync (Phase 6).
+- Chosen: a folder on a drive, or the name of an rclone remote the person set up; the plan shows what would be copied before anything runs.
+- Other options: list rclone remotes now.
+
+**95. In the app, the delete dialog is the person's confirmation for Free card (Phase 4 run)**
+- Situation: rawflow 1 asks the person to type "yes" in a terminal before freeing the card; the app has no terminal.
+- Chosen: an alert dialog with focus on Cancel, where Enter never deletes and the delete button sits at the far end; applying re-checks every file and deletes nothing if anything changed. The "only copy" warning shows every time, not once per destination.
+- Other options: also make the person type "yes" in the dialog.
+
+**96. "Suggested rejects" is the last cull result of this run (Phase 4 run)**
+- Situation: S10 defines the smart list as "the result of card_cull", which lives in rawflow 1's shoot index, not in Library.
+- Chosen: the app keeps the last cull result in memory for the run, matched to Library photos by their content hash; confirming the suggestions sets the reject flag on each photo.
+- Other options: store suggestions in the library database (a schema change).
+
+**97. The Card screen works on the shoot just imported, else the newest one (Phase 4 run)**
+- Situation: Cull, Back up and Free card act on one shoot, and the screen has no shoot picker.
+- Chosen: the shoot imported in this run, else the most recent shoot; its name shows in the top bar.
+- Other options: a shoot picker.
+
+**98. The database upgrade mechanism is built but has no upgrade yet (Phase 4 run)**
+- Situation: S04 asks for a step-by-step database upgrade with backups, but nothing has shipped, so the schema is still version 1.
+- Chosen: the mechanism exists and is tested with test-only upgrade steps; the real list of steps is empty.
+- Other options: write a dummy version 2.
+
+**99. One selection for Library and the Edit filmstrip (Phase 4 run)**
+- Situation: Phase 3 gave the Edit filmstrip its own selection (entry 89) and Export the photos the Library shows (entry 77), both waiting for Library selection.
+- Chosen: one selection shared by Library and the filmstrip; "Export…" exports the selection, or the photos shown when nothing is selected.
+- Other options: keep separate selections per workspace.
+
+**100. Filter chips show no counts (Phase 4 run)**
+- Situation: the wireframe shows counts on chips ("Kept 120"); S10 says no number on a chip.
+- Chosen: S10's rule; the result count shows once in the grid header.
+- Other options: counts on chips as drawn.
+
+**101. The rule that keeps a selection through hashing lives in the core and in the app (Phase 4 run)**
+- Situation: S04 names a pure function that swaps a pending photo's key for its hash in the selection; the app applies it on every "photo hashed" event, which would be one round trip per photo.
+- Chosen: the core has the function (with its tests) and the app applies the same rule itself, tested with the same cases.
+- Other options: call the core for every event.
+
+**102. Edited thumbnails are made when first asked for (Phase 4 run)**
+- Situation: S04 says the edited thumbnail is made in the background after a change, without saying who starts it.
+- Chosen: asking for an edited thumbnail that does not exist yet renders it; the app asks in the background after each change. A RAW without a built-in preview gets its plain thumbnail from a half-size decode the same way, with a neutral tile meanwhile.
+- Other options: the core starts a background render after every save.
+
+**103. Card tests never touch the real data folders or remotes (Phase 4 run)**
+- Situation: rawflow 1's card code finds its shoots and plans through process-wide folders and may call rclone.
+- Chosen: card tests run in their own test programs with both folders pointed at a temporary folder first, a fake card folder, and only a local destination or a fake rclone.
+- Other options: none considered safe.
+
+**104. A RAW without a built-in preview gets its plain thumbnail from a full render (Phase 4 run)**
+- Situation: S04 says such a file's thumbnail comes from a half-size decode, but the pipeline has no half-size decode.
+- Chosen: a full render at the default look, scaled to 512 px, made when the thumbnail is first asked for (1–3 s for such a file). No sample file without a preview exists, so this path is not covered by a test.
+- Other options: add a half-size decode to the pipeline.
+
+**105. Card jobs show real progress and can be cancelled (Phase 4 run)**
+- Situation: S09 says the four card jobs send only "0 of 1" and "1 of 1" and cannot be cancelled, while the Card wireframe shows "84 of 212" with Cancel.
+- Chosen: they report progress per file and Cancel stops between files; what was copied, checked or deleted stays, and running again does only the rest.
+- Other options: follow S09 as written.
+
+**106. Scanning a folder that is removed meanwhile stops without leftovers (Phase 4 run)**
+- Situation: a scan could keep adding pending rows for a folder removed while it ran, and those showed as ghost tiles.
+- Chosen: each batch first checks the folder still exists; if it is gone the scan stops (as cancelled), and the grid never shows pending rows of a removed folder.
+- Other options: lock folders while a scan runs.
+
 **Spec wording (Phase 3 run)** — settled while building; folded into the sheets at the SAFE POINT (S03, S05, S06, S09, S10, S11, S12 edited).
 - S05 §2.10: an item whose document equals the current one is `unchanged`; with origin `auto` or `preset` its look
   source and reason are still stored (as `Library::commit`), and `undo_batch` has nothing to undo for it.
@@ -648,6 +733,15 @@ history drops the redo steps after a new edit and the oldest beyond 200; new pho
 - S03-A34: the Fit half compares against a CPU render at the same Fit scale (box downscale of the full Linear, then develop) fed the gains measured at open, not a downscale of the s = 1 sRGB render.
 
 - S09-A41 → Phase 4 (entry 72). S10 §4: `E_PRESET_MISSING` keeps the controls working (entry 87). S09 §3.1: `workflow_auto` row added.
+
+**Spec wording (Phase 4 run)** — settled while building; folded into the sheets at the SAFE POINT (S04, S09 edited).
+- S09 §3.2 Progress/Cancel: the four card jobs report the core's progress per file and are cancellable between files (entry 105).
+- S09 §3.1 v1 row: every card request carries `shoot: Option<String>` (None = newest shoot); `card_free_apply` takes `plan_id` and its result has `refused` (precheck problems, nothing deleted); `card_free_plan` returns `only_copy`; `card_import` also adds and scans the shoot's working copy (entry 92). `E_V1.detail` is absent (v1 errors carry no code).
+- S04 item 13b: under the `failpoints` feature `scan` commits per row (S11 `scan.after_row`); production batches of 500 are tested by a cancel between batches.
+- S04 item 25: a `Hash` key's thumbnail uses only a path whose size and mtime equal its `paths` row; `thumbnail(Hash, Edited)` returns `base` when the document is newer, unreadable, its preset missing, or the render fails.
+- S04 item 28: each migration step is its own transaction with its own backup; steps that completed stay when a later one fails. `schema_version` < 1 is `E_LIBRARY_IO`.
+- S04 item 9: a scan whose folder is removed mid-way stops (entry 106); `query` never returns pending rows of a removed folder.
+- S04-A53: the "entry removed between listing and stat" clause is tested with a folder whose entries cannot be stat'ed.
 
 ## Conflicts between the performance plan and accepted sheets (for the planning session)
 
@@ -714,6 +808,13 @@ history drops the redo steps after a new edit and the oldest beyond 200; new pho
     outgoing connections (S09-A31); Dark then restart, no theme flash (S10-A19); Tab through Edit (S10-A39); contrast in
     the four theme modes (S10-A40); the two "?" panes fill within 1 s after a drag (S12-A17).
 18. Write the real About and licences text for Settings (the current wording is a placeholder written by the build).
+19. Speed gate S10-A41 / blueprint Phase 4 exit (S11 §5a): scroll a 1,000-photo folder (and a 300-photo one) top to
+    bottom in 5 s in the built app on the M1 Pro; record the rate and frame times in `docs/spikes.md`. Not measured by
+    the run (no real-window driver).
+20. Look at the Library workspace and the four Card screens in a real window (layout, remove-folder button, chips,
+    selection panel, Info card, the free-card dialog); nobody has seen them outside jsdom.
+21. Run the card flow once on a copy of a real card (never the only copy): import, cull, back up to a folder, free the
+    copy; check the photos appear in Library and the suggested rejects list fills.
 
 ## Known gaps
 
@@ -769,7 +870,41 @@ history drops the redo steps after a new edit and the oldest beyond 200; new pho
   - The tone curve is edited as a list of points, not drawn.
   - The "Auto on N selected" button and filmstrip multi-select are not in the wireframe (entry 89).
 
+- Phase 4 (2026-12-09):
+  - The Card screens, Library and remove-folder UI are tested only in jsdom against mocked commands; nobody has looked
+    at them in a real window (owner tasks 19–21).
+  - A RAW with no embedded preview gets its thumbnail from a full render (entry 104); untested (no such sample file).
+  - The scan's "k failed" count in the top bar is not shown (`JobProgress` has no failed count; Phase 1 gap); failures
+    go to the end notice.
+  - The "Suggested rejects" list is held in memory for the run (entry 96); Cull tiles show text only, no thumbnails; Cull
+    Z (zoom) and "Show all photos" are not built; Card state is lost when you leave the Card view (jobs keep running).
+  - The wireframe's "remote gives no hashes, keep a local copy instead?" note on Back up is not built.
+  - `library_remove_folder` gives up after 30 s with `E_JOB_BUSY` if a scan of that folder does not stop; the 30 s and
+    quit paths are untested.
+  - `hash_pending` still commits one file per transaction (S04 item 13b asks up to 50).
+  - S04-A53's "entry removed between listing and stat" is tested with an unsearchable folder, not a real race.
+  - App tests `s09_a13` (third job waits for a slot) and Edit `S05-A46` each failed once under heavy machine load and
+    passed on re-runs; timing-sensitive.
+
 ## Notes for the next session
+
+- 2026-12-09: Phase 4 (Library and workflow screens) exited by its own session under the lean run (§6.1a), planned on
+  Opus, built by Sonnet workers L1 (S04 core: remove/merge folders, migration runner, edited thumbnails, 2 GiB cap,
+  `swap_key`, case-id tests), C1 (v1 card logic lifted into the core), U1/U1b (Library workspace, shared selection,
+  remove folder), A1 (`library_remove_folder`, six `card_*` commands, four job kinds), U2 (Card screens to the
+  wireframe the owner approved 2026-12-09); plan in `docs/v2/PLAN-phase4.md`. Reviewer on L1, C1, A1 (one fix-up each).
+  All 16 gates pass with `RAWFLOW_NO_SKIP=1` and `RAWFLOW_AB=1` (`tools/phase-gates.sh 4`, logs
+  `/Volumes/ExtSSD/rawflow-p4-gates/`): workspace tests 1844 s, core no-default 1728 s; app 194 component tests.
+  `cases` Phase 4 dry run: 0 unhomed (64 at start). 300-file listing 0.01–0.02 s (`docs/spikes.md`). No new dependency.
+  Entries 90–106; owner tasks 19–21 (scroll speed gate, real-window look, card flow on a copied card). Next: Phase 5
+  (Presets and sharing).
+  Lessons for Phase 5 briefs: (1) `app/src/text/index.ts` `validate()` rejects any `en.json` key it does not know, so
+  a UI worker cannot add `library.*`/`card.*` keys; views use inline strings unless the brief also owns `text/**`.
+  (2) A large Sonnet cluster (L1, ~60 cases) hit the worker's 80-turn limit; resume it with SendMessage, or split it.
+  (3) Two Rust workers in one crate see each other's half-written files fail fmt/clippy; tell them to wait and retry.
+  (4) The verdict's test run happens while other builds load the machine; Testing Library waits of 1 s flake there
+  (S10-A50 needed 4 s). (5) Card/v1 tests must point `RAWFLOW_DATA_DIR`, `RAWFLOW_CACHE_DIR`, `RCLONE_CONFIG` at a temp
+  dir under one lock before any call (`crates/core/tests/card_flow.rs`, `app/src-tauri/tests/card.rs`).
 
 - 2026-12-08: Phase 3 (Editor) exited by its own session under the lean run (§6.1a), planned on Opus, built by Sonnet
   workers in clusters W1–W5 (core workflow, settings, guidance, preview, app commands) and F0–F3 (shell, Edit, panel,
@@ -792,7 +927,7 @@ history drops the redo steps after a new edit and the oldest beyond 200; new pho
 
 - S01–S12 accepted (2026-12-08). Consistency pass done in 3 rounds (see the Sheets table); S11 maps all 565 case ids. Phase 0 stops here at SAFE POINT: the owner tasks below (appetite, blueprint Unknowns) are open.
 
-exited_phase: 3
+exited_phase: 4
 
 (Read by S11's `cases` check; the planning session raises it at each phase exit.)
 

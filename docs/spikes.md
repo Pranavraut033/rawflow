@@ -541,3 +541,10 @@ Mean ms per photo and stage:
 
 **Overall:** export at 1 job 235 → 137–143 s (−40 %); at 3 jobs 140 → 106–109 s with timers, 143–150 → 121 s without
 (−17 to −23 %). Owner task 13 (re-run on an idle Mac) still applies.
+
+## v2 Phase 4 — library listing target (2026-12-09)
+
+S04 target "a 300-photo folder lists all names within 1 s of `scan` starting": 300 files of 20 KB random bytes named
+`*.ARW` in a folder on `/Volumes/ExtSSD`, release CLI, `rawflow library scan 1` on a fresh library, three runs:
+0.02 s, 0.01 s, 0.01 s wall (listed 300, none hashed). Fake files on an SSD, not a real card or external HDD. Scrolling
+frame time (S10-A41, 1,000 photos) is not measured: owner task 19.
