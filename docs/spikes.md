@@ -548,3 +548,40 @@ S04 target "a 300-photo folder lists all names within 1 s of `scan` starting": 3
 `*.ARW` in a folder on `/Volumes/ExtSSD`, release CLI, `rawflow library scan 1` on a fresh library, three runs:
 0.02 s, 0.01 s, 0.01 s wall (listed 300, none hashed). Fake files on an SSD, not a real card or external HDD. Scrolling
 frame time (S10-A41, 1,000 photos) is not measured: owner task 19.
+
+## v2 — K7: native SwiftUI front end over a serve process (2026-12-12)
+
+Question: can a native Mac app (SwiftUI) with the Rust core as a separate process show live slider previews within
+the S03 target (p95 ≤ 50 ms per slider step at a 1600 px view)? Throwaway code: `spikes/src/bin/k7_serve.rs`
+(wraps `preview::Engine`; JSON lines in, header line + raw RGBA out over stdout) and `spikes/k7-mac/` (SwiftPM
+SwiftUI app: one RAW, one Exposure slider, one request in flight, newest value waits).
+Run: `cd spikes && cargo build --release --bin k7_serve`, then `cd k7-mac && swift build -c release &&
+./bench.sh <raw> 3 > k7-bench.log`; `swift run` for the interactive window.
+
+Apple M1 Pro (Metal, GPU backend), `DSC02341.ARW` (portrait, so 711×1067 inside the 1600×1067 view), on AC power.
+Sweep: 120 slider events a second for 3 s through the same path as a drag; stats over the last ≤ 100 frames.
+"slider→image" is slider event → CGImage handed to SwiftUI (same definition as the Tauri app's `latency` readout,
+minus the final display refresh); "round trip" is request written → frame read; "engine" is `Frame.ms`.
+
+**Measured on a loaded Mac:** load average 20–27 on 8 cores throughout, other projects' Python / Playwright / adb
+jobs using about 4–5 cores, thermal state "fair" (1). Every number below is tainted by that; full machine state per
+run is in `spikes/k7-mac/k7-bench.log` (not committed).
+
+| run | drag | n | slider→image p50 | p95 | round trip p50 | p95 | engine p50 | p95 |
+|---|---|---|---|---|---|---|---|---|
+| 1 | on | 93 | 54.8 | 185.2 | 29.7 | 113.3 | 14.2 | 109.1 |
+| 1 | off | 100 | 38.1 | 64.7 | 21.0 | 40.3 | 12.8 | 31.1 |
+| 2 | on | 100 | 27.1 | 60.9 | 16.3 | 30.3 | 11.0 | 17.4 |
+| 2 | off | 100 | 21.0 | 70.2 | 14.2 | 40.3 | 10.1 | 17.7 |
+| 3 | on | 35 | 140.6 | 306.7 | 67.5 | 173.0 | 32.8 | 149.9 |
+| 3 | off | 47 | 107.1 | 239.8 | 50.8 | 126.0 | 17.9 | 29.9 |
+
+Plain pipe check without a window (Python client, 50 steps, same load): round trip p50 29.72 / p95 39.80 ms,
+engine p50 13.33 / p95 19.46 ms.
+
+- **Target p95 ≤ 50 ms: missed in every run** (best 60.9 ms). Not a verdict: the engine alone swings from p95 17 ms
+  to 150 ms between runs on this machine, against 10.5 ms (GPU) in the Phase 1 idle measurement above.
+- Process + pipe + Swift cost (round trip − engine) is about 4–18 ms at p50 for a 3 MB frame.
+- slider→image is about twice the round trip because a new value waits for the frame already in flight.
+- **Owner task:** re-run `./bench.sh` on an idle Mac, and drag the slider in `swift run` next to the Tauri app.
+  Smooth enough / Mac feel: owner's verdict, not recorded yet.

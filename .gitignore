@@ -7,3 +7,6 @@
 *.onnx
 .DS_Store
 /spikes/out
+/spikes/k7-mac/.build
+/spikes/k7-mac/*.png
+/spikes/k7-mac/*.log

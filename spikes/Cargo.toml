@@ -25,6 +25,8 @@ flate2 = "1"
 base64 = "0.23"
 crc32fast = "1"
 ort = { version = "=2.0.0-rc.15" }
+# K7 only: the real preview engine behind a stdin/stdout server.
+rawflow-core = { path = "../crates/core", default-features = false, features = ["gpu"] }
 
 [features]
 # K6: build with `default = ["coreml"]` to measure the CoreML execution provider; the CPU runs use the empty default.
