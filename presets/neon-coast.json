@@ -1,51 +1,57 @@
 {
-  "schema": 1,
+  "schema": 2,
   "id": "neon-coast",
   "name": "Neon Coast",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Warm magenta-violet neon sunset.",
   "tags": [
     "sunset",
     "city",
     "colour"
   ],
+  "category": "travel-street",
   "normalize": {
     "exposure_target_ev": 0.0
   },
-  "adjust": {
-    "temp": 15,
-    "tint": 10,
-    "vibrance": 25,
-    "contrast": 15,
-    "skew": -10,
-    "hsl": {
-      "orange": {
-        "s": 15
-      },
-      "blue": {
-        "h": -10
+  "look": {
+    "ops": [
+      {
+        "basic": {
+          "temp": 15,
+          "tint": 10,
+          "vibrance": 25,
+          "contrast": 15,
+          "skew": -10,
+          "hsl": {
+            "orange": {
+              "s": 15
+            },
+            "blue": {
+              "h": -10
+            }
+          },
+          "split_tone": {
+            "shadow_hue": 280,
+            "shadow_sat": 25,
+            "highlight_hue": 30,
+            "highlight_sat": 35
+          }
+        }
       }
-    },
-    "split_tone": {
-      "shadow_hue": 280,
-      "shadow_sat": 25,
-      "highlight_hue": 30,
-      "highlight_sat": 35
-    }
+    ]
   },
   "attribution": {
     "authors": [
       {
         "name": "rawflow contributors",
-        "role": "creator",
-        "links": null
+        "role": "creator"
       }
     ],
     "license": "CC0-1.0",
-    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "notes": "Starting recipe from research/editing-presets.md §6; tuned on real shoots.",
     "trademark_note": "Generic name; no affiliation with any film stock, camera or game.",
-    "verified": true,
     "verified_by": "rawflow maintainers",
-    "notes": "Starting recipe from research/editing-presets.md §6; tuned on real shoots."
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "verified": true
   }
 }

@@ -1,0 +1,48 @@
+{
+  "schema": 2,
+  "id": "soft-skin",
+  "name": "Soft Skin",
+  "version": "1.0.0",
+  "description": "Gentle portrait look: soft contrast, calm highlights, slightly reduced texture and natural, protected skin tones. Suits close-ups and headshots.",
+  "tags": [
+    "portrait",
+    "soft",
+    "skin"
+  ],
+  "category": "portrait",
+  "look": {
+    "ops": [
+      {
+        "basic": {
+          "contrast": -10,
+          "highlights": -15,
+          "shadows": 10,
+          "saturation": -5,
+          "hsl": {
+            "red": {
+              "s": -5
+            },
+            "orange": {
+              "s": -5,
+              "l": 5
+            }
+          }
+        }
+      },
+      {
+        "detail": {
+          "clarity": -15
+        }
+      }
+    ]
+  },
+  "attribution": {
+    "authors": [
+      {
+        "name": "rawflow"
+      }
+    ],
+    "license": "CC0-1.0",
+    "verified": true
+  }
+}

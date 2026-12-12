@@ -1,42 +1,48 @@
 {
-  "schema": 1,
+  "schema": 2,
   "id": "muted-slide",
   "name": "Muted Slide",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Muted slide-film colour with deep shadows.",
   "tags": [
     "film-like",
     "muted"
   ],
+  "category": "film-colour",
   "normalize": {
     "exposure_target_ev": 0.0
   },
-  "adjust": {
-    "saturation": -8,
-    "contrast": 10,
-    "blacks": -5,
-    "hsl": {
-      "blue": {
-        "s": -5
-      },
-      "red": {
-        "h": 5
+  "look": {
+    "ops": [
+      {
+        "basic": {
+          "saturation": -8,
+          "contrast": 10,
+          "blacks": -5,
+          "hsl": {
+            "blue": {
+              "s": -5
+            },
+            "red": {
+              "h": 5
+            }
+          }
+        }
       }
-    }
+    ]
   },
   "attribution": {
     "authors": [
       {
         "name": "rawflow contributors",
-        "role": "creator",
-        "links": null
+        "role": "creator"
       }
     ],
     "license": "CC0-1.0",
-    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "notes": "Starting recipe from research/editing-presets.md §6; tuned on real shoots. 1.1.0: less muted, lighter blacks (owner P4 review: desaturated 20/55, too dark 5/55).",
     "trademark_note": "Generic name; no affiliation with any film stock, camera or game.",
-    "verified": true,
     "verified_by": "rawflow maintainers",
-    "notes": "Starting recipe from research/editing-presets.md §6; tuned on real shoots. 1.1.0: less muted, lighter blacks (owner P4 review: desaturated 20/55, too dark 5/55)."
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "verified": true
   }
 }

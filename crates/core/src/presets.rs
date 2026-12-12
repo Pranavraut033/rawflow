@@ -2,8 +2,8 @@
 //! Preset library on disk + the validator used by `rawflow presets validate` and CI (SPEC §3d).
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use crate::look::{validate_basic, Preset};
 use crate::lut::Lut;
+use crate::preset;
 use crate::render::Look;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -67,32 +67,10 @@ pub fn load_checked(path: &Path, trademarks: &[String]) -> Result<Look, Vec<Stri
         errs.push(format!("file is {len} bytes, limit {MAX_PRESET_BYTES}"));
     }
     let text = std::fs::read_to_string(path).map_err(|e| vec![e.to_string()])?;
-    let preset: Preset = serde_json::from_str(&text).map_err(|e| vec![format!("schema: {e}")])?;
-    if preset.schema != 1 {
-        errs.push(format!(
-            "schema {} not supported (expected 1)",
-            preset.schema
-        ));
-    }
-    let id_ok = !preset.id.is_empty()
-        && preset
-            .id
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
-    if !id_ok {
-        errs.push(format!(
-            "id {:?} must be lowercase letters, digits and '-'",
-            preset.id
-        ));
-    }
+    // `parse_builtin` reads schema 1 and 2 and validates (S06 §3.5); a built-in keeps `verified`.
+    let preset = preset::parse_builtin(&text).map_err(|e| vec![e.to_string()])?;
     if preset.name.trim().is_empty() {
         errs.push("name is empty".into());
-    }
-    if let Err(e) = validate_basic(&preset.adjust) {
-        errs.push(format!("adjust: {e}"));
-    }
-    if !(-2.0..=2.0).contains(&preset.normalize.exposure_target_ev) {
-        errs.push("normalize.exposure_target_ev out of range -2..2".into());
     }
     let a = &preset.attribution;
     if !a.verified {
@@ -134,15 +112,6 @@ pub fn load_checked(path: &Path, trademarks: &[String]) -> Result<Look, Vec<Stri
     }
     let mut lut = None;
     if let Some(l) = &preset.lut {
-        if l.input_space != "srgb_display" {
-            errs.push(format!(
-                "lut.input_space {:?} not supported (srgb_display only)",
-                l.input_space
-            ));
-        }
-        if !(0.0..=1.5).contains(&l.strength) {
-            errs.push("lut.strength out of range 0..1.5".into());
-        }
         let lp = path.parent().unwrap_or(Path::new(".")).join(&l.file);
         if l.file.contains("..") || Path::new(&l.file).is_absolute() {
             errs.push("lut.file must be a relative path inside the preset folder".into());
@@ -190,37 +159,58 @@ pub fn validate(paths: &[PathBuf]) -> BTreeMap<String, Vec<String>> {
     out
 }
 
-/// Preset id → blake3 of the preset file and its LUT bytes. Cheap (no parsing beyond the id
-/// and lut path), so it runs on every shoot open.
+/// Preset id → content fingerprint (`preset::fingerprint`, S06 §2.6) of the preset and its LUT bytes.
+/// Runs on every shoot open, so a file that does not parse is skipped, not reported.
 pub fn fingerprints() -> std::collections::HashMap<String, String> {
     let mut out = std::collections::HashMap::new();
     for f in preset_files(&presets_dir()) {
-        let Ok(bytes) = std::fs::read(&f) else {
+        let Ok(text) = std::fs::read_to_string(&f) else {
             continue;
         };
-        let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        let Ok(p) = preset::parse_builtin(&text) else {
             continue;
         };
-        let Some(id) = v.get("id").and_then(|x| x.as_str()) else {
+        let lut = p
+            .lut
+            .as_ref()
+            .and_then(|l| std::fs::read(f.parent().unwrap_or(Path::new(".")).join(&l.file)).ok());
+        let fp = preset::fingerprint(&p, lut.as_deref());
+        out.insert(p.id, fp);
+    }
+    // User presets (S06 §2.4); a built-in id is never replaced. An unreadable LUT leaves the preset out.
+    let user = preset::user_dir();
+    for f in preset::read_user_folder() {
+        let preset::UserKind::Ok(p) = f.kind else {
             continue;
         };
-        let mut h = blake3::Hasher::new();
-        h.update(&bytes);
-        if let Some(lut) = v.pointer("/lut/file").and_then(|x| x.as_str()) {
-            if let Ok(b) = std::fs::read(f.parent().unwrap_or(Path::new(".")).join(lut)) {
-                h.update(&b);
-            }
+        if out.contains_key(&p.id) {
+            continue;
         }
-        out.insert(
-            id.to_string(),
-            h.finalize().to_hex().chars().take(16).collect(),
-        );
+        let lut = match &p.lut {
+            Some(l) => match std::fs::read(user.join(&l.file)) {
+                Ok(b) => Some(b),
+                Err(_) => continue,
+            },
+            None => None,
+        };
+        out.insert(p.id.clone(), preset::fingerprint(&p, lut.as_deref()));
     }
     out
 }
 
+/// The ids of the bundled presets: every file of the built-in folder that reads, which reserves its id
+/// (S06 §2.4).
+pub(crate) fn builtin_ids() -> std::collections::HashSet<String> {
+    preset_files(&presets_dir())
+        .iter()
+        .filter_map(|f| std::fs::read_to_string(f).ok())
+        .filter_map(|t| preset::parse_builtin(&t).ok())
+        .map(|p| p.id)
+        .collect()
+}
+
 /// Every valid bundled preset, by id.
-pub fn load_all() -> BTreeMap<String, Look> {
+pub fn load_builtin() -> BTreeMap<String, Look> {
     let dir = presets_dir();
     let tm = trademark_words(&dir);
     preset_files(&dir)
@@ -228,6 +218,63 @@ pub fn load_all() -> BTreeMap<String, Look> {
         .filter_map(|f| load_checked(f, &tm).ok())
         .map(|l| (l.preset.id.clone(), l))
         .collect()
+}
+
+/// Every valid bundled preset and every valid user preset (`<data_dir>/presets`), by id. A built-in
+/// wins an id clash; the clashing user file is the `E_PRESET_RESERVED_ID` row of `preset::list`.
+pub fn load_all() -> BTreeMap<String, Look> {
+    let mut all = load_builtin();
+    let user = preset::user_dir();
+    for f in preset::read_user_folder() {
+        let preset::UserKind::Ok(p) = f.kind else {
+            continue;
+        };
+        if all.contains_key(&p.id) {
+            continue;
+        }
+        let lut = match &p.lut {
+            Some(l) => match Lut::load(&user.join(&l.file)) {
+                Ok(x) => Some(x),
+                Err(_) => continue,
+            },
+            None => None,
+        };
+        all.insert(p.id.clone(), Look { preset: *p, lut });
+    }
+    all
+}
+
+/// Which folders were read and how they looked: the built-in and user folders, and the modification times
+/// of the user folder and its `luts/`, so an install by another process shows in a running one.
+type Key = (PathBuf, PathBuf, [Option<std::time::SystemTime>; 2]);
+type Loaded = (Key, std::sync::Arc<BTreeMap<String, Look>>);
+static CACHE: std::sync::Mutex<Option<Loaded>> = std::sync::Mutex::new(None);
+
+fn cache_key() -> Key {
+    let user = preset::user_dir();
+    let stamp = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let times = [stamp(&user), stamp(&user.join("luts"))];
+    (presets_dir(), user, times)
+}
+
+/// `load_all`, read once per folder state (see `Key`) and kept for the process (an empty result is not
+/// kept). Installing, updating or deleting a preset calls `invalidate`.
+pub fn cached() -> std::sync::Arc<BTreeMap<String, Look>> {
+    let key = cache_key();
+    let mut c = CACHE.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some((k, all)) = c.as_ref() {
+        if *k == key {
+            return all.clone();
+        }
+    }
+    let all = std::sync::Arc::new(load_all());
+    *c = (!all.is_empty()).then(|| (key, all.clone()));
+    all
+}
+
+/// Forget the cached presets; the next `cached` call reads the folder again.
+pub fn invalidate() {
+    *CACHE.lock().unwrap_or_else(|p| p.into_inner()) = None;
 }
 
 /// Whether a preset can be used (S06 §3.5).
@@ -247,7 +294,7 @@ pub struct PresetEntry {
     pub id: String,
     pub name: String,
     pub version: String,
-    /// The v1 preset schema has no category.
+    /// The category's kebab-case id (S06 §3.1).
     pub category: String,
     pub builtin: bool,
     pub has_lut: bool,
@@ -280,7 +327,7 @@ pub fn list() -> Vec<PresetEntry> {
                 .ok()
                 .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
                 .and_then(|v| v.get("schema").and_then(|s| s.as_u64()))
-                .is_some_and(|s| s > 1);
+                .is_some_and(|s| s > 2);
             if newer {
                 return problem(file.clone(), String::new(), PresetState::NeedsNewer);
             }
@@ -289,7 +336,7 @@ pub fn list() -> Vec<PresetEntry> {
                     id: l.preset.key(),
                     name: l.preset.name.clone(),
                     version: l.preset.version.clone(),
-                    category: String::new(),
+                    category: l.preset.category.id().to_string(),
                     builtin: true,
                     has_lut: l.lut.is_some(),
                     state: PresetState::Ok,
@@ -325,19 +372,19 @@ pub fn find_in<'a>(looks: &'a BTreeMap<String, Look>, id: &str) -> Result<&'a Lo
 /// file that does not exist; `Ok(())` otherwise (no such preset, no LUT, or the LUT exists).
 pub fn check_lut(id: &str) -> Result<(), crate::render::RenderError> {
     for f in preset_files(&presets_dir()) {
-        let Ok(bytes) = std::fs::read(&f) else {
+        let Ok(text) = std::fs::read_to_string(&f) else {
             continue;
         };
-        let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        let Ok(p) = preset::parse_builtin(&text) else {
             continue;
         };
-        if v.get("id").and_then(|x| x.as_str()) != Some(id) {
+        if p.id != id {
             continue;
         }
-        let Some(lut) = v.pointer("/lut/file").and_then(|x| x.as_str()) else {
+        let Some(lut) = &p.lut else {
             return Ok(());
         };
-        let lp = f.parent().unwrap_or(Path::new(".")).join(lut);
+        let lp = f.parent().unwrap_or(Path::new(".")).join(&lut.file);
         if lp.exists() {
             return Ok(());
         }
@@ -364,12 +411,20 @@ mod tests {
         let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("rawflow-check-lut-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
+        let stub = |id: &str, lut: &str| {
+            format!(
+                r#"{{"schema":2,"id":"{id}","name":"Stub","version":"1.0.0",{lut}"attribution":{{"authors":[{{"name":"x"}}]}}}}"#
+            )
+        };
         std::fs::write(
             dir.join("missing-lut.json"),
-            r#"{"id":"missing-lut","lut":{"file":"gone.cube"}}"#,
+            stub(
+                "missing-lut",
+                r#""lut":{"file":"gone.cube","input_space":"srgb_display","strength":1},"#,
+            ),
         )
         .unwrap();
-        std::fs::write(dir.join("no-lut.json"), r#"{"id":"no-lut"}"#).unwrap();
+        std::fs::write(dir.join("no-lut.json"), stub("no-lut", "")).unwrap();
         let old = std::env::var_os("RAWFLOW_PRESETS_DIR");
         std::env::set_var("RAWFLOW_PRESETS_DIR", &dir);
         let missing = check_lut("missing-lut");
@@ -401,7 +456,7 @@ mod tests {
         let bad = list();
         let dir = std::env::temp_dir().join(format!("rawflow-list-newer-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("future.json"), r#"{"schema":2,"id":"future"}"#).unwrap();
+        std::fs::write(dir.join("future.json"), r#"{"schema":3,"id":"future"}"#).unwrap();
         std::env::set_var("RAWFLOW_PRESETS_DIR", &dir);
         let newer = list();
         match old {

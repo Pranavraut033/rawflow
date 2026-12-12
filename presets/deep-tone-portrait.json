@@ -1,0 +1,52 @@
+{
+  "schema": 2,
+  "id": "deep-tone-portrait",
+  "name": "Deep Tone Portrait",
+  "version": "1.0.0",
+  "description": "Rich contrast tuned for darker skin tones: keeps deep, warm skin full and saturated without greying the shadows, and holds controlled highlights on skin. Suits portraits of people with deep skin.",
+  "tags": [
+    "portrait",
+    "skin",
+    "rich"
+  ],
+  "category": "portrait",
+  "look": {
+    "ops": [
+      {
+        "basic": {
+          "contrast": 10,
+          "highlights": -20,
+          "whites": -5,
+          "vibrance": 5,
+          "hsl": {
+            "red": {
+              "s": 5
+            },
+            "orange": {
+              "s": 5
+            }
+          }
+        }
+      },
+      {
+        "curve": {
+          "luma": [
+            [0, 0],
+            [0.25, 0.24],
+            [0.8, 0.79],
+            [1, 0.98]
+          ]
+        }
+      }
+    ]
+  },
+  "attribution": {
+    "authors": [
+      {
+        "name": "rawflow"
+      }
+    ],
+    "license": "CC0-1.0",
+    "verified": true
+  }
+}

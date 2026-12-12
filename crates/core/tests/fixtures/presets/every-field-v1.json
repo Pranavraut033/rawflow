@@ -1,0 +1,70 @@
+{
+  "schema": 1,
+  "id": "every-field",
+  "name": "Every Field",
+  "version": "1.0.0",
+  "description": "Test fixture: every v1 adjust field set, and a LUT (S06-A5).",
+  "tags": [
+    "fixture"
+  ],
+  "normalize": {
+    "exposure_target_ev": 0.4,
+    "auto_wb": "full"
+  },
+  "adjust": {
+    "exposure_ev": 0.3,
+    "temp": 12,
+    "tint": -6,
+    "contrast": 18,
+    "skew": -9,
+    "highlights": -22,
+    "shadows": 17,
+    "whites": -8,
+    "blacks": -11,
+    "saturation": -7,
+    "vibrance": 21,
+    "hsl": {
+      "red": { "h": 4, "s": -3, "l": 2 },
+      "orange": { "h": -5, "s": 9, "l": 6 },
+      "yellow": { "h": 3, "s": -8, "l": 1 },
+      "green": { "h": -12, "s": 14, "l": -9 },
+      "aqua": { "h": 7, "s": 5, "l": -4 },
+      "blue": { "h": -9, "s": 11, "l": 8 },
+      "purple": { "h": 6, "s": -10, "l": -2 },
+      "magenta": { "h": -4, "s": 13, "l": 3 }
+    },
+    "split_tone": {
+      "shadow_hue": 210,
+      "shadow_sat": 22,
+      "highlight_hue": 40,
+      "highlight_sat": 18,
+      "balance": -12
+    },
+    "clarity": 24,
+    "fade": 14,
+    "vignette": -26,
+    "grain": {
+      "amount": 28,
+      "size": 1.8
+    },
+    "monochrome": true
+  },
+  "lut": {
+    "file": "every-field.cube",
+    "input_space": "srgb_display",
+    "strength": 0.6
+  },
+  "attribution": {
+    "authors": [
+      {
+        "name": "rawflow contributors",
+        "role": "creator",
+        "links": null
+      }
+    ],
+    "license": "CC0-1.0",
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "verified": true,
+    "verified_by": "rawflow maintainers"
+  }
+}

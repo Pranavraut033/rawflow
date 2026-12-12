@@ -560,6 +560,11 @@ CREATE TABLE IF NOT EXISTS photo_meta(
   hash TEXT PRIMARY KEY REFERENCES photos(hash), kind TEXT NOT NULL, captured_at TEXT, width INTEGER NOT NULL DEFAULT 0,
   height INTEGER NOT NULL DEFAULT 0, orientation INTEGER NOT NULL DEFAULT 1, camera TEXT, lens TEXT, iso INTEGER,
   shutter_s REAL, aperture REAL, focal_mm REAL);
+CREATE TABLE IF NOT EXISTS preset_revs(
+  id TEXT PRIMARY KEY, rev INTEGER NOT NULL DEFAULT 0, device TEXT NOT NULL DEFAULT '', vv TEXT NOT NULL DEFAULT '{}');
+CREATE TABLE IF NOT EXISTS tombstones(
+  kind TEXT NOT NULL, key TEXT NOT NULL, deleted INTEGER NOT NULL, rev INTEGER NOT NULL, device TEXT NOT NULL,
+  device_name TEXT NOT NULL, PRIMARY KEY(kind, key));
 ";
 
 // ---------- file metadata ----------
@@ -1435,14 +1440,20 @@ impl Library {
                 r.get(0)
             })?;
         let thumb_bytes = AtomicU64::new(enforce_cap(&cache_dir.join("thumbs"), THUMB_CAP, None));
-        Ok(Library {
+        let lib = Library {
             conn: Mutex::new(conn),
             device,
             // absolute, so the library dir of a bare name still has a parent (the v1 indexes)
             dir: std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf()),
             cache_dir: cache_dir.to_path_buf(),
             thumb_bytes,
-        })
+        };
+        // S06 §2.8, plan entry 119: a delete that was killed after its tombstone is finished. It
+        // never stops the library from opening.
+        if let Err(e) = crate::preset::finish_deletes(&lib) {
+            log::warn!("finishing an interrupted preset delete: {e}");
+        }
+        Ok(lib)
     }
 
     pub fn device_id(&self) -> &str {
@@ -2808,6 +2819,26 @@ impl Library {
             &rows,
             hash_stored(&raw, &presets::fingerprints()),
         ))
+    }
+
+    /// S06 §2.8: the photos whose current document references the preset `id` (any version). A photo
+    /// with no stored document has the implicit one; history is not counted.
+    pub fn preset_usage(&self, id: &str) -> Result<u64, EditError> {
+        let docs: Vec<Option<String>> = self.with(|c| {
+            Ok(c.prepare("SELECT doc_json FROM state")?
+                .query_map([], |r| r.get(0))?
+                .collect::<Result<_, _>>()?)
+        })?;
+        let uses = |d: &EditDoc| {
+            d.preset
+                .as_deref()
+                .and_then(|r| r.split('@').next())
+                .is_some_and(|x| x == id)
+        };
+        Ok(docs
+            .iter()
+            .filter(|raw| matches!(load_doc(raw), StateDoc::Current(d) if uses(&d)))
+            .count() as u64)
     }
 
     pub fn export_counts(&self) -> Result<Counts, EditError> {

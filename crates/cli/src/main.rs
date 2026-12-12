@@ -14,12 +14,14 @@ use rawflow_core::library::{
 };
 use rawflow_core::look::EditDoc;
 use rawflow_core::lut::Lut;
-use rawflow_core::presets;
+use rawflow_core::preset::{self, PresetError};
+use rawflow_core::presets::{self, PresetState};
 use rawflow_core::render;
+use rawflow_core::share::{self, ExportKind};
 use rawflow_core::shoot;
 use rawflow_core::workflow;
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
@@ -224,8 +226,29 @@ enum ModelsCmd {
 
 #[derive(Subcommand)]
 enum PresetsCmd {
-    /// Valid bundled presets.
+    /// Built-in and installed presets.
     List,
+    /// Write a preset as a file or QR image, or print its share code.
+    #[command(group(clap::ArgGroup::new("target").required(true).args(["file", "code", "qr"])))]
+    Export {
+        id: String,
+        /// Write a preset file (never replaces an existing file).
+        #[arg(long)]
+        file: Option<PathBuf>,
+        /// Print the share code.
+        #[arg(long)]
+        code: bool,
+        /// Write a QR image as a PNG (never replaces an existing file).
+        #[arg(long)]
+        qr: Option<PathBuf>,
+    },
+    /// Read a preset file, QR image or `RF…` code; install it only with --yes.
+    Import {
+        /// A file path, or a share code.
+        arg: String,
+        #[arg(long)]
+        yes: bool,
+    },
     /// One preset's full JSON.
     Show { id: String },
     /// Check preset files or folders; exit 1 if any is invalid.
@@ -449,6 +472,16 @@ impl From<ExportError> for Coded {
     }
 }
 
+impl From<PresetError> for Coded {
+    fn from(e: PresetError) -> Self {
+        Coded {
+            code: Some(e.code()),
+            msg: e.to_string(),
+            detail: e.detail(),
+        }
+    }
+}
+
 impl From<String> for Coded {
     fn from(msg: String) -> Self {
         Coded {
@@ -642,6 +675,12 @@ fn command_name(c: &Cmd) -> &'static str {
             cmd: PresetsCmd::List,
         } => "presets list",
         Cmd::Presets {
+            cmd: PresetsCmd::Export { .. },
+        } => "presets export",
+        Cmd::Presets {
+            cmd: PresetsCmd::Import { .. },
+        } => "presets import",
+        Cmd::Presets {
             cmd: PresetsCmd::Show { .. },
         } => "presets show",
         Cmd::Presets {
@@ -816,18 +855,11 @@ fn run(cli: &Cli) -> Result<(u8, Value), Fail> {
             cmd: LookCmd::Set { args, strength },
         } => finish(look_set(cli, args, *strength).map(|v| (0, v))),
         Cmd::Presets { cmd } => match cmd {
-            PresetsCmd::List => {
-                let list: Vec<Value> = presets::load_all()
-                    .values()
-                    .map(|l| {
-                        let p = &l.preset;
-                        let by: Vec<&str> = p.attribution.authors.iter().map(|a| a.name.as_str()).collect();
-                        json!({ "id": p.id, "name": p.name, "version": p.version, "tags": p.tags, "lut": p.lut.is_some(),
-                                "by": by, "license": p.attribution.license })
-                    })
-                    .collect();
-                Ok((0, json!({ "dir": presets::presets_dir(), "presets": list })))
+            PresetsCmd::List => finish(presets_list()),
+            PresetsCmd::Export { id, file, code, qr } => {
+                finish(presets_export(id, file.as_deref(), *code, qr.as_deref()))
             }
+            PresetsCmd::Import { arg, yes } => finish(presets_import(arg, *yes)),
             PresetsCmd::Show { id } => {
                 let l = presets::find(id).map_err(err(2))?;
                 Ok((0, json!({ "preset": l.preset })))
@@ -881,6 +913,63 @@ fn run(cli: &Cli) -> Result<(u8, Value), Fail> {
             }
         },
     }
+}
+
+/// `presets list`: one row per built-in and installed preset, `id` without its `@version`.
+fn presets_list() -> Done {
+    let lib = open_lib()?;
+    let rows: Vec<Value> = preset::list(&lib)
+        .into_iter()
+        .map(|e| {
+            let id = match e.state {
+                PresetState::Ok => e.id.split('@').next().unwrap_or(&e.id).to_string(),
+                _ => e.id,
+            };
+            json!({ "id": id, "name": e.name, "version": e.version, "category": e.category,
+                    "builtin": e.builtin, "has_lut": e.has_lut })
+        })
+        .collect();
+    Ok((0, json!({ "presets": rows })))
+}
+
+/// `presets export <id>`: the share code, or a file or QR image that is never overwritten.
+fn presets_export(id: &str, file: Option<&Path>, code: bool, qr: Option<&Path>) -> Done {
+    if code {
+        let look = presets::find(id).map_err(|_| PresetError::Unknown { id: id.to_string() })?;
+        return Ok((0, json!({ "share_code": share::to_code(&look.preset)? })));
+    }
+    let lib = open_lib()?;
+    let (path, kind) = match (file, qr) {
+        (Some(p), _) => (p, ExportKind::File),
+        (None, Some(p)) => (p, ExportKind::QrPng { px: 768 }),
+        (None, None) => return Err("give --file, --code or --qr".to_string().into()),
+    };
+    share::export_path(&lib, id, path, kind, false)?;
+    Ok((0, json!({ "id": id, "out": path })))
+}
+
+/// `presets import <path or code>`: the credit view; installs only with `--yes`.
+fn presets_import(arg: &str, yes: bool) -> Done {
+    let imported = if Path::new(arg).exists() {
+        share::import_path(arg)?
+    } else if arg.starts_with("RF") {
+        share::Imported {
+            preset: share::from_code(arg)?,
+            lut: None,
+        }
+    } else {
+        return Err(PresetError::Io {
+            cause: "No such file.".to_string(),
+            why: None,
+        }
+        .into());
+    };
+    let mut body = json!({ "credit": share::credit(&imported.preset), "installed": false });
+    if yes {
+        let lib = open_lib()?;
+        body["installed"] = json!(preset::install(&lib, imported.preset, imported.lut)?);
+    }
+    Ok((0, body))
 }
 
 fn models(cli: &Cli, cmd: &ModelsCmd) -> Result<(u8, Value), Fail> {

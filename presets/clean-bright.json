@@ -1,35 +1,41 @@
 {
-  "schema": 1,
+  "schema": 2,
   "id": "clean-bright",
   "name": "Clean Bright",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Airy, bright, true-to-life.",
   "tags": [
     "bright",
     "natural"
   ],
+  "category": "utility",
   "normalize": {
     "exposure_target_ev": 0.2
   },
-  "adjust": {
-    "contrast": 5,
-    "shadows": 25,
-    "saturation": 5,
-    "vibrance": 15
+  "look": {
+    "ops": [
+      {
+        "basic": {
+          "contrast": 5,
+          "shadows": 25,
+          "saturation": 5,
+          "vibrance": 15
+        }
+      }
+    ]
   },
   "attribution": {
     "authors": [
       {
         "name": "rawflow contributors",
-        "role": "creator",
-        "links": null
+        "role": "creator"
       }
     ],
     "license": "CC0-1.0",
-    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "notes": "Starting recipe from research/editing-presets.md §6; tuned on real shoots. 1.1.0: less bright, more contrast and colour (owner P4 review: washed out on 35 photos).",
     "trademark_note": "Generic name; no affiliation with any film stock, camera or game.",
-    "verified": true,
     "verified_by": "rawflow maintainers",
-    "notes": "Starting recipe from research/editing-presets.md §6; tuned on real shoots. 1.1.0: less bright, more contrast and colour (owner P4 review: washed out on 35 photos)."
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "verified": true
   }
 }

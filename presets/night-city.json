@@ -1,41 +1,47 @@
 {
-  "schema": 1,
+  "schema": 2,
   "id": "night-city",
   "name": "Night City",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Night neon: tamed lights, cyan blues, magenta pop.",
   "tags": [
     "night",
     "city"
   ],
+  "category": "night",
   "normalize": {
     "exposure_target_ev": -1.0
   },
-  "adjust": {
-    "highlights": -40,
-    "contrast": 10,
-    "hsl": {
-      "blue": {
-        "h": -10
-      },
-      "magenta": {
-        "s": 15
+  "look": {
+    "ops": [
+      {
+        "basic": {
+          "highlights": -40,
+          "contrast": 10,
+          "hsl": {
+            "blue": {
+              "h": -10
+            },
+            "magenta": {
+              "s": 15
+            }
+          }
+        }
       }
-    }
+    ]
   },
   "attribution": {
     "authors": [
       {
         "name": "rawflow contributors",
-        "role": "creator",
-        "links": null
+        "role": "creator"
       }
     ],
     "license": "CC0-1.0",
-    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "notes": "Starting recipe from research/editing-presets.md §6; tuned on real shoots.",
     "trademark_note": "Generic name; no affiliation with any film stock, camera or game.",
-    "verified": true,
     "verified_by": "rawflow maintainers",
-    "notes": "Starting recipe from research/editing-presets.md §6; tuned on real shoots."
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "verified": true
   }
 }

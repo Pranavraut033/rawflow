@@ -1,40 +1,46 @@
 {
-  "schema": 1,
+  "schema": 2,
   "id": "cool-negative",
   "name": "Cool Negative",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Pastel, slightly green colour-negative feel.",
   "tags": [
     "film-like",
     "cool"
   ],
+  "category": "film-colour",
   "normalize": {
     "exposure_target_ev": 0.0
   },
-  "adjust": {
-    "tint": -5,
-    "shadows": 10,
-    "saturation": -10,
-    "highlights": -25,
-    "hsl": {
-      "green": {
-        "h": 15
+  "look": {
+    "ops": [
+      {
+        "basic": {
+          "tint": -5,
+          "shadows": 10,
+          "saturation": -10,
+          "highlights": -25,
+          "hsl": {
+            "green": {
+              "h": 15
+            }
+          }
+        }
       }
-    }
+    ]
   },
   "attribution": {
     "authors": [
       {
         "name": "rawflow contributors",
-        "role": "creator",
-        "links": null
+        "role": "creator"
       }
     ],
     "license": "CC0-1.0",
-    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "notes": "Starting recipe from research/editing-presets.md §6; tuned on real shoots.",
     "trademark_note": "Generic name; no affiliation with any film stock, camera or game.",
-    "verified": true,
     "verified_by": "rawflow maintainers",
-    "notes": "Starting recipe from research/editing-presets.md §6; tuned on real shoots."
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "verified": true
   }
 }

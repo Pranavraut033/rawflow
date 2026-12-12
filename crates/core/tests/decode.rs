@@ -6,13 +6,14 @@ mod common;
 
 use rawflow_core::edit;
 use rawflow_core::edit::{AutoWb, Basic, EditDoc, Normalize, Op, Optics, WbPreset};
-use rawflow_core::look::{Params, Preset};
+use rawflow_core::look::Params;
+use rawflow_core::preset;
 use rawflow_core::render::{self, Linear, Look, RenderError};
 use std::path::{Path, PathBuf};
 
 fn neutral() -> Look {
-    let preset: Preset = serde_json::from_str(
-        r#"{"schema":1,"id":"neutral","name":"Neutral","version":"1","attribution":{"authors":[{"name":"rawflow"}]}}"#,
+    let preset = preset::parse(
+        r#"{"schema":2,"id":"neutral","name":"Neutral","version":"1.0.0","attribution":{"authors":[{"name":"rawflow"}]}}"#,
     )
     .unwrap();
     Look { preset, lut: None }

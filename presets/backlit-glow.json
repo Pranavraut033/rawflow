@@ -1,0 +1,47 @@
+{
+  "schema": 2,
+  "id": "backlit-glow",
+  "name": "Backlit Glow",
+  "version": "1.0.0",
+  "description": "For subjects against the light: lifted shadows bring out faces, soft rolled-off highlights keep the glow, with a little warmth. Suits backlit portraits and sunset shots.",
+  "tags": [
+    "portrait",
+    "backlit",
+    "glow",
+    "warm"
+  ],
+  "category": "portrait",
+  "normalize": {
+    "exposure_target_ev": 0.2
+  },
+  "look": {
+    "ops": [
+      {
+        "basic": {
+          "temp": 5,
+          "contrast": -10,
+          "highlights": -30,
+          "shadows": 30
+        }
+      },
+      {
+        "curve": {
+          "luma": [
+            [0, 0.03],
+            [0.75, 0.76],
+            [1, 0.97]
+          ]
+        }
+      }
+    ]
+  },
+  "attribution": {
+    "authors": [
+      {
+        "name": "rawflow"
+      }
+    ],
+    "license": "CC0-1.0",
+    "verified": true
+  }
+}

@@ -9,8 +9,6 @@ use crate::presets;
 use crate::render::Look;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use std::collections::BTreeMap;
-use std::sync::OnceLock;
 
 /// The document of a photo that has none stored (S01 §2.4).
 pub const IMPLICIT_PRESET: &str = "true-natural@1.0.0";
@@ -675,7 +673,7 @@ fn bad_doc(val: &Value, msg: &str) -> EditError {
 // ---------- ranges ----------
 
 /// Allowed range of a numeric field, by its full path (S01 §3.1–3.2).
-fn range(p: &str) -> (f64, f64) {
+pub(crate) fn range(p: &str) -> (f64, f64) {
     match p {
         "strength" | "normalize.subject_lift" => (0.0, 1.5),
         "normalize.exposure_target_ev" => (-2.0, 2.0),
@@ -931,7 +929,7 @@ impl EditDoc {
     }
 
     /// The document with ops in fixed order and every field at its default left out.
-    fn canonical(&self) -> EditDoc {
+    pub(crate) fn canonical(&self) -> EditDoc {
         debug_assert!(
             self.nums().iter().all(|(_, v)| v.is_finite()),
             "canonical form of a document with a non-finite number"
@@ -1179,7 +1177,7 @@ impl From<AutoWb> for v1::AutoWb {
 }
 
 /// v1 (and P1 flat) → v2 (S01 §3.6): `clarity` → `detail`; `fade`, `vignette`, `grain` → `effects`.
-fn from_v1(d: &v1::EditDoc) -> Result<EditDoc, EditError> {
+pub(crate) fn from_v1(d: &v1::EditDoc) -> Result<EditDoc, EditError> {
     let mut basic = obj(&d.basic());
     let (mut detail, mut effects) = (Map::new(), Map::new());
     if let Some(x) = basic.remove("clarity") {
@@ -1217,37 +1215,19 @@ fn from_v1(d: &v1::EditDoc) -> Result<EditDoc, EditError> {
     Ok(doc)
 }
 
-const NEUTRAL: &str = r#"{"schema":1,"id":"neutral","name":"Neutral","version":"1","attribution":{"authors":[{"name":"rawflow"}]}}"#;
+const NEUTRAL: &str = r#"{"schema":2,"id":"neutral","name":"Neutral","version":"1.0.0","attribution":{"authors":[{"name":"rawflow"}]}}"#;
 
-/// ponytail: `presets::load_all` reads every preset and LUT file; cached for the process once it
-/// found some (an empty result is retried on the next call). Installing presets (Phase 5) must
-/// invalidate it.
-static PRESETS: OnceLock<BTreeMap<String, Look>> = OnceLock::new();
-
+/// The installed preset of a photo's reference. Only the id counts: the version in the reference is
+/// informational (S06 §2.4, S06-A9). Read through `presets::cached`; `presets::invalidate` makes an installed or changed preset show.
 fn look_for(doc: &EditDoc) -> Result<Look, EditError> {
     let Some(r) = &doc.preset else {
         // No preset: no adjustments, no LUT.
-        let preset = serde_json::from_str(NEUTRAL).map_err(|e| bad(&e.to_string()))?;
+        let preset = crate::preset::parse(NEUTRAL).map_err(|e| bad(&e.to_string()))?;
         return Ok(Look { preset, lut: None });
     };
     let missing = || EditError::PresetMissing { r#ref: r.clone() };
-    let (id, version) = r.split_once('@').ok_or_else(missing)?;
-    // ponytail: exactly one installed version per id (the bundled one); another installed version
-    // is as good as missing. Pinning several versions waits for S06 (Phase 5).
-    let find =
-        |all: &BTreeMap<String, Look>| all.get(id).filter(|l| l.preset.version == version).cloned();
-    let found = match PRESETS.get() {
-        Some(all) => find(all),
-        None => {
-            let all = presets::load_all();
-            let found = find(&all);
-            if !all.is_empty() {
-                let _ = PRESETS.set(all);
-            }
-            found
-        }
-    };
-    found.ok_or_else(missing)
+    let (id, _) = r.split_once('@').ok_or_else(missing)?;
+    presets::cached().get(id).cloned().ok_or_else(missing)
 }
 
 /// The v1 inputs that render `doc`: the preset's `Look` (neutral with no preset) and the v1 document.
@@ -1427,16 +1407,10 @@ fn curves(c: Option<&Curve>, k: f64) -> Curves {
     })
 }
 
-/// The resolved parameters of `doc` over the v1 preset `preset` (S01 §3.3): the preset's
-/// `adjust` becomes v2 ops by the mapping of `from_v1` (S01 §3.6), then `resolve_ops`.
-pub fn resolve(preset: &v1::Preset, doc: &EditDoc) -> Params {
-    let adjust = v1::EditDoc {
-        ops: vec![v1::Op::Basic(preset.adjust.clone())],
-        ..Default::default()
-    };
-    let ops = from_v1(&adjust).map(|d| d.ops).unwrap_or_default();
+/// The resolved parameters of `doc` over `preset` (S01 §3.3): `resolve_ops` of the preset's `look.ops`.
+pub fn resolve(preset: &crate::preset::Preset, doc: &EditDoc) -> Params {
     let lut = preset.lut.as_ref().map_or(0.0, |l| l.strength as f32);
-    resolve_ops(&ops, &preset.normalize, lut, doc)
+    resolve_ops(&preset.look.ops, &preset.normalize, lut, doc)
 }
 
 /// `resolve` for a preset given as ops: every field is `preset × strength + photo` (v1 arithmetic)
@@ -1444,7 +1418,7 @@ pub fn resolve(preset: &v1::Preset, doc: &EditDoc) -> Params {
 /// curves, and the photo-only fields).
 pub fn resolve_ops(
     preset_ops: &[Op],
-    preset_normalize: &v1::Normalize,
+    preset_normalize: &crate::preset::Normalize,
     lut_strength: f32,
     doc: &EditDoc,
 ) -> Params {
@@ -1468,7 +1442,8 @@ pub fn resolve_ops(
             as f32,
         auto_wb: norm
             .and_then(|n| n.auto_wb)
-            .map_or(preset_normalize.auto_wb, Into::into),
+            .unwrap_or(preset_normalize.auto_wb)
+            .into(),
         subject_lift: norm.and_then(|n| n.subject_lift).unwrap_or(0.0) as f32,
         exposure_ev: a.exposure_ev * s + b.exposure_ev,
         temp: a.temp * s + b.temp,

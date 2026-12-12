@@ -1,18 +1,18 @@
 {
-  "schema": 1,
+  "schema": 2,
   "id": "film-vivid-slide",
   "name": "Film Vivid Slide",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Saturated slide-film emulation.",
   "tags": [
     "film-like",
     "vivid",
     "landscape"
   ],
+  "category": "film-colour",
   "normalize": {
     "exposure_target_ev": 0.0
   },
-  "adjust": {},
   "lut": {
     "file": "luts/film-vivid-slide.cube",
     "input_space": "srgb_display",
@@ -32,21 +32,22 @@
       }
     ],
     "license": "MIT",
-    "license_url": "https://github.com/t3mujin/t3mujinpack/blob/master/LICENSE.txt",
-    "source_url": "https://github.com/t3mujin/t3mujinpack",
-    "source_commit": "0b421f3e25209ed78253d1724a29cc6255c5e7fe",
-    "retrieved": "2026-11-26",
-    "derived_from": [
-      {
-        "name": "t3mujinpack HaldCLUT 'Color Slide - Fuji Velvia 50'",
-        "license": "MIT",
-        "source_url": "https://github.com/t3mujin/t3mujinpack/tree/master/haldcluts",
-        "changes": "HaldCLUT level 12 -> 33^3 .cube; renamed to a generic name"
-      }
-    ],
+    "notes": "MIT\nhttps://github.com/t3mujin/t3mujinpack/tree/master/haldcluts\nHaldCLUT level 12 -> 33^3 .cube; renamed to a generic name",
     "copyright": "Copyright (c) 2017 João Almeida",
     "trademark_note": "The source file is named after a film stock; that name is a trademark of its owner. rawflow uses a generic name and claims no affiliation.",
+    "verified_by": "rawflow maintainers (LICENSE.txt read; haldcluts/create_haldcluts_from_styles.sh shows the CLUTs are rendered from the author's own MIT styles)",
+    "source_commit": "0b421f3e25209ed78253d1724a29cc6255c5e7fe",
+    "retrieved": "2026-11-26",
+    "source_url": "https://github.com/t3mujin/t3mujinpack",
+    "license_url": "https://github.com/t3mujin/t3mujinpack/blob/master/LICENSE.txt",
     "verified": true,
-    "verified_by": "rawflow maintainers (LICENSE.txt read; haldcluts/create_haldcluts_from_styles.sh shows the CLUTs are rendered from the author's own MIT styles)"
+    "derived_from": [
+      {
+        "id": "",
+        "version": "",
+        "name": "t3mujinpack HaldCLUT 'Color Slide - Fuji Velvia 50'",
+        "authors": []
+      }
+    ]
   }
 }

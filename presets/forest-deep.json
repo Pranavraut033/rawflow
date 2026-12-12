@@ -1,0 +1,55 @@
+{
+  "schema": 2,
+  "id": "forest-deep",
+  "name": "Forest Deep",
+  "version": "1.0.0",
+  "description": "Deep, rich greens with darker foliage, held-back bright sky and gentle contrast. Suits forests, parks and green landscapes.",
+  "tags": [
+    "landscape",
+    "forest",
+    "green"
+  ],
+  "category": "landscape",
+  "look": {
+    "ops": [
+      {
+        "basic": {
+          "contrast": 10,
+          "highlights": -30,
+          "hsl": {
+            "yellow": {
+              "h": 10,
+              "s": -5
+            },
+            "green": {
+              "s": 10,
+              "l": -15
+            },
+            "aqua": {
+              "l": -5
+            }
+          }
+        }
+      },
+      {
+        "detail": {
+          "clarity": 10
+        }
+      },
+      {
+        "effects": {
+          "vignette": -10
+        }
+      }
+    ]
+  },
+  "attribution": {
+    "authors": [
+      {
+        "name": "rawflow"
+      }
+    ],
+    "license": "CC0-1.0",
+    "verified": true
+  }
+}

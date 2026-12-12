@@ -1,0 +1,40 @@
+{
+  "schema": 2,
+  "id": "bright-flat-lay",
+  "name": "Bright Flat-Lay",
+  "version": "1.0.0",
+  "description": "High-key and neutral: bright, clean whites, low contrast and true colour on light backgrounds. Suits overhead food, products and desk shots.",
+  "tags": [
+    "food",
+    "high-key",
+    "bright",
+    "product"
+  ],
+  "category": "food-lifestyle",
+  "normalize": {
+    "exposure_target_ev": 0.3,
+    "auto_wb": "full"
+  },
+  "look": {
+    "ops": [
+      {
+        "basic": {
+          "contrast": -5,
+          "highlights": -10,
+          "shadows": 20,
+          "whites": 10,
+          "saturation": -5
+        }
+      }
+    ]
+  },
+  "attribution": {
+    "authors": [
+      {
+        "name": "rawflow"
+      }
+    ],
+    "license": "CC0-1.0",
+    "verified": true
+  }
+}

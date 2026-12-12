@@ -1,0 +1,45 @@
+{
+  "schema": 2,
+  "id": "sepia-print",
+  "name": "Sepia Print",
+  "version": "1.0.0",
+  "description": "Warm-toned monochrome print: brown-sepia shadows, cream highlights, slightly lifted blacks and a soft vignette. Suits portraits, old buildings and timeless scenes.",
+  "tags": [
+    "b&w",
+    "sepia",
+    "toned",
+    "vintage"
+  ],
+  "category": "black-and-white",
+  "look": {
+    "ops": [
+      {
+        "basic": {
+          "monochrome": true,
+          "contrast": 5,
+          "split_tone": {
+            "shadow_hue": 30,
+            "shadow_sat": 30,
+            "highlight_hue": 45,
+            "highlight_sat": 20
+          }
+        }
+      },
+      {
+        "effects": {
+          "fade": 10,
+          "vignette": -15
+        }
+      }
+    ]
+  },
+  "attribution": {
+    "authors": [
+      {
+        "name": "rawflow"
+      }
+    ],
+    "license": "CC0-1.0",
+    "verified": true
+  }
+}

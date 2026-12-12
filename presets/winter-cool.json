@@ -1,0 +1,47 @@
+{
+  "schema": 2,
+  "id": "winter-cool",
+  "name": "Winter Cool",
+  "version": "1.0.0",
+  "description": "Cool, crisp winter light: slightly blue whites, clean contrast and muted warm tones. Suits snow, frost and cold days.",
+  "tags": [
+    "cool",
+    "winter",
+    "crisp"
+  ],
+  "category": "warm-cool",
+  "look": {
+    "ops": [
+      {
+        "basic": {
+          "temp": -12,
+          "contrast": 10,
+          "whites": 5,
+          "saturation": -10,
+          "hsl": {
+            "orange": {
+              "s": -5
+            },
+            "blue": {
+              "s": 5
+            }
+          }
+        }
+      },
+      {
+        "detail": {
+          "clarity": 10
+        }
+      }
+    ]
+  },
+  "attribution": {
+    "authors": [
+      {
+        "name": "rawflow"
+      }
+    ],
+    "license": "CC0-1.0",
+    "verified": true
+  }
+}

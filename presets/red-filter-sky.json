@@ -1,0 +1,57 @@
+{
+  "schema": 2,
+  "id": "red-filter-sky",
+  "name": "Red Filter Sky",
+  "version": "1.0.0",
+  "description": "Black and white with a red-filter channel mix: blue skies and water go dark, clouds stand out, skin and warm tones turn bright. Suits landscapes, architecture and outdoor portraits.",
+  "tags": [
+    "b&w",
+    "sky",
+    "landscape"
+  ],
+  "category": "black-and-white",
+  "look": {
+    "ops": [
+      {
+        "basic": {
+          "monochrome": true,
+          "hsl": {
+            "red": {
+              "l": 35
+            },
+            "orange": {
+              "l": 30
+            },
+            "yellow": {
+              "l": 10
+            },
+            "green": {
+              "l": -15
+            },
+            "aqua": {
+              "l": -45
+            },
+            "blue": {
+              "l": -60
+            },
+            "purple": {
+              "l": -30
+            },
+            "magenta": {
+              "l": 10
+            }
+          }
+        }
+      }
+    ]
+  },
+  "attribution": {
+    "authors": [
+      {
+        "name": "rawflow"
+      }
+    ],
+    "license": "CC0-1.0",
+    "verified": true
+  }
+}

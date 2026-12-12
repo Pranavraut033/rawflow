@@ -1,0 +1,49 @@
+{
+  "schema": 2,
+  "id": "alpine-clear",
+  "name": "Alpine Clear",
+  "version": "1.0.0",
+  "description": "Cool, crisp mountain air: clean blues, slightly cool whites, strong clarity and firm contrast. Suits mountains, snow and clear-sky landscapes.",
+  "tags": [
+    "landscape",
+    "cool",
+    "crisp",
+    "mountain"
+  ],
+  "category": "landscape",
+  "look": {
+    "ops": [
+      {
+        "basic": {
+          "temp": -8,
+          "contrast": 15,
+          "highlights": -15,
+          "vibrance": 10,
+          "hsl": {
+            "blue": {
+              "s": 10,
+              "l": -5
+            },
+            "aqua": {
+              "s": 5
+            }
+          }
+        }
+      },
+      {
+        "detail": {
+          "clarity": 25
+        }
+      }
+    ]
+  },
+  "attribution": {
+    "authors": [
+      {
+        "name": "rawflow"
+      }
+    ],
+    "license": "CC0-1.0",
+    "verified": true
+  }
+}

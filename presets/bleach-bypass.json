@@ -1,0 +1,38 @@
+{
+  "schema": 2,
+  "id": "bleach-bypass",
+  "name": "Bleach Bypass",
+  "version": "1.0.0",
+  "description": "Harsh, silvery cinema look: high contrast, heavily reduced saturation and gritty detail. Suits drama, urban scenes and moody portraits.",
+  "tags": [
+    "cinematic",
+    "contrast",
+    "desaturated"
+  ],
+  "category": "cinematic",
+  "look": {
+    "ops": [
+      {
+        "basic": {
+          "contrast": 35,
+          "blacks": -10,
+          "saturation": -40
+        }
+      },
+      {
+        "detail": {
+          "clarity": 20
+        }
+      }
+    ]
+  },
+  "attribution": {
+    "authors": [
+      {
+        "name": "rawflow"
+      }
+    ],
+    "license": "CC0-1.0",
+    "verified": true
+  }
+}

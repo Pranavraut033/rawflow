@@ -1,51 +1,57 @@
 {
-  "schema": 1,
+  "schema": 2,
   "id": "teal-amber",
   "name": "Teal & Amber",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Cinematic teal shadows, amber highlights.",
   "tags": [
     "cinematic",
     "colour"
   ],
+  "category": "cinematic",
   "normalize": {
     "exposure_target_ev": 0.0
   },
-  "adjust": {
-    "contrast": 20,
-    "saturation": -5,
-    "hsl": {
-      "orange": {
-        "l": 10
-      },
-      "blue": {
-        "h": -10,
-        "s": 10
-      },
-      "aqua": {
-        "s": 10
+  "look": {
+    "ops": [
+      {
+        "basic": {
+          "contrast": 20,
+          "saturation": -5,
+          "hsl": {
+            "orange": {
+              "l": 10
+            },
+            "blue": {
+              "h": -10,
+              "s": 10
+            },
+            "aqua": {
+              "s": 10
+            }
+          },
+          "split_tone": {
+            "shadow_hue": 190,
+            "shadow_sat": 30,
+            "highlight_hue": 35,
+            "highlight_sat": 25
+          }
+        }
       }
-    },
-    "split_tone": {
-      "shadow_hue": 190,
-      "shadow_sat": 30,
-      "highlight_hue": 35,
-      "highlight_sat": 25
-    }
+    ]
   },
   "attribution": {
     "authors": [
       {
         "name": "rawflow contributors",
-        "role": "creator",
-        "links": null
+        "role": "creator"
       }
     ],
     "license": "CC0-1.0",
-    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "notes": "Starting recipe from research/editing-presets.md §6; tuned on real shoots.",
     "trademark_note": "Generic name; no affiliation with any film stock, camera or game.",
-    "verified": true,
     "verified_by": "rawflow maintainers",
-    "notes": "Starting recipe from research/editing-presets.md §6; tuned on real shoots."
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "verified": true
   }
 }

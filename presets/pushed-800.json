@@ -1,0 +1,53 @@
+{
+  "schema": 2,
+  "id": "pushed-800",
+  "name": "Pushed 800",
+  "version": "1.0.0",
+  "description": "Push-processed colour film: hard contrast, dense shadows, slightly bright mid-tones and coarse grain. Suits street, concerts and gritty low-light scenes.",
+  "tags": [
+    "film-like",
+    "grain",
+    "contrast",
+    "street"
+  ],
+  "category": "film-colour",
+  "look": {
+    "ops": [
+      {
+        "basic": {
+          "contrast": 30,
+          "blacks": -10,
+          "highlights": -10,
+          "saturation": -5
+        }
+      },
+      {
+        "curve": {
+          "luma": [
+            [0, 0],
+            [0.2, 0.16],
+            [0.5, 0.53],
+            [1, 1]
+          ]
+        }
+      },
+      {
+        "effects": {
+          "grain": {
+            "amount": 35,
+            "size": 2
+          }
+        }
+      }
+    ]
+  },
+  "attribution": {
+    "authors": [
+      {
+        "name": "rawflow"
+      }
+    ],
+    "license": "CC0-1.0",
+    "verified": true
+  }
+}

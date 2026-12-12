@@ -1,17 +1,17 @@
 {
-  "schema": 1,
+  "schema": 2,
   "id": "street-mono-landscape",
   "name": "Street Mono Landscape",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Ivan Bogachev's Street Monochrome look, landscape variant.",
   "tags": [
     "b&w",
     "street"
   ],
+  "category": "black-and-white",
   "normalize": {
     "exposure_target_ev": 0.0
   },
-  "adjust": {},
   "lut": {
     "file": "luts/street-mono-landscape.cube",
     "input_space": "srgb_display",
@@ -31,20 +31,21 @@
       }
     ],
     "license": "CC-BY-4.0",
-    "license_url": "https://creativecommons.org/licenses/by/4.0/",
-    "source_url": "https://github.com/sfi0zy/street-monochrome",
+    "notes": "CC-BY-4.0\nhttps://github.com/sfi0zy/street-monochrome\nresampled 64^3 -> 33^3 .cube; wrapped as rawflow preset",
+    "copyright": "Copyright (c) 2026 Ivan Bogachev",
+    "verified_by": "rawflow maintainers (LICENSE + README read at source commit)",
     "source_commit": "c607c0c0c63854a65b03ce96c990805130ab2331",
     "retrieved": "2026-11-26",
+    "source_url": "https://github.com/sfi0zy/street-monochrome",
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "verified": true,
     "derived_from": [
       {
+        "id": "",
+        "version": "",
         "name": "Street Monochrome Landscape.cube",
-        "license": "CC-BY-4.0",
-        "source_url": "https://github.com/sfi0zy/street-monochrome",
-        "changes": "resampled 64^3 -> 33^3 .cube; wrapped as rawflow preset"
+        "authors": []
       }
-    ],
-    "copyright": "Copyright (c) 2026 Ivan Bogachev",
-    "verified": true,
-    "verified_by": "rawflow maintainers (LICENSE + README read at source commit)"
+    ]
   }
 }

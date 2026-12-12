@@ -840,12 +840,13 @@ fn s05_a24_apply_preset_batch() {
     }
     let keys: Vec<ItemKey> = hs.iter().map(|h| key(h)).collect();
     let ops: Vec<_> = hs.iter().map(|h| r.doc(h).ops).collect();
-    let rep = workflow::apply_preset_batch(&r.lib, "moody-dark@1.0.0", &keys, &none, &no_cancel())
+    // The installed version of the rewritten built-in (S06 §2.15: patch version 1.0.1).
+    let rep = workflow::apply_preset_batch(&r.lib, "moody-dark@1.0.1", &keys, &none, &no_cancel())
         .unwrap();
     assert_eq!(rep.changed.len(), 3);
     for (i, h) in hs.iter().enumerate() {
         let doc = r.doc(h);
-        assert_eq!(doc.preset.as_deref(), Some("moody-dark@1.0.0"));
+        assert_eq!(doc.preset.as_deref(), Some("moody-dark@1.0.1"));
         assert_eq!(doc.strength.unwrap_or(1.0), 1.0);
         assert_eq!(doc.ops, ops[i], "ops untouched");
         assert_eq!(r.hist(h)[0].origin, "preset");
@@ -853,13 +854,26 @@ fn s05_a24_apply_preset_batch() {
         assert_eq!(st.look_source, "manual");
         assert_eq!(st.reason.as_deref(), Some("Moody Dark — chosen by you"));
     }
-    // an id that is not installed, or installed at another version: nothing is written
+    // an id that is not installed, or not given as `id@version`: nothing is written
     let before: Vec<_> = hs.iter().map(|h| r.snapshot(h)).collect();
-    for missing in ["ghost@1.0.0", "moody-dark@9.9.9", "moody-dark"] {
+    for missing in ["ghost@1.0.0", "moody-dark"] {
         let rep = workflow::apply_preset_batch(&r.lib, missing, &keys, &none, &no_cancel());
         assert_eq!(code(rep), "E_PRESET_MISSING", "{missing}");
     }
     assert_eq!(hs.iter().map(|h| r.snapshot(h)).collect::<Vec<_>>(), before);
+}
+
+/// S06-A9: the version in the key is informational; a batch with an older version applies the
+/// installed preset and stores its installed `id@version`.
+#[test]
+fn s06_a9_apply_preset_batch_with_an_older_version_key_applies() {
+    let r = rig("s06-a9");
+    let h = r.photo("1.jpg", 1);
+    let rep =
+        workflow::apply_preset_batch(&r.lib, "moody-dark@0.9.0", &[key(&h)], &none, &no_cancel())
+            .unwrap();
+    assert_eq!(rep.changed.len(), 1);
+    assert_eq!(r.doc(&h).preset.as_deref(), Some("moody-dark@1.0.1"));
 }
 
 // ---------- S05-A25, A41, A51: auto (needs a RAW) ----------
@@ -1381,7 +1395,7 @@ fn s05_a52_cancel_before_the_commit_writes_nothing() {
     let rep = workflow::paste_batch(&r.lib, &doc, &[Group::Light], &keys, &set, &flag).unwrap();
     assert!(rep.cancelled && rep.changed.is_empty());
     let set_already = AtomicBool::new(true);
-    let rep = workflow::apply_preset_batch(&r.lib, "moody-dark@1.0.0", &keys, &none, &set_already)
+    let rep = workflow::apply_preset_batch(&r.lib, "moody-dark@1.0.1", &keys, &none, &set_already)
         .unwrap();
     assert!(rep.cancelled && rep.changed.is_empty());
     assert_eq!(hs.iter().map(|h| r.snapshot(h)).collect::<Vec<_>>(), before);

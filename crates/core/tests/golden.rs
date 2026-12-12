@@ -8,7 +8,7 @@
 
 mod common;
 
-use rawflow_core::look::{resolve, EditDoc};
+use rawflow_core::edit::{resolve, EditDoc, Loaded};
 use rawflow_core::presets;
 use rawflow_core::render::{develop, quantize8};
 use std::io::Write;
@@ -268,7 +268,10 @@ fn s02_a2_v1_hashes_exact() {
         serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
     let want = doc["hashes"].as_object().unwrap();
     let mut got = std::collections::BTreeMap::new();
-    for id in presets::load_all().keys() {
+    // Only the presets v1 shipped have v1 hashes; the Phase 5 catalogue has its own goldens (S06-A47).
+    let mut looks = presets::load_all();
+    looks.retain(|id, _| want.contains_key(&format!("golden/preset-{id}")));
+    for id in looks.keys() {
         got.insert(format!("golden/preset-{id}"), blake(&render(id, &[])));
     }
     for (name, k, v) in SLIDERS {
@@ -283,11 +286,15 @@ fn s02_a2_v1_hashes_exact() {
         );
     }
     let fx = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-    let mut looks = presets::load_all();
     let gs = presets::load_checked(&fx.join("preset-grain-split.json"), &[]).unwrap();
     looks.insert(gs.preset.id.clone(), gs);
     for file in ["edit-p1-flat.json", "edit-empty.json", "edit-v1-full.json"] {
-        let e = EditDoc::from_json(&std::fs::read_to_string(fx.join(file)).unwrap()).unwrap();
+        // The v1 and flat fixtures are read (and migrated) as v2 documents; the pixels must not move.
+        let Loaded::Current(e) =
+            EditDoc::parse(&std::fs::read_to_string(fx.join(file)).unwrap()).unwrap()
+        else {
+            panic!("{file}: newer");
+        };
         for (id, look) in &looks {
             let p = resolve(&look.preset, &e);
             let mut px = chart();

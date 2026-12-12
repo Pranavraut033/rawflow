@@ -964,3 +964,190 @@ fn s05_a36_edit_paste_and_history_wrappers() {
     assert_eq!(v["changed"], json!(true));
     assert_eq!(lib.history(&b).unwrap()[0].origin, "restore");
 }
+
+// ---------- S06 presets ----------
+
+/// A schema-2 user preset file `<id>.json` in `dir` with the given `basic.contrast`.
+fn write_user_preset(dir: &Path, id: &str, contrast: i64) -> PathBuf {
+    let text = json!({
+        "schema": 2, "id": id, "name": "Sample Look", "version": "1.0.0",
+        "category": "utility",
+        "look": { "ops": [ { "basic": { "contrast": contrast } } ] },
+        "attribution": {
+            "authors": [ { "name": "Test Author", "role": "creator" } ],
+            "license": "CC0-1.0", "verified": true
+        }
+    });
+    std::fs::create_dir_all(dir).unwrap();
+    let p = dir.join(format!("{id}.json"));
+    std::fs::write(&p, serde_json::to_vec_pretty(&text).unwrap()).unwrap();
+    p
+}
+
+fn user_preset_files(e: &Env) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(e.data.join("presets"))
+        .map(|rd| {
+            rd.flatten()
+                .map(|f| f.file_name().to_string_lossy().into_owned())
+                .filter(|n| n.ends_with(".json"))
+                .collect()
+        })
+        .unwrap_or_default();
+    v.sort();
+    v
+}
+
+#[test]
+fn s06_a49_validate_names_the_file_and_the_field() {
+    let e = Env::new("s06a49");
+    let bad_dir = e.root.join("bad");
+    let bad = write_user_preset(&bad_dir, "too-contrasty", 101);
+    let (code, v) = e.rf(&["presets", "validate", bad_dir.to_str().unwrap()]);
+    assert_ne!(code, 0, "{v}");
+    assert_eq!(v["invalid"], json!(1), "{v}");
+    let msgs = v["files"][bad.display().to_string()].to_string();
+    assert!(msgs.contains("look.ops[0].basic.contrast"), "{v}");
+
+    // schema 1 and schema 2 files side by side, and the bundled presets, are valid
+    let mixed = e.root.join("mixed");
+    write_user_preset(&mixed, "fine-look", 10);
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/presets");
+    for f in ["every-field-v1.json", "every-field.cube"] {
+        std::fs::copy(fixtures.join(f), mixed.join(f)).unwrap();
+    }
+    let v = e.ok(&["presets", "validate", mixed.to_str().unwrap()]);
+    assert_eq!(v["invalid"], json!(0), "{v}");
+    let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../presets");
+    let v = e.ok(&["presets", "validate", bundled.to_str().unwrap()]);
+    assert_eq!(v["invalid"], json!(0), "{v}");
+}
+
+#[test]
+fn s06_a50_export_code_file_and_qr_read_back() {
+    let a = Env::new("s06a50a");
+    let src = write_user_preset(&a.root.join("src"), "round-trip", 12);
+    a.ok(&["presets", "import", src.to_str().unwrap(), "--yes"]);
+    let installed = std::fs::read(a.data.join("presets/round-trip.json")).unwrap();
+
+    // --code: the code installs an equal preset in a fresh library
+    let code = a.ok(&["presets", "export", "round-trip", "--code"])["share_code"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(code.starts_with("RF"), "{code}");
+    let b = Env::new("s06a50b");
+    let v = b.ok(&["presets", "import", &code, "--yes"]);
+    assert_eq!(
+        v["installed"],
+        json!({ "Installed": { "id": "round-trip" } })
+    );
+    assert_eq!(
+        std::fs::read(b.data.join("presets/round-trip.json")).unwrap(),
+        installed
+    );
+
+    // --file and --qr: written once, never overwritten, read back by import --yes
+    let file = a.root.join("out.rfpreset");
+    a.ok(&[
+        "presets",
+        "export",
+        "round-trip",
+        "--file",
+        file.to_str().unwrap(),
+    ]);
+    a.fails(
+        &[
+            "presets",
+            "export",
+            "round-trip",
+            "--file",
+            file.to_str().unwrap(),
+        ],
+        "E_PRESET_IO",
+    );
+    let qr = a.root.join("out.png");
+    a.ok(&[
+        "presets",
+        "export",
+        "round-trip",
+        "--qr",
+        qr.to_str().unwrap(),
+    ]);
+    let from_qr = rawflow_core::share::from_qr_image(&std::fs::read(&qr).unwrap()).unwrap();
+    assert_eq!(from_qr.id, "round-trip");
+    for (tag, path) in [("s06a50c", &file), ("s06a50d", &qr)] {
+        let c = Env::new(tag);
+        c.ok(&["presets", "import", path.to_str().unwrap(), "--yes"]);
+        assert_eq!(
+            std::fs::read(c.data.join("presets/round-trip.json")).unwrap(),
+            installed,
+            "{tag}"
+        );
+    }
+}
+
+#[test]
+fn s06_a64_import_installs_only_with_yes() {
+    let e = Env::new("s06a64");
+    let src = write_user_preset(&e.root.join("src"), "credited", 5);
+    let v = e.ok(&["presets", "import", src.to_str().unwrap()]);
+    assert_eq!(v["credit"]["name"], json!("Sample Look"), "{v}");
+    assert_eq!(v["credit"]["verified"], json!("Not verified"), "{v}");
+    assert_eq!(v["installed"], json!(false));
+    assert!(user_preset_files(&e).is_empty());
+
+    let v = e.ok(&["presets", "import", src.to_str().unwrap(), "--yes"]);
+    assert_eq!(v["installed"], json!({ "Installed": { "id": "credited" } }));
+    assert_eq!(user_preset_files(&e), ["credited.json"]);
+    let v = e.ok(&["presets", "import", src.to_str().unwrap(), "--yes"]);
+    assert_eq!(
+        v["installed"],
+        json!({ "AlreadyInstalled": { "id": "credited" } })
+    );
+}
+
+#[test]
+fn s06_a65_list_rows_have_exactly_the_named_fields() {
+    let e = Env::new("s06a65");
+    let src = write_user_preset(&e.root.join("src"), "listed", 5);
+    e.ok(&["presets", "import", src.to_str().unwrap(), "--yes"]);
+    let v = e.ok(&["presets", "list"]);
+    let rows = v["presets"].as_array().unwrap();
+    for r in rows {
+        let mut keys: Vec<&str> = r.as_object().unwrap().keys().map(String::as_str).collect();
+        keys.sort();
+        assert_eq!(
+            keys,
+            ["builtin", "category", "has_lut", "id", "name", "version"],
+            "{r}"
+        );
+    }
+    let find = |id: &str| rows.iter().find(|r| r["id"] == json!(id)).cloned();
+    assert_eq!(find("true-natural").unwrap()["builtin"], json!(true));
+    let user = find("listed").unwrap();
+    assert_eq!(
+        (&user["builtin"], &user["has_lut"], &user["version"]),
+        (&json!(false), &json!(false), &json!("1.0.0"))
+    );
+}
+
+#[test]
+fn s06_a80_import_takes_a_path_then_a_code_and_names_its_errors() {
+    let a = Env::new("s06a80a");
+    let src = write_user_preset(&a.root.join("src"), "by-path", 5);
+    let v = a.ok(&["presets", "import", src.to_str().unwrap(), "--yes"]);
+    assert_eq!(v["installed"], json!({ "Installed": { "id": "by-path" } }));
+
+    let code = a.ok(&["presets", "export", "by-path", "--code"])["share_code"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let b = Env::new("s06a80b");
+    let v = b.ok(&["presets", "import", &code, "--yes"]);
+    assert_eq!(v["installed"], json!({ "Installed": { "id": "by-path" } }));
+
+    let v = a.fails(&["presets", "import", "nothing"], "E_PRESET_IO");
+    assert_eq!(v["detail"]["cause"], json!("No such file."), "{v}");
+    let v = a.fails(&["presets", "export", "nope", "--code"], "E_PRESET_UNKNOWN");
+    assert_eq!(v["detail"]["id"], json!("nope"), "{v}");
+}

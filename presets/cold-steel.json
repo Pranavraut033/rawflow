@@ -1,0 +1,39 @@
+{
+  "schema": 2,
+  "id": "cold-steel",
+  "name": "Cold Steel",
+  "version": "1.0.0",
+  "description": "Cool blue-grey grade: muted colour, steely blue shadows and neutral highlights with firm contrast. Suits city, industrial and thriller-style scenes.",
+  "tags": [
+    "cinematic",
+    "cool",
+    "blue"
+  ],
+  "category": "cinematic",
+  "look": {
+    "ops": [
+      {
+        "basic": {
+          "temp": -10,
+          "contrast": 15,
+          "saturation": -25,
+          "split_tone": {
+            "shadow_hue": 215,
+            "shadow_sat": 25,
+            "highlight_hue": 200,
+            "highlight_sat": 8
+          }
+        }
+      }
+    ]
+  },
+  "attribution": {
+    "authors": [
+      {
+        "name": "rawflow"
+      }
+    ],
+    "license": "CC0-1.0",
+    "verified": true
+  }
+}

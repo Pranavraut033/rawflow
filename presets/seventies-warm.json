@@ -1,0 +1,54 @@
+{
+  "schema": 2,
+  "id": "seventies-warm",
+  "name": "Seventies Warm",
+  "version": "1.0.0",
+  "description": "Yellow-warm cast with soft contrast, gentle fade and muted blues, like an old family print. Suits snapshots, interiors and summer memories.",
+  "tags": [
+    "vintage",
+    "warm",
+    "retro"
+  ],
+  "category": "vintage",
+  "look": {
+    "ops": [
+      {
+        "basic": {
+          "temp": 12,
+          "tint": -3,
+          "contrast": -10,
+          "saturation": -10,
+          "hsl": {
+            "yellow": {
+              "s": 10
+            },
+            "blue": {
+              "s": -20
+            },
+            "green": {
+              "h": -10
+            }
+          },
+          "split_tone": {
+            "highlight_hue": 50,
+            "highlight_sat": 20
+          }
+        }
+      },
+      {
+        "effects": {
+          "fade": 20
+        }
+      }
+    ]
+  },
+  "attribution": {
+    "authors": [
+      {
+        "name": "rawflow"
+      }
+    ],
+    "license": "CC0-1.0",
+    "verified": true
+  }
+}

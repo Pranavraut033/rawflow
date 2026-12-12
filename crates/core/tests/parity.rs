@@ -151,16 +151,11 @@ fn s03_a10_bundled_presets_parity() {
         cpu.open_linear(lin.clone()).unwrap(),
         gpu.open_linear(lin).unwrap(),
     );
-    let doc = look::EditDoc {
-        v: 1,
-        strength: None,
-        normalize: None,
-        ops: Vec::new(),
-    };
+    let doc = rawflow_core::edit::EditDoc::default();
     let mut bad = Vec::new();
     for (i, (id, preset)) in rawflow_core::presets::load_all().into_iter().enumerate() {
         let mut r = fit(i as u64 + 1, (1600, 1067));
-        r.params = look::resolve(&preset.preset, &doc);
+        r.params = rawflow_core::edit::resolve(&preset.preset, &doc);
         r.look = Some(preset);
         let fc = cpu.render(c, &r).unwrap();
         let fg = gpu.render(g, &r).unwrap();

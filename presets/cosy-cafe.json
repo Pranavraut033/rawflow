@@ -1,0 +1,45 @@
+{
+  "schema": 2,
+  "id": "cosy-cafe",
+  "name": "Cosy Café",
+  "version": "1.0.0",
+  "description": "Warm indoor feel: soft contrast, gently lifted shadows and a warm glow from lamps and wood. Suits cafés, coffee, interiors and relaxed lifestyle shots.",
+  "tags": [
+    "food",
+    "indoor",
+    "warm",
+    "cosy"
+  ],
+  "category": "food-lifestyle",
+  "normalize": {
+    "auto_wb": "off"
+  },
+  "look": {
+    "ops": [
+      {
+        "basic": {
+          "temp": 8,
+          "contrast": -10,
+          "highlights": -15,
+          "shadows": 15,
+          "saturation": -5
+        }
+      },
+      {
+        "effects": {
+          "fade": 8,
+          "vignette": -10
+        }
+      }
+    ]
+  },
+  "attribution": {
+    "authors": [
+      {
+        "name": "rawflow"
+      }
+    ],
+    "license": "CC0-1.0",
+    "verified": true
+  }
+}

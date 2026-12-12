@@ -1,0 +1,43 @@
+{
+  "schema": 2,
+  "id": "soft-silver",
+  "name": "Soft Silver",
+  "version": "1.0.0",
+  "description": "Gentle black and white: low contrast, bright silvery mid-tones and soft shadows. Suits portraits, still life and quiet light.",
+  "tags": [
+    "b&w",
+    "soft",
+    "portrait"
+  ],
+  "category": "black-and-white",
+  "look": {
+    "ops": [
+      {
+        "basic": {
+          "monochrome": true,
+          "contrast": -15,
+          "highlights": -10,
+          "shadows": 15
+        }
+      },
+      {
+        "curve": {
+          "luma": [
+            [0, 0.03],
+            [0.5, 0.56],
+            [1, 0.98]
+          ]
+        }
+      }
+    ]
+  },
+  "attribution": {
+    "authors": [
+      {
+        "name": "rawflow"
+      }
+    ],
+    "license": "CC0-1.0",
+    "verified": true
+  }
+}

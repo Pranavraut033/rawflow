@@ -38,7 +38,15 @@ fn code(s: &str) -> &'static str {
 /// Resolved v1 `Params` of a document, as a string.
 fn params(d: &EditDoc) -> String {
     let (look, v1) = edit::to_v1(d).unwrap();
-    format!("{:?}", resolve(&look.preset, &v1))
+    format!("{:?}", v1_resolve(&look.preset, &v1))
+}
+
+/// The v1 `Params` of a v1 document over a schema-2 preset: the document is read (and migrated) as v2.
+fn v1_resolve(preset: &rawflow_core::preset::Preset, v1: &look::EditDoc) -> look::Params {
+    let Loaded::Current(d) = EditDoc::parse(&v1.to_json()).unwrap() else {
+        panic!("a v1 document is never newer");
+    };
+    edit::resolve(preset, &d)
 }
 
 struct Lcg(u64);
@@ -127,12 +135,16 @@ fn s01_a3_implicit_document() {
     );
     assert_eq!(cur(&d.to_canonical_json()), d);
     let (look, _) = edit::to_v1(&d).unwrap();
-    assert_eq!(look.preset.key(), "true-natural@1.0.0");
+    // The installed version is the rewritten built-in's; the reference's version is informational (S06-A9).
+    assert_eq!(look.preset.key(), "true-natural@1.0.1");
 
-    // A different version than the installed one, or an id that is not installed, is missing.
+    // A different version than the installed one still finds the preset; an id that is not installed is missing.
     let mut other = d.clone();
     other.preset = Some("true-natural@9.9.9".into());
-    assert_eq!(edit::to_v1(&other).unwrap_err().code(), "E_PRESET_MISSING");
+    assert_eq!(
+        edit::to_v1(&other).unwrap().0.preset.key(),
+        "true-natural@1.0.1"
+    );
     other.preset = Some("no-such-look@1".into());
     let e = edit::to_v1(&other).unwrap_err();
     assert_eq!(e.code(), "E_PRESET_MISSING");
@@ -355,8 +367,8 @@ fn s01_a8_v1_full_document_migrates() {
     let (_, v1) = edit::to_v1(&d).unwrap();
     let original = look::EditDoc::from_json(&text).unwrap();
     assert_eq!(
-        format!("{:?}", resolve(&look.preset, &v1)),
-        format!("{:?}", resolve(&look.preset, &original))
+        format!("{:?}", v1_resolve(&look.preset, &v1)),
+        format!("{:?}", v1_resolve(&look.preset, &original))
     );
     let s = d.to_canonical_json();
     assert_eq!(cur(&s).to_canonical_json(), s);
@@ -562,7 +574,7 @@ fn s01_a12_strength_per_field() {
     let look = presets::load_checked(&fixture("preset-grain-split.json"), &[]).unwrap();
     let go = |s: &str| {
         let d = cur(s);
-        resolve(&look.preset, &edit::to_v1(&d).unwrap().1)
+        v1_resolve(&look.preset, &edit::to_v1(&d).unwrap().1)
     };
     // Photo grain.size with no amount over a preset with grain: the photo's size, the preset's amount.
     let r = go(r#"{"v":2,"ops":[{"effects":{"grain":{"size":2}}}]}"#);

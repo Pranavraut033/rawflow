@@ -1,0 +1,59 @@
+{
+  "schema": 2,
+  "id": "expired-roll",
+  "name": "Expired Roll",
+  "version": "1.0.0",
+  "description": "Out-of-date film feel: a slight green-yellow colour shift, low saturation, raised blacks and visible grain. Suits casual snapshots, travel and nostalgic moods.",
+  "tags": [
+    "film-like",
+    "retro",
+    "grain",
+    "faded"
+  ],
+  "category": "film-colour",
+  "look": {
+    "ops": [
+      {
+        "basic": {
+          "tint": -6,
+          "temp": 4,
+          "contrast": -10,
+          "saturation": -20,
+          "split_tone": {
+            "shadow_hue": 160,
+            "shadow_sat": 15,
+            "highlight_hue": 55,
+            "highlight_sat": 15
+          }
+        }
+      },
+      {
+        "curve": {
+          "luma": [
+            [0, 0.05],
+            [0.5, 0.5],
+            [1, 0.96]
+          ]
+        }
+      },
+      {
+        "effects": {
+          "fade": 15,
+          "grain": {
+            "amount": 30,
+            "size": 1.5
+          }
+        }
+      }
+    ]
+  },
+  "attribution": {
+    "authors": [
+      {
+        "name": "rawflow"
+      }
+    ],
+    "license": "CC0-1.0",
+    "verified": true
+  }
+}

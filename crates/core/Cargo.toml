@@ -23,6 +23,12 @@ wgpu = { version = "31", optional = true }
 pollster = { version = "1", optional = true }
 bytemuck = { version = "1", features = ["derive"], optional = true }
 ts-rs = { version = "12", optional = true }
+# Preset sharing (S06 §2 items 10–12; licences in docs/v2/STATE.md, "New dependencies in Phase 5").
+miniz_oxide = "0.8"
+crc32fast = "1"
+base64 = "0.23"
+qrcode = { version = "0.14", default-features = false }
+rqrr = "0.11"
 
 [features]
 default = ["clip", "gpu"]

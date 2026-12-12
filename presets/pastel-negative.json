@@ -1,0 +1,62 @@
+{
+  "schema": 2,
+  "id": "pastel-negative",
+  "name": "Pastel Negative",
+  "version": "1.0.0",
+  "description": "Overexposed colour-negative look: bright, airy pastels, lifted shadows and soft highlights with gentle saturation. Suits portraits, beaches and sunny everyday scenes.",
+  "tags": [
+    "film-like",
+    "pastel",
+    "bright",
+    "airy"
+  ],
+  "category": "film-colour",
+  "normalize": {
+    "exposure_target_ev": 0.3
+  },
+  "look": {
+    "ops": [
+      {
+        "basic": {
+          "contrast": -15,
+          "highlights": -20,
+          "shadows": 20,
+          "saturation": -15,
+          "vibrance": 5,
+          "hsl": {
+            "orange": {
+              "l": 5
+            },
+            "green": {
+              "h": 10,
+              "s": -10
+            },
+            "blue": {
+              "s": -10,
+              "l": 5
+            }
+          }
+        }
+      },
+      {
+        "curve": {
+          "luma": [
+            [0, 0.06],
+            [0.3, 0.34],
+            [0.7, 0.74],
+            [1, 0.97]
+          ]
+        }
+      }
+    ]
+  },
+  "attribution": {
+    "authors": [
+      {
+        "name": "rawflow"
+      }
+    ],
+    "license": "CC0-1.0",
+    "verified": true
+  }
+}

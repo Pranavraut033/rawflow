@@ -9,7 +9,6 @@ mod common;
 use rawflow_core::edit::{self, EditDoc};
 use rawflow_core::index::Index;
 use rawflow_core::library::{ExportState, Flag, Library, StateDoc};
-use rawflow_core::look::resolve;
 use rawflow_core::presets;
 use rawflow_core::render::{develop, quantize8};
 use std::path::{Path, PathBuf};
@@ -182,7 +181,11 @@ fn s01_a22_migrated_documents_develop_to_the_v1_hashes() {
     // stages 2-4 of a v1 document, read the way `golden.rs` reads it (S02's exact-maths mode)
     rawflow_core::render::set_exact_math(true);
     let develop_hash = |look: &rawflow_core::render::Look, v1doc: &rawflow_core::look::EditDoc| {
-        let p = resolve(&look.preset, v1doc);
+        // A v1 document is read (and migrated) as a v2 one over the schema-2 preset.
+        let edit::Loaded::Current(d) = EditDoc::parse(&v1doc.to_json()).unwrap() else {
+            panic!("a v1 document is never newer");
+        };
+        let p = edit::resolve(&look.preset, &d);
         let mut px = chart();
         let img = quantize8(&develop(
             &mut px,

@@ -750,11 +750,11 @@ mod tests {
         let want = [
             (
                 "True Natural 100% — no clear scene, scene detection off (rules only) · 35 mm, ISO 100",
-                "true-natural@1.0.0",
+                "true-natural@1.0.1",
             ),
             (
                 "Night City 64% — long exposure at high ISO (likely night), softer look at high ISO, scene detection off (rules only) · 24 mm, ISO 6400",
-                "night-city@1.0.0",
+                "night-city@1.0.1",
             ),
         ];
         for (f, (reason, key)) in [&day, &night].into_iter().zip(want) {

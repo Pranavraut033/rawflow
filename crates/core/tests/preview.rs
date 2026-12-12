@@ -15,6 +15,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+/// The params the preview resolves: the v1 subset `to_v1` leaves of a document, read back as v2,
+/// over the preset.
+fn v1_resolve(preset: &rawflow_core::preset::Preset, v1: &rawflow_core::look::EditDoc) -> Params {
+    let rawflow_core::edit::Loaded::Current(doc) = EditDoc::parse(&v1.to_json()).unwrap() else {
+        panic!("a v1 document is never newer");
+    };
+    rawflow_core::edit::resolve(preset, &doc)
+}
+
 /// The golden chart of `golden.rs` (256×128, linear).
 fn chart() -> Linear {
     let (w, h) = (256usize, 128usize);
@@ -406,7 +415,7 @@ fn s03_hover_doc() {
         ..doc.clone()
     };
     let (look, v1) = rawflow_core::edit::to_v1(&applied).unwrap();
-    let p = rawflow_core::look::resolve(&look.preset, &v1);
+    let p = v1_resolve(&look.preset, &v1);
     let a = e.hover_doc(s, 3, &doc, &pid).unwrap();
     assert_eq!((a.request_id, a.kind), (3, FrameKind::Hover));
     let b = e.hover(s, 4, &p, Some(&look)).unwrap();
@@ -417,6 +426,94 @@ fn s03_hover_doc() {
             .code(),
         "E_PRESET_MISSING"
     );
+}
+
+/// S03-A25: the hover frame carries its request id and kind, has a long edge of 320 and matches the
+/// CPU render of the same `Params` and preset at `s = 320 / out_long`; of hovers 8, 9, 10 sent while
+/// 7 is in flight, 10 returns a frame and 8 and 9 are superseded.
+#[test]
+fn s03_a25_hover_frame_and_latest_wins() {
+    let e = Arc::new(Engine::new(false));
+    let id = e.open_linear(synth(640, 400)).unwrap();
+    let look = rawflow_core::presets::load_all()
+        .remove("moody-dark")
+        .unwrap();
+    let doc = rawflow_core::edit::EditDoc {
+        preset: Some(look.preset.key()),
+        strength: Some(1.0),
+        ..Default::default()
+    };
+    let p = rawflow_core::edit::resolve(&look.preset, &doc);
+    let f = e.hover(id, 7, &p, Some(&look)).unwrap();
+    assert_eq!((f.request_id, f.kind), (7, FrameKind::Hover));
+    assert_eq!(size(&f), (320, 200));
+    // The reference: the same Params and preset, rendered at s = 320 / 640 = 0.5 (a Ratio view).
+    let mut r = req(1, p.clone(), Zoom::Ratio(0.5), (640, 400));
+    r.look = Some(look.clone());
+    let want = e.render(id, &r).unwrap();
+    assert_eq!(size(&want), (320, 200));
+    let max = f
+        .rgba
+        .iter()
+        .zip(&want.rgba)
+        .map(|(a, b)| a.abs_diff(*b))
+        .max()
+        .unwrap();
+    assert!(max <= 1, "hover vs CPU preview: {max}/255");
+
+    // Latest wins on the hover lane, as on Main's (`s03_a14_latest_wins`).
+    let spawn = |n: u64| {
+        let (e, p, look) = (e.clone(), p.clone(), look.clone());
+        std::thread::spawn(move || e.hover(id, n, &p, Some(&look)))
+    };
+    let until = |want: (Option<u64>, bool, Option<u64>)| {
+        wait_lane(&e, id, FrameKind::Hover, Some(want));
+    };
+    let gate = e.pause();
+    let first = spawn(7);
+    until((Some(7), true, None));
+    let mut rest = Vec::new();
+    for n in 8..=10 {
+        rest.push(spawn(n));
+        until((Some(n), true, Some(n)));
+    }
+    let last = rest.pop().unwrap();
+    for h in rest {
+        assert_eq!(h.join().unwrap().unwrap_err(), PreviewError::Superseded);
+    }
+    drop(gate);
+    assert_eq!(first.join().unwrap().unwrap().request_id, 7);
+    let f = last.join().unwrap().unwrap();
+    assert_eq!((f.request_id, f.kind), (10, FrameKind::Hover));
+}
+
+/// S03-A44: `hover_doc` gives the bytes of `hover` with the `Params` resolved from the document with the
+/// preset applied as S05's apply-preset writes it (`workflow::apply_preset_batch`: the preset's
+/// `id@version` and strength 1.0, the ops untouched).
+#[test]
+fn s03_a44_hover_doc_is_hover_of_the_document_with_the_preset_applied() {
+    let e = Engine::new(false);
+    let s = e.open_linear(chart()).unwrap();
+    let look = rawflow_core::presets::load_all()
+        .remove("moody-dark")
+        .unwrap();
+    let mut doc = doc_with(&[("exposure_ev", "0.3"), ("contrast", "15")]);
+    doc.preset = Some("true-natural@1.0.0".to_string());
+    doc.strength = Some(0.4);
+    let applied = rawflow_core::edit::EditDoc {
+        preset: Some(look.preset.key()),
+        strength: Some(1.0),
+        ..doc.clone()
+    };
+    assert_ne!(applied, doc);
+    let p = rawflow_core::edit::resolve(&look.preset, &applied);
+    let want = e.hover(s, 3, &p, Some(&look)).unwrap();
+    let got = e.hover_doc(s, 3, &doc, "moody-dark").unwrap();
+    assert_eq!((got.request_id, got.kind), (3, FrameKind::Hover));
+    assert_eq!(got.rgba, want.rgba);
+    // The version in the id is informational, as everywhere (S06-A9).
+    let again = e.hover_doc(s, 4, &doc, "moody-dark@0.0.1").unwrap();
+    assert_eq!(again.rgba, want.rgba);
 }
 
 /// Kept levels count against the budget (S03 §2.7).
@@ -609,7 +706,7 @@ fn s03_a42_doc_forms_match_params() {
         ..Default::default()
     };
     let (look, v1) = rawflow_core::edit::to_v1(&doc).unwrap();
-    let p = rawflow_core::look::resolve(&look.preset, &v1);
+    let p = v1_resolve(&look.preset, &v1);
     let view = View {
         zoom: Zoom::Fit,
         center: (0.5, 0.5),
@@ -1144,12 +1241,7 @@ fn s03_a19_before_is_the_before_document() {
     assert_eq!(b.rgba, a.rgba);
     // The same bytes as `render` with the "before" document's resolved params.
     let (look, v1) = edit::to_v1(&before).unwrap();
-    let mut rr = req(
-        3,
-        rawflow_core::look::resolve(&look.preset, &v1),
-        Zoom::Fit,
-        (1600, 1000),
-    );
+    let mut rr = req(3, v1_resolve(&look.preset, &v1), Zoom::Fit, (1600, 1000));
     rr.look = Some(look);
     assert_eq!(b.rgba, e.render(s, &rr).unwrap().rgba);
     // The edits are off, the geometry (rotate 90: 128×256) stays.
@@ -1498,7 +1590,7 @@ fn s03_a45_missing_preset_keeps_the_session() {
 
 #[test]
 fn s03_a46_pick_white_through_the_view() {
-    use rawflow_core::{edit, geometry, look, render};
+    use rawflow_core::{edit, geometry, render};
     let (w, h) = (400usize, 200usize);
     let mut px: Vec<[f32; 3]> = (0..w * h)
         .map(|i| [0.1 + 0.4 * (i % w) as f32 / w as f32, 0.2, 0.3])
@@ -1516,7 +1608,7 @@ fn s03_a46_pick_white_through_the_view() {
     let lin = plain(px, w, h);
     let doc = doc_with(&[("rotate", "90"), ("auto_wb", "off")]);
     let (look, v1) = edit::to_v1(&doc).unwrap();
-    let p = look::resolve(&look.preset, &v1);
+    let p = v1_resolve(&look.preset, &v1);
     let (su, sv) = geometry::view_to_source(0.25, 0.1, &p.geometry, 1, w, h);
     assert!(
         (su - 0.1).abs() < 1e-5 && (sv - 0.75).abs() < 1e-5,
@@ -1564,7 +1656,7 @@ fn s03_a46_pick_white_through_the_view() {
         "a non-trivial gain: {full:?}"
     );
     let (_, v1) = edit::to_v1(&doc_full).unwrap();
-    let pf = look::resolve(&look.preset, &v1);
+    let pf = v1_resolve(&look.preset, &v1);
     let wb = render::wb_gains(pf.temp, pf.tint);
     let m: Vec<f32> = [0.4f32, 0.3, 0.2]
         .iter()
@@ -1607,7 +1699,7 @@ fn wait_lane(
 
 #[test]
 fn s03_a47_explain_fit_and_crop() {
-    use rawflow_core::{edit, look, render};
+    use rawflow_core::{edit, render};
     let doc = doc_with(&[("auto_wb", "off")]);
     let e = Arc::new(Engine::new(false));
 
@@ -1671,7 +1763,7 @@ fn s03_a47_explain_fit_and_crop() {
         .unwrap();
     assert_eq!(size(&x), (240, 160));
     let (look, v1) = edit::to_v1(&doc).unwrap();
-    let p = look::resolve(&look.preset, &v1);
+    let p = v1_resolve(&look.preset, &v1);
     let (x0, y0) = (380usize, 270usize); // round(1000/2 − 120), round(700/2 − 80)
     let (gx, gy, gw, gh) = (x0 - 64, y0 - 64, 240 + 128, 160 + 128);
     let mut px: Vec<[f32; 3]> = (0..gh)

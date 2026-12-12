@@ -311,9 +311,9 @@ fn cases_all_homed() {
 /// Phase progress: prints what is still unhomed for the phase being built (not a gate).
 #[test]
 #[ignore]
-fn cases_dry_run_phase4() {
-    let v = real(Some(4));
-    println!("{} unhomed for phase 4:", v.len());
+fn cases_dry_run_phase5() {
+    let v = real(Some(5));
+    println!("{} unhomed for phase 5:", v.len());
     for id in &v {
         println!("{id}");
     }

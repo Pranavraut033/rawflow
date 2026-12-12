@@ -274,11 +274,12 @@ pub fn apply_preset_batch(
 ) -> Result<BatchReport, EditError> {
     check_targets(targets)?;
     let catalog = Catalog::load();
-    // `Catalog::key` takes an id and ignores the version: the stored key must equal what was asked.
+    // `Catalog::key` takes an id and ignores the version (S06 §2.4, S06-A9): the stored key is the
+    // installed `id@version`; the asked-for reference must still be of the form `id@version`.
     let key = catalog
         .key(preset_id)
         .ok()
-        .filter(|k| k == preset_id)
+        .filter(|_| preset_id.contains('@'))
         .ok_or_else(|| EditError::PresetMissing {
             r#ref: preset_id.to_string(),
         })?;

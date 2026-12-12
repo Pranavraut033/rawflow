@@ -215,8 +215,9 @@ impl From<EditError> for PreviewError {
 
 /// The preset's `Look` and the `Params` of `doc` (S03 §2.25).
 fn resolve_doc(doc: &EditDoc) -> Result<(Look, Params), PreviewError> {
-    let (look, v1) = crate::edit::to_v1(doc)?;
-    let p = crate::look::resolve(&look.preset, &v1);
+    // `to_v1` validates the document and finds the Look; the params are export's (`edit::resolve`).
+    let (look, _) = crate::edit::to_v1(doc)?;
+    let p = crate::edit::resolve(&look.preset, doc);
     Ok((look, p))
 }
 

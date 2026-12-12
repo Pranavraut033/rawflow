@@ -1,0 +1,33 @@
+{
+  "schema": 2,
+  "id": "soft-contrast",
+  "name": "Soft Contrast",
+  "version": "1.0.0",
+  "description": "A lower-contrast starting point: calmer highlights, opened shadows and natural colour, ready for further editing. Suits high-contrast scenes and any photo that feels harsh.",
+  "tags": [
+    "utility",
+    "soft",
+    "natural"
+  ],
+  "category": "utility",
+  "look": {
+    "ops": [
+      {
+        "basic": {
+          "contrast": -20,
+          "highlights": -15,
+          "shadows": 15
+        }
+      }
+    ]
+  },
+  "attribution": {
+    "authors": [
+      {
+        "name": "rawflow"
+      }
+    ],
+    "license": "CC0-1.0",
+    "verified": true
+  }
+}

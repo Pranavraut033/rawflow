@@ -1,0 +1,48 @@
+{
+  "schema": 2,
+  "id": "misty-morning",
+  "name": "Misty Morning",
+  "version": "1.0.0",
+  "description": "Soft, low-contrast haze with a cool cast, lifted blacks and muted colour. Suits fog, early light, lakes and calm landscapes.",
+  "tags": [
+    "landscape",
+    "mist",
+    "soft",
+    "cool"
+  ],
+  "category": "landscape",
+  "look": {
+    "ops": [
+      {
+        "basic": {
+          "temp": -6,
+          "contrast": -20,
+          "saturation": -15
+        }
+      },
+      {
+        "curve": {
+          "luma": [
+            [0, 0.06],
+            [0.5, 0.53],
+            [1, 0.97]
+          ]
+        }
+      },
+      {
+        "detail": {
+          "clarity": -10
+        }
+      }
+    ]
+  },
+  "attribution": {
+    "authors": [
+      {
+        "name": "rawflow"
+      }
+    ],
+    "license": "CC0-1.0",
+    "verified": true
+  }
+}

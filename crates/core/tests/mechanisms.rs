@@ -26,6 +26,7 @@ const FAILPOINTS: &[&str] = &[
     "hash_pending.mid_stat",
     "install.after_cube",
     "delete.after_tombstone",
+    "delete.after_json",
     "sync_upload.after_part",
     "remove_from_cloud_apply.after_tombstone",
     "sync_run.after_sidecar",

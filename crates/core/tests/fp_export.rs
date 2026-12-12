@@ -618,9 +618,11 @@ fn s08_a28_a_preset_edited_after_the_plan_is_a_stale_plan() {
                 .unwrap_or(false)
         })
         .expect("the bundled true-natural preset");
-    let mut text = std::fs::read(&file).unwrap();
-    text.push(b'\n');
-    std::fs::write(&file, text).unwrap();
+    // a real change to the look (S06 §2.6: the fingerprint is over the canonical JSON, so white space alone is
+    // not an edit)
+    let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    v["look"]["ops"][0]["basic"]["saturation"] = 6.into();
+    std::fs::write(&file, serde_json::to_vec(&v).unwrap()).unwrap();
     let r = go_with(&lib, &p, &writes(b"x"));
     assert!(r.written.is_empty(), "{r:?}");
     assert_eq!(r.failed.len(), 2);
@@ -784,7 +786,8 @@ fn s08_a36_a_preset_whose_lut_file_is_missing_fails_that_photo() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../presets/clean-bright.json");
     let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(src).unwrap()).unwrap();
     v["id"] = "missing-lut".into();
-    v["lut"] = serde_json::json!({"file": "gone.cube", "strength": 1.0});
+    v["lut"] =
+        serde_json::json!({"file": "gone.cube", "input_space": "srgb_display", "strength": 1.0});
     std::fs::write(
         presets.join("missing-lut.json"),
         serde_json::to_vec(&v).unwrap(),

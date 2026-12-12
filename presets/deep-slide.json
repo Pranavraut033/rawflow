@@ -1,0 +1,56 @@
+{
+  "schema": 2,
+  "id": "deep-slide",
+  "name": "Deep Slide",
+  "version": "1.0.0",
+  "description": "Slide-film density: deep blacks, firm contrast and rich, saturated primaries. Suits landscapes, bold colour and well-lit outdoor scenes.",
+  "tags": [
+    "film-like",
+    "saturated",
+    "contrast"
+  ],
+  "category": "film-colour",
+  "look": {
+    "ops": [
+      {
+        "basic": {
+          "contrast": 20,
+          "blacks": -15,
+          "highlights": -10,
+          "saturation": 15,
+          "hsl": {
+            "red": {
+              "s": 10
+            },
+            "yellow": {
+              "s": 5
+            },
+            "blue": {
+              "s": 10,
+              "l": -5
+            }
+          }
+        }
+      },
+      {
+        "curve": {
+          "luma": [
+            [0, 0],
+            [0.25, 0.21],
+            [0.75, 0.78],
+            [1, 1]
+          ]
+        }
+      }
+    ]
+  },
+  "attribution": {
+    "authors": [
+      {
+        "name": "rawflow"
+      }
+    ],
+    "license": "CC0-1.0",
+    "verified": true
+  }
+}

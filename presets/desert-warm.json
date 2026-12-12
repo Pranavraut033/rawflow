@@ -1,0 +1,49 @@
+{
+  "schema": 2,
+  "id": "desert-warm",
+  "name": "Desert Warm",
+  "version": "1.0.0",
+  "description": "Warm earth tones: sand, rock and clay turn golden and rich, shadows stay open and the sky keeps a calm blue. Suits deserts, canyons and dry landscapes.",
+  "tags": [
+    "landscape",
+    "warm",
+    "desert"
+  ],
+  "category": "landscape",
+  "look": {
+    "ops": [
+      {
+        "basic": {
+          "temp": 12,
+          "contrast": 5,
+          "highlights": -15,
+          "shadows": 20,
+          "hsl": {
+            "red": {
+              "s": 5
+            },
+            "orange": {
+              "s": 15
+            },
+            "yellow": {
+              "h": -5,
+              "s": 5
+            },
+            "blue": {
+              "s": -10
+            }
+          }
+        }
+      }
+    ]
+  },
+  "attribution": {
+    "authors": [
+      {
+        "name": "rawflow"
+      }
+    ],
+    "license": "CC0-1.0",
+    "verified": true
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "schema": 2,
+  "id": "window-light",
+  "name": "Window Light",
+  "version": "1.0.0",
+  "description": "Soft directional indoor light: keeps the fall-off from the window, holds bright highlights and gently opens the darker side. Suits indoor portraits and still life.",
+  "tags": [
+    "portrait",
+    "indoor",
+    "soft"
+  ],
+  "category": "portrait",
+  "look": {
+    "ops": [
+      {
+        "basic": {
+          "contrast": 5,
+          "highlights": -25,
+          "shadows": 10,
+          "saturation": -5
+        }
+      },
+      {
+        "effects": {
+          "vignette": -10
+        }
+      }
+    ]
+  },
+  "attribution": {
+    "authors": [
+      {
+        "name": "rawflow"
+      }
+    ],
+    "license": "CC0-1.0",
+    "verified": true
+  }
+}

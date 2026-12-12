@@ -1,0 +1,50 @@
+{
+  "schema": 2,
+  "id": "blue-hour",
+  "name": "Blue Hour",
+  "version": "1.0.0",
+  "description": "Deep twilight blues with the warm glow of street and window lights kept. Suits dusk cityscapes, waterfronts and buildings after sunset.",
+  "tags": [
+    "night",
+    "blue",
+    "twilight",
+    "city"
+  ],
+  "category": "night",
+  "normalize": {
+    "exposure_target_ev": -0.5,
+    "auto_wb": "off"
+  },
+  "look": {
+    "ops": [
+      {
+        "basic": {
+          "temp": -6,
+          "contrast": 10,
+          "highlights": -30,
+          "hsl": {
+            "blue": {
+              "s": 15,
+              "l": -10
+            },
+            "orange": {
+              "s": 10
+            },
+            "yellow": {
+              "s": 5
+            }
+          }
+        }
+      }
+    ]
+  },
+  "attribution": {
+    "authors": [
+      {
+        "name": "rawflow"
+      }
+    ],
+    "license": "CC0-1.0",
+    "verified": true
+  }
+}

@@ -101,7 +101,7 @@ fn basic(f: impl FnOnce(&mut Basic)) -> Op {
 
 #[test]
 fn s01_a12_strength_per_field() {
-    let none = look::Normalize::default();
+    let none = rawflow_core::preset::Normalize::default();
     let preset = [basic(|b| b.contrast = Some(40.0))];
     let photo = doc(Some(0.5), vec![basic(|b| b.contrast = Some(10.0))]);
     assert_eq!(
@@ -241,23 +241,30 @@ fn s01_a12_strength_per_field() {
     assert_eq!(p.hsl[0][0], 5.0);
 }
 
-/// `edit::resolve` and `look::resolve` agree on every field the v1 pipeline reads (the hash
-/// test goes through the v1 resolver, export through the new one).
+/// `edit::resolve` over a schema-1 preset read as schema 2 and `look::resolve` over the same
+/// preset as v1 agree on every field the v1 pipeline reads (the hash test goes through the v1
+/// resolver, export through the new one).
 #[test]
 fn s01_a12_resolve_matches_v1() {
-    let mut looks = presets::load_all();
-    let gs = presets::load_checked(&fixtures().join("preset-grain-split.json"), &[]).unwrap();
-    looks.insert(gs.preset.id.clone(), gs);
+    let mut presets = Vec::new();
+    for file in [
+        "preset-grain-split.json",
+        "presets/every-field-v1.json",
+        "presets/film-grain-mono-v1.json",
+    ] {
+        let text = std::fs::read_to_string(fixtures().join(file)).unwrap();
+        let old: look::Preset = serde_json::from_str(&text).unwrap();
+        presets.push((old, rawflow_core::preset::parse_builtin(&text).unwrap()));
+    }
     for file in ["edit-p1-flat.json", "edit-empty.json", "edit-v1-full.json"] {
         let text = std::fs::read_to_string(fixtures().join(file)).unwrap();
         let v1 = look::EditDoc::from_json(&text).unwrap();
         let Loaded::Current(v2) = EditDoc::parse(&text).unwrap() else {
             panic!("{file}: newer");
         };
-        for (id, l) in &looks {
-            let (a, b): (Params, Params) =
-                (look::resolve(&l.preset, &v1), edit::resolve(&l.preset, &v2));
-            assert_eq!(format!("{a:?}"), format!("{b:?}"), "{file} @ {id}");
+        for (old, new) in &presets {
+            let (a, b): (Params, Params) = (look::resolve(old, &v1), edit::resolve(new, &v2));
+            assert_eq!(format!("{a:?}"), format!("{b:?}"), "{file} @ {}", new.id);
         }
     }
 }
@@ -344,7 +351,7 @@ fn s02_a28_a47_curves_map_values() {
 /// S02-A30 through the resolver: preset and photo curves both apply, strength 0 drops the preset's.
 #[test]
 fn s02_a30_preset_and_photo_curves_compose() {
-    let none = look::Normalize::default();
+    let none = rawflow_core::preset::Normalize::default();
     let c = || {
         Op::Curve(Curve {
             r: pts(&[[0.0, 0.0], [1.0, 0.5]]),

@@ -10,8 +10,9 @@
 //! Slider maths are our own simple formulas (not ported from darktable or RapidRAW).
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use crate::look::{Geometry, Params, Preset};
+use crate::look::{Geometry, Params};
 use crate::lut::Lut;
+use crate::preset::Preset;
 use rawler::decoders::RawDecodeParams;
 use rawler::imgop::develop::{Intermediate, ProcessingStep, RawDevelop};
 use rawler::rawsource::RawSource;

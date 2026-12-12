@@ -1,0 +1,48 @@
+{
+  "schema": 2,
+  "id": "amber-dusk",
+  "name": "Amber Dusk",
+  "version": "1.0.0",
+  "description": "Warm low-sun grade: amber highlights, deep shadows and rich contrast. Suits sunsets, evening streets and dramatic portraits.",
+  "tags": [
+    "cinematic",
+    "warm",
+    "sunset"
+  ],
+  "category": "cinematic",
+  "normalize": {
+    "auto_wb": "off"
+  },
+  "look": {
+    "ops": [
+      {
+        "basic": {
+          "temp": 8,
+          "contrast": 15,
+          "blacks": -15,
+          "highlights": -15,
+          "split_tone": {
+            "shadow_hue": 25,
+            "shadow_sat": 10,
+            "highlight_hue": 38,
+            "highlight_sat": 25
+          }
+        }
+      },
+      {
+        "effects": {
+          "vignette": -15
+        }
+      }
+    ]
+  },
+  "attribution": {
+    "authors": [
+      {
+        "name": "rawflow"
+      }
+    ],
+    "license": "CC0-1.0",
+    "verified": true
+  }
+}
