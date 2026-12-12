@@ -43,3 +43,30 @@ summary {
     animation: none !important;
   }
 }
+
+/* Darkroom slider (owner OK 2026-12-12): a real range input; thin track, a tick at zero, the accent fill grows from
+   zero to the value so the push direction shows at a glance. Slider.tsx sets --rf-from, --rf-to and --rf-zero. */
+.rf-range {
+  appearance: none;
+  background: transparent;
+}
+.rf-range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background:
+    linear-gradient(var(--rf-muted), var(--rf-muted)) var(--rf-zero, 0%) 50% / 1px 4px no-repeat,
+    linear-gradient(to right, transparent var(--rf-from, 0%), var(--rf-accent) var(--rf-from, 0%), var(--rf-accent) var(--rf-to, 0%), transparent var(--rf-to, 0%)),
+    var(--rf-line);
+}
+.rf-range::-webkit-slider-thumb {
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  margin-top: -4px;
+  border-radius: 50%;
+  background: var(--rf-text);
+  border: 2px solid var(--rf-bg);
+}
+.rf-range:disabled {
+  opacity: 0.5;
+}

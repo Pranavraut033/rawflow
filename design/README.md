@@ -1,6 +1,6 @@
 # rawflow design: themes and v1 screens
 
-- `themes.json`: the single source for all colour tokens (default `studio/dark`)
+- `themes.json`: the single source for all colour tokens (default `darkroom/dark`)
 - `check_contrast.py`: the checker every variant must pass
 - `palettes.png`: every theme variant as swatches, generated from `themes.json`
 - `screens/`: Stitch exports (HTML + PNG)
@@ -29,6 +29,7 @@ where needed to pass the checks. They are not official or exact ports.
 
 | Theme (`id`) | Inspiration |
 |---|---|
+| Darkroom (`darkroom`) | Original to rawflow: neutral ink greys, safelight-red accent |
 | Studio (`studio`) | Visual Studio Code Dark+ / Light+ / High Contrast |
 | Harbor (`harbor`) | GitHub Dark / Light / High Contrast (Primer colours) |
 | Polar (`polar`) | Nord (arcticicestudio) dark palette and its community light variants |

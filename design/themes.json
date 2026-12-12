@@ -15,8 +15,60 @@
     "success"
   ],
   "notes": "info doubles as the backup/cloud colour. photo-surround must be neutral grey (R=G=B). Status colours are separated by lightness (OKLab L gap >= 0.05), and status is always shown with icon + text. Checked by design/check_contrast.py. Theme names are descriptive, not product names (trademarks); each theme records its inspiration. Palettes are adapted for contrast, not exact copies.",
-  "default": "studio/dark",
+  "default": "darkroom/dark",
   "themes": [
+    {
+      "id": "darkroom",
+      "name": "Darkroom",
+      "inspiration": "Original to rawflow: neutral ink greys with a darkroom safelight-red accent (owner pick 2026-12-12, no cream); status colours from Studio",
+      "variants": {
+        "dark": {
+          "bg": "#0a0a0a",
+          "surface": "#141414",
+          "line": "#262626",
+          "text": "#f0f0f0",
+          "muted": "#a3a3a3",
+          "photo-surround": "#1f1f1f",
+          "accent": "#ff4d6a",
+          "on-accent": "#0a0a0a",
+          "info": "#5bb7ff",
+          "warning": "#f9d38e",
+          "danger": "#e37863",
+          "danger-button": "#c42b1c",
+          "success": "#91d98d"
+        },
+        "light": {
+          "bg": "#fafafa",
+          "surface": "#f0f0f0",
+          "line": "#e0e0e0",
+          "text": "#0a0a0a",
+          "muted": "#525252",
+          "photo-surround": "#8a8a8a",
+          "accent": "#c81e3c",
+          "on-accent": "#ffffff",
+          "info": "#0059ba",
+          "warning": "#5d3000",
+          "danger": "#c62d0d",
+          "danger-button": "#c42b1c",
+          "success": "#025e12"
+        },
+        "high-contrast": {
+          "bg": "#000000",
+          "surface": "#0a0a0a",
+          "line": "#ff8095",
+          "text": "#ffffff",
+          "muted": "#d4d4d4",
+          "photo-surround": "#2d2d2d",
+          "accent": "#ff5c76",
+          "on-accent": "#000000",
+          "info": "#75c3ff",
+          "warning": "#ffe96c",
+          "danger": "#ff7070",
+          "danger-button": "#b5200d",
+          "success": "#85ec9c"
+        }
+      }
+    },
     {
       "id": "studio",
       "name": "Studio",

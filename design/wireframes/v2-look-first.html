@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Look-first Edit view and the Darkroom identity (owner OK, 2026-12-12). Supersedes v2-edit-compact.html as the
+     reference for new views. Tokens = darkroom/dark (design/themes.json). Numbered decisions:
+     1 Look first: the Auto card with its reason. 2 Preset cards drawn on this photo, shelves above, strength below
+     (replaces the presets drawer). 3 Fine-tune folds the adjustment panel (essentials, More, adaptive, "?").
+     4 The rail keeps geometry tools only. 5 The learning-mode help line stays in the footer.
+     Identity: A neutral ink palette (no cream, owner 2026-12-12), safelight-red accent as fill only; B slider fill grows from a zero tick;
+     C rounded cards, pill chips, 14 px section titles over 12 px body. -->
+<html lang="en"><head><meta charset="utf-8"><title>rawflow — look-first Edit (approved)</title>
+<style>
+body{margin:24px;background:#000}
+.rf{--bg:#0a0a0a;--sf:#141414;--ln:#262626;--tx:#f0f0f0;--mu:#a3a3a3;--ac:#ff4d6a;--oa:#0a0a0a;--ps:#1f1f1f;font:12px/1.4 -apple-system,system-ui,sans-serif;color:var(--tx);background:var(--bg);border-radius:12px;overflow:hidden;border:1px solid var(--ln);max-width:1100px}
+.top{display:flex;align-items:center;gap:10px;height:38px;padding:0 12px;border-bottom:1px solid var(--ln);background:var(--sf)}
+.seg{display:flex;background:var(--bg);border-radius:8px;padding:2px}.seg span{padding:3px 10px;border-radius:6px;color:var(--mu)}.seg .on{background:var(--sf);color:var(--tx)}
+.card{border-radius:10px;overflow:hidden;border:1px solid var(--ln);background:var(--sf)}
+.th{height:54px}.cap{padding:4px 6px;font-size:11px}
+.sl{display:grid;grid-template-columns:70px 1fr 40px;align-items:center;gap:6px;height:24px}
+.tr{position:relative;height:4px;border-radius:2px;background:var(--ln)}.tr i{position:absolute;top:0;height:4px;background:var(--ac)}.tr b{position:absolute;top:-4px;width:12px;height:12px;border-radius:50%;background:var(--tx)}.tr u{position:absolute;left:50%;top:0;width:1px;height:4px;background:var(--mu)}
+.n{display:inline-flex;width:18px;height:18px;border-radius:50%;background:#3a1018;color:#ffc2cc;font-size:11px;align-items:center;justify-content:center}
+</style></head><body>
+<div class="rf">
+ <div class="top"><b><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--ac)"></span> rawflow</b>
+  <div class="seg"><span>Library</span><span class="on">Edit</span></div><span style="flex:1"></span>
+  <span style="background:var(--ac);color:var(--oa);padding:4px 12px;border-radius:8px">Export</span></div>
+ <div style="display:grid;grid-template-columns:44px 1fr 288px;height:460px">
+  <div style="border-right:1px solid var(--ln);background:var(--sf);color:var(--mu);text-align:center;padding-top:10px;line-height:28px">crop<br>rot<br>flip<br>lvl<br>wb</div>
+  <div style="background:var(--ps);position:relative;display:flex;align-items:center;justify-content:center">
+   <div style="width:78%;height:72%;background:#5a4a3a"></div><span class="n" style="position:absolute;top:10px;left:10px">4</span>
+   <div style="position:absolute;bottom:14px;left:50%;transform:translateX(-50%);background:var(--sf);border:1px solid var(--ln);border-radius:99px;padding:4px 12px;color:var(--mu)">Copy · Paste · Reset · 1:1</div></div>
+  <div style="border-left:1px solid var(--ln);background:var(--sf);padding:10px;display:flex;flex-direction:column;gap:10px">
+   <div><span class="n">1</span> <b style="font-size:14px">Look</b></div>
+   <div class="card" style="border-color:var(--ac);padding:8px"><b>Auto: Golden hour</b><div style="color:var(--mu);font-size:11px">sunset scene · ISO 100 · 35 mm</div></div>
+   <div><span class="n">2</span> <span style="color:var(--mu)">All · Favourites · Warm · Film · B&amp;W</span></div>
+   <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px">
+    <div class="card"><div class="th" style="background:#9a7a52"></div><div class="cap">Warm</div></div>
+    <div class="card" style="outline:2px solid var(--ac)"><div class="th" style="background:#6e6a5e"></div><div class="cap">Film</div></div>
+    <div class="card"><div class="th" style="background:#777"></div><div class="cap">Mono</div></div></div>
+   <div class="sl"><span>Strength</span><div class="tr"><i style="left:0;width:66%"></i><b style="left:62%"></b></div><span>100 %</span></div>
+   <div style="border-top:1px solid var(--ln);padding-top:8px"><span class="n">3</span> <b style="font-size:14px">Fine-tune</b></div>
+   <div class="sl"><span>Exposure</span><div class="tr"><u></u><i style="left:50%;width:14%"></i><b style="left:62%"></b></div><span>+0.35</span></div>
+  </div></div>
+ <div style="height:62px;border-top:1px solid var(--ln);padding:8px 12px;color:var(--mu)">filmstrip · <span class="n">5</span> Exposure: makes the whole photo brighter or darker.</div>
+</div></body></html>

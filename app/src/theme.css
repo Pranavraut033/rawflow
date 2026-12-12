@@ -1,19 +1,19 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /*
  * Colours come only from design/themes.json (design/HANDOVER.md "Tokens to CSS variables"): variable name =
- * `--rf-` + token name. Written by hand from theme "studio", variant "dark" (the default, "studio/dark").
+ * `--rf-` + token name. Written by hand from theme "darkroom", variant "dark" (the default, "darkroom/dark").
  * `theme-light` and `theme-high-contrast` on <html> (theme-boot.js, Settings) select the other two variants of
- * "studio"; `theme-dark` is the default below. The other named themes are not offered yet.
+ * "darkroom"; `theme-dark` is the default below. The other named themes are not offered yet.
  */
 :root {
-  --rf-bg: #1e1e1e;
-  --rf-surface: #252526;
-  --rf-line: #3c3c3c;
-  --rf-text: #d4d4d4;
-  --rf-muted: #a0a0a0;
-  --rf-photo-surround: #2d2d2d;
-  --rf-accent: #0e639c;
-  --rf-on-accent: #ffffff;
+  --rf-bg: #0a0a0a;
+  --rf-surface: #141414;
+  --rf-line: #262626;
+  --rf-text: #f0f0f0;
+  --rf-muted: #a3a3a3;
+  --rf-photo-surround: #1f1f1f;
+  --rf-accent: #ff4d6a;
+  --rf-on-accent: #0a0a0a;
   --rf-info: #5bb7ff;
   --rf-warning: #f9d38e;
   --rf-danger: #e37863;
@@ -23,15 +23,15 @@
   color-scheme: dark;
 }
 
-/* studio/light */
+/* darkroom/light */
 :root.theme-light {
-  --rf-bg: #ffffff;
-  --rf-surface: #f3f3f3;
-  --rf-line: #e5e5e5;
-  --rf-text: #1f1f1f;
-  --rf-muted: #616161;
-  --rf-photo-surround: #7a7a7a;
-  --rf-accent: #005fb8;
+  --rf-bg: #fafafa;
+  --rf-surface: #f0f0f0;
+  --rf-line: #e0e0e0;
+  --rf-text: #0a0a0a;
+  --rf-muted: #525252;
+  --rf-photo-surround: #8a8a8a;
+  --rf-accent: #c81e3c;
   --rf-on-accent: #ffffff;
   --rf-info: #0059ba;
   --rf-warning: #5d3000;
@@ -42,15 +42,15 @@
   color-scheme: light;
 }
 
-/* studio/high-contrast */
+/* darkroom/high-contrast */
 :root.theme-high-contrast {
   --rf-bg: #000000;
-  --rf-surface: #0c0c0c;
-  --rf-line: #6fc3df;
+  --rf-surface: #0a0a0a;
+  --rf-line: #ff8095;
   --rf-text: #ffffff;
-  --rf-muted: #cccccc;
+  --rf-muted: #d4d4d4;
   --rf-photo-surround: #2d2d2d;
-  --rf-accent: #f38518;
+  --rf-accent: #ff5c76;
   --rf-on-accent: #000000;
   --rf-info: #75c3ff;
   --rf-warning: #ffe96c;
