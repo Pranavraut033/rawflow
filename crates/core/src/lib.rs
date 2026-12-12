@@ -18,6 +18,7 @@ pub mod lens;
 pub mod library;
 pub mod look;
 pub mod lut;
+pub mod mem;
 pub mod migrate;
 pub mod preset;
 pub mod presets;
