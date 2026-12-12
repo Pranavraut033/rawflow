@@ -127,6 +127,7 @@ export const COMMAND_NAMES = [
   "preview_close",
   "preview_render",
   "preview_hover",
+  "preview_look_thumbs",
   "preview_histogram",
   "preview_explain",
   "preview_pick_white",

@@ -122,6 +122,7 @@ pub enum FrameKind {
     Main,
     Hover,
     Explain,
+    Look,
 }
 
 #[derive(Debug, Clone)]
@@ -261,6 +262,7 @@ struct Lanes {
     main: Lane,
     hover: Lane,
     explain: Lane,
+    look: Lane,
 }
 
 impl Lanes {
@@ -269,6 +271,7 @@ impl Lanes {
             FrameKind::Main => &mut self.main,
             FrameKind::Hover => &mut self.hover,
             FrameKind::Explain => &mut self.explain,
+            FrameKind::Look => &mut self.look,
         }
     }
 }
@@ -1165,16 +1168,39 @@ impl Engine {
         doc: &EditDoc,
         preset_id: &str,
     ) -> Result<Frame, PreviewError> {
-        let installed = crate::presets::find(preset_id).map_err(|_| EditError::PresetMissing {
-            r#ref: preset_id.to_string(),
-        })?;
-        let doc = EditDoc {
-            preset: Some(installed.preset.key()),
-            strength: Some(1.0),
-            ..doc.clone()
-        };
+        let doc = with_preset(doc, preset_id)?;
         let (look, params) = resolve_doc(&doc)?;
         self.hover(session, request_id, &params, Some(&look))
+    }
+
+    /// Look-card thumbnails of a document (S03 §3.1): one `hover_doc`-style render per installed
+    /// `preset_ids` entry (in order, strength 1.0) at long edge `long_edge`, on the own Look
+    /// lane, which is entered once for the whole batch.
+    pub fn look_thumbs_doc(
+        &self,
+        session: SessionId,
+        request_id: u64,
+        doc: &EditDoc,
+        preset_ids: &[String],
+        long_edge: u32,
+    ) -> Result<Vec<Frame>, PreviewError> {
+        let t0 = Instant::now();
+        let sess = self.session(session)?;
+        let _slot = sess.enter(FrameKind::Look, request_id)?;
+        let mut frames = Vec::with_capacity(preset_ids.len());
+        for id in preset_ids {
+            let doc = with_preset(doc, id)?;
+            let (look, params) = resolve_doc(&doc)?;
+            let (img, backend) = self.draw(
+                &sess,
+                &params,
+                Some(&look),
+                Target::Whole(long_edge as f32),
+                false,
+            )?;
+            frames.push(frame(img, backend).done(request_id, session, FrameKind::Look, t0));
+        }
+        Ok(frames)
     }
 
     /// S12's "?" renders (S03 §3.1): `Fit` is `render_doc` at `Fit` with viewport `w × h`;
@@ -1502,6 +1528,18 @@ fn trim(img: image::RgbImage, j: &Job) -> image::RgbImage {
         n.h as u32,
     )
     .to_image()
+}
+
+/// `doc` with its preset replaced by the installed `preset_id` at strength 1.0.
+fn with_preset(doc: &EditDoc, preset_id: &str) -> Result<EditDoc, EditError> {
+    let installed = crate::presets::find(preset_id).map_err(|_| EditError::PresetMissing {
+        r#ref: preset_id.to_string(),
+    })?;
+    Ok(EditDoc {
+        preset: Some(installed.preset.key()),
+        strength: Some(1.0),
+        ..doc.clone()
+    })
 }
 
 fn frame(img: image::RgbImage, backend: Backend) -> Frame {

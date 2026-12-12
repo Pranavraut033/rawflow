@@ -71,6 +71,7 @@ fn export_types(dir: &Path) -> Result<(), String> {
     export::<PreviewCloseReq>(dir)?;
     export::<PreviewRenderReq>(dir)?;
     export::<PreviewHoverReq>(dir)?;
+    export::<PreviewLookThumbsReq>(dir)?;
     export::<PreviewHistogramReq>(dir)?;
     export::<JobCancelReq>(dir)?;
     export::<MetadataReq>(dir)?;

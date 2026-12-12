@@ -428,6 +428,34 @@ fn s03_hover_doc() {
     );
 }
 
+#[test]
+fn s03_look_thumbs_doc() {
+    let e = Engine::new(false);
+    let s = e.open_linear(chart()).unwrap();
+    let ids: Vec<String> = rawflow_core::presets::load_all()
+        .into_keys()
+        .take(3)
+        .collect();
+    let doc = rawflow_core::edit::EditDoc::default();
+    let frames = e.look_thumbs_doc(s, 7, &doc, &ids, 160).unwrap();
+    assert_eq!(frames.len(), 3);
+    for f in &frames {
+        assert_eq!((f.request_id, f.kind), (7, FrameKind::Look));
+        assert_eq!(f.width.max(f.height), 160);
+    }
+    // Hover is fixed at 320, so compare the presets with each other instead.
+    for (i, a) in frames.iter().enumerate() {
+        for b in &frames[i + 1..] {
+            assert_ne!(a.rgba, b.rgba);
+        }
+    }
+    let bad = vec!["no-such-preset".to_string()];
+    assert_eq!(
+        e.look_thumbs_doc(s, 8, &doc, &bad, 160).unwrap_err().code(),
+        "E_PRESET_MISSING"
+    );
+}
+
 /// S03-A25: the hover frame carries its request id and kind, has a long edge of 320 and matches the
 /// CPU render of the same `Params` and preset at `s = 320 / out_long`; of hovers 8, 9, 10 sent while
 /// 7 is in flight, 10 returns a frame and 8 and 9 are superseded.

@@ -234,6 +234,16 @@ pub struct PreviewHoverReq {
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, TS)]
+pub struct PreviewLookThumbsReq {
+    pub session: SessionId,
+    #[ts(type = "number")]
+    pub request_id: u64,
+    pub doc_json: String,
+    pub preset_ids: Vec<String>,
+    pub long_edge: u32,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, TS)]
 pub struct PreviewHistogramReq {
     pub session: SessionId,
     pub doc_json: String,
@@ -1124,6 +1134,7 @@ pub fn frame_bytes(f: &Frame) -> Vec<u8> {
         FrameKind::Main => 0,
         FrameKind::Hover => 1,
         FrameKind::Explain => 2,
+        FrameKind::Look => 3,
     });
     v.push(match f.backend {
         Backend::Gpu { .. } => 0,
@@ -1182,6 +1193,24 @@ pub fn preview_hover(
         .hover_doc(req.session, req.request_id, &doc, &req.preset_id);
     notice(state, events);
     Ok(frame_bytes(&r?))
+}
+
+/// The frames of one look-card batch, back to back; each is sized by its own header.
+pub fn preview_look_thumbs(
+    state: &AppState,
+    events: &dyn Emit,
+    req: PreviewLookThumbsReq,
+) -> Result<Vec<u8>, IpcError> {
+    let doc = parse_doc(&req.doc_json)?;
+    let r = state.engine.look_thumbs_doc(
+        req.session,
+        req.request_id,
+        &doc,
+        &req.preset_ids,
+        req.long_edge,
+    );
+    notice(state, events);
+    Ok(r?.iter().flat_map(frame_bytes).collect())
 }
 
 pub fn preview_histogram(

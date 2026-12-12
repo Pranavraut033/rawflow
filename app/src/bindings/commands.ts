@@ -64,6 +64,7 @@ import type { PreviewCloseReq } from "./PreviewCloseReq";
 import type { PreviewExplainReq } from "./PreviewExplainReq";
 import type { PreviewHistogramReq } from "./PreviewHistogramReq";
 import type { PreviewHoverReq } from "./PreviewHoverReq";
+import type { PreviewLookThumbsReq } from "./PreviewLookThumbsReq";
 import type { PreviewNotice } from "./PreviewNotice";
 import type { PreviewOpenReq } from "./PreviewOpenReq";
 import type { PreviewRenderReq } from "./PreviewRenderReq";
@@ -266,6 +267,11 @@ export function previewHover(req: PreviewHoverReq): Promise<ArrayBuffer> {
   return invoke<ArrayBuffer>("preview_hover", { req });
 }
 
+/** `preview_look_thumbs` (raw bytes, S09 §3.6) */
+export function previewLookThumbs(req: PreviewLookThumbsReq): Promise<ArrayBuffer> {
+  return invoke<ArrayBuffer>("preview_look_thumbs", { req });
+}
+
 /** `preview_histogram` (quick) */
 export function previewHistogram(req: PreviewHistogramReq): Promise<Histogram> {
   return invoke<Histogram>("preview_histogram", { req });
@@ -459,6 +465,7 @@ export interface Commands {
   previewClose(req: PreviewCloseReq): Promise<null>;
   previewRender(req: PreviewRenderReq): Promise<ArrayBuffer>;
   previewHover(req: PreviewHoverReq): Promise<ArrayBuffer>;
+  previewLookThumbs(req: PreviewLookThumbsReq): Promise<ArrayBuffer>;
   previewHistogram(req: PreviewHistogramReq): Promise<Histogram>;
   previewExplain(req: PreviewExplainReq): Promise<ArrayBuffer>;
   previewPickWhite(req: PickWhiteReq): Promise<[number, number]>;
@@ -529,6 +536,7 @@ export const commands: Commands = {
   previewClose,
   previewRender,
   previewHover,
+  previewLookThumbs,
   previewHistogram,
   previewExplain,
   previewPickWhite,

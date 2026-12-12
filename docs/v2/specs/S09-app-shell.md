@@ -82,6 +82,7 @@ Request fields are the core function's arguments by name, with the owning sheet'
 | S03 | `preview_backend`, `preview_open`, `preview_close` | `preview::Engine::backend`, `open`, `close` | —; `path`, `wb: WbPreset`; `session` | `Backend`; `SessionId`; `()` | Q |
 | S03 | `preview_render` | `preview::Engine::render_doc` | `session`, `DocRequest` (S03 §3; its document as `doc_json`) | raw bytes, §3.6 | Q |
 | S03 | `preview_hover` | `preview::Engine::hover_doc` | `session`, `request_id`, `doc_json`, `preset_id` | raw bytes, §3.6 | Q |
+| S03 | `preview_look_thumbs` | `preview::Engine::look_thumbs_doc` | `session`, `request_id`, `doc_json`, `preset_ids`, `long_edge` | raw bytes, §3.6 frames back to back, `kind` 3 | Q |
 | S03 | `preview_histogram` | `preview::Engine::histogram_doc` | `session` and S03 §3's arguments, document as `doc_json` | `Histogram` | Q |
 | S03 | `preview_explain` | `preview::Engine::explain_doc` | `session`, `request_id`, `doc_json`, `view: ExplainView` | raw bytes, §3.6 | Q |
 | S03 | `preview_pick_white` | `preview::Engine::pick_white` | `session`, `doc_json`, `u`, `v` | `[f32; 2]` | Q |

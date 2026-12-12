@@ -191,6 +191,7 @@ registry! {
     preview_close (PreviewCloseReq => ()) Quick;
     preview_render (PreviewRenderReq => Vec<u8>) Raw;
     preview_hover (PreviewHoverReq => Vec<u8>) Raw;
+    preview_look_thumbs (PreviewLookThumbsReq => Vec<u8>) Raw;
     preview_histogram (PreviewHistogramReq => Histogram) Quick;
     preview_explain (PreviewExplainReq => Vec<u8>) Raw;
     preview_pick_white (PickWhiteReq => [f32; 2]) Quick;
