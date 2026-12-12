@@ -390,6 +390,13 @@ Phases 0–2 used about 45 % of a weekly Max allowance. The owner asked for a ch
   migrations, export, sync or anything destructive. UI and mechanical clusters whose checks pass skip it.
 - **Fewer turns.** Read only the sheets in play, by section. One fix-up round, then the orchestrator fixes it
   itself. Long measurements run in the background while unrelated clusters work.
+- **UI is built on Opus and seen in a real window (owner, 2026-12-11).** Views built by Sonnet workers to the
+  wireframe passed every test and were still rejected on first sight (oversized text buttons, no icons, a small
+  photo; A142). A UI cluster is not done until the release app is built (`CARGO_TARGET_DIR` on ExtSSD; the
+  internal disk has < 6 GB free) and the owner has screenshots of each changed view. Passing tests say nothing about
+  the look. New views follow the compact mockup `design/wireframes/v2-edit-compact.html` (lucide icons, 12 px density).
+- **Phase-exit gates are not the deliverable.** The Phase 5 gate ran more than 10 hours (`parity.rs`, A141) while the
+  owner had nothing to look at. Show a runnable app first, and run the long gate in the background afterwards.
 
 ### 6.2 Phase 0 clusters (spec sheets, in `docs/v2/specs/`)
 
