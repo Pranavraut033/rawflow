@@ -18,7 +18,8 @@ export interface StepProps {
 }
 
 /** The destructive button: heavy border, never the accent (HANDOVER "Confirm dialog"). */
-export const danger = "min-h-6 min-w-6 rounded border-2 border-rf-danger bg-rf-surface px-3 py-1 font-bold text-rf-danger disabled:opacity-50";
+export const danger =
+  "inline-flex min-h-7 min-w-7 items-center justify-center rounded-md border-2 border-rf-danger bg-rf-surface px-3 py-0.5 font-semibold text-rf-danger disabled:opacity-50";
 
 /** Decimal units, as the wireframe shows them ("5.1 GB"). */
 export function bytes(n: number): string {
@@ -75,8 +76,8 @@ export function useJob<T>(step: StepName) {
 export function Running({ label, job }: { label: string; job: { progress?: JobProgress; cancel(): void } }) {
   if (job.progress) return <Progress label={label} progress={job.progress} onCancel={job.cancel} />;
   return (
-    <div className="flex items-center gap-3">
-      <span>{label}</span>
+    <div className="flex items-center gap-2">
+      <span className="text-rf-muted">{label}</span>
       <button type="button" className={btn} onClick={job.cancel}>
         Cancel
       </button>
@@ -86,5 +87,9 @@ export function Running({ label, job }: { label: string; job: { progress?: JobPr
 
 /** The step's error area: always in the page so a screen reader hears it appear. */
 export function Alert({ text }: { text: string }) {
-  return <p role="alert">{text ? `⚠ ${text}` : ""}</p>;
+  return (
+    <p role="alert" className="text-rf-danger empty:hidden">
+      {text ? `⚠ ${text}` : ""}
+    </p>
+  );
 }

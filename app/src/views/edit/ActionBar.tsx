@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Under the photo: Auto, Copy, Paste, Apply to N selected, Reset, and the result line of the last batch.
-import { btn, btnPrimary } from "../../components/ui";
+// The floating bar over the photo: Auto, Copy, Paste, Apply to N selected, Reset, 1:1, and the result line of the last batch.
+import { ClipboardPaste, Copy, ListRestart, Maximize, Wand2 } from "lucide-react";
+import { IconButton } from "../../components/IconButton";
+import { btn, floating } from "../../components/ui";
 import type { Session } from "./session";
 
 /** What the last batch did (S05 §2.10): the line to show and what Undo needs. */
@@ -10,6 +12,8 @@ export interface BatchNote {
   changed: Array<[string, number]>;
   skipped: Array<[string, string]>;
 }
+
+const small = `${btn} min-h-6 px-2 text-xs`;
 
 export function ActionBar({
   s,
@@ -35,34 +39,12 @@ export function ActionBar({
   const details = batch?.text.endsWith(DETAILS) ?? false;
   const head = batch && details ? batch.text.slice(0, -DETAILS.length) : (batch?.text ?? "");
   return (
-    <div className="flex flex-wrap items-center gap-2 border-t border-rf-line bg-rf-surface px-3 py-1">
-      <button type="button" className={btnPrimary} disabled={off} onClick={s.auto}>
-        Auto
-      </button>
-      <button type="button" className={btn} disabled={s.api.hash === null} onClick={s.copy}>
-        Copy edits
-      </button>
-      <button type="button" className={btn} disabled={off} onClick={() => onPicker("paste")}>
-        Paste edits…
-      </button>
-      {many && (
-        <button type="button" className={btn} disabled={off} onClick={() => onPicker("apply")}>
-          Apply to {selected} selected
-        </button>
-      )}
-      {many && (
-        <button type="button" className={btn} disabled={off} onClick={onAutoSelected}>
-          Auto on {selected} selected
-        </button>
-      )}
-      <button type="button" className={btn} disabled={!(s.api.disabled === null || s.status === "unreadable")} onClick={s.reset}>
-        Reset
-      </button>
-      <p role="status" className="flex items-center gap-2">
+    <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex flex-col items-center gap-2">
+      <p role="status" className={batch ? `${floating} pointer-events-auto flex items-center gap-2 px-2.5 py-1 text-xs` : "sr-only"}>
         {details ? (
           <>
             <span>{head} — </span>
-            <button type="button" className="underline" onClick={onDetails}>
+            <button type="button" className="text-rf-info underline" onClick={onDetails}>
               show details
             </button>
             <span>.</span>
@@ -71,11 +53,35 @@ export function ActionBar({
           head
         )}
         {batch && batch.changed.length > 0 && (
-          <button type="button" className={btn} onClick={onUndoBatch}>
+          <button type="button" className={small} onClick={onUndoBatch}>
             Undo
           </button>
         )}
       </p>
+      <div role="toolbar" aria-label="Photo actions" className={`${floating} pointer-events-auto flex items-center gap-0.5 p-[3px]`}>
+        <IconButton icon={Wand2} label="Auto" action="edit.auto" disabled={off} onClick={s.auto} />
+        <IconButton icon={Copy} label="Copy edits" action="edit.copy" disabled={s.api.hash === null} onClick={s.copy} />
+        <IconButton icon={ClipboardPaste} label="Paste edits…" action="edit.paste_picker" disabled={off} onClick={() => onPicker("paste")} />
+        {many && (
+          <button type="button" className={small} disabled={off} onClick={() => onPicker("apply")}>
+            Apply to {selected} selected
+          </button>
+        )}
+        {many && (
+          <button type="button" className={small} disabled={off} onClick={onAutoSelected}>
+            Auto on {selected} selected
+          </button>
+        )}
+        <IconButton
+          icon={ListRestart}
+          label="Reset"
+          action="edit.reset_all"
+          disabled={!(s.api.disabled === null || s.status === "unreadable")}
+          onClick={s.reset}
+        />
+        <span className="mx-1 h-[18px] w-px bg-rf-line" aria-hidden="true" />
+        <IconButton icon={Maximize} label="1:1" action="view.zoom_toggle" aria-pressed={s.view.zoom !== "fit"} disabled={s.status === "none"} onClick={s.zoomToggle} />
+      </div>
     </div>
   );
 }

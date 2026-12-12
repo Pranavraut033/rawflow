@@ -24,6 +24,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::Manager;
+use tauri_plugin_opener::OpenerExt;
 
 /// S09 §2 item 10: how long quit waits for running jobs to stop between items.
 pub const QUIT_WAIT: Duration = Duration::from_secs(10);
@@ -71,6 +72,7 @@ pub fn run() {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .manage(state)
         .on_menu_event(|app, event| {
             let events: Arc<dyn Emit> = Arc::new(registry::TauriEmit(app.clone()));
@@ -90,6 +92,14 @@ pub fn run() {
             let thumbs = rawflow_core::shoot::cache_dir().join("thumbs");
             std::fs::create_dir_all(&thumbs)?;
             app.asset_protocol_scope().allow_directory(&thumbs, true)?;
+            // `open_external` opens a credit link through the opener plugin (S09 §3.8).
+            let handle = app.handle().clone();
+            app.state::<Arc<AppState>>().set_url_opener(move |url| {
+                handle
+                    .opener()
+                    .open_url(url, None::<&str>)
+                    .map_err(|e| e.to_string())
+            });
             match menu::build(app.handle()) {
                 Ok(m) => {
                     app.set_menu(m)?;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { ArrowLeft } from "lucide-react";
 import { useState } from "react";
-import { btn, btnPrimary } from "../components/ui";
+import { btn } from "../components/ui";
 import { useApp } from "../state/app";
 import { Backup } from "./card/Backup";
 import { Cull } from "./card/Cull";
@@ -28,32 +29,33 @@ export function Card() {
     done: () => setFinished((f) => new Set(f).add(name)),
     goto: setStep,
   });
-  const pane = (name: StepName) => ({ hidden: step !== name, className: "min-h-0 flex-1 overflow-auto p-4" });
+  const pane = (name: StepName) => ({ hidden: step !== name, className: "min-h-0 flex-1 overflow-auto px-6 py-4 [&>section]:max-w-3xl" });
 
   return (
     <div className="flex h-full flex-col bg-rf-bg text-rf-text">
-      <div className="flex items-center gap-4 border-b border-rf-line px-4 py-2">
+      <div className="flex items-center gap-3 border-b border-rf-line bg-rf-surface px-3 py-1.5">
         <button type="button" className={btn} onClick={back}>
-          ← Back
+          <ArrowLeft size={14} aria-hidden="true" />
+          Back
         </button>
-        <h1 className="font-bold">Card</h1>
-        <span>Shoot: {cardShoot ?? "newest shoot"}</span>
+        <h1 className="font-semibold">Card</h1>
+        <span className="text-rf-muted">Shoot: {cardShoot ?? "newest shoot"}</span>
+        <nav aria-label="Card steps" className="ml-2 flex rounded-md bg-rf-bg p-0.5">
+          {STEPS.map(([name, label], i) => (
+            <button
+              key={name}
+              type="button"
+              className={`flex items-center gap-1 rounded px-3 py-1 ${step === name ? "bg-rf-surface text-rf-text ring-1 ring-rf-line" : "text-rf-muted hover:text-rf-text"}`}
+              aria-current={step === name ? "step" : undefined}
+              onClick={() => setStep(name)}
+            >
+              {finished.has(name) ? "✓ " : ""}
+              {i + 1} {label}
+            </button>
+          ))}
+        </nav>
+        <span className="ml-auto truncate text-xs text-rf-muted">Steps can be visited in any order; each shows what it still needs.</span>
       </div>
-      <nav aria-label="Card steps" className="flex items-center gap-2 border-b border-rf-line px-4 py-2">
-        {STEPS.map(([name, label], i) => (
-          <button
-            key={name}
-            type="button"
-            className={step === name ? btnPrimary : btn}
-            aria-current={step === name ? "step" : undefined}
-            onClick={() => setStep(name)}
-          >
-            {finished.has(name) ? "✓ " : ""}
-            {i + 1} {label}
-          </button>
-        ))}
-        <span className="ml-auto text-rf-muted">Steps can be visited in any order; each shows what it still needs.</span>
-      </nav>
       <div {...pane("import")}>
         <Import {...props("import")} />
       </div>

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The photo on `photo-surround`: base thumbnail first, then the render; banner, spinner, offline badge,
 // the before/after divider, the crop frame and the white-balance picker target.
+// ponytail: the stage is a size container so the photo fits by 100cqw/100cqh; % max-height did not resolve in the auto-height frame.
 import { useEffect, useRef, type KeyboardEvent, type PointerEvent } from "react";
 import { useHelp } from "../../state/help";
 import type { Item } from "../../bindings/Item";
@@ -53,7 +54,7 @@ export function Canvas({ item, s }: { item: Item; s: Session }) {
       tabIndex={0}
       role="group"
       aria-label="Photo"
-      className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center bg-rf-photo-surround p-2"
+      className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center bg-rf-photo-surround p-2 [container-type:size]"
       onKeyDown={(e) => {
         // Enter picks the centre of the view (S10 §2.5): the picture's centre at Fit, else where the view is centred.
         if (view.picking && e.key === "Enter" && e.target === e.currentTarget) {
@@ -62,19 +63,19 @@ export function Canvas({ item, s }: { item: Item; s: Session }) {
         }
       }}
     >
-      {!s.drawn && thumb && <img src={thumb} alt={alt} className="max-h-full max-w-full object-contain" />}
+      {!s.drawn && thumb && <img src={thumb} alt={alt} className="max-h-[100cqh] max-w-[100cqw] object-contain" />}
       <div ref={frame} className={`relative max-h-full max-w-full ${s.drawn ? "grid" : "hidden"}`}>
         <canvas
           ref={s.mainCanvas}
           role="img"
           aria-label={`${alt}, edited preview`}
           aria-hidden={!s.drawn}
-          className="col-start-1 row-start-1 max-h-full max-w-full object-contain"
+          className="col-start-1 row-start-1 max-h-[100cqh] max-w-[100cqw] object-contain"
         />
         <canvas
           ref={s.beforeCanvas}
           aria-hidden="true"
-          className={`col-start-1 row-start-1 max-h-full max-w-full object-contain ${showBefore ? "" : "hidden"}`}
+          className={`col-start-1 row-start-1 max-h-[100cqh] max-w-[100cqw] object-contain ${showBefore ? "" : "hidden"}`}
           style={view.split && !view.hold ? { clipPath: `inset(0 ${(1 - divider) * 100}% 0 0)` } : undefined}
         />
         {view.split && !view.hold && (

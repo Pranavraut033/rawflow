@@ -8,7 +8,7 @@ import { errorText, useApi } from "../../ipc/client";
 import { useApp } from "../../state/app";
 import { Alert, bytes, plural, Running, rowText, useJob, type StepProps } from "./parts";
 
-const input = "min-h-6 rounded border border-rf-line bg-rf-bg px-2 py-1 text-rf-text";
+const input = "h-7 rounded-md border border-rf-line bg-rf-bg px-2 text-rf-text";
 
 type PlanState = { at: "none" } | { at: "checking" } | { at: "ready"; plan: BackupPlan } | { at: "error"; text: string };
 
@@ -119,7 +119,7 @@ export function Backup({ active, done, goto }: StepProps) {
       {!running && (
         <>
           <fieldset className="flex flex-col gap-2">
-            <legend className="font-bold">Destination</legend>
+            <legend className="mb-1 text-xs font-semibold text-rf-muted">Destination</legend>
             <div className="flex items-center gap-2">
               <label className="flex items-center gap-1">
                 <input type="radio" name="backup-dest" checked={kind === "local"} onChange={() => setKind("local")} />
@@ -149,7 +149,7 @@ export function Backup({ active, done, goto }: StepProps) {
             </div>
           </fieldset>
           <fieldset className="flex items-center gap-4">
-            <legend className="font-bold">Include</legend>
+            <legend className="mb-1 text-xs font-semibold text-rf-muted">Include</legend>
             <label className="flex items-center gap-1">
               <input type="checkbox" checked={rejects} onChange={(e) => setRejects(e.target.checked)} />
               Rejects (into &quot;rejects/&quot;)

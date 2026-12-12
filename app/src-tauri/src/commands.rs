@@ -20,22 +20,26 @@ use rawflow_core::library::{
     BatchReport, Counts, ExportState, Flag, Folder, FolderId, Hash, HistoryEntry, Item, ItemKey,
     Library, Meta, Origin, PhotoState, Progress, Query, Setting, ThumbKind,
 };
-use rawflow_core::presets::{self, PresetEntry};
+use rawflow_core::preset::{self, InstallOutcome};
+use rawflow_core::presets::PresetEntry;
 use rawflow_core::preview::{
     Backend, DocRequest, Engine, ExplainView, Frame, FrameKind, Histogram, SessionId, View,
 };
 use rawflow_core::render::WbPreset;
+use rawflow_core::share::{self, Credit, ExportKind};
 use rawflow_core::workflow::{self, AutoDoc};
 use rawflow_core::{auto, shoot};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use ts_rs::TS;
 
 pub use crate::card::*;
 
 type Opener = Box<dyn Fn() -> Result<Library, EditError> + Send + Sync>;
+/// Opens a URL in the browser; the app sets the opener plugin's, a test sets a recorder.
+type UrlOpener = Box<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
 
 /// `AppState { library, engine, jobs }` (S09 §2 item 8). The library is "open, or the error it
 /// failed to open with": a start without a library still runs, every library command answers that
@@ -43,6 +47,7 @@ type Opener = Box<dyn Fn() -> Result<Library, EditError> + Send + Sync>;
 pub struct AppState {
     library: Mutex<Result<Arc<Library>, IpcError>>,
     opener: Option<Opener>,
+    url_opener: OnceLock<UrlOpener>,
     pub engine: Engine,
     pub jobs: JobTable,
 }
@@ -52,9 +57,18 @@ impl AppState {
         Self {
             library: Mutex::new(Ok(Arc::new(library))),
             opener: None,
+            url_opener: OnceLock::new(),
             engine,
             jobs: JobTable::default(),
         }
+    }
+
+    /// Sets how `open_external` opens a URL, once; until then `open_external` answers an error.
+    pub fn set_url_opener(
+        &self,
+        open: impl Fn(&str) -> Result<(), String> + Send + Sync + 'static,
+    ) {
+        let _ = self.url_opener.set(Box::new(open));
     }
 
     /// Opens with `open` now and again before a command whenever the last try ended `E_LIBRARY_BUSY`.
@@ -70,6 +84,7 @@ impl AppState {
         Self {
             library: Mutex::new(first),
             opener: Some(Box::new(open)),
+            url_opener: OnceLock::new(),
             engine,
             jobs: JobTable::default(),
         }
@@ -341,6 +356,76 @@ pub struct LocalSetReq {
     pub value: Value,
 }
 
+/// A preset crosses IPC as its JSON text (`preset::parse` on the way in, `to_canonical_json` out).
+#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+pub struct PresetFromEditReq {
+    pub source_preset_json: Option<String>,
+    pub doc_json: String,
+    pub name: String,
+    pub groups: Vec<Group>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+pub struct PresetInstallReq {
+    pub preset_json: String,
+    pub lut: Option<Vec<u8>>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+pub struct PresetUpdateReq {
+    pub id: String,
+    pub preset_json: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+pub struct PresetIdReq {
+    pub id: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+pub struct PresetJsonReq {
+    pub preset_json: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+pub struct SharePathReq {
+    pub path: PathBuf,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+pub struct ShareExportReq {
+    pub id: String,
+    pub path: PathBuf,
+    pub kind: ExportKind,
+    pub overwrite: bool,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+pub struct ShareCodeReq {
+    pub code: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+pub struct QrPngReq {
+    pub code: String,
+    pub px: u32,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+pub struct OpenExternalReq {
+    pub credit: Credit,
+    pub author: usize,
+    pub link: usize,
+}
+
+/// `share::Imported` for the UI: the preset as JSON text, with its credit so no second call is needed.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+pub struct ImportedReply {
+    pub preset_json: String,
+    pub lut: Option<Vec<u8>>,
+    pub credit: Credit,
+}
+
 // ---------- library: quick ----------
 
 pub fn library_add_folder(
@@ -591,11 +676,174 @@ pub fn auto_reason_parts(
 }
 
 pub fn preset_list(
-    _state: &AppState,
+    state: &AppState,
     _events: &dyn Emit,
     _req: (),
 ) -> Result<Vec<PresetEntry>, IpcError> {
-    Ok(presets::list())
+    Ok(preset::list(&*state.library()?))
+}
+
+/// A preset from the UI's JSON text: over the core's size limit is refused before parsing, with the
+/// error the core gives an oversize file.
+fn parse_preset(json: &str) -> Result<preset::Preset, IpcError> {
+    if json.len() > preset::MAX_BYTES {
+        return Err(preset::PresetError::Invalid {
+            path: "$".to_string(),
+            why: "over 64 KiB".to_string(),
+        }
+        .into());
+    }
+    Ok(preset::parse(json)?)
+}
+
+/// The installed or built-in preset `id` (or `id@version`) as JSON text, for its credit, its code and
+/// "Save as preset" from it.
+pub fn preset_get(
+    _state: &AppState,
+    _events: &dyn Emit,
+    req: PresetIdReq,
+) -> Result<String, IpcError> {
+    let looks = rawflow_core::presets::cached();
+    let look = rawflow_core::presets::find_in(&looks, &req.id)
+        .map_err(|_| preset::PresetError::Unknown { id: req.id.clone() })?;
+    Ok(preset::to_canonical_json(&look.preset))
+}
+
+/// The author of a new preset is the synced setting `author_name` (S06 §2.7).
+pub fn preset_from_edit(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: PresetFromEditReq,
+) -> Result<String, IpcError> {
+    let source = req
+        .source_preset_json
+        .as_deref()
+        .map(parse_preset)
+        .transpose()?;
+    let doc = parse_doc(&req.doc_json)?;
+    let settings = state.library()?.settings()?;
+    let author = settings
+        .get("author_name")
+        .and_then(Value::as_str)
+        .unwrap_or("Me");
+    let p = preset::from_edit(source.as_ref(), &doc, &req.name, &req.groups, author);
+    Ok(preset::to_canonical_json(&p))
+}
+
+pub fn preset_install(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: PresetInstallReq,
+) -> Result<InstallOutcome, IpcError> {
+    let p = parse_preset(&req.preset_json)?;
+    Ok(preset::install(&*state.library()?, p, req.lut)?)
+}
+
+pub fn preset_update(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: PresetUpdateReq,
+) -> Result<(), IpcError> {
+    let p = parse_preset(&req.preset_json)?;
+    Ok(preset::update(&*state.library()?, &req.id, p)?)
+}
+
+pub fn preset_delete(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: PresetIdReq,
+) -> Result<(), IpcError> {
+    Ok(preset::delete(&*state.library()?, &req.id)?)
+}
+
+pub fn share_credit(
+    _state: &AppState,
+    _events: &dyn Emit,
+    req: PresetJsonReq,
+) -> Result<Credit, IpcError> {
+    Ok(share::credit(&parse_preset(&req.preset_json)?))
+}
+
+pub fn library_preset_usage(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: PresetIdReq,
+) -> Result<u64, IpcError> {
+    Ok(state.library()?.preset_usage(&req.id)?)
+}
+
+/// Reads a preset file or a QR image; nothing is installed (the UI shows the credit, then calls `preset_install`).
+pub fn share_import_path(
+    _state: &AppState,
+    _events: &dyn Emit,
+    req: SharePathReq,
+) -> Result<ImportedReply, IpcError> {
+    let i = share::import_path(&req.path)?;
+    Ok(ImportedReply {
+        preset_json: preset::to_canonical_json(&i.preset),
+        credit: share::credit(&i.preset),
+        lut: i.lut,
+    })
+}
+
+pub fn share_export_path(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: ShareExportReq,
+) -> Result<(), IpcError> {
+    Ok(share::export_path(
+        &*state.library()?,
+        &req.id,
+        &req.path,
+        req.kind,
+        req.overwrite,
+    )?)
+}
+
+pub fn share_to_code(
+    _state: &AppState,
+    _events: &dyn Emit,
+    req: PresetJsonReq,
+) -> Result<String, IpcError> {
+    Ok(share::to_code(&parse_preset(&req.preset_json)?)?)
+}
+
+pub fn share_from_code(
+    _state: &AppState,
+    _events: &dyn Emit,
+    req: ShareCodeReq,
+) -> Result<String, IpcError> {
+    Ok(preset::to_canonical_json(&share::from_code(&req.code)?))
+}
+
+pub fn share_qr_png(
+    _state: &AppState,
+    _events: &dyn Emit,
+    req: QrPngReq,
+) -> Result<Vec<u8>, IpcError> {
+    Ok(share::to_qr_png(&req.code, req.px)?)
+}
+
+/// The link comes from a `Credit` the core built; `open_link` checks it is clickable again (S09 §3.8).
+pub fn open_external(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: OpenExternalReq,
+) -> Result<(), IpcError> {
+    let mut opened: Result<(), String> = Err("no opener is set".to_string());
+    share::open_link(&req.credit, req.author, req.link, |url| {
+        if let Some(open) = state.url_opener.get() {
+            opened = open(url);
+        }
+    })?;
+    opened.map_err(|why| {
+        crate::log::bug("E_INTERNAL", &format!("a link could not be opened: {why}"));
+        IpcError {
+            message: "The link could not be opened. Copy it and open it in your browser."
+                .to_string(),
+            ..IpcError::internal()
+        }
+    })
 }
 
 pub fn settings_get(state: &AppState, _events: &dyn Emit, _req: ()) -> Result<Value, IpcError> {

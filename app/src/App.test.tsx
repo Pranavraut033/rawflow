@@ -251,7 +251,7 @@ it("a11y: entering Edit focuses the selected filmstrip photo", async () => {
 });
 
 it("S10-A36 view keys open Export and Settings, Esc returns, Presets and Sync toast, ? lists every key", async () => {
-  setup({});
+  setup({ presetList: async () => [] });
   await screen.findByRole("option", { name: "a.arw" });
   const press = (init: KeyboardEventInit) => fireEvent.keyDown(document.activeElement ?? document.body, init);
   press({ key: "e", metaKey: true });
@@ -263,8 +263,9 @@ it("S10-A36 view keys open Export and Settings, Esc returns, Presets and Sync to
   press({ key: "Escape" });
   expect(await screen.findByRole("option", { name: "a.arw" })).toBeInTheDocument();
   press({ key: "P", code: "KeyP", metaKey: true, shiftKey: true });
-  expect(screen.getByText("Coming in a later version.").closest("[role=status]")).not.toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(await screen.findByRole("heading", { name: "Presets" })).toBeInTheDocument();
+  press({ key: "Escape" });
+  expect(await screen.findByRole("option", { name: "a.arw" })).toBeInTheDocument();
   press({ key: "ß", code: "KeyS", altKey: true, metaKey: true });
   expect(screen.getByText("Coming in a later version.")).toBeInTheDocument();
 

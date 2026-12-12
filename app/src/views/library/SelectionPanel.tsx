@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Right of Library: actions on the selection, then the info card of the focused photo (S10 §2.7.2).
+import { Check, ClipboardPaste, Pencil, Star, StarOff, Undo2, Wand2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { BatchReport } from "../../bindings/BatchReport";
 import type { Group } from "../../bindings/Group";
@@ -7,7 +8,8 @@ import type { Item } from "../../bindings/Item";
 import type { ItemKey } from "../../bindings/ItemKey";
 import type { PresetEntry } from "../../bindings/PresetEntry";
 import { Dialog } from "../../components/Dialog";
-import { btn, btnPrimary } from "../../components/ui";
+import { IconButton } from "../../components/IconButton";
+import { btn, btnPrimary, field, groupHead } from "../../components/ui";
 import { errorCode, errorText, useApi } from "../../ipc/client";
 import { useApp } from "../../state/app";
 import { DEFAULT_GROUPS, PastePicker } from "../edit/PastePicker";
@@ -97,33 +99,28 @@ export function SelectionPanel({ targets, focused, onOpen }: { targets: Item[]; 
 
   const none = targets.length === 0;
   return (
-    <aside aria-label="Selection" className="flex min-h-0 flex-col gap-3 overflow-auto border-l border-rf-line bg-rf-surface p-2">
-      <b>{n === 0 ? "No photo selected" : `${n} selected`}</b>
-      <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Rate">
-        {[1, 2, 3, 4, 5].map((r) => (
-          <button key={r} type="button" className={btn} disabled={none} aria-label={`Rate ${r}`} onClick={() => void ratePhotos(targets, r)}>
-            ★ {r}
-          </button>
-        ))}
-        <button type="button" className={btn} disabled={none} aria-label="Rate 0" onClick={() => void ratePhotos(targets, 0)}>
-          No stars
-        </button>
+    <aside aria-label="Selection" className="flex min-h-0 flex-col overflow-auto border-l border-rf-line bg-rf-surface">
+      <div className="flex flex-col gap-2 border-b border-rf-line p-2.5">
+        <b className="font-semibold">{n === 0 ? "No photo selected" : `${n} selected`}</b>
+        <div className="flex items-center gap-0.5">
+          <div className="flex items-center" role="group" aria-label="Rate">
+            {[1, 2, 3, 4, 5].map((r) => (
+              <IconButton key={r} icon={Star} label={`Rate ${r}`} disabled={none} onClick={() => void ratePhotos(targets, r)} />
+            ))}
+            <IconButton icon={StarOff} label="Rate 0" title="No stars  0" disabled={none} onClick={() => void ratePhotos(targets, 0)} />
+          </div>
+        </div>
+        <div className="flex items-center gap-0.5">
+          <IconButton icon={Check} label="Keep" action="photo.pick" disabled={none} onClick={() => void setFlagPhotos(targets, "pick")} />
+          <IconButton icon={X} label="Reject" action="photo.reject" disabled={none} onClick={() => void setFlagPhotos(targets, "reject")} />
+          <IconButton icon={Undo2} label="Unflag" action="photo.unflag" disabled={none} onClick={() => void setFlagPhotos(targets, "none")} />
+        </div>
       </div>
-      <div className="flex flex-wrap gap-1">
-        <button type="button" className={btn} disabled={none} onClick={() => void setFlagPhotos(targets, "pick")}>
-          ✓ Keep (P)
-        </button>
-        <button type="button" className={btn} disabled={none} onClick={() => void setFlagPhotos(targets, "reject")}>
-          ✗ Reject (X)
-        </button>
-        <button type="button" className={btn} disabled={none} onClick={() => void setFlagPhotos(targets, "none")}>
-          Unflag (U)
-        </button>
-      </div>
-      <div className="flex flex-wrap items-center gap-1">
+      <div className="flex flex-col gap-1.5 border-b border-rf-line p-2.5">
+        <h2 className={`${groupHead} px-0 pt-0`}>Apply to the selection</h2>
         <select
           aria-label="Apply preset"
-          className="min-h-6 rounded border border-rf-line bg-rf-bg px-2 py-1 text-rf-text"
+          className={field}
           disabled={none || presets.length === 0}
           value=""
           onChange={(e) => {
@@ -140,37 +137,42 @@ export function SelectionPanel({ targets, focused, onOpen }: { targets: Item[]; 
             </option>
           ))}
         </select>
-        <button
-          type="button"
-          className={btn}
-          disabled={none}
-          onClick={() => (clipboard.doc === null ? showToast({ text: "Nothing copied yet. Copy edits in Edit first." }) : setPicker(true))}
-        >
-          Paste edits…
-        </button>
-        <button type="button" className={btn} disabled={none} onClick={() => void batch("Auto applied to", (keys) => commands.workflowAutoBatch({ targets: keys }))}>
-          Auto look
-        </button>
+        <div className="flex gap-1">
+          <button
+            type="button"
+            className={btn}
+            disabled={none}
+            onClick={() => (clipboard.doc === null ? showToast({ text: "Nothing copied yet. Copy edits in Edit first." }) : setPicker(true))}
+          >
+            <ClipboardPaste size={14} aria-hidden="true" />
+            Paste edits…
+          </button>
+          <button type="button" className={btn} disabled={none} onClick={() => void batch("Auto applied to", (keys) => commands.workflowAutoBatch({ targets: keys }))}>
+            <Wand2 size={14} aria-hidden="true" />
+            Auto look
+          </button>
+        </div>
+        <p role="status" className="flex flex-wrap items-center gap-2 text-xs empty:hidden">
+          {note && (
+            <>
+              <span>{note.text}</span>
+              {note.skipped.length > 0 && (
+                <button type="button" className="text-rf-info underline" onClick={() => setDetails(true)}>
+                  show details
+                </button>
+              )}
+              {note.changed.length > 0 && (
+                <button type="button" className={`${btn} min-h-6 text-xs`} onClick={() => void undo()}>
+                  Undo
+                </button>
+              )}
+            </>
+          )}
+        </p>
       </div>
-      <p role="status" className="flex flex-wrap items-center gap-2">
-        {note && (
-          <>
-            <span>{note.text}</span>
-            {note.skipped.length > 0 && (
-              <button type="button" className="underline" onClick={() => setDetails(true)}>
-                show details
-              </button>
-            )}
-            {note.changed.length > 0 && (
-              <button type="button" className={btn} onClick={() => void undo()}>
-                Undo
-              </button>
-            )}
-          </>
-        )}
-      </p>
-      <div className="flex flex-wrap gap-1">
-        <button type="button" className={btnPrimary} disabled={focused === null} onClick={onOpen}>
+      <div className="flex gap-1 border-b border-rf-line p-2.5">
+        <button type="button" className={btnPrimary} disabled={focused === null} title="Open in Edit  Enter" onClick={onOpen}>
+          <Pencil size={14} aria-hidden="true" />
           Open in Edit (Enter)
         </button>
         <button type="button" className={btn} disabled={items.length === 0} onClick={() => setView("export")}>

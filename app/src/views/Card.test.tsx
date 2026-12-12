@@ -103,7 +103,7 @@ it("S10 Card: ⇧⌘I opens it from Library and Esc goes back", async () => {
   expect(await screen.findByRole("option", { name: "a.arw" })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Import from card…" }));
   expect(await screen.findByRole("heading", { name: "Card" })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "← Back" }));
+  fireEvent.click(screen.getByRole("button", { name: "Back" }));
   expect(await screen.findByRole("option", { name: "a.arw" })).toBeInTheDocument();
 });
 

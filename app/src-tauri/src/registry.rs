@@ -16,8 +16,10 @@ use rawflow_core::export::ExportPlan;
 use rawflow_core::library::{
     BatchReport, Counts, ExportState, Folder, FolderId, HistoryEntry, Item, Meta, PhotoState, Query,
 };
+use rawflow_core::preset::InstallOutcome;
 use rawflow_core::presets::PresetEntry;
 use rawflow_core::preview::{Backend, Histogram, SessionId};
+use rawflow_core::share::Credit;
 use rawflow_core::workflow::AutoDoc;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -194,6 +196,19 @@ registry! {
     preview_pick_white (PickWhiteReq => [f32; 2]) Quick;
     auto_reason_parts (ReasonPartsReq => Vec<(String, Vec<String>)>) Quick;
     preset_list (() => Vec<PresetEntry>) Quick;
+    preset_get (PresetIdReq => String) Quick;
+    preset_from_edit (PresetFromEditReq => String) Quick;
+    preset_install (PresetInstallReq => InstallOutcome) Quick;
+    preset_update (PresetUpdateReq => ()) Quick;
+    preset_delete (PresetIdReq => ()) Quick;
+    share_credit (PresetJsonReq => Credit) Quick;
+    library_preset_usage (PresetIdReq => u64) Quick;
+    share_import_path (SharePathReq => ImportedReply) Quick;
+    share_export_path (ShareExportReq => ()) Quick;
+    share_to_code (PresetJsonReq => String) Quick;
+    share_from_code (ShareCodeReq => String) Quick;
+    share_qr_png (QrPngReq => Vec<u8>) Raw;
+    open_external (OpenExternalReq => ()) Quick;
     settings_get (() => Value) Quick;
     settings_set (SettingsSetReq => ()) Quick;
     local_get (LocalGetReq => Value) Quick;

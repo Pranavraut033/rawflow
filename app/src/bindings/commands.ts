@@ -21,6 +21,7 @@ import type { CardFreePlanReq } from "./CardFreePlanReq";
 import type { CardImportReq } from "./CardImportReq";
 import type { CommitReq } from "./CommitReq";
 import type { Counts } from "./Counts";
+import type { Credit } from "./Credit";
 import type { EditDoc } from "./EditDoc";
 import type { EnsureHashedReq } from "./EnsureHashedReq";
 import type { ExportPlan } from "./ExportPlan";
@@ -32,6 +33,8 @@ import type { HashPendingReq } from "./HashPendingReq";
 import type { HashReq } from "./HashReq";
 import type { Histogram } from "./Histogram";
 import type { HistoryEntry } from "./HistoryEntry";
+import type { ImportedReply } from "./ImportedReply";
+import type { InstallOutcome } from "./InstallOutcome";
 import type { Item } from "./Item";
 import type { JobCancelReq } from "./JobCancelReq";
 import type { JobDone } from "./JobDone";
@@ -45,12 +48,18 @@ import type { MenuAction } from "./MenuAction";
 import type { Meta } from "./Meta";
 import type { MetadataReq } from "./MetadataReq";
 import type { MigrateReq } from "./MigrateReq";
+import type { OpenExternalReq } from "./OpenExternalReq";
 import type { OriginLabelReq } from "./OriginLabelReq";
 import type { PasteBatchReq } from "./PasteBatchReq";
 import type { PhotoHashed } from "./PhotoHashed";
 import type { PhotoState } from "./PhotoState";
 import type { PickWhiteReq } from "./PickWhiteReq";
 import type { PresetEntry } from "./PresetEntry";
+import type { PresetFromEditReq } from "./PresetFromEditReq";
+import type { PresetIdReq } from "./PresetIdReq";
+import type { PresetInstallReq } from "./PresetInstallReq";
+import type { PresetJsonReq } from "./PresetJsonReq";
+import type { PresetUpdateReq } from "./PresetUpdateReq";
 import type { PreviewCloseReq } from "./PreviewCloseReq";
 import type { PreviewExplainReq } from "./PreviewExplainReq";
 import type { PreviewHistogramReq } from "./PreviewHistogramReq";
@@ -58,6 +67,7 @@ import type { PreviewHoverReq } from "./PreviewHoverReq";
 import type { PreviewNotice } from "./PreviewNotice";
 import type { PreviewOpenReq } from "./PreviewOpenReq";
 import type { PreviewRenderReq } from "./PreviewRenderReq";
+import type { QrPngReq } from "./QrPngReq";
 import type { Query } from "./Query";
 import type { ReasonPartsReq } from "./ReasonPartsReq";
 import type { ResetGroupReq } from "./ResetGroupReq";
@@ -68,6 +78,9 @@ import type { SetFlagReq } from "./SetFlagReq";
 import type { SetRatingReq } from "./SetRatingReq";
 import type { SettingsChanged } from "./SettingsChanged";
 import type { SettingsSetReq } from "./SettingsSetReq";
+import type { ShareCodeReq } from "./ShareCodeReq";
+import type { ShareExportReq } from "./ShareExportReq";
+import type { SharePathReq } from "./SharePathReq";
 import type { SnapshotReq } from "./SnapshotReq";
 import type { ThumbnailReq } from "./ThumbnailReq";
 import type { UndoBatchReq } from "./UndoBatchReq";
@@ -278,6 +291,71 @@ export function presetList(): Promise<Array<PresetEntry>> {
   return invoke<Array<PresetEntry>>("preset_list", { req: null });
 }
 
+/** `preset_get` (quick) */
+export function presetGet(req: PresetIdReq): Promise<string> {
+  return invoke<string>("preset_get", { req });
+}
+
+/** `preset_from_edit` (quick) */
+export function presetFromEdit(req: PresetFromEditReq): Promise<string> {
+  return invoke<string>("preset_from_edit", { req });
+}
+
+/** `preset_install` (quick) */
+export function presetInstall(req: PresetInstallReq): Promise<InstallOutcome> {
+  return invoke<InstallOutcome>("preset_install", { req });
+}
+
+/** `preset_update` (quick) */
+export function presetUpdate(req: PresetUpdateReq): Promise<null> {
+  return invoke<null>("preset_update", { req });
+}
+
+/** `preset_delete` (quick) */
+export function presetDelete(req: PresetIdReq): Promise<null> {
+  return invoke<null>("preset_delete", { req });
+}
+
+/** `share_credit` (quick) */
+export function shareCredit(req: PresetJsonReq): Promise<Credit> {
+  return invoke<Credit>("share_credit", { req });
+}
+
+/** `library_preset_usage` (quick) */
+export function libraryPresetUsage(req: PresetIdReq): Promise<number> {
+  return invoke<number>("library_preset_usage", { req });
+}
+
+/** `share_import_path` (quick) */
+export function shareImportPath(req: SharePathReq): Promise<ImportedReply> {
+  return invoke<ImportedReply>("share_import_path", { req });
+}
+
+/** `share_export_path` (quick) */
+export function shareExportPath(req: ShareExportReq): Promise<null> {
+  return invoke<null>("share_export_path", { req });
+}
+
+/** `share_to_code` (quick) */
+export function shareToCode(req: PresetJsonReq): Promise<string> {
+  return invoke<string>("share_to_code", { req });
+}
+
+/** `share_from_code` (quick) */
+export function shareFromCode(req: ShareCodeReq): Promise<string> {
+  return invoke<string>("share_from_code", { req });
+}
+
+/** `share_qr_png` (raw bytes, S09 §3.6) */
+export function shareQrPng(req: QrPngReq): Promise<ArrayBuffer> {
+  return invoke<ArrayBuffer>("share_qr_png", { req });
+}
+
+/** `open_external` (quick) */
+export function openExternal(req: OpenExternalReq): Promise<null> {
+  return invoke<null>("open_external", { req });
+}
+
 /** `settings_get` (quick) */
 export function settingsGet(): Promise<JsonValue> {
   return invoke<JsonValue>("settings_get", { req: null });
@@ -386,6 +464,19 @@ export interface Commands {
   previewPickWhite(req: PickWhiteReq): Promise<[number, number]>;
   autoReasonParts(req: ReasonPartsReq): Promise<Array<[string, Array<string>]>>;
   presetList(): Promise<Array<PresetEntry>>;
+  presetGet(req: PresetIdReq): Promise<string>;
+  presetFromEdit(req: PresetFromEditReq): Promise<string>;
+  presetInstall(req: PresetInstallReq): Promise<InstallOutcome>;
+  presetUpdate(req: PresetUpdateReq): Promise<null>;
+  presetDelete(req: PresetIdReq): Promise<null>;
+  shareCredit(req: PresetJsonReq): Promise<Credit>;
+  libraryPresetUsage(req: PresetIdReq): Promise<number>;
+  shareImportPath(req: SharePathReq): Promise<ImportedReply>;
+  shareExportPath(req: ShareExportReq): Promise<null>;
+  shareToCode(req: PresetJsonReq): Promise<string>;
+  shareFromCode(req: ShareCodeReq): Promise<string>;
+  shareQrPng(req: QrPngReq): Promise<ArrayBuffer>;
+  openExternal(req: OpenExternalReq): Promise<null>;
   settingsGet(): Promise<JsonValue>;
   settingsSet(req: SettingsSetReq): Promise<null>;
   localGet(req: LocalGetReq): Promise<JsonValue>;
@@ -443,6 +534,19 @@ export const commands: Commands = {
   previewPickWhite,
   autoReasonParts,
   presetList,
+  presetGet,
+  presetFromEdit,
+  presetInstall,
+  presetUpdate,
+  presetDelete,
+  shareCredit,
+  libraryPresetUsage,
+  shareImportPath,
+  shareExportPath,
+  shareToCode,
+  shareFromCode,
+  shareQrPng,
+  openExternal,
   settingsGet,
   settingsSet,
   localGet,

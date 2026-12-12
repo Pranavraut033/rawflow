@@ -10,6 +10,7 @@ use rawflow_app::registry::{self, Kind};
 use rawflow_core::edit::{EditDoc, EditError, Loaded};
 use rawflow_core::export::{self, ExportError, ExportPlan, ExportSettings, Resize};
 use rawflow_core::library::*;
+use rawflow_core::preset::InstallOutcome;
 use rawflow_core::preview::{DocRequest, Engine, PreviewError, View, Zoom};
 use rawflow_core::render::{Linear, RenderError, WbPreset};
 use serde_json::json;
@@ -108,11 +109,64 @@ impl Rec {
     }
 }
 
+static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+const ENV_VARS: [&str; 4] = [
+    "RAWFLOW_DATA_DIR",
+    "RAWFLOW_CACHE_DIR",
+    "RAWFLOW_PRESETS_DIR",
+    "RCLONE_CONFIG",
+];
+
+/// Holds the process-wide lock and points the data dir, cache dir, presets dir and `RCLONE_CONFIG` at
+/// `root` (the bundled presets for the presets dir); the earlier values come back on drop.
+struct Env {
+    saved: Vec<(&'static str, Option<std::ffi::OsString>)>,
+    _lock: MutexGuard<'static, ()>,
+}
+
+impl Env {
+    fn set(root: &Path) -> Env {
+        let lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let saved = ENV_VARS.iter().map(|k| (*k, std::env::var_os(k))).collect();
+        std::fs::write(root.join("empty.conf"), b"").unwrap();
+        // SAFETY: every test that reaches these variables goes through `Fx::new`, which holds ENV_LOCK
+        // from before this call until after the old values are restored. Nothing else in this binary
+        // sets them; threads that only read them (a job thread of a finished test) are the residual risk.
+        unsafe {
+            std::env::set_var("RCLONE_CONFIG", root.join("empty.conf"));
+            std::env::set_var("RAWFLOW_DATA_DIR", root.join("pdata"));
+            std::env::set_var("RAWFLOW_CACHE_DIR", root.join("pcache"));
+            std::env::set_var(
+                "RAWFLOW_PRESETS_DIR",
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../presets"),
+            );
+        }
+        Env { saved, _lock: lock }
+    }
+}
+
+impl Drop for Env {
+    fn drop(&mut self) {
+        for (k, v) in &self.saved {
+            // SAFETY: the lock is still held (`_lock` drops after this body).
+            unsafe {
+                match v {
+                    Some(v) => std::env::set_var(k, v),
+                    None => std::env::remove_var(k),
+                }
+            }
+        }
+    }
+}
+
 struct Fx {
     state: Arc<AppState>,
     rec: Arc<Rec>,
     ev: Arc<dyn Emit>,
     root: PathBuf,
+    /// Last field: dropped last, so the environment is restored after the state is gone.
+    _env: Env,
 }
 
 impl Fx {
@@ -123,6 +177,7 @@ impl Fx {
     /// `cores`: the machine's core count for the job pool (`None`: this machine's).
     fn with_cores(tag: &str, cores: Option<usize>) -> Fx {
         let root = tmp(tag);
+        let env = Env::set(&root);
         let lib = Library::open_in(&root.join("data"), &root.join("cache")).unwrap();
         let rec = Arc::new(Rec::default());
         let mut state = AppState::new(lib, Engine::new(false));
@@ -134,6 +189,7 @@ impl Fx {
             ev: rec.clone(),
             rec,
             root,
+            _env: env,
         }
     }
 
@@ -271,8 +327,7 @@ const DOC_EMPTY: &str = r#"{"v":2}"#;
 
 // ---------- S09-A1: one test per command, plus the registry ----------
 
-/// The built set of S09 §3.1 at Phase 4: not yet the S06 share and `open_external` commands, S07 sync
-/// and upscale (Phase 7). Card commands live in `tests/card.rs`.
+/// The built set of S09 §3.1 at Phase 5: not yet S07 sync and upscale (Phase 7). Card commands live in `tests/card.rs`.
 const BUILT: &[&str] = &[
     "library_add_folder",
     "library_folders",
@@ -315,6 +370,19 @@ const BUILT: &[&str] = &[
     "preview_pick_white",
     "auto_reason_parts",
     "preset_list",
+    "preset_from_edit",
+    "preset_install",
+    "preset_update",
+    "preset_delete",
+    "share_credit",
+    "library_preset_usage",
+    "share_import_path",
+    "preset_get",
+    "share_export_path",
+    "share_to_code",
+    "share_from_code",
+    "share_qr_png",
+    "open_external",
     "settings_get",
     "settings_set",
     "local_get",
@@ -2027,9 +2095,542 @@ fn s09_a1_auto_reason_parts() {
 #[test]
 fn s09_a1_preset_list() {
     let f = Fx::new("a1-presets");
+    assert!(rawflow_core::shoot::data_dir().starts_with(&f.root));
     let got = preset_list(&f.state, &*f.ev, ()).unwrap();
-    assert_eq!(got, rawflow_core::presets::list());
-    assert!(!got.is_empty());
+    assert_eq!(got, rawflow_core::preset::list(&f.lib()));
+    // one row per bundled preset file, and no user row yet
+    let files = rawflow_core::presets::preset_files(&rawflow_core::presets::presets_dir()).len();
+    assert_eq!(files, 58);
+    assert_eq!(got.iter().filter(|e| e.builtin).count(), files);
+    assert!(got.iter().all(|e| e.builtin));
+    // an installed user preset appears
+    let id = installed_id(install(&f, &new_preset_json(&f, "Listed")));
+    let got = preset_list(&f.state, &*f.ev, ()).unwrap();
+    assert_eq!(got.iter().filter(|e| e.builtin).count(), files);
+    let user: Vec<_> = got.iter().filter(|e| !e.builtin).collect();
+    assert_eq!(user.len(), 1);
+    assert!(user[0].id.starts_with(&id));
+    assert_eq!(user[0].name, "Listed");
+}
+
+#[test]
+fn s09_a1_preset_get_returns_the_json_of_an_installed_or_built_in_preset() {
+    let f = Fx::new("a1-preset-get");
+    let json = preset_get(
+        &f.state,
+        &*f.ev,
+        PresetIdReq {
+            id: "true-natural".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        rawflow_core::preset::parse(&json).unwrap().id,
+        "true-natural"
+    );
+    let id = installed_id(install(&f, &new_preset_json(&f, "Fetched")));
+    let json = preset_get(
+        &f.state,
+        &*f.ev,
+        PresetIdReq {
+            id: format!("{id}@1.0.0"),
+        },
+    )
+    .unwrap();
+    assert_eq!(rawflow_core::preset::parse(&json).unwrap().name, "Fetched");
+    let e = preset_get(
+        &f.state,
+        &*f.ev,
+        PresetIdReq {
+            id: "no-such".into(),
+        },
+    )
+    .unwrap_err();
+    assert_eq!(e.code.as_str(), "E_PRESET_UNKNOWN");
+}
+
+// ---------- S06 commands: presets, sharing, open_external ----------
+
+/// A new valid preset as JSON text, made by `preset_from_edit` from the implicit document.
+fn new_preset_json(f: &Fx, name: &str) -> String {
+    let req = PresetFromEditReq {
+        source_preset_json: None,
+        doc_json: DOC_EMPTY.to_string(),
+        name: name.to_string(),
+        groups: vec![
+            rawflow_core::edit::Group::Light,
+            rawflow_core::edit::Group::Colour,
+        ],
+    };
+    preset_from_edit(&f.state, &*f.ev, req).unwrap()
+}
+
+fn install(f: &Fx, preset_json: &str) -> InstallOutcome {
+    let req = PresetInstallReq {
+        preset_json: preset_json.to_string(),
+        lut: None,
+    };
+    preset_install(&f.state, &*f.ev, req).unwrap()
+}
+
+fn installed_id(o: InstallOutcome) -> String {
+    match o {
+        InstallOutcome::Installed { id } | InstallOutcome::AlreadyInstalled { id } => id,
+    }
+}
+
+fn listed(f: &Fx) -> Vec<rawflow_core::presets::PresetEntry> {
+    preset_list(&f.state, &*f.ev, ()).unwrap()
+}
+
+fn detail(e: &IpcError, key: &str) -> Option<serde_json::Value> {
+    e.detail.as_ref().and_then(|d| d.get(key)).cloned()
+}
+
+#[test]
+fn s09_a1_preset_install_update_usage_delete_round_trip() {
+    let f = Fx::new("a1-roundtrip");
+    let before = listed(&f).len();
+    let json = new_preset_json(&f, "Round trip");
+    let id = installed_id(install(&f, &json));
+    // installed once; again is `AlreadyInstalled`
+    assert_eq!(
+        install(&f, &json),
+        InstallOutcome::AlreadyInstalled { id: id.clone() }
+    );
+    let rows = listed(&f);
+    assert_eq!(rows.len(), before + 1);
+    let row = rows.iter().find(|e| e.id.starts_with(&id)).unwrap();
+    assert_eq!(row.name, "Round trip");
+    // update raises the patch number
+    let mut v: serde_json::Value = serde_json::from_str(&json).unwrap();
+    v["name"] = json!("Renamed");
+    let req = PresetUpdateReq {
+        id: id.clone(),
+        preset_json: v.to_string(),
+    };
+    preset_update(&f.state, &*f.ev, req).unwrap();
+    let row = listed(&f)
+        .into_iter()
+        .find(|e| e.id.starts_with(&id))
+        .unwrap();
+    assert_eq!(row.name, "Renamed");
+    assert_ne!(row.version, "1.0.0");
+    // usage counts the photos whose document references it
+    let usage = |id: &str| {
+        library_preset_usage(&f.state, &*f.ev, PresetIdReq { id: id.to_string() }).unwrap()
+    };
+    assert_eq!(usage(&id), 0);
+    let h = f.photo("usage");
+    let doc = format!(r#"{{"v":2,"preset":"{id}@{}"}}"#, row.version);
+    f.commit(&h, &doc).unwrap();
+    assert_eq!(usage(&id), 1);
+    // delete
+    preset_delete(&f.state, &*f.ev, PresetIdReq { id: id.clone() }).unwrap();
+    assert_eq!(listed(&f).len(), before);
+    let e = preset_delete(&f.state, &*f.ev, PresetIdReq { id: id.clone() }).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_PRESET_UNKNOWN);
+    assert_eq!(detail(&e, "id"), Some(json!(id)));
+    let builtin = listed(&f).into_iter().find(|e| e.builtin).unwrap().id;
+    let builtin = builtin.split('@').next().unwrap().to_string();
+    let e = preset_delete(&f.state, &*f.ev, PresetIdReq { id: builtin }).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_PRESET_BUILTIN);
+}
+
+#[test]
+fn s09_a1_preset_from_edit_and_install_validate_at_the_boundary() {
+    let f = Fx::new("a1-validate");
+    let core = rawflow_core::preset::from_edit(
+        None,
+        &rawflow_core::edit::implicit(),
+        "Core",
+        &[rawflow_core::edit::Group::Light],
+        "Me",
+    );
+    let json = new_preset_json(&f, "Core");
+    let got = rawflow_core::preset::parse(&json).unwrap();
+    assert_eq!(got.name, core.name);
+    assert_eq!(got.attribution.authors, core.attribution.authors);
+    let req = PresetInstallReq {
+        preset_json: "{\"nope\":".to_string(),
+        lut: None,
+    };
+    let e = preset_install(&f.state, &*f.ev, req).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_PRESET_INVALID);
+    assert!(detail(&e, "why").is_some());
+}
+
+#[test]
+fn s09_a1_share_credit_to_code_from_code_and_qr_png() {
+    let f = Fx::new("a1-code");
+    let json = new_preset_json(&f, "Shared");
+    let p = rawflow_core::preset::parse(&json).unwrap();
+    let credit = share_credit(
+        &f.state,
+        &*f.ev,
+        PresetJsonReq {
+            preset_json: json.clone(),
+        },
+    )
+    .unwrap();
+    assert_eq!(credit, rawflow_core::share::credit(&p));
+    let code = share_to_code(
+        &f.state,
+        &*f.ev,
+        PresetJsonReq {
+            preset_json: json.clone(),
+        },
+    )
+    .unwrap();
+    assert!(code.starts_with("RF1."));
+    let back = share_from_code(&f.state, &*f.ev, ShareCodeReq { code: code.clone() }).unwrap();
+    let back = rawflow_core::preset::parse(&back).unwrap();
+    assert!(rawflow_core::preset::same(&p, None, &back, None));
+    let e = share_from_code(
+        &f.state,
+        &*f.ev,
+        ShareCodeReq {
+            code: "RF1.not-a-code".to_string(),
+        },
+    )
+    .unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_SHARE_CORRUPT);
+    let png = share_qr_png(&f.state, &*f.ev, QrPngReq { code, px: 256 }).unwrap();
+    assert!(png.starts_with(&[0x89, b'P', b'N', b'G']));
+    let e = share_qr_png(
+        &f.state,
+        &*f.ev,
+        QrPngReq {
+            code: "x".to_string(),
+            px: 10,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_PRESET_INVALID);
+}
+
+/// The wire form of the raw command: a PNG answers through the registry as `Raw`.
+#[test]
+fn s09_a1_share_qr_png_is_raw() {
+    let c = registry::commands();
+    let q = c.iter().find(|c| c.name == "share_qr_png").unwrap();
+    assert_eq!(q.kind, Kind::Raw);
+    assert_eq!(q.res, "ArrayBuffer");
+}
+
+fn capability() -> serde_json::Value {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("capabilities/default.json");
+    serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap()
+}
+
+fn permission_id(p: &serde_json::Value) -> String {
+    match p {
+        serde_json::Value::String(s) => s.clone(),
+        o => o["identifier"].as_str().unwrap().to_string(),
+    }
+}
+
+fn credit_with(urls: &[(&str, bool)]) -> rawflow_core::share::Credit {
+    use rawflow_core::share::{Credit, CreditAuthor, CreditLink};
+    Credit {
+        name: "N".to_string(),
+        description: None,
+        authors: vec![CreditAuthor {
+            name: "A".to_string(),
+            role: None,
+            links: urls
+                .iter()
+                .map(|(u, c)| CreditLink {
+                    label: "l".to_string(),
+                    url: (*u).to_string(),
+                    clickable: *c,
+                })
+                .collect(),
+        }],
+        license: None,
+        verified: "Not verified".to_string(),
+        lineage: vec![],
+    }
+}
+
+/// S09-A28: the capability file.
+#[test]
+fn s09_a28_capability_lists_dialog_and_one_scoped_opener_permission() {
+    let cap = capability();
+    let perms = cap["permissions"].as_array().unwrap();
+    let ids: Vec<String> = perms.iter().map(permission_id).collect();
+    assert!(ids.iter().any(|i| i.starts_with("dialog:")), "{ids:?}");
+    let opener: Vec<&serde_json::Value> = perms
+        .iter()
+        .filter(|p| permission_id(p).starts_with("opener:"))
+        .collect();
+    assert_eq!(opener.len(), 1, "{ids:?}");
+    assert_eq!(permission_id(opener[0]), "opener:allow-open-url");
+    assert_eq!(
+        opener[0]["allow"],
+        json!([{ "url": "http://*" }, { "url": "https://*" }])
+    );
+    for i in &ids {
+        for bad in ["fs:", "shell:", "http:"] {
+            assert!(!i.starts_with(bad), "{i}");
+        }
+    }
+}
+
+/// S09-A28: `open_external` opens a clickable link and nothing else.
+#[test]
+fn s09_a28_open_external_opens_only_clickable_links() {
+    let f = Fx::new("a28-open");
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let rec = seen.clone();
+    let fail = Arc::new(AtomicBool::new(false));
+    let failing = fail.clone();
+    f.state.set_url_opener(move |u| {
+        if failing.load(Ordering::SeqCst) {
+            return Err("no browser".to_string());
+        }
+        rec.lock().unwrap().push(u.to_string());
+        Ok(())
+    });
+    let credit = credit_with(&[
+        ("https://example.org/a", true),
+        ("javascript:alert(1)", false),
+        ("file:///etc/passwd", false),
+        ("file:///etc/hosts", true), // a lie from the UI: the core checks again
+    ]);
+    let open = |link: usize| {
+        let req = OpenExternalReq {
+            credit: credit.clone(),
+            author: 0,
+            link,
+        };
+        open_external(&f.state, &*f.ev, req)
+    };
+    open(0).unwrap();
+    assert_eq!(*seen.lock().unwrap(), ["https://example.org/a"]);
+    for link in [1, 2, 3, 9] {
+        let e = open(link).unwrap_err();
+        assert_eq!(e.code, ErrorCode::E_ARG, "link {link}");
+    }
+    let req = OpenExternalReq {
+        credit: credit.clone(),
+        author: 5,
+        link: 0,
+    };
+    assert_eq!(
+        open_external(&f.state, &*f.ev, req).unwrap_err().code,
+        ErrorCode::E_ARG
+    );
+    assert_eq!(seen.lock().unwrap().len(), 1);
+    // an opener that fails is an error, not a silent success
+    fail.store(true, Ordering::SeqCst);
+    let e = open(0).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_INTERNAL);
+    assert!(e.message.contains("could not be opened"), "{}", e.message);
+    assert_eq!(seen.lock().unwrap().len(), 1);
+}
+
+/// With no opener set, `open_external` is an error and opens nothing.
+#[test]
+fn s09_a28_open_external_without_an_opener_is_an_error() {
+    let f = Fx::new("a28-noopener");
+    let req = OpenExternalReq {
+        credit: credit_with(&[("https://example.org/a", true)]),
+        author: 0,
+        link: 0,
+    };
+    let e = open_external(&f.state, &*f.ev, req).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_INTERNAL);
+    assert!(e.message.contains("could not be opened"), "{}", e.message);
+}
+
+/// A preset text over the core's limit is refused before it is parsed, as the core refuses a big file.
+#[test]
+fn s09_a1_preset_json_over_the_size_limit_is_refused() {
+    let f = Fx::new("a1-oversize");
+    let big = format!(
+        "{{\"pad\":\"{}\"}}",
+        "x".repeat(rawflow_core::preset::MAX_BYTES)
+    );
+    let want = rawflow_core::preset::parse(&big).unwrap_err();
+    assert_eq!(want.code(), "E_PRESET_INVALID");
+    let check = |e: IpcError| {
+        assert_eq!(e.code, ErrorCode::E_PRESET_INVALID);
+        assert_eq!(detail(&e, "why"), want.detail().get("why").cloned());
+    };
+    check(
+        preset_install(
+            &f.state,
+            &*f.ev,
+            PresetInstallReq {
+                preset_json: big.clone(),
+                lut: None,
+            },
+        )
+        .unwrap_err(),
+    );
+    check(
+        preset_update(
+            &f.state,
+            &*f.ev,
+            PresetUpdateReq {
+                id: "x".into(),
+                preset_json: big.clone(),
+            },
+        )
+        .unwrap_err(),
+    );
+    check(
+        share_credit(
+            &f.state,
+            &*f.ev,
+            PresetJsonReq {
+                preset_json: big.clone(),
+            },
+        )
+        .unwrap_err(),
+    );
+    check(
+        share_to_code(
+            &f.state,
+            &*f.ev,
+            PresetJsonReq {
+                preset_json: big.clone(),
+            },
+        )
+        .unwrap_err(),
+    );
+    check(
+        preset_from_edit(
+            &f.state,
+            &*f.ev,
+            PresetFromEditReq {
+                source_preset_json: Some(big),
+                doc_json: DOC_EMPTY.to_string(),
+                name: "n".to_string(),
+                groups: vec![],
+            },
+        )
+        .unwrap_err(),
+    );
+}
+
+/// S09-A37: import reads and installs nothing.
+#[test]
+fn s09_a37_share_import_path_installs_nothing() {
+    let f = Fx::new("a37-import");
+    let root = f.root.clone();
+    let json = new_preset_json(&f, "Imported");
+    let p = rawflow_core::preset::parse(&json).unwrap();
+    let before = listed(&f);
+    let file = root.join("in.rfpreset");
+    std::fs::write(&file, rawflow_core::share::to_file(&p, None).unwrap()).unwrap();
+    let got = share_import_path(&f.state, &*f.ev, SharePathReq { path: file }).unwrap();
+    let back = rawflow_core::preset::parse(&got.preset_json).unwrap();
+    assert!(rawflow_core::preset::same(&p, None, &back, None));
+    assert_eq!(got.credit, rawflow_core::share::credit(&back));
+    assert_eq!(got.lut, None);
+    // a PNG holding the preset's QR code
+    let code = rawflow_core::share::to_code(&p).unwrap();
+    let png = share_qr_png(&f.state, &*f.ev, QrPngReq { code, px: 512 }).unwrap();
+    let qr = root.join("in.png");
+    std::fs::write(&qr, png).unwrap();
+    let got = share_import_path(&f.state, &*f.ev, SharePathReq { path: qr }).unwrap();
+    let back = rawflow_core::preset::parse(&got.preset_json).unwrap();
+    assert!(rawflow_core::preset::same(&p, None, &back, None));
+    assert_eq!(listed(&f), before);
+    // a file that is neither
+    let junk = root.join("junk.txt");
+    std::fs::write(&junk, b"hello").unwrap();
+    let e = share_import_path(&f.state, &*f.ev, SharePathReq { path: junk }).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_PRESET_INVALID);
+    assert_eq!(listed(&f), before);
+}
+
+/// S09-A37: export writes a new path, asks before replacing, never touches an original or the data dir.
+#[test]
+fn s09_a37_share_export_path_rules() {
+    let f = Fx::new("a37-export");
+    let root = f.root.clone();
+    let id = installed_id(install(&f, &new_preset_json(&f, "Exported")));
+    let export = |path: &Path, overwrite: bool| {
+        let req = ShareExportReq {
+            id: id.clone(),
+            path: path.to_path_buf(),
+            kind: rawflow_core::share::ExportKind::File,
+            overwrite,
+        };
+        share_export_path(&f.state, &*f.ev, req)
+    };
+    let target = root.join("out.rfpreset");
+    export(&target, false).unwrap();
+    let first = std::fs::read(&target).unwrap();
+    assert!(!first.is_empty());
+    // existing: `exists`, file untouched
+    let e = export(&target, false).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_PRESET_IO);
+    assert_eq!(detail(&e, "why"), Some(json!("exists")));
+    assert_eq!(std::fs::read(&target).unwrap(), first);
+    // overwrite replaces
+    std::fs::write(&target, b"old").unwrap();
+    export(&target, true).unwrap();
+    assert_eq!(std::fs::read(&target).unwrap(), first);
+    // a QR PNG
+    let qr = root.join("out.png");
+    let req = ShareExportReq {
+        id: id.clone(),
+        path: qr.clone(),
+        kind: rawflow_core::share::ExportKind::QrPng { px: 256 },
+        overwrite: false,
+    };
+    share_export_path(&f.state, &*f.ev, req).unwrap();
+    assert!(std::fs::read(&qr)
+        .unwrap()
+        .starts_with(&[0x89, b'P', b'N', b'G']));
+    // a known original
+    f.photo("a37-orig");
+    let orig = f.dir("a37-orig").join("a.ARW");
+    let before = std::fs::read(&orig).unwrap();
+    let e = export(&orig, true).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_PRESET_IO);
+    assert_eq!(detail(&e, "why"), Some(json!("protected")));
+    assert_eq!(std::fs::read(&orig).unwrap(), before);
+    // a symlink to the original is the original
+    let link = root.join("link.arw");
+    std::os::unix::fs::symlink(&orig, &link).unwrap();
+    let e = export(&link, true).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_PRESET_IO);
+    assert_eq!(detail(&e, "why"), Some(json!("protected")));
+    assert_eq!(std::fs::read(&orig).unwrap(), before);
+    assert!(std::fs::symlink_metadata(&link)
+        .unwrap()
+        .file_type()
+        .is_symlink());
+    // a path that does not exist yet, inside the data dir, is refused without overwrite too
+    let fresh = rawflow_core::shoot::data_dir().join("fresh.rfpreset");
+    let e = export(&fresh, false).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_PRESET_IO);
+    assert_eq!(detail(&e, "why"), Some(json!("protected")));
+    assert!(!fresh.exists());
+    // a file inside the data dir
+    let inside = rawflow_core::shoot::data_dir().join("keep.txt");
+    std::fs::create_dir_all(inside.parent().unwrap()).unwrap();
+    std::fs::write(&inside, b"mine").unwrap();
+    let e = export(&inside, true).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_PRESET_IO);
+    assert_eq!(detail(&e, "why"), Some(json!("protected")));
+    assert_eq!(std::fs::read(&inside).unwrap(), b"mine");
+    // an unknown id
+    let req = ShareExportReq {
+        id: "nope".to_string(),
+        path: root.join("x"),
+        kind: rawflow_core::share::ExportKind::File,
+        overwrite: false,
+    };
+    assert_eq!(
+        share_export_path(&f.state, &*f.ev, req).unwrap_err().code,
+        ErrorCode::E_PRESET_UNKNOWN
+    );
 }
 
 // ---------- settings (S09 §3.7) ----------
@@ -2263,6 +2864,7 @@ fn s09_a42_wind_down_cancels_and_waits_up_to_the_limit() {
     assert_eq!(f.state.jobs.running(), 0);
 
     // a job that does not stop is abandoned after the limit
+    drop(f); // one fixture at a time: it holds the environment lock
     let f = Fx::with_cores("a42b", Some(16));
     let (j2, go) = held(&f, JobKind::ExportRun, None);
     assert!(!rawflow_app::wind_down(

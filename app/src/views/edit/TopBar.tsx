@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Undo, Redo, Before / After and the progress of a batch with Cancel (S10 §2.7.3).
+// Undo, Redo, Before / After and the progress of a batch with Cancel (S10 §2.7.3), in the shell's top bar.
+import { Columns2, Redo2, Undo2 } from "lucide-react";
+import { InBar } from "../../components/BarSlot";
+import { IconButton } from "../../components/IconButton";
 import { Progress } from "../../components/Progress";
-import { btn, btnPrimary } from "../../components/ui";
 import { useApi } from "../../ipc/client";
 import { useApp } from "../../state/app";
 import type { Session } from "./session";
@@ -14,25 +16,22 @@ export function TopBar({ s }: { s: Session }) {
   const off = s.api.disabled !== null;
   const batch = Object.values(jobs).find((j) => j.kind in LABELS);
   return (
-    <div role="toolbar" aria-label="Edit" className="flex items-center gap-2 border-b border-rf-line bg-rf-surface px-3 py-1">
-      <button type="button" className={btn} disabled={off} onClick={() => s.step("undo")}>
-        Undo
-      </button>
-      <button type="button" className={btn} disabled={off} onClick={() => s.step("redo")}>
-        Redo
-      </button>
-      <button
-        type="button"
-        className={s.view.split ? btnPrimary : btn}
-        aria-pressed={s.view.split}
-        disabled={s.status === "none"}
-        onClick={() => s.setView((v) => ({ split: !v.split }))}
-      >
-        Before / After
-      </button>
-      {batch && (
-        <Progress label={LABELS[batch.kind] ?? "Working…"} progress={batch} onCancel={() => commands.jobCancel({ job: batch.job }).catch(() => {})} />
-      )}
-    </div>
+    <InBar>
+      <div role="toolbar" aria-label="Edit" className="flex items-center gap-1">
+        <IconButton icon={Undo2} label="Undo" action="edit.undo" disabled={off} onClick={() => s.step("undo")} />
+        <IconButton icon={Redo2} label="Redo" action="edit.redo" disabled={off} onClick={() => s.step("redo")} />
+        <IconButton
+          icon={Columns2}
+          label="Before / After"
+          action="view.split"
+          aria-pressed={s.view.split}
+          disabled={s.status === "none"}
+          onClick={() => s.setView((v) => ({ split: !v.split }))}
+        />
+        {batch && (
+          <Progress label={LABELS[batch.kind] ?? "Working…"} progress={batch} onCancel={() => commands.jobCancel({ job: batch.job }).catch(() => {})} />
+        )}
+      </div>
+    </InBar>
   );
 }

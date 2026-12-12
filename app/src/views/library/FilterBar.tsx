@@ -2,10 +2,10 @@
 // Above the grid: filter chips (toggle buttons, no counts), the result count, sort and the thumbnail size (S10 §2.7.2).
 import { useState } from "react";
 import type { Sort } from "../../bindings/Sort";
-import { btn, btnPrimary } from "../../components/ui";
+import { chipBtn, field } from "../../components/ui";
 import { useApp, type LibView } from "../../state/app";
 
-const control = "min-h-6 rounded border border-rf-line bg-rf-bg px-2 py-1 text-rf-text";
+const control = `${field} h-6 text-xs`;
 
 type Chip = "kept" | "rejected" | "edited" | "exported";
 const CHIPS: Array<[Chip, string]> = [
@@ -26,12 +26,12 @@ export function FilterBar({ size, onSize }: { size: number; onSize(n: number): v
   };
   const n = items.length;
   return (
-    <div className="flex flex-wrap items-center gap-2 border-b border-rf-line p-2">
+    <div className="flex flex-wrap items-center gap-1.5 border-b border-rf-line bg-rf-surface px-2 py-1.5">
       {CHIPS.map(([id, label]) => (
         <button
           key={id}
           type="button"
-          className={lib[id] ? btnPrimary : btn}
+          className={chipBtn}
           aria-pressed={lib[id]}
           disabled={taken[id]}
           onClick={() => setLib({ [id]: !lib[id] } as Partial<LibView>)}
@@ -39,7 +39,7 @@ export function FilterBar({ size, onSize }: { size: number; onSize(n: number): v
           {label}
         </button>
       ))}
-      <button type="button" className={lib.minRating > 0 ? btnPrimary : btn} aria-pressed={lib.minRating > 0} onClick={() => setLib({ minRating: lib.minRating > 0 ? 0 : stars })}>
+      <button type="button" className={chipBtn} aria-pressed={lib.minRating > 0} onClick={() => setLib({ minRating: lib.minRating > 0 ? 0 : stars })}>
         ★ ≥ {lib.minRating > 0 ? lib.minRating : stars}
       </button>
       <select
@@ -59,7 +59,7 @@ export function FilterBar({ size, onSize }: { size: number; onSize(n: number): v
           </option>
         ))}
       </select>
-      <b>
+      <b className="ml-1 text-xs font-semibold text-rf-muted">
         {n} photo{n === 1 ? "" : "s"}
       </b>
       <span className="ml-auto flex items-center gap-2">
@@ -72,9 +72,9 @@ export function FilterBar({ size, onSize }: { size: number; onSize(n: number): v
           <option value="up">Ascending</option>
           <option value="down">Descending</option>
         </select>
-        <label className="flex items-center gap-1">
+        <label className="flex items-center gap-1 text-xs text-rf-muted">
           Size
-          <input type="range" min={96} max={320} step={8} value={size} onChange={(e) => onSize(Number(e.target.value))} />
+          <input type="range" min={96} max={320} step={8} value={size} className="h-4 w-20 accent-rf-muted" onChange={(e) => onSize(Number(e.target.value))} />
         </label>
       </span>
     </div>

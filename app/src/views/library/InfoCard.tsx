@@ -45,12 +45,17 @@ export function InfoCard({ item }: { item: Item | null }) {
     };
   }, [commands, hash, edited]);
 
-  if (!item) return <section aria-label="Info"><p>No photo focused.</p></section>;
+  if (!item)
+    return (
+      <section aria-label="Info" className="p-2.5 text-rf-muted">
+        <p>No photo focused.</p>
+      </section>
+    );
   const mp = meta && meta.width > 0 && meta.height > 0 ? `${Math.round((meta.width * meta.height) / 1e5) / 10} MP` : null;
   const shot = [meta?.iso != null ? `ISO ${meta.iso}` : null, meta?.focal_mm != null ? `${meta.focal_mm} mm` : null].filter(Boolean);
   return (
-    <section aria-label="Info" className="flex flex-col gap-1">
-      <b>Info</b>
+    <section aria-label="Info" className="flex flex-col gap-0.5 p-2.5 text-xs text-rf-muted">
+      <b className="pb-1 text-sm font-semibold text-rf-text">Info</b>
       <span className="truncate">{[item.name, mp].filter(Boolean).join(" · ")}</span>
       <span>{meta?.captured_at ?? item.captured_at ?? "No capture time"}</span>
       {shot.length > 0 && <span>{shot.join(" · ")}</span>}

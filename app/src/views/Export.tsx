@@ -33,7 +33,7 @@ const FORMATS: [ExportFormat, string][] = [
   ["png16", "16-bit PNG"],
 ];
 
-const input = "min-h-6 rounded border border-rf-line bg-rf-bg px-2 py-1 text-rf-text";
+const input = "h-7 rounded-md border border-rf-line bg-rf-bg px-2 text-rf-text";
 
 type PlanState = { at: "none" } | { at: "checking" } | { at: "ready"; plan: ExportPlan } | { at: "error"; text: string };
 type RunState = { at: "idle" } | { at: "running" } | { at: "done"; report: ExportReport; names: Record<string, string> };
@@ -43,7 +43,7 @@ const base = (path: string) => path.split(/[\\/]/).pop() ?? path;
 function Field({ label, htmlFor, error, children }: { label: string; htmlFor?: string; error?: string; children: ReactNode }) {
   return (
     <div className="mb-3 flex flex-col gap-1">
-      <label htmlFor={htmlFor} className="font-bold">
+      <label htmlFor={htmlFor} className="text-xs font-semibold text-rf-muted">
         {label}
       </label>
       {children}
@@ -175,9 +175,9 @@ export function Export() {
     items.find((i) => JSON.stringify(i.key) === JSON.stringify(k))?.name ?? ("Hash" in k ? k.Hash : k.Pending);
 
   return (
-    <div className="grid h-full grid-cols-[360px_1fr] overflow-auto bg-rf-bg text-rf-text">
-      <form className="border-r border-rf-line p-4" onSubmit={(e) => e.preventDefault()} aria-label="Export settings">
-        <h1 className="mb-3 text-lg font-bold">Export</h1>
+    <div className="grid h-full grid-cols-[340px_minmax(0,1fr)] overflow-auto bg-rf-bg text-rf-text">
+      <form className="overflow-auto border-r border-rf-line bg-rf-surface p-3" onSubmit={(e) => e.preventDefault()} aria-label="Export settings">
+        <h1 className="mb-3 text-base font-semibold">Export</h1>
         <Field label="Folder" htmlFor="export-dest" error={errors.dest}>
           <div className="flex gap-2">
             <input id="export-dest" readOnly className={`${input} min-w-0 flex-1`} value={dest ?? ""} placeholder="No folder chosen" />
@@ -198,7 +198,7 @@ export function Export() {
           </select>
         </Field>
         <fieldset className="mb-3">
-          <legend className="font-bold">Format</legend>
+          <legend className="text-xs font-semibold text-rf-muted">Format</legend>
           <div className="flex flex-wrap gap-3">
             {FORMATS.map(([value, label]) => (
               <label key={value} className="flex items-center gap-1">
@@ -300,7 +300,7 @@ export function Export() {
         </Field>
       </form>
 
-      <section className="flex flex-col gap-3 p-4" aria-label="Plan and results">
+      <section className="flex max-w-3xl flex-col gap-3 p-4" aria-label="Plan and results">
         {run.at === "done" ? (
           <>
             <p role="status" className="font-bold">

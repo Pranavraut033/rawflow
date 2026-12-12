@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { HistoryEntry } from "../../bindings/HistoryEntry";
 import type { PresetEntry } from "../../bindings/PresetEntry";
 import { useApi } from "../../ipc/client";
+import { SUMMARY } from "../../components/ui";
 
 /** Short date and time in the system locale (S05-A45: en-GB gives "07/12/2026, 14:05"). */
 export function formatWhen(iso: string, locale: string = navigator.language): string {
@@ -59,29 +60,31 @@ export function History({
   }, [commands, hash, rev, presets]);
 
   return (
-    <section aria-label="History" className="flex flex-col gap-1">
-      <b>History</b>
-      {rows !== null && rows.length === 0 && <p className="text-rf-muted">No edits yet.</p>}
-      <ol className="flex flex-col gap-1">
-        {rows?.map(({ entry, label }) => (
-          <li key={entry.seq}>
-            <button
-              type="button"
-              className="flex w-full flex-col items-start rounded border border-rf-line px-2 py-1 text-left hover:bg-rf-line disabled:opacity-50"
-              disabled={disabled || !entry.readable}
-              title={entry.readable ? undefined : UNREADABLE}
-              aria-current={entry.is_cursor ? "true" : undefined}
-              onClick={() => onRestore(entry.seq)}
-            >
-              <span>
-                {entry.is_cursor ? "● " : ""}
-                {label}
-              </span>
-              <span className="text-xs text-rf-muted">{formatWhen(entry.created_at)}</span>
-            </button>
-          </li>
-        ))}
-      </ol>
+    <section aria-label="History">
+      <details className="group border-b border-rf-line">
+        <summary className={SUMMARY}>History</summary>
+        {rows !== null && rows.length === 0 && <p className="px-2.5 pb-2 text-rf-muted">No edits yet.</p>}
+        <ol className="flex flex-col px-1.5 pb-2">
+          {rows?.map(({ entry, label }) => (
+            <li key={entry.seq}>
+              <button
+                type="button"
+                className="flex min-h-7 w-full items-center gap-2 rounded-md px-2 text-left hover:bg-rf-line disabled:opacity-50"
+                disabled={disabled || !entry.readable}
+                title={entry.readable ? undefined : UNREADABLE}
+                aria-current={entry.is_cursor ? "true" : undefined}
+                onClick={() => onRestore(entry.seq)}
+              >
+                <span className="min-w-0 flex-1 truncate">
+                  {entry.is_cursor ? "● " : ""}
+                  {label}
+                </span>
+                <span className="shrink-0 text-xs text-rf-muted">{formatWhen(entry.created_at)}</span>
+              </button>
+            </li>
+          ))}
+        </ol>
+      </details>
     </section>
   );
 }

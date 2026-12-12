@@ -41,7 +41,7 @@ export function syncTheme(theme: Theme) {
 function Section({ title, error, children }: { title: string; error?: string; children: ReactNode }) {
   return (
     <section className="border-t border-rf-line py-3">
-      <h2 className="font-bold">{title}</h2>
+      <h2 className="mb-1.5 text-xs font-semibold text-rf-muted">{title}</h2>
       {children}
       <p role="alert" className="text-rf-danger">
         {error ? `⚠ ${error}` : ""}
@@ -102,9 +102,9 @@ export function Settings() {
   const author = authorDraft ?? value("author_name", "Me");
 
   return (
-    <div className="h-full overflow-auto bg-rf-bg p-4 text-rf-text">
+    <div className="h-full overflow-auto bg-rf-bg px-6 py-4 text-rf-text">
       <div className="max-w-140">
-        <h1 className="mb-2 text-lg font-bold">Settings</h1>
+        <h1 className="mb-2 text-base font-semibold">Settings</h1>
         <Section title="Appearance" error={errors.theme}>
           <fieldset>
             <legend className="sr-only">Theme</legend>
@@ -154,7 +154,7 @@ export function Settings() {
           <label className="flex flex-col gap-1">
             Your name on presets you share
             <input
-              className="min-h-6 rounded border border-rf-line bg-rf-bg px-2 py-1 text-rf-text"
+              className="h-7 rounded-md border border-rf-line bg-rf-bg px-2 text-rf-text"
               value={author}
               onChange={(e) => setAuthorDraft(e.target.value)}
               onBlur={() => {

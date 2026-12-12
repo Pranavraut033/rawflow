@@ -13,7 +13,7 @@ name = "rawflow-app"
 path = "src/main.rs"
 
 [build-dependencies]
-tauri-build = "2"
+tauri-build = { version = "2", features = [] }
 
 [dependencies]
 # `clip` (ONNX scene detection, ~30 MB) is on from Phase 3: Auto uses it when the model is installed (STATE entry 68).
@@ -21,6 +21,8 @@ rawflow-core = { path = "../../crates/core", default-features = false, features 
 log = "0.4"
 tauri = { version = "2", features = ["protocol-asset"] }
 tauri-plugin-dialog = "2"
+# Opens a credit link in the browser after the confirm dialog (S09 §3.8; licence in STATE, Phase 5).
+tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ts-rs = { version = "12", features = ["serde-json-impl"] }

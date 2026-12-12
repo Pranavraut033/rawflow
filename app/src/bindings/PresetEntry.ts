@@ -11,6 +11,6 @@ export type PresetEntry = {
  */
 id: string, name: string, version: string, 
 /**
- * The v1 preset schema has no category.
+ * The category's kebab-case id (S06 §3.1).
  */
 category: string, builtin: boolean, has_lut: boolean, state: PresetState, };

@@ -1,6 +1,14 @@
 {
   "identifier": "default",
-  "description": "Main window: Tauri core defaults (no fs, shell or http) and the dialog's open picker only.",
+  "description": "Main window: Tauri core defaults (no fs, shell or http), the dialog's open and save pickers, and opening http(s) links in the browser only.",
   "windows": ["main"],
-  "permissions": ["core:default", "dialog:allow-open"]
+  "permissions": [
+    "core:default",
+    "dialog:allow-open",
+    "dialog:allow-save",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [{ "url": "http://*" }, { "url": "https://*" }]
+    }
+  ]
 }

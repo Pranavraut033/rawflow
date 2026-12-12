@@ -143,16 +143,35 @@ export function Slider({ spec, disabled }: { spec: SliderSpec; disabled: boolean
   };
 
   return (
-    <div className="flex flex-col gap-1">
-      <div className="flex items-center justify-between gap-2">
-        <label htmlFor={uid}>{label}</label>
+    <div className="grid grid-cols-[78px_minmax(0,1fr)_46px] items-center gap-1.5">
+      <label htmlFor={uid} className="truncate text-rf-muted" title={label}>
+        {label}
+      </label>
+      <input
+        id={uid}
+        type="range"
+        min={range[0]}
+        max={range[1]}
+        step={step}
+        value={shown}
+        disabled={disabled}
+        aria-valuetext={text}
+        className="h-6 w-full min-w-0 accent-rf-muted"
+        onChange={(e) => move(snap(Number(e.target.value), range, step))}
+        onPointerUp={finish}
+        onPointerCancel={finish}
+        onLostPointerCapture={finish}
+        onBlur={finish}
+        onDoubleClick={reset}
+        onKeyDown={onKeyDown}
+      />
         <input
           type="text"
           inputMode="decimal"
           aria-label={`${label} value`}
           value={draft ?? text}
           disabled={disabled}
-          className="w-16 rounded border border-rf-line bg-rf-bg px-1 text-right text-rf-text"
+          className="h-6 w-full rounded border border-transparent bg-transparent px-1 text-right text-rf-text tabular-nums hover:border-rf-line focus:border-rf-line focus:bg-rf-bg"
           onFocus={(e) => e.currentTarget.select()}
           onChange={(e) => {
             draftRef.current = e.target.value;
@@ -172,25 +191,6 @@ export function Slider({ spec, disabled }: { spec: SliderSpec; disabled: boolean
           }}
           onBlur={commitTyped}
         />
-      </div>
-      <input
-        id={uid}
-        type="range"
-        min={range[0]}
-        max={range[1]}
-        step={step}
-        value={shown}
-        disabled={disabled}
-        aria-valuetext={text}
-        className="h-6 w-full accent-rf-accent"
-        onChange={(e) => move(snap(Number(e.target.value), range, step))}
-        onPointerUp={finish}
-        onPointerCancel={finish}
-        onLostPointerCapture={finish}
-        onBlur={finish}
-        onDoubleClick={reset}
-        onKeyDown={onKeyDown}
-      />
     </div>
   );
 }

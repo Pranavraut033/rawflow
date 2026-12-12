@@ -32,7 +32,7 @@ export function Switch({ id, label, dflt, disabled }: { id: string; label: strin
         role="switch"
         checked={on}
         disabled={disabled}
-        className="size-5 accent-rf-accent"
+        className="size-4 accent-rf-accent"
         onChange={(e) => change(e.target.checked)}
         onKeyDown={(e) => {
           if (e.key !== "Backspace") return;
@@ -66,7 +66,7 @@ export function WbChoice({ label, disabled }: { label: string; disabled: boolean
       <select
         value={value}
         disabled={disabled}
-        className="rounded border border-rf-line bg-rf-bg px-1 text-rf-text"
+        className="h-6 rounded-md border border-rf-line bg-rf-bg px-1 text-rf-text"
         onChange={(e) => {
           const next = withValue(edit.current.doc, id, e.target.value, "as_shot");
           if (!sameDoc(next, edit.current.doc)) commitFrom(id, next);

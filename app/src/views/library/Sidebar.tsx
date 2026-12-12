@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Left of Library: the folders the person added and the smart lists (S10 §2.7.2).
+import { FolderPlus, Folder as FolderIcon, Layers, ListFilter, RefreshCw, X } from "lucide-react";
 import { useState } from "react";
 import type { Folder } from "../../bindings/Folder";
 import { Dialog } from "../../components/Dialog";
-import { btn, btnPrimary } from "../../components/ui";
+import { IconButton } from "../../components/IconButton";
+import { btn, btnPrimary, groupHead, listRow } from "../../components/ui";
 import { errorText } from "../../ipc/client";
 import { useApp, type Smart } from "../../state/app";
 
@@ -24,42 +26,56 @@ export function Sidebar({ onAdd, onScan }: { onAdd(): void; onScan(folder: numbe
   const remove = (f: Folder) =>
     removeFolder(f.id).then(close, (e) => setFailure(errorText(e))); // E_JOB_BUSY and the rest: the folder stays
   return (
-    <aside aria-label="Folders and lists" className="flex min-h-0 flex-col gap-3 overflow-auto border-r border-rf-line bg-rf-surface p-2">
+    <aside aria-label="Folders and lists" className="flex min-h-0 flex-col gap-2 overflow-auto border-r border-rf-line bg-rf-surface p-1.5">
       <nav aria-label="Folders">
-        <h2 className="mb-1 font-bold">Folders</h2>
-        <ul className="flex flex-col gap-1">
+        <div className="flex items-center justify-between pr-0.5">
+          <h2 className={groupHead}>Folders</h2>
+          <IconButton icon={FolderPlus} label="Add folder…" action="file.add_folder" onClick={onAdd} />
+        </div>
+        <ul className="flex flex-col">
           <li>
-            <button type="button" className={currentFolder === null ? btnPrimary : btn} aria-pressed={currentFolder === null} onClick={() => chooseFolder(null)}>
+            <button type="button" className={listRow} aria-pressed={currentFolder === null} onClick={() => chooseFolder(null)}>
+              <Layers size={14} aria-hidden="true" className="shrink-0" />
               All folders
             </button>
           </li>
           {folders.map((f) => (
-            <li key={f.id} className="flex flex-wrap items-center gap-1">
-              <button type="button" className={currentFolder === f.id ? btnPrimary : btn} aria-pressed={currentFolder === f.id} onClick={() => chooseFolder(f.id)}>
-                {f.path}
-                {f.offline ? " (offline)" : ""}
+            <li key={f.id} className="group flex items-center gap-0.5">
+              <button
+                type="button"
+                className={listRow}
+                aria-pressed={currentFolder === f.id}
+                title={f.path}
+                onClick={() => chooseFolder(f.id)}
+              >
+                {f.offline ? (
+                  <span aria-hidden="true" className="w-3.5 shrink-0 text-center text-rf-warning">
+                    ⚠
+                  </span>
+                ) : (
+                  <FolderIcon size={14} aria-hidden="true" className="shrink-0" />
+                )}
+                <span className="min-w-0 flex-1 truncate">
+                  {f.path}
+                  {f.offline ? " (offline)" : ""}
+                </span>
               </button>
-              {f.offline && <span aria-hidden>⚠</span>}
-              <span title={`${f.photos} photos`}>{f.photos}</span>
-              <button type="button" className={btn} aria-label={`Scan ${f.path}`} onClick={() => onScan(f.id)}>
-                Scan
-              </button>
-              <button type="button" className={btn} aria-label={`Remove ${f.path} from library…`} onClick={() => setRemoving(f)}>
-                <span aria-hidden>✕ </span>Remove from library…
-              </button>
+              <span className="px-1 text-xs text-rf-muted" title={`${f.photos} photos`}>
+                {f.photos}
+              </span>
+              <IconButton icon={RefreshCw} label={`Scan ${f.path}`} onClick={() => onScan(f.id)} />
+              <IconButton icon={X} label={`Remove ${f.path} from library…`} onClick={() => setRemoving(f)} />
             </li>
           ))}
         </ul>
-        <button type="button" className={`${btn} mt-1`} onClick={onAdd}>
-          Add folder…
-        </button>
       </nav>
       <nav aria-label="Smart lists">
-        <h2 className="mb-1 font-bold">Smart lists</h2>
-        <ul className="flex flex-col gap-1">
+        <h2 className={groupHead}>Smart lists</h2>
+        <ul className="flex flex-col">
           {SMART.map(([id, label]) => (
             <li key={id}>
-              <button type="button" className={lib.smart === id ? btnPrimary : btn} aria-pressed={lib.smart === id} onClick={() => setLib({ smart: lib.smart === id ? null : id })}>
+              <button type="button" className={listRow} aria-pressed={lib.smart === id} onClick={() => setLib({ smart: lib.smart === id ? null : id })}>
+                <ListFilter size={14} aria-hidden="true" className="shrink-0" />
                 {label}
               </button>
             </li>

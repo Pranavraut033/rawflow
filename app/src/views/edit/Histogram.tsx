@@ -3,7 +3,7 @@
 import type { Histogram as Bins } from "../../bindings/Histogram";
 
 const W = 256;
-const H = 64;
+const H = 72;
 
 function path(bins: number[], max: number): string {
   return bins.map((v, i) => `${i === 0 ? "M" : "L"}${i},${(H - (v / max) * H).toFixed(1)}`).join(" ");
@@ -17,7 +17,7 @@ export function Histogram({ bins }: { bins: Bins | null }) {
       aria-label={bins ? "Histogram of red, green, blue and luminance" : "Histogram, not drawn yet"}
       viewBox={`0 0 ${W} ${H}`}
       preserveAspectRatio="none"
-      className="h-16 w-full rounded border border-rf-line bg-rf-bg"
+      className="h-[72px] w-full rounded bg-rf-bg"
     >
       {bins && (
         <g fill="none" strokeWidth={1}>

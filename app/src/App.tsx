@@ -5,7 +5,10 @@ import { HelpLine } from "./components/HelpLine";
 import { Progress } from "./components/Progress";
 import { ShortcutOverlay } from "./components/ShortcutOverlay";
 import { Toast } from "./components/Toast";
-import { btn, btnPrimary } from "./components/ui";
+import { ArrowLeft, Layers, CardSim, Settings2, Share } from "lucide-react";
+import { BarSlot } from "./components/BarSlot";
+import { IconButton } from "./components/IconButton";
+import { btn } from "./components/ui";
 import { useApi } from "./ipc/client";
 import { BACK, useAction, useKeyRouter } from "./keys";
 import { LatencyReadout } from "./perf/Readout";
@@ -15,6 +18,7 @@ import { Card } from "./views/Card";
 import { Edit } from "./views/Edit";
 import { Export } from "./views/Export";
 import { Library } from "./views/Library";
+import { Presets } from "./views/Presets";
 import { Settings, syncTheme } from "./views/Settings";
 import { Start } from "./views/Start";
 
@@ -26,6 +30,7 @@ const HELP: Record<ViewName, string> = {
   export: "Esc goes back",
   settings: "Changes apply at once · Esc goes back",
   card: "Esc goes back · ⌘O chooses the card folder · Cull: ← → move, Space tick, P keep, X reject, U clear",
+  presets: "⌘F finds a preset · Esc goes back",
 };
 
 const OFFLINE_HELP = "Reconnect the drive to see changes; its photos are shown as last known.";
@@ -42,8 +47,8 @@ function Shell() {
     if (settings.theme) syncTheme(settings.theme);
   }, [settings.theme]);
   const [overlay, setOverlay] = useState(false);
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
   const reading = Object.values(jobs).find((j) => j.kind === "scan" || j.kind === "hash_pending");
-  const tab = (v: ViewName) => (view === v ? btnPrimary : btn);
   const live = view !== "start"; // no workspace is reachable before Start is done (S10-A2)
   const away = view === "export" || view === "settings";
   // A card job keeps running while another view is open; it shows here with its Cancel (Card has its own).
@@ -55,30 +60,34 @@ function Shell() {
   useAction("view.edit", () => setView("edit"), live);
   useAction("go.export", () => setView("export"), live);
   useAction("go.settings", () => setView("settings"), live);
-  useAction("go.presets", () => showToast(LATER), live);
+  useAction("go.presets", () => setView("presets"), live);
   useAction("go.sync", () => showToast(LATER), live);
   useAction("help.shortcuts", () => setOverlay(true), live);
-  useAction(BACK, back, away || view === "card");
+  useAction(BACK, back, away || view === "card" || view === "presets");
 
   return (
-    <div className="grid h-full grid-rows-[auto_1fr_auto] bg-rf-bg text-rf-text">
-      <header className="flex items-center gap-4 border-b border-rf-line bg-rf-surface px-3 py-1">
-        <b>rawflow</b>
-        {live && (
-          <nav aria-label="Workspace" className="flex gap-2">
-            <button type="button" className={tab("library")} aria-current={view === "library" ? "page" : undefined} onClick={() => setView("library")}>
-              Library
-            </button>
-            <button type="button" className={tab("edit")} aria-current={view === "edit" ? "page" : undefined} onClick={() => setView("edit")}>
-              Edit
-            </button>
-            <button type="button" className={tab("export")} aria-current={view === "export" ? "page" : undefined} onClick={() => setView("export")}>
-              Export / Sync
-            </button>
+    <div className="grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[38px_minmax(0,1fr)_22px] bg-rf-bg text-rf-text select-none">
+      <header className="flex min-w-0 items-center gap-1.5 border-b border-rf-line bg-rf-surface px-2.5">
+        {live ? (
+          <nav aria-label="Workspace" className="flex rounded-md bg-rf-bg p-0.5">
+            {(["library", "edit"] as const).map((v) => (
+              <button
+                key={v}
+                type="button"
+                className={`rounded px-3 py-1 ${view === v ? "bg-rf-surface text-rf-text ring-1 ring-rf-line" : "text-rf-muted hover:text-rf-text"}`}
+                aria-current={view === v ? "page" : undefined}
+                onClick={() => setView(v)}
+              >
+                {v === "library" ? "Library" : "Edit"}
+              </button>
+            ))}
           </nav>
+        ) : (
+          <b className="px-1">rawflow</b>
         )}
-        {view === "edit" && <span>{items.length} photos</span>}
-        <div className="ml-auto flex items-center gap-3">
+        <span className="mx-1 h-[18px] w-px bg-rf-line" aria-hidden="true" />
+        <div ref={setSlot} className="flex min-w-0 items-center gap-1" />
+        <div className="ml-auto flex min-w-0 items-center gap-1.5">
           {reading && (
             <Progress
               label="Reading folder…"
@@ -93,36 +102,49 @@ function Shell() {
               onCancel={() => commands.jobCancel({ job: cardJob.job }).catch(() => {})}
             />
           )}
-          {live && view !== "card" && (
-            <button type="button" className={btn} onClick={() => setView("card")}>
-              Import from card…
-            </button>
+          {live && <span className="mx-1 h-[18px] w-px bg-rf-line" aria-hidden="true" />}
+          {live && view !== "card" && <IconButton icon={CardSim} label="Import from card…" action="go.card" onClick={() => setView("card")} />}
+          {live && view !== "presets" && <IconButton icon={Layers} label="Presets" action="go.presets" onClick={() => setView("presets")} />}
+          {live && (
+            <IconButton
+              icon={Share}
+              label="Export / Sync"
+              aria-current={view === "export" ? "page" : undefined}
+              className={view === "export" ? "bg-rf-surface text-rf-text ring-1 ring-rf-line" : ""}
+              onClick={() => setView("export")}
+            />
           )}
-          {view === "edit" && <ExportControl item={selected} />}
+          {live && !away && <IconButton icon={Settings2} label="Settings" action="go.settings" onClick={() => setView("settings")} />}
           {away && (
             <button type="button" className={btn} onClick={back}>
+              <ArrowLeft size={14} aria-hidden="true" />
               Back
             </button>
           )}
-          {live && !away && (
-            <button type="button" className={btn} onClick={() => setView("settings")}>
-              Settings
-            </button>
-          )}
+          {view === "edit" && <ExportControl item={selected} />}
         </div>
       </header>
       <main className="min-h-0">
+        <BarSlot.Provider value={slot}>
         {view === "start" && <Start onReady={() => void openLibrary()} />}
         {view === "library" && <Library />}
         {view === "edit" && <Edit />}
         {view === "export" && <Export />}
         {view === "settings" && <Settings />}
         {view === "card" && <Card />}
+        {view === "presets" && <Presets />}
+        </BarSlot.Provider>
       </main>
-      <footer className="flex flex-wrap gap-x-4 border-t border-rf-line bg-rf-surface px-3 py-1 text-sm">
+      <footer className="flex min-w-0 items-center gap-x-4 overflow-hidden whitespace-nowrap border-t border-rf-line bg-rf-surface px-2.5 text-xs">
         <HelpLine fallback={view === "library" && offline ? OFFLINE_HELP : HELP[view]} />
-        <span role="status">{notice && !notice.alert ? notice.text : ""}</span>
-        <span role="alert">{notice?.alert ? `⚠ ${notice.text}` : ""}</span>
+        <span role="status" className="text-rf-muted">{notice && !notice.alert ? notice.text : ""}</span>
+        <span role="alert" className="text-rf-danger">{notice?.alert ? `⚠ ${notice.text}` : ""}</span>
+        {view === "edit" && (
+          <span className="ml-auto shrink-0 text-rf-muted">
+            {selected ? `${selected.name} · ` : ""}
+            {items.length} photo{items.length === 1 ? "" : "s"}
+          </span>
+        )}
         <LatencyReadout />
       </footer>
       {toast && <Toast text={toast.text} action={toast.action} onClose={() => showToast(null)} />}

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // One control in the panel: its editor, the learning-mode hover text, the "?" popover and the context menu.
+import { CircleHelp } from "lucide-react";
 import { useState } from "react";
 import { btn } from "../../../components/ui";
 import type { Control } from "../../../controls";
@@ -44,21 +45,21 @@ function Body({ c, off, tab, onTab }: { c: Control; off: boolean; tab: HslTab; o
     case "curve":
       return (
         <>
-          <h4 className="font-medium">{c.label}</h4>
+          <h4 className="text-rf-muted">{c.label}</h4>
           <Curve disabled={off} />
         </>
       );
     case "hsl":
       return (
         <>
-          <h4 className="font-medium">{c.label}</h4>
+          <h4 className="text-rf-muted">{c.label}</h4>
           <Hsl tab={tab} onTab={onTab} disabled={off} />
         </>
       );
     case "split_tone":
       return (
         <>
-          <h4 className="font-medium">{c.label}</h4>
+          <h4 className="text-rf-muted">{c.label}</h4>
           <SplitTone disabled={off} />
         </>
       );
@@ -99,7 +100,7 @@ export function Row({ control: c, front, learning, onPin, onUnpin }: Props) {
   return (
     <div
       data-control={c.id}
-      className="flex flex-col gap-1"
+      className="flex flex-col gap-1 px-2.5"
       onMouseEnter={hover}
       onMouseLeave={leave}
       onFocus={hover}
@@ -109,19 +110,20 @@ export function Row({ control: c, front, learning, onPin, onUnpin }: Props) {
         setMenu(true);
       }}
     >
-      <div className="flex items-start gap-1">
+      <div className="flex items-center gap-0.5">
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <Body c={c} off={off} tab={tab} onTab={setTab} />
         </div>
         {learning && c.kind !== "auto" && (
           <button
             type="button"
-            className={btn}
+            className="grid size-6 shrink-0 place-items-center self-start rounded-md text-rf-muted hover:bg-rf-line hover:text-rf-text aria-expanded:text-rf-info"
             aria-label={`Explain ${c.label}`}
+            title={`Explain ${c.label}`}
             aria-expanded={open}
             onClick={() => setOpen((v) => !v)}
           >
-            ?
+            <CircleHelp size={13} aria-hidden="true" />
           </button>
         )}
       </div>
@@ -129,7 +131,7 @@ export function Row({ control: c, front, learning, onPin, onUnpin }: Props) {
         <div
           role="menu"
           aria-label={`${c.label} menu`}
-          className="flex gap-1"
+          className="flex gap-1 pb-1"
           onKeyDown={(e) => {
             if (e.key !== "Escape") return;
             e.preventDefault();
@@ -139,14 +141,14 @@ export function Row({ control: c, front, learning, onPin, onUnpin }: Props) {
           onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && setMenu(false)}
         >
           {resettable && (
-            <button type="button" role="menuitem" className={btn} disabled={off} autoFocus onClick={reset}>
+            <button type="button" role="menuitem" className={`${btn} min-h-6 text-xs`} disabled={off} autoFocus onClick={reset}>
               Reset
             </button>
           )}
           <button
             type="button"
             role="menuitem"
-            className={btn}
+            className={`${btn} min-h-6 text-xs`}
             autoFocus={!resettable}
             onClick={() => {
               setMenu(false);

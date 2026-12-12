@@ -93,7 +93,7 @@ export function Start({ onReady }: { onReady: () => void }) {
   const text = `${done} of ${total}`;
   return (
     <div className="flex h-full items-center justify-center bg-rf-bg text-rf-text">
-      <div className="flex h-60 w-120 flex-col gap-3 rounded border border-rf-line bg-rf-surface p-4">
+      <div className="flex min-h-48 w-96 flex-col gap-2.5 rounded-lg border border-rf-line bg-rf-surface p-4 shadow-lg">
         {phase.at === "working" && (
           <>
             <b>Bringing in your edits from rawflow 1…</b>
@@ -104,7 +104,7 @@ export function Start({ onReady }: { onReady: () => void }) {
               aria-valuemax={total}
               aria-valuenow={done}
               aria-valuetext={text}
-              className="h-2 w-full bg-rf-line"
+              className="h-1 w-full overflow-hidden rounded-sm bg-rf-line"
             >
               <div className="h-full bg-rf-accent" style={{ width: `${total > 0 ? Math.round((done / total) * 100) : 0}%` }} />
             </div>

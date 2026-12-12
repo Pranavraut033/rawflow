@@ -80,9 +80,9 @@ export function Dialog({
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className="flex max-h-[80vh] min-w-80 max-w-xl flex-col gap-3 overflow-auto rounded border border-rf-line bg-rf-surface p-4 text-rf-text"
+        className="flex max-h-[80vh] min-w-80 max-w-xl flex-col gap-2.5 overflow-auto rounded-lg border border-rf-line bg-rf-surface p-4 text-rf-text shadow-lg"
       >
-        <h2 id={titleId} className="font-bold">
+        <h2 id={titleId} className="text-sm font-semibold">
           {title}
         </h2>
         {children}

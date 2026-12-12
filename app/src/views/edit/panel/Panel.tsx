@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The Edit view's right panel (S10 §2.2, §2.4; S12 §2.1): controls by group, an adaptive front list, "More",
 // the Panel menu, notices with Undo, learning-mode help, "?" and tips.
+import { ChevronRight, SlidersHorizontal, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { btn } from "../../../components/ui";
+import { IconButton } from "../../../components/IconButton";
+import { btn, SUMMARY } from "../../../components/ui";
 import { CONTROLS, GROUP_IDS, type GroupId } from "../../../controls";
 import { useApi } from "../../../ipc/client";
 import { useApp } from "../../../state/app";
@@ -29,6 +31,10 @@ const GROUP_LABEL: Record<GroupId, string> = {
 };
 
 const byId = (id: string) => CONTROLS.find((c) => c.id === id);
+
+const small = `${btn} min-h-6 px-2 text-xs`;
+/** Groups open at start: the two the mockup shows unfolded. */
+const OPEN: GroupId[] = ["light", "colour"];
 
 export function Panel() {
   const app = useApp();
@@ -137,16 +143,14 @@ export function Panel() {
       <span className="flex flex-wrap items-center gap-2">
         <span>{text(tip.id)?.text}</span>
         {tipHidden && (
-          <button type="button" className={btn} onClick={() => openMore(tipTarget.group, true)}>
+          <button type="button" className={small} onClick={() => openMore(tipTarget.group, true)}>
             {text("tip.show_it")?.text}
           </button>
         )}
-        <button type="button" className={btn} onClick={() => dismissTip(true)}>
+        <button type="button" className="text-rf-info underline" onClick={() => dismissTip(true)}>
           {text("tip.dont_show_again")?.text}
         </button>
-        <button type="button" className={btn} aria-label="Close tip" onClick={() => dismissTip(false)}>
-          ×
-        </button>
+        <IconButton icon={X} label="Close tip" className="ml-auto" onClick={() => dismissTip(false)} />
       </span>
     );
   }, [tip, tipTarget, tipHidden, openMore, dismissTip]);
@@ -155,40 +159,40 @@ export function Panel() {
     return () => help.tip(null);
   }, [help, tipNode]);
 
-  if (layout === null) return <aside aria-label="Adjustments" className="flex flex-col gap-3 p-3" />;
+  if (layout === null) return <aside aria-label="Adjustments" className="flex flex-col" />;
 
   const customise = CONTROLS.filter((c) => c.group !== null);
   return (
-    <aside aria-label="Adjustments" className="flex flex-col gap-3 overflow-auto p-3">
-      <div className="flex items-center justify-between">
-        <b>Adjustments</b>
-        <button type="button" className={btn} aria-expanded={menuOpen} onClick={() => setMenuOpen((v) => !v)}>
-          Panel menu
-        </button>
+    <aside aria-label="Adjustments" className="relative flex flex-col">
+      <div className="flex items-center justify-between border-b border-rf-line py-1 pr-1.5 pl-2.5">
+        <b className="text-xs font-semibold text-rf-muted">Adjustments</b>
+        <IconButton icon={SlidersHorizontal} label="Panel menu" aria-expanded={menuOpen} onClick={() => setMenuOpen((v) => !v)} />
       </div>
       {menuOpen && (
-        <div className="flex flex-col gap-2 rounded border border-rf-line p-2">
+        <div className="flex flex-col gap-1.5 border-b border-rf-line bg-rf-bg p-2.5">
           <label className="flex items-center justify-between gap-2">
             <span>Learning mode</span>
             <input
               type="checkbox"
               role="switch"
               checked={learning}
-              className="size-5 accent-rf-accent"
+              className="size-4 accent-rf-accent"
               onChange={() => {
                 void app.setSetting("learning_mode", !learning).then((err) => err && deps.fail(err));
               }}
             />
           </label>
-          <button type="button" className={btn} onClick={() => void bulk("show")}>
-            Show everything
-          </button>
-          <button type="button" className={btn} onClick={() => void bulk("reset")}>
-            Reset layout
-          </button>
+          <div className="flex gap-1.5">
+            <button type="button" className={small} onClick={() => void bulk("show")}>
+              Show everything
+            </button>
+            <button type="button" className={small} onClick={() => void bulk("reset")}>
+              Reset layout
+            </button>
+          </div>
           <details>
             <summary className="cursor-default">Customise</summary>
-            <ul className="flex flex-col gap-1">
+            <ul className="flex max-h-60 flex-col gap-0.5 overflow-auto pt-1">
               {customise.map((c) => {
                 const on = c.group !== null && frontIds(c.group, layout).includes(c.id);
                 return (
@@ -197,7 +201,7 @@ export function Panel() {
                       <input
                         type="checkbox"
                         checked={on}
-                        className="size-4 accent-rf-accent"
+                        className="size-3.5 accent-rf-accent"
                         onChange={() => change((l) => (on ? unpin(l, c.id) : pin(l, c.id)))}
                       />
                       <span>{c.label}</span>
@@ -210,36 +214,48 @@ export function Panel() {
         </div>
       )}
       {notice && (
-        <div role="status" className="flex flex-wrap items-center gap-2 rounded border border-rf-line bg-rf-bg p-2">
+        <div role="status" className="flex flex-wrap items-center gap-1.5 border-b border-rf-line bg-rf-bg px-2.5 py-2 text-xs">
           <span>{notice.text}</span>
-          <button type="button" className={btn} onClick={() => void undo()}>
+          <button type="button" className={small} onClick={() => void undo()}>
             Undo
           </button>
-          <button type="button" className={btn} onClick={() => setNotice(null)}>
+          <button type="button" className={small} onClick={() => setNotice(null)}>
             Close
           </button>
         </div>
       )}
-      {edit.disabled !== null && <p className="text-rf-muted">{edit.disabled}</p>}
+      {edit.disabled !== null && <p className="px-2.5 py-2 text-rf-muted">{edit.disabled}</p>}
       {GROUP_IDS.map((g) => {
         const front = frontIds(g, layout);
         const rest = moreIds(g, layout);
         const open = more[g] === true;
         return (
-          <section key={g} aria-label={GROUP_LABEL[g]} className="flex flex-col gap-2">
-            <h3 className="font-medium">{GROUP_LABEL[g]}</h3>
-            {front.map((id) => {
-              const c = byId(id);
-              return c && <Row key={id} control={c} front learning={learning} onPin={() => change((l) => pin(l, id))} onUnpin={() => change((l) => unpin(l, id))} />;
-            })}
-            <button type="button" className={`${btn} self-start`} aria-expanded={open} onClick={() => openMore(g, !open)}>
-              More
-            </button>
-            {open &&
-              rest.map((id) => {
-                const c = byId(id);
-                return c && <Row key={id} control={c} front={false} learning={learning} onPin={() => change((l) => pin(l, id))} onUnpin={() => change((l) => unpin(l, id))} />;
-              })}
+          <section key={g} aria-label={GROUP_LABEL[g]}>
+            <details open={OPEN.includes(g)} className="group border-b border-rf-line">
+              <summary className={SUMMARY}>
+                <ChevronRight size={12} aria-hidden="true" className="text-rf-muted transition-transform group-open:rotate-90" />
+                <h3 className="font-semibold">{GROUP_LABEL[g]}</h3>
+              </summary>
+              <div className="flex flex-col gap-0.5 pb-2">
+                {front.map((id) => {
+                  const c = byId(id);
+                  return c && <Row key={id} control={c} front learning={learning} onPin={() => change((l) => pin(l, id))} onUnpin={() => change((l) => unpin(l, id))} />;
+                })}
+                <button
+                  type="button"
+                  className="mx-2.5 my-0.5 min-h-6 self-start text-xs text-rf-info hover:underline"
+                  aria-expanded={open}
+                  onClick={() => openMore(g, !open)}
+                >
+                  More
+                </button>
+                {open &&
+                  rest.map((id) => {
+                    const c = byId(id);
+                    return c && <Row key={id} control={c} front={false} learning={learning} onPin={() => change((l) => pin(l, id))} onUnpin={() => change((l) => unpin(l, id))} />;
+                  })}
+              </div>
+            </details>
           </section>
         );
       })}

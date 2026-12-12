@@ -3,6 +3,7 @@
 
 use rawflow_core::edit::EditError;
 use rawflow_core::export::ExportError;
+use rawflow_core::preset::PresetError;
 use rawflow_core::preview::PreviewError;
 use rawflow_core::render::RenderError;
 use rawflow_core::workflow::AutoError;
@@ -134,6 +135,12 @@ impl IpcError {
 
 impl From<EditError> for IpcError {
     fn from(e: EditError) -> Self {
+        Self::core(e.code(), e.to_string(), e.detail())
+    }
+}
+
+impl From<PresetError> for IpcError {
+    fn from(e: PresetError) -> Self {
         Self::core(e.code(), e.to_string(), e.detail())
     }
 }

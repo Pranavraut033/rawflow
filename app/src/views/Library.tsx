@@ -114,7 +114,7 @@ export function Library() {
     );
 
   return (
-    <div className="grid h-full grid-cols-[220px_minmax(0,1fr)_280px]">
+    <div className="grid h-full grid-cols-[220px_minmax(0,1fr)_260px] grid-rows-[minmax(0,1fr)]">
       <Sidebar onAdd={() => void addFolder()} onScan={scan} />
       <section aria-label="Photo grid" className="flex min-h-0 flex-col">
         <FilterBar size={size} onSize={setSize} />

@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The Edit view (S10 §2.7.3): presets and history on the left, tools, the photo with its action bar, the right
-// column, the filmstrip. `Workspace` is one photo (it restarts on a photo switch); the filmstrip and the
+// The Edit view (S10 §2.7.3): the tool rail, the photo with its floating action bar and the presets drawer, the
+// right column (histogram, look, fold-away groups, history), the filmstrip. `Workspace` is one photo (it restarts on a photo switch); the filmstrip and the
 // selection live above it.
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import type { BatchReport } from "../bindings/BatchReport";
 import type { Group } from "../bindings/Group";
 import type { Item } from "../bindings/Item";
 import type { ItemKey } from "../bindings/ItemKey";
+import type { PresetEntry } from "../bindings/PresetEntry";
 import { Dialog } from "../components/Dialog";
 import { btn } from "../components/ui";
 import { errorText, useApi } from "../ipc/client";
@@ -18,10 +19,11 @@ import { ActionBar, type BatchNote } from "./edit/ActionBar";
 import { Canvas } from "./edit/Canvas";
 import { EditContext } from "./edit/context";
 import { Filmstrip } from "./edit/Filmstrip";
+import { History } from "./edit/History";
 import { Info } from "./edit/Info";
 import { DEFAULT_GROUPS, PastePicker } from "./edit/PastePicker";
 import { Panel } from "./edit/panel/Panel";
-import { PresetsPanel } from "./edit/PresetsPanel";
+import { activePreset, PresetsPanel } from "./edit/PresetsPanel";
 import { useEditSession, type Flush } from "./edit/session";
 import { ToolStrip } from "./edit/ToolStrip";
 import { TopBar } from "./edit/TopBar";
@@ -33,6 +35,8 @@ const REASON: Record<string, string> = {
   E_FILE_UNREADABLE: "the file cannot be read",
 };
 
+const NONE: PresetEntry[] = [];
+
 const photos = (n: number) => `${n} photo${n === 1 ? "" : "s"}`;
 
 function Workspace({
@@ -41,6 +45,8 @@ function Workspace({
   selected,
   batch,
   setBatch,
+  drawer,
+  setDrawer,
 }: {
   item: Item | null;
   flush: Flush;
@@ -48,6 +54,9 @@ function Workspace({
   selected: Item[];
   batch: BatchNote | null;
   setBatch(b: BatchNote | null): void;
+  /** The presets drawer is open (kept across photos). */
+  drawer: boolean;
+  setDrawer(open: boolean): void;
 }) {
   const { commands } = useApi();
   const { items, watch, setSetting } = useApp();
@@ -58,6 +67,14 @@ function Workspace({
   const groups: Group[] = s.pasteGroups ?? DEFAULT_GROUPS;
   const edit = s.api.disabled === null;
   const here = item !== null;
+  const [presets, setPresets] = useState<PresetEntry[] | null>(null);
+  const loadPresets = useCallback(() => {
+    commands
+      .presetList()
+      .then(setPresets)
+      .catch(() => setPresets([]));
+  }, [commands]);
+  useEffect(() => loadPresets(), [loadPresets]);
 
   const nameOf = (k: ItemKey) =>
     items.find((i) => ("Hash" in k ? "Hash" in i.key && i.key.Hash === k.Hash : i.path === k.Pending))?.name ?? ("Hash" in k ? k.Hash : k.Pending);
@@ -150,14 +167,14 @@ function Workspace({
   return (
     <EditContext.Provider value={s.api}>
       <TopBar s={s} />
-      <div className="grid min-h-0 grid-cols-[220px_auto_minmax(0,1fr)_300px]">
-        <PresetsPanel s={s} />
-        <ToolStrip s={s} />
-        <section aria-label="Photo and actions" className="flex min-h-0 min-w-0 flex-col">
+      <div className="grid min-h-0 grid-cols-[44px_minmax(0,1fr)_272px] grid-rows-[minmax(0,1fr)]">
+        <ToolStrip s={s} drawer={drawer} onDrawer={() => setDrawer(!drawer)} />
+        <section aria-label="Photo and actions" className="relative flex min-h-0 min-w-0 flex-col">
+          <PresetsPanel s={s} presets={presets} load={loadPresets} open={drawer} onOpen={setDrawer} />
           {item ? (
             <Canvas item={item} s={s} />
           ) : (
-            <p className="flex-1 bg-rf-photo-surround p-4">Choose a photo in the filmstrip, or press G for the grid.</p>
+            <p className="flex-1 bg-rf-photo-surround p-4 text-rf-text">Choose a photo in the filmstrip, or press G for the grid.</p>
           )}
           <ActionBar
             s={s}
@@ -169,9 +186,10 @@ function Workspace({
             onDetails={() => setDetails(true)}
           />
         </section>
-        <aside aria-label="Edit controls" className="flex min-h-0 flex-col gap-3 overflow-auto border-l border-rf-line bg-rf-surface p-3">
-          <Info s={s} />
+        <aside aria-label="Edit controls" className="flex min-h-0 flex-col overflow-auto border-l border-rf-line bg-rf-surface">
+          <Info s={s} look={activePreset(presets, s.api.doc.preset)?.name} onLook={() => setDrawer(true)} />
           <Panel />
+          <History hash={s.api.hash} rev={s.rev} presets={presets ?? NONE} disabled={s.api.disabled !== null} onRestore={s.restore} />
         </aside>
       </div>
       {picker && (
@@ -221,6 +239,7 @@ export function Edit() {
   const ids = items.map(itemId);
   const cur = ids.indexOf(selectedId ?? "");
   const [batch, setBatch] = useState<BatchNote | null>(null);
+  const [drawer, setDrawer] = useState(false);
 
   // Entering Edit: focus the current photo in the filmstrip (a11y: focus must not fall to the page).
   useEffect(() => {
@@ -259,8 +278,19 @@ export function Edit() {
   const chosen = items.filter((i) => all.has(itemId(i)));
 
   return (
-    <div className="grid h-full grid-rows-[auto_minmax(0,1fr)_auto]">
-      <Workspace key={selected ? itemId(selected) : "none"} item={selected} flush={flush} selected={chosen} batch={batch} setBatch={setBatch} />
+    <div className="flex h-full flex-col">
+      <div className="flex min-h-0 flex-1 flex-col [&>.grid]:flex-1">
+        <Workspace
+          key={selected ? itemId(selected) : "none"}
+          item={selected}
+          flush={flush}
+          selected={chosen}
+          batch={batch}
+          setBatch={setBatch}
+          drawer={drawer}
+          setDrawer={setDrawer}
+        />
+      </div>
       <Filmstrip ref={strip} items={items} activeId={selectedId} selected={all} onPick={pick} />
     </div>
   );

@@ -51,7 +51,7 @@ function Tile({ item, pos, total, x, y, size, thumbH, rowH, tabStop, selected, w
       onFocus={onFocus}
       onMouseDown={onMouseDown}
       style={{ position: "absolute", left: x, top: y, width: size, height: rowH }}
-      className={`flex flex-col overflow-hidden border bg-rf-surface ${selected ? "border-rf-text outline-2 outline-rf-accent" : "border-rf-line"}`}
+      className={`flex flex-col overflow-hidden rounded-sm bg-rf-surface ${selected ? "outline-2 outline-offset-1 outline-rf-info" : ""}`}
     >
       <div style={{ height: thumbH }} className="relative flex items-center justify-center bg-rf-photo-surround">
         {src && <img src={src} alt="" className="max-h-full max-w-full" />}
@@ -62,8 +62,8 @@ function Tile({ item, pos, total, x, y, size, thumbH, rowH, tabStop, selected, w
           </span>
         )}
       </div>
-      <div className="flex flex-wrap items-center gap-1 p-1">
-        <span className="max-w-full truncate text-sm">{item.name}</span>
+      <div className="flex flex-wrap items-center gap-1 px-1 py-0.5">
+        <span className="max-w-full truncate text-xs text-rf-muted">{item.name}</span>
         {states.map((s) => (
           <span key={s} className={chip}>
             {s}

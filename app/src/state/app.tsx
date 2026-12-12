@@ -18,7 +18,7 @@ import { itemId } from "./doc";
 import { abortable, JobWatch } from "./jobs";
 import { keyStr, rangeKeys, settleKeys, swapKey, toggleKey } from "./selection";
 
-export type ViewName = "start" | "library" | "edit" | "export" | "settings" | "card";
+export type ViewName = "start" | "library" | "edit" | "export" | "settings" | "card" | "presets";
 
 /** The synced settings (S09 §3.7) by key, each with its typed value. Absent until the settings are read. */
 export type Settings = Partial<{ [S in Setting as S["key"]]: S["value"] }>;
@@ -132,7 +132,7 @@ interface AppState {
   loadFailed: boolean;
   view: ViewName;
   setView(v: ViewName): void;
-  /** Esc: from Export, Settings or Card back to the workspace they were opened from. */
+  /** Esc: from Export, Settings, Card or Presets back to the workspace they were opened from. */
   back(): void;
   /** Synced settings; `panel_layout` is the start-up copy (S10-A31). Empty until Library opens. */
   settings: Settings;
@@ -259,7 +259,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setViewState(v);
   }, []);
   const back = useCallback(() => {
-    if (viewRef.current === "export" || viewRef.current === "settings" || viewRef.current === "card") setView(origin.current);
+    if (viewRef.current === "export" || viewRef.current === "settings" || viewRef.current === "card" || viewRef.current === "presets") {
+      setView(origin.current);
+    }
   }, [setView]);
 
   const refresh = useCallback((): Promise<void> => {
