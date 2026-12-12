@@ -14,6 +14,7 @@ import { acceptFrame, noFrames, parseFrame, type FrameOrder } from "../../ipc/fr
 import { latency } from "../../perf/latency";
 import { useApp } from "../../state/app";
 import { EMPTY_DOC, readGeometry, withBasic, withGeometry } from "../../state/doc";
+import { MAX_ZOOM, outSize, panBy, zoomAt, type ViewPos } from "./viewMath";
 import { useHelp } from "../../state/help";
 import type { EditApi } from "./context";
 
@@ -34,16 +35,17 @@ export interface ViewState {
   split: boolean;
   cropping: boolean;
   picking: boolean;
+  /** The Level flyout is open: an alignment grid is drawn over the photo. */
+  levelling: boolean;
 }
 
-const VIEW0: ViewState = { zoom: "fit", center: [0.5, 0.5], clipH: false, clipS: false, hold: false, split: false, cropping: false, picking: false };
+const VIEW0: ViewState = { zoom: "fit", center: [0.5, 0.5], clipH: false, clipS: false, hold: false, split: false, cropping: false, picking: false, levelling: false };
 
 /** S03 §2 item 16: the full-quality frame follows 150 ms after the last drag change. */
 export const SETTLE_MS = 150;
 /** S10 §2.7.3: the spinner on the photo after 200 ms. */
 export const SPINNER_MS = 200;
 const PAN_STEP = 0.1;
-const MAX_ZOOM = 8;
 
 /** S03-A5: the slower-preview notice shows once per app start, however it arrives. */
 export const slowNotice = { shown: false };
@@ -65,6 +67,10 @@ interface Live {
   beforeOrder: FrameOrder;
   /** Slider input time by request id, for the latency readout. */
   starts: Map<number, number>;
+  /** The straighten angle each main request was rendered at, to know the angle of the frame on screen. */
+  angles: Map<number, number>;
+  /** The view each main request was rendered for (Canvas shows the difference by CSS until it arrives). */
+  views: Map<number, ViewPos>;
   histId: number;
   chain: Promise<unknown>;
   /** Writes queued or running. */
@@ -101,6 +107,8 @@ export function useEditSession(item: Item | null, flush: Flush) {
     order: noFrames,
     beforeOrder: noFrames,
     starts: new Map(),
+    angles: new Map(),
+    views: new Map(),
     histId: 0,
     chain: Promise.resolve(),
     queued: 0,
@@ -122,11 +130,16 @@ export function useEditSession(item: Item | null, flush: Flush) {
   const banner = renderError ?? loadError;
   const [histogram, setHistogram] = useState<Histogram | null>(null);
   const [drawn, setDrawn] = useState(false);
+  /** Straighten angle of the main frame on screen (Canvas turns it by the difference while a drag waits for renders). */
+  const [drawnAngle, setDrawnAngle] = useState(0);
+  const [drawnView, setDrawnView] = useState<ViewPos>({ zoom: "fit", center: [0.5, 0.5] });
   const [spinner, setSpinner] = useState(false);
   const [parts, setParts] = useState<Array<[string, string[]]>>([]);
   const [rev, setRev] = useState(0);
   const [offline, setOffline] = useState(itemOffline);
   const [meta, setMeta] = useState<Meta | null>(null);
+  const metaRef = useRef<Meta | null>(null);
+  metaRef.current = meta;
   const [view, setViewState] = useState<ViewState>(VIEW0);
   const [divider, setDivider] = useState(0.5);
 
@@ -193,12 +206,31 @@ export function useEditSession(item: Item | null, flush: Flush) {
       if (!cv || !ctx) return;
       if (lane === "main") l.order = next;
       else l.beforeOrder = next;
-      // Assigning width or height clears the canvas and reallocates it: only when the size changed.
-      if (cv.width !== f.width) cv.width = f.width;
-      if (cv.height !== f.height) cv.height = f.height;
-      ctx.putImageData(new ImageData(f.rgba, f.width, f.height), 0, 0);
+      // A hover frame (long edge 320) is scaled into the canvas at its current size, so the photo keeps its size
+      // and place while presets are tried; only when the shapes differ (a zoomed view) does the canvas resize.
+      const img = new ImageData(f.rgba, f.width, f.height);
+      const same = cv.width > 0 && cv.height > 0 && Math.abs(cv.width / cv.height - f.width / f.height) < 0.02;
+      if (f.kind === "hover" && same && (cv.width !== f.width || cv.height !== f.height)) {
+        const tmp = document.createElement("canvas");
+        tmp.width = f.width;
+        tmp.height = f.height;
+        tmp.getContext("2d")?.putImageData(img, 0, 0);
+        ctx.drawImage(tmp, 0, 0, cv.width, cv.height);
+      } else {
+        // Assigning width or height clears the canvas and reallocates it: only when the size changed.
+        if (cv.width !== f.width) cv.width = f.width;
+        if (cv.height !== f.height) cv.height = f.height;
+        ctx.putImageData(img, 0, 0);
+      }
       if (lane !== "main") return;
       setDrawn(true);
+      if (f.kind === "main") {
+        setDrawnAngle(l.angles.get(id) ?? 0);
+        const dv = l.views.get(id);
+        if (dv) setDrawnView(dv);
+        for (const k of l.angles.keys()) if (k <= id) l.angles.delete(k);
+        for (const k of l.views.keys()) if (k <= id) l.views.delete(k);
+      }
       setBanner(null);
       const t0 = l.starts.get(id);
       // Older requests will never be drawn now: forget their start times.
@@ -241,6 +273,8 @@ export function useEditSession(item: Item | null, flush: Flush) {
       if (l.session === null) return Promise.resolve();
       const id = ++l.nextId;
       if (t0 !== undefined) l.starts.set(id, t0);
+      l.angles.set(id, readGeometry(d).straighten ?? 0);
+      l.views.set(id, { zoom: l.view.zoom, center: l.view.center });
       // While the crop frame is drawn the whole picture shows under it.
       const json = JSON.stringify(l.view.cropping ? withGeometry(d, { crop: undefined }) : d);
       busy(1);
@@ -662,6 +696,28 @@ export function useEditSession(item: Item | null, flush: Flush) {
   const zoomToggle = useCallback(() => setView((v) => ({ zoom: v.zoom === "fit" ? 1 : "fit", center: [0.5, 0.5] })), [setView]);
   const zoomIn = useCallback(() => setView((v) => ({ zoom: v.zoom === "fit" ? 1 : Math.min(MAX_ZOOM, v.zoom * 2) })), [setView]);
   const zoomOut = useCallback(() => setView((v) => ({ zoom: v.zoom === "fit" || v.zoom <= 0.5 ? "fit" : v.zoom / 2 })), [setView]);
+  /** The output size and the viewport in device pixels, for wheel zoom and drag pan; null before the photo's size is known. */
+  const geo = useCallback(() => {
+    const o = outSize(metaRef.current, readGeometry(live.current.doc));
+    const [vw, vh] = request().view.viewport;
+    return o ? { o, vw, vh } : null;
+  }, [request]);
+  /** ⌘-scroll or pinch: zoom by `factor` about (px, py), device pixels from the viewport centre (Figma). */
+  const zoomAround = useCallback(
+    (factor: number, px: number, py: number) => {
+      const g = geo();
+      if (g) setView((v) => zoomAt(v, g.o, g.vw, g.vh, factor, px, py));
+    },
+    [geo, setView],
+  );
+  /** Scroll or drag: move the view by (dx, dy) device pixels. */
+  const panPx = useCallback(
+    (dx: number, dy: number) => {
+      const g = geo();
+      if (g) setView((v) => panBy(v, g.o, g.vw, g.vh, dx, dy));
+    },
+    [geo, setView],
+  );
   const pan = useCallback(
     (dx: number, dy: number) =>
       setView((v) => {
@@ -706,6 +762,11 @@ export function useEditSession(item: Item | null, flush: Flush) {
     offline,
     meta,
     drawn,
+    drawnAngle,
+    drawnView,
+    geo,
+    zoomAround,
+    panPx,
     spinner,
     view,
     setView,

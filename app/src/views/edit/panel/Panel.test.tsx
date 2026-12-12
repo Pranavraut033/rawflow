@@ -222,6 +222,90 @@ it("composite controls commit and count under their own id", async () => {
   expect(Object.keys(counts(m)).sort()).toEqual(["basic.hsl", "basic.monochrome", "basic.split_tone", "basic.wb_preset", "curve", "geometry.rotate"]);
 });
 
+it("the drawn curve: arrow nudges commit once on blur, Delete removes a point, Reset restores the line", async () => {
+  const m = await mountPanel();
+  more("Light");
+  fireEvent.click(screen.getByRole("button", { name: "Add point" }));
+  const pt = screen.getByRole("slider", { name: "Luma point 2" });
+  fireEvent.focus(pt);
+  expect(screen.getByText("Input 128 · Output 128")).toBeInTheDocument();
+  fireEvent.keyDown(pt, { key: "ArrowUp", shiftKey: true });
+  fireEvent.keyDown(pt, { key: "ArrowUp" });
+  expect(m.fake.commits).toHaveLength(1);
+  fireEvent.blur(pt);
+  expect(m.fake.commits).toHaveLength(2);
+  expect(getField(m.fake.commits[1]?.doc as EditDoc, "curve.luma")).toEqual([
+    [0, 0],
+    [0.5, 0.5431],
+    [1, 1],
+  ]);
+  fireEvent.keyDown(screen.getByRole("slider", { name: "Luma point 2" }), { key: "Delete" });
+  expect(getField(m.fake.commits[2]?.doc as EditDoc, "curve.luma")).toBeUndefined();
+  fireEvent.click(screen.getByRole("tab", { name: "Red" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add point" }));
+  fireEvent.click(screen.getByRole("button", { name: "Reset Red curve" }));
+  expect(getField(m.fake.commits[4]?.doc as EditDoc, "curve.r")).toBeUndefined();
+});
+
+/** The curve graph laid out as 256 px square at the origin, so client px are viewBox units. */
+function curveGraph(name = "Luma curve") {
+  const g = screen.getByRole("group", { name });
+  g.getBoundingClientRect = () => ({ left: 0, top: 0, width: 256, height: 256, right: 256, bottom: 256, x: 0, y: 0, toJSON: () => ({}) });
+  return g;
+}
+
+it("the drawn curve: press on the graph adds a point there, a drag shapes it, release commits once", async () => {
+  const m = await mountPanel();
+  more("Light");
+  const g = curveGraph();
+  fireEvent.pointerDown(g, { button: 0, pointerId: 1, clientX: 64, clientY: 128 });
+  fireEvent.pointerMove(g, { pointerId: 1, clientX: 64, clientY: 96 });
+  fireEvent.pointerMove(g, { pointerId: 1, clientX: 64, clientY: 64 });
+  expect(m.fake.commits).toHaveLength(0);
+  fireEvent.pointerUp(g, { pointerId: 1, clientX: 64, clientY: 64 });
+  expect(m.fake.commits).toHaveLength(1);
+  expect(getField(m.fake.commits[0]?.doc as EditDoc, "curve.luma")).toEqual([
+    [0, 0],
+    [0.25, 0.75],
+    [1, 1],
+  ]);
+  expect(screen.getByRole("slider", { name: "Luma point 2" })).toHaveFocus();
+  expect(screen.getByText("Input 64 · Output 191")).toBeInTheDocument();
+});
+
+it("the drawn curve: two quick presses on an inner point remove it; an end point stays", async () => {
+  const m = await mountPanel();
+  more("Light");
+  fireEvent.click(screen.getByRole("button", { name: "Add point" }));
+  const pt = screen.getByRole("slider", { name: "Luma point 2" });
+  fireEvent.pointerDown(pt, { button: 0, pointerId: 1 });
+  fireEvent.pointerUp(curveGraph(), { pointerId: 1 });
+  fireEvent.pointerDown(pt, { button: 0, pointerId: 1 });
+  fireEvent.pointerUp(curveGraph(), { pointerId: 1 });
+  expect(m.fake.commits).toHaveLength(2);
+  expect(getField(m.fake.commits[1]?.doc as EditDoc, "curve.luma")).toBeUndefined();
+  const end = screen.getByRole("slider", { name: "Luma point 1" });
+  fireEvent.pointerDown(end, { button: 0, pointerId: 1 });
+  fireEvent.pointerDown(end, { button: 0, pointerId: 1 });
+  expect(m.fake.commits).toHaveLength(2);
+});
+
+it("the drawn curve: an arrow nudge commits after the quiet time; Add point stops at 16 points", async () => {
+  const m = await mountPanel();
+  more("Light");
+  fireEvent.click(screen.getByRole("button", { name: "Add point" }));
+  vi.useFakeTimers();
+  fireEvent.keyDown(screen.getByRole("slider", { name: "Luma point 2" }), { key: "ArrowRight" });
+  expect(m.fake.commits).toHaveLength(1);
+  act(() => void vi.advanceTimersByTime(NUDGE_QUIET_MS));
+  expect(m.fake.commits).toHaveLength(2);
+  vi.useRealTimers();
+  const add = screen.getByRole("button", { name: "Add point" });
+  for (let n = 3; n < 16; n++) fireEvent.click(add);
+  expect(screen.getAllByRole("slider", { name: /^Luma point / })).toHaveLength(16);
+  expect(add).toBeDisabled();
+});
+
 // ---- S10 §2.2 and §2.4: the layout ----------------------------------------------------------------------
 
 it("S10-A20 on first run the front controls are the essentials; Detail, Effects and Optics show More only", async () => {

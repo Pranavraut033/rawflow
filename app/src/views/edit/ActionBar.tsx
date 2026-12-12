@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The floating bar over the photo: Auto, Copy, Paste, Apply to N selected, Reset, 1:1, and the result line of the last batch.
+// The floating bar over the photo: Auto, Copy, Paste, Apply to N selected, Reset to original, 1:1, and the result line of the last batch.
 import { ClipboardPaste, Copy, ListRestart, Maximize, Wand2 } from "lucide-react";
 import { IconButton } from "../../components/IconButton";
 import { btn, floating } from "../../components/ui";
@@ -72,13 +72,17 @@ export function ActionBar({
             Auto on {selected} selected
           </button>
         )}
-        <IconButton
-          icon={ListRestart}
-          label="Reset"
-          action="edit.reset_all"
+        {/* Labelled, not icon-only (owner 2026-12-12): the one way back to the untouched photo; undoable with ⌘Z. */}
+        <button
+          type="button"
+          className={small}
+          title="Reset to original (⌥⌘R)"
           disabled={!(s.api.disabled === null || s.status === "unreadable")}
           onClick={s.reset}
-        />
+        >
+          <ListRestart size={14} aria-hidden="true" />
+          Reset to original
+        </button>
         <span className="mx-1 h-[18px] w-px bg-rf-line" aria-hidden="true" />
         <IconButton icon={Maximize} label="1:1" action="view.zoom_toggle" aria-pressed={s.view.zoom !== "fit"} disabled={s.status === "none"} onClick={s.zoomToggle} />
       </div>

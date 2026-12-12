@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The controls that are not a plain slider: switches, the white balance choice, the tone curve, HSL, split toning,
 // and the buttons that hand over to a tool or turn the photo.
-import { useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import type { EditDoc } from "../../../bindings/EditDoc";
 import { runAction } from "../../../keys";
-import { btn } from "../../../components/ui";
+import { btn, chipBtn } from "../../../components/ui";
 import { useEdit } from "../context";
 import { useCommitFrom, useLatestEdit } from "./common";
 import { getField, HUES, resetField, sameDoc, setField } from "./fields";
-import { Slider, type SliderSpec } from "./Slider";
+import { IDENTITY, insertPoint, MAX_POINTS, movePoint, sampleCurve, type Point } from "./curveMath";
+import { NUDGE_QUIET_MS, Slider, type SliderSpec } from "./Slider";
 
 /** A document with `id` set to `v`, or absent when `v` is the default (the canonical form). */
 const withValue = (doc: EditDoc, id: string, v: unknown, dflt: unknown): EditDoc =>
@@ -171,134 +172,271 @@ export function SplitTone({ disabled }: { disabled: boolean }) {
   );
 }
 
-type Point = [number, number];
-const IDENTITY: Point[] = [
-  [0, 0],
-  [1, 1],
-];
 const CHANNELS = [
-  { ch: "luma", name: "Luma" },
-  { ch: "r", name: "Red" },
-  { ch: "g", name: "Green" },
-  { ch: "b", name: "Blue" },
+  { ch: "luma", name: "Luma", stroke: "stroke-rf-text", fill: "fill-rf-text" },
+  { ch: "r", name: "Red", stroke: "stroke-rf-danger", fill: "fill-rf-danger" },
+  { ch: "g", name: "Green", stroke: "stroke-rf-success", fill: "fill-rf-success" },
+  { ch: "b", name: "Blue", stroke: "stroke-rf-info", fill: "fill-rf-info" },
 ] as const;
-/** S01 §3.2: x increases by at least this per point; at most 16 points. */
-const MIN_DX = 1 / 1024;
-const MAX_POINTS = 16;
+type Channel = (typeof CHANNELS)[number]["ch"];
 
 function readPoints(doc: EditDoc, ch: string): Point[] {
   const v = getField(doc, `curve.${ch}`);
   return Array.isArray(v) ? (v as Point[]) : IDENTITY;
 }
 
-/** A number box that commits on Enter or blur when the text is a different number. */
-function NumBox({ label, value, disabled, onCommit }: { label: string; value: number; disabled: boolean; onCommit(v: number): void }) {
-  const [draft, setDraft] = useState<string | null>(null);
-  const done = () => {
-    const n = Number((draft ?? "").replace(",", "."));
-    setDraft(null);
-    if (draft !== null && draft.trim() !== "" && Number.isFinite(n) && n !== value) onCommit(n);
-  };
-  return (
-    <input
-      type="text"
-      inputMode="decimal"
-      aria-label={label}
-      value={draft ?? String(value)}
-      disabled={disabled}
-      className="w-16 rounded border border-rf-line bg-rf-bg px-1 text-right text-rf-text"
-      onChange={(e) => setDraft(e.target.value)}
-      onKeyDown={(e) => {
-        if (e.key !== "Enter") return;
-        e.preventDefault();
-        done();
-      }}
-      onBlur={done}
-    />
-  );
+/** A gesture on one point not yet committed: the document it started from and the points it has now. */
+interface CurveGesture {
+  base: EditDoc;
+  start: Point[];
+  points: Point[];
 }
 
-/** The tone curve as a list of points per channel (a drawn editor can replace this list; the document is the same). */
+const S = 256; // the graph's viewBox side
+const to255 = (v: number) => Math.round(v * 255);
+/** Two presses on one point this close together remove it. */
+const DOUBLE_PRESS_MS = 350;
+/** The hit radius in viewBox units: 24px across at the panel's ~260px graph width. */
+const HIT_R = 12;
+
+/**
+ * The drawn tone curve: drag a point, click the graph to add one, double-click or Delete to remove one.
+ * A drag previews and commits once on release; arrow nudges on a focused point commit after S05's quiet time.
+ */
 export function Curve({ disabled }: { disabled: boolean }) {
-  const { doc } = useEdit();
+  const { doc, histogram } = useEdit();
   const edit = useLatestEdit();
   const commitFrom = useCommitFrom();
-  const [ch, setCh] = useState<(typeof CHANNELS)[number]["ch"]>("luma");
-  const points = readPoints(doc, ch);
-  const name = CHANNELS.find((c) => c.ch === ch)?.name ?? "";
+  const [ch, setCh] = useState<Channel>("luma");
+  const [live, setLive] = useState<Point[] | null>(null);
+  const [active, setActive] = useState<number | null>(null);
+  const g = useRef<CurveGesture | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const unreg = useRef<(() => void) | null>(null);
+  const flushRef = useRef<() => void>(() => {});
+  const svg = useRef<SVGSVGElement>(null);
+  /** The point a pointer is dragging; set from pointerdown, so a blur the press causes does not end the drag. */
+  const drag = useRef<number | null>(null);
+  /** The last press on a point, for double-press removal (pointer capture retargets dblclick to the graph). */
+  const lastDown = useRef<{ i: number; t: number } | null>(null);
+  const meta = CHANNELS.find((c) => c.ch === ch) ?? CHANNELS[0];
+  const points = live ?? readPoints(doc, ch);
 
-  const write = (next: Point[]) => {
-    const identity = JSON.stringify(next) === JSON.stringify(IDENTITY);
-    const d = identity ? resetField(edit.current.doc, `curve.${ch}`) : setField(edit.current.doc, `curve.${ch}`, next);
-    if (!sameDoc(d, edit.current.doc)) commitFrom("curve", d);
+  const docWith = (base: EditDoc, pts: Point[]) =>
+    JSON.stringify(pts) === JSON.stringify(IDENTITY) ? resetField(base, `curve.${ch}`) : setField(base, `curve.${ch}`, pts);
+  const commit = (base: EditDoc, pts: Point[]) => {
+    const d = docWith(base, pts);
+    if (sameDoc(d, base)) edit.current.preview(base);
+    else commitFrom("curve", d);
   };
-  const clamp01 = (v: number) => Math.min(1, Math.max(0, Number(v.toFixed(4))));
-  const setY = (i: number, y: number) => write(points.map((p, j): Point => (j === i ? [p[0], clamp01(y)] : p)));
-  const setX = (i: number, x: number) => {
-    const nx = clamp01(x);
-    const prev = points[i - 1]?.[0] ?? -1;
-    const next = points[i + 1]?.[0] ?? 2;
-    if (nx - prev < MIN_DX || next - nx < MIN_DX) return;
-    write(points.map((p, j): Point => (j === i ? [nx, p[1]] : p)));
+
+  const finish = () => {
+    clearTimeout(timer.current);
+    const cur = g.current;
+    g.current = null;
+    setLive(null);
+    unreg.current?.();
+    unreg.current = null;
+    if (cur) commit(cur.base, cur.points);
   };
-  const add = () => {
-    if (points.length >= MAX_POINTS) return;
-    let at = 0; // the widest gap gets the new point
-    for (let i = 1; i < points.length - 1; i++) {
-      if (points[i + 1][0] - points[i][0] > points[at + 1][0] - points[at][0]) at = i;
-    }
-    const a = points[at];
-    const b = points[at + 1];
-    const mid: Point = [clamp01((a[0] + b[0]) / 2), clamp01((a[1] + b[1]) / 2)];
-    write([...points.slice(0, at + 1), mid, ...points.slice(at + 1)]);
+  flushRef.current = finish;
+  useEffect(
+    () => () => {
+      flushRef.current();
+    },
+    [],
+  );
+
+  /** Start (or continue) a gesture and show `pts` live. */
+  const show = (pts: Point[], base?: EditDoc) => {
+    g.current ??= { base: base ?? edit.current.doc, start: points, points };
+    g.current.points = pts;
+    unreg.current ??= edit.current.onFlush(() => flushRef.current());
+    setLive(pts);
+    edit.current.preview(docWith(g.current.base, pts));
   };
+
+  const at = (e: { clientX: number; clientY: number }): Point => {
+    const r = svg.current?.getBoundingClientRect();
+    if (!r || r.width === 0) return [0, 0];
+    return [(e.clientX - r.left) / r.width, 1 - (e.clientY - r.top) / r.height];
+  };
+
   const remove = (i: number) => {
-    if (points.length > 2) write(points.filter((_, j) => j !== i));
+    if (i <= 0 || i >= points.length - 1) return;
+    finish();
+    setActive(null);
+    commit(edit.current.doc, readPoints(edit.current.doc, ch).filter((_, j) => j !== i));
   };
+
+  const add = () => {
+    let at0 = 0; // the widest gap gets the new point, on the curve
+    for (let i = 1; i < points.length - 1; i++) {
+      if (points[i + 1][0] - points[i][0] > points[at0 + 1][0] - points[at0][0]) at0 = i;
+    }
+    const x = (points[at0][0] + points[at0 + 1][0]) / 2;
+    const y = (points[at0][1] + points[at0 + 1][1]) / 2;
+    const r = insertPoint(points, x, y);
+    if (r) commit(edit.current.doc, r.points);
+  };
+
+  const onPointDown = (e: ReactPointerEvent, i: number) => {
+    if (disabled || e.button !== 0) return;
+    e.stopPropagation();
+    const prev = lastDown.current;
+    lastDown.current = { i, t: e.timeStamp };
+    if (prev?.i === i && e.timeStamp - prev.t < DOUBLE_PRESS_MS) {
+      lastDown.current = null;
+      return remove(i);
+    }
+    svg.current?.setPointerCapture?.(e.pointerId);
+    drag.current = i;
+    setActive(i);
+  };
+  const onGraphDown = (e: ReactPointerEvent) => {
+    if (disabled || e.button !== 0) return;
+    const [x, y] = at(e);
+    const r = insertPoint(points, x, y);
+    if (!r) return;
+    svg.current?.setPointerCapture?.(e.pointerId);
+    drag.current = r.i;
+    setActive(r.i);
+    show(r.points);
+  };
+  const onMove = (e: ReactPointerEvent) => {
+    const i = drag.current;
+    if (i === null) return;
+    const [x, y] = at(e);
+    show(movePoint(g.current?.points ?? points, i, x, y));
+  };
+  const onUp = (e: ReactPointerEvent) => {
+    if (svg.current?.hasPointerCapture?.(e.pointerId)) svg.current.releasePointerCapture(e.pointerId);
+    const i = drag.current;
+    drag.current = null;
+    finish();
+    // The dragged point keeps focus, so the readout stays and arrow keys carry on from it.
+    if (i !== null) svg.current?.querySelectorAll<SVGGElement>('[role="slider"]')[i]?.focus();
+  };
+
+  const onPointKey = (e: KeyboardEvent, i: number) => {
+    if (disabled) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === "Delete" || e.key === "Backspace") {
+      e.preventDefault();
+      return remove(i);
+    }
+    const step = (e.shiftKey ? 10 : 1) / 255;
+    const dx = e.key === "ArrowRight" ? step : e.key === "ArrowLeft" ? -step : 0;
+    const dy = e.key === "ArrowUp" ? step : e.key === "ArrowDown" ? -step : 0;
+    if (dx === 0 && dy === 0) return;
+    e.preventDefault();
+    const cur = g.current?.points ?? points;
+    show(movePoint(cur, i, cur[i][0] + dx, cur[i][1] + dy));
+    clearTimeout(timer.current);
+    timer.current = setTimeout(finish, NUDGE_QUIET_MS);
+  };
+
+  const line = sampleCurve(points)
+    .map((y, i, all) => `${((i / (all.length - 1)) * S).toFixed(1)},${((1 - Math.min(1, Math.max(0, y))) * S).toFixed(1)}`)
+    .join(" ");
+  const bins = histogram?.[ch];
+  const peak = bins ? Math.max(1, ...bins) : 1;
+  const hist = bins ? `M0,${S} ${bins.map((v, i) => `L${i},${S - (v / peak) * S * 0.9}`).join(" ")} L${S},${S} Z` : null;
+  const shown = active !== null ? points[active] : null;
 
   return (
     <div className="flex flex-col gap-2">
-      <div role="tablist" aria-label="Curve channel" className="flex gap-1">
-        {CHANNELS.map((c) => (
-          <button
-            key={c.ch}
-            type="button"
-            role="tab"
-            aria-selected={c.ch === ch}
-            className={`${btn} ${c.ch === ch ? "border-rf-text" : ""}`}
-            onClick={() => setCh(c.ch)}
-          >
-            {c.name}
-          </button>
-        ))}
+      <div className="flex items-center gap-1">
+        <div role="tablist" aria-label="Curve channel" className="flex gap-1">
+          {CHANNELS.map((c) => (
+            <button
+              key={c.ch}
+              type="button"
+              role="tab"
+              aria-selected={c.ch === ch}
+              className={`${chipBtn} ${c.ch === ch ? "border-rf-accent text-rf-text" : ""}`}
+              onClick={() => {
+                finish();
+                setActive(null);
+                setCh(c.ch);
+              }}
+            >
+              {c.name}
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          className={`${chipBtn} ml-auto`}
+          disabled={disabled || readPoints(doc, ch) === IDENTITY}
+          aria-label={`Reset ${meta.name} curve`}
+          onClick={() => commit(edit.current.doc, IDENTITY)}
+        >
+          Reset
+        </button>
       </div>
-      <svg viewBox="0 0 100 100" role="img" aria-label={`${name} curve`} className="h-24 w-24 border border-rf-line">
-        <polyline fill="none" stroke="currentColor" strokeWidth="2" points={points.map(([x, y]) => `${x * 100},${100 - y * 100}`).join(" ")} />
+      <svg
+        ref={svg}
+        viewBox={`0 0 ${S} ${S}`}
+        role="group"
+        aria-label={`${meta.name} curve`}
+        className={`aspect-square w-full touch-none select-none rounded-lg border border-rf-line bg-rf-bg ${disabled ? "opacity-50" : "cursor-crosshair"}`}
+        onPointerDown={onGraphDown}
+        onPointerMove={onMove}
+        onPointerUp={onUp}
+        onPointerCancel={onUp}
+      >
+        {hist && <path d={hist} className={`${meta.fill} opacity-15`} />}
+        <g className="stroke-rf-line" strokeWidth={1}>
+          {[1, 2, 3].map((k) => (
+            <g key={k}>
+              <line x1={(k * S) / 4} y1={0} x2={(k * S) / 4} y2={S} />
+              <line x1={0} y1={(k * S) / 4} x2={S} y2={(k * S) / 4} />
+            </g>
+          ))}
+        </g>
+        <line x1={0} y1={S} x2={S} y2={0} className="stroke-rf-muted" strokeWidth={1} strokeDasharray="4 4" opacity={0.5} />
+        <polyline points={line} fill="none" className={meta.stroke} strokeWidth={2} />
+        {points.map(([x, y], i) => (
+          // A 24px hit area (HANDOVER) around a small visible dot; the group is the focusable slider.
+          <g
+            key={i}
+            tabIndex={disabled ? -1 : 0}
+            role="slider"
+            aria-label={`${meta.name} point ${i + 1}`}
+            aria-valuemin={0}
+            aria-valuemax={255}
+            aria-valuenow={to255(y)}
+            aria-valuetext={`input ${to255(x)}, output ${to255(y)}`}
+            className="group outline-none"
+            style={{ cursor: disabled ? undefined : "grab" }}
+            onPointerDown={(e) => onPointDown(e, i)}
+            onFocus={() => !disabled && setActive(i)}
+            onBlur={() => {
+              if (drag.current !== null) return;
+              finish();
+              setActive(null);
+            }}
+            onKeyDown={(e) => onPointKey(e, i)}
+          >
+            <circle cx={x * S} cy={(1 - y) * S} r={HIT_R} fill="transparent" />
+            <circle
+              cx={x * S}
+              cy={(1 - y) * S}
+              r={active === i ? 7 : 5.5}
+              pointerEvents="none"
+              className={`${active === i ? "fill-rf-accent" : "fill-rf-bg"} stroke-rf-text group-focus-visible:stroke-rf-accent`}
+              strokeWidth={2}
+            />
+          </g>
+        ))}
       </svg>
-      <ul className="flex flex-col gap-1">
-        {points.map(([x, y], i) => {
-          const end = i === 0 || i === points.length - 1;
-          return (
-            <li key={i} className="flex items-center gap-1">
-              <span className="w-12">Point {i + 1}</span>
-              {end ? (
-                <span className="w-16 text-right">{x}</span>
-              ) : (
-                <NumBox label={`${name} point ${i + 1} input`} value={x} disabled={disabled} onCommit={(v) => setX(i, v)} />
-              )}
-              <NumBox label={`${name} point ${i + 1} output`} value={y} disabled={disabled} onCommit={(v) => setY(i, v)} />
-              {!end && (
-                <button type="button" className={btn} disabled={disabled} aria-label={`Remove ${name} point ${i + 1}`} onClick={() => remove(i)}>
-                  Remove
-                </button>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-      <button type="button" className={btn} disabled={disabled || points.length >= MAX_POINTS} onClick={add}>
-        Add point
-      </button>
+      <div className="flex items-center justify-between text-rf-muted tabular-nums">
+        <span aria-live="polite">{shown ? `Input ${to255(shown[0])} · Output ${to255(shown[1])}` : "Click to add a point, drag to shape"}</span>
+        <button type="button" className={chipBtn} disabled={disabled || points.length >= MAX_POINTS} onClick={add}>
+          Add point
+        </button>
+      </div>
     </div>
   );
 }

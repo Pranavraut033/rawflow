@@ -179,7 +179,7 @@ it("S10-A13 no own preset: the text, built-ins listed, and Community does nothin
   const t = setup({ presetList: async () => [COOL, TRUE] });
   await openPresets();
   await row("Cool Negative");
-  click(group("My presets (0)"));
+  click(group("Yours (0)"));
   expect(screen.getByText("No presets of your own yet. Save one from the Edit view.")).toBeInTheDocument();
   click(group("Utility"));
   expect(await row("True Natural")).toBeInTheDocument();
@@ -195,7 +195,7 @@ it("S10-A13 no own preset: the text, built-ins listed, and Community does nothin
 it("S06-A24 Favourites lists exactly the installed presets in favourite_presets; the star toggles one and saves the list", async () => {
   const t = setup({}, { favourite_presets: ["cool-negative", "mono-classic", "gone"] });
   await openPresets();
-  click(group("★ Favourites"));
+  click(group("Favourites"));
   const list = await screen.findByRole("region", { name: "Favourites" }, T);
   expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
     expect.stringContaining("Cool Negative"),
@@ -242,7 +242,7 @@ it("S06-A25 search matches name and category display name, ignoring case; no mat
 it("S06-A22 Delete asks with the usage count; Cancel deletes nothing; Delete removes the preset and reads the list again", async () => {
   const t = setup({ libraryPresetUsage: async () => 3, presetDelete: async () => null });
   await openPresets();
-  click(group("My presets (1)"));
+  click(group("Yours (1)"));
   click(await row("Warm Dusk"));
   const n0 = t.named("presetList").length;
   expect(screen.queryByRole("button", { name: "Update from photo" })).toBeNull();
@@ -287,6 +287,50 @@ it("S10-A14 an image with no preset QR code: the import dialog shows the text an
   expect(t.named("shareImportPath")[0]?.args).toEqual([{ path: "/x/photo.png" }]);
   expect(t.named("presetInstall")).toHaveLength(0);
   expect(t.named("presetList")).toHaveLength(n0);
+});
+
+it("S10 Presets view shelves: one row of chips in order, All first; with no photo selected Use on photo is off and says why", async () => {
+  setup();
+  await openPresets();
+  await row("Cool Negative");
+  const shelves = within(screen.getByRole("group", { name: "Preset shelves" })).getAllByRole("button").map((b) => b.textContent);
+  expect(shelves.slice(0, 4)).toEqual(["All", "Yours (1)", "Favourites", "Film colour"]);
+  expect(screen.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
+  click(await row("Cool Negative"));
+  expect(screen.getByRole("button", { name: /^Cool Negative/ })).toHaveAttribute("aria-pressed", "true");
+  const use = screen.getByRole("button", { name: "Use on photo" });
+  expect(use).toBeDisabled();
+  expect(use).toHaveAttribute("title", "Select a photo first");
+});
+
+it("S10 Presets view with a photo selected: cards are drawn on it and Use on photo commits the preset over its edit", async () => {
+  const t = setup({
+    libraryState: async () => ({ ...state, document: { Current: { v: 2, ops: [{ basic: { exposure_ev: 0.5 } }] } } }) as unknown as PhotoState,
+    previewLookThumbs: async (r) => {
+      const one = frame(r.request_id, SESSION);
+      const out = new Uint8Array(one.byteLength * r.preset_ids.length);
+      r.preset_ids.forEach((_, k) => out.set(new Uint8Array(one), k * one.byteLength));
+      return out.buffer;
+    },
+  });
+  click(await screen.findByRole("option", { name: "a.arw" }, T));
+  await openPresets();
+  await waitFor(() => expect(t.named("previewLookThumbs").length).toBeGreaterThan(0), T);
+  expect(t.named("previewOpen")[0]?.args).toEqual([{ path: "/p/a.arw", wb: "as_shot" }]);
+  expect(t.named("previewLookThumbs")[0]?.args[0]).toMatchObject({ session: SESSION, long_edge: 160 });
+  expect((t.named("previewLookThumbs")[0]?.args[0] as { preset_ids: string[] }).preset_ids.length).toBeLessThanOrEqual(6);
+  click(await row("Cool Negative"));
+  const use = screen.getByRole("button", { name: "Use on photo" });
+  await waitFor(() => expect(use).toBeEnabled(), T);
+  click(use);
+  await waitFor(() => expect(t.named("libraryCommit")).toHaveLength(1), T);
+  expect(t.named("libraryCommit")[0]?.args[0]).toMatchObject({ hash: "h1", origin: "preset", reason: "Cool Negative — chosen by you" });
+  expect(JSON.parse((t.named("libraryCommit")[0]?.args[0] as { doc_json: string }).doc_json)).toEqual({
+    v: 2,
+    ops: [{ basic: { exposure_ev: 0.5 } }],
+    preset: "cool-negative@1.0.0",
+    strength: 1,
+  });
 });
 
 async function importCode(t: ReturnType<typeof setup>) {
@@ -417,12 +461,12 @@ async function openEdit() {
   await waitFor(() => expect(slider).toBeEnabled(), T);
 }
 
-it("S06-A26 hover or focus on a preset row in Edit renders it on the photo and commits nothing", async () => {
+it("S06-A26 hover or focus on a preset card in Edit renders it on the photo and commits nothing", async () => {
   const t = setup({}, { hidden_presets: ["mono-classic"], favourite_presets: ["pastel-negative"] });
   await openEdit();
-  const panel = screen.getByRole("complementary", { name: "Presets" });
-  const names = within(panel).getAllByRole("region").map((r) => r.getAttribute("aria-label"));
-  expect(names[0]).toBe("Favourites");
+  const shelves = within(screen.getByRole("group", { name: "Preset shelves" })).getAllByRole("button").map((b) => b.textContent);
+  expect(shelves.slice(0, 2)).toEqual(["All", "Favourites"]);
+  const panel = screen.getByRole("list", { name: "Presets" });
   expect(within(panel).queryByRole("button", { name: "Mono Classic" })).toBeNull();
   const cool = await within(panel).findByRole("button", { name: "Cool Negative" }, T);
   fireEvent.mouseEnter(cool);
@@ -476,7 +520,7 @@ const getAnswers = (over: Partial<Commands> = {}): Partial<Commands> => ({
 it("S06-A44 the detail shows the credit and lineage of the selected preset; rows say by author and licence; tags are searched", async () => {
   const t = setup(getAnswers());
   await openPresets();
-  expect(await screen.findAllByText(/by Ana R\. · CC-BY-4\.0/, undefined, T)).toHaveLength(2);
+  expect(await screen.findAllByText(/by Ana R\. · CC-BY-4\.0/, undefined, T)).toHaveLength(5);
   expect(t.named("presetGet").length).toBeGreaterThanOrEqual(5);
   click(await row("Cool Negative"));
   const detail = screen.getByRole("complementary", { name: "Preset detail" });

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Undo, Redo, Before / After and the progress of a batch with Cancel (S10 §2.7.3), in the shell's top bar.
-import { Columns2, Redo2, Undo2 } from "lucide-react";
+// Undo, Redo, Before / After, the zoom controls (magnifier −, zoom %, +) and the progress of a batch with Cancel (S10 §2.7.3), in the shell's top bar.
+import { Columns2, Redo2, Undo2, ZoomIn, ZoomOut } from "lucide-react";
 import { InBar } from "../../components/BarSlot";
 import { IconButton } from "../../components/IconButton";
 import { Progress } from "../../components/Progress";
@@ -28,6 +28,19 @@ export function TopBar({ s }: { s: Session }) {
           disabled={s.status === "none"}
           onClick={() => s.setView((v) => ({ split: !v.split }))}
         />
+        <span className="mx-1 h-[18px] w-px bg-rf-line" aria-hidden="true" />
+        <IconButton icon={ZoomOut} label="Zoom out" action="view.zoom_out" disabled={s.status === "none" || s.view.zoom === "fit"} onClick={s.zoomOut} />
+        <button
+          type="button"
+          className="min-h-7 min-w-12 rounded-md px-1.5 text-center tabular-nums text-rf-text hover:bg-rf-line disabled:opacity-50"
+          aria-label={`Zoom ${s.view.zoom === "fit" ? "to fit" : `${Math.round(s.view.zoom * 100)} %`}, switch fit and 100 %`}
+          title="Fit ↔ 100 % (Z) · ⌘-scroll or pinch to zoom, scroll to pan"
+          disabled={s.status === "none"}
+          onClick={s.zoomToggle}
+        >
+          {s.view.zoom === "fit" ? "Fit" : `${Math.round(s.view.zoom * 100)}%`}
+        </button>
+        <IconButton icon={ZoomIn} label="Zoom in" action="view.zoom_in" disabled={s.status === "none"} onClick={s.zoomIn} />
         {batch && (
           <Progress label={LABELS[batch.kind] ?? "Working…"} progress={batch} onCancel={() => commands.jobCancel({ job: batch.job }).catch(() => {})} />
         )}

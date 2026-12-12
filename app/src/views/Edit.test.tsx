@@ -164,7 +164,7 @@ it("S10-A10 Edit with no active photo says what to do and enables no control", a
   await screen.findByRole("option", { name: "a.arw" });
   fireEvent.click(screen.getByRole("button", { name: "Edit" }));
   expect((await screen.findAllByText("Choose a photo in the filmstrip, or press G for the grid.")).length).toBeGreaterThan(0);
-  for (const name of ["Undo", "Redo", "Before / After", "Auto", "Copy edits", "Paste edits…", "Reset", "Crop", "Rotate right", "1:1", "Contrast +30"]) {
+  for (const name of ["Undo", "Redo", "Before / After", "Auto", "Copy edits", "Paste edits…", "Reset to original", "Crop", "Rotate right", "1:1", "Contrast +30"]) {
     expect(screen.getByRole("button", { name }), name).toBeDisabled();
   }
   expect(t.named("previewOpen")).toHaveLength(0);
@@ -186,7 +186,7 @@ it("S10-A12 a newer document turns every edit control off; rating and flag work"
   const t = setup({ libraryState: async (r) => stateOf(r.hash, { Newer: { v: 3, raw: "{}" } }) });
   await openEdit();
   await waitFor(() => expect(screen.getByTestId("edit-state")).toHaveTextContent("newer version"));
-  for (const name of ["Auto", "Paste edits…", "Reset", "Undo", "Redo", "Crop", "Contrast +30"]) {
+  for (const name of ["Auto", "Paste edits…", "Reset to original", "Undo", "Redo", "Crop", "Contrast +30"]) {
     expect(screen.getByRole("button", { name }), name).toBeDisabled();
   }
   press({ key: "4" });

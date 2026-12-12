@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // One range slider with a typed value field, and S05's commit rules: a drag previews and commits once on release,
 // arrow nudges commit after 600 ms of quiet, a typed value commits on Enter, a reset commits the S01 default.
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import type { EditDoc } from "../../../bindings/EditDoc";
 import { useEdit } from "../context";
 import { useCommitFrom, useLatestEdit } from "./common";
@@ -50,6 +50,11 @@ export function Slider({ spec, disabled }: { spec: SliderSpec; disabled: boolean
   const shown = gesture ?? current;
   const dec = decimals(step);
   const text = shown.toFixed(dec);
+  // The fill grows from zero (or the range's low end when zero is outside it), so the push direction shows.
+  const pct = (v: number) => ((v - range[0]) / (range[1] - range[0])) * 100;
+  const zero = pct(Math.min(Math.max(0, range[0]), range[1]));
+  const at = pct(shown);
+  const fill = { "--rf-from": `${Math.min(zero, at)}%`, "--rf-to": `${Math.max(zero, at)}%`, "--rf-zero": `${zero}%` } as CSSProperties;
 
   const arm = () => {
     unreg.current ??= edit.current.onFlush(() => flushRef.current());
@@ -156,7 +161,8 @@ export function Slider({ spec, disabled }: { spec: SliderSpec; disabled: boolean
         value={shown}
         disabled={disabled}
         aria-valuetext={text}
-        className="h-6 w-full min-w-0 accent-rf-muted"
+        className="rf-range h-6 w-full min-w-0"
+        style={fill}
         onChange={(e) => move(snap(Number(e.target.value), range, step))}
         onPointerUp={finish}
         onPointerCancel={finish}

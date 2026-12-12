@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The Edit view (S10 §2.7.3): the tool rail, the photo with its floating action bar and the presets drawer, the
-// right column (histogram, look, fold-away groups, history), the filmstrip. `Workspace` is one photo (it restarts on a photo switch); the filmstrip and the
+// The Edit view (S10 §2.7.3), look-first (owner OK 2026-12-12): the tool rail, the photo with its floating action bar,
+// the right column (Look: Auto, preset cards, strength; then the Fine-tune fold: histogram, groups, history), the filmstrip. `Workspace` is one photo (it restarts on a photo switch); the filmstrip and the
 // selection live above it.
+import { ChevronRight } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import type { BatchReport } from "../bindings/BatchReport";
 import type { Group } from "../bindings/Group";
@@ -9,7 +10,7 @@ import type { Item } from "../bindings/Item";
 import type { ItemKey } from "../bindings/ItemKey";
 import type { PresetEntry } from "../bindings/PresetEntry";
 import { Dialog } from "../components/Dialog";
-import { btn } from "../components/ui";
+import { btn, SUMMARY } from "../components/ui";
 import { errorText, useApi } from "../ipc/client";
 import { useAction } from "../keys";
 import { useApp } from "../state/app";
@@ -23,7 +24,7 @@ import { History } from "./edit/History";
 import { Info } from "./edit/Info";
 import { DEFAULT_GROUPS, PastePicker } from "./edit/PastePicker";
 import { Panel } from "./edit/panel/Panel";
-import { activePreset, PresetsPanel } from "./edit/PresetsPanel";
+import { LookPanel } from "./edit/LookPanel";
 import { useEditSession, type Flush } from "./edit/session";
 import { ToolStrip } from "./edit/ToolStrip";
 import { TopBar } from "./edit/TopBar";
@@ -45,8 +46,8 @@ function Workspace({
   selected,
   batch,
   setBatch,
-  drawer,
-  setDrawer,
+  tune,
+  setTune,
 }: {
   item: Item | null;
   flush: Flush;
@@ -54,9 +55,9 @@ function Workspace({
   selected: Item[];
   batch: BatchNote | null;
   setBatch(b: BatchNote | null): void;
-  /** The presets drawer is open (kept across photos). */
-  drawer: boolean;
-  setDrawer(open: boolean): void;
+  /** Fine-tune is open (kept across photos). */
+  tune: boolean;
+  setTune(open: boolean): void;
 }) {
   const { commands } = useApi();
   const { items, watch, setSetting } = useApp();
@@ -167,10 +168,9 @@ function Workspace({
   return (
     <EditContext.Provider value={s.api}>
       <TopBar s={s} />
-      <div className="grid min-h-0 grid-cols-[44px_minmax(0,1fr)_272px] grid-rows-[minmax(0,1fr)]">
-        <ToolStrip s={s} drawer={drawer} onDrawer={() => setDrawer(!drawer)} />
+      <div className="grid min-h-0 grid-cols-[44px_minmax(0,1fr)_288px] grid-rows-[minmax(0,1fr)]">
+        <ToolStrip s={s} />
         <section aria-label="Photo and actions" className="relative flex min-h-0 min-w-0 flex-col">
-          <PresetsPanel s={s} presets={presets} load={loadPresets} open={drawer} onOpen={setDrawer} />
           {item ? (
             <Canvas item={item} s={s} />
           ) : (
@@ -187,9 +187,16 @@ function Workspace({
           />
         </section>
         <aside aria-label="Edit controls" className="flex min-h-0 flex-col overflow-auto border-l border-rf-line bg-rf-surface">
-          <Info s={s} look={activePreset(presets, s.api.doc.preset)?.name} onLook={() => setDrawer(true)} />
-          <Panel />
-          <History hash={s.api.hash} rev={s.rev} presets={presets ?? NONE} disabled={s.api.disabled !== null} onRestore={s.restore} />
+          <LookPanel s={s} presets={presets} load={loadPresets} />
+          <details open={tune} onToggle={(e) => setTune(e.currentTarget.open)} className="group">
+            <summary className={SUMMARY}>
+              <ChevronRight size={12} aria-hidden="true" className="text-rf-muted transition-transform group-open:rotate-90" />
+              <h2>Fine-tune</h2>
+            </summary>
+            <Info s={s} />
+            <Panel />
+            <History hash={s.api.hash} rev={s.rev} presets={presets ?? NONE} disabled={s.api.disabled !== null} onRestore={s.restore} />
+          </details>
         </aside>
       </div>
       {picker && (
@@ -239,7 +246,7 @@ export function Edit() {
   const ids = items.map(itemId);
   const cur = ids.indexOf(selectedId ?? "");
   const [batch, setBatch] = useState<BatchNote | null>(null);
-  const [drawer, setDrawer] = useState(false);
+  const [tune, setTune] = useState(false);
 
   // Entering Edit: focus the current photo in the filmstrip (a11y: focus must not fall to the page).
   useEffect(() => {
@@ -287,8 +294,8 @@ export function Edit() {
           selected={chosen}
           batch={batch}
           setBatch={setBatch}
-          drawer={drawer}
-          setDrawer={setDrawer}
+          tune={tune}
+          setTune={setTune}
         />
       </div>
       <Filmstrip ref={strip} items={items} activeId={selectedId} selected={all} onPick={pick} />
