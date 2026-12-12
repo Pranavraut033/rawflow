@@ -6,9 +6,17 @@ import type { JobResult } from "../../bindings/JobResult";
 import { Progress } from "../../components/Progress";
 import { btn } from "../../components/ui";
 import { errorText, useApi } from "../../ipc/client";
-import { useApp } from "../../state/app";
+import { useApp, type CardStep } from "../../state/app";
 
-export type StepName = "import" | "cull" | "backup" | "free";
+export type StepName = CardStep;
+
+/** The steps in order, with the words people see (the Card header and Library's "in progress" bar). */
+export const STEPS: [StepName, string][] = [
+  ["import", "Import"],
+  ["cull", "Cull"],
+  ["backup", "Back up"],
+  ["free", "Free card"],
+];
 
 /** What every step gets: whether it is the one on screen, and how it tells the frame it is done. */
 export interface StepProps {

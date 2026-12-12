@@ -1,33 +1,36 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { ArrowLeft } from "lucide-react";
-import { useState } from "react";
-import { btn } from "../components/ui";
+import { ArrowLeft, ArrowRight, Check } from "lucide-react";
+import { btn, btnPrimary, chipBtn } from "../components/ui";
 import { useApp } from "../state/app";
 import { Backup } from "./card/Backup";
 import { Cull } from "./card/Cull";
 import { Free } from "./card/Free";
 import { Import } from "./card/Import";
-import type { StepName } from "./card/parts";
+import { STEPS, type StepName } from "./card/parts";
 
-const STEPS: [StepName, string][] = [
-  ["import", "Import"],
-  ["cull", "Cull"],
-  ["backup", "Back up"],
-  ["free", "Free card"],
-];
+/** The first unfinished step after `step`, or null when every later one is done. */
+export function nextStep(step: StepName, finished: ReadonlySet<StepName>): [StepName, string] | null {
+  const at = STEPS.findIndex(([n]) => n === step);
+  return STEPS.slice(at + 1).find(([n]) => !finished.has(n)) ?? null;
+}
+
+const NONE: ReadonlySet<StepName> = new Set();
 
 /**
  * S10 §2.7.8: the four card steps, in any order. Every step stays mounted (hidden when not shown) so a running
- * job and its result survive a switch between steps.
+ * job and its result survive a switch between steps; App keeps this screen mounted too once it was opened, and the
+ * step and the finished steps live in the app state, so leaving Card loses nothing.
  */
 export function Card() {
-  const { back, cardShoot } = useApp();
-  const [step, setStep] = useState<StepName>("import");
-  const [finished, setFinished] = useState<ReadonlySet<StepName>>(new Set());
+  const { back, cardShoot, view, cardRun, setCardStep, finishCardStep } = useApp();
+  const step = cardRun?.step ?? "import";
+  const finished = cardRun?.finished ?? NONE;
+  const next = nextStep(step, finished);
+  // Keys reach a step only while Card is on screen: hidden behind Library it must not take Library's keys.
   const props = (name: StepName) => ({
-    active: step === name,
-    done: () => setFinished((f) => new Set(f).add(name)),
-    goto: setStep,
+    active: view === "card" && step === name,
+    done: () => finishCardStep(name),
+    goto: setCardStep,
   });
   const pane = (name: StepName) => ({ hidden: step !== name, className: "min-h-0 flex-1 overflow-auto px-6 py-4 [&>section]:max-w-3xl" });
 
@@ -38,35 +41,43 @@ export function Card() {
           <ArrowLeft size={14} aria-hidden="true" />
           Back
         </button>
-        <h1 className="font-semibold">Card</h1>
-        <span className="text-rf-muted">Shoot: {cardShoot ?? "newest shoot"}</span>
-        <nav aria-label="Card steps" className="ml-2 flex rounded-md bg-rf-bg p-0.5">
+        <h1 className="shrink-0 font-semibold">Card</h1>
+        <span className="shrink-0 whitespace-nowrap text-rf-muted">Shoot: {cardShoot ?? "newest shoot"}</span>
+        <nav aria-label="Card steps" className="ml-2 flex min-w-0 items-center gap-1.5 overflow-x-auto">
           {STEPS.map(([name, label], i) => (
             <button
               key={name}
               type="button"
-              className={`flex items-center gap-1 rounded px-3 py-1 ${step === name ? "bg-rf-surface text-rf-text ring-1 ring-rf-line" : "text-rf-muted hover:text-rf-text"}`}
+              // The current step looks pressed: chipBtn fills aria-pressed, so the same fill is given to aria-current.
+              className={`${chipBtn} aria-[current=step]:border-rf-accent aria-[current=step]:bg-rf-accent aria-[current=step]:text-rf-on-accent`}
               aria-current={step === name ? "step" : undefined}
-              onClick={() => setStep(name)}
+              onClick={() => setCardStep(name)}
             >
-              {finished.has(name) ? "✓ " : ""}
+              {finished.has(name) && <Check size={12} aria-hidden="true" />}
               {i + 1} {label}
+              {finished.has(name) && <span className="sr-only">, finished</span>}
             </button>
           ))}
         </nav>
-        <span className="ml-auto truncate text-xs text-rf-muted">Steps can be visited in any order; each shows what it still needs.</span>
+        {next && (
+          <button type="button" className={`${btnPrimary} ml-auto shrink-0 whitespace-nowrap`} onClick={() => setCardStep(next[0])}>
+            Next: {next[1]}
+            <ArrowRight size={14} aria-hidden="true" />
+          </button>
+        )}
       </div>
       <div {...pane("import")}>
         <Import {...props("import")} />
       </div>
       <div {...pane("cull")}>
-        <Cull {...props("cull")} />
+        {/* Keyed by import: a new card starts these steps from scratch, not from the last card's results. */}
+        <Cull key={cardRun?.gen ?? 0} {...props("cull")} />
       </div>
       <div {...pane("backup")}>
-        <Backup {...props("backup")} />
+        <Backup key={cardRun?.gen ?? 0} {...props("backup")} />
       </div>
       <div {...pane("free")}>
-        <Free {...props("free")} />
+        <Free key={cardRun?.gen ?? 0} {...props("free")} />
       </div>
     </div>
   );

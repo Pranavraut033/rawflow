@@ -64,7 +64,7 @@ it("S10-A1 first run: nothing found by the migration opens Library's empty state
   expect(t.calls.find((c) => c.name === "libraryMigrateV1")?.args).toEqual([{ dry_run: false }]);
   expect(screen.queryByRole("progressbar")).toBeNull();
   t.migrated(report(0, 0));
-  expect(await screen.findByRole("button", { name: "Add folder…" })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: /^From a folder/ })).toBeInTheDocument();
   expect(screen.queryByRole("progressbar")).toBeNull();
   expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
   // learning_mode is true in the settings Library opened with.
@@ -100,7 +100,7 @@ it("S10-A3 E_LIBRARY_BUSY: text, Retry and Quit; after the lock is released Retr
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await waitFor(() => expect(t.count("libraryMigrateV1")).toBe(1));
   t.migrated(report(0, 0));
-  expect(await screen.findByRole("button", { name: "Add folder…" })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: /^From a folder/ })).toBeInTheDocument();
 });
 
 it("S09-A20 busy library: S01's text, Retry and Quit; Retry after release opens the workspace; E_LIBRARY_IO shows its text", async () => {
@@ -112,7 +112,7 @@ it("S09-A20 busy library: S01's text, Retry and Quit; Retry after release opens 
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await waitFor(() => expect(t.count("libraryMigrateV1")).toBe(1));
   t.migrated(report(0, 0));
-  expect(await screen.findByRole("button", { name: "Add folder…" })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: /^From a folder/ })).toBeInTheDocument();
   cleanup();
 
   setup({ libraryFolders: async () => Promise.reject(IO) });
@@ -140,7 +140,7 @@ it("S10-A4 migration progress 0 of 1 then 1, then the summary line; Continue ope
   fireEvent.keyDown(document, { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-  expect(await screen.findByRole("button", { name: "Add folder…" })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: /^From a folder/ })).toBeInTheDocument();
 });
 
 it("S09-A21 a migration that fails with E_LIBRARY_IO shows that text with Retry and Quit and opens no workspace", async () => {

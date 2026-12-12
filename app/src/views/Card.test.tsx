@@ -75,7 +75,7 @@ async function openCard() {
   press({ key: "I", metaKey: true, shiftKey: true });
   await screen.findByRole("heading", { name: "Card" });
 }
-const step = (n: number, label: string) => screen.getByRole("button", { name: new RegExp(`^(✓ )?${n} ${label}$`) });
+const step = (n: number, label: string) => screen.getByRole("button", { name: new RegExp(`^${n} ${label}(, finished)?$`) });
 const alertWith = (text: string) => screen.findByText((_, el) => el?.getAttribute("role") === "alert" && el.textContent === `⚠ ${text}`);
 
 const report = (over: Partial<ImportReport> = {}): ImportReport => ({
@@ -123,7 +123,7 @@ it("Import: empty, running with Cancel, done with counts and conflicts, Open in 
   expect(await screen.findByText(/✓ Imported 212 photos \(5\.1 GB\), 40 already imported, 12 RAW \+ JPEG pairs\./)).toBeInTheDocument();
   expect(screen.getByText(/DSC01001\.ARW, DSC01002\.ARW/)).toBeInTheDocument();
   expect(screen.getByText("Shoot: 2026-12-09 Lisbon")).toBeInTheDocument();
-  expect(step(1, "Import").textContent).toContain("✓");
+  expect(step(1, "Import")).toHaveAccessibleName(/, finished$/);
   fireEvent.click(screen.getByRole("button", { name: "Open in Library" }));
   await waitFor(() => expect((t.named("libraryQuery").at(-1)?.args[0] as { folder: number }).folder).toBe(7));
   expect(await screen.findByRole("option", { name: "a.arw" })).toBeInTheDocument();
@@ -187,7 +187,7 @@ it("Cull: running with Cancel; Space unticks; Confirm rejects the ticked ones an
     { hash: "h1", flag: "reject" },
     { hash: "h3", flag: "reject" },
   ]);
-  expect(step(2, "Cull").textContent).toContain("✓");
+  expect(step(2, "Cull")).toHaveAccessibleName(/, finished$/);
   press({ key: "Escape" });
   fireEvent.click(await screen.findByRole("button", { name: "Suggested rejects" }));
   await waitFor(() => expect(screen.queryByRole("option", { name: "d.arw" })).toBeNull());
@@ -238,7 +238,7 @@ it("Cull: nothing flagged, partial failure with details, and an E_V1 error", asy
   await startCull(t);
   t.finish("cull", 21, culled({ photos: [tag("DSC4", "h4", "ok")] }));
   expect(await screen.findByText("✓ No photo looks soft or blurry. Every photo is kept.")).toBeInTheDocument();
-  expect(step(2, "Cull").textContent).toContain("✓");
+  expect(step(2, "Cull")).toHaveAccessibleName(/, finished$/);
   fireEvent.click(screen.getByRole("button", { name: "Suggest rejects" }));
   await waitFor(() => expect(t.named("cardCull")).toHaveLength(2));
   t.finish("cull", 21, culled({ failed: ["DSC0120.ARW", "DSC0121.ARW", "DSC0122.ARW"] }));
@@ -301,7 +301,7 @@ it("Back up: the plan follows the choice; running with Cancel; failures with Ret
   t.finish("backup", 31, backupReport({ failed: [["DSC0130.ARW", "local copy differs from the import hash"]] }));
   expect(await screen.findByText(/✓ 201 photos copied and checked\./)).toBeInTheDocument();
   expect(screen.getByText("DSC0130.ARW — local copy differs from the import hash")).toBeInTheDocument();
-  expect(step(3, "Back up").textContent).not.toContain("✓");
+  expect(step(3, "Back up")).not.toHaveAccessibleName(/, finished$/);
   fireEvent.click(screen.getByRole("button", { name: "Retry failed" }));
   await waitFor(() => expect(t.named("cardBackupApply")).toHaveLength(2));
   t.fail("backup", 31);
@@ -310,7 +310,7 @@ it("Back up: the plan follows the choice; running with Cancel; failures with Ret
   await waitFor(() => expect(t.named("cardBackupApply")).toHaveLength(3));
   t.finish("backup", 31, backupReport());
   expect(await screen.findByRole("button", { name: "Next: Free card →" })).toBeInTheDocument();
-  expect(step(3, "Back up").textContent).toContain("✓");
+  expect(step(3, "Back up")).toHaveAccessibleName(/, finished$/);
 });
 
 it("Back up: a remote is typed, and the empty plan disables the button", async () => {
@@ -390,7 +390,7 @@ it("Free card: the alert dialog starts on Cancel, Enter and Esc never delete, th
   t.finish("free", 41, freed({ errors: [{ card_path: "/CARD/DSC0212.ARW", why: "card removed" }] }));
   expect(await screen.findByText("✓ Freed 5.1 GB: 2 files deleted.")).toBeInTheDocument();
   expect(await alertWith("1 could not be deleted: /CARD/DSC0212.ARW (card removed)")).toBeInTheDocument();
-  expect(step(4, "Free card").textContent).toContain("✓");
+  expect(step(4, "Free card")).toHaveAccessibleName(/, finished$/);
 });
 
 it("Free card: a refused apply says nothing was deleted and offers a new plan; an error shows E_V1", async () => {
@@ -402,7 +402,7 @@ it("Free card: a refused apply says nothing was deleted and offers a new plan; a
   t.finish("free", 41, freed({ deleted: [], bytes: 0, refused: [{ card_path: "/CARD/DSC0005.ARW", why: "size changed on the card" }] }));
   expect(await alertWith("Something changed since the plan; nothing was deleted.")).toBeInTheDocument();
   expect(screen.getByText("/CARD/DSC0005.ARW: size changed on the card")).toBeInTheDocument();
-  expect(step(4, "Free card").textContent).not.toContain("✓");
+  expect(step(4, "Free card")).not.toHaveAccessibleName(/, finished$/);
   fireEvent.click(screen.getByRole("button", { name: "Make a new plan" }));
   await waitFor(() => expect(t.named("cardFreePlan")).toHaveLength(3)); // first, the dialog's, the new one
   fireEvent.click(await screen.findByRole("button", { name: "Free card…" }));
@@ -410,4 +410,62 @@ it("Free card: a refused apply says nothing was deleted and offers a new plan; a
   await waitFor(() => expect(t.named("cardFreeApply")).toHaveLength(2));
   t.fail("free", 41);
   expect(await alertWith(E_V1.message)).toBeInTheDocument();
+});
+
+it("Card header: Next goes to the next unfinished step after the current one and is gone when none is left", async () => {
+  const t = setup({ cardCull: async () => 21 });
+  await openCard();
+  expect(screen.queryByText(/Steps can be visited in any order/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Next: Cull" }));
+  expect(step(2, "Cull")).toHaveAttribute("aria-current", "step");
+  fireEvent.click(screen.getByRole("button", { name: "Suggest rejects" }));
+  await waitFor(() => expect(t.named("cardCull")).toHaveLength(1));
+  t.finish("cull", 21, culled({ photos: [tag("DSC4", "h4", "ok")] })); // nothing to reject: Cull is finished
+  await waitFor(() => expect(step(2, "Cull")).toHaveAccessibleName(/, finished$/));
+  fireEvent.click(step(1, "Import"));
+  fireEvent.click(screen.getByRole("button", { name: "Next: Back up" })); // skips the finished Cull
+  expect(step(3, "Back up")).toHaveAttribute("aria-current", "step");
+  fireEvent.click(step(4, "Free card"));
+  expect(screen.queryByRole("button", { name: /^Next: / })).toBeNull(); // no step after the last
+});
+
+it("Cull tiles show the photo's thumbnail with its name and state as text", async () => {
+  const t = setup({ cardCull: async () => 21, libraryThumbnail: async ({ key }) => `/t/${"Hash" in key ? key.Hash : ""}.jpg` });
+  await startCull(t);
+  t.finish("cull", 21, culled());
+  const tile = await screen.findByRole("checkbox", { name: "DSC2: softer by 21%" });
+  await waitFor(() => expect(tile.querySelector("img")).toHaveAttribute("src", "/t/h2.jpg"));
+  expect(tile).toHaveTextContent("DSC2");
+  expect(tile).toHaveTextContent("Suggested reject: softer by 21%");
+});
+
+it("Card state survives leaving it: back in Library the hidden Cull takes no keys, and Card opens on the same step", async () => {
+  const t = setup({ cardCull: async () => 21 });
+  await startCull(t);
+  press({ key: "Escape" });
+  const tile = await screen.findByRole("option", { name: "c.arw" });
+  t.finish("cull", 21, culled()); // the result arrives while Library is on screen
+  await screen.findByText("3 suggested rejects"); // in the hidden Card
+  fireEvent.click(tile);
+  press({ key: "x" }); // Library's reject, on its own photo (Cull's first suggestion is h1)
+  await waitFor(() => expect(t.named("librarySetFlag")).toHaveLength(1));
+  expect(t.named("librarySetFlag")[0]?.args).toEqual([{ hash: "h3", flag: "reject" }]);
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  expect(await screen.findByRole("checkbox", { name: /DSC1/ })).toBeInTheDocument(); // the result is still there
+  expect(step(2, "Cull")).toHaveAttribute("aria-current", "step");
+});
+
+it("a new import starts the later steps afresh: the last card's finished Cull and its result are gone", async () => {
+  const t = setup({ cardCull: async () => 21, cardImport: async () => 11 });
+  await startCull(t);
+  t.finish("cull", 21, culled({ photos: [tag("DSC4", "h4", "ok")] }));
+  await waitFor(() => expect(step(2, "Cull")).toHaveAccessibleName(/, finished$/));
+  fireEvent.click(step(1, "Import"));
+  fireEvent.click(screen.getByRole("button", { name: "Choose card folder…" }));
+  await waitFor(() => expect(t.named("cardImport")).toHaveLength(1));
+  t.finish("import", 11, imported());
+  await waitFor(() => expect(step(1, "Import")).toHaveAccessibleName(/, finished$/));
+  expect(step(2, "Cull")).not.toHaveAccessibleName(/, finished$/);
+  fireEvent.click(step(2, "Cull"));
+  expect(screen.getByRole("button", { name: "Suggest rejects" })).toBeInTheDocument();
 });

@@ -39,7 +39,7 @@ const LATER ={ text: "Coming in a later version." };
 
 function Shell() {
   const { commands } = useApi();
-  const { view, setView, back, items, selected, jobs, notice, openLibrary, toast, showToast, settings, folders, currentFolder } = useApp();
+  const { view, setView, back, items, selected, jobs, notice, openLibrary, toast, showToast, settings, folders, currentFolder, cardRun } = useApp();
   // S10 §2.7.2 offline state: the current folder, or a shown photo's folder, is unplugged.
   const offline = folders.some((f) => f.offline && f.id === currentFolder) || items.some((i) => i.offline);
   // The stored theme (start-up and every `settings_changed`) is applied here, not only while Settings is open.
@@ -68,13 +68,18 @@ function Shell() {
   return (
     <div className="grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[38px_minmax(0,1fr)_22px] bg-rf-bg text-rf-text select-none">
       <header className="flex min-w-0 items-center gap-1.5 border-b border-rf-line bg-rf-surface px-2.5">
-        {live ? (
-          <nav aria-label="Workspace" className="flex rounded-md bg-rf-bg p-0.5">
+        {/* Wordmark: the accent stays a fill (HANDOVER), so the safelight is a dot beside the name. */}
+        <b className="flex items-center gap-1.5 px-1 tracking-wide">
+          <span className="size-2 rounded-full bg-rf-accent" aria-hidden="true" />
+          rawflow
+        </b>
+        {live && (
+          <nav aria-label="Workspace" className="flex rounded-lg bg-rf-bg p-0.5">
             {(["library", "edit"] as const).map((v) => (
               <button
                 key={v}
                 type="button"
-                className={`rounded px-3 py-1 ${view === v ? "bg-rf-surface text-rf-text ring-1 ring-rf-line" : "text-rf-muted hover:text-rf-text"}`}
+                className={`rounded-md px-3 py-1 ${view === v ? "bg-rf-surface text-rf-text ring-1 ring-rf-line" : "text-rf-muted hover:text-rf-text"}`}
                 aria-current={view === v ? "page" : undefined}
                 onClick={() => setView(v)}
               >
@@ -82,8 +87,6 @@ function Shell() {
               </button>
             ))}
           </nav>
-        ) : (
-          <b className="px-1">rawflow</b>
         )}
         <span className="mx-1 h-[18px] w-px bg-rf-line" aria-hidden="true" />
         <div ref={setSlot} className="flex min-w-0 items-center gap-1" />
@@ -131,7 +134,12 @@ function Shell() {
         {view === "edit" && <Edit />}
         {view === "export" && <Export />}
         {view === "settings" && <Settings />}
-        {view === "card" && <Card />}
+        {/* Once opened, Card stays mounted (hidden) so its steps, results and running jobs survive leaving it. */}
+        {(view === "card" || cardRun !== null) && (
+          <div hidden={view !== "card"} className="h-full">
+            <Card />
+          </div>
+        )}
         {view === "presets" && <Presets />}
         </BarSlot.Provider>
       </main>

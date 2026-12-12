@@ -119,7 +119,7 @@ it("S10 library empty state offers Add folder", async () => {
     libraryAddFolder: async () => 3,
     libraryScan: async () => 11,
   });
-  fireEvent.click(await screen.findByRole("button", { name: "Add folder…" }));
+  fireEvent.click(await screen.findByRole("button", { name: /^From a folder/ }));
   await waitFor(() => expect(t.count("libraryScan")).toBe(1));
   expect(t.calls.find((c) => c.name === "libraryAddFolder")?.args).toEqual([{ path: "/out" }]);
   expect(t.calls.find((c) => c.name === "libraryScan")?.args).toEqual([{ folder: 3, show_paired_jpegs: false }]);
@@ -290,5 +290,5 @@ it("a failed library query shows an alert, not the empty state", async () => {
     libraryQuery: async () => Promise.reject({ code: "E_LIBRARY_IO", message: "Cannot read the library.", detail: null }),
   });
   expect(await screen.findByText("⚠ Cannot read the library.")).toHaveAttribute("role", "alert");
-  expect(screen.queryByRole("button", { name: "Add folder…" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^From a folder/ })).toBeNull();
 });

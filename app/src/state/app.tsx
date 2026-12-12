@@ -20,6 +20,16 @@ import { keyStr, rangeKeys, settleKeys, swapKey, toggleKey } from "./selection";
 
 export type ViewName = "start" | "library" | "edit" | "export" | "settings" | "card" | "presets";
 
+/** The four Card steps (S10 §2.7.8). */
+export type CardStep = "import" | "cull" | "backup" | "free";
+/** Where the Card screen is: kept here so leaving Card (Esc, Library) loses nothing. */
+export interface CardRun {
+  step: CardStep;
+  finished: ReadonlySet<CardStep>;
+  /** Counts finished imports: the later steps are keyed by it, so a new card starts them from scratch. */
+  gen: number;
+}
+
 /** The synced settings (S09 §3.7) by key, each with its typed value. Absent until the settings are read. */
 export type Settings = Partial<{ [S in Setting as S["key"]]: S["value"] }>;
 
@@ -171,7 +181,14 @@ interface AppState {
   setSuggestedRejects(hashes: string[]): void;
   /** The shoot imported in this run; null = the newest shoot (PLAN entry 97). */
   cardShoot: string | null;
+  /** A finished import: its shoot becomes the card's, and the steps finished for an earlier card are cleared. */
   setCardShoot(name: string | null): void;
+  /** The Card screen's run: null until Card is first opened in this run of the app. */
+  cardRun: CardRun | null;
+  setCardStep(step: CardStep): void;
+  finishCardStep(step: CardStep): void;
+  /** Put the card run away (Library's in-progress bar): Card unmounts and opens fresh next time. */
+  endCardRun(): void;
   /** Photos with an action waiting for their hash for over 200 ms (the tile spinner). */
   working: ReadonlySet<string>;
   /** Photos whose file could not be read while an action waited for its hash. */
@@ -205,7 +222,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [rawItems, setRawItems] = useState<Item[]>([]);
   const [lib, setLibState] = useState<LibView>(DEFAULT_VIEW);
   const [suggestedRejects, setSuggestedRejects] = useState<string[]>([]);
-  const [cardShoot, setCardShoot] = useState<string | null>(null);
+  const [cardShoot, setCardShootState] = useState<string | null>(null);
+  const [cardRun, setCardRun] = useState<CardRun | null>(null);
   const [folderCount, setFolderCount] = useState(0);
   const [loadFailed, setLoadFailed] = useState(false);
   const [folders, setFolders] = useState<Folder[]>([]);
@@ -257,7 +275,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if ((viewRef.current === "library" || viewRef.current === "edit") && v !== viewRef.current) origin.current = viewRef.current;
     viewRef.current = v;
     setViewState(v);
+    if (v === "card") setCardRun((r) => r ?? { step: "import", finished: new Set(), gen: 0 });
   }, []);
+  const setCardShoot = useCallback((name: string | null) => {
+    setCardShootState(name);
+    setCardRun((r) => r && { step: r.step, finished: new Set(), gen: r.gen + 1 });
+  }, []);
+  const endCardRun = useCallback(() => setCardRun(null), []);
+  const setCardStep = useCallback((step: CardStep) => setCardRun((r) => ({ finished: new Set(), gen: 0, ...r, step })), []);
+  const finishCardStep = useCallback(
+    (step: CardStep) => setCardRun((r) => (r?.finished.has(step) ? r : { step: r?.step ?? step, finished: new Set(r?.finished).add(step), gen: r?.gen ?? 0 })),
+    [],
+  );
   const back = useCallback(() => {
     if (viewRef.current === "export" || viewRef.current === "settings" || viewRef.current === "card" || viewRef.current === "presets") {
       setView(origin.current);
@@ -713,6 +742,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setSuggestedRejects,
       cardShoot,
       setCardShoot,
+      cardRun,
+      endCardRun,
+      setCardStep,
+      finishCardStep,
       working,
       unreadable,
       ratePhotos,
@@ -726,7 +759,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       exportState,
       exportPhoto,
     }),
-    [items, folderCount, folders, currentFolder, chooseFolder, removeFolder, thumbRev, openLibrary, loadFailed, view, setView, back, settings, setSetting, toast, sel, select, selectedItems, isSelected, selectOne, toggleSel, selectTo, extendBy, selectAll, selectNone, lib, setLib, suggestedRejects, cardShoot, working, unreadable, ratePhotos, setFlagPhotos, setVisible, jobs, watch, ensureHashed, notice, exportState, exportPhoto],
+    [items, folderCount, folders, currentFolder, chooseFolder, removeFolder, thumbRev, openLibrary, loadFailed, view, setView, back, settings, setSetting, toast, sel, select, selectedItems, isSelected, selectOne, toggleSel, selectTo, extendBy, selectAll, selectNone, lib, setLib, suggestedRejects, cardShoot, setCardShoot, cardRun, endCardRun, setCardStep, finishCardStep, working, unreadable, ratePhotos, setFlagPhotos, setVisible, jobs, watch, ensureHashed, notice, exportState, exportPhoto],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

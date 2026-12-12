@@ -4,17 +4,42 @@ import type { Item } from "../../bindings/Item";
 import type { ItemKey } from "../../bindings/ItemKey";
 import { errorCode, useApi } from "../../ipc/client";
 
+/** Where a state belongs: the photo's cull state (rating, flag, offline) or its edit and export pipeline. */
+export type StateKind = "cull" | "pipeline";
+export interface ItemState {
+  kind: StateKind;
+  /** Icon + text (never colour alone). */
+  text: string;
+}
+
+/** The photo's rating and states, each with its kind; the tile puts the two kinds in two fixed slots. */
+export function itemStateList(item: Item): ItemState[] {
+  const s: ItemState[] = [];
+  const cull = (text: string) => s.push({ kind: "cull", text });
+  const pipeline = (text: string) => s.push({ kind: "pipeline", text });
+  if (item.rating > 0) cull(`★ ${item.rating}`);
+  if (item.flag === "pick") cull("✓ Kept");
+  if (item.flag === "reject") cull("✗ Rejected");
+  if (item.edited) pipeline("✎ Edited");
+  if (item.export_state === "exported") pipeline("⇪ Exported");
+  if (item.export_state === "changed") pipeline("↻ Changed since export");
+  if (item.offline) cull("⚠ Offline");
+  return s;
+}
+
 /** Rating and states as icon + text (never colour alone). */
 export function itemStates(item: Item): string[] {
-  const s: string[] = [];
-  if (item.rating > 0) s.push(`★ ${item.rating}`);
-  if (item.flag === "pick") s.push("✓ Kept");
-  if (item.flag === "reject") s.push("✗ Rejected");
-  if (item.edited) s.push("✎ Edited");
-  if (item.export_state === "exported") s.push("⇪ Exported");
-  if (item.export_state === "changed") s.push("↻ Changed since export");
-  if (item.offline) s.push("⚠ Offline");
-  return s;
+  return itemStateList(item).map((t) => t.text);
+}
+
+/** The tile's states: the photo's own, then what the grid knows (cannot open, unreadable, working). */
+export function tileStates(item: Item, unreadable: boolean, dropped: boolean, working: boolean): ItemState[] {
+  return [
+    ...itemStateList(item),
+    ...(unreadable ? [{ kind: "cull" as const, text: "⚠ Cannot open" }] : []),
+    ...(dropped ? [{ kind: "cull" as const, text: "⚠ Unreadable" }] : []),
+    ...(working ? [{ kind: "pipeline" as const, text: "⟳ Working…" }] : []),
+  ];
 }
 
 /**

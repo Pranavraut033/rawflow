@@ -7,8 +7,13 @@ import { chip } from "../../components/ui";
 import { useAction } from "../../keys";
 import { useApp } from "../../state/app";
 import { itemId } from "../../state/doc";
-import { itemStates, useThumbnail } from "./thumb";
+import { tileStates, useThumbnail } from "./thumb";
 import { FALLBACK, GAP, metrics, scrollFor, windowOf } from "./virtual";
+
+/** A status pill on the photo: solid, one line (HANDOVER: never text straight on a photo, never a broken word). */
+const pill = `${chip} whitespace-nowrap shrink-0`;
+/** A row of pills on the photo: one line only; what does not fit is cut off (the accessible name has it all). */
+const pillRow = "absolute left-1 right-1 flex flex-nowrap gap-1 overflow-hidden";
 
 interface TileProps {
   item: Item;
@@ -18,7 +23,7 @@ interface TileProps {
   y: number;
   size: number;
   thumbH: number;
-  /** The tile's height: a row less the gap, so a wrapping row of chips is clipped, not laid over the next row. */
+  /** The tile's height: a row less the gap, so anything taller is clipped, not laid over the next row. */
   rowH: number;
   tabStop: boolean;
   selected: boolean;
@@ -35,7 +40,10 @@ function Tile({ item, pos, total, x, y, size, thumbH, rowH, tabStop, selected, w
   const { thumbRev } = useApp();
   const rev = "Hash" in item.key ? (thumbRev[item.key.Hash] ?? 0) : 0;
   const { src, unreadable } = useThumbnail(item.key, true, item.edited, rev);
-  const states = [...itemStates(item), ...(unreadable ? ["⚠ Cannot open"] : []), ...(dropped ? ["⚠ Unreadable"] : []), ...(working ? ["⟳ Working…"] : [])];
+  const states = tileStates(item, unreadable, dropped, working);
+  const pipeline = states.filter((t) => t.kind === "pipeline").map((t) => t.text);
+  // "Cannot open" already sits in the middle of an empty picture; the corner repeats it only over a stale thumbnail.
+  const cull = states.filter((t) => t.kind === "cull" && !(t.text === "⚠ Cannot open" && !src)).map((t) => t.text);
   return (
     <div
       role="option"
@@ -44,32 +52,42 @@ function Tile({ item, pos, total, x, y, size, thumbH, rowH, tabStop, selected, w
       aria-posinset={pos + 1}
       aria-setsize={total}
       aria-busy={working || undefined}
-      aria-label={[item.name, ...states].join(", ")}
+      aria-label={[item.name, ...states.map((t) => t.text)].join(", ")}
       tabIndex={tabStop ? 0 : -1}
       onClick={onClick}
       onDoubleClick={onOpen}
       onFocus={onFocus}
       onMouseDown={onMouseDown}
       style={{ position: "absolute", left: x, top: y, width: size, height: rowH }}
-      className={`flex flex-col overflow-hidden rounded-sm bg-rf-surface ${selected ? "outline-2 outline-offset-1 outline-rf-info" : ""}`}
+      className={`flex flex-col overflow-hidden rounded-lg bg-rf-surface ${selected ? "outline-2 outline-offset-1 outline-rf-accent" : ""}`}
     >
       <div style={{ height: thumbH }} className="relative flex items-center justify-center bg-rf-photo-surround">
-        {src && <img src={src} alt="" className="max-h-full max-w-full" />}
-        {unreadable && !src && <span className={chip}>⚠ Cannot open</span>}
-        {selected && (
-          <span aria-hidden className={`${chip} absolute left-1 top-1`}>
-            ☑ Selected
+        {src && <img src={src} alt="" className={`max-h-full max-w-full ${item.flag === "reject" ? "opacity-45" : ""}`} />}
+        {unreadable && !src && <span className={pill}>⚠ Cannot open</span>}
+        {/* Two fixed slots (HANDOVER): Selected and cull state along the top, pipeline state along the bottom. One line each. */}
+        {(selected || cull.length > 0) && (
+          <span aria-hidden data-slot="cull" className={`${pillRow} top-1`}>
+            {selected && <span className={pill}>☑ Selected</span>}
+            <span className="ml-auto flex flex-nowrap gap-1">
+              {cull.map((t) => (
+                <span key={t} className={pill}>
+                  {t}
+                </span>
+              ))}
+            </span>
+          </span>
+        )}
+        {pipeline.length > 0 && (
+          <span aria-hidden data-slot="pipeline" className={`${pillRow} bottom-1`}>
+            {pipeline.map((t) => (
+              <span key={t} className={pill}>
+                {t}
+              </span>
+            ))}
           </span>
         )}
       </div>
-      <div className="flex flex-wrap items-center gap-1 px-1 py-0.5">
-        <span className="max-w-full truncate text-xs text-rf-muted">{item.name}</span>
-        {states.map((s) => (
-          <span key={s} className={chip}>
-            {s}
-          </span>
-        ))}
-      </div>
+      <span className="truncate px-1.5 py-0.5 text-xs text-rf-muted">{item.name}</span>
     </div>
   );
 }
@@ -90,7 +108,8 @@ export function Grid({ size }: { size: number }) {
     const el = scroller.current;
     if (!el) return;
     const measure = () => {
-      const next = el.clientWidth > 0 && el.clientHeight > 0 ? { width: el.clientWidth, height: el.clientHeight } : FALLBACK;
+      // The scroller pads the grid by one GAP on every side, so the tiles never touch the rail or the edges.
+      const next = el.clientWidth > 0 && el.clientHeight > 0 ? { width: el.clientWidth - 2 * GAP, height: el.clientHeight } : FALLBACK;
       setBox((b) => (b.width === next.width && b.height === next.height ? b : next));
     };
     measure();
@@ -118,7 +137,7 @@ export function Grid({ size }: { size: number }) {
     const id = items[i] ? itemId(items[i]) : null;
     if (id === null) return;
     want.current = id;
-    const next = scrollFor(Math.floor(i / m.cols), m, top, box.height);
+    const next = scrollFor(Math.floor(i / m.cols), m, top - GAP, box.height) + GAP; // in grid coordinates, past the padding
     if (next !== top && scroller.current) {
       scroller.current.scrollTop = next;
       setTop(next);
@@ -173,7 +192,7 @@ export function Grid({ size }: { size: number }) {
   };
 
   return (
-    <div ref={scroller} onScroll={(e) => setTop(e.currentTarget.scrollTop)} className="min-h-0 flex-1 overflow-auto">
+    <div ref={scroller} onScroll={(e) => setTop(e.currentTarget.scrollTop)} className="min-h-0 flex-1 overflow-auto p-2">
       <div
         ref={list}
         role="listbox"
@@ -192,9 +211,9 @@ export function Grid({ size }: { size: number }) {
               item={item}
               pos={i}
               total={items.length}
-              x={(i % m.cols) * (size + GAP)}
+              x={(i % m.cols) * (m.tile + GAP)}
               y={Math.floor(i / m.cols) * m.rowH}
-              size={size}
+              size={m.tile}
               thumbH={m.thumbH}
               rowH={m.rowH - GAP}
               tabStop={i === tabIdx}

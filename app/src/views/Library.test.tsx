@@ -73,7 +73,7 @@ it("S09-A22 last_folder set to an added folder opens that folder", async () => {
 
 it("S09-A22 last_folder unset opens the empty state", async () => {
   const t = setup({ libraryQuery: async () => [] });
-  expect(await screen.findByRole("button", { name: "Add folder…" })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: /^From a folder/ })).toBeInTheDocument();
   expect(firstQueryFolder(t)).toBeNull();
 });
 
@@ -93,7 +93,7 @@ it("S09-A22 a last_folder naming a removed folder opens All folders", async () =
 
 it("S10-A5 no folders: Add folder is shown and focused, no grid, no count", async () => {
   setup({ libraryQuery: async () => [] });
-  const add = await screen.findByRole("button", { name: "Add folder…" });
+  const add = await screen.findByRole("button", { name: /^From a folder/ });
   expect(add).toHaveFocus();
   expect(screen.queryByRole("listbox")).toBeNull();
   expect(screen.queryByText(/\d+ photos?/)).toBeNull();
@@ -121,7 +121,7 @@ it("S10-A1 Add folder sets last_folder at once, starts the scan, and tiles appea
     libraryAddFolder: async () => 3,
     libraryScan: async () => 11,
   });
-  fireEvent.click(await screen.findByRole("button", { name: "Add folder…" }));
+  fireEvent.click(await screen.findByRole("button", { name: /^From a folder/ }));
   await waitFor(() => expect(t.named("libraryScan")).toHaveLength(1));
   const order = t.calls.map((c) => c.name);
   expect(order.indexOf("localSet")).toBeLessThan(order.indexOf("libraryScan"));
@@ -145,7 +145,7 @@ it("S09-A39 job_progress and job_done before the scan answer returns its id clos
       return 9;
     },
   });
-  fireEvent.click(await screen.findByRole("button", { name: "Add folder…" }));
+  fireEvent.click(await screen.findByRole("button", { name: /^From a folder/ }));
   await waitFor(() => expect(t.named("libraryScan")).toHaveLength(1));
   expect(await screen.findByText("Done: 0 new photos to read, 0 unreadable.")).toBeInTheDocument();
   expect(screen.queryByRole("progressbar")).toBeNull();
@@ -383,7 +383,7 @@ it("smart lists query edited no, and edited yes with export left or changed; Sug
   expect(screen.getByRole("button", { name: "Not yet edited" })).toHaveAttribute("aria-pressed", "true");
   fireEvent.click(screen.getByRole("button", { name: "Edited, not exported" }));
   await waitFor(() => expect(lastQuery(t).filter).toMatchObject({ edited: true, export: ["left", "changed"] }));
-  expect(screen.getByRole("button", { name: "✎ Edited" })).toBeDisabled(); // the list sets that term itself
+  expect(screen.getByRole("button", { name: "Edited" })).toBeDisabled(); // the list sets that term itself
   fireEvent.click(screen.getByRole("button", { name: "Suggested rejects" }));
   expect(await screen.findByText("Run Cull on a card import to get suggestions.")).toBeInTheDocument();
   expect(screen.queryByRole("option", { name: "a.arw" })).toBeNull();
@@ -393,25 +393,25 @@ it("filter chips are toggle buttons that map to the query and combine with AND; 
   const t = setup({});
   await screen.findByRole("option", { name: "a.arw" });
   const chip = (name: string) => screen.getByRole("button", { name });
-  for (const name of ["✓ Kept", "✗ Rejected", "✎ Edited", "⇪ Exported"]) {
+  for (const name of ["Kept", "Rejected", "Edited", "Exported"]) {
     expect(chip(name)).toHaveAttribute("aria-pressed", "false");
     expect(chip(name)).not.toHaveTextContent(/\d/); // no counts (PLAN entry 100)
   }
-  fireEvent.click(chip("★ ≥ 3"));
+  fireEvent.click(chip("Rating ≥ 3"));
   await waitFor(() => expect(lastQuery(t).filter.min_rating).toBe(3));
-  expect(chip("★ ≥ 3")).toHaveAttribute("aria-pressed", "true");
-  fireEvent.click(chip("★ ≥ 3"));
+  expect(chip("Rating ≥ 3")).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(chip("Rating ≥ 3"));
   await waitFor(() => expect(lastQuery(t).filter.min_rating).toBe(0));
-  fireEvent.click(chip("✓ Kept"));
+  fireEvent.click(chip("Kept"));
   await waitFor(() => expect(lastQuery(t).filter.flags).toEqual(["pick"]));
-  fireEvent.click(chip("✗ Rejected"));
+  fireEvent.click(chip("Rejected"));
   await waitFor(() => expect(lastQuery(t).filter.flags).toEqual(["pick", "reject"]));
-  fireEvent.click(chip("✎ Edited"));
-  fireEvent.click(chip("⇪ Exported"));
+  fireEvent.click(chip("Edited"));
+  fireEvent.click(chip("Exported"));
   fireEvent.change(screen.getByRole("combobox", { name: "Minimum rating" }), { target: { value: "3" } });
   await waitFor(() => expect(lastQuery(t).filter).toEqual({ min_rating: 3, flags: ["pick", "reject"], edited: true, export: ["exported"], kinds: null, offline: null }));
-  expect(chip("✎ Edited")).toHaveAttribute("aria-pressed", "true");
-  fireEvent.click(chip("✓ Kept"));
+  expect(chip("Edited")).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(chip("Kept"));
   await waitFor(() => expect(lastQuery(t).filter.flags).toEqual(["reject"]));
   fireEvent.change(screen.getByRole("combobox", { name: "Sort by" }), { target: { value: "name" } });
   await waitFor(() => expect(lastQuery(t)).toMatchObject({ sort: "name", descending: false }));
@@ -653,4 +653,77 @@ it("PLAN-102 library_changed naming one hash asks again for that mounted tile's 
   await waitFor(() => expect(t.named("libraryQuery").length).toBeGreaterThan(1)); // the debounced re-read has run
   expect(edited("h1")).toBe(2);
   expect(edited("h2")).toBe(1);
+});
+
+it("first run: 'Bring in a shoot' offers an SD card and a folder; From an SD card opens Card", async () => {
+  setup({ libraryQuery: async () => [] });
+  expect(await screen.findByRole("heading", { name: "Bring in a shoot" })).toBeInTheDocument();
+  const folderChoice = screen.getByRole("button", { name: "From a folder" });
+  expect(folderChoice).toHaveAccessibleDescription("Photos already on this Mac");
+  expect(folderChoice).toHaveFocus();
+  expect(screen.getByRole("button", { name: "From an SD card" })).toHaveAccessibleDescription("Import, pick, back up, free the card");
+  fireEvent.click(screen.getByRole("button", { name: /^From an SD card/ }));
+  expect(await screen.findByRole("heading", { name: "Card" })).toBeInTheDocument();
+});
+
+it("first run: the learning-mode switch is on unless the setting is false, and saves a change", async () => {
+  const t = setup({ libraryQuery: async () => [], settingsSet: async () => null });
+  const sw = await screen.findByRole("switch", { name: "Explain things as I go (learning mode)" });
+  expect(sw).toBeChecked();
+  fireEvent.click(sw);
+  await waitFor(() => expect(t.named("settingsSet").at(-1)?.args).toEqual([{ key: "learning_mode", value: false }]));
+  await waitFor(() => expect(sw).not.toBeChecked());
+  cleanup();
+  setup({ libraryQuery: async () => [], settingsGet: async () => ({ learning_mode: false }) });
+  expect(await screen.findByRole("switch", { name: /learning mode/ })).not.toBeChecked();
+});
+
+it("first run: a refused learning-mode change keeps the switch and says why", async () => {
+  setup({ libraryQuery: async () => [], settingsSet: async () => Promise.reject({ code: "E_SETTINGS_IO", message: "Settings could not be saved.", detail: null }) });
+  const sw = await screen.findByRole("switch", { name: /learning mode/ });
+  fireEvent.click(sw);
+  expect(await screen.findByText("⚠ Settings could not be saved.")).toHaveAttribute("role", "alert");
+  expect(sw).toBeChecked();
+});
+
+it("a tile's pill rows stay one line and its accessible name still lists every state", async () => {
+  const busy = { ...a, rating: 4, flag: "pick" as const, edited: true, export_state: "changed" as const, offline: true };
+  setup({ libraryQuery: async () => [busy] });
+  const tile = await screen.findByRole("option", { name: /^a\.arw/ });
+  expect(tile).toHaveAccessibleName("a.arw, ★ 4, ✓ Kept, ✎ Edited, ↻ Changed since export, ⚠ Offline");
+  const rows = tile.querySelectorAll("[data-slot]");
+  expect(rows).toHaveLength(2);
+  for (const row of rows) {
+    expect(row).toHaveClass("flex-nowrap", "overflow-hidden");
+    expect(row).not.toHaveClass("flex-wrap");
+  }
+  expect(tile.querySelector('[data-slot="pipeline"]')).toHaveTextContent("✎ Edited↻ Changed since export");
+  expect(tile.querySelector('[data-slot="cull"]')).toHaveTextContent("★ 4✓ Kept⚠ Offline");
+});
+
+it("a card run left unfinished shows its step above the grid; Continue goes back to the same step", async () => {
+  setup({});
+  await screen.findByRole("option", { name: "a.arw" });
+  expect(screen.queryByText(/Card import in progress/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Import from card…" }));
+  fireEvent.click(await screen.findByRole("button", { name: /^2 Cull/ }));
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+  await screen.findByRole("option", { name: "a.arw" });
+  expect(screen.getByText("Card import in progress · step 2 of 4: Cull")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  expect(await screen.findByRole("heading", { name: "Card" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /^2 Cull/ })).toHaveAttribute("aria-current", "step");
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+  fireEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
+  expect(screen.queryByText(/Card import in progress/)).toBeNull();
+});
+
+it("a Card opened and left untouched on its first step shows no in-progress bar", async () => {
+  setup({});
+  await screen.findByRole("option", { name: "a.arw" });
+  fireEvent.click(screen.getByRole("button", { name: "Import from card…" }));
+  await screen.findByRole("heading", { name: "Card" });
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+  await screen.findByRole("option", { name: "a.arw" });
+  expect(screen.queryByText(/Card import in progress/)).toBeNull();
 });

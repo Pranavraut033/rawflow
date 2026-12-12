@@ -7,6 +7,7 @@ import { btn, btnPrimary } from "../../components/ui";
 import { errorCode, errorText, useApi } from "../../ipc/client";
 import { useAction } from "../../keys";
 import { useApp } from "../../state/app";
+import { useThumbnail } from "../library/thumb";
 import { Alert, plural, rowText, Running, useJob, type StepProps } from "./parts";
 
 interface Suggested {
@@ -27,6 +28,40 @@ function suggested(report: CullReport): Suggested[] {
     if (typeof tag !== "string" || tag === "ok" || tag === "best_of_burst") return [];
     return [{ id: p.id, hash: p.blake3, path: p.path, reason: typeof reason === "string" ? reason : tag }];
   });
+}
+
+/** One suggestion: its thumbnail (a neutral box until there is one), the file name and the state as text. */
+function CullTile({ s, on, tabStop, onFocus, onClick }: { s: Suggested; on: boolean; tabStop: boolean; onFocus(): void; onClick(): void }) {
+  // A just-imported photo may not be in the library yet: no thumbnail, the tile stays text only.
+  const { src, ref } = useThumbnail({ Hash: s.hash });
+  return (
+    <button
+      ref={ref}
+      type="button"
+      role="checkbox"
+      aria-checked={on}
+      aria-label={`${s.id}: ${s.reason}`}
+      tabIndex={tabStop ? 0 : -1}
+      className="flex flex-col overflow-hidden rounded-lg border border-rf-line bg-rf-surface text-left text-sm aria-checked:outline-2 aria-checked:outline-rf-accent"
+      onFocus={onFocus}
+      onClick={onClick}
+    >
+      <span className="flex aspect-[3/2] w-full items-center justify-center bg-rf-photo-surround">
+        {src && <img src={src} alt="" className="max-h-full max-w-full" />}
+      </span>
+      <span className="flex w-full min-w-0 flex-col gap-0.5 p-2">
+        <span className="flex w-full min-w-0 items-center justify-between gap-2">
+          <b className="truncate">{s.id}</b>
+          <span aria-hidden="true" className="shrink-0">
+            {on ? "☑" : "☐"}
+          </span>
+        </span>
+        <span aria-hidden="true" className="text-rf-muted">
+          ✦ Suggested reject: {s.reason}
+        </span>
+      </span>
+    </button>
+  );
 }
 
 const FLAG_TEXT: Record<Flag, string> = { pick: "kept", reject: "rejected", none: "cleared" };
@@ -153,28 +188,16 @@ export function Cull({ active, done, goto }: StepProps) {
             <b>{plural(list.length, "suggested reject")}</b> — untick any you want to keep, then Confirm. Nothing is deleted.
           </p>
           <div ref={grid} className="grid grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] gap-2">
-            {list.map((s, i) => {
-              const on = !unticked.has(s.hash);
-              return (
-                <button
-                  key={s.hash}
-                  type="button"
-                  role="checkbox"
-                  aria-checked={on}
-                  aria-label={`${s.id}: ${s.reason}`}
-                  tabIndex={i === cur ? 0 : -1}
-                  className="flex min-h-16 flex-col items-start gap-1 rounded border border-rf-line bg-rf-surface p-2 text-left text-sm"
-                  onFocus={() => setCur(i)}
-                  onClick={() => toggle(s.hash)}
-                >
-                  <span className="flex w-full justify-between">
-                    <b>{s.id}</b>
-                    <span aria-hidden="true">{on ? "☑" : "☐"}</span>
-                  </span>
-                  <span aria-hidden="true">✦ Suggested reject: {s.reason}</span>
-                </button>
-              );
-            })}
+            {list.map((s, i) => (
+              <CullTile
+                key={s.hash}
+                s={s}
+                on={!unticked.has(s.hash)}
+                tabStop={i === cur}
+                onFocus={() => setCur(i)}
+                onClick={() => toggle(s.hash)}
+              />
+            ))}
           </div>
           <p className="text-rf-muted">← → move · Space untick/tick · P keep · X reject · U clear</p>
           <p role="status">{note && !note.alert ? note.text : ""}</p>

@@ -79,7 +79,7 @@ it("S10-A15 scope with 0 photos: Nothing to export and Go to Library, the run bu
   expect(screen.getByRole("button", { name: "Export 0 photos" })).toBeDisabled();
   expect(t.named("exportPlan")).toHaveLength(0);
   fireEvent.click(screen.getByRole("button", { name: "Go to Library" }));
-  expect(await screen.findByRole("button", { name: "Add folder…" })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: /From a folder/ })).toBeInTheDocument();
 });
 
 it("S10-A15 a plan without items says the same", async () => {

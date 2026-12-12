@@ -5,22 +5,26 @@
 export const GAP = 8;
 /** S04 item 13b: tiles mounted before and after what is on screen. */
 export const PREFETCH = 20;
-/** Room for the name and the state chips under the picture, px. */
-export const LABEL_H = 52;
+/** Room for the one-line name under the picture (state pills sit on the photo), px. */
+export const LABEL_H = 22;
 /** The viewport used where there is no layout (jsdom), so tests count the same tiles every run. */
 export const FALLBACK = { width: 1000, height: 600 };
 
 export interface Metrics {
   cols: number;
+  /** Tile width: `size` stretched so the columns fill the row (no gap at the right edge). */
+  tile: number;
   rowH: number;
   /** Height of the picture area of a tile. */
   thumbH: number;
 }
 
-/** Columns and row height for tiles `size` px wide in a container `width` px wide. */
+/** Columns, tile width and row height for tiles at least `size` px wide in a container `width` px wide. */
 export function metrics(width: number, size: number): Metrics {
-  const thumbH = Math.round((size * 2) / 3);
-  return { cols: Math.max(1, Math.floor((width + GAP) / (size + GAP))), rowH: thumbH + LABEL_H + GAP, thumbH };
+  const cols = Math.max(1, Math.floor((width + GAP) / (size + GAP)));
+  const tile = Math.max(size, Math.floor((width + GAP) / cols - GAP));
+  const thumbH = Math.round((tile * 2) / 3);
+  return { cols, tile, rowH: thumbH + LABEL_H + GAP, thumbH };
 }
 
 /** The mounted range `[start, end)` and how many tiles are really on screen. */
