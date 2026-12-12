@@ -585,3 +585,69 @@ engine p50 13.33 / p95 19.46 ms.
 - slider→image is about twice the round trip because a new value waits for the frame already in flight.
 - **Owner task:** re-run `./bench.sh` on an idle Mac, and drag the slider in `swift run` next to the Tauri app.
   Smooth enough / Mac feel: owner's verdict, not recorded yet.
+
+**Plan for the real serve build (owner decision, 2026-12-12).** Goal: a native SwiftUI app on macOS without
+making a later Windows/Linux UI harder. Every front end stays a thin renderer over one Rust contract:
+1. **One protocol for every UI.** `k7_serve` becomes a real, documented and versioned `rawflow serve` command in
+   `crates/cli` (JSON lines + raw frames over stdin/stdout, the same on macOS, Windows and Linux). Any front end
+   launches the same binary; the Tauri app may move onto it later, so there is one path into the core.
+   Frames travel over shared memory with only a small header on the pipe (K7b: pipe reads cost up to 187 ms p50).
+2. **Generated types.** Core types export a JSON Schema (`schemars`, beside the existing `ts_rs`), and Swift and
+   any later UI generate their types from it: no hand-written copies that drift.
+3. **Core describes the edit panel.** A `panel` message returns sections, sliders, labels, ranges and help text
+   (ranges already live in core `range_for`); front ends render what they get, so a new slider is a core change only.
+4. **No logic in the front end.** Anything beyond layout, drawing and input is a core function first (CLAUDE.md
+   architecture rule).
+
+Built in its own `feat/serve` worktree after the K7b result and after the UI/UX session has committed its work.
+The blueprint/S09 change that records the native macOS front end is part of that step.
+
+## v2 — K7b: the Edit view layout in SwiftUI over two serve processes (2026-12-12)
+
+Throwaway target `K7B` in `spikes/k7-mac` (tools 6.0, macOS 15+, Liquid Glass via `.glassEffect()` on macOS 26 with
+a material fallback). It copies the structure of the current Tauri Edit view: header, tool rail, canvas with
+before/after and floating action bar, a 288 pt right panel (Look + Fine-tune with histogram and 52 sliders in six
+groups, History), filmstrip and footer. Left out: crop, paste picker, explain popovers, dialogs, preset
+authoring, export, persisted edits. Preset cards have no engine thumbnails. Two `k7_serve` processes: preview
+(`set` renders with all slider values, histogram on settle) and library (`k7_serve lib`: scan + query in place, no
+hashing, then one `{"thumb":key}` request per visible tile; Swift reads the thumbnail file itself). Index and cache
+under `/Volumes/ExtSSD/rawflow/tmp/k7b`; samples read only. Bench: `spikes/k7-mac/bench-k7b.sh`.
+
+Note: `/Volumes/ExtSSD/rawflow/samples` holds 70 files (33 ARW + 37 JPG, so 37 filmstrip items), not 259. For the
+long-strip test, 259 items were made as APFS clones (`cp -c`) in `tmp/k7b/strip259`; the strip showed 296.
+
+**Measured on an overloaded Mac:** load average 37–90 on 8 cores during the runs (268 just after) from other
+projects' jobs and another session's memory tests; thermal state "fair". Viewport 2184×1374 px, frames 916×1374
+(≈ 5 MB), Apple M1 Pro GPU, 120 Hz display. Every number is tainted. The full bench did not finish (`k7b-bench.log`
+is partial); the first set of runs below came from the integration step, before the review fixes.
+
+| run | scroll | n | slider→image p50/p95 | round trip p50/p95 | engine p50/p95 | body read p50/p95 | hitches / frames |
+|---|---|---|---|---|---|---|---|
+| 1 | on | 30 | 295.0/466.8 | 154.1/275.1 | 41.7/104.0 | 98.8/219.4 | 111/480 |
+| 1 | off | 23 | 342.5/823.2 | 175.7/447.1 | 42.9/153.4 | 122.6/328.9 | 130/458 |
+| 2 | on | 15 | 490.5/1362.2 | 267.1/712.4 | 74.7/135.3 | 186.6/591.7 | 62/534 |
+| 2 | off | 20 | 507.3/806.7 | 260.0/432.1 | 105.9/291.3 | 125.4/218.8 | 90/526 |
+| 3 | on | 2 | 7583.0/17074.3 | 7583.0/13792.4 | 7541.0/13716.9 | 36.7/73.0 | 86/514 |
+| 3 | off | 24 | 343.1/671.5 | 176.6/464.5 | 76.5/302.7 | 77.9/208.4 | 144/447 |
+
+All ms. Run 3 scroll-on stalled (engine 7.5–13.7 s, a 6 s main-thread gap; the 5 s sweep took 23 s), cause not
+investigated; possibly App Nap, since the sweep took no activity assertion. In-sweep CPU: K7B 69–80 %, preview
+serve 3–7 %, library serve 0 %. RSS: K7B 120–160 MB, preview serve 230–590 MB, library serve 7–10 MB.
+`set_ms` (22 keys through `EditDoc::set`) p50 0.02–0.05 ms. Settle histogram 7–224 ms.
+
+After review fixes (one hand-run sweep, 259-clone strip, cold thumbnail cache, continuous fling-speed scroll of
+5616 pt/s, load 38–63): slider→image p50 448.4 / p95 813.3, round trip 220.9 / 525.9, engine 86.1 / 342.6 ms;
+234 hitches in 381 display frames; library pipe answered 18 thumbnails (p50 327 ms) and skipped 266 scrolled-away
+tiles, with no effect on the preview pipe's queue. Launch → first frame 15.4 s (open 11.7 s) under that load.
+
+- **Target p95 ≤ 50 ms missed by far.** Not a verdict on native UI: the engine alone is 4–10× slower than its idle
+  10.5 ms, and nothing here was measured on an idle machine.
+- **Pipe transfer is the cost that grows with load:** reading a 5 MB frame off the pipe took p50 37–187 ms, often
+  more than the render. The real `rawflow serve` should hand frames over shared memory (an mmapped file or
+  IOSurface) and send only a small header over the pipe.
+- Head-of-line blocking is solved by design: thumbnails on their own process and pipe never delayed a preview.
+  They still compete for CPU and SSD.
+- Known gaps: the sweep sets values in code, not through the native Slider's drag gesture; "slider→image" stops
+  when the image is handed to SwiftUI, before it is drawn (only the hitch count includes drawing).
+- **Owner tasks:** run `cd spikes/k7-mac && ./bench-k7b.sh > k7b-bench.log 2>&1` on an idle Mac, then drag the
+  sliders in `swift run K7B` beside the Tauri app. Look and feel: owner's verdict, not recorded yet.
