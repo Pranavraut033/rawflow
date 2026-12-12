@@ -753,6 +753,180 @@ Nothing here is irreversible; most are still only on paper.
 - **Other options:** Lock folders while they are read.
 - [ ] OK as chosen  **Your note:**
 
+### A115. The Presets view was drawn and approved before building
+- **Situation:** S10 gives the Presets view as a brief only; a view needs a wireframe and the owner's OK first.
+- **Chosen:** `design/wireframes/v2-presets.html` (view, Save as preset, Share with Code / QR code / File tabs, Import with the credit first); the owner approved it on 2026-12-09.
+- **Other options:** build from the brief alone.
+- [ ] OK as chosen  **Your note:**
+
+### A116. A photo's preset is found by its id alone
+- **Situation:** the app only accepted the exact version a photo stored, so bumping a built-in preset's version (as the rewrite to the new format does) would have made every photo using it show "preset missing".
+- **Chosen:** the version a photo stores is for information only (as S06 says); the installed preset with that id is used. The list of presets is read fresh, so a preset you add, change or delete shows at once.
+- **Other options:** keep every old version installed side by side.
+- [ ] OK as chosen  **Your note:**
+
+### A117. Changed presets are detected by their content, not their file
+- **Situation:** rawflow noticed a changed preset by hashing its file bytes; S06 hashes its content instead, so rewriting a file in the new format does not count as a change.
+- **Chosen:** the content hash. Photos exported before this version show as "changed" once (the file rewrite would have caused that anyway).
+- **Other options:** keep the byte hash and accept "changed" after every reformat.
+- [ ] OK as chosen  **Your note:**
+
+### A118. Two new tables for deleted presets, without a database upgrade
+- **Situation:** deleting a preset must leave a record (for sync, Phase 6) in tables S07 defines, which did not exist yet.
+- **Chosen:** the tables `preset_revs` and `tombstones` are added when missing; the database version stays 1, because an older rawflow simply ignores them.
+- **Other options:** raise the database version and add an upgrade step.
+- [ ] OK as chosen  **Your note:**
+
+### A119. Adding, changing and deleting presets work on the library
+- **Situation:** S06 names `install`, `update`, `delete` without the library, but each must write a record row in the library's database.
+- **Chosen:** they take the library as their first input; your own presets live in the `presets` folder inside rawflow's data folder.
+- **Other options:** a separate small database for presets.
+- [ ] OK as chosen  **Your note:**
+
+### A120. The renderer reads presets in the new format
+- **Situation:** the renderer still carried the rawflow 1 preset form, which cannot hold a tone curve, sharpening or noise reduction.
+- **Chosen:** it carries the new (schema 2) preset; the old form stays only to read old files and for the byte-for-byte checks against rawflow 1.
+- **Other options:** keep both forms in the renderer.
+- [ ] OK as chosen  **Your note:**
+
+### A121. Reference images of the 39 new presets are made from the recipes as written
+- **Situation:** every built-in preset needs a reference image, but your approval of the new looks on real photos cannot happen inside the run.
+- **Chosen:** the images are made now; your approval on contact sheets is an owner task, and any recipe you change gets a new image then. The 19 existing images are never remade.
+- **Other options:** hold the new presets back until you approve them.
+- [ ] OK as chosen  **Your note:**
+
+### A122. The preset catalogue is taken as proposed
+- **Situation:** the 58-preset list (`docs/v2/preset-catalogue.md`) was never reviewed (S06 Q20).
+- **Chosen:** its names, categories and counts as written.
+- **Other options:** wait for your review before writing recipes.
+- [ ] OK as chosen  **Your note:**
+
+### A123. Preset files are read with rawflow's own strict zip reader
+- **Situation:** a shared preset with a colour table (LUT) is a small zip, and S06 lists many ways a hostile zip must be refused.
+- **Chosen:** a small reader and writer inside rawflow (only "stored" and "deflate"), so every rule is checked byte by byte; no zip library is added.
+- **Other options:** a zip library plus extra checks around it.
+- [ ] OK as chosen  **Your note:**
+
+### A124. New preset ids get their 6 random letters from the standard library
+- **Situation:** a preset saved or imported under a taken id gets a fresh one with 6 random hex characters.
+- **Chosen:** Rust's built-in random hasher seed; no new dependency.
+- **Other options:** add the `rand` crate.
+- [ ] OK as chosen  **Your note:**
+
+### A125. The "saved preset looks the same" bound is measured, not assumed
+- **Situation:** S06 Q1 asks whether a preset saved from a photo renders within 2/255 of the original.
+- **Chosen:** a test measures it on the test chart and the number is recorded as measured.
+- **Other options:** leave the bound unverified.
+- [ ] OK as chosen  **Your note:**
+
+### A126. "A shared preset imports identically on another Mac" is tested inside one machine
+- **Situation:** the phase exit asks for two machines; the run has one.
+- **Chosen:** a test renders with a preset, shares it as a code, imports it into a second empty data folder and renders again; both renders must have the same hash. The two-Mac run is an owner task.
+- **Other options:** none inside the run.
+- [ ] OK as chosen  **Your note:**
+
+### A127. An interrupted preset delete is finished when the library opens
+- **Situation:** if rawflow stops after recording a delete but before removing the file, the file would come back.
+- **Chosen:** opening the library finishes any such delete.
+- **Other options:** finish it on the next sync.
+- [ ] OK as chosen  **Your note:**
+
+### A128. Two new core modules
+- **Situation:** S06 names functions `preset::…` and `share::…`; the old `presets` module reads the built-in folder.
+- **Chosen:** `preset.rs` (the preset format and your own presets) and `share.rs` (file, code, QR, credit); `presets.rs` stays the built-in folder layer.
+- **Other options:** one large module.
+- [ ] OK as chosen  **Your note:**
+
+### A129. Credit links open through Tauri's opener, called from the core's check
+- **Situation:** a credit link must open in the browser only when it is http or https and only after you confirm.
+- **Chosen:** the app's `open_external` command re-checks the link in the core and opens it with the opener plugin; the app's permission file allows only http and https links.
+- **Other options:** let the web page open links itself.
+- [ ] OK as chosen  **Your note:**
+
+### A130. A deleted preset's record names this computer by its id
+- **Situation:** the delete record has a "device name" field, but rawflow has no device name yet (sync setup brings one in Phase 6).
+- **Chosen:** the computer's id stands in until then.
+- **Other options:** use the Mac's host name now.
+- [ ] OK as chosen  **Your note:**
+
+### A131. A saved preset is black and white when the photo was, or when its preset was at half strength or more
+- **Situation:** a photo can use a black-and-white preset at partial strength, but a saved preset can only be black and white or not.
+- **Chosen:** black and white if the photo itself is, or if the preset is and its strength is at least 0.5.
+- **Other options:** only when the strength is 1.
+- [ ] OK as chosen  **Your note:**
+
+### A132. "Save as preset" copies the source preset's colour table only with the "Current preset" choice
+- **Situation:** S06 does not say whether a saved preset keeps the source preset's LUT when "Current preset" is not ticked.
+- **Chosen:** the LUT counts as part of the preset's look, so it is copied only when "Current preset" is ticked.
+- **Other options:** always copy it.
+- [ ] OK as chosen  **Your note:**
+
+### A133. Preset thumbnails use the photo open in Edit, else a plain tile
+- **Situation:** the approved wireframe shows each preset on "the last-opened photo, else a bundled sample", but rawflow bundles no sample photo and a render needs an open photo.
+- **Chosen:** while a photo is open in Edit, the Presets list fills its thumbnails from that photo one by one; otherwise each row shows a plain tile.
+- **Other options:** bundle a CC0 sample photo and render on it.
+- [ ] OK as chosen  **Your note:**
+
+### A134. Reading a QR image: the first readable code decides
+- **Situation:** S06 says a QR holding plain text ("hello") is "damaged code" (A42) but also that an image whose first 8 codes are not presets is "no QR code found" (A68).
+- **Chosen:** up to 8 codes are read; the first that starts like a rawflow code is used; if none does but some text was read, the first text is treated as a code ("damaged"); if nothing could be read, "No QR code was found". A68's nine-code image whose others hold text therefore says "damaged".
+- **Other options:** always "no QR code found" unless a rawflow code is among the first 8.
+- [ ] OK as chosen  **Your note:**
+
+### A135. Presets travel between the app's screen and its core as JSON text
+- **Situation:** the app's commands pass presets back and forth; a typed object would need a second, hand-kept description of every preset field for the screen.
+- **Chosen:** a preset goes over as its JSON text and is checked by the core's reader every time it comes back; an import reply also carries its credit.
+- **Other options:** a generated typed object.
+- [ ] OK as chosen  **Your note:**
+
+### A136. Goldens for the 39 new presets
+- **Situation:** S06-A47 asks for a golden image for every bundled preset; the 39 new ones had none.
+- **Chosen:** their goldens were made from the current pipeline in one blessing run; the 19 existing preset goldens and every other golden were checked byte-for-byte unchanged. Whether the looks themselves are right is the owner's contact-sheet review (Part C).
+- **Other options:** none; a golden records today's output, it does not judge it.
+- [ ] OK as chosen  **Your note:**
+
+### A137. A `preset_get` command for the screens
+- **Situation:** S09 §3.1 has no command that returns a preset by id, so the Presets view could not show an installed preset's credit, its share code or its tags, or save from the current preset.
+- **Chosen:** `preset_get(id) -> preset JSON text` (bare id or `id@version`; unknown id is `E_PRESET_UNKNOWN`), added to S09 §3.1; the view loads every listed preset's JSON once per list read.
+- **Other options:** put authors, licence and tags in `PresetEntry` (a CLI output change and a wider row for every caller).
+- [ ] OK as chosen  **Your note:**
+
+### A138. Older tests aligned with the Phase 5 preset format
+- **Situation:** three tests from earlier phases assumed the old preset files. The v1 hash check rendered every installed preset, though only the 19 v1 ones have v1 hashes. The S08-A28 test "edited" a preset by adding a newline, which the content fingerprint now ignores. The S08-A36 test wrote a LUT reference without the `input_space` that schema 2 requires.
+- **Chosen:** the v1 hash check covers the presets named in `v1-hashes.json` (that file is untouched); A28 changes the preset's saturation; A36 writes a valid LUT reference. Every expectation is the same.
+- **Other options:** none that keep the tests' intent.
+- [ ] OK as chosen  **Your note:**
+
+### A139. Presets screens: the file pickers and the Share dialog's first tab
+- **Situation:** the app's API object only offers a folder picker, and the wireframe does not say which Share tab opens first.
+- **Chosen:** the Presets dialogs call the dialog plugin's file open and save pickers directly (`views/presets/parts.ts`, mocked in tests); Share opens on the Code tab.
+- **Other options:** widen the shared API object (a protected file) for two pickers.
+- [ ] OK as chosen  **Your note:**
+
+### A140. A two-hour deadline: sync is built now, the upscale waits
+- **Situation:** You set a deadline: the product must be finished within 2 hours. Sync can be built and tested against a local folder remote, but real Google and OneDrive sign-in needs your own sign-in apps (OAuth clients).
+- **Chosen:** Phase 5 closes at its gate (failures fixed only where they block a working build; slow or flaky tests noted, not chased). The last run builds sync (the engine and its tests first, the screens second) and then cuts the release (unsigned app build, a smoke run, this checklist). Real-account sign-in and two cloud checks wait for you (Part C); the upscale moves to v2.1. If time runs short, sync ships behind a setting and what is left is written down.
+- **Other options:** Leave sync for v2.1; build sync without the deadline.
+- [ ] OK as chosen  **Your note:**
+
+### A141. The GPU match tests left out of the Phase 5 check
+- **Situation:** three tests that compare the GPU preview with the exported picture (all bundled presets, one region, a 108-megapixel photo) ran for 10 hours without finishing.
+- **Chosen:** as you asked, the Phase 5 check ran everything else and left that test file out; the other GPU match tests had passed. The hang is listed under E and is for the next run to find.
+- **Other options:** find the cause first; test only the 19 older presets.
+- [ ] OK as chosen  **Your note:**
+
+### A142. A compact, icon-led app (lucide icons, 12 px density, presets as a drawer)
+- **Situation:** In the release build you found the UI unusable: oversized text buttons, two button columns taking a third of the width, a small photo and no icons. On 2026-12-11 you approved the compact mockup `design/wireframes/v2-edit-compact.html` and asked for the whole app to follow it.
+- **Chosen:** `lucide-react` (ISC) is the one icon set; icon buttons carry a tooltip with the shortcut from `keys.json` and an aria-label with the old button text. Density: 12 px base text, 28 px controls, one-line slider rows (label, slider, typed value), and fold-away groups on the right (Light and Colour open; History is a group there). Edit gets one slim top bar (Library/Edit switch, undo, redo, before/after, progress, card, presets, export/sync, settings, and Export as the primary button), a 44 px tool rail, a floating action bar on the photo and a 272 px right panel. The presets list becomes a drawer over the photo, opened from the rail, ⌘F or the look line. Tips float at the top right of the photo. The other views use the same top bar, list rows, chips and compact controls. Colours come only from the `--rf-*` tokens; the contrast check passes. This changes presentation only: no command or core logic changed, and every control that existed is still reachable.
+- **Other options:** Keep the presets as a fixed column (it costs 220 px beside the photo). Use a heavier icon set or hand-drawn SVGs (more to maintain). Use an overlay title bar with traffic lights inside the top bar (it saves about 28 px; listed as a follow-up).
+- [ ] OK as chosen  **Your note:**
+
+### A143. The run stops here: Phase 6 and Phase 7 are not built
+- **Situation:** On 2026-12-12 you asked to wrap up what was done, commit everything and close the sessions. This replaces A140: sync was **not** built.
+- **Chosen:** Phase 5 and the compact UI rework are committed on `main` (not pushed). Phase 6 (sync) and Phase 7 (upscale, signed release) are listed under D for the next run, which starts at Phase 6 planned on Opus.
+- **Other options:** Keep the run going to build sync; ship now with sync stubbed behind a setting.
+- [ ] OK as chosen  **Your note:**
+
 ## B. What to test in the app
 
 Filled in when the app runs: short steps, expected result, tick box, per workspace.
@@ -762,7 +936,9 @@ Filled in when the app runs: short steps, expected result, tick box, per workspa
 - [ ] Run `cargo run --release --manifest-path spikes/k2/Cargo.toml -- surface-hold` and note whether
       a coloured pattern shows behind "K2 overlay" (decides whether option A10's faster route is possible).
 - [ ] Approve or change the wireframes in `design/wireframes/v2-edit-library.html` (revised Edit panel).
-- [ ] Approve presets on real photos, in batches (when built).
+- [ ] Approve the 58 bundled presets on real photos, in batches (S06-A47): each needs your OK on a contact sheet
+      before release; the 39 new ones were written from the catalogue (`docs/v2/preset-catalogue.md`, A122) and have
+      only reference images on a test chart so far. Change any recipe you dislike and its reference image is remade.
 - [ ] Create the Google and Microsoft app registrations for cloud sign-in (before sync can use them).
 - [ ] Sign and notarise the release with your Apple Developer ID.
 - [ ] Test with two people who have never used a RAW editor, and yourself (about 1 hour): each does five set tasks in
@@ -802,14 +978,32 @@ Filled in when the app runs: short steps, expected result, tick box, per workspa
       Not met yet: nobody has measured it (the target is no dropped frames).
 - [ ] Look at the Library workspace and the four Card screens in a real window (folders with "Remove from library…",
       chips, the selection panel, the Info card, the Free card dialog): nobody has seen them outside the test runner.
+- [ ] Share a preset between two Macs (15 min): on one, Presets → Share… → Code, copy it; on the other, Import… → paste
+      → check the credit → Add preset; apply it to the same photo on both and compare by eye. Repeat with the QR image
+      (Save image…, then drop it in Import) and with the file. Only the one-machine version is tested (A126).
+- [ ] Look at the Presets screens in a real window (Presets view, Save as preset, Share with its three tabs, Import with
+      the credit, the Edit panel's Save / Share / Import): nobody has seen them outside the test runner.
 - [ ] Run the card flow once on a copy of a real card (never your only copy): import, cull, back up to a folder, free
       the copy; check the photos appear in Library and "Suggested rejects" fills.
 
 ## D. Not built
 
-Filled in at the end.
+- **Sync (Phase 6):** two-way sync with Google Drive and OneDrive, its screens, and spikes K4 (`rclone check` by
+  hash on OneDrive) and K5 (Google `drive.file` and Microsoft sign-in without verification). Needs your own Google and
+  Microsoft OAuth clients first (owner-only).
+- **Upscale (blueprint §3.6b, Phase 7):** local-model upscaling; read the Real-ESRGAN licence first (Part C).
+- **Release (Phase 7):** a signed and notarised `.dmg` (you run signing; your Apple Developer ID), release notes.
+  Today there is only an unsigned `rawflow.app` built at `/Volumes/ExtSSD/rawflow-target/release/bundle/macos/`.
+- **Compact UI, unchecked parts:** the Card screens and the last photo-fit fix (`Canvas.tsx`) were not seen on
+  screen; the title-bar overlay (saves ~28 px) is a follow-up (A142).
+- **Speed targets not met or not measured:** first picture after opening a photo (0.4–0.5 s, target 0.11 s);
+  auto-look 3× (A68); 1,000-photo scroll speed; in-app slider latency.
+- **This checklist:** Parts B, C and E need a final pass at the end of the next run.
 
 ## E. Known defects
+
+- The GPU match tests (`crates/core/tests/parity.rs` S03-A10, S03-A17, S03-A18) did not finish in 10 hours in the Phase 5 check; cause not found yet (A141).
+- An app test (`Edit.test.tsx`, S05-A46) can miss its 1-second wait while the Mac is busy; it passes when run alone.
 
 Filled in at the end.
 
@@ -841,4 +1035,8 @@ Filled in at the end.
   with nothing skipped. Committed on `main` (not pushed). Not met: the 1,000-photo scroll speed is not measured, and
   nobody has looked at these screens in a real window yet (Part C). A RAW with no built-in preview gets a slower
   thumbnail (A112). Phase 5 (presets and sharing) is next.
-
+- 2026-12-12: Phase 5 done (presets and sharing: 61 bundled presets (39 new) with credits, save a preset from an edit, import,
+  share by file, code or QR). Then the whole app was restyled to the compact, icon-led layout you approved (A142);
+  you have screenshots of six screens. Committed on `main` (not pushed). **The run stopped here at your request
+  (A143): sync (Phase 6) and the upscale and signed release (Phase 7) are not built** — see D. Not met: the GPU match
+  tests hang (A141); the Card screens and the last photo-fit fix have not been looked at in a real window.

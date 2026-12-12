@@ -27,6 +27,7 @@ safe to open (data, never code), must show who made it before anything is instal
    version in it is informational (v1 rule). Built-in ids are reserved. A file in `<data_dir>/presets/` that carries a built-in
    id is not loaded (`E_PRESET_RESERVED_ID`) and is listed under "Presets with problems". A file with a newer `schema` is listed
    greyed as "Needs a newer rawflow", cannot be applied and is never modified. (`S06-A8`, `S06-A9`, `S06-A13`, `S06-A59`)
+    The preset cache's key holds the built-in and user folders with their modification times, so a change on disk is read on the next lookup.
 5. **Install.** `parse` keeps `verified` as written only for files in the built-in folder; for user presets, imports, codes and
    files it is forced to false. `preset::same(a, a_lut, b, b_lut) -> bool` is true when the canonical JSON is equal after
    setting `verified` to false, removing `verified_by` and writing `lut.file` as `<id>.cube` on both sides, and the LUT bytes
@@ -40,9 +41,11 @@ safe to open (data, never code), must show who made it before anything is instal
    install leaves no half preset (ENGINEERING §2.9). The JSON is written to `<id>.json.tmp` and renamed with an exclusive
    create, so of two concurrent installs of one id the second sees the first and returns `AlreadyInstalled` or takes a fresh
    id. `slug` is in §3.4. (`S06-A10`–`S06-A14`, `S06-A53`, `S06-A55`, `S06-A56`, `S06-A60`, `S06-A69`, `S06-A78`, `S06-A81`)
+    Install writes the `.cube` and the JSON under unique temporary names and publishes each with an exclusive link; a `.cube` already there with other bytes counts as a taken id.
 6. **Content fingerprint** = BLAKE3 of the canonical JSON (§3.1) of `{normalize, look, lut: {input_space, strength}}` of the
    schema-2 form (no `lut.file`), then one 0 byte, then the LUT bytes (nothing when there is no LUT). A schema-1 file and its
    schema-2 rewrite have the same fingerprint, so photos do not show "changed". (`S06-A54`)
+    The fingerprint is the first 16 hex characters of that BLAKE3 (the index stores 16, S01 §3.4).
 7. **Save as preset** (`preset::from_edit`) flattens the active photo into a new preset: amount fields `preset × strength + photo`
    (S01 §3.3) for the chosen groups, each result clamped to its S01 range; shape fields by S01 §3.3's selectors; when the blended
    preset curve and the photo's curve are both not identity, the new curve is their composition sampled at 16 points `x = i/15`; every stored curve coordinate is rounded to 4 decimals (K3: unrounded f64 curve values push the worst-case code past what survives a 640 px social image);
@@ -89,6 +92,7 @@ safe to open (data, never code), must show who made it before anything is instal
     16,000,000 pixels or a file over 20 MiB is refused before decoding; at most 8 codes are tried, in the order the decoder
     returns them, and the first that decodes to a string starting `RF` is used; everything refused → `E_QR_NOT_FOUND`. The text takes the code path. Camera scanning is not offered. The licence of each crate (`qrcode`, `rqrr`,
     `miniz_oxide`) is read at the source when it is added (ENGINEERING §2.10). (`S06-A41`, `S06-A42`, `S06-A62`, `S06-A68`)
+    Reading a QR image has a 5 s deadline: the image handed to the decoder checks the clock and stops the search itself (a hostile image tiled with finder patterns otherwise takes minutes); a timeout or a decoder panic is `E_QR_NOT_FOUND`. Up to 8 codes are read; the first that starts `RF` is used, else the first text read is treated as a code, so A68's nine-code image whose first eight hold text gives `E_SHARE_CORRUPT`.
 13. **Import shows credit first.** Before anything is installed: name, description, authors, licence and source links as plain
     text (a link is clickable only when its value parses as a URL whose scheme is exactly `http` or `https`, ASCII
     case-insensitive, with no leading whitespace; opening one asks first), "Verified by rawflow" (built-in only) or "Not verified", and
@@ -107,9 +111,11 @@ safe to open (data, never code), must show who made it before anything is instal
     `E_PRESET_IO` ("No such file."); an unreadable file is `E_PRESET_IO`. `presets export` of an unknown id → `E_PRESET_UNKNOWN`.
     `presets list` prints a JSON array of `{ id, name, version, category, builtin, has_lut }` (`preset::list` without `state`).
     The CLI calls the core functions of §3.5 and holds no rule. (`S06-A49`, `S06-A50`, `S06-A64`, `S06-A65`, `S06-A80`)
+    `presets list` prints `{ "presets": [ … ] }` (the CLI's JSON output is always an object); rows have exactly `id` (bare), `name`, `version`, `category`, `builtin`, `has_lut`. `presets import` prints `{ credit, installed }`.
 17. **Sync loser presets** (S07 §2.6): id = the first 55 bytes of the original id + `-` + 8 hex; name = the original name cut so
     the whole stays within 60 characters, followed by ` (from <device name cut to 20 characters>)`. It passes `validate`. Shared
     case with S07. (`S06-A79`)
+    `preset::loser_identity(&Preset, device_name)` gives the pair; its 8 hex are the BLAKE3 of the loser's canonical JSON.
 
 ## 3. Data and API contract
 
@@ -163,6 +169,8 @@ As v1 (`docs/preset-schema.md` "Attribution", `look.rs` 393–428) except `deriv
 | `verified` | bool | built-in must be true; forced to false by `parse` for every other source (behaviour 5) | false |
 | `derived_from` | list of `{ id, version, name, authors }` | ≤ 8 entries, nearest parent first; `id` and `version` as §3.1 or `""` (origin unknown) in any entry; `name` ≤ 60 characters; `authors` ≤ 8 strings of ≤ 80 | `[]` |
 
+`attribution.notes` may hold U+000A (line feed), the only control character allowed anywhere; the §3.2 migration turns other control characters in the folded lines into a space. `name` must hold a non-whitespace character; each tag and each link key is 1–24 characters.
+
 ### 3.4 Storage and settings
 
 | Item | Where | Rule |
@@ -196,6 +204,8 @@ As v1 (`docs/preset-schema.md` "Attribution", `look.rs` 393–428) except `deriv
 | `share::from_qr_image(&[u8]) -> Result<Preset, PresetError>` | PNG or JPEG; installs nothing |
 | `share::import_path(path) -> Result<Imported, PresetError>`, `share::export_path(id, path, kind: ExportKind, overwrite: bool) -> Result<(), PresetError>` | path-level forms for the app and CLI (the UI has no file access, S09): `import_path` reads a file of at most 20 MiB and treats it as a QR image when it starts with the PNG or JPEG magic bytes, else as a preset file; `ExportKind { File, QrPng { px } }`; unreadable or unwritable path → `E_PRESET_IO`. `export_path` never overwrites: an existing target → `E_PRESET_IO` with `why: "exists"`; with `overwrite: true` it replaces the file only when the target is not a known original (S01 `paths`) and not inside `<data_dir>` (else `E_PRESET_IO`, `why: "protected"`). They add no rule to `from_file`, `from_qr_image`, `to_file`, `to_qr_png` |
 
+`export_path`: the protected check applies to a new target too (its nearest existing folder canonicalised); without `overwrite` the file is published with an exclusive link. `import_path` refuses anything but a regular file.
+
 ## 4. Failure modes
 
 Every error leaves nothing installed and nothing changed (no file half written, no setting or photo touched). `PresetError` is one enum: the codes below plus `Library(EditError)`, which keeps the inner code: `E_ARG` (used by `share::open_link` for an out-of-range index or a link with `clickable` false), and `E_LIBRARY_IO` / `E_LIBRARY_BUSY` when `install`, `update` or `delete` cannot write the `preset_revs` or `tombstones` row (S07 §3.4); nothing is installed or changed.
@@ -215,6 +225,8 @@ Every error leaves nothing installed and nothing changed (no file half written, 
 | `E_SHARE_LUT` | `to_code` of a preset with a LUT | "Share this preset as a file." |
 | `E_SHARE_ARCHIVE` | zip breaking a limit or rule of behaviour 10 (size, duplicate, encrypted, zip64, method, header mismatch, extra entry, bad name) | "This file is not a valid preset file. It was not opened." |
 | `E_QR_NOT_FOUND` | no QR code in the image; not PNG or JPEG; over 16,000,000 pixels or 20 MiB | "No QR code was found in this image." |
+
+`E_PRESET_INVALID` paths: a duplicate op is `look.ops[i]` (the second one); a field inside an op is `look.ops[i].<kind>.<field>`; an author field `attribution.authors[i].<field>`.
 
 ## 5. Acceptance cases
 

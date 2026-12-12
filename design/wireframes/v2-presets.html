@@ -1,0 +1,152 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>rawflow v2 wireframes: Presets (view, Save, Share, Import)</title>
+<style>
+/* Wireframe only: greys, no theme tokens. Final colours come from design/themes.json. */
+body { font: 13px/1.4 system-ui, sans-serif; background: #f4f4f4; color: #222; margin: 24px; }
+h1 { font-size: 18px; } h2 { font-size: 15px; margin: 32px 0 8px; } h3 { font-size: 13px; margin: 14px 0 6px; }
+.note { color: #555; max-width: 1000px; }
+.row { display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-start; }
+.win { border: 2px solid #333; background: #fff; width: 1100px; height: 520px; display: grid;
+  grid-template: 40px 1fr 26px / 200px 1fr 320px; }
+.win > div { border: 1px solid #999; padding: 8px; overflow: hidden; }
+.top { grid-column: 1 / -1; display: flex; gap: 16px; align-items: center; background: #e9e9e9; }
+.help { grid-column: 1 / -1; background: #f0f0f0; color: #444; }
+.b { display: inline-block; border: 1px solid #333; border-radius: 4px; padding: 3px 12px; background: #fff; }
+.b.main { background: #333; color: #fff; } .b.danger { border: 2px solid #000; font-weight: bold; }
+.b.off { color: #999; border-color: #bbb; }
+.grp div { padding: 3px 6px; } .grp .on { background: #333; color: #fff; } .grp .dim { color: #777; font-style: italic; }
+.lst .r { display: grid; grid-template-columns: 64px 1fr 24px; gap: 8px; align-items: center; border-bottom: 1px dotted #bbb; padding: 4px 0; }
+.lst .r.sel { outline: 2px solid #333; }
+.th { width: 64px; height: 42px; background: #ccc; border: 1px solid #999; font-size: 10px; }
+.sub { color: #666; font-size: 12px; }
+.box { border: 1px solid #777; padding: 8px; margin-bottom: 8px; }
+.in { border: 1px solid #777; padding: 1px 6px; background: #fff; display: inline-block; min-width: 180px; }
+.dlg { width: 520px; background: #fff; border: 2px solid #000; padding: 14px; box-sizing: border-box; }
+.btns { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
+.tabs span { border: 1px solid #999; padding: 2px 10px; } .tabs .on { background: #333; color: #fff; }
+.qr { width: 120px; height: 120px; background: repeating-conic-gradient(#000 0 25%, #fff 0 50%) 0 0/12px 12px; border: 6px solid #fff; outline: 1px solid #999; }
+.code { font-family: ui-monospace, monospace; font-size: 11px; word-break: break-all; border: 1px solid #777; padding: 6px; background: #fafafa; }
+.err { border-left: 3px solid #333; padding-left: 8px; margin: 6px 0; }
+</style>
+</head>
+<body>
+<h1>rawflow v2 wireframes: Presets (for owner review, 2026-12-09)</h1>
+<p class="note">Layout and content only, from S10 §2.7.4 and S06. The Presets view opens from the top bar
+("Presets", ⇧⌘P) inside the main window; Back and Esc return to where you came from. Save, Share and Import are dialogs
+that open over Edit (from the presets panel) or over this view. Imported text (names, authors, links) is shown as plain
+text; a link is clickable only for http/https and always asks before opening. Statuses are icon + text; every action
+has a key or Tab stop. Size: 1100 × 700 window.</p>
+
+<h2>1. Presets view — normal (a built-in selected)</h2>
+<div class="win">
+  <div class="top"><span class="b">← Back</span><b>Presets</b><span class="in">🔍 Find a preset (⌘F)</span>
+    <span style="margin-left:auto" class="b">Import…</span></div>
+  <div class="grp">
+    <div>★ Favourites</div><div>My presets (2)</div><div class="on">Film colour</div><div>Black &amp; white</div>
+    <div>Portrait</div><div>Landscape</div><div>Cinematic</div><div>Vintage</div><div>Travel / street</div>
+    <div>Food / lifestyle</div><div>Night</div><div>Warm / cool</div><div>Utility</div><div>Hidden (1)</div>
+    <div class="dim">Community — coming soon</div>
+    <div class="sub" style="margin-top:8px">⚠ Presets with problems (1)…</div>
+  </div>
+  <div class="lst">
+    <div class="r"><div class="th">live thumb</div><div><b>Cool Negative</b><div class="sub">by rawflow · CC0-1.0</div></div><span>★</span></div>
+    <div class="r sel"><div class="th">live thumb</div><div><b>Pastel Negative</b><div class="sub">by rawflow · CC0-1.0</div></div><span>☆</span></div>
+    <div class="r"><div class="th">live thumb</div><div><b>Film Vivid Slide</b><div class="sub">by … · CC-BY-4.0 · has a LUT</div></div><span>☆</span></div>
+    <div class="r"><div class="th">live thumb</div><div><b class="sub">Old Look (greyed)</b><div class="sub">Needs a newer rawflow</div></div><span></span></div>
+    <p class="note">Thumbnails: the last-opened photo (else a bundled sample) with the preset applied, filled in after the rows appear.</p>
+  </div>
+  <div>
+    <h3>Pastel Negative <span class="sub">1.0.0 · Film colour</span></h3>
+    <div>Overexposed-negative pastels, lifted shadows.</div>
+    <div class="box"><b>Credit</b><br>By rawflow<br>Licence: CC0-1.0<br>✓ Verified by rawflow<br>
+      <span class="sub">Based on: — (original)</span></div>
+    <div>Used by 12 photos</div>
+    <div style="margin-top:8px"><span class="b">☆ Favourite</span> <span class="b">Hide</span> <span class="b main">Share…</span></div>
+    <p class="note">Built-in: no Update / Delete (help line says "Built-in presets cannot be changed or deleted. You can hide this one.").</p>
+  </div>
+  <div class="help">Help line: what the focused control does.</div>
+</div>
+
+<h2>2. Presets view — My presets: empty, and a user preset selected</h2>
+<div class="row">
+  <div class="box" style="width:520px;background:#fff">
+    <h3>Empty</h3>
+    <p>No presets of your own yet. Save one from the Edit view.</p>
+    <p class="note">The built-in groups stay listed on the left.</p>
+  </div>
+  <div class="box" style="width:520px;background:#fff">
+    <h3>User preset "Warm Dusk" (right panel)</h3>
+    <div class="box">By Me<br>Licence: CC0-1.0<br>Not verified<br>Based on Golden Hour Boost by rawflow</div>
+    <div>Used by 3 photos</div>
+    <div style="margin-top:8px"><span class="b">☆ Favourite</span> <span class="b">Update from photo</span>
+      <span class="b main">Share…</span> <span class="b danger">Delete…</span></div>
+    <p class="note">Update from photo rewrites it from the photo open in Edit (version 1.0.0 → 1.0.1; photos using it show "changed").
+    Delete asks: "Used by 3 photos. They will be shown without it." [Cancel] [Delete].</p>
+  </div>
+</div>
+
+<h2>3. Save as preset (from Edit's presets panel)</h2>
+<div class="dlg">
+  <h3>Save as preset</h3>
+  <div>Name <span class="in">Warm Dusk</span></div>
+  <p>Include:</p>
+  <div>☑ Light (exposure, contrast, tone, curve)</div><div>☑ Colour (saturation, vibrance, colour mixer, split tone, mono)</div>
+  <div>☑ Detail</div><div>☑ Effects</div><div>☑ Current preset (Golden Hour Boost) and its strength</div>
+  <p class="sub">White balance, crop, rotate and lens are never saved in a preset. Author: Me (change in Settings).</p>
+  <div class="btns"><span class="b">Cancel</span><span class="b main">Save</span></div>
+</div>
+
+<h2>4. Share (one dialog, three tabs)</h2>
+<div class="row">
+  <div class="dlg">
+    <h3>Share "Warm Dusk"</h3>
+    <div class="tabs"><span class="on">Code</span><span>QR code</span><span>File</span></div>
+    <p>Anyone with rawflow can paste this code with Import… → Paste code.</p>
+    <div class="code">RF1.eNqrVkrLz1eyUkpKLFKqBQAiLQSb…</div>
+    <div class="btns"><span class="b main">Copy code</span><span class="b">Close</span></div>
+  </div>
+  <div class="dlg">
+    <h3>Share "Warm Dusk" — QR code</h3>
+    <div class="row"><div class="qr"></div><div class="note">Scan or drop this image into rawflow's Import… to add the preset.</div></div>
+    <div class="btns"><span class="b main">Save image…</span><span class="b">Close</span></div>
+    <div class="err">For a preset with a LUT: the Code and QR tabs say "Share this preset as a file." and only File works.<br>
+      Too long for a QR: "This preset is too detailed for a QR code. Share the code or the file."</div>
+  </div>
+  <div class="dlg">
+    <h3>Share "Warm Dusk" — File</h3>
+    <p>Saves <b>warm-dusk.rawflowpreset</b> (with its LUT inside when it has one).</p>
+    <div class="btns"><span class="b main">Save file…</span><span class="b">Close</span></div>
+    <p class="note">If the name exists: "A file with this name already exists." [Cancel] [Replace].</p>
+  </div>
+</div>
+
+<h2>5. Import (credit shown before anything is added)</h2>
+<div class="row">
+  <div class="dlg">
+    <h3>Import a preset</h3>
+    <div class="tabs"><span class="on">Paste code</span><span>Choose file or QR image…</span></div>
+    <div class="code" style="height:60px">(paste an RF1. code here)</div>
+    <div class="btns"><span class="b">Cancel</span><span class="b main">Continue</span></div>
+    <div class="err">On error the text of S06 shows here, e.g. "This code is damaged or is not a rawflow preset code. Copy it
+      again in full." / "No QR code was found in this image." Nothing is added.</div>
+  </div>
+  <div class="dlg">
+    <h3>Add "Night Teal"?</h3>
+    <div>Moody teal night look.</div>
+    <div class="box">By Ana R. (editor) — <u>https://example.org</u> · <span>javascript:alert(1)</span> (plain text)<br>
+      Licence: CC-BY-4.0<br>Not verified<br>Based on Teal &amp; Amber by rawflow</div>
+    <p class="note">Clicking a link asks: "Open https://example.org in your browser?" [Cancel] [Open].
+      If the id is taken by a different preset, it is added under a new id; the name stays.</p>
+    <div class="btns"><span class="b">Cancel</span><span class="b main">Add preset</span></div>
+  </div>
+</div>
+
+<h2>6. Edit view — presets panel changes</h2>
+<p class="note">Hovering (or arrow-focusing) a preset row shows that preset on the photo; nothing is saved until you click it.
+The Save as preset…, Share… and Import… buttons under the list open the dialogs above. Community is not in the Edit panel.</p>
+</body>
+</html>

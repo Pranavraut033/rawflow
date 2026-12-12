@@ -99,6 +99,7 @@ Request fields are the core function's arguments by name, with the owning sheet'
 | S06 | `preset_from_edit` | `preset::from_edit` | `source_preset: Option<Preset>`, `doc_json`, `name`, `groups` | `Preset` | Q |
 | S06 | `preset_install`, `preset_update`, `preset_delete` | `preset::install`, `update`, `delete` | `preset` + `lut`; `id` + `preset`; `id` | `InstallOutcome`; `()`; `()` | Q |
 | S06 | `preset_list`, `share_credit`, `library_preset_usage` | `preset::list`, `share::credit`, `Library::preset_usage` | —; `Preset`; `id` | `Vec<PresetEntry>`; `Credit`; `u64` | Q |
+| S06 | `preset_get` | `presets::find_in` over `presets::cached()` (unknown id: `E_PRESET_UNKNOWN`) | `id` (bare or `id@version`) | the preset's canonical JSON text | Q |
 | S06 | `share_import_path`, `share_export_path` | `share::import_path`, `export_path` | `path`; `id`, `path`, `kind: ExportKind`, `overwrite: bool` | `Imported`; `()` | Q |
 | S06 | `share_to_code`, `share_from_code` | `share::to_code`, `from_code` | `Preset`; `code: String` | `String`; `Preset` | Q |
 | S06 | `open_external` | `share::open_link` | `credit: Credit`, `author: usize`, `link: usize` (§3.8) | `()` | Q |

@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Proposal: compact, icon-led Edit view (owner review, 2026-12-11). Layout and density only; tokens = studio/dark. -->
+<html lang="en"><head><meta charset="utf-8"><title>rawflow — compact Edit (proposal)</title>
+<style>
+:root{--bg:#1e1e1e;--surface:#252526;--line:#3c3c3c;--text:#d4d4d4;--muted:#a0a0a0;--surround:#2d2d2d;--accent:#0e639c;--info:#5bb7ff}
+*{box-sizing:border-box;margin:0}
+body{font:12px/1.35 -apple-system,system-ui,sans-serif;background:var(--bg);color:var(--text);height:100vh;display:grid;grid-template-rows:38px 1fr 84px 22px;overflow:hidden}
+svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+.ib{width:28px;height:28px;display:grid;place-items:center;border-radius:6px;color:var(--muted)}
+.ib:hover{background:#ffffff12;color:var(--text)} .ib.on{background:var(--accent);color:#fff}
+/* top bar */
+.top{display:flex;align-items:center;gap:6px;padding:0 10px 0 78px;border-bottom:1px solid var(--line);background:var(--surface)}
+.seg{display:flex;background:var(--bg);border-radius:7px;padding:2px}
+.seg button{padding:4px 12px;border-radius:5px;color:var(--muted)} .seg .on{background:#3a3d41;color:var(--text)}
+.grow{flex:1} .sep{width:1px;height:18px;background:var(--line);margin:0 4px}
+.prog{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:11px}
+.prog i{display:block;width:80px;height:3px;background:var(--line);border-radius:2px;overflow:hidden}
+.prog i::after{content:"";display:block;width:27%;height:100%;background:var(--info)}
+.pri{background:var(--accent);color:#fff;padding:5px 12px;border-radius:6px;display:flex;gap:6px;align-items:center}
+/* main */
+.main{display:grid;grid-template-columns:44px 1fr 272px;min-height:0}
+.rail{border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;gap:4px;padding:8px 0;background:var(--surface)}
+.rail hr{width:20px;border:0;border-top:1px solid var(--line);margin:4px 0}
+.stage{background:var(--surround);display:grid;place-items:center;position:relative}
+.photo{width:78%;aspect-ratio:3/2;background:linear-gradient(135deg,#55607a,#2c3348 55%,#8a8f70);border-radius:2px;box-shadow:0 4px 24px #0008}
+.float{position:absolute;bottom:12px;left:50%;transform:translateX(-50%);display:flex;gap:2px;background:#1e1e1ee6;border:1px solid var(--line);border-radius:8px;padding:3px}
+/* right panel */
+.panel{border-left:1px solid var(--line);background:var(--surface);overflow:auto}
+.histo{height:72px;margin:8px;border-radius:4px;background:linear-gradient(180deg,transparent 30%,#5bb7ff22),repeating-linear-gradient(90deg,#3c3c3c 0 1px,transparent 1px 25%);position:relative}
+.histo::after{content:"";position:absolute;inset:auto 0 0 0;height:70%;background:linear-gradient(90deg,#0000 0,#9aa 20%,#ccc 45%,#8aa 70%,#fff 96%,#0000);clip-path:polygon(0 100%,10% 70%,25% 40%,45% 20%,60% 45%,80% 30%,95% 5%,100% 100%);opacity:.55}
+.meta{display:flex;justify-content:space-between;padding:0 10px 8px;color:var(--muted);font-size:11px;border-bottom:1px solid var(--line)}
+.look{display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid var(--line)}
+.look b{font-weight:600} .look span{color:var(--muted);font-size:11px}
+.chip{margin-left:auto;padding:3px 8px;border:1px solid var(--line);border-radius:10px;color:var(--muted)}
+details{border-bottom:1px solid var(--line)} summary{list-style:none;display:flex;align-items:center;gap:6px;padding:8px 10px;font-weight:600;cursor:pointer}
+summary::-webkit-details-marker{display:none} summary .a{margin-left:auto;color:var(--info);font-weight:400;font-size:11px}
+.row{display:grid;grid-template-columns:76px 1fr 38px;align-items:center;gap:8px;padding:3px 10px}
+.row label{color:var(--muted)} .row output{text-align:right;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;height:16px;accent-color:#9a9a9a}
+/* filmstrip + status */
+.strip{display:flex;gap:4px;padding:6px 8px;border-top:1px solid var(--line);background:var(--surface);overflow:hidden}
+.th{flex:0 0 96px;border-radius:3px;background:linear-gradient(135deg,#4a5068,#2a2f40);position:relative;outline:1px solid #0000}
+.th.sel{outline:2px solid var(--info);outline-offset:1px} .th em{position:absolute;right:3px;bottom:3px;width:6px;height:6px;border-radius:50%;background:var(--info)}
+.status{display:flex;align-items:center;gap:10px;padding:0 10px;font-size:11px;color:var(--muted);border-top:1px solid var(--line)}
+.note{position:absolute;top:10px;right:10px;background:#1e1e1ef0;border:1px solid var(--line);border-radius:8px;padding:8px 10px;max-width:240px;color:var(--muted);font-size:11px}
+</style></head><body>
+<svg style="display:none"><defs>
+<symbol id="crop" viewBox="0 0 24 24"><path d="M6 2v14a2 2 0 0 0 2 2h14M18 22V8a2 2 0 0 0-2-2H2"/></symbol>
+<symbol id="rot" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"/></symbol>
+<symbol id="flip" viewBox="0 0 24 24"><path d="M12 3v18M8 7l-5 5 5 5V7zM16 7l5 5-5 5V7z"/></symbol>
+<symbol id="level" viewBox="0 0 24 24"><path d="M2 12h20M6 8l-4 4 4 4M18 8l4 4-4 4"/></symbol>
+<symbol id="drop" viewBox="0 0 24 24"><path d="m2 22 1-1h3l9-9M3 21v-3l9-9M15 6l3-3 3 3-3 3M12 9l3 3"/></symbol>
+<symbol id="presets" viewBox="0 0 24 24"><path d="M12 2 2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/></symbol>
+<symbol id="hist" viewBox="0 0 24 24"><path d="M3 3v18h18M7 16V9M12 16V5M17 16v-4"/></symbol>
+<symbol id="undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3"/></symbol>
+<symbol id="redo" viewBox="0 0 24 24"><path d="m15 14 5-5-5-5M20 9H9a5 5 0 0 0 0 10h3"/></symbol>
+<symbol id="ba" viewBox="0 0 24 24"><path d="M12 3v18M3 5h18v14H3z"/></symbol>
+<symbol id="zoom" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3M8 11h6M11 8v6"/></symbol>
+<symbol id="out" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></symbol>
+<symbol id="card" viewBox="0 0 24 24"><path d="M6 2h9l5 5v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM9 6v3M12 6v3M15 6v3"/></symbol>
+<symbol id="gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+<symbol id="wand" viewBox="0 0 24 24"><path d="m15 4 5 5L9 20l-5-5L15 4zM5 3v4M3 5h4M19 15v4M17 17h4"/></symbol>
+<symbol id="copy" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
+<symbol id="paste" viewBox="0 0 24 24"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></symbol>
+<symbol id="reset" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.7 9.7 0 0 0-6.7 2.7L3 8M3 3v5h5"/></symbol>
+<symbol id="help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h0"/></symbol>
+</defs></svg>
+
+<header class="top">
+  <div class="seg"><button>Library</button><button class="on">Edit</button></div>
+  <span class="sep"></span>
+  <button class="ib" title="Undo ⌘Z"><svg><use href="#undo"/></svg></button>
+  <button class="ib" title="Redo ⇧⌘Z"><svg><use href="#redo"/></svg></button>
+  <button class="ib" title="Before / after  \"><svg><use href="#ba"/></svg></button>
+  <div class="grow"></div>
+  <div class="prog">Reading folder 55/200 <i></i></div>
+  <span class="sep"></span>
+  <button class="ib" title="Import from card"><svg><use href="#card"/></svg></button>
+  <button class="ib" title="Settings"><svg><use href="#gear"/></svg></button>
+  <button class="pri"><svg><use href="#out"/></svg>Export</button>
+</header>
+
+<div class="main">
+  <nav class="rail" aria-label="Tools">
+    <button class="ib on" title="Presets (P) — opens a drawer"><svg><use href="#presets"/></svg></button>
+    <hr>
+    <button class="ib" title="Crop (C)"><svg><use href="#crop"/></svg></button>
+    <button class="ib" title="Rotate left ([)"><svg><use href="#rot"/></svg></button>
+    <button class="ib" title="Flip"><svg><use href="#flip"/></svg></button>
+    <button class="ib" title="Level"><svg><use href="#level"/></svg></button>
+    <button class="ib" title="White balance picker (W)"><svg><use href="#drop"/></svg></button>
+  </nav>
+
+  <section class="stage">
+    <div class="photo"></div>
+    <div class="float">
+      <button class="ib" title="Auto"><svg><use href="#wand"/></svg></button>
+      <button class="ib" title="Copy edits"><svg><use href="#copy"/></svg></button>
+      <button class="ib" title="Paste edits"><svg><use href="#paste"/></svg></button>
+      <button class="ib" title="Reset"><svg><use href="#reset"/></svg></button>
+      <span class="sep" style="align-self:center"></span>
+      <button class="ib" title="Fit / 1:1 (Z)"><svg><use href="#zoom"/></svg></button>
+    </div>
+    <div class="note">Tip: the darkest parts lost detail. Try <b>Shadows</b> →. <a style="color:var(--info)">Hide tips</a></div>
+  </section>
+
+  <aside class="panel">
+    <div class="histo" title="Click for clipping warnings"></div>
+    <div class="meta"><span>ILCE-6100 · 16 mm</span><span>f/5.6 · 1/250 · ISO 2000</span></div>
+    <div class="look"><svg><use href="#presets"/></svg><div><b>Cold Steel</b><br><span>Auto: overcast, train</span></div><span class="chip">80%</span></div>
+    <details open><summary>Light <span class="a">Auto</span></summary>
+      <div class="row"><label>Exposure</label><input type="range"><output>0.00</output></div>
+      <div class="row"><label>Contrast</label><input type="range"><output>0</output></div>
+      <div class="row"><label>Highlights</label><input type="range"><output>0</output></div>
+      <div class="row"><label>Shadows</label><input type="range"><output>+18</output></div>
+      <div class="row"><label>Whites</label><input type="range"><output>0</output></div>
+      <div class="row"><label>Blacks</label><input type="range"><output>0</output></div>
+    </details>
+    <details open><summary>Colour <span class="a">Auto</span></summary>
+      <div class="row"><label>Temp</label><input type="range"><output>5400</output></div>
+      <div class="row"><label>Tint</label><input type="range"><output>0</output></div>
+      <div class="row"><label>Vibrance</label><input type="range"><output>0</output></div>
+      <div class="row"><label>Saturation</label><input type="range"><output>0</output></div>
+    </details>
+    <details><summary>Detail</summary></details>
+    <details><summary>Curve</summary></details>
+    <details><summary>Effects</summary></details>
+    <details><summary>History</summary></details>
+  </aside>
+</div>
+
+<footer class="strip">
+  <div class="th"></div><div class="th"><em></em></div><div class="th sel"><em></em></div><div class="th"></div><div class="th"></div><div class="th"></div><div class="th"></div><div class="th"></div><div class="th"></div><div class="th"></div><div class="th"></div><div class="th"></div>
+</footer>
+<div class="status"><span>DSC02274.ARW · 3 of 861</span><span class="grow"></span><span>861 photos · 0 unreadable</span></div>
+</body></html>

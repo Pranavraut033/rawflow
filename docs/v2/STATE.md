@@ -80,6 +80,31 @@ Apache-2.0; @tauri-apps/cli 2.13.0 Apache-2.0 OR MIT. All fit GPL-3.0-or-later. 
   — one app process, the second start focuses the first window (S09-A25); replaces nothing. Adds about 420 lines of
   Linux/Windows-only dependencies to `Cargo.lock` (zbus and friends), not compiled on macOS.
 
+## New dependencies in Phase 5 (licence read at the repository, why, what it replaces)
+
+- The 39 new bundled presets (S06-A47/A48) are original recipes written in this run: licence `CC0-1.0`, author
+  "rawflow", no LUT and no third-party data, so there is no outside licence to read; the trademark check passes.
+- `qrcode` 0.14/0.15 (core, default features off) — MIT OR Apache-2.0 (read `LICENSE-MIT.txt` at github.com/kennytm/qrcode-rust;
+  "Copyright (c) 2016 kennytm") — writes the share QR code (S06 item 12); replaces nothing.
+- `rqrr` 0.11 (core) — (MIT OR Apache-2.0) AND ISC (read `LICENSE-MIT`, `LICENSE-APACHE`, `LICENSE-ISC` at
+  github.com/WanzenBug/rqrr; the ISC part is quirc, "Copyright (C) 2010-2012 Daniel Beer", which rqrr is based on; which
+  files are ported is not stated) — reads QR codes from dropped images (S06 item 12); replaces nothing.
+- `miniz_oxide` (core, already in the lock file) — MIT (read `LICENSE-MIT.md` at github.com/Frommi/miniz_oxide) — raw
+  DEFLATE for share codes and `.rawflowpreset` zips with stop-at-limit inflating; replaces nothing.
+- `base64` (core, already in the lock file) — MIT OR Apache-2.0 (read `LICENSE-MIT` at github.com/marshallpierce/rust-base64)
+  — strict base64url for share codes.
+- `crc32fast` (core, already in the lock file) — MIT OR Apache-2.0 (read `LICENSE-MIT` at github.com/srijs/rust-crc32fast) —
+  the IEEE CRC-32 of share codes and zip entries.
+- Pulled in by `rqrr`: `g2p`, `g2gen`, `g2poly` 1.2.2 — MIT OR Apache-2.0 (LICENSE-MIT "Copyright (c) 2018 Moritz
+  'WanzenBug' Wanzenböck", repository github.com/WanzenBug/g2p; read in the published crate files); `lru` 0.18.5 — MIT
+  ("Copyright (c) 2016 Jerome Froelich", github.com/jeromefroe/lru-rs; read in the published crate's LICENSE).
+- `tauri-plugin-opener` 2 (app) — Apache-2.0 OR MIT (read the workspace `LICENSE_MIT`, `LICENSE_APACHE-2.0` and the
+  plugin's `Cargo.toml` at github.com/tauri-apps/plugins-workspace, branch v2) — opens a credit link in the browser
+  after the confirm dialog (S09 §3.8); replaces nothing.
+- Pulled in by `tauri-plugin-opener` 2.7.3: `open` 5.4.5 — MIT (github.com/Byron/open-rs, `LICENSE.md` in the published
+  crate); `is-docker` 0.2.0 and `is-wsl` 0.4.0 — MIT ("Copyright (c) 2023 Sean Larkin", github.com/TheLarkInn; published
+  crates' LICENSE). The latter two are Linux-only checks, not compiled on macOS.
+
 ## Decided by default — owner may overturn
 
 Each entry: the situation, what was chosen, the other options, and what it changes for the user.
@@ -707,6 +732,141 @@ history drops the redo steps after a new edit and the oldest beyond 200; new pho
 - Chosen: each batch first checks the folder still exists; if it is gone the scan stops (as cancelled), and the grid never shows pending rows of a removed folder.
 - Other options: lock folders while a scan runs.
 
+**107. The Presets view was drawn and approved before building (Phase 5 run)**
+- Situation: S10 gives the Presets view as a brief only; a view needs a wireframe and the owner's OK first.
+- Chosen: `design/wireframes/v2-presets.html` (view, Save as preset, Share with Code / QR code / File tabs, Import with the credit first); the owner approved it on 2026-12-09.
+- Other options: build from the brief alone.
+
+**108. A photo's preset is found by its id alone (Phase 5 run)**
+- Situation: the app only accepted the exact version a photo stored, so bumping a built-in preset's version (as the rewrite to the new format does) would have made every photo using it show "preset missing".
+- Chosen: the version a photo stores is for information only (as S06 says); the installed preset with that id is used. The list of presets is read fresh, so a preset you add, change or delete shows at once.
+- Other options: keep every old version installed side by side.
+
+**109. Changed presets are detected by their content, not their file (Phase 5 run)**
+- Situation: rawflow noticed a changed preset by hashing its file bytes; S06 hashes its content instead, so rewriting a file in the new format does not count as a change.
+- Chosen: the content hash. Photos exported before this version show as "changed" once (the file rewrite would have caused that anyway).
+- Other options: keep the byte hash and accept "changed" after every reformat.
+
+**110. Two new tables for deleted presets, without a database upgrade (Phase 5 run)**
+- Situation: deleting a preset must leave a record (for sync, Phase 6) in tables S07 defines, which did not exist yet.
+- Chosen: the tables `preset_revs` and `tombstones` are added when missing; the database version stays 1, because an older rawflow simply ignores them.
+- Other options: raise the database version and add an upgrade step.
+
+**111. Adding, changing and deleting presets work on the library (Phase 5 run)**
+- Situation: S06 names `install`, `update`, `delete` without the library, but each must write a record row in the library's database.
+- Chosen: they take the library as their first input; your own presets live in the `presets` folder inside rawflow's data folder.
+- Other options: a separate small database for presets.
+
+**112. The renderer reads presets in the new format (Phase 5 run)**
+- Situation: the renderer still carried the rawflow 1 preset form, which cannot hold a tone curve, sharpening or noise reduction.
+- Chosen: it carries the new (schema 2) preset; the old form stays only to read old files and for the byte-for-byte checks against rawflow 1.
+- Other options: keep both forms in the renderer.
+
+**113. Reference images of the 39 new presets are made from the recipes as written (Phase 5 run)**
+- Situation: every built-in preset needs a reference image, but your approval of the new looks on real photos cannot happen inside the run.
+- Chosen: the images are made now; your approval on contact sheets is an owner task, and any recipe you change gets a new image then. The 19 existing images are never remade.
+- Other options: hold the new presets back until you approve them.
+
+**114. The preset catalogue is taken as proposed (Phase 5 run)**
+- Situation: the 58-preset list (`docs/v2/preset-catalogue.md`) was never reviewed (S06 Q20).
+- Chosen: its names, categories and counts as written.
+- Other options: wait for your review before writing recipes.
+
+**115. Preset files are read with rawflow's own strict zip reader (Phase 5 run)**
+- Situation: a shared preset with a colour table (LUT) is a small zip, and S06 lists many ways a hostile zip must be refused.
+- Chosen: a small reader and writer inside rawflow (only "stored" and "deflate"), so every rule is checked byte by byte; no zip library is added.
+- Other options: a zip library plus extra checks around it.
+
+**116. New preset ids get their 6 random letters from the standard library (Phase 5 run)**
+- Situation: a preset saved or imported under a taken id gets a fresh one with 6 random hex characters.
+- Chosen: Rust's built-in random hasher seed; no new dependency.
+- Other options: add the `rand` crate.
+
+**117. The "saved preset looks the same" bound is measured, not assumed (Phase 5 run)**
+- Situation: S06 Q1 asks whether a preset saved from a photo renders within 2/255 of the original.
+- Chosen: a test measures it on the test chart and the number is recorded as measured.
+- Other options: leave the bound unverified.
+
+**118. "A shared preset imports identically on another Mac" is tested inside one machine (Phase 5 run)**
+- Situation: the phase exit asks for two machines; the run has one.
+- Chosen: a test renders with a preset, shares it as a code, imports it into a second empty data folder and renders again; both renders must have the same hash. The two-Mac run is an owner task.
+- Other options: none inside the run.
+
+**119. An interrupted preset delete is finished when the library opens (Phase 5 run)**
+- Situation: if rawflow stops after recording a delete but before removing the file, the file would come back.
+- Chosen: opening the library finishes any such delete.
+- Other options: finish it on the next sync.
+
+**120. Two new core modules (Phase 5 run)**
+- Situation: S06 names functions `preset::…` and `share::…`; the old `presets` module reads the built-in folder.
+- Chosen: `preset.rs` (the preset format and your own presets) and `share.rs` (file, code, QR, credit); `presets.rs` stays the built-in folder layer.
+- Other options: one large module.
+
+**121. Credit links open through Tauri's opener, called from the core's check (Phase 5 run)**
+- Situation: a credit link must open in the browser only when it is http or https and only after you confirm.
+- Chosen: the app's `open_external` command re-checks the link in the core and opens it with the opener plugin; the app's permission file allows only http and https links.
+- Other options: let the web page open links itself.
+
+**122. A deleted preset's record names this computer by its id (Phase 5 run)**
+- Situation: the delete record has a "device name" field, but rawflow has no device name yet (sync setup brings one in Phase 6).
+- Chosen: the computer's id stands in until then.
+- Other options: use the Mac's host name now.
+
+**123. A saved preset is black and white when the photo was, or when its preset was at half strength or more (Phase 5 run)**
+- Situation: a photo can use a black-and-white preset at partial strength, but a saved preset can only be black and white or not.
+- Chosen: black and white if the photo itself is, or if the preset is and its strength is at least 0.5.
+- Other options: only when the strength is 1.
+
+**124. "Save as preset" copies the source preset's colour table only with the "Current preset" choice (Phase 5 run)**
+- Situation: S06 does not say whether a saved preset keeps the source preset's LUT when "Current preset" is not ticked.
+- Chosen: the LUT counts as part of the preset's look, so it is copied only when "Current preset" is ticked.
+- Other options: always copy it.
+
+**125. Preset thumbnails use the photo open in Edit, else a plain tile (Phase 5 run)**
+- Situation: the approved wireframe shows each preset on "the last-opened photo, else a bundled sample", but rawflow bundles no sample photo and a render needs an open photo.
+- Chosen: while a photo is open in Edit, the Presets list fills its thumbnails from that photo one by one; otherwise each row shows a plain tile.
+- Other options: bundle a CC0 sample photo and render on it.
+
+**126. Reading a QR image: the first readable code decides (Phase 5 run)**
+- Situation: S06 says a QR holding plain text ("hello") is "damaged code" (A42) but also that an image whose first 8 codes are not presets is "no QR code found" (A68).
+- Chosen: up to 8 codes are read; the first that starts like a rawflow code is used; if none does but some text was read, the first text is treated as a code ("damaged"); if nothing could be read, "No QR code was found". A68's nine-code image whose others hold text therefore says "damaged".
+- Other options: always "no QR code found" unless a rawflow code is among the first 8.
+
+**127. Presets travel between the app's screen and its core as JSON text (Phase 5 run)**
+- Situation: the app's commands pass presets back and forth; a typed object would need a second, hand-kept description of every preset field for the screen.
+- Chosen: a preset goes over as its JSON text and is checked by the core's reader every time it comes back; an import reply also carries its credit.
+- Other options: a generated typed object.
+
+**128. Goldens for the 39 new presets (Phase 5 run)**
+- Situation: S06-A47 asks for a golden image for every bundled preset; the 39 new ones had none.
+- Chosen: their goldens were made from the current pipeline in one blessing run; the 19 existing preset goldens and every other golden were checked byte-for-byte unchanged. Whether the looks themselves are right is the owner's contact-sheet review (Part C).
+- Other options: none; a golden records today's output, it does not judge it.
+
+**129. A `preset_get` command for the screens (Phase 5 run)**
+- Situation: S09 §3.1 has no command that returns a preset by id, so the Presets view could not show an installed preset's credit, its share code or its tags, or save from the current preset.
+- Chosen: `preset_get(id) -> preset JSON text` (bare id or `id@version`; unknown id is `E_PRESET_UNKNOWN`), added to S09 §3.1; the view loads every listed preset's JSON once per list read.
+- Other options: put authors, licence and tags in `PresetEntry` (a CLI output change and a wider row for every caller).
+
+**130. Older tests aligned with the Phase 5 preset format (Phase 5 run)**
+- Situation: three tests from earlier phases assumed the old preset files. The v1 hash check rendered every installed preset, though only the 19 v1 ones have v1 hashes. The S08-A28 test "edited" a preset by adding a newline, which the content fingerprint now ignores. The S08-A36 test wrote a LUT reference without the `input_space` that schema 2 requires.
+- Chosen: the v1 hash check covers the presets named in `v1-hashes.json` (that file is untouched); A28 changes the preset's saturation; A36 writes a valid LUT reference. Every expectation is the same.
+- Other options: none that keep the tests' intent.
+
+**131. Presets screens: the file pickers and the Share dialog's first tab (Phase 5 run)**
+- Situation: the app's API object only offers a folder picker, and the wireframe does not say which Share tab opens first.
+- Chosen: the Presets dialogs call the dialog plugin's file open and save pickers directly (`views/presets/parts.ts`, mocked in tests); Share opens on the Code tab.
+- Other options: widen the shared API object (a protected file) for two pickers.
+
+**132. A two-hour deadline: Phase 6 and the release cut run together (Phase 5 run, 2026-12-10)**
+- Situation: the owner set a deadline: the product must be finished within 2 hours. Phase 6 (sync) can be built and tested against a local rclone remote, but real Google and OneDrive sign-in needs the owner's own sign-in apps (OAuth clients).
+- Chosen: Phase 5 closes at its gate (failures fixed only where they block a working build; slow or flaky tests noted, not chased). One last run builds Phase 6 (core sync engine and its tests first, screens second; tested on a local remote only) and then cuts the release (unsigned app build, smoke run, checklist). Real-account sign-in and spikes K4/K5 wait for the owner (Part C); the upscale (§3.6b) moves to v2.1. If time runs short, sync ships behind a setting and what is left is written down.
+- Other options: skip sync for v2.1; build Phase 6 without the deadline.
+
+**133. The GPU parity tests left out of the Phase 5 gate (Phase 5 run, 2026-12-11)**
+- Situation: in the gate's `cargo test` run, `tests/parity.rs` ran for 10 hours without ending: S03-A10 (now 58 bundled presets at 6000×4000, was 19), S03-A17 and S03-A18 never finished, at about 250 % CPU. The cause was not found.
+- Chosen (owner, 2026-12-11: "skip the parity tests and finish the gate"): the gate ran every other step with `parity.rs` left out; the other parity tests had passed in that run. The hang is a known defect for the next run to find.
+- Other options: find the cause now; shrink A10 to the v1 presets.
+
 **Spec wording (Phase 3 run)** — settled while building; folded into the sheets at the SAFE POINT (S03, S05, S06, S09, S10, S11, S12 edited).
 - S05 §2.10: an item whose document equals the current one is `unchanged`; with origin `auto` or `preset` its look
   source and reason are still stored (as `Library::commit`), and `undo_batch` has nothing to undo for it.
@@ -742,6 +902,27 @@ history drops the redo steps after a new edit and the oldest beyond 200; new pho
 - S04 item 28: each migration step is its own transaction with its own backup; steps that completed stay when a later one fails. `schema_version` < 1 is `E_LIBRARY_IO`.
 - S04 item 9: a scan whose folder is removed mid-way stops (entry 106); `query` never returns pending rows of a removed folder.
 - S04-A53: the "entry removed between listing and stat" clause is tested with a folder whose entries cannot be stat'ed.
+
+**Spec wording (Phase 5 run)** — settled while building; folded into the sheets at the SAFE POINT (S06, S11 edited; `preset_get` added to S09 §3.1).
+- S06 §2.1 / §3.3: `attribution.notes` may hold U+000A (line feed), the only control character allowed anywhere; the
+  §3.2 migration turns other control characters in the folded lines into a space.
+- S06 §3.1 / §3.3: `name` must hold a non-whitespace character; each tag and each link key is 1–24 characters.
+- S06 §2.6: the fingerprint is the first 16 hex characters of the BLAKE3 (the index stores 16, S01 §3.4).
+- S06 §2.17 / S07 §2.6: `preset::loser_identity(&Preset, device_name)`; its 8 hex are the BLAKE3 of the loser's canonical JSON.
+- S06 §2.5: install writes the `.cube` and the JSON under unique temporary names and publishes each with an exclusive
+  link; a `.cube` already there with other bytes counts as a taken id. `update` raises the patch of the stored version.
+- S11 §3.4: new failpoint `delete.after_json` (S06-A58: between the JSON and the LUT removal).
+- S06 §2.6 (Phase 5 run, entry 109): the user folder is part of the preset cache's key with its modification time.
+- S06 §2.16 / A65: `presets list` prints `{ "presets": [ … ] }` (the CLI's JSON output is always an object); rows have
+  exactly `id` (bare), `name`, `version`, `category`, `builtin`, `has_lut`. `presets import` prints `{ credit, installed }`.
+- S06 §2.12: reading a QR image has a 5 s deadline (a hostile image tiled with finder patterns otherwise takes
+  minutes); the image handed to the decoder checks the clock and stops the search itself, so nothing runs on after
+  the call returns; a timeout or a decoder panic is `E_QR_NOT_FOUND`. A68's nine-code image whose
+  first eight hold text gives `E_SHARE_CORRUPT` (entry 126).
+- S06 §3.5 `export_path`: the protected check applies to a new target too (nearest existing folder canonicalised);
+  without `overwrite` the file is published with an exclusive link. `import_path` refuses anything but a regular file.
+- S06 §4 `E_PRESET_INVALID` paths: a duplicate op is `look.ops[i]` (the second one); a field inside an op is
+  `look.ops[i].<kind>.<field>`; an author field `attribution.authors[i].<field>`.
 
 ## Conflicts between the performance plan and accepted sheets (for the planning session)
 
@@ -886,7 +1067,33 @@ history drops the redo steps after a new edit and the oldest beyond 200; new pho
   - App tests `s09_a13` (third job waits for a slot) and Edit `S05-A46` each failed once under heavy machine load and
     passed on re-runs; timing-sensitive.
 
+- Phase 5 (2026-12-09):
+  - `open_external` takes the whole `Credit` from the screen (S09 §3.1); the core re-checks that the link is http(s),
+    but a screen could hand it any http(s) link of its own. The opener permission the capability file needs (S09-A28)
+    would also let page script open http(s) links directly. Both stay within "http(s) only"; no file or app link opens.
+  - A preset's LUT crosses IPC as a JSON number array (up to 5 MiB → ~15–20 MB of text); slow but rare.
+  - "Update from photo" on one of your presets is not built: the screens have no clean way to keep the preset's id while
+    building a new version from the photo (`preset_from_edit` makes a new preset). Save as preset covers the need.
+  - Preset rows in the Presets view show a plain tile, not a thumbnail: no preview session is open while that view is
+    shown (entry 125).
+  - Favourites and hidden presets are kept by bare id, so they stay marked across version updates.
+  - `crates/core/tests/parity.rs` S03-A10, S03-A17 and S03-A18 did not finish in 10 hours in the Phase 5 gate (debug
+    build, ExtSSD target); the gate left the file out (entry 133). Run them alone in a release build to find the cause.
+  - `app/src/views/Edit.test.tsx` S05-A46 (the `libraryCommit` order) can miss its 1 s wait when the machine is busy
+    with a parallel cargo run; it passed 5 runs of 5 when idle. Run the app tests alone in the gate.
+
 ## Notes for the next session
+
+- 2026-12-12: Run stopped by the owner ("wrap up whatever is done"). Phase 5 (presets and sharing) is built and
+  committed; its gate ran everything except `parity.rs` (A141), so `exited_phase` stays 5. The whole app was then
+  restyled to the compact, icon-led mockup `design/wireframes/v2-edit-compact.html` (A142; `lucide-react`, 12 px
+  density, presets as a drawer); app tests 215/215, `npm run build`, lint and contrast pass; screenshots of Edit,
+  presets drawer, Library, Presets, Export and Settings were sent to the owner. Not seen on screen: the Card views and
+  the last photo-fit fix in `app/src/views/edit/Canvas.tsx` (the window refused automated clicks). A140 is superseded:
+  Phase 6 (sync) was NOT built. Not done (also checklist Part D): Phase 6 sync engine and screens, spikes K4/K5,
+  OAuth clients (owner), Phase 7 (upscale §3.6b, signed/notarised .dmg, release), checklist Parts B–E final pass, the
+  `parity.rs` hang, the owner's real-window checks. Next run: start at Phase 6, planned on Opus (owner rule
+  2026-12-08), after the owner reviews the compact UI. Release builds need ExtSSD mounted (internal disk < 6 GB free).
 
 - 2026-12-09: Phase 4 (Library and workflow screens) exited by its own session under the lean run (§6.1a), planned on
   Opus, built by Sonnet workers L1 (S04 core: remove/merge folders, migration runner, edited thumbnails, 2 GiB cap,
@@ -927,7 +1134,7 @@ history drops the redo steps after a new edit and the oldest beyond 200; new pho
 
 - S01–S12 accepted (2026-12-08). Consistency pass done in 3 rounds (see the Sheets table); S11 maps all 565 case ids. Phase 0 stops here at SAFE POINT: the owner tasks below (appetite, blueprint Unknowns) are open.
 
-exited_phase: 4
+exited_phase: 5
 
 (Read by S11's `cases` check; the planning session raises it at each phase exit.)
 

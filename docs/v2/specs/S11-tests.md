@@ -144,6 +144,7 @@ Phase 3 slice: S09-A10, A12, A16, A24, A28, A37, A43 and A45 call S06 share (S09
 | `hash_pending.mid_stat` | S04-A43 | between the first and second `stat` | Call (rewrite the file) | S11 |
 | `install.after_cube` | S06-A14 | after the `.cube` is written, before the JSON | Abort | S11 |
 | `delete.after_tombstone` | S06-A58 | `preset::delete`, after the tombstone, before the JSON goes | Abort | S11 |
+| `delete.after_json` | S06-A58 | `preset::delete`, after the JSON is gone, before the LUT goes | Abort | S11 |
 | `sync_upload.after_part` | S07-A4 | after the `.part-` object is written, before the rename | Abort | S11 |
 | `remove_from_cloud_apply.after_tombstone` | S07-A15 | after the tombstone, before the move | Abort | S11 |
 | `sync_run.after_sidecar` | S07-A19 | after each sidecar is done | Abort (`@40` of 100) | S11 |

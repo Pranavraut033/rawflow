@@ -117,9 +117,13 @@ Sets the preset for one or more photos (the last argument is the preset id). Pho
 
 `--preset` previews a different preset without saving anything. The app's hover preview uses this.
 
-### `rawflow presets list | show <id> | validate <path…> | import-lut <src> <out.cube> [--size 33] [--title T]`
+### `rawflow presets list | show <id> | validate <path…> | export <id> (--file <path> | --code | --qr <png>) | import <path-or-code> [--yes] | import-lut <src> <out.cube> [--size 33] [--title T]`
 
-- `validate` exits 0 when every preset file is valid. Otherwise it exits 1 and lists the problems per file under `files`. The rules are in `docs/preset-schema.md`.
+- `validate` reads schema 1 and schema 2 files. It exits 0 when every preset file is valid. Otherwise it exits 1 and lists the problems per file under `files`, each naming the field (for example `look.ops[0].basic.contrast`). The rules are in `docs/preset-schema.md`.
+- `list` prints `presets`: an array of `{ id, name, version, category, builtin, has_lut }`, built-in presets first, then installed ones. `id` has no `@version`.
+- `export <id>` takes exactly one of `--file <path>`, `--code` or `--qr <png>`. `--code` prints the share code as `share_code`. `--file` and `--qr` never replace an existing file (`E_PRESET_IO`). An unknown id is `E_PRESET_UNKNOWN`.
+- `import <arg>` reads a file when one exists at `<arg>` (a preset file or a QR image), else a share code that starts with `RF`, else it fails with `E_PRESET_IO` ("No such file."). It prints `credit` and `installed`. Without `--yes` it installs nothing and `installed` is `false`; with `--yes` it installs and `installed` is `{"Installed":{"id":…}}` or `{"AlreadyInstalled":{"id":…}}`.
+- Failures print the core's `code`, `error` and `detail`, and exit 1.
 - `import-lut` converts a HaldCLUT (`.png`/`.tif`) or a large `.cube` into a compact `.cube` (33³ by default), for your own looks.
 
 ### Export changes

@@ -74,3 +74,10 @@ working copy, which tests use to stay out of the real app data.
   by the owner, never by an agent.
 - Record measured numbers as measured (`docs/spikes.md`, phase exit checks); do not trim them to fit a target.
 - Publishing the repo, releases, OAuth clients and pushing CI are owner-only.
+
+## Learning mode
+<!-- learn-mode -->
+The owner is learning Rust, Tauri and RAW image processing while building this. Before
+starting or pitching a phase or cluster, read `.claude/learning.md` and name the 1–3
+concepts it uses. Claude writes all the code (no `TODO(owner)` pieces). Remind the
+owner to run `/learn-log` at the end of a phase or session.
