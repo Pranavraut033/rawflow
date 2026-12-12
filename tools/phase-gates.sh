@@ -1,23 +1,23 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Every ENGINEERING §1 gate, one line per gate in $LOG/summary.txt, full output in $LOG/<gate>.log.
-# Usage: tools/phase-gates.sh <phase>   (logs to /Volumes/ExtSSD/rawflow-p<phase>-gates/)
+# Usage: tools/phase-gates.sh <phase>   (logs to /Volumes/ExtSSD/rawflow/p<phase>-gates/)
 set -u
 phase="${1:?phase number}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
-LOG="/Volumes/ExtSSD/rawflow-p${phase}-gates"
+LOG="/Volumes/ExtSSD/rawflow/p${phase}-gates"
 mkdir -p "$LOG"
 : > "$LOG/summary.txt"
 
-export CARGO_TARGET_DIR=/Volumes/ExtSSD/rawflow-target
-export RAWFLOW_SAMPLES=/Volumes/ExtSSD/rawflow-samples
-export RAWFLOW_SAMPLES_SEP=/Volumes/ExtSSD/rawflow-samples-sep
-export RAWFLOW_SAMPLES_MAKERS=/Volumes/ExtSSD/rawflow-samples-makers
-export RAWFLOW_DATA_DIR=/Volumes/ExtSSD/rawflow-gate-data
+export CARGO_TARGET_DIR=/Volumes/ExtSSD/rawflow/target
+export RAWFLOW_SAMPLES=/Volumes/ExtSSD/rawflow/samples
+export RAWFLOW_SAMPLES_SEP=/Volumes/ExtSSD/rawflow/samples-sep
+export RAWFLOW_SAMPLES_MAKERS=/Volumes/ExtSSD/rawflow/samples-makers
+export RAWFLOW_DATA_DIR=/Volumes/ExtSSD/rawflow/gate-data
 export RAWFLOW_NO_SKIP=1
 export RAWFLOW_AB=1
 # Tests leave temp dirs behind; keep them off the nearly full internal disk.
-export TMPDIR=/Volumes/ExtSSD/rawflow-tmp
+export TMPDIR=/Volumes/ExtSSD/rawflow/tmp
 mkdir -p "$TMPDIR"
 
 fails=0

@@ -4,7 +4,7 @@ Scope: BLUEPRINT §5 row 4 and S11 §3.3 Phase 4 rows. `cases_dry_run_phase4` li
 S09-A41, S10 A6, A7, A9, A33, A49, A50, A52). S09-A1/A3 also start demanding the six `card_*` commands and the four card
 job kinds once `exited_phase` is 4 (S09 §3.1 "v1 (Phase 4)"). Exit criteria: S04 cases pass; free-card refusal tests
 still pass; a 300/1,000-photo folder scrolls smoothly (frame time recorded by the owner, S10-A41 → checklist Part C).
-Builds use `CARGO_TARGET_DIR=/Volumes/ExtSSD/rawflow-target/p4-<cluster>`, `TMPDIR=/Volumes/ExtSSD/rawflow-tmp`.
+Builds use `CARGO_TARGET_DIR=/Volumes/ExtSSD/rawflow/target/p4-<cluster>`, `TMPDIR=/Volumes/ExtSSD/rawflow/tmp`.
 
 ## What already exists (built in Phases 1–3 as far as their cases needed)
 
@@ -71,5 +71,5 @@ App clusters: `cd app && npm run typecheck && npm run lint && npm test` (A1 also
 
 ## Exit
 
-`tools/phase-gates.sh 4` (logs `/Volumes/ExtSSD/rawflow-p4-gates/`), `cases_dry_run_phase4` = 0 unhomed, then SAFE POINT
+`tools/phase-gates.sh 4` (logs `/Volumes/ExtSSD/rawflow/p4-gates/`), `cases_dry_run_phase4` = 0 unhomed, then SAFE POINT
 steps (a)–(g). S10-A41's 1,000-photo scroll gate is an owner task (checklist Part C).

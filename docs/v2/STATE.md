@@ -342,7 +342,7 @@ Each entry: the situation, what was chosen, the other options, and what it chang
 
 **39. New tools' reference pictures are fixed before the owner sees them (Phase 2 run, 2026-12-08)**
 - Situation: each new tool (flip, curve, sharpen, noise reduction, white-balance presets and picker) needs a stored reference picture for its test, and the owner judges how the tools look from a contact sheet. The run does not stop for sign-off.
-- Chosen: the reference pictures are stored when the tool is built; the contact sheets are made afterwards by the orchestrator in `/Volumes/ExtSSD/rawflow-spikes/phase2-contact/`. S02 §2 item 4 allows the new tools' settings to be tuned until the owner's sheet is accepted; a change after that raises the pipeline version.
+- Chosen: the reference pictures are stored when the tool is built; the contact sheets are made afterwards by the orchestrator in `/Volumes/ExtSSD/rawflow/spikes/phase2-contact/`. S02 §2 item 4 allows the new tools' settings to be tuned until the owner's sheet is accepted; a change after that raises the pipeline version.
 - Other options: stop Phase 2 until the owner has looked at every sheet.
 - For the user: if a tool looks wrong on its sheet, say so; it can still be tuned without breaking anything.
 
@@ -366,7 +366,7 @@ Each entry: the situation, what was chosen, the other options, and what it chang
 
 **43. RAW files from other camera makers, for the decode check (Phase 2 run)**
 - Situation: the blueprint asks that photos from at least three camera makers decode; the owner's photos are all Sony.
-- Chosen: five public-domain (CC0) files from raw.pixls.us — Canon EOS 6D (CR2), Nikon D750 (NEF), Olympus E-M10 (ORF), Panasonic DMC-GH4 (RW2), Pentax K-5 (PEF) — in `/Volumes/ExtSSD/rawflow-samples-makers/` (outside git), with source URLs and SHA-256 in `SOURCES.txt` there. Each file's CC0 mark was read in the site's repository table and none of these cameras is in its non-CC0 list. The test reads them through a new variable `RAWFLOW_SAMPLES_MAKERS`.
+- Chosen: five public-domain (CC0) files from raw.pixls.us — Canon EOS 6D (CR2), Nikon D750 (NEF), Olympus E-M10 (ORF), Panasonic DMC-GH4 (RW2), Pentax K-5 (PEF) — in `/Volumes/ExtSSD/rawflow/samples-makers/` (outside git), with source URLs and SHA-256 in `SOURCES.txt` there. Each file's CC0 mark was read in the site's repository table and none of these cameras is in its non-CC0 list. The test reads them through a new variable `RAWFLOW_SAMPLES_MAKERS`.
 - Other options: ask the owner for photos from friends' cameras.
 - For the user: rawflow is checked against five other makers' files, not only Sony.
 
@@ -958,21 +958,21 @@ history drops the redo steps after a new edit and the oldest beyond 200; new pho
 3. Create the Google and Microsoft sign-in apps before sync is built (Phase 6).
 4. Sign and notarise the final app with your Developer ID (Phase 7).
 5. Phase 1 slice in the real window (no agent has launched the window; this command is untested): `cd app && npm install && npx tauri dev`, add a folder of copies from
-   `/Volumes/ExtSSD/rawflow-samples`, open a photo, drag Exposure, release, Export… one JPEG. Judge how it looks against
+   `/Volumes/ExtSSD/rawflow/samples`, open a photo, drag Exposure, release, Export… one JPEG. Judge how it looks against
    `design/wireframes/v2-edit-library.html` (the layout is reduced: no folders panel, filter chips, presets panel,
    histogram or tool strip yet).
 6. In-app latency: open the app with `?perf` (dev builds show it anyway), drag Exposure for a few seconds and copy the
    help-line "Slider → screen p50 / p95" into `docs/spikes.md` under "Phase 1: the real preview engine". Also say
    whether big frames arrive fast (the fast IPC route is unconfirmed until a window runs; STATE entry 36).
 7. S03-A28 and the preview-vs-export check: compare the Edit view at rest with the exported JPEG of the same photo by eye.
-8. K3 QR scan: scan the images in `/Volumes/ExtSSD/rawflow-spikes/k3/` with your phone (`docs/spikes.md` K3).
+8. K3 QR scan: scan the images in `/Volumes/ExtSSD/rawflow/spikes/k3/` with your phone (`docs/spikes.md` K3).
 9. K4 and K5 setup as written in `docs/spikes.md` (agents never use your rclone remotes).
-10. K6: judge the crops `/Volumes/ExtSSD/rawflow-spikes/k6/*-crop.jpg`, and read the model licences at their source.
+10. K6: judge the crops `/Volumes/ExtSSD/rawflow/spikes/k6/*-crop.jpg`, and read the model licences at their source.
 11. CI (owner-only push): add a step `cargo test -p rawflow-core --features failpoints --test fp_preview --test fp_export
     --test fp_mechanisms -- --test-threads=1`, and the app gates `cd app && npm ci && npm run typecheck && npm run lint
     && npm test && npm run bindings:check`.
 
-12. Phase 2 contact sheets: judge the eight sheets in `/Volumes/ExtSSD/rawflow-spikes/phase2-contact/` (flips, aspect
+12. Phase 2 contact sheets: judge the eight sheets in `/Volumes/ExtSSD/rawflow/spikes/phase2-contact/` (flips, aspect
     crop, curve, sharpen, noise reduction, WB presets, WB picker, JPEG/PNG/TIFF input); `README.txt` there lists what
     each tile is; `make-sheets.sh` remakes them from the release CLI.
 13. Re-run the `--jobs` sweep and the §3.6c after-numbers on an idle Mac (`docs/spikes.md`, "v2 Phase 2 — task one"
@@ -1039,7 +1039,7 @@ history drops the redo steps after a new edit and the oldest beyond 200; new pho
     after; timing-sensitive.
   - The S08-A27 full-disk test builds its 6 MB disk image under `/private/tmp`: hdiutil refused to attach an image on the
     external disk that `TMPDIR` pointed at.
-  - Tests still leave temporary folders behind; the gate script points `TMPDIR` at `/Volumes/ExtSSD/rawflow-tmp`.
+  - Tests still leave temporary folders behind; the gate script points `TMPDIR` at `/Volumes/ExtSSD/rawflow/tmp`.
   - A batch cancel is "too late" from the last progress step on (the core has no commit-start hook); a cancel racing
     the final check can return true and still commit.
   - The two quick-command threads S09 reserves are Tauri's own async pool, not a separate pool; S09-A13's test proves only
@@ -1101,7 +1101,7 @@ history drops the redo steps after a new edit and the oldest beyond 200; new pho
   remove folder), A1 (`library_remove_folder`, six `card_*` commands, four job kinds), U2 (Card screens to the
   wireframe the owner approved 2026-12-09); plan in `docs/v2/PLAN-phase4.md`. Reviewer on L1, C1, A1 (one fix-up each).
   All 16 gates pass with `RAWFLOW_NO_SKIP=1` and `RAWFLOW_AB=1` (`tools/phase-gates.sh 4`, logs
-  `/Volumes/ExtSSD/rawflow-p4-gates/`): workspace tests 1844 s, core no-default 1728 s; app 194 component tests.
+  `/Volumes/ExtSSD/rawflow/p4-gates/`): workspace tests 1844 s, core no-default 1728 s; app 194 component tests.
   `cases` Phase 4 dry run: 0 unhomed (64 at start). 300-file listing 0.01–0.02 s (`docs/spikes.md`). No new dependency.
   Entries 90–106; owner tasks 19–21 (scroll speed gate, real-window look, card flow on a copied card). Next: Phase 5
   (Presets and sharing).
@@ -1116,18 +1116,18 @@ history drops the redo steps after a new edit and the oldest beyond 200; new pho
 - 2026-12-08: Phase 3 (Editor) exited by its own session under the lean run (§6.1a), planned on Opus, built by Sonnet
   workers in clusters W1–W5 (core workflow, settings, guidance, preview, app commands) and F0–F3 (shell, Edit, panel,
   Start/Export/Settings); plan in `docs/v2/PLAN-phase3.md`. All gates pass with `RAWFLOW_NO_SKIP=1` and `RAWFLOW_AB=1`
-  (logs: `/Volumes/ExtSSD/rawflow-p3-gates/`; `tools/phase-gates.sh 3` runs them all): workspace tests 1754 s, core
+  (logs: `/Volumes/ExtSSD/rawflow/p3-gates/`; `tools/phase-gates.sh 3` runs them all): workspace tests 1754 s, core
   no-default 1320 s (failed first on a presets-folder test race and a test that assumed Auto always changes a photo;
   both fixed in tests, then passed). `cases` Phase 3 dry run: 0 unhomed. App: 153+ component tests. Entries 62–89;
   owner tasks 15–18; nobody has looked at the Phase 3 screens in a real window yet. Gate runs need
-  `TMPDIR=/Volumes/ExtSSD/rawflow-tmp` (the internal disk fills up). Next: Phase 4 (Library and workflow screens).
+  `TMPDIR=/Volumes/ExtSSD/rawflow/tmp` (the internal disk fills up). Next: Phase 4 (Library and workflow screens).
 
 - 2026-12-08: Phase 2 exited by its own session under the lean run (§6.1a). All gates pass with `RAWFLOW_NO_SKIP=1`
-  (logs: `/Volumes/ExtSSD/rawflow-p2-gates/`); `cases` Phase 2 dry run: 0 unhomed; S11-A9 A/B harness passes with
+  (logs: `/Volumes/ExtSSD/rawflow/p2-gates/`); `cases` Phase 2 dry run: 0 unhomed; S11-A9 A/B harness passes with
   `RAWFLOW_AB=1` (it now links the uncommitted `*.onnx` models into its worktrees). `PIPELINE_VERSION` 3→4 once.
   §3.6c: items 5, 9, 10 kept (export 1886 → 1102 ms a photo at 1 job), 7 and 11 dropped, 8 not built (entry 60),
   6 missed its 3× target (entry 61). Owner tasks 12–14 open (contact sheets, idle re-run, mirrored pictures).
-  Gate env needs `RAWFLOW_DATA_DIR=/Volumes/ExtSSD/rawflow-gate-data` (models linked there) so S02-A20 runs; S03-A40
+  Gate env needs `RAWFLOW_DATA_DIR=/Volumes/ExtSSD/rawflow/gate-data` (models linked there) so S02-A20 runs; S03-A40
   re-runs itself with an empty data dir. Phase 3 runs on Opus for planning (BLUEPRINT §6.1a, owner 2026-12-08).
 
 - 2026-12-08: Phase 1 exited by the planning session under the no-sign-off rule (all gates pass; committed b797092..fdd33c6). Its owner checks (real window, slider latency, preview vs export, K3 scan, K4/K5, K6 crops) are owner tasks 5–11 and do not block Phase 2. Missed target: first image within 110 ms (entry 34).
@@ -1140,9 +1140,9 @@ exited_phase: 5
 
 - Owner: all work stays on `main` (no `v2` branch); no commits by build sessions unless the owner asks. The planning
   session runs `/clock-out` at each SAFE POINT.
-- Real test photos: `RAWFLOW_SAMPLES=/Volumes/ExtSSD/rawflow-samples` (33 A6100 ARW, their 33 camera JPGs, 4 JPG-only).
+- Real test photos: `RAWFLOW_SAMPLES=/Volumes/ExtSSD/rawflow/samples` (33 A6100 ARW, their 33 camera JPGs, 4 JPG-only).
   Never modify that folder (copy to a temp dir if a test writes); never touch `/Volumes/Sony A6100`; never commit photos.
-- Second, labelled set: `/Volumes/ExtSSD/rawflow-samples-sep` (124 ARW from 12–13 Sep 2026, plus the owner's v1 review
+- Second, labelled set: `/Volumes/ExtSSD/rawflow/samples-sep` (124 ARW from 12–13 Sep 2026, plus the owner's v1 review
   files `cull-review-result.json`, `tweak-review-result.json`, `tweak2-review-result.json`). S11 uses the first for
   format and pairing tests and this one for cull and auto-look regression; tests are gated on an env var.
 - The internal disk has about 15 GB free: later phases set `CARGO_TARGET_DIR` to a folder on `/Volumes/ExtSSD`.

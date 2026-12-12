@@ -1,7 +1,7 @@
 # rawflow v2 — Phase 3 plan (Editor; Opus planner, lean run, 2026-12-08)
 
 Scope: BLUEPRINT §5 row 3. `cases_dry_run_phase3` listed **161 unhomed** at start (S03 16, S05 59, S09 30, S10 38,
-S12 18). Builds use `CARGO_TARGET_DIR=/Volumes/ExtSSD/rawflow-target/<cluster>`. Gates: `tools/phase-gates.sh`.
+S12 18). Builds use `CARGO_TARGET_DIR=/Volumes/ExtSSD/rawflow/target/<cluster>`. Gates: `tools/phase-gates.sh`.
 (`.claude/plans/` is not writable from a side session, so the plan lives here, as in Phase 0.)
 
 ## Hard calls made here (logged in STATE "Decided by default" 62 on)
@@ -51,5 +51,5 @@ the cluster's tests. App clusters: `cd app && npm run typecheck && npm run lint 
 ## Exit
 
 `tools/phase-gates.sh` (every ENGINEERING §1 gate with `RAWFLOW_NO_SKIP=1`, one line per gate in
-`/Volumes/ExtSSD/rawflow-p3-gates/`), `cases_dry_run_phase3` = 0 unhomed (else the wireframe-blocked ids, reported),
+`/Volumes/ExtSSD/rawflow/p3-gates/`), `cases_dry_run_phase3` = 0 unhomed (else the wireframe-blocked ids, reported),
 then SAFE POINT steps (a)–(g).

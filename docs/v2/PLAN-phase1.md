@@ -1,14 +1,14 @@
 # rawflow v2 — Phase 1 plan (orchestrator, 2026-12-08)
 
 Scope: blueprint §5 Phase 1 row and §7 "Thin-slice acceptance"; S11 §3.3 rows with Phase 1. Gates: ENGINEERING §1.
-Builds: `CARGO_TARGET_DIR=/Volumes/ExtSSD/rawflow-target[/<cluster>]`. Nothing is committed by this session.
+Builds: `CARGO_TARGET_DIR=/Volumes/ExtSSD/rawflow/target[/<cluster>]`. Nothing is committed by this session.
 
 ## Done by the orchestrator (before any worker)
 
 | Item | Files |
 |---|---|
 | T1 v1 byte reference (S02 §3.12): 103 BLAKE3 hashes from the unmodified v1 core at ff0457b (goldens, 3 S01 fixture docs × every bundled preset + a grain+split fixture preset, 2 `apply_geometry` cases); same at 1 thread and in debug; test `s02_a2_v1_hashes_exact` | `crates/core/tests/golden/v1-hashes.json`, `tests/fixtures/{edit-p1-flat,edit-empty,edit-v1-full,preset-grain-split}.json`, `tests/golden.rs` |
-| v1 CLI binary kept for the S11 §7.3 cull/look baseline | `/Volumes/ExtSSD/rawflow-v1-bin/rawflow` (outside git) |
+| v1 CLI binary kept for the S11 §7.3 cull/look baseline | `/Volumes/ExtSSD/rawflow/v1-bin/rawflow` (outside git) |
 | Owner cluster: core features `gpu` (default; wgpu, pollster, bytemuck), `ts` (ts-rs 12), `failpoints`; CLI forwards `failpoints` | `crates/core/Cargo.toml`, `crates/cli/Cargo.toml`, `Cargo.lock` |
 | Failpoint module and `failpoint!` macro (S11 §2.2–2.3) | `crates/core/src/failpoint.rs`, `lib.rs` |
 | Test helpers `skip`, `skip_log`, `samples_dir` (S11 §4) | `crates/core/tests/common/mod.rs` |

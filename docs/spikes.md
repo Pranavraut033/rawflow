@@ -268,16 +268,16 @@ With real photos: set `RAWFLOW_SAMPLES=<folder of ARW files>` before the K1 comm
 
 ## v2 Phase 1 — v1 cull/auto-look baseline (2026-12-08)
 
-Frozen v1 binary `/Volumes/ExtSSD/rawflow-v1-bin/rawflow` (not rebuilt), the 124 ARW of `/Volumes/ExtSSD/rawflow-samples-sep`
+Frozen v1 binary `/Volumes/ExtSSD/rawflow/v1-bin/rawflow` (not rebuilt), the 124 ARW of `/Volumes/ExtSSD/rawflow/samples-sep`
 (S11 §7 item 3). Source folder before and after: 124 ARW, 127 files, 3,028,044 KB, same sizes and mtimes (read-only held).
 
-Commands (all from the repo root; `D` = `RAWFLOW_DATA_DIR=/Volumes/ExtSSD/rawflow-spikes/baseline/data RAWFLOW_CACHE_DIR=/Volumes/ExtSSD/rawflow-spikes/baseline/cache`):
+Commands (all from the repo root; `D` = `RAWFLOW_DATA_DIR=/Volumes/ExtSSD/rawflow/spikes/baseline/data RAWFLOW_CACHE_DIR=/Volumes/ExtSSD/rawflow/spikes/baseline/cache`):
 
 ```bash
-ln -s "$HOME/Library/Application Support/rawflow/models" /Volumes/ExtSSD/rawflow-spikes/baseline/data/models   # CLIP visible to the redirected data dir
-D /Volumes/ExtSSD/rawflow-v1-bin/rawflow --shoot baseline import /Volumes/ExtSSD/rawflow-samples-sep
-D /Volumes/ExtSSD/rawflow-v1-bin/rawflow --json --shoot baseline cull suggest
-D /Volumes/ExtSSD/rawflow-v1-bin/rawflow --shoot baseline look auto
+ln -s "$HOME/Library/Application Support/rawflow/models" /Volumes/ExtSSD/rawflow/spikes/baseline/data/models   # CLIP visible to the redirected data dir
+D /Volumes/ExtSSD/rawflow/v1-bin/rawflow --shoot baseline import /Volumes/ExtSSD/rawflow/samples-sep
+D /Volumes/ExtSSD/rawflow/v1-bin/rawflow --json --shoot baseline cull suggest
+D /Volumes/ExtSSD/rawflow/v1-bin/rawflow --shoot baseline look auto
 python3 spikes/baseline_compare.py        # the gate: prints the counts, exit 1 if either is below baseline - 1, exit 2 if an owner file changed
 ```
 
@@ -301,7 +301,7 @@ Caveats: the review files' `total`/`accepted`/`reasons` do not reconcile (tweak2
 
 ## v2 Phase 1 — K3 remaining: share-code size and QR scan (2026-12-08)
 
-Code: `spikes/src/bin/k3.rs`; run: `cargo run --release --manifest-path spikes/Cargo.toml --bin k3 -- presets /Volumes/ExtSSD/rawflow-spikes/k3`. Images and `*.code.txt` are in `/Volumes/ExtSSD/rawflow-spikes/k3/` (not in the repo).
+Code: `spikes/src/bin/k3.rs`; run: `cargo run --release --manifest-path spikes/Cargo.toml --bin k3 -- presets /Volumes/ExtSSD/rawflow/spikes/k3`. Images and `*.code.txt` are in `/Volumes/ExtSSD/rawflow/spikes/k3/` (not in the repo).
 
 **(a) Payload.** Each of the 19 `presets/*.json` is migrated to schema 2 by S06 §3.2 (`adjust` → `look.ops` `basic`/`detail`/`effects`, `grain` → `effects.grain.amount`, `derived_from` → `{id:"",version:"",name,authors:[]}` with its licence, source and changes lines appended to `attribution.notes`, no `category`, so default `utility`), canonical minified (S06 §3.1 order, defaults omitted, every number printed as an f64), then `RF1.` + base64url(raw deflate level 9 + CRC-32 big endian). Each code was decoded back and compared. Three forms: *verbose* (as stored), *S06 as written* (`verified` false, no `verified_by`; notes and `trademark_note` kept), *dropped* (also no `notes`, `trademark_note`). Key order inside `derived_from` entries follows the master list (id, name, version), not S06's (id, version, name): same length, deflate size may differ by a few bytes. LUT presets are file-only in S06; measured anyway.
 
@@ -346,11 +346,11 @@ All 19 real presets are within the limit (longest real shareable: warm-negative-
 
 **Licences** (read with `curl` at each repository, 2026-12-08): `qrcode` 0.15.0 `MIT OR Apache-2.0` (Cargo.toml; `LICENSE-MIT.txt` "Copyright (c) 2016 kennytm", MIT text); `rqrr` 0.11.0 `(MIT OR Apache-2.0) AND ISC` (Cargo.toml; `LICENSE-MIT` "Copyright 2019 Moritz Wanzenböck", `LICENSE-ISC` quirc, Daniel Beer, ISC text); `flate2` 1.1.11 `MIT OR Apache-2.0` (Cargo.toml; LICENSE-MIT "Copyright (c) 2014-2026 Alex Crichton"); `base64` 0.23.1 `MIT OR Apache-2.0` (Cargo.toml; LICENSE-MIT "Copyright (c) 2025 Alice Maz, Marshall Pierce"); `crc32fast` 1.5.6 `MIT OR Apache-2.0` (Cargo.toml; LICENSE-MIT "Copyright (c) 2018 Sam Rijs, Alex Crichton and contributors"). URLs: `https://raw.githubusercontent.com/{kennytm/qrcode-rust/master/Cargo.toml, WanzenBug/rqrr/master/{Cargo.toml,LICENSE-MIT,LICENSE-ISC}, rust-lang/flate2-rs/main/Cargo.toml, marshallpierce/rust-base64/master/Cargo.toml, srijs/rust-crc32fast/master/Cargo.toml}`. All MIT, Apache-2.0 or ISC: compatible with GPL-3.0. Not read: rqrr's new transitive crates `g2p`, `g2gen`, `g2poly`, `lru`.
 
-**(c) Owner task: phone scan.** Files are in `/Volumes/ExtSSD/rawflow-spikes/k3/`. On the Mac open `lean-phone.png`, `worst-phone.png`, `c850-phone.png`, `longest-phone.png` full screen (Preview), one at a time (send to the phone with AirDrop and open in Photos full screen for a second pass). Scan with the iPhone Camera app and, if you have one, a second scanner app. For each of the four: write down whether it scanned, how many seconds, the device and app, and whether the text it shows starts `RF1.`. Then repeat with `*-social1080.jpg` and `*-social640.jpg` (these stand for a screenshot sent through a chat app) and write down which fail. Pass: `longest` and `c850` scan from the phone screen image; `worst` and `lean` scan or you accept limiting codes. A failure reopens only S06 (round curve points, or QR only for short codes and a file for the rest).
+**(c) Owner task: phone scan.** Files are in `/Volumes/ExtSSD/rawflow/spikes/k3/`. On the Mac open `lean-phone.png`, `worst-phone.png`, `c850-phone.png`, `longest-phone.png` full screen (Preview), one at a time (send to the phone with AirDrop and open in Photos full screen for a second pass). Scan with the iPhone Camera app and, if you have one, a second scanner app. For each of the four: write down whether it scanned, how many seconds, the device and app, and whether the text it shows starts `RF1.`. Then repeat with `*-social1080.jpg` and `*-social640.jpg` (these stand for a screenshot sent through a chat app) and write down which fail. Pass: `longest` and `c850` scan from the phone screen image; `worst` and `lean` scan or you accept limiting codes. A failure reopens only S06 (round curve points, or QR only for short codes and a file for the rest).
 
 ## v2 Phase 1 — K6: upscale models (2026-12-08)
 
-Code: `spikes/src/bin/k6.rs` (build with feature `coreml` on for the CoreML rows; the CPU rows were built without it), `spikes/k6/prep.py`. Photo: camera JPEG `DSC02341.JPG` (6000×4000 = 24.0 MP) from `/Volumes/ExtSSD/rawflow-samples`, linked read-only into `/Volumes/ExtSSD/rawflow-spikes/k6/`. `ort` =2.0.0-rc.15, M1 Pro, `/usr/bin/time -l`. Pipeline: tiles with overlap, linear feathered blend over the overlap, written band by band (no 384 MP buffer; the peak includes a float band of 0.2 GB at 128 px tiles). Wall time covers the tile loop; model load is listed separately.
+Code: `spikes/src/bin/k6.rs` (build with feature `coreml` on for the CoreML rows; the CPU rows were built without it), `spikes/k6/prep.py`. Photo: camera JPEG `DSC02341.JPG` (6000×4000 = 24.0 MP) from `/Volumes/ExtSSD/rawflow/samples`, linked read-only into `/Volumes/ExtSSD/rawflow/spikes/k6/`. `ort` =2.0.0-rc.15, M1 Pro, `/usr/bin/time -l`. Pipeline: tiles with overlap, linear feathered blend over the overlap, written band by band (no 384 MP buffer; the peak includes a float band of 0.2 GB at 128 px tiles). Wall time covers the tile loop; model load is listed separately.
 
 **Official ONNX:** none. Real-ESRGAN (xinntao) publishes `.pth` and ncnn files only; SwinIR and Swin2SR publish `.pth`. `torch` is not installed here (`import torch` fails), so no local conversion; nothing large was installed (a conversion would need torch + the repos, several GB; not attempted).
 
@@ -377,10 +377,10 @@ Code: `spikes/src/bin/k6.rs` (build with feature `coreml` on for the CoreML rows
 | Swin2SR (Xenova), CPU | **crashed** | not measured | 4.9–5.8 GB max RSS, ~24–26 GB peak footprint before the process was killed (`signal: Invalid argument`) | – | 15–34 s |
 
 Round-2 commands (repo root; background; exact):
-`CARGO_TARGET_DIR=/Volumes/ExtSSD/rawflow-target/spikes cargo build --release --manifest-path spikes/Cargo.toml --bin k6 --no-default-features` then `/usr/bin/time -l /Volumes/ExtSSD/rawflow-target/spikes/release/k6 <onnx> cpu 128 16 /Volumes/ExtSSD/rawflow-spikes/k6/DSC02341.JPG /Volumes/ExtSSD/rawflow-spikes/k6/r2-<model>-cpu full`; and `... cargo build --release --manifest-path spikes/Cargo.toml --bin k6` (default = `coreml` on) then the same run with `coreml` in place of `cpu` and prefix `r2-<model>-coreml`. `<onnx>` is the `.onnx` path of each zip under `/Volumes/ExtSSD/rawflow-models/`. The CPU-only binary cannot register CoreML (it panics if asked), so those rows are the CPU provider alone.
+`CARGO_TARGET_DIR=/Volumes/ExtSSD/rawflow/target/spikes cargo build --release --manifest-path spikes/Cargo.toml --bin k6 --no-default-features` then `/usr/bin/time -l /Volumes/ExtSSD/rawflow/target/spikes/release/k6 <onnx> cpu 128 16 /Volumes/ExtSSD/rawflow/spikes/k6/DSC02341.JPG /Volumes/ExtSSD/rawflow/spikes/k6/r2-<model>-cpu full`; and `... cargo build --release --manifest-path spikes/Cargo.toml --bin k6` (default = `coreml` on) then the same run with `coreml` in place of `cpu` and prefix `r2-<model>-coreml`. `<onnx>` is the `.onnx` path of each zip under `/Volumes/ExtSSD/rawflow/models/`. The CPU-only binary cannot register CoreML (it panics if asked), so those rows are the CPU provider alone.
 CoreML timings equal CPU-only timings within noise, and instructions retired match (97.2 G vs 96.5 G for general-x4v3), so the CoreML provider evidently did not take the graph (no ORT log checked). The re-measure confirms the odd CPU profile on the CPU-only build too: user time is 7.6 s of 28 s wall (4.5 s of 124 s for x4plus), and cycles elapsed / wall ≈ 1 GHz, i.e. the cores are mostly idle while the model runs. I do not know where the work runs (a matrix unit used by the CPU provider's kernels is a guess, not verified); the wall times are real measurements, but "CPU-bound" should not be assumed. Round 1 and round 2 CPU-only builds differ by about 20 % for general-x4v3 (31.5 s vs 25.2 s): run-to-run noise on this machine. Swin2SR: ONNX has dynamic H/W (`pixel_values` [-1,-1,-1,-1]); at 256 px tiles (3×3 sample) and at 128 px tiles (2×2 sample) the first run exhausted memory and was killed, two attempts, so no time or memory figure; likely the exported graph materialises huge attention buffers; needs a fixed-shape smaller-tile export or a different export, not tried. Peak for a real 384 MP RGB8 output file buffer would add 1.15 GB.
 
-Output crops for the owner (1024×1024 output px, centre of the processed region, JPEG 92; no visual judgement made): `/Volumes/ExtSSD/rawflow-spikes/k6/x4v3-cpu-crop.jpg`, `x4plus-cpu-crop.jpg` (full runs), `x4v3-coreml-crop.jpg`, `x4plus-coreml-crop.jpg` (sample regions), plus `test-x4v3-crop.jpg`, `test-x4plus-crop.jpg` (early tests). None for Swin2SR.
+Output crops for the owner (1024×1024 output px, centre of the processed region, JPEG 92; no visual judgement made): `/Volumes/ExtSSD/rawflow/spikes/k6/x4v3-cpu-crop.jpg`, `x4plus-cpu-crop.jpg` (full runs), `x4v3-coreml-crop.jpg`, `x4plus-coreml-crop.jpg` (sample regions), plus `test-x4v3-crop.jpg`, `test-x4plus-crop.jpg` (early tests). None for Swin2SR.
 
 **Role table**
 
@@ -412,7 +412,7 @@ Cannot run here: OAuth client apps are the owner's to create.
 ## v2 Phase 2 — task one: per-stage timers and `export --jobs` sweep (2026-12-08)
 
 Rule 0 of Phase 2: measure before changing anything. Machine: M1 Pro, 8 cores (6 performance + 2 efficiency), 16 GB.
-Input: a temp copy of `/Volumes/ExtSSD/rawflow-samples-sep` (124 ARW, 3.1 GB) at `/Volumes/ExtSSD/rawflow-p2-sweep/src`,
+Input: a temp copy of `/Volumes/ExtSSD/rawflow/samples-sep` (124 ARW, 3.1 GB) at `/Volumes/ExtSSD/rawflow/p2-sweep/src`,
 imported once (82.05 s), every run restored from the same index snapshot. `rawflow export --out <dir> --jobs N`, full
 size, JPEG q90. Binaries: `base` = release build of the tree before any Phase 2 change; `timers` = the same plus the
 `RAWFLOW_TIMINGS` stage timers (`render::timing`). One run per row.
@@ -472,7 +472,7 @@ out below the noise of this machine.
 
 **§3.6c item 6 before-number (`look auto`, baseline binary, 124 photos, index restored from the snapshot):** 20.73 s
 with CLIP scene tags, 13.96 s with `--no-clip` (rules only). One run each. Outputs kept beside the baseline binary
-(`/Volumes/ExtSSD/rawflow-p2-baseline/lookauto-{clip,noclip}.json`) for the after-compare.
+(`/Volumes/ExtSSD/rawflow/p2-baseline/lookauto-{clip,noclip}.json`) for the after-compare.
 
 **§3.6c item 7 (LTO):** `CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1` and `…LTO=thin` both fail
 to link `rawflow-cli`: undefined `___isPlatformVersionAtLeast`, referenced from `libort_sys` (`CoreMLVersion`,

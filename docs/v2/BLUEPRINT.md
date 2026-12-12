@@ -503,7 +503,7 @@ workers commit nothing.
 | 2026-12-07 | S01 accepted by the planning session after its own read, with fixes listed in `docs/v2/STATE.md` | Sign-off rule |
 | 2026-12-07 | The current run builds through Phase 7 without waiting for the owner and ends with `docs/v2/REVIEW-CHECKLIST.md`; the owner reviews the product against it and adds notes | Owner: continue until the finished product is ready to review, then give a quality checklist |
 | 2026-12-07 | All work stays on `main`; no `v2` branch | Owner |
-| 2026-12-07 | Test photos may be taken from the owner's SD card when it is attached: copy a small varied set off the card once (read-only; never write to or delete from the card) into a local folder outside git and point `RAWFLOW_SAMPLES` at it. Done 2026-12-07: `/Volumes/ExtSSD/rawflow-samples` (33 ARW spread across 752 on the card, including 6 consecutive frames, their 33 camera JPGs and 4 JPG-only files; 1.3 GB; sizes verified). Second set: `/Volumes/ExtSSD/rawflow-samples-sep` (the 124 ARW of the 12–13 Sep 2026 shoot that the owner's v1 reviews name, fetched from `hetzner-crypt:/Camera/2026-09-12 to 09-13/`, 2.9 GB, `rclone cryptcheck`: 124 matching, 0 differences) with the three `out/p4/*-result.json` review files beside them as labelled test data | Owner offered the card for testing; v1 rule that the card is never touched destructively still holds |
+| 2026-12-07 | Test photos may be taken from the owner's SD card when it is attached: copy a small varied set off the card once (read-only; never write to or delete from the card) into a local folder outside git and point `RAWFLOW_SAMPLES` at it. Done 2026-12-07: `/Volumes/ExtSSD/rawflow/samples` (33 ARW spread across 752 on the card, including 6 consecutive frames, their 33 camera JPGs and 4 JPG-only files; 1.3 GB; sizes verified). Second set: `/Volumes/ExtSSD/rawflow/samples-sep` (the 124 ARW of the 12–13 Sep 2026 shoot that the owner's v1 reviews name, fetched from `hetzner-crypt:/Camera/2026-09-12 to 09-13/`, 2.9 GB, `rclone cryptcheck`: 124 matching, 0 differences) with the three `out/p4/*-result.json` review files beside them as labelled test data | Owner offered the card for testing; v1 rule that the card is never touched destructively still holds |
 | 2026-12-07 | `/clock-out` (findings, learn log, commits on `main`) after each major step, run by the planning session when no worker is running | Owner |
 | 2026-12-07 | More than 8 bit: float through the whole CPU pipeline, quantise once at the encoder; 16-bit TIFF and PNG export are must-have; 10-bit formats, P3 and HDR are later | Owner asked for more than 8 bit; the data is already 14-bit in and float inside, so only the last steps and the encoder change |
 | 2026-12-07 | Upscale with local, downloaded-on-request models is a must-have, as an export-time step that writes a new file; a no-download Standard path always exists; each model has a best-for / avoid-for card | Owner asked for it, pointing at the Backlot tools as the pattern |
@@ -566,8 +566,8 @@ the planning session copies them into the checklist.
   `docs/v2/REVIEW-CHECKLIST.md` Part A in the same plain style, then send it the single word
   `resume`. It waits for that word.
 - When Phase 0's exit criterion is met: read S02, S07 and S09 in full, clock-out, then start
-  Phase 1 in a fresh session (brief from §5 and §6.3; `RAWFLOW_SAMPLES=/Volumes/ExtSSD/rawflow-samples`,
-  labelled set `/Volumes/ExtSSD/rawflow-samples-sep`, `CARGO_TARGET_DIR` on `/Volumes/ExtSSD`).
+  Phase 1 in a fresh session (brief from §5 and §6.3; `RAWFLOW_SAMPLES=/Volumes/ExtSSD/rawflow/samples`,
+  labelled set `/Volumes/ExtSSD/rawflow/samples-sep`, `CARGO_TARGET_DIR` on `/Volumes/ExtSSD`).
   Repeat per phase to Phase 7, then complete Parts B–E of the checklist.
 - Rules for this run only: do not wait for the owner; decide on recommendation and log it in the
   checklist; the owner reads only the checklist.
@@ -634,8 +634,8 @@ Not ready for Phase 1 until question 1
 - 2026-12-07 — Sign-off rule scoped to the current build run only, per the owner.
 - 2026-12-07 — Run extended to Phases 0–7 with a final owner review checklist (`docs/v2/REVIEW-CHECKLIST.md`).
 - 2026-12-07 — Work stays on `main`; SD card allowed as a read-only source of test photos (no card was mounted when checked).
-- 2026-12-07 — Test set copied from the Sony A6100 card to `/Volumes/ExtSSD/rawflow-samples`; the card was only read.
-- 2026-12-07 — Labelled test set added: 124 reviewed September photos at `/Volumes/ExtSSD/rawflow-samples-sep`, hash-verified against the backup.
+- 2026-12-07 — Test set copied from the Sony A6100 card to `/Volumes/ExtSSD/rawflow/samples`; the card was only read.
+- 2026-12-07 — Labelled test set added: 124 reviewed September photos at `/Volumes/ExtSSD/rawflow/samples-sep`, hash-verified against the backup.
 - 2026-12-07 — Clock-out flow after each major step added (§7).
 - 2026-12-07 — §3.6a bit depth added: float to the encoder, 16-bit TIFF/PNG export in tier M.
 - 2026-12-07 — Owner reads only `docs/v2/REVIEW-CHECKLIST.md`: decisions are taken on recommendation and logged there with options (Part A started).

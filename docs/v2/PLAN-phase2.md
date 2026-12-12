@@ -2,15 +2,15 @@
 
 Scope: blueprint §5 Phase 2 row, §3.6c items 5–11; S11 §3.3 rows with Phase 2 (139 ids unhomed at start, listed by
 `cargo test -p rawflow-core --test cases -- --ignored --nocapture`, now `cases_dry_run_phase2`). Gates: ENGINEERING §1.
-Builds: `CARGO_TARGET_DIR=/Volumes/ExtSSD/rawflow-target[/<cluster>]`. Nothing is committed by this session.
+Builds: `CARGO_TARGET_DIR=/Volumes/ExtSSD/rawflow/target[/<cluster>]`. Nothing is committed by this session.
 
 ## Done by the orchestrator (before any worker)
 
 | Item | Where |
 |---|---|
-| Baseline release CLI of the untouched tree (exact-tier reference; `ab-compare.sh --compare` needs it because nothing is committed) | `/Volumes/ExtSSD/rawflow-p2-baseline/rawflow` (outside git) |
+| Baseline release CLI of the untouched tree (exact-tier reference; `ab-compare.sh --compare` needs it because nothing is committed) | `/Volumes/ExtSSD/rawflow/p2-baseline/rawflow` (outside git) |
 | T1 per-stage timers, `RAWFLOW_TIMINGS=1` (S11 §3.1); stages 2 and 3 run as two passes only while timing (same bytes) | `render.rs` (`timing` module) |
-| T2 `export --jobs 1..8` sweep on a temp copy of `-sep` (124 ARW), baseline vs timers-off vs timers-on byte compare | `docs/spikes.md` "Phase 2 task one"; data `/Volumes/ExtSSD/rawflow-p2-sweep/` |
+| T2 `export --jobs 1..8` sweep on a temp copy of `-sep` (124 ARW), baseline vs timers-off vs timers-on byte compare | `docs/spikes.md` "Phase 2 task one"; data `/Volumes/ExtSSD/rawflow/p2-sweep/` |
 | T3 before-numbers for exact-tier items with no worker running: `look auto` (item 6), LTO release profile (item 7), encode alone (item 11) | `docs/spikes.md`; `Cargo.toml` `[profile.release]` only if ≥ 5 % and byte-equal |
 | S02-A4 reference: `edit_hash` of each S01 fixture at `PIPELINE_VERSION` 3, recorded before any pipeline change | value handed to P1's brief |
 | Research: CCT coefficients against US 7024034 B2 and Wikipedia (one digit wrong in S02: x term `0.2343589e6` → `0.2343580e6`); CC0 RAW samples of 4+ makers (raw.pixls.us); sRGB ICC (Compact-ICC-Profiles `sRGB-v2-micro.icc`, CC0) | STATE entries; files outside git |
@@ -33,7 +33,7 @@ prerequisite's checks pass. Tier per blueprint §6.1: sonnet for core code with 
 | C | CLI on `Library` (S01 §2.13): `photo *`, `edit snapshot|reset|undo|redo|history|restore`, `library *` (entry 29), export flags (S08 §3.5), backup/free-card read the reject flag through `Library` (S01-A37), `look auto` loads presets once (§3.6c item 6); lints on `auto.rs`, `backup.rs` | sonnet | `crates/cli/src/main.rs`, `crates/cli/tests/cli.rs`, `backup.rs`, `auto.rs` | S01-A34, A37, A38; S08-A32, A51 | L, X |
 
 Orchestrator after the clusters: S11-A9 (`ab-compare.sh` on the owner's Mac), multi-maker decode check, contact sheets
-(`/Volumes/ExtSSD/rawflow-spikes/phase2-contact/`), §3.6c measurements (items 5, 8–11 after), STATE entries, gates.
+(`/Volumes/ExtSSD/rawflow/spikes/phase2-contact/`), §3.6c measurements (items 5, 8–11 after), STATE entries, gates.
 
 Waves: 1 = T (alone, timing) · 2 = L, P1, P2 · 3 = W, X, N · 4 = G, C. Reviewer (`rawflow-reviewer`) after every
 cluster's verdict; one fix-up round to the same worker, then escalate.
@@ -41,7 +41,7 @@ cluster's verdict; one fix-up round to the same worker, then escalate.
 ## Rules every brief carries
 
 - ENGINEERING.md is lent; the cluster's spec sheet sections are named by line.
-- Photos: only temp copies of `/Volumes/ExtSSD/rawflow-samples*`; never `/Volumes/Sony A6100`.
+- Photos: only temp copies of `/Volumes/ExtSSD/rawflow/samples*`; never `/Volumes/Sony A6100`.
 - No new dependency (none is needed: `image` already has png and tiff). No edits to `Cargo.toml`/`Cargo.lock`.
 - A test that needs the sample set calls `samples_dir()` and `skip`; with `RAWFLOW_NO_SKIP=1` nothing may skip.
 - Test names start with the case id (`s02_a28_…`); `cases` reads function names, not files.

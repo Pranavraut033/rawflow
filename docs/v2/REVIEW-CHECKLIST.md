@@ -125,8 +125,8 @@ Nothing here is irreversible; most are still only on paper.
 ### A14. Where big files go
 - **Situation:** the Mac's internal disk had 15 GB free.
 - **Chosen:** test photos and (from Phase 1) build output live on `ExtSSD`:
-  `/Volumes/ExtSSD/rawflow-samples` (33 RAW from the Salzburg card) and
-  `/Volumes/ExtSSD/rawflow-samples-sep` (124 September photos with your v1 review marks, fetched
+  `/Volumes/ExtSSD/rawflow/samples` (33 RAW from the Salzburg card) and
+  `/Volumes/ExtSSD/rawflow/samples-sep` (124 September photos with your v1 review marks, fetched
   from your Hetzner backup). The build needs `ExtSSD` plugged in.
 - **Other options:** free space on the internal disk and keep everything there.
 - [ ] OK as chosen  **Your note:**
@@ -347,7 +347,7 @@ Nothing here is irreversible; most are still only on paper.
 
 ### A48. New tools are tuned after you see them
 - **Situation:** each new tool (flip, curve, sharpen, noise reduction, white-balance presets and picker) has a stored test picture, and you judge how the tools look from a contact sheet.
-- **Chosen:** the test pictures are stored as each tool is built; the contact sheets go to `/Volumes/ExtSSD/rawflow-spikes/phase2-contact/`. Until you accept a sheet, its tool can still be tuned without affecting anything else.
+- **Chosen:** the test pictures are stored as each tool is built; the contact sheets go to `/Volumes/ExtSSD/rawflow/spikes/phase2-contact/`. Until you accept a sheet, its tool can still be tuned without affecting anything else.
 - **Other options:** stop Phase 2 until you have looked at every sheet.
 - [ ] OK as chosen  **Your note:**
 
@@ -371,7 +371,7 @@ Nothing here is irreversible; most are still only on paper.
 
 ### A52. Photos from other camera makers
 - **Situation:** all your photos are Sony; rawflow must also read other makers' RAW files.
-- **Chosen:** five free (CC0) sample files from raw.pixls.us: Canon, Nikon, Olympus, Panasonic, Pentax. Kept outside git in `/Volumes/ExtSSD/rawflow-samples-makers/` with their sources.
+- **Chosen:** five free (CC0) sample files from raw.pixls.us: Canon, Nikon, Olympus, Panasonic, Pentax. Kept outside git in `/Volumes/ExtSSD/rawflow/samples-makers/` with their sources.
 - **Other options:** use photos from friends' cameras.
 - [ ] OK as chosen  **Your note:**
 
@@ -954,18 +954,18 @@ Filled in when the app runs: short steps, expected result, tick box, per workspa
 - [ ] Write the real About and licences text for Settings (the current text is a placeholder).
 - [ ] Test sync between two real machines.
 - [ ] Scan the four preset QR test images with your phone (10 min): steps in `docs/spikes.md`, section "K3 remaining (c)";
-      files in `/Volumes/ExtSSD/rawflow-spikes/k3/`.
+      files in `/Volumes/ExtSSD/rawflow/spikes/k3/`.
 - [ ] OneDrive check (10 min, throwaway rclone remote): steps in `docs/spikes.md`, section "K4".
 - [ ] Google and Microsoft sign-in apps, tried from someone else's account: steps in `docs/spikes.md`, section "K5".
-- [ ] Compare the upscale sample crops in `/Volumes/ExtSSD/rawflow-spikes/k6/` (Fast vs Detailed).
+- [ ] Compare the upscale sample crops in `/Volumes/ExtSSD/rawflow/spikes/k6/` (Fast vs Detailed).
 - [ ] Try the Phase 1 app (20 min): `cd app && npm install && npx tauri dev`, add a folder of copies from
-      `/Volumes/ExtSSD/rawflow-samples`, open a photo, drag Exposure, release, export one JPEG. Check that the preview
+      `/Volumes/ExtSSD/rawflow/samples`, open a photo, drag Exposure, release, export one JPEG. Check that the preview
       follows your hand without stutter (no one has watched the fast route in a real window yet), compare the Edit view
       at rest with the exported JPEG by eye, and copy the "Slider → screen p50 / p95" line into `docs/spikes.md`
       ("Phase 1: the real preview engine"). Layout is reduced for now: no folders panel, filters, presets or histogram.
 - [ ] Read the Real-ESRGAN weights' licence terms at their source (decides whether A44's downloads can be offered).
 - [ ] When you next push CI: add the kill-test step and the app checks listed in `docs/v2/STATE.md`, "Owner tasks", item 11.
-- [ ] Phase 2 contact sheets (15 min): eight pictures in `/Volumes/ExtSSD/rawflow-spikes/phase2-contact/` (mirror
+- [ ] Phase 2 contact sheets (15 min): eight pictures in `/Volumes/ExtSSD/rawflow/spikes/phase2-contact/` (mirror
       flips, crop to a shape, tone curve, sharpening, noise reduction, white-balance presets, white-balance picker, and
       JPEG/PNG/TIFF files with and without an edit). Say for each whether it looks right; `README.txt` there names every
       tile, and `make-sheets.sh` remakes them.
@@ -993,7 +993,7 @@ Filled in when the app runs: short steps, expected result, tick box, per workspa
   Microsoft OAuth clients first (owner-only).
 - **Upscale (blueprint §3.6b, Phase 7):** local-model upscaling; read the Real-ESRGAN licence first (Part C).
 - **Release (Phase 7):** a signed and notarised `.dmg` (you run signing; your Apple Developer ID), release notes.
-  Today there is only an unsigned `rawflow.app` built at `/Volumes/ExtSSD/rawflow-target/release/bundle/macos/`.
+  Today there is only an unsigned `rawflow.app` built at `/Volumes/ExtSSD/rawflow/target/release/bundle/macos/`.
 - **Compact UI, unchecked parts:** the Card screens and the last photo-fit fix (`Canvas.tsx`) were not seen on
   screen; the title-bar overlay (saves ~28 px) is a follow-up (A142).
 - **Speed targets not met or not measured:** first picture after opening a photo (0.4–0.5 s, target 0.11 s);

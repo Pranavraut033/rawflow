@@ -9,10 +9,10 @@ and the binary is the frozen v1 one).
 """
 import hashlib, json, os, subprocess, sys
 
-FROZEN = "/Volumes/ExtSSD/rawflow-v1-bin/rawflow"
+FROZEN = "/Volumes/ExtSSD/rawflow/v1-bin/rawflow"
 BIN = sys.argv[1] if len(sys.argv) > 1 else FROZEN
-SEP = "/Volumes/ExtSSD/rawflow-samples-sep"
-BASE = "/Volumes/ExtSSD/rawflow-spikes/baseline"
+SEP = "/Volumes/ExtSSD/rawflow/samples-sep"
+BASE = "/Volumes/ExtSSD/rawflow/spikes/baseline"
 V1_LOOKS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "baseline", "v1-looks.json")
 REJECT_TAGS = ("blurry", "eyes_closed", "softer")  # `cull suggest` tags that suggest a reject
 BASELINE_CULL, BASELINE_LOOK = 48, 107  # measured with the frozen v1 binary, 124 photos
