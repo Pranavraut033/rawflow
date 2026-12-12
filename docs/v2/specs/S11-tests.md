@@ -156,7 +156,7 @@ Phase 3 slice: S09-A10, A12, A16, A24, A28, A37, A43 and A45 call S06 share (S09
 | `export.before_link` | S08 no-overwrite cases | after the temp file is written, before it is linked to its final name | Abort or Call (create a rival file) | S11 (Phase 1) |
 | `export.no_hard_link` | S08 fallback on drives without hard links (exFAT) | when export tries a hard link | Return true (behave as if hard links fail) | S11 (Phase 1) |
 | `export.before_render` | S08-A4 | at the start of each render | Count | S11 |
-| `mem.decode_held` | memory bounds (decode gate) | after a real decode permit is taken, while it is held (not on a nested acquire) | Count, Call (park the holder) or Panic (the permit is still freed) | S11 |
+| `mem.decode_held` | memory bounds (decode gate) | after a real decode permit is taken, while it is held (not on a nested acquire) | Count, Call (park the holder) or Panic (the permit is still freed). Tests size the gate with `mem::set_decode_permits(total)`, where `total` counts the reserved interactive permit (`total` 2 = 1 background + 1 reserved; 1 = one shared permit; 0 panics) | S11 |
 | `record_export.before_row` | S08-A44 | `record_export` for A, after its file is written | Error (library code) | S11 |
 | `app_command.before_call` | S09-A6 | a test-only command wrapper | Panic | S11 |
 | `app_job.before_body` | S09-A6 | a test-only job body | Panic | S11 |

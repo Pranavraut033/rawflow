@@ -20,8 +20,9 @@ fn limits_table() {
         gpu_max_px: gpu_mpx * MPX,
     };
     assert_eq!(limits_for(4 * GIB), row(1, 1024, 16));
-    assert_eq!(limits_for(8 * GIB), row(2, 1024, 16));
-    assert_eq!(limits_for(16 * GIB), row(4, 1536, 32));
+    assert_eq!(limits_for(8 * GIB), row(2, 1024, 32));
+    // 16 GiB keeps today's preview budget (1.5 GiB) and GPU cap (preview.rs `GPU_MAX_PX`).
+    assert_eq!(limits_for(16 * GIB), row(4, 1536, 64));
     assert_eq!(limits_for(32 * GIB), row(8, 3072, 64));
     assert_eq!(limits_for(64 * GIB), row(8, 4096, 64));
     // Out of range either way still clamps.
@@ -29,7 +30,9 @@ fn limits_table() {
     assert_eq!(limits_for(u64::MAX), row(8, 4096, 64));
 }
 
-/// 16 threads hammer a gate; the number holding a permit at once never exceeds the cap.
+/// 16 threads hammer a gate; the number holding a permit at once never exceeds the cap. Then
+/// `cap` threads take a permit each and wait for one another, so the cap is reached without
+/// relying on the hammer's timing.
 fn hammer(gate: Arc<DecodeGate>, class: Class, cap: usize) {
     let now = Arc::new(AtomicUsize::new(0));
     let max = Arc::new(AtomicUsize::new(0));
@@ -54,7 +57,19 @@ fn hammer(gate: Arc<DecodeGate>, class: Class, cap: usize) {
     }
     assert!(max.load(SeqCst) <= cap, "seen {} > {cap}", max.load(SeqCst));
     assert!(gate.peak() <= cap, "peak {} > {cap}", gate.peak());
-    // The threads overlapped, so the cap was reached.
+    let all_hold = Arc::new(Barrier::new(cap));
+    let fill: Vec<_> = (0..cap)
+        .map(|_| {
+            let (gate, all_hold) = (gate.clone(), all_hold.clone());
+            thread::spawn(move || {
+                let _p = gate.acquire(class);
+                all_hold.wait();
+            })
+        })
+        .collect();
+    for t in fill {
+        t.join().unwrap();
+    }
     assert_eq!(gate.peak(), cap);
 }
 
@@ -121,7 +136,29 @@ fn interactive_gets_permit_when_background_saturated() {
     waiter.join().unwrap();
 }
 
+/// A nested acquire is a bug that debug builds assert on.
 #[test]
+#[cfg(debug_assertions)]
+fn nested_acquire_panics_in_debug() {
+    let gate = DecodeGate::new(2);
+    let _outer = gate.acquire(Class::Background);
+    let nested = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        drop(gate.acquire(Class::Interactive));
+    }));
+    assert!(nested.is_err());
+    // So does a permit on a second gate while one is held.
+    let other = DecodeGate::new(2);
+    let second = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        drop(other.acquire(Class::Background));
+    }));
+    assert!(second.is_err());
+    assert_eq!(gate.peak(), 1);
+    assert_eq!(other.peak(), 0);
+}
+
+/// In release builds the same mistake gets a permit that frees nothing instead of deadlocking.
+#[test]
+#[cfg(not(debug_assertions))]
 fn nested_acquire_on_one_thread_is_a_no_op() {
     let gate = DecodeGate::new(1);
     let outer = gate.acquire(Class::Background);
@@ -144,6 +181,26 @@ fn nested_acquire_on_one_thread_is_a_no_op() {
     });
     // And this thread takes a real permit again after the outer one is gone.
     let _again = gate.acquire(Class::Background);
+}
+
+/// The held flag is per thread: a worker spawned by a permit holder takes its own slot, so a
+/// holder that waits on such a worker blocks it until the holder lets go. Fan-out must take
+/// permits inside the workers (module docs).
+#[test]
+fn fan_out_under_a_held_permit_waits_for_the_parent() {
+    let gate = DecodeGate::new(1);
+    let parent = gate.acquire(Class::Background);
+    let (tx, rx) = mpsc::channel();
+    thread::scope(|s| {
+        s.spawn(|| {
+            let _p = gate.acquire(Class::Background);
+            tx.send(()).unwrap();
+        });
+        assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
+        drop(parent);
+        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    });
+    assert_eq!(gate.peak(), 1);
 }
 
 #[test]

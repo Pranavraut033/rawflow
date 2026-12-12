@@ -7,7 +7,8 @@ use rawflow_core::mem::{Class, DecodeGate};
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::sync::Arc;
 
-/// Hit once per real permit, while it is held; a nested acquire does not hit it.
+/// Hit once per real permit, while it is held; a nested acquire (release builds only; debug
+/// builds assert on it) does not hit it.
 #[test]
 fn fp_mem_decode_held_counts_real_permits() {
     let _g = Guard::new();
@@ -16,6 +17,7 @@ fn fp_mem_decode_held_counts_real_permits() {
     let gate = DecodeGate::new(1);
     {
         let _outer = gate.acquire(Class::Background);
+        #[cfg(not(debug_assertions))]
         let _inner = gate.acquire(Class::Interactive);
     }
     let _again = gate.acquire(Class::Interactive);

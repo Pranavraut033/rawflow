@@ -11,9 +11,16 @@
 //! A [`Permit`] gives its slot back on drop, also when the holder panics.
 //!
 //! Lock order: decode permit, then model pool, then preview `held`, then `levels`. Nothing that
-//! holds a model waits for a permit. A thread that already holds a permit gets a no-op permit
-//! when it asks again, so nested calls never deadlock on their own slot. The flag is per thread:
-//! work fanned out to other threads does not see a permit its parent holds.
+//! holds a model waits for a permit.
+//!
+//! No gated path calls another gated path. A thread asking for a second permit while it holds
+//! one is a bug: debug builds assert on it, and release builds hand back a permit that frees
+//! nothing, so the mistake cannot deadlock on the thread's own slot.
+//!
+//! Fan-out: the held flag is per thread, so workers never see a permit their parent holds. A
+//! thread that holds a permit must not wait on workers that acquire one: with every slot taken
+//! by such parents the workers never enter and nothing finishes. Work that fans out takes the
+//! permit inside each worker, never around the whole batch.
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
@@ -42,12 +49,12 @@ pub struct Limits {
 /// |---|---|
 /// | background permits | `clamp(ram / 4 GiB, 1, 8)` |
 /// | preview budget | `clamp(ram · 3/32, 1 GiB, 4 GiB)` (16 GiB gives 1.5 GiB) |
-/// | GPU cap | `clamp(ram / 512, 16 Mi, 64 Mi)` pixels |
+/// | GPU cap | `clamp(ram / 256, 16 Mi, 64 Mi)` pixels (16 GiB keeps today's 64 Mi) |
 pub fn limits_for(ram: u64) -> Limits {
     Limits {
         background: (ram / (4 * GIB)).clamp(1, 8) as usize,
-        preview_budget: (ram / 32).saturating_mul(3).clamp(GIB, 4 * GIB),
-        gpu_max_px: (ram / 512).clamp(16 << 20, 64 << 20),
+        preview_budget: (ram.saturating_mul(3) / 32).clamp(GIB, 4 * GIB),
+        gpu_max_px: (ram / 256).clamp(16 << 20, 64 << 20),
     }
 }
 
@@ -120,8 +127,8 @@ pub struct DecodeGate {
 }
 
 thread_local! {
-    /// Set while this thread holds a real permit from any gate.
-    static HOLDING: Cell<bool> = const { Cell::new(false) };
+    /// Address of the gate this thread holds a real permit from; 0 when it holds none.
+    static HOLDING: Cell<usize> = const { Cell::new(0) };
 }
 
 /// One decode permit; frees its slot on drop. Not `Send`: it must drop on the thread that took
@@ -136,8 +143,8 @@ pub struct Permit<'a> {
 impl Drop for Permit<'_> {
     fn drop(&mut self) {
         if let Some(gate) = self.gate {
-            debug_assert!(HOLDING.get(), "a real permit drops while the flag is clear");
-            HOLDING.set(false);
+            debug_assert_eq!(HOLDING.get(), gate.addr(), "a real permit drops unflagged");
+            HOLDING.set(0);
             let mut s = gate.lock();
             s.held = s.held.saturating_sub(1);
             drop(s);
@@ -163,14 +170,28 @@ impl DecodeGate {
         }
     }
 
+    fn addr(&self) -> usize {
+        std::ptr::from_ref(self) as usize
+    }
+
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// Wait for a permit of `class`. On a thread that already holds one, returns at once with a
-    /// permit that frees nothing.
+    /// Wait for a permit of `class`. A thread that already holds a permit must not ask again
+    /// (see the module docs): debug builds panic, release builds return at once with a permit
+    /// that frees nothing.
     pub fn acquire(&self, class: Class) -> Permit<'_> {
-        if HOLDING.get() {
+        let held = HOLDING.get();
+        if held != 0 {
+            debug_assert!(
+                held != self.addr(),
+                "nested decode permit: a gated path called another gated path"
+            );
+            debug_assert!(
+                held == self.addr(),
+                "decode permit taken on a second gate while holding one"
+            );
             return Permit {
                 gate: None,
                 _not_send: PhantomData,
@@ -190,7 +211,7 @@ impl DecodeGate {
         s.held += 1;
         s.peak = s.peak.max(s.held);
         drop(s);
-        HOLDING.set(true);
+        HOLDING.set(self.addr());
         let permit = Permit {
             gate: Some(self),
             _not_send: PhantomData,
@@ -205,11 +226,13 @@ impl DecodeGate {
         self.lock().peak
     }
 
-    /// Resize to `total` permits in all (at least 1): `total − 1` background and one reserved,
-    /// or one shared permit when `total` is 1. Resets [`peak`](Self::peak). Permits already
+    /// Resize to `total` permits in all, the reserved interactive one included: `total − 1`
+    /// background and one reserved. `total` 1 means one permit shared by both classes (no
+    /// reservation); `total` 0 panics. Resets [`peak`](Self::peak) to the permits held now, so
+    /// right after a shrink it can read above the new cap until those drop. Permits already
     /// held stay valid; new ones wait until `held` is under the new cap.
     pub fn set_permits(&self, total: usize) {
-        let total = total.max(1);
+        assert!(total >= 1, "a decode gate needs at least one permit");
         let mut s = self.lock();
         s.total = total;
         s.background = (total - 1).max(1);
@@ -230,7 +253,8 @@ pub fn acquire(class: Class) -> Permit<'static> {
     gate().acquire(class)
 }
 
-/// Test hook: resize the process-wide gate to `total` permits (see [`DecodeGate::set_permits`]).
+/// Test hook: resize the process-wide gate to `total` permits in all, the reserved interactive
+/// one included (see [`DecodeGate::set_permits`]).
 pub fn set_decode_permits(total: usize) {
     gate().set_permits(total);
 }
