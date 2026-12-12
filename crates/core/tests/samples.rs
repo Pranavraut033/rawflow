@@ -342,3 +342,123 @@ fn makers_decode() {
         decoded.len()
     );
 }
+
+// ---------- memory bounds: workloads to measure with `/usr/bin/time -l` (docs/spikes.md) ----------
+
+/// Scroll an edited library: 16 threads ask for `Edited` thumbnails of every photo in the sample
+/// folder, each with an edit, so every call runs the full render. Own data and cache dirs; the
+/// sample folder is only read. Run in release with `--ignored`; it asserts only that thumbnails came.
+#[test]
+#[ignore = "memory workload; run by hand under /usr/bin/time -l"]
+fn mem_thumbs_burst() {
+    use rawflow_core::library::{ItemKey, Library, Origin, Query, ThumbKind};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    let Some(dir) = samples_or_skip() else { return };
+    let root = common::tmp_dir("mem-thumbs");
+    let lib = Library::open_in(&root.join("data"), &root.join("cache")).unwrap();
+    let id = lib.add_folder(&dir).unwrap();
+    let stop = AtomicBool::new(false);
+    lib.scan(id, false, &|_| {}, &stop).unwrap();
+    lib.hash_pending(usize::MAX, &[], &|_, _| {}, &|_| {}, &stop)
+        .unwrap();
+    let mut doc = EditDoc::default();
+    doc.set("exposure_ev", "0.3").unwrap();
+    let keys: Vec<ItemKey> = lib
+        .query(&Query::default())
+        .unwrap()
+        .into_iter()
+        .map(|i| i.key)
+        .collect();
+    for k in &keys {
+        if let ItemKey::Hash(h) = k {
+            lib.commit(h, &doc, Origin::Edit, None).unwrap();
+        }
+    }
+    let next = AtomicUsize::new(0);
+    let made = AtomicUsize::new(0);
+    std::thread::scope(|s| {
+        for _ in 0..16 {
+            s.spawn(|| {
+                while let Some(k) = keys.get(next.fetch_add(1, Ordering::SeqCst)) {
+                    if lib.thumbnail(k, ThumbKind::Edited).is_ok() {
+                        made.fetch_add(1, Ordering::SeqCst);
+                    }
+                }
+            });
+        }
+    });
+    println!(
+        "mem_thumbs_burst: {} of {} thumbnails",
+        made.load(Ordering::SeqCst),
+        keys.len()
+    );
+    // an `Edited` thumbnail that fell back to `base` would measure the wrong path
+    let k = keys.iter().find(|k| matches!(k, ItemKey::Hash(_))).unwrap();
+    assert_ne!(
+        lib.thumbnail(k, ThumbKind::Edited).unwrap(),
+        lib.thumbnail(k, ThumbKind::Base).unwrap(),
+        "the edited thumbnail is the base one"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Hold the arrow key through 20 photos: every switch opens the next RAW on one preview engine from
+/// one of 8 threads (the app's command workers), draws a fit frame and closes the session it
+/// replaces, as the edit view did. Run in release with `--ignored`.
+#[test]
+#[ignore = "memory workload; run by hand under /usr/bin/time -l"]
+fn mem_preview_burst() {
+    use rawflow_core::preview::{DocRequest, Engine, SessionId, View, Zoom};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let Some(dir) = samples_or_skip() else { return };
+    let files: Vec<PathBuf> = arws(&dir).into_iter().take(20).collect();
+    if files.is_empty() {
+        return common::skip("samples", "no ARW in RAWFLOW_SAMPLES; mem_preview_burst");
+    }
+    let engine = Engine::new(true);
+    let current: Mutex<Option<SessionId>> = Mutex::new(None);
+    let next = AtomicUsize::new(0);
+    let drawn = AtomicUsize::new(0);
+    std::thread::scope(|s| {
+        for _ in 0..8 {
+            s.spawn(|| {
+                while let Some(f) = files.get(next.fetch_add(1, Ordering::SeqCst)) {
+                    let Ok(sess) = engine.open(f, WbPreset::AsShot) else {
+                        continue;
+                    };
+                    let req = DocRequest {
+                        request_id: 1,
+                        doc: EditDoc::default(),
+                        view: View {
+                            zoom: Zoom::Fit,
+                            center: (0.5, 0.5),
+                            viewport: (2560, 1600),
+                        },
+                        before: false,
+                        clip_highlights: false,
+                        clip_shadows: false,
+                        dragging: false,
+                    };
+                    if engine.render_doc(sess, &req).is_ok() {
+                        drawn.fetch_add(1, Ordering::SeqCst);
+                    }
+                    let prev = current
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .replace(sess);
+                    if let Some(p) = prev {
+                        engine.close(p);
+                    }
+                }
+            });
+        }
+    });
+    println!(
+        "mem_preview_burst: {} of {} frames, {} decodes, backend {:?}",
+        drawn.load(Ordering::SeqCst),
+        files.len(),
+        engine.stats().decodes,
+        engine.backend()
+    );
+    assert!(drawn.load(Ordering::SeqCst) > 0);
+}

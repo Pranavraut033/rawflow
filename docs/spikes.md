@@ -548,3 +548,101 @@ S04 target "a 300-photo folder lists all names within 1 s of `scan` starting": 3
 `*.ARW` in a folder on `/Volumes/ExtSSD`, release CLI, `rawflow library scan 1` on a fresh library, three runs:
 0.02 s, 0.01 s, 0.01 s wall (listed 300, none hashed). Fake files on an SSD, not a real card or external HDD. Scrolling
 frame time (S10-A41, 1,000 photos) is not measured: owner task 19.
+
+## v2 — memory bounds (2026-12-12)
+
+**Status: baseline incomplete.** Every number below is as measured. None of it is a clean baseline. The external
+SSD that holds the inputs, the binaries and the scratch dirs (`/Volumes/ExtSSD`) dropped out several times during the
+runs. The Mac also rebooted once in the middle. Re-run on a stable disk and a quieter Mac before any cluster is
+compared against these numbers.
+
+Machine: M1 Pro, 8 cores (6 performance + 2 efficiency), 16 GB. Binaries: a release build of `perf/memory` at
+18fa988 (the CLI, plus the `samples` test binary with the two workloads below). Both were kept in
+`/Volumes/ExtSSD/rawflow/tmp/memory/base-bin/`; their sha matches a fresh build of the tree.
+
+**Method.** Each run went through `tmp/memory/bench.sh`. It wraps `/usr/bin/time -l` (wall, max RSS, peak memory
+footprint) and samples every ~1 s: load, system user/sys/idle CPU, the run's process-tree CPU and RSS, free and
+compressed memory, and swap. It also takes top-CPU and top-RSS snapshots before and after. Inputs:
+- A temp copy of `samples-sep` (124 ARW) in `tmp/memory/src`, imported into its own data and cache dirs.
+- Every CLI run restores one of two index snapshots: A (after import) or B (A plus `look auto`).
+- Commands: `rawflow --shoot mem import <src>`; `look auto`; `export --dest <dir> --format jpeg --quality 90
+  --jobs 4|8` (full size); `cull suggest`; `review --out <dir>/review.html`.
+- `samples --ignored --exact mem_thumbs_burst` and `mem_preview_burst`.
+
+The plan was 3 interleaved repetitions per scenario (`tmp/memory/baseline2.sh`), reported as median and spread. That
+did not happen.
+
+**App-window scenarios** (`footprint -p` every 0.5 s while holding → through 20 photos, scrolling an edited library and
+exporting 50 photos in the app) cannot be driven headless. They are owner / next-step tasks. Two `#[ignore]` workloads
+in `crates/core/tests/samples.rs` stand in for the first two:
+- `mem_thumbs_burst`: 16 threads ask `Library::thumbnail` for `Edited` thumbnails of every item in `RAWFLOW_SAMPLES`,
+  each with an edit committed, so every call runs the full render. It uses its own data and cache dirs.
+- `mem_preview_burst`: 8 threads open 20 sample ARWs on one preview `Engine`, draw a fit frame (2560×1600) for each
+  and close the session they replace.
+
+### Attempt 1 (2026-12-12 18:07–19:13): one repetition, heavy outside load, cut by a reboot
+
+Load was extreme throughout: mean load 51–385, mean system idle 0–1 %, free memory under 75 MB. The snapshots of this
+attempt sat on the SSD, so the outside processes and swap per run were not kept with this doc. Single runs:
+
+| Scenario | rc | Wall (s) | Max RSS (MB) | Peak footprint (MB) | Mean load | Mean idle % | Min free MB | Swap used |
+|---|---|---|---|---|---|---|---|---|
+| look auto (snapshot A) | 0 | 70.37 | 1117 | 1107 | 50.94 | 0 | 21 | not kept |
+| export --jobs 4 (run 1) | 0 | 946.14 | 3730 | 7979 | 63.42 | 0 | 42 | not kept |
+| export --jobs 8 | 0 | 1205.53 | 4497 | 8980 | 123.81 | 0 | 14 | not kept |
+| cull suggest | 0 | 26.88 | 1803 | 1669 | 385.07 | 0 | 63 | not kept |
+| review | 0 | 274.83 | 2836 | 2913 | 178.18 | 0 | 55 | not kept |
+| mem_thumbs_burst (37 of 37 thumbnails) | 0 | 100.31 | 5562 | 9309 | 81.91 | 1 | 32 | not kept |
+| mem_preview_burst (20 of 20 frames, 20 decodes, GPU) | 0 | 15.91 | 5414 | 6177 | 107.48 | 0 | 70 | not kept |
+| look auto (rep 2) | 1 | 6.04 | 594 | 529 | 94.75 | 0 | 4494 | not kept |
+| export --jobs 4 (run 2) | 0 | 440.46 | 5490 | 7982 | 62.83 | 0 | 15 | not kept |
+| export --jobs 8 (run 2) | — | did not finish: the Mac rebooted | | | | | | |
+
+Both export runs wrote 124 JPEGs, and `review` wrote 248 images. The failed `look auto` reported "loading subject
+model: Error compiling model … I/O error". After the reboot the same step passed standalone (below), so this was
+probably the SSD and not rawflow.
+
+### Attempt 2 (2026-12-12 23:34–2026-12-13 00:25): stopped, the SSD dropped out
+
+| Scenario | rc | Wall (s) | Max RSS (MB) | Peak footprint (MB) | Mean load | Mean idle % | Min free MB | Swap used (MB) |
+|---|---|---|---|---|---|---|---|---|
+| look auto, standalone probe | 0 | 42.40 | 1086 | 1030 | 5.91 | 59 | 56 | 2725 max |
+| import of 124 ARW (rep 1) | 0 | 67.56 | 14 | 5 | 4.51 | 75 | 55 | ~2700 |
+| look auto (rep 1) | 0 | 45.23 | 1105 | 1031 | 5.03 | 56 | 55 | ~2700 |
+| export --jobs 4 (rep 1) | killed | > 2460 | — | — | 6–19 | 13–67 | 14–1456 | 2685–3930 |
+
+The export reached 26 of 124 JPEGs in its first ~17 minutes, then made no progress for over 20 minutes. Measured state
+while stalled:
+- `top`: 4692 MB footprint, 4687 MB of it compressed; the process-tree RSS was 8 MB.
+- The four render threads had ~25 min of system time each against under 1 min of user time.
+- Swap grew from 2.7 GB to 3.9 GB, and the swap file grew from 4 to 5 GB.
+
+At the same time:
+- The SSD volume was remounted twice: at 23:27, and again at 00:25, when it came back as a new disk (`disk6s1` →
+  `disk7s1`) and then vanished.
+- Unrelated processes crashed with `SIGBUS` / `KERN_MEMORY_ERROR`: `rustc`, `ld`, `git`, `python3.12` and `k7_serve`,
+  from 23:46 onward (`~/Library/Logs/DiagnosticReports`). That is the signature of page-ins failing from a backing
+  store that went away.
+
+The stall therefore mixes rawflow's memory use, at ~4.7 GB for 4 jobs (consistent with attempt 1's 8.0 GB peak
+footprint), with I/O to the failing disk. It is not a clean measurement of either. The run was stopped. The aborted
+first attempt and the second attempt's files were in `tmp/memory/runs/` on that SSD.
+
+Heavy outside processes seen in attempt 2's snapshots (not ours, not stopped):
+- A `voice_pool_omni.py` Python job: 1.4–4.4 GB footprint.
+- `ffmpeg`: 1.1 GB.
+- Another session's `rustc` builds.
+- Chrome, Claude and several `node` processes: 0.25–0.7 GB each.
+- Spotlight: 0.46 GB.
+
+**What the numbers do support, single runs under the load above:**
+- Peak footprint, the number that counts under this much swap, is about 1 GB for `look auto` and 1.7 GB for `cull
+  suggest`.
+- It is about 2.9 GB for `review` and about 8.0 GB for `export --jobs 4`, against 9.0 GB for `--jobs 8`.
+- It is 9.3 GB for 16 threads of edited thumbnails and 6.2 GB for opening 20 photos in a row on one preview engine.
+- Max RSS is well below the footprint for the exports (3.7–5.5 GB against 8.0–9.0 GB) because most of their pages sat
+  in the compressor or in swap.
+- Wall times are not usable: the two `--jobs 4` runs took 946 s and 440 s.
+
+**Owner / next step:** repeat `baseline2.sh` (3 reps, interleaved) on a stable disk and a quieter Mac, then run the
+three in-app `footprint -p` scenarios.
