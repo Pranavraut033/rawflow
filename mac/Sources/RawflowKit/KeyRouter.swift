@@ -201,3 +201,12 @@ public struct KeyRouter: Sendable {
         return !duplicate
     }
 }
+
+extension KeyMenuItem {
+    /// A `keys.json` key as people read it: "Shift+Cmd+Z" as "⇧⌘Z", "ArrowLeft" as "←" (Tauri `showKey`).
+    public static func symbols(_ key: String) -> String {
+        [("Shift+", "⇧"), ("Alt+", "⌥"), ("Cmd+", "⌘"), ("Plus", "+"), ("Arrow", ""), ("Left", "←"),
+         ("Right", "→"), ("Up", "↑"), ("Down", "↓")]
+            .reduce(key) { $0.replacingOccurrences(of: $1.0, with: $1.1) }
+    }
+}

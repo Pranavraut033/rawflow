@@ -33,11 +33,11 @@ build order. One view per commit. When every row is done and the owner agrees, t
 
 | Part | Tauri | What the user can do | Commands | Serve | Core/api work | Swift | Status |
 |---|---|---|---|---|---|---|---|
-| View switching | `App.tsx`, `state/app.tsx` | Library / Edit / Card / Export / Presets / Settings; `G`, `E` keys | none | n/a | none | `RootView` + toolbar picker (today disabled, fixed to Edit) | missing |
-| Job tray | `App.tsx`, `components/Progress.tsx`, `ExportControl.tsx` | See running jobs, cancel one | `job_cancel`, events `job_progress/done/failed` | yes | none | `Chrome.swift` | missing |
-| Toasts, banners, help line | `components/Toast.tsx`, `Banner.tsx`, `HelpLine.tsx`, `state/help.tsx` | Read results and errors; learning-mode hints | `settings_get` | yes | none | `Chrome.swift` | partial (footer banner only) |
-| Shortcut overlay | `components/ShortcutOverlay.tsx`, `keys.json` | `?` lists the keys | none | n/a | none | sheet over `KeyRouter` data | missing |
-| Library state | `state/app.tsx`, `state/selection.ts` | Folder, filter, selection kept across views; new photos read in the background | `library_query`, `library_folders`, `library_hash_pending`, `library_ensure_hashed`, `library_remove_folder` | yes | **yes**: the hash pump (`app.tsx:365-407`) becomes one core job. Selection helpers stay in Swift as view state | an `AppModel` above `EditModel` | missing |
+| View switching | `App.tsx`, `state/app.tsx` | Library / Edit / Card / Export / Presets / Settings; `G`, `E` keys | none | n/a | none | `Shell.swift` `ShellView`, `AppModel`, `Navigation` | done |
+| Job tray | `App.tsx`, `components/Progress.tsx`, `ExportControl.tsx` | See running jobs, cancel one | `job_cancel`, events `job_progress/done/failed` | yes | none | `Shell.swift` `JobChip` | done (not yet seen with a live job: Library starts the first one) |
+| Toasts, banners, help line | `components/Toast.tsx`, `Banner.tsx`, `HelpLine.tsx`, `state/help.tsx` | Read results and errors; learning-mode hints | `settings_get` | yes | none | `Shell.swift` footer and toast | done; the learning-mode hover hints come with Edit |
+| Shortcut overlay | `components/ShortcutOverlay.tsx`, `keys.json` | `?` lists the keys | none | n/a | none | `ShortcutsSheet` in its own window (AppKit will not quit with a sheet open) | done |
+| Library state | `state/app.tsx`, `state/selection.ts` | Folder, filter, selection kept across views; new photos read in the background | `library_query`, `library_folders`, `library_hash_pending`, `library_ensure_hashed`, `library_remove_folder` | yes | **yes**: the hash pump (`app.tsx:365-407`) becomes one core job. Selection helpers stay in Swift as view state | `AppModel` above `EditModel` | partial: the model exists; the filters, pump and selection come with Library |
 
 ## 1. Library
 

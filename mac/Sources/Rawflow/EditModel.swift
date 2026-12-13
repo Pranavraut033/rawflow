@@ -13,27 +13,16 @@ import SwiftUI
 @MainActor
 @Observable
 final class EditModel {
-    /// The S14 §2.14 states the window shows instead of the editor.
-    enum Phase: Equatable {
-        case loading(String)
-        case failed(String, retry: Bool)
-        case engine(EngineCard)
-        case ready
-    }
+    unowned let app: AppModel
+
+    init(app: AppModel) { self.app = app }
 
     /// §2.14 "empty": photos exist but none is open.
     static let chooseText = "Choose a photo in the filmstrip, or press G for the grid."
     /// §2.14 "empty" with no photo in the library, until the Library slice (§7 Q6).
     static let noPhotosText = "No photos yet. Add a folder in rawflow's Library view."
 
-    var phase: Phase = .loading("Starting rawflow…")
-    var themeSetting = "system"
-    var palette: ThemePalette?
-    var router: KeyRouter?
     var panel: Panel?
-    var items: [Item] = []
-    var itemsError: String?
-    var thumbs: [ItemKey: NSImage] = [:]
     var current: Item?
     var hash: String?
     var doc: JSON = .object(["v": .int(2)])
@@ -52,15 +41,21 @@ final class EditModel {
     var historyError: String?
     var banner: String?
     var offline = false
-    /// The `--perf` record, nil without the flag (S14 §4).
-    var perf: PerfLog? = CommandLine.arguments.contains("--perf") ? PerfLog() : nil
     var sweeping = false
     /// A slider's value field is being typed in: menu ⌘Z and the rest go to the field (S10-A32).
     var fieldEditing = false
     /// The panel's label column, measured once when the panel loads (`PanelView.labelWidth`).
     var labelWidth: CGFloat = 76
 
-    private var client: ServeClient?
+    private var client: ServeClient? { app.client }
+    private var phase: AppModel.Phase { app.phase }
+    var items: [Item] { app.items }
+    var itemsError: String? { app.itemsError }
+    var thumbs: [ItemKey: NSImage] { app.thumbs }
+    var perf: PerfLog? {
+        get { app.perf }
+        set { app.perf = newValue }
+    }
     private var session: SessionId?
     private var viewport = EditModel.view(width: 1600, height: 1067)
     private var schedule = RenderSchedule(gpu: false)
@@ -84,115 +79,43 @@ final class EditModel {
     /// One reopen per `E_PREVIEW_SESSION` until a frame is drawn again.
     private var reopening = false
     /// A command answered `E_LIBRARY_BUSY`; the next success re-reads the open view (S09 §2.6, S14 §2.12 item 3).
-    private var busySeen = false
+    var busySeen = false
     /// The last `library_commit` failed (for example `E_LIBRARY_BUSY`), so the document here is newer than the
     /// library's; a re-read must not put the older one back. The next commit that succeeds clears it.
     private var uncommitted = false
 
     var emptyText: String { items.isEmpty && itemsError == nil ? Self.noPhotosText : Self.chooseText }
 
-    // MARK: Start-up (S14 §2.9 item 1)
+    // MARK: Start-up and stop (S14 §2.9)
 
-    func start() async {
-        palette = try? ThemePalette.loadFromBundle()
-        router = try? KeyRouter.loadFromBundle()
-        #if DEBUG
-            if palette == nil { palette = try? ThemePalette.load(Data(contentsOf: Self.repo("design/themes.json"))) }
-            if router == nil { router = try? KeyRouter(Data(contentsOf: Self.repo("app/src/keys.json"))) }
-        #endif
-        phase = .loading("Starting rawflow…")
-        let client: ServeClient
-        do {
-            if let old = self.client {
-                self.client = nil
-                client = try await ServeClient.restart(after: old) { try await ServeClient.start() }
-            } else {
-                client = try await ServeClient.start()
-            }
-        } catch ServeError.protocolMismatch {
-            phase = .engine(.mismatch)
-            return
-        } catch {
-            phase = .engine(.stopped(lastStderr: String(describing: error)))
-            return
-        }
-        self.client = client
-        Task { [weak self] in
-            for await event in client.events { self?.handle(event) }
-        }
-        do {
-            if case .string(let theme)? = try await client.settingsGet()["theme"] { themeSetting = theme }
-            phase = .loading("Preparing library…")
-            // Progress arrives as `job_progress`; the call returns at the job's end.
-            try await client.waitJob(try await client.libraryMigrateV1(MigrateReq(dryRun: false)))
-            let panel = try await client.editPanel()
-            self.panel = panel
-            labelWidth = PanelView.labelWidth(panel)
-            schedule = RenderSchedule(gpu: try await client.previewBackend().isGPU)
-            await loadItems()
-            phase = .ready
-        } catch let ServeError.ipc(err) {
-            phase = .failed(err.message, retry: true)  // E_LIBRARY_BUSY and a failed migration both offer Retry
-        } catch {
-            phase = .failed(String(describing: error), retry: true)
-        }
+    /// The panel and the preview backend, once serve is up.
+    func load(_ client: ServeClient) async throws {
+        let panel = try await client.editPanel()
+        self.panel = panel
+        labelWidth = PanelView.labelWidth(panel)
+        schedule = RenderSchedule(gpu: try await client.previewBackend().isGPU)
     }
 
-    #if DEBUG
-        static func repo(_ path: String) -> URL {
-            URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../\(path)")
-        }
-    #endif
-
-    /// Restart and Retry (S14 §2.7 item 4): the old client is stopped first, then a new serve starts and the photo
-    /// reopens. The document is in the library, so the last commit is kept.
-    func restart() async {
+    /// Before a restart: the session is gone with the old serve. Returns the photo to open again.
+    func detach() -> Item? {
         session = nil
         activate(nil)
-        let reopen = current
-        await start()
-        if let reopen, phase == .ready { await open(reopen) }
+        return current
     }
 
-    /// Goes through the app delegate, which waits for serve's clean exit (`shutdown`).
-    func quit() {
-        NSApp.terminate(nil)
-    }
-
-    /// Quit (S14 §2.9 item 2): a pending nudge commit goes first, then stdin closes and the app waits up to 12 s
-    /// for serve to exit before SIGTERM. With `--perf`, one JSON summary line goes to stdout (S14 §4).
-    func shutdown() async {
+    /// Before quit: a pending nudge commit goes first.
+    func flush() async {
         ticker.run(false)
         if schedule.flushCommit() { await commit(.edit) }
-        if let perf {
-            let line = perf.summary(serveStartMs: await client?.startMs) + "\n"
-            FileHandle.standardOutput.write(Data(line.utf8))
-        }
-        _ = await client?.shutdown()
-        client = nil
     }
 
-    private func handle(_ event: ClientEvent) {
-        switch event {
-        case .serve(.jobProgress(let p)):
-            if case .loading = phase { phase = .loading("Preparing library… \(p.done) of \(p.total)") }
-        case .serve(.jobDone), .serve(.jobFailed), .serve(.serveReady), .serve(.photoHashed):
-            break  // the waiting call gets a job's end
-        case .serve(.libraryChanged(let c)):
-            if c.folders { Task { await loadItems() } }
-            if let hash, c.hashes.contains(hash) { Task { await rereadPhoto() } }
-        case .serve(.settingsChanged(let changed)):
-            if changed.keys.contains("theme"), let client {
-                Task {
-                    if case .string(let t)? = try? await client.settingsGet()["theme"] { themeSetting = t }
-                }
-            }
-        case .serve(.previewNotice(let notice)):
-            banner = notice.text
-        case .stopped(let last):
-            ticker.run(false)
-            phase = .engine(.stopped(lastStderr: last))
-        }
+    func stopped() {
+        ticker.run(false)
+    }
+
+    /// Another front end, or a batch, changed photos; the open one is read again.
+    func libraryChanged(_ c: LibraryChanged) {
+        if let hash, c.hashes.contains(hash) { Task { await rereadPhoto() } }
     }
 
     /// A core error from a library command: its message on the banner unless it is silent; `E_LIBRARY_BUSY` marks
@@ -212,31 +135,9 @@ final class EditModel {
         Task { await reread() }
     }
 
-    private func loadItems() async {
-        guard let client else { return }
-        do {
-            let folder = try await client.localGet(LocalGetReq(key: "last_folder"))
-            // `Query` has no serde defaults, so every field is sent.
-            let filter = Filter(edited: nil, export: nil, flags: nil, kinds: nil, minRating: 0, offline: nil)
-            items = try await client.libraryQuery(
-                Query(
-                    descending: false, filter: filter, folder: { if case .int(let i) = folder { Int(i) } else { nil } }(),
-                    showPairedJpegs: false, sort: .captureTime))
-            itemsError = nil
-        } catch let ServeError.ipc(err) {
-            itemsError = err.message
-            if err.code == .eLibraryBusy { busySeen = true }
-        } catch {
-            itemsError = String(describing: error)
-        }
-    }
+    private func loadItems() async { await app.loadItems() }
 
-    func thumbnail(_ item: Item) async {
-        guard thumbs[item.key] == nil, let client else { return }
-        if let path = try? await client.libraryThumbnail(ThumbnailReq(key: item.key, kind: .base)), let image = NSImage(contentsOfFile: path) {
-            thumbs[item.key] = image
-        }
-    }
+    func thumbnail(_ item: Item) async { await app.thumbnail(item) }
 
     /// Reads the open view again: on window focus, after a busy command later succeeds, and when another front
     /// end changed this photo (S14 §2.12 item 3). An edit not yet committed keeps its document.
@@ -247,7 +148,7 @@ final class EditModel {
     }
 
     /// The open photo's document, offline state and history.
-    private func rereadPhoto() async {
+    func rereadPhoto() async {
         guard phase == .ready, let client, let hash, !schedule.editing, !uncommitted else { return }
         let version = docVersion
         do {
@@ -711,51 +612,6 @@ final class EditModel {
         case "edit.reset_all": resetAll()
         default: break
         }
-    }
-
-    func menu(_ action: String) {
-        guard var router else { return }
-        let route = router.menu(action, focus: fieldEditing ? .textField : .canvas, modalOpen: false, at: .now)
-        self.router = router
-        switch route {
-        case .run: perform(action)
-        case .toField(let edit): NSApp.sendAction(Self.selector(edit), to: nil, from: nil)
-        case .ignore: break
-        }
-    }
-
-    /// The responder action of a text field's standard edit.
-    private static func selector(_ edit: FieldEdit) -> Selector {
-        switch edit {
-        case .undo: Selector(("undo:"))
-        case .redo: Selector(("redo:"))
-        case .selectAll: #selector(NSText.selectAll(_:))
-        case .copy: #selector(NSText.copy(_:))
-        case .paste: #selector(NSText.paste(_:))
-        case .cut: #selector(NSText.cut(_:))
-        }
-    }
-
-    func key(_ press: KeyPress, focus: KeyFocus) -> KeyPress.Result {
-        guard var router else { return .ignored }
-        let name: String =
-            switch press.key {
-            case .leftArrow: "ArrowLeft"
-            case .rightArrow: "ArrowRight"
-            case .upArrow: "ArrowUp"
-            case .downArrow: "ArrowDown"
-            case .return: "Enter"
-            case .delete: "Backspace"
-            default: press.characters.uppercased()
-            }
-        let combo = KeyCombo(
-            key: name, command: press.modifiers.contains(.command), shift: press.modifiers.contains(.shift),
-            option: press.modifiers.contains(.option), control: press.modifiers.contains(.control))
-        let hit = router.route(combo, focus: focus, modalOpen: false, at: .now)
-        self.router = router
-        guard let hit, Self.built.contains(hit.action) else { return .ignored }
-        perform(hit.action)
-        return .handled
     }
 
     private func announce(_ text: String) {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The compact Edit view (design/wireframes/v2-edit-compact.html, approved for SwiftUI): header, tool rail, canvas,
-// right panel, filmstrip and footer, plus the S14 §2.14 states. Text from data uses `Text(verbatim:)`.
+// The compact Edit view (design/wireframes/v2-edit-compact.html, approved for SwiftUI): tool rail, canvas, right
+// panel and filmstrip. The toolbar, footer and start-up states are the shell's (`Shell.swift`). Text from data uses
+// `Text(verbatim:)`.
 import AppKit
 import RawflowKit
 // Named one by one: the generated `View` (`preview::View`) would hide SwiftUI's.
@@ -11,95 +12,14 @@ import struct RawflowProtocol.PanelControl
 import struct RawflowProtocol.PanelSection
 import SwiftUI
 
-struct RootView: View {
-    @Bindable var model: EditModel
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.controlActiveState) private var activeState
-
-    var tokens: Tokens {
-        let variant =
-            (try? ThemePalette.variant(
-                setting: model.themeSetting, systemIsDark: scheme == .dark, increasedContrast: contrast == .increased))
-            ?? .dark
-        return Tokens(palette: model.palette, variant: variant)
-    }
-
-    var policy: UIPolicy {
-        UIPolicy(
-            settings: AccessibilitySettings(reduceMotion: reduceMotion, reduceTransparency: reduceTransparency),
-            announcer: VoiceOverAnnouncer())
-    }
-
-    var body: some View {
-        Group {
-            switch model.phase {
-            case .ready:
-                EditView(model: model, tokens: tokens, policy: policy)
-            case .loading(let text):
-                StateCard(tokens: tokens) {
-                    ProgressView()
-                    Text(verbatim: text)
-                }
-            case .failed(let message, let retry):
-                StateCard(tokens: tokens) {
-                    Label { Text(verbatim: message) } icon: { Image(systemName: "exclamationmark.triangle") }
-                    HStack {
-                        if retry { Button("Retry") { Task { await model.restart() } }.glassButton(prominent: true) }
-                        Button("Quit") { model.quit() }.glassButton()
-                    }
-                }
-            case .engine(let card):
-                StateCard(tokens: tokens) {
-                    Label { Text(verbatim: card.text) } icon: { Image(systemName: "xmark.octagon") }
-                    if case .stopped(let last) = card, !last.isEmpty {
-                        Text(verbatim: last).font(.caption).foregroundStyle(tokens(.muted))
-                    }
-                    HStack {
-                        ForEach(card.actions, id: \.self) { action in
-                            switch action {
-                            case .restart:
-                                Button("Restart") { Task { await model.restart() } }.glassButton(prominent: true)
-                            case .quit:
-                                Button("Quit") { model.quit() }.glassButton()
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        .foregroundStyle(tokens(.text))
-        .frame(minWidth: 1100, minHeight: 700)
-        .task { await model.start() }
-        // The window gained focus: read the open view again (S14 §2.12 item 3).
-        .onChange(of: activeState) { _, state in
-            if state == .key { Task { await model.reread() } }
-        }
-    }
-}
-
-struct StateCard<Content: View>: View {
-    let tokens: Tokens
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        VStack(spacing: 12) { content }
-            .padding(24)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(tokens(.bg))
-    }
-}
-
 struct EditView: View {
     @Bindable var model: EditModel
     let tokens: Tokens
     let policy: UIPolicy
     @FocusState private var focus: FocusStop?
 
-    /// The stops this view has now (S10 §2.7.3): no presets panel yet, and the top bar is the window toolbar, whose
-    /// controls are all disabled in this slice. The action bar is disabled and the panel empty with no photo open.
+    /// The stops this view has now (S10 §2.7.3): no presets panel yet; the top bar is the window toolbar. The
+    /// action bar is disabled and the panel empty with no photo open.
     private var present: Set<FocusStop> {
         // ponytail: help line is not a stop until the accessibility pass (owner, 2026-12-13).
         var stops: Set<FocusStop> = [.toolStrip, .photo, .filmstrip]
@@ -131,13 +51,7 @@ struct EditView: View {
                 .frame(height: 84)
                 .background(Backdrop(region: .filmstrip, policy: policy, tokens: tokens))
                 .focusSection()
-            divider
-            footer.frame(height: 22).background(Backdrop(region: .footer, policy: policy, tokens: tokens))
         }
-        // The header is the window's own toolbar: Liquid Glass on macOS 26, the standard toolbar before.
-        .navigationTitle("rawflow")
-        .navigationSubtitle(Text(verbatim: model.current?.name ?? ""))
-        .toolbar { toolbar }
     }
 
     /// Tab or ⇧Tab on a custom stop: the next stop of `UIPolicy.focusOrder` that can take focus now.
@@ -159,22 +73,6 @@ struct EditView: View {
     static let backTab = KeyEquivalent("\u{19}")
 
     private var divider: some View { Divider().overlay(tokens(.line)) }
-
-    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-        ToolbarItem(placement: .navigation) {
-            Picker("View", selection: .constant(1)) {
-                Text("Library").tag(0)
-                Text("Edit").tag(1)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .disabled(true)
-        }
-        ToolbarItem(placement: .primaryAction) {
-            // ponytail: Export is the Export slice's; shown disabled so the toolbar does not move later.
-            Button("Export", systemImage: "square.and.arrow.up") {}.disabled(true)
-        }
-    }
 
     private var rail: some View {
         GlassRail(glass: policy.backdrop(.toolRail) == .glass) {
@@ -199,27 +97,6 @@ struct EditView: View {
         .help(label)
     }
 
-    private var footer: some View {
-        HStack(spacing: 10) {
-            if let banner = model.banner {
-                Label { Text(verbatim: banner) } icon: { Image(systemName: "exclamationmark.triangle") }
-            } else if model.offline {
-                Label("Offline", systemImage: "externaldrive.badge.xmark")
-            } else {
-                Text(verbatim: "\(model.items.count) photos")
-            }
-            Spacer()
-            if let perf = model.perf {
-                Text(verbatim: perf.readout).monospacedDigit()
-            }
-        }
-        .font(.system(size: 11))
-        .foregroundStyle(tokens(.muted))
-        .padding(.horizontal, 10)
-        .frame(maxHeight: .infinity)
-        .contentShape(.rect)
-        .accessibilityElement(children: .combine)
-    }
 }
 
 /// The photo on the solid `photo-surround` token: no shadow, gradient, material or glass on or around it (S14 §2.13
@@ -278,7 +155,7 @@ struct CanvasView: View {
         .focused(focus, equals: .photo)
         .focusEffectDisabled() // ponytail: no region ring until the accessibility pass
         .onKeyPress(keys: [.tab, EditView.backTab]) { tab($0, .photo) }
-        .onKeyPress { model.key($0, focus: .canvas) }
+        .onKeyPress { model.app.key($0, focus: .canvas) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(verbatim: photoLabel))
     }
@@ -689,7 +566,7 @@ struct FilmstripView: View {
         .focused(focus, equals: .filmstrip)
         .focusEffectDisabled() // ponytail: no region ring until the accessibility pass
         .onKeyPress(keys: [.tab, EditView.backTab]) { tab($0, .filmstrip) }
-        .onKeyPress { model.key($0, focus: .filmstrip) }
+        .onKeyPress { model.app.key($0, focus: .filmstrip) }
     }
 
     private func tile(_ item: Item) -> some View {

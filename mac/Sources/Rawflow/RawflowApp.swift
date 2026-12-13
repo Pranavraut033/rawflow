@@ -6,17 +6,17 @@ import AppKit
 import RawflowKit
 import SwiftUI
 
-/// Owns the model, so quit (⌘Q, the menu, a state card's Quit) can wait for serve's clean exit (S14 §2.9 item 2).
+/// Owns the app model, so quit (⌘Q, the menu, a state card's Quit) can wait for serve's clean exit (S14 §2.9 item 2).
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    let model = EditModel()
+    let app = AppModel()
     private var quitting = false
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !quitting else { return .terminateLater }
         quitting = true
         Task {
-            await model.shutdown()
+            await app.shutdown()
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
@@ -26,11 +26,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @main
 struct RawflowApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    private var model: EditModel { delegate.model }
+    private var app: AppModel { delegate.app }
 
     var body: some Scene {
         Window("rawflow", id: "main") {
-            RootView(model: model)
+            RootView(app: app)
         }
         .defaultSize(width: 1280, height: 800)
         .commands {
@@ -42,25 +42,29 @@ struct RawflowApp: App {
             CommandGroup(after: .appSettings) { items("rawflow") }
             CommandGroup(after: .help) { items("Help") }
             CommandMenu("Photo") { items("Photo") }
-            if model.perf != nil {
+            if app.perf != nil {
                 // `--perf` only (S14 §4): Exposure at 120 changes a second for 3 s, through the drag path.
                 CommandMenu("Perf") {
-                    Button("Sweep Exposure (3 s)") { Task { await model.sweep() } }
-                        .disabled(model.phase != .ready || model.current == nil || model.sweeping)
+                    Button("Sweep Exposure (3 s)") { Task { await app.edit.sweep() } }
+                        .disabled(app.phase != .ready || app.edit.current == nil || app.edit.sweeping)
                 }
             }
         }
+        Window("Keyboard shortcuts", id: ShortcutsSheet.windowId) {
+            ShortcutsSheet(items: app.router?.menuItems ?? [])
+        }
+        .windowResizability(.contentSize)
     }
 
     @ViewBuilder
     private func items(_ menu: String, only: Set<String>? = nil, except: Set<String> = []) -> some View {
-        let rows = (model.router?.menuItems ?? []).filter {
+        let rows = (app.router?.menuItems ?? []).filter {
             $0.menu == menu && (only?.contains($0.action) ?? true) && !except.contains($0.action)
         }
         ForEach(rows, id: \.action) { item in
             let title = item.keyEquivalent == nil ? "\(item.label)  \(item.shown.joined(separator: " "))" : item.label
-            let button = Button(title) { model.menu(item.action) }
-                .disabled(!EditModel.built.contains(item.action) || model.phase != .ready)
+            let button = Button(title) { app.menu(item.action) }
+                .disabled(!app.enabled(item.action))
             if let combo = item.keyEquivalent, let key = Self.equivalent(combo) {
                 button.keyboardShortcut(key, modifiers: Self.modifiers(combo))
             } else {
