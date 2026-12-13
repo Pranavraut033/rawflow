@@ -157,15 +157,6 @@ fn proto(px: &mut [[f32; 3]], w: usize, h: usize, luma_k: f32, chroma_k: f32) {
         mad_sigma(&c1, w, h),
         mad_sigma(&c2, w, h),
     );
-    // Unbiased inverse: E[s²] = E[s]² + σ², so add back each sqrt channel's noise variance.
-    let var: [f32; 3] = if std::env::var_os("BIASFIX").is_some() {
-        [0, 1, 2].map(|k| {
-            let ch: Vec<f32> = s.iter().map(|c| c[k]).collect();
-            mad_sigma(&ch, w, h).powi(2)
-        })
-    } else {
-        [0.0; 3]
-    };
     shrink(
         &mut y,
         w,
@@ -175,14 +166,49 @@ fn proto(px: &mut [[f32; 3]], w: usize, h: usize, luma_k: f32, chroma_k: f32) {
     );
     shrink(&mut c1, w, h, s1, [chroma_k; 5]);
     shrink(&mut c2, w, h, s2, [chroma_k; 5]);
-    px.par_iter_mut().enumerate().for_each(|(i, o)| {
-        let (y, a, b) = (y[i], c1[i], c2[i]);
-        let r = y + a - 2.0 * b / 3.0;
-        let g = y + 4.0 * b / 3.0;
-        let bl = y - a - 2.0 * b / 3.0;
-        let v = [r, g, bl];
+    let back: Vec<[f32; 3]> = (0..s.len())
+        .into_par_iter()
+        .map(|i| {
+            let (y, a, b) = (y[i], c1[i], c2[i]);
+            [
+                y + a - 2.0 * b / 3.0,
+                y + 4.0 * b / 3.0,
+                y - a - 2.0 * b / 3.0,
+            ]
+        })
+        .collect();
+    // Unbiased inverse: E[s²] = E[ŝ]² + Var(removed), so add back the variance each √ channel lost.
+    // It is 0 when nothing was removed, so it follows the sliders.
+    let var: [f32; 3] = if std::env::var_os("BIASFIX").is_some() {
+        [0, 1, 2].map(|k| {
+            s.iter()
+                .zip(&back)
+                .map(|(a, b)| (a[k] - b[k]).powi(2))
+                .sum::<f32>()
+                / s.len() as f32
+        })
+    } else {
+        [0.0; 3]
+    };
+    px.par_iter_mut().zip(&back).for_each(|(o, v)| {
         *o = [0, 1, 2].map(|k| v[k].max(0.0).powi(2) + var[k]);
     });
+}
+
+/// MAD noise σ of √Y in the dark, mid and bright thirds (ranked by 9×9 box-blurred √Y).
+fn sigma_thirds(px: &[[f32; 3]], w: usize, h: usize) -> [f32; 3] {
+    let y: Vec<f32> = px.iter().map(|c| luma(c).max(0.0).sqrt()).collect();
+    let sm = atrous(&y, w, h, 1);
+    let d: Vec<f32> = y.iter().zip(&sm).map(|(a, b)| (a - b).abs()).collect();
+    let key = atrous(&atrous(&y, w, h, 2), w, h, 4);
+    let mut idx: Vec<usize> = (0..y.len()).collect();
+    idx.sort_by(|&i, &j| key[i].total_cmp(&key[j]));
+    let n = idx.len() / 3;
+    [0, 1, 2].map(|t| {
+        let mut v: Vec<f32> = idx[t * n..(t + 1) * n].iter().map(|&i| d[i]).collect();
+        let m = v.len() / 2;
+        *v.select_nth_unstable_by(m, |a, b| a.total_cmp(b)).1 / 0.6745 / BAND[0]
+    })
 }
 
 /// Mean signed change per channel (display values) over the darkest 10% of the unfiltered frame,
@@ -280,44 +306,41 @@ fn main() {
                 .join(" / ")
         };
         row("none", &base, "");
-        let timed = |v: &str| {
-            std::env::var_os("NOTIME").is_none() && matches!(v, "bilateral 100/100" | "wavelet 2/3")
-        };
-        for l in [25.0f32, 50.0, 75.0, 100.0] {
-            let label = format!("bilateral {l}/100");
-            let fr = dev(
-                crop.clone(),
-                &Params {
-                    nr_luma: l,
-                    nr_color: 100.0,
-                    ..Params::default()
-                },
-            );
-            let ms = if timed(&label) {
-                time(&|px| render::denoise(px, w, h, l, 100.0, 1.0))
-            } else {
-                String::new()
-            };
-            row(&label, &fr, &ms);
-            if l == 100.0 {
-                panels.push(fr);
-            }
+        if std::env::var_os("SIGMA3").is_some() {
+            let t = sigma_thirds(&crop, CROP, CROP);
+            println!("σ√Y thirds {name} ISO {iso}: dark {:.5} mid {:.5} bright {:.5} | whole-crop MAD {:.5}", t[0], t[1], t[2],
+                mad_sigma(&crop.iter().map(|c| luma(c).max(0.0).sqrt()).collect::<Vec<_>>(), CROP, CROP));
         }
-        for lk in [0.5f32, 1.0, 1.5, 2.0, 3.0] {
-            let label = format!("wavelet {lk}/3");
-            let mut c = crop
-                .iter()
-                .map(|v| v.map(|x| x.max(0.0)))
-                .collect::<Vec<_>>();
-            proto(&mut c, CROP, CROP, lk, 3.0);
-            let fr = dev(c, &Params::default());
-            let ms = if timed("wavelet 2/3") && lk == 2.0 {
-                time(&|px| proto(px, w, h, 2.0, 3.0))
+        let cfg =
+            std::env::var("CONFIGS").unwrap_or_else(|_| "b:50:100,b:100:100,w:1.5:3,w:2:3".into());
+        for c in cfg.split(',') {
+            let v: Vec<&str> = c.split(':').collect();
+            let (a, b): (f32, f32) = (v[1].parse().unwrap(), v[2].parse().unwrap());
+            let (label, fr) = if v[0] == "b" {
+                let p = Params {
+                    nr_luma: a,
+                    nr_color: b,
+                    ..Params::default()
+                };
+                (format!("bilateral {a}/{b}"), dev(crop.clone(), &p))
+            } else {
+                let mut px: Vec<[f32; 3]> = crop.iter().map(|v| v.map(|x| x.max(0.0))).collect();
+                proto(&mut px, CROP, CROP, a, b);
+                (format!("wavelet {a}/{b}"), dev(px, &Params::default()))
+            };
+            let ms = if std::env::var_os("NOTIME").is_none()
+                && (label == "bilateral 100/100" || label == "wavelet 2/3")
+            {
+                if v[0] == "b" {
+                    time(&|px| render::denoise(px, w, h, a, b, 1.0))
+                } else {
+                    time(&|px| proto(px, w, h, a, b))
+                }
             } else {
                 String::new()
             };
             row(&label, &fr, &ms);
-            if lk == 1.5 {
+            if label == "bilateral 100/100" || label == "wavelet 1.5/3" {
                 panels.push(fr);
             }
         }

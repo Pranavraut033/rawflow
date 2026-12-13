@@ -779,7 +779,8 @@ side-by-side crops are in `/Volumes/ExtSSD/rawflow/tmp/nr-probe/` (not committed
 - It runs on √RGB turned into opponent Y/C1/C2. The noise σ of each plane comes from the MAD of the finest band.
 - Luma is shrunk on levels 1–3 by `k·[1, 0.8, 0.5]`; chroma on all five levels by 3.
 - "Bias-fixed" adds each √-channel's noise variance back after squaring. That is the unbiased inverse:
-  E[s²] = E[s]² + σ².
+  E[s²] = E[s]² + σ². In this first run the add-back was the channel's whole noise variance. It is superseded by the
+  second run below.
 
 | photo | ISO | variant | σY | σC | σY÷4 | σC÷4 | edge/flat | dark shift R, G, B | ms (3 runs, full image) |
 |---|---|---|---|---|---|---|---|---|---|
@@ -815,9 +816,57 @@ side-by-side crops are in `/Volumes/ExtSSD/rawflow/tmp/nr-probe/` (not committed
 - Today's bilateral filter has 5×5 and 7×7 windows. At 100 it wipes out the finest-scale luma noise (σY ≈ 0.001, the
   waxy look) but leaves half of the coarse luma noise (σY÷4 0.0101 against 0.0199 at ISO 6400). The slider cannot go
   further.
-- At the same edge cost (edge/flat 1.20 against 1.21), wavelet 1.5/3 keeps some fine grain (σY 0.0105). It leaves
-  about 20% less coarse luma noise (0.0080 against 0.0101 on DSC02773), and 25–35% less at 2/3.
+- At about the same edge cost, both halves on, wavelet 1.5/3 keeps some fine grain (σY 0.0105 on DSC02773). Against
+  bilateral 100/100 it leaves 8–21% less coarse luma noise across the five photos, and 24–36% less at 2/3. The second
+  run shows that most of this comes from the chroma half (see there).
 - Coarse chroma noise is close: the wavelet is 5–12% lower.
 - **Without the bias fix, the √ prototype darkened shadows by 5–30/1000** (up to −30 in blue, about 8 levels in 8-bit).
   With it, the shift is within ±8/1000, in line with or smaller than the bilateral's +5…+17.
-- Speed is about the same: 1.1–1.7 s against 1.3–2.0 s on a 24 MP image, CPU.
+- Speed is about the same on a 24 MP image, CPU: wavelet 1.1–1.7 s; bilateral 1.3–2.0 s, with one run at 3.3 s
+  (DSC01664, first run).
+
+**Second run (same day): one half at a time, an ISO 100 check, σ by brightness.**
+- The add-back is now the variance each √ channel actually lost (`mean((s − ŝ)²)`). It is 0 when nothing is removed,
+  so it follows the sliders.
+- Two ISO 100 frames were added (`samples/DSC02368`, `DSC02423`).
+- No timings in this run.
+- Full table: `/Volumes/ExtSSD/rawflow/tmp/nr-probe/table-v2.md`.
+- Command: `SIGMA3=1 BIASFIX=1 NOTIME=1 CONFIGS="b:100:0,b:0:100,b:100:100,w:2:0,w:0:3,w:1.5:3,w:2:3" nr_probe …`
+
+| photo | ISO | variant | σY | σY÷4 | σC÷4 | edge/flat | dark shift R, G, B |
+|---|---|---|---|---|---|---|---|
+| DSC02773 | 6400 | bilateral 100/0 (luma only) | 0.0058 | 0.0110 | 0.0522 | 1.12 | +5.2, +6.8, +5.8 |
+| | | wavelet 2/0 (luma only) | 0.0205 | 0.0184 | 0.0547 | 1.19 | +3.2, +6.9, +0.9 |
+| | | bilateral 0/100 (colour only) | 0.0244 | 0.0194 | 0.0155 | 1.01 | +6.8, −0.7, +13.3 |
+| | | wavelet 0/3 (colour only) | 0.0339 | 0.0178 | 0.0127 | 1.14 | +5.2, +0.5, +0.9 |
+| | | wavelet 1.5/3 | 0.0104 | 0.0080 | 0.0125 | 1.21 | +7.9, −1.5, +10.8 |
+| DSC02477 | 3200 | bilateral 100/0 | 0.0050 | 0.0066 | 0.0264 | 1.18 | +3.2, +3.0, +2.8 |
+| | | wavelet 2/0 | 0.0098 | 0.0092 | 0.0268 | 1.67 | −0.7, +1.6, −0.7 |
+| | | wavelet 1.5/3 | 0.0051 | 0.0042 | 0.0070 | 1.72 | +2.8, +0.6, −0.4 |
+| DSC02368 | 100 | bilateral 100/100 | 0.0001 | 0.0031 | 0.0014 | 2.72 | +0.3, +0.1, −0.1 |
+| | | wavelet 1.5/3 | 0.0013 | 0.0034 | 0.0013 | 1.45 | +1.2, +0.3, −0.8 |
+| DSC02423 | 100 | bilateral 100/100 | 0.0001 | 0.0027 | 0.0013 | 3.37 | +0.7, +0.3, +0.2 |
+| | | wavelet 1.5/3 | 0.0012 | 0.0030 | 0.0012 | 1.70 | +2.0, +0.4, −0.4 |
+
+MAD noise σ of √Y in the dark, mid and bright thirds of each crop:
+
+| photo | ISO | dark | mid | bright |
+|---|---|---|---|---|
+| DSC02773 | 6400 | 0.01576 | 0.01515 | 0.01488 |
+| DSC02504 | 6400 | 0.01616 | 0.01532 | 0.01587 |
+| DSC02450 | 5000 | 0.01347 | 0.01362 | 0.01488 |
+| DSC02477 | 3200 | 0.01247 | 0.01211 | 0.01207 |
+| DSC01664 | 2000 | 0.00944 | 0.00943 | 0.00968 |
+| DSC02368 | 100 | 0.00235 | 0.00247 | 0.00304 |
+| DSC02423 | 100 | 0.00266 | 0.00289 | 0.00395 |
+
+**What the second run changes:**
+- **Luma alone, the bilateral at 100 removes more coarse luma noise than the wavelet's luma half at 2**
+  (0.0110 against 0.0184 on DSC02773), at a lower edge cost. The wavelet's combined lead comes from its chroma half:
+  in √ opponent space the chroma planes also carry part of the display luma noise.
+- **At ISO 100 the bilateral eats texture:** edge/flat 2.7–3.4 against 1.5–1.7. Its range σ is fixed, not tied to the
+  photo's noise, so on a clean photo it treats texture as noise.
+- **The residual add-back keeps shadows in line:** −5…+13/1000 at high ISO and within ±2 at ISO 100, the same size as
+  the bilateral's +3…+17.
+- **√ makes the noise even across brightness at ISO 2000–6400** (thirds within ±7%). At ISO 100 the bright third reads
+  30–50% higher, probably texture counted as noise or read noise, so one σ per photo is less exact on clean frames.
