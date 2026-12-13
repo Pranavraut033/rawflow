@@ -483,6 +483,8 @@ struct PhotoGrid: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: ([item.name] + (selected ? ["selected"] : []) + states.cull + states.pipeline).joined(separator: ", ")))
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { click(item) }
+        .accessibilityAction(named: "Open in Edit") { app.openEdit(item) }
     }
 
     /// Click selects one, ⌘-click adds or removes, ⇧-click selects the range from the focused photo.

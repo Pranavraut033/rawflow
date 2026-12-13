@@ -6,10 +6,13 @@
 # Run mac/scripts/bundle.sh first.
 set -eu
 repo=$(cd "$(dirname "$0")/../.." && pwd)
-run=${TMPDIR:-/tmp}/rawflow-run
+tmp=${TMPDIR:-/tmp}
+run=${tmp%/}/rawflow-run
 data=${1:-$run/data}
 mkdir -p "$run" "$data/cache"
-pkill -f "$run/Rawflow.app/Contents/MacOS/RawflowApp" 2>/dev/null || true
+# Stop the copy this script started last, and wait so two serves never share a library.
+pkill -f "rawflow-run/Rawflow.app/Contents/MacOS/" 2>/dev/null || true
+while pgrep -f "rawflow-run/Rawflow.app/Contents/MacOS/" >/dev/null; do sleep 0.2; done
 rm -rf "$run/Rawflow.app" "$run/presets"
 cp -R "$repo/mac/build/Rawflow.app" "$run/"
 cp -R "$repo/presets" "$run/presets"
