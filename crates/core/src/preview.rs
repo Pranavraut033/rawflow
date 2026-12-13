@@ -357,17 +357,34 @@ struct Decoded {
     wb_full: Option<[f32; 3]>,
     subject: OnceLock<Option<Vec<f32>>>,
     levels: Mutex<Vec<Level>>,
+    /// Pixels in `levels`, set under its lock whenever it changes, so `bytes` (called under
+    /// `held`) never waits for a render that holds `levels`.
+    level_px: AtomicU64,
 }
 
 impl Decoded {
     /// The decode and its kept levels; its GPU uploads are counted apart (`Engine::gpu_bytes`).
     fn bytes(&self) -> u64 {
-        let levels: usize = lock(&self.levels).iter().map(|l| l.px.len()).sum();
-        ((self.lin.px.len() + levels) * std::mem::size_of::<[f32; 3]>()) as u64
+        let px = (self.lin.px.len() as u64).saturating_add(self.level_px.load(Ordering::SeqCst));
+        px.saturating_mul(std::mem::size_of::<[f32; 3]>() as u64)
+    }
+
+    /// Keep only the levels `keep` accepts, then add `add`; updates `level_px`.
+    fn set_levels(
+        &self,
+        levels: &mut Vec<Level>,
+        keep: impl Fn(&Level) -> bool,
+        add: Option<Level>,
+    ) {
+        levels.retain(keep);
+        levels.extend(add);
+        let px: usize = levels.iter().map(|l| l.px.len()).sum();
+        self.level_px.store(px as u64, Ordering::SeqCst);
     }
 }
 
-/// Bytes a decode of `path` will hold, from its header (0 when unreadable that way).
+/// Bytes a decode of `path` will hold, from its header (0 when unreadable that way). Called under
+/// the decode permit, so concurrent opens never read headers beside full decodes.
 fn estimate(path: &Path) -> u64 {
     render::decoded_px(path).map_or(0, |px| {
         px.saturating_mul(std::mem::size_of::<[f32; 3]>() as u64)
@@ -714,13 +731,13 @@ fn region(
                 };
                 let px = Arc::new(box_rect(&dec.lin.px, full, level, whole)?);
                 // At most two per session: the Fit level and the current zoom level.
-                levels.retain(|l| l.fit != fit);
-                levels.push(Level {
+                let new = Level {
                     w: level.0,
                     h: level.1,
                     fit,
                     px: px.clone(),
-                });
+                };
+                dec.set_levels(&mut levels, |l| l.fit != fit, Some(new));
                 px
             }
         }
@@ -850,15 +867,10 @@ impl Engine {
             .then_some(("E_PREVIEW_GPU_LOST", NOTICE))
     }
 
-    /// Decode once and measure (S03 §2.5): room is made first, then the decode runs under an
-    /// interactive decode permit (S03 §2.7).
+    /// Decode once and measure (S03 §2.5), room made first (S03 §2.7).
     pub fn open(&self, path: &Path, wb: WbPreset) -> Result<SessionId, PreviewError> {
         let st = stamp(path);
-        self.make_room(None, estimate(path));
-        let lin = {
-            let _permit = crate::mem::acquire(crate::mem::Class::Interactive);
-            render::decode(path, wb)
-        };
+        let lin = self.decode_in_room(None, || estimate(path), path, wb);
         // A failed decode counts too (S03 §3.2).
         self.decodes.fetch_add(1, Ordering::SeqCst);
         self.start(lin?, Some((path.to_path_buf(), st)), wb, file_seed(path))
@@ -994,10 +1006,12 @@ impl Engine {
         Ok(id)
     }
 
-    /// The bytes held decodes may use: the budget less the GPU's uploads (S03 §2.7, §2.12).
+    /// The bytes held decodes may use: the budget less the GPU's uploads, which count for at most
+    /// half the budget so a large upload never leaves no room for the active decode (S03 §2.7,
+    /// §2.12).
     fn room(&self) -> u64 {
         let budget = self.budget.load(Ordering::SeqCst);
-        budget.saturating_sub(self.gpu_bytes.load(Ordering::SeqCst))
+        budget - self.gpu_bytes.load(Ordering::SeqCst).min(budget / 2)
     }
 
     /// Forget the GPU uploads of dropped decodes.
@@ -1015,9 +1029,26 @@ impl Engine {
         let _ = gens;
     }
 
+    /// Decode `path` under an interactive decode permit, room made first under the same permit
+    /// (S03 §2.7): every decode in flight has evicted for itself, so concurrent opens cannot all
+    /// make room against the same `held` and then decode at once. Lock order: permit, `held`.
+    fn decode_in_room(
+        &self,
+        keep: Option<SessionId>,
+        est: impl FnOnce() -> u64,
+        path: &Path,
+        wb: WbPreset,
+    ) -> Result<Linear, RenderError> {
+        let _permit = crate::mem::acquire(crate::mem::Class::Interactive);
+        self.make_room(keep, est());
+        crate::failpoint!("preview.decode");
+        render::decode(path, wb)
+    }
+
     /// Evict before decoding (S03 §2.7): drop least recently used decodes, never `keep`'s, until
     /// the others number at most `MAX_HELD − 1` and their bytes leave room for `est` more.
-    /// `keep`'s own decode is not counted: a re-decode replaces it.
+    /// `keep`'s own decode is not counted: a re-decode replaces it, and the old decode stays
+    /// until the new one is held (one decode over the bound meanwhile).
     fn make_room(&self, keep: Option<SessionId>, est: u64) {
         // A decode over the whole budget fails in `hold` (`E_PREVIEW_MEMORY`); drop nothing for it.
         if est > self.budget.load(Ordering::SeqCst) {
@@ -1033,23 +1064,29 @@ impl Engine {
     /// level goes (the `Fit` level stays). Never called while a `levels` lock is held.
     fn trim_held(&self, keep: SessionId) {
         let room = self.room();
-        let gone = {
+        let (gone, over) = {
             let mut held = lock(&self.held);
             let gone = evict(&mut held, Some(keep), true, MAX_HELD, 0, room);
             let total: u64 = held.iter().map(|(_, d)| d.bytes()).sum();
-            if total > room {
-                if let Some((_, d)) = held.iter().find(|(i, _)| *i == keep) {
-                    lock(&d.levels).retain(|l| l.fit);
-                }
-            }
-            gone
+            let over = (total > room)
+                .then(|| {
+                    held.iter()
+                        .find(|(i, _)| *i == keep)
+                        .map(|(_, d)| d.clone())
+                })
+                .flatten();
+            (gone, over)
         };
+        // `held` released first: `levels` is never taken under it here.
+        if let Some(d) = over {
+            d.set_levels(&mut lock(&d.levels), |l| l.fit, None);
+        }
         self.forget_gpu(&gone);
     }
 
     /// Measure a decode and hold it; drop least recently used decodes beyond 3 or the budget,
-    /// never `id`'s (S03 §2.7; `make_room` ran before the decode, this catches what concurrent
-    /// opens took meanwhile). `reopen`: a re-decode, refused if the session closed meanwhile.
+    /// never `id`'s (S03 §2.7; `make_room` ran under the permit before the decode, this catches
+    /// what other permit holders added meanwhile). `reopen`: a re-decode, refused if the session closed meanwhile.
     fn hold(&self, id: SessionId, lin: Linear, reopen: bool) -> Result<Arc<Decoded>, PreviewError> {
         // ponytail: rawler and `image` allocate the decode themselves; the budget check stands in
         // for `try_reserve` of the decoded image.
@@ -1069,6 +1106,7 @@ impl Engine {
             wb_full: render::wb_assist(&lin.px, AutoWb::Full),
             subject: OnceLock::new(),
             levels: Mutex::default(),
+            level_px: AtomicU64::new(0),
             lin,
         });
         let room = self.room();
@@ -1122,16 +1160,15 @@ impl Engine {
         if held.is_none() && stamp(path) != *st {
             return Err(PreviewError::Session);
         }
-        // Evict before decoding (S03 §2.7); the old decode stays until the new one is held.
-        let est = held.as_ref().map_or_else(
-            || estimate(path),
-            |d| (d.lin.px.len() * std::mem::size_of::<[f32; 3]>()) as u64,
-        );
-        self.make_room(Some(sess.id), est);
-        let lin = {
-            let _permit = crate::mem::acquire(crate::mem::Class::Interactive);
-            render::decode(path, want)
+        // Evict before decoding (S03 §2.7); the old decode stays until the new one is held, so a
+        // re-decode briefly holds one decode over the bound.
+        let est = || {
+            held.as_ref().map_or_else(
+                || estimate(path),
+                |d| (d.lin.px.len() * std::mem::size_of::<[f32; 3]>()) as u64,
+            )
         };
+        let lin = self.decode_in_room(Some(sess.id), est, path, want);
         self.decodes.fetch_add(1, Ordering::SeqCst);
         let lin = lin.inspect_err(|e| *lock(&sess.failed) = Some((want, e.clone())))?;
         let d = self.hold(sess.id, lin, true)?;

@@ -149,7 +149,8 @@ pub fn decode(path: &Path, wb: WbPreset) -> Result<Linear, RenderError> {
 
 /// Pixels `decode(path, _)` will hold, read without decoding, for budgeting before a decode: a
 /// raster's header size, a RAW's sensor size (at least the decoded size, which is cropped).
-/// `None` when the file cannot be read that way.
+/// `None` when the file cannot be read that way, and for DNG: rawler 0.8 decodes a DNG's pixels
+/// even for a `dummy` image (`plain_image_from_ifd`), so its size is not read here at all.
 pub fn decoded_px(path: &Path) -> Option<u64> {
     guard(|| {
         let (w, h) = if is_raster(path) {
@@ -163,7 +164,10 @@ pub fn decoded_px(path: &Path) -> Option<u64> {
         } else {
             let src = RawSource::new(path).map_err(io_err)?;
             let dec = rawler::get_decoder(&src).map_err(raw_err)?;
-            // `dummy`: the size without the pixels (rawler reserves, never fills, the buffer).
+            if dec.format_hint() == rawler::decoders::FormatHint::DNG {
+                return Err(RenderError::DecodeUnsupported);
+            }
+            // `dummy`: the other decoders return an unfilled buffer before decompressing.
             let raw = dec
                 .raw_image(&src, &RawDecodeParams::default(), true)
                 .map_err(raw_err)?;

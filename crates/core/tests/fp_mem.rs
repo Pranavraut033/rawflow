@@ -90,3 +90,23 @@ fn fp_mem_pool_load_panic_frees_the_slot() {
     assert_eq!(pool.loaded(), 0);
     assert_eq!(*pool.get(|| Ok::<_, ()>(2)).unwrap(), 2);
 }
+
+/// S08 item 18: cull's RAW read takes a decode permit (here on a file it then fails to read).
+#[test]
+fn cull_read_raw_takes_a_permit() {
+    let _g = Guard::new();
+    let hits = Arc::new(AtomicU64::new(0));
+    {
+        let hits = hits.clone();
+        set(
+            "mem.decode_held",
+            Action::Call(Box::new(move || {
+                hits.fetch_add(1, SeqCst);
+            })),
+        );
+    }
+    let junk = common::tmp_dir("read-raw").join("x.ARW");
+    std::fs::write(&junk, b"not a raw").unwrap();
+    assert!(rawflow_core::cull::read_raw(&junk).is_err());
+    assert_eq!(hits.load(SeqCst), 1);
+}

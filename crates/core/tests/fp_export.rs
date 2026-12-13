@@ -901,10 +901,10 @@ fn s08_library_failure_mid_run_keeps_the_written_photos_in_the_report() {
     assert_eq!(names(&dest), ["P00.jpg"]);
 }
 
-/// Memory bounds (S08 item 18): `jobs` 8 over a gate of 2 background permits renders at most 2
+/// S08-A55 (item 18): `jobs` 8 over a gate of 2 background permits renders at most 2
 /// photos at once, and every photo's render took a permit.
 #[test]
-fn mem_export_jobs_8_hold_at_most_2_permits() {
+fn s08_a55_export_jobs_8_hold_at_most_2_permits() {
     let _g = Guard::new();
     /// Restores the process-wide gate to this machine's size, also when an assert fails.
     struct Permits;

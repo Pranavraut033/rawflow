@@ -563,10 +563,10 @@ fn s03_levels_count_in_budget() {
     assert_eq!(e.stats().held, vec![b]);
 }
 
-/// A level made by a render counts at once (S03 §2.7): the render that made it drops least
+/// S03-A50 (§2.7): a level made by a render counts at once: the render that made it drops least
 /// recently used decodes, and a decode alone over the budget keeps only its `Fit` level.
 #[test]
-fn mem_levels_trimmed_after_render() {
+fn s03_a50_levels_trimmed_after_render() {
     let e = Engine::new(false);
     let decode = 400 * 300 * 12;
     e.set_budget(decode * 5 / 2);
@@ -590,10 +590,10 @@ fn mem_levels_trimmed_after_render() {
     assert!(e.levels(b).is_empty());
 }
 
-/// Whole-output renders (histogram, hover, look thumbnails) read levels but never replace the
-/// zoom level (S03 §2.10).
+/// S03-A51 (§2.10): whole-output renders (histogram, hover, look thumbnails) read levels but never
+/// replace the zoom level.
 #[test]
-fn mem_histogram_and_hover_keep_the_levels() {
+fn s03_a51_histogram_and_hover_keep_the_levels() {
     let e = Engine::new(false);
     let s = e.open_linear(synth(2000, 1500)).unwrap();
     e.render(s, &fit(1, (800, 600))).unwrap();
@@ -610,6 +610,23 @@ fn mem_histogram_and_hover_keep_the_levels() {
     // The same pixels as a session with no levels at all.
     let fresh = e.open_linear(synth(2000, 1500)).unwrap();
     assert_eq!(e.histogram(fresh, &Params::default(), None).unwrap(), h);
+}
+
+/// S03-A49 (§2.7): the size a decode will hold, read from the header before decoding; `None` for a
+/// file no decoder reads (its decode is then budgeted only once held).
+#[test]
+fn s03_a49_decoded_px_reads_the_header() {
+    let dir = common::tmp_dir("decoded-px");
+    let tif = dir.join("a.tif");
+    image::RgbImage::new(64, 48).save(&tif).unwrap();
+    assert_eq!(rawflow_core::render::decoded_px(&tif), Some(64 * 48));
+    let junk = dir.join("b.ARW");
+    std::fs::write(&junk, b"not a raw").unwrap();
+    assert_eq!(rawflow_core::render::decoded_px(&junk), None);
+    assert_eq!(
+        rawflow_core::render::decoded_px(&dir.join("gone.tif")),
+        None
+    );
 }
 
 /// S03 §2.17, the stale-waiter interleaving is in `fp_preview.rs` (it needs the lane seam).

@@ -249,10 +249,10 @@ impl Drop for Permits {
     }
 }
 
-/// Memory bounds (S03 §2.7): 12 concurrent opens through a gate of 2 permits (1 background + the
+/// S03-A48 (§2.7): 12 concurrent opens through a gate of 2 permits (1 background + the
 /// interactive one) never hold more than 2 decode permits, and every open took one.
 #[test]
-fn mem_preview_opens_share_the_decode_gate() {
+fn s03_a48_preview_opens_share_the_decode_gate() {
     let _g = Guard::new();
     let _p = Permits::set(2);
     let hits = Arc::new(std::sync::atomic::AtomicU64::new(0));
@@ -286,10 +286,46 @@ fn mem_preview_opens_share_the_decode_gate() {
     );
 }
 
-/// Evict before decode (S03 §2.7): when the new decode would not fit, the least recently used
-/// decodes are dropped before it starts, not after it is held.
+/// S03-A48 (§2.7): room is made under the permit, so with one permit every decode starts with at
+/// most 2 others held, however many opens queued at once.
 #[test]
-fn mem_preview_open_evicts_before_decoding() {
+fn s03_a48_concurrent_opens_make_room_under_the_permit() {
+    let _g = Guard::new();
+    let _p = Permits::set(1);
+    let e = Arc::new(Engine::new(false));
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    {
+        let (e, seen) = (e.clone(), seen.clone());
+        set(
+            "preview.decode",
+            Action::Call(Box::new(move || {
+                seen.lock().unwrap().push(e.stats().held.len());
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            })),
+        );
+    }
+    let path = tiff("room", 64, 48);
+    let opens: Vec<_> = (0..12)
+        .map(|_| {
+            let (e, path) = (e.clone(), path.clone());
+            std::thread::spawn(move || e.open(&path, WbPreset::AsShot))
+        })
+        .collect();
+    for o in opens {
+        o.join().unwrap().unwrap();
+    }
+    let seen = std::mem::take(&mut *seen.lock().unwrap());
+    assert_eq!(seen.len(), 12);
+    assert!(
+        seen.iter().all(|&n| n <= 2),
+        "held at each decode: {seen:?}"
+    );
+}
+
+/// S03-A49 (§2.7): when the new decode would not fit, the least recently used decodes are dropped
+/// before it starts, not after it is held.
+#[test]
+fn s03_a49_open_evicts_before_decoding() {
     let _g = Guard::new();
     let decode = 64 * 48 * 12;
     let paths: Vec<PathBuf> = (0..4).map(|i| tiff(&format!("evict{i}"), 64, 48)).collect();
@@ -302,7 +338,7 @@ fn mem_preview_open_evicts_before_decoding() {
     let watch = |e: &Arc<Engine>| {
         let (e, seen) = (e.clone(), seen.clone());
         set(
-            "mem.decode_held",
+            "preview.decode",
             Action::Call(Box::new(move || {
                 seen.lock().unwrap().push(e.stats().held);
             })),
@@ -327,4 +363,60 @@ fn mem_preview_open_evicts_before_decoding() {
     rawflow_core::failpoint::clear();
     assert_eq!(*seen.lock().unwrap(), vec![vec![b]], "A dropped first");
     assert_eq!(e.stats().held, vec![b, c]);
+}
+
+/// S03-A49 (§2.7): a render of a session whose decode was dropped decodes it again, evicting
+/// least recently used decodes first, never its own (the RAW `wb_preset` re-decode, which keeps the
+/// old decode meanwhile, takes the same path; it needs a RAW and is in `samples.rs`).
+#[test]
+fn s03_a49_redecode_evicts_before_decoding() {
+    let _g = Guard::new();
+    let decode = 64 * 48 * 12;
+    let paths: Vec<PathBuf> = (0..3)
+        .map(|i| tiff(&format!("redecode{i}"), 64, 48))
+        .collect();
+    let e = Arc::new(Engine::new(false));
+    e.set_budget(decode * 5 / 2);
+    let ids: Vec<SessionId> = paths
+        .iter()
+        .map(|p| e.open(p, WbPreset::AsShot).unwrap())
+        .collect();
+    let (a, b, c) = (ids[0], ids[1], ids[2]);
+    assert_eq!(e.stats().held, vec![b, c], "a dropped for c");
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    {
+        let (e, seen) = (e.clone(), seen.clone());
+        set(
+            "preview.decode",
+            Action::Call(Box::new(move || {
+                seen.lock().unwrap().push(e.stats().held);
+            })),
+        );
+    }
+    e.render(a, &req(1, Zoom::Fit, (64, 48))).unwrap();
+    rawflow_core::failpoint::clear();
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec![vec![c]],
+        "b dropped before a decoded"
+    );
+    assert_eq!(e.stats().held, vec![c, a]);
+}
+
+/// S03-A49 (§2.7): a decode larger than the whole budget fails with `E_PREVIEW_MEMORY` and drops
+/// no other decode.
+#[test]
+fn s03_a49_over_budget_open_drops_nothing() {
+    let _g = Guard::new();
+    let e = Engine::new(false);
+    e.set_budget(64 * 48 * 12 * 3);
+    let held: Vec<SessionId> = (0..2)
+        .map(|i| {
+            e.open(&tiff(&format!("small{i}"), 64, 48), WbPreset::AsShot)
+                .unwrap()
+        })
+        .collect();
+    let big = e.open(&tiff("big", 128, 96), WbPreset::AsShot);
+    assert!(matches!(big, Err(PreviewError::Memory { .. })), "{big:?}");
+    assert_eq!(e.stats().held, held);
 }
