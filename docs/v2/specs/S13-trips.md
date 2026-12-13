@@ -114,12 +114,12 @@ CLI: `rawflow trips plan <src>`, `rawflow trips import <src> --root <dir> --trip
 `E_TRIP_UNKNOWN` (no such trip), `E_IPC_ARG` (bad name). Copy failures inside import are per file, as `import_with`.
 
 ## 5. Acceptance (S13-A…)
-- A1 the trip rule: gap of 3 days splits, 2 does not; join within 0–2 days of an existing trip's last day; names.
-- A2 plan is read-only (no file, index or folder created); `already` counts files imported under any shoot.
-- A3 import of two selected trips writes two shoots in `<root>/<name>/`, skips the unselected one, joins an existing
-  trip by name; re-import copies nothing.
-- A4 rename moves folder and index, keeps edits (by hash) and backup rows, refuses a taken name.
-- A5 merge plan refuses shared names and changes nothing; apply moves every file, keeps backup rows, deletes the
-  source index; a failpoint part-way then a re-run finishes with no file lost.
-- A6 multi-shoot cull/backup/free over two trips equals the per-shoot results combined; layout backup counts both.
-- A7 UI: the trips screen, Import N trips, merge-with-next, rename and merge from the rail (component tests).
+| Id | Case |
+|---|---|
+| S13-A1 | the trip rule: gap of 3 days splits, 2 does not; join within 0–2 days of an existing trip's last day; names. |
+| S13-A2 | plan is read-only (no file, index or folder created); `already` counts files imported under any shoot. |
+| S13-A3 | import of two selected trips writes two shoots in `<root>/<name>/`, skips the unselected one, joins an existing trip by name; re-import copies nothing. |
+| S13-A4 | rename moves folder and index, keeps edits (by hash) and backup rows, refuses a taken name. |
+| S13-A5 | merge plan refuses shared names and changes nothing; apply moves every file, keeps backup rows, deletes the source index; a failpoint part-way then a re-run finishes with no file lost. |
+| S13-A6 | multi-shoot cull/backup/free over two trips equals the per-shoot results combined; layout backup counts both. |
+| S13-A7 | UI: the trips screen, Import N trips, merge-with-next, rename and merge from the rail (component tests). |

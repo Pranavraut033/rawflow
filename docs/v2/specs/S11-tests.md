@@ -109,6 +109,8 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S10-A41 | §5a | 4 | manual: 1,000-photo scroll gate on the owner's Mac; component clause (visible + 40 tiles) in `app/src/**/*.test.tsx` |
 | S12-A1–A19 | `crates/core/tests/*.rs` (A18–A19), `app/src/text/en.test.ts` (A1–A2), `app/src/**/*.test.tsx` (the rest) | 3 | text file, tips, help line, "?" renders, explained Auto; A17's 1 s fill is also a §5a row |
 | S12-A20–A40 | `crates/core/tests/*.rs`, `fp_*.rs` (A23, A28, A35), `crates/cli/tests/*.rs` (A39; CLI clauses of A29 and A37), `app/src/**/*.test.tsx` (A29, A40 dialog) | 7 | Enlarge and models |
+| S13-A1–A6 | `crates/core/src/trips.rs` (A1), `crates/core/tests/trips.rs` (A2–A6; failpoint cases of A4–A5 need `--features failpoints`) | 5 | trips (S13) |
+| S13-A7 | `app/src/**/*.test.tsx` | 5 | trips screen and rail menu |
 | S11-A1–A8, S11-A10–A12, S11-A16–A17 | `mechanisms.rs` (failpoint cases A2–A8 in `fp_mechanisms.rs`) | 1 | |
 | S11-A14–A15 | `cases.rs` | 1 | |
 | S11-A9 | `mechanisms.rs` | 2 | owner's Mac only; CI skips `slow` (§4) |
