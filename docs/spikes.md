@@ -935,3 +935,62 @@ MAD noise σ of √Y in the dark, mid and bright thirds of each crop:
 **GPU.** With `nr` on, the preview adds six passes at `s = 1` (one into float planes, one per level) and four
 `rgba32float` textures. GPU timings were not measured in this run. Parity with the CPU passes S02-A34, S03-A17 and
 S03-A35 on the M1 Pro.
+
+## v2 — Sony vignetting and lateral CA from the ARW: does the RAW need them? (2026-12-14)
+
+**Probe:** `spikes/src/bin/lens_probe.rs` (throwaway). It reads SubIFD 0x7032 `VignettingCorrParams` and 0x7035
+`ChromaticAberrationCorrParams` with darktable's reading (src/common/exif.cc, src/iop/lens.cc, Sony v1 branch, read
+verbatim). The vignetting gain that undoes the falloff is `2^(2^(v/2^13) − 1)`; CA is a red and a blue radius scale
+against green, `1 + v/2^21`. Nine a6100 frames from `samples/` with their camera JPEGs, all shot with Shading Comp.
+and CA Comp. on Auto, 16–49 mm, ISO 100–6400.
+- **Vignetting.** The RAW is decoded (scene-linear) and undistorted with rawflow's lens mapping. Both it and the
+  linearised JPEG are box-averaged to 300×200. A tone map RAW → JPEG is fitted on the centre (r < 0.3). In each
+  radius ring, the gain the camera applied is the median of `T⁻¹(J) / x`.
+- **Noise.** The √-domain noise σ (`render::nr_sigma`) of 800×800 corner crops divided by the centre crop's, on the raw
+  decode. A digital gain `g` would raise it by about √g.
+- **CA.** On the undistorted RAW, red and blue are matched to green under a radial scale at strong edges, per ring
+  (grid 1e-4, parabola refinement). The same fit runs on the camera JPEG.
+
+```bash
+cd spikes && CARGO_TARGET_DIR=/Volumes/ExtSSD/rawflow/target/denoise-spike cargo build --release --no-default-features --bin lens_probe
+lens_probe samples/DSC02341.ARW …          # DIVIDE=1 divides the RAW by the knot gain first (probe sanity check)
+```
+
+Gain the camera JPEG has over the RAW, against the gain the knots ask for (i/(n−1) knot spacing):
+
+| photo | focal, f | r 0.65 | r 0.75 | r 0.85 | r 0.95 | knots at 0.95 | corner σ ÷ centre |
+|---|---|---|---|---|---|---|---|
+| DSC02341 | 16 mm f/4 | — | 0.999 | 1.003 | 0.997 ¹ | 4.21 | 1.33, 0.53, 1.30, 1.31 |
+| DSC02395 | 16 mm f/4 | 1.022 | 1.030 | 1.037 | 1.012 | 4.21 | 2.70, 2.21, 2.04, 1.82 |
+| DSC02720 | 16 mm f/4 | 1.021 | 1.052 | 1.038 | 1.024 | 4.21 | 1.35, 0.22, 1.15, 1.16 |
+| DSC02612 | 24 mm f/4.5 | 1.023 | 1.021 | 1.041 | 1.036 | 2.03 | 1.23, 1.33, 1.27, 0.68 |
+| DSC02368 | 30 mm f/6.3 | 1.007 | 1.008 | 1.011 | 1.025 | 1.46 | 1.00, 1.00, 1.23, 1.10 |
+| DSC02530 | 32 mm f/10 | 1.017 | 1.017 | 1.020 | 1.012 | 1.25 | 0.99, 1.04, 1.10, 1.02 |
+| DSC02883 | 32 mm f/5 | 1.085 | 1.065 | 1.033 | 0.964 ¹ | 1.71 | 0.77, 1.08, 6.64, 5.54 |
+| DSC03019 | 35 mm f/5.6 | 1.001 | 0.999 ¹ | — | 0.997 ¹ | 1.59 | 1.03, 1.80, 1.03, 1.08 |
+| DSC02773 | 49 mm f/5.6 | 1.001 | 0.998 | 1.005 | 1.010 | 1.64 | 1.00, 0.94, 1.07, 0.97 |
+
+¹ From the first run of the same probe (same vignetting code). — : not kept from the output.
+
+**Sanity check:** with the RAW first divided by the knot gain (`DIVIDE=1`), the measured column follows the knots:
+DSC02773 1.060 / 1.213 / 1.361 / 1.571 at r 0.55 / 0.75 / 0.85 / 0.95, against knots 1.074 / 1.237 / 1.398 / 1.639.
+DSC02341 1.120 / 1.454 / 1.770 / 2.379, between the two knot spacings. So the probe sees a gain when there is one.
+
+**CA:** the camera JPEG fits 1.0000 (±0.0001) on every frame with enough edges. The RAW fits scatter:
+- **Scatter:** ring fits run 0.9970–1.0013 in red and 0.9998–1.0002 in blue, with sign changes between rings of one
+  frame.
+- **Knots:** they ask for at most 1.0006 (red, 16 mm, r 0.85), which is under 2 px at the corner.
+- **Edges:** at a gradient threshold that drops noise, most frames keep fewer than 500 edge pixels per ring.
+
+**What it says (measured, not a look verdict):**
+- **The camera JPEG has the same corner brightness as the RAW** on all nine frames (within −4…+9%), while the knots
+  ask for up to 4.2× at 16 mm. Either the ARW already has shading compensation baked in, or the JPEG was not corrected
+  even with the setting on Auto. Applying the knots would make rawflow's corners up to 2 EV brighter than the camera's
+  JPEG.
+- **The noise test does not settle which.** Corner σ is up at 16 mm (1.2–2.7×), as a baked-in gain would make it. But
+  DSC02773 (knots 1.64, so √g ≈ 1.28 expected) shows 0.94–1.07, and scene content moves single crops a lot (DSC02883
+  6.6×).
+- **Lateral CA in the RAW is below what this probe resolves** (about 1e-4 in scale, under 0.5 px). The knots' own size
+  is under 2 px at the extreme corner.
+- **The decisive test:** two ARWs of one evenly lit scene at 16 mm f/4, one with Shading Comp. Off and one on Auto. If
+  the Auto frame's corners are brighter in the RAW, the gain is baked in.
