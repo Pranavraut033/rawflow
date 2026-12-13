@@ -66,6 +66,22 @@ working copy, which tests use to stay out of the real app data.
   `presets/trademark-words.txt` blocks brand names in preset names.
 - `spikes/` is a separate throwaway crate, not a workspace member.
 
+## Knowledge map
+
+Detail lives in `docs/agents/`, one file per area. Read the one you need; don't load them all.
+
+| File | Area | Read when… |
+|---|---|---|
+| [`docs/agents/core-pipeline.md`](docs/agents/core-pipeline.md) | Render pipeline, preview (CPU/GPU), geometry, LUTs, export, goldens | Changing pixels, a stage, preview or export; a golden fails |
+| [`docs/agents/core-edit-model.md`](docs/agents/core-edit-model.md) | v1/v2 edit documents, presets, sharing, migration | Adding an edit field or op, touching presets or `presets/` |
+| [`docs/agents/core-library.md`](docs/agents/core-library.md) | v1 per-shoot index, v2 library, trips, cull | Storage, hashing, import, trips, cull suggestions |
+| [`docs/agents/core-card-backup.md`](docs/agents/core-card-backup.md) | Backup, free card, card restore, failpoints | Anything that copies to or deletes from a card or remote |
+| [`docs/agents/core-auto.md`](docs/agents/core-auto.md) | Auto look, CLIP scenes, subject, face models, `clip` feature | Auto look, ONNX models, the no-default-features build |
+| [`docs/agents/cli.md`](docs/agents/cli.md) | `crates/cli` | Adding or changing a CLI command |
+| [`docs/agents/tauri-app.md`](docs/agents/tauri-app.md) | `app/src-tauri` and `app/src` | Adding an app command, a view, bindings, UI tests |
+| [`docs/agents/testing.md`](docs/agents/testing.md) | Skips, env gates, failpoints, CI, target dir | Running or writing tests, phase-exit runs, build location |
+| [`docs/agents/native-mac.md`](docs/agents/native-mac.md) | SwiftUI front end (`feat/serve`), `spikes/`, `perf/memory` | Native Mac work or anything on a side branch |
+
 ## Project rules
 
 - Conventional commits. SPDX header `// SPDX-License-Identifier: GPL-3.0-or-later` in every source file.
@@ -82,3 +98,5 @@ The owner is learning Rust, Tauri and RAW image processing while building this. 
 starting or pitching a phase or cluster, read `.claude/learning.md` and name the 1–3
 concepts it uses. Claude writes all the code (no `TODO(owner)` pieces). Remind the
 owner to run `/learn-log` at the end of a phase or session.
+
+<!-- last-sync-docs: 2db099374d3e6b6fea5dfdd4b104209b8f99961e -->

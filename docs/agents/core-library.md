@@ -1,0 +1,66 @@
+# Core: library, shoots, trips, cull
+
+Where photos, edits and their state are stored. Specs: S01 §3.4–3.6, S04 (library), S05 (workflow),
+S13 (trips) in `docs/v2/specs/`. File locations for users: the "Where files live" table in `docs/cli.md`.
+
+## The trap: two stores
+
+| | v1 per-shoot index | v2 library (used by the app) |
+|---|---|---|
+| Code | `index.rs` (`Index`), `shoot.rs` | `library.rs` (`Library`), `library/settings.rs` |
+| File | `<data_dir>/<shoot>.sqlite`, one per shoot | `<data_dir>/library/library.db`, one for everything |
+| Photo identity | BLAKE3 hash column | BLAKE3 hash is the primary key; `ItemKey::Pending(path)` until hashed |
+| Used by | v1 CLI commands, card import, cull, backup, free card | Library, Edit, Presets, Export views; v2 CLI `library`/`photo`/`edit` |
+
+- **A trip is a v1 shoot**: one `<trip>.sqlite` in `data_dir()` plus a folder `<root>/<trip>/` recorded as
+  the index's `meta dir`. Shoots imported before trips live in `cache_dir()/<trip>`.
+- `migrate.rs` brings v1 indexes into the library; it copies each into `library/tmp/` and reads the copy,
+  never the original.
+- Card commands still read v1 cull state, but where a library exists and knows the photo, the library's
+  reject flag wins (`backup.rs` `is_reject`, S01-A37). Reading must not create a library.
+
+## Invariants
+
+- **BLAKE3 content hash is the photo's identity** (`shoot::hash_file`). Paths change; hashes don't.
+  A pending item becomes `ItemKey::Hash` in place once hashed.
+- **The index/library is the edit store.** The cache copy of the RAWs is disposable; never treat it as
+  the only copy.
+- v1 export state comes from two hashes per photo: `edit_hash` (now) vs `exported_hash` (at last export).
+  Left = never exported, Changed = differ, Exported = equal.
+- A batch edit is one transaction: `Library::commit_batch`.
+- Library schema upgrades back up `library.db` to `library.db.bak-v<n>` first (newest two kept) and a
+  failed step leaves the database as it was.
+- `local_settings` are never synced or sent; `ui_settings` are synced (S07) as `settings/ui.json`.
+- **Cull only suggests.** `cull.rs` never changes the human flag (`cull set` does). Sharpness is judged
+  within a burst, at the focus point and on faces from `faces.rs` ([core-auto.md](core-auto.md)).
+- Trip grouping (`trips::group`) is a pure function over `(file, day)` pairs; test it without disk.
+- Tests redirect everything with `RAWFLOW_DATA_DIR`, `RAWFLOW_CACHE_DIR` and `RAWFLOW_PHOTO_DIR`; never
+  let a test touch the real app data.
+
+## Files
+
+| Path | Purpose |
+|---|---|
+| `crates/core/src/library.rs` | v2 `Library`: folders, scan, hashing, query, thumbnails, state, history, exports |
+| `crates/core/src/library/settings.rs` | UI (synced) and local (never synced) settings |
+| `crates/core/src/index.rs` | v1 per-shoot SQLite index: photos, scenes, videos, backups, export state |
+| `crates/core/src/shoot.rs` | `data_dir`, `cache_dir`, `index_path`, `open_shoot`, `hash_file`, v1 `import` |
+| `crates/core/src/trips.rs` | S13: card split into trips (`plan`, `import`, `group`), rename, merge |
+| `crates/core/src/cull.rs` | Cull suggestions: bursts, focus-point sharpness, blinks |
+| `crates/core/src/migrate.rs` | v1 → library migration (owned here) |
+| `crates/core/src/workflow.rs` | Batch edits; owned by [core-edit-model.md](core-edit-model.md) |
+
+Default locations: index in `~/Library/Application Support/rawflow/`, cache in `~/Library/Caches/rawflow/`,
+trips in `~/Pictures/rawflow/`. Check `shoot.rs` and `trips.rs` before stating a path.
+
+## Tests
+
+```bash
+cargo test -p rawflow-core --test library
+cargo test -p rawflow-core --test trips
+cargo test -p rawflow-core --test settings
+cargo test -p rawflow-core --test migrate
+cargo test -p rawflow-core --features failpoints --test fp_library -- --test-threads=1
+```
+
+`cull.rs` has an ignored real-ARW test driven by `RAWFLOW_SAMPLE=<file.ARW>` (see its doc comment).

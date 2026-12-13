@@ -1,0 +1,41 @@
+# CLI (`crates/cli`)
+
+The `rawflow` binary. The user-facing reference (JSON shape, exit codes, global options, where files live,
+every command) is `docs/cli.md`; read that, this file does not repeat it.
+
+## Invariants
+
+- **Thin wrapper.** `crates/cli/src/main.rs` parses arguments (clap), calls a `rawflow_core` function and
+  prints the result. No rule, check or calculation lives here that the core lacks. A new operation is a
+  core function first, then a CLI command, then an app command.
+- **`--json` prints exactly one JSON object on stdout**: `{"schema":1,"command":…,"ok":…}`. Logs and
+  progress go to stderr, never stdout.
+- Within `schema: 1` fields are only added. Renaming or removing a field bumps `schema`.
+- Exit codes are part of the contract: 0 ok, 1 error, 2 bad usage, 3 partial failure, 4 refused as unsafe.
+  Map a new error to one of these; don't invent a new code without updating `docs/cli.md`.
+- `free-card --apply` asks a person at a terminal. Never add a flag that skips that or skips
+  verification ([core-card-backup.md](core-card-backup.md)).
+- The CLI never turns on the `ts` feature (that is the app's), and builds with or without `clip`.
+
+## Files
+
+| Path | Purpose |
+|---|---|
+| `crates/cli/src/main.rs` | Every command: clap types (`Cmd` and one `*Cmd` enum per group), handlers, JSON output |
+| `crates/cli/src/review.html` | Page used by `rawflow review` |
+| `crates/cli/tests/cli.rs` | Runs the built binary against a temp `RAWFLOW_DATA_DIR`, `RAWFLOW_CACHE_DIR` and `HOME`, and compares with direct core calls |
+| `docs/cli.md` | User reference |
+
+Top-level commands (from `Cmd` in `main.rs`): `import`, `status`, `edit`, `render`, `export`, `photo`,
+`library`, `look`, `presets`, `review`, `cull`, `backup`, `free-card`, `card`, `config`, `models`, `trips`.
+
+## Commands
+
+```bash
+cargo run -q -p rawflow-cli -- --help
+cargo run -q -p rawflow-cli -- presets validate presets   # CI gate
+cargo test -p rawflow-cli
+```
+
+When adding a command: add the core function and its test first, then the clap variant and handler,
+then a case in `crates/cli/tests/cli.rs`, then document it in `docs/cli.md`.
