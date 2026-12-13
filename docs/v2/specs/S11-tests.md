@@ -67,12 +67,15 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S03-A16–A18, S03-A35 | `parity.rs` | 3 | GPU parity |
 | S03-A19, S03-A21, S03-A23–A24, S03-A34, S03-A36, S03-A38, S03-A45–A47 | `preview.rs` | 3 | |
 | S03-A25, S03-A44 | `preview.rs` | 5 | hover |
+| S03-A48–A49 | `fp_preview.rs` | 3 | memory bounds; A49's `decoded_px` clause in `preview.rs` |
+| S03-A50–A51 | `preview.rs` | 3 | memory bounds |
 | S03-A11, S03-A15, S03-A26 | `app/src/**/*.test.tsx` | 1 | UI clauses of A12, A14, A30–A32 too |
 | S03-A5, S03-A22, S03-A33 | `app/src/**/*.test.tsx` | 3 | UI clause of A45 too |
 | S03-A28 | §5a | 1 | manual |
 | S04-A1–A5, S04-A7–A9, S04-A11–A38, S04-A42, S04-A45–A50, S04-A52–A57 | `library.rs` | 4 | |
 | S04-A6, S04-A10, S04-A39–A40, S04-A43–A44, S04-A51 | `fp_library.rs` | 4 | kill/failpoint; A39–A40 non-kill part in `library.rs` |
 | S04-A58 | `crates/cli/tests/cli.rs` | 4 | CLI JSON |
+| S04-A59 | `fp_library.rs` | 4 | memory bounds; `mem.decode_held` Count |
 | S05-A6, S05-A9–A21, S05-A23–A26, S05-A28–A32, S05-A34–A35, S05-A37–A44, S05-A47–A58 | `workflow.rs` | 3 | |
 | S05-A1–A5, S05-A7–A8, S05-A27, S05-A33, S05-A45–A46 | `app/src/**/*.test.tsx` | 3 | UI clauses of A20, A25, A30, A41 too |
 | S05-A22, S05-A59 | `fp_workflow.rs` | 3 | kill/failpoint |
@@ -92,6 +95,7 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S08-A32, S08-A51 | `crates/cli/tests/cli.rs` | 2 | |
 | S08-A46–A50, S08-A52–A53 | `export.rs` | 2 | 16-bit and ICC land with the float-geometry change (§7 item 4) |
 | S08-A54 | `export.rs` | 7 | Enlarge hook (§7 item 4) |
+| S08-A55 | `fp_export.rs` | 2 | memory bounds; `mem.decode_held` Count |
 | S09-A1–A3, S09-A8, S09-A17, S09-A34 | `app/src-tauri/tests/commands.rs` | 1 | A3 is a lint step; A1 and A3 check the commands and job kinds built up to `exited_phase` (card at 4, upscale at 7); the full set is checked at Phase 7 |
 | S09-A4–A5, S09-A7, S09-A9–A14, S09-A23–A24, S09-A26, S09-A32–A33, S09-A36, S09-A38, S09-A40, S09-A43–A45 | `app/src-tauri/tests/commands.rs` | 3 | A7 covers six enums at Phase 3; `UpscaleError` joins its test in Phase 7; A43 paste-batch clause; its `sync_setup` clause is §5a and Phase 6. Clauses that need a module not yet built join their case's test in that module's phase (Phase 3 run, STATE entry 62): A10 `sync_download_original` and A12 `sync_run`, A24 "uploaded `settings/ui.json`" at 6; A12 `upscale_run` at 7 |
 | S09-A41 | `app/src-tauri/tests/commands.rs` | 4 | `library_remove_folder` needs S04's `remove_folder` (Phase 4) (STATE entry 72) |
@@ -158,6 +162,7 @@ Phase 3 slice: S09-A10, A12, A16, A24, A28, A37, A43 and A45 call S06 share (S09
 | `export.before_render` | S08-A4 | at the start of each render | Count | S11 |
 | `mem.decode_held` | memory bounds (decode gate) | after a real decode permit is taken, while it is held (not on a nested acquire) | Count, Call (park the holder) or Panic (the permit is still freed). Tests size the gate with `mem::set_decode_permits(total)`, where `total` counts the reserved interactive permit (`total` 2 = 1 background + 1 reserved; 1 = one shared permit; 0 panics) | S11 |
 | `mem.pool_load` | memory bounds (model pools) | in `mem::Pool::get`, after a load slot is taken and before the model loads (outside the pool lock) | Count (loads; `auto_one` twice loads the scene and subject models once) or Panic (the slot is freed, nothing is kept) | S11 |
+| `preview.decode` | S03-A48–A49 | `Engine::open` and the re-decode, under the interactive decode permit after room is made, before `render::decode` | Call (read `stats().held`) | S11 |
 | `record_export.before_row` | S08-A44 | `record_export` for A, after its file is written | Error (library code) | S11 |
 | `app_command.before_call` | S09-A6 | a test-only command wrapper | Panic | S11 |
 | `app_job.before_body` | S09-A6 | a test-only job body | Panic | S11 |

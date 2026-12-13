@@ -167,7 +167,8 @@ pub fn decoded_px(path: &Path) -> Option<u64> {
             if dec.format_hint() == rawler::decoders::FormatHint::DNG {
                 return Err(RenderError::DecodeUnsupported);
             }
-            // `dummy`: the other decoders return an unfilled buffer before decompressing.
+            // `dummy`: ARW's decompressors return an unfilled buffer before decompressing
+            // (read in rawler 0.8); the other formats were not checked one by one.
             let raw = dec
                 .raw_image(&src, &RawDecodeParams::default(), true)
                 .map_err(raw_err)?;

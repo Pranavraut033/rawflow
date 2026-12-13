@@ -366,8 +366,8 @@ fn s03_a49_open_evicts_before_decoding() {
 }
 
 /// S03-A49 (§2.7): a render of a session whose decode was dropped decodes it again, evicting
-/// least recently used decodes first, never its own (the RAW `wb_preset` re-decode, which keeps the
-/// old decode meanwhile, takes the same path; it needs a RAW and is in `samples.rs`).
+/// least recently used decodes first, never its own. The RAW `wb_preset` re-decode, which keeps the
+/// old decode meanwhile, takes the same path but needs a RAW and has no test of its own here.
 #[test]
 fn s03_a49_redecode_evicts_before_decoding() {
     let _g = Guard::new();
