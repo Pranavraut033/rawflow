@@ -29,17 +29,17 @@ cargo test -p rawflow-core geometry_rotate_straighten_crop        # one test by 
 RAWFLOW_BLESS=1 cargo test -p rawflow-core --test golden          # regenerate goldens after an intended look change
 cargo run -q -p rawflow-cli -- presets validate presets           # CI gate for bundled presets
 python3 design/check_contrast.py                                  # theme contrast gate
-cd mac && swift build -c release && swift test                    # native macOS app (planned, Phase N1, S14)
-mac/tools/gen.sh && git diff --exit-code mac/                     # Swift types match the core schema (planned)
-cargo test -p rawflow-cli --features schema                       # schema drift (planned, S14-A11)
-cargo test -p rawflow-api --features serve,failpoints -- --test-threads=1   # serve failpoint cases (planned)
+cd mac && swift build -c release && swift test                    # native macOS app (S14)
+mac/tools/gen.sh && git diff --exit-code mac/                     # Swift types match the core schema
+cargo test -p rawflow-cli --features schema                       # schema drift (S14-A11)
+cargo test -p rawflow-api --features serve,failpoints -- --test-threads=1   # serve failpoint cases
 ```
 
 CI (`.github/workflows/ci.yml`) runs fmt, both clippy builds, `cargo test` and `presets validate`
 on macOS. The toolchain is pinned in `rust-toolchain.toml`.
 
-Phase-exit gates run with `RAWFLOW_NO_SKIP=1` (any skip panics) and `cargo test --no-fail-fast`; that needs
-`RAWFLOW_SAMPLES`, `RAWFLOW_SAMPLES_SEP`, `RAWFLOW_SAMPLES_MAKERS`, `RAWFLOW_DATA_DIR` pointing at a dir whose
+Phase-exit gates (`tools/phase-gates.sh`) run with `RAWFLOW_NO_SKIP=1` (any skip panics) and `cargo test --no-fail-fast`; that needs
+`RAWFLOW_SAMPLES`, `RAWFLOW_SAMPLES_MAKERS`, `RAWFLOW_DATA_DIR` pointing at a dir whose
 `models/` holds the subject model (S02-A20), and `RAWFLOW_AB=1` (S11-A9, two release builds, ~5 min). A test half
 that a feature compiles out (GPU without `gpu`, subject model without `clip`) is absent, never a skip.
 
@@ -52,12 +52,12 @@ working copy, which tests use to stay out of the real app data.
 
 - `crates/core` (`rawflow_core`) holds all logic. `crates/cli` is a thin wrapper that prints JSON.
   **The app and the CLI never contain logic the core lacks**; every operation is a core function
-  first, then a CLI command, then (v2) a Tauri command.
-- **Native macOS shell** (planned, Phase N1, not built yet; `docs/v2/specs/S14-native-shell.md`): `crates/api`
+  first, then a CLI command, then a command in `crates/api`, which both the Tauri app and `rawflow serve` use.
+- **Native macOS shell** (Phase N1, `docs/v2/specs/S14-native-shell.md`; native first, see `docs/TODO.md`): `crates/api`
   holds the one command table that the Tauri app and `rawflow serve` both use, plus the serve transport
   (`api::serve`: JSON lines, shared-memory frame ring; `crates/cli/src/serve.rs` is only the front door);
   `mac/` is the SwiftUI app over serve, with types generated from the core's JSON Schema. Tauri stays buildable for Windows/Linux. Swift holds layout, drawing and input only.
-- **Edit model** (`look.rs`): a photo's edit is an `EditDoc`, a versioned, ordered list of `Op`s
+- **Edit model** (v2 `edit.rs`, v1 `look.rs`; see `docs/agents/core-edit-model.md`): a photo's edit is an `EditDoc`, a versioned, ordered list of `Op`s
   plus a strength. The preset reference (`id@version`) is stored beside it in the index, and
   `resolve(preset, edit)` flattens the two into render `Params`. RAW files are never modified. Serde uses `deny_unknown_fields` throughout, so
   adding a field is a schema change (see `docs/preset-schema.md`).
@@ -68,9 +68,9 @@ working copy, which tests use to stay out of the real app data.
   cull state, hashes (BLAKE3), backup and export status. The cache copy of the RAWs is disposable.
 - **Auto look** (`auto.rs`, `scene.rs`, `subject.rs`): EXIF rules plus optional CLIP scene tags
   (`clip` cargo feature, ONNX Runtime) pick a preset per photo and record a reason string.
-- **Destructive commands** (`backup.rs`, `freecard.rs`, `card.rs`) are two-step: `--plan` then
-  `--apply <id>`, hash-verified only, with a human confirmation. Never add a `--force` that skips
-  verification (`docs/SPEC.md` §3c).
+- **Destructive commands are two-step**: `free-card --plan` then `--apply <id>` (hash-verified only, with a
+  human confirmation each front end asks for itself), and `trips merge` prints a plan before `--apply`.
+  Backup only copies. Never add a `--force` that skips verification (`docs/SPEC.md` §3c).
 - `presets/` is data only: JSON plus optional `.cube` LUTs, each with licence and attribution.
   `presets/trademark-words.txt` blocks brand names in preset names.
 - `spikes/` is a separate throwaway crate, not a workspace member.
@@ -87,9 +87,9 @@ Detail lives in `docs/agents/`, one file per area. Read the one you need; don't 
 | [`docs/agents/core-card-backup.md`](docs/agents/core-card-backup.md) | Backup, free card, card restore, failpoints | Anything that copies to or deletes from a card or remote |
 | [`docs/agents/core-auto.md`](docs/agents/core-auto.md) | Auto look, CLIP scenes, subject, face models, `clip` feature | Auto look, ONNX models, the no-default-features build |
 | [`docs/agents/cli.md`](docs/agents/cli.md) | `crates/cli` | Adding or changing a CLI command |
-| [`docs/agents/tauri-app.md`](docs/agents/tauri-app.md) | `app/src-tauri` and `app/src` | Adding an app command, a view, bindings, UI tests |
+| [`docs/agents/tauri-app.md`](docs/agents/tauri-app.md) | `crates/api` command table, `app/src-tauri`, `app/src` | Adding a command (any front end), a Tauri view, bindings, UI tests |
 | [`docs/agents/testing.md`](docs/agents/testing.md) | Skips, env gates, failpoints, CI, target dir | Running or writing tests, phase-exit runs, build location |
-| [`docs/agents/native-mac.md`](docs/agents/native-mac.md) | SwiftUI front end (`feat/serve`), `spikes/`, `perf/memory` | Native Mac work or anything on a side branch |
+| [`docs/agents/native-mac.md`](docs/agents/native-mac.md) | SwiftUI app (`mac/`), `rawflow serve`, `spikes/` | Native Mac work, the serve protocol, spikes |
 | [`docs/TODO.md`](docs/TODO.md) | Leftovers, known flaky tests, native-first direction | Starting a session; picking up small work |
 
 ## Project rules
@@ -109,4 +109,4 @@ starting or pitching a phase or cluster, read `.claude/learning.md` and name the
 concepts it uses. Claude writes all the code (no `TODO(owner)` pieces). Remind the
 owner to run `/learn-log` at the end of a phase or session.
 
-<!-- last-sync-docs: 2db099374d3e6b6fea5dfdd4b104209b8f99961e -->
+<!-- last-sync-docs: 317fa1bfe892a1b3397c29551749171926120be8 -->

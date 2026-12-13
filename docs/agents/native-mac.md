@@ -1,38 +1,61 @@
-# Native Mac front end (planned) and side branches
+# Native Mac front end (`mac/`, `rawflow serve`) and spikes
 
-**Status: planned, not on `main`.** The owner decided (2026-12-12) to explore a native SwiftUI app on
-macOS that talks to the Rust core through a long-running `rawflow serve` process. Tauri stays for
-Windows and Linux ([tauri-app.md](tauri-app.md)).
+**Status: on `main` since Phase N1 (2026-12-13), spec `docs/v2/specs/S14-native-shell.md`.** A SwiftUI
+app on macOS talks to the Rust core through a long-running `rawflow serve` child process. Tauri stays for
+Windows and Linux ([tauri-app.md](tauri-app.md)). Direction is **native first**: the Mac app is brought up
+to the Tauri app view by view (checklist `docs/v2/native-parity.md`, tag `native-parity` when done), then
+new features land here first and Tauri catches up from `git log native-parity..main` (`docs/TODO.md`).
+What N1 left out is listed in `docs/v2/N1-skipped.md`.
 
-## What exists, and where
+## Never do
 
-| Where | What |
+- **No logic in Swift.** Swift holds layout, drawing and input only. A missing operation is a core
+  function first, then a command in `crates/api` (which both front ends share), then Swift.
+  `SourceRulesTests.swift` checks the sources for this.
+- **Never hand-write a protocol type in Swift.** `mac/Sources/RawflowProtocol/Generated.swift` and
+  `Commands.swift` are generated from the core's JSON Schema; a redeclared type or command name fails
+  `s14_a12_no_redeclared_types_or_command_names` (`GeneratedTests.swift`).
+- **Nothing else prints to stdout in serve.** Serve owns stdout for its protocol (see `Cmd::Serve` in
+  `crates/cli/src/main.rs`); logs go to the log file.
+- **The core never asks before freeing a card**: the Mac app must show its own confirmation
+  ([core-card-backup.md](core-card-backup.md)).
+- Copy the existing Tauri layouts; the owner judges each view in the real window, never an agent.
+
+## How it fits together
+
+| Path | Purpose |
 |---|---|
-| `main`: `spikes/k7-mac/` | Spikes K7 and K7b: a Swift package (`Package.swift`, `Sources/K7`, `Sources/K7B`) and bench scripts |
-| `main`: `spikes/src/bin/k7_serve.rs` | The spike's serve process: JSON lines in on stdin, a JSON header line plus raw RGBA bytes out on stdout |
-| `main`: `docs/spikes.md`, section "v2 — K7" | The question, method and measured results |
-| branch `feat/serve` (worktree `../rawflow-serve`) | The real build. As of this writing the branch has **no commits of its own** (`git log main..feat/serve` is empty); the work there is uncommitted |
+| `crates/api/src/registry.rs` | The one command table both front ends dispatch through (`commands()`, `dispatch`) |
+| `crates/api/src/serve/protocol.rs` | Wire types: JSON lines in on stdin, JSON lines out on stdout (feature `serve`) |
+| `crates/api/src/serve/ring.rs` | Shared-memory frame ring for preview pixels (memmap2), so frames don't go over the pipe |
+| `crates/api/src/serve/server.rs` | The serve loop: requests, events, jobs |
+| `crates/api/src/serve/schema.rs` | JSON Schema of every wire type (feature `schema`) |
+| `crates/cli/src/serve.rs` | `rawflow serve`: front door only (log, `AppState`, `api::serve::run`, exit code) |
+| `crates/core/src/edit.rs` `panel()` | The edit panel's sections and controls, described by core so Swift doesn't decide them |
+| `mac/Package.swift` | Targets `Rawflow` (app), `RawflowKit`, `RawflowProtocol`, `RawflowAtomic`; tests `RawflowKitTests` |
+| `mac/Sources/RawflowKit/ServeClient.swift`, `ServeTransport.swift` | Starts and restarts serve, matches replies to requests |
+| `mac/Sources/RawflowKit/FrameRing.swift` | Reads frames from the shared ring (atomics in `RawflowAtomic`) |
+| `mac/Sources/Rawflow/` | The app: today only the Edit view (`EditView.swift`, `EditModel.swift`) plus chrome and focus |
+| `mac/schema/rawflow.schema.json` | Generated schema, committed |
+| `mac/tools/gen.sh` | Schema → Swift types (runs `rawflow serve --schema`, then quicktype via `mac/tools/`) |
+| `mac/scripts/bundle.sh` | Builds `Rawflow.app` with the serve binary inside |
+| `mac/Tests/Fixtures/` | JSON the Rust side also checks (`crates/api/tests/mac_fixtures.rs`), so both decode the same bytes |
 
-Not yet verifiable on any branch: a `crates/api` crate and a `rawflow serve` command. Treat both as
-planned names. Before relying on them run `git log --oneline main..feat/serve` and
-`git ls-tree -r --name-only feat/serve | grep -E 'crates/api|serve'`. **Never edit the `../rawflow-serve`
-worktree from another session.**
+## Commands
 
-## Direction (the owner's rules for this work)
+```bash
+cd mac && swift build -c release && swift test
+mac/tools/gen.sh && git diff --exit-code mac/          # Swift types match the schema
+cargo test -p rawflow-cli --features schema             # schema drift
+cargo test -p rawflow-cli --test serve                  # serve end to end
+cargo test -p rawflow-api --features serve,failpoints --test fp_serve -- --test-threads=1
+```
 
-- Every UI stays a thin renderer, as the Tauri app is: no logic in Swift. Same rule as
-  `CLAUDE.md` Architecture: core function first, then the surface.
-- One versioned serve protocol, with types generated from a schema, not hand-written twice.
-- Copy the existing Tauri layouts; no new design without a wireframe the owner has OK'd.
-- In the spike, each serve process runs one serial loop and the client keeps one render in flight
-  (latest wins), like the Tauri preview.
+`gen.sh` runs quicktype with `--no-install`, so run `npm install --prefix mac/tools` once first.
 
-## Other places that are not `main`'s workspace
+## Spikes
 
-| Where | What |
-|---|---|
-| `spikes/` | A separate throwaway crate (own `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`), **not** a workspace member. Spike binaries in `spikes/src/bin/` (`k1`, `k3`, `k6`, `k7_serve`, `clip`, `libraw`); results in `docs/spikes.md`. Don't import spike code into the product; rewrite it in the core. |
-| branch `perf/memory` (worktree `../rawflow-memory`) | Memory work, not merged: adds `crates/core/src/mem.rs` (RAM-sized limits, a decode gate that caps full-resolution decodes, a shared ONNX model pool) plus `crates/core/tests/mem.rs` and `crates/core/tests/fp_mem.rs`. Until it merges, none of these exist on `main`. |
-
-Check a side branch's files with `git show <branch>:<path>` or `git ls-tree`, never by switching
-branches in someone else's worktree. The owner merges branches.
+`spikes/` is a separate throwaway crate (own `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`), **not** a
+workspace member. Binaries in `spikes/src/bin/` (`k1`, `k3`, `k6`, `k7_serve`, `clip`, `libraw`), the K7/K7b
+Swift spikes in `spikes/k7-mac/`, results in `docs/spikes.md`. Don't import spike code into the product;
+rewrite it in the core.

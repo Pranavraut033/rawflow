@@ -16,18 +16,24 @@ every command) is `docs/cli.md`; read that, this file does not repeat it.
 - `free-card --apply` asks a person at a terminal. Never add a flag that skips that or skips
   verification ([core-card-backup.md](core-card-backup.md)).
 - The CLI never turns on the `ts` feature (that is the app's), and builds with or without `clip`.
+- **`rawflow serve` is the exception to the JSON rule**: it owns stdin/stdout for the S14 protocol and
+  runs before the normal dispatch. All its rules live in `crates/api/src/serve/`; `serve.rs` is only the
+  front door ([native-mac.md](native-mac.md)). Feature `schema` adds `serve --schema <path>`.
 
 ## Files
 
 | Path | Purpose |
 |---|---|
 | `crates/cli/src/main.rs` | Every command: clap types (`Cmd` and one `*Cmd` enum per group), handlers, JSON output |
+| `crates/cli/src/serve.rs` | `rawflow serve`: log, `AppState`, `api::serve::run`, exit code |
 | `crates/cli/src/review.html` | Page used by `rawflow review` |
 | `crates/cli/tests/cli.rs` | Runs the built binary against a temp `RAWFLOW_DATA_DIR`, `RAWFLOW_CACHE_DIR` and `HOME`, and compares with direct core calls |
+| `crates/cli/tests/serve.rs`, `schema.rs`, `deps.rs` | Serve end to end, schema drift, no generator pulled into a default build |
 | `docs/cli.md` | User reference |
 
 Top-level commands (from `Cmd` in `main.rs`): `import`, `status`, `edit`, `render`, `export`, `photo`,
-`library`, `look`, `presets`, `review`, `cull`, `backup`, `free-card`, `card`, `config`, `models`, `trips`.
+`library`, `look`, `presets`, `review`, `cull`, `backup`, `free-card`, `card`, `config`, `models`, `trips`,
+`serve`.
 
 ## Commands
 

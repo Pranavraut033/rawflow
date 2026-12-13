@@ -15,16 +15,6 @@ Small leftovers and known issues. Owner tasks (manual checks, real-window review
 - `crates/core/tests/share.rs` `s06_a68_other_formats_big_images_and_the_ninth_code_are_not_found` (4,000 px QR
   read) fails in full `cargo test` runs and passes when run alone. Likely a timeout or memory limit under load.
 
-## Docs
-
-- `CLAUDE.md` lines that no longer match the code:
-  - "v2 (planned, not built)", although `app/` and `mac/` exist.
-  - The edit model is credited to `look.rs`; the v2 one is `edit.rs`.
-  - Backup, free card and card are all called two-step; only `free-card` has `--plan`/`--apply`.
-  - `RAWFLOW_SAMPLES_SEP` is listed as needed, but only `tools/phase-gates.sh` and S11 use it.
-- `docs/agents/native-mac.md` and `testing.md` still describe `feat/serve` and `perf/memory` as unmerged
-  side branches; both are on `main` now. Run `/sync-docs`.
-
 ## Code
 
 - The core frees the card without asking. The CLI and the Tauri app each ask first, so every new front end

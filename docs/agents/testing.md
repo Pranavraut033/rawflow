@@ -18,7 +18,8 @@ homes are spec S11 (`docs/v2/specs/S11-tests.md`); the required tests per change
 - Tests never touch real app data: point `RAWFLOW_DATA_DIR`, `RAWFLOW_CACHE_DIR` (and `RAWFLOW_PHOTO_DIR`,
   `HOME` where needed) at a temp dir. Environment variables are process-wide, so tests that set them hold
   a lock.
-- Owner photos, `out/` and `*.onnx` models are never committed. Real-photo folders are only read.
+- Owner photos, `out/` and `*.onnx` models are never committed (except the two embedded face models,
+  see [core-auto.md](core-auto.md)). Real-photo folders are only read.
 
 ## Environment variables
 
@@ -58,9 +59,10 @@ alone and single-threaded:
 ```bash
 cargo test -p rawflow-core --features failpoints --test fp_export -- --test-threads=1
 cargo test -p rawflow-app --features failpoints --test fp_commands -- --test-threads=1
+cargo test -p rawflow-api --features serve,failpoints --test fp_serve -- --test-threads=1
 ```
 
-Core has `fp_export`, `fp_library`, `fp_mechanisms`, `fp_migrate`, `fp_presets`, `fp_preview`,
+Core has `fp_export`, `fp_library`, `fp_mechanisms`, `fp_mem`, `fp_migrate`, `fp_presets`, `fp_preview`,
 `fp_workflow`. Crash cases rerun the test binary as a child (`common::kill_rerun`).
 
 ## Acceptance-case bookkeeping
@@ -70,6 +72,11 @@ Core has `fp_export`, `fp_library`, `fp_mechanisms`, `fp_migrate`, `fp_presets`,
 ```bash
 cargo test -p rawflow-core --test cases -- --ignored --nocapture
 ```
+
+## Known flaky tests
+
+Listed in `docs/TODO.md` § Tests. A test that waits for a background thread must wait for a signal the
+thread sends, never a fixed sleep (see `held()` in `app/src-tauri/tests/commands.rs`).
 
 ## CI
 
@@ -84,7 +91,7 @@ npm steps. Toolchain pinned in `rust-toolchain.toml`.
 - Cargo reads `.cargo/config.toml` from every parent directory, so worktrees under
   `.claude/worktrees/` inherit that target dir and share its build lock with the main checkout. Set
   `CARGO_TARGET_DIR` to a separate folder (under `/Volumes/ExtSSD/rawflow/`) to build in parallel.
-- Sibling worktrees such as `../rawflow-serve` do not see that file and build into their own
-  `./target` unless `CARGO_TARGET_DIR` is set.
-- A fresh worktree also lacks the gitignored face models that a default (`clip`) build embeds; see
-  [core-auto.md](core-auto.md).
+- Sibling worktrees (`../rawflow-*`) do not see that file and build into their own `./target` unless
+  `CARGO_TARGET_DIR` is set.
+- Kept on the SSD: `target/` (default `debug`, `release`), `target/D` (`app/.cargo`, `npm run bindings`),
+  `target/spikes`, `target/test-skips`. Other folders there are throwaway per-cluster builds.

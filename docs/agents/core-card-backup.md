@@ -14,8 +14,8 @@ Plans and measured traps: `docs/p4-plan.md`, `docs/p4-exit-check.md`.
 - **The core does not ask for confirmation; each surface does.** `freecard::apply` takes a plan and
   re-checks it, but has no "confirmed" argument. The CLI asks on the terminal (`confirm_typed` in
   `crates/cli/src/main.rs`, never true without a TTY); the app shows an alert dialog before
-  `card_free_apply` (`app/src-tauri/src/card.rs`). Any new front end (for example `rawflow serve`) must
-  add its own confirmation before calling `apply`.
+  `card_free_apply` (`crates/api/src/card.rs`). `rawflow serve` passes the call through, so the Mac app
+  must show its own confirmation before calling it.
 - On the CLI only `free-card` has `--plan`/`--apply`. `backup::plan` exists as a core function (the app
   shows it before a backup), but backup only copies (`rclone copy`) and never deletes, and
   `card restore` only adds. Keep them additive. (`CLAUDE.md` calls all three files two-step.)

@@ -27,13 +27,14 @@ cargo clippy --all-targets --no-default-features -- -D warnings
 - The scene model (CLIP ViT-B/32) and the subject model (U-2-Net human seg) are **opt-in downloads**,
   pinned to a revision: `rawflow models fetch clip|subject|animals` (asks first). The face models used by
   cull are bundled.
-- Models are never committed (`*.onnx` is in `.gitignore`). Bundle only models whose licence was read at
-  the primary source; licences and sources are in `crates/core/models/NOTICE.md`.
-- **Build trap:** with `clip` on, `faces.rs` embeds `crates/core/models/face_detection_yunet_2023mar.onnx`
-  and `face_mesh_v2.onnx` with `include_bytes!`. They are gitignored, so a fresh worktree or clone does
-  not compile with default features until both are copied in from the main checkout's
-  `crates/core/models/` (the mesh can be rebuilt with `scripts/convert-facemesh.py`).
-  `--no-default-features` builds without them.
+- `*.onnx` is in `.gitignore`, with one exception: the two face models that `faces.rs` embeds with
+  `include_bytes!` (`crates/core/models/face_detection_yunet_2023mar.onnx`, `face_mesh_v2.onnx`) are
+  committed so a clean clone builds with `clip`. Their licences, sources and SHA-256 are in
+  `crates/core/models/NOTICE.md`. Bundle any other model only after reading its licence at the primary
+  source. The mesh can be rebuilt with `scripts/convert-facemesh.py`.
+- **Loaded models are shared**: take one from `mem::SUBJECT`, `mem::SCENE` or `mem::DETECTORS`
+  (`crates/core/src/mem.rs`) instead of loading per thread or per run. Never wait for a decode permit
+  while holding a model.
 - `faces.rs` serves **cull** ([core-library.md](core-library.md)), not the look: YuNet faces, MediaPipe
   Face Mesh for blinks, optional YOLOX-S for animals.
 - Scene detection runs on the embedded JPEG preview, not the full RAW decode.

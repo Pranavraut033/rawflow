@@ -22,6 +22,11 @@ Edit documents and presets that feed `Params` are in [core-edit-model.md](core-e
 - Export never replaces a file it did not write (exit code 4 in the CLI, see `docs/cli.md`).
 - Slider maths are rawflow's own formulas. Lens correction follows darktable (GPL-3.0, notice kept).
   Never port code from RapidRAW (AGPL-3.0).
+- **Every full-resolution decode takes a decode permit** (`mem::acquire`, `crates/core/src/mem.rs`):
+  `Class::Interactive` for the photo open in the editor, `Class::Background` for export, thumbnails and
+  cull, so a running export never blocks the editor. Counts and budgets come from the Mac's RAM, never
+  pixels. **Never take a second permit while holding one**, and in fan-out work take the permit inside
+  each worker, not around the batch (the reasons and lock order are at the top of `mem.rs`).
 - `RAWFLOW_NO_GPU=1` forces the CPU preview backend. It is process-wide, so tests that set it hold a lock.
 
 ## Files
@@ -38,6 +43,7 @@ Edit documents and presets that feed `Params` are in [core-edit-model.md](core-e
 | `crates/core/src/tiff.rs` | Minimal TIFF walk for ARW tags rawler doesn't expose |
 | `crates/core/src/exif.rs` | Reads EXIF from the original; writes a fresh APP1 (S08 fields only, no serials) |
 | `crates/core/src/export.rs` | `plan` (writes nothing) and `run` (JPEG, 16-bit TIFF, 16-bit PNG) |
+| `crates/core/src/mem.rs` | RAM-sized `limits()`, the decode gate (`acquire`, `Permit`) and the shared ONNX model `Pool`s |
 | `crates/core/assets/` | `sRGB-v2-magic.icc` and its README |
 | `crates/core/tests/golden/` | Expected PNGs for the golden test |
 
@@ -72,7 +78,8 @@ Never bless to make an unexplained failure go away.
 | `crates/core/tests/parity.rs` | GPU vs CPU frames (feature `gpu`; skips `gpu` without an adapter) |
 | `crates/core/tests/export.rs` | Export plan and run |
 | `crates/core/tests/decode.rs` | RAW decode |
-| `crates/core/tests/fp_preview.rs`, `crates/core/tests/fp_export.rs` | Failpoint cases (see [testing.md](testing.md)) |
+| `crates/core/tests/mem.rs` | Limits, decode gate, model pools |
+| `crates/core/tests/fp_preview.rs`, `fp_export.rs`, `fp_mem.rs` | Failpoint cases (see [testing.md](testing.md)) |
 
 ```bash
 cargo test -p rawflow-core --test golden
