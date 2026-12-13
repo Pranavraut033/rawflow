@@ -90,6 +90,7 @@ Detail lives in `docs/agents/`, one file per area. Read the one you need; don't 
 | [`docs/agents/tauri-app.md`](docs/agents/tauri-app.md) | `app/src-tauri` and `app/src` | Adding an app command, a view, bindings, UI tests |
 | [`docs/agents/testing.md`](docs/agents/testing.md) | Skips, env gates, failpoints, CI, target dir | Running or writing tests, phase-exit runs, build location |
 | [`docs/agents/native-mac.md`](docs/agents/native-mac.md) | SwiftUI front end (`feat/serve`), `spikes/`, `perf/memory` | Native Mac work or anything on a side branch |
+| [`docs/TODO.md`](docs/TODO.md) | Leftovers, known flaky tests, native-first direction | Starting a session; picking up small work |
 
 ## Project rules
 
