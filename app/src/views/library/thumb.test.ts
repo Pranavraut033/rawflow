@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { expect, it } from "vitest";
 import type { Item } from "../../bindings/Item";
-import { itemStateList, itemStates, tileStates } from "./thumb";
+import { itemStateList, itemStates, limiter, tileStates } from "./thumb";
 
 const item = (over: Partial<Item> = {}): Item => ({
   key: { Hash: "h1" },
@@ -38,4 +38,26 @@ it("the tile adds cannot open and unreadable as cull state and working as pipeli
   });
   const it2 = item({ rating: 2, edited: true });
   expect(itemStates(it2)).toEqual(itemStateList(it2).map((s) => s.text));
+});
+
+it("the thumbnail limiter runs at most 4 at once, starts the newest waiting one first and never starts a dropped one", async () => {
+  const lim = limiter(4);
+  const started: number[] = [];
+  const finish: (() => void)[] = [];
+  const jobs = [0, 1, 2, 3, 4, 5, 6].map((n) =>
+    lim.run(() => {
+      started.push(n);
+      return new Promise<number>((r) => finish.push(() => r(n)));
+    }),
+  );
+  expect(started).toEqual([0, 1, 2, 3]);
+  jobs[6].drop(); // its tile unmounted before its turn
+  finish[0]();
+  await expect(jobs[0].done).resolves.toBe(0);
+  await Promise.resolve();
+  expect(started).toEqual([0, 1, 2, 3, 5]); // newest first, 6 dropped
+  finish[1]();
+  await jobs[1].done;
+  await Promise.resolve();
+  expect(started).toEqual([0, 1, 2, 3, 5, 4]);
 });

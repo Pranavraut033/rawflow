@@ -99,52 +99,95 @@ export function usePhotoLook(item: Item | null): PhotoLook {
   return { session, doc, apply };
 }
 
-/** Thumbnails of the photo under each preset in `ids`, over the rest of its edit (preset and strength left out). */
-export function useLookThumbs(session: number | null, doc: EditDoc | null, ids: string[]): Map<string, ImageData> {
+/** One thumbnail on its own canvas, not in the page; `Thumb` shows it. Only the RGBA view is read, so `rgba` may share a buffer. */
+function canvasOf(f: { rgba: Uint8ClampedArray<ArrayBuffer>; width: number; height: number }): HTMLCanvasElement {
+  const c = document.createElement("canvas");
+  c.width = f.width;
+  c.height = f.height;
+  c.getContext("2d")?.putImageData(new ImageData(f.rgba, f.width, f.height), 0, 0);
+  return c;
+}
+
+/**
+ * Thumbnails of the photo under each preset in `ids`, over the rest of its edit (preset and strength left out), asked for
+ * `settleMs` after the edit stops changing. Each is one detached canvas (no second copy of its pixels); all are freed
+ * when the session changes or the view closes. Used by the Edit look panel and the Presets view.
+ */
+export function useLookThumbs(session: number | null, doc: EditDoc | null, ids: string[], settleMs = 0): Map<string, HTMLCanvasElement> {
   const { commands } = useApi();
-  const [thumbs, setThumbs] = useState(() => new Map<string, ImageData>());
+  const store = useRef(new Map<string, HTMLCanvasElement>());
+  const [thumbs, setThumbs] = useState(store.current);
+  /** Canvases replaced by a newer drawing; freed once the cards show the new ones. */
+  const retired = useRef<HTMLCanvasElement[]>([]);
   const docKey = JSON.stringify({ ...(doc ?? { v: 2 }), preset: undefined, strength: undefined });
   const idsKey = ids.join("\n");
+  // After the cards' own effects have put the new canvases in, the replaced ones are freed (no blank flash).
   useEffect(() => {
-    setThumbs(new Map());
-  }, [session, docKey]);
+    for (const c of retired.current.splice(0)) c.width = c.height = 0;
+  }, [thumbs]);
+  useEffect(
+    () => () => {
+      for (const c of store.current.values()) c.width = c.height = 0;
+      store.current = new Map();
+      setThumbs(store.current);
+    },
+    [session],
+  );
   useEffect(() => {
     if (session === null || idsKey === "") return;
     let live = true;
     const want = idsKey.split("\n");
-    void (async () => {
+    const t = setTimeout(async () => {
       for (let i = 0; live && i < want.length; i += BATCH) {
         const batch = want.slice(i, i + BATCH);
         try {
           const buf = await commands.previewLookThumbs({ session, request_id: nextRequest++, doc_json: docKey, preset_ids: batch, long_edge: THUMB_PX });
           const frames = parseFrames(buf);
           if (!live || "error" in frames) return;
-          setThumbs((m) => {
-            const next = new Map(m);
-            frames.forEach((f, k) => next.set(batch[k] ?? "", new ImageData(new Uint8ClampedArray(f.rgba), f.width, f.height)));
-            return next;
+          const next = new Map(store.current);
+          frames.forEach((f, k) => {
+            const id = batch[k] ?? "";
+            const old = next.get(id);
+            if (old) retired.current.push(old);
+            next.set(id, canvasOf(f));
           });
+          store.current = next;
+          setThumbs(next);
         } catch {
-          return; // the session closed or the preset is gone: the card keeps its plain tile
+          return; // superseded, the session closed or the preset is gone: the card keeps its plain tile
         }
       }
-    })();
+    }, settleMs);
     return () => {
       live = false;
+      clearTimeout(t);
     };
-  }, [commands, session, docKey, idsKey]);
+  }, [commands, session, docKey, idsKey, settleMs]);
   return thumbs;
 }
 
-/** A 4:3 tile with the thumbnail drawn in; a plain tile until one arrives. */
-export function Thumb({ data }: { data: ImageData | undefined }) {
-  const ref = useRef<HTMLCanvasElement>(null);
+/**
+ * A 4:3 tile showing the thumbnail canvas; a plain tile until one arrives. A canvas sits in one place only, so a
+ * second tile of the same preset (the Presets detail panel) passes `copy` and draws its own.
+ */
+export function Thumb({ data, copy = false }: { data: HTMLCanvasElement | undefined; copy?: boolean }) {
+  const box = useRef<HTMLSpanElement>(null);
   useEffect(() => {
-    const c = ref.current;
-    if (!c || !data) return;
-    c.width = data.width;
-    c.height = data.height;
-    c.getContext("2d")?.putImageData(data, 0, 0);
-  }, [data]);
-  return <canvas ref={ref} aria-hidden="true" className="block aspect-[4/3] w-full bg-rf-photo-surround object-cover" />;
+    const b = box.current;
+    if (!b || !data) return;
+    let shown = data;
+    if (copy) {
+      shown = document.createElement("canvas");
+      shown.width = data.width;
+      shown.height = data.height;
+      shown.getContext("2d")?.drawImage(data, 0, 0);
+    }
+    shown.className = "block h-full w-full object-cover";
+    b.replaceChildren(shown);
+    return () => {
+      if (shown.parentNode === b) b.removeChild(shown);
+      if (copy) shown.width = shown.height = 0;
+    };
+  }, [data, copy]);
+  return <span ref={box} aria-hidden="true" className="block aspect-[4/3] w-full overflow-hidden bg-rf-photo-surround" />;
 }

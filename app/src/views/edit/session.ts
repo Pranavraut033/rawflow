@@ -87,6 +87,15 @@ interface Live {
   writable: boolean;
 }
 
+/** The canvas in `ref` (made on first use) at `width` × `height`; it is resized only when the size changes. */
+export function sized(ref: { current: HTMLCanvasElement | null }, width: number, height: number): HTMLCanvasElement {
+  const cv = (ref.current ??= document.createElement("canvas"));
+  // Assigning width or height clears the canvas and reallocates it: only when the size changed.
+  if (cv.width !== width) cv.width = width;
+  if (cv.height !== height) cv.height = height;
+  return cv;
+}
+
 export function useEditSession(item: Item | null, flush: Flush) {
   const { commands, events } = useApi();
   const { ensureHashed, watch, showToast, settings } = useApp();
@@ -98,6 +107,8 @@ export function useEditSession(item: Item | null, flush: Flush) {
 
   const mainCanvas = useRef<HTMLCanvasElement>(null);
   const beforeCanvas = useRef<HTMLCanvasElement>(null);
+  /** The one off-screen canvas a hover frame is unpacked into before it is scaled onto the photo. */
+  const scratch = useRef<HTMLCanvasElement | null>(null);
   const stage = useRef<HTMLDivElement>(null);
   const live = useRef<Live>({
     session: null,
@@ -200,6 +211,8 @@ export function useEditSession(item: Item | null, flush: Flush) {
       const f = parseFrame(buf);
       if ("error" in f) return setBanner(f.error);
       const l = live.current;
+      // A before frame that lands after hold and split are off would allocate the hidden canvas again.
+      if (lane === "before" && !l.view.hold && !l.view.split) return;
       const next = acceptFrame(lane === "main" ? l.order : l.beforeOrder, l.session, f);
       if (!next) return void l.starts.delete(id);
       const cv = (lane === "main" ? mainCanvas : beforeCanvas).current;
@@ -212,9 +225,7 @@ export function useEditSession(item: Item | null, flush: Flush) {
       const img = new ImageData(f.rgba, f.width, f.height);
       const same = cv.width > 0 && cv.height > 0 && Math.abs(cv.width / cv.height - f.width / f.height) < 0.02;
       if (f.kind === "hover" && same && (cv.width !== f.width || cv.height !== f.height)) {
-        const tmp = document.createElement("canvas");
-        tmp.width = f.width;
-        tmp.height = f.height;
+        const tmp = sized(scratch, f.width, f.height);
         tmp.getContext("2d")?.putImageData(img, 0, 0);
         ctx.drawImage(tmp, 0, 0, cv.width, cv.height);
       } else {
@@ -370,6 +381,7 @@ export function useEditSession(item: Item | null, flush: Flush) {
   useEffect(() => {
     if (!here) return;
     const l = live.current;
+    const hoverBuf = scratch; // the off-screen canvas, not a rendered node: read at cleanup on purpose
     if (path === null) {
       setLoadError("This photo's file is not available.");
       return;
@@ -390,8 +402,17 @@ export function useEditSession(item: Item | null, flush: Flush) {
       l.session = null;
       l.order = noFrames;
       l.beforeOrder = noFrames;
+      if (hoverBuf.current) hoverBuf.current.width = hoverBuf.current.height = 0;
     };
   }, [commands, here, path]);
+
+  // With neither hold nor split on, the before canvas is hidden: free its pixels; the next before frame starts afresh.
+  useEffect(() => {
+    if (view.hold || view.split) return;
+    const cv = beforeCanvas.current;
+    if (cv && (cv.width > 0 || cv.height > 0)) cv.width = cv.height = 0;
+    live.current.beforeOrder = noFrames;
+  }, [view.hold, view.split]);
 
   // A pending photo is hashed first (S04).
   useEffect(() => {

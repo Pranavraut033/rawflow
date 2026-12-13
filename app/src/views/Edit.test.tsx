@@ -291,8 +291,10 @@ it("S10-A34 view keys: \\ before while held, Y split, Z 1:1, J clipping, R crop,
   await waitFor(() => expect(t.renders().some((r) => r.before)).toBe(true));
   const beforeCanvas = document.querySelectorAll("canvas")[1] as HTMLCanvasElement;
   expect(beforeCanvas).not.toHaveClass("hidden"); // shown while held
+  await waitFor(() => expect(beforeCanvas.width).toBeGreaterThan(0));
   fireEvent.keyUp(window, { key: "\\" });
   await waitFor(() => expect(beforeCanvas).toHaveClass("hidden")); // and gone on release
+  expect([beforeCanvas.width, beforeCanvas.height]).toEqual([0, 0]); // its pixels freed
 
   press({ key: "y" });
   expect(await screen.findByRole("slider", { name: "Before and after divider" })).toBeInTheDocument();
