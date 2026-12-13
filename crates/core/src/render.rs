@@ -1882,7 +1882,7 @@ pub fn pick_white(lin: &Linear, p: &Params, u: f32, v: f32) -> Result<[f32; 2], 
     Ok([(g / r).clamp(0.25, 4.0), (g / b).clamp(0.25, 4.0)])
 }
 
-fn to_u8(v: f32) -> u8 {
+pub(crate) fn to_u8(v: f32) -> u8 {
     (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
 }
 

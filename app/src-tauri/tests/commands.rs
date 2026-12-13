@@ -1427,6 +1427,8 @@ fn s09_a1_preview_render() {
         .unwrap();
     assert_eq!(bytes[32..], want.rgba[..]);
     assert_eq!(header(&bytes).kind, 0);
+    // The header went into the frame's spare capacity: no second, grown buffer.
+    assert_eq!(bytes.capacity(), bytes.len());
 }
 
 #[test]

@@ -24,6 +24,7 @@ use rawflow_core::preset::{self, InstallOutcome};
 use rawflow_core::presets::PresetEntry;
 use rawflow_core::preview::{
     Backend, DocRequest, Engine, ExplainView, Frame, FrameKind, Histogram, SessionId, View,
+    FRAME_HEADER,
 };
 use rawflow_core::render::WbPreset;
 use rawflow_core::share::{self, Credit, ExportKind};
@@ -1124,8 +1125,8 @@ pub fn preview_close(
 }
 
 /// S09 §3.6: the 32-byte little-endian header, then the frame's RGBA8.
-pub fn frame_bytes(f: &Frame) -> Vec<u8> {
-    let mut v = Vec::with_capacity(32 + f.rgba.len());
+pub fn frame_bytes(f: Frame) -> Vec<u8> {
+    let mut v = Vec::with_capacity(FRAME_HEADER);
     v.extend(f.request_id.to_le_bytes());
     v.extend(f.session.0.to_le_bytes());
     v.extend(f.width.to_le_bytes());
@@ -1143,9 +1144,11 @@ pub fn frame_bytes(f: &Frame) -> Vec<u8> {
     v.push(u8::from(f.embedded));
     v.push(0);
     v.extend(f.ms.to_le_bytes());
-    // ponytail: one copy of the pixels (~7 MB at 1600x1067, ~1 ms); build the header in the Vec the renderer fills if it shows.
-    v.extend_from_slice(&f.rgba);
-    v
+    // The pixels move up 32 B inside their own buffer, which the core allocates with
+    // `FRAME_HEADER` bytes to spare; no second buffer.
+    let mut px = f.rgba;
+    px.splice(0..0, v);
+    px
 }
 
 /// S03 §2.4: the one-time slower-preview notice, sent after the call that found the GPU lost.
@@ -1179,7 +1182,7 @@ pub fn preview_render(
         },
     );
     notice(state, events);
-    Ok(frame_bytes(&r?))
+    Ok(frame_bytes(r?))
 }
 
 pub fn preview_hover(
@@ -1192,7 +1195,7 @@ pub fn preview_hover(
         .engine
         .hover_doc(req.session, req.request_id, &doc, &req.preset_id);
     notice(state, events);
-    Ok(frame_bytes(&r?))
+    Ok(frame_bytes(r?))
 }
 
 /// The frames of one look-card batch, back to back; each is sized by its own header.
@@ -1210,7 +1213,7 @@ pub fn preview_look_thumbs(
         req.long_edge,
     );
     notice(state, events);
-    Ok(r?.iter().flat_map(frame_bytes).collect())
+    Ok(r?.into_iter().flat_map(frame_bytes).collect())
 }
 
 pub fn preview_histogram(
@@ -1232,7 +1235,7 @@ pub fn preview_explain(
         .engine
         .explain_doc(req.session, req.request_id, &doc, req.view);
     notice(state, events);
-    Ok(frame_bytes(&r?))
+    Ok(frame_bytes(r?))
 }
 
 pub fn preview_pick_white(

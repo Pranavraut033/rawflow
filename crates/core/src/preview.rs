@@ -124,6 +124,10 @@ pub enum FrameKind {
     Look,
 }
 
+/// Bytes of S09 §3.6's IPC header. Every frame's `rgba` is allocated with this much spare
+/// capacity, so the app can put the header in front of the pixels without a second buffer.
+pub const FRAME_HEADER: usize = 32;
+
 #[derive(Debug, Clone)]
 pub struct Frame {
     pub request_id: u64,
@@ -131,7 +135,7 @@ pub struct Frame {
     pub kind: FrameKind,
     pub width: u32,
     pub height: u32,
-    /// `width·height·4` bytes, 8-bit sRGB RGBA.
+    /// `width·height·4` bytes, 8-bit sRGB RGBA, with [`FRAME_HEADER`] bytes of spare capacity.
     pub rgba: Vec<u8>,
     pub backend: Backend,
     /// From entry into the call to the bytes being ready.
@@ -1257,8 +1261,8 @@ impl Engine {
                 *b += 1;
             }
         };
-        for p in img.pixels() {
-            let [r, g, b] = p.0;
+        for p in img.px.chunks_exact(4) {
+            let &[r, g, b, _] = p else { continue };
             add(&mut h.r, r as usize);
             add(&mut h.g, g as usize);
             add(&mut h.b, b as usize);
@@ -1429,7 +1433,14 @@ impl Engine {
             })
         })
         .ok()?;
-        let mut f = frame(img.into_rgb8(), self.backend());
+        let rgb = img.into_rgb8();
+        let (w, h) = (rgb.width() as usize, rgb.height() as usize);
+        let mut px = Vec::with_capacity(w * h * 4 + FRAME_HEADER);
+        px.extend(rgb.pixels().flat_map(|p| {
+            let [r, g, b] = p.0;
+            [r, g, b, 255]
+        }));
+        let mut f = frame(Rgba { px, w, h }, self.backend());
         f.embedded = true;
         Some(f.done(0, session, FrameKind::Main, t0))
     }
@@ -1442,7 +1453,7 @@ impl Engine {
         look: Option<&Look>,
         target: Target,
         explain: bool,
-    ) -> Result<(image::RgbImage, Backend), PreviewError> {
+    ) -> Result<(Rgba, Backend), PreviewError> {
         if let Some(l) = look {
             if l.preset.lut.is_some() && l.lut.is_none() {
                 return Err(RenderError::LutMissing(l.preset.key()).into());
@@ -1510,7 +1521,7 @@ impl Engine {
     }
 
     /// Stages 2–5 of `job.pl.grow`: the frame, on the GPU when there is one.
-    fn develop(&self, dec: &Decoded, j: &Job) -> Result<(image::RgbImage, Backend), PreviewError> {
+    fn develop(&self, dec: &Decoded, j: &Job) -> Result<(Rgba, Backend), PreviewError> {
         *lock(&self.last_rect) = (j.pl.grow.w, j.pl.grow.h);
         #[cfg(feature = "gpu")]
         if let Some(out) = self.develop_gpu(dec, j)? {
@@ -1542,19 +1553,15 @@ impl Engine {
         let img = if j.pl.resample {
             let map = source_map(&dec.lin, &j.p, &j.pl);
             let fr = j.pl.frame;
-            render::quantize8(&resample(&f, g, &map, (fr.w, fr.h)))
+            rgba8(&resample(&f, g, &map, (fr.w, fr.h)))
         } else {
-            trim(render::quantize8(&f), j)
+            trim(rgba8(&f), j)
         };
         Ok((img, backend))
     }
 
     #[cfg(feature = "gpu")]
-    fn develop_gpu(
-        &self,
-        dec: &Decoded,
-        j: &Job,
-    ) -> Result<Option<(image::RgbImage, Backend)>, PreviewError> {
+    fn develop_gpu(&self, dec: &Decoded, j: &Job) -> Result<Option<(Rgba, Backend)>, PreviewError> {
         if j.cpu_only {
             return Ok(None);
         }
@@ -1624,11 +1631,11 @@ impl Engine {
         });
         self.gpu_bytes.store(g.bytes(), Ordering::SeqCst);
         match drawn {
-            Ok(rgba) => {
-                let rgb: Vec<u8> = rgba
-                    .chunks_exact(4)
-                    .flat_map(|c| c.iter().take(3).copied())
-                    .collect();
+            Ok(mut px) => {
+                // The shader writes alpha 1.0; set it anyway, as the CPU path does.
+                for a in px.iter_mut().skip(3).step_by(4) {
+                    *a = 255;
+                }
                 let backend = Backend::Gpu {
                     adapter: g.name().to_string(),
                 };
@@ -1637,13 +1644,14 @@ impl Engine {
                 } else {
                     (r.w, r.h)
                 };
-                let img = image::RgbImage::from_raw(w as u32, h as u32, rgb);
-                Ok(img.map(|img| {
-                    if j.pl.resample {
-                        (img, backend)
-                    } else {
-                        (trim(img, j), backend)
-                    }
+                if px.len() != w * h * 4 {
+                    return Ok(None);
+                }
+                let img = Rgba { px, w, h };
+                Ok(Some(if j.pl.resample {
+                    (img, backend)
+                } else {
+                    (trim(img, j), backend)
                 }))
             }
             Err(gpu::GpuLost) => {
@@ -1666,17 +1674,41 @@ fn grain_cells(o: usize, n: usize, size: f32) -> Vec<u32> {
     (o..o + n).map(|x| (x as f32 / size) as u32).collect()
 }
 
-/// `job.pl.need` out of the developed `job.pl.grow` image.
-fn trim(img: image::RgbImage, j: &Job) -> image::RgbImage {
+/// An 8-bit RGBA image row-major, `w·h·4` bytes with [`FRAME_HEADER`] spare capacity.
+struct Rgba {
+    px: Vec<u8>,
+    w: usize,
+    h: usize,
+}
+
+/// `render::quantize8`'s bytes with alpha 255, straight into a frame-sized buffer.
+fn rgba8(f: &Frame32) -> Rgba {
+    let mut px = Vec::with_capacity(f.w * f.h * 4 + FRAME_HEADER);
+    px.extend(f.px.iter().flat_map(|v| {
+        let [r, g, b] = v.map(render::to_u8);
+        [r, g, b, 255]
+    }));
+    Rgba { px, w: f.w, h: f.h }
+}
+
+/// `job.pl.need` out of the developed `job.pl.grow` image, cropped in place.
+fn trim(img: Rgba, j: &Job) -> Rgba {
     let (g, n) = (j.pl.grow, j.pl.need);
-    image::imageops::crop_imm(
-        &img,
-        (n.x - g.x) as u32,
-        (n.y - g.y) as u32,
-        n.w as u32,
-        n.h as u32,
-    )
-    .to_image()
+    debug_assert!(
+        g.w == img.w && g.h == img.h && n.x >= g.x && n.y >= g.y,
+        "need within grow"
+    );
+    debug_assert!(n.x + n.w <= g.x + g.w && n.y + n.h <= g.y + g.h);
+    let Rgba { mut px, .. } = img;
+    let row = n.w * 4;
+    // Each source row starts at or after its destination, so rows copied in order never
+    // overwrite one still to be read.
+    for y in 0..n.h {
+        let src = ((n.y - g.y + y) * g.w + (n.x - g.x)) * 4;
+        px.copy_within(src..src + row, y * row);
+    }
+    px.truncate(n.h * row);
+    Rgba { px, w: n.w, h: n.h }
 }
 
 /// `doc` with its preset replaced by the installed `preset_id` at strength 1.0.
@@ -1691,22 +1723,14 @@ fn with_preset(doc: &EditDoc, preset_id: &str) -> Result<EditDoc, EditError> {
     })
 }
 
-fn frame(img: image::RgbImage, backend: Backend) -> Frame {
-    let (width, height) = img.dimensions();
-    let rgba = img
-        .pixels()
-        .flat_map(|p| {
-            let [r, g, b] = p.0;
-            [r, g, b, 255]
-        })
-        .collect();
+fn frame(img: Rgba, backend: Backend) -> Frame {
     Frame {
         request_id: 0,
         session: SessionId(0),
         kind: FrameKind::Main,
-        width,
-        height,
-        rgba,
+        width: img.w as u32,
+        height: img.h as u32,
+        rgba: img.px,
         backend,
         ms: 0.0,
         embedded: false,

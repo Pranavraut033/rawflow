@@ -944,7 +944,8 @@ fn read_back(
     let rows = {
         let view = slice.get_mapped_range().map_err(|_| GpuLost)?;
         let w = (out.w * bytes) as usize;
-        let mut rows = Vec::with_capacity(w * out.h as usize);
+        // Room for the frame's IPC header too (`FRAME_HEADER`), so the app never reallocates.
+        let mut rows = Vec::with_capacity(w * out.h as usize + super::FRAME_HEADER);
         for r in view.chunks(row as usize).take(out.h as usize) {
             rows.extend_from_slice(r.get(..w).unwrap_or_default());
         }
