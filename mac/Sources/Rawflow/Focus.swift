@@ -23,12 +23,6 @@ struct FocusRingShape: View {
     }
 }
 
-extension View {
-    /// The ring on a view whose focus the caller tracks (the photo, the filmstrip, the help line).
-    func focusRing(_ on: Bool, tokens: Tokens, cornerRadius: CGFloat = 4) -> some View {
-        focusEffectDisabled().overlay { FocusRingShape(on: on, tokens: tokens, cornerRadius: cornerRadius) }
-    }
-}
 
 /// A plain button with the ring: the rail, the section headers, history rows, value buttons, filmstrip tiles and
 /// the action bar. A plain button takes focus only with Full Keyboard Access on.

@@ -40,6 +40,9 @@ STATE.md's 2026-12-13 note points to this list.
   - `\` (`view.before_hold`) toggles the before frame; it does not show it only while held.
 - **Focus:** Tab inside the rail, the action bar and the right panel, and when leaving them, is AppKit's key-view
   loop, so the S10 §2.7.3 order there is not enforced (`ponytail:` in `EditView.swift`); S14-A38 checks it by hand.
+- **Accessibility pass deferred (owner, 2026-12-13):** functional UI first. The photo and filmstrip still take focus
+  (bare keys need it) but draw no region ring, and the help line is not a focus stop; S14 §2.13 item 4 and the
+  S10 §2.7.3 help-line stop come back in the accessibility pass.
 - **Not checked in a running app:** the Swift UI behaviour beyond the unit tests: frames, nudges, the typed field,
   quit, the reopen after `E_PREVIEW_SESSION`, the empty-library text, the split divider, its handle and chips (their
   look is the owner's to judge), the focus ring and order, and the re-read when the window becomes key (it skips

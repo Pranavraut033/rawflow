@@ -101,7 +101,8 @@ struct EditView: View {
     /// The stops this view has now (S10 §2.7.3): no presets panel yet, and the top bar is the window toolbar, whose
     /// controls are all disabled in this slice. The action bar is disabled and the panel empty with no photo open.
     private var present: Set<FocusStop> {
-        var stops: Set<FocusStop> = [.toolStrip, .photo, .filmstrip, .helpLine]
+        // ponytail: help line is not a stop until the accessibility pass (owner, 2026-12-13).
+        var stops: Set<FocusStop> = [.toolStrip, .photo, .filmstrip]
         if model.current != nil {
             stops.insert(.actionBar)
             if model.panel != nil { stops.insert(.rightPanel) }
@@ -217,11 +218,6 @@ struct EditView: View {
         .padding(.horizontal, 10)
         .frame(maxHeight: .infinity)
         .contentShape(.rect)
-        // The help line is the last focus stop (S10 §2.7.3), so a keyboard user can read it.
-        .focusable()
-        .focused($focus, equals: .helpLine)
-        .focusRing(focus == .helpLine, tokens: tokens, cornerRadius: 0)
-        .onKeyPress(keys: [.tab, Self.backTab]) { tab($0, from: .helpLine) }
         .accessibilityElement(children: .combine)
     }
 }
@@ -280,7 +276,7 @@ struct CanvasView: View {
         }
         .focusable()
         .focused(focus, equals: .photo)
-        .focusRing(focus.wrappedValue == .photo, tokens: tokens, cornerRadius: 0)
+        .focusEffectDisabled() // ponytail: no region ring until the accessibility pass
         .onKeyPress(keys: [.tab, EditView.backTab]) { tab($0, .photo) }
         .onKeyPress { model.key($0, focus: .canvas) }
         .accessibilityElement(children: .contain)
@@ -691,7 +687,7 @@ struct FilmstripView: View {
         }
         .focusable()
         .focused(focus, equals: .filmstrip)
-        .focusRing(focus.wrappedValue == .filmstrip, tokens: tokens, cornerRadius: 0)
+        .focusEffectDisabled() // ponytail: no region ring until the accessibility pass
         .onKeyPress(keys: [.tab, EditView.backTab]) { tab($0, .filmstrip) }
         .onKeyPress { model.key($0, focus: .filmstrip) }
     }
