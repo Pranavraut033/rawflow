@@ -1019,6 +1019,10 @@ impl Engine {
     /// the others number at most `MAX_HELD − 1` and their bytes leave room for `est` more.
     /// `keep`'s own decode is not counted: a re-decode replaces it.
     fn make_room(&self, keep: Option<SessionId>, est: u64) {
+        // A decode over the whole budget fails in `hold` (`E_PREVIEW_MEMORY`); drop nothing for it.
+        if est > self.budget.load(Ordering::SeqCst) {
+            return;
+        }
         let room = self.room();
         let gone = evict(&mut lock(&self.held), keep, false, MAX_HELD - 1, est, room);
         self.forget_gpu(&gone);

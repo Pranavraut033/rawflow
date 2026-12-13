@@ -906,7 +906,15 @@ fn s08_library_failure_mid_run_keeps_the_written_photos_in_the_report() {
 #[test]
 fn mem_export_jobs_8_hold_at_most_2_permits() {
     let _g = Guard::new();
+    /// Restores the process-wide gate to this machine's size, also when an assert fails.
+    struct Permits;
+    impl Drop for Permits {
+        fn drop(&mut self) {
+            rawflow_core::mem::set_decode_permits(rawflow_core::mem::limits().background + 1);
+        }
+    }
     rawflow_core::mem::set_decode_permits(3);
+    let _p = Permits;
     let root = tmp("gate");
     let lib = Library::open_in(&root.join("data"), &root.join("cache")).unwrap();
     let (photos, dest) = (root.join("photos"), root.join("dest"));
@@ -941,7 +949,6 @@ fn mem_export_jobs_8_hold_at_most_2_permits() {
     let r = run(&lib, &p, &|_: Progress| {}, &AtomicBool::new(false)).unwrap();
     failpoint::clear();
     let peak = rawflow_core::mem::gate().peak();
-    rawflow_core::mem::set_decode_permits(rawflow_core::mem::limits().background + 1);
     assert_eq!(r.written.len(), 6, "{r:?}");
     assert_eq!(hits.load(Ordering::SeqCst), 6, "every render took a permit");
     assert_eq!(peak, 2, "at most 2 at once, and both used");
