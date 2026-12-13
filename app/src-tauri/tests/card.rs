@@ -34,6 +34,7 @@ fn env(name: &str) -> Env {
         std::env::set_var("RCLONE_CONFIG", root.join("empty.conf"));
         std::env::set_var("RAWFLOW_DATA_DIR", root.join("data"));
         std::env::set_var("RAWFLOW_CACHE_DIR", root.join("cache"));
+        std::env::set_var("RAWFLOW_PHOTO_DIR", root.join("photos"));
         std::env::set_var(
             "RAWFLOW_PRESETS_DIR",
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../presets"),
@@ -42,6 +43,7 @@ fn env(name: &str) -> Env {
     }
     assert!(shoot::data_dir().starts_with(&root));
     assert!(shoot::cache_dir().starts_with(&root));
+    assert!(rawflow_core::trips::default_root().starts_with(&root));
     Env {
         root: root.canonicalize().unwrap(),
         _guard: guard,
@@ -130,6 +132,7 @@ impl Fx {
     fn backup_req(&self, dest: &Path, rejects: bool, videos: bool) -> CardBackupReq {
         CardBackupReq {
             shoot: Some("t".into()),
+            shoots: vec![],
             dest: CardDest::Local(dest.to_path_buf()),
             rejects,
             videos,
@@ -147,6 +150,7 @@ impl Fx {
     fn free_plan(&self) -> CardFreePlan {
         let req = CardFreePlanReq {
             shoot: Some("t".into()),
+            shoots: vec![],
             rejects_without_backup: false,
         };
         card_free_plan(&self.state, &*self.ev, req).unwrap()
@@ -273,6 +277,7 @@ fn s09_a1_card_cull() {
     f.import(&card, Some("t"));
     let req = CardCullReq {
         shoot: Some("t".into()),
+        shoots: vec![],
     };
     let job = card_cull(&f.state, &f.ev, req).unwrap();
     let JobResult::CardCull(rep) = f.rec.done(job) else {
@@ -308,7 +313,10 @@ fn s09_a1_card_cull_sample_raw() {
     std::fs::create_dir_all(dst.parent().unwrap()).unwrap();
     std::fs::copy(raw, &dst).unwrap();
     f.import(&card, Some("t"));
-    let req = CardCullReq { shoot: None };
+    let req = CardCullReq {
+        shoot: None,
+        shoots: vec![],
+    };
     let job = card_cull(&f.state, &f.ev, req).unwrap();
     let JobResult::CardCull(rep) = f.rec.done(job) else {
         panic!("not a cull result")
@@ -463,6 +471,7 @@ fn s09_a1_card_v1_errors_are_e_v1_with_v1s_text() {
         &*f.ev,
         CardFreePlanReq {
             shoot: None,
+            shoots: vec![],
             rejects_without_backup: false,
         },
     )
@@ -479,6 +488,7 @@ fn s09_a1_card_v1_errors_are_e_v1_with_v1s_text() {
         &f.ev,
         CardCullReq {
             shoot: Some("nope".into()),
+            shoots: vec![],
         },
     )
     .unwrap();
@@ -538,7 +548,14 @@ fn s09_a40_a_second_card_job_of_a_running_kind_is_busy() {
         shoot: None,
     };
     busy(card_import(&f.state, &f.ev, import));
-    busy(card_cull(&f.state, &f.ev, CardCullReq { shoot: None }));
+    busy(card_cull(
+        &f.state,
+        &f.ev,
+        CardCullReq {
+            shoot: None,
+            shoots: vec![],
+        },
+    ));
     busy(card_backup_apply(
         &f.state,
         &f.ev,
@@ -670,6 +687,7 @@ fn s09_a1_card_requests_with_a_bad_shoot_or_remote_are_ipc_arg() {
         let s = Some(bad.to_string());
         let backup = CardBackupReq {
             shoot: s.clone(),
+            shoots: vec![],
             dest: dest.clone(),
             rejects: false,
             videos: false,
@@ -679,11 +697,20 @@ fn s09_a1_card_requests_with_a_bad_shoot_or_remote_are_ipc_arg() {
             shoot: s.clone(),
         };
         ipc(card_import(&f.state, &f.ev, import).unwrap_err());
-        ipc(card_cull(&f.state, &f.ev, CardCullReq { shoot: s.clone() }).unwrap_err());
+        ipc(card_cull(
+            &f.state,
+            &f.ev,
+            CardCullReq {
+                shoot: s.clone(),
+                shoots: vec![],
+            },
+        )
+        .unwrap_err());
         ipc(card_backup_plan(&f.state, &*f.ev, backup.clone()).unwrap_err());
         ipc(card_backup_apply(&f.state, &f.ev, backup).unwrap_err());
         let free = CardFreePlanReq {
             shoot: s,
+            shoots: vec![],
             rejects_without_backup: false,
         };
         ipc(card_free_plan(&f.state, &*f.ev, free).unwrap_err());
@@ -691,6 +718,7 @@ fn s09_a1_card_requests_with_a_bad_shoot_or_remote_are_ipc_arg() {
     for bad in ["", "-oops"] {
         let req = CardBackupReq {
             shoot: Some("t".into()),
+            shoots: vec![],
             dest: CardDest::Remote(bad.into()),
             rejects: false,
             videos: false,
@@ -779,6 +807,19 @@ fn s09_a1_card_mirrors_keep_every_key_of_the_core_reports() {
         layout: Some(rawflow_core::card::LayoutReport::default()),
         cancelled: true,
     });
+    keeps::<TripsReport>(&rawflow_core::trips::TripsReport {
+        trips: vec![rawflow_core::trips::TripImport {
+            name: "t".into(),
+            dir: "/p/t".into(),
+            report: shoot::ImportReport {
+                shoot: "t".into(),
+                imported: 2,
+                ..Default::default()
+            },
+            complete: true,
+        }],
+        cancelled: true,
+    });
     keeps::<CullReport>(&cull::SuggestReport {
         measured: 2,
         failed: vec![serde_json::json!({"id": "a", "error": "e"})],
@@ -794,4 +835,618 @@ fn s09_a1_card_mirrors_keep_every_key_of_the_core_reports() {
         }],
         cancelled: true,
     });
+}
+
+// ---------- S13 trips ----------
+
+/// Write `bytes` at `p` with an mtime at noon UTC of `day` (the fake ARWs have no EXIF, so the
+/// capture day is the mtime day).
+fn put_on(p: &Path, bytes: &[u8], day: &str) {
+    put(p, bytes);
+    let secs = rawflow_core::trips::day_number(day).unwrap() * 86_400 + 43_200;
+    std::fs::File::options()
+        .write(true)
+        .open(p)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(secs as u64))
+        .unwrap();
+}
+
+/// Three trips: 09-01..09-03 (3 ARW, one with a JPEG), 09-10 (1 ARW, 1 video), 09-20 (1 ARW).
+fn trips_card(root: &Path) -> PathBuf {
+    let c = root.join("tcard");
+    let d = c.join("DCIM/100MSDCF");
+    put_on(&d.join("DSC00001.ARW"), b"raw-one", "2026-09-01");
+    put_on(&d.join("DSC00001.JPG"), b"jpg-one", "2026-09-01");
+    put_on(&d.join("DSC00002.ARW"), b"raw-two-longer", "2026-09-01");
+    put_on(&d.join("DSC00003.ARW"), b"raw-three-longest", "2026-09-03");
+    put_on(&d.join("DSC00004.ARW"), b"raw-four", "2026-09-10");
+    put_on(
+        &c.join("PRIVATE/M4ROOT/CLIP/C0001.MP4"),
+        b"video-bytes",
+        "2026-09-10",
+    );
+    put_on(&d.join("DSC00005.ARW"), b"raw-five-five", "2026-09-20");
+    c
+}
+
+fn sel(name: &str, start: &str, end: &str) -> rawflow_core::trips::TripSel {
+    rawflow_core::trips::TripSel {
+        name: name.into(),
+        start: start.into(),
+        end: end.into(),
+    }
+}
+
+impl Fx {
+    fn import_trips(
+        &self,
+        card: &Path,
+        sels: Vec<rawflow_core::trips::TripSel>,
+    ) -> TripsImportResult {
+        let req = CardImportTripsReq {
+            src: card.to_path_buf(),
+            root: rawflow_core::trips::default_root(),
+            trips: sels,
+        };
+        let job = card_import_trips(&self.state, &self.ev, req).unwrap();
+        match self.rec.done(job) {
+            JobResult::CardImportTrips(r) => r,
+            other => panic!("not a trips import result: {other:?}"),
+        }
+    }
+
+    /// Two trips "Alps" (09-01..09-03) and "Rome" (09-10) from `trips_card`; the third is skipped.
+    fn two_trips(&self) -> (PathBuf, TripsImportResult) {
+        let card = trips_card(&self.e.root);
+        let r = self.import_trips(
+            &card,
+            vec![
+                sel("Alps", "2026-09-01", "2026-09-03"),
+                sel("Rome", "2026-09-10", "2026-09-10"),
+            ],
+        );
+        (card, r)
+    }
+
+    fn merge_apply(&self, from: &str, into: &str) -> Result<JobDone, JobFailed> {
+        let req = TripMergeReq {
+            from: from.into(),
+            into: into.into(),
+        };
+        let job = library_trip_merge_apply(&self.state, &self.ev, req).unwrap();
+        self.rec.end(job)
+    }
+}
+
+fn names(dir: &Path) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    v.sort();
+    v
+}
+
+#[test]
+fn s13_card_trips_plan_is_read_only() {
+    let f = Fx::new("trips-plan");
+    let card = trips_card(&f.e.root);
+    let p = card_trips_plan(&f.state, &*f.ev, CardTripsPlanReq { src: card.clone() }).unwrap();
+    assert_eq!(p.default_root, rawflow_core::trips::default_root());
+    let got: Vec<_> = p
+        .trips
+        .iter()
+        .map(|t| (t.name.as_str(), t.photos, t.videos, t.already))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("2026-09-01 to 09-03", 3, 0, 0),
+            ("2026-09-10", 1, 1, 0),
+            ("2026-09-20", 1, 0, 0)
+        ]
+    );
+    assert!(!rawflow_core::trips::default_root().exists());
+    assert!(!shoot::data_dir().exists() || names(&shoot::data_dir()).is_empty());
+    assert!(f.rec.events().is_empty());
+    let e = card_trips_plan(
+        &f.state,
+        &*f.ev,
+        CardTripsPlanReq {
+            src: f.e.root.join("nope"),
+        },
+    )
+    .unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_IPC_ARG);
+}
+
+#[test]
+fn s13_card_import_trips_adds_and_scans_each_trip_folder() {
+    let f = Fx::new("trips-import");
+    let (card, r) = f.two_trips();
+    assert!(!r.report.cancelled);
+    let root = rawflow_core::trips::default_root();
+    let want: Vec<_> = r.report.trips.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(want, ["Alps", "Rome"]);
+    assert!(r.report.trips.iter().all(|t| t.complete));
+    assert_eq!(r.report.trips[0].report.imported, 3);
+    assert_eq!(r.report.trips[1].report.imported, 1);
+    assert_eq!(names(&root), ["Alps", "Rome"]);
+    // each trip is a library folder with its photos, still pending
+    let folders = library_folders(&f.state, &*f.ev, ()).unwrap();
+    assert_eq!(folders.len(), 2);
+    for (t, n) in r.trips.iter().zip([3, 1]) {
+        let id = t.folder.unwrap();
+        let fd = folders.iter().find(|x| x.id == id).unwrap();
+        assert_eq!(fd.path, root.join(&t.name).canonicalize().unwrap());
+        let items = f.items(id);
+        assert_eq!(items.len(), n, "{items:?}");
+        assert!(is_pending(&items));
+    }
+    let ev = f.rec.events();
+    assert!(ev
+        .iter()
+        .any(|e| matches!(e, Event::JobProgress(p) if p.kind == JobKind::CardImportTrips)));
+    let ch = ev
+        .iter()
+        .position(|e| matches!(e, Event::LibraryChanged(c) if c.folders))
+        .unwrap();
+    let done = ev
+        .iter()
+        .position(|e| matches!(e, Event::JobDone(_)))
+        .unwrap();
+    assert!(ch < done);
+    // library_trips: both, each with its folder
+    let list = library_trips(&f.state, &*f.ev, ()).unwrap();
+    let got: Vec<_> = list.iter().map(|t| (t.name.as_str(), t.folder)).collect();
+    assert_eq!(
+        got,
+        [("Alps", r.trips[0].folder), ("Rome", r.trips[1].folder)]
+    );
+    // the same again copies nothing; a trip of files already in another trip gets no folder
+    let again = f.import_trips(
+        &card,
+        vec![
+            sel("Alps", "2026-09-01", "2026-09-03"),
+            sel("Other", "2026-09-10", "2026-09-10"),
+        ],
+    );
+    assert_eq!(again.report.trips[0].report.imported, 0);
+    assert_eq!(again.trips[0].folder, r.trips[0].folder);
+    assert_eq!(again.report.trips[1].report.already_imported, 1);
+    assert_eq!(again.trips[1].folder, None);
+    assert!(!root.join("Other").exists());
+    assert_eq!(library_folders(&f.state, &*f.ev, ()).unwrap().len(), 2);
+}
+
+#[test]
+fn s13_card_import_trips_inside_an_added_root_scans_the_root() {
+    let f = Fx::new("trips-nested");
+    let root = rawflow_core::trips::default_root();
+    std::fs::create_dir_all(&root).unwrap();
+    let parent = f.state.library().unwrap().add_folder(&root).unwrap();
+    let (_, r) = f.two_trips();
+    assert_eq!(
+        r.trips.iter().map(|t| t.folder).collect::<Vec<_>>(),
+        [Some(parent), Some(parent)]
+    );
+    assert_eq!(library_folders(&f.state, &*f.ev, ()).unwrap().len(), 1);
+    assert_eq!(f.items(parent).len(), 4);
+    // a trip inside an added folder is not a library folder of its own
+    let list = library_trips(&f.state, &*f.ev, ()).unwrap();
+    assert!(list.iter().all(|t| t.folder.is_none()), "{list:?}");
+}
+
+#[test]
+fn s13_card_import_trips_cancelled_adds_nothing_for_unfinished_trips() {
+    let f = Fx::new("trips-cancel");
+    let card = trips_card(&f.e.root);
+    let req = CardImportTripsReq {
+        src: card,
+        root: rawflow_core::trips::default_root(),
+        trips: vec![
+            sel("Alps", "2026-09-01", "2026-09-03"),
+            sel("Rome", "2026-09-10", "2026-09-10"),
+        ],
+    };
+    let job = card_import_trips(&f.state, &canceller(&f, JobKind::CardImportTrips), req).unwrap();
+    let JobResult::CardImportTrips(r) = f.rec.done(job) else {
+        panic!("not a trips import result")
+    };
+    assert!(r.report.cancelled, "{r:?}");
+    assert!(r.trips.iter().all(|t| t.folder.is_none()), "{r:?}");
+    assert!(library_folders(&f.state, &*f.ev, ()).unwrap().is_empty());
+}
+
+#[test]
+fn s13_card_import_trips_bad_names_are_refused_before_a_job() {
+    let f = Fx::new("trips-bad");
+    let card = trips_card(&f.e.root);
+    for bad in ["", "../x", ".hidden", "a/b"] {
+        let req = CardImportTripsReq {
+            src: card.clone(),
+            root: rawflow_core::trips::default_root(),
+            trips: vec![sel(bad, "2026-09-01", "2026-09-03")],
+        };
+        let e = card_import_trips(&f.state, &f.ev, req).unwrap_err();
+        assert_eq!(e.code, ErrorCode::E_IPC_ARG, "{bad:?}");
+    }
+    assert_eq!(f.state.jobs.running(), 0);
+    // a new trip onto a folder that is there already
+    std::fs::create_dir_all(rawflow_core::trips::default_root().join("Taken")).unwrap();
+    let req = CardImportTripsReq {
+        src: card,
+        root: rawflow_core::trips::default_root(),
+        trips: vec![sel("Taken", "2026-09-01", "2026-09-03")],
+    };
+    let job = card_import_trips(&f.state, &f.ev, req).unwrap();
+    let e = f.rec.failed(job).error;
+    assert_eq!(e.code, ErrorCode::E_TRIP_EXISTS);
+    assert_eq!(e.detail.unwrap()["name"], "Taken");
+}
+
+#[test]
+fn s13_library_trip_rename() {
+    let f = Fx::new("trips-rename");
+    let (_, r) = f.two_trips();
+    let root = rawflow_core::trips::default_root();
+    let t = library_trip_rename(
+        &f.state,
+        &*f.ev,
+        TripRenameReq {
+            from: "Rome".into(),
+            to: "Roma 2026".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(t.name, "Roma 2026");
+    assert!(t.dir.ends_with("Roma 2026"));
+    assert_eq!(names(&root), ["Alps", "Roma 2026"]);
+    let folders = library_folders(&f.state, &*f.ev, ()).unwrap();
+    assert_eq!(folders.len(), 2);
+    assert_eq!(r.trips.len(), 2);
+    assert!(
+        !folders.iter().any(|x| x.path.ends_with("Rome")),
+        "{folders:?}"
+    );
+    let id = t.folder.unwrap();
+    assert_eq!(f.items(id).len(), 1);
+    assert!(f
+        .rec
+        .events()
+        .iter()
+        .any(|e| matches!(e, Event::LibraryChanged(c) if c.folders)));
+    let rename = |from: &str, to: &str| {
+        library_trip_rename(
+            &f.state,
+            &*f.ev,
+            TripRenameReq {
+                from: from.into(),
+                to: to.into(),
+            },
+        )
+        .unwrap_err()
+    };
+    let e = rename("Alps", "Roma 2026");
+    assert_eq!(e.code, ErrorCode::E_TRIP_EXISTS);
+    assert_eq!(e.detail.unwrap()["name"], "Roma 2026");
+    assert_eq!(rename("Nowhere", "X").code, ErrorCode::E_TRIP_UNKNOWN);
+    assert_eq!(rename("Alps", "../x").code, ErrorCode::E_IPC_ARG);
+    assert_eq!(rename("../Alps", "x").code, ErrorCode::E_IPC_ARG);
+    assert_eq!(names(&root), ["Alps", "Roma 2026"]);
+}
+
+#[test]
+fn s13_library_trip_merge_plan_and_apply() {
+    let f = Fx::new("trips-merge");
+    let (_, r) = f.two_trips();
+    let root = rawflow_core::trips::default_root();
+    let req = TripMergeReq {
+        from: "Rome".into(),
+        into: "Alps".into(),
+    };
+    let p = library_trip_merge_plan(&f.state, &*f.ev, req.clone()).unwrap();
+    assert_eq!((p.from.as_str(), p.into.as_str()), ("Rome", "Alps"));
+    assert_eq!(p.photos, 1);
+    assert!(!p.resume);
+    assert_eq!(names(&root), ["Alps", "Rome"], "planning moved nothing");
+    let done = f.merge_apply("Rome", "Alps").unwrap();
+    assert_eq!(done.kind, JobKind::TripMerge);
+    let JobResult::TripMerge(m) = done.result else {
+        panic!("not a merge result")
+    };
+    assert_eq!((m.photos, m.folder), (1, r.trips[0].folder));
+    assert!(m.left_behind.is_empty());
+    assert_eq!(names(&root), ["Alps"]);
+    assert_eq!(f.items(r.trips[0].folder.unwrap()).len(), 4);
+    let folders = library_folders(&f.state, &*f.ev, ()).unwrap();
+    assert_eq!(folders.len(), 1);
+    let list = library_trips(&f.state, &*f.ev, ()).unwrap();
+    assert_eq!(list.len(), 1);
+    // progress 0 of 1, 1 of 1, then library_changed before job_done
+    let ev = f.rec.events();
+    let steps: Vec<_> = ev
+        .iter()
+        .filter_map(|e| match e {
+            Event::JobProgress(p) if p.kind == JobKind::TripMerge => Some((p.done, p.total)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(steps, [(0, 1), (1, 1)]);
+    // errors
+    let plan = |from: &str, into: &str| {
+        library_trip_merge_plan(
+            &f.state,
+            &*f.ev,
+            TripMergeReq {
+                from: from.into(),
+                into: into.into(),
+            },
+        )
+        .unwrap_err()
+        .code
+    };
+    assert_eq!(plan("Rome", "Alps"), ErrorCode::E_TRIP_UNKNOWN);
+    assert_eq!(plan("Alps", "Alps"), ErrorCode::E_IPC_ARG);
+    let e = f.merge_apply("Rome", "Alps").unwrap_err();
+    assert_eq!(e.error.code, ErrorCode::E_TRIP_UNKNOWN);
+}
+
+/// Two trips with a file name in common: the plan and the apply refuse, nothing moves.
+#[test]
+fn s13_library_trip_merge_refuses_shared_names() {
+    let f = Fx::new("trips-collision");
+    let (_, r) = f.two_trips();
+    let root = rawflow_core::trips::default_root();
+    // a second card whose DSC00001.ARW (other bytes) is shot on 2026-10-05
+    let c2 = f.e.root.join("tcard2");
+    put_on(
+        &c2.join("DCIM/100MSDCF/DSC00001.ARW"),
+        b"raw-one-other-card",
+        "2026-10-05",
+    );
+    f.import_trips(&c2, vec![sel("Venice", "2026-10-05", "2026-10-05")]);
+    let req = TripMergeReq {
+        from: "Venice".into(),
+        into: "Alps".into(),
+    };
+    let e = library_trip_merge_plan(&f.state, &*f.ev, req).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_TRIP_COLLISION);
+    let shared = e.detail.unwrap()["names"].clone();
+    assert!(shared.to_string().contains("DSC00001.ARW"), "{shared}");
+    let e = f.merge_apply("Venice", "Alps").unwrap_err();
+    assert_eq!(e.error.code, ErrorCode::E_TRIP_COLLISION);
+    assert_eq!(names(&root), ["Alps", "Rome", "Venice"]);
+    assert_eq!(f.items(r.trips[0].folder.unwrap()).len(), 3);
+}
+
+/// S13 §3.6: no trip rename or merge while a card job or a scan of the trip's folder runs, and no card
+/// job or scan of those folders while a merge runs.
+#[test]
+fn s13_trip_rename_and_merge_wait_for_card_jobs_and_scans() {
+    let f = Fx::new("trips-busy");
+    let (_, r) = f.two_trips();
+    let alps = r.trips[0].folder.unwrap();
+    let busy = |code: ErrorCode| assert_eq!(code, ErrorCode::E_JOB_BUSY);
+    let rename = || {
+        library_trip_rename(
+            &f.state,
+            &*f.ev,
+            TripRenameReq {
+                from: "Alps".into(),
+                to: "Alpen".into(),
+            },
+        )
+    };
+    let merge = || {
+        library_trip_merge_apply(
+            &f.state,
+            &f.ev,
+            TripMergeReq {
+                from: "Rome".into(),
+                into: "Alps".into(),
+            },
+        )
+    };
+    let hold = |kind: JobKind, folder: Option<i64>| {
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let job = spawn(&f.state, &f.ev, kind, folder, move |_| {
+            wait.recv().unwrap();
+            Ok((JobResult::EnsureHashed("x".into()), None))
+        })
+        .unwrap();
+        (job, go)
+    };
+    // each card job, then a scan of the trip's folder
+    for (kind, folder) in [
+        (JobKind::CardImport, None),
+        (JobKind::CardImportTrips, None),
+        (JobKind::CardCull, None),
+        (JobKind::CardBackup, None),
+        (JobKind::CardFree, None),
+        (JobKind::Scan, Some(alps)),
+    ] {
+        let (job, go) = hold(kind, folder);
+        busy(rename().unwrap_err().code);
+        busy(merge().unwrap_err().code);
+        go.send(()).unwrap();
+        f.rec.done(job);
+    }
+    // a scan of another folder does not stop a rename of this trip
+    let other = f.e.root.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    let other = f.state.library().unwrap().add_folder(&other).unwrap();
+    let (job, go) = hold(JobKind::Scan, Some(other));
+    let t = rename().unwrap();
+    go.send(()).unwrap();
+    f.rec.done(job);
+    assert_eq!(t.name, "Alpen");
+    // while a merge holds the table: card jobs and scans of its folders are busy
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    let folders = [t.folder.unwrap()];
+    let job = spawn_trip(&f.state, &f.ev, JobKind::TripMerge, &folders, move |_| {
+        wait.recv().unwrap();
+        Ok((JobResult::EnsureHashed("x".into()), None))
+    })
+    .unwrap();
+    busy(
+        card_cull(
+            &f.state,
+            &f.ev,
+            CardCullReq {
+                shoot: None,
+                shoots: vec![],
+            },
+        )
+        .unwrap_err()
+        .code,
+    );
+    let scan = |folder| {
+        library_scan(
+            &f.state,
+            &f.ev,
+            ScanReq {
+                folder,
+                show_paired_jpegs: false,
+            },
+        )
+    };
+    busy(scan(folders[0]).unwrap_err().code);
+    busy(
+        library_trip_rename(
+            &f.state,
+            &*f.ev,
+            TripRenameReq {
+                from: "Rome".into(),
+                to: "Roma".into(),
+            },
+        )
+        .unwrap_err()
+        .code,
+    );
+    let s = scan(other).unwrap();
+    f.rec.done(s);
+    assert!(
+        !job_cancel(&f.state, &*f.ev, JobCancelReq { job }).unwrap(),
+        "a merge is not cancellable"
+    );
+    go.send(()).unwrap();
+    f.rec.done(job);
+    // free again
+    let s = scan(folders[0]).unwrap();
+    f.rec.done(s);
+    assert_eq!(f.state.jobs.running(), 0);
+}
+
+/// S13 §3.5: `shoots` runs cull, back up and free card over several trips; empty keeps `shoot`.
+#[test]
+fn s13_card_steps_over_two_trips() {
+    let f = Fx::new("trips-steps");
+    let (card, _) = f.two_trips();
+    let both = vec!["Alps".to_string(), "Rome".to_string()];
+    // cull: every photo of both (fake ARWs: all failure rows)
+    let job = card_cull(
+        &f.state,
+        &f.ev,
+        CardCullReq {
+            shoot: None,
+            shoots: both.clone(),
+        },
+    )
+    .unwrap();
+    let JobResult::CardCull(c) = f.rec.done(job) else {
+        panic!("not a cull result")
+    };
+    assert_eq!(c.failed.len(), 4, "{c:?}");
+    // empty `shoots`, no `shoot`: the newest shoot only
+    let job = card_cull(
+        &f.state,
+        &f.ev,
+        CardCullReq {
+            shoot: Some("Rome".into()),
+            shoots: vec![],
+        },
+    )
+    .unwrap();
+    let JobResult::CardCull(c) = f.rec.done(job) else {
+        panic!("not a cull result")
+    };
+    assert_eq!(c.failed.len(), 1, "{c:?}");
+    // back up both to a local folder: <dest>/<trip>/…
+    let dest = f.e.root.join("dest");
+    let req = CardBackupReq {
+        shoot: None,
+        shoots: both.clone(),
+        dest: CardDest::Local(dest.clone()),
+        rejects: false,
+        videos: false,
+    };
+    let p = card_backup_plan(&f.state, &*f.ev, req.clone()).unwrap();
+    assert_eq!(p.selected, 5, "{p:?}"); // 4 ARW + 1 JPEG
+    assert!(p.dest.contains(", "), "{}", p.dest);
+    let b = f.backup(req);
+    assert!(b.failed.is_empty(), "{:?}", b.failed);
+    assert_eq!(b.verified, 5);
+    assert!(dest.join("Alps/DSC00001.ARW").exists());
+    assert!(dest.join("Rome/DSC00004.ARW").exists());
+    // free card: one plan over both, its id lists both plans
+    let fp = card_free_plan(
+        &f.state,
+        &*f.ev,
+        CardFreePlanReq {
+            shoot: None,
+            shoots: both.clone(),
+            rejects_without_backup: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(fp.plan_id.split('+').count(), 2, "{}", fp.plan_id);
+    assert_eq!(fp.shoot, "Alps, Rome");
+    assert_eq!(fp.files.len(), 5);
+    let res = f.free_apply(&fp.plan_id);
+    assert!(
+        res.refused.is_empty() && res.errors.is_empty() && !res.cancelled,
+        "{res:?}"
+    );
+    assert_eq!(res.deleted.len(), 5);
+    assert!(card.join("PRIVATE/M4ROOT/CLIP/C0001.MP4").exists());
+    assert!(
+        card.join("DCIM/100MSDCF/DSC00005.ARW").exists(),
+        "the skipped trip stays"
+    );
+    // a bad or unknown trip in `shoots`
+    let cull = |shoots: Vec<String>| {
+        card_cull(
+            &f.state,
+            &f.ev,
+            CardCullReq {
+                shoot: None,
+                shoots,
+            },
+        )
+    };
+    assert_eq!(
+        cull(vec!["../x".into()]).unwrap_err().code,
+        ErrorCode::E_IPC_ARG
+    );
+    let job = cull(vec!["Nowhere".into()]).unwrap();
+    assert_eq!(f.rec.failed(job).error.code, ErrorCode::E_TRIP_UNKNOWN);
+}
+
+/// `shoots` may be left out of the JSON (`#[serde(default)]`).
+#[test]
+fn s13_shoots_defaults_to_empty() {
+    let r: CardCullReq = serde_json::from_value(serde_json::json!({"shoot": null})).unwrap();
+    assert!(r.shoots.is_empty());
+    let r: CardFreePlanReq =
+        serde_json::from_value(serde_json::json!({"shoot": "t", "rejects_without_backup": false}))
+            .unwrap();
+    assert!(r.shoots.is_empty());
+    let r: CardBackupReq = serde_json::from_value(serde_json::json!({
+        "shoot": null, "shoots": ["a", "b"], "dest": {"kind": "local", "value": "/d"},
+        "rejects": false, "videos": false
+    }))
+    .unwrap();
+    assert_eq!(r.shoots, ["a", "b"]);
 }

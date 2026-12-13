@@ -5,7 +5,6 @@ import { App } from "../App";
 import type { BackupPlan } from "../bindings/BackupPlan";
 import type { BackupReport } from "../bindings/BackupReport";
 import type { CardFreePlan } from "../bindings/CardFreePlan";
-import type { CardImportResult } from "../bindings/CardImportResult";
 import type { Commands } from "../bindings/commands";
 import type { CullReport } from "../bindings/CullReport";
 import type { FreeResult } from "../bindings/FreeResult";
@@ -14,6 +13,9 @@ import type { IpcError } from "../bindings/IpcError";
 import type { Item } from "../bindings/Item";
 import type { JobKind } from "../bindings/JobKind";
 import type { JobResult } from "../bindings/JobResult";
+import type { PlannedTrip } from "../bindings/PlannedTrip";
+import type { TripPlan } from "../bindings/TripPlan";
+import type { TripsImportResult } from "../bindings/TripsImportResult";
 import { ApiContext, type Api } from "../ipc/client";
 import { createCommandsMock, createEventsMock } from "../ipc/mock";
 
@@ -34,10 +36,11 @@ const photo = (name: string, hash: string): Item => ({
 const PHOTOS = [photo("a.arw", "h1"), photo("b.arw", "h2"), photo("c.arw", "h3"), photo("d.arw", "h4")];
 
 // Built, not quoted: the lint check keeps command names out of strings, and these kinds are command names too.
-const kind = (step: "import" | "cull" | "backup" | "free") => `card_${step}` as JobKind;
+// Import runs the trip-wise job (S13 §3.6).
+const kind = (step: "import" | "cull" | "backup" | "free") => `card_${step}${step === "import" ? "_trips" : ""}` as JobKind;
 const E_V1: IpcError = { code: "E_V1", message: "The card folder was removed while copying.", detail: null };
 
-function setup(answers: Partial<Commands> = {}) {
+function setup(answers: Partial<Commands> = {}, pickFolder: Api["pickFolder"] = async () => "/card") {
   const events = createEventsMock();
   const mock = createCommandsMock({
     libraryMigrateV1: async () => {
@@ -53,7 +56,7 @@ function setup(answers: Partial<Commands> = {}) {
     librarySetFlag: async () => null,
     ...answers,
   });
-  const api: Api = { commands: mock.commands, events, pickFolder: async () => "/card", assetUrl: (p) => p };
+  const api: Api = { commands: mock.commands, events, pickFolder, assetUrl: (p) => p };
   render(
     <ApiContext.Provider value={api}>
       <App />
@@ -92,58 +95,309 @@ const report = (over: Partial<ImportReport> = {}): ImportReport => ({
   cancelled: false,
   ...over,
 });
-const imported = (over: Partial<ImportReport> = {}, folder: number | null = 7): CardImportResult => ({ report: report(over), shoot: "2026-12-09 Lisbon", folder });
-
-it("S10 Card: ⇧⌘I opens it from Library and Esc goes back", async () => {
-  setup();
-  await openCard();
-  expect(screen.getByText("Shoot: newest shoot")).toBeInTheDocument();
-  expect(step(1, "Import")).toHaveAttribute("aria-current", "step");
-  press({ key: "Escape" });
-  expect(await screen.findByRole("option", { name: "a.arw" })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Import from card…" }));
-  expect(await screen.findByRole("heading", { name: "Card" })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Back" }));
-  expect(await screen.findByRole("option", { name: "a.arw" })).toBeInTheDocument();
+const trip = (name: string, start: string, end: string, photos: number, over: Partial<PlannedTrip> = {}): PlannedTrip => ({
+  name,
+  start,
+  end,
+  photos,
+  videos: 0,
+  bytes: photos * 25e6,
+  already: 0,
+  joins: null,
+  ...over,
 });
+/** Three trips: the first joins a trip already in the library, the last is already imported in full. */
+const PLAN: TripPlan = {
+  src: "/card",
+  already: 0,
+  default_root: "/Users/me/Pictures/rawflow",
+  trips: [
+    trip("2026-11-28 to 11-30", "2026-11-28", "2026-11-30", 120, { joins: "2026-11-28 to 11-30" }),
+    trip("2026-12-05", "2026-12-05", "2026-12-05", 212, { videos: 3 }),
+    trip("2026-12-09 to 12-11", "2026-12-09", "2026-12-11", 40, { already: 40 }),
+  ],
+};
+/** The import's result: one entry per trip sent, each with its library folder (7, 8, …). */
+const imported = (names: string[], over: Partial<ImportReport> = {}, complete = true): TripsImportResult => ({
+  report: {
+    trips: names.map((name) => ({ name, dir: `/Users/me/Pictures/rawflow/${name}`, report: report({ shoot: name, ...over }), complete })),
+    cancelled: over.cancelled ?? false,
+  },
+  trips: names.map((name, i) => ({ name, folder: 7 + i })),
+});
+const importing = (answers: Partial<Commands> = {}, pickFolder?: Api["pickFolder"]) =>
+  setup({ cardTripsPlan: async () => PLAN, libraryTrips: async () => [], cardImportTrips: async () => 11, ...answers }, pickFolder);
+const row = (when: string) => ({
+  include: () => screen.getByRole("checkbox", { name: `Import the trip of ${when}` }),
+  name: () => screen.getByRole("textbox", { name: `Name of the trip of ${when}` }),
+  merge: () => screen.getByRole("button", { name: `Merge with next (${when})` }),
+});
+const sel = (name: string, start: string, end: string) => ({ name, start, end });
 
-it("Import: empty, running with Cancel, done with counts and conflicts, Open in Library", async () => {
-  const t = setup({ cardImport: async () => 11 });
+async function readCard(t: ReturnType<typeof setup>) {
+  await openCard();
+  fireEvent.click(screen.getByRole("button", { name: "Choose card folder…" }));
+  await screen.findByRole("heading", { name: /^This card holds/ });
+  expect(t.named("cardTripsPlan")[0]?.args).toEqual([{ src: "/card" }]);
+}
+
+it("S13-A7 Import: the plan lists the card's trips with name, tag and count; Import N trips sends the ticked ones", async () => {
+  const t = importing();
   await openCard();
   expect(screen.getByText(/Insert the card, then choose its folder/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Choose card folder…" }));
-  await waitFor(() => expect(t.named("cardImport")).toHaveLength(1));
-  expect(t.named("cardImport")[0]?.args).toEqual([{ src: "/card", shoot: null }]);
-  t.progress("import", 11, 84, 212);
-  expect(await screen.findByText("Copying from /card… 84 of 212")).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "This card holds 3 trips" })).toBeInTheDocument();
+  expect(t.named("cardTripsPlan")[0]?.args).toEqual([{ src: "/card" }]);
+  expect(t.named("cardImportTrips")).toHaveLength(0); // the plan writes nothing
+  const rows = within(screen.getByRole("list", { name: "Trips on the card" })).getAllByRole("listitem");
+  expect(rows).toHaveLength(3);
+  expect(rows[0]).toHaveTextContent("adds to existing trip");
+  expect(rows[0]).toHaveTextContent("120 photos");
+  expect(rows[1]).toHaveTextContent("new trip");
+  expect(rows[1]).toHaveTextContent("212 photos, 3 videos");
+  expect(rows[2]).toHaveTextContent("already imported");
+  expect(row("2026-12-05").name()).toHaveValue("2026-12-05");
+  expect(row("2026-12-09 to 2026-12-11").merge()).toBeDisabled(); // the last row has no next
+  expect(screen.getByText("/Users/me/Pictures/rawflow")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Import 3 trips" })).toBeEnabled();
+
+  fireEvent.change(row("2026-12-05").name(), { target: { value: "  Lisbon " } });
+  expect(rows[1]).toHaveTextContent("new trip");
+  fireEvent.change(row("2026-11-28 to 2026-11-30").name(), { target: { value: "Porto" } });
+  expect(rows[0]).toHaveTextContent("new trip"); // a new name no longer joins the existing trip
+  fireEvent.change(row("2026-11-28 to 2026-11-30").name(), { target: { value: "2026-11-28 to 11-30" } });
+  fireEvent.click(row("2026-12-09 to 2026-12-11").include());
+  fireEvent.click(screen.getByRole("button", { name: "Change…" })); // the folder picker answers /card here
+  expect(await screen.findByText("/card")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Import 2 trips" }));
+  await waitFor(() => expect(t.named("cardImportTrips")).toHaveLength(1));
+  expect(t.named("cardImportTrips")[0]?.args).toEqual([
+    {
+      src: "/card",
+      root: "/card",
+      trips: [sel("2026-11-28 to 11-30", "2026-11-28", "2026-11-30"), sel("Lisbon", "2026-12-05", "2026-12-05")],
+    },
+  ]);
+  t.progress("import", 11, 84, 332);
+  expect(await screen.findByText("Copying from /card… 84 of 332")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   await waitFor(() => expect(t.named("jobCancel")).toHaveLength(1));
   expect(t.named("jobCancel")[0]?.args).toEqual([{ job: 11 }]);
-  t.finish("import", 11, imported({ conflicts: ["DSC01001.ARW", "DSC01002.ARW"] }));
-  expect(await screen.findByText(/✓ Imported 212 photos \(5\.1 GB\), 40 already imported, 12 RAW \+ JPEG pairs\./)).toBeInTheDocument();
-  expect(screen.getByText(/DSC01001\.ARW, DSC01002\.ARW/)).toBeInTheDocument();
-  expect(screen.getByText("Shoot: 2026-12-09 Lisbon")).toBeInTheDocument();
+  t.finish("import", 11, imported(["2026-11-28 to 11-30", "Lisbon"], { conflicts: ["DSC01001.ARW", "DSC01002.ARW"] }));
+  expect(await screen.findByText("✓ Imported 2 trips.")).toBeInTheDocument();
+  const done = within(screen.getByRole("list", { name: "Imported trips" })).getAllByRole("listitem");
+  expect(done[1]).toHaveTextContent(/Lisbon: ✓ Imported 212 photos \(5\.1 GB\), 40 already imported, 12 RAW \+ JPEG pairs\./);
+  expect(done[1]).toHaveTextContent(/DSC01001\.ARW, DSC01002\.ARW/);
+  expect(screen.getByText("Trips: 2026-11-28 to 11-30, Lisbon")).toBeInTheDocument();
   expect(step(1, "Import")).toHaveAccessibleName(/, finished$/);
-  fireEvent.click(screen.getByRole("button", { name: "Open in Library" }));
-  await waitFor(() => expect((t.named("libraryQuery").at(-1)?.args[0] as { folder: number }).folder).toBe(7));
+  fireEvent.click(screen.getByRole("button", { name: "Open Lisbon in Library" }));
+  await waitFor(() => expect((t.named("libraryQuery").at(-1)?.args[0] as { folder: number }).folder).toBe(8));
   expect(await screen.findByRole("option", { name: "a.arw" })).toBeInTheDocument();
 });
 
-it("Import: cancelled says importing again copies only the rest; an error shows E_V1 text and Try again", async () => {
-  const t = setup({ cardImport: async () => 11 });
+it("S13-A7 Import: Merge with next joins a row and the next under the first one's name, with the counts summed", async () => {
+  const t = importing();
+  await readCard(t);
+  fireEvent.click(row("2026-11-28 to 2026-11-30").merge());
+  expect(screen.getByRole("heading", { name: "This card holds 2 trips" })).toBeInTheDocument();
+  const merged = row("2026-11-28 to 2026-12-05");
+  expect(merged.name()).toHaveValue("2026-11-28 to 11-30");
+  const rows = within(screen.getByRole("list", { name: "Trips on the card" })).getAllByRole("listitem");
+  expect(rows[0]).toHaveTextContent("332 photos, 3 videos");
+  expect(rows[0]).toHaveTextContent("adds to existing trip");
+  merged.name().focus();
+  fireEvent.change(merged.name(), { target: { value: "Portugal" } });
+  expect(merged.name()).toHaveFocus(); // typing keeps the field
+  fireEvent.click(screen.getByRole("button", { name: "Import 2 trips" }));
+  await waitFor(() => expect(t.named("cardImportTrips")).toHaveLength(1));
+  expect((t.named("cardImportTrips")[0]?.args[0] as { trips: unknown }).trips).toEqual([
+    sel("Portugal", "2026-11-28", "2026-12-05"),
+    sel("2026-12-09 to 12-11", "2026-12-09", "2026-12-11"),
+  ]);
+});
+
+it("S13-A7 Import: an empty or repeated name, or nothing ticked, blocks Import with the reason", async () => {
+  const t = importing();
+  await readCard(t);
+  fireEvent.change(row("2026-12-05").name(), { target: { value: "   " } });
+  expect(screen.getByRole("button", { name: "Import 3 trips" })).toBeDisabled();
+  expect(await alertWith("Every trip to import needs a name.")).toBeInTheDocument();
+  fireEvent.change(row("2026-12-05").name(), { target: { value: "2026-11-28 to 11-30 " } });
+  expect(await alertWith('Two trips to import are named "2026-11-28 to 11-30". Give one another name, or merge them.')).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Import 3 trips" })).toBeDisabled();
+  fireEvent.click(row("2026-12-05").include()); // an unticked row's name does not count
+  expect(screen.getByRole("button", { name: "Import 2 trips" })).toBeEnabled();
+  fireEvent.click(row("2026-11-28 to 2026-11-30").include());
+  fireEvent.click(row("2026-12-09 to 2026-12-11").include());
+  expect(screen.getByRole("button", { name: "Import 0 trips" })).toBeDisabled();
+  expect(screen.getByText("Tick at least one trip to import.")).toBeInTheDocument();
+  expect(t.named("cardImportTrips")).toHaveLength(0);
+});
+
+it("S13-A7 Import: a trip with nothing left to copy made no shoot, so the later steps leave it out", async () => {
+  const t = importing({ cardCull: async () => 21 });
+  await readCard(t);
+  fireEvent.click(screen.getByRole("button", { name: "Import 3 trips" }));
+  await waitFor(() => expect(t.named("cardImportTrips")).toHaveLength(1));
+  const res = imported(["2026-11-28 to 11-30", "2026-12-05", "2026-12-09 to 12-11"]);
+  res.trips[2] = { name: "2026-12-09 to 12-11", folder: null }; // every file was already in another trip
+  t.finish("import", 11, res);
+  expect(await screen.findByText("Trips: 2026-11-28 to 11-30, 2026-12-05")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Open 2026-12-09 to 12-11 in Library" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Next: Cull →" }));
+  fireEvent.click(screen.getByRole("button", { name: "Suggest rejects" }));
+  await waitFor(() => expect(t.named("cardCull")).toHaveLength(1));
+  expect(t.named("cardCull")[0]?.args).toEqual([{ shoot: null, shoots: ["2026-11-28 to 11-30", "2026-12-05"] }]);
+});
+
+it("S13-A7 Import: an import where no trip made a shoot keeps the card's trips and says nothing new came", async () => {
+  let job = 10;
+  const t = importing({ cardImportTrips: async () => ++job, cardCull: async () => 21 });
+  await readCard(t);
+  fireEvent.click(screen.getByRole("button", { name: "Import 3 trips" }));
+  await waitFor(() => expect(t.named("cardImportTrips")).toHaveLength(1));
+  t.finish("import", 11, imported(["2026-11-28 to 11-30", "2026-12-05"]));
+  expect(await screen.findByText("Trips: 2026-11-28 to 11-30, 2026-12-05")).toBeInTheDocument();
+  // The same card again: every file is in already, so no trip has a folder.
+  press({ key: "o", metaKey: true });
+  fireEvent.click(await screen.findByRole("button", { name: "Import 3 trips" }));
+  await waitFor(() => expect(t.named("cardImportTrips")).toHaveLength(2));
+  const res = imported(["2026-11-28 to 11-30", "2026-12-05", "2026-12-09 to 12-11"]);
+  res.trips = res.trips.map((tr) => ({ ...tr, folder: null }));
+  t.finish("import", 12, res);
+  expect(await screen.findByText("Nothing new to import from this card.")).toHaveAttribute("role", "status");
+  expect(screen.getByText("Trips: 2026-11-28 to 11-30, 2026-12-05")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Next: Cull →" })).toBeNull();
+  fireEvent.click(step(2, "Cull"));
+  fireEvent.click(screen.getByRole("button", { name: "Suggest rejects" }));
+  await waitFor(() => expect(t.named("cardCull")).toHaveLength(1));
+  expect(t.named("cardCull")[0]?.args).toEqual([{ shoot: null, shoots: ["2026-11-28 to 11-30", "2026-12-05"] }]);
+});
+
+it("S13-A7 Import: of two folders chosen in a row the later one's plan is shown, and Add folder waits while a plan is read", async () => {
+  const picks: Array<(path: string) => void> = [];
+  const plans = new Map<string, (p: TripPlan) => void>();
+  const t = importing(
+    { cardTripsPlan: ({ src }) => new Promise<TripPlan>((resolve) => plans.set(src, resolve)) },
+    () => new Promise<string | null>((resolve) => picks.push(resolve)),
+  );
+  await openCard();
+  press({ key: "o", metaKey: true });
+  press({ key: "o", metaKey: true }); // a second folder chosen before the first plan came back
+  expect(picks).toHaveLength(2);
+  await act(async () => picks[0]?.("/a"));
+  expect(await screen.findByText("Reading the card…")).toBeInTheDocument();
+  press({ key: "o", metaKey: true }); // inactive while the plan is read
+  expect(picks).toHaveLength(2);
+  await act(async () => picks[1]?.("/b"));
+  await waitFor(() => expect(plans.size).toBe(2));
+  await act(async () => plans.get("/b")?.({ ...PLAN, src: "/b", trips: PLAN.trips.slice(0, 1) }));
+  expect(await screen.findByRole("heading", { name: "This card holds 1 trip" })).toBeInTheDocument();
+  await act(async () => plans.get("/a")?.(PLAN)); // the older read answers last: dropped
+  expect(screen.getByRole("heading", { name: "This card holds 1 trip" })).toBeInTheDocument();
+  expect(t.named("cardTripsPlan").map((c) => c.args[0])).toEqual([{ src: "/a" }, { src: "/b" }]);
+});
+
+it("S13-A7 a trip of this card renamed in the Library rail goes on under its new name in the header and in Cull", async () => {
+  const t = importing({
+    libraryFolders: async () => [
+      { id: 7, path: "/r/2026-11-28 to 11-30", offline: false, photos: 120, pending: 0 },
+      { id: 8, path: "/r/2026-12-05", offline: false, photos: 212, pending: 0 },
+    ],
+    libraryTrips: async () => [
+      { name: "2026-11-28 to 11-30", dir: "/r/2026-11-28 to 11-30", folder: 7 },
+      { name: "2026-12-05", dir: "/r/2026-12-05", folder: 8 },
+    ],
+    libraryTripRename: async ({ to }) => ({ name: to, dir: `/r/${to}`, folder: 9 }),
+    cardCull: async () => 21,
+  });
+  await readCard(t);
+  fireEvent.click(row("2026-12-09 to 2026-12-11").include());
+  fireEvent.click(screen.getByRole("button", { name: "Import 2 trips" }));
+  await waitFor(() => expect(t.named("cardImportTrips")).toHaveLength(1));
+  t.finish("import", 11, imported(["2026-11-28 to 11-30", "2026-12-05"]));
+  expect(await screen.findByText("Trips: 2026-11-28 to 11-30, 2026-12-05")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Back" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Trip actions for 2026-12-05" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Rename…" }));
+  const field = screen.getByRole("textbox", { name: "New name for 2026-12-05" });
+  fireEvent.change(field, { target: { value: "Lisbon" } });
+  fireEvent.keyDown(field, { key: "Enter" });
+  await waitFor(() => expect(t.named("libraryTripRename")).toHaveLength(1));
+  await waitFor(() => expect(screen.queryByRole("textbox", { name: "New name for 2026-12-05" })).toBeNull());
+  press({ key: "I", metaKey: true, shiftKey: true });
+  expect(await screen.findByText("Trips: 2026-11-28 to 11-30, Lisbon")).toBeInTheDocument();
+  fireEvent.click(step(2, "Cull"));
+  fireEvent.click(screen.getByRole("button", { name: "Suggest rejects" }));
+  await waitFor(() => expect(t.named("cardCull")).toHaveLength(1));
+  expect(t.named("cardCull")[0]?.args).toEqual([{ shoot: null, shoots: ["2026-11-28 to 11-30", "Lisbon"] }]);
+});
+
+it("S13-A7 Import: a refused import (a taken name) can go back to the trips as typed", async () => {
+  const t = importing();
+  await readCard(t);
+  fireEvent.change(row("2026-12-05").name(), { target: { value: "Lisbon" } });
+  fireEvent.click(screen.getByRole("button", { name: "Import 3 trips" }));
+  await waitFor(() => expect(t.named("cardImportTrips")).toHaveLength(1));
+  t.fail("import", 11);
+  expect(await alertWith(E_V1.message)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Back to the trips" }));
+  expect(row("2026-12-05").name()).toHaveValue("Lisbon");
+  expect(t.named("cardTripsPlan")).toHaveLength(1); // not read again
+});
+
+it("Import: a plan error offers Try again; cancelled says importing again copies only the rest; an error shows E_V1 text and Try again", async () => {
+  let planFails = true;
+  const t = importing({
+    cardTripsPlan: async () => {
+      if (planFails) throw E_V1;
+      return PLAN;
+    },
+  });
   await openCard();
   fireEvent.click(screen.getByRole("button", { name: "Choose card folder…" }));
-  await waitFor(() => expect(t.named("cardImport")).toHaveLength(1));
-  t.finish("import", 11, imported({ cancelled: true }, null));
+  expect(await alertWith(E_V1.message)).toBeInTheDocument();
+  planFails = false;
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Import 3 trips" }));
+  await waitFor(() => expect(t.named("cardImportTrips")).toHaveLength(1));
+  t.finish("import", 11, imported(["2026-11-28 to 11-30"], { cancelled: true }, false));
   expect(await screen.findByText("Stopped; importing again copies only the rest.")).toBeInTheDocument();
+  expect(screen.getByText(/stopped after 212 photos; importing again copies the rest\./)).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Next: Cull →" })).toBeNull();
+  expect(step(1, "Import")).not.toHaveAccessibleName(/, finished$/);
+  expect(screen.getByText("Trips: newest trip")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Import again" }));
-  await waitFor(() => expect(t.named("cardImport")).toHaveLength(2));
+  await waitFor(() => expect(t.named("cardImportTrips")).toHaveLength(2));
+  expect(t.named("cardImportTrips")[1]?.args).toEqual(t.named("cardImportTrips")[0]?.args);
   t.fail("import", 11);
   expect(await alertWith(E_V1.message)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Choose another folder…" })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-  await waitFor(() => expect(t.named("cardImport")).toHaveLength(3));
+  await waitFor(() => expect(t.named("cardImportTrips")).toHaveLength(3));
+});
+
+it("S13-A7 after a trip-wise import the header names the trips and Cull, Back up and Free card send them as shoots", async () => {
+  const t = importing({ cardCull: async () => 21, cardBackupPlan: async () => backupPlan(), cardFreePlan: async () => freePlan({}, "p-a+p-b") });
+  await readCard(t);
+  fireEvent.change(row("2026-12-05").name(), { target: { value: "Lisbon" } });
+  fireEvent.click(row("2026-12-09 to 2026-12-11").include());
+  fireEvent.click(screen.getByRole("button", { name: "Import 2 trips" }));
+  await waitFor(() => expect(t.named("cardImportTrips")).toHaveLength(1));
+  t.finish("import", 11, imported(["2026-11-28 to 11-30", "Lisbon"]));
+  expect(await screen.findByText("Trips: 2026-11-28 to 11-30, Lisbon")).toBeInTheDocument();
+  const shoots = ["2026-11-28 to 11-30", "Lisbon"];
+  fireEvent.click(screen.getByRole("button", { name: "Next: Cull →" }));
+  fireEvent.click(screen.getByRole("button", { name: "Suggest rejects" }));
+  await waitFor(() => expect(t.named("cardCull")).toHaveLength(1));
+  expect(t.named("cardCull")[0]?.args).toEqual([{ shoot: null, shoots }]);
+  fireEvent.click(step(3, "Back up"));
+  fireEvent.click(screen.getByRole("button", { name: "Choose…" }));
+  await waitFor(() => expect(t.named("cardBackupPlan")).toHaveLength(1));
+  expect(t.named("cardBackupPlan")[0]?.args).toEqual([{ shoot: null, shoots, dest: { kind: "local", value: "/card" }, rejects: false, videos: false }]);
+  fireEvent.click(step(4, "Free card"));
+  await waitFor(() => expect(t.named("cardFreePlan")).toHaveLength(1));
+  expect(t.named("cardFreePlan")[0]?.args).toEqual([{ shoot: null, shoots, rejects_without_backup: false }]);
 });
 
 const tag = (id: string, hash: string, t: string, reason = "") => ({ id, blake3: hash, path: `/cache/${id}.ARW`, suggestion: { tag: t, reason } });
@@ -164,7 +418,7 @@ async function startCull(t: ReturnType<typeof setup>) {
   fireEvent.click(step(2, "Cull"));
   fireEvent.click(screen.getByRole("button", { name: "Suggest rejects" }));
   await waitFor(() => expect(t.named("cardCull")).toHaveLength(1));
-  expect(t.named("cardCull")[0]?.args).toEqual([{ shoot: null }]);
+  expect(t.named("cardCull")[0]?.args).toEqual([{ shoot: null, shoots: [] }]);
 }
 
 it("Cull: running with Cancel; Space unticks; Confirm rejects the ticked ones and fills the Suggested rejects list", async () => {
@@ -285,7 +539,7 @@ async function openBackup(t: ReturnType<typeof setup>) {
 it("Back up: the plan follows the choice; running with Cancel; failures with Retry failed; E_V1 with Try again", async () => {
   const t = setup({ cardBackupPlan: async () => backupPlan(), cardBackupApply: async () => 31 });
   await openBackup(t);
-  expect(t.named("cardBackupPlan")[0]?.args).toEqual([{ shoot: null, dest: { kind: "local", value: "/card" }, rejects: false, videos: false }]);
+  expect(t.named("cardBackupPlan")[0]?.args).toEqual([{ shoot: null, shoots: [], dest: { kind: "local", value: "/card" }, rejects: false, videos: false }]);
   expect(
     await screen.findByText((_, el) => el?.tagName === "P" && el.textContent === "Plan: 204 photos, 4.8 GB to /Volumes/Backup/2026-12-09 Lisbon. 8 rejects and 3 videos left out. 40 already backed up and checked."),
   ).toBeInTheDocument();
@@ -355,7 +609,7 @@ it("Free card: plan text, show why, rejects checkbox re-plans, no files disables
   plan = freePlan({ files: [], remotes: [], bytes: 0 });
   fireEvent.click(screen.getByRole("checkbox", { name: "Also delete rejects that have no backup" }));
   await waitFor(() => expect(t.named("cardFreePlan")).toHaveLength(2));
-  expect(t.named("cardFreePlan")[1]?.args).toEqual([{ shoot: null, rejects_without_backup: true }]);
+  expect(t.named("cardFreePlan")[1]?.args).toEqual([{ shoot: null, shoots: [], rejects_without_backup: true }]);
   expect(await screen.findByText("Nothing is backed up and checked yet: back up first.")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Free card…" })).toBeDisabled();
 });
@@ -456,16 +710,25 @@ it("Card state survives leaving it: back in Library the hidden Cull takes no key
 });
 
 it("a new import starts the later steps afresh: the last card's finished Cull and its result are gone", async () => {
-  const t = setup({ cardCull: async () => 21, cardImport: async () => 11 });
+  const t = importing({ cardCull: async () => 21 });
   await startCull(t);
   t.finish("cull", 21, culled({ photos: [tag("DSC4", "h4", "ok")] }));
   await waitFor(() => expect(step(2, "Cull")).toHaveAccessibleName(/, finished$/));
   fireEvent.click(step(1, "Import"));
   fireEvent.click(screen.getByRole("button", { name: "Choose card folder…" }));
-  await waitFor(() => expect(t.named("cardImport")).toHaveLength(1));
-  t.finish("import", 11, imported());
+  fireEvent.click(await screen.findByRole("button", { name: "Import 3 trips" }));
+  await waitFor(() => expect(t.named("cardImportTrips")).toHaveLength(1));
+  t.finish("import", 11, imported(["2026-11-28 to 11-30", "2026-12-05", "2026-12-09 to 12-11"]));
   await waitFor(() => expect(step(1, "Import")).toHaveAccessibleName(/, finished$/));
   expect(step(2, "Cull")).not.toHaveAccessibleName(/, finished$/);
   fireEvent.click(step(2, "Cull"));
   expect(screen.getByRole("button", { name: "Suggest rejects" })).toBeInTheDocument();
+});
+
+it("S13-A7 Import: a card whose files are all imported already says so instead of listing trips", async () => {
+  importing({ cardTripsPlan: async () => ({ ...PLAN, trips: [], already: 12 }) });
+  await openCard();
+  fireEvent.click(screen.getByRole("button", { name: "Choose card folder…" }));
+  expect(await screen.findByText("Everything on this card is already imported (12 files).")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^Import \d/ })).toBeNull();
 });

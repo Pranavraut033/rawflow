@@ -6,6 +6,7 @@ use rawflow_core::export::ExportError;
 use rawflow_core::preset::PresetError;
 use rawflow_core::preview::PreviewError;
 use rawflow_core::render::RenderError;
+use rawflow_core::trips::TripError;
 use rawflow_core::workflow::AutoError;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -58,6 +59,8 @@ error_codes! {
     E_EXPORT_WOULD_OVERWRITE, E_EXPORT_OFFLINE, E_EXPORT_PLAN,
     // S12 (UpscaleError)
     E_UPSCALE_NO_MODEL, E_UPSCALE_DOWNLOAD, E_UPSCALE_HASH, E_UPSCALE_MEMORY, E_UPSCALE_TOO_LARGE,
+    // S13 (TripError)
+    E_TRIP_EXISTS, E_TRIP_COLLISION, E_TRIP_UNKNOWN,
     // S09 (shell)
     E_IPC_ARG, E_INTERNAL, E_JOB_BUSY, E_V1,
 }
@@ -191,6 +194,18 @@ impl From<ExportError> for IpcError {
             _ => json!({}),
         };
         Self::core(e.code(), e.to_string(), detail)
+    }
+}
+
+/// S13 §4. A file-system or v1 failure is `E_V1` with its text, as the other card commands; a bad
+/// name or selection is `E_IPC_ARG` carrying the core's sentence (the UI checks names before it sends).
+impl From<TripError> for IpcError {
+    fn from(e: TripError) -> Self {
+        match e {
+            TripError::Library(e) => e.into(),
+            TripError::Io { cause } => Self::v1(cause),
+            e => Self::core(e.code(), e.to_string(), e.detail()),
+        }
     }
 }
 

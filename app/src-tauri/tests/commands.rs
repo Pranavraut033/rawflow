@@ -111,14 +111,15 @@ impl Rec {
 
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
-const ENV_VARS: [&str; 4] = [
+const ENV_VARS: [&str; 5] = [
     "RAWFLOW_DATA_DIR",
     "RAWFLOW_CACHE_DIR",
+    "RAWFLOW_PHOTO_DIR",
     "RAWFLOW_PRESETS_DIR",
     "RCLONE_CONFIG",
 ];
 
-/// Holds the process-wide lock and points the data dir, cache dir, presets dir and `RCLONE_CONFIG` at
+/// Holds the process-wide lock and points the data dir, cache dir, photo dir, presets dir and `RCLONE_CONFIG` at
 /// `root` (the bundled presets for the presets dir); the earlier values come back on drop.
 struct Env {
     saved: Vec<(&'static str, Option<std::ffi::OsString>)>,
@@ -137,6 +138,7 @@ impl Env {
             std::env::set_var("RCLONE_CONFIG", root.join("empty.conf"));
             std::env::set_var("RAWFLOW_DATA_DIR", root.join("pdata"));
             std::env::set_var("RAWFLOW_CACHE_DIR", root.join("pcache"));
+            std::env::set_var("RAWFLOW_PHOTO_DIR", root.join("pphotos"));
             std::env::set_var(
                 "RAWFLOW_PRESETS_DIR",
                 Path::new(env!("CARGO_MANIFEST_DIR")).join("../../presets"),
@@ -368,6 +370,7 @@ const BUILT: &[&str] = &[
     "preview_histogram",
     "preview_explain",
     "preview_pick_white",
+    "preview_look_thumbs",
     "auto_reason_parts",
     "preset_list",
     "preset_from_edit",
@@ -396,6 +399,12 @@ const BUILT: &[&str] = &[
     "card_backup_apply",
     "card_free_plan",
     "card_free_apply",
+    "card_trips_plan",
+    "card_import_trips",
+    "library_trips",
+    "library_trip_rename",
+    "library_trip_merge_plan",
+    "library_trip_merge_apply",
 ];
 
 /// Every §3.1 command name the sheet lists for the built phases, read from the sheet itself, must be
@@ -425,6 +434,8 @@ fn s09_a1_registry_equals_built_list() {
         "card_cull",
         "card_backup_apply",
         "card_free_apply",
+        "card_import_trips",
+        "library_trip_merge_apply",
     ];
     assert_eq!(jobs, want_jobs);
     let spec = std::fs::read_to_string(
@@ -1046,8 +1057,19 @@ fn s09_a3_error_code_holds_every_section_3_4_code() {
     ours.dedup();
     assert_eq!(before, ours.len(), "a code twice");
     assert_eq!(ours, spec_codes());
-    assert_eq!(JobKind::ALL.len(), 12, "the Phase 4 job kinds");
-    for k in ["card_import", "card_cull", "card_backup", "card_free"] {
+    assert_eq!(
+        JobKind::ALL.len(),
+        14,
+        "the Phase 4 job kinds and S13's two"
+    );
+    for k in [
+        "card_import",
+        "card_cull",
+        "card_backup",
+        "card_free",
+        "card_import_trips",
+        "trip_merge",
+    ] {
         assert!(JobKind::ALL.iter().any(|j| j.as_str() == k), "{k}");
     }
 }

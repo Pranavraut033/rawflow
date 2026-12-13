@@ -15,7 +15,7 @@ type PlanState = { at: "none" } | { at: "checking" } | { at: "ready"; plan: Back
 /** S10 §2.7.8 step 3: choose where, read the plan, back up. */
 export function Backup({ active, done, goto }: StepProps) {
   const { commands, pickFolder } = useApi();
-  const { cardShoot } = useApp();
+  const { cardShoots } = useApp();
   const job = useJob<BackupReport>("backup");
   const [kind, setKind] = useState<"local" | "remote">("local");
   const [folder, setFolder] = useState<string | null>(null);
@@ -26,7 +26,7 @@ export function Backup({ active, done, goto }: StepProps) {
   const [again, setAgain] = useState(0);
 
   const value = kind === "local" ? folder : remote.trim();
-  const req: CardBackupReq | null = value ? { shoot: cardShoot, dest: { kind, value }, rejects, videos } : null;
+  const req: CardBackupReq | null = value ? { shoot: null, shoots: [...cardShoots], dest: { kind, value }, rejects, videos } : null;
   const reqJson = JSON.stringify(req);
   const running = job.run.at === "running";
 

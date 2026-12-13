@@ -69,7 +69,7 @@ const FLAG_TEXT: Record<Flag, string> = { pick: "kept", reject: "rejected", none
 /** S10 §2.7.8 step 2: suggest rejects, untick what to keep, confirm. */
 export function Cull({ active, done, goto }: StepProps) {
   const { commands } = useApi();
-  const { cardShoot, setSuggestedRejects, ensureHashed } = useApp();
+  const { cardShoots, setSuggestedRejects, ensureHashed } = useApp();
   const job = useJob<CullReport>("cull");
   const [unticked, setUnticked] = useState<ReadonlySet<string>>(new Set());
   const [cur, setCur] = useState(0);
@@ -84,7 +84,7 @@ export function Cull({ active, done, goto }: StepProps) {
     setConfirmed(null);
     setNote(null);
     setCur(0);
-    const rep = await job.start(() => commands.cardCull({ shoot: cardShoot }));
+    const rep = await job.start(() => commands.cardCull({ shoot: null, shoots: [...cardShoots] }));
     if (rep && !rep.cancelled && rep.failed.length === 0 && suggested(rep).length === 0) done();
   };
 

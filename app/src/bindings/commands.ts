@@ -19,6 +19,8 @@ import type { CardFreeApplyReq } from "./CardFreeApplyReq";
 import type { CardFreePlan } from "./CardFreePlan";
 import type { CardFreePlanReq } from "./CardFreePlanReq";
 import type { CardImportReq } from "./CardImportReq";
+import type { CardImportTripsReq } from "./CardImportTripsReq";
+import type { CardTripsPlanReq } from "./CardTripsPlanReq";
 import type { CommitReq } from "./CommitReq";
 import type { Counts } from "./Counts";
 import type { Credit } from "./Credit";
@@ -45,6 +47,7 @@ import type { LibraryChanged } from "./LibraryChanged";
 import type { LocalGetReq } from "./LocalGetReq";
 import type { LocalSetReq } from "./LocalSetReq";
 import type { MenuAction } from "./MenuAction";
+import type { MergePlan } from "./MergePlan";
 import type { Meta } from "./Meta";
 import type { MetadataReq } from "./MetadataReq";
 import type { MigrateReq } from "./MigrateReq";
@@ -84,6 +87,10 @@ import type { ShareExportReq } from "./ShareExportReq";
 import type { SharePathReq } from "./SharePathReq";
 import type { SnapshotReq } from "./SnapshotReq";
 import type { ThumbnailReq } from "./ThumbnailReq";
+import type { Trip } from "./Trip";
+import type { TripMergeReq } from "./TripMergeReq";
+import type { TripPlan } from "./TripPlan";
+import type { TripRenameReq } from "./TripRenameReq";
 import type { UndoBatchReq } from "./UndoBatchReq";
 import type { JsonValue } from "./serde_json/JsonValue";
 
@@ -427,6 +434,36 @@ export function cardFreeApply(req: CardFreeApplyReq): Promise<JobId> {
   return invoke<JobId>("card_free_apply", { req });
 }
 
+/** `card_trips_plan` (quick) */
+export function cardTripsPlan(req: CardTripsPlanReq): Promise<TripPlan> {
+  return invoke<TripPlan>("card_trips_plan", { req });
+}
+
+/** `card_import_trips` (job, answers a JobId; progress and result arrive as events) */
+export function cardImportTrips(req: CardImportTripsReq): Promise<JobId> {
+  return invoke<JobId>("card_import_trips", { req });
+}
+
+/** `library_trips` (quick) */
+export function libraryTrips(): Promise<Array<Trip>> {
+  return invoke<Array<Trip>>("library_trips", { req: null });
+}
+
+/** `library_trip_rename` (quick) */
+export function libraryTripRename(req: TripRenameReq): Promise<Trip> {
+  return invoke<Trip>("library_trip_rename", { req });
+}
+
+/** `library_trip_merge_plan` (quick) */
+export function libraryTripMergePlan(req: TripMergeReq): Promise<MergePlan> {
+  return invoke<MergePlan>("library_trip_merge_plan", { req });
+}
+
+/** `library_trip_merge_apply` (job, answers a JobId; progress and result arrive as events) */
+export function libraryTripMergeApply(req: TripMergeReq): Promise<JobId> {
+  return invoke<JobId>("library_trip_merge_apply", { req });
+}
+
 /** All commands as one object, so tests can swap it (`src/ipc/mock.ts`). */
 export interface Commands {
   libraryAddFolder(req: AddFolderReq): Promise<number>;
@@ -497,6 +534,12 @@ export interface Commands {
   cardBackupApply(req: CardBackupReq): Promise<JobId>;
   cardFreePlan(req: CardFreePlanReq): Promise<CardFreePlan>;
   cardFreeApply(req: CardFreeApplyReq): Promise<JobId>;
+  cardTripsPlan(req: CardTripsPlanReq): Promise<TripPlan>;
+  cardImportTrips(req: CardImportTripsReq): Promise<JobId>;
+  libraryTrips(): Promise<Array<Trip>>;
+  libraryTripRename(req: TripRenameReq): Promise<Trip>;
+  libraryTripMergePlan(req: TripMergeReq): Promise<MergePlan>;
+  libraryTripMergeApply(req: TripMergeReq): Promise<JobId>;
 }
 
 export const commands: Commands = {
@@ -568,6 +611,12 @@ export const commands: Commands = {
   cardBackupApply,
   cardFreePlan,
   cardFreeApply,
+  cardTripsPlan,
+  cardImportTrips,
+  libraryTrips,
+  libraryTripRename,
+  libraryTripMergePlan,
+  libraryTripMergeApply,
 };
 
 /** Event payloads by event name (S09 §3.5). */

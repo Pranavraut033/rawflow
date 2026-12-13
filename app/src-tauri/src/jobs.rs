@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Jobs (S09 §3.2) and events (§3.5): `JobTable`, single-flight, throttled progress, `Emit`.
 
-use crate::card::{BackupReport, CardImportResult, CullReport, FreeResult};
+use crate::card::{BackupReport, CardImportResult, CullReport, FreeResult, TripsImportResult};
 use crate::commands::AppState;
 use crate::error::{guard, ErrorCode, IpcError};
 use rawflow_core::export::ExportReport;
 use rawflow_core::library::{BatchReport, FolderId, Hash, HashReport, Progress, ScanReport};
 use rawflow_core::migrate::MigrationReport;
+use rawflow_core::trips::MergeReport;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::PathBuf;
@@ -18,9 +19,9 @@ use ts_rs::TS;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 pub struct JobId(#[ts(type = "number")] pub u64);
 
-/// The job kinds built so far. S09 §3.2 lists 19; the other 7 come with their phases:
+/// The job kinds built so far. S09 §3.2 lists 21; the other 7 come with their phases:
 /// SyncRun, SyncSetup, DownloadOriginal, RemoveFromCloud, EmptyTrash (Phase 5/6), UpscaleFetch,
-/// UpscaleRun (Phase 7).
+/// UpscaleRun (Phase 7). `CardImportTrips` and `TripMerge` are S13's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum JobKind {
@@ -36,6 +37,8 @@ pub enum JobKind {
     CardCull,
     CardBackup,
     CardFree,
+    CardImportTrips,
+    TripMerge,
 }
 
 impl JobKind {
@@ -52,6 +55,8 @@ impl JobKind {
         JobKind::CardCull,
         JobKind::CardBackup,
         JobKind::CardFree,
+        JobKind::CardImportTrips,
+        JobKind::TripMerge,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -68,13 +73,27 @@ impl JobKind {
             Self::CardCull => "card_cull",
             Self::CardBackup => "card_backup",
             Self::CardFree => "card_free",
+            Self::CardImportTrips => "card_import_trips",
+            Self::TripMerge => "trip_merge",
         }
     }
 
-    /// `job_cancel` returns false for a job that is not cancellable (§3.2). The four card jobs are
-    /// cancellable (STATE entry 105, over §3.2).
+    /// `job_cancel` returns false for a job that is not cancellable (§3.2). The card jobs are
+    /// cancellable (STATE entry 105, over §3.2); a trip merge is not (S13 §3.4: a re-run finishes it).
     fn cancellable(self) -> bool {
-        !matches!(self, Self::EnsureHashed | Self::Migrate)
+        !matches!(self, Self::EnsureHashed | Self::Migrate | Self::TripMerge)
+    }
+
+    /// The jobs that read or write a shoot's files and index (S13 §3.6: no trip rename or merge then).
+    fn card(self) -> bool {
+        matches!(
+            self,
+            Self::CardImport
+                | Self::CardImportTrips
+                | Self::CardCull
+                | Self::CardBackup
+                | Self::CardFree
+        )
     }
 }
 
@@ -94,6 +113,8 @@ pub enum JobResult {
     CardCull(CullReport),
     CardBackup(BackupReport),
     CardFree(FreeResult),
+    CardImportTrips(TripsImportResult),
+    TripMerge(MergeReport),
 }
 
 // ---------- event payloads (§3.5) ----------
@@ -232,10 +253,42 @@ struct Running {
     started: bool,
 }
 
+/// A trip rename or merge in progress (S13 §3.6) and the library folders it touches.
+struct TripHold {
+    id: u64,
+    folders: Vec<FolderId>,
+}
+
 #[derive(Default)]
 struct Inner {
     next: u64,
     running: Vec<Running>,
+    trips: Vec<TripHold>,
+}
+
+impl Inner {
+    /// A trip rename or merge may start: no card job, no other trip operation, no scan of `folders`.
+    fn trip_free(&self, folders: &[FolderId]) -> bool {
+        self.trips.is_empty()
+            && !self.running.iter().any(|r| {
+                r.kind.card()
+                    || r.kind == JobKind::TripMerge
+                    || (r.kind == JobKind::Scan && r.folder.is_some_and(|f| folders.contains(&f)))
+                    || r.scanning.is_some_and(|f| folders.contains(&f))
+            })
+    }
+}
+
+/// A quick trip operation's place in the table; it leaves on drop (`JobTable::hold_trip`).
+pub struct TripGuard<'a> {
+    table: &'a JobTable,
+    id: u64,
+}
+
+impl Drop for TripGuard<'_> {
+    fn drop(&mut self) {
+        self.table.lock().trips.retain(|h| h.id != self.id);
+    }
 }
 
 /// Running jobs: kind, folder (scan) and cancel flag. One job per kind, one scan per folder (§3.2).
@@ -326,10 +379,29 @@ impl JobTable {
         true
     }
 
+    /// Holds the table for a quick trip rename (S13 §3.6): `E_JOB_BUSY` while a card job, another trip
+    /// operation or a scan of `folders` runs; until the guard drops, card jobs and scans of `folders`
+    /// are `E_JOB_BUSY`.
+    pub fn hold_trip(&self, folders: &[FolderId]) -> Result<TripGuard<'_>, IpcError> {
+        let mut t = self.lock();
+        if self.quitting.load(Ordering::SeqCst) || !t.trip_free(folders) {
+            return Err(IpcError::job_busy());
+        }
+        t.next += 1;
+        let id = t.next;
+        t.trips.push(TripHold {
+            id,
+            folders: folders.to_vec(),
+        });
+        Ok(TripGuard { table: self, id })
+    }
+
+    /// `trip`: the folders of a trip operation (`hold_trip`'s check, held until the job ends).
     fn begin(
         &self,
         kind: JobKind,
         folder: Option<FolderId>,
+        trip: Option<&[FolderId]>,
     ) -> Result<(JobId, Arc<AtomicBool>), IpcError> {
         let mut t = self.lock();
         if self.quitting.load(Ordering::SeqCst) {
@@ -341,8 +413,28 @@ impl JobTable {
         }) {
             return Err(IpcError::job_busy());
         }
+        // a trip rename or merge runs: no card job, no scan of its folders
+        if (kind.card() && !t.trips.is_empty())
+            || (kind == JobKind::Scan
+                && t.trips
+                    .iter()
+                    .any(|h| folder.is_some_and(|f| h.folders.contains(&f))))
+        {
+            return Err(IpcError::job_busy());
+        }
+        if let Some(fs) = trip {
+            if !t.trip_free(fs) {
+                return Err(IpcError::job_busy());
+            }
+        }
         t.next += 1;
         let id = JobId(t.next);
+        if let Some(fs) = trip {
+            t.trips.push(TripHold {
+                id: id.0,
+                folders: fs.to_vec(),
+            });
+        }
         let cancel = Arc::new(AtomicBool::new(false));
         t.running.push(Running {
             id,
@@ -369,7 +461,9 @@ impl JobTable {
     }
 
     fn end(&self, id: JobId) {
-        self.lock().running.retain(|r| r.id != id);
+        let mut t = self.lock();
+        t.running.retain(|r| r.id != id);
+        t.trips.retain(|h| h.id != id.0);
     }
 
     /// Sets the job's cancel flag. False for an unknown or ended job, one that cannot be cancelled and
@@ -490,7 +584,30 @@ pub fn spawn(
     folder: Option<FolderId>,
     body: impl FnOnce(&Job) -> Result<JobOutput, IpcError> + Send + 'static,
 ) -> Result<JobId, IpcError> {
-    let (id, cancel) = state.jobs.begin(kind, folder)?;
+    start(state, events, kind, folder, None, body)
+}
+
+/// `spawn` for a trip merge (S13 §3.6): refused while a card job, another trip operation or a scan
+/// of `folders` runs; while it runs, card jobs and scans of `folders` are refused.
+pub fn spawn_trip(
+    state: &Arc<AppState>,
+    events: &Arc<dyn Emit>,
+    kind: JobKind,
+    folders: &[FolderId],
+    body: impl FnOnce(&Job) -> Result<JobOutput, IpcError> + Send + 'static,
+) -> Result<JobId, IpcError> {
+    start(state, events, kind, None, Some(folders), body)
+}
+
+fn start(
+    state: &Arc<AppState>,
+    events: &Arc<dyn Emit>,
+    kind: JobKind,
+    folder: Option<FolderId>,
+    trip: Option<&[FolderId]>,
+    body: impl FnOnce(&Job) -> Result<JobOutput, IpcError> + Send + 'static,
+) -> Result<JobId, IpcError> {
+    let (id, cancel) = state.jobs.begin(kind, folder, trip)?;
     let job = Job {
         state: state.clone(),
         cancel,

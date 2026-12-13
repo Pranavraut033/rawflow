@@ -5,4 +5,4 @@ import type { CardDest } from "./CardDest";
 /**
  * Request of `card_backup_plan` and `card_backup_apply`.
  */
-export type CardBackupReq = { shoot: string | null, dest: CardDest, rejects: boolean, videos: boolean, };
+export type CardBackupReq = { shoot: string | null, shoots?: Array<string>, dest: CardDest, rejects: boolean, videos: boolean, };

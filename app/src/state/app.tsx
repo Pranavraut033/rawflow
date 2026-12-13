@@ -131,6 +131,8 @@ interface AppState {
   chooseFolder(id: number | null): void;
   /** Takes a folder out of the library (files and edits stay), then reads again; rejects with the command's error. */
   removeFolder(id: number): Promise<void>;
+  /** Read the photos and the folder list again (after a trip rename, whose folder changed). */
+  refresh(): Promise<void>;
   /** Per photo hash, how often `library_changed` named it: a tile asks again for its `edited` thumbnail when it grows. */
   thumbRev: Readonly<Record<string, number>>;
   /**
@@ -179,10 +181,15 @@ interface AppState {
   /** Hashes held in memory by the Card screen's Cull; empty until it fills them (PLAN entry 96). */
   suggestedRejects: string[];
   setSuggestedRejects(hashes: string[]): void;
-  /** The shoot imported in this run; null = the newest shoot (PLAN entry 97). */
-  cardShoot: string | null;
-  /** A finished import: its shoot becomes the card's, and the steps finished for an earlier card are cleared. */
-  setCardShoot(name: string | null): void;
+  /** The trips (shoots) imported in this run; empty = the newest shoot (PLAN entry 97, S13 §3.7). */
+  cardShoots: readonly string[];
+  /** A finished import: its trips become the card's, and the steps finished for an earlier card are cleared. */
+  setCardShoots(names: readonly string[]): void;
+  /**
+   * A trip renamed or merged in Library (S13 §3.7 item 3): `from` becomes `to` in the card's trips (a merge's `to` is the
+   * trip it went into; a name that is then listed twice is kept once). The card run and its finished steps stay.
+   */
+  renameCardShoot(from: string, to: string): void;
   /** The Card screen's run: null until Card is first opened in this run of the app. */
   cardRun: CardRun | null;
   setCardStep(step: CardStep): void;
@@ -209,6 +216,9 @@ interface AppState {
   exportPhoto(photo: Item): Promise<void>;
 }
 
+/** One empty list: a fresh `[]` per render would re-run every effect that depends on the card's trips. */
+const NO_SHOOTS: readonly string[] = [];
+
 const Ctx = createContext<AppState | null>(null);
 
 export function useApp(): AppState {
@@ -222,7 +232,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [rawItems, setRawItems] = useState<Item[]>([]);
   const [lib, setLibState] = useState<LibView>(DEFAULT_VIEW);
   const [suggestedRejects, setSuggestedRejects] = useState<string[]>([]);
-  const [cardShoot, setCardShootState] = useState<string | null>(null);
+  const [cardShoots, setCardShootsState] = useState<readonly string[]>(NO_SHOOTS);
   const [cardRun, setCardRun] = useState<CardRun | null>(null);
   const [folderCount, setFolderCount] = useState(0);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -277,9 +287,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setViewState(v);
     if (v === "card") setCardRun((r) => r ?? { step: "import", finished: new Set(), gen: 0 });
   }, []);
-  const setCardShoot = useCallback((name: string | null) => {
-    setCardShootState(name);
+  const setCardShoots = useCallback((names: readonly string[]) => {
+    setCardShootsState(names.length === 0 ? NO_SHOOTS : names);
     setCardRun((r) => r && { step: r.step, finished: new Set(), gen: r.gen + 1 });
+  }, []);
+  const renameCardShoot = useCallback((from: string, to: string) => {
+    setCardShootsState((names) => (names.includes(from) ? [...new Set(names.map((n) => (n === from ? to : n)))] : names));
   }, []);
   const endCardRun = useCallback(() => setCardRun(null), []);
   const setCardStep = useCallback((step: CardStep) => setCardRun((r) => ({ finished: new Set(), gen: 0, ...r, step })), []);
@@ -709,6 +722,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       currentFolder,
       chooseFolder,
       removeFolder,
+      refresh,
       thumbRev,
       openLibrary,
       loadFailed,
@@ -740,8 +754,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setLib,
       suggestedRejects,
       setSuggestedRejects,
-      cardShoot,
-      setCardShoot,
+      cardShoots,
+      setCardShoots,
+      renameCardShoot,
       cardRun,
       endCardRun,
       setCardStep,
@@ -759,7 +774,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       exportState,
       exportPhoto,
     }),
-    [items, folderCount, folders, currentFolder, chooseFolder, removeFolder, thumbRev, openLibrary, loadFailed, view, setView, back, settings, setSetting, toast, sel, select, selectedItems, isSelected, selectOne, toggleSel, selectTo, extendBy, selectAll, selectNone, lib, setLib, suggestedRejects, cardShoot, setCardShoot, cardRun, endCardRun, setCardStep, finishCardStep, working, unreadable, ratePhotos, setFlagPhotos, setVisible, jobs, watch, ensureHashed, notice, exportState, exportPhoto],
+    [items, folderCount, folders, currentFolder, chooseFolder, removeFolder, refresh, thumbRev, openLibrary, loadFailed, view, setView, back, settings, setSetting, toast, sel, select, selectedItems, isSelected, selectOne, toggleSel, selectTo, extendBy, selectAll, selectNone, lib, setLib, suggestedRejects, cardShoots, setCardShoots, renameCardShoot, cardRun, endCardRun, setCardStep, finishCardStep, working, unreadable, ratePhotos, setFlagPhotos, setVisible, jobs, watch, ensureHashed, notice, exportState, exportPhoto],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

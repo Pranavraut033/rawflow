@@ -69,6 +69,9 @@ export const ERROR_CODES = [
   "E_UPSCALE_HASH",
   "E_UPSCALE_MEMORY",
   "E_UPSCALE_TOO_LARGE",
+  "E_TRIP_EXISTS",
+  "E_TRIP_COLLISION",
+  "E_TRIP_UNKNOWN",
   "E_IPC_ARG",
   "E_INTERNAL",
   "E_JOB_BUSY",
@@ -88,6 +91,8 @@ export const JOB_KINDS = [
   "card_cull",
   "card_backup",
   "card_free",
+  "card_import_trips",
+  "trip_merge",
 ] as const;
 
 export const COMMAND_NAMES = [
@@ -159,6 +164,12 @@ export const COMMAND_NAMES = [
   "card_backup_apply",
   "card_free_plan",
   "card_free_apply",
+  "card_trips_plan",
+  "card_import_trips",
+  "library_trips",
+  "library_trip_rename",
+  "library_trip_merge_plan",
+  "library_trip_merge_apply",
 ] as const;
 
 export const EVENT_NAMES = [

@@ -7,8 +7,11 @@ import type { Folder } from "../bindings/Folder";
 import type { Item } from "../bindings/Item";
 import type { JobDone } from "../bindings/JobDone";
 import type { Query } from "../bindings/Query";
+import type { Trip } from "../bindings/Trip";
 import { ApiContext, type Api } from "../ipc/client";
 import { createCommandsMock, createEventsMock } from "../ipc/mock";
+import { AppProvider } from "../state/app";
+import { MergeTrip } from "./library/TripActions";
 import { DEFAULT_SIZE, FALLBACK, metrics, windowOf } from "./library/virtual";
 
 afterEach(cleanup);
@@ -726,4 +729,202 @@ it("a Card opened and left untouched on its first step shows no in-progress bar"
   fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
   await screen.findByRole("option", { name: "a.arw" });
   expect(screen.queryByText(/Card import in progress/)).toBeNull();
+});
+
+// ---- S13 §3.7 item 3: trips in the rail ----
+
+const LISBON: Trip = { name: "Lisbon", dir: "/p3", folder: 3 };
+const PORTO: Trip = { name: "Porto", dir: "/p4", folder: 4 };
+const tripMenu = (name: string) => screen.getByRole("button", { name: `Trip actions for ${name}` });
+
+it("S13-A7 a trip folder has a ⋯ menu with Rename… and Merge into…; a plain folder has none; Esc closes it", async () => {
+  setup({ localGet: async () => 3, libraryFolders: async () => [folder(3), folder(5)], libraryTrips: async () => [LISBON] });
+  await screen.findByRole("option", { name: "a.arw" });
+  const more = await screen.findByRole("button", { name: "Trip actions for Lisbon" });
+  expect(screen.queryAllByRole("button", { name: /^Trip actions for/ })).toHaveLength(1); // /p5 is not a trip
+  expect(more).toHaveAttribute("aria-haspopup", "menu");
+  fireEvent.click(more);
+  const menu = screen.getByRole("menu", { name: "Trip actions for Lisbon" });
+  const items = within(menu).getAllByRole("menuitem");
+  expect(items.map((i) => i.textContent)).toEqual(["Rename…", "Merge into…"]);
+  expect(items[0]).toHaveFocus();
+  fireEvent.keyDown(items[0] as Element, { key: "ArrowDown" });
+  expect(items[1]).toHaveFocus();
+  fireEvent.keyDown(items[1] as Element, { key: "Escape" });
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(more).toHaveFocus();
+  fireEvent.contextMenu(screen.getByRole("button", { name: "/p3" })); // the row's context menu is the same menu
+  expect(screen.getByRole("menu", { name: "Trip actions for Lisbon" })).toBeInTheDocument();
+  fireEvent.pointerDown(screen.getByRole("button", { name: "All folders" })); // a press elsewhere closes it
+  expect(screen.queryByRole("menu")).toBeNull();
+});
+
+it("S13-A7 Rename…: Enter saves through the rename command and follows the renamed folder; Esc cancels with no call", async () => {
+  let trips = [LISBON];
+  let folders = [folder(3)];
+  const t = setup({
+    localGet: async () => 3,
+    libraryFolders: async () => folders,
+    libraryTrips: async () => trips,
+    libraryTripRename: async ({ to }) => {
+      folders = [{ ...folder(6), path: `/${to}` }];
+      trips = [{ name: to, dir: `/${to}`, folder: 6 }];
+      return trips[0] as Trip;
+    },
+  });
+  await screen.findByRole("option", { name: "a.arw" });
+  fireEvent.click(await screen.findByRole("button", { name: "Trip actions for Lisbon" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Rename…" }));
+  let field = screen.getByRole("textbox", { name: "New name for Lisbon" });
+  expect(field).toHaveFocus();
+  expect(field).toHaveValue("Lisbon");
+  fireEvent.change(field, { target: { value: "Sintra" } });
+  fireEvent.keyDown(field, { key: "Escape" });
+  expect(screen.queryByRole("textbox", { name: "New name for Lisbon" })).toBeNull();
+  expect(screen.getByRole("button", { name: "/p3" })).toBeInTheDocument();
+  expect(screen.getByRole("listbox", { name: "Photos" })).toBeInTheDocument(); // Esc stayed in the field: still Library
+  expect(t.named("libraryTripRename")).toHaveLength(0);
+
+  fireEvent.click(tripMenu("Lisbon"));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Rename…" }));
+  field = screen.getByRole("textbox", { name: "New name for Lisbon" });
+  fireEvent.change(field, { target: { value: " Lisbon 2026 " } });
+  fireEvent.keyDown(field, { key: "Enter" });
+  await waitFor(() => expect(t.named("libraryTripRename")).toHaveLength(1));
+  expect(t.named("libraryTripRename")[0]?.args).toEqual([{ from: "Lisbon", to: "Lisbon 2026" }]);
+  await waitFor(() => expect(lastQuery(t).folder).toBe(6)); // the renamed folder was on screen: it still is
+  expect(await screen.findByRole("button", { name: "/Lisbon 2026" })).toHaveAttribute("aria-pressed", "true");
+  expect(await screen.findByRole("button", { name: "Trip actions for Lisbon 2026" })).toBeInTheDocument();
+  expect(screen.getByRole("listbox", { name: "Photos" })).toBeInTheDocument(); // Enter did not open Edit
+});
+
+it("S13-A7 Rename…: a taken name keeps the field open with the error; an unchanged name is a cancel", async () => {
+  const t = setup({
+    libraryFolders: async () => [folder(3), folder(4)],
+    libraryTrips: async () => [LISBON, PORTO],
+    libraryTripRename: async () => Promise.reject(IPC("E_TRIP_EXISTS", 'A trip or folder named "Porto" already exists. Choose another name.')),
+  });
+  await screen.findByRole("option", { name: "a.arw" });
+  fireEvent.click(await screen.findByRole("button", { name: "Trip actions for Lisbon" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Rename…" }));
+  const field = screen.getByRole("textbox", { name: "New name for Lisbon" });
+  fireEvent.keyDown(field, { key: "Enter" }); // unchanged
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(t.named("libraryTripRename")).toHaveLength(0);
+  fireEvent.click(tripMenu("Lisbon"));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Rename…" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "New name for Lisbon" }), { target: { value: "Porto" } });
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "New name for Lisbon" }), { key: "Enter" });
+  expect(await screen.findByText('A trip or folder named "Porto" already exists. Choose another name.')).toHaveAttribute("role", "alert");
+  expect(screen.getByRole("textbox", { name: "New name for Lisbon" })).toHaveValue("Porto");
+  expect(screen.getByRole("textbox", { name: "New name for Lisbon" })).toHaveAttribute("aria-invalid", "true");
+});
+
+it("S13-A7 Merge into…: the dialog lists the other trips with the plan's count and the note; Merge runs the job and follows the trip", async () => {
+  const t = setup({
+    localGet: async () => 3,
+    libraryFolders: async () => [folder(3), folder(4), folder(5)],
+    libraryTrips: async () => [LISBON, PORTO, { name: "Sintra", dir: "/p5", folder: 5 }],
+    libraryTripMergePlan: async ({ from, into }) => ({ from, into, files: ["a.ARW", "a.JPG", "b.ARW"], photos: 2, bytes: 5e7, resume: false }),
+    libraryTripMergeApply: async () => 77,
+  });
+  await screen.findByRole("option", { name: "a.arw" });
+  fireEvent.click(await screen.findByRole("button", { name: "Trip actions for Lisbon" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Merge into…" }));
+  const dlg = await screen.findByRole("dialog", { name: "Merge Lisbon into another trip" });
+  const into = within(dlg).getByRole("combobox", { name: "Into" });
+  expect(within(into).getAllByRole("option").map((o) => o.textContent)).toEqual(["Porto", "Sintra"]);
+  expect(await within(dlg).findByText(/^2 photos \(3 files, 50\.0 MB\) move from/)).toHaveTextContent("2 photos (3 files, 50.0 MB) move from Lisbon into Porto.");
+  expect(dlg).toHaveTextContent("Edits, ratings and flags go with them. Nothing is overwritten.");
+  fireEvent.change(into, { target: { value: "Sintra" } });
+  await waitFor(() => expect(t.named("libraryTripMergePlan")).toHaveLength(2));
+  expect(t.named("libraryTripMergePlan").map((c) => c.args[0])).toEqual([
+    { from: "Lisbon", into: "Porto" },
+    { from: "Lisbon", into: "Sintra" },
+  ]);
+  await within(dlg).findByText((_, el) => el?.tagName === "P" && el.textContent === "2 photos (3 files, 50.0 MB) move from Lisbon into Sintra.");
+  fireEvent.click(within(dlg).getByRole("button", { name: "Merge" }));
+  await waitFor(() => expect(t.named("libraryTripMergeApply")).toHaveLength(1));
+  expect(t.named("libraryTripMergeApply")[0]?.args).toEqual([{ from: "Lisbon", into: "Sintra" }]);
+  expect(within(dlg).getByText("Merging…")).toBeInTheDocument();
+  expect(within(dlg).getByRole("button", { name: "Merge" })).toBeDisabled();
+  act(() =>
+    t.events.emit("job_done", {
+      kind: "trip_merge",
+      job: 77,
+      result: { kind: "trip_merge", value: { from: "Lisbon", into: "Sintra", moved: 3, photos: 2, dir: "/p5", folder: 5, left_behind: [] } },
+    }),
+  );
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() => expect(lastQuery(t).folder).toBe(5)); // Lisbon was on screen: now its photos are in Sintra
+  expect(await screen.findByText("Merged Lisbon into Sintra: 3 files moved.")).toBeInTheDocument();
+});
+
+it("S13-A7 Merge into…: a name in both trips shows the names and disables Merge; Cancel closes with no merge", async () => {
+  const t = setup({
+    libraryFolders: async () => [folder(3), folder(4)],
+    libraryTrips: async () => [LISBON, PORTO],
+    libraryTripMergePlan: async () =>
+      Promise.reject({ code: "E_TRIP_COLLISION", message: "Both trips have DSC0001.ARW.", detail: { names: ["DSC0001.ARW", "DSC0002.ARW"] } }),
+  });
+  await screen.findByRole("option", { name: "a.arw" });
+  fireEvent.click(await screen.findByRole("button", { name: "Trip actions for Lisbon" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Merge into…" }));
+  const dlg = await screen.findByRole("dialog", { name: "Merge Lisbon into another trip" });
+  expect(await within(dlg).findByText(/Both trips have files named DSC0001\.ARW, DSC0002\.ARW\./)).toHaveAttribute("role", "alert");
+  expect(within(dlg).getByRole("button", { name: "Merge" })).toBeDisabled();
+  fireEvent.click(within(dlg).getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(t.named("libraryTripMergeApply")).toHaveLength(0);
+  expect(tripMenu("Lisbon")).toHaveFocus();
+});
+
+it("S13-A7 Rename…: Esc while the rename is saving does not drop it; the rail follows the new name", async () => {
+  let answer: (t: Trip) => void = () => {};
+  let trips = [LISBON];
+  let folders = [folder(3)];
+  const t = setup({
+    libraryFolders: async () => folders,
+    libraryTrips: async () => trips,
+    libraryTripRename: () => new Promise<Trip>((resolve) => (answer = resolve)),
+  });
+  await screen.findByRole("option", { name: "a.arw" });
+  fireEvent.click(await screen.findByRole("button", { name: "Trip actions for Lisbon" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Rename…" }));
+  const field = screen.getByRole("textbox", { name: "New name for Lisbon" });
+  fireEvent.change(field, { target: { value: "Sintra" } });
+  fireEvent.keyDown(field, { key: "Enter" });
+  await waitFor(() => expect(t.named("libraryTripRename")).toHaveLength(1));
+  fireEvent.keyDown(field, { key: "Escape" });
+  expect(screen.getByRole("textbox", { name: "New name for Lisbon" })).toBeInTheDocument(); // still saving
+  folders = [{ ...folder(6), path: "/Sintra" }];
+  trips = [{ name: "Sintra", dir: "/Sintra", folder: 6 }];
+  await act(async () => answer(trips[0] as Trip));
+  expect(await screen.findByRole("button", { name: "Trip actions for Sintra" })).toHaveFocus();
+  expect(screen.queryByRole("textbox")).toBeNull();
+});
+
+it("S13-A7 Merge into…: when the trips are read again without the chosen one, Into falls back to the first other trip", async () => {
+  const events = createEventsMock();
+  const mock = createCommandsMock({
+    libraryTripMergePlan: async ({ from, into }) => ({ from, into, files: ["a.ARW"], photos: 1, bytes: 1e6, resume: false }),
+  });
+  const api: Api = { commands: mock.commands, events, pickFolder: async () => null, assetUrl: (p) => p };
+  const SINTRA: Trip = { name: "Sintra", dir: "/p5", folder: 5 };
+  const ui = (trips: Trip[]) => (
+    <ApiContext.Provider value={api}>
+      <AppProvider>
+        <MergeTrip from={LISBON} trips={trips} onClose={() => {}} onMerged={() => {}} />
+      </AppProvider>
+    </ApiContext.Provider>
+  );
+  const { rerender } = render(ui([LISBON, PORTO, SINTRA]));
+  const into = await screen.findByRole("combobox", { name: "Into" });
+  fireEvent.change(into, { target: { value: "Sintra" } });
+  await screen.findByText((_, el) => el?.tagName === "P" && el.textContent === "1 photo (1 file, 1.0 MB) move from Lisbon into Sintra.");
+  rerender(ui([LISBON, PORTO])); // Sintra was merged or removed elsewhere
+  expect(screen.getByRole("combobox", { name: "Into" })).toHaveValue("Porto");
+  await screen.findByText((_, el) => el?.tagName === "P" && el.textContent === "1 photo (1 file, 1.0 MB) move from Lisbon into Porto.");
+  const plans = mock.calls.filter((c) => c.name === "libraryTripMergePlan").map((c) => c.args[0]);
+  expect(plans.at(-1)).toEqual({ from: "Lisbon", into: "Porto" });
 });

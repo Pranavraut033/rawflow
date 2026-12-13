@@ -22,10 +22,12 @@ const NONE: ReadonlySet<StepName> = new Set();
  * step and the finished steps live in the app state, so leaving Card loses nothing.
  */
 export function Card() {
-  const { back, cardShoot, view, cardRun, setCardStep, finishCardStep } = useApp();
+  const { back, cardShoots, view, cardRun, setCardStep, finishCardStep } = useApp();
   const step = cardRun?.step ?? "import";
   const finished = cardRun?.finished ?? NONE;
   const next = nextStep(step, finished);
+  // S13 §3.7: the import's trips; before an import the steps act on the newest one.
+  const trips = `Trips: ${cardShoots.length === 0 ? "newest trip" : cardShoots.join(", ")}`;
   // Keys reach a step only while Card is on screen: hidden behind Library it must not take Library's keys.
   const props = (name: StepName) => ({
     active: view === "card" && step === name,
@@ -42,7 +44,9 @@ export function Card() {
           Back
         </button>
         <h1 className="shrink-0 font-semibold">Card</h1>
-        <span className="shrink-0 whitespace-nowrap text-rf-muted">Shoot: {cardShoot ?? "newest shoot"}</span>
+        <span className="min-w-0 max-w-[40ch] shrink truncate whitespace-nowrap text-rf-muted" title={trips}>
+          {trips}
+        </span>
         <nav aria-label="Card steps" className="ml-2 flex min-w-0 items-center gap-1.5 overflow-x-auto">
           {STEPS.map(([name, label], i) => (
             <button

@@ -20,6 +20,7 @@ use rawflow_core::preset::InstallOutcome;
 use rawflow_core::presets::PresetEntry;
 use rawflow_core::preview::{Backend, Histogram, SessionId};
 use rawflow_core::share::Credit;
+use rawflow_core::trips::{MergePlan, Trip, TripPlan};
 use rawflow_core::workflow::AutoDoc;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -153,7 +154,7 @@ macro_rules! registry {
     };
 }
 
-// Phases 1, 3 and 4 (S09 §3.1). Later phases add their rows here; `exited_phase` in the S09-A1 test follows.
+// Phases 1, 3 and 4 (S09 §3.1), and S13's trips. Later phases add their rows here; `exited_phase` in the S09-A1 test follows.
 registry! {
     library_add_folder (AddFolderReq => FolderId) Quick;
     library_folders (() => Vec<Folder>) Quick;
@@ -223,4 +224,10 @@ registry! {
     card_backup_apply (CardBackupReq => JobId) Job;
     card_free_plan (CardFreePlanReq => CardFreePlan) Quick;
     card_free_apply (CardFreeApplyReq => JobId) Job;
+    card_trips_plan (CardTripsPlanReq => TripPlan) Quick;
+    card_import_trips (CardImportTripsReq => JobId) Job;
+    library_trips (() => Vec<Trip>) Quick;
+    library_trip_rename (TripRenameReq => Trip) Quick;
+    library_trip_merge_plan (TripMergeReq => MergePlan) Quick;
+    library_trip_merge_apply (TripMergeReq => JobId) Job;
 }

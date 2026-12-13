@@ -47,9 +47,12 @@ export function rowText(row: unknown): string {
 
 export type Run<T> = { at: "idle" } | { at: "running"; job: number | null } | { at: "done"; value: T } | { at: "error"; text: string };
 
-/** Starts a job and waits for its end; `T` is the `value` of its `kind`'s result. `jobs` has its progress, `jobCancel` stops it. */
-export function useJob<T>(step: StepName) {
-  const kind = `card_${step}` as JobResult["kind"]; // built, not quoted: the lint check keeps command names out of strings
+/**
+ * Starts a job and waits for its end; `T` is the `value` of its `kind`'s result. `jobs` has its progress, `jobCancel` stops it.
+ * The kind is the step's command plus `suffix` (Import's trip-wise job adds "_trips", S13 §3.6).
+ */
+export function useJob<T>(step: StepName, suffix = "") {
+  const kind = `card_${step}${suffix}` as JobResult["kind"]; // built, not quoted: the lint check keeps command names out of strings
   const { commands } = useApi();
   const { watch, jobs } = useApp();
   const [run, setRun] = useState<Run<T>>({ at: "idle" });

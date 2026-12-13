@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { useEffect, useState } from "react";
 import type { CardFreePlan } from "../../bindings/CardFreePlan";
+import type { CardFreePlanReq } from "../../bindings/CardFreePlanReq";
 import type { FreeResult } from "../../bindings/FreeResult";
 import { Dialog } from "../../components/Dialog";
 import { btn, btnPrimary } from "../../components/ui";
@@ -13,7 +14,7 @@ type PlanState = { at: "none" } | { at: "checking" } | { at: "ready"; plan: Card
 /** S10 §2.7.8 step 4: plan, confirm in an alert dialog, apply. Deletes only the files in a verified plan. */
 export function Free({ active, done }: StepProps) {
   const { commands } = useApi();
-  const { cardShoot } = useApp();
+  const { cardShoots } = useApp();
   const job = useJob<FreeResult>("free");
   const [rejects, setRejects] = useState(false);
   const [plan, setPlan] = useState<PlanState>({ at: "none" });
@@ -23,20 +24,22 @@ export function Free({ active, done }: StepProps) {
   const [error, setError] = useState("");
   const state = job.run.at;
   const running = state === "running";
-  const req = { shoot: cardShoot, rejects_without_backup: rejects };
+  // Every trip of the import at once (S13 §3.5); the plan id joins the per-trip ids and goes back unchanged.
+  const req: CardFreePlanReq = { shoot: null, shoots: [...cardShoots], rejects_without_backup: rejects };
+  const reqJson = JSON.stringify(req);
 
   useEffect(() => {
     if (!active || state !== "idle") return; // a result or an error is on screen: "Make a new plan" / "Done" plan again
     let stale = false;
     setPlan({ at: "checking" });
     commands
-      .cardFreePlan({ shoot: cardShoot, rejects_without_backup: rejects })
+      .cardFreePlan(JSON.parse(reqJson) as CardFreePlanReq)
       .then((p) => !stale && setPlan({ at: "ready", plan: p }))
       .catch((e) => !stale && setPlan({ at: "error", text: errorText(e) }));
     return () => {
       stale = true;
     };
-  }, [commands, active, state, cardShoot, rejects, again]);
+  }, [commands, active, state, reqJson, again]);
 
   // The dialog shows a plan fetched now, not the one on screen: the card may have changed since.
   const open = async () => {

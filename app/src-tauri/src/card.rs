@@ -3,18 +3,22 @@
 //! commands.rs: pass the request to the core function and return its result. A v1 function that fails
 //! is `E_V1` with v1's text. The v1 reports only derive `Serialize`, so each has a mirror type here that
 //! is filled by one serde round trip (`mirror`); `shoot: None` means the newest shoot (PLAN-phase4 entry 97).
+//!
+//! S13 (trips): `card_trips_plan`, `card_import_trips` and the `library_trip_*` commands. `card_cull`,
+//! `card_backup_*` and `card_free_*` take `shoots` (several trips at once; empty = the old `shoot`).
 
 use crate::commands::AppState;
 use crate::error::IpcError;
-use crate::jobs::{spawn, Emit, JobId, JobKind, JobResult, LibraryChanged};
+use crate::jobs::{spawn, spawn_trip, Emit, Event, JobId, JobKind, JobResult, LibraryChanged};
 use rawflow_core::backup::{self, Dest, Opts};
-use rawflow_core::library::{FolderId, Library};
+use rawflow_core::library::{FolderId, Library, Progress};
+use rawflow_core::trips::{self, MergePlan, Trip, TripPlan, TripSel};
 use rawflow_core::{cull, freecard, shoot};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use ts_rs::TS;
 
@@ -26,9 +30,13 @@ pub struct CardImportReq {
     pub shoot: Option<String>,
 }
 
+/// `shoots` not empty: those trips, together (S13 §3.5); empty: `shoot` as before.
 #[derive(Debug, Clone, Deserialize, Serialize, TS)]
 pub struct CardCullReq {
     pub shoot: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub shoots: Vec<String>,
 }
 
 /// Where a backup goes (v1 `backup::Dest`): a local folder or an rclone remote.
@@ -43,6 +51,9 @@ pub enum CardDest {
 #[derive(Debug, Clone, Deserialize, Serialize, TS)]
 pub struct CardBackupReq {
     pub shoot: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub shoots: Vec<String>,
     pub dest: CardDest,
     pub rejects: bool,
     pub videos: bool,
@@ -51,12 +62,43 @@ pub struct CardBackupReq {
 #[derive(Debug, Clone, Deserialize, Serialize, TS)]
 pub struct CardFreePlanReq {
     pub shoot: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub shoots: Vec<String>,
     pub rejects_without_backup: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, TS)]
 pub struct CardFreeApplyReq {
     pub plan_id: String,
+}
+
+/// Request of `card_trips_plan`: the card folder.
+#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+pub struct CardTripsPlanReq {
+    pub src: PathBuf,
+}
+
+/// Request of `card_import_trips`: the trips to copy (S13 §3.2) and the folder new trips go in.
+#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+pub struct CardImportTripsReq {
+    pub src: PathBuf,
+    pub root: PathBuf,
+    pub trips: Vec<TripSel>,
+}
+
+/// Request of `library_trip_rename`.
+#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+pub struct TripRenameReq {
+    pub from: String,
+    pub to: String,
+}
+
+/// Request of `library_trip_merge_plan` and `library_trip_merge_apply`: merge trip `from` into `into`.
+#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+pub struct TripMergeReq {
+    pub from: String,
+    pub into: String,
 }
 
 // ---------- responses (mirrors of the v1 reports) ----------
@@ -84,6 +126,38 @@ pub struct CardImportResult {
     pub report: ImportReport,
     pub shoot: String,
     pub folder: Option<FolderId>,
+}
+
+/// `trips::TripImport`: one trip of a `card_import_trips`; `complete` false when the import stopped
+/// before or inside it.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+pub struct TripImport {
+    pub name: String,
+    pub dir: PathBuf,
+    pub report: ImportReport,
+    pub complete: bool,
+}
+
+/// `trips::TripsReport`.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+pub struct TripsReport {
+    pub trips: Vec<TripImport>,
+    pub cancelled: bool,
+}
+
+/// A trip of a `card_import_trips` and the library folder that shows it (none when nothing of it was
+/// copied or the import stopped before it was scanned).
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+pub struct TripFolder {
+    pub name: String,
+    pub folder: Option<FolderId>,
+}
+
+/// Result of `card_import_trips`.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+pub struct TripsImportResult {
+    pub report: TripsReport,
+    pub trips: Vec<TripFolder>,
 }
 
 /// `cull::PhotoSuggestion`; `suggestion` is v1's `Suggestion` as JSON.
@@ -236,6 +310,12 @@ fn check_shoot(shoot: Option<&str>) -> Result<(), IpcError> {
     }
 }
 
+/// Each of `shoots` is one name (S13 §3.5), the same check as `shoot`.
+fn check_shoots(shoot: Option<&str>, shoots: &[String]) -> Result<(), IpcError> {
+    check_shoot(shoot)?;
+    shoots.iter().try_for_each(|s| check_shoot(Some(s)))
+}
+
 /// A remote name is never empty and never an option for rclone.
 fn check_dest(dest: &CardDest) -> Result<(), IpcError> {
     match dest {
@@ -254,6 +334,35 @@ fn enclosing(lib: &Library, parent: &str) -> Result<FolderId, IpcError> {
         .find(|f| f.path == parent)
         .map(|f| f.id)
         .ok_or_else(IpcError::internal)
+}
+
+/// `dir` as a library folder: added, or the added folder that holds it (`E_FOLDER_NESTED`).
+fn add_or_enclosing(lib: &Library, dir: &Path) -> Result<FolderId, IpcError> {
+    match lib.add_folder(dir) {
+        Ok(id) => Ok(id),
+        Err(rawflow_core::edit::EditError::FolderNested { parent, .. }) => enclosing(lib, &parent),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// The library folders a trip's files are in: the one that is its folder and any that holds it.
+fn trip_folders(lib: &Library, name: &str) -> Result<Vec<FolderId>, IpcError> {
+    trips::check_name(name)?;
+    let dir = trips::dir_of(name);
+    let dir = std::fs::canonicalize(&dir).unwrap_or(dir);
+    Ok(lib
+        .folders()?
+        .into_iter()
+        .filter(|f| dir.starts_with(&f.path))
+        .map(|f| f.id)
+        .collect())
+}
+
+fn folders_changed(events: &dyn Emit) {
+    events.emit(Event::LibraryChanged(LibraryChanged {
+        hashes: vec![],
+        folders: true,
+    }));
 }
 
 // ---------- commands ----------
@@ -284,14 +393,8 @@ pub fn card_import(
             };
             return Ok((JobResult::CardImport(res), None));
         }
-        let dir = shoot::cache_dir().join(&name);
-        let folder = match lib.add_folder(&dir) {
-            Ok(id) => id,
-            Err(rawflow_core::edit::EditError::FolderNested { parent, .. }) => {
-                enclosing(&lib, &parent)?
-            }
-            Err(e) => return Err(e.into()),
-        };
+        let dir = trips::dir_of(&name); // the trip's own folder, else the cache copy
+        let folder = add_or_enclosing(&lib, &dir)?;
         let paired = lib.settings()?["show_paired_jpegs"]
             .as_bool()
             .unwrap_or(false);
@@ -316,10 +419,14 @@ pub fn card_cull(
     events: &Arc<dyn Emit>,
     req: CardCullReq,
 ) -> Result<JobId, IpcError> {
-    check_shoot(req.shoot.as_deref())?;
+    check_shoots(req.shoot.as_deref(), &req.shoots)?;
     spawn(state, events, JobKind::CardCull, None, move |job| {
-        let (_, ix) = v1(shoot::open_shoot(req.shoot.as_deref()))?;
         let jobs = std::thread::available_parallelism().map_or(1, |n| n.get());
+        if !req.shoots.is_empty() {
+            let rep = trips::cull_all(&req.shoots, jobs, &|p| job.progress(p), &job.cancel)?;
+            return Ok((JobResult::CardCull(mirror(&rep)?), None));
+        }
+        let (_, ix) = v1(shoot::open_shoot(req.shoot.as_deref()))?;
         let rep = v1(cull::suggest(
             &ix,
             &[],
@@ -337,8 +444,12 @@ pub fn card_backup_plan(
     _events: &dyn Emit,
     req: CardBackupReq,
 ) -> Result<BackupPlan, IpcError> {
-    check_shoot(req.shoot.as_deref())?;
+    check_shoots(req.shoot.as_deref(), &req.shoots)?;
     check_dest(&req.dest)?;
+    if !req.shoots.is_empty() {
+        let plan = trips::backup_plan_all(&req.shoots, &req.dest.clone().into(), &opts(&req))?;
+        return mirror(&plan);
+    }
     let (name, ix) = v1(shoot::open_shoot(req.shoot.as_deref()))?;
     let plan = v1(backup::plan(
         &ix,
@@ -354,9 +465,19 @@ pub fn card_backup_apply(
     events: &Arc<dyn Emit>,
     req: CardBackupReq,
 ) -> Result<JobId, IpcError> {
-    check_shoot(req.shoot.as_deref())?;
+    check_shoots(req.shoot.as_deref(), &req.shoots)?;
     check_dest(&req.dest)?;
     spawn(state, events, JobKind::CardBackup, None, move |job| {
+        if !req.shoots.is_empty() {
+            let rep = trips::backup_all(
+                &req.shoots,
+                &req.dest.clone().into(),
+                &opts(&req),
+                &|p| job.progress(p),
+                &job.cancel,
+            )?;
+            return Ok((JobResult::CardBackup(mirror(&rep)?), None));
+        }
         let (name, ix) = v1(shoot::open_shoot(req.shoot.as_deref()))?;
         let rep = v1(backup::run(
             &ix,
@@ -376,9 +497,14 @@ pub fn card_free_plan(
     _events: &dyn Emit,
     req: CardFreePlanReq,
 ) -> Result<CardFreePlan, IpcError> {
-    check_shoot(req.shoot.as_deref())?;
-    let (name, ix) = v1(shoot::open_shoot(req.shoot.as_deref()))?;
-    let plan = v1(freecard::plan(&ix, &name, req.rejects_without_backup))?;
+    check_shoots(req.shoot.as_deref(), &req.shoots)?;
+    let plan = if req.shoots.is_empty() {
+        let (name, ix) = v1(shoot::open_shoot(req.shoot.as_deref()))?;
+        v1(freecard::plan(&ix, &name, req.rejects_without_backup))?
+    } else {
+        // one saved plan per trip; `plan_id` lists them (S13 §3.5)
+        trips::free_plan_all(&req.shoots, req.rejects_without_backup)?
+    };
     let remotes: std::collections::BTreeSet<&str> = plan
         .files
         .iter()
@@ -411,14 +537,20 @@ pub fn card_free_apply(
     req: CardFreeApplyReq,
 ) -> Result<JobId, IpcError> {
     spawn(state, events, JobKind::CardFree, None, move |job| {
-        let plan = v1(freecard::load(&req.plan_id))?;
-        let (_, ix) = v1(shoot::open_shoot(Some(&plan.shoot)))?;
-        let res = match v1(freecard::apply_with(
-            &ix,
-            &plan,
-            &|p| job.progress(p),
-            &job.cancel,
-        ))? {
+        let outcome = if req.plan_id.contains(trips::PLAN_ID_SEP) {
+            // a plan over several trips (S13 §3.5): each trip's plan, precheck inside each
+            trips::free_apply_all(&req.plan_id, &|p| job.progress(p), &job.cancel)?
+        } else {
+            let plan = v1(freecard::load(&req.plan_id))?;
+            let (_, ix) = v1(shoot::open_shoot(Some(&plan.shoot)))?;
+            v1(freecard::apply_with(
+                &ix,
+                &plan,
+                &|p| job.progress(p),
+                &job.cancel,
+            ))?
+        };
+        let res = match outcome {
             Ok(o) => FreeResult {
                 refused: vec![],
                 deleted: o.deleted,
@@ -429,5 +561,139 @@ pub fn card_free_apply(
             Err(problems) => refused(&problems),
         };
         Ok((JobResult::CardFree(res), None))
+    })
+}
+
+// ---------- trips (S13 §3.6) ----------
+
+/// The trips the card holds, read only (S13 §3.2 item 1).
+pub fn card_trips_plan(
+    _state: &AppState,
+    _events: &dyn Emit,
+    req: CardTripsPlanReq,
+) -> Result<TripPlan, IpcError> {
+    Ok(trips::plan(&req.src)?)
+}
+
+/// `trips::import`, then each trip folder that now holds files is added and scanned, as `card_import`
+/// does (the enclosing added folder on `E_FOLDER_NESTED`, each folder once). A trip the import did not
+/// finish adds nothing; a stop during the scans leaves the remaining trips unscanned.
+pub fn card_import_trips(
+    state: &Arc<AppState>,
+    events: &Arc<dyn Emit>,
+    req: CardImportTripsReq,
+) -> Result<JobId, IpcError> {
+    for t in &req.trips {
+        trips::check_name(&t.name)?;
+    }
+    let lib = state.library()?;
+    spawn(state, events, JobKind::CardImportTrips, None, move |job| {
+        let rep = trips::import(
+            &req.src,
+            &req.root,
+            &req.trips,
+            &|p| job.progress(p),
+            &job.cancel,
+        )?;
+        let paired = lib.settings()?["show_paired_jpegs"]
+            .as_bool()
+            .unwrap_or(false);
+        let mut scanned: Vec<FolderId> = vec![];
+        let mut out = vec![];
+        for t in &rep.trips {
+            let stopped = job.cancel.load(std::sync::atomic::Ordering::SeqCst);
+            let folder = if t.complete && !stopped && t.dir.is_dir() {
+                let id = add_or_enclosing(&lib, &t.dir)?;
+                crate::log::add_root(&t.dir);
+                if !scanned.contains(&id) {
+                    job.scanning(id);
+                    lib.scan(id, paired, &|p| job.progress(p), &job.cancel)?;
+                    scanned.push(id);
+                }
+                Some(id)
+            } else {
+                None
+            };
+            out.push(TripFolder {
+                name: t.name.clone(),
+                folder,
+            });
+        }
+        let res = TripsImportResult {
+            report: mirror(&rep)?,
+            trips: out,
+        };
+        let ch = (!scanned.is_empty()).then(|| LibraryChanged {
+            hashes: vec![],
+            folders: true,
+        });
+        Ok((JobResult::CardImportTrips(res), ch))
+    })
+}
+
+/// Every trip, with the library folder that is exactly its folder.
+pub fn library_trips(
+    state: &AppState,
+    _events: &dyn Emit,
+    _req: (),
+) -> Result<Vec<Trip>, IpcError> {
+    let lib = state.library()?;
+    Ok(trips::list(&lib)?)
+}
+
+/// `trips::rename`: refused (`E_JOB_BUSY`) while a card job, another trip operation or a scan of the
+/// trip's folders runs, and holds the table so none starts until it is done.
+pub fn library_trip_rename(
+    state: &AppState,
+    events: &dyn Emit,
+    req: TripRenameReq,
+) -> Result<Trip, IpcError> {
+    let lib = state.library()?;
+    let folders = trip_folders(&lib, &req.from)?;
+    let _hold = state.jobs.hold_trip(&folders)?;
+    let trip = trips::rename(&lib, &req.from, &req.to)?;
+    crate::log::add_root(&trip.dir);
+    folders_changed(events);
+    Ok(trip)
+}
+
+/// What a merge would move. Writes nothing; shared names are `E_TRIP_COLLISION`.
+pub fn library_trip_merge_plan(
+    _state: &AppState,
+    _events: &dyn Emit,
+    req: TripMergeReq,
+) -> Result<MergePlan, IpcError> {
+    Ok(trips::merge_plan(&req.from, &req.into)?)
+}
+
+/// `trips::merge_apply` as a job (not cancellable; a re-run finishes a stopped one). Refused while a
+/// card job, another trip operation or a scan of either trip's folders runs. Progress: 0 of 1, 1 of 1.
+pub fn library_trip_merge_apply(
+    state: &Arc<AppState>,
+    events: &Arc<dyn Emit>,
+    req: TripMergeReq,
+) -> Result<JobId, IpcError> {
+    let lib = state.library()?;
+    let mut folders = trip_folders(&lib, &req.from)?;
+    folders.extend(trip_folders(&lib, &req.into)?);
+    folders.sort_unstable();
+    folders.dedup();
+    spawn_trip(state, events, JobKind::TripMerge, &folders, move |job| {
+        let step = |done| {
+            job.progress(Progress {
+                done,
+                total: 1,
+                current: None,
+            })
+        };
+        step(0);
+        let rep = trips::merge_apply(&lib, &req.from, &req.into)?;
+        crate::log::add_root(&rep.dir);
+        step(1);
+        let ch = LibraryChanged {
+            hashes: vec![],
+            folders: true,
+        };
+        Ok((JobResult::TripMerge(rep), Some(ch)))
     })
 }
