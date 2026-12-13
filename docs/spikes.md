@@ -870,3 +870,67 @@ MAD noise σ of √Y in the dark, mid and bright thirds of each crop:
   the bilateral's +3…+17.
 - **√ makes the noise even across brightness at ISO 2000–6400** (thirds within ±7%). At ISO 100 the bright third reads
   30–50% higher, probably texture counted as noise or read noise, so one σ per photo is less exact on clean frames.
+
+**Third run: the built `detail.nr` (Option B, the wavelet; PIPELINE_VERSION 5).**
+- This is the core's own `render::denoise`, not the prototype. It uses the closed-form add-back (S02 §3.4) and the
+  noise σ measured once on the full decode, as preview and export do.
+- Variants are luma/colour/detail. The timing is `denoise` alone on the full decoded image (σ measured inside the
+  timed call), three runs each. Apple M1 Pro, CPU, release build. Load was not controlled.
+- Crops: `/Volumes/ExtSSD/rawflow/tmp/nr-probe-v3/` (not committed).
+- Command: `nr_probe <out dir> 6400:DSC02773.ARW … 100:DSC02423.ARW` with the default
+  `CONFIGS="c:30:50:50,c:50:75:50,c:80:100:30"`. `edge/flat` and `dark shift` as above.
+
+| photo | ISO | variant | σY | σC | σY÷4 | σC÷4 | edge/flat | dark shift R, G, B | ms (3 runs, full image) |
+|---|---|---|---|---|---|---|---|---|---|
+| DSC02773 | 6400 | none | 0.0254 | 0.0542 | 0.0199 | 0.0541 | — | — | |
+| | | 30/50/50 | 0.0256 | 0.0111 | 0.0127 | 0.0193 | 1.18 | +1.6, −3.3, −9.2 | 322 / 289 / 281 |
+| | | 50/75/50 | 0.0214 | 0.0060 | 0.0101 | 0.0121 | 1.18 | +4.9, −1.9, −10.0 | 283 / 290 / 349 |
+| | | 80/100/30 | 0.0103 | 0.0036 | 0.0059 | 0.0077 | 1.20 | +9.4, +1.1, −9.0 | 307 / 341 / 283 |
+| DSC02504 | 6400 | none | 0.0224 | 0.0472 | 0.0183 | 0.0481 | — | — | |
+| | | 30/50/50 | 0.0217 | 0.0088 | 0.0122 | 0.0164 | 1.27 | −6.5, −3.6, −14.0 | 312 / 308 / 269 |
+| | | 50/75/50 | 0.0178 | 0.0048 | 0.0099 | 0.0102 | 1.26 | −5.9, −2.0, −15.6 | 267 / 263 / 264 |
+| | | 80/100/30 | 0.0081 | 0.0029 | 0.0062 | 0.0064 | 1.28 | −4.0, +0.9, −15.4 | 253 / 249 / 261 |
+| DSC02450 | 5000 | none | 0.0233 | 0.0484 | 0.0204 | 0.0493 | — | — | |
+| | | 30/50/50 | 0.0250 | 0.0095 | 0.0156 | 0.0176 | 1.18 | +5.1, +0.4, −10.2 | 278 / 251 / 278 |
+| | | 50/75/50 | 0.0212 | 0.0050 | 0.0134 | 0.0112 | 1.21 | +9.1, +2.8, −11.3 | 288 / 267 / 297 |
+| | | 80/100/30 | 0.0109 | 0.0031 | 0.0094 | 0.0073 | 1.24 | +14.6, +6.9, −10.4 | 263 / 252 / 248 |
+| DSC02477 | 3200 | none | 0.0142 | 0.0239 | 0.0102 | 0.0264 | — | — | |
+| | | 30/50/50 | 0.0112 | 0.0043 | 0.0060 | 0.0082 | 1.50 | −3.4, +0.6, −1.3 | 327 / 276 / 286 |
+| | | 50/75/50 | 0.0091 | 0.0025 | 0.0047 | 0.0049 | 1.57 | −2.9, +1.7, −1.4 | 304 / 323 / 263 |
+| | | 80/100/30 | 0.0043 | 0.0014 | 0.0028 | 0.0029 | 1.64 | −1.8, +3.4, −0.7 | 323 / 260 / 244 |
+| DSC01664 | 2000 | none | 0.0164 | 0.0237 | 0.0109 | 0.0256 | — | — | |
+| | | 30/50/50 | 0.0144 | 0.0113 | 0.0086 | 0.0153 | 1.06 | −4.3, −1.9, −1.3 | 272 / 273 / 271 |
+| | | 50/75/50 | 0.0129 | 0.0075 | 0.0074 | 0.0118 | 1.06 | −4.8, −2.5, −1.7 | 249 / 304 / 267 |
+| | | 80/100/30 | 0.0083 | 0.0051 | 0.0054 | 0.0093 | 1.08 | −4.5, −2.7, −2.0 | 280 / 256 / 260 |
+| DSC02368 | 100 | none | 0.0033 | 0.0042 | 0.0050 | 0.0048 | — | — | |
+| | | 30/50/50 | 0.0028 | 0.0007 | 0.0042 | 0.0016 | 1.23 | +0.9, +0.3, −0.6 | 278 / 250 / 264 |
+| | | 50/75/50 | 0.0023 | 0.0004 | 0.0037 | 0.0010 | 1.29 | +1.4, +0.6, −0.7 | 274 / 273 / 275 |
+| | | 80/100/30 | 0.0012 | 0.0003 | 0.0030 | 0.0007 | 1.49 | +2.0, +1.0, −0.6 | 270 / 325 / 275 |
+| DSC02423 | 100 | none | 0.0030 | 0.0036 | 0.0043 | 0.0042 | — | — | |
+| | | 30/50/50 | 0.0026 | 0.0006 | 0.0038 | 0.0015 | 1.44 | +1.4, +0.3, −0.4 | 283 / 249 / 266 |
+| | | 50/75/50 | 0.0022 | 0.0004 | 0.0035 | 0.0010 | 1.49 | +2.1, +0.5, −0.4 | 306 / 259 / 271 |
+| | | 80/100/30 | 0.0014 | 0.0003 | 0.0029 | 0.0007 | 1.69 | +3.0, +0.9, −0.2 | 288 / 280 / 268 |
+
+**What the third run shows:**
+- **Speed: 244–349 ms for a 24 MP image on the CPU**, against 1.1–1.7 s for the prototype and 1.3–3.3 s for the old
+  bilateral filter. The core version runs rows and columns as separate parallel passes.
+- **At detail 50 the finest luma scale is mostly kept** (σY 0.0254 → 0.0256 at 30/50/50 on DSC02773), while the coarse
+  luma noise drops by 36% (σY÷4 0.0199 → 0.0127). This is the intended grain-keeping behaviour. Detail 30 at luma 80
+  takes the fine scale too (σY 0.0103).
+- **Coarse chroma noise at 80/100/30 is 0.0064–0.0093**, below the old bilateral at 100/100 (0.0069–0.0147 in the first
+  run).
+- **Edge cost is in line with the prototype** (1.06–1.64 at high ISO). At ISO 100 it is 1.23–1.69, under the bilateral's
+  2.7–3.4.
+- **Blue shadows drop by 9–16/1000 at ISO 5000–6400** (DSC02773, 02504, 02450), about 2–4 levels in 8-bit, at every
+  strength. Red and green stay within ±15. At ISO 3200 and below every channel is within ±5. The closed-form add-back
+  assumes Gaussian noise of one σ per plane; a likely cause is a blue channel noisier than the plane average, which is
+  under-corrected. This is a candidate for a per-channel add-back if the owner sees a cast in the crops.
+
+**Goldens (same change).** The re-blessed images differ from the bilateral versions as follows (8-bit, R, G, B):
+- `preset-candlelight` (nr 25/40): max 25, 7, 15; mean 0.43, 0.13, 0.40.
+- `nr_luma` and `nr_color` also changed source image, to a per-channel noise chart, so their diffs mix both changes:
+  `nr_luma` max 17, 15, 22, mean 2.95, 2.90, 3.05; `nr_color` max 33, 26, 33, mean 3.02, 3.03, 3.44.
+
+**GPU.** With `nr` on, the preview adds six passes at `s = 1` (one into float planes, one per level) and four
+`rgba32float` textures. GPU timings were not measured in this run. Parity with the CPU passes S02-A34, S03-A17 and
+S03-A35 on the M1 Pro.

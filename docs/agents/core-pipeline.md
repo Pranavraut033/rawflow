@@ -27,6 +27,10 @@ Edit documents and presets that feed `Params` are in [core-edit-model.md](core-e
   cull, so a running export never blocks the editor. Counts and budgets come from the Mac's RAM, never
   pixels. **Never take a second permit while holding one**, and in fan-out work take the permit inside
   each worker, not around the batch (the reasons and lock order are at the top of `mem.rs`).
+- **`detail.nr` is a 5-level à-trous wavelet on √RGB opponent planes** (S02 §3.4). Its noise σ is measured once per
+  decode (`Decoded::nr_sigma`, like auto EV) and passed in `Params::nr_sigma`, so a preview rectangle and the export
+  shrink by the same amount. It reaches `render::nr_reach(s)` pixels (62 at `s = 1`), which the preview margin always
+  includes. On the GPU it is `fs_nr_in` plus one `fs_nr_level` pipeline per level (override constant `LEVEL`).
 - `RAWFLOW_NO_GPU=1` forces the CPU preview backend. It is process-wide, so tests that set it hold a lock.
 
 ## Files

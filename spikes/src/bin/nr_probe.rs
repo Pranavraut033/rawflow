@@ -311,38 +311,45 @@ fn main() {
             println!("σ√Y thirds {name} ISO {iso}: dark {:.5} mid {:.5} bright {:.5} | whole-crop MAD {:.5}", t[0], t[1], t[2],
                 mad_sigma(&crop.iter().map(|c| luma(c).max(0.0).sqrt()).collect::<Vec<_>>(), CROP, CROP));
         }
+        // `c:luma:color:detail` = the core's `detail.nr` (σ from the full decode, as export);
+        // `w:luma_k:chroma_k` = the first prototype.
         let cfg =
-            std::env::var("CONFIGS").unwrap_or_else(|_| "b:50:100,b:100:100,w:1.5:3,w:2:3".into());
+            std::env::var("CONFIGS").unwrap_or_else(|_| "c:30:50:50,c:50:75:50,c:80:100:30".into());
+        let sigma = render::nr_sigma(&lin.px, w, h);
         for c in cfg.split(',') {
             let v: Vec<&str> = c.split(':').collect();
             let (a, b): (f32, f32) = (v[1].parse().unwrap(), v[2].parse().unwrap());
-            let (label, fr) = if v[0] == "b" {
-                let p = Params {
-                    nr_luma: a,
-                    nr_color: b,
-                    ..Params::default()
-                };
-                (format!("bilateral {a}/{b}"), dev(crop.clone(), &p))
+            let core = v[0] == "c";
+            let p = Params {
+                nr_luma: a,
+                nr_color: b,
+                nr_detail: v.get(3).map_or(50.0, |d| d.parse().unwrap()),
+                nr_sigma: Some(sigma),
+                ..Params::default()
+            };
+            let (label, fr) = if core {
+                (
+                    format!("core {a}/{b}/{}", p.nr_detail),
+                    dev(crop.clone(), &p),
+                )
             } else {
                 let mut px: Vec<[f32; 3]> = crop.iter().map(|v| v.map(|x| x.max(0.0))).collect();
                 proto(&mut px, CROP, CROP, a, b);
                 (format!("wavelet {a}/{b}"), dev(px, &Params::default()))
             };
-            let ms = if std::env::var_os("NOTIME").is_none()
-                && (label == "bilateral 100/100" || label == "wavelet 2/3")
-            {
-                if v[0] == "b" {
-                    time(&|px| render::denoise(px, w, h, a, b, 1.0))
-                } else {
-                    time(&|px| proto(px, w, h, a, b))
-                }
+            let ms = if std::env::var_os("NOTIME").is_none() && core {
+                time(&|px| {
+                    let p = Params {
+                        nr_sigma: Some(render::nr_sigma(px, w, h)),
+                        ..p.clone()
+                    };
+                    render::denoise(px, w, h, &p, 1.0)
+                })
             } else {
                 String::new()
             };
             row(&label, &fr, &ms);
-            if label == "bilateral 100/100" || label == "wavelet 1.5/3" {
-                panels.push(fr);
-            }
+            panels.push(fr);
         }
         let n = panels.len();
         let mut img = image::RgbImage::new((CROP * n) as u32, CROP as u32);

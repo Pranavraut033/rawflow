@@ -1,6 +1,10 @@
-# Noise reduction: findings and plan (2026-12-13, waiting for the owner's OK)
+# Noise reduction: findings and plan (2026-12-13)
 
-Nothing here is built yet.
+**Status: Option B (wavelet) is built**, chosen by the owner on 2026-12-13. It replaced the bilateral filter and added
+`detail.nr.detail`; PIPELINE_VERSION is 5. Spec: S02 §3.4, S03 §3.3. Numbers: `docs/spikes.md`, third run. Crops of the
+built version: `/Volumes/ExtSSD/rawflow/tmp/nr-probe-v3/*.png` (left to right: none, 30/50/50, 50/75/50, 80/100/30).
+Noise-aware sharpen masking (below) was not approved and is not built. The rest of this file is the plan as written
+before the build.
 - **Numbers:** `docs/spikes.md` § "noise reduction", two runs.
 - **Crops for judging by eye:** `/Volumes/ExtSSD/rawflow/tmp/nr-probe-v2/*.png`. Each one shows, left to right: none,
   today's NR at 100/100, wavelet prototype 1.5/3.
