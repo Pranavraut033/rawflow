@@ -44,8 +44,15 @@ final class EditModel {
     var sweeping = false
     /// A slider's value field is being typed in: menu ⌘Z and the rest go to the field (S10-A32).
     var fieldEditing = false
-    /// The panel's label column, measured once when the panel loads (`PanelView.labelWidth`).
-    var labelWidth: CGFloat = 76
+    /// The stored document is from a newer rawflow or cannot be read: the controls stay off until Reset.
+    var stored: Stored = .ok
+    enum Stored { case ok, newer, unreadable }
+    /// A pending photo is being read (hashed) before it can be edited.
+    var reading = false
+    /// The Fine-tune fold under the Look section; kept across photos (Tauri `Edit.tsx`).
+    var fineTune = false
+    /// Why Auto chose this look, when the look is Auto's (`PhotoState.reason`).
+    var autoReason: String?
 
     private var client: ServeClient? { app.client }
     private var phase: AppModel.Phase { app.phase }
@@ -86,13 +93,37 @@ final class EditModel {
 
     var emptyText: String { items.isEmpty && itemsError == nil ? Self.noPhotosText : Self.chooseText }
 
+    /// Why the edit controls are off, or nil when they are on (Tauri `session.ts` disabled reasons).
+    var disabled: String? {
+        if current == nil { return Self.chooseText }
+        if reading { return "Reading this photo…" }
+        if hash == nil { return "This photo's file is not available." }
+        switch stored {
+        case .newer: return "This photo's edits are from a newer version, so the controls are off."
+        case .unreadable:
+            return "This photo's edits cannot be read, so the controls are off. Reset starts again from the original."
+        case .ok: return opening ? "Loading this photo…" : nil
+        }
+    }
+
+    /// The stored document, its status and Auto's reason from a photo state.
+    private func take(_ state: PhotoState) {
+        switch state.document {
+        case .current: stored = .ok
+        case .newer: stored = .newer
+        case .unreadable: stored = .unreadable
+        }
+        doc = state.document.doc ?? .object(["v": .int(2)])
+        offline = state.offline
+        autoReason = state.lookSource == "auto" ? state.reason : nil
+    }
+
     // MARK: Start-up and stop (S14 §2.9)
 
     /// The panel and the preview backend, once serve is up.
     func load(_ client: ServeClient) async throws {
         let panel = try await client.editPanel()
         self.panel = panel
-        labelWidth = PanelView.labelWidth(panel)
         schedule = RenderSchedule(gpu: try await client.previewBackend().isGPU)
     }
 
@@ -155,11 +186,9 @@ final class EditModel {
             let state = try await client.libraryState(HashReq(hash: hash))
             // The user may have started an edit, or undone one, while the state was on its way.
             guard !schedule.editing, !uncommitted, hash == self.hash, version == docVersion else { return }
-            if let d = state.document.doc, d != doc {
-                doc = d
-                invalidate()
-            }
-            offline = state.offline
+            let before = doc
+            take(state)
+            if doc != before { invalidate() }
             await loadHistory()
         } catch {
             failed(error)
@@ -169,10 +198,12 @@ final class EditModel {
     // MARK: Opening a photo
 
     func open(_ item: Item) async {
-        guard let client, let path = item.path else { return }
+        guard let client else { return }
         if let session { try? await client.previewClose(PreviewCloseReq(session: session)) }
         current = item
         hash = item.key.hash
+        stored = .ok
+        autoReason = nil
         uncommitted = false
         session = nil
         activate(nil)
@@ -184,11 +215,24 @@ final class EditModel {
         offline = item.offline
         baseThumb = thumbs[item.key]
         defer { opening = false }
+        guard let path = item.path else {
+            banner = "This photo's file is not available."
+            return
+        }
         do {
+            // A pending photo is read first, so its edits have a key (Tauri `ensureHashed`).
+            if hash == nil {
+                reading = true
+                defer { reading = false }
+                if case .ensureHashed(let h)? = try await client.waitJob(
+                    try await client.libraryEnsureHashed(EnsureHashedReq(path: path)))
+                {
+                    guard current?.key == item.key else { return }
+                    hash = h
+                }
+            }
             if let hash {
-                let state = try await client.libraryState(HashReq(hash: hash))
-                doc = state.document.doc ?? .object(["v": .int(2)])
-                offline = state.offline
+                take(try await client.libraryState(HashReq(hash: hash)))
                 await loadHistory()
             }
             let opened = try await client.previewOpen(PreviewOpenReq(path: path, wb: .asShot))
@@ -483,7 +527,8 @@ final class EditModel {
 
     private func commit(_ origin: Origin) async {
         defer { schedule.commitDone() }
-        guard let client, let hash else { return }
+        // A newer or unreadable stored edit is never written over; Reset is the way out.
+        guard let client, let hash, stored == .ok else { return }
         do {
             if try await client.libraryCommit(CommitReq(docJson: doc.text(), hash: hash, origin: origin, reason: nil)) {
                 announce("Edit saved")
@@ -509,13 +554,39 @@ final class EditModel {
         Task {
             do {
                 if try await step(client, hash) {
-                    doc = try await client.libraryState(HashReq(hash: hash)).document.doc ?? doc
+                    take(try await client.libraryState(HashReq(hash: hash)))
                     docVersion += 1
                     uncommitted = false
                     announce(said)
                     invalidate()
                     await loadHistory()
                 }
+                succeeded()
+            } catch {
+                failed(error)
+            }
+        }
+    }
+
+    /// Auto picks a look for this photo and says why (key A, the Auto card); one commit with origin auto.
+    func auto() {
+        guard let client, let hash, disabled == nil else { return }
+        Task {
+            if schedule.flushCommit() { await commit(.edit) }
+            do {
+                let a = try await client.workflowAuto(HashReq(hash: hash))
+                let next = try JSON(encoding: a.doc)
+                _ = try await client.libraryCommit(
+                    CommitReq(docJson: next.text(), hash: hash, origin: .auto, reason: a.reason))
+                guard hash == self.hash else { return }
+                doc = next
+                docVersion += 1
+                uncommitted = false
+                autoReason = a.reason
+                app.notice = AppModel.Notice(text: a.reason, alert: false)
+                announce(a.reason)
+                invalidate()
+                await loadHistory()
                 succeeded()
             } catch {
                 failed(error)
@@ -599,6 +670,7 @@ final class EditModel {
     /// The actions this slice runs; every other `keys.json` row keeps its menu item, disabled.
     static let built: Set<String> = [
         "edit.undo", "edit.redo", "photo.prev", "photo.next", "view.before_hold", "view.split", "edit.reset_all",
+        "edit.auto",
     ]
 
     func perform(_ action: String) {
@@ -610,6 +682,7 @@ final class EditModel {
         case "view.before_hold": toggleBefore()
         case "view.split": toggleSplit()
         case "edit.reset_all": resetAll()
+        case "edit.auto": auto()
         default: break
         }
     }

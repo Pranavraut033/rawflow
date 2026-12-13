@@ -42,7 +42,7 @@ struct EditView: View {
                     .focusSection()
                 divider
                 PanelView(model: model, tokens: tokens, focus: $focus)
-                    .frame(width: PanelView.width(labelWidth: model.labelWidth))
+                    .frame(width: PanelView.width)
                     .background(Backdrop(region: .rightPanel, policy: policy, tokens: tokens))
                     .focusSection()
             }
@@ -277,112 +277,140 @@ struct PanelView: View {
 
     /// The rows' text size: the wireframe's 12 px body (design/wireframes/v2-edit-compact.html).
     static let fontSize: CGFloat = 12
-    static let valueWidth: CGFloat = 38
-    static let sliderMinWidth: CGFloat = 110
+    static let valueWidth: CGFloat = 46
     static let rowPadding: CGFloat = 10
-
-    /// The label column: the widest slider label of the panel at the row font, so every label fits on one line.
-    static func labelWidth(_ panel: Panel?) -> CGFloat {
-        let font = NSFont.systemFont(ofSize: fontSize)
-        let labels = (panel?.sections.flatMap(\.controls) ?? []) + (panel.map { [$0.strength] } ?? [])
-        let widest = labels.filter { if case .slider = $0.kind { true } else { false } }
-            .map { ($0.label as NSString).size(withAttributes: [.font: font]).width }
-            .max() ?? 76
-        return widest.rounded(.up)
-    }
-
-    /// The panel is the wireframe's 272 pt, or wider when the label column needs it: the longest label
-    /// ("Noise reduction, luminance", 154 pt at 12 pt) does not fit the wireframe's 76 pt column.
-    static func width(labelWidth: CGFloat) -> CGFloat {
-        max(272, rowPadding * 2 + labelWidth + 8 + sliderMinWidth + 8 + valueWidth)
-    }
+    /// Tauri's 288 px column (`Edit.tsx`), with its 78 px label column; a long label is cut and shown on hover.
+    static let width: CGFloat = 288
+    static let labelWidth: CGFloat = 78
 
     var body: some View {
-        let labelWidth = model.labelWidth
-        VStack(spacing: 0) {
-            // The histogram does not scroll, so the scroll view never reaches up under the window toolbar.
-            HistogramView(histogram: model.histogram, tokens: tokens)
-                .frame(height: 72)
-                .padding(8)
-            Divider().overlay(tokens(.line))
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    if let panel = model.panel, model.current != nil {
-                        SliderRow(
-                            model: model, control: panel.strength, tokens: tokens, labelWidth: labelWidth,
-                            entry: focus
-                        )
-                        .padding(.horizontal, Self.rowPadding)
-                        ForEach(panel.sections) { section in
-                            SectionView(model: model, section: section, tokens: tokens, labelWidth: labelWidth)
-                        }
-                    }
-                    historyList
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                if let off = model.disabled, model.current != nil {
+                    Text(verbatim: off).foregroundStyle(tokens(.muted)).padding(Self.rowPadding)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .font(.system(size: Self.fontSize))
+                look
+                Divider().overlay(tokens(.line))
+                fineTune
             }
-            .clipped()
+            .font(.system(size: Self.fontSize))
         }
+        .clipped()
     }
 
-    private var historyList: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("History").font(.headline).padding(.vertical, 6)
-            if let error = model.historyError {
-                Text(verbatim: error).foregroundStyle(tokens(.muted))
-            }
-            ForEach(model.history.reversed(), id: \.entry.seq) { row in
-                Button {
-                    model.restore(row.entry.seq)
-                } label: {
-                    HStack {
-                        Image(systemName: row.entry.isCursor ? "circle.fill" : "circle").font(.system(size: 6))
-                        Text(verbatim: row.label)
-                        Spacer()
+    // MARK: Look (Tauri `LookPanel.tsx`): Auto with its reason, then strength. ponytail: preset cards, search
+    // and Save / Share / Import come with the Look slice.
+
+    private var look: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Look").font(.system(size: 14, weight: .semibold))
+            VStack(alignment: .leading, spacing: 4) {
+                Button { model.auto() } label: {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "sparkles")
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Auto").bold()
+                            (model.autoReason == nil
+                                ? Text("Pick a look for this photo and say why.") : Text("Chosen for this photo:"))
+                            .font(.system(size: 11)).foregroundStyle(tokens(.muted))
+                        }
+                        Spacer(minLength: 0)
                     }
+                    .padding(10)
                     .contentShape(.rect)
                 }
-                .ringButton(tokens)
-                .frame(minHeight: 24)
-                .accessibilityLabel(Text(verbatim: row.label + (row.entry.isCursor ? ", current" : "")))
+                .buttonStyle(.plain)
+                .help("Auto (A)")
+                if let reason = model.autoReason {
+                    Text(verbatim: reason).font(.system(size: 11)).foregroundStyle(tokens(.muted))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding([.horizontal, .bottom], 10)
+                }
+            }
+            .overlay(
+                RoundedRectangle(cornerRadius: 10).stroke(
+                    model.autoReason == nil ? tokens(.line) : tokens(.accent), lineWidth: 1))
+            if let panel = model.panel {
+                SliderRow(model: model, control: panel.strength, tokens: tokens, entry: focus)
             }
         }
-        .padding(.horizontal, Self.rowPadding)
+        .disabled(model.disabled != nil)
+        .padding(Self.rowPadding)
+    }
+
+    // MARK: Fine-tune fold: histogram, the sections, history (closed at first, kept across photos)
+
+    private var fineTune: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Disclosure(title: "Fine-tune", open: $model.fineTune, tokens: tokens)
+                .font(.system(size: 14, weight: .semibold))
+                .padding(.horizontal, Self.rowPadding)
+            if model.fineTune {
+                HistogramView(histogram: model.histogram, tokens: tokens)
+                    .frame(height: 72)
+                    .padding(8)
+                if let panel = model.panel, model.current != nil {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(panel.sections) { section in
+                            SectionView(model: model, section: section, tokens: tokens)
+                        }
+                    }
+                    .disabled(model.disabled != nil)
+                }
+                HistoryList(model: model, tokens: tokens)
+            }
+        }
+        .padding(.vertical, 6)
     }
 }
 
-/// One panel section: a header that opens and closes it, its front controls, then "More" in place (S10 §2.2).
-/// Rows keep the section's own inset, so "More" rows line up with the front rows and get the same slider width.
-struct SectionView: View {
+/// The history, newest first as the core lists it, folded closed at first (Tauri `History.tsx`).
+struct HistoryList: View {
     @Bindable var model: EditModel
-    let section: PanelSection
     let tokens: Tokens
-    let labelWidth: CGFloat
-    @State private var expanded = true
-    @State private var more = false
+    @State private var open = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            disclosure(section.label, open: $expanded).font(.headline)
-            if expanded {
-                ForEach(section.controls.filter(\.front)) { row($0) }
-                let rest = section.controls.filter { !$0.front }
-                if !rest.isEmpty {
-                    disclosure("More", open: $more).foregroundStyle(tokens(.muted))
-                    if more { ForEach(rest) { row($0) } }
+        VStack(alignment: .leading, spacing: 2) {
+            Disclosure(title: "History", open: $open, tokens: tokens).font(.headline)
+            if open {
+                if let error = model.historyError {
+                    Text(verbatim: error).foregroundStyle(tokens(.muted))
+                }
+                ForEach(model.history, id: \.entry.seq) { row in
+                    Button {
+                        model.restore(row.entry.seq)
+                    } label: {
+                        HStack {
+                            Image(systemName: row.entry.isCursor ? "circle.fill" : "circle").font(.system(size: 6))
+                            Text(verbatim: row.label)
+                            Spacer()
+                        }
+                        .contentShape(.rect)
+                    }
+                    .ringButton(tokens)
+                    .frame(minHeight: 24)
+                    .accessibilityLabel(Text(verbatim: row.label + (row.entry.isCursor ? ", current" : "")))
                 }
             }
         }
         .padding(.horizontal, PanelView.rowPadding)
-        .padding(.vertical, 4)
     }
+}
 
-    private func disclosure(_ title: String, open: Binding<Bool>) -> some View {
+/// A heading that opens and closes what follows it.
+struct Disclosure: View {
+    let title: String
+    @Binding var open: Bool
+    let tokens: Tokens
+
+    var body: some View {
         Button {
-            open.wrappedValue.toggle()
+            open.toggle()
         } label: {
             HStack(spacing: 4) {
-                Image(systemName: open.wrappedValue ? "chevron.down" : "chevron.right")
+                Image(systemName: open ? "chevron.down" : "chevron.right")
                     .font(.system(size: 9, weight: .semibold))
                     .frame(width: 12)
                 Text(verbatim: title)
@@ -392,12 +420,46 @@ struct SectionView: View {
             .contentShape(.rect)
         }
         .ringButton(tokens)
-        .accessibilityValue(open.wrappedValue ? "expanded" : "collapsed")
+        .accessibilityValue(open ? "expanded" : "collapsed")
+    }
+}
+
+/// One panel section: a header that opens and closes it, its front controls, then "More" in place (S10 §2.2).
+/// Rows keep the section's own inset, so "More" rows line up with the front rows and get the same slider width.
+struct SectionView: View {
+    @Bindable var model: EditModel
+    let section: PanelSection
+    let tokens: Tokens
+    @State private var expanded: Bool
+    @State private var more = false
+
+    /// Light and Colour start open (Tauri `Panel.tsx` OPEN).
+    init(model: EditModel, section: PanelSection, tokens: Tokens) {
+        self.model = model
+        self.section = section
+        self.tokens = tokens
+        _expanded = State(initialValue: ["light", "colour"].contains(section.id))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Disclosure(title: section.label, open: $expanded, tokens: tokens).font(.headline)
+            if expanded {
+                ForEach(section.controls.filter(\.front)) { row($0) }
+                let rest = section.controls.filter { !$0.front }
+                if !rest.isEmpty {
+                    Disclosure(title: "More", open: $more, tokens: tokens).foregroundStyle(tokens(.muted))
+                    if more { ForEach(rest) { row($0) } }
+                }
+            }
+        }
+        .padding(.horizontal, PanelView.rowPadding)
+        .padding(.vertical, 4)
     }
 
     @ViewBuilder private func row(_ control: PanelControl) -> some View {
         switch control.kind {
-        case .slider: SliderRow(model: model, control: control, tokens: tokens, labelWidth: labelWidth)
+        case .slider: SliderRow(model: model, control: control, tokens: tokens)
         case .switch(let d):
             Ringed(tokens: tokens) {
                 Toggle(
@@ -435,7 +497,6 @@ struct SliderRow: View {
     @Bindable var model: EditModel
     let control: PanelControl
     let tokens: Tokens
-    let labelWidth: CGFloat
     /// The Edit view's focus, on the panel's first slider only (its entry stop).
     var entry: FocusState<FocusStop?>.Binding? = nil
     @State private var typing = false
@@ -451,7 +512,9 @@ struct SliderRow: View {
                     Text(verbatim: control.label)
                         .lineLimit(1)
                         .foregroundStyle(tokens(.muted))
-                        .frame(width: labelWidth, alignment: .leading)
+                        .truncationMode(.tail)
+                        .frame(width: PanelView.labelWidth, alignment: .leading)
+                        .help(Text(verbatim: control.label))
                     Ringed(tokens: tokens, entry: entry) {
                         Slider(
                             value: Binding(get: { value }, set: { model.change(control, to: $0) }), in: lo...hi,
@@ -556,7 +619,8 @@ struct FilmstripView: View {
                     // The ring sits 3 pt outside the tile, apart from the selection's 2 pt stroke on its edge.
                     .ringButton(tokens, cornerRadius: 3, outset: 3)
                     .accessibilityLabel(Text(verbatim: item.name + (item.offline ? ", offline" : "")))
-                    .task { await model.thumbnail(item) }
+                    // Asks again when an edit drops the thumbnail, so the tile shows the edited look.
+                    .task(id: model.thumbs[item.key] == nil) { await model.thumbnail(item) }
                 }
             }
             .padding(.horizontal, 8)

@@ -3,7 +3,8 @@
 # Launch the bundled app from a temp folder so macOS does not ask for access to ~/Documents on every
 # rebuild: the app, the presets and the library all live outside the repo.
 #   mac/scripts/run-temp.sh [data-dir]     (default: $TMPDIR/rawflow-run/data)
-# Run mac/scripts/bundle.sh first.
+# Run mac/scripts/bundle.sh first. Keep the photos there too (macOS asks again on every rebuild for an external
+# drive): copy them to $TMPDIR/rawflow-run/samples, then `rawflow library add|scan|hash` with RAWFLOW_DATA_DIR set.
 set -eu
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 tmp=${TMPDIR:-/tmp}
