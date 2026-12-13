@@ -922,7 +922,8 @@ MAD noise σ of √Y in the dark, mid and bright thirds of each crop:
 - **Edge cost is in line with the prototype** (1.06–1.64 at high ISO). At ISO 100 it is 1.23–1.69, under the bilateral's
   2.7–3.4.
 - **Blue shadows drop by 9–16/1000 at ISO 5000–6400** (DSC02773, 02504, 02450), about 2–4 levels in 8-bit, at every
-  strength. Red and green stay within ±15. At ISO 3200 and below every channel is within ±5. The closed-form add-back
+  strength, while red rises with strength on DSC02773 and 02450 (to +9 and +15): a warm shift in the deep shadows, larger
+  than the prototype's residual add-back gave. Green stays within ±7. At ISO 3200 and below every channel is within ±5. The closed-form add-back
   assumes Gaussian noise of one σ per plane; a likely cause is a blue channel noisier than the plane average, which is
   under-corrected. This is a candidate for a per-channel add-back if the owner sees a cast in the crops.
 
