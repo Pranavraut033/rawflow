@@ -2786,11 +2786,18 @@ fn s09_a1_a24_local_get_local_set_never_in_settings() {
 /// A job of `kind` that waits until the test sends on the returned channel.
 fn held(f: &Fx, kind: JobKind, folder: Option<FolderId>) -> (JobId, std::sync::mpsc::Sender<()>) {
     let (go, wait) = std::sync::mpsc::channel::<()>();
+    let (running, is_running) = std::sync::mpsc::channel::<()>();
     let job = spawn(&f.state, &f.ev, kind, folder, move |_| {
+        running.send(()).unwrap();
         wait.recv().unwrap();
         Ok((JobResult::EnsureHashed("x".into()), None))
     })
     .unwrap();
+    // The body runs only once the job holds a pool slot: wait for it, so a job spawned next can't take
+    // this slot first.
+    is_running
+        .recv_timeout(Duration::from_secs(10))
+        .expect("held job never got a slot");
     (job, go)
 }
 
