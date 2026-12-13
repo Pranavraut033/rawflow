@@ -459,6 +459,26 @@ fn s02_a34_op_parity() {
             },
         ),
         (
+            "nr_detail_0",
+            &noisy,
+            Params {
+                nr_luma: 80.0,
+                nr_detail: 0.0,
+                ..p()
+            },
+        ),
+        (
+            "nr_detail_100",
+            &noisy,
+            Params {
+                // Finest luma level at weight 0; colour on so the case is visible on per-pixel noise.
+                nr_luma: 100.0,
+                nr_color: 60.0,
+                nr_detail: 100.0,
+                ..p()
+            },
+        ),
+        (
             "nr_both",
             &noisy,
             Params {
@@ -1355,7 +1375,7 @@ fn s03_a18_108_megapixel_texture_is_bounded() {
         has_matrix: false,
     };
     let s = gpu.open_linear(lin).unwrap();
-    // Clarity on: r = 9000 / 150 = 60, margin 76.
+    // Clarity on: r = 9000 / 150 = 60, margin 60 + 13 + 62 (`nr` reach) = 135.
     let mut r = req_at(1, Zoom::Ratio(1.0), (0.5, 0.5), (1600, 1000));
     r.params.clarity = 30.0;
     let f = gpu.render(s, &r).unwrap();
@@ -1363,6 +1383,6 @@ fn s03_a18_108_megapixel_texture_is_bounded() {
     assert_eq!((f.width, f.height), (1600, 1000));
     let (tw, th) = gpu.last_rect();
     eprintln!("S03-A18 texture {tw}×{th}");
-    let bound = 1600 + 1000 + 2 * (60 + 16);
+    let bound = 1600 + 1000 + 2 * (60 + 13 + 62);
     assert!(tw <= bound && th <= bound, "{tw}×{th} above {bound}");
 }

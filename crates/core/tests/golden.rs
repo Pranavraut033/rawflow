@@ -474,6 +474,8 @@ const FLIP_H: &[(&str, &str)] = &[("geometry.flip_h", "true")];
 const FLIP_V: &[(&str, &str)] = &[("geometry.flip_v", "true")];
 const NR_LUMA: &[(&str, &str)] = &[("detail.nr.luma", "70")];
 const NR_COLOR: &[(&str, &str)] = &[("detail.nr.color", "80")];
+// Detail 0: the finest luma level is shrunk at full weight.
+const NR_DETAIL: &[(&str, &str)] = &[("detail.nr.luma", "70"), ("detail.nr.detail", "0")];
 const SHARPEN: &[(&str, &str)] = &[("detail.sharpen.amount", "80")];
 const SHARPEN_MASKING: &[(&str, &str)] = &[
     ("detail.sharpen.amount", "80"),
@@ -490,6 +492,7 @@ const NEW_GOLDENS: &[(&str, &[(&str, &str)], bool)] = &[
     ("wb_pick", WB_PICK, false),
     ("nr_luma", NR_LUMA, true),
     ("nr_color", NR_COLOR, true),
+    ("nr_detail", NR_DETAIL, true),
     ("sharpen", SHARPEN, true),
     ("sharpen_masking", SHARPEN_MASKING, true),
 ];
