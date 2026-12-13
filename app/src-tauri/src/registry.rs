@@ -4,12 +4,12 @@
 //! test read; so what is registered and what is generated cannot drift.
 //!
 //! Every wrapper takes one argument, `req` (a JSON value): a request that does not deserialise is
-//! `E_IPC_ARG` before the core is called, and a panic is `E_INTERNAL` (error.rs `guard`). Quick commands
-//! are `#[tauri::command(async)]` so they never run on the main thread.
+//! `E_IPC_ARG` before the core is called, and a panic is `E_INTERNAL` (error.rs `guard`). Quick and raw
+//! commands run on the blocking pool (error.rs `blocking`), never on the main thread or an async worker.
 
 use crate::bindings::ts_name;
 use crate::commands::{self, *};
-use crate::error::{guard, IpcError};
+use crate::error::{blocking, guard, IpcError};
 use crate::jobs::{Emit, Event, JobId};
 use rawflow_core::edit::EditDoc;
 use rawflow_core::export::ExportPlan;
@@ -91,36 +91,42 @@ impl Emit for TauriEmit {
 
 macro_rules! registry {
     (@wrap Quick, $name:ident, $req:ty, $res:ty) => {
-        #[tauri::command(async)]
-        pub fn $name(
+        #[tauri::command]
+        pub async fn $name(
             app: tauri::AppHandle,
             state: tauri::State<'_, Arc<AppState>>,
             req: Value,
         ) -> Result<$res, IpcError> {
             let events: Arc<dyn Emit> = Arc::new(TauriEmit(app));
-            let state: &Arc<AppState> = &state;
-            logged(
-                stringify!($name),
-                guard(|| commands::$name(state, &events, parse::<$req>(req)?)),
-            )
+            let state = Arc::clone(&state);
+            blocking(move || {
+                logged(
+                    stringify!($name),
+                    guard(|| commands::$name(&state, &events, parse::<$req>(req)?)),
+                )
+            })
+            .await
         }
     };
     (@wrap Job, $name:ident, $req:ty, $res:ty) => {
         registry!(@wrap Quick, $name, $req, $res);
     };
     (@wrap Raw, $name:ident, $req:ty, $res:ty) => {
-        #[tauri::command(async)]
-        pub fn $name(
+        #[tauri::command]
+        pub async fn $name(
             app: tauri::AppHandle,
             state: tauri::State<'_, Arc<AppState>>,
             req: Value,
         ) -> Result<tauri::ipc::Response, IpcError> {
             let events: Arc<dyn Emit> = Arc::new(TauriEmit(app));
-            let state: &Arc<AppState> = &state;
-            logged(
-                stringify!($name),
-                guard(|| commands::$name(state, &events, parse::<$req>(req)?)),
-            )
+            let state = Arc::clone(&state);
+            blocking(move || {
+                logged(
+                    stringify!($name),
+                    guard(|| commands::$name(&state, &events, parse::<$req>(req)?)),
+                )
+            })
+            .await
             .map(tauri::ipc::Response::new)
         }
     };

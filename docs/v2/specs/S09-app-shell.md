@@ -30,7 +30,9 @@ a core function (ENGINEERING §2.2). View layout, menus and shortcuts are S10.
    `job_cancel` sets the core's cancel flag. One running job per kind (per folder for `library_scan`); a second start
    gets `E_JOB_BUSY`. A busy code is the command's own error and creates no job. Jobs run on `max(2, cores − 2)`
    threads; 2 more threads are reserved for quick commands, so `preview_render` and `library_state` never wait behind a
-   job. (`S09-A8`–`S09-A13`, `S09-A39`–`S09-A43`)
+   job. Quick and raw command bodies run on the async runtime's blocking pool (`spawn_blocking`), never on an async
+   worker, so a slow call (a thumbnail waiting for a decode permit) holds no worker another command needs; a join
+   error is `E_INTERNAL`. (`S09-A8`–`S09-A13`, `S09-A39`–`S09-A43`, `S09-A46`)
 6. **Events** (§3.5). The UI registers one listener for all events at start, before any command, and buffers job events
    for an id it does not hold yet until the command's answer gives it. `library_changed` follows any change of library
    state, before `job_done` of the same job; views read again (ENGINEERING §3.1). The UI also re-reads the open view
@@ -321,6 +323,7 @@ variant per §3.7 key with its typed value), `ErrorCode` (a string-literal union
 | S09-A43 | `job_cancel` on `workflow_paste_batch` over 50 pending files during hashing returns true and no photo's document changes; once its commit has started it returns false and all 50 change. `job_cancel` on `sync_setup` waiting for OAuth returns true, no rclone process remains, and `sync_remote` is not written. |
 | S09-A44 | A library created without `ui_settings` and `local_settings` gets both on open, `settings_get()` returns every §3.7 default (`theme` `"system"`, `learning_mode` true, `panel_layout` arrays empty and `reset_gen` 0), and `schema_version` stays 1. |
 | S09-A45 | A `ui_settings.value` of `not json` is replaced by the defaults on open and the log holds the old text; `apply_remote_settings` with a higher `(rev, device)` and an extra key `zzz` applies the known keys, keeps `zzz` in `ui_settings.value`, `settings_get()` does not return it, returns true and sends `settings_changed`, and the next run transfers nothing; with a lower pair it returns false, leaves `value`, `rev` and `device` unchanged, sends no `settings_changed`, and stores the entry-wise maximum `vv`. |
+| S09-A46 | With 4 × cores `library_thumbnail` calls parked on the decode gate (its one background permit held), each spawned on the async runtime as the registry's wrappers spawn it, all of them start and `preview_backend` answers in under 50 ms. |
 
 ## 6. Non-goals
 
