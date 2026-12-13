@@ -37,19 +37,19 @@ build order. One view per commit. When every row is done and the owner agrees, t
 | Job tray | `App.tsx`, `components/Progress.tsx`, `ExportControl.tsx` | See running jobs, cancel one | `job_cancel`, events `job_progress/done/failed` | yes | none | `Shell.swift` `JobChip` | done (not yet seen with a live job: Library starts the first one) |
 | Toasts, banners, help line | `components/Toast.tsx`, `Banner.tsx`, `HelpLine.tsx`, `state/help.tsx` | Read results and errors; learning-mode hints | `settings_get` | yes | none | `Shell.swift` footer and toast | done; the learning-mode hover hints come with Edit |
 | Shortcut overlay | `components/ShortcutOverlay.tsx`, `keys.json` | `?` lists the keys | none | n/a | none | `ShortcutsSheet` in its own window (AppKit will not quit with a sheet open) | done |
-| Library state | `state/app.tsx`, `state/selection.ts` | Folder, filter, selection kept across views; new photos read in the background | `library_query`, `library_folders`, `library_hash_pending`, `library_ensure_hashed`, `library_remove_folder` | yes | **yes**: the hash pump (`app.tsx:365-407`) becomes one core job. Selection helpers stay in Swift as view state | `AppModel` above `EditModel` | partial: the model exists; the filters, pump and selection come with Library |
+| Library state | `state/app.tsx`, `state/selection.ts` | Folder, filter, selection kept across views; new photos read in the background | `library_query`, `library_folders`, `library_hash_pending`, `library_ensure_hashed`, `library_remove_folder` | yes | **yes**: the hash pump (`app.tsx:365-407`) becomes one core job. Selection helpers stay in Swift as view state | `AppModel` above `EditModel` | done (hash pump: one `library_hash_pending` job; visible-first order dropped) |
 
 ## 1. Library
 
 | Part | Tauri | What the user can do | Commands | Serve | Core/api work | Swift | Status |
 |---|---|---|---|---|---|---|---|
-| Workspace | `Library.tsx` | Add a folder (picker), rescan, open the card flow | `library_add_folder`, `library_scan`, `local_set` | yes | none | `LibraryView.swift` | missing (placeholder) |
-| Sidebar | `library/Sidebar.tsx` | Folders, trips, smart lists (unedited, unexported, rejects), remove a folder | `library_trips`, `library_folders`, `library_remove_folder` | yes | none | `List` with sections | missing |
-| Trip actions | `library/TripActions.tsx` | Rename a trip, plan and merge two trips | `library_trip_rename`, `library_trip_merge_plan`, `library_trip_merge_apply` | yes | none | context menu + sheet | missing |
-| Filter bar | `library/FilterBar.tsx` | Kept / rejected / edited / exported / min rating chips, smart lists, sort | `library_query` | yes | **yes**: chips and smart lists to `Query` (`buildQuery`, `narrowed`) move to core. The rejects list is client-side (cull results) and waits for Card | toolbar chips | missing |
-| Grid | `library/Grid.tsx`, `library/thumb.ts` | Virtual thumbnail grid; click, ⇧/⌘ select; rate 0–5, flag P/X; Enter opens Edit | `library_thumbnail`, `library_set_rating`, `library_set_flag` | yes | none | `LazyVGrid` | missing |
-| Selection panel | `library/SelectionPanel.tsx` | Apply preset / Auto / paste to the selection, undo the batch | `preset_list`, `workflow_apply_preset_batch`, `workflow_auto_batch`, `workflow_paste_batch`, `library_undo_batch` | yes | none | right column | missing |
-| Info card | `library/InfoCard.tsx` | EXIF line, look, export state of the focused photo | `library_metadata`, `library_state` | yes | none | right column | missing |
+| Workspace | `Library.tsx` | Add a folder (picker), rescan, open the card flow | `library_add_folder`, `library_scan`, `local_set` | yes | none | `LibraryView.swift` | done |
+| Sidebar | `library/Sidebar.tsx` | Folders, trips, smart lists (unedited, unexported, rejects), remove a folder | `library_trips`, `library_folders`, `library_remove_folder` | yes | none | `List` with sections | done |
+| Trip actions | `library/TripActions.tsx` | Rename a trip, plan and merge two trips | `library_trip_rename`, `library_trip_merge_plan`, `library_trip_merge_apply` | yes | none | context menu + sheet | done (rename/merge not yet seen with a trip) |
+| Filter bar | `library/FilterBar.tsx` | Kept / rejected / edited / exported / min rating chips, smart lists, sort | `library_query` | yes | **yes**: chips and smart lists to `Query` (`buildQuery`, `narrowed`) move to core. The rejects list is client-side (cull results) and waits for Card | toolbar chips | done |
+| Grid | `library/Grid.tsx`, `library/thumb.ts` | Virtual thumbnail grid; click, ⇧/⌘ select; rate 0–5, flag P/X; Enter opens Edit | `library_thumbnail`, `library_set_rating`, `library_set_flag` | yes | none | `LazyVGrid` | done |
+| Selection panel | `library/SelectionPanel.tsx` | Apply preset / Auto / paste to the selection, undo the batch | `preset_list`, `workflow_apply_preset_batch`, `workflow_auto_batch`, `workflow_paste_batch`, `library_undo_batch` | yes | none | right column | done |
+| Info card | `library/InfoCard.tsx` | EXIF line, look, export state of the focused photo | `library_metadata`, `library_state` | yes | none | right column | done |
 
 ## 2. Edit (completeness)
 

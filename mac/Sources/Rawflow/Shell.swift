@@ -136,13 +136,15 @@ struct ShellView: View {
     // MARK: Toolbar (Tauri `App.tsx` top bar)
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-        ToolbarItem(placement: .navigation) {
+        // Centred, away from the window title.
+        ToolbarItem(placement: .principal) {
             Picker("View", selection: Binding(get: { app.view }, set: { app.go($0) })) {
                 Text("Library").tag(AppView.library)
                 Text("Edit").tag(AppView.edit)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
+            .fixedSize()
         }
         ToolbarItemGroup(placement: .primaryAction) {
             ForEach(Navigation.tray(app.jobs, view: app.view), id: \.progress.job) { row in
