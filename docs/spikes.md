@@ -749,3 +749,75 @@ Heavy outside processes seen in attempt 2's snapshots (not ours, not stopped):
 
 **Owner / next step:** repeat `baseline2.sh` (3 reps, interleaved) on a stable disk and a quieter Mac, then run the
 three in-app `footprint -p` scenarios.
+
+## v2 — noise reduction: today's `detail.nr` against a wavelet prototype (2026-12-13)
+
+**Probe:** `spikes/src/bin/nr_probe.rs` (throwaway). It decodes each RAW, takes the centre 640×640 crop, renders it with
+`develop_region` (neutral edit, auto EV of the full image) and measures the result on the display-encoded frame. It also
+times the filter alone on the full decoded image, three runs each. Apple M1 Pro, 16 GB. Load was not controlled:
+another session was building in the main checkout.
+
+```bash
+cd spikes && CARGO_TARGET_DIR=/Volumes/ExtSSD/rawflow/target/denoise cargo build --release --no-default-features --bin nr_probe
+# BIASFIX=1 for the bias-corrected inverse, NOTIME=1 to skip the timings
+nr_probe <out dir> 6400:DSC02773.ARW 6400:DSC02504.ARW 5000:DSC02450.ARW 3200:DSC02477.ARW 2000:DSC01664.ARW
+```
+
+Photos: Sony a6100, from `samples/` (DSC02773, 02504, 02450, 02477) and `samples-sep/` (DSC01664). These are the only
+frames at ISO 2000 or above in the sample sets, and nothing is above ISO 6400. The full output tables and the
+side-by-side crops are in `/Volumes/ExtSSD/rawflow/tmp/nr-probe/` (not committed: owner photos).
+
+**Columns.**
+- σY and σC: Immerkær noise estimate of display luma, and of Cb + Cr. This sees only the finest scale.
+- σY÷4 and σC÷4: the same estimate after a 4×4 box average. This is coarse "blotch" noise.
+- edge/flat: RMS of what the filter removed from luma on the 10% strongest-gradient pixels, divided by the same on
+  the flattest half. Above 1 means it took edges or texture too.
+- dark shift: mean change per channel ×1000 (display 0..1) on the darkest 10% of the frame, ranked by 9×9-blurred luma.
+
+**Wavelet prototype.** This is rawflow's own code from textbook maths: an à-trous B3-spline wavelet with five levels
+(Starck & Murtagh) and soft thresholds.
+- It runs on √RGB turned into opponent Y/C1/C2. The noise σ of each plane comes from the MAD of the finest band.
+- Luma is shrunk on levels 1–3 by `k·[1, 0.8, 0.5]`; chroma on all five levels by 3.
+- "Bias-fixed" adds each √-channel's noise variance back after squaring. That is the unbiased inverse:
+  E[s²] = E[s]² + σ².
+
+| photo | ISO | variant | σY | σC | σY÷4 | σC÷4 | edge/flat | dark shift R, G, B | ms (3 runs, full image) |
+|---|---|---|---|---|---|---|---|---|---|
+| DSC02773 | 6400 | none | 0.0254 | 0.0542 | 0.0199 | 0.0541 | — | — | |
+| | | bilateral 50/100 | 0.0131 | 0.0038 | 0.0148 | 0.0147 | 1.28 | +8.9, +2.6, +15.7 | |
+| | | bilateral 100/100 | 0.0009 | 0.0009 | 0.0101 | 0.0142 | 1.20 | +10.2, +4.5, +17.0 | 1458 / 1306 / 1393 |
+| | | wavelet 1.5/3, bias-fixed | 0.0105 | 0.0058 | 0.0080 | 0.0126 | 1.21 | +2.1, −4.9, +3.9 | |
+| | | wavelet 2/3, bias-fixed | 0.0067 | 0.0056 | 0.0065 | 0.0126 | 1.22 | +2.3, −4.6, +4.1 | 1527 / 1112 / 1099 ¹ |
+| DSC02504 | 6400 | none | 0.0224 | 0.0472 | 0.0183 | 0.0481 | — | — | |
+| | | bilateral 50/100 | 0.0118 | 0.0035 | 0.0143 | 0.0135 | 1.33 | +6.8, +1.7, +8.9 | |
+| | | bilateral 100/100 | 0.0010 | 0.0012 | 0.0102 | 0.0132 | 1.27 | +8.1, +3.6, +10.0 | 1412 / 1444 / 1729 |
+| | | wavelet 1.5/3, bias-fixed | 0.0090 | 0.0052 | 0.0085 | 0.0116 | 1.29 | −5.6, −4.5, −0.3 | |
+| | | wavelet 2/3, bias-fixed | 0.0058 | 0.0050 | 0.0071 | 0.0116 | 1.27 | −5.8, −4.6, −0.5 | 1278 / 1233 / 1263 ¹ |
+| DSC02450 | 5000 | none | 0.0233 | 0.0484 | 0.0204 | 0.0493 | — | — | |
+| | | bilateral 50/100 | 0.0123 | 0.0022 | 0.0169 | 0.0137 | 1.47 | +7.0, +0.2, +14.1 | |
+| | | bilateral 100/100 | 0.0012 | 0.0012 | 0.0123 | 0.0135 | 1.20 | +8.2, +1.8, +15.4 | 1512 / 1479 / 1550 |
+| | | wavelet 1.5/3, bias-fixed | 0.0106 | 0.0055 | 0.0111 | 0.0123 | 1.23 | +7.4, −0.6, −2.1 | |
+| | | wavelet 2/3, bias-fixed | 0.0069 | 0.0054 | 0.0094 | 0.0124 | 1.23 | +8.3, +0.3, −1.4 | 1371 / 1657 / 1384 ¹ |
+| DSC02477 | 3200 | none | 0.0142 | 0.0239 | 0.0102 | 0.0264 | — | — | |
+| | | bilateral 50/100 | 0.0072 | 0.0018 | 0.0071 | 0.0073 | 1.52 | +8.7, +5.0, +6.0 | |
+| | | bilateral 100/100 | 0.0005 | 0.0005 | 0.0051 | 0.0073 | 1.68 | +9.1, +6.5, +7.4 | 1970 / 1880 / 1677 |
+| | | wavelet 1.5/3, bias-fixed | 0.0051 | 0.0032 | 0.0042 | 0.0070 | 1.72 | +0.4, −0.6, −3.4 | |
+| | | wavelet 2/3, bias-fixed | 0.0035 | 0.0032 | 0.0036 | 0.0070 | 1.72 | +0.6, −0.5, −3.5 | 1652 / 1352 / 1291 ¹ |
+| DSC01664 | 2000 | none | 0.0164 | 0.0237 | 0.0109 | 0.0256 | — | — | |
+| | | bilateral 50/100 | 0.0084 | 0.0006 | 0.0085 | 0.0070 | 1.20 | +4.6, −2.5, −1.7 | |
+| | | bilateral 100/100 | 0.0004 | 0.0003 | 0.0059 | 0.0069 | 1.08 | +5.2, −2.0, −1.3 | 3286 / 1901 / 1963 |
+| | | wavelet 1.5/3, bias-fixed | 0.0061 | 0.0029 | 0.0054 | 0.0062 | 1.08 | −1.6, −3.9, −3.5 | |
+| | | wavelet 2/3, bias-fixed | 0.0041 | 0.0029 | 0.0044 | 0.0062 | 1.09 | −1.3, −3.5, −3.1 | 1324 / 1246 / 1205 ¹ |
+
+¹ Timed without the bias fix. The fix adds three more MAD estimates, which were not timed.
+
+**What the numbers say (a hypothesis for the owner's eyes, not a verdict on looks):**
+- Today's bilateral filter has 5×5 and 7×7 windows. At 100 it wipes out the finest-scale luma noise (σY ≈ 0.001, the
+  waxy look) but leaves half of the coarse luma noise (σY÷4 0.0101 against 0.0199 at ISO 6400). The slider cannot go
+  further.
+- At the same edge cost (edge/flat 1.20 against 1.21), wavelet 1.5/3 keeps some fine grain (σY 0.0105). It leaves
+  about 20% less coarse luma noise (0.0080 against 0.0101 on DSC02773), and 25–35% less at 2/3.
+- Coarse chroma noise is close: the wavelet is 5–12% lower.
+- **Without the bias fix, the √ prototype darkened shadows by 5–30/1000** (up to −30 in blue, about 8 levels in 8-bit).
+  With it, the shift is within ±8/1000, in line with or smaller than the bilateral's +5…+17.
+- Speed is about the same: 1.1–1.7 s against 1.3–2.0 s on a 24 MP image, CPU.

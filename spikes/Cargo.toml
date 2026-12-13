@@ -10,7 +10,7 @@ publish = false
 
 [dependencies]
 rawler = "0.8"
-image = { version = "0.25", default-features = false, features = ["jpeg"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 libc = "0.2"
 rsraw = "0.1.1"
 open_clip_inference = "0.5"
