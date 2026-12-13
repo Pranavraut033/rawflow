@@ -118,7 +118,8 @@ Pixel maths is S02; edit storage is S01; sync is S07; grid layout and keys are S
 **Thumbnails**
 24. A disposable cache in `<cache_dir>/thumbs/` (`RAWFLOW_CACHE_DIR` honoured; `shoot::cache_dir()`). Size 512 px on the long
     edge, JPEG quality 80. (`S04-A26`)
-25. `base`: the embedded preview (RAW) or a decode (other kinds), unedited; file key = BLAKE3 of `path ‖ size ‖ mtime_ns`, so
+25. `base`: a RAW's embedded thumbnail when its long edge is at least 512 px, else its embedded preview; a decode for other
+    kinds; unedited, downscaled to 512 px before it is turned upright; file key = BLAKE3 of `path ‖ size ‖ mtime_ns`, so
     it exists before hashing. `edited`: the CPU pipeline render of the current document; file key = `hash ‖ edit_hash`; made in
     the background after a commit. The grid shows `edited` when it exists, else `base`. `thumbnail(Pending, edited)` returns
     the `base` thumbnail. For a `Hash` key only a path whose size and mtime equal its `paths` row is read; `edited` falls

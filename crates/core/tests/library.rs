@@ -1663,6 +1663,31 @@ fn s04_a16_moved_file_is_found_by_its_hash_and_keeps_edit_rating_and_flag() {
 }
 
 #[test]
+fn s04_a26_base_thumbnail_is_turned_upright_after_the_downscale() {
+    let (lib, photos) = fresh("thumb_turn");
+    let a = photos.join("turned.jpg");
+    jpeg(&a, 1000, 600, 1);
+    // an APP1 whose IFD0 holds only Orientation = 6 (turn 90 degrees clockwise)
+    let mut app1 = vec![0xFF, 0xE1, 0x00, 0x22];
+    app1.extend_from_slice(
+        b"Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0",
+    );
+    let bytes = rawflow_core::exif::insert_app1(&std::fs::read(&a).unwrap(), &app1).unwrap();
+    std::fs::write(&a, bytes).unwrap();
+    let id = lib.add_folder(&photos).unwrap();
+    scan(&lib, id, false);
+    let t = lib
+        .thumbnail(&ItemKey::Pending(a), ThumbKind::Base)
+        .unwrap();
+    let (w, h) = image::image_dimensions(&t).unwrap();
+    assert_eq!(
+        (w.abs_diff(307) <= 1, h),
+        (true, 512),
+        "portrait, 512 on the long edge"
+    );
+}
+
+#[test]
 fn s04_a26_a28_base_thumbnail_is_512_keyed_by_path_size_mtime_and_regenerated() {
     let (lib, photos) = fresh("thumb");
     let a = photos.join("a.jpg");
