@@ -1,0 +1,82 @@
+# Core: render pipeline, preview, export
+
+How a RAW becomes pixels. Specs: S02 (pipeline), S03 (preview), S08 (export) in `docs/v2/specs/`.
+Edit documents and presets that feed `Params` are in [core-edit-model.md](core-edit-model.md).
+
+## Invariants
+
+- **One pixel reference: the CPU pipeline in `render.rs`.** Export, the CLI and the golden tests all use
+  it. The preview engine is never exported; its GPU path must match the CPU path within the S03 parity
+  tolerance (`crates/core/tests/parity.rs`: max ≤ 2/255, mean ≤ 0.25/255).
+- **Pipeline order is fixed and written at the top of `render.rs`.** Read it there before changing a
+  stage: rawler linear develop → scene-linear adjustments → sigmoid tone curve → sRGB encode → display
+  stage (clarity, `.cube` LUT × strength, split tone, fade, vignette, grain) → lens distortion →
+  orientation, rotate, straighten, crop, resize → JPEG q90 + EXIF. Moving a stage changes every golden.
+- `develop()` in `render.rs` is the pure pixel function the goldens exercise; `render()` wraps it with
+  decode and encode.
+- **Stage 5 (geometry) is one bilinear resample.** `geometry::Mapper` maps each output pixel to a source
+  position (lens → EXIF orientation → rotate → flips → straighten → crop). The CPU path and the GPU path
+  use the same positions. A geometry that moves no pixel adds no pass.
+- **A neutral op adds no GPU pass** (S02 §2.3). Keep it that way when adding a control.
+- Preview is "latest request wins": a newer render request for a session supersedes an older one.
+- Export never replaces a file it did not write (exit code 4 in the CLI, see `docs/cli.md`).
+- Slider maths are rawflow's own formulas. Lens correction follows darktable (GPL-3.0, notice kept).
+  Never port code from RapidRAW (AGPL-3.0).
+- `RAWFLOW_NO_GPU=1` forces the CPU preview backend. It is process-wide, so tests that set it hold a lock.
+
+## Files
+
+| Path | Purpose |
+|---|---|
+| `crates/core/src/render.rs` | RAW → JPEG pipeline, `develop()`, `render()`; stage order in the header |
+| `crates/core/src/preview.rs` | Preview engine (S03): decode once per photo, render the visible rect at display scale; `render`, `render_doc` |
+| `crates/core/src/preview/gpu.rs` | wgpu path: S02 stages 2–5 as fragment passes (feature `gpu`) |
+| `crates/core/src/shaders/preview.wgsl` | The GPU shader |
+| `crates/core/src/geometry.rs` | Stage 5: `Mapper` and `apply` (one resample, then resize) |
+| `crates/core/src/lens.rs` | Sony distortion knots from the ARW (SubIFD tag 0x7037) |
+| `crates/core/src/lut.rs` | `.cube` parser, tetrahedral interpolation; display-referred input only |
+| `crates/core/src/tiff.rs` | Minimal TIFF walk for ARW tags rawler doesn't expose |
+| `crates/core/src/exif.rs` | Reads EXIF from the original; writes a fresh APP1 (S08 fields only, no serials) |
+| `crates/core/src/export.rs` | `plan` (writes nothing) and `run` (JPEG, 16-bit TIFF, 16-bit PNG) |
+| `crates/core/assets/` | `sRGB-v2-magic.icc` and its README |
+| `crates/core/tests/golden/` | Expected PNGs for the golden test |
+
+## Features
+
+- `gpu` (default): wgpu preview. Without it the preview uses the CPU path only.
+- A test half that a feature compiles out is absent, never a skip (see [testing.md](testing.md)).
+
+## Goldens
+
+`crates/core/tests/golden.rs` renders a synthetic linear chart through every bundled preset and a set of
+single-slider edits and compares with `crates/core/tests/golden/*.png` within a tolerance. They guard the
+maths against regressions. Whether a look is *good* is judged by the owner on real photos, never by an
+agent.
+
+After an **intended** look change, regenerate and review the diff of the PNGs:
+
+```bash
+RAWFLOW_BLESS=1 cargo test -p rawflow-core --test golden
+```
+
+Never bless to make an unexplained failure go away.
+
+## Tests
+
+| Test file | Covers |
+|---|---|
+| `crates/core/tests/golden.rs` | Pixel regressions of presets and sliders |
+| `crates/core/tests/pipeline.rs` | Pipeline stages and timings |
+| `crates/core/tests/geometry.rs` | Rotate, straighten, crop, flips |
+| `crates/core/tests/preview.rs` | Preview engine behaviour |
+| `crates/core/tests/parity.rs` | GPU vs CPU frames (feature `gpu`; skips `gpu` without an adapter) |
+| `crates/core/tests/export.rs` | Export plan and run |
+| `crates/core/tests/decode.rs` | RAW decode |
+| `crates/core/tests/fp_preview.rs`, `crates/core/tests/fp_export.rs` | Failpoint cases (see [testing.md](testing.md)) |
+
+```bash
+cargo test -p rawflow-core --test golden
+cargo test -p rawflow-core geometry_rotate_straighten_crop   # unit test in render.rs
+```
+
+Measured speed numbers go in `docs/spikes.md` as measured.

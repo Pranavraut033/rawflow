@@ -1,0 +1,90 @@
+# Testing, gates and builds
+
+What must pass, how tests reach real photos, and where builds go. The test plan and acceptance-case
+homes are spec S11 (`docs/v2/specs/S11-tests.md`); the required tests per change are in
+`docs/ENGINEERING.md` §4. Area-specific test files are listed in each area's knowledge file.
+
+## Rules
+
+- **A skip is never silent.** Tests skip through `common::skip(kind, reason)` in
+  `crates/core/tests/common/mod.rs`, which prints `SKIP <kind>: <reason>` and appends it to
+  `target/test-skips/<binary>.log`. Kinds: `gpu`, `samples`, `samples-sep`, `rclone`, `model`, `slow`,
+  `platform`. Never `return` early from a test without it.
+- `RAWFLOW_NO_SKIP=1` turns every skip into a panic. Phase-exit gates run with it and with
+  `cargo test --no-fail-fast`.
+- With `CI` set, a missing `rclone` panics instead of skipping.
+- **A test half that a feature compiles out is absent, never a skip** (GPU without `gpu`, subject model
+  without `clip`). Use `#[cfg(feature = ...)]`.
+- Tests never touch real app data: point `RAWFLOW_DATA_DIR`, `RAWFLOW_CACHE_DIR` (and `RAWFLOW_PHOTO_DIR`,
+  `HOME` where needed) at a temp dir. Environment variables are process-wide, so tests that set them hold
+  a lock.
+- Owner photos, `out/` and `*.onnx` models are never committed. Real-photo folders are only read.
+
+## Environment variables
+
+| Variable | Effect |
+|---|---|
+| `RAWFLOW_SAMPLES=<dir>` | Real sample photos; tests that need them skip (`samples`) when unset |
+| `RAWFLOW_SAMPLES_MAKERS=<dir>` | Sample RAWs from other camera makers (`library.rs`, `samples.rs` tests) |
+| `RAWFLOW_DATA_DIR`, `RAWFLOW_CACHE_DIR` | Redirect index/library and the working copy |
+| `RAWFLOW_PHOTO_DIR` | Redirect where trips go (default `~/Pictures/rawflow`) |
+| `RAWFLOW_PRESETS_DIR` | Redirect the bundled presets folder |
+| `RAWFLOW_NO_SKIP=1` | Every skip panics |
+| `RAWFLOW_AB=1` | Run S11-A9 (two release builds, about 5 min) |
+| `RAWFLOW_BLESS=1` | Rewrite golden PNGs ([core-pipeline.md](core-pipeline.md)) |
+| `RAWFLOW_NO_GPU=1` | Force the CPU preview backend |
+| `RAWFLOW_TIMINGS=1` | Print pipeline stage timers |
+| `RAWFLOW_FAILPOINTS=a=abort,b=abort@3` | Abort at failpoints (feature `failpoints`) |
+| `RAWFLOW_SKIP_LOG` | Override the skip-log path |
+
+`RAWFLOW_SAMPLES_SEP` (the cull and auto-look sample set) is defined in S11 §2 item 8 and exported by
+`tools/phase-gates.sh`, but no Rust test reads it yet; only the `samples-sep` skip kind exists.
+
+Phase-exit run: `tools/phase-gates.sh <phase>` runs every `docs/ENGINEERING.md` §1 gate and writes one
+summary line per gate (logs under `/Volumes/ExtSSD/rawflow/p<phase>-gates/`). By hand that means
+`RAWFLOW_NO_SKIP=1`, `RAWFLOW_SAMPLES`, `RAWFLOW_SAMPLES_MAKERS`, `RAWFLOW_AB=1`, and `RAWFLOW_DATA_DIR`
+pointing at a dir whose `models/` holds the subject model (S02-A20). `tools/ab-compare.sh` is the A/B
+step. Record measured numbers as measured in the phase exit check.
+
+## Failpoint tests
+
+`failpoint!("name")` marks a crash or error point in core code (`crates/core/src/failpoint.rs`; used in
+export, library, migrate, preset, preview and trips). Without the `failpoints` feature it expands to
+nothing, so release builds carry no failpoint code.
+
+`fp_*.rs` files compile only with the `failpoints` feature and share process-wide state, so run each
+alone and single-threaded:
+
+```bash
+cargo test -p rawflow-core --features failpoints --test fp_export -- --test-threads=1
+cargo test -p rawflow-app --features failpoints --test fp_commands -- --test-threads=1
+```
+
+Core has `fp_export`, `fp_library`, `fp_mechanisms`, `fp_migrate`, `fp_presets`, `fp_preview`,
+`fp_workflow`. Crash cases rerun the test binary as a child (`common::kill_rerun`).
+
+## Acceptance-case bookkeeping
+
+`crates/core/tests/cases.rs` checks that every spec acceptance case has a test home:
+
+```bash
+cargo test -p rawflow-core --test cases -- --ignored --nocapture
+```
+
+## CI
+
+`.github/workflows/ci.yml` on `macos-14`: `brew install rclone`, `cargo fmt --all --check`, both clippy
+builds (default and `--no-default-features`), `cargo test`, `presets validate`. No sample photos, no
+npm steps. Toolchain pinned in `rust-toolchain.toml`.
+
+## Where builds go
+
+- The main checkout has a **local-only** `.cargo/config.toml` (listed in `.git/info/exclude`, never
+  committed) that sends plain `cargo` builds to `/Volumes/ExtSSD/rawflow/target`.
+- Cargo reads `.cargo/config.toml` from every parent directory, so worktrees under
+  `.claude/worktrees/` inherit that target dir and share its build lock with the main checkout. Set
+  `CARGO_TARGET_DIR` to a separate folder (under `/Volumes/ExtSSD/rawflow/`) to build in parallel.
+- Sibling worktrees such as `../rawflow-serve` do not see that file and build into their own
+  `./target` unless `CARGO_TARGET_DIR` is set.
+- A fresh worktree also lacks the gitignored face models that a default (`clip`) build embeds; see
+  [core-auto.md](core-auto.md).
