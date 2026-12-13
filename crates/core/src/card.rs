@@ -83,10 +83,7 @@ pub fn backup_layout(
     let layout = join(&join(remote, shoot), "layout");
     let mut files = Vec::new();
     crate::shoot::walk(&root, &mut files)?;
-    let tracked: HashSet<String> = backup::card_files(ix)?
-        .into_iter()
-        .map(|f| f.card_path)
-        .collect();
+    let tracked = tracked_on_card(ix, &root)?;
     // Merge with the manifest already on the remote: after a free-card the photos are gone
     // from the card, but they must stay in the manifest to be restorable.
     let mut entries = rclone_out(&["cat", &join(&layout, "manifest.tsv")])
@@ -153,6 +150,35 @@ pub fn backup_layout(
     }
     ix.set_meta(&format!("layout:{remote}"), &entries.len().to_string())?;
     Ok(Some(rep))
+}
+
+/// Card paths of every shoot imported from the card at `root` (this one and its other trips,
+/// S13 §3.5), so another trip's photos are never uploaded as layout extras.
+fn tracked_on_card(ix: &Index, root: &Path) -> Result<HashSet<String>, Error> {
+    let mut tracked: HashSet<String> = backup::card_files(ix)?
+        .into_iter()
+        .map(|f| f.card_path)
+        .collect();
+    let want = root.display().to_string();
+    let rd = match std::fs::read_dir(crate::shoot::data_dir()) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(tracked),
+        Err(e) => return Err(e.into()),
+    };
+    for e in rd {
+        let p = e?.path();
+        if p.extension().is_none_or(|x| x != "sqlite") {
+            continue;
+        }
+        let same_card = crate::index::peek(&p)
+            .ok()
+            .is_some_and(|pk| pk.meta.get("card_root") == Some(&want));
+        if same_card {
+            let other = Index::open(&p)?;
+            tracked.extend(backup::card_files(&other)?.into_iter().map(|f| f.card_path));
+        }
+    }
+    Ok(tracked)
 }
 
 #[derive(Debug, Default, Serialize)]

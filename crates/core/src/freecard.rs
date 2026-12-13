@@ -159,6 +159,38 @@ fn eligible(
     })
 }
 
+/// Delete every saved plan of `shoot` (its trip was renamed or merged away, S13 §3.3–3.4);
+/// results of applied plans stay. Returns how many were deleted.
+pub fn delete_plans(shoot: &str) -> Result<u64, Error> {
+    let rd = match std::fs::read_dir(plans_dir()) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => return Err(e.into()),
+    };
+    let mut n = 0;
+    for e in rd {
+        let p = e?.path();
+        let name = p.file_name().map(|n| n.to_string_lossy().into_owned());
+        let Some(id) = name.as_deref().and_then(|n| n.strip_suffix(".json")) else {
+            continue;
+        };
+        if id.contains('.') {
+            continue; // `<id>.result.json`
+        }
+        let Ok(plan) = std::fs::read_to_string(&p)
+            .map_err(Error::from)
+            .and_then(|t| serde_json::from_str::<Plan>(&t).map_err(Error::from))
+        else {
+            continue; // not a plan we can read: leave it
+        };
+        if plan.shoot == shoot {
+            std::fs::remove_file(&p)?;
+            n += 1;
+        }
+    }
+    Ok(n)
+}
+
 pub fn load(id: &str) -> Result<Plan, Error> {
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err(format!("bad plan id {id}").into());

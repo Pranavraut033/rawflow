@@ -414,6 +414,20 @@ pub fn backup_rclone_with(
     progress: &dyn Fn(Progress),
     cancel: &AtomicBool,
 ) -> Result<Report, Error> {
+    backup_rclone_files(ix, shoot, remote, o, progress, cancel, true)
+}
+
+/// `backup_rclone_with`; `layout: false` leaves out the card layout backup, which a backup of
+/// several trips runs once per card instead (S13 §3.5).
+pub(crate) fn backup_rclone_files(
+    ix: &Index,
+    shoot: &str,
+    remote: &str,
+    o: &Opts,
+    progress: &dyn Fn(Progress),
+    cancel: &AtomicBool,
+    layout: bool,
+) -> Result<Report, Error> {
     let root = join(remote, shoot);
     let method = pick_method(remote)?;
     let done = verified_on(ix, remote)?;
@@ -522,6 +536,9 @@ pub fn backup_rclone_with(
         }
     }
     // The card's layout, so `card restore` can rebuild it (§3c). Needs the card mounted.
+    if !layout {
+        return Ok(rep);
+    }
     rep.layout = crate::card::backup_layout(ix, shoot, remote, method)?;
     if let Some(l) = &rep.layout {
         rep.failed.extend(l.failed.iter().cloned());

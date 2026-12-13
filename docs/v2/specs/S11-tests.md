@@ -162,6 +162,9 @@ Phase 3 slice: S09-A10, A12, A16, A24, A28, A37, A43 and A45 call S06 share (S09
 | `migrate_v1.before_start` | S09-A21 | start of `migrate_v1` | Error (`E_LIBRARY_IO`) | S11 |
 | `upscale.alloc_fail` | S12-A23 | the memory reservation before the first tile | Error (`E_UPSCALE_MEMORY`) | Sheet |
 | `upscale.after_sidecar` | S12-A35 | after the sidecar is linked (and its tmp removed), before the image's tmp is written | Abort | Sheet |
+| `trips.merge.mid` | S13-A5 | `trips::merge_apply`, after each file is moved | Error | S11 |
+| `trips.rename.after_move` | S13-A4 | `trips::rename`, after the folder move, before the index is rewritten (no rollback: a stop) | Error | S11 |
+| `trips.rename.after_index` | S13-A4 | `trips::rename`, after the index rows are rewritten, before the index file is renamed | Error (rollback); Panic (a kill) | S11 |
 
 ### 3.5 Benchmark gates (blueprint §3.6c; checked on the owner's Mac at phase exit, never in CI)
 

@@ -1,0 +1,125 @@
+# S13 — Trips: trip-wise card import, rename and merge
+
+> Status: accepted (owner, 2026-12-12; wireframe in the session that approved it, choices below). Builds on S09 §3.1
+> (`card_*` commands), S10 §2.7.8 (Card) and v1's shoot model (one `<shoot>.sqlite` index per shoot in `data_dir()`).
+
+## 1. Purpose
+
+A card holds photos from several trips. Import splits it into trips before copying, the user names, skips or merges
+them on the Import step, and later renames or merges trips from the Library rail. The trip rule is the owner's
+backup script's (`~/.claude/commands/scripts/backup_sdcard.sh`), so the local trip folders match the backup layout
+`<dest>/<trip>/<file>` (v1 backup already writes `<dest>/<shoot>/`).
+
+## 2. Decisions (owner, 2026-12-12)
+
+1. **A trip is a v1 shoot.** Shoot name = trip name = folder name. Nothing new is invented for trips: cull, backup
+   and free card keep working per shoot.
+2. **Where trips go:** a root folder the user chooses on the Import step, default `~/Pictures/rawflow`
+   (`trips::default_root()`, overridable with `RAWFLOW_PHOTO_DIR` for tests). Trip `T` lives in `<root>/<T>/`. Not the
+   app cache any more (BLUEPRINT §2 row "Working copy"). Shoots imported earlier into the cache stay where they are and
+   keep working: a shoot's folder is read from its index (`meta dir`), falling back to `cache_dir()/<shoot>`.
+3. **Exports move out of the trip folders:** `shoot::default_export_dir(s)` becomes `~/Pictures/rawflow/Exports/<s>`, so
+   exported JPEGs are never inside a trip folder.
+4. **After a multi-trip import, Cull, Back up and Free card act on every trip of that import at once.** Back up writes
+   `<dest>/<trip>/…` per trip, as the script does.
+5. **Place names are typed by the user.** No geocoding (GPS never leaves the machine).
+
+## 3. Behaviour
+
+### 3.1 The trip rule (pure, unit-tested)
+1. Capture day of a file = the first 10 chars of EXIF `captured_at` (`exif::read`, camera-local time); a file without
+   it (videos, unreadable) uses its mtime day (`civil_date`, UTC). `ponytail:` mtime is UTC, EXIF is local; a video
+   shot after local midnight may land a day early. Upgrade: read the video's own creation time.
+2. Files sorted by day. A gap of **3 or more days** from the current group's last day starts a new group.
+3. A group whose first day is 0–2 days after an existing trip's last day **joins** that trip (the latest such trip
+   when several qualify). An existing trip's last day = its index `meta last_day`, else the end date parsed from its
+   name (`YYYY-MM-DD` or `YYYY-MM-DD to MM-DD`, the end month earlier than the start month meaning the next year),
+   else it never takes joins.
+4. A new group's proposed name: `YYYY-MM-DD` for one day, `YYYY-MM-DD to MM-DD` for several (same as the script).
+5. Files already imported into **any** shoot are never copied again, whatever their trip. A card file with the same
+   file name + same size as a `photos`/`videos` row of any index in `data_dir()` is only a candidate: `import` hashes
+   it and skips it only when its BLAKE3 equals that row's `blake3` (a video row without a hash is compared with the
+   file at its recorded card path while that is readable; when nothing can be compared the file is imported, never
+   lost). `plan` must stay quick, so it hashes nothing: its `already` counts are the name + size estimate. Only the
+   files not already imported are grouped by items 2–3 (so a part-imported card still joins the trip it continues);
+   an already-imported file is counted in the `already` of the trip whose days hold it, else in the plan's
+   top-level `already`. (Amended 2026-12-12, review of the first build.)
+
+### 3.2 Plan, then import (two steps)
+1. `trips::plan(src) -> TripPlan` is read-only: the groups with `start`, `end`, proposed `name`, `photos`, `videos`,
+   `bytes`, `already`, and `joins: Option<String>` (the existing trip it joins). Nothing is written.
+2. `trips::import(src, root, &[TripSel { name, start, end }], progress, cancel) -> TripsReport` copies each selected
+   trip's files (those whose capture day is in `start..=end`) into its shoot: a `TripSel.name` equal to an existing
+   shoot adds to it (in that shoot's folder, whatever `root` is); a new name creates `<root>/<name>/` and its index.
+   The UI's "merge with next" is just a wider `start..end` under one name; a skipped trip is simply not sent. Names
+   are checked like `check_shoot` (one path component, not empty, no leading dot); two selections with one name are
+   one trip. Each shoot index gets `meta dir` and `meta last_day`. It is `shoot::import_with` with a destination dir
+   and a file filter (refactor, not a copy of it); `import_with` keeps its behaviour for the old commands.
+3. Cancel: what was copied stays (as `import_with`); the report says which trips are complete.
+
+### 3.3 Rename a trip
+`trips::rename(lib, old, new)`: refuse (`E_TRIP_EXISTS`) when `new` is taken (index or folder); move the folder
+(`fs::rename`), rewrite the index's `photos.cache_path` prefix and `meta dir`, rename `<old>.sqlite` (with its `-wal`
+and `-shm`, after a checkpoint), delete saved free-card plans of `old`; then in the library remove the old folder and
+add + scan the new one (edits, ratings, flags are keyed by hash and survive; S04 `remove_folder` keeps them). If the
+folder move fails nothing else changes; if a later step fails, the folder is moved back. Backup rows keep their
+`remote_path` (the remote keeps the old folder name; verified rows stay valid, so free card still trusts them).
+
+### 3.4 Merge a trip into another
+`trips::merge(lib, from, into)`: two steps like every destructive command — `merge_plan` lists the files that move and
+**refuses** with `E_TRIP_COLLISION` (listing names) when any `photos.id` or any file name exists in both; nothing is
+ever overwritten. `merge_apply` moves every file of `from`'s folder into `into`'s (`fs::rename`; across volumes
+copy, verify the BLAKE3 against the index, then delete the source), copies `from`'s index rows into `into`'s with
+`cache_path` rewritten (every table that holds per-photo or per-card-file rows: photos, card files, backups, scenes,
+videos — read the schema in `index.rs`, carry backup rows unchanged), sets `into`'s `last_day` to the later one,
+deletes `from`'s index, its now-empty folder and its saved plans, then removes `from`'s library folder and rescans
+`into`'s. A failure part-way leaves every file in exactly one of the two folders and both indexes readable; re-running
+the apply finishes it.
+
+### 3.5 Card steps over several trips
+The `card_cull`, `card_backup_plan` / `_apply`, `card_free_plan` / `_apply` requests gain `shoots: Vec<String>`
+(`#[serde(default)]`; empty = the old `shoot` field's meaning). The loop over shoots lives in core functions
+(`trips::cull_all`, `trips::backup_plan_all` / `backup_all`, `trips::free_plan_all` / `free_apply_all`) that call the
+existing per-shoot ones and concatenate or sum their reports. Free card: one saved plan per shoot, returned as one
+plan whose id lists them; apply runs each (precheck inside each, as today). Card layout backup (`backup_layout`) runs
+once per card, not per trip, and counts as tracked the card files of **every** shoot whose `card_root` is that card
+(today it counts only this shoot's, so other trips' RAWs would upload as "extras").
+
+### 3.6 Commands (S09)
+| Kind | Command | Core |
+| --- | --- | --- |
+| Q | `card_trips_plan {src}` → `TripPlan` (+ `default_root`) | `trips::plan` |
+| J | `card_import_trips {src, root, trips: [TripSel]}` → `TripsImportResult {report, trips: [{name, folder}]}` | `trips::import`, then `add_folder` + `scan` per trip folder (the enclosing folder on `E_FOLDER_NESTED`) |
+| C | `library_trip_rename {from, to}` | `trips::rename` |
+| Q | `library_trip_merge_plan {from, into}` | `trips::merge_plan` |
+| J | `library_trip_merge_apply {from, into}` | `trips::merge_apply` |
+| Q | `library_trips` → `[{name, dir, folder: Option<FolderId>}]` (which library folders are trips) | `trips::list` |
+
+CLI: `rawflow trips plan <src>`, `rawflow trips import <src> --root <dir> --trip "<start>..<end>=<name>"…`,
+`rawflow trips rename <old> <new>`, `rawflow trips merge <from> <into>` (plan; `--apply` to do it). All print JSON.
+
+### 3.7 UI (S10)
+1. **Card → Import:** after "Choose card folder…", the plan shows "This card holds N trips" and one row per trip:
+   include checkbox, editable name, a tag ("adds to existing trip" / "new trip" / "already imported" when everything is
+   already in), the photo count, and "Merge with next" (icon button, labelled). Under it: `Into: <root>` with
+   "Change…" (folder picker) and the primary "Import N trips". Empty name or a name used twice → inline error, no import.
+2. **Card header:** "Shoot: X" becomes "Trips: X, Y" (or the one name); Cull, Back up and Free card send `shoots`.
+3. **Library rail:** a folder that is a trip has a ⋯ button (and the context menu): "Rename…" (inline text field;
+   Enter saves, Esc cancels) and "Merge into…" (a dialog with a trip select, the merge plan's count, the note "Edits,
+   ratings and flags go with them. Nothing is overwritten.", Cancel / Merge; a collision shows the names and disables
+   Merge).
+
+## 4. Errors
+`E_TRIP_EXISTS` (rename or new trip onto a taken name), `E_TRIP_COLLISION` (merge with shared names; lists them),
+`E_TRIP_UNKNOWN` (no such trip), `E_IPC_ARG` (bad name). Copy failures inside import are per file, as `import_with`.
+
+## 5. Acceptance (S13-A…)
+- A1 the trip rule: gap of 3 days splits, 2 does not; join within 0–2 days of an existing trip's last day; names.
+- A2 plan is read-only (no file, index or folder created); `already` counts files imported under any shoot.
+- A3 import of two selected trips writes two shoots in `<root>/<name>/`, skips the unselected one, joins an existing
+  trip by name; re-import copies nothing.
+- A4 rename moves folder and index, keeps edits (by hash) and backup rows, refuses a taken name.
+- A5 merge plan refuses shared names and changes nothing; apply moves every file, keeps backup rows, deletes the
+  source index; a failpoint part-way then a re-run finishes with no file lost.
+- A6 multi-shoot cull/backup/free over two trips equals the per-shoot results combined; layout backup counts both.
+- A7 UI: the trips screen, Import N trips, merge-with-next, rename and merge from the rail (component tests).

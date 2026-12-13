@@ -34,8 +34,9 @@ P1 has **no destructive command**. Nothing deletes from the card, the cache or t
 | What | Default location | Override |
 |---|---|---|
 | Index (SQLite, one per shoot) | `~/Library/Application Support/rawflow/<shoot>.sqlite` | `RAWFLOW_DATA_DIR` |
-| Working copy (ARW + paired JPG) | `~/Library/Caches/rawflow/<shoot>/` | `RAWFLOW_CACHE_DIR` |
-| Exported JPEGs | `~/Pictures/rawflow/<shoot>/` | `export --out DIR` |
+| Working copy (ARW + paired JPG) | `~/Library/Caches/rawflow/<shoot>/` (shoots imported before trips) | `RAWFLOW_CACHE_DIR` |
+| Trip folders (ARW + paired JPG) | `~/Pictures/rawflow/<trip>/` (the index's `meta dir`) | `trips import --root DIR`; `RAWFLOW_PHOTO_DIR` |
+| Exported JPEGs | `~/Pictures/rawflow/Exports/<shoot>/` | `export --out DIR` |
 
 ## Commands
 
@@ -264,3 +265,34 @@ The only setting so far. Turning it on lets scripts apply a plan without a promp
 | `animals` | YOLOX-S int8 (opencv_zoo) | 9.1 MB | Apache-2.0 | animal sharpness in `cull suggest` |
 
 The face and eye models are compiled into the binary (0.2 MB + 4.9 MB). See `crates/core/models/NOTICE.md`.
+
+## Trips (S13)
+
+A trip is a shoot whose folder is `<root>/<trip>/`. See `docs/v2/specs/S13-trips.md`. Every command prints JSON.
+
+### `rawflow trips plan <card>`
+
+Read-only: splits the card into trips (a gap of 3 or more days starts a new trip; a trip starting 0–2 days after an
+existing trip's last day joins it). Only files not imported yet make trips. `already` counts files a shoot already
+holds by file name and size (an estimate; `import` checks each by BLAKE3); those outside every listed trip are in the
+top-level `already`.
+
+### `rawflow trips import <card> [--root DIR] --trip "<start>..<end>=<name>"…`
+
+Copies each trip's files (capture day in `start..=end`, `YYYY-MM-DD`) into its shoot. Repeat `--trip`; a name used
+twice is one trip, and an existing trip's name adds to it in its own folder. New trips go to `<root>/<name>/`
+(default `~/Pictures/rawflow`; a relative `--root` is taken from the working directory; a root on the card is
+refused). A file another shoot already holds with the same BLAKE3 is skipped. Names are one path component, with no
+space at either end, and not `Exports`. Exit 3 when a file conflicts with a different file already in the folder.
+
+### `rawflow trips rename <old> <new>`
+
+Renames the folder, the index and the library folder; edits, ratings and flags (by hash) and backup rows stay.
+`E_TRIP_EXISTS` when `new` is taken. Stopped part-way (a crash), the same command again finishes it; another new
+name is refused until then.
+
+### `rawflow trips merge <from> <into> [--apply]`
+
+Without `--apply`, prints what would move; `E_TRIP_COLLISION` (with the names) when a photo id or a file name is in
+both trips. `--apply` moves every file and index row of `from` into `into`, then deletes `from`'s index and empty
+folder. Nothing is ever overwritten; stopped part-way, `--apply` again finishes it.

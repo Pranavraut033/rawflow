@@ -226,6 +226,11 @@ impl Index {
         rows.collect()
     }
 
+    pub fn del_meta(&self, key: &str) -> rusqlite::Result<()> {
+        self.db.execute("DELETE FROM meta WHERE key=?1", [key])?;
+        Ok(())
+    }
+
     pub fn set_meta(&self, key: &str, value: &str) -> rusqlite::Result<()> {
         self.db.execute(
             "INSERT OR REPLACE INTO meta(key, value) VALUES(?1, ?2)",
@@ -350,6 +355,65 @@ impl Index {
         )
     }
 
+    /// Write the WAL into the main file (before the index file is renamed or deleted; S13 §3.3).
+    pub fn checkpoint(&self) -> rusqlite::Result<()> {
+        self.db
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+    }
+
+    /// In one transaction: every `photos.cache_path` that starts with `old` starts with `new`
+    /// instead, and `meta dir` becomes `dir` (S13 §3.3 rename). Prefixes end with a separator.
+    pub fn rewrite_dir(&mut self, old: &str, new: &str, dir: &str) -> rusqlite::Result<()> {
+        let tx = self.db.transaction()?;
+        tx.execute(
+            "UPDATE photos SET cache_path = ?2 || substr(cache_path, length(?1) + 1)
+             WHERE substr(cache_path, 1, length(?1)) = ?1",
+            params![old, new],
+        )?;
+        tx.execute(
+            "INSERT OR REPLACE INTO meta(key, value) VALUES('dir', ?1)",
+            [dir],
+        )?;
+        tx.commit()
+    }
+
+    /// Copy every per-photo and per-card-file row of the index at `src` into this one, in one
+    /// transaction (S13 §3.4 merge): photos (with `cache_path` prefix `old` rewritten to `new`),
+    /// scenes, videos and backups (unchanged). Rows already here are kept, so a re-run adds nothing.
+    pub fn copy_rows_from(&self, src: &Path, old: &str, new: &str) -> rusqlite::Result<()> {
+        // Same schema on both sides: `src` was opened (and so brought up to date) by the caller.
+        self.db
+            .execute("ATTACH DATABASE ?1 AS src", [src.to_string_lossy()])?;
+        let copied = (|| {
+            let tx = self.db.unchecked_transaction()?;
+            tx.execute(
+                &format!(
+                    "INSERT OR IGNORE INTO main.photos({PHOTO_COLS})
+                     SELECT {} FROM src.photos",
+                    PHOTO_COLS.replacen(
+                        "cache_path",
+                        "CASE WHEN substr(cache_path, 1, length(?1)) = ?1
+                           THEN ?2 || substr(cache_path, length(?1) + 1) ELSE cache_path END",
+                        1
+                    )
+                ),
+                params![old, new],
+            )?;
+            tx.execute_batch(
+                "INSERT OR IGNORE INTO main.scenes(id, model, scores)
+                   SELECT id, model, scores FROM src.scenes;
+                 INSERT OR IGNORE INTO main.videos(src_path, size, blake3)
+                   SELECT src_path, size, blake3 FROM src.videos;
+                 INSERT OR IGNORE INTO main.backups(card_path, remote, remote_path, state, method, verified_at)
+                   SELECT card_path, remote, remote_path, state, method, verified_at FROM src.backups;",
+            )?;
+            tx.commit()
+        })();
+        let detached = self.db.execute("DETACH DATABASE src", []);
+        copied?;
+        detached.map(|_| ())
+    }
+
     pub fn all(&self) -> rusqlite::Result<Vec<Photo>> {
         let mut st = self.db.prepare(&format!("{SELECT} ORDER BY id"))?;
         let rows = st.query_map([], row_to_photo)?;
@@ -392,6 +456,81 @@ impl Index {
             },
         )
     }
+}
+
+/// Every column of `photos`, for copying rows between indexes.
+const PHOTO_COLS: &str = "id, src_path, cache_path, size, blake3, preset, edit_json, edit_hash, exported_hash, exported_at, export_path, reason, look_source, jpg_src, jpg_size, jpg_blake3, cull, suggestion";
+
+/// `path` percent-encoded for a `file:` URI (spaces in "Application Support", `?`, `#`, `%`).
+fn uri_path(path: &Path) -> String {
+    path.to_string_lossy()
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// What `peek` reads from an index without writing anything.
+#[derive(Debug, Default)]
+pub struct Peek {
+    /// `(card path, size)` of every photo and video row: the photos first, in `ids` order.
+    pub files: Vec<(String, u64)>,
+    /// The BLAKE3 of each `files` entry (a video's is `None` until a backup hashed it).
+    pub hashes: Vec<Option<String>>,
+    pub ids: Vec<String>,
+    pub meta: std::collections::HashMap<String, String>,
+}
+
+/// Read an existing index read-only: never creates, migrates or checkpoints it (S13-A2).
+/// With no `-wal` file everything is in the main file, so it is opened `immutable` and SQLite
+/// makes no `-wal`/`-shm` either; with one (another connection is open) it is read through it.
+pub fn peek(path: &Path) -> rusqlite::Result<Peek> {
+    use rusqlite::OpenFlags;
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let wal = Path::new(&format!("{}-wal", path.display())).exists();
+    let db = if wal || !path.exists() {
+        Connection::open_with_flags(path, flags)?
+    } else {
+        let uri = format!("file:{}?immutable=1", uri_path(path));
+        Connection::open_with_flags(uri, flags | OpenFlags::SQLITE_OPEN_URI)?
+    };
+    let mut out = Peek::default();
+    let mut st = db.prepare("SELECT key, value FROM meta")?;
+    out.meta = st
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut st = db.prepare("SELECT id, src_path, size, blake3 FROM photos")?;
+    for row in st.query_map([], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get(2)?,
+            r.get(3)?,
+        ))
+    })? {
+        let (id, src, size, hash) = row?;
+        out.ids.push(id);
+        out.files.push((src, size));
+        out.hashes.push(Some(hash));
+    }
+    let has_videos: bool = db.query_row(
+        "SELECT COUNT(*) > 0 FROM sqlite_master WHERE type='table' AND name='videos'",
+        [],
+        |r| r.get(0),
+    )?;
+    if has_videos {
+        let mut st = db.prepare("SELECT src_path, size, blake3 FROM videos")?;
+        for row in st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))? {
+            let (src, size, hash) = row?;
+            out.files.push((src, size));
+            out.hashes.push(hash);
+        }
+    }
+    Ok(out)
 }
 
 const SELECT: &str = "SELECT id,src_path,cache_path,size,blake3,preset,edit_json,edit_hash,exported_hash,export_path,reason,look_source,jpg_src,jpg_size,jpg_blake3,cull,suggestion FROM photos";

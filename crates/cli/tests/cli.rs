@@ -52,6 +52,7 @@ impl Env {
             .env("RAWFLOW_DATA_DIR", &self.data)
             .env("RAWFLOW_CACHE_DIR", &self.cache)
             .env("HOME", &self.home)
+            .env_remove("RAWFLOW_PHOTO_DIR")
             .output()
             .unwrap();
         let out = String::from_utf8_lossy(&o.stdout);
@@ -610,10 +611,10 @@ fn s08_a32_export_flags_map_to_the_settings() {
         "E_EXPORT_SETTING",
     );
 
-    // A v1 shoot invocation with neither `--out` nor `--dest`: `~/Pictures/rawflow/<shoot>`,
+    // A v1 shoot invocation with neither `--out` nor `--dest`: `~/Pictures/rawflow/Exports/<shoot>`,
     // with `HOME` in the temp dir.
     // `--plan` writes nothing: the folder that is not there yet is reported as to be created.
-    let home_dest = e.home.join("Pictures/rawflow/s");
+    let home_dest = e.home.join("Pictures/rawflow/Exports/s");
     let v = e.ok(&["--shoot", "s", "export", a, "--plan"]);
     assert_eq!(v["will_create"], json!(true), "{v}");
     assert!(!home_dest.exists(), "--plan writes nothing");
@@ -1150,4 +1151,71 @@ fn s06_a80_import_takes_a_path_then_a_code_and_names_its_errors() {
     assert_eq!(v["detail"]["cause"], json!("No such file."), "{v}");
     let v = a.fails(&["presets", "export", "nope", "--code"], "E_PRESET_UNKNOWN");
     assert_eq!(v["detail"]["id"], json!("nope"), "{v}");
+}
+
+/// S13 §3.6 CLI line: `trips plan | import | rename | merge [--apply]` print the core's JSON.
+#[test]
+fn s13_trips_commands_print_the_core_results() {
+    let e = Env::new("trips");
+    let card = e.root.join("card");
+    std::fs::create_dir_all(&card).unwrap();
+    let at = |name: &str, seed: u8, day: u64| {
+        let f = card.join(name);
+        write_rand(&f, 1_000, seed);
+        let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(day * 86_400 + 43_200);
+        std::fs::File::options()
+            .write(true)
+            .open(&f)
+            .unwrap()
+            .set_modified(t)
+            .unwrap();
+    };
+    at("DSC00001.ARW", 1, 20_697); // 2026-09-01
+    at("DSC00002.ARW", 2, 20_710); // 2026-09-14
+    let c = card.to_str().unwrap();
+    let v = e.ok(&["trips", "plan", c]);
+    assert_eq!(v["command"], json!("trips plan"));
+    let names: Vec<&str> = v["trips"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["2026-09-01", "2026-09-14"]);
+    assert_eq!(v["default_root"], json!(e.home.join("Pictures/rawflow")));
+
+    let root = e.root.join("photos");
+    let r = root.to_str().unwrap();
+    e.fails(
+        &["trips", "import", c, "--root", r, "--trip", "2026-09-01=A"],
+        "E_ARG",
+    );
+    let v = e.ok(&[
+        "trips",
+        "import",
+        c,
+        "--root",
+        r,
+        "--trip",
+        "2026-09-01..2026-09-01=A",
+        "--trip",
+        "2026-09-14..2026-09-14=B",
+    ]);
+    assert_eq!(v["trips"][0]["report"]["imported"], json!(1));
+    assert!(root.join("A/DSC00001.ARW").exists() && root.join("B/DSC00002.ARW").exists());
+
+    e.fails(&["trips", "rename", "A", "B"], "E_TRIP_EXISTS");
+    let v = e.ok(&["trips", "rename", "A", "Lisbon"]);
+    assert_eq!(v["name"], json!("Lisbon"));
+    assert!(root.join("Lisbon/DSC00001.ARW").exists());
+    let v = e.ok(&["trips", "merge", "B", "Lisbon"]);
+    assert_eq!(
+        (v["files"].clone(), v["resume"].clone()),
+        (json!(["DSC00002.ARW"]), json!(false))
+    );
+    assert!(root.join("B").exists(), "the plan moves nothing");
+    let v = e.ok(&["trips", "merge", "B", "Lisbon", "--apply"]);
+    assert_eq!(v["moved"], json!(1));
+    assert!(!root.join("B").exists() && root.join("Lisbon/DSC00002.ARW").exists());
+    e.fails(&["trips", "merge", "B", "Lisbon"], "E_TRIP_UNKNOWN");
 }

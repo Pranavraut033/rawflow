@@ -19,6 +19,7 @@ use rawflow_core::presets::{self, PresetState};
 use rawflow_core::render;
 use rawflow_core::share::{self, ExportKind};
 use rawflow_core::shoot;
+use rawflow_core::trips::{self, TripError, TripSel};
 use rawflow_core::workflow;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -145,6 +146,36 @@ enum Cmd {
     Models {
         #[command(subcommand)]
         cmd: ModelsCmd,
+    },
+    /// A card split into trips: plan, import, rename, merge (S13).
+    Trips {
+        #[command(subcommand)]
+        cmd: TripsCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum TripsCmd {
+    /// The trips a card holds (read-only).
+    Plan { src: PathBuf },
+    /// Import the chosen trips: `--trip "2026-09-01..2026-09-03=Lisbon"` (repeat; a name used
+    /// twice is one trip; an existing trip's name adds to it).
+    Import {
+        src: PathBuf,
+        /// Where new trips go (default: ~/Pictures/rawflow).
+        #[arg(long)]
+        root: Option<PathBuf>,
+        #[arg(long = "trip", required = true)]
+        trips: Vec<String>,
+    },
+    /// Rename a trip: its folder, index and library folder.
+    Rename { old: String, new: String },
+    /// Merge trip `from` into `into`: prints the plan; `--apply` moves the files.
+    Merge {
+        from: String,
+        into: String,
+        #[arg(long)]
+        apply: bool,
     },
 }
 
@@ -482,6 +513,16 @@ impl From<PresetError> for Coded {
     }
 }
 
+impl From<TripError> for Coded {
+    fn from(e: TripError) -> Self {
+        Coded {
+            code: Some(e.code()),
+            msg: e.to_string(),
+            detail: e.detail(),
+        }
+    }
+}
+
 impl From<String> for Coded {
     fn from(msg: String) -> Self {
         Coded {
@@ -689,6 +730,13 @@ fn command_name(c: &Cmd) -> &'static str {
         Cmd::Presets {
             cmd: PresetsCmd::ImportLut { .. },
         } => "presets import-lut",
+        Cmd::Trips { cmd } => match cmd {
+            TripsCmd::Plan { .. } => "trips plan",
+            TripsCmd::Import { .. } => "trips import",
+            TripsCmd::Rename { .. } => "trips rename",
+            TripsCmd::Merge { apply: false, .. } => "trips merge plan",
+            TripsCmd::Merge { apply: true, .. } => "trips merge apply",
+        },
     }
 }
 
@@ -796,6 +844,7 @@ fn run(cli: &Cli) -> Result<(u8, Value), Fail> {
             rejects_without_backup,
         } => free_card(cli, *plan, apply.as_deref(), *rejects_without_backup),
         Cmd::Config { cmd } => config_cmd(cmd),
+        Cmd::Trips { cmd } => finish(trips_cmd(cmd)),
         Cmd::Card {
             cmd:
                 CardCmd::Restore {
@@ -1747,6 +1796,53 @@ fn config_cmd(cmd: &ConfigCmd) -> Result<(u8, Value), Fail> {
             c[key.as_str()] = json!(on);
             save_config(&c)?;
             Ok((0, json!({ "key": key, "value": on })))
+        }
+    }
+}
+
+/// `<start>..<end>=<name>` → a trip selection (dates are checked by the core).
+fn trip_sel(v: &str) -> Result<TripSel, Coded> {
+    let bad = || {
+        arg(
+            "trip",
+            "use <start>..<end>=<name>, e.g. 2026-09-01..2026-09-03=Lisbon",
+        )
+    };
+    let (range, name) = v.split_once('=').ok_or_else(bad)?;
+    let (start, end) = range.split_once("..").ok_or_else(bad)?;
+    Ok(TripSel {
+        name: name.to_string(),
+        start: start.trim().to_string(),
+        end: end.trim().to_string(),
+    })
+}
+
+fn trips_cmd(cmd: &TripsCmd) -> Done {
+    match cmd {
+        TripsCmd::Plan { src } => Ok((0, json!(trips::plan(src)?))),
+        TripsCmd::Import {
+            src,
+            root,
+            trips: t,
+        } => {
+            let sels = t
+                .iter()
+                .map(|v| trip_sel(v))
+                .collect::<Result<Vec<_>, _>>()?;
+            // a relative `--root` is relative to the working directory (core takes absolute paths)
+            let root = std::path::absolute(root.clone().unwrap_or_else(trips::default_root))
+                .map_err(|e| arg("root", &e.to_string()))?;
+            let r = trips::import(src, &root, &sels, &|_| {}, &AtomicBool::new(false))?;
+            let conflicts = r.trips.iter().any(|t| !t.report.conflicts.is_empty());
+            Ok((if conflicts { 3 } else { 0 }, json!(r)))
+        }
+        TripsCmd::Rename { old, new } => Ok((0, json!(trips::rename(&open_lib()?, old, new)?))),
+        TripsCmd::Merge { from, into, apply } => {
+            if *apply {
+                Ok((0, json!(trips::merge_apply(&open_lib()?, from, into)?)))
+            } else {
+                Ok((0, json!(trips::merge_plan(from, into)?)))
+            }
         }
     }
 }

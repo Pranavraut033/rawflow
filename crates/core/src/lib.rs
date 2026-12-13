@@ -28,6 +28,7 @@ pub mod share;
 pub mod shoot;
 pub mod subject;
 pub mod tiff;
+pub mod trips;
 pub mod workflow;
 
 /// Test-only failpoint (S11 §2.2; see `failpoint` with the `failpoints` feature). Expands to nothing without the `failpoints` feature.

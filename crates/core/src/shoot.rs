@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
-fn home() -> PathBuf {
+pub(crate) fn home() -> PathBuf {
     PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
 }
 
@@ -29,8 +29,9 @@ pub fn cache_dir() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(|| home().join("Library/Caches/rawflow"))
 }
+/// `<photo root>/Exports/<shoot>`: exports never land inside a trip folder (S13 §2 item 3).
 pub fn default_export_dir(shoot: &str) -> PathBuf {
-    home().join("Pictures/rawflow").join(shoot)
+    crate::trips::default_root().join("Exports").join(shoot)
 }
 
 pub fn index_path(shoot: &str) -> PathBuf {
@@ -83,7 +84,7 @@ pub struct ImportReport {
     pub cancelled: bool,
 }
 
-const VIDEO_EXT: [&str; 3] = ["mp4", "mts", "mov"];
+pub(crate) const VIDEO_EXT: [&str; 3] = ["mp4", "mts", "mov"];
 
 pub(crate) fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
     for e in std::fs::read_dir(dir)? {
@@ -102,7 +103,7 @@ pub(crate) fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
     Ok(())
 }
 
-fn ext(p: &Path) -> String {
+pub(crate) fn ext(p: &Path) -> String {
     p.extension()
         .map(|x| x.to_string_lossy().to_lowercase())
         .unwrap_or_default()
@@ -110,7 +111,7 @@ fn ext(p: &Path) -> String {
 
 /// Copy `src` to `dst` while hashing, then re-read `dst` and check the hash matches.
 /// The source is only ever opened for reading.
-fn copy_verified(src: &Path, dst: &Path) -> Result<(String, u64), Error> {
+pub(crate) fn copy_verified(src: &Path, dst: &Path) -> Result<(String, u64), Error> {
     let tmp = dst.with_extension("part");
     let mut r = File::open(src)?;
     let mut w = File::create(&tmp)?;
@@ -138,6 +139,22 @@ fn copy_verified(src: &Path, dst: &Path) -> Result<(String, u64), Error> {
     }
     std::fs::rename(&tmp, dst)?;
     Ok((want, n))
+}
+
+/// `dst` is free, or already holds exactly `src` (a copy left by an interrupted run).
+fn may_write(src: &Path, dst: &Path) -> Result<bool, Error> {
+    if !dst.exists() {
+        return Ok(true);
+    }
+    Ok(src.metadata()?.len() == dst.metadata()?.len() && hash_file(src)? == hash_file(dst)?)
+}
+
+/// `copy_verified`, or the hash of the identical file already at `dst` (0 bytes copied).
+fn copy_or_adopt(src: &Path, dst: &Path) -> Result<(String, u64), Error> {
+    if dst.exists() {
+        return Ok((hash_file(dst)?, 0));
+    }
+    copy_verified(src, dst)
 }
 
 pub fn hash_file(p: &Path) -> std::io::Result<String> {
@@ -182,7 +199,7 @@ pub fn default_name(src: &Path) -> String {
 }
 
 /// Days since 1970-01-01 → `YYYY-MM-DD` (UTC; Howard Hinnant's algorithm).
-fn civil_date(z: i64) -> String {
+pub(crate) fn civil_date(z: i64) -> String {
     let z = z + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;
@@ -208,7 +225,24 @@ pub fn import_with(
     progress: &dyn Fn(Progress),
     cancel: &AtomicBool,
 ) -> Result<ImportReport, Error> {
-    let cache = cache_dir().join(shoot);
+    // a trip's own folder (S13 §2 item 2); `cache_dir()/<shoot>` for every shoot from before trips
+    let dest = crate::trips::dir_of(shoot);
+    import_into(src, shoot, &dest, &|_| true, progress, cancel)
+}
+
+/// `import_with` into the folder `dest` (a trip folder, S13 §3.2), taking only the card files
+/// `keep` accepts (photos and videos; a photo's camera JPG goes with it). A file already at its
+/// destination with no index row is adopted when its hash matches and is a conflict otherwise:
+/// nothing is ever overwritten.
+pub fn import_into(
+    src: &Path,
+    shoot: &str,
+    dest: &Path,
+    keep: &dyn Fn(&Path) -> bool,
+    progress: &dyn Fn(Progress),
+    cancel: &AtomicBool,
+) -> Result<ImportReport, Error> {
+    let cache = dest.to_path_buf();
     std::fs::create_dir_all(&cache)?;
     std::fs::create_dir_all(data_dir())?;
     let mut ix = Index::open(&index_path(shoot))?;
@@ -217,6 +251,7 @@ pub fn import_with(
     ix.set_meta("card_root", &src.display().to_string())?;
     let mut files = Vec::new();
     walk(src, &mut files)?;
+    files.retain(|f| keep(f));
     files.sort();
     let mut rep = ImportReport {
         shoot: shoot.into(),
@@ -291,7 +326,17 @@ pub fn import_with(
             tick(f);
             continue;
         }
-        let (hash, n) = copy_verified(f, &dst)?;
+        let jdst = cache.join(format!("{id}.JPG"));
+        if !may_write(f, &dst)?
+            || pair
+                .as_ref()
+                .is_some_and(|j| !may_write(j, &jdst).unwrap_or(false))
+        {
+            rep.conflicts.push(f.display().to_string()); // never overwrite a different file
+            tick(f);
+            continue;
+        }
+        let (hash, n) = copy_or_adopt(f, &dst)?;
         rep.bytes_copied += n;
         ix.add_photo(
             &id,
@@ -301,9 +346,9 @@ pub fn import_with(
             &hash,
         )?;
         if let Some(j) = &pair {
-            let (jh, jn) = copy_verified(j, &cache.join(format!("{id}.JPG")))?;
+            let (jh, jn) = copy_or_adopt(j, &jdst)?;
             rep.bytes_copied += jn;
-            ix.set_jpg(&id, &j.display().to_string(), jn, &jh)?;
+            ix.set_jpg(&id, &j.display().to_string(), j.metadata()?.len(), &jh)?;
         }
         rep.imported += 1;
         tick(f);

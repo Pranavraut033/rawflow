@@ -41,6 +41,9 @@ const FAILPOINTS: &[&str] = &[
     "migrate_v1.before_start",
     "upscale.alloc_fail",
     "upscale.after_sidecar",
+    "trips.merge.mid",
+    "trips.rename.after_move",
+    "trips.rename.after_index",
 ];
 
 fn root() -> PathBuf {

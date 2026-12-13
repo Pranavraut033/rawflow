@@ -191,7 +191,7 @@ exported as JPEG and then as TIFF to one folder has two rows (different paths) a
 then the default (`--format` default `jpeg`; an unknown value → `E_EXPORT_SETTING`). `--plan` prints the plan as JSON and writes nothing; otherwise the report is printed. Output uses
 the existing envelope `{"schema":1,"command":"export","ok":…}` with the plan or report inside it. No `--dest` and no remembered `dest` → `E_EXPORT_DEST`. The v1 flags keep
 working: `--out <dir>` is `--dest <dir>`, and a v1 shoot invocation with neither `--out` nor `--dest` (and none
-remembered) uses v1's default `~/Pictures/rawflow/<shoot>` instead of `E_EXPORT_DEST`.
+remembered) uses the default `~/Pictures/rawflow/Exports/<shoot>` (S13 §2 item 3; v1 used `~/Pictures/rawflow/<shoot>`) instead of `E_EXPORT_DEST`.
 
 **Settled in the Phase 2 build (2026-12-08; STATE 51–55, 58).**
 - §2.8, §2.12: for 16-bit TIFF/PNG, `quality` and `metadata` are recorded but do not make a row pending or a repeat.
@@ -260,7 +260,7 @@ RAW itself, all `Left`, in a read-write folder `/p`; `dest` is an empty folder `
 | S08-A29 | The same photo exported with a GPU adapter and with none (GPU disabled in a test hook) gives byte-identical files. |
 | S08-A30 | The same 3 photos exported with `jobs` 1 and with `jobs` 8 give byte-identical files. |
 | S08-A31 | After `run`, each `exports` row is `done` with `width` and `height` equal to the decoded file's size, `quality` and `metadata` equal to the settings, `format_v` 1, `file_hash` equal to the BLAKE3 of the file, `bytes` equal to its size, `tmp` NULL; `export_state` of the photo is `Exported`. A later export with another `quality` and unchanged edit leaves the state `Exported`. |
-| S08-A32 | `rawflow export --dest /d --plan` prints plan JSON and `/d` stays empty; `--all --quality 80 --long-edge 2000 --name "{seq}-{name}" --metadata no-gps --jobs 2` gives the same settings as the struct; a v1 invocation still works. Every JSON output has `"schema": 1` and `"command": "export"`; with no `--dest` and none remembered the call returns `E_EXPORT_DEST`, except a v1 shoot invocation with neither `--out` nor `--dest`, which exports to `~/Pictures/rawflow/<shoot>`; `--out /d` acts as `--dest /d`. |
+| S08-A32 | `rawflow export --dest /d --plan` prints plan JSON and `/d` stays empty; `--all --quality 80 --long-edge 2000 --name "{seq}-{name}" --metadata no-gps --jobs 2` gives the same settings as the struct; a v1 invocation still works. Every JSON output has `"schema": 1` and `"command": "export"`; with no `--dest` and none remembered the call returns `E_EXPORT_DEST`, except a v1 shoot invocation with neither `--out` nor `--dest`, which exports to `~/Pictures/rawflow/Exports/<shoot>`; `--out /d` acts as `--dest /d`. |
 | S08-A33 | `/d/dsc01.JPG` exists (foreign): A named `DSC01` gets `DSC01-2.jpg`. A and B named `IMG` and `img` (different case) in one plan get `IMG.jpg` and `img-2.jpg`. |
 | S08-A34 | Keys A, B, A: the plan has 2 items, A first. Keys A, B, C with B offline: A gets `{seq}` 0001 and C gets 0002. The 10000th item gets `10000`. |
 | S08-A35 | The tmp file of a run is named `<target>.<8 hex>.rawflow-tmp` (not `.jpg.tmp`), the 8 hex differ between two runs; the encoder gets the setting's `quality` (90 by default). |
