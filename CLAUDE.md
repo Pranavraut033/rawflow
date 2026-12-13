@@ -39,7 +39,8 @@ Phase-exit gates run with `RAWFLOW_NO_SKIP=1` (any skip panics) and `cargo test 
 that a feature compiles out (GPU without `gpu`, subject model without `clip`) is absent, never a skip.
 
 Tests that need real photos are gated on `RAWFLOW_SAMPLES=<dir>`; owner photos, `out/` and `*.onnx`
-models are never committed. `RAWFLOW_DATA_DIR` and `RAWFLOW_CACHE_DIR` redirect the index and the
+models are never committed, except the two small face models in `crates/core/models/` that `faces.rs`
+embeds (see their `NOTICE.md`). `RAWFLOW_DATA_DIR` and `RAWFLOW_CACHE_DIR` redirect the index and the
 working copy, which tests use to stay out of the real app data.
 
 ## Architecture
