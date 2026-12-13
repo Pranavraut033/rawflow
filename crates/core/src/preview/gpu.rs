@@ -462,6 +462,26 @@ impl Gpu {
         w.max(h) <= max && w > 0 && h > 0
     }
 
+    /// Bytes of the uploaded rectangles with their intermediates, outputs and readback buffers,
+    /// and of the stage-5 maps, counted against the preview budget (S03 §2.7, §2.12). The LUT,
+    /// subject mask and curve tables (each under 1 MiB) are not counted.
+    pub(super) fn bytes(&self) -> u64 {
+        let px = |w: u32, h: u32| u64::from(w) * u64::from(h);
+        let slots: u64 = self
+            .slots
+            .iter()
+            .map(|s| {
+                let out = s.out.as_ref().map_or(0, |o| {
+                    px(o.w, o.h) * 4 + u64::from(bpr(o.w, 4)) * u64::from(o.h)
+                });
+                // `src`, `a`, `b` and `c`: `rgba16float`, 8 bytes a texel each
+                px(s.w, s.h) * 32 + out
+            })
+            .sum();
+        let maps: u64 = self.maps.iter().map(|m| px(m.1, m.2) * 8).sum();
+        slots + maps
+    }
+
     /// Is `key` uploaded? Marks it most recently used.
     pub(super) fn has(&mut self, key: &Key) -> bool {
         let Some(i) = self.slots.iter().position(|s| &s.key == key) else {

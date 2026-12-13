@@ -1306,6 +1306,9 @@ fn produce(
     s: &ExportSettings,
     seed: u64,
 ) -> Result<(Vec<u8>, u32, u32), Fail> {
+    // Held through the encode, which keeps its own copies of the frame (S08 item 18): at most
+    // `mem::limits().background` full-resolution renders exist at once, whatever `jobs` is.
+    let _permit = crate::mem::acquire(crate::mem::Class::Background);
     let (frame, _) = render::frame(source, look, doc, seed).map_err(|e| render_fail(&e))?;
     let t = render::timing::start();
     let frame = match s.resize {

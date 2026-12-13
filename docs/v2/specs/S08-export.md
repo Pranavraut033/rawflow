@@ -104,7 +104,10 @@ Pixel maths is S02; the edit and `exports` table are S01; item selection and `Ex
 18. **Memory.** `jobs` photos are rendered at once. One full-resolution render of a 24-megapixel RAW holds about 1 GB
     (three f32 channels plus working copies), so `jobs` is capped at 8 and defaults to `min(4, max(1, cores / 2))`:
     half the cores keep the machine usable, 4 bounds memory near 4 GB. A 16-bit export also holds a `u16` RGB buffer
-    (6 bytes per pixel) beside the float frame; the default and the cap are unchanged. (`S08-A4`)
+    (6 bytes per pixel) beside the float frame; the default and the cap are unchanged. Each photo's render and encode
+    also hold a background decode permit (`mem` gate, `clamp(RAM / 4 GiB, 1, 8)` permits, shared with library
+    thumbnails, `render::render` and cull's RAW reads), so at most that many full-resolution renders exist at once
+    whatever `jobs` is; `jobs` still sets the worker count. (`S08-A4`)
 19. **Record.** Each written file stores its row fields (§3.4) through `Library::record_export`. "Changed" depends only
     on the edit hash, never on them. (`S08-A31`)
 20. **CLI.** `rawflow export` maps its flags to `ExportSettings` and prints the plan (`--plan`) or the report as JSON.

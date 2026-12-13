@@ -232,3 +232,99 @@ fn s03_a4_no_adapter() {
     let f = e.render(id, &req(1, Zoom::Fit, (1600, 1000))).unwrap();
     assert_eq!((f.width, f.height), (256, 128));
 }
+
+/// Restores the process-wide decode gate to this machine's size when a test ends.
+struct Permits;
+
+impl Permits {
+    fn set(total: usize) -> Permits {
+        rawflow_core::mem::set_decode_permits(total);
+        Permits
+    }
+}
+
+impl Drop for Permits {
+    fn drop(&mut self) {
+        rawflow_core::mem::set_decode_permits(rawflow_core::mem::limits().background + 1);
+    }
+}
+
+/// Memory bounds (S03 §2.7): 12 concurrent opens through a gate of 2 permits (1 background + the
+/// interactive one) never hold more than 2 decode permits, and every open took one.
+#[test]
+fn mem_preview_opens_share_the_decode_gate() {
+    let _g = Guard::new();
+    let _p = Permits::set(2);
+    let hits = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    {
+        let hits = hits.clone();
+        set(
+            "mem.decode_held",
+            Action::Call(Box::new(move || {
+                hits.fetch_add(1, Ordering::SeqCst);
+                // hold the permit long enough for the others to queue on the gate
+                std::thread::sleep(std::time::Duration::from_millis(30));
+            })),
+        );
+    }
+    let e = Arc::new(Engine::new(false));
+    let path = tiff("gate", 64, 48);
+    let opens: Vec<_> = (0..12)
+        .map(|_| {
+            let (e, path) = (e.clone(), path.clone());
+            std::thread::spawn(move || e.open(&path, WbPreset::AsShot))
+        })
+        .collect();
+    for o in opens {
+        o.join().unwrap().unwrap();
+    }
+    assert_eq!(hits.load(Ordering::SeqCst), 12, "every open took a permit");
+    assert_eq!(
+        rawflow_core::mem::gate().peak(),
+        2,
+        "at most 2, and both used"
+    );
+}
+
+/// Evict before decode (S03 §2.7): when the new decode would not fit, the least recently used
+/// decodes are dropped before it starts, not after it is held.
+#[test]
+fn mem_preview_open_evicts_before_decoding() {
+    let _g = Guard::new();
+    let decode = 64 * 48 * 12;
+    let paths: Vec<PathBuf> = (0..4).map(|i| tiff(&format!("evict{i}"), 64, 48)).collect();
+    // Count clause: three fit the budget; the fourth open drops A first (at most 2 others).
+    let e = Arc::new(Engine::new(false));
+    e.set_budget(decode * 4);
+    let open = |e: &Engine, p: &PathBuf| e.open(p, WbPreset::AsShot).unwrap();
+    let ids: Vec<SessionId> = paths[..3].iter().map(|p| open(&e, p)).collect();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let watch = |e: &Arc<Engine>| {
+        let (e, seen) = (e.clone(), seen.clone());
+        set(
+            "mem.decode_held",
+            Action::Call(Box::new(move || {
+                seen.lock().unwrap().push(e.stats().held);
+            })),
+        );
+    };
+    watch(&e);
+    let d = open(&e, &paths[3]);
+    rawflow_core::failpoint::clear();
+    assert_eq!(
+        std::mem::take(&mut *seen.lock().unwrap()),
+        vec![vec![ids[1], ids[2]]],
+        "A dropped before D decoded"
+    );
+    assert_eq!(e.stats().held, vec![ids[1], ids[2], d]);
+    // Byte clause: 2.5 decodes of budget; C's decode needs A's room.
+    let e = Arc::new(Engine::new(false));
+    e.set_budget(decode * 5 / 2);
+    let (a, b) = (open(&e, &paths[0]), open(&e, &paths[1]));
+    assert_eq!(e.stats().held, vec![a, b]);
+    watch(&e);
+    let c = open(&e, &paths[2]);
+    rawflow_core::failpoint::clear();
+    assert_eq!(*seen.lock().unwrap(), vec![vec![b]], "A dropped first");
+    assert_eq!(e.stats().held, vec![b, c]);
+}

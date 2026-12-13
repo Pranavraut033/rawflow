@@ -900,3 +900,49 @@ fn s08_library_failure_mid_run_keeps_the_written_photos_in_the_report() {
     );
     assert_eq!(names(&dest), ["P00.jpg"]);
 }
+
+/// Memory bounds (S08 item 18): `jobs` 8 over a gate of 2 background permits renders at most 2
+/// photos at once, and every photo's render took a permit.
+#[test]
+fn mem_export_jobs_8_hold_at_most_2_permits() {
+    let _g = Guard::new();
+    rawflow_core::mem::set_decode_permits(3);
+    let root = tmp("gate");
+    let lib = Library::open_in(&root.join("data"), &root.join("cache")).unwrap();
+    let (photos, dest) = (root.join("photos"), root.join("dest"));
+    std::fs::create_dir_all(&photos).unwrap();
+    std::fs::create_dir_all(&dest).unwrap();
+    lib.add_folder(&photos).unwrap();
+    let keys: Vec<ItemKey> = (0..6u32)
+        .map(|i| {
+            let p = photos.join(format!("P{i}.png"));
+            image::RgbImage::from_fn(48, 32, |x, y| {
+                image::Rgb([(x * 5) as u8, (y * 7) as u8, i as u8])
+            })
+            .save(&p)
+            .unwrap();
+            ItemKey::Hash(lib.ensure_hashed(&p).unwrap())
+        })
+        .collect();
+    let hits = std::sync::Arc::new(AtomicU64::new(0));
+    {
+        let hits = hits.clone();
+        failpoint::set(
+            "mem.decode_held",
+            Action::Call(Box::new(move || {
+                hits.fetch_add(1, Ordering::SeqCst);
+                std::thread::sleep(std::time::Duration::from_millis(30));
+            })),
+        );
+    }
+    let mut s = settings(&dest);
+    s.jobs = 8;
+    let p = plan(&lib, &keys, &s).unwrap();
+    let r = run(&lib, &p, &|_: Progress| {}, &AtomicBool::new(false)).unwrap();
+    failpoint::clear();
+    let peak = rawflow_core::mem::gate().peak();
+    rawflow_core::mem::set_decode_permits(rawflow_core::mem::limits().background + 1);
+    assert_eq!(r.written.len(), 6, "{r:?}");
+    assert_eq!(hits.load(Ordering::SeqCst), 6, "every render took a permit");
+    assert_eq!(peak, 2, "at most 2 at once, and both used");
+}

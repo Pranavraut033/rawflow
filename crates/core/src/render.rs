@@ -147,6 +147,33 @@ pub fn decode(path: &Path, wb: WbPreset) -> Result<Linear, RenderError> {
     decode_with(path, wb).map(|(lin, _)| lin)
 }
 
+/// Pixels `decode(path, _)` will hold, read without decoding, for budgeting before a decode: a
+/// raster's header size, a RAW's sensor size (at least the decoded size, which is cropped).
+/// `None` when the file cannot be read that way.
+pub fn decoded_px(path: &Path) -> Option<u64> {
+    guard(|| {
+        let (w, h) = if is_raster(path) {
+            let (w, h) = image::ImageReader::open(path)
+                .map_err(io_err)?
+                .with_guessed_format()
+                .map_err(io_err)?
+                .into_dimensions()
+                .map_err(img_err)?;
+            (w as usize, h as usize)
+        } else {
+            let src = RawSource::new(path).map_err(io_err)?;
+            let dec = rawler::get_decoder(&src).map_err(raw_err)?;
+            // `dummy`: the size without the pixels (rawler reserves, never fills, the buffer).
+            let raw = dec
+                .raw_image(&src, &RawDecodeParams::default(), true)
+                .map_err(raw_err)?;
+            (raw.width, raw.height)
+        };
+        Ok((w as u64).saturating_mul(h as u64))
+    })
+    .ok()
+}
+
 /// `decode`, and whether a requested `wb` preset had no usable coefficients (S02 §3.5 "Ignored").
 fn decode_with(path: &Path, wb: WbPreset) -> Result<(Linear, bool), RenderError> {
     if is_raster(path) {
@@ -530,6 +557,8 @@ pub fn render(
     max_size: Option<u32>,
     seed: u64,
 ) -> Result<RenderInfo, RenderError> {
+    // One full-resolution render at a time per background permit (S08 item 18).
+    let _permit = crate::mem::acquire(crate::mem::Class::Background);
     let (frame, mut info) = geometry_stage(staged(arw, look, edit, seed)?);
     let t = timing::start();
     let frame = match max_size {

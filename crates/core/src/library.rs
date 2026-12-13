@@ -1350,7 +1350,14 @@ fn edited_thumb(
         return Some(out);
     }
     let src = paths.iter().find(|p| p.exists())?;
-    let img = render_image(src, &doc, hash).ok()?;
+    let img = {
+        let _permit = crate::mem::acquire(crate::mem::Class::Background);
+        // another caller may have made it while this one waited for the permit
+        if cached(&out) {
+            return Some(out);
+        }
+        render_image(src, &doc, hash).ok()?
+    };
     std::fs::create_dir_all(dir).ok()?;
     write_thumb(&img, &out).ok()?;
     account(total, dir, &out, cap);
@@ -2200,14 +2207,21 @@ impl Library {
         if cached(&out) {
             return Ok(out);
         }
-        let img = decode_base(src, fkind).map_err(unreadable)?;
-        let rgb = img
-            .resize(
-                THUMB_EDGE,
-                THUMB_EDGE,
-                image::imageops::FilterType::Triangle,
-            )
-            .into_rgb8();
+        let rgb = {
+            let _permit = crate::mem::acquire(crate::mem::Class::Background);
+            // another caller may have made it while this one waited for the permit
+            if cached(&out) {
+                return Ok(out);
+            }
+            decode_base(src, fkind)
+                .map_err(unreadable)?
+                .resize(
+                    THUMB_EDGE,
+                    THUMB_EDGE,
+                    image::imageops::FilterType::Triangle,
+                )
+                .into_rgb8()
+        };
         std::fs::create_dir_all(&dir).map_err(|e| unreadable(e.to_string()))?;
         write_thumb(&rgb, &out).map_err(unreadable)?;
         account(&self.thumb_bytes, &dir, &out, cap);

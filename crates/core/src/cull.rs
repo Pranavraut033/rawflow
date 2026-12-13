@@ -36,7 +36,10 @@ pub struct RawFacts {
     pub orientation: u16,
 }
 
+/// Holds a background decode permit while it reads and decodes (freed before the caller borrows
+/// a detector, so no model holder waits for a permit).
 pub fn read_raw(arw: &Path) -> Result<RawFacts, String> {
+    let _permit = crate::mem::acquire(crate::mem::Class::Background);
     let buf = std::fs::read(arw).map_err(|e| e.to_string())?;
     let focus_raw = focus_location(&buf);
     let src = RawSource::new_from_slice(&buf);
