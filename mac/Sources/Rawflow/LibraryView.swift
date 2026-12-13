@@ -39,6 +39,7 @@ struct LibraryView: View {
                         Divider().overlay(tokens(.line))
                         if app.items.isEmpty { empty } else { PhotoGrid(app: app, tokens: tokens, size: size) }
                     }
+                    .frame(minWidth: 0)
                     .background(tokens(.bg))
                     Divider().overlay(tokens(.line))
                     SelectionPanel(app: app, tokens: tokens).frame(width: 260).background(tokens(.surface))
@@ -353,11 +354,11 @@ struct FilterBar: View {
                 Text(verbatim: "★ ≥ \(stars)")
             }
             .toggleStyle(.button)
+            .fixedSize()
             Picker("Minimum rating", selection: Binding(get: { stars }, set: { n in
-                stars = max(n, 1)
-                app.setOptions(o.with(minRating: n))
+                stars = n
+                if o.minRating > 0 { app.setOptions(o.with(minRating: n)) }
             })) {
-                Text("Any").tag(0)
                 ForEach(1...5, id: \.self) { n in Text(verbatim: "\(n)").tag(n) }
             }
             .labelsHidden().fixedSize()
@@ -374,10 +375,11 @@ struct FilterBar: View {
                 Text("Descending").tag(true)
             }
             .labelsHidden().fixedSize()
-            Slider(value: $size, in: 96...320, step: 8) { Text("Size") }.frame(width: 100).labelsHidden()
+            Slider(value: $size, in: 96...320, step: 8) { Text("Size") }.frame(minWidth: 50, maxWidth: 100).labelsHidden()
                 .accessibilityLabel("Thumbnail size")
         }
         .font(.system(size: 12))
+        .controlSize(.small)
         .padding(.horizontal, 8)
         .frame(height: 36)
     }
@@ -386,9 +388,10 @@ struct FilterBar: View {
         _ label: LocalizedStringKey, _ symbol: String, _ on: Bool, _ next: @escaping (Bool) -> GridOptions
     ) -> some View {
         Toggle(isOn: Binding(get: { on }, set: { app.setOptions(next($0)) })) {
-            Label(label, systemImage: symbol)
+            Label(label, systemImage: symbol).labelStyle(.titleOnly)
         }
         .toggleStyle(.button)
+        .fixedSize()
     }
 }
 

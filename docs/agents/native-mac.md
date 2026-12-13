@@ -39,6 +39,7 @@ What N1 left out is listed in `docs/v2/N1-skipped.md`.
 | `mac/schema/rawflow.schema.json` | Generated schema, committed |
 | `mac/tools/gen.sh` | Schema → Swift types (runs `rawflow serve --schema`, then quicktype via `mac/tools/`) |
 | `mac/scripts/bundle.sh` | Builds `Rawflow.app` with the serve binary inside |
+| `mac/scripts/run-temp.sh [data-dir]` | Runs that build from a temp copy, with the presets beside it, so macOS stops asking for Documents access after each rebuild |
 | `mac/Tests/Fixtures/` | JSON the Rust side also checks (`crates/api/tests/mac_fixtures.rs`), so both decode the same bytes |
 
 ## Commands
