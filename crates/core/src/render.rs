@@ -475,7 +475,7 @@ fn stages(
     seed: u64,
 ) -> Staged {
     let Linear {
-        mut px,
+        px,
         w,
         h,
         orientation,
@@ -506,8 +506,8 @@ fn stages(
     if !raw || knots.is_none() {
         ignored.push("optics.distortion");
     }
-    let frame = develop_core(
-        &mut px,
+    let frame = develop_owned(
+        px,
         w,
         h,
         ((0, 0), (w as u32, h as u32)),
@@ -519,7 +519,6 @@ fn stages(
         1.0,
         raw,
     );
-    drop(px);
     let info = RenderInfo {
         width: w as u32,
         height: h as u32,
@@ -650,8 +649,10 @@ pub fn develop_region(
     scale: f32,
     raw: bool,
 ) -> Frame32 {
-    develop_core(
-        px,
+    let mut out = px.to_vec();
+    out.resize(w * h, [0.0; 3]);
+    develop_owned(
+        out,
         w,
         h,
         (origin, full),
@@ -677,9 +678,33 @@ pub fn wb_multipliers(p: &Params) -> [f32; 3] {
     out
 }
 
-/// `develop_region`; `raw` = false (a decoded JPEG, PNG or TIFF) skips the highlight desaturation (S02 §2.10).
+/// `develop_region` on a buffer the caller owns: the frame reuses it, so no second full-size copy
+/// is made. A buffer of the wrong length is padded with black or cut to `w × h` first.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn develop_core(
+pub(crate) fn develop_owned(
+    mut px: Vec<[f32; 3]>,
+    w: usize,
+    h: usize,
+    region: ((u32, u32), (u32, u32)),
+    auto_ev: f32,
+    p: &Params,
+    lut: Option<&Lut>,
+    seed: u64,
+    subject: Option<(&[f32], f32)>,
+    scale: f32,
+    raw: bool,
+) -> Frame32 {
+    px.resize(w * h, [0.0; 3]);
+    develop_into(
+        &mut px, w, h, region, auto_ev, p, lut, seed, subject, scale, raw,
+    );
+    Frame32 { px, w, h }
+}
+
+/// `develop_region` in place: `px` (exactly `w × h`) ends as the display-encoded frame. `raw` =
+/// false (a decoded JPEG, PNG or TIFF) skips the highlight desaturation (S02 §2.10).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn develop_into(
     px: &mut [[f32; 3]],
     w: usize,
     h: usize,
@@ -691,7 +716,8 @@ pub(crate) fn develop_core(
     subject: Option<(&[f32], f32)>,
     scale: f32,
     raw: bool,
-) -> Frame32 {
+) {
+    debug_assert_eq!(px.len(), w * h);
     let (ox, oy) = (origin.0 as usize, origin.1 as usize);
     let (fw, fh) = (full.0 as usize, full.1 as usize);
     let gain = (auto_ev + p.exposure_ev).exp2();
@@ -827,12 +853,11 @@ pub(crate) fn develop_core(
         v
     };
     let sharp = sharpen_plan(p, scale);
-    let mut out = vec![[0f32; 3]; w * h];
-    out.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+    // Each pixel only reads itself here, so the pass writes back into `px`.
+    px.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
         let y = y + oy;
         for (x, o) in row.iter_mut().enumerate() {
-            let v = px.get((y - oy) * w + x).copied().unwrap_or_default();
-            let v = styled(x + ox, y, v);
+            let v = styled(x + ox, y, *o);
             // `sharpen` sits between the vignette and the grain; it reads neighbours, so with it
             // on the grain is a pass of its own below.
             *o = if sharp.is_some() {
@@ -843,15 +868,14 @@ pub(crate) fn develop_core(
         }
     });
     if let Some(s) = &sharp {
-        sharpen(&mut out, w, h, s);
-        out.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        sharpen(px, w, h, s);
+        px.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
             for (x, o) in row.iter_mut().enumerate() {
                 *o = grained(x + ox, y + oy, *o);
             }
         });
     }
     timing::add("display", t_display);
-    Frame32 { px: out, w, h }
 }
 
 /// Per-stage timers (S11 §3.1, §3.5): with `RAWFLOW_TIMINGS=1`, `render` prints one JSON line per

@@ -1517,13 +1517,12 @@ impl Engine {
             return Ok(out);
         }
         let (g, (lw, lh)) = (j.pl.grow, j.pl.level);
-        let mut px = region(dec, j.pl.level, g, j.fit, j.keep)?;
-        let f = render::develop_region(
-            &mut px,
+        let px = region(dec, j.pl.level, g, j.fit, j.keep)?;
+        let f = render::develop_owned(
+            px,
             g.w,
             g.h,
-            (g.x as u32, g.y as u32),
-            (lw as u32, lh as u32),
+            ((g.x as u32, g.y as u32), (lw as u32, lh as u32)),
             j.auto_ev,
             &j.p,
             j.lut.as_ref().map(|l| l.1),
