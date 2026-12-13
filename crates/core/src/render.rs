@@ -342,16 +342,9 @@ fn decode_image(path: &Path) -> Result<Linear, RenderError> {
         o @ (3 | 6 | 8) => u16::from(o),
         _ => 1,
     };
-    let img = img.into_rgba32f();
     let (w, h) = (img.width() as usize, img.height() as usize);
-    let px = img
-        .as_raw()
-        .par_chunks_exact(4)
-        .map(|c| match c {
-            [r, g, b, a] => [*r, *g, *b].map(|x| srgb_decode(x * a)),
-            _ => [0.0; 3],
-        })
-        .collect();
+    let px = raster_linear(&img);
+    drop(img);
     Ok(Linear {
         px,
         w,
@@ -361,6 +354,34 @@ fn decode_image(path: &Path) -> Result<Linear, RenderError> {
         knots: None,
         has_matrix: false,
     })
+}
+
+/// Rows per strip in [`raster_linear`]: the RGBA f32 copy is held for one strip per worker,
+/// never for the whole image.
+const RASTER_STRIP_ROWS: u32 = 64;
+
+/// Decoded raster to linear RGB, alpha premultiplied. Converts in strips of
+/// [`RASTER_STRIP_ROWS`] rows with `image`'s own per-pixel RGBA f32 converter, so the pixels
+/// match a whole-image `into_rgba32f` exactly while peak memory drops by one full RGBA f32 frame.
+fn raster_linear(img: &image::DynamicImage) -> Vec<[f32; 3]> {
+    let (w, h) = (img.width(), img.height());
+    let mut px = vec![[0.0f32; 3]; w as usize * h as usize];
+    if w == 0 {
+        return px;
+    }
+    px.par_chunks_mut(w as usize * RASTER_STRIP_ROWS as usize)
+        .enumerate()
+        .for_each(|(i, out)| {
+            let y = i as u32 * RASTER_STRIP_ROWS;
+            let rows = RASTER_STRIP_ROWS.min(h - y);
+            let strip = img.crop_imm(0, y, w, rows).into_rgba32f();
+            for (o, c) in out.iter_mut().zip(strip.as_raw().chunks_exact(4)) {
+                if let [r, g, b, a] = c {
+                    *o = [*r, *g, *b].map(|x| srgb_decode(x * a));
+                }
+            }
+        });
+    px
 }
 
 fn srgb_decode(c: f32) -> f32 {
@@ -1866,6 +1887,44 @@ fn to_u8(v: f32) -> u8 {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn raster_strips_match_whole_image_conversion() {
+        use image::{DynamicImage, ImageBuffer, Luma, Rgb, Rgba};
+        // 150 rows: two full strips and a partial one. Rgb8 is what JPEG decodes to, Rgba8 is
+        // PNG with alpha, Rgb16 is a 16-bit TIFF, Luma16 a 16-bit grey PNG.
+        let (w, h) = (37u32, 150u32);
+        let v = |x: u32, y: u32, k: u32| (x * 7 + y * 13 + k * 31) % 256;
+        let imgs = [
+            DynamicImage::ImageRgb8(ImageBuffer::from_fn(w, h, |x, y| {
+                Rgb([0, 1, 2].map(|k| v(x, y, k) as u8))
+            })),
+            DynamicImage::ImageRgba8(ImageBuffer::from_fn(w, h, |x, y| {
+                Rgba([0, 1, 2, 3].map(|k| v(x, y, k) as u8))
+            })),
+            DynamicImage::ImageRgb16(ImageBuffer::from_fn(w, h, |x, y| {
+                Rgb([0, 1, 2].map(|k| (v(x, y, k) * 257 + x) as u16))
+            })),
+            DynamicImage::ImageLuma16(ImageBuffer::from_fn(w, h, |x, y| {
+                Luma([(v(x, y, 0) * 251 + y) as u16])
+            })),
+        ];
+        for img in imgs {
+            let whole: Vec<[f32; 3]> = img
+                .to_rgba32f()
+                .as_raw()
+                .chunks_exact(4)
+                .map(|c| [c[0], c[1], c[2]].map(|x| srgb_decode(x * c[3])))
+                .collect();
+            let strips = raster_linear(&img);
+            let same = whole.len() == strips.len()
+                && whole
+                    .iter()
+                    .zip(&strips)
+                    .all(|(a, b)| a.map(f32::to_bits) == b.map(f32::to_bits));
+            assert!(same, "{:?} differs", img.color());
+        }
+    }
 
     #[test]
     fn sigmoid_keeps_mid_grey_and_is_monotonic() {
