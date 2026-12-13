@@ -401,9 +401,12 @@ pub fn quantize8(f: &Frame32) -> image::RgbImage {
 
 /// Quantise to 16 bit (S02 §3.9), RGB row-major: `⌊clamp(v,0,1)·65535 + 0.5⌋`.
 pub fn quantize16(f: &Frame32) -> Vec<u16> {
-    f.px.iter()
-        .flat_map(|v| v.map(|c| (c.clamp(0.0, 1.0) * 65535.0 + 0.5) as u16))
-        .collect()
+    f.px.iter().flat_map(|v| v.map(to_u16)).collect()
+}
+
+/// One sample of [`quantize16`]; the 16-bit export writes its bytes with it.
+pub(crate) fn to_u16(c: f32) -> u16 {
+    (c.clamp(0.0, 1.0) * 65535.0 + 0.5) as u16
 }
 
 /// A preset ready to render: parsed JSON plus its loaded LUT.
