@@ -17,8 +17,8 @@ use rawflow_core::edit::{self, EditDoc, EditError, Group, Loaded};
 use rawflow_core::exif;
 use rawflow_core::export::{self, ExportPlan, ExportSettings};
 use rawflow_core::library::{
-    BatchReport, Counts, ExportState, Flag, Folder, FolderId, Hash, HistoryEntry, Item, ItemKey,
-    Library, Meta, Origin, PhotoState, Progress, Query, Setting, ThumbKind,
+    BatchReport, Counts, ExportState, Flag, Folder, FolderId, GridOptions, Hash, HistoryEntry,
+    Item, ItemKey, Library, Meta, Origin, PhotoState, Progress, Query, Setting, ThumbKind,
 };
 use rawflow_core::preset::{self, InstallOutcome};
 use rawflow_core::presets::PresetEntry;
@@ -617,6 +617,24 @@ pub fn library_query(
     req: Query,
 ) -> Result<Vec<Item>, IpcError> {
     Ok(state.library()?.query(&req)?)
+}
+
+/// Library's view of a folder (all folders when `folder` is None): its chips and smart list as a query.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct GridQueryReq {
+    pub folder: Option<FolderId>,
+    pub options: GridOptions,
+}
+
+pub fn library_grid_query(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: GridQueryReq,
+) -> Result<Vec<Item>, IpcError> {
+    Ok(state.library()?.query(&req.options.query(req.folder))?)
 }
 
 pub fn library_thumbnail(

@@ -103,6 +103,9 @@ fn export_types(dir: &Path) -> Result<(), String> {
     export::<CardImportTripsReq>(dir)?;
     export::<TripRenameReq>(dir)?;
     export::<TripMergeReq>(dir)?;
+    export::<GridQueryReq>(dir)?;
+    export::<GridOptions>(dir)?;
+    export::<Smart>(dir)?;
     export::<TripsImportResult>(dir)?;
     export::<TripPlan>(dir)?;
     export::<PlannedTrip>(dir)?;

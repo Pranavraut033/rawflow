@@ -195,6 +195,65 @@ pub struct Query {
     pub filter: Filter,
 }
 
+/// A smart list of Library's sidebar (S10 §2.7.2). Its terms win over a chip's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Smart {
+    Unedited,
+    Unexported,
+}
+
+/// How Library shows the photos: the filter chips (S04 item 23), a smart list and the sort.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct GridOptions {
+    pub sort: Sort,
+    pub descending: bool,
+    pub kept: bool,
+    pub rejected: bool,
+    pub edited: bool,
+    pub exported: bool,
+    pub min_rating: u8,
+    pub smart: Option<Smart>,
+}
+
+impl GridOptions {
+    /// The query for this view of `folder` (all folders when None). Terms combine with AND, values inside one
+    /// term with OR (S04 item 23); paired JPEGs stay hidden.
+    pub fn query(&self, folder: Option<FolderId>) -> Query {
+        let flags: Vec<Flag> = [(self.kept, Flag::Pick), (self.rejected, Flag::Reject)]
+            .into_iter()
+            .filter_map(|(on, f)| on.then_some(f))
+            .collect();
+        let exported = self.exported.then(|| vec![ExportState::Exported]);
+        let (edited, export) = match self.smart {
+            Some(Smart::Unedited) => (Some(false), exported),
+            Some(Smart::Unexported) => (
+                Some(true),
+                Some(vec![ExportState::Left, ExportState::Changed]),
+            ),
+            None => (self.edited.then_some(true), exported),
+        };
+        Query {
+            folder,
+            sort: self.sort,
+            descending: self.descending,
+            show_paired_jpegs: false,
+            filter: Filter {
+                min_rating: self.min_rating,
+                flags: (!flags.is_empty()).then_some(flags),
+                edited,
+                export,
+                kinds: None,
+                offline: None,
+            },
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -3226,4 +3285,57 @@ fn stem_key(p: &Path) -> (PathBuf, String) {
             .map(|s| s.to_string_lossy().to_lowercase())
             .unwrap_or_default(),
     )
+}
+
+#[cfg(test)]
+mod view_tests {
+    use super::*;
+
+    #[test]
+    fn grid_options_query_combines_chips_and_smart_lists() {
+        let all = GridOptions::default().query(None);
+        assert_eq!(all.filter, Filter::default());
+        assert!(!all.show_paired_jpegs);
+
+        let chips = GridOptions {
+            kept: true,
+            rejected: true,
+            edited: true,
+            exported: true,
+            min_rating: 3,
+            sort: Sort::Rating,
+            descending: true,
+            ..GridOptions::default()
+        }
+        .query(Some(7));
+        assert_eq!(chips.folder, Some(7));
+        assert_eq!((chips.sort, chips.descending), (Sort::Rating, true));
+        assert_eq!(chips.filter.flags, Some(vec![Flag::Pick, Flag::Reject]));
+        assert_eq!(chips.filter.edited, Some(true));
+        assert_eq!(chips.filter.export, Some(vec![ExportState::Exported]));
+        assert_eq!(chips.filter.min_rating, 3);
+
+        // A smart list's terms win over the Edited chip; Unedited keeps the Exported chip.
+        let unedited = GridOptions {
+            edited: true,
+            exported: true,
+            smart: Some(Smart::Unedited),
+            ..GridOptions::default()
+        }
+        .query(None);
+        assert_eq!(unedited.filter.edited, Some(false));
+        assert_eq!(unedited.filter.export, Some(vec![ExportState::Exported]));
+
+        let unexported = GridOptions {
+            exported: true,
+            smart: Some(Smart::Unexported),
+            ..GridOptions::default()
+        }
+        .query(None);
+        assert_eq!(unexported.filter.edited, Some(true));
+        assert_eq!(
+            unexported.filter.export,
+            Some(vec![ExportState::Left, ExportState::Changed])
+        );
+    }
 }

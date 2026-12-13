@@ -31,6 +31,7 @@ import type { ExportPlanReq } from "./ExportPlanReq";
 import type { ExportRunReq } from "./ExportRunReq";
 import type { ExportState } from "./ExportState";
 import type { Folder } from "./Folder";
+import type { GridQueryReq } from "./GridQueryReq";
 import type { HashPendingReq } from "./HashPendingReq";
 import type { HashReq } from "./HashReq";
 import type { Histogram } from "./Histogram";
@@ -470,6 +471,11 @@ export function libraryTripMergeApply(req: TripMergeReq): Promise<JobId> {
   return invoke<JobId>("library_trip_merge_apply", { req });
 }
 
+/** `library_grid_query` (quick) */
+export function libraryGridQuery(req: GridQueryReq): Promise<Array<Item>> {
+  return invoke<Array<Item>>("library_grid_query", { req });
+}
+
 /** All commands as one object, so tests can swap it (`src/ipc/mock.ts`). */
 export interface Commands {
   libraryAddFolder(req: AddFolderReq): Promise<number>;
@@ -547,6 +553,7 @@ export interface Commands {
   libraryTripRename(req: TripRenameReq): Promise<Trip>;
   libraryTripMergePlan(req: TripMergeReq): Promise<MergePlan>;
   libraryTripMergeApply(req: TripMergeReq): Promise<JobId>;
+  libraryGridQuery(req: GridQueryReq): Promise<Array<Item>>;
 }
 
 export const commands: Commands = {
@@ -625,6 +632,7 @@ export const commands: Commands = {
   libraryTripRename,
   libraryTripMergePlan,
   libraryTripMergeApply,
+  libraryGridQuery,
 };
 
 /** Event payloads by event name (S09 §3.5). */

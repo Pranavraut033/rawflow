@@ -115,6 +115,7 @@ macro_rules! for_each_command {
             library_trip_rename (TripRenameReq => Trip) Quick;
             library_trip_merge_plan (TripMergeReq => MergePlan) Quick;
             library_trip_merge_apply (TripMergeReq => JobId) Job;
+            library_grid_query (GridQueryReq => Vec<Item>) Quick;
         }
     };
 }

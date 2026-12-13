@@ -171,6 +171,7 @@ export const COMMAND_NAMES = [
   "library_trip_rename",
   "library_trip_merge_plan",
   "library_trip_merge_apply",
+  "library_grid_query",
 ] as const;
 
 export const EVENT_NAMES = [

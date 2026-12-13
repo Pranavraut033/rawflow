@@ -220,6 +220,18 @@
         "type": "array"
       }
     },
+    "library_grid_query": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/GridQueryReq"
+      },
+      "res": {
+        "items": {
+          "$ref": "#/definitions/Item"
+        },
+        "type": "array"
+      }
+    },
     "library_hash_pending": {
       "kind": "job",
       "req": {
@@ -2882,6 +2894,74 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "GridOptions": {
+      "description": "How Library shows the photos: the filter chips (S04 item 23), a smart list and the sort.",
+      "properties": {
+        "descending": {
+          "type": "boolean"
+        },
+        "edited": {
+          "type": "boolean"
+        },
+        "exported": {
+          "type": "boolean"
+        },
+        "kept": {
+          "type": "boolean"
+        },
+        "min_rating": {
+          "format": "uint8",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "rejected": {
+          "type": "boolean"
+        },
+        "smart": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Smart"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sort": {
+          "$ref": "#/definitions/Sort"
+        }
+      },
+      "required": [
+        "descending",
+        "edited",
+        "exported",
+        "kept",
+        "min_rating",
+        "rejected",
+        "sort"
+      ],
+      "type": "object"
+    },
+    "GridQueryReq": {
+      "additionalProperties": false,
+      "description": "Library's view of a folder (all folders when `folder` is None): its chips and smart list as a query.",
+      "properties": {
+        "folder": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "options": {
+          "$ref": "#/definitions/GridOptions"
+        }
+      },
+      "required": [
+        "options"
+      ],
       "type": "object"
     },
     "Group": {
@@ -5674,6 +5754,14 @@
         }
       },
       "type": "object"
+    },
+    "Smart": {
+      "description": "A smart list of Library's sidebar (S10 §2.7.2). Its terms win over a chip's.",
+      "enum": [
+        "unedited",
+        "unexported"
+      ],
+      "type": "string"
     },
     "SnapshotReq": {
       "additionalProperties": false,
