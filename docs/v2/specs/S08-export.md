@@ -104,7 +104,10 @@ Pixel maths is S02; the edit and `exports` table are S01; item selection and `Ex
 18. **Memory.** `jobs` photos are rendered at once. One full-resolution render of a 24-megapixel RAW holds about 1 GB
     (three f32 channels plus working copies), so `jobs` is capped at 8 and defaults to `min(4, max(1, cores / 2))`:
     half the cores keep the machine usable, 4 bounds memory near 4 GB. A 16-bit export also holds a `u16` RGB buffer
-    (6 bytes per pixel) beside the float frame; the default and the cap are unchanged. (`S08-A4`)
+    (6 bytes per pixel) beside the float frame; the default and the cap are unchanged. Each photo's render and encode
+    also hold a background decode permit (`mem` gate, `clamp(RAM / 4 GiB, 1, 8)` permits, shared with library
+    thumbnails, `render::render` and cull's RAW reads), so at most that many full-resolution renders exist at once
+    whatever `jobs` is; `jobs` still sets the worker count. (`S08-A4`, `S08-A55`)
 19. **Record.** Each written file stores its row fields (§3.4) through `Library::record_export`. "Changed" depends only
     on the edit hash, never on them. (`S08-A31`)
 20. **CLI.** `rawflow export` maps its flags to `ExportSettings` and prints the plan (`--plan`) or the report as JSON.
@@ -283,6 +286,7 @@ RAW itself, all `Left`, in a read-write folder `/p`; `dest` is an empty folder `
 | S08-A45 | Failpoint `export.after_hash` (defined in S11) commits an edit to A between the hashing and the render: A is rendered from the document that was hashed and the row records that document's hash (not the new one), so A shows `Changed` afterwards and the next `Pending` plan includes it. |
 | S08-A53 | A `Jpeg`, a `Tiff16` and a `Png16` export each read back with an ICC profile whose bytes equal the bundled sRGB profile, with `metadata` `All` and with `None`; the decoded JPEG pixels equal those of the same export made without the profile. |
 | S08-A54 | With `enlarge = None` the export bytes are unchanged by the hook. With `enlarge = Factor(2), method = standard`, a 1000×800 export becomes a separate file `A-up2.jpg` of 2000×1600 beside `A.jpg`, and its `exports` row records `enlarge` = `standard`. |
+| S08-A55 | `jobs` 8 over a gate of 2 decode permits (1 background): every photo's render takes a permit and at most 2 renders hold one at once. |
 
 ## 6. Non-goals
 

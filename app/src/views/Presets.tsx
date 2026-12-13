@@ -311,7 +311,7 @@ export function Presets() {
             <>
               <h2 className={`${sectionHead} break-words`}>{selected.name}</h2>
               <div className={card}>
-                <Thumb data={thumbs.get(selected.id)} />
+                <Thumb data={thumbs.get(selected.id)} copy />
               </div>
               <p className="text-xs text-rf-muted">
                 {info[selected.id] ? `${byLine(info[selected.id].credit)} · ` : ""}

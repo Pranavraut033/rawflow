@@ -19,7 +19,7 @@ import { useHelp } from "../state/help";
 import { ActionBar, type BatchNote } from "./edit/ActionBar";
 import { Canvas } from "./edit/Canvas";
 import { EditContext } from "./edit/context";
-import { Filmstrip } from "./edit/Filmstrip";
+import { Filmstrip, type FilmstripHandle } from "./edit/Filmstrip";
 import { History } from "./edit/History";
 import { Info } from "./edit/Info";
 import { DEFAULT_GROUPS, PastePicker } from "./edit/PastePicker";
@@ -231,7 +231,7 @@ function Workspace({
 
 export function Edit() {
   const { items, selected, selectedId, selectedItems, selectOne, toggleSel, selectTo, extendBy, selectAll, selectNone } = useApp();
-  const strip = useRef<HTMLDivElement>(null);
+  const strip = useRef<FilmstripHandle>(null);
   const flushes = useRef(new Set<() => void>());
   const flush = useMemo<Flush>(
     () => ({
@@ -250,7 +250,7 @@ export function Edit() {
 
   // Entering Edit: focus the current photo in the filmstrip (a11y: focus must not fall to the page).
   useEffect(() => {
-    (strip.current?.children[Math.max(cur, 0)] as HTMLElement | undefined)?.focus();
+    strip.current?.focusAt(Math.max(cur, 0));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- on entering the view only
   }, []);
 
@@ -261,7 +261,7 @@ export function Edit() {
     if (id === undefined) return;
     flush.all();
     selectOne(id);
-    (strip.current?.children[to] as HTMLElement | undefined)?.focus();
+    strip.current?.focusAt(to);
   };
 
   const pick = (id: string, e: MouseEvent) => {

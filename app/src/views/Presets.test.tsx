@@ -85,7 +85,7 @@ beforeEach(() => {
   dialogs.open.mockReset();
   dialogs.save.mockReset();
   vi.stubGlobal("ImageData", class { constructor(public data: Uint8ClampedArray, public width: number, public height: number) {} });
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ putImageData: vi.fn() } as unknown as CanvasRenderingContext2D);
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ putImageData: vi.fn(), drawImage: vi.fn() } as unknown as CanvasRenderingContext2D);
 });
 
 afterEach(() => {

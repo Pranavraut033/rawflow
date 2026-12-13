@@ -36,7 +36,10 @@ pub struct RawFacts {
     pub orientation: u16,
 }
 
+/// Holds a background decode permit while it reads and decodes (freed before the caller borrows
+/// a detector, so no model holder waits for a permit).
 pub fn read_raw(arw: &Path) -> Result<RawFacts, String> {
+    let _permit = crate::mem::acquire(crate::mem::Class::Background);
     let buf = std::fs::read(arw).map_err(|e| e.to_string())?;
     let focus_raw = focus_location(&buf);
     let src = RawSource::new_from_slice(&buf);
@@ -388,13 +391,10 @@ pub struct Measure {
 }
 
 /// Measure one ARW: half-size grey for sharpness, upright preview for faces/animals/bursts.
+/// Faces and animals come from a detector borrowed from `mem::DETECTORS` after the RAW is read
+/// (a detector that will not load means sharpness only, as before).
 #[cfg(feature = "clip")]
-pub fn measure(
-    id: &str,
-    arw: &Path,
-    det: Option<&mut crate::faces::Detectors>,
-    t: &Tuning,
-) -> Result<Measure, String> {
+pub fn measure(id: &str, arw: &Path, t: &Tuning) -> Result<Measure, String> {
     let raw = read_raw(arw)?;
     let (_, preview) = crate::auto::read_facts(arw)?;
     let mut m = Measure {
@@ -409,7 +409,11 @@ pub fn measure(
         let r = 0.04; // ±4% of the frame around the AF point
         m.focus = sharpness(g, fx - r, fy - r * 1.5, fx + r, fy + r * 1.5);
     }
-    let (Some(det), Some(prev)) = (det, preview) else {
+    let Some(prev) = preview else {
+        return Ok(m);
+    };
+    // Borrowed after the decode, never around it (lock order: decode permit, then model pool).
+    let Ok(mut det) = crate::mem::DETECTORS.get(crate::faces::Detectors::load) else {
         return Ok(m);
     };
     let img = prev.to_rgb8();
@@ -690,8 +694,6 @@ pub fn suggest(
         let hs: Vec<_> = (0..jobs.max(1).min(photos.len()))
             .map(|_| {
                 s.spawn(|| {
-                    #[cfg(feature = "clip")]
-                    let mut det = crate::faces::Detectors::load().ok();
                     let mut errs = Vec::new();
                     loop {
                         if cancel.load(Ordering::Relaxed) {
@@ -701,7 +703,7 @@ pub fn suggest(
                             break;
                         };
                         #[cfg(feature = "clip")]
-                        let r = measure(&p.id, p.cache_path.as_ref(), det.as_mut(), &t);
+                        let r = measure(&p.id, p.cache_path.as_ref(), &t);
                         #[cfg(not(feature = "clip"))]
                         let r: Result<Measure, String> =
                             Err("built without the `clip` feature".into());

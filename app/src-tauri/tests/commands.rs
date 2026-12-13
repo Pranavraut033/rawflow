@@ -1449,6 +1449,8 @@ fn s09_a1_preview_render() {
         .unwrap();
     assert_eq!(bytes[32..], want.rgba[..]);
     assert_eq!(header(&bytes).kind, 0);
+    // The header went into the frame's spare capacity: no second, grown buffer.
+    assert_eq!(bytes.capacity(), bytes.len());
 }
 
 #[test]
@@ -2862,6 +2864,72 @@ fn s09_a13_a_third_job_waits_for_a_slot_while_quick_commands_answer() {
         seen.try_recv().is_ok(),
         "the third job ran once a slot was free"
     );
+}
+
+/// S09-A46 (§2 item 5): commands run as the registry's wrappers run them, spawned on the async runtime
+/// through `blocking`. With 4 × cores `library_thumbnail` calls parked on the decode gate (its one
+/// background permit held here), all of them have started and `preview_backend` answers in under 50 ms.
+/// (The wrappers themselves need a window's `AppHandle`; this drives the same helper with the real
+/// command functions.)
+#[test]
+fn s09_a46_parked_thumbnails_do_not_block_preview_backend() {
+    use rawflow_app::error::blocking;
+    use tauri::async_runtime;
+    struct Permits;
+    impl Drop for Permits {
+        fn drop(&mut self) {
+            rawflow_core::mem::set_decode_permits(rawflow_core::mem::limits().background + 1);
+        }
+    }
+    let f = Fx::new("a46");
+    let n = 4 * std::thread::available_parallelism().map_or(4, |c| c.get());
+    let dir = f.dir("photos");
+    // one background permit in all, held by this thread: every thumbnail decode waits for it
+    rawflow_core::mem::set_decode_permits(2);
+    let _restore = Permits;
+    let held = rawflow_core::mem::acquire(rawflow_core::mem::Class::Background);
+    let started = Arc::new(AtomicU32::new(0));
+    let parked: Vec<_> = (0..n)
+        .map(|i| {
+            let png = dir.join(format!("t{i}.png"));
+            write_png(&png, 32, 24);
+            let (state, ev, started) = (f.state.clone(), f.ev.clone(), started.clone());
+            async_runtime::spawn(blocking(move || {
+                started.fetch_add(1, Ordering::SeqCst);
+                let req = ThumbnailReq {
+                    key: ItemKey::Pending(png),
+                    kind: ThumbKind::Base,
+                };
+                library_thumbnail(&state, &*ev, req)
+            }))
+        })
+        .collect();
+    let until = Instant::now() + Duration::from_secs(10);
+    while (started.load(Ordering::SeqCst) as usize) < n && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        started.load(Ordering::SeqCst) as usize,
+        n,
+        "every call started"
+    );
+    let (state, ev) = (f.state.clone(), f.ev.clone());
+    let t = Instant::now();
+    let (tx, rx) = std::sync::mpsc::channel();
+    async_runtime::spawn(async move {
+        let _ = tx.send(blocking(move || preview_backend(&state, &*ev, ())).await);
+    });
+    let backend = rx.recv_timeout(Duration::from_secs(10)).expect("an answer");
+    let took = t.elapsed();
+    assert_eq!(backend.unwrap(), Engine::new(false).backend());
+    assert!(
+        took < Duration::from_millis(50),
+        "preview_backend took {took:?}"
+    );
+    drop(held);
+    for p in parked {
+        assert!(async_runtime::block_on(p).unwrap().is_ok());
+    }
 }
 
 #[test]

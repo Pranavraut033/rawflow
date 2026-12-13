@@ -1231,22 +1231,24 @@ fn restore_row(lib: &Library, hash: &str, path: &Path, prev: Option<&ExportRow>)
     };
 }
 
-/// 16-bit RGB samples as the `image` encoders take them: native-endian bytes.
-fn bytes16(frame: &Frame32) -> Vec<u8> {
-    let q = render::quantize16(frame);
-    let mut out = Vec::with_capacity(q.len() * 2);
-    for v in &q {
-        out.extend_from_slice(&v.to_ne_bytes());
+/// 16-bit RGB samples as the `image` encoders take them: native-endian bytes of `quantize16`, written
+/// straight from the floats so no `Vec<u16>` copy sits between them. The frame is dropped here.
+fn bytes16(frame: Frame32) -> Vec<u8> {
+    let mut out = Vec::with_capacity(frame.px.len() * 6);
+    for c in frame.px.iter().flatten() {
+        out.extend_from_slice(&render::to_u16(*c).to_ne_bytes());
     }
     out
 }
 
 /// The file bytes of a float frame (S08 §2 item 2): `quantize8` and the JPEG encoder at `quality`, or
 /// `quantize16` and the TIFF or PNG encoder at `Rgb16`; the sRGB profile is embedded in all three. `app1`
-/// is the EXIF segment of a JPEG. The same frame gives the same bytes on every run.
+/// is the EXIF segment of a JPEG. The same frame gives the same bytes on every run. The frame is taken
+/// by value and dropped once quantised, so the float frame and the encoder's copy never coexist with a
+/// third buffer.
 #[doc(hidden)]
 pub fn encode_frame(
-    frame: &Frame32,
+    frame: Frame32,
     format: ExportFormat,
     quality: u8,
     app1: Option<&[u8]>,
@@ -1259,10 +1261,11 @@ pub fn encode_frame(
         (Ok(w), Ok(h)) if w > 0 && h > 0 => Ok((w, h)),
         _ => Err(RenderError::Encode),
     };
-    let (w, h) = dims(frame)?;
+    let (w, h) = dims(&frame)?;
     match format {
         ExportFormat::Jpeg => {
-            let img = render::quantize8(frame);
+            let img = render::quantize8(&frame);
+            drop(frame);
             let (w16, h16) = match (u16::try_from(w), u16::try_from(h)) {
                 (Ok(a), Ok(b)) => (a, b),
                 _ => return Err(RenderError::Encode),
@@ -1306,6 +1309,9 @@ fn produce(
     s: &ExportSettings,
     seed: u64,
 ) -> Result<(Vec<u8>, u32, u32), Fail> {
+    // Held through the encode, which keeps its own copies of the frame (S08 item 18): at most
+    // `mem::limits().background` full-resolution renders exist at once, whatever `jobs` is.
+    let _permit = crate::mem::acquire(crate::mem::Class::Background);
     let (frame, _) = render::frame(source, look, doc, seed).map_err(|e| render_fail(&e))?;
     let t = render::timing::start();
     let frame = match s.resize {
@@ -1323,11 +1329,12 @@ fn produce(
     });
     // ponytail: "encode" here is quantise + encode + EXIF (v1's also held write and rename).
     let t = render::timing::start();
-    let bytes = encode_frame(&frame, s.format, s.quality, app1.as_deref());
+    let (w, h) = (frame.w as u32, frame.h as u32);
+    let bytes = encode_frame(frame, s.format, s.quality, app1.as_deref());
     render::timing::add("encode", t);
     render::timing::flush(&source.file_name().unwrap_or_default().to_string_lossy());
     let bytes = bytes.map_err(|e| render_fail(&e))?;
-    Ok((bytes, frame.w as u32, frame.h as u32))
+    Ok((bytes, w, h))
 }
 
 /// `Ok(true)` = written, `Ok(false)` = already done and unchanged.

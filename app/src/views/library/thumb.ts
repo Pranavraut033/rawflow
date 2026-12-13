@@ -4,6 +4,56 @@ import type { Item } from "../../bindings/Item";
 import type { ItemKey } from "../../bindings/ItemKey";
 import { errorCode, useApi } from "../../ipc/client";
 
+/** Thumbnail calls in flight at once; each holds a decode in the core, so a fast scroll must not start hundreds. */
+export const THUMBS_IN_FLIGHT = 4;
+
+export interface Limiter {
+  /** Runs `task` when a slot is free, newest waiting task first. `drop` forgets it if it has not started yet. */
+  run<T>(task: () => Promise<T>): { done: Promise<T>; drop(): void };
+}
+
+/** At most `max` tasks run at once; the waiting ones start newest first (what was just scrolled to is on screen). */
+export function limiter(max: number): Limiter {
+  let running = 0;
+  const waiting: (() => void)[] = [];
+  const next = () => {
+    while (running < max && waiting.length > 0) waiting.pop()?.();
+  };
+  return {
+    run<T>(task: () => Promise<T>) {
+      let start!: () => void;
+      const done = new Promise<T>((resolve, reject) => {
+        start = () => {
+          running++;
+          task()
+            .then(resolve, reject)
+            .finally(() => {
+              running--;
+              next();
+            });
+        };
+      });
+      waiting.push(start);
+      next();
+      return {
+        done,
+        drop() {
+          const i = waiting.indexOf(start);
+          if (i >= 0) waiting.splice(i, 1);
+        },
+      };
+    },
+  };
+}
+
+/** One limiter per API (a test's mock gets its own, so one that never answers cannot starve the next test). */
+const limiters = new WeakMap<object, Limiter>();
+function limiterFor(api: object): Limiter {
+  let l = limiters.get(api);
+  if (!l) limiters.set(api, (l = limiter(THUMBS_IN_FLIGHT)));
+  return l;
+}
+
 /** Where a state belongs: the photo's cull state (rating, flag, offline) or its edit and export pipeline. */
 export type StateKind = "cull" | "pipeline";
 export interface ItemState {
@@ -47,6 +97,7 @@ export function tileStates(item: Item, unreadable: boolean, dropped: boolean, wo
  * back to `base` on any error. It is requested only when `ref`'s element is near the viewport, or at once with `eager`
  * (the virtual grid mounts only tiles that are due) or without IntersectionObserver (jsdom). `unreadable` is true
  * when the file itself cannot be read (`E_FILE_UNREADABLE`, S10-A9). A new `rev` asks again for an `edited` thumbnail.
+ * Requests wait for one of `THUMBS_IN_FLIGHT` slots; one whose tile unmounts before its turn is never sent.
  */
 export function useThumbnail(key: ItemKey, eager = false, edited = false, rev = 0) {
   const { commands, assetUrl } = useApi();
@@ -67,7 +118,8 @@ export function useThumbnail(key: ItemKey, eager = false, edited = false, rev = 
     let dead = false;
     const k = JSON.parse(keyJson) as ItemKey;
     const base = () => commands.libraryThumbnail({ key: k, kind: "base" });
-    (edited ? commands.libraryThumbnail({ key: k, kind: "edited" }).catch(base) : base())
+    const job = limiterFor(commands).run(() => (edited ? commands.libraryThumbnail({ key: k, kind: "edited" }).catch(base) : base()));
+    job.done
       .then((p) => {
         if (dead) return;
         setSrc(assetUrl(p));
@@ -76,6 +128,7 @@ export function useThumbnail(key: ItemKey, eager = false, edited = false, rev = 
       .catch((e) => !dead && setUnreadable(errorCode(e) === "E_FILE_UNREADABLE"));
     return () => {
       dead = true;
+      job.drop();
     };
   }, [commands, assetUrl, keyJson, near, edited, editedRev]);
   return { src, unreadable, ref };

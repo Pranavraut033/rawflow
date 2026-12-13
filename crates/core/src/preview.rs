@@ -30,9 +30,8 @@ use std::time::{Instant, SystemTime};
 
 /// The notice of the CPU path (S03 §2.3); also the text of the `E_PREVIEW_GPU_LOST` notice.
 pub const NOTICE: &str = "Using the slower preview (no graphics acceleration).";
-/// Decoded images held at once, and their byte budget (S03 §2.7).
+/// Decoded images held at once (S03 §2.7); their byte budget is `mem::limits().preview_budget`.
 const MAX_HELD: usize = 3;
-const BUDGET: u64 = 3 << 29; // 1.5 GiB
 /// A level is kept only while its long edge is at most this (S03 §2.10).
 const LEVEL_MAX: usize = 4096;
 /// Grain seed of a session without a file (`open_linear`); a file's session uses the seed export
@@ -125,6 +124,10 @@ pub enum FrameKind {
     Look,
 }
 
+/// Bytes of S09 §3.6's IPC header. Every frame's `rgba` is allocated with this much spare
+/// capacity, so the app can put the header in front of the pixels without a second buffer.
+pub const FRAME_HEADER: usize = 32;
+
 #[derive(Debug, Clone)]
 pub struct Frame {
     pub request_id: u64,
@@ -132,7 +135,7 @@ pub struct Frame {
     pub kind: FrameKind,
     pub width: u32,
     pub height: u32,
-    /// `width·height·4` bytes, 8-bit sRGB RGBA.
+    /// `width·height·4` bytes, 8-bit sRGB RGBA, with [`FRAME_HEADER`] bytes of spare capacity.
     pub rgba: Vec<u8>,
     pub backend: Backend,
     /// From entry into the call to the bytes being ready.
@@ -352,22 +355,75 @@ struct Level {
 struct Decoded {
     lin: Linear,
     /// Unique per decode (GPU upload key).
-    #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
     gen: u64,
     auto_ev: f32,
     wb_assist: Option<[f32; 3]>,
     wb_full: Option<[f32; 3]>,
     subject: OnceLock<Option<Vec<f32>>>,
     levels: Mutex<Vec<Level>>,
+    /// Pixels in `levels`, set under its lock whenever it changes, so `bytes` (called under
+    /// `held`) never waits for a render that holds `levels`.
+    level_px: AtomicU64,
 }
 
 impl Decoded {
-    /// The decode and its kept levels. ponytail: GPU slots are not counted (at most two
-    /// viewport-sized rectangles, capped by `GPU_MAX_PX`).
+    /// The decode and its kept levels; its GPU uploads are counted apart (`Engine::gpu_bytes`).
     fn bytes(&self) -> u64 {
-        let levels: usize = lock(&self.levels).iter().map(|l| l.px.len()).sum();
-        ((self.lin.px.len() + levels) * std::mem::size_of::<[f32; 3]>()) as u64
+        let px = (self.lin.px.len() as u64).saturating_add(self.level_px.load(Ordering::SeqCst));
+        px.saturating_mul(std::mem::size_of::<[f32; 3]>() as u64)
     }
+
+    /// Keep only the levels `keep` accepts, then add `add`; updates `level_px`.
+    fn set_levels(
+        &self,
+        levels: &mut Vec<Level>,
+        keep: impl Fn(&Level) -> bool,
+        add: Option<Level>,
+    ) {
+        levels.retain(keep);
+        levels.extend(add);
+        let px: usize = levels.iter().map(|l| l.px.len()).sum();
+        self.level_px.store(px as u64, Ordering::SeqCst);
+    }
+}
+
+/// Bytes a decode of `path` will hold, from its header (0 when unreadable that way). Called under
+/// the decode permit, so concurrent opens never read headers beside full decodes.
+fn estimate(path: &Path) -> u64 {
+    render::decoded_px(path).map_or(0, |px| {
+        px.saturating_mul(std::mem::size_of::<[f32; 3]>() as u64)
+    })
+}
+
+type Held = (SessionId, Arc<Decoded>);
+
+/// Drop least recently used decodes other than `keep`'s while more than `max` are counted or the
+/// counted bytes plus `extra` exceed `room` (S03 §2.7). `keep`'s own decode is counted only when
+/// `count_keep`. Returns the generations of the dropped decodes (their GPU uploads go too).
+fn evict(
+    held: &mut Vec<Held>,
+    keep: Option<SessionId>,
+    count_keep: bool,
+    max: usize,
+    extra: u64,
+    room: u64,
+) -> Vec<u64> {
+    let counted = |i: &SessionId| count_keep || Some(*i) != keep;
+    let mut gone = Vec::new();
+    loop {
+        let (n, total) = held
+            .iter()
+            .filter(|(i, _)| counted(i))
+            .fold((0usize, 0u64), |(n, t), (_, d)| (n + 1, t + d.bytes()));
+        if n <= max && total.saturating_add(extra) <= room {
+            break;
+        }
+        let Some(i) = held.iter().position(|(i, _)| Some(*i) != keep) else {
+            break;
+        };
+        gone.push(held.remove(i).1.gen);
+    }
+    gone
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -667,7 +723,8 @@ fn region(
         let mut levels = lock(&dec.levels);
         match levels.iter().find(|l| (l.w, l.h) == level) {
             Some(l) => l.px.clone(),
-            // Not retained (explain, S03 §3.1): computed from the decode, the levels untouched.
+            // Not retained (explain, whole-output renders; S03 §2.10, §3.1): computed from the
+            // decode, the levels untouched.
             None if !keep => return box_rect(&dec.lin.px, full, level, r),
             None => {
                 let whole = Rect {
@@ -678,13 +735,13 @@ fn region(
                 };
                 let px = Arc::new(box_rect(&dec.lin.px, full, level, whole)?);
                 // At most two per session: the Fit level and the current zoom level.
-                levels.retain(|l| l.fit != fit);
-                levels.push(Level {
+                let new = Level {
                     w: level.0,
                     h: level.1,
                     fit,
                     px: px.clone(),
-                });
+                };
+                dec.set_levels(&mut levels, |l| l.fit != fit, Some(new));
                 px
             }
         }
@@ -718,8 +775,12 @@ struct Job<'a> {
     subject: Option<(&'a [f32], f32)>,
     pl: Plan,
     fit: bool,
-    /// An explain frame (S03 §3.1): always the CPU, and it keeps no level.
+    /// An explain frame (S03 §3.1): always the CPU.
     cpu_only: bool,
+    /// Whether a missing level is made and kept (S03 §2.10): not for explain frames, nor for
+    /// whole-output renders (histogram, hover, look thumbnails), which would replace the zoom
+    /// level.
+    keep: bool,
 }
 
 pub struct Engine {
@@ -729,7 +790,10 @@ pub struct Engine {
     notice: AtomicBool,
     sessions: Mutex<HashMap<SessionId, Arc<Session>>>,
     /// Held decodes, least recently used first.
-    held: Mutex<Vec<(SessionId, Arc<Decoded>)>>,
+    held: Mutex<Vec<Held>>,
+    /// Bytes of the GPU's uploads (`Gpu::bytes` after its last change), counted against the
+    /// budget; mirrored here so `held` is never locked while waiting on the GPU's lock.
+    gpu_bytes: AtomicU64,
     next: AtomicU64,
     decodes: AtomicU64,
     uploads: AtomicU64,
@@ -742,9 +806,6 @@ pub struct Engine {
     /// Test seam: `pause` holds it for writing, every draw reads it.
     gate: RwLock<()>,
 }
-
-/// ~64 MP of `rgba16float` work (×4 textures) per frame on the GPU (S03 §2.12).
-const GPU_MAX_PX: u64 = 64 << 20;
 
 fn cpu(reason: &str) -> Backend {
     Backend::Cpu {
@@ -779,6 +840,8 @@ impl Engine {
             let _ = prefer_gpu;
             cpu("feature off")
         };
+        // Sized from the Mac's RAM (S03 §2.7, §2.12).
+        let limits = crate::mem::limits();
         Engine {
             backend: Mutex::new(backend),
             #[cfg(feature = "gpu")]
@@ -786,12 +849,13 @@ impl Engine {
             notice: AtomicBool::new(false),
             sessions: Mutex::default(),
             held: Mutex::default(),
+            gpu_bytes: AtomicU64::new(0),
             next: AtomicU64::new(1),
             decodes: AtomicU64::new(0),
             uploads: AtomicU64::new(0),
-            budget: AtomicU64::new(BUDGET),
+            budget: AtomicU64::new(limits.preview_budget),
             last_rect: Mutex::new((0, 0)),
-            gpu_cap: AtomicU64::new(GPU_MAX_PX),
+            gpu_cap: AtomicU64::new(limits.gpu_max_px),
             gate: RwLock::new(()),
         }
     }
@@ -807,10 +871,10 @@ impl Engine {
             .then_some(("E_PREVIEW_GPU_LOST", NOTICE))
     }
 
-    /// Decode once and measure (S03 §2.5).
+    /// Decode once and measure (S03 §2.5), room made first (S03 §2.7).
     pub fn open(&self, path: &Path, wb: WbPreset) -> Result<SessionId, PreviewError> {
         let st = stamp(path);
-        let lin = render::decode(path, wb);
+        let lin = self.decode_in_room(None, || estimate(path), path, wb);
         // A failed decode counts too (S03 §3.2).
         self.decodes.fetch_add(1, Ordering::SeqCst);
         self.start(lin?, Some((path.to_path_buf(), st)), wb, file_seed(path))
@@ -860,13 +924,14 @@ impl Engine {
         Some((d.auto_ev, d.wb_assist, d.wb_full))
     }
 
-    /// Test hook: the byte budget of held decodes (default 1.5 GiB).
+    /// Test hook: the byte budget of held decodes (default `mem::limits().preview_budget`).
     #[doc(hidden)]
     pub fn set_budget(&self, bytes: u64) {
         self.budget.store(bytes, Ordering::SeqCst);
     }
 
-    /// Test hook: the largest rectangle (pixels) developed on the GPU (default `GPU_MAX_PX`).
+    /// Test hook: the largest rectangle (pixels) developed on the GPU (default
+    /// `mem::limits().gpu_max_px`).
     #[doc(hidden)]
     pub fn set_gpu_cap(&self, px: u64) {
         self.gpu_cap.store(px, Ordering::SeqCst);
@@ -945,8 +1010,87 @@ impl Engine {
         Ok(id)
     }
 
+    /// The bytes held decodes may use: the budget less the GPU's uploads, which count for at most
+    /// half the budget so a large upload never leaves no room for the active decode (S03 §2.7,
+    /// §2.12).
+    fn room(&self) -> u64 {
+        let budget = self.budget.load(Ordering::SeqCst);
+        budget - self.gpu_bytes.load(Ordering::SeqCst).min(budget / 2)
+    }
+
+    /// Forget the GPU uploads of dropped decodes.
+    fn forget_gpu(&self, gens: &[u64]) {
+        #[cfg(feature = "gpu")]
+        if !gens.is_empty() {
+            if let Some(g) = lock(&self.gpu).as_mut() {
+                for &gen in gens {
+                    g.forget(gen);
+                }
+                self.gpu_bytes.store(g.bytes(), Ordering::SeqCst);
+            }
+        }
+        #[cfg(not(feature = "gpu"))]
+        let _ = gens;
+    }
+
+    /// Decode `path` under an interactive decode permit, room made first under the same permit
+    /// (S03 §2.7): every decode in flight has evicted for itself, so concurrent opens cannot all
+    /// make room against the same `held` and then decode at once. Lock order: permit, `held`.
+    fn decode_in_room(
+        &self,
+        keep: Option<SessionId>,
+        est: impl FnOnce() -> u64,
+        path: &Path,
+        wb: WbPreset,
+    ) -> Result<Linear, RenderError> {
+        let _permit = crate::mem::acquire(crate::mem::Class::Interactive);
+        self.make_room(keep, est());
+        crate::failpoint!("preview.decode");
+        render::decode(path, wb)
+    }
+
+    /// Evict before decoding (S03 §2.7): drop least recently used decodes, never `keep`'s, until
+    /// the others number at most `MAX_HELD − 1` and their bytes leave room for `est` more.
+    /// `keep`'s own decode is not counted: a re-decode replaces it, and the old decode stays
+    /// until the new one is held (one decode over the bound meanwhile).
+    fn make_room(&self, keep: Option<SessionId>, est: u64) {
+        // A decode over the whole budget fails in `hold` (`E_PREVIEW_MEMORY`); drop nothing for it.
+        if est > self.budget.load(Ordering::SeqCst) {
+            return;
+        }
+        let room = self.room();
+        let gone = evict(&mut lock(&self.held), keep, false, MAX_HELD - 1, est, room);
+        self.forget_gpu(&gone);
+    }
+
+    /// Back within the budget after a render that may have made a level (S03 §2.7, §2.10): drop
+    /// least recently used decodes other than `keep`'s; if `keep`'s alone is still over, its zoom
+    /// level goes (the `Fit` level stays). Never called while a `levels` lock is held.
+    fn trim_held(&self, keep: SessionId) {
+        let room = self.room();
+        let (gone, over) = {
+            let mut held = lock(&self.held);
+            let gone = evict(&mut held, Some(keep), true, MAX_HELD, 0, room);
+            let total: u64 = held.iter().map(|(_, d)| d.bytes()).sum();
+            let over = (total > room)
+                .then(|| {
+                    held.iter()
+                        .find(|(i, _)| *i == keep)
+                        .map(|(_, d)| d.clone())
+                })
+                .flatten();
+            (gone, over)
+        };
+        // `held` released first: `levels` is never taken under it here.
+        if let Some(d) = over {
+            d.set_levels(&mut lock(&d.levels), |l| l.fit, None);
+        }
+        self.forget_gpu(&gone);
+    }
+
     /// Measure a decode and hold it; drop least recently used decodes beyond 3 or the budget,
-    /// never `id`'s (S03 §2.7). `reopen`: a re-decode, refused if the session closed meanwhile.
+    /// never `id`'s (S03 §2.7; `make_room` ran under the permit before the decode, this catches
+    /// what other permit holders added meanwhile). `reopen`: a re-decode, refused if the session closed meanwhile.
     fn hold(&self, id: SessionId, lin: Linear, reopen: bool) -> Result<Arc<Decoded>, PreviewError> {
         // ponytail: rawler and `image` allocate the decode themselves; the budget check stands in
         // for `try_reserve` of the decoded image.
@@ -966,8 +1110,10 @@ impl Engine {
             wb_full: render::wb_assist(&lin.px, AutoWb::Full),
             subject: OnceLock::new(),
             levels: Mutex::default(),
+            level_px: AtomicU64::new(0),
             lin,
         });
+        let room = self.room();
         let mut held = lock(&self.held);
         // `close` removes the session before its decode, so under `held` this check is final.
         if reopen && !lock(&self.sessions).contains_key(&id) {
@@ -975,16 +1121,9 @@ impl Engine {
         }
         held.retain(|(i, _)| *i != id);
         held.push((id, d.clone()));
-        loop {
-            let total: u64 = held.iter().map(|(_, d)| d.bytes()).sum();
-            if held.len() <= MAX_HELD && total <= budget {
-                break;
-            }
-            let Some(i) = held.iter().position(|(i, _)| *i != id) else {
-                break;
-            };
-            held.remove(i);
-        }
+        let gone = evict(&mut held, Some(id), true, MAX_HELD, 0, room);
+        drop(held);
+        self.forget_gpu(&gone);
         Ok(d)
     }
 
@@ -1025,14 +1164,21 @@ impl Engine {
         if held.is_none() && stamp(path) != *st {
             return Err(PreviewError::Session);
         }
-        let lin = render::decode(path, want);
+        // Evict before decoding (S03 §2.7); the old decode stays until the new one is held, so a
+        // re-decode briefly holds one decode over the bound.
+        let est = || {
+            held.as_ref().map_or_else(
+                || estimate(path),
+                |d| (d.lin.px.len() * std::mem::size_of::<[f32; 3]>()) as u64,
+            )
+        };
+        let lin = self.decode_in_room(Some(sess.id), est, path, want);
         self.decodes.fetch_add(1, Ordering::SeqCst);
         let lin = lin.inspect_err(|e| *lock(&sess.failed) = Some((want, e.clone())))?;
         let d = self.hold(sess.id, lin, true)?;
         *lock(&sess.wb) = want;
-        #[cfg(feature = "gpu")]
-        if let (Some(old), Some(g)) = (&held, lock(&self.gpu).as_mut()) {
-            g.forget(old.gen);
+        if let Some(old) = &held {
+            self.forget_gpu(&[old.gen]);
         }
         Ok(d)
     }
@@ -1047,13 +1193,14 @@ impl Engine {
     pub fn close(&self, session: SessionId) {
         lock(&self.sessions).remove(&session);
         let mut held = lock(&self.held);
-        #[cfg(feature = "gpu")]
-        if let Some((_, d)) = held.iter().find(|(i, _)| *i == session) {
-            if let Some(g) = lock(&self.gpu).as_mut() {
-                g.forget(d.gen);
-            }
-        }
+        let gone: Vec<u64> = held
+            .iter()
+            .filter(|(i, _)| *i == session)
+            .map(|(_, d)| d.gen)
+            .collect();
         held.retain(|(i, _)| *i != session);
+        drop(held);
+        self.forget_gpu(&gone);
     }
 
     pub fn stats(&self) -> Stats {
@@ -1114,8 +1261,8 @@ impl Engine {
                 *b += 1;
             }
         };
-        for p in img.pixels() {
-            let [r, g, b] = p.0;
+        for p in img.px.chunks_exact(4) {
+            let &[r, g, b, _] = p else { continue };
             add(&mut h.r, r as usize);
             add(&mut h.g, g as usize);
             add(&mut h.b, b as usize);
@@ -1286,7 +1433,14 @@ impl Engine {
             })
         })
         .ok()?;
-        let mut f = frame(img.into_rgb8(), self.backend());
+        let rgb = img.into_rgb8();
+        let (w, h) = (rgb.width() as usize, rgb.height() as usize);
+        let mut px = Vec::with_capacity(w * h * 4 + FRAME_HEADER);
+        px.extend(rgb.pixels().flat_map(|p| {
+            let [r, g, b] = p.0;
+            [r, g, b, 255]
+        }));
+        let mut f = frame(Rgba { px, w, h }, self.backend());
         f.embedded = true;
         Some(f.done(0, session, FrameKind::Main, t0))
     }
@@ -1299,7 +1453,7 @@ impl Engine {
         look: Option<&Look>,
         target: Target,
         explain: bool,
-    ) -> Result<(image::RgbImage, Backend), PreviewError> {
+    ) -> Result<(Rgba, Backend), PreviewError> {
         if let Some(l) = look {
             if l.preset.lut.is_some() && l.lut.is_none() {
                 return Err(RenderError::LutMissing(l.preset.key()).into());
@@ -1343,6 +1497,7 @@ impl Engine {
                 dragging: false,
             }
         );
+        let keep = !cpu_only && !matches!(target, Target::Whole(_));
         let job = Job {
             pl: plan(&dec.lin, &p, target, !gpu_on),
             subject: mask.map(|m| (m, p.subject_lift)),
@@ -1356,26 +1511,29 @@ impl Engine {
             seed: sess.seed,
             fit,
             cpu_only,
+            keep,
             p,
         };
-        self.develop(&dec, &job)
+        let out = self.develop(&dec, &job);
+        // After the develop, so no `levels` lock is held (lock order: `held`, then `levels`).
+        self.trim_held(sess.id);
+        out
     }
 
     /// Stages 2–5 of `job.pl.grow`: the frame, on the GPU when there is one.
-    fn develop(&self, dec: &Decoded, j: &Job) -> Result<(image::RgbImage, Backend), PreviewError> {
+    fn develop(&self, dec: &Decoded, j: &Job) -> Result<(Rgba, Backend), PreviewError> {
         *lock(&self.last_rect) = (j.pl.grow.w, j.pl.grow.h);
         #[cfg(feature = "gpu")]
         if let Some(out) = self.develop_gpu(dec, j)? {
             return Ok(out);
         }
         let (g, (lw, lh)) = (j.pl.grow, j.pl.level);
-        let mut px = region(dec, j.pl.level, g, j.fit, !j.cpu_only)?;
-        let f = render::develop_region(
-            &mut px,
+        let px = region(dec, j.pl.level, g, j.fit, j.keep)?;
+        let f = render::develop_owned(
+            px,
             g.w,
             g.h,
-            (g.x as u32, g.y as u32),
-            (lw as u32, lh as u32),
+            ((g.x as u32, g.y as u32), (lw as u32, lh as u32)),
             j.auto_ev,
             &j.p,
             j.lut.as_ref().map(|l| l.1),
@@ -1395,19 +1553,15 @@ impl Engine {
         let img = if j.pl.resample {
             let map = source_map(&dec.lin, &j.p, &j.pl);
             let fr = j.pl.frame;
-            render::quantize8(&resample(&f, g, &map, (fr.w, fr.h)))
+            rgba8(&resample(&f, g, &map, (fr.w, fr.h)))
         } else {
-            trim(render::quantize8(&f), j)
+            trim(rgba8(&f), j)
         };
         Ok((img, backend))
     }
 
     #[cfg(feature = "gpu")]
-    fn develop_gpu(
-        &self,
-        dec: &Decoded,
-        j: &Job,
-    ) -> Result<Option<(image::RgbImage, Backend)>, PreviewError> {
+    fn develop_gpu(&self, dec: &Decoded, j: &Job) -> Result<Option<(Rgba, Backend)>, PreviewError> {
         if j.cpu_only {
             return Ok(None);
         }
@@ -1429,7 +1583,7 @@ impl Engine {
         }
         let key = (dec.gen, [lw, lh, r.x, r.y, r.w, r.h]);
         if !g.has(&key) {
-            let px = region(dec, j.pl.level, r, j.fit, !j.cpu_only)?;
+            let px = region(dec, j.pl.level, r, j.fit, j.keep)?;
             g.upload(key, &px, r.w, r.h);
             self.uploads.fetch_add(1, Ordering::SeqCst);
         }
@@ -1475,12 +1629,13 @@ impl Engine {
             curves: curves.as_ref(),
             geo: geo.as_ref(),
         });
+        self.gpu_bytes.store(g.bytes(), Ordering::SeqCst);
         match drawn {
-            Ok(rgba) => {
-                let rgb: Vec<u8> = rgba
-                    .chunks_exact(4)
-                    .flat_map(|c| c.iter().take(3).copied())
-                    .collect();
+            Ok(mut px) => {
+                // The shader writes alpha 1.0; set it anyway, as the CPU path does.
+                for a in px.iter_mut().skip(3).step_by(4) {
+                    *a = 255;
+                }
                 let backend = Backend::Gpu {
                     adapter: g.name().to_string(),
                 };
@@ -1489,19 +1644,21 @@ impl Engine {
                 } else {
                     (r.w, r.h)
                 };
-                let img = image::RgbImage::from_raw(w as u32, h as u32, rgb);
-                Ok(img.map(|img| {
-                    if j.pl.resample {
-                        (img, backend)
-                    } else {
-                        (trim(img, j), backend)
-                    }
+                if px.len() != w * h * 4 {
+                    return Ok(None);
+                }
+                let img = Rgba { px, w, h };
+                Ok(Some(if j.pl.resample {
+                    (img, backend)
+                } else {
+                    (trim(img, j), backend)
                 }))
             }
             Err(gpu::GpuLost) => {
                 // S03 §2.4: this frame and every later one on the CPU, one notice.
                 eprintln!("preview: GPU failure; the CPU path renders until restart");
                 *slot = None;
+                self.gpu_bytes.store(0, Ordering::SeqCst);
                 *lock(&self.backend) = cpu("gpu lost");
                 self.notice.store(true, Ordering::SeqCst);
                 Ok(None)
@@ -1517,17 +1674,41 @@ fn grain_cells(o: usize, n: usize, size: f32) -> Vec<u32> {
     (o..o + n).map(|x| (x as f32 / size) as u32).collect()
 }
 
-/// `job.pl.need` out of the developed `job.pl.grow` image.
-fn trim(img: image::RgbImage, j: &Job) -> image::RgbImage {
+/// An 8-bit RGBA image row-major, `w·h·4` bytes with [`FRAME_HEADER`] spare capacity.
+struct Rgba {
+    px: Vec<u8>,
+    w: usize,
+    h: usize,
+}
+
+/// `render::quantize8`'s bytes with alpha 255, straight into a frame-sized buffer.
+fn rgba8(f: &Frame32) -> Rgba {
+    let mut px = Vec::with_capacity(f.w * f.h * 4 + FRAME_HEADER);
+    px.extend(f.px.iter().flat_map(|v| {
+        let [r, g, b] = v.map(render::to_u8);
+        [r, g, b, 255]
+    }));
+    Rgba { px, w: f.w, h: f.h }
+}
+
+/// `job.pl.need` out of the developed `job.pl.grow` image, cropped in place.
+fn trim(img: Rgba, j: &Job) -> Rgba {
     let (g, n) = (j.pl.grow, j.pl.need);
-    image::imageops::crop_imm(
-        &img,
-        (n.x - g.x) as u32,
-        (n.y - g.y) as u32,
-        n.w as u32,
-        n.h as u32,
-    )
-    .to_image()
+    debug_assert!(
+        g.w == img.w && g.h == img.h && n.x >= g.x && n.y >= g.y,
+        "need within grow"
+    );
+    debug_assert!(n.x + n.w <= g.x + g.w && n.y + n.h <= g.y + g.h);
+    let Rgba { mut px, .. } = img;
+    let row = n.w * 4;
+    // Each source row starts at or after its destination, so rows copied in order never
+    // overwrite one still to be read.
+    for y in 0..n.h {
+        let src = ((n.y - g.y + y) * g.w + (n.x - g.x)) * 4;
+        px.copy_within(src..src + row, y * row);
+    }
+    px.truncate(n.h * row);
+    Rgba { px, w: n.w, h: n.h }
 }
 
 /// `doc` with its preset replaced by the installed `preset_id` at strength 1.0.
@@ -1542,22 +1723,14 @@ fn with_preset(doc: &EditDoc, preset_id: &str) -> Result<EditDoc, EditError> {
     })
 }
 
-fn frame(img: image::RgbImage, backend: Backend) -> Frame {
-    let (width, height) = img.dimensions();
-    let rgba = img
-        .pixels()
-        .flat_map(|p| {
-            let [r, g, b] = p.0;
-            [r, g, b, 255]
-        })
-        .collect();
+fn frame(img: Rgba, backend: Backend) -> Frame {
     Frame {
         request_id: 0,
         session: SessionId(0),
         kind: FrameKind::Main,
-        width,
-        height,
-        rgba,
+        width: img.w as u32,
+        height: img.h as u32,
+        rgba: img.px,
         backend,
         ms: 0.0,
         embedded: false,

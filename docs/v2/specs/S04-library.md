@@ -118,13 +118,16 @@ Pixel maths is S02; edit storage is S01; sync is S07; grid layout and keys are S
 **Thumbnails**
 24. A disposable cache in `<cache_dir>/thumbs/` (`RAWFLOW_CACHE_DIR` honoured; `shoot::cache_dir()`). Size 512 px on the long
     edge, JPEG quality 80. (`S04-A26`)
-25. `base`: the embedded preview (RAW) or a decode (other kinds), unedited; file key = BLAKE3 of `path ‖ size ‖ mtime_ns`, so
+25. `base`: a RAW's embedded thumbnail when its long edge is at least 512 px, else its embedded preview; a decode for other
+    kinds; unedited, downscaled to 512 px before it is turned upright; file key = BLAKE3 of `path ‖ size ‖ mtime_ns`, so
     it exists before hashing. `edited`: the CPU pipeline render of the current document; file key = `hash ‖ edit_hash`; made in
     the background after a commit. The grid shows `edited` when it exists, else `base`. `thumbnail(Pending, edited)` returns
     the `base` thumbnail. For a `Hash` key only a path whose size and mtime equal its `paths` row is read; `edited` falls
     back to `base` when the document is newer, unreadable, its preset missing, or the render fails (Phase 4 run). For a `Hash` key only a path whose size and mtime equal its `paths` row is read; `edited` falls
     back to `base` when the document is newer, unreadable, its preset missing, or the render fails (Phase 4 run). A RAW with no embedded preview gets its `base` from a half-size decode made in the background; a
-    neutral placeholder tile shows until then. (`S04-A26`, `S04-A27`, `S04-A42`)
+    neutral placeholder tile shows until then. A thumbnail that is not cached is decoded or rendered under a background
+    decode permit (`mem` gate, S08 item 18), and the cache is checked again once the permit is held.
+    (`S04-A26`, `S04-A27`, `S04-A42`, `S04-A59`)
 26. A missing or corrupt thumbnail is regenerated and is never an error to the user. (`S04-A28`)
 27. Cache cap 2 GiB; least-recently-used files are removed first. Recency is the thumbnail file's mtime, touched on read at
     most once an hour; the cap is enforced after each batch of writes and at app start. (`S04-A29`)
@@ -299,6 +302,7 @@ New `EditError` variants; S01 §4 codes (`E_LIBRARY_IO`, `E_ARG`, `E_PHOTO_UNKNO
 | S04-A56 | With `library.db` unreadable, `card_files` returns that error and the `backup` command stops before any upload; a photo with `migrations.status = skipped` and v1 `cull` = `reject` has `reject = true`. |
 | S04-A57 | With `/p` added: `add_folder("/pp")` succeeds; `add_folder("/p/")` returns the id of `/p`; `add_folder("/p/sub")` returns `E_FOLDER_NESTED`; a symlink to `/p` canonicalises to `/p`. |
 | S04-A58 | `library add <dir>`, `library scan <id>`, `library hash --max 2` and `library query --min-rating 3` each print the envelope with the values the core call returns on an identical fresh copy of the library, and leave the library as that call does; `library scan <id> --paired-jpegs` then `library query --paired-jpegs --kind jpeg` lists the paired JPEG; `library query --min-rating 6` and `library hash --max 0` give `E_ARG`; `library add /no/such/dir` gives `E_FOLDER_MISSING` and writes nothing; `photo exif /no/such.ARW` gives `E_FILE_UNREADABLE`; `photo exif` on a minimal TIFF built in the test with `DateTimeOriginal` set prints that capture time. |
+| S04-A59 | 16 threads asking for the `base` thumbnails of 8 photos at once over a gate of 3 decode permits (2 background): every thumbnail is made, one per photo, and at most 2 permits are held at once. |
 
 ## 6. Non-goals
 

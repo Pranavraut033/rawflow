@@ -2,12 +2,10 @@
 // "Look", the top of the Edit panel (look-first rework, owner OK 2026-12-12): the Auto card with its reason, preset
 // cards drawn on this photo (the look-thumbs command), strength, and Save / Share / Import. Replaces the presets drawer.
 import { Download, Save, Search, Share2, Sparkles } from "lucide-react";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useRef, useState, type CSSProperties } from "react";
 import type { PresetEntry } from "../../bindings/PresetEntry";
 import { IconButton } from "../../components/IconButton";
 import { card, chipBtn, field, sectionHead } from "../../components/ui";
-import { useApi } from "../../ipc/client";
-import { parseFrames } from "../../ipc/frame";
 import { useAction } from "../../keys";
 import { useApp } from "../../state/app";
 import { withPreset } from "../../state/doc";
@@ -15,76 +13,17 @@ import { ImportDialog } from "../presets/ImportDialog";
 import { SaveDialog } from "../presets/SaveDialog";
 import { ShareDialog } from "../presets/ShareDialog";
 import { bareId, categoryName } from "../presets/parts";
+import { Thumb, useLookThumbs } from "../presets/photo";
 import type { Session } from "./session";
 
 const ALL = "All";
 const FAVOURITES = "Favourites";
-/** Look cards per look-thumbs call: small batches so the first cards show quickly. */
-const BATCH = 6;
 /** Wait for the edit to settle before drawing the cards again. */
 const SETTLE_MS = 400;
-const THUMB_PX = 160;
 
 /** The preset the photo uses, matched with or without its version. */
 export const activePreset = (presets: PresetEntry[] | null, id: string | undefined) =>
   id === undefined ? undefined : (presets ?? []).find((p) => p.id === id || bareId(p.id) === bareId(id));
-
-let nextRequest = 1;
-
-/** Thumbnails of the photo under each preset in `ids`, redrawn when the edit (other than the preset) settles. */
-function useLookThumbs(s: Session, ids: string[]): Map<string, ImageData> {
-  const { commands } = useApi();
-  const [thumbs, setThumbs] = useState(() => new Map<string, ImageData>());
-  const session = s.api.session;
-  // The cards show each preset over the rest of the edit, so a preset or strength change does not redraw them.
-  const docKey = JSON.stringify({ ...s.api.doc, preset: undefined, strength: undefined });
-  const idsKey = ids.join("\n");
-  useEffect(() => {
-    if (session === null || idsKey === "") return;
-    let live = true;
-    const want = idsKey.split("\n");
-    const t = setTimeout(async () => {
-      for (let i = 0; live && i < want.length; i += BATCH) {
-        const batch = want.slice(i, i + BATCH);
-        try {
-          const buf = await commands.previewLookThumbs({
-            session,
-            request_id: nextRequest++,
-            doc_json: docKey,
-            preset_ids: batch,
-            long_edge: THUMB_PX,
-          });
-          const frames = parseFrames(buf);
-          if (!live || "error" in frames) return;
-          setThumbs((m) => {
-            const next = new Map(m);
-            frames.forEach((f, k) => next.set(batch[k] ?? "", new ImageData(new Uint8ClampedArray(f.rgba), f.width, f.height)));
-            return next;
-          });
-        } catch {
-          return; // superseded by a newer batch, or the preset is gone: the card keeps its plain tile
-        }
-      }
-    }, SETTLE_MS);
-    return () => {
-      live = false;
-      clearTimeout(t);
-    };
-  }, [commands, session, docKey, idsKey]);
-  return thumbs;
-}
-
-function Thumb({ data }: { data: ImageData | undefined }) {
-  const ref = useRef<HTMLCanvasElement>(null);
-  useEffect(() => {
-    const c = ref.current;
-    if (!c || !data) return;
-    c.width = data.width;
-    c.height = data.height;
-    c.getContext("2d")?.putImageData(data, 0, 0);
-  }, [data]);
-  return <canvas ref={ref} aria-hidden="true" className="aspect-[4/3] w-full bg-rf-photo-surround object-cover" />;
-}
 
 export function LookPanel({ s, presets, load }: { s: Session; presets: PresetEntry[] | null; /** Reads the list again. */ load(): void }) {
   const { settings } = useApp();
@@ -109,8 +48,10 @@ export function LookPanel({ s, presets, load }: { s: Session; presets: PresetEnt
       (!q || p.name.toLowerCase().includes(q) || categoryName(p.category).toLowerCase().includes(q)),
   );
   const thumbs = useLookThumbs(
-    s,
+    s.api.session,
+    doc,
     shown.filter((p) => p.state === "Ok").map((p) => p.id),
+    SETTLE_MS,
   );
   const active = activePreset(presets, doc.preset);
   const strength = doc.strength ?? 1;

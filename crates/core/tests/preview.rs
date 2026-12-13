@@ -256,6 +256,8 @@ fn s03_a7_fit_sizes() {
 fn s03_a9_memory_lru() {
     let path = tiff("a9", 6000, 4000);
     let e = Engine::new(false);
+    // The spec's 1.5 GiB (16 GiB of RAM), not this machine's RAM-sized default.
+    e.set_budget(3 << 29);
     let open = || e.open(&path, WbPreset::AsShot).unwrap();
     let (a, b, c) = (open(), open(), open());
     assert_eq!(e.stats().decodes, 3);
@@ -559,6 +561,72 @@ fn s03_levels_count_in_budget() {
     .unwrap();
     let b = e.open_linear(synth(400, 300)).unwrap();
     assert_eq!(e.stats().held, vec![b]);
+}
+
+/// S03-A50 (§2.7): a level made by a render counts at once: the render that made it drops least
+/// recently used decodes, and a decode alone over the budget keeps only its `Fit` level.
+#[test]
+fn s03_a50_levels_trimmed_after_render() {
+    let e = Engine::new(false);
+    let decode = 400 * 300 * 12;
+    e.set_budget(decode * 5 / 2);
+    let a = e.open_linear(synth(400, 300)).unwrap();
+    let b = e.open_linear(synth(400, 300)).unwrap();
+    assert_eq!(e.stats().held, vec![a, b]);
+    // b's 0.75 level (300×225, 0.56 of a decode) puts the two over 2.5 decodes.
+    let zoom = |n| req(n, Params::default(), Zoom::Ratio(0.75), (1600, 1000));
+    e.render(b, &zoom(1)).unwrap();
+    assert_eq!(
+        e.stats().held,
+        vec![b],
+        "a dropped by the render, not the next open"
+    );
+    assert_eq!(e.levels(b), vec![(300, 225)]);
+    // Alone and still over: the zoom level goes, the decode and the frame stay.
+    e.set_budget(decode * 13 / 10);
+    let f = e.render(b, &zoom(2)).unwrap();
+    assert_eq!(size(&f), (300, 225));
+    assert_eq!(e.stats().held, vec![b]);
+    assert!(e.levels(b).is_empty());
+}
+
+/// S03-A51 (§2.10): whole-output renders (histogram, hover, look thumbnails) read levels but never
+/// replace the zoom level.
+#[test]
+fn s03_a51_histogram_and_hover_keep_the_levels() {
+    let e = Engine::new(false);
+    let s = e.open_linear(synth(2000, 1500)).unwrap();
+    e.render(s, &fit(1, (800, 600))).unwrap();
+    e.render(s, &req(2, Params::default(), Zoom::Ratio(0.5), (800, 600)))
+        .unwrap();
+    let mut levels = e.levels(s);
+    levels.sort();
+    assert_eq!(levels, vec![(800, 600), (1000, 750)]);
+    let h = e.histogram(s, &Params::default(), None).unwrap();
+    e.hover(s, 1, &Params::default(), None).unwrap();
+    let mut after = e.levels(s);
+    after.sort();
+    assert_eq!(after, levels, "the Fit and zoom levels stay");
+    // The same pixels as a session with no levels at all.
+    let fresh = e.open_linear(synth(2000, 1500)).unwrap();
+    assert_eq!(e.histogram(fresh, &Params::default(), None).unwrap(), h);
+}
+
+/// S03-A49 (§2.7): the size a decode will hold, read from the header before decoding; `None` for a
+/// file no decoder reads (its decode is then budgeted only once held).
+#[test]
+fn s03_a49_decoded_px_reads_the_header() {
+    let dir = common::tmp_dir("decoded-px");
+    let tif = dir.join("a.tif");
+    image::RgbImage::new(64, 48).save(&tif).unwrap();
+    assert_eq!(rawflow_core::render::decoded_px(&tif), Some(64 * 48));
+    let junk = dir.join("b.ARW");
+    std::fs::write(&junk, b"not a raw").unwrap();
+    assert_eq!(rawflow_core::render::decoded_px(&junk), None);
+    assert_eq!(
+        rawflow_core::render::decoded_px(&dir.join("gone.tif")),
+        None
+    );
 }
 
 /// S03 §2.17, the stale-waiter interleaving is in `fp_preview.rs` (it needs the lane seam).

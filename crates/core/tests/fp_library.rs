@@ -609,3 +609,57 @@ fn s04_a29_cache_cap_removes_the_least_recently_used_first_and_reads_touch_once_
         "not touched twice in an hour"
     );
 }
+
+/// S04-A59 (item 25): 16 threads asking for 8 base thumbnails at once decode under background
+/// permits only (3 in all: 2 background + the reserved one), and every thumbnail is made.
+#[test]
+fn s04_a59_thumbnail_burst_shares_the_decode_gate() {
+    let _g = Guard::new();
+    struct Permits;
+    impl Drop for Permits {
+        fn drop(&mut self) {
+            rawflow_core::mem::set_decode_permits(rawflow_core::mem::limits().background + 1);
+        }
+    }
+    rawflow_core::mem::set_decode_permits(3);
+    let _p = Permits;
+    let hits = Arc::new(AtomicU64::new(0));
+    {
+        let hits = hits.clone();
+        failpoint::set(
+            "mem.decode_held",
+            Action::Call(Box::new(move || {
+                hits.fetch_add(1, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(20));
+            })),
+        );
+    }
+    let dir = common::tmp_dir("a59");
+    let keys: Vec<ItemKey> = (0..8u8)
+        .map(|i| {
+            let p = dir.join(format!("photos/{i}.jpg"));
+            jpeg(&p, i);
+            ItemKey::Pending(p)
+        })
+        .collect();
+    let lib = open(&dir);
+    let thumbs: Vec<PathBuf> = std::thread::scope(|s| {
+        let all: Vec<_> = (0..16)
+            .map(|i| {
+                let (lib, key) = (&lib, &keys[i % 8]);
+                s.spawn(move || lib.thumbnail(key, ThumbKind::Base).unwrap())
+            })
+            .collect();
+        all.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    failpoint::clear();
+    assert!(thumbs.iter().all(|t| t.exists()));
+    assert_eq!(thumbs[..8], thumbs[8..], "one thumbnail per photo");
+    let hits = hits.load(Ordering::SeqCst);
+    assert!((8..=16).contains(&hits), "every miss took a permit: {hits}");
+    assert_eq!(
+        rawflow_core::mem::gate().peak(),
+        2,
+        "background permits only"
+    );
+}

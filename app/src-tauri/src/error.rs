@@ -225,3 +225,17 @@ pub fn guard<T>(f: impl FnOnce() -> Result<T, IpcError>) -> Result<T, IpcError> 
         }
     }
 }
+
+/// Runs a command body on the blocking pool (S09 §2 item 5), so a slow call (a thumbnail decode)
+/// never holds an async runtime worker that other commands wait on. A join error (the task was
+/// cancelled; a panic is already caught by `guard` inside `f`) is `E_INTERNAL`.
+pub async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, IpcError> + Send + 'static,
+) -> Result<T, IpcError> {
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .unwrap_or_else(|e| {
+            crate::log::bug("E_INTERNAL", &format!("blocking task not joined: {e}"));
+            Err(IpcError::internal())
+        })
+}

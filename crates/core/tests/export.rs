@@ -1386,7 +1386,7 @@ fn s08_a35_tmp_names_and_the_encoder_quality() {
         s.metadata = MetadataMode::None;
         s.scope = Scope::All;
         let (p, _) = export(&lib, std::slice::from_ref(&k), &s);
-        let want = encode_frame(&frame, ExportFormat::Jpeg, q, Some(&meta_none)).unwrap();
+        let want = encode_frame(frame.clone(), ExportFormat::Jpeg, q, Some(&meta_none)).unwrap();
         assert_eq!(
             std::fs::read(&p.items[0].target_path).unwrap(),
             want,
@@ -1669,7 +1669,7 @@ fn s08_a46_a_ramp_keeps_every_16_bit_level() {
         (ExportFormat::Tiff16, image::ImageFormat::Tiff),
         (ExportFormat::Png16, image::ImageFormat::Png),
     ] {
-        let bytes = encode_frame(&frame, f, 90, None).unwrap();
+        let bytes = encode_frame(frame.clone(), f, 90, None).unwrap();
         let img = image::load_from_memory_with_format(&bytes, kind).unwrap();
         assert!(
             matches!(img, image::DynamicImage::ImageRgb16(_)),

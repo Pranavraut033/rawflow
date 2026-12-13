@@ -147,6 +147,38 @@ pub fn decode(path: &Path, wb: WbPreset) -> Result<Linear, RenderError> {
     decode_with(path, wb).map(|(lin, _)| lin)
 }
 
+/// Pixels `decode(path, _)` will hold, read without decoding, for budgeting before a decode: a
+/// raster's header size, a RAW's sensor size (at least the decoded size, which is cropped).
+/// `None` when the file cannot be read that way, and for DNG: rawler 0.8 decodes a DNG's pixels
+/// even for a `dummy` image (`plain_image_from_ifd`), so its size is not read here at all.
+pub fn decoded_px(path: &Path) -> Option<u64> {
+    guard(|| {
+        let (w, h) = if is_raster(path) {
+            let (w, h) = image::ImageReader::open(path)
+                .map_err(io_err)?
+                .with_guessed_format()
+                .map_err(io_err)?
+                .into_dimensions()
+                .map_err(img_err)?;
+            (w as usize, h as usize)
+        } else {
+            let src = RawSource::new(path).map_err(io_err)?;
+            let dec = rawler::get_decoder(&src).map_err(raw_err)?;
+            if dec.format_hint() == rawler::decoders::FormatHint::DNG {
+                return Err(RenderError::DecodeUnsupported);
+            }
+            // `dummy`: ARW's decompressors return an unfilled buffer before decompressing
+            // (read in rawler 0.8); the other formats were not checked one by one.
+            let raw = dec
+                .raw_image(&src, &RawDecodeParams::default(), true)
+                .map_err(raw_err)?;
+            (raw.width, raw.height)
+        };
+        Ok((w as u64).saturating_mul(h as u64))
+    })
+    .ok()
+}
+
 /// `decode`, and whether a requested `wb` preset had no usable coefficients (S02 §3.5 "Ignored").
 fn decode_with(path: &Path, wb: WbPreset) -> Result<(Linear, bool), RenderError> {
     if is_raster(path) {
@@ -310,16 +342,9 @@ fn decode_image(path: &Path) -> Result<Linear, RenderError> {
         o @ (3 | 6 | 8) => u16::from(o),
         _ => 1,
     };
-    let img = img.into_rgba32f();
     let (w, h) = (img.width() as usize, img.height() as usize);
-    let px = img
-        .as_raw()
-        .par_chunks_exact(4)
-        .map(|c| match c {
-            [r, g, b, a] => [*r, *g, *b].map(|x| srgb_decode(x * a)),
-            _ => [0.0; 3],
-        })
-        .collect();
+    let px = raster_linear(&img);
+    drop(img);
     Ok(Linear {
         px,
         w,
@@ -329,6 +354,34 @@ fn decode_image(path: &Path) -> Result<Linear, RenderError> {
         knots: None,
         has_matrix: false,
     })
+}
+
+/// Rows per strip in [`raster_linear`]: the RGBA f32 copy is held for one strip per worker,
+/// never for the whole image.
+const RASTER_STRIP_ROWS: u32 = 64;
+
+/// Decoded raster to linear RGB, alpha premultiplied. Converts in strips of
+/// [`RASTER_STRIP_ROWS`] rows with `image`'s own per-pixel RGBA f32 converter, so the pixels
+/// match a whole-image `into_rgba32f` exactly while peak memory drops by one full RGBA f32 frame.
+fn raster_linear(img: &image::DynamicImage) -> Vec<[f32; 3]> {
+    let (w, h) = (img.width(), img.height());
+    let mut px = vec![[0.0f32; 3]; w as usize * h as usize];
+    if w == 0 {
+        return px;
+    }
+    px.par_chunks_mut(w as usize * RASTER_STRIP_ROWS as usize)
+        .enumerate()
+        .for_each(|(i, out)| {
+            let y = i as u32 * RASTER_STRIP_ROWS;
+            let rows = RASTER_STRIP_ROWS.min(h - y);
+            let strip = img.crop_imm(0, y, w, rows).into_rgba32f();
+            for (o, c) in out.iter_mut().zip(strip.as_raw().chunks_exact(4)) {
+                if let [r, g, b, a] = c {
+                    *o = [*r, *g, *b].map(|x| srgb_decode(x * a));
+                }
+            }
+        });
+    px
 }
 
 fn srgb_decode(c: f32) -> f32 {
@@ -348,9 +401,12 @@ pub fn quantize8(f: &Frame32) -> image::RgbImage {
 
 /// Quantise to 16 bit (S02 §3.9), RGB row-major: `⌊clamp(v,0,1)·65535 + 0.5⌋`.
 pub fn quantize16(f: &Frame32) -> Vec<u16> {
-    f.px.iter()
-        .flat_map(|v| v.map(|c| (c.clamp(0.0, 1.0) * 65535.0 + 0.5) as u16))
-        .collect()
+    f.px.iter().flat_map(|v| v.map(to_u16)).collect()
+}
+
+/// One sample of [`quantize16`]; the 16-bit export writes its bytes with it.
+pub(crate) fn to_u16(c: f32) -> u16 {
+    (c.clamp(0.0, 1.0) * 65535.0 + 0.5) as u16
 }
 
 /// A preset ready to render: parsed JSON plus its loaded LUT.
@@ -443,7 +499,7 @@ fn stages(
     seed: u64,
 ) -> Staged {
     let Linear {
-        mut px,
+        px,
         w,
         h,
         orientation,
@@ -474,8 +530,8 @@ fn stages(
     if !raw || knots.is_none() {
         ignored.push("optics.distortion");
     }
-    let frame = develop_core(
-        &mut px,
+    let frame = develop_owned(
+        px,
         w,
         h,
         ((0, 0), (w as u32, h as u32)),
@@ -487,7 +543,6 @@ fn stages(
         1.0,
         raw,
     );
-    drop(px);
     let info = RenderInfo {
         width: w as u32,
         height: h as u32,
@@ -530,6 +585,8 @@ pub fn render(
     max_size: Option<u32>,
     seed: u64,
 ) -> Result<RenderInfo, RenderError> {
+    // One full-resolution render at a time per background permit (S08 item 18).
+    let _permit = crate::mem::acquire(crate::mem::Class::Background);
     let (frame, mut info) = geometry_stage(staged(arw, look, edit, seed)?);
     let t = timing::start();
     let frame = match max_size {
@@ -616,8 +673,10 @@ pub fn develop_region(
     scale: f32,
     raw: bool,
 ) -> Frame32 {
-    develop_core(
-        px,
+    let mut out = px.to_vec();
+    out.resize(w * h, [0.0; 3]);
+    develop_owned(
+        out,
         w,
         h,
         (origin, full),
@@ -643,9 +702,33 @@ pub fn wb_multipliers(p: &Params) -> [f32; 3] {
     out
 }
 
-/// `develop_region`; `raw` = false (a decoded JPEG, PNG or TIFF) skips the highlight desaturation (S02 §2.10).
+/// `develop_region` on a buffer the caller owns: the frame reuses it, so no second full-size copy
+/// is made. A buffer of the wrong length is padded with black or cut to `w × h` first.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn develop_core(
+pub(crate) fn develop_owned(
+    mut px: Vec<[f32; 3]>,
+    w: usize,
+    h: usize,
+    region: ((u32, u32), (u32, u32)),
+    auto_ev: f32,
+    p: &Params,
+    lut: Option<&Lut>,
+    seed: u64,
+    subject: Option<(&[f32], f32)>,
+    scale: f32,
+    raw: bool,
+) -> Frame32 {
+    px.resize(w * h, [0.0; 3]);
+    develop_into(
+        &mut px, w, h, region, auto_ev, p, lut, seed, subject, scale, raw,
+    );
+    Frame32 { px, w, h }
+}
+
+/// `develop_region` in place: `px` (exactly `w × h`) ends as the display-encoded frame. `raw` =
+/// false (a decoded JPEG, PNG or TIFF) skips the highlight desaturation (S02 §2.10).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn develop_into(
     px: &mut [[f32; 3]],
     w: usize,
     h: usize,
@@ -657,7 +740,8 @@ pub(crate) fn develop_core(
     subject: Option<(&[f32], f32)>,
     scale: f32,
     raw: bool,
-) -> Frame32 {
+) {
+    debug_assert_eq!(px.len(), w * h);
     let (ox, oy) = (origin.0 as usize, origin.1 as usize);
     let (fw, fh) = (full.0 as usize, full.1 as usize);
     let gain = (auto_ev + p.exposure_ev).exp2();
@@ -793,12 +877,11 @@ pub(crate) fn develop_core(
         v
     };
     let sharp = sharpen_plan(p, scale);
-    let mut out = vec![[0f32; 3]; w * h];
-    out.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+    // Each pixel only reads itself here, so the pass writes back into `px`.
+    px.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
         let y = y + oy;
         for (x, o) in row.iter_mut().enumerate() {
-            let v = px.get((y - oy) * w + x).copied().unwrap_or_default();
-            let v = styled(x + ox, y, v);
+            let v = styled(x + ox, y, *o);
             // `sharpen` sits between the vignette and the grain; it reads neighbours, so with it
             // on the grain is a pass of its own below.
             *o = if sharp.is_some() {
@@ -809,15 +892,14 @@ pub(crate) fn develop_core(
         }
     });
     if let Some(s) = &sharp {
-        sharpen(&mut out, w, h, s);
-        out.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        sharpen(px, w, h, s);
+        px.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
             for (x, o) in row.iter_mut().enumerate() {
                 *o = grained(x + ox, y + oy, *o);
             }
         });
     }
     timing::add("display", t_display);
-    Frame32 { px: out, w, h }
 }
 
 /// Per-stage timers (S11 §3.1, §3.5): with `RAWFLOW_TIMINGS=1`, `render` prints one JSON line per
@@ -912,17 +994,13 @@ pub(crate) fn subject_mask(
             .map(|v| (v * gain).max(0.0));
         image::Rgb(c.map(|v| to_u8(srgb_encode(v.min(1.0)))))
     });
-    // One model per worker thread: loading it per photo made a 259-photo run take 25 min.
-    thread_local! {
-        static MODEL: std::cell::RefCell<Option<subject::SubjectModel>> = const { std::cell::RefCell::new(None) };
-    }
-    let mask = MODEL.with(|m| {
-        let mut m = m.borrow_mut();
-        if m.is_none() {
-            *m = subject::SubjectModel::load().ok();
-        }
-        m.as_mut()?.mask(&small).ok()
-    })?;
+    // Borrowed from the shared pool: loading it per photo made a 259-photo run take 25 min, and
+    // one per worker thread held a 200–300 MB session per thread.
+    let mask = crate::mem::SUBJECT
+        .get(subject::SubjectModel::load)
+        .ok()?
+        .mask(&small)
+        .ok()?;
     // Edge-aware refinement on a finer grid, guided by the image's own (perceptual) luminance.
     let n = subject::REFINED;
     let guide: Vec<f32> = (0..n * n)
@@ -1804,7 +1882,7 @@ pub fn pick_white(lin: &Linear, p: &Params, u: f32, v: f32) -> Result<[f32; 2], 
     Ok([(g / r).clamp(0.25, 4.0), (g / b).clamp(0.25, 4.0)])
 }
 
-fn to_u8(v: f32) -> u8 {
+pub(crate) fn to_u8(v: f32) -> u8 {
     (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
 }
 
@@ -1812,6 +1890,44 @@ fn to_u8(v: f32) -> u8 {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn raster_strips_match_whole_image_conversion() {
+        use image::{DynamicImage, ImageBuffer, Luma, Rgb, Rgba};
+        // 150 rows: two full strips and a partial one. Rgb8 is what JPEG decodes to, Rgba8 is
+        // PNG with alpha, Rgb16 is a 16-bit TIFF, Luma16 a 16-bit grey PNG.
+        let (w, h) = (37u32, 150u32);
+        let v = |x: u32, y: u32, k: u32| (x * 7 + y * 13 + k * 31) % 256;
+        let imgs = [
+            DynamicImage::ImageRgb8(ImageBuffer::from_fn(w, h, |x, y| {
+                Rgb([0, 1, 2].map(|k| v(x, y, k) as u8))
+            })),
+            DynamicImage::ImageRgba8(ImageBuffer::from_fn(w, h, |x, y| {
+                Rgba([0, 1, 2, 3].map(|k| v(x, y, k) as u8))
+            })),
+            DynamicImage::ImageRgb16(ImageBuffer::from_fn(w, h, |x, y| {
+                Rgb([0, 1, 2].map(|k| (v(x, y, k) * 257 + x) as u16))
+            })),
+            DynamicImage::ImageLuma16(ImageBuffer::from_fn(w, h, |x, y| {
+                Luma([(v(x, y, 0) * 251 + y) as u16])
+            })),
+        ];
+        for img in imgs {
+            let whole: Vec<[f32; 3]> = img
+                .to_rgba32f()
+                .as_raw()
+                .chunks_exact(4)
+                .map(|c| [c[0], c[1], c[2]].map(|x| srgb_decode(x * c[3])))
+                .collect();
+            let strips = raster_linear(&img);
+            let same = whole.len() == strips.len()
+                && whole
+                    .iter()
+                    .zip(&strips)
+                    .all(|(a, b)| a.map(f32::to_bits) == b.map(f32::to_bits));
+            assert!(same, "{:?} differs", img.color());
+        }
+    }
 
     #[test]
     fn sigmoid_keeps_mid_grey_and_is_monotonic() {

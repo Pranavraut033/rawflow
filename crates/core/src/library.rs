@@ -1125,31 +1125,36 @@ fn orient(mut img: image::DynamicImage, exif: u16) -> image::DynamicImage {
     img
 }
 
-/// The unedited picture of a file: a RAW's embedded preview, or the decoded image; upright.
-fn decode_base(path: &Path, kind: FileKind) -> Result<image::DynamicImage, String> {
+/// The unedited picture of a file at most `edge` px on its long side, upright: a RAW's embedded
+/// thumbnail when it is at least `edge` px, else its embedded preview, else a decode.
+/// It is downscaled before it is turned, so the rotation copies a small image, not a full one.
+fn decode_base(path: &Path, kind: FileKind, edge: u32) -> Result<image::DynamicImage, String> {
+    let small =
+        |img: image::DynamicImage| img.resize(edge, edge, image::imageops::FilterType::Triangle);
     std::panic::catch_unwind(|| -> Result<image::DynamicImage, String> {
         if kind == FileKind::Raw {
             use rawler::decoders::RawDecodeParams;
             let src = rawler::rawsource::RawSource::new(path).map_err(|e| e.to_string())?;
             let dec = rawler::get_decoder(&src).map_err(|e| e.to_string())?;
             let p = RawDecodeParams::default();
-            let img = dec
-                .preview_image(&src, &p)
-                .ok()
-                .flatten()
-                .or_else(|| dec.thumbnail_image(&src, &p).ok().flatten())
-                .or_else(|| dec.full_image(&src, &p).ok().flatten());
+            let thumb = dec.thumbnail_image(&src, &p).ok().flatten();
+            let img = match thumb {
+                Some(t) if t.width().max(t.height()) >= edge => Some(t),
+                thumb => dec.preview_image(&src, &p).ok().flatten().or(thumb),
+            }
+            .or_else(|| dec.full_image(&src, &p).ok().flatten());
             // S04 item 25 / PLAN 102: no embedded preview, so the pipeline renders the unedited file.
             // ponytail: a full demosaic then a resize, not a half-size one; render.rs has no half-size decode.
             let Some(img) = img else {
-                return render_image(path, &implicit(), "").map(image::DynamicImage::ImageRgb8);
+                return render_image(path, &implicit(), "")
+                    .map(|rgb| small(image::DynamicImage::ImageRgb8(rgb)));
             };
             let o = dec
                 .raw_metadata(&src, &p)
                 .ok()
                 .and_then(|m| m.exif.orientation)
                 .unwrap_or(1);
-            Ok(orient(img, o))
+            Ok(orient(small(img), o))
         } else {
             use image::ImageDecoder;
             let mut dec = image::ImageReader::open(path)
@@ -1161,7 +1166,7 @@ fn decode_base(path: &Path, kind: FileKind) -> Result<image::DynamicImage, Strin
             let o = dec
                 .orientation()
                 .unwrap_or(image::metadata::Orientation::NoTransforms);
-            let mut img = image::DynamicImage::from_decoder(dec).map_err(|e| e.to_string())?;
+            let mut img = small(image::DynamicImage::from_decoder(dec).map_err(|e| e.to_string())?);
             img.apply_orientation(o);
             Ok(img)
         }
@@ -1343,14 +1348,21 @@ fn edited_thumb(
     if !is_edited(doc_json) {
         return None;
     }
-    let edit_hash = hash_doc(&doc, &presets::fingerprints())?;
+    let edit_hash = hash_doc(&doc, &presets::fingerprints_cached())?;
     let name = blake3::hash(format!("{hash}{edit_hash}").as_bytes()).to_hex();
     let out = dir.join(format!("{name}.jpg"));
     if cached(&out) {
         return Some(out);
     }
     let src = paths.iter().find(|p| p.exists())?;
-    let img = render_image(src, &doc, hash).ok()?;
+    let img = {
+        let _permit = crate::mem::acquire(crate::mem::Class::Background);
+        // another caller may have made it while this one waited for the permit
+        if cached(&out) {
+            return Some(out);
+        }
+        render_image(src, &doc, hash).ok()?
+    };
     std::fs::create_dir_all(dir).ok()?;
     write_thumb(&img, &out).ok()?;
     account(total, dir, &out, cap);
@@ -1976,7 +1988,7 @@ impl Library {
         if q.filter.min_rating > 5 {
             return Err(arg("min_rating", "must be 0 to 5"));
         }
-        let fps = presets::fingerprints();
+        let fps = presets::fingerprints_cached();
         let data = self.with(|c| load_query_data(c))?;
         let exists = |p: &Path| p.exists();
         struct Row {
@@ -2200,14 +2212,16 @@ impl Library {
         if cached(&out) {
             return Ok(out);
         }
-        let img = decode_base(src, fkind).map_err(unreadable)?;
-        let rgb = img
-            .resize(
-                THUMB_EDGE,
-                THUMB_EDGE,
-                image::imageops::FilterType::Triangle,
-            )
-            .into_rgb8();
+        let rgb = {
+            let _permit = crate::mem::acquire(crate::mem::Class::Background);
+            // another caller may have made it while this one waited for the permit
+            if cached(&out) {
+                return Ok(out);
+            }
+            decode_base(src, fkind, THUMB_EDGE)
+                .map_err(unreadable)?
+                .into_rgb8()
+        };
         std::fs::create_dir_all(&dir).map_err(|e| unreadable(e.to_string()))?;
         write_thumb(&rgb, &out).map_err(unreadable)?;
         account(&self.thumb_bytes, &dir, &out, cap);

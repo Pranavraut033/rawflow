@@ -221,6 +221,23 @@ const NO_SHOOTS: readonly string[] = [];
 
 const Ctx = createContext<AppState | null>(null);
 
+/** Drops learned hashes whose photo is no longer `Pending` in `items` and has no action queued (`busy`): the list then holds its key. */
+export function prunePending(hashes: Map<string, string>, items: Item[], busy: Map<string, number>): void {
+  const pending = new Set(items.flatMap((i) => ("Pending" in i.key ? [i.key.Pending] : [])));
+  for (const path of hashes.keys()) if (!pending.has(path) && !busy.has(path)) hashes.delete(path);
+}
+
+/** Queues `step` behind the earlier actions on `id`; the entry is removed once the last queued action settles. */
+export function enqueue<T>(tails: Map<string, Promise<T>>, id: string, first: T, step: () => Promise<T>): Promise<T> {
+  const queued = (tails.get(id) ?? Promise.resolve(first)).then(step);
+  tails.set(id, queued);
+  const settle = () => {
+    if (tails.get(id) === queued) tails.delete(id);
+  };
+  queued.then(settle, settle);
+  return queued;
+}
+
 export function useApp(): AppState {
   const s = useContext(Ctx);
   if (!s) throw new Error("useApp outside AppProvider");
@@ -313,6 +330,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       .then(([it, fo]) => {
         if (n !== seq.current) return; // a newer refresh is in flight
         pendingLeft.current = it.some((i) => "Pending" in i.key) || fo.some((f) => f.pending > 0);
+        prunePending(hashes.current, it, live.current);
         setRawItems(it);
         setSel((s) => {
           const keys = settleKeys(s.keys, it);
@@ -682,9 +700,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           }
         }
       };
-      const queued = (tails.current.get(id) ?? Promise.resolve(false)).then(step);
-      tails.current.set(id, queued);
-      return queued;
+      return enqueue(tails.current, id, false, step);
     },
     [ensureHashed, swapHashed],
   );
