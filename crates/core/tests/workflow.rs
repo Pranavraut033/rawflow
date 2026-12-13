@@ -231,6 +231,7 @@ fn full(k: u32) -> EditDoc {
                 nr: Some(Nr {
                     luma: Some(10.0 * f),
                     color: Some(5.0 * f),
+                    detail: Some(4.0 * f),
                 }),
             }),
             Op::Effects(Effects {

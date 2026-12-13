@@ -371,6 +371,8 @@ struct Decoded {
     wb_assist: Option<[f32; 3]>,
     wb_full: Option<[f32; 3]>,
     subject: OnceLock<Option<Vec<f32>>>,
+    /// `detail.nr` noise σ of the full decode, measured on the first render with NR on.
+    nr_sigma: OnceLock<[f32; 3]>,
     levels: Mutex<Vec<Level>>,
     /// Pixels in `levels`, set under its lock whenever it changes, so `bytes` (called under
     /// `held`) never waits for a render that holds `levels`.
@@ -655,15 +657,15 @@ fn plan(lin: &Linear, p: &Params, target: Target, cpu: bool) -> Plan {
             h: fh,
         }
     };
-    // Margin (S03 §3.3): clarity radius of the full image + 16, in full-resolution pixels, plus
-    // the largest lens shift.
+    // Margin (S03 §3.3): clarity radius of the full image + 13, in full-resolution pixels, plus the
+    // `nr` reach in rendered pixels, plus the largest lens shift.
     let r = if p.clarity != 0.0 {
         (lin.w.min(lin.h) / 150).max(2)
     } else {
         0
     };
     let shift = crate::lens::max_shift(knots, level.0, level.1).ceil() as usize;
-    let m = ((r + 16) as f32 * s).ceil() as usize + shift;
+    let m = ((r + 13) as f32 * s).ceil() as usize + render::nr_reach(s) + shift;
     let (gx, gy) = (need.x.saturating_sub(m), need.y.saturating_sub(m));
     let grow = Rect {
         x: gx,
@@ -1120,6 +1122,7 @@ impl Engine {
             wb_assist: render::wb_assist(&lin.px, AutoWb::Assist),
             wb_full: render::wb_assist(&lin.px, AutoWb::Full),
             subject: OnceLock::new(),
+            nr_sigma: OnceLock::new(),
             levels: Mutex::default(),
             level_px: AtomicU64::new(0),
             lin,
@@ -1477,6 +1480,13 @@ impl Engine {
         let dec = self.decoded(sess, p.wb_preset)?;
         let mut p = p.clone();
         p.wb_auto = auto_gains(&p, &dec);
+        if p.nr_luma > 0.0 || p.nr_color > 0.0 {
+            let lin = &dec.lin;
+            p.nr_sigma = Some(
+                *dec.nr_sigma
+                    .get_or_init(|| render::nr_sigma(&lin.px, lin.w, lin.h)),
+            );
+        }
         // Non-RAW: no auto exposure and no target (S02 §2.10), as export.
         let auto_ev = if dec.lin.raw {
             dec.auto_ev + p.exposure_target_ev

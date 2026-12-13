@@ -313,6 +313,7 @@ opt_struct!(Sharpen {
 opt_struct!(Nr {
     luma: f64,
     color: f64,
+    detail: f64,
 });
 opt_struct!(Effects {
     vignette: f64,
@@ -692,6 +693,7 @@ pub(crate) fn range(p: &str) -> (f64, f64) {
         | "detail.sharpen.masking"
         | "detail.nr.luma"
         | "detail.nr.color"
+        | "detail.nr.detail"
         | "effects.fade"
         | "effects.grain.amount" => (0.0, 100.0),
         "detail.sharpen.radius" => (0.5, 3.0),
@@ -818,6 +820,7 @@ impl EditDoc {
                     if let Some(r) = &d.nr {
                         n(&mut o, "detail.nr.luma", r.luma);
                         n(&mut o, "detail.nr.color", r.color);
+                        n(&mut o, "detail.nr.detail", r.detail);
                     }
                 }
                 Op::Effects(e) => {
@@ -925,7 +928,7 @@ impl EditDoc {
     }
 
     /// Canonical JSON (S01 §3.1): ops in fixed order, defaults omitted, explicit `auto_wb`,
-    /// `sharpen.radius`, `sharpen.masking` and `grain.size` kept. Equal edits give equal bytes.
+    /// `sharpen.radius`, `sharpen.masking`, `nr.detail` and `grain.size` kept. Equal edits give equal bytes.
     /// Callers validate first: a non-finite number has no JSON form (debug builds assert).
     pub fn to_canonical_json(&self) -> String {
         // Cannot fail: string keys only, and finite numbers for a validated document.
@@ -1044,6 +1047,7 @@ fn prune(v: &mut Value, path: &str) -> bool {
         // Absent means "S02's default" or "the preset's": an explicit value is information.
         "detail.sharpen.radius"
         | "detail.sharpen.masking"
+        | "detail.nr.detail"
         | "effects.grain.size"
         | "normalize.auto_wb" => false,
         "strength" => v.as_f64() == Some(1.0),
@@ -1313,6 +1317,7 @@ struct Flat {
     p: Params,
     sharpen_radius: Option<f32>,
     sharpen_masking: Option<f32>,
+    nr_detail: Option<f32>,
 }
 
 impl Flat {
@@ -1372,9 +1377,11 @@ impl Flat {
             p.grain_amount = f(g.amount);
             p.grain_size = f(g.size);
         }
+        let mut nr_detail = None;
         if let Some(n) = &d.nr {
             p.nr_luma = f(n.luma);
             p.nr_color = f(n.color);
+            nr_detail = n.detail.map(|x| x as f32);
         }
         let (mut sharpen_radius, mut sharpen_masking) = (None, None);
         if let Some(s) = &d.sharpen {
@@ -1386,6 +1393,7 @@ impl Flat {
             p,
             sharpen_radius,
             sharpen_masking,
+            nr_detail,
         }
     }
 }
@@ -1421,7 +1429,7 @@ pub fn resolve(preset: &crate::preset::Preset, doc: &EditDoc) -> Params {
 }
 
 /// `resolve` for a preset given as ops: every field is `preset × strength + photo` (v1 arithmetic)
-/// except the ones S01 §3.3 lists (hues, `grain.size`, `sharpen.radius`, `sharpen.masking`, `monochrome`,
+/// except the ones S01 §3.3 lists (hues, `grain.size`, `sharpen.radius`, `sharpen.masking`, `nr.detail`, `monochrome`,
 /// curves, and the photo-only fields).
 pub fn resolve_ops(
     preset_ops: &[Op],
@@ -1489,6 +1497,10 @@ pub fn resolve_ops(
             .or(pa.sharpen_radius)
             .unwrap_or(Params::default().sharpen_radius),
         sharpen_masking: pb.sharpen_masking.or(pa.sharpen_masking).unwrap_or(0.0),
+        nr_detail: pb
+            .nr_detail
+            .or(pa.nr_detail)
+            .unwrap_or(Params::default().nr_detail),
         wb_pick: basic
             .wb_pick
             .map_or([1.0, 1.0], |[r, b]| [r as f32, b as f32]),
@@ -1746,6 +1758,13 @@ pub fn panel() -> Panel {
                         false,
                         1.0,
                         zero,
+                    ),
+                    slider(
+                        "detail.nr.detail",
+                        "Noise reduction, detail",
+                        false,
+                        1.0,
+                        None,
                     ),
                     slider("detail.clarity", "Clarity", false, 1.0, zero),
                 ],

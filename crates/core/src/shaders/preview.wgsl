@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Preview passes (S03 §2.12): S02 stages 2–5 with the formulas, order and skip rules of
-// render.rs `develop_region`. fs_scene: stages 2–3 per pixel (nr, curve included). fs_blur_h /
+// render.rs `develop_region`. fs_nr_in, fs_nr_level: the `nr` wavelet levels (rgba32float,
+// LEVEL an override constant). fs_scene: stages 2–3 per pixel (the `nr` inverse, curve included). fs_blur_h /
 // fs_blur_v: the clarity box blur of luma. fs_display: stage 4 per pixel; fs_style, fs_sh_h,
 // fs_sh_v, fs_final: the same with sharpen between the vignette and the grain. fs_geo: stage 5,
 // one bilinear resample of the float frame through a map of source positions built from
@@ -19,8 +20,8 @@ struct U {
     grain: vec4<f32>,  // amount
     dims: vec4<i32>,   // rectangle w, h, clarity radius (0 = off), LUT size
     seed: vec4<u32>,   // seed low, seed high, has mask, probe mode
-    nrl: vec4<f32>,    // nr luma half: amount, sigma d, sigma r, on
-    nrc: vec4<f32>,    // nr colour half: amount, sigma d, sigma r, on
+    nrv: vec4<f32>,    // nr: variance added back to R, G, B; on
+    nrt: array<vec4<f32>, 5>, // nr per level: thresholds of Y, C1, C2; hole step
     ex: vec4<f32>,     // sharpen amount, masking threshold, half-width k, raw (desaturate)
     kern: array<vec4<f32>, 5>, // sharpen taps, 2k+1 of them
     cm: vec4<u32>,     // curve mask: bit set*4 + (luma, r, g, b)
@@ -33,6 +34,9 @@ struct U {
 @group(0) @binding(4) var cells_x: texture_2d<u32>;
 @group(0) @binding(5) var cells_y: texture_2d<u32>;
 @group(0) @binding(6) var curves: texture_2d<f32>;
+@group(0) @binding(7) var t2: texture_2d<f32>;
+
+override LEVEL: u32 = 0u;
 
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
     let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
@@ -171,43 +175,52 @@ fn src_px(p: vec2<i32>) -> vec3<f32> {
     return v;
 }
 
-// Bilateral window of render.rs `nr_denoise`: (Σw·Y, Σw·C1, Σw·C2, Σw), rows then columns.
-fn nr_window(p: vec2<i32>, hw: i32, sd: f32, sr: f32, key: f32) -> vec4<f32> {
-    var num = vec3<f32>(0.0);
-    var den = 0.0;
-    let two_sr2 = 2.0 * sr * sr;
-    let two_sd2 = 2.0 * sd * sd;
-    for (var dy = -hw; dy <= hw; dy++) {
-        for (var dx = -hw; dx <= hw; dx++) {
-            let v = src_px(p + vec2<i32>(dx, dy));
-            let yq = luma(v);
-            let d = sqrt(max(yq, 0.0)) - key;
-            let wt = exp(-f32(dx * dx + dy * dy) / two_sd2) * exp(-(d * d) / two_sr2);
-            num += wt * vec3<f32>(yq, v.r - yq, v.b - yq);
-            den += wt;
-        }
-    }
-    return vec4<f32>(num, den);
+// ---------- detail.nr: render.rs `nr_denoise` ----------
+
+const B3 = array<f32, 5>(1.0 / 16.0, 4.0 / 16.0, 6.0 / 16.0, 4.0 / 16.0, 1.0 / 16.0);
+
+// √ of the clamped, desaturated pixel in the opponent planes Y, C1, C2 (render.rs `nr_opp`).
+@fragment fn fs_nr_in(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let q = sqrt(max(src_px(vec2<i32>(pos.xy)), vec3<f32>(0.0)));
+    return vec4<f32>((q.r + q.g + q.b) / 3.0, (q.r - q.b) / 2.0, (2.0 * q.g - q.r - q.b) / 4.0, 0.0);
 }
 
-fn nr(p: vec2<i32>, v: vec3<f32>) -> vec3<f32> {
-    let y0 = luma(v);
-    let key = sqrt(max(y0, 0.0));
-    var y_new = y0;
-    var c1 = v.r - y0;
-    var c2 = v.b - y0;
-    if (u.nrl.w != 0.0) {
-        let w = nr_window(p, 2, u.nrl.y, u.nrl.z, key);
-        y_new = y0 + u.nrl.x * (w.x / w.w - y0);
+struct NrOut {
+    @location(0) c: vec4<f32>,
+    @location(1) acc: vec4<f32>,
+};
+
+fn soft(d: vec3<f32>, t: vec3<f32>) -> vec3<f32> {
+    return sign(d) * max(abs(d) - t, vec3<f32>(0.0));
+}
+
+// One à-trous level: t0 = the planes so far, t1 = the shrunk bands so far (unread at level 0).
+// Rows then columns, in the CPU's order.
+@fragment fn fs_nr_level(@builtin(position) pos: vec4<f32>) -> NrOut {
+    let p = vec2<i32>(pos.xy);
+    let lv = u.nrt[LEVEL];
+    let st = i32(lv.w);
+    var s = vec3<f32>(0.0);
+    for (var j = 0; j < 5; j++) {
+        var row = vec3<f32>(0.0);
+        for (var i = 0; i < 5; i++) {
+            row += B3[i] * ld(t0, p + vec2<i32>((i - 2) * st, (j - 2) * st)).rgb;
+        }
+        s += B3[j] * row;
     }
-    if (u.nrc.w != 0.0) {
-        let w = nr_window(p, 3, u.nrc.y, u.nrc.z, key);
-        c1 = c1 + u.nrc.x * (w.y / w.w - c1);
-        c2 = c2 + u.nrc.x * (w.z / w.w - c2);
-    }
-    let r = y_new + c1;
-    let b = y_new + c2;
-    return vec3<f32>(r, (y_new - 0.2126 * r - 0.0722 * b) / 0.7152, b);
+    let c = ld(t0, p).rgb;
+    var acc = vec3<f32>(0.0);
+    if (LEVEL != 0u) { acc = ld(t1, p).rgb; }
+    acc += soft(c - s, lv.xyz);
+    return NrOut(vec4<f32>(s, 0.0), vec4<f32>(acc, 0.0));
+}
+
+// The inverse: smooth planes (t0) plus shrunk bands (t2), back to RGB, squared, variance added.
+fn nr_back(p: vec2<i32>) -> vec3<f32> {
+    let o = ld(t0, p).rgb + textureLoad(t2, clamp(p, vec2<i32>(0, 0), vec2<i32>(u.dims.x - 1, u.dims.y - 1)), 0).rgb;
+    let q = vec3<f32>(o.x + o.y - 2.0 * o.z / 3.0, o.x + 4.0 * o.z / 3.0, o.x - o.y - 2.0 * o.z / 3.0);
+    let m = max(q, vec3<f32>(0.0));
+    return m * m + u.nrv.rgb;
 }
 
 // ---------- curve (S02 §3.7): 1024-entry tables, row set*4 + (luma, r, g, b) ----------
@@ -236,8 +249,8 @@ fn curve_set(which: i32, v0: vec3<f32>) -> vec3<f32> {
 
 @fragment fn fs_scene(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let p = vec2<i32>(pos.xy);
-    var v = src_px(p);
-    if (u.nrl.w != 0.0 || u.nrc.w != 0.0) { v = nr(p, v); }
+    var v: vec3<f32>;
+    if (u.nrv.w != 0.0) { v = nr_back(p); } else { v = src_px(p); }
     var lift = 0.0;
     if (u.seed.z != 0u) {
         lift = u.a.y * mask_sample((u.geo.x + f32(p.x)) / u.geo.z, (u.geo.y + f32(p.y)) / u.geo.w);

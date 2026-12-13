@@ -276,6 +276,18 @@
           }
         },
         {
+          "id": "detail.nr.detail",
+          "label": "Noise reduction, detail",
+          "front": false,
+          "kind": {
+            "kind": "slider",
+            "lo": 0.0,
+            "hi": 100.0,
+            "step": 1.0,
+            "default": null
+          }
+        },
+        {
           "id": "detail.clarity",
           "label": "Clarity",
           "front": false,

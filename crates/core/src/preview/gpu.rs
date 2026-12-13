@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! wgpu path of the preview (S03 §2.12): S02 stages 2–5 as fragment passes over the uploaded
-//! rectangle (`rgba16float`): scene (with `nr` and `curve`), the clarity blur when on, stage 4,
+//! rectangle (`rgba16float`): the `nr` wavelet levels when on (`rgba32float`), scene (with the
+//! `nr` inverse and `curve`), the clarity blur when on, stage 4,
 //! the sharpen passes when on, and the stage-5 resample when the geometry moves pixels; written
 //! as `rgba8unorm` and read back. A neutral op adds no pass (S02 §2.3). Device setup, formats and
 //! readback follow spike K1 (`spikes/src/bin/k1.rs`).
@@ -14,6 +15,8 @@ use std::sync::{Arc, Mutex};
 const WGSL: &str = include_str!("../shaders/preview.wgsl");
 const HALF: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const OUT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+/// `nr` planes and bands: f32, so the sums match the CPU's.
+const NRF: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
 /// Uploaded rectangles kept (the main view and the histogram or hover render).
 const SLOTS: usize = 2;
 /// Stage-5 maps kept: the main view, the histogram and the hover render.
@@ -41,8 +44,8 @@ pub(super) struct Uni {
     grain: [f32; 4],
     dims: [i32; 4],
     seed: [u32; 4],
-    nrl: [f32; 4],
-    nrc: [f32; 4],
+    nrv: [f32; 4],
+    nrt: [[f32; 4]; 5],
     ex: [f32; 4],
     kern: [[f32; 4]; 5],
     cm: [u32; 4],
@@ -59,7 +62,7 @@ pub(super) struct UniIn<'a> {
     pub clarity_r: usize,
     pub lut: Option<&'a Lut>,
     pub seed: u64,
-    /// `rendered_width / full_width` (S02 §2.6): scales the `nr` windows and the sharpen sigma.
+    /// `rendered_width / full_width` (S02 §2.6): sets the `nr` levels and the sharpen sigma.
     pub scale: f32,
     pub curves: Option<&'a CurveTex>,
     /// A RAW decode: highlight desaturation runs; a JPEG, PNG or TIFF skips it (S02 §2.10).
@@ -107,11 +110,14 @@ impl Uni {
         let p = i.p;
         let wb = crate::render::wb_multipliers(p);
         let sig = crate::render::Sigmoid::new(p.contrast, p.skew);
-        // `detail.nr` halves from the CPU's own `nr_halves` (skipped ones are `None`).
-        let nr_half = |h: Option<crate::render::NrHalf>| {
-            h.map_or([0.0; 4], |h| [h.amount, h.sigma_d, h.sigma_r, 1.0])
-        };
-        let [nl, nc] = crate::render::nr_halves(p.nr_luma, p.nr_color, i.scale).map(nr_half);
+        // `detail.nr` from the CPU's own plan; the preview always sets the photo's σ.
+        let (mut nrv, mut nrt) = ([0f32; 4], [[0f32; 4]; 5]);
+        if let Some(n) = crate::render::nr_plan(p, p.nr_sigma.unwrap_or([0.0; 3]), i.scale) {
+            nrv = [n.var[0], n.var[1], n.var[2], n.levels.len() as f32];
+            for (d, l) in nrt.iter_mut().zip(&n.levels) {
+                *d = [l.t[0], l.t[1], l.t[2], l.step as f32];
+            }
+        }
         // `detail.sharpen` (render.rs `sharpen_plan`).
         let mut ex = [0f32; 4];
         let mut kern = [[0f32; 4]; 5];
@@ -180,8 +186,8 @@ impl Uni {
                 u32::from(i.subject_ev.is_some()),
                 0,
             ],
-            nrl: nl,
-            nrc: nc,
+            nrv,
+            nrt,
             ex: [ex[0], ex[1], ex[2], if i.raw { 1.0 } else { 0.0 }],
             kern,
             cm: [i.curves.map_or(0, |c| c.mask), 0, 0, 0],
@@ -207,6 +213,8 @@ struct Slot {
     a: wgpu::TextureView,
     b: wgpu::TextureView,
     c: wgpu::TextureView,
+    /// `nr` ping-pong planes and bands (`rgba32float`), made on the first render with `nr` on.
+    nr: Option<[wgpu::TextureView; 4]>,
     out: Option<Out>,
 }
 
@@ -219,6 +227,9 @@ pub(super) struct Gpu {
     queue: wgpu::Queue,
     bgl: wgpu::BindGroupLayout,
     scene: wgpu::RenderPipeline,
+    nr_in: wgpu::RenderPipeline,
+    /// One per `nr` level (`LEVEL` override), writing planes and bands.
+    nr_lv: Vec<wgpu::RenderPipeline>,
     blur_h: wgpu::RenderPipeline,
     blur_v: wgpu::RenderPipeline,
     /// Stage 4 whole, to `rgba8unorm` (no geometry pass) or to float (geometry pass).
@@ -334,6 +345,7 @@ impl Gpu {
                 entry(4, tex(wgpu::TextureSampleType::Uint, d2)),
                 entry(5, tex(wgpu::TextureSampleType::Uint, d2)),
                 entry(6, tex(float, d2)),
+                entry(7, tex(float, d2)),
             ],
         });
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -368,6 +380,36 @@ impl Gpu {
                 cache: None,
             })
         };
+        let nr_in = pipe("fs_nr_in", NRF);
+        let nr_lv: Vec<wgpu::RenderPipeline> = (0..crate::render::NR_LEVELS)
+            .map(|l| {
+                let constants = [("LEVEL", l as f64)];
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: None,
+                    layout: Some(&pl),
+                    vertex: wgpu::VertexState {
+                        module: &module,
+                        entry_point: Some("vs"),
+                        compilation_options: Default::default(),
+                        buffers: &[],
+                    },
+                    primitive: Default::default(),
+                    depth_stencil: None,
+                    multisample: Default::default(),
+                    fragment: Some(wgpu::FragmentState {
+                        module: &module,
+                        entry_point: Some("fs_nr_level"),
+                        compilation_options: wgpu::PipelineCompilationOptions {
+                            constants: &constants,
+                            ..Default::default()
+                        },
+                        targets: &[Some(NRF.into()), Some(NRF.into())],
+                    }),
+                    multiview_mask: None,
+                    cache: None,
+                })
+            })
+            .collect();
         let (scene, blur_h, blur_v) = (
             pipe("fs_scene", HALF),
             pipe("fs_blur_h", HALF),
@@ -421,6 +463,8 @@ impl Gpu {
             queue,
             bgl,
             scene,
+            nr_in,
+            nr_lv,
             blur_h,
             blur_v,
             display_o,
@@ -474,8 +518,10 @@ impl Gpu {
                 let out = s.out.as_ref().map_or(0, |o| {
                     px(o.w, o.h) * 4 + u64::from(bpr(o.w, 4)) * u64::from(o.h)
                 });
-                // `src`, `a`, `b` and `c`: `rgba16float`, 8 bytes a texel each
-                px(s.w, s.h) * 32 + out
+                // `src`, `a`, `b` and `c`: `rgba16float`, 8 bytes a texel each; `nr`: four
+                // `rgba32float`, 16 bytes a texel each
+                let nr = if s.nr.is_some() { px(s.w, s.h) * 64 } else { 0 };
+                px(s.w, s.h) * 32 + nr + out
             })
             .sum();
         let maps: u64 = self.maps.iter().map(|m| px(m.1, m.2) * 8).sum();
@@ -528,6 +574,7 @@ impl Gpu {
             a: view(target(HALF, rt)),
             b: view(target(HALF, rt)),
             c: view(target(HALF, rt)),
+            nr: None,
             out: None,
         };
         if self.slots.len() >= SLOTS {
@@ -649,9 +696,33 @@ impl Gpu {
         };
         let slot_dims = self.slots.get(i).map(|s| (s.w, s.h)).ok_or(GpuLost)?;
         let (ow, oh) = map_v.map_or(slot_dims, |m| m.0);
+        let nr_on = u.nrv[3] > 0.0;
         if let Some(s) = self.slots.get_mut(i) {
             if s.out.as_ref().is_none_or(|o| (o.w, o.h) != (ow, oh)) {
                 s.out = Some(make_target(&self.device, (ow, oh), OUT, 4));
+            }
+            if nr_on && s.nr.is_none() {
+                let rt =
+                    wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT;
+                s.nr = Some(std::array::from_fn(|_| {
+                    self.device
+                        .create_texture(&wgpu::TextureDescriptor {
+                            label: None,
+                            size: wgpu::Extent3d {
+                                width: s.w,
+                                height: s.h,
+                                depth_or_array_layers: 1,
+                            },
+                            mip_level_count: 1,
+                            sample_count: 1,
+                            dimension: wgpu::TextureDimension::D2,
+                            format: NRF,
+                            usage: rt,
+                            view_formats: &[],
+                            texture_binding_view_dimension: None,
+                        })
+                        .create_view(&Default::default())
+                }));
             }
         }
         let s = self.slots.get(i).ok_or(GpuLost)?;
@@ -676,7 +747,7 @@ impl Gpu {
             None => (None, None),
         };
         q.write_buffer(&self.ubuf, 0, bytemuck::bytes_of(u));
-        let group = |t0: &wgpu::TextureView, t1: &wgpu::TextureView| {
+        let group3 = |t0: &wgpu::TextureView, t1: &wgpu::TextureView, t2: &wgpu::TextureView| {
             let tv = wgpu::BindingResource::TextureView;
             d.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: None,
@@ -710,12 +781,30 @@ impl Gpu {
                         binding: 6,
                         resource: tv(curves_v.unwrap_or(&self.dummy_f)),
                     },
+                    wgpu::BindGroupEntry {
+                        binding: 7,
+                        resource: tv(t2),
+                    },
                 ],
             })
         };
+        let group = |t0: &wgpu::TextureView, t1: &wgpu::TextureView| group3(t0, t1, &self.dummy_f);
         let dummy = &self.dummy_f;
         let (clarity, sharpen) = (u.dims[2] > 0, u.ex[0] > 0.0);
-        let mut passes = vec![(&self.scene, group(&s.src, mask_v.unwrap_or(dummy)), &s.a)];
+        // `nr`: planes into n0, then each level reads (planes, bands) from one pair and writes the
+        // other; the scene pass reads the last pair.
+        let mut nr_passes = Vec::new();
+        let mut scene_group = group(&s.src, mask_v.unwrap_or(dummy));
+        if let (true, Some([n0, n1, a0, a1])) = (nr_on, s.nr.as_ref()) {
+            nr_passes.push((&self.nr_in, group(&s.src, dummy), [n0, n0]));
+            let (mut cur, mut nxt) = ((n0, a0), (n1, a1));
+            for pipe in self.nr_lv.iter().take(u.nrv[3] as usize) {
+                nr_passes.push((pipe, group(cur.0, cur.1), [nxt.0, nxt.1]));
+                std::mem::swap(&mut cur, &mut nxt);
+            }
+            scene_group = group3(cur.0, mask_v.unwrap_or(dummy), cur.1);
+        }
+        let mut passes = vec![(&self.scene, scene_group, &s.a)];
         if clarity {
             passes.push((&self.blur_h, group(&s.a, dummy), &s.b));
             passes.push((&self.blur_v, group(&s.b, dummy), &s.c));
@@ -745,6 +834,33 @@ impl Gpu {
         }
 
         let mut enc = d.create_command_encoder(&Default::default());
+        for (i, (pipe, group, [t, a])) in nr_passes.iter().enumerate() {
+            let att = |view| {
+                Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })
+            };
+            // The first pass (`fs_nr_in`) has one target; each level writes planes and bands.
+            let both = [att(*t), att(*a)];
+            let one = [att(*t)];
+            let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: None,
+                color_attachments: if i == 0 { &one } else { &both },
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            rp.set_pipeline(pipe);
+            rp.set_bind_group(0, group, &[]);
+            rp.draw(0..3, 0..1);
+        }
         for (pipe, group, target) in &passes {
             let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
@@ -766,7 +882,7 @@ impl Gpu {
             rp.set_bind_group(0, group, &[]);
             rp.draw(0..3, 0..1);
         }
-        let n_passes = passes.len();
+        let n_passes = passes.len() + nr_passes.len();
         let rows = read_back(d, q, &self.failed, enc, out, 4);
         self.last_passes = n_passes;
         rows
@@ -827,6 +943,7 @@ impl Gpu {
                 entry(4, tv(&input)),
                 entry(5, tv(&self.dummy_u)),
                 entry(6, tv(&self.dummy_f)),
+                entry(7, tv(&self.dummy_f)),
             ],
         });
         let mut enc = d.create_command_encoder(&Default::default());

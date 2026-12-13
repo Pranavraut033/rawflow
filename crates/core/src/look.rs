@@ -488,9 +488,13 @@ pub struct Params {
     pub wb_auto: Option<[f32; 3]>,
     /// EV added inside the person mask (0 = off).
     pub subject_lift: f32,
-    /// `detail.nr` luma and colour amounts (S02 §3.4); read clamped to 0..100.
+    /// `detail.nr` luma and colour amounts and the luma detail kept (S02 §3.4); read clamped to 0..100.
     pub nr_luma: f32,
     pub nr_color: f32,
+    pub nr_detail: f32,
+    /// Noise σ of the photo's Y, C1, C2 planes (`render::nr_sigma` on the full decode; None =
+    /// measure on the pixels given). Set by `render` and the preview, like `wb_auto`.
+    pub nr_sigma: Option<[f32; 3]>,
     /// `detail.sharpen` (S02 §3.8): amount and masking read clamped to 0..100; radius 1.0 when unset.
     pub sharpen_amount: f32,
     pub sharpen_radius: f32,
@@ -537,6 +541,8 @@ impl Default for Params {
             subject_lift: 0.0,
             nr_luma: 0.0,
             nr_color: 0.0,
+            nr_detail: 50.0,
+            nr_sigma: None,
             sharpen_amount: 0.0,
             sharpen_radius: 1.0,
             sharpen_masking: 0.0,

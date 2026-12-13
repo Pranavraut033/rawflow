@@ -425,14 +425,29 @@ fn s02_a32_sharpen_taps() {
 }
 
 #[test]
-fn s02_a45_nr_taps_at_scale() {
-    let [l, c] = render::nr_kernels(100.0, 100.0, 0.5);
-    assert_eq!(l, Some((25, 0.75)));
-    assert_eq!(c, Some((49, 1.25)));
-    assert_eq!(render::nr_kernels(0.0, 0.0, 1.0), [None, None]);
-    // σd below 0.3 skips the half: 1.5·0.19 = 0.285, 2.5·0.19 = 0.475.
-    let [l, c] = render::nr_kernels(100.0, 100.0, 0.19);
-    assert!(l.is_none() && c.is_some());
+fn s02_a45_nr_levels_at_scale() {
+    let p = rawflow_core::look::Params {
+        nr_luma: 100.0,
+        nr_color: 100.0,
+        ..Default::default()
+    };
+    let steps = |s: f32| -> Vec<usize> {
+        render::nr_levels(&p, [0.01; 3], s)
+            .iter()
+            .map(|l| l.step)
+            .collect()
+    };
+    assert_eq!(steps(1.0), [1, 2, 4, 8, 16]);
+    // round(log2(1/s)) finest levels dropped.
+    assert_eq!(steps(0.5), [1, 2, 4, 8]);
+    assert_eq!(steps(0.27), [1, 2, 4]);
+    assert!(steps(0.02).is_empty());
+    let off = rawflow_core::look::Params::default();
+    assert!(render::nr_levels(&off, [0.01; 3], 1.0).is_empty());
+    // At 0.5 the level that ran second at full size runs first, with its strengths and σ·0.5.
+    let full = render::nr_levels(&p, [0.01; 3], 1.0);
+    let half = render::nr_levels(&p, [0.01; 3], 0.5);
+    assert!(half[0].t[1] > 0.0 && half[0].t[1] < full[0].t[1]);
 }
 
 /// S02-A20: needs a photo with a person and the subject model; skipped otherwise. The model runs
@@ -952,11 +967,11 @@ fn s02_a54_render_is_frame_resize_quantize_encode() {
 
 // ---------- S02-A4 ----------
 
-/// S02-A4: `PIPELINE_VERSION` is 4 (float stage 5, table maths on by default) and the S01 fixtures hash
-/// as recorded under it.
+/// S02-A4: `PIPELINE_VERSION` is 5 (wavelet `nr`; 4: float stage 5, table maths on by default) and
+/// the S01 fixtures hash as recorded under it.
 #[test]
-fn s02_a4_edit_hash_v4() {
-    assert_eq!(rawflow_core::index::PIPELINE_VERSION, 4);
+fn s02_a4_edit_hash_v5() {
+    assert_eq!(rawflow_core::index::PIPELINE_VERSION, 5);
     let lib = rawflow_core::library::Library::open_in(
         &common::tmp_dir("a4-lib"),
         &common::tmp_dir("a4-cache"),
@@ -974,17 +989,17 @@ fn s02_a4_edit_hash_v4() {
         })
         .collect();
     let want: Vec<Option<String>> = [
-        "62bba1a8b76715df58505eefb118dcc4c6918789f6de047abd7f64f57ca1cc9d",
-        "40fc1481654fdb323c736a46b87a3d53b60714f6f7f1105347f487f160b7c518",
-        "e81004837afea8e8da072f74e8024c869edd34248f1ef749f62662591ca2ac12",
+        "ef8045292f66f388d83bcfb3dbdfa8906e06137f809b054ecf5d9949a39d6cdc",
+        "60b0160acd57743456e403179e563f51c3844aefc9e31d1c96dbb82135039225",
+        "55a2b671601f7d7bba329119fc8d8181ae00eccfa5e5df72f0b12341e88f6a28",
     ]
     .iter()
     .map(|h| Some((*h).to_string()))
     .collect();
     // These literals are re-recorded only when the canonical JSON or `PIPELINE_VERSION` changes.
     assert_eq!(got, want, "{files:?}");
-    // The version is part of the hash: the same document hashed with version 3 (formula of
-    // edit_model.rs, a document with no preset) differs from the version 4 value.
+    // The version is part of the hash: the same document hashed with version 4 (formula of
+    // edit_model.rs, a document with no preset) differs from the version 5 value.
     let bare = EditDoc::default();
     let hash_with = |version: u32| {
         let mut b = blake3::Hasher::new();
@@ -994,6 +1009,6 @@ fn s02_a4_edit_hash_v4() {
         b.update(&version.to_le_bytes());
         Some(b.finalize().to_hex().to_string())
     };
-    assert_eq!(lib.edit_hash_of(&bare), hash_with(4));
-    assert_ne!(hash_with(3), hash_with(4));
+    assert_eq!(lib.edit_hash_of(&bare), hash_with(5));
+    assert_ne!(hash_with(4), hash_with(5));
 }

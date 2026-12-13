@@ -756,7 +756,9 @@ pub(crate) fn develop_into(
         Sigmoid::new(p.contrast, p.skew)
     };
     let curves = CurveOps::new(&p.curves_preset, &p.curves_photo);
-    let nr = nr_halves(p.nr_luma, p.nr_color, scale);
+    let nr = nr_plan(p, p.nr_sigma.unwrap_or([0.0; 3]), scale)
+        .map(|_| p.nr_sigma.unwrap_or_else(|| nr_sigma(px, w, h)))
+        .and_then(|sigma| nr_plan(p, sigma, scale));
     let hsl_on = p.hsl.iter().any(|a| a.iter().any(|&v| v != 0.0));
     let clamp_desat = |c: [f32; 3]| highlight_desat(c.map(|x| x.max(0.0)), raw);
 
@@ -802,13 +804,13 @@ pub(crate) fn develop_into(
             None => e,
         }
     };
-    let nr_on = nr.iter().any(Option::is_some);
+    let nr_on = nr.is_some();
     // With `nr` the prepass below already clamped and desaturated.
     let pre = |c: [f32; 3]| if nr_on { c } else { clamp_desat(c) };
     let t = timing::start();
-    if nr_on {
+    if let Some(plan) = &nr {
         px.par_iter_mut().for_each(|c| *c = clamp_desat(*c));
-        nr_denoise(px, w, h, &nr);
+        nr_denoise(px, w, h, plan);
     }
     if timing::on() {
         px.par_iter_mut()
@@ -1649,119 +1651,254 @@ pub fn apply_curves(
 }
 
 // ---------- detail.nr (S02 §3.4) ----------
+// À-trous B3-spline wavelet shrinkage (Starck & Murtagh, "Astronomical Image and Data Analysis",
+// textbook maths; rawflow's own code) on √RGB in opponent planes, with an unbiased inverse.
 
-/// One half of `nr`: window `(2·half+1)²`, spatial sigma, range sigma and amount 0..1.
-#[derive(Clone, Copy)]
-pub(crate) struct NrHalf {
-    pub(crate) half: usize,
-    pub(crate) sigma_d: f32,
-    pub(crate) sigma_r: f32,
-    pub(crate) amount: f32,
+/// B3-spline taps of one à-trous step.
+const B3: [f32; 5] = [1.0 / 16.0, 4.0 / 16.0, 6.0 / 16.0, 4.0 / 16.0, 1.0 / 16.0];
+/// Noise σ of each à-trous detail band for unit white noise (B3 spline; Starck & Murtagh).
+const BAND: [f32; 5] = [0.890, 0.201, 0.086, 0.042, 0.021];
+/// Luma strength per full-resolution level; level 0 is `1 − detail/100`.
+const LUMA_W: [f32; 4] = [1.0, 0.8, 0.6, 0.4];
+/// Levels of the full-resolution transform.
+pub const NR_LEVELS: usize = 5;
+
+/// One à-trous level: the hole `step` (in rendered pixels) and the soft threshold of Y, C1, C2.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NrLevel {
+    pub step: usize,
+    pub t: [f32; 3],
 }
 
-/// The luma half (5×5) and the colour half (7×7), `None` when skipped (amount 0 or `σd < 0.3`).
-pub(crate) fn nr_halves(nr_luma: f32, nr_color: f32, scale: f32) -> [Option<NrHalf>; 2] {
-    let (luma, color) = (nr_luma.clamp(0.0, 100.0), nr_color.clamp(0.0, 100.0));
-    let make = |amount: f32, half: usize, sigma_d: f32, sigma_r: f32| {
-        (amount > 0.0 && sigma_d >= 0.3).then_some(NrHalf {
-            half,
-            sigma_d,
-            sigma_r,
-            amount: amount / 100.0,
-        })
-    };
+/// What `detail.nr` runs at one scale: its levels and the variance the inverse adds back per channel.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NrPlan {
+    pub levels: Vec<NrLevel>,
+    pub var: [f32; 3],
+}
+
+/// √ of a clamped pixel in opponent planes `Y = (r+g+b)/3`, `C1 = (r−b)/2`, `C2 = (2g−r−b)/4`.
+fn nr_opp(v: [f32; 3]) -> [f32; 3] {
+    let [r, g, b] = v.map(|c| c.max(0.0).sqrt());
+    [(r + g + b) / 3.0, (r - b) / 2.0, (2.0 * g - r - b) / 4.0]
+}
+
+/// The opponent planes back to √RGB.
+fn nr_rgb([y, a, b]: [f32; 3]) -> [f32; 3] {
     [
-        make(luma, 2, 1.5 * scale, 0.02 + 0.10 * luma / 100.0),
-        make(color, 3, 2.5 * scale, 0.10),
+        y + a - 2.0 * b / 3.0,
+        y + 4.0 * b / 3.0,
+        y - a - 2.0 * b / 3.0,
     ]
 }
 
-/// `(taps, σd)` of the two halves of `nr` at `scale`; `None` for a skipped half.
-#[doc(hidden)]
-pub fn nr_kernels(nr_luma: f32, nr_color: f32, scale: f32) -> [Option<(usize, f32)>; 2] {
-    nr_halves(nr_luma, nr_color, scale).map(|h| h.map(|h| ((2 * h.half + 1).pow(2), h.sigma_d)))
+/// Noise σ of the Y, C1, C2 planes of a whole decode (S02 §3.4): the median of |finest à-trous band|
+/// / 0.6745 / `BAND[0]`, over every 4th pixel of every 4th row (coordinates clamped). Measured
+/// once per photo on the full decode, like auto EV, so every rectangle and scale shares it.
+pub fn nr_sigma(px: &[[f32; 3]], w: usize, h: usize) -> [f32; 3] {
+    if w == 0 || h == 0 {
+        return [0.0; 3];
+    }
+    let at = |x: i64, y: i64| -> [f32; 3] {
+        let (x, y) = (x.clamp(0, w as i64 - 1), y.clamp(0, h as i64 - 1));
+        nr_opp(
+            px.get(y as usize * w + x as usize)
+                .copied()
+                .unwrap_or_default(),
+        )
+    };
+    let d: Vec<[f32; 3]> = (0..h.div_ceil(4))
+        .into_par_iter()
+        .flat_map_iter(|yy| {
+            let y = (yy * 4) as i64;
+            (0..w.div_ceil(4)).map(move |xx| {
+                let x = (xx * 4) as i64;
+                let mut s = [0f32; 3];
+                for (j, kj) in B3.iter().enumerate() {
+                    let mut row = [0f32; 3];
+                    for (i, ki) in B3.iter().enumerate() {
+                        let v = at(x + i as i64 - 2, y + j as i64 - 2);
+                        for (r, c) in row.iter_mut().zip(v) {
+                            *r += ki * c;
+                        }
+                    }
+                    for (a, r) in s.iter_mut().zip(row) {
+                        *a += kj * r;
+                    }
+                }
+                let c = at(x, y);
+                let mut e = [0f32; 3];
+                for ((e, c), s) in e.iter_mut().zip(c).zip(s) {
+                    *e = (c - s).abs();
+                }
+                e
+            })
+        })
+        .collect();
+    [0, 1, 2].map(|k| {
+        let mut v: Vec<f32> = d.iter().filter_map(|e| e.get(k).copied()).collect();
+        let n = v.len() / 2;
+        let m = v.select_nth_unstable_by(n, f32::total_cmp).1;
+        *m / 0.6745 / BAND[0]
+    })
 }
 
-/// `detail.nr` alone, in place, on clamped scene-linear pixels (S02 §3.4).
+/// `E[min(|X|, τ)²]` for a standard normal `X`: the share of a noise band's variance a soft
+/// threshold at `τσ` removes.
+fn removed_share(tau: f32) -> f32 {
+    if tau <= 0.0 {
+        return 0.0;
+    }
+    let t = f64::from(tau);
+    // erf by Abramowitz & Stegun 7.1.26 (|error| < 1.5e-7).
+    let z = t / std::f64::consts::SQRT_2;
+    let k = 1.0 / (1.0 + 0.327_591_1 * z);
+    let poly = k
+        * (0.254_829_592
+            + k * (-0.284_496_736
+                + k * (1.421_413_741 + k * (-1.453_152_027 + k * 1.061_405_429))));
+    let cdf = 0.5 * (2.0 - poly * (-z * z).exp());
+    let pdf = (-t * t / 2.0).exp() / (2.0 * std::f64::consts::PI).sqrt();
+    ((2.0 * cdf - 1.0) - 2.0 * t * pdf + 2.0 * t * t * (1.0 - cdf)) as f32
+}
+
+/// The plan of `detail.nr` at `scale` (S02 §3.4); `None` when both amounts are 0 or no level is
+/// left. Below `scale = 1` the `n = round(log2(1/scale))` finest full-resolution levels are
+/// dropped (a box downscale already averaged that noise away), the rest keep their strengths and
+/// the noise σ scales by `scale`.
+pub fn nr_plan(p: &Params, sigma: [f32; 3], scale: f32) -> Option<NrPlan> {
+    let luma = p.nr_luma.clamp(0.0, 100.0) / 100.0 * 3.0;
+    let color = p.nr_color.clamp(0.0, 100.0) / 100.0 * 4.0;
+    if luma <= 0.0 && color <= 0.0 {
+        return None;
+    }
+    let s = scale.clamp(1e-6, 1.0);
+    let skip = NR_LEVELS - nr_level_count(scale);
+    let detail = p.nr_detail.clamp(0.0, 100.0) / 100.0;
+    let mut var = [0f32; 3];
+    let levels: Vec<NrLevel> = (0..NR_LEVELS - skip)
+        .map(|j| {
+            let f = j + skip;
+            let wl = if f == 0 {
+                1.0 - detail
+            } else {
+                LUMA_W.get(f - 1).copied().unwrap_or(0.0)
+            };
+            let k = [luma * wl, color, color];
+            let band = BAND.get(j).copied().unwrap_or(0.0);
+            let mut t = [0f32; 3];
+            for c in 0..3 {
+                let sb = sigma.get(c).copied().unwrap_or(0.0) * s * band;
+                let kc = k.get(c).copied().unwrap_or(0.0);
+                if let (Some(tc), Some(vc)) = (t.get_mut(c), var.get_mut(c)) {
+                    *tc = kc * sb;
+                    *vc += sb * sb * removed_share(kc);
+                }
+            }
+            NrLevel { step: 1 << j, t }
+        })
+        .collect();
+    if levels.is_empty() {
+        return None;
+    }
+    // Opponent variances to √RGB channels (planes taken as independent).
+    let [vy, v1, v2] = var;
+    let rb = vy + v1 + 4.0 / 9.0 * v2;
+    Some(NrPlan {
+        levels,
+        var: [rb, vy + 16.0 / 9.0 * v2, rb],
+    })
+}
+
+/// Levels `detail.nr` runs at `scale`.
+fn nr_level_count(scale: f32) -> usize {
+    let s = scale.clamp(1e-6, 1.0);
+    NR_LEVELS - ((1.0 / s).log2().round().max(0.0) as usize).min(NR_LEVELS)
+}
+
+/// How far `detail.nr` reads from a pixel at `scale`, in rendered pixels: `2·(2^levels − 1)`
+/// (62 at `scale = 1`). The preview margin (S03 §3.3) includes it.
+pub fn nr_reach(scale: f32) -> usize {
+    2 * ((1usize << nr_level_count(scale)) - 1)
+}
+
+/// The steps and thresholds of `detail.nr` for `p` at `scale` with noise `sigma` (tests and the GPU).
 #[doc(hidden)]
-pub fn denoise(px: &mut [[f32; 3]], w: usize, h: usize, nr_luma: f32, nr_color: f32, scale: f32) {
-    let halves = nr_halves(nr_luma, nr_color, scale);
-    if halves.iter().any(Option::is_some) {
-        nr_denoise(px, w, h, &halves);
+pub fn nr_levels(p: &Params, sigma: [f32; 3], scale: f32) -> Vec<NrLevel> {
+    nr_plan(p, sigma, scale).map_or_else(Vec::new, |n| n.levels)
+}
+
+/// `detail.nr` alone, in place, on clamped scene-linear pixels (S02 §3.4); the noise σ is
+/// `p.nr_sigma`, or measured on `px` when unset.
+#[doc(hidden)]
+pub fn denoise(px: &mut [[f32; 3]], w: usize, h: usize, p: &Params, scale: f32) {
+    let sigma = p.nr_sigma.unwrap_or_else(|| nr_sigma(px, w, h));
+    if let Some(plan) = nr_plan(p, sigma, scale) {
+        nr_denoise(px, w, h, &plan);
     }
 }
 
-/// Bilateral noise reduction on clamped, desaturated scene-linear pixels (S02 §3.4). Each output
-/// pixel sums its window in a fixed order (rows, then columns), so thread count does not matter.
-fn nr_denoise(px: &mut [[f32; 3]], w: usize, h: usize, halves: &[Option<NrHalf>; 2]) {
-    let [luma_half, color_half] = *halves;
-    let ys: Vec<f32> = px.par_iter().map(luma).collect();
-    let spatial = |nh: &NrHalf| -> Vec<f32> {
-        let k = nh.half as i64;
-        (-k..=k)
-            .flat_map(|dy| {
-                (-k..=k).map(move |dx| {
-                    (-((dx * dx + dy * dy) as f32) / (2.0 * nh.sigma_d * nh.sigma_d)).exp()
-                })
-            })
-            .collect()
-    };
-    let (sp_l, sp_c) = (
-        luma_half.as_ref().map(spatial),
-        color_half.as_ref().map(spatial),
-    );
-    let src: &[[f32; 3]] = px;
-    let out: Vec<[f32; 3]> = (0..w * h)
-        .into_par_iter()
-        .map(|i| {
-            let (x, y) = ((i % w) as i64, (i / w) as i64);
-            let p = src.get(i).copied().unwrap_or_default();
-            let y0 = ys.get(i).copied().unwrap_or_default();
-            let key = y0.max(0.0).sqrt();
-            // Σ w·X over the window for the values `val(q)` gives (up to three), and Σ w.
-            let window = |nh: &NrHalf, sp: &[f32], val: &dyn Fn(usize) -> [f32; 2]| -> [f32; 2] {
-                let k = nh.half as i64;
-                let two_sr2 = 2.0 * nh.sigma_r * nh.sigma_r;
-                let (mut num, mut den) = ([0f32; 2], 0f32);
-                let mut taps = sp.iter();
-                for dy in -k..=k {
-                    let yy = (y + dy).clamp(0, h as i64 - 1) as usize;
-                    for dx in -k..=k {
-                        let xx = (x + dx).clamp(0, w as i64 - 1) as usize;
-                        let q = yy * w + xx;
-                        let sq = ys.get(q).copied().unwrap_or_default().max(0.0).sqrt();
-                        let d = sq - key;
-                        let wt = taps.next().copied().unwrap_or(0.0) * (-(d * d) / two_sr2).exp();
-                        for (n, v) in num.iter_mut().zip(val(q)) {
-                            *n += wt * v;
+fn soft(d: f32, t: f32) -> f32 {
+    d.signum() * (d.abs() - t).max(0.0)
+}
+
+/// Wavelet shrinkage on clamped, desaturated scene-linear pixels (S02 §3.4), in place. Each level
+/// sums rows then columns in a fixed order (the GPU's order), so thread count does not matter.
+fn nr_denoise(px: &mut [[f32; 3]], w: usize, h: usize, plan: &NrPlan) {
+    if w == 0 || h == 0 {
+        return;
+    }
+    let mut c: Vec<[f32; 3]> = px.par_iter().map(|v| nr_opp(*v)).collect();
+    // `px` holds the sum of the shrunk bands from here on.
+    px.par_iter_mut().for_each(|v| *v = [0.0; 3]);
+    let mut tmp = vec![[0f32; 3]; w * h];
+    for lv in &plan.levels {
+        let st = lv.step as i64;
+        tmp.par_chunks_mut(w)
+            .zip(c.par_chunks(w))
+            .for_each(|(out, row)| {
+                for (x, o) in out.iter_mut().enumerate() {
+                    let mut a = [0f32; 3];
+                    for (i, k) in B3.iter().enumerate() {
+                        let xx = (x as i64 + (i as i64 - 2) * st).clamp(0, w as i64 - 1) as usize;
+                        let v = row.get(xx).copied().unwrap_or_default();
+                        for (a, v) in a.iter_mut().zip(v) {
+                            *a += k * v;
                         }
-                        den += wt;
+                    }
+                    *o = a;
+                }
+            });
+        // Columns, written in place: a pixel's new smooth value reads `tmp` around it and only its
+        // own old `c`.
+        let tmp = &tmp;
+        c.par_chunks_mut(w)
+            .zip(px.par_chunks_mut(w))
+            .enumerate()
+            .for_each(|(y, (crow, arow))| {
+                for (x, (cv, av)) in crow.iter_mut().zip(arow.iter_mut()).enumerate() {
+                    let mut s = [0f32; 3];
+                    for (j, k) in B3.iter().enumerate() {
+                        let yy = (y as i64 + (j as i64 - 2) * st).clamp(0, h as i64 - 1) as usize;
+                        let v = tmp.get(yy * w + x).copied().unwrap_or_default();
+                        for (s, v) in s.iter_mut().zip(v) {
+                            *s += k * v;
+                        }
+                    }
+                    for ((cc, ss), (aa, t)) in cv.iter_mut().zip(s).zip(av.iter_mut().zip(lv.t)) {
+                        *aa += soft(*cc - ss, t);
+                        *cc = ss;
                     }
                 }
-                num.map(|n| n / den)
-            };
-            let c1 = p[0] - y0;
-            let c2 = p[2] - y0;
-            let mut y_new = y0;
-            if let (Some(nh), Some(sp)) = (&luma_half, &sp_l) {
-                let [bil, _] = window(nh, sp, &|q| [ys.get(q).copied().unwrap_or_default(), 0.0]);
-                y_new = y0 + nh.amount * (bil - y0);
-            }
-            let (mut c1_new, mut c2_new) = (c1, c2);
-            if let (Some(nh), Some(sp)) = (&color_half, &sp_c) {
-                let [b1, b2] = window(nh, sp, &|q| {
-                    let v = src.get(q).copied().unwrap_or_default();
-                    let yq = ys.get(q).copied().unwrap_or_default();
-                    [v[0] - yq, v[2] - yq]
-                });
-                c1_new = c1 + nh.amount * (b1 - c1);
-                c2_new = c2 + nh.amount * (b2 - c2);
-            }
-            let (r, b) = (y_new + c1_new, y_new + c2_new);
-            [r, (y_new - 0.2126 * r - 0.0722 * b) / 0.7152, b]
-        })
-        .collect();
-    px.copy_from_slice(&out);
+            });
+    }
+    px.par_iter_mut().zip(c.par_iter()).for_each(|(v, cl)| {
+        let o = nr_rgb([cl[0] + v[0], cl[1] + v[1], cl[2] + v[2]]);
+        *v = [0, 1, 2].map(|k| {
+            let x = o.get(k).copied().unwrap_or(0.0).max(0.0);
+            x * x + plan.var.get(k).copied().unwrap_or(0.0)
+        });
+    });
 }
 
 // ---------- detail.sharpen (S02 §3.8) ----------
@@ -2052,28 +2189,100 @@ mod tests {
     }
 
     #[test]
-    fn nr_luma_matches_an_independent_f64_loop() {
-        let (w, h) = (32usize, 8usize);
-        let mut px = step(w, h, 16, 0.2, 0.8);
-        denoise(&mut px, w, h, 50.0, 0.0, 1.0);
-        let (sd, sr) = (1.5f64, 0.02 + 0.10 * 50.0 / 100.0);
-        let y = |x: i64| if x.clamp(0, 31) < 16 { 0.2f64 } else { 0.8 };
-        for x in [15i64, 16] {
-            let key = y(x).sqrt();
-            let (mut num, mut den) = (0.0, 0.0);
-            for dy in -2i64..=2 {
-                for dx in -2i64..=2 {
-                    let sq = y(x + dx).sqrt();
-                    let wt = (-((dx * dx + dy * dy) as f64) / (2.0 * sd * sd)).exp()
-                        * (-(sq - key).powi(2) / (2.0 * sr * sr)).exp();
-                    num += wt * y(x + dx);
-                    den += wt;
+    fn nr_matches_an_independent_f64_loop() {
+        let (w, h) = (40usize, 24usize);
+        let mut seed = 7u32;
+        let src: Vec<[f32; 3]> = (0..w * h)
+            .map(|i| {
+                let base = if i % w < 20 { 0.05 } else { 0.4 };
+                [0.9f32, 1.0, 1.2].map(|k| {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    (base * k + (seed >> 8) as f32 / 16_777_216.0 * 0.04).max(0.0)
+                })
+            })
+            .collect();
+        let p = Params {
+            nr_luma: 60.0,
+            nr_color: 80.0,
+            nr_detail: 30.0,
+            ..Params::default()
+        };
+        let sigma = nr_sigma(&src, w, h);
+        assert!(sigma.iter().all(|&s| s > 0.0), "{sigma:?}");
+        let plan = nr_plan(&p, sigma, 1.0).unwrap();
+        assert_eq!(plan.levels.len(), 5);
+        let mut px = src.clone();
+        nr_denoise(&mut px, w, h, &plan);
+        // f64: 2D B3 sums with clamped coordinates, soft thresholds, unbiased inverse.
+        let k = [1.0f64, 4.0, 6.0, 4.0, 1.0].map(|v| v / 16.0);
+        let mut c: Vec<[f64; 3]> = src
+            .iter()
+            .map(|v| {
+                let [r, g, b] = v.map(|x| f64::from(x).max(0.0).sqrt());
+                [(r + g + b) / 3.0, (r - b) / 2.0, (2.0 * g - r - b) / 4.0]
+            })
+            .collect();
+        let mut acc = vec![[0f64; 3]; w * h];
+        for lv in &plan.levels {
+            let st = lv.step as i64;
+            let at = |x: i64, y: i64| {
+                c[(y.clamp(0, h as i64 - 1) as usize) * w + x.clamp(0, w as i64 - 1) as usize]
+            };
+            let next: Vec<[f64; 3]> = (0..w * h)
+                .map(|i| {
+                    let (x, y) = ((i % w) as i64, (i / w) as i64);
+                    let mut s = [0f64; 3];
+                    for (j, kj) in k.iter().enumerate() {
+                        for (ii, ki) in k.iter().enumerate() {
+                            let v = at(x + (ii as i64 - 2) * st, y + (j as i64 - 2) * st);
+                            for ch in 0..3 {
+                                s[ch] += kj * ki * v[ch];
+                            }
+                        }
+                    }
+                    s
+                })
+                .collect();
+            for i in 0..w * h {
+                for ch in 0..3 {
+                    let d = c[i][ch] - next[i][ch];
+                    let t = f64::from(lv.t[ch]);
+                    acc[i][ch] += d.signum() * (d.abs() - t).max(0.0);
                 }
             }
-            let want = y(x) + 0.5 * (num / den - y(x));
-            let got = f64::from(px[4 * w + x as usize][0]);
-            assert!((got - want).abs() < 1e-5, "x {x}: {got} vs {want}");
+            c = next;
         }
+        let mut worst = 0f64;
+        for i in 0..w * h {
+            let [y, a, b] = [0, 1, 2].map(|ch| c[i][ch] + acc[i][ch]);
+            let q = [
+                y + a - 2.0 * b / 3.0,
+                y + 4.0 * b / 3.0,
+                y - a - 2.0 * b / 3.0,
+            ];
+            for ch in 0..3 {
+                let want = q[ch].max(0.0).powi(2) + f64::from(plan.var[ch]);
+                worst = worst.max((f64::from(px[i][ch]) - want).abs());
+            }
+        }
+        assert!(worst < 1e-5, "worst {worst}");
+        assert_ne!(px, src, "nr did nothing");
+    }
+
+    #[test]
+    fn nr_removed_share_and_levels() {
+        assert_eq!(removed_share(0.0), 0.0);
+        // E[min(|X|,τ)²] → 1 for a large τ; 0.0 at 0; τ = 1: 2Φ(1)−1 − 2φ(1) + 2(1−Φ(1)) ≈ 0.5161.
+        assert!((removed_share(8.0) - 1.0).abs() < 1e-4);
+        assert!(
+            (removed_share(1.0) - 0.5161).abs() < 1e-4,
+            "{}",
+            removed_share(1.0)
+        );
+        assert_eq!(nr_reach(1.0), 62);
+        assert_eq!(nr_reach(0.5), 30);
+        assert_eq!(nr_reach(0.27), 14);
+        assert_eq!(nr_reach(0.01), 0);
     }
 
     #[test]

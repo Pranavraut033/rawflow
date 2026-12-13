@@ -328,6 +328,22 @@ fn detail_chart() -> Linear {
     lin
 }
 
+/// `chart` with independent multiplicative noise per channel, plus grey lines (the `nr` cases).
+fn noisy_chart() -> Linear {
+    let mut lin = chart();
+    let mut s: u32 = 3;
+    for (i, p) in lin.px.iter_mut().enumerate() {
+        *p = p.map(|c| {
+            s = s.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            c * (1.0 + ((s >> 8) as f32 / 16_777_216.0 - 0.5) * 0.2)
+        });
+        if (i % lin.w).is_multiple_of(16) {
+            *p = [0.9; 3];
+        }
+    }
+    lin
+}
+
 /// Params with auto white balance off (the preview's auto WB is measured on the decode).
 fn params() -> Params {
     Params {
@@ -423,12 +439,12 @@ fn s02_a34_op_parity() {
         return common::skip("gpu", "no adapter; S02-A34 op parity");
     };
     let cpu = engine(false, false);
-    let (chart, detail) = (chart(), detail_chart());
+    let (chart, detail, noisy) = (chart(), detail_chart(), noisy_chart());
     let p = params;
     let ops: Vec<(&str, &Linear, Params)> = vec![
         (
             "nr_luma",
-            &detail,
+            &noisy,
             Params {
                 nr_luma: 100.0,
                 ..p()
@@ -436,7 +452,7 @@ fn s02_a34_op_parity() {
         ),
         (
             "nr_color",
-            &detail,
+            &noisy,
             Params {
                 nr_color: 100.0,
                 ..p()
@@ -444,7 +460,7 @@ fn s02_a34_op_parity() {
         ),
         (
             "nr_both",
-            &detail,
+            &noisy,
             Params {
                 nr_luma: 60.0,
                 nr_color: 80.0,
@@ -790,9 +806,9 @@ fn s02_a3_neutral_params_gpu_bytes() {
     assert_eq!(passes(&gpu, flip, 11), 3);
     // scene, blur h, blur v, display.
     assert_eq!(passes(&gpu, clar, 12), 4);
-    // A crop moves no pixel: no resample pass. `nr` is inside the scene pass.
+    // A crop moves no pixel: no resample pass. `nr`: nr_in + 5 levels + scene + display.
     assert_eq!(passes(&gpu, crop, 13), 2);
-    assert_eq!(passes(&gpu, nr, 14), 2);
+    assert_eq!(passes(&gpu, nr, 14), 8);
     r.request_id = 20;
     r.params = Params {
         nr_luma: 0.0,

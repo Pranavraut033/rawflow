@@ -4196,6 +4196,13 @@
             "null"
           ]
         },
+        "detail": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
         "luma": {
           "format": "double",
           "type": [

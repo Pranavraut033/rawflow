@@ -97,6 +97,7 @@ Numbers are finite. (`S01-A28`)
 | `detail.sharpen.amount` | f64 | 0..100 | 0 | 0 | new |
 | `detail.sharpen.radius`; `.masking` | f64 | 0.5..3.0; 0..100 | absent (S02: renders as 1.0; 0), so an explicit value is always kept | any while the resolved amount (§3.3) is 0 | new |
 | `detail.nr.luma`, `.color`, `effects.fade`, `effects.grain.amount` | f64 | 0..100 | 0 | 0 | nr new; v1 `basic.fade`, `.grain` |
+| `detail.nr.detail` | f64 | 0..100 | absent (S02: renders as 50), so an explicit value is always kept | any while both resolved `nr` amounts (§3.3) are 0 | new (2026-12-13, `PIPELINE_VERSION` 5) |
 | `effects.grain.size` | f64 | 0.5..4.0 | absent (S02: renders as 1.0) | any while the resolved amount (§3.3) is 0 | v1 `basic.grain` |
 | `optics.distortion` | bool | — | **true** | false | v1 (always on) |
 | `geometry.rotate` | integer | 0, 90, 180, 270 | 0 | 0 | v1 |
@@ -113,7 +114,7 @@ Aspect presets only write `crop`. N-tier fields (texture, dehaze, glow, perspect
 |---|---|
 | every f64 not listed below; LUT strength; preset `exposure_target_ev` | `preset × strength + photo` (v1) |
 | `split_tone.shadow_hue`, `.highlight_hue` | v1: the photo's hue when the photo's matching `_sat` ≠ 0, else the preset's; never scaled |
-| `grain.size` (v1), `sharpen.radius`, `sharpen.masking` (new) | the photo's when present in the photo's document, else the preset's, else the default; never scaled |
+| `grain.size` (v1), `sharpen.radius`, `sharpen.masking`, `nr.detail` (new) | the photo's when present in the photo's document, else the preset's, else the default; never scaled |
 | `monochrome` | v1: `max(photo, preset × clamp(strength, 0, 1))` |
 | `curve.*` | preset curve blended to identity per point, `y' = x + clamp(strength, 0, 1) × (y − x)`; the photo's curve is then applied to its output |
 | `geometry`, `optics`, `wb_preset`, `wb_pick`, `normalize.subject_lift` | the photo's; invalid in a preset |

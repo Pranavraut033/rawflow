@@ -16,7 +16,9 @@ Fix the v2 pixel maths once, so a Rust CPU function (the reference) and a WGSL s
    migrated v1 document renders byte-identical, checked by hash (§3.12; S01-A8, S01-A22). (`S02-A2`, `S02-A53`)
 3. **Skip at neutral.** An op or sub-step whose resolved parameters are all neutral is not evaluated (CPU and GPU), so
    neutral is bit-exact. v1 steps keep their v1 skip conditions (§3.3, §3.6): v1 bytes win (the gain at 0 EV and `wb_gains(0,0)` are still evaluated). (`S02-A2`, `S02-A3`)
-4. **`PIPELINE_VERSION` = 3.** It rises only when the CPU output of an existing document changes; new ops skipped at
+4. **`PIPELINE_VERSION` = 5** (3 when this sheet was written; 4: float stage 5, below; 5: the wavelet `nr` of §3.4,
+   2026-12-13, which re-rendered every document with `nr` on and re-blessed the `nr_*` goldens and the presets that set
+   `nr` once). It rises only when the CPU output of an existing document changes; new ops skipped at
    neutral do not raise it. New-op constants (§3.4, §3.7, §3.8) may be tuned until their goldens are first blessed in Phase 2 with the owner's contact sheet; any later change raises it. (`S02-A4`)
    **The one planned bump:** float stage 5 (§3.9) changes the bytes of exports with lens distortion, straighten or
    resize, so `PIPELINE_VERSION` becomes 4 when it lands in Phase 2. `edit_hash` includes `PIPELINE_VERSION` (S01
@@ -34,14 +36,14 @@ Fix the v2 pixel maths once, so a Rust CPU function (the reference) and a WGSL s
 | Stage | Space | Steps |
 |---|---|---|
 | 1 Decode | linear sRGB primaries, f32 | RAW: `rawler` as v1, **WB coefficients from `wb_preset` (§3.5)**. **Non-RAW: §3.2** |
-| 2 Scene-linear | linear; ≥ 0 from the first clamp up to `nr`; `nr` may leave channels below 0 (no clamp); the lift step (when `lift > 0`), sat/vibrance (when evaluated) and the sigmoid's `max(x, 0)` clamp at 0 again | measure auto EV, auto WB, subject mask on the decoded pixels → clamp at 0 → highlight desaturation (RAW only) → **`detail.nr`** → exposure gain (auto + preset + edit) with subject lift → white balance → tone regions → saturation/vibrance → HSL → monochrome |
+| 2 Scene-linear | linear; ≥ 0 from the first clamp through `nr`; the lift step (when `lift > 0`), sat/vibrance (when evaluated) and the sigmoid's `max(x, 0)` clamp at 0 again | measure auto EV, auto WB, subject mask on the decoded pixels → clamp at 0 → highlight desaturation (RAW only) → **`detail.nr`** → exposure gain (auto + preset + edit) with subject lift → white balance → tone regions → saturation/vibrance → HSL → monochrome |
 | 3 Tone map | linear → display | sigmoid tone curve → sRGB encode |
 | 4 Display-encoded | ~0..1, not clamped between steps unless stated; result `Frame32` | **`curve`** → clarity → LUT → split tone → fade → vignette → **`detail.sharpen`** → grain |
 | 5 Geometry and output | display-encoded f32 `Frame32` until quantised | **one bilinear resample through `output_to_source`** (lens distortion if `optics.distortion` and knots → EXIF orientation → rotate → **flip_h, flip_v** → straighten → crop) → resize (float) → **quantise** → encode (JPEG q90) |
 
 8. **White balance.** `wb_preset` acts in camera space inside `decode` (§3.5); changing it needs a new decode (S03).
    Stage 2 multiplies v1 auto-WB × v1 `wb_gains(temp, tint)` × `wb_pick` as `[r, 1, b]`. (`S02-A22`–`S02-A25`, `S02-A37`–`S02-A39`)
-9. **Resolved amounts of new ops are clamped where the op reads them:** `nr_luma`, `nr_color`, `sharpen_amount`,
+9. **Resolved amounts of new ops are clamped where the op reads them:** `nr_luma`, `nr_color`, `nr_detail`, `sharpen_amount`,
    `sharpen_masking` to 0..100 (the S01 sum `preset × strength + photo` can exceed 100). (`S02-A46`)
 10. **Non-RAW input** (JPEG, PNG, TIFF 8/16 bit). "Ignored" = no pixel change, no error, path in `RenderInfo.ignored` (§3.10).
 
@@ -130,15 +132,23 @@ rawler errors (`RawlerError`, `lib.rs` 120–127, two variants) and file errors 
 | HSL | grey (`max ≤ 1e-6` or `max−min ≤ 1e-6·max`) unchanged; HSV; centres 0, 30, 60, 120, 180, 240, 270, 300°, weights linear between the two neighbouring centres; `hue += h/100·30°` (mod 360); `s = clamp(s(1+s_adj/100), 0, 1)`; `val ·= 2^(l/100 · s_before)` | 393–444 | all 24 values 0 |
 | monochrome | `m = 0.35R + 0.5G + 0.15B`; `v += (m−v)·mono` | 180–183 | `mono = 0` |
 
-### 3.4 `detail.nr` (new; scene-linear, after highlight desat., before exposure; input ≥ 0, unbounded above)
+### 3.4 `detail.nr` (scene-linear, after highlight desat., before exposure; input ≥ 0, unbounded above)
+
+Wavelet shrinkage, `PIPELINE_VERSION` 5 (2026-12-13; it replaced a bilateral filter; findings in `docs/spikes.md`
+§ "noise reduction", plan in `docs/v2/denoise-plan.md`). À-trous B3-spline transform (Starck & Murtagh; rawflow's own
+code), all sums f32.
 
 | Item | Rule |
 |---|---|
-| Split | `Y`; chroma `C1 = R − Y`, `C2 = B − Y`; range key `s = sqrt(max(Y, 0))` of the input pixel |
-| Bilateral | `bil(X)_p = Σ_q w_pq X_q / Σ_q w_pq` over the window, `w_pq = Gauss(|q−p|, σd) · Gauss(s_q − s_p, σr)`; coordinates clamped. Windows stay 5×5 and 7×7 at every scale; only σd scales |
-| Luma half | `luma = clamp(nr_luma, 0, 100)`; window 5×5, `σd = 1.5·scale`, `σr = 0.02 + 0.10·luma/100`; `Y' = Y + (luma/100)(bil(Y) − Y)`; skipped when `luma = 0` or `σd < 0.3` (then `Y' = Y`) |
-| Colour half | `color = clamp(nr_color, 0, 100)`; window 7×7, `σd = 2.5·scale`, `σr = 0.10`; `Ck' = Ck + (color/100)(bil(Ck) − Ck)` for C1, C2; skipped when `color = 0` or `σd < 0.3` |
-| Recombine | `R = Y' + C1'`, `B = Y' + C2'`, `G = (Y' − 0.2126R − 0.0722B)/0.7152`; no clamp |
+| Planes | per pixel `q = √max(c, 0)` per channel; `Y = (q_r+q_g+q_b)/3`, `C1 = (q_r−q_b)/2`, `C2 = (2q_g−q_r−q_b)/4` |
+| Noise σ | `render::nr_sigma` on the **full decode** (like auto EV, measured once per photo; the preview caches it per decode, export measures it in `develop`): at every 4th pixel of every 4th row, `|P − B3₂ᴰ(P)|` with the 5×5 B3 kernel, coordinates clamped; σ_P = median / 0.6745 / 0.890, per plane. `Params.nr_sigma`; `None` = measure on the pixels `develop` is given |
+| Strengths | `luma = clamp(nr_luma,0,100)/100·3`, `color = clamp(nr_color,0,100)/100·4`, `detail = clamp(nr_detail,0,100)/100` (default 50); both amounts 0 → skipped. Luma weight per full-resolution level `f`: `[1 − detail, 1.0, 0.8, 0.6, 0.4]`; chroma: `color` at every level |
+| Levels at `scale` | `skip = min(round(log2(1/scale)), 5)` (0 at `scale ≥ 1`); levels `j = 0..5−skip` run with hole `2^j` rendered pixels and the strengths of full level `f = j + skip`; none left → skipped |
+| Thresholds | `t_P,j = k_P,f · σ_P · s · BAND_j`, `s = min(scale, 1)`, `BAND = [0.890, 0.201, 0.086, 0.042, 0.021]` |
+| One level | `S = Σ_j B3_j · (Σ_i B3_i · C(x + (i−2)·h, y + (j−2)·h))` (rows then columns, coordinates clamped to the rectangle), `B3 = [1,4,6,4,1]/16`; `A += soft(C − S, t)` with `soft(d,t) = sign(d)·max(|d|−t, 0)`; `C = S` |
+| Inverse | `[Y, C1, C2] = C + A`; `q = [Y + C1 − 2C2/3, Y + 4C2/3, Y − C1 − 2C2/3]`; `c = max(q, 0)² + v_c` |
+| Add-back `v` | per plane `v_P = Σ_j (σ_P·s·BAND_j)² · g(k_P,f)`, `g(τ) = E[min(|X|,τ)²]` for standard normal X = `2Φ(τ)−1 − 2τφ(τ) + 2τ²(1−Φ(τ))` (Φ by Abramowitz & Stegun 7.1.26); `v_r = v_b = v_Y + v_C1 + 4/9·v_C2`, `v_g = v_Y + 16/9·v_C2`. It replaces the energy the shrink removed, so means hold (`E[q²] = E[q̂]² + Var`) |
+| Reach | `2·(2^levels − 1)` rendered pixels (62 at `scale = 1`), `render::nr_reach` |
 
 ### 3.5 White balance
 
@@ -235,7 +245,7 @@ the same function and the same pass, so their geometry is the same maths.
 | `render::develop(px: &mut [[f32; 3]], w: usize, h: usize, auto_ev: f32, p: &Params, lut: Option<&Lut>, seed: u64, subject: Option<(&[f32], f32)>, scale: f32) -> Frame32` | v1's parameters (render.rs 141–150) plus `scale` (§2.6); v1 call sites pass 1.0. Stages 2–4; a pure function of its inputs. The goldens call `develop` then `quantize8`; stage 2–4 maths is unchanged, so their recorded v1 hashes (§3.12) still match exactly |
 | `render::quantize8`, `render::quantize16` | §3.9 |
 | `render::decode(path, wb: WbPreset) -> Result<Linear, RenderError>` | §3.2, §3.5. `Linear { px: Vec<[f32; 3]>, w: usize, h: usize, orientation: u16, raw: bool, knots: Option<Vec<f32>>, has_matrix: bool }` (`knots` as `lens::knots_for` returns) |
-| new `Params` fields (from S01 §3.2) | f32: `nr_luma`, `nr_color`, `sharpen_amount`, `sharpen_radius`, `sharpen_masking`; `wb_pick: [f32; 2]`; `curves_preset: Curves`, `curves_photo: Curves` with `Curves { luma, r, g, b: Vec<[f32; 2]> }`; `distortion: bool`; `wb_preset: WbPreset` (enum of S01's seven values; read by `decode` only). `Geometry` gains `flip_h`, `flip_v: bool` |
+| new `Params` fields (from S01 §3.2) | f32: `nr_luma`, `nr_color`, `nr_detail` (default 50), `sharpen_amount`, plus the measured `nr_sigma: Option<[f32; 3]>` (§3.4), `sharpen_radius`, `sharpen_masking`; `wb_pick: [f32; 2]`; `curves_preset: Curves`, `curves_photo: Curves` with `Curves { luma, r, g, b: Vec<[f32; 2]> }`; `distortion: bool`; `wb_preset: WbPreset` (enum of S01's seven values; read by `decode` only). `Geometry` gains `flip_h`, `flip_v: bool` |
 | `render::pick_white(linear, &Params, u, v) -> Result<[f32; 2], RenderError>`; `geometry::view_to_source`; `render::cct_to_xy`; `render::wb_preset_coeffs`; panic guard | §3.2, §3.5 |
 | `render::RenderInfo` | v1 fields plus `ignored: Vec<&'static str>`, set by file kind whatever the field values: non-RAW → `basic.wb_preset`, `normalize.exposure_target_ev`, `optics.distortion`; RAW without camera knots → `optics.distortion`; RAW whose `wb_preset` is ignored (§3.5) → `basic.wb_preset`; else empty. `RenderError`: one enum, codes §4 |
 
@@ -315,7 +325,7 @@ State left by every `RenderError`: nothing written (output file unchanged, `.jpg
 | S02-A23 | With `RAWFLOW_SAMPLES` set (else skipped, logged): for one ARW, `decode(path, AsShot)` gives the same `px` as the v1 decode; the mean R/B of the decoded image rises strictly from tungsten 2850 K through fluorescent, daylight, flash, cloudy to shade 7500 K; each preset's decode is identical across two runs. |
 | S02-A24 | Picker on a uniform patch whose WB output is `(0.25, 0.2, 0.1)` returns `[0.8, 2.0]`; on `(0.01, 0.2, 0.2)` returns `[4.0, 1.0]` (20 clamped). |
 | S02-A25 | Picker: a channel mean of 5e-5 or of 0.99 returns `E_PICK_UNUSABLE`; `(u, v) = (0, 0)` on a uniform image succeeds (clamped window). |
-| S02-A26 | `nr` luma 100 and colour 100 on a uniform image leave the 8-bit output unchanged; with only `color = 100`, each pixel's `Y` changes by ≤ 1e-5 (Y ≤ 1). |
+| S02-A26 | `nr` luma 100 and colour 100 on a uniform image leave the 8-bit output unchanged; on a noisy dark patch (means 0.02, 0.03, 0.025) each channel's mean moves by ≤ 1%. A unit test matches `nr_denoise` to an independent f64 loop within 1e-5. |
 | S02-A27 | Goldens `nr_luma` and `nr_color` on `detail_chart` pass, each with the other half at 0, and each differs from the neutral render by max > 3. |
 | S02-A28 | `curve.r = [[0,0],[1,0.5]]` maps R 0.8 to 0.4 ± 1e-5; `curve.luma = [[0,0],[0.5,0.6],[1,1]]` maps grey 0.5 to 0.6 ± 1e-3. |
 | S02-A29 | Property: for any S01-valid curve with non-decreasing y, each table entry ≥ the previous one − 1e-6, `table[0]` = first y and `table[1023]` = last y. |
@@ -334,7 +344,7 @@ State left by every `RenderError`: nothing written (output file unchanged, `.jpg
 | S02-A42 | The panic guard given a closure that panics returns `E_DECODE_UNSUPPORTED`; no panic reaches the caller. |
 | S02-A43 | An 8-bit PNG pixel `(255, 255, 255)` with alpha 128 decodes to linear 0.2159 ± 1e-4 per channel (`c · alpha` on the encoded value, then decode). |
 | S02-A44 | Grain: at `scale = 1`, `grain.size = 0.5` gives the v1 bytes; at `scale = 0.25`, `grain.size = 2` uses 1 px cells (equal to `grain.size = 1` at scale 1 on the same pixels). |
-| S02-A45 | At `scale = 0.5`, the `nr` luma half reads exactly 25 taps with σd = 0.75, and the colour half 49 taps with σd = 1.25. |
+| S02-A45 | `nr` level steps are [1, 2, 4, 8, 16] at `scale = 1`, [1, 2, 4, 8] at 0.5, [1, 2, 4] at 0.27, none at 0.02 or with both amounts 0; `nr_reach` is 62, 30, 14, 0 at 1, 0.5, 0.27, 0.01. |
 | S02-A46 | `nr_luma = 150` renders as 100; `sharpen_amount = 130` renders as 100; `sharpen_masking = −20` renders as 0. |
 | S02-A47 | `curve.luma = [[0,0.1],[1,1]]` maps pixel `(5e-4, 0, 0)` to `(0.1005, 0.1, 0.1)` ± 1e-4 (additive shift, not a saturated colour); golden `curve_luma_lift` passes. |
 | S02-A48 | `RawlerError::DecoderFailed(_)` maps to `E_DECODE_CORRUPT`, `RawlerError::Unsupported{..}` to `E_DECODE_UNSUPPORTED`, an `io::Error` of kind `PermissionDenied` from `RawSource::new` to `E_RENDER_IO`; with `RAWFLOW_SAMPLES` set, an ARW truncated to its first 4096 bytes gives `E_DECODE_CORRUPT` or `E_DECODE_UNSUPPORTED` (measured: `E_DECODE_UNSUPPORTED`); it never panics and never gives a frame. |

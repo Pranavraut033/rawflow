@@ -68,8 +68,11 @@ fn check(name: &str, img: &image::RgbImage) -> Result<(), String> {
             if old.as_raw() == img.as_raw() {
                 return Ok(()); // unchanged: leave the file alone
             }
-            // Only the stage-5 goldens that change by design (straighten) may be re-blessed.
-            let by_design = name.ends_with("straighten");
+            // Only goldens that change by design may be re-blessed: stage 5 (straighten), and
+            // `nr` with the presets that set it (wavelet `nr`, `PIPELINE_VERSION` 5).
+            let by_design = name.ends_with("straighten")
+                || name.starts_with("nr_")
+                || name == "preset-candlelight";
             if old.dimensions() == img.dimensions() {
                 let (mut max, mut sum) = ([0u8; 3], [0u64; 3]);
                 for (a, b) in img.pixels().zip(old.pixels()) {
@@ -400,6 +403,32 @@ fn detail_chart() -> Vec<[f32; 3]> {
     px
 }
 
+/// `chart` with independent multiplicative noise per channel (colour noise too), plus the grey
+/// lines of `detail_chart`: the source of the `nr` goldens (S02 §3.12).
+fn noisy_chart() -> Vec<[f32; 3]> {
+    let mut s: u32 = 3;
+    let mut px = chart();
+    for (i, p) in px.iter_mut().enumerate() {
+        *p = p.map(|c| {
+            s = s.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            c * (1.0 + ((s >> 8) as f32 / 16_777_216.0 - 0.5) * 0.2)
+        });
+        if (i % W).is_multiple_of(16) {
+            *p = [0.9; 3];
+        }
+    }
+    px
+}
+
+/// The chart a detail golden renders: `noisy_chart` for `nr`, else `detail_chart`.
+fn detail_source(name: &str) -> Vec<[f32; 3]> {
+    if name.starts_with("nr_") {
+        noisy_chart()
+    } else {
+        detail_chart()
+    }
+}
+
 fn looks() -> &'static std::collections::BTreeMap<String, rawflow_core::render::Look> {
     static LOOKS: std::sync::OnceLock<
         std::collections::BTreeMap<String, rawflow_core::render::Look>,
@@ -467,25 +496,34 @@ const NEW_GOLDENS: &[(&str, &[(&str, &str)], bool)] = &[
 
 fn new_golden(name: &str) -> image::RgbImage {
     let (_, edits, detail) = NEW_GOLDENS.iter().find(|g| g.0 == name).unwrap();
-    render2(if *detail { detail_chart() } else { chart() }, edits)
+    render2(
+        if *detail {
+            detail_source(name)
+        } else {
+            chart()
+        },
+        edits,
+    )
 }
 
 /// S02 §3.12 / A27 / A31: the new ops' goldens, each differing from the neutral render (detail ones by max > 3).
 #[test]
 fn s02_a27_goldens_new_ops() {
     set_exact_math(true);
-    let neutral = render2(detail_chart(), &[]);
     let mut failures = Vec::new();
     for (name, _, detail) in NEW_GOLDENS {
         let img = new_golden(name);
         if let Err(e) = check(name, &img) {
             failures.push(e);
         }
-        let base = if *detail {
-            &neutral
-        } else {
-            &render2(chart(), &[])
-        };
+        let base = &render2(
+            if *detail {
+                detail_source(name)
+            } else {
+                chart()
+            },
+            &[],
+        );
         let d = max_diff(&img, base);
         if *detail && d <= 3 {
             failures.push(format!(
@@ -610,6 +648,8 @@ fn s02_a3_neutral_params_change_nothing() {
         subject_lift: 0.0,
         nr_luma: 0.0,
         nr_color: 0.0,
+        nr_detail: 50.0,
+        nr_sigma: None,
         sharpen_amount: 0.0,
         sharpen_radius: 3.0,
         sharpen_masking: 100.0,
@@ -722,9 +762,10 @@ fn s02_a6_small_sigma_is_skipped() {
     );
 }
 
-/// S02-A26: `nr` leaves a uniform image alone; colour only keeps `Y`.
+/// S02-A26: `nr` leaves a uniform image alone, and keeps the mean of a noisy dark patch (the
+/// unbiased inverse).
 #[test]
-fn s02_a26_nr_keeps_uniform_images_and_luma() {
+fn s02_a26_nr_keeps_uniform_images_and_dark_means() {
     set_exact_math(true);
     let uniform = vec![[0.18f32; 3]; W * H];
     let nr = params(|p| {
@@ -735,17 +776,33 @@ fn s02_a26_nr_keeps_uniform_images_and_luma() {
         dev(&nr, uniform.clone(), 1.0).as_raw(),
         dev(&rawflow_core::look::Params::default(), uniform, 1.0).as_raw()
     );
-    let lum = |p: &[f32; 3]| 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
-    let src: Vec<[f32; 3]> = detail_chart().iter().map(|p| p.map(|c| c * 0.3)).collect();
+    let mut s: u32 = 9;
+    let mut gauss = || {
+        // Sum of 4 uniforms, centred: close enough to normal for a mean test.
+        (0..4)
+            .map(|_| {
+                s = s.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (s >> 8) as f32 / 16_777_216.0 - 0.5
+            })
+            .sum::<f32>()
+    };
+    let src: Vec<[f32; 3]> = (0..W * H)
+        .map(|_| [0.02f32, 0.03, 0.025].map(|m| (m + 0.6 * m.sqrt() * 0.05 * gauss()).max(0.0)))
+        .collect();
+    let mean = |px: &[[f32; 3]], c: usize| {
+        px.iter().map(|p| f64::from(p[c])).sum::<f64>() / px.len() as f64
+    };
     let mut px = src.clone();
-    rawflow_core::render::denoise(&mut px, W, H, 0.0, 100.0, 1.0);
-    assert_ne!(px, src, "colour nr did nothing");
-    let worst = src
-        .iter()
-        .zip(&px)
-        .map(|(a, b)| (lum(a) - lum(b)).abs())
-        .fold(0f32, f32::max);
-    assert!(worst <= 1e-5, "Y changed by {worst}");
+    rawflow_core::render::denoise(&mut px, W, H, &nr, 1.0);
+    assert_ne!(px, src, "nr did nothing");
+    for c in 0..3 {
+        let (a, b) = (mean(&src, c), mean(&px, c));
+        eprintln!(
+            "channel {c}: mean {a:.6} → {b:.6} ({:+.2}%)",
+            (b - a) / a * 100.0
+        );
+        assert!(((b - a) / a).abs() <= 0.01, "channel {c}: mean {a} → {b}");
+    }
 }
 
 /// S02-A31: sharpen leaves a uniform image alone, and with masking 100 an image of Y span ≤ 0.04.

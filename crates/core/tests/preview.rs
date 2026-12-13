@@ -1842,7 +1842,7 @@ fn s03_a47_explain_fit_and_crop() {
     assert_eq!(e.levels(l), levels, "the next Main Fit reused the level");
     assert_eq!(e.stats().uploads, uploads);
 
-    // Crop1to1: S02's develop_region of the centre pixels (here with 64 px of context, cropped).
+    // Crop1to1: S02's develop_region of the centre pixels (here with 96 px of context, cropped).
     let (iw, ih) = (1000usize, 700usize);
     let lin = plain(synth(iw, ih).px, iw, ih);
     let s = e.open_linear(lin.clone()).unwrap();
@@ -1861,7 +1861,7 @@ fn s03_a47_explain_fit_and_crop() {
     let (look, v1) = edit::to_v1(&doc).unwrap();
     let p = v1_resolve(&look.preset, &v1);
     let (x0, y0) = (380usize, 270usize); // round(1000/2 − 120), round(700/2 − 80)
-    let (gx, gy, gw, gh) = (x0 - 64, y0 - 64, 240 + 128, 160 + 128);
+    let (gx, gy, gw, gh) = (x0 - 96, y0 - 96, 240 + 192, 160 + 192);
     let mut px: Vec<[f32; 3]> = (0..gh)
         .flat_map(|j| lin.px[(gy + j) * iw + gx..][..gw].to_vec())
         .collect();
@@ -1879,7 +1879,7 @@ fn s03_a47_explain_fit_and_crop() {
         1.0,
         false,
     );
-    let want = image::imageops::crop_imm(&render::quantize8(&f), 64, 64, 240, 160).to_image();
+    let want = image::imageops::crop_imm(&render::quantize8(&f), 96, 96, 240, 160).to_image();
     assert_eq!(diff_img(&x, &want).0, 0);
     // It left the session's levels alone.
     assert!(e.levels(s).is_empty());
