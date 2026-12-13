@@ -21,7 +21,7 @@ Card open in the main window with a Back button (Esc also goes back); Card opens
 | View | Where | Wireframe |
 |---|---|---|
 | Start | v1 migration progress, start-up errors (S09 §2 start-up); first run opens Library's empty state | brief only |
-| Library | folders sidebar, grid, filter bar, info panel | `design/wireframes/v2-edit-library.html` (drawn; owner OK pending) |
+| Library | folders sidebar, grid, filter bar, info panel | `design/wireframes/v2-edit-library.html` (drawn; the built Tauri Library is the approved layout, owner 2026-12-13) |
 | Edit | presets left, tool strip, photo centre on neutral grey, edit groups right, filmstrip bottom, help line | same file |
 | Presets | manage, import, share (file, code, QR), credit and lineage, "Community — coming soon" | brief only |
 | Export | settings (S08), plan, run, results | brief only |
