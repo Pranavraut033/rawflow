@@ -40,6 +40,7 @@ pub fn current_doc(lib: &Library, hash: &str) -> Result<EditDoc, EditError> {
 /// What `auto_one` found: the document the Auto button would commit, with origin `auto` and `reason`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AutoDoc {
     pub doc: EditDoc,
     pub reason: String,

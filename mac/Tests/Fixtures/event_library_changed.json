@@ -1,0 +1,9 @@
+{
+  "event": "library_changed",
+  "payload": {
+    "folders": true,
+    "hashes": [
+      "5f1c0e3a8b9d2c4e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6"
+    ]
+  }
+}

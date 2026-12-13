@@ -1,0 +1,64 @@
+[
+  {
+    "created_at": "2026-12-13T10:00:00Z",
+    "device": "Mac",
+    "document": {
+      "Current": {
+        "ops": [
+          {
+            "basic": {
+              "exposure_ev": 0.5,
+              "wb_preset": "daylight"
+            }
+          },
+          {
+            "effects": {
+              "vignette": -20.0
+            }
+          }
+        ],
+        "v": 2
+      }
+    },
+    "is_cursor": true,
+    "label": "Warmer",
+    "origin": "edit",
+    "pinned": true,
+    "readable": true,
+    "rev": 4,
+    "seq": 3
+  },
+  {
+    "created_at": "2026-12-13T10:00:00Z",
+    "device": "Mac",
+    "document": {
+      "Newer": {
+        "raw": "{\"v\":3}",
+        "v": 3
+      }
+    },
+    "is_cursor": false,
+    "label": null,
+    "origin": "sync",
+    "pinned": false,
+    "readable": true,
+    "rev": null,
+    "seq": 2
+  },
+  {
+    "created_at": "2026-12-13T10:00:00Z",
+    "device": "Mac",
+    "document": {
+      "Unreadable": {
+        "text": "{"
+      }
+    },
+    "is_cursor": false,
+    "label": null,
+    "origin": "initial",
+    "pinned": false,
+    "readable": false,
+    "rev": null,
+    "seq": 1
+  }
+]

@@ -53,6 +53,7 @@ import type { MetadataReq } from "./MetadataReq";
 import type { MigrateReq } from "./MigrateReq";
 import type { OpenExternalReq } from "./OpenExternalReq";
 import type { OriginLabelReq } from "./OriginLabelReq";
+import type { Panel } from "./Panel";
 import type { PasteBatchReq } from "./PasteBatchReq";
 import type { PhotoHashed } from "./PhotoHashed";
 import type { PhotoState } from "./PhotoState";
@@ -247,6 +248,11 @@ export function editBeforeDoc(req: BeforeDocReq): Promise<EditDoc> {
 /** `edit_origin_label` (quick) */
 export function editOriginLabel(req: OriginLabelReq): Promise<string> {
   return invoke<string>("edit_origin_label", { req });
+}
+
+/** `edit_panel` (quick) */
+export function editPanel(): Promise<Panel> {
+  return invoke<Panel>("edit_panel", { req: null });
 }
 
 /** `preview_backend` (quick) */
@@ -497,6 +503,7 @@ export interface Commands {
   editResetGroup(req: ResetGroupReq): Promise<EditDoc>;
   editBeforeDoc(req: BeforeDocReq): Promise<EditDoc>;
   editOriginLabel(req: OriginLabelReq): Promise<string>;
+  editPanel(): Promise<Panel>;
   previewBackend(): Promise<Backend>;
   previewOpen(req: PreviewOpenReq): Promise<SessionId>;
   previewClose(req: PreviewCloseReq): Promise<null>;
@@ -574,6 +581,7 @@ export const commands: Commands = {
   editResetGroup,
   editBeforeDoc,
   editOriginLabel,
+  editPanel,
   previewBackend,
   previewOpen,
   previewClose,

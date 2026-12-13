@@ -6,7 +6,7 @@ use crate::commands::*;
 use crate::error::{ErrorCode, IpcError};
 use crate::jobs::*;
 use crate::registry::{commands, Kind};
-use rawflow_core::edit::EditDoc;
+use rawflow_core::edit::{ControlKind, EditDoc, Panel, PanelControl, PanelSection};
 use rawflow_core::export::{ExportPlan, ExportReport};
 use rawflow_core::library::*;
 use rawflow_core::migrate::MigrationReport;
@@ -23,9 +23,7 @@ use ts_rs::TS;
 const SPDX: &str = "// SPDX-License-Identifier: GPL-3.0-or-later\n";
 
 /// TypeScript spelling of `T`, as it appears in a signature.
-pub fn ts_name<T: TS>() -> String {
-    T::name(&ts_rs::Config::default())
-}
+pub use api::registry::ts_name;
 
 fn export<T: TS + 'static>(dir: &Path) -> Result<(), String> {
     T::export_all(&ts_rs::Config::default().with_out_dir(dir)).map_err(|e| e.to_string())
@@ -117,6 +115,10 @@ fn export_types(dir: &Path) -> Result<(), String> {
     export::<MigrationReport>(dir)?;
     export::<AutoDoc>(dir)?;
     export::<EditDoc>(dir)?;
+    export::<Panel>(dir)?;
+    export::<PanelSection>(dir)?;
+    export::<PanelControl>(dir)?;
+    export::<ControlKind>(dir)?;
     export::<PresetEntry>(dir)?;
     export::<PresetFromEditReq>(dir)?;
     export::<PresetInstallReq>(dir)?;

@@ -1,0 +1,34 @@
+[package]
+name = "rawflow-api"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "api"
+
+[dependencies]
+rawflow-core = { path = "../core", default-features = false }
+log = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# TypeScript bindings for the Tauri app (S14 §2.1 item 3); never on in the CLI.
+ts-rs = { version = "12", features = ["serde-json-impl"], optional = true }
+# The frame ring's shared-memory map (S14 §2.5 item 4, §2.15); already in Cargo.lock through rawler.
+memmap2 = { version = "0.9", optional = true }
+# JSON Schema for the Swift types (S14 §2.10 item 1); 0.8.22 is in the lock through Tauri.
+schemars = { version = "0.8", optional = true }
+
+[features]
+# `derive(TS)` on the request types, `IpcError`, `Event` and `JobKind` (S14 §2.1 item 3).
+ts = ["dep:ts-rs", "rawflow-core/ts"]
+# `derive(JsonSchema)` beside each `derive(TS)`, `schema_table()` and `serve::schema` (S14 §2.10).
+schema = ["dep:schemars", "rawflow-core/schema"]
+# The serve transport: wire types and the frame ring (S14 §2.1 item 5).
+serve = ["dep:memmap2"]
+# Forwarded to the core (S14 §2.1 item 3).
+gpu = ["rawflow-core/gpu"]
+clip = ["rawflow-core/clip"]
+# Test-only failpoints of the core (S11 §2.2), here `ring_create.mid_fill` (S14 §3.6).
+failpoints = ["rawflow-core/failpoints"]

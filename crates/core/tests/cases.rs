@@ -78,15 +78,25 @@ fn walk(dir: &Path, keep: &dyn Fn(&Path) -> bool, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Ids of the non-`#[ignore]` Rust tests named `sNN_aN_…` in `text`.
-fn rust_tests(text: &str) -> Vec<Id> {
+/// Ids of the test functions named `sNN_aN_…` in `text` that `counts` accepts. `kw` is the
+/// function keyword with its space; `is_attr` tells an attribute line; `counts` gets the
+/// attributes (the text before the keyword on its line, then the lines above). With `strict`
+/// (Swift), comment lines above are skipped but never counted, and the walk up stops at a line
+/// holding another function, so a doc comment or a one-line test above a helper never homes it.
+fn named_tests(
+    text: &str,
+    kw: &str,
+    is_attr: fn(&str) -> bool,
+    counts: fn(&str) -> bool,
+    strict: bool,
+) -> Vec<Id> {
     let lines: Vec<&str> = text.lines().collect();
     let mut out = Vec::new();
     for (ln, line) in lines.iter().enumerate() {
         if line.trim_start().starts_with("//") {
             continue;
         }
-        let Some(at) = line.find("fn s") else {
+        let Some(at) = line.find(&format!("{kw}s")) else {
             continue;
         };
         let b = line.as_bytes();
@@ -96,7 +106,7 @@ fn rust_tests(text: &str) -> Vec<Id> {
         {
             continue;
         }
-        let name: String = line[at + 3..]
+        let name: String = line[at + kw.len()..]
             .chars()
             .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
             .collect();
@@ -113,18 +123,24 @@ fn rust_tests(text: &str) -> Vec<Id> {
         if digits == 0 || name.as_bytes().get(5 + digits) != Some(&b'_') {
             continue;
         }
-        // Attributes: the line before `fn`, then the lines above while they are attributes,
-        // comments or blank.
+        // Attributes: the text before the keyword, then the lines above while they are
+        // attributes, comments or blank.
         let mut attrs = line[..at].to_string();
         for prev in lines[..ln].iter().rev() {
             let t = prev.trim();
-            if t.starts_with("#[") || t.starts_with("//") || t.is_empty() {
+            if strict && (t.starts_with("//") || t.is_empty()) {
+                continue;
+            }
+            if strict && t.contains(kw) {
+                break;
+            }
+            if is_attr(t) || t.starts_with("//") || t.is_empty() {
                 attrs.push_str(t);
             } else {
                 break;
             }
         }
-        if attrs.contains("test]") && !attrs.contains("#[ignore") {
+        if counts(&attrs) {
             let sheet = name[1..3].parse().unwrap_or(0);
             out.push((sheet, name[5..5 + digits].parse().unwrap_or(0)));
             // Chained ids of the same sheet: `s08_a47_a48_a49_…` homes A47, A48 and A49.
@@ -137,6 +153,60 @@ fn rust_tests(text: &str) -> Vec<Id> {
                 out.push((sheet, r[..n].parse().unwrap_or(0)));
                 rest = &r[n..];
             }
+        }
+    }
+    out
+}
+
+/// Ids of the non-`#[ignore]` Rust tests named `sNN_aN_…` in `text`.
+fn rust_tests(text: &str) -> Vec<Id> {
+    named_tests(
+        text,
+        "fn ",
+        |t| t.starts_with("#["),
+        |a| a.contains("test]") && !a.contains("#[ignore"),
+        false,
+    )
+}
+
+/// S14 §2.16 item 4: ids of the Swift Testing functions named `s14_aN_…` (or the fixture prefix
+/// `s99_`) in `text` whose `@Test` attribute has no `.disabled`.
+fn swift_tests(text: &str) -> Vec<Id> {
+    named_tests(
+        text,
+        "func ",
+        |t| t.starts_with('@'),
+        |a| {
+            let code = strip_strings(a);
+            code.contains("@Test") && !code.contains(".disabled")
+        },
+        true,
+    )
+    .into_iter()
+    .filter(|id| matches!(id.0, 14 | 99))
+    .collect()
+}
+
+/// `text` with the contents of its `"…"` literals removed, so a test title that mentions
+/// `.disabled` is not read as the trait.
+fn strip_strings(text: &str) -> String {
+    let mut out = String::new();
+    let (mut inside, mut escaped) = (false, false);
+    for c in text.chars() {
+        if inside {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                inside = false;
+                out.push(c);
+            }
+        } else {
+            if c == '"' {
+                inside = true;
+            }
+            out.push(c);
         }
     }
     out
@@ -161,23 +231,32 @@ fn app_titles(text: &str) -> Vec<Id> {
 
 /// S11 §2.1. Returns the ids that need attention for phases up to `exited_phase` (or
 /// `phase_override`): unhomed ids as `Snn-An`, the documentation gaps as `Snn-An: reason`.
+/// Phases are decimals (S14 §7 Q7): Phase N1 is written `5.5`.
 pub fn cases(
     spec_dir: &Path,
     test_dirs: &[PathBuf],
     app_test_dir: &Path,
+    swift_test_dir: &Path,
     state_file: &Path,
-    phase_override: Option<u32>,
+    phase_override: Option<f64>,
 ) -> Vec<String> {
     let limit = phase_override.unwrap_or_else(|| {
         std::fs::read_to_string(state_file)
             .unwrap_or_else(|e| panic!("{}: {e}", state_file.display()))
             .lines()
-            .find_map(|l| l.trim().strip_prefix("exited_phase:")?.trim().parse().ok())
+            .find_map(|l| {
+                l.trim()
+                    .strip_prefix("exited_phase:")?
+                    .trim()
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|p| p.is_finite())
+            })
             .unwrap_or_else(|| panic!("no `exited_phase: N` line in {}", state_file.display()))
     });
 
     let (mut rows, mut cited, mut manual) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
-    let mut phase: BTreeMap<Id, u32> = BTreeMap::new();
+    let mut phase: BTreeMap<Id, f64> = BTreeMap::new();
     let mut sheets = Vec::new();
     walk(
         spec_dir,
@@ -214,12 +293,15 @@ pub fn cases(
             };
             match mode {
                 1 => {
-                    let p = cells.get(3).and_then(|c| c.trim().parse::<u32>().ok());
+                    let p = cells
+                        .get(3)
+                        .and_then(|c| c.trim().parse::<f64>().ok())
+                        .filter(|p| p.is_finite());
                     if let (Some(first), Some(p)) = (first, p) {
                         for ((sh, a), end, _) in scan_ids(first) {
                             for n in a..=end.unwrap_or(a) {
                                 let e = phase.entry((sh, n)).or_insert(p);
-                                *e = (*e).min(p);
+                                *e = e.min(p);
                             }
                         }
                     }
@@ -271,6 +353,16 @@ pub fn cases(
         built.extend(app_titles(&std::fs::read_to_string(f).unwrap_or_default()));
     }
 
+    let mut swift = Vec::new();
+    walk(
+        swift_test_dir,
+        &|p| p.extension().is_some_and(|e| e == "swift"),
+        &mut swift,
+    );
+    for f in swift {
+        built.extend(swift_tests(&std::fs::read_to_string(f).unwrap_or_default()));
+    }
+
     let mut out = Vec::new();
     for &id in &rows {
         match phase.get(&id) {
@@ -291,12 +383,13 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-fn real(phase: Option<u32>) -> Vec<String> {
+fn real(phase: Option<f64>) -> Vec<String> {
     let r = root();
     cases(
         &r.join("docs/v2/specs"),
         &[r.join("crates"), r.join("app/src-tauri")],
         &r.join("app"),
+        &r.join("mac/Tests"),
         &r.join("docs/v2/STATE.md"),
         phase,
     )
@@ -312,7 +405,7 @@ fn cases_all_homed() {
 #[test]
 #[ignore]
 fn cases_dry_run_phase5() {
-    let v = real(Some(5));
+    let v = real(Some(5.0));
     println!("{} unhomed for phase 5:", v.len());
     for id in &v {
         println!("{id}");
@@ -327,14 +420,17 @@ struct Fixture {
     sheet: &'static str,
     rust: &'static str,
     app: &'static str,
-    exited: u32,
+    swift: &'static str,
+    exited: &'static str,
 }
 
 impl Fixture {
-    fn run(&self, phase_override: Option<u32>) -> Vec<String> {
+    fn run(&self, phase_override: Option<f64>) -> Vec<String> {
         let d = common::tmp_dir("cases");
         let (spec, tests, app) = (d.join("specs"), d.join("tests"), d.join("app"));
-        for p in [&spec, &tests, &app] {
+        // Nested, as `mac/Tests/RawflowKitTests/` is.
+        let (mac, swift_dir) = (d.join("mac"), d.join("mac/Kit"));
+        for p in [&spec, &tests, &app, &swift_dir] {
             std::fs::create_dir_all(p).unwrap();
         }
         std::fs::write(
@@ -348,12 +444,20 @@ impl Fixture {
         std::fs::write(spec.join("S99-temp.md"), self.sheet).unwrap();
         std::fs::write(tests.join("t.rs"), self.rust).unwrap();
         std::fs::write(app.join("a.test.tsx"), self.app).unwrap();
+        std::fs::write(swift_dir.join("T.swift"), self.swift).unwrap();
         std::fs::write(
             d.join("STATE.md"),
             format!("exited_phase: {}\n", self.exited),
         )
         .unwrap();
-        let v = cases(&spec, &[tests], &app, &d.join("STATE.md"), phase_override);
+        let v = cases(
+            &spec,
+            &[tests],
+            &app,
+            &mac,
+            &d.join("STATE.md"),
+            phase_override,
+        );
         let _ = std::fs::remove_dir_all(d);
         v
     }
@@ -367,7 +471,8 @@ const BASE: Fixture = Fixture {
     sheet: ROW,
     rust: "",
     app: "",
-    exited: 1,
+    swift: "",
+    exited: "1",
 };
 
 #[test]
@@ -468,5 +573,62 @@ fn s11_a15_gaps_and_phase_gate() {
         ..BASE
     };
     assert!(f.run(None).is_empty());
-    assert_eq!(f.run(Some(3)), ["S99-A1"]);
+    assert_eq!(f.run(Some(3.0)), ["S99-A1"]);
+}
+
+#[test]
+fn s14_a40_cases_reads_swift_and_n1() {
+    let with = |swift| Fixture { swift, ..BASE };
+    // A Swift Testing function homes the case, with `@Test` on its line or above.
+    assert!(with("@Test func s99_a1_x() {}\n").run(None).is_empty());
+    assert!(
+        with("@Test(\"named\")\n@MainActor\nfunc s99_a1_x() async throws {}\n")
+            .run(None)
+            .is_empty()
+    );
+    // A disabled test does not; nor does a plain function or one in a comment.
+    assert_eq!(
+        with("@Test(.disabled(\"later\")) func s99_a1_x() {}\n").run(None),
+        ["S99-A1"]
+    );
+    assert_eq!(
+        with("@Test(.disabled(\"later\"))\nfunc s99_a1_x() {}\n").run(None),
+        ["S99-A1"]
+    );
+    assert_eq!(with("func s99_a1_x() {}\n").run(None), ["S99-A1"]);
+    // A doc comment that mentions `@Test`, or a one-line test on the line above, does not home a
+    // plain helper; a title that mentions `.disabled` is still an enabled test.
+    assert_eq!(
+        with("/// Like `@Test`, but a helper.\nfunc s99_a1_x() {}\n").run(None),
+        ["S99-A1"]
+    );
+    assert_eq!(
+        with("@Test func other() {}\nfunc s99_a1_x() {}\n").run(None),
+        ["S99-A1"]
+    );
+    assert!(
+        with("@Test(\"handles .disabled state\")\nfunc s99_a1_x() {}\n")
+            .run(None)
+            .is_empty()
+    );
+    assert!(with("@Test\n/// The case.\nfunc s99_a1_x() {}\n")
+        .run(None)
+        .is_empty());
+    assert_eq!(with("// @Test func s99_a1_x() {}\n").run(None), ["S99-A1"]);
+    // Phase N1 is 5.5: ignored at 5, checked at 5.5 and later.
+    let n1 = |exited| Fixture {
+        map: "| S99-A1 | t.rs | 5.5 | |\n",
+        exited,
+        ..BASE
+    };
+    assert!(n1("5").run(None).is_empty());
+    assert_eq!(n1("5.5").run(None), ["S99-A1"]);
+    assert_eq!(n1("6").run(None), ["S99-A1"]);
+    assert_eq!(n1("5").run(Some(5.5)), ["S99-A1"]);
+    // Built in Swift, an N1 row passes once N1 has exited.
+    let f = Fixture {
+        swift: "@Test func s99_a1_x() {}\n",
+        ..n1("5.5")
+    };
+    assert!(f.run(None).is_empty());
 }

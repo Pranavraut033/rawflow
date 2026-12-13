@@ -1,0 +1,203 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Key routing from app/src/keys.json (S10 §2.5, S14 §2.13 item 5). The router is plain data in, action name out,
+// so tests run it without a window. The app feeds it from `.onKeyPress` on the focused canvas or filmstrip and from
+// its menu items; `menuItems` says which keys may be menu key equivalents (⌘ combinations only).
+import Foundation
+
+/// A key with its modifiers. `key` is one character in lower case (`z`, `?`, `+`, `\`) or a named key as
+/// `keys.json` writes it (`ArrowLeft`, `Enter`, `Backspace`).
+public struct KeyCombo: Hashable, Sendable {
+    public let key: String
+    public let command: Bool
+    public let shift: Bool
+    public let option: Bool
+    public let control: Bool
+
+    public init(key: String, command: Bool = false, shift: Bool = false, option: Bool = false, control: Bool = false) {
+        self.key = key.count == 1 ? key.lowercased() : key
+        self.command = command
+        self.shift = shift
+        self.option = option
+        self.control = control
+    }
+
+    /// `keys.json` form: `Shift+Cmd+Z`, `Alt+ArrowLeft`, `Cmd+Plus` (`+`), `?`.
+    init(parsing text: String) {
+        let parts = text.split(separator: "+", omittingEmptySubsequences: false).map(String.init)
+        let mods = parts.dropLast()
+        let raw = parts.last ?? ""
+        self.init(
+            key: raw == "Plus" ? "+" : raw, command: mods.contains("Cmd"), shift: mods.contains("Shift"),
+            option: mods.contains("Alt"))
+    }
+
+    /// ⌘Z, ⌘A, ⌘C, ⌘V and ⌘X, with or without ⇧: keys a focused text field keeps (S10-A32).
+    var fieldOwns: Bool {
+        command && !option && ["z", "a", "c", "v", "x"].contains(key)
+    }
+
+    /// The standard edit a text field runs for this key, when it is one the field keeps and has one.
+    var fieldEdit: FieldEdit? {
+        guard fieldOwns else { return nil }
+        switch (key, shift) {
+        case ("z", false): return .undo
+        case ("z", true): return .redo
+        case ("a", false): return .selectAll
+        case ("c", false): return .copy
+        case ("v", false): return .paste
+        case ("x", false): return .cut
+        default: return nil
+        }
+    }
+
+    /// A one-character key that is neither a letter nor a digit (`?`, `+`, `\`): shift is part of typing it, so it
+    /// is not compared.
+    var isSymbol: Bool {
+        key.count == 1 && !key.allSatisfy { $0.isLetter || $0.isNumber }
+    }
+}
+
+/// A text field's standard edit. The app maps it to the responder action (`undo:`, `redo:`, `selectAll:`, `copy:`,
+/// `paste:`, `cut:`) and sends that to the first responder, so RawflowKit holds no AppKit.
+public enum FieldEdit: Equatable, Sendable {
+    case undo, redo, selectAll, copy, paste, cut
+}
+
+/// What a menu item does (`KeyRouter.menu`).
+public enum MenuRoute: Equatable, Sendable {
+    /// Run the app's action.
+    case run
+    /// Give the press to the focused text field as its standard edit.
+    case toField(FieldEdit)
+    /// Nothing runs.
+    case ignore
+}
+
+/// What has keyboard focus when a key arrives.
+public enum KeyFocus: Sendable {
+    case textField
+    case canvas
+    case filmstrip
+    /// Any other control: a slider (which keeps its own arrows and Backspace), a button, a switch.
+    case other
+}
+
+/// One row of `keys.json`.
+public struct KeyRow: Decodable, Equatable, Sendable {
+    public let action: String
+    public let keys: [String]
+    public let label: String
+    public let menu: String
+    public let accelerator: Bool
+}
+
+/// A menu item for a key row. `keyEquivalent` is set only for ⌘ combinations; a bare key is menu text only, never a
+/// key equivalent, because a key equivalent would take it from text fields (S14 §2.13 item 5).
+public struct KeyMenuItem: Equatable, Sendable {
+    public let action: String
+    public let label: String
+    public let menu: String
+    public let shown: [String]
+    public let keyEquivalent: KeyCombo?
+}
+
+/// A routed press: the action, and the `keys.json` key that matched (the digit of `photo.rate`, the arrow of
+/// `view.pan`).
+public struct KeyHit: Equatable, Sendable {
+    public let action: String
+    public let key: String
+}
+
+public enum KeyRouterError: Error, Equatable {
+    case notInBundle
+    case unreadable(String)
+}
+
+public struct KeyRouter: Sendable {
+    /// A press that arrives by both paths (key and menu) inside this window runs once (`keys.ts:113`).
+    public static let samePress: Duration = .milliseconds(100)
+
+    public let rows: [KeyRow]
+    private let combos: [(hit: KeyHit, combo: KeyCombo)]
+    private var last: (action: String, viaMenu: Bool, at: ContinuousClock.Instant)?
+
+    public init(_ data: Data) throws(KeyRouterError) {
+        struct File: Decodable { let keys: [KeyRow] }
+        do {
+            rows = try JSONDecoder().decode(File.self, from: data).keys
+        } catch {
+            throw .unreadable(String(describing: error))
+        }
+        combos = rows.flatMap { row in
+            row.keys.map { (KeyHit(action: row.action, key: $0), KeyCombo(parsing: $0)) }
+        }
+    }
+
+    public static func loadFromBundle(_ bundle: Bundle = .main) throws(KeyRouterError) -> KeyRouter {
+        guard let url = bundle.url(forResource: "keys", withExtension: "json") else { throw .notInBundle }
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch {
+            throw .unreadable(String(describing: error))
+        }
+        return try KeyRouter(data)
+    }
+
+    public var menuItems: [KeyMenuItem] {
+        rows.map { row in
+            let first = row.keys.first.map { KeyCombo(parsing: $0) }
+            return KeyMenuItem(
+                action: row.action, label: row.label, menu: row.menu, shown: row.keys,
+                keyEquivalent: first?.command == true ? first : nil)
+        }
+    }
+
+    /// The action a key press runs, with its `keys.json` key, or nil when the key is not the app's here:
+    /// - nothing fires while a modal is open (S10-A48), and ⌃ combinations are never the app's;
+    /// - in a text field bare keys type, and ⌘Z, ⇧⌘Z, ⌘A, ⌘C, ⌘V and ⌘X stay with the field (S10-A32);
+    /// - every other key without ⌘ acts only on the canvas or the filmstrip, where the app handles it with
+    ///   `.onKeyPress` (S14 §2.13 item 5). So a focused slider keeps its arrows and Backspace (S14 §2.13 item 6);
+    /// - a key and its menu item within `samePress` run once.
+    public mutating func route(
+        _ press: KeyCombo, focus: KeyFocus, modalOpen: Bool, at now: ContinuousClock.Instant
+    ) -> KeyHit? {
+        if modalOpen || press.control { return nil }
+        if focus == .textField && (!press.command || press.fieldOwns) { return nil }
+        if !press.command && focus != .canvas && focus != .filmstrip { return nil }
+        guard let hit = match(press) else { return nil }
+        return fresh(hit.action, viaMenu: false, at: now) ? hit : nil
+    }
+
+    /// What a menu item does. A ⌘ key equivalent arrives here, not through `route`, and AppKit gives it to the menu
+    /// before the focused text field, so the same rules apply here:
+    /// - nothing while a modal is open;
+    /// - with a text field focused, an action whose key the field keeps (⌘Z and the rest, S10-A32) goes to the
+    ///   field: `.toField` names the field's standard edit, which the app sends to the first responder, or
+    ///   `.ignore` when the key has none (⇧⌘A, ⇧⌘V). A click on the menu item does the same;
+    /// - otherwise the action runs, unless its key ran it within `samePress`.
+    /// A press given to the field never enters the same-press check.
+    public mutating func menu(
+        _ action: String, focus: KeyFocus, modalOpen: Bool, at now: ContinuousClock.Instant
+    ) -> MenuRoute {
+        if modalOpen { return .ignore }
+        if focus == .textField, let kept = combos.first(where: { $0.hit.action == action && $0.combo.fieldOwns }) {
+            return kept.combo.fieldEdit.map(MenuRoute.toField) ?? .ignore
+        }
+        return fresh(action, viaMenu: true, at: now) ? .run : .ignore
+    }
+
+    private func match(_ press: KeyCombo) -> KeyHit? {
+        combos.first { _, combo in
+            combo.key == press.key && combo.command == press.command && combo.option == press.option
+                && (combo.isSymbol || combo.shift == press.shift)
+        }?.hit
+    }
+
+    private mutating func fresh(_ action: String, viaMenu: Bool, at now: ContinuousClock.Instant) -> Bool {
+        let duplicate =
+            last.map { $0.action == action && $0.viaMenu != viaMenu && now - $0.at < Self.samePress } ?? false
+        last = (action, viaMenu, now)
+        return !duplicate
+    }
+}

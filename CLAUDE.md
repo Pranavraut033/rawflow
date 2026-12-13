@@ -6,8 +6,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 rawflow is an open-source (GPL-3.0-or-later) RAW photo editor in Rust. v1 (phases P0–P4, done) is a
 CLI that takes a shoot from SD card to finished JPEGs: import → cull → back up → edit → export →
-free the card. **v2 (planned, not built) turns it into a desktop photo editor** (Tauri 2 app on the
-same core) with filmstrip editing, shareable presets and two-way sync.
+free the card. **v2 (partly built) turns it into a desktop photo editor** on the same core, with
+filmstrip editing, shareable presets and two-way sync: a native SwiftUI app on macOS over `rawflow serve`
+(Phase N1, S14), and the Tauri 2 app kept buildable for Windows and Linux.
 
 Authority order when documents disagree:
 1. `docs/v2/BLUEPRINT.md` and the spec sheets in `docs/v2/specs/` (v2 supersedes v1 where listed in blueprint §2).
@@ -28,6 +29,10 @@ cargo test -p rawflow-core geometry_rotate_straighten_crop        # one test by 
 RAWFLOW_BLESS=1 cargo test -p rawflow-core --test golden          # regenerate goldens after an intended look change
 cargo run -q -p rawflow-cli -- presets validate presets           # CI gate for bundled presets
 python3 design/check_contrast.py                                  # theme contrast gate
+cd mac && swift build -c release && swift test                    # native macOS app (planned, Phase N1, S14)
+mac/tools/gen.sh && git diff --exit-code mac/                     # Swift types match the core schema (planned)
+cargo test -p rawflow-cli --features schema                       # schema drift (planned, S14-A11)
+cargo test -p rawflow-api --features serve,failpoints -- --test-threads=1   # serve failpoint cases (planned)
 ```
 
 CI (`.github/workflows/ci.yml`) runs fmt, both clippy builds, `cargo test` and `presets validate`
@@ -48,6 +53,10 @@ working copy, which tests use to stay out of the real app data.
 - `crates/core` (`rawflow_core`) holds all logic. `crates/cli` is a thin wrapper that prints JSON.
   **The app and the CLI never contain logic the core lacks**; every operation is a core function
   first, then a CLI command, then (v2) a Tauri command.
+- **Native macOS shell** (planned, Phase N1, not built yet; `docs/v2/specs/S14-native-shell.md`): `crates/api`
+  holds the one command table that the Tauri app and `rawflow serve` both use, plus the serve transport
+  (`api::serve`: JSON lines, shared-memory frame ring; `crates/cli/src/serve.rs` is only the front door);
+  `mac/` is the SwiftUI app over serve, with types generated from the core's JSON Schema. Tauri stays buildable for Windows/Linux. Swift holds layout, drawing and input only.
 - **Edit model** (`look.rs`): a photo's edit is an `EditDoc`, a versioned, ordered list of `Op`s
   plus a strength. The preset reference (`id@version`) is stored beside it in the index, and
   `resolve(preset, edit)` flattens the two into render `Params`. RAW files are never modified. Serde uses `deny_unknown_fields` throughout, so

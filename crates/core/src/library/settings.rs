@@ -28,6 +28,7 @@ const KEYS: [&str; 9] = [
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum Theme {
     #[serde(rename = "system")]
     System,
@@ -42,6 +43,7 @@ pub enum Theme {
 /// S10 §2.4. Ids are strings so an id this version does not know is kept.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PanelLayout {
     pub pinned: Vec<String>,
     pub hidden: Vec<String>,
@@ -52,6 +54,7 @@ pub struct PanelLayout {
 /// One synced setting with its typed value (S09 §3.7, §3.9).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "key", content = "value", rename_all = "snake_case")]
 pub enum Setting {
     PasteGroups(Vec<Group>),

@@ -1,0 +1,8 @@
+{
+  "event": "settings_changed",
+  "payload": {
+    "keys": [
+      "theme"
+    ]
+  }
+}

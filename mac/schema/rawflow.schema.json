@@ -1,0 +1,6166 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "commands": {
+    "app_paths": {
+      "kind": "quick",
+      "req": null,
+      "res": {
+        "$ref": "#/definitions/AppPaths"
+      }
+    },
+    "auto_reason_parts": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/ReasonPartsReq"
+      },
+      "res": {
+        "items": {
+          "items": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "type": "array"
+      }
+    },
+    "card_backup_apply": {
+      "kind": "job",
+      "req": {
+        "$ref": "#/definitions/CardBackupReq"
+      },
+      "res": {
+        "$ref": "#/definitions/JobId"
+      }
+    },
+    "card_backup_plan": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/CardBackupReq"
+      },
+      "res": {
+        "$ref": "#/definitions/BackupPlan"
+      }
+    },
+    "card_cull": {
+      "kind": "job",
+      "req": {
+        "$ref": "#/definitions/CardCullReq"
+      },
+      "res": {
+        "$ref": "#/definitions/JobId"
+      }
+    },
+    "card_free_apply": {
+      "kind": "job",
+      "req": {
+        "$ref": "#/definitions/CardFreeApplyReq"
+      },
+      "res": {
+        "$ref": "#/definitions/JobId"
+      }
+    },
+    "card_free_plan": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/CardFreePlanReq"
+      },
+      "res": {
+        "$ref": "#/definitions/CardFreePlan"
+      }
+    },
+    "card_import": {
+      "kind": "job",
+      "req": {
+        "$ref": "#/definitions/CardImportReq"
+      },
+      "res": {
+        "$ref": "#/definitions/JobId"
+      }
+    },
+    "card_import_trips": {
+      "kind": "job",
+      "req": {
+        "$ref": "#/definitions/CardImportTripsReq"
+      },
+      "res": {
+        "$ref": "#/definitions/JobId"
+      }
+    },
+    "card_trips_plan": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/CardTripsPlanReq"
+      },
+      "res": {
+        "$ref": "#/definitions/TripPlan"
+      }
+    },
+    "edit_before_doc": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/BeforeDocReq"
+      },
+      "res": {
+        "$ref": "#/definitions/EditDoc"
+      }
+    },
+    "edit_origin_label": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/OriginLabelReq"
+      },
+      "res": {
+        "type": "string"
+      }
+    },
+    "edit_panel": {
+      "kind": "quick",
+      "req": null,
+      "res": {
+        "$ref": "#/definitions/Panel"
+      }
+    },
+    "edit_reset_group": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/ResetGroupReq"
+      },
+      "res": {
+        "$ref": "#/definitions/EditDoc"
+      }
+    },
+    "export_plan": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/ExportPlanReq"
+      },
+      "res": {
+        "$ref": "#/definitions/ExportPlan"
+      }
+    },
+    "export_run": {
+      "kind": "job",
+      "req": {
+        "$ref": "#/definitions/ExportRunReq"
+      },
+      "res": {
+        "$ref": "#/definitions/JobId"
+      }
+    },
+    "job_cancel": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/JobCancelReq"
+      },
+      "res": {
+        "type": "boolean"
+      }
+    },
+    "library_add_folder": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/AddFolderReq"
+      },
+      "res": {
+        "format": "int64",
+        "type": "integer"
+      }
+    },
+    "library_commit": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/CommitReq"
+      },
+      "res": {
+        "type": "boolean"
+      }
+    },
+    "library_ensure_hashed": {
+      "kind": "job",
+      "req": {
+        "$ref": "#/definitions/EnsureHashedReq"
+      },
+      "res": {
+        "$ref": "#/definitions/JobId"
+      }
+    },
+    "library_export_counts": {
+      "kind": "quick",
+      "req": null,
+      "res": {
+        "$ref": "#/definitions/Counts"
+      }
+    },
+    "library_export_state": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/HashReq"
+      },
+      "res": {
+        "$ref": "#/definitions/ExportState"
+      }
+    },
+    "library_folders": {
+      "kind": "quick",
+      "req": null,
+      "res": {
+        "items": {
+          "$ref": "#/definitions/Folder"
+        },
+        "type": "array"
+      }
+    },
+    "library_hash_pending": {
+      "kind": "job",
+      "req": {
+        "$ref": "#/definitions/HashPendingReq"
+      },
+      "res": {
+        "$ref": "#/definitions/JobId"
+      }
+    },
+    "library_history": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/HashReq"
+      },
+      "res": {
+        "items": {
+          "$ref": "#/definitions/HistoryEntry"
+        },
+        "type": "array"
+      }
+    },
+    "library_metadata": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/MetadataReq"
+      },
+      "res": {
+        "$ref": "#/definitions/Meta"
+      }
+    },
+    "library_migrate_v1": {
+      "kind": "job",
+      "req": {
+        "$ref": "#/definitions/MigrateReq"
+      },
+      "res": {
+        "$ref": "#/definitions/JobId"
+      }
+    },
+    "library_preset_usage": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/PresetIdReq"
+      },
+      "res": {
+        "format": "uint64",
+        "minimum": 0.0,
+        "type": "integer"
+      }
+    },
+    "library_query": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/Query"
+      },
+      "res": {
+        "items": {
+          "$ref": "#/definitions/Item"
+        },
+        "type": "array"
+      }
+    },
+    "library_redo": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/HashReq"
+      },
+      "res": {
+        "type": "boolean"
+      }
+    },
+    "library_remove_folder": {
+      "kind": "quick",
+      "req": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "res": {
+        "type": "null"
+      }
+    },
+    "library_reset": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/HashReq"
+      },
+      "res": {
+        "type": "boolean"
+      }
+    },
+    "library_restore": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/RestoreReq"
+      },
+      "res": {
+        "type": "boolean"
+      }
+    },
+    "library_scan": {
+      "kind": "job",
+      "req": {
+        "$ref": "#/definitions/ScanReq"
+      },
+      "res": {
+        "$ref": "#/definitions/JobId"
+      }
+    },
+    "library_set_flag": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/SetFlagReq"
+      },
+      "res": {
+        "type": "null"
+      }
+    },
+    "library_set_rating": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/SetRatingReq"
+      },
+      "res": {
+        "type": "null"
+      }
+    },
+    "library_snapshot": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/SnapshotReq"
+      },
+      "res": {
+        "type": "null"
+      }
+    },
+    "library_state": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/HashReq"
+      },
+      "res": {
+        "$ref": "#/definitions/PhotoState"
+      }
+    },
+    "library_thumbnail": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/ThumbnailReq"
+      },
+      "res": {
+        "type": "string"
+      }
+    },
+    "library_trip_merge_apply": {
+      "kind": "job",
+      "req": {
+        "$ref": "#/definitions/TripMergeReq"
+      },
+      "res": {
+        "$ref": "#/definitions/JobId"
+      }
+    },
+    "library_trip_merge_plan": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/TripMergeReq"
+      },
+      "res": {
+        "$ref": "#/definitions/MergePlan"
+      }
+    },
+    "library_trip_rename": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/TripRenameReq"
+      },
+      "res": {
+        "$ref": "#/definitions/Trip"
+      }
+    },
+    "library_trips": {
+      "kind": "quick",
+      "req": null,
+      "res": {
+        "items": {
+          "$ref": "#/definitions/Trip"
+        },
+        "type": "array"
+      }
+    },
+    "library_undo": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/HashReq"
+      },
+      "res": {
+        "type": "boolean"
+      }
+    },
+    "library_undo_batch": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/UndoBatchReq"
+      },
+      "res": {
+        "$ref": "#/definitions/BatchReport"
+      }
+    },
+    "local_get": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/LocalGetReq"
+      },
+      "res": true
+    },
+    "local_set": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/LocalSetReq"
+      },
+      "res": {
+        "type": "null"
+      }
+    },
+    "open_external": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/OpenExternalReq"
+      },
+      "res": {
+        "type": "null"
+      }
+    },
+    "preset_delete": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/PresetIdReq"
+      },
+      "res": {
+        "type": "null"
+      }
+    },
+    "preset_from_edit": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/PresetFromEditReq"
+      },
+      "res": {
+        "type": "string"
+      }
+    },
+    "preset_get": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/PresetIdReq"
+      },
+      "res": {
+        "type": "string"
+      }
+    },
+    "preset_install": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/PresetInstallReq"
+      },
+      "res": {
+        "$ref": "#/definitions/InstallOutcome"
+      }
+    },
+    "preset_list": {
+      "kind": "quick",
+      "req": null,
+      "res": {
+        "items": {
+          "$ref": "#/definitions/PresetEntry"
+        },
+        "type": "array"
+      }
+    },
+    "preset_update": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/PresetUpdateReq"
+      },
+      "res": {
+        "type": "null"
+      }
+    },
+    "preview_backend": {
+      "kind": "quick",
+      "req": null,
+      "res": {
+        "$ref": "#/definitions/Backend"
+      }
+    },
+    "preview_close": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/PreviewCloseReq"
+      },
+      "res": {
+        "type": "null"
+      }
+    },
+    "preview_explain": {
+      "kind": "raw",
+      "req": {
+        "$ref": "#/definitions/PreviewExplainReq"
+      },
+      "res": {
+        "$ref": "#/definitions/FrameRef"
+      }
+    },
+    "preview_histogram": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/PreviewHistogramReq"
+      },
+      "res": {
+        "$ref": "#/definitions/Histogram"
+      }
+    },
+    "preview_hover": {
+      "kind": "raw",
+      "req": {
+        "$ref": "#/definitions/PreviewHoverReq"
+      },
+      "res": {
+        "$ref": "#/definitions/FrameRef"
+      }
+    },
+    "preview_look_thumbs": {
+      "kind": "raw",
+      "req": {
+        "$ref": "#/definitions/PreviewLookThumbsReq"
+      },
+      "res": {
+        "$ref": "#/definitions/FrameRef"
+      }
+    },
+    "preview_open": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/PreviewOpenReq"
+      },
+      "res": {
+        "$ref": "#/definitions/SessionId"
+      }
+    },
+    "preview_pick_white": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/PickWhiteReq"
+      },
+      "res": {
+        "items": {
+          "format": "float",
+          "type": "number"
+        },
+        "maxItems": 2,
+        "minItems": 2,
+        "type": "array"
+      }
+    },
+    "preview_render": {
+      "kind": "raw",
+      "req": {
+        "$ref": "#/definitions/PreviewRenderReq"
+      },
+      "res": {
+        "$ref": "#/definitions/FrameRef"
+      }
+    },
+    "settings_get": {
+      "kind": "quick",
+      "req": null,
+      "res": true
+    },
+    "settings_set": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/SettingsSetReq"
+      },
+      "res": {
+        "type": "null"
+      }
+    },
+    "share_credit": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/PresetJsonReq"
+      },
+      "res": {
+        "$ref": "#/definitions/Credit"
+      }
+    },
+    "share_export_path": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/ShareExportReq"
+      },
+      "res": {
+        "type": "null"
+      }
+    },
+    "share_from_code": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/ShareCodeReq"
+      },
+      "res": {
+        "type": "string"
+      }
+    },
+    "share_import_path": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/SharePathReq"
+      },
+      "res": {
+        "$ref": "#/definitions/ImportedReply"
+      }
+    },
+    "share_to_code": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/PresetJsonReq"
+      },
+      "res": {
+        "type": "string"
+      }
+    },
+    "workflow_apply_preset_batch": {
+      "kind": "job",
+      "req": {
+        "$ref": "#/definitions/ApplyPresetBatchReq"
+      },
+      "res": {
+        "$ref": "#/definitions/JobId"
+      }
+    },
+    "workflow_auto": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/HashReq"
+      },
+      "res": {
+        "$ref": "#/definitions/AutoDoc"
+      }
+    },
+    "workflow_auto_batch": {
+      "kind": "job",
+      "req": {
+        "$ref": "#/definitions/AutoBatchReq"
+      },
+      "res": {
+        "$ref": "#/definitions/JobId"
+      }
+    },
+    "workflow_paste_batch": {
+      "kind": "job",
+      "req": {
+        "$ref": "#/definitions/PasteBatchReq"
+      },
+      "res": {
+        "$ref": "#/definitions/JobId"
+      }
+    }
+  },
+  "definitions": {
+    "Action": {
+      "enum": [
+        "Write",
+        "Overwrite"
+      ],
+      "type": "string"
+    },
+    "AddFolderReq": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "AppPaths": {
+      "properties": {
+        "cache_dir": {
+          "type": "string"
+        },
+        "data_dir": {
+          "type": "string"
+        },
+        "log_dir": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "cache_dir",
+        "data_dir",
+        "log_dir"
+      ],
+      "type": "object"
+    },
+    "ApplyPresetBatchReq": {
+      "additionalProperties": false,
+      "properties": {
+        "preset_id": {
+          "type": "string"
+        },
+        "targets": {
+          "items": {
+            "$ref": "#/definitions/ItemKey"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "preset_id",
+        "targets"
+      ],
+      "type": "object"
+    },
+    "AutoBatchReq": {
+      "additionalProperties": false,
+      "properties": {
+        "targets": {
+          "items": {
+            "$ref": "#/definitions/ItemKey"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "targets"
+      ],
+      "type": "object"
+    },
+    "AutoDoc": {
+      "description": "What `auto_one` found: the document the Auto button would commit, with origin `auto` and `reason`.",
+      "properties": {
+        "doc": {
+          "$ref": "#/definitions/EditDoc"
+        },
+        "expect_cursor": {
+          "description": "The cursor `seq` the document was computed at (`Some(0)` = no history yet); pass it on to `BatchItem` to refuse a photo that changed since.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "doc",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "AutoWb": {
+      "enum": [
+        "off",
+        "assist",
+        "full"
+      ],
+      "type": "string"
+    },
+    "Backend": {
+      "description": "Which backend renders (S03 §3.1).",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "gpu": {
+              "properties": {
+                "adapter": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "adapter"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "gpu"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "cpu": {
+              "properties": {
+                "reason": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "reason"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "cpu"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "BackupPlan": {
+      "description": "`backup::BackupPlan`.",
+      "properties": {
+        "already_verified": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "dest": {
+          "type": "string"
+        },
+        "files": {
+          "items": {
+            "$ref": "#/definitions/BackupPlanEntry"
+          },
+          "type": "array"
+        },
+        "rejects_left_out": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "selected": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "videos_left_out": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "already_verified",
+        "bytes",
+        "dest",
+        "files",
+        "rejects_left_out",
+        "selected",
+        "videos_left_out"
+      ],
+      "type": "object"
+    },
+    "BackupPlanEntry": {
+      "description": "`backup::PlanEntry`; `sub` is \"\", \"rejects\" or \"videos\".",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "size": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "sub": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "size",
+        "sub"
+      ],
+      "type": "object"
+    },
+    "BackupReport": {
+      "description": "`backup::Report`; `method` is `check` or `cryptcheck`, `layout` v1's `LayoutReport` as JSON.",
+      "properties": {
+        "already_verified": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "cancelled": {
+          "type": "boolean"
+        },
+        "dest": {
+          "type": "string"
+        },
+        "failed": {
+          "items": true,
+          "type": "array"
+        },
+        "layout": true,
+        "method": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "selected": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "verified": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "already_verified",
+        "bytes",
+        "cancelled",
+        "dest",
+        "failed",
+        "selected",
+        "verified"
+      ],
+      "type": "object"
+    },
+    "Basic": {
+      "additionalProperties": false,
+      "properties": {
+        "blacks": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "contrast": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "exposure_ev": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "highlights": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "hsl": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Hsl"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "monochrome": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "saturation": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "shadows": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "skew": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "split_tone": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SplitTone"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "temp": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "tint": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "vibrance": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "wb_pick": {
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "wb_preset": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/WbPreset"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "whites": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "BatchReport": {
+      "description": "What a batch did (S05 §3.3): every item is in exactly one of the three lists.",
+      "properties": {
+        "cancelled": {
+          "description": "The cancel flag stopped the batch before its commit; nothing was written.",
+          "type": "boolean"
+        },
+        "changed": {
+          "description": "The photo and the history `seq` the batch wrote (`undo_batch`: the `seq` now at the cursor).",
+          "items": {
+            "items": [
+              {
+                "type": "string"
+              },
+              {
+                "format": "uint64",
+                "minimum": 0.0,
+                "type": "integer"
+              }
+            ],
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "skipped": {
+          "description": "A stable code per skipped photo.",
+          "items": {
+            "items": [
+              {
+                "$ref": "#/definitions/ItemKey"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "unchanged": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "cancelled",
+        "changed",
+        "skipped",
+        "unchanged"
+      ],
+      "type": "object"
+    },
+    "BeforeDocReq": {
+      "additionalProperties": false,
+      "properties": {
+        "doc_json": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "doc_json"
+      ],
+      "type": "object"
+    },
+    "CardBackupReq": {
+      "additionalProperties": false,
+      "description": "Request of `card_backup_plan` and `card_backup_apply`.",
+      "properties": {
+        "dest": {
+          "$ref": "#/definitions/CardDest"
+        },
+        "rejects": {
+          "type": "boolean"
+        },
+        "shoot": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "shoots": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "videos": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "dest",
+        "rejects",
+        "videos"
+      ],
+      "type": "object"
+    },
+    "CardCullReq": {
+      "additionalProperties": false,
+      "description": "`shoots` not empty: those trips, together (S13 §3.5); empty: `shoot` as before.",
+      "properties": {
+        "shoot": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "shoots": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "CardDest": {
+      "description": "Where a backup goes (v1 `backup::Dest`): a local folder or an rclone remote.",
+      "oneOf": [
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "local"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "remote"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "CardFreeApplyReq": {
+      "additionalProperties": false,
+      "properties": {
+        "plan_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "plan_id"
+      ],
+      "type": "object"
+    },
+    "CardFreePlan": {
+      "description": "Answer of `card_free_plan`. `remotes`: every remote or `local:` folder holding a verified copy; `only_copy`: the remotes that would hold the only copy (`freecard::only_copy`).",
+      "properties": {
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "files": {
+          "items": {
+            "$ref": "#/definitions/FreeFile"
+          },
+          "type": "array"
+        },
+        "only_copy": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "plan_id": {
+          "type": "string"
+        },
+        "remotes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "shoot": {
+          "type": "string"
+        },
+        "skipped": {
+          "items": {
+            "$ref": "#/definitions/FreeSkip"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "bytes",
+        "files",
+        "only_copy",
+        "plan_id",
+        "remotes",
+        "shoot",
+        "skipped"
+      ],
+      "type": "object"
+    },
+    "CardFreePlanReq": {
+      "additionalProperties": false,
+      "properties": {
+        "rejects_without_backup": {
+          "type": "boolean"
+        },
+        "shoot": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "shoots": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "rejects_without_backup"
+      ],
+      "type": "object"
+    },
+    "CardImportReq": {
+      "additionalProperties": false,
+      "properties": {
+        "shoot": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "src": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "src"
+      ],
+      "type": "object"
+    },
+    "CardImportResult": {
+      "description": "Result of `card_import`: the report, the shoot's name and the library folder that shows it (none when the import was cancelled: nothing was added or scanned).",
+      "properties": {
+        "folder": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "report": {
+          "$ref": "#/definitions/ImportReport"
+        },
+        "shoot": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "report",
+        "shoot"
+      ],
+      "type": "object"
+    },
+    "CardImportTripsReq": {
+      "additionalProperties": false,
+      "description": "Request of `card_import_trips`: the trips to copy (S13 §3.2) and the folder new trips go in.",
+      "properties": {
+        "root": {
+          "type": "string"
+        },
+        "src": {
+          "type": "string"
+        },
+        "trips": {
+          "items": {
+            "$ref": "#/definitions/TripSel"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "root",
+        "src",
+        "trips"
+      ],
+      "type": "object"
+    },
+    "CardTripsPlanReq": {
+      "additionalProperties": false,
+      "description": "Request of `card_trips_plan`: the card folder.",
+      "properties": {
+        "src": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "src"
+      ],
+      "type": "object"
+    },
+    "CommitReq": {
+      "additionalProperties": false,
+      "properties": {
+        "doc_json": {
+          "type": "string"
+        },
+        "hash": {
+          "type": "string"
+        },
+        "origin": {
+          "$ref": "#/definitions/Origin"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "doc_json",
+        "hash",
+        "origin"
+      ],
+      "type": "object"
+    },
+    "ControlKind": {
+      "description": "What a control is. Composites carry no data; their editors are later slices except the tone curve.",
+      "oneOf": [
+        {
+          "description": "`(lo, hi)` is the validator's range for the id; a `null` default means the field is absent.",
+          "properties": {
+            "default": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "hi": {
+              "format": "double",
+              "type": "number"
+            },
+            "kind": {
+              "enum": [
+                "slider"
+              ],
+              "type": "string"
+            },
+            "lo": {
+              "format": "double",
+              "type": "number"
+            },
+            "step": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "hi",
+            "kind",
+            "lo",
+            "step"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "default": {
+              "type": "boolean"
+            },
+            "kind": {
+              "enum": [
+                "switch"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "default",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "default": {
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "choice"
+              ],
+              "type": "string"
+            },
+            "options": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "default",
+            "kind",
+            "options"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "curve"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "hsl"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "split_tone"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "crop"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "rotate"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "wb_picker"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "auto"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Counts": {
+      "properties": {
+        "changed": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "exported": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "left": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "total": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "changed",
+        "exported",
+        "left",
+        "total"
+      ],
+      "type": "object"
+    },
+    "Credit": {
+      "description": "What the import dialog and `presets import` show before anything is installed (S06 §2.13).",
+      "properties": {
+        "authors": {
+          "items": {
+            "$ref": "#/definitions/CreditAuthor"
+          },
+          "type": "array"
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "license": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lineage": {
+          "description": "\"Based on X by A\", \"based on Y by B\": one string per `derived_from` entry, nearest parent first.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "verified": {
+          "description": "\"Verified by rawflow\" or \"Not verified\".",
+          "type": "string"
+        }
+      },
+      "required": [
+        "authors",
+        "lineage",
+        "name",
+        "verified"
+      ],
+      "type": "object"
+    },
+    "CreditAuthor": {
+      "properties": {
+        "links": {
+          "items": {
+            "$ref": "#/definitions/CreditLink"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "role": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "links",
+        "name"
+      ],
+      "type": "object"
+    },
+    "CreditLink": {
+      "properties": {
+        "clickable": {
+          "type": "boolean"
+        },
+        "label": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "clickable",
+        "label",
+        "url"
+      ],
+      "type": "object"
+    },
+    "CullPhoto": {
+      "description": "`cull::PhotoSuggestion`; `suggestion` is v1's `Suggestion` as JSON.",
+      "properties": {
+        "blake3": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "suggestion": true
+      },
+      "required": [
+        "blake3",
+        "id",
+        "path",
+        "suggestion"
+      ],
+      "type": "object"
+    },
+    "CullReport": {
+      "description": "`cull::SuggestReport`; `failed` rows and `tuning` stay JSON.",
+      "properties": {
+        "animals_model": {
+          "type": "boolean"
+        },
+        "bursts": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "cancelled": {
+          "type": "boolean"
+        },
+        "failed": {
+          "items": true,
+          "type": "array"
+        },
+        "measured": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "photos": {
+          "items": {
+            "$ref": "#/definitions/CullPhoto"
+          },
+          "type": "array"
+        },
+        "tags": {
+          "additionalProperties": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "type": "object"
+        },
+        "tuning": true
+      },
+      "required": [
+        "animals_model",
+        "bursts",
+        "cancelled",
+        "failed",
+        "measured",
+        "photos",
+        "tags",
+        "tuning"
+      ],
+      "type": "object"
+    },
+    "Curve": {
+      "additionalProperties": false,
+      "description": "Points `[x, y]`, 2–16, x increasing, first x 0, last x 1.",
+      "properties": {
+        "b": {
+          "items": {
+            "items": {
+              "format": "double",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "g": {
+          "items": {
+            "items": {
+              "format": "double",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "luma": {
+          "items": {
+            "items": {
+              "format": "double",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "r": {
+          "items": {
+            "items": {
+              "format": "double",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Detail": {
+      "additionalProperties": false,
+      "properties": {
+        "clarity": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "nr": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Nr"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sharpen": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Sharpen"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "EditDoc": {
+      "additionalProperties": false,
+      "properties": {
+        "normalize": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Normalize"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ops": {
+          "items": {
+            "$ref": "#/definitions/Op"
+          },
+          "type": "array"
+        },
+        "preset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "strength": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "v": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "v"
+      ],
+      "type": "object"
+    },
+    "Effects": {
+      "additionalProperties": false,
+      "properties": {
+        "fade": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "grain": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Grain"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "vignette": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Enlarge": {
+      "description": "S12 owns the rules; until Phase 7 only `None` is accepted.",
+      "oneOf": [
+        {
+          "enum": [
+            "None"
+          ],
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "Factor": {
+              "properties": {
+                "factor": {
+                  "format": "uint8",
+                  "minimum": 0.0,
+                  "type": "integer"
+                },
+                "method": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "factor",
+                "method"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "Factor"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "LongEdge": {
+              "properties": {
+                "long_edge": {
+                  "format": "uint32",
+                  "minimum": 0.0,
+                  "type": "integer"
+                },
+                "method": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "long_edge",
+                "method"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "LongEdge"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "EnsureHashedReq": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "ErrorCode": {
+      "description": "Every code of S09 §3.4, all sheets, plus the shell's own. The variant name is the wire string.",
+      "enum": [
+        "E_LIBRARY_NEWER",
+        "E_LIBRARY_IO",
+        "E_LIBRARY_BUSY",
+        "E_DOC_NEWER",
+        "E_DOC_PARSE",
+        "E_PRESET_MISSING",
+        "E_DOC_INVALID",
+        "E_DOC_RANGE",
+        "E_ARG",
+        "E_HISTORY_UNKNOWN",
+        "E_PHOTO_UNKNOWN",
+        "E_MIGRATE_ROW",
+        "E_DECODE_UNSUPPORTED",
+        "E_DECODE_CORRUPT",
+        "E_LUT_MISSING",
+        "E_RENDER_IO",
+        "E_RENDER_ENCODE",
+        "E_PICK_UNUSABLE",
+        "E_PREVIEW_GPU_LOST",
+        "E_PREVIEW_MEMORY",
+        "E_PREVIEW_SESSION",
+        "E_PREVIEW_SUPERSEDED",
+        "E_FOLDER_MISSING",
+        "E_FOLDER_DENIED",
+        "E_FOLDER_NESTED",
+        "E_FILE_UNREADABLE",
+        "E_FORMAT_UNSUPPORTED",
+        "E_BATCH_STALE",
+        "E_PRESET_INVALID",
+        "E_PRESET_NEWER",
+        "E_SHARE_CORRUPT",
+        "E_SHARE_NEWER",
+        "E_SHARE_TOO_LARGE",
+        "E_SHARE_ARCHIVE",
+        "E_QR_NOT_FOUND",
+        "E_SHARE_QR_TOO_LONG",
+        "E_SHARE_LUT",
+        "E_PRESET_RESERVED_ID",
+        "E_PRESET_BUILTIN",
+        "E_PRESET_UNKNOWN",
+        "E_PRESET_IO",
+        "E_SYNC_OFFLINE",
+        "E_SYNC_BUSY",
+        "E_SYNC_AUTH",
+        "E_SYNC_QUOTA",
+        "E_SYNC_RCLONE",
+        "E_SYNC_NEWER",
+        "E_SYNC_SIDECAR_INVALID",
+        "E_SYNC_VERIFY",
+        "E_SYNC_ORIGINAL_MISMATCH",
+        "E_SYNC_DOWNLOAD",
+        "E_SYNC_PLAN",
+        "E_SYNC_LAST_COPY",
+        "E_EXPORT_SETTING",
+        "E_EXPORT_NAME",
+        "E_EXPORT_DEST",
+        "E_EXPORT_DISK_FULL",
+        "E_EXPORT_BUSY",
+        "E_EXPORT_WOULD_OVERWRITE",
+        "E_EXPORT_OFFLINE",
+        "E_EXPORT_PLAN",
+        "E_UPSCALE_NO_MODEL",
+        "E_UPSCALE_DOWNLOAD",
+        "E_UPSCALE_HASH",
+        "E_UPSCALE_MEMORY",
+        "E_UPSCALE_TOO_LARGE",
+        "E_TRIP_EXISTS",
+        "E_TRIP_COLLISION",
+        "E_TRIP_UNKNOWN",
+        "E_IPC_ARG",
+        "E_INTERNAL",
+        "E_JOB_BUSY",
+        "E_V1"
+      ],
+      "type": "string"
+    },
+    "EventLine": {
+      "description": "An event line: `{\"event\":\"job_done\",\"payload\":{…}}` (§3.7). Events carry no `v` (§2.3 item 5).",
+      "properties": {
+        "event": {
+          "type": "string"
+        },
+        "payload": true
+      },
+      "required": [
+        "event",
+        "payload"
+      ],
+      "type": "object"
+    },
+    "ExplainView": {
+      "description": "What an explain render shows (S03 §3.1), both centred at (0.5, 0.5).",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "The whole output, as `Fit` with a viewport of `w × h`.",
+          "properties": {
+            "fit": {
+              "properties": {
+                "h": {
+                  "format": "uint32",
+                  "minimum": 0.0,
+                  "type": "integer"
+                },
+                "w": {
+                  "format": "uint32",
+                  "minimum": 0.0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "h",
+                "w"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "fit"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "`w × h` output pixels at `s = 1`, on the CPU.",
+          "properties": {
+            "crop1to1": {
+              "properties": {
+                "h": {
+                  "format": "uint32",
+                  "minimum": 0.0,
+                  "type": "integer"
+                },
+                "w": {
+                  "format": "uint32",
+                  "minimum": 0.0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "h",
+                "w"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "crop1to1"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ExportFormat": {
+      "enum": [
+        "jpeg",
+        "tiff16",
+        "png16"
+      ],
+      "type": "string"
+    },
+    "ExportKind": {
+      "oneOf": [
+        {
+          "enum": [
+            "File"
+          ],
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "QrPng": {
+              "properties": {
+                "px": {
+                  "format": "uint32",
+                  "minimum": 0.0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "px"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "QrPng"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ExportPlan": {
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/definitions/PlanItem"
+          },
+          "type": "array"
+        },
+        "settings": {
+          "$ref": "#/definitions/ExportSettings"
+        },
+        "skipped": {
+          "items": {
+            "items": [
+              {
+                "$ref": "#/definitions/ItemKey"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "items",
+        "settings",
+        "skipped"
+      ],
+      "type": "object"
+    },
+    "ExportPlanReq": {
+      "additionalProperties": false,
+      "properties": {
+        "keys": {
+          "items": {
+            "$ref": "#/definitions/ItemKey"
+          },
+          "type": "array"
+        },
+        "settings": {
+          "$ref": "#/definitions/ExportSettings"
+        }
+      },
+      "required": [
+        "keys",
+        "settings"
+      ],
+      "type": "object"
+    },
+    "ExportReport": {
+      "properties": {
+        "cancelled": {
+          "type": "boolean"
+        },
+        "failed": {
+          "items": {
+            "items": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "stopped": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "written": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "cancelled",
+        "failed",
+        "written"
+      ],
+      "type": "object"
+    },
+    "ExportRunReq": {
+      "additionalProperties": false,
+      "properties": {
+        "plan": {
+          "$ref": "#/definitions/ExportPlan"
+        }
+      },
+      "required": [
+        "plan"
+      ],
+      "type": "object"
+    },
+    "ExportSettings": {
+      "properties": {
+        "dest": {
+          "default": "",
+          "type": "string"
+        },
+        "enlarge": {
+          "$ref": "#/definitions/Enlarge",
+          "default": "None"
+        },
+        "format": {
+          "$ref": "#/definitions/ExportFormat",
+          "default": "jpeg"
+        },
+        "jobs": {
+          "default": 4,
+          "format": "uint8",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "metadata": {
+          "$ref": "#/definitions/MetadataMode",
+          "default": "all"
+        },
+        "name": {
+          "default": "{name}",
+          "type": "string"
+        },
+        "quality": {
+          "default": 90,
+          "format": "uint8",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "resize": {
+          "$ref": "#/definitions/Resize",
+          "default": "Original"
+        },
+        "scope": {
+          "$ref": "#/definitions/Scope",
+          "default": "pending"
+        }
+      },
+      "type": "object"
+    },
+    "ExportState": {
+      "enum": [
+        "left",
+        "changed",
+        "exported"
+      ],
+      "type": "string"
+    },
+    "FileKind": {
+      "enum": [
+        "raw",
+        "jpeg",
+        "png",
+        "tiff"
+      ],
+      "type": "string"
+    },
+    "Filter": {
+      "properties": {
+        "edited": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "export": {
+          "items": {
+            "$ref": "#/definitions/ExportState"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "flags": {
+          "items": {
+            "$ref": "#/definitions/Flag"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "kinds": {
+          "items": {
+            "$ref": "#/definitions/FileKind"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "min_rating": {
+          "format": "uint8",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "offline": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "min_rating"
+      ],
+      "type": "object"
+    },
+    "Flag": {
+      "enum": [
+        "none",
+        "pick",
+        "reject"
+      ],
+      "type": "string"
+    },
+    "Folder": {
+      "properties": {
+        "id": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "offline": {
+          "type": "boolean"
+        },
+        "path": {
+          "type": "string"
+        },
+        "pending": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "photos": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "offline",
+        "path",
+        "pending",
+        "photos"
+      ],
+      "type": "object"
+    },
+    "FrameRef": {
+      "description": "Where a Raw row's frames lie in the ring (§2.5 item 8, §3.7). `kind` 0 main, 1 hover, 2 explain, 3 look; `backend` 0 GPU, 1 CPU (S09 §3.6).",
+      "properties": {
+        "backend": {
+          "format": "uint8",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "count": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "embedded": {
+          "type": "boolean"
+        },
+        "gen": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "h": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "kind": {
+          "format": "uint8",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "len": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "ms": {
+          "format": "double",
+          "type": "number"
+        },
+        "request_id": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "session": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "slot": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "w": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "backend",
+        "count",
+        "embedded",
+        "gen",
+        "h",
+        "kind",
+        "len",
+        "ms",
+        "request_id",
+        "session",
+        "slot",
+        "w"
+      ],
+      "type": "object"
+    },
+    "FreeFile": {
+      "properties": {
+        "card_path": {
+          "type": "string"
+        },
+        "size": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "card_path",
+        "size"
+      ],
+      "type": "object"
+    },
+    "FreeResult": {
+      "description": "Result of `card_free_apply`. `refused` not empty: the precheck found problems and nothing was deleted.",
+      "properties": {
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "cancelled": {
+          "type": "boolean"
+        },
+        "deleted": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "errors": {
+          "items": {
+            "$ref": "#/definitions/FreeSkip"
+          },
+          "type": "array"
+        },
+        "refused": {
+          "items": {
+            "$ref": "#/definitions/FreeSkip"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "bytes",
+        "cancelled",
+        "deleted",
+        "errors",
+        "refused"
+      ],
+      "type": "object"
+    },
+    "FreeSkip": {
+      "description": "`freecard::Skip`: a card file and why it is left alone.",
+      "properties": {
+        "card_path": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "card_path",
+        "why"
+      ],
+      "type": "object"
+    },
+    "Geometry": {
+      "additionalProperties": false,
+      "description": "`crop` = [x, y, w, h] as fractions of the rotated, flipped image.",
+      "properties": {
+        "crop": {
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "flip_h": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "flip_v": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "rotate": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "straighten": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Gps": {
+      "description": "The GPS IFD entries of an original (S04 §3 `Meta.gps`), as read; written back by S08 §2 item 4.",
+      "properties": {
+        "alt": {
+          "items": [
+            {
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            {
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": "integer"
+            }
+          ],
+          "maxItems": 2,
+          "minItems": 2,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "alt_ref": {
+          "format": "uint8",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "date_stamp": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lat": {
+          "items": {
+            "items": [
+              {
+                "format": "uint32",
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "format": "uint32",
+                "minimum": 0.0,
+                "type": "integer"
+              }
+            ],
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "lat_ref": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lon": {
+          "items": {
+            "items": [
+              {
+                "format": "uint32",
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "format": "uint32",
+                "minimum": 0.0,
+                "type": "integer"
+              }
+            ],
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "lon_ref": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timestamp": {
+          "items": {
+            "items": [
+              {
+                "format": "uint32",
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "format": "uint32",
+                "minimum": 0.0,
+                "type": "integer"
+              }
+            ],
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "version": {
+          "items": {
+            "format": "uint8",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Grain": {
+      "additionalProperties": false,
+      "properties": {
+        "amount": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "size": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Group": {
+      "description": "A set of fields that paste and reset move together. Every field of S01 §3.1–3.2 is in exactly one.",
+      "enum": [
+        "preset",
+        "light",
+        "wb",
+        "colour",
+        "detail",
+        "effects",
+        "geometry",
+        "optics",
+        "normalize"
+      ],
+      "type": "string"
+    },
+    "HashPendingReq": {
+      "additionalProperties": false,
+      "properties": {
+        "max_files": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "visible": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "max_files",
+        "visible"
+      ],
+      "type": "object"
+    },
+    "HashReport": {
+      "properties": {
+        "cancelled": {
+          "type": "boolean"
+        },
+        "failed": {
+          "items": {
+            "items": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "hashed": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "cancelled",
+        "failed",
+        "hashed"
+      ],
+      "type": "object"
+    },
+    "HashReq": {
+      "additionalProperties": false,
+      "properties": {
+        "hash": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "hash"
+      ],
+      "type": "object"
+    },
+    "Histogram": {
+      "description": "256 bins each (S03 §2.19). `Vec` rather than `[u32; 256]`: serde has no impl for arrays above 32, and the app receives this as JSON.",
+      "properties": {
+        "b": {
+          "items": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "g": {
+          "items": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "luma": {
+          "items": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "r": {
+          "items": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "b",
+        "g",
+        "luma",
+        "r"
+      ],
+      "type": "object"
+    },
+    "HistoryEntry": {
+      "description": "One `history` row (S01 §3.4), as `history` lists it. `document` is `Unreadable` for an `unreadable` entry and for text that does not parse; `readable` is false only for the first.",
+      "properties": {
+        "created_at": {
+          "type": "string"
+        },
+        "device": {
+          "type": "string"
+        },
+        "document": {
+          "$ref": "#/definitions/StateDoc"
+        },
+        "is_cursor": {
+          "type": "boolean"
+        },
+        "label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "origin": {
+          "type": "string"
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "readable": {
+          "type": "boolean"
+        },
+        "rev": {
+          "description": "The `edit` revision the document had (set for `sync` and `sync_loser`, S01 §3.4).",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "created_at",
+        "device",
+        "document",
+        "is_cursor",
+        "origin",
+        "pinned",
+        "readable",
+        "seq"
+      ],
+      "type": "object"
+    },
+    "Hsl": {
+      "additionalProperties": false,
+      "properties": {
+        "aqua": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/HslAdj"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "blue": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/HslAdj"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "green": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/HslAdj"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "magenta": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/HslAdj"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "orange": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/HslAdj"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "purple": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/HslAdj"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "red": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/HslAdj"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "yellow": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/HslAdj"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "HslAdj": {
+      "additionalProperties": false,
+      "properties": {
+        "h": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "l": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "s": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ImportReport": {
+      "description": "`shoot::ImportReport`.",
+      "properties": {
+        "already_imported": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "bytes_copied": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "cache_dir": {
+          "type": "string"
+        },
+        "cancelled": {
+          "type": "boolean"
+        },
+        "conflicts": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "imported": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "jpeg_pairs": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "photos_found": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "shoot": {
+          "type": "string"
+        },
+        "video_bytes": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "videos": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "already_imported",
+        "bytes_copied",
+        "cache_dir",
+        "cancelled",
+        "conflicts",
+        "imported",
+        "jpeg_pairs",
+        "photos_found",
+        "shoot",
+        "video_bytes",
+        "videos"
+      ],
+      "type": "object"
+    },
+    "ImportedReply": {
+      "description": "`share::Imported` for the UI: the preset as JSON text, with its credit so no second call is needed.",
+      "properties": {
+        "credit": {
+          "$ref": "#/definitions/Credit"
+        },
+        "lut": {
+          "items": {
+            "format": "uint8",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "preset_json": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "credit",
+        "preset_json"
+      ],
+      "type": "object"
+    },
+    "InstallOutcome": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "Installed": {
+              "properties": {
+                "id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "Installed"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "AlreadyInstalled": {
+              "properties": {
+                "id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "AlreadyInstalled"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "IpcError": {
+      "properties": {
+        "code": {
+          "$ref": "#/definitions/ErrorCode"
+        },
+        "detail": true,
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "type": "object"
+    },
+    "Item": {
+      "properties": {
+        "captured_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "edited": {
+          "type": "boolean"
+        },
+        "export_state": {
+          "$ref": "#/definitions/ExportState"
+        },
+        "flag": {
+          "$ref": "#/definitions/Flag"
+        },
+        "key": {
+          "$ref": "#/definitions/ItemKey"
+        },
+        "kind": {
+          "$ref": "#/definitions/FileKind"
+        },
+        "name": {
+          "type": "string"
+        },
+        "offline": {
+          "type": "boolean"
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rating": {
+          "format": "uint8",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "edited",
+        "export_state",
+        "flag",
+        "key",
+        "kind",
+        "name",
+        "offline",
+        "rating"
+      ],
+      "type": "object"
+    },
+    "ItemKey": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "Hash": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "Hash"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "Pending": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "Pending"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "JobCancelReq": {
+      "additionalProperties": false,
+      "properties": {
+        "job": {
+          "$ref": "#/definitions/JobId"
+        }
+      },
+      "required": [
+        "job"
+      ],
+      "type": "object"
+    },
+    "JobDone": {
+      "properties": {
+        "job": {
+          "$ref": "#/definitions/JobId"
+        },
+        "kind": {
+          "$ref": "#/definitions/JobKind"
+        },
+        "result": {
+          "$ref": "#/definitions/JobResult"
+        }
+      },
+      "required": [
+        "job",
+        "kind",
+        "result"
+      ],
+      "type": "object"
+    },
+    "JobFailed": {
+      "properties": {
+        "error": {
+          "$ref": "#/definitions/IpcError"
+        },
+        "job": {
+          "$ref": "#/definitions/JobId"
+        },
+        "kind": {
+          "$ref": "#/definitions/JobKind"
+        }
+      },
+      "required": [
+        "error",
+        "job",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "JobId": {
+      "format": "uint64",
+      "minimum": 0.0,
+      "type": "integer"
+    },
+    "JobKind": {
+      "description": "The job kinds built so far. S09 §3.2 lists 21; the other 7 come with their phases: SyncRun, SyncSetup, DownloadOriginal, RemoveFromCloud, EmptyTrash (Phase 5/6), UpscaleFetch, UpscaleRun (Phase 7). `CardImportTrips` and `TripMerge` are S13's.",
+      "enum": [
+        "scan",
+        "hash_pending",
+        "ensure_hashed",
+        "export_run",
+        "migrate",
+        "paste_batch",
+        "apply_preset_batch",
+        "auto_batch",
+        "card_import",
+        "card_cull",
+        "card_backup",
+        "card_free",
+        "card_import_trips",
+        "trip_merge"
+      ],
+      "type": "string"
+    },
+    "JobProgress": {
+      "properties": {
+        "current": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "done": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "job": {
+          "$ref": "#/definitions/JobId"
+        },
+        "kind": {
+          "$ref": "#/definitions/JobKind"
+        },
+        "total": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "done",
+        "job",
+        "kind",
+        "total"
+      ],
+      "type": "object"
+    },
+    "JobResult": {
+      "description": "What `job_done` carries, tagged by the job's kind.",
+      "oneOf": [
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "scan"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/definitions/ScanReport"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "hash_pending"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/definitions/HashReport"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "ensure_hashed"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "export_run"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/definitions/ExportReport"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "migrate"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/definitions/MigrationReport"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "paste_batch"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/definitions/BatchReport"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "apply_preset_batch"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/definitions/BatchReport"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "auto_batch"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/definitions/BatchReport"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "card_import"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/definitions/CardImportResult"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "card_cull"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/definitions/CullReport"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "card_backup"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/definitions/BackupReport"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "card_free"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/definitions/FreeResult"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "card_import_trips"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/definitions/TripsImportResult"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "trip_merge"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/definitions/MergeReport"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "LibraryChanged": {
+      "properties": {
+        "folders": {
+          "type": "boolean"
+        },
+        "hashes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "folders",
+        "hashes"
+      ],
+      "type": "object"
+    },
+    "LocalGetReq": {
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "type": "object"
+    },
+    "LocalSetReq": {
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "value": true
+      },
+      "required": [
+        "key",
+        "value"
+      ],
+      "type": "object"
+    },
+    "MergePlan": {
+      "description": "What `merge_apply` would move. `resume`: an earlier apply stopped part-way; this finishes it.",
+      "properties": {
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "files": {
+          "description": "Paths relative to `from`'s folder, sorted.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "from": {
+          "type": "string"
+        },
+        "into": {
+          "type": "string"
+        },
+        "photos": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "resume": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "bytes",
+        "files",
+        "from",
+        "into",
+        "photos",
+        "resume"
+      ],
+      "type": "object"
+    },
+    "MergeReport": {
+      "properties": {
+        "dir": {
+          "description": "`into`'s folder and the library folder that is exactly it.",
+          "type": "string"
+        },
+        "folder": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "from": {
+          "type": "string"
+        },
+        "into": {
+          "type": "string"
+        },
+        "left_behind": {
+          "description": "Files left in `from`'s folder because `into` already had one with that name (only dot files such as `.DS_Store` can get here); the folder stays when this is not empty.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "moved": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "photos": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "dir",
+        "from",
+        "into",
+        "left_behind",
+        "moved",
+        "photos"
+      ],
+      "type": "object"
+    },
+    "Meta": {
+      "description": "S04 §3 `Meta`: the fields of `photo_meta`, plus the ones S08 §2 item 4 writes. `exif::read` fills it.",
+      "properties": {
+        "aperture": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "artist": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "camera": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "captured_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "copyright": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "exposure_time": {
+          "items": [
+            {
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            {
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": "integer"
+            }
+          ],
+          "maxItems": 2,
+          "minItems": 2,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "fnumber": {
+          "items": [
+            {
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            {
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": "integer"
+            }
+          ],
+          "maxItems": 2,
+          "minItems": 2,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "focal_length": {
+          "items": [
+            {
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            {
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": "integer"
+            }
+          ],
+          "maxItems": 2,
+          "minItems": 2,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "focal_mm": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "gps": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Gps"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "height": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "iso": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "lens": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "make": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "offset_time_original": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "orientation": {
+          "format": "uint16",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "shutter_s": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "width": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "height",
+        "orientation",
+        "width"
+      ],
+      "type": "object"
+    },
+    "MetadataMode": {
+      "enum": [
+        "all",
+        "no_gps",
+        "none"
+      ],
+      "type": "string"
+    },
+    "MetadataReq": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "MigrateReq": {
+      "additionalProperties": false,
+      "properties": {
+        "dry_run": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "dry_run"
+      ],
+      "type": "object"
+    },
+    "MigrationReport": {
+      "description": "What one `migrate_v1` run did (S01 §3.6): \"Imported edits from `shoots` shoots (`photos` photos). K skipped.\"",
+      "properties": {
+        "photos": {
+          "description": "Rows migrated in this run (`migrations.status = ok`).",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "shoots": {
+          "description": "Indexes that gave at least one photo in this run.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "skipped": {
+          "description": "`E_MIGRATE_ROW`: rows (or whole indexes) left for the run after the index next changes.",
+          "items": {
+            "$ref": "#/definitions/RowNote"
+          },
+          "type": "array"
+        },
+        "unreadable": {
+          "description": "Migrated rows whose edit did not read; kept as a pinned `unreadable` entry.",
+          "items": {
+            "$ref": "#/definitions/RowNote"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "photos",
+        "shoots",
+        "skipped",
+        "unreadable"
+      ],
+      "type": "object"
+    },
+    "Normalize": {
+      "additionalProperties": false,
+      "properties": {
+        "auto_wb": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AutoWb"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "exposure_target_ev": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "subject_lift": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Nr": {
+      "additionalProperties": false,
+      "properties": {
+        "color": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "luma": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Op": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "basic": {
+              "$ref": "#/definitions/Basic"
+            }
+          },
+          "required": [
+            "basic"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "curve": {
+              "$ref": "#/definitions/Curve"
+            }
+          },
+          "required": [
+            "curve"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "detail": {
+              "$ref": "#/definitions/Detail"
+            }
+          },
+          "required": [
+            "detail"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "effects": {
+              "$ref": "#/definitions/Effects"
+            }
+          },
+          "required": [
+            "effects"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "optics": {
+              "$ref": "#/definitions/Optics"
+            }
+          },
+          "required": [
+            "optics"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "geometry": {
+              "$ref": "#/definitions/Geometry"
+            }
+          },
+          "required": [
+            "geometry"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "OpenExternalReq": {
+      "additionalProperties": false,
+      "properties": {
+        "author": {
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "credit": {
+          "$ref": "#/definitions/Credit"
+        },
+        "link": {
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "author",
+        "credit",
+        "link"
+      ],
+      "type": "object"
+    },
+    "Optics": {
+      "additionalProperties": false,
+      "properties": {
+        "distortion": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Origin": {
+      "description": "S01 §3.4 origins. Only the unpinned ones; the pinned ones belong to Phase 2.",
+      "enum": [
+        "initial",
+        "edit",
+        "preset",
+        "paste",
+        "auto",
+        "reset",
+        "restore",
+        "migrate",
+        "sync"
+      ],
+      "type": "string"
+    },
+    "OriginLabelReq": {
+      "additionalProperties": false,
+      "properties": {
+        "device_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "origin": {
+          "type": "string"
+        },
+        "preset_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "origin"
+      ],
+      "type": "object"
+    },
+    "Panel": {
+      "description": "The S10 §2.2 control table as data: the sections in S10 order and the strength slider.",
+      "properties": {
+        "sections": {
+          "items": {
+            "$ref": "#/definitions/PanelSection"
+          },
+          "type": "array"
+        },
+        "strength": {
+          "$ref": "#/definitions/PanelControl",
+          "description": "The document strength; it has no section (S10 §2.2 \"outside the groups\")."
+        }
+      },
+      "required": [
+        "sections",
+        "strength"
+      ],
+      "type": "object"
+    },
+    "PanelControl": {
+      "properties": {
+        "front": {
+          "description": "Shown before the section's \"More\".",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "The S01 path the control edits, or a composite id such as `curve`.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/definitions/ControlKind"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "front",
+        "id",
+        "kind",
+        "label"
+      ],
+      "type": "object"
+    },
+    "PanelLayout": {
+      "description": "S10 §2.4. Ids are strings so an id this version does not know is kept.",
+      "properties": {
+        "hidden": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "pinned": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "promoted": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "reset_gen": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "hidden",
+        "pinned",
+        "promoted",
+        "reset_gen"
+      ],
+      "type": "object"
+    },
+    "PanelSection": {
+      "properties": {
+        "controls": {
+          "description": "In S10 §2.2 order.",
+          "items": {
+            "$ref": "#/definitions/PanelControl"
+          },
+          "type": "array"
+        },
+        "id": {
+          "description": "`light`, `colour`, `detail`, `effects`, `geometry` or `optics`.",
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "controls",
+        "id",
+        "label"
+      ],
+      "type": "object"
+    },
+    "PasteBatchReq": {
+      "additionalProperties": false,
+      "properties": {
+        "doc_json": {
+          "type": "string"
+        },
+        "groups": {
+          "items": {
+            "$ref": "#/definitions/Group"
+          },
+          "type": "array"
+        },
+        "targets": {
+          "items": {
+            "$ref": "#/definitions/ItemKey"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "doc_json",
+        "groups",
+        "targets"
+      ],
+      "type": "object"
+    },
+    "PhotoHashed": {
+      "properties": {
+        "hash": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "hash",
+        "path"
+      ],
+      "type": "object"
+    },
+    "PhotoState": {
+      "properties": {
+        "document": {
+          "$ref": "#/definitions/StateDoc"
+        },
+        "flag": {
+          "$ref": "#/definitions/Flag"
+        },
+        "hash": {
+          "type": "string"
+        },
+        "look_source": {
+          "type": "string"
+        },
+        "offline": {
+          "type": "boolean"
+        },
+        "paths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "rating": {
+          "format": "uint8",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rev_edit": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "rev_flag": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "rev_rating": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "document",
+        "flag",
+        "hash",
+        "look_source",
+        "offline",
+        "paths",
+        "rating",
+        "rev_edit",
+        "rev_flag",
+        "rev_rating"
+      ],
+      "type": "object"
+    },
+    "PickWhiteReq": {
+      "additionalProperties": false,
+      "properties": {
+        "doc_json": {
+          "type": "string"
+        },
+        "session": {
+          "$ref": "#/definitions/SessionId"
+        },
+        "u": {
+          "format": "float",
+          "type": "number"
+        },
+        "v": {
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "required": [
+        "doc_json",
+        "session",
+        "u",
+        "v"
+      ],
+      "type": "object"
+    },
+    "PlanItem": {
+      "properties": {
+        "action": {
+          "$ref": "#/definitions/Action"
+        },
+        "edit_hash": {
+          "type": "string"
+        },
+        "hash": {
+          "type": "string"
+        },
+        "source_path": {
+          "type": "string"
+        },
+        "target_path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action",
+        "edit_hash",
+        "hash",
+        "source_path",
+        "target_path"
+      ],
+      "type": "object"
+    },
+    "PlannedTrip": {
+      "description": "One trip the card holds (§3.2 item 1). Dates are `YYYY-MM-DD`.",
+      "properties": {
+        "already": {
+          "description": "Of `photos` and `videos`, the files already imported into a shoot (never copied again; an estimate by file name and size, which `import` confirms by BLAKE3).",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "bytes": {
+          "description": "Photos (with their camera JPGs) and videos.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "end": {
+          "type": "string"
+        },
+        "joins": {
+          "description": "The existing trip this one joins.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "photos": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "start": {
+          "type": "string"
+        },
+        "videos": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "already",
+        "bytes",
+        "end",
+        "name",
+        "photos",
+        "start",
+        "videos"
+      ],
+      "type": "object"
+    },
+    "PresetEntry": {
+      "description": "One row of the Edit panel's preset list (S06 §3.5).",
+      "properties": {
+        "builtin": {
+          "type": "boolean"
+        },
+        "category": {
+          "description": "The category's kebab-case id (S06 §3.1).",
+          "type": "string"
+        },
+        "has_lut": {
+          "type": "boolean"
+        },
+        "id": {
+          "description": "The `id@version` form the edit documents use.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/definitions/PresetState"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "builtin",
+        "category",
+        "has_lut",
+        "id",
+        "name",
+        "state",
+        "version"
+      ],
+      "type": "object"
+    },
+    "PresetFromEditReq": {
+      "additionalProperties": false,
+      "description": "A preset crosses IPC as its JSON text (`preset::parse` on the way in, `to_canonical_json` out).",
+      "properties": {
+        "doc_json": {
+          "type": "string"
+        },
+        "groups": {
+          "items": {
+            "$ref": "#/definitions/Group"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "source_preset_json": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "doc_json",
+        "groups",
+        "name"
+      ],
+      "type": "object"
+    },
+    "PresetIdReq": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "PresetInstallReq": {
+      "additionalProperties": false,
+      "properties": {
+        "lut": {
+          "items": {
+            "format": "uint8",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "preset_json": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "preset_json"
+      ],
+      "type": "object"
+    },
+    "PresetJsonReq": {
+      "additionalProperties": false,
+      "properties": {
+        "preset_json": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "preset_json"
+      ],
+      "type": "object"
+    },
+    "PresetState": {
+      "description": "Whether a preset can be used (S06 §3.5).",
+      "oneOf": [
+        {
+          "enum": [
+            "Ok",
+            "NeedsNewer"
+          ],
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "Problem": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "Problem"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "PresetUpdateReq": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "preset_json": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "preset_json"
+      ],
+      "type": "object"
+    },
+    "PreviewCloseReq": {
+      "additionalProperties": false,
+      "properties": {
+        "session": {
+          "$ref": "#/definitions/SessionId"
+        }
+      },
+      "required": [
+        "session"
+      ],
+      "type": "object"
+    },
+    "PreviewExplainReq": {
+      "additionalProperties": false,
+      "properties": {
+        "doc_json": {
+          "type": "string"
+        },
+        "request_id": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "session": {
+          "$ref": "#/definitions/SessionId"
+        },
+        "view": {
+          "$ref": "#/definitions/ExplainView"
+        }
+      },
+      "required": [
+        "doc_json",
+        "request_id",
+        "session",
+        "view"
+      ],
+      "type": "object"
+    },
+    "PreviewHistogramReq": {
+      "additionalProperties": false,
+      "properties": {
+        "doc_json": {
+          "type": "string"
+        },
+        "session": {
+          "$ref": "#/definitions/SessionId"
+        }
+      },
+      "required": [
+        "doc_json",
+        "session"
+      ],
+      "type": "object"
+    },
+    "PreviewHoverReq": {
+      "additionalProperties": false,
+      "properties": {
+        "doc_json": {
+          "type": "string"
+        },
+        "preset_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "session": {
+          "$ref": "#/definitions/SessionId"
+        }
+      },
+      "required": [
+        "doc_json",
+        "preset_id",
+        "request_id",
+        "session"
+      ],
+      "type": "object"
+    },
+    "PreviewLookThumbsReq": {
+      "additionalProperties": false,
+      "properties": {
+        "doc_json": {
+          "type": "string"
+        },
+        "long_edge": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "preset_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "request_id": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "session": {
+          "$ref": "#/definitions/SessionId"
+        }
+      },
+      "required": [
+        "doc_json",
+        "long_edge",
+        "preset_ids",
+        "request_id",
+        "session"
+      ],
+      "type": "object"
+    },
+    "PreviewNotice": {
+      "properties": {
+        "code": {
+          "$ref": "#/definitions/ErrorCode"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "text"
+      ],
+      "type": "object"
+    },
+    "PreviewOpenReq": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "wb": {
+          "$ref": "#/definitions/RenderWbPreset"
+        }
+      },
+      "required": [
+        "path",
+        "wb"
+      ],
+      "type": "object"
+    },
+    "PreviewRenderReq": {
+      "additionalProperties": false,
+      "description": "`DocRequest` (S03 §3) with its document as `doc_json`.",
+      "properties": {
+        "before": {
+          "type": "boolean"
+        },
+        "clip_highlights": {
+          "type": "boolean"
+        },
+        "clip_shadows": {
+          "type": "boolean"
+        },
+        "doc_json": {
+          "type": "string"
+        },
+        "dragging": {
+          "type": "boolean"
+        },
+        "request_id": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "session": {
+          "$ref": "#/definitions/SessionId"
+        },
+        "view": {
+          "$ref": "#/definitions/View"
+        }
+      },
+      "required": [
+        "before",
+        "clip_highlights",
+        "clip_shadows",
+        "doc_json",
+        "dragging",
+        "request_id",
+        "session",
+        "view"
+      ],
+      "type": "object"
+    },
+    "QrPngReq": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "px": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "code",
+        "px"
+      ],
+      "type": "object"
+    },
+    "Query": {
+      "properties": {
+        "descending": {
+          "type": "boolean"
+        },
+        "filter": {
+          "$ref": "#/definitions/Filter"
+        },
+        "folder": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "show_paired_jpegs": {
+          "type": "boolean"
+        },
+        "sort": {
+          "$ref": "#/definitions/Sort"
+        }
+      },
+      "required": [
+        "descending",
+        "filter",
+        "show_paired_jpegs",
+        "sort"
+      ],
+      "type": "object"
+    },
+    "ReasonPartsReq": {
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "type": "object"
+    },
+    "RenderWbPreset": {
+      "description": "White-balance preset of the decode (S01 §3.2).",
+      "enum": [
+        "as_shot",
+        "daylight",
+        "cloudy",
+        "shade",
+        "tungsten",
+        "fluorescent",
+        "flash"
+      ],
+      "type": "string"
+    },
+    "ReplyLine": {
+      "description": "One reply on stdout: the request's `id` and exactly one of `ok` or `err` (§3.7).",
+      "oneOf": [
+        {
+          "properties": {
+            "ok": true
+          },
+          "required": [
+            "ok"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "err": {
+              "$ref": "#/definitions/IpcError"
+            }
+          },
+          "required": [
+            "err"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
+        "id": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "Request": {
+      "additionalProperties": false,
+      "description": "A request line: `{\"v\":1,\"id\":7,\"cmd\":\"library_state\",\"req\":{…}}` (§3.7). A command with no request sends `\"req\":null`.",
+      "properties": {
+        "cmd": {
+          "type": "string"
+        },
+        "id": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "req": true,
+        "v": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "cmd",
+        "id",
+        "req",
+        "v"
+      ],
+      "type": "object"
+    },
+    "ResetGroupReq": {
+      "additionalProperties": false,
+      "properties": {
+        "doc_json": {
+          "type": "string"
+        },
+        "group": {
+          "$ref": "#/definitions/Group"
+        }
+      },
+      "required": [
+        "doc_json",
+        "group"
+      ],
+      "type": "object"
+    },
+    "Resize": {
+      "oneOf": [
+        {
+          "enum": [
+            "Original"
+          ],
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "LongEdge": {
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "LongEdge"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "RestoreReq": {
+      "additionalProperties": false,
+      "properties": {
+        "hash": {
+          "type": "string"
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "hash",
+        "seq"
+      ],
+      "type": "object"
+    },
+    "RowNote": {
+      "description": "A v1 row, or a whole v1 index (`id` empty), that was not migrated or not read as an edit.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "source": {
+          "description": "The v1 index file name.",
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "source",
+        "why"
+      ],
+      "type": "object"
+    },
+    "ScanReport": {
+      "properties": {
+        "cancelled": {
+          "type": "boolean"
+        },
+        "known": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "listed": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "new_pending": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "pending": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "unreadable": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "vanished": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "cancelled",
+        "known",
+        "listed",
+        "new_pending",
+        "pending",
+        "unreadable",
+        "vanished"
+      ],
+      "type": "object"
+    },
+    "ScanReq": {
+      "additionalProperties": false,
+      "properties": {
+        "folder": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "show_paired_jpegs": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "folder",
+        "show_paired_jpegs"
+      ],
+      "type": "object"
+    },
+    "Scope": {
+      "enum": [
+        "pending",
+        "all"
+      ],
+      "type": "string"
+    },
+    "ServeReady": {
+      "description": "The payload of `serve_ready`, always serve's first line (§2.2 item 1, §3.7).",
+      "properties": {
+        "backend": {
+          "$ref": "#/definitions/Backend"
+        },
+        "pid": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "protocol": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "ring": {
+          "type": "string"
+        },
+        "slot_bytes": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "slots": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "supported": {
+          "items": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "backend",
+        "pid",
+        "protocol",
+        "ring",
+        "slot_bytes",
+        "slots",
+        "supported"
+      ],
+      "type": "object"
+    },
+    "SessionId": {
+      "format": "uint64",
+      "minimum": 0.0,
+      "type": "integer"
+    },
+    "SetFlagReq": {
+      "additionalProperties": false,
+      "properties": {
+        "flag": {
+          "$ref": "#/definitions/Flag"
+        },
+        "hash": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "flag",
+        "hash"
+      ],
+      "type": "object"
+    },
+    "SetRatingReq": {
+      "additionalProperties": false,
+      "properties": {
+        "hash": {
+          "type": "string"
+        },
+        "rating": {
+          "format": "uint8",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "hash",
+        "rating"
+      ],
+      "type": "object"
+    },
+    "Setting": {
+      "description": "One synced setting with its typed value (S09 §3.7, §3.9).",
+      "oneOf": [
+        {
+          "properties": {
+            "key": {
+              "enum": [
+                "paste_groups"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "items": {
+                "$ref": "#/definitions/Group"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "key",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "key": {
+              "enum": [
+                "show_paired_jpegs"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "key",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "key": {
+              "enum": [
+                "favourite_presets"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "key",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "key": {
+              "enum": [
+                "hidden_presets"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "key",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "key": {
+              "enum": [
+                "author_name"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "key",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "key": {
+              "enum": [
+                "export_settings"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/definitions/ExportSettings"
+            }
+          },
+          "required": [
+            "key",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "key": {
+              "enum": [
+                "theme"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/definitions/Theme"
+            }
+          },
+          "required": [
+            "key",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "key": {
+              "enum": [
+                "learning_mode"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "key",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "key": {
+              "enum": [
+                "panel_layout"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/definitions/PanelLayout"
+            }
+          },
+          "required": [
+            "key",
+            "value"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "SettingsChanged": {
+      "properties": {
+        "keys": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "keys"
+      ],
+      "type": "object"
+    },
+    "SettingsSetReq": {
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "value": true
+      },
+      "required": [
+        "key",
+        "value"
+      ],
+      "type": "object"
+    },
+    "ShareCodeReq": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code"
+      ],
+      "type": "object"
+    },
+    "ShareExportReq": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/definitions/ExportKind"
+        },
+        "overwrite": {
+          "type": "boolean"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "overwrite",
+        "path"
+      ],
+      "type": "object"
+    },
+    "SharePathReq": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "Sharpen": {
+      "additionalProperties": false,
+      "properties": {
+        "amount": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "masking": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "radius": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "SnapshotReq": {
+      "additionalProperties": false,
+      "properties": {
+        "hash": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "hash",
+        "label"
+      ],
+      "type": "object"
+    },
+    "Sort": {
+      "enum": [
+        "capture_time",
+        "name",
+        "rating"
+      ],
+      "type": "string"
+    },
+    "SplitTone": {
+      "additionalProperties": false,
+      "properties": {
+        "balance": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "highlight_hue": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "highlight_sat": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "shadow_hue": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "shadow_sat": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "StateDoc": {
+      "description": "The stored document as `state` reports it.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "Current": {
+              "$ref": "#/definitions/EditDoc"
+            }
+          },
+          "required": [
+            "Current"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "Newer": {
+              "properties": {
+                "raw": {
+                  "type": "string"
+                },
+                "v": {
+                  "format": "uint64",
+                  "minimum": 0.0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "raw",
+                "v"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "Newer"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The stored text did not parse or validate.",
+          "properties": {
+            "Unreadable": {
+              "properties": {
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "text"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "Unreadable"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Theme": {
+      "enum": [
+        "system",
+        "light",
+        "dark",
+        "high-contrast"
+      ],
+      "type": "string"
+    },
+    "ThumbKind": {
+      "enum": [
+        "base",
+        "edited"
+      ],
+      "type": "string"
+    },
+    "ThumbnailReq": {
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "$ref": "#/definitions/ItemKey"
+        },
+        "kind": {
+          "$ref": "#/definitions/ThumbKind"
+        }
+      },
+      "required": [
+        "key",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "Trip": {
+      "description": "A trip and the library folder that shows it (`None` when it is not one, e.g. inside an added folder).",
+      "properties": {
+        "dir": {
+          "type": "string"
+        },
+        "folder": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "dir",
+        "name"
+      ],
+      "type": "object"
+    },
+    "TripFolder": {
+      "description": "A trip of a `card_import_trips` and the library folder that shows it (none when nothing of it was copied or the import stopped before it was scanned).",
+      "properties": {
+        "folder": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "TripImport": {
+      "description": "`trips::TripImport`: one trip of a `card_import_trips`; `complete` false when the import stopped before or inside it.",
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "dir": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "report": {
+          "$ref": "#/definitions/ImportReport"
+        }
+      },
+      "required": [
+        "complete",
+        "dir",
+        "name",
+        "report"
+      ],
+      "type": "object"
+    },
+    "TripMergeReq": {
+      "additionalProperties": false,
+      "description": "Request of `library_trip_merge_plan` and `library_trip_merge_apply`: merge trip `from` into `into`.",
+      "properties": {
+        "from": {
+          "type": "string"
+        },
+        "into": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "into"
+      ],
+      "type": "object"
+    },
+    "TripPlan": {
+      "properties": {
+        "already": {
+          "description": "Files already imported (same estimate as `PlannedTrip::already`) whose day falls in no trip above: they make no trip of their own.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "default_root": {
+          "description": "Where new trips go unless the user picks another root.",
+          "type": "string"
+        },
+        "src": {
+          "type": "string"
+        },
+        "trips": {
+          "items": {
+            "$ref": "#/definitions/PlannedTrip"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "already",
+        "default_root",
+        "src",
+        "trips"
+      ],
+      "type": "object"
+    },
+    "TripRenameReq": {
+      "additionalProperties": false,
+      "description": "Request of `library_trip_rename`.",
+      "properties": {
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "type": "object"
+    },
+    "TripSel": {
+      "description": "One trip to import: the files whose capture day is in `start..=end` go to `name`.",
+      "properties": {
+        "end": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "start": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "end",
+        "name",
+        "start"
+      ],
+      "type": "object"
+    },
+    "TripsImportResult": {
+      "description": "Result of `card_import_trips`.",
+      "properties": {
+        "report": {
+          "$ref": "#/definitions/TripsReport"
+        },
+        "trips": {
+          "items": {
+            "$ref": "#/definitions/TripFolder"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "report",
+        "trips"
+      ],
+      "type": "object"
+    },
+    "TripsReport": {
+      "description": "`trips::TripsReport`.",
+      "properties": {
+        "cancelled": {
+          "type": "boolean"
+        },
+        "trips": {
+          "items": {
+            "$ref": "#/definitions/TripImport"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "cancelled",
+        "trips"
+      ],
+      "type": "object"
+    },
+    "UndoBatchReq": {
+      "additionalProperties": false,
+      "properties": {
+        "done": {
+          "items": {
+            "items": [
+              {
+                "type": "string"
+              },
+              {
+                "format": "uint64",
+                "minimum": 0.0,
+                "type": "integer"
+              }
+            ],
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "done"
+      ],
+      "type": "object"
+    },
+    "View": {
+      "properties": {
+        "center": {
+          "description": "0..1 of the cropped output; clamped so the rectangle stays inside.",
+          "items": [
+            {
+              "format": "float",
+              "type": "number"
+            },
+            {
+              "format": "float",
+              "type": "number"
+            }
+          ],
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "viewport": {
+          "description": "Device pixels.",
+          "items": [
+            {
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            {
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": "integer"
+            }
+          ],
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "zoom": {
+          "$ref": "#/definitions/Zoom"
+        }
+      },
+      "required": [
+        "center",
+        "viewport",
+        "zoom"
+      ],
+      "type": "object"
+    },
+    "WbPreset": {
+      "enum": [
+        "as_shot",
+        "daylight",
+        "cloudy",
+        "shade",
+        "tungsten",
+        "fluorescent",
+        "flash"
+      ],
+      "type": "string"
+    },
+    "Zoom": {
+      "oneOf": [
+        {
+          "enum": [
+            "fit",
+            "fill"
+          ],
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "description": "1.0 = 100 %; clamped to 0.05..=8.0.",
+          "properties": {
+            "ratio": {
+              "format": "float",
+              "type": "number"
+            }
+          },
+          "required": [
+            "ratio"
+          ],
+          "type": "object"
+        }
+      ]
+    }
+  },
+  "events": {
+    "job_done": {
+      "$ref": "#/definitions/JobDone"
+    },
+    "job_failed": {
+      "$ref": "#/definitions/JobFailed"
+    },
+    "job_progress": {
+      "$ref": "#/definitions/JobProgress"
+    },
+    "library_changed": {
+      "$ref": "#/definitions/LibraryChanged"
+    },
+    "photo_hashed": {
+      "$ref": "#/definitions/PhotoHashed"
+    },
+    "preview_notice": {
+      "$ref": "#/definitions/PreviewNotice"
+    },
+    "serve_ready": {
+      "$ref": "#/definitions/ServeReady"
+    },
+    "settings_changed": {
+      "$ref": "#/definitions/SettingsChanged"
+    }
+  },
+  "title": "rawflow serve protocol"
+}

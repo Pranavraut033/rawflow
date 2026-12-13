@@ -1,0 +1,10 @@
+{
+  "event": "job_progress",
+  "payload": {
+    "current": "/photos/shoot/p2.jpg",
+    "done": 3,
+    "job": 1,
+    "kind": "migrate",
+    "total": 40
+  }
+}

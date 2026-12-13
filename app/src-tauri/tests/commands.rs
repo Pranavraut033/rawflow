@@ -362,6 +362,7 @@ const BUILT: &[&str] = &[
     "edit_reset_group",
     "edit_before_doc",
     "edit_origin_label",
+    "edit_panel",
     "preview_backend",
     "preview_open",
     "preview_close",

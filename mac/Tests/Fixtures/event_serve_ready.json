@@ -1,0 +1,18 @@
+{
+  "event": "serve_ready",
+  "payload": {
+    "backend": {
+      "cpu": {
+        "reason": "RAWFLOW_NO_GPU is set"
+      }
+    },
+    "pid": 4242,
+    "protocol": 1,
+    "ring": "/cache/serve/4242-frames.bin",
+    "slot_bytes": 26230784,
+    "slots": 4,
+    "supported": [
+      1
+    ]
+  }
+}

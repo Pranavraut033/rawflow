@@ -18,6 +18,8 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 # `clip` (ONNX scene detection, ~30 MB) is on from Phase 3: Auto uses it when the model is installed (STATE entry 68).
 rawflow-core = { path = "../../crates/core", default-features = false, features = ["ts", "gpu", "clip"] }
+# The command table, jobs, errors and log, shared with `rawflow serve` (S14 §2.1); never `serve` here.
+rawflow-api = { path = "../../crates/api", features = ["ts", "gpu", "clip"] }
 log = "0.4"
 tauri = { version = "2", features = ["protocol-asset"] }
 tauri-plugin-dialog = "2"
@@ -32,4 +34,4 @@ tauri-plugin-single-instance = "2"
 # Set by the Tauri CLI for release builds (bundled UI instead of devUrl).
 custom-protocol = ["tauri/custom-protocol"]
 # Test-only failpoints of the core (S11 §2.2).
-failpoints = ["rawflow-core/failpoints"]
+failpoints = ["rawflow-core/failpoints", "rawflow-api/failpoints"]

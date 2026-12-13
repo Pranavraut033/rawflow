@@ -1,0 +1,22 @@
+{
+  "event": "job_done",
+  "payload": {
+    "job": 1,
+    "kind": "migrate",
+    "result": {
+      "kind": "migrate",
+      "value": {
+        "photos": 40,
+        "shoots": 2,
+        "skipped": [
+          {
+            "id": "7",
+            "source": "trip.db",
+            "why": "no file"
+          }
+        ],
+        "unreadable": []
+      }
+    }
+  }
+}

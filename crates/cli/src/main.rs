@@ -3,6 +3,11 @@
 //! With --json every command prints exactly one JSON object on stdout
 //! (`{"schema":1,"command":…,"ok":…}`); logs go to stderr.
 //! Exit codes: 0 ok, 1 error, 2 bad usage, 3 partial failure, 4 refused-unsafe.
+//! `rawflow serve` is the exception: it speaks the S14 protocol on stdin/stdout (serve.rs).
+
+#![deny(unsafe_code)]
+
+mod serve;
 
 use clap::{Args, Parser, Subcommand};
 use rawflow_core::edit::{self, EditError};
@@ -152,6 +157,8 @@ enum Cmd {
         #[command(subcommand)]
         cmd: TripsCmd,
     },
+    /// Run the engine for the native app: JSON lines on stdin/stdout until end of input (S14).
+    Serve(serve::ServeArgs),
 }
 
 #[derive(Subcommand)]
@@ -614,6 +621,10 @@ fn main() -> ExitCode {
             return ExitCode::from(code);
         }
     };
+    // Serve owns stdout for its protocol; nothing else may print there.
+    if let Cmd::Serve(args) = &cli.cmd {
+        return serve::main(args);
+    }
     let name = command_name(&cli.cmd);
     let (code, body) = match run(&cli) {
         Ok((code, v)) => (code, v),
@@ -730,6 +741,7 @@ fn command_name(c: &Cmd) -> &'static str {
         Cmd::Presets {
             cmd: PresetsCmd::ImportLut { .. },
         } => "presets import-lut",
+        Cmd::Serve(_) => "serve",
         Cmd::Trips { cmd } => match cmd {
             TripsCmd::Plan { .. } => "trips plan",
             TripsCmd::Import { .. } => "trips import",
@@ -845,6 +857,7 @@ fn run(cli: &Cli) -> Result<(u8, Value), Fail> {
         } => free_card(cli, *plan, apply.as_deref(), *rejects_without_backup),
         Cmd::Config { cmd } => config_cmd(cmd),
         Cmd::Trips { cmd } => finish(trips_cmd(cmd)),
+        Cmd::Serve(_) => Err((2, "serve runs from main".to_string())),
         Cmd::Card {
             cmd:
                 CardCmd::Restore {

@@ -301,6 +301,7 @@ pub fn invalidate() {
 /// Whether a preset can be used (S06 §3.5).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum PresetState {
     Ok,
     NeedsNewer,
@@ -310,6 +311,7 @@ pub enum PresetState {
 /// One row of the Edit panel's preset list (S06 §3.5).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PresetEntry {
     /// The `id@version` form the edit documents use.
     pub id: String,

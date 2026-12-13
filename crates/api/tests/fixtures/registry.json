@@ -1,0 +1,302 @@
+[
+  {
+    "name": "library_add_folder",
+    "kind": "quick"
+  },
+  {
+    "name": "library_folders",
+    "kind": "quick"
+  },
+  {
+    "name": "library_scan",
+    "kind": "job"
+  },
+  {
+    "name": "library_hash_pending",
+    "kind": "job"
+  },
+  {
+    "name": "library_ensure_hashed",
+    "kind": "job"
+  },
+  {
+    "name": "library_query",
+    "kind": "quick"
+  },
+  {
+    "name": "library_thumbnail",
+    "kind": "quick"
+  },
+  {
+    "name": "library_state",
+    "kind": "quick"
+  },
+  {
+    "name": "library_commit",
+    "kind": "quick"
+  },
+  {
+    "name": "library_undo",
+    "kind": "quick"
+  },
+  {
+    "name": "library_redo",
+    "kind": "quick"
+  },
+  {
+    "name": "library_reset",
+    "kind": "quick"
+  },
+  {
+    "name": "library_restore",
+    "kind": "quick"
+  },
+  {
+    "name": "library_snapshot",
+    "kind": "quick"
+  },
+  {
+    "name": "library_history",
+    "kind": "quick"
+  },
+  {
+    "name": "library_undo_batch",
+    "kind": "quick"
+  },
+  {
+    "name": "library_migrate_v1",
+    "kind": "job"
+  },
+  {
+    "name": "library_metadata",
+    "kind": "quick"
+  },
+  {
+    "name": "library_set_rating",
+    "kind": "quick"
+  },
+  {
+    "name": "library_set_flag",
+    "kind": "quick"
+  },
+  {
+    "name": "library_export_counts",
+    "kind": "quick"
+  },
+  {
+    "name": "library_export_state",
+    "kind": "quick"
+  },
+  {
+    "name": "export_plan",
+    "kind": "quick"
+  },
+  {
+    "name": "export_run",
+    "kind": "job"
+  },
+  {
+    "name": "workflow_paste_batch",
+    "kind": "job"
+  },
+  {
+    "name": "workflow_apply_preset_batch",
+    "kind": "job"
+  },
+  {
+    "name": "workflow_auto_batch",
+    "kind": "job"
+  },
+  {
+    "name": "workflow_auto",
+    "kind": "quick"
+  },
+  {
+    "name": "edit_reset_group",
+    "kind": "quick"
+  },
+  {
+    "name": "edit_before_doc",
+    "kind": "quick"
+  },
+  {
+    "name": "edit_origin_label",
+    "kind": "quick"
+  },
+  {
+    "name": "edit_panel",
+    "kind": "quick"
+  },
+  {
+    "name": "preview_backend",
+    "kind": "quick"
+  },
+  {
+    "name": "preview_open",
+    "kind": "quick"
+  },
+  {
+    "name": "preview_close",
+    "kind": "quick"
+  },
+  {
+    "name": "preview_render",
+    "kind": "raw"
+  },
+  {
+    "name": "preview_hover",
+    "kind": "raw"
+  },
+  {
+    "name": "preview_look_thumbs",
+    "kind": "raw"
+  },
+  {
+    "name": "preview_histogram",
+    "kind": "quick"
+  },
+  {
+    "name": "preview_explain",
+    "kind": "raw"
+  },
+  {
+    "name": "preview_pick_white",
+    "kind": "quick"
+  },
+  {
+    "name": "auto_reason_parts",
+    "kind": "quick"
+  },
+  {
+    "name": "preset_list",
+    "kind": "quick"
+  },
+  {
+    "name": "preset_get",
+    "kind": "quick"
+  },
+  {
+    "name": "preset_from_edit",
+    "kind": "quick"
+  },
+  {
+    "name": "preset_install",
+    "kind": "quick"
+  },
+  {
+    "name": "preset_update",
+    "kind": "quick"
+  },
+  {
+    "name": "preset_delete",
+    "kind": "quick"
+  },
+  {
+    "name": "share_credit",
+    "kind": "quick"
+  },
+  {
+    "name": "library_preset_usage",
+    "kind": "quick"
+  },
+  {
+    "name": "share_import_path",
+    "kind": "quick"
+  },
+  {
+    "name": "share_export_path",
+    "kind": "quick"
+  },
+  {
+    "name": "share_to_code",
+    "kind": "quick"
+  },
+  {
+    "name": "share_from_code",
+    "kind": "quick"
+  },
+  {
+    "name": "share_qr_png",
+    "kind": "raw"
+  },
+  {
+    "name": "open_external",
+    "kind": "quick"
+  },
+  {
+    "name": "settings_get",
+    "kind": "quick"
+  },
+  {
+    "name": "settings_set",
+    "kind": "quick"
+  },
+  {
+    "name": "local_get",
+    "kind": "quick"
+  },
+  {
+    "name": "local_set",
+    "kind": "quick"
+  },
+  {
+    "name": "job_cancel",
+    "kind": "quick"
+  },
+  {
+    "name": "app_paths",
+    "kind": "quick"
+  },
+  {
+    "name": "library_remove_folder",
+    "kind": "quick"
+  },
+  {
+    "name": "card_import",
+    "kind": "job"
+  },
+  {
+    "name": "card_cull",
+    "kind": "job"
+  },
+  {
+    "name": "card_backup_plan",
+    "kind": "quick"
+  },
+  {
+    "name": "card_backup_apply",
+    "kind": "job"
+  },
+  {
+    "name": "card_free_plan",
+    "kind": "quick"
+  },
+  {
+    "name": "card_free_apply",
+    "kind": "job"
+  },
+  {
+    "name": "card_trips_plan",
+    "kind": "quick"
+  },
+  {
+    "name": "card_import_trips",
+    "kind": "job"
+  },
+  {
+    "name": "library_trips",
+    "kind": "quick"
+  },
+  {
+    "name": "library_trip_rename",
+    "kind": "quick"
+  },
+  {
+    "name": "library_trip_merge_plan",
+    "kind": "quick"
+  },
+  {
+    "name": "library_trip_merge_apply",
+    "kind": "job"
+  }
+]

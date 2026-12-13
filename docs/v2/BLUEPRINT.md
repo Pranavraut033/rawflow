@@ -26,8 +26,12 @@ committed work, and tier N items (§3.1) are cut first.
 ## 2. Invariants, superseded v1 rules, non-goals
 
 **Still fixed from v1** (see `docs/SPEC.md` decisions log):
-- GPL-3.0-or-later; Rust core; Tauri 2 app; macOS first.
+- GPL-3.0-or-later; Rust core; macOS first. The macOS front end is native SwiftUI over `rawflow serve`
+  (owner, 2026-12-12; `docs/v2/specs/S14-native-shell.md`). The Tauri 2 app stays buildable and tested for
+  Windows and Linux; it is not shipped in v2 (non-goals below).
 - Core owns all logic. Every operation is a core function, then a CLI command, then an app command.
+  Every front end reaches the core through the one command table (S09 §3.1): Tauri commands, and the same
+  names as `rawflow serve` messages (S14). No front end holds logic the core lacks.
 - Originals are never modified. Deletion is plan → hash verify → human confirm → apply (§3c of v1).
 - Presets are data, never code. Only licence-verified presets, LUTs and models are bundled. No
   brand, game or film-stock names in preset names. No RapidRAW (AGPL) code.
@@ -48,8 +52,10 @@ user go in, and v1 "never" rules give way):
 | §3 "ARW only in practice" | Any RAW that `rawler` decodes, plus JPEG, PNG, TIFF. |
 | §3 success bar (≥80 % no fix, ≤15 min) | Kept for the auto-look path only; not the measure of v2. |
 | P5–P7 roadmap | Replaced by §5 here. Card restore and trip features stay CLI-only in v2. |
+| §2 Architecture: Tauri 2 desktop app on the core (decisions log 2026-11-26 "Rust core + Tauri 2"), and this blueprint's Tauri-only app (2026-12-07) | On macOS the shipped app is native SwiftUI (`mac/`) over `rawflow serve`, which shares the Tauri command table through `crates/api` (S14). The Tauri app stays buildable and tested. (Owner, 2026-12-12.) |
 
-**Non-goals for v2:** mobile; Windows and Linux builds (keep the code portable, do not ship);
+**Non-goals for v2:** mobile; Windows and Linux builds (keep the code portable, do not ship; the
+Tauri app is kept buildable and its tests pass, but it is not shipped, owner 2026-12-12);
 hosted community gallery (placeholder only); masks, brush, healing, AI masks, AI denoise; HEIC;
 display colour management beyond sRGB; plugins or scripting; tethering, HDR, panorama, stacking;
 video.
@@ -335,9 +341,12 @@ measured candidate lands in the third tier; none does yet.
 |---|---|---|
 | `crates/core` | yes (17 modules) | extended: edit model v2, new ops, preview engine, library, history, share codes, sync |
 | `crates/cli` | yes | gains a command for every new core operation |
-| `app/` | no | Tauri 2 app. Proposal: `app/src-tauri` (Rust commands calling core) + `app/src` (web UI). UI stack proposal: React + TypeScript + Vite + Tailwind v4 (**Owner** confirms in S09). |
+| `crates/api` | no (Phase N1) | Tauri-free crate holding the command table, jobs, `IpcError` and log rules moved out of `app/src-tauri`; one `registry!` table expands to the Tauri wrappers and to the `dispatch` used by serve; module `api::serve` (feature `serve`) holds the serve envelope, threads and shared-memory frame ring (S14 §2.1, §2.5) |
+| `crates/cli` `serve` | no (Phase N1) | `rawflow serve`: the front door only, running `api::serve` on stdin/stdout (S14 §2.1 item 5); `--schema` writes the JSON Schema behind the `schema` feature |
+| `app/` | no | Tauri 2 app. Proposal: `app/src-tauri` (Rust commands calling core) + `app/src` (web UI). UI stack proposal: React + TypeScript + Vite + Tailwind v4 (**Owner** confirms in S09). From 2026-12-12 kept buildable and tested for Windows/Linux, not shipped. |
+| `mac/` | no (Phase N1) | SwiftPM package: `RawflowProtocol` (generated `Codable` types), `RawflowKit` (serve client, frame ring, theme and key loaders; no photo logic), the `Rawflow` app, `Tests/`; `mac/scripts/bundle.sh` builds `Rawflow.app` (S14) |
 | `presets/` | 19 presets, 5 LUTs | grows to 50+; schema v2 |
-| `docs/v2/specs/` | no | spec sheets S01–S12 (Phase 0) |
+| `docs/v2/specs/` | no | spec sheets S01–S12 (Phase 0), S14 (Phase N1) |
 | `docs/v2/STATE.md` | no | one-page status the orchestrator updates between sessions |
 | `docs/ENGINEERING.md` | yes (2026-12-07) | quality bar, lent to every worker |
 | `.claude/agents/rawflow-reviewer.md` | yes (2026-12-07) | read-only reviewer |
@@ -355,8 +364,9 @@ Each phase ends with a checkable exit criterion. Measured numbers are recorded a
 | **3 Editor** | Edit workspace: all M tools, undo/redo, copy/paste, before/after, histogram, clipping, zoom | Every acceptance case in S05, S09, S10 has a passing test; owner and two people who have never used a RAW editor each complete five set tasks (open a folder, fix a dark photo, apply and adjust a preset, crop, export) without help, with time and stumbles recorded; owner edits 20 real photos without the CLI and lists defects; no open blocker. |
 | **4 Library + workflow screens** | Library workspace, ratings, filters, batch apply; import, cull, backup, free-card screens over the v1 core | A 300-photo folder opens and scrolls smoothly (frame time recorded); S04 cases pass; free-card refusal tests still pass. |
 | **5 Presets** | Schema v2, 50+ presets, hover preview, save, share file/code/QR, lineage, "coming soon" tab | `presets validate` passes; 50+ presets each owner-approved; a preset shared by code from one machine imports identically on another (hash of rendered golden equal). |
+| **N1 Native macOS shell** (owner, 2026-12-12; runs after 5, before 6) | S14 sheet with the owner's sign-off; `crates/api` extraction; `rawflow serve` with shared-memory frames; `edit::panel()` and `edit_panel`; the `mac/` SwiftPM package and the native Edit view to the compact mockup. Built on branch `feat/serve` (decisions log). | The native Edit view opens a photo from the library, edits with every basic slider and saves through `library_commit`, with undo, redo and history; it runs on `rawflow serve` with shared-memory frames; its acceptance tests and every gate (Rust and Swift, `docs/ENGINEERING.md` §1) pass; a release `Rawflow.app` runs; the owner has screenshots; the slider p95 has been measured on an idle Mac and recorded as measured. |
 | **6 Sync** | Two-way sync, Drive + OneDrive Personal, modes, conflict handling, trash | Property tests for merge pass; kill/resume tests pass; two real machines edit the same photo offline and both edits survive after sync; nothing is deleted without confirmation in any test. |
-| **7 Extras + packaging** | Guided mode, upscale (§3.6b), export options, N-tier items the appetite allows, `.dmg` signed with the owner's Apple Developer ID and notarised (app, bundled rclone and every other binary inside it; hardened runtime) | On a Mac that has never run rawflow, the downloaded `.dmg` opens with no "unidentified developer" warning (`spctl --assess` and `stapler validate` pass), installs by double-click and completes the Phase 1 slice; owner sign-off. |
+| **7 Extras + packaging** | Guided mode, upscale (§3.6b), export options, N-tier items the appetite allows, `.dmg` signed with the owner's Apple Developer ID and notarised (app, bundled rclone, the bundled `rawflow` serve binary of `Rawflow.app` (S14) and every other binary inside it; hardened runtime) | On a Mac that has never run rawflow, the downloaded `.dmg` opens with no "unidentified developer" warning (`spctl --assess` and `stapler validate` pass), installs by double-click and completes the Phase 1 slice; owner sign-off. |
 
 The core and CLI parts of Phases 5 and 6 (schema, share codes, merge rules, transport) depend only
 on Phase 2 and may run beside 3–4 on disjoint files. Their screens (hover preview, share dialog,
@@ -395,6 +405,8 @@ Phases 0–2 used about 45 % of a weekly Max allowance. The owner asked for a ch
   photo; A142). A UI cluster is not done until the release app is built (`CARGO_TARGET_DIR` on ExtSSD; the
   internal disk has < 6 GB free) and the owner has screenshots of each changed view. Passing tests say nothing about
   the look. New views follow the compact mockup `design/wireframes/v2-edit-compact.html` (lucide icons, 12 px density).
+  Native macOS views (S14) keep the mockup as the layout and use SF Symbols in place of lucide; the owner's approval
+  of the mockup covers the SwiftUI version, with glass on the chrome only, never on or around the photo (2026-12-12).
 - **Phase-exit gates are not the deliverable.** The Phase 5 gate ran more than 10 hours (`parity.rs`, A141) while the
   owner had nothing to look at. Show a runnable app first, and run the long gate in the background afterwards.
 
@@ -426,7 +438,7 @@ files named) → worker drafts → `rawflow-reviewer` → one fix-up round → a
 After the last wave, one consistency pass across all sheets (names, types, versions, error codes).
 Wireframes for S10 are drawn by the orchestrator and approved by the owner; never delegated.
 
-### 6.3 Build phases (1–7)
+### 6.3 Build phases (1–7, and N1 between 5 and 6)
 
 - One plan file per phase in `.claude/plans/` (clusters, tier, files owned, checks, dependencies).
 - Cluster = tasks that share files or one pattern. At most 2–3 workers at once, on disjoint files.
@@ -477,7 +489,10 @@ workers commit nothing.
 | rclone built-in Google client ID is retiring in 2026 | Verified | rclone.org/drive | — |
 | rclone MIT, bundling is fine with notices | Verified | rclone.org/licence | — |
 | Lensfun data licence fits bundling | Unknown | read its licence (N tier) | only if built |
-| Tauri macOS WebView honours `prefers-contrast` | Assumed (carried from v1 handover) | check in the Phase 1 slice | Phase 3 |
+| Tauri macOS WebView honours `prefers-contrast` | Assumed (carried from v1 handover); moot for macOS from 2026-12-12, where the shipped front end is native (S14) | check in the Phase 1 slice | Phase 3 |
+| Native preview (SwiftUI over `rawflow serve`) meets p95 ≤ 50 ms slider → image | **Not verified** | K7 missed in every run (best p95 60.9 ms) and K7b missed by far, both on loaded machines (K7b load 37–90 on 8 cores; `docs/spikes.md` K7, K7b). Re-measure on an idle Mac through the real app (Phase N1 exit) | Phase N1 exit |
+| Shared-memory frames cost less than the pipe | Assumed | K7b: reading a 5 MB frame off the pipe took p50 37–187 ms under load (`docs/spikes.md` K7b). The ring (S14 §2 frames) is measured in Phase N1 | Phase N1 exit |
+| Notarisation accepts `Rawflow.app` with a bundled `rawflow serve` binary (and Liquid Glass on macOS 26) | Unknown | Phase N1 builds unsigned; a test submission in Phase 7 | Phase 7 |
 | Appetite for v2 | **Missing** | Owner | N-tier scope |
 | Carried from v1: public name, Google and Microsoft OAuth clients | Open | Owner | Phase 6–7 |
 | Signing: the owner has an Apple Developer ID | Stated by the owner 2026-12-07 | Phase 7 signs and notarises; the owner runs the signing step (certificate and credentials stay with them) | — |
@@ -515,6 +530,7 @@ workers commit nothing.
 | 2026-12-07 | "No rawflow account; offline works; cloud optional" is a stated guarantee | Resolves the conflict between "no account" and provider sign-in |
 | 2026-12-08 | Lean run (§6.1a): no planning layer, Sonnet phase sessions, reviewer only on core and risky clusters | Owner: Phases 0–2 used too much of the Max allowance |
 | 2026-12-08 | Owner: phase planning and briefs on Opus; building on Sonnet/Haiku workers (§6.1a; replaces "Sonnet phase sessions" above) | Owner: plans and briefs decide the quality of every cluster; the alternative was a Sonnet phase session that plans its own phase |
+| 2026-12-12 | Native macOS front end: SwiftUI (`mac/`) over `rawflow serve`, the Rust core stays the only logic; Tauri kept buildable for Windows/Linux, not shipped. A Tauri-free `crates/api` holds one command table that both Tauri and serve use. New phase N1 (§5) runs before Phase 6 (sync). N1 is built on branch `feat/serve` in the worktree `../rawflow-serve`, an exception to the 2026-12-07 "all work stays on `main`" rule, merged to `main` with the owner's OK. The approved compact Edit mockup covers the SwiftUI version, with glass on the chrome only, never on or around the photo. S14 needs the owner's sign-off before any code (the 2026-12-07 no-sign-off rule has lapsed) | Owner, after K7/K7b (`docs/spikes.md`): the shape works, and frames must leave the pipe |
 
 **Sign-off rule (owner, 2026-12-07; for the build run started that day only, not a standing rule —
 a later run asks the owner again): do not stop to ask for sign-off.** Spec sheets are accepted by
@@ -601,7 +617,7 @@ and reported even if it misses the target.
 |---|---|---|---|
 | 1 | Appetite for v2 | Owner | state before Phase 1; decides N tier |
 | 2 | Preset category split (58 across 11 categories) | Owner | confirm or edit in S06 |
-| 3 | UI stack (React + TS + Vite + Tailwind v4 proposed) | Owner | confirm in S09 |
+| 3 | UI stack (React + TS + Vite + Tailwind v4 proposed) | Owner | confirm in S09. Reopened and answered for macOS on 2026-12-12: native SwiftUI over `rawflow serve` (S14); the React stack stays for the Tauri app |
 | 4 | Should sync move originals both ways by default, or edits/presets only with originals on demand? | Owner | S07 proposes; default proposed: edits and presets always, originals opt-in per folder |
 | 5 | Public name, OAuth apps (carried from v1). Signing is settled: Developer ID + notarisation. | Owner | before Phase 6–7 |
 
@@ -642,3 +658,6 @@ Not ready for Phase 1 until question 1
 - 2026-12-07 — §3.6b upscale with local models added (tier M, Phase 7, spike K6).
 - 2026-12-07 — §3.6c performance plan added from the code audit and technique survey; nothing profiled yet.
 - 2026-12-07 — §3.6c items 10 and 12 narrowed to match S02 and S03 (three conflicts resolved in the sheets' favour).
+- 2026-12-12 — Native macOS front end recorded (owner): SwiftUI over `rawflow serve`, Tauri kept buildable for
+  Windows/Linux; §2 invariants, supersedes row and non-goals, §4 rows for `crates/api`, `serve` and `mac/`, §5 Phase N1,
+  §6.1a native wording, verified table, decisions log, open question 3. New sheet `docs/v2/specs/S14-native-shell.md`.

@@ -1,0 +1,10 @@
+{
+  "code": "E_DOC_RANGE",
+  "detail": {
+    "hi": 3.0,
+    "lo": -3.0,
+    "path": "basic.exposure_ev",
+    "value": 99.0
+  },
+  "message": "basic.exposure_ev must be between -3 and 3."
+}

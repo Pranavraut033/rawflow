@@ -1,0 +1,32 @@
+{
+  "document": {
+    "Current": {
+      "ops": [
+        {
+          "basic": {
+            "exposure_ev": 0.5,
+            "wb_preset": "daylight"
+          }
+        },
+        {
+          "effects": {
+            "vignette": -20.0
+          }
+        }
+      ],
+      "v": 2
+    }
+  },
+  "flag": "pick",
+  "hash": "5f1c0e3a8b9d2c4e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6",
+  "look_source": "preset",
+  "offline": false,
+  "paths": [
+    "/photos/shoot/p0.jpg"
+  ],
+  "rating": 3,
+  "reason": "Daylight, outdoors",
+  "rev_edit": 2,
+  "rev_flag": 1,
+  "rev_rating": 1
+}

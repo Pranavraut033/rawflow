@@ -48,6 +48,7 @@ fn file_seed(path: &Path) -> u64 {
 /// Which backend renders (S03 §3.1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Backend {
     Gpu { adapter: String },
@@ -56,10 +57,12 @@ pub enum Backend {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SessionId(pub u64);
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Zoom {
     Fit,
@@ -70,6 +73,7 @@ pub enum Zoom {
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct View {
     pub zoom: Zoom,
     /// 0..1 of the cropped output; clamped so the rectangle stays inside.
@@ -93,6 +97,7 @@ pub struct RenderRequest {
 /// What the UI sends (S03 §3.1): a document, not `Params`; fields as `RenderRequest`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct DocRequest {
     pub request_id: u64,
     pub doc: EditDoc,
@@ -106,6 +111,7 @@ pub struct DocRequest {
 /// What an explain render shows (S03 §3.1), both centred at (0.5, 0.5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ExplainView {
     /// The whole output, as `Fit` with a viewport of `w × h`.
@@ -116,6 +122,7 @@ pub enum ExplainView {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum FrameKind {
     Main,
@@ -148,6 +155,7 @@ pub struct Frame {
 /// above 32, and the app receives this as JSON.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Histogram {
     pub r: Vec<u32>,
     pub g: Vec<u32>,
@@ -328,6 +336,9 @@ impl Session {
             return Ok(InFlight { sess: self, kind });
         }
         lane.waiting = Some(id);
+        // Test seam (S14 §3.6, fp_serve A3): this request holds the waiting slot. It runs with the
+        // lanes lock held, so its action only signals and never blocks.
+        crate::failpoint!("preview.lane_wait");
         self.cv.notify_all();
         loop {
             lanes = self.cv.wait(lanes).unwrap_or_else(|p| p.into_inner());
@@ -1216,6 +1227,8 @@ impl Engine {
         let t0 = Instant::now();
         let sess = self.session(session)?;
         let _slot = sess.enter(FrameKind::Main, req.request_id)?;
+        // Test seam (S14 §3.6, fp_serve A3): the lane is entered, the render has not started.
+        crate::failpoint!("preview.before_render");
         let target = Target::View {
             view: req.view,
             dragging: req.dragging,

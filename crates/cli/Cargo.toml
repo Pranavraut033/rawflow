@@ -10,11 +10,17 @@ path = "src/main.rs"
 
 [dependencies]
 rawflow-core = { path = "../core", default-features = false }
+# `rawflow serve` (S14 §2.1 item 5): the command table and the serve transport; never `ts`.
+rawflow-api = { path = "../api", default-features = false, features = ["serve"] }
 clap = { version = "4.5", features = ["derive"] }
 serde_json = "1"
 image = { version = "0.25", default-features = false, features = ["png", "tiff"] }
 
 [features]
-default = ["clip"]
-clip = ["rawflow-core/clip"]
-failpoints = ["rawflow-core/failpoints"]
+default = ["clip", "gpu"]
+clip = ["rawflow-core/clip", "rawflow-api/clip"]
+# Serve's preview engine on the GPU (S14 §2.10 item 6); export and `render` stay on the CPU.
+gpu = ["rawflow-core/gpu", "rawflow-api/gpu"]
+failpoints = ["rawflow-core/failpoints", "rawflow-api/failpoints"]
+# `rawflow serve --schema <path>` (S14 §2.10 item 2); off by default, so the CLI pulls no generator (S14-A13).
+schema = ["rawflow-api/schema"]

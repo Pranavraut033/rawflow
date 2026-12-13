@@ -58,6 +58,7 @@ pub struct Imported {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CreditLink {
     pub label: String,
     pub url: String,
@@ -66,6 +67,7 @@ pub struct CreditLink {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CreditAuthor {
     pub name: String,
     pub role: Option<String>,
@@ -75,6 +77,7 @@ pub struct CreditAuthor {
 /// What the import dialog and `presets import` show before anything is installed (S06 §2.13).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Credit {
     pub name: String,
     pub description: Option<String>,
@@ -88,6 +91,7 @@ pub struct Credit {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum ExportKind {
     File,
     QrPng { px: u32 },

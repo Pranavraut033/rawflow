@@ -60,6 +60,7 @@ fn arg(name: &str, why: &str) -> EditError {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum FileKind {
     Raw,
@@ -116,6 +117,7 @@ fn raw_rank(p: &Path) -> usize {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Flag {
     None,
@@ -143,6 +145,7 @@ impl Flag {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ExportState {
     Left,
@@ -152,6 +155,7 @@ pub enum ExportState {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum ItemKey {
     Hash(String),
     Pending(PathBuf),
@@ -159,6 +163,7 @@ pub enum ItemKey {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Sort {
     #[default]
@@ -169,6 +174,7 @@ pub enum Sort {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Filter {
     pub min_rating: u8,
     pub flags: Option<Vec<Flag>>,
@@ -180,6 +186,7 @@ pub struct Filter {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Query {
     pub folder: Option<FolderId>,
     pub sort: Sort,
@@ -190,6 +197,7 @@ pub struct Query {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Item {
     pub key: ItemKey,
     pub path: Option<PathBuf>,
@@ -205,6 +213,7 @@ pub struct Item {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Folder {
     pub id: FolderId,
     pub path: PathBuf,
@@ -215,6 +224,7 @@ pub struct Folder {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ScanReport {
     pub listed: u64,
     pub new_pending: u64,
@@ -227,6 +237,7 @@ pub struct ScanReport {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct HashReport {
     pub hashed: u64,
     pub failed: Vec<(PathBuf, String)>,
@@ -235,6 +246,7 @@ pub struct HashReport {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Progress {
     pub done: u64,
     pub total: u64,
@@ -243,6 +255,7 @@ pub struct Progress {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ThumbKind {
     Base,
@@ -252,6 +265,7 @@ pub enum ThumbKind {
 /// S01 §3.4 origins. Only the unpinned ones; the pinned ones belong to Phase 2.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Origin {
     Initial,
@@ -284,6 +298,7 @@ impl Origin {
 /// The stored document as `state` reports it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum StateDoc {
     Current(EditDoc),
     Newer {
@@ -298,6 +313,7 @@ pub enum StateDoc {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PhotoState {
     pub hash: String,
     pub document: StateDoc,
@@ -316,6 +332,7 @@ pub struct PhotoState {
 /// `unreadable` entry and for text that does not parse; `readable` is false only for the first.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct HistoryEntry {
     pub seq: u64,
     pub origin: String,
@@ -333,6 +350,7 @@ pub struct HistoryEntry {
 /// One photo of `commit_batch` (S05 §3.3).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BatchItem {
     pub hash: Hash,
     pub doc: EditDoc,
@@ -346,6 +364,7 @@ pub struct BatchItem {
 /// What a batch did (S05 §3.3): every item is in exactly one of the three lists.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BatchReport {
     /// The photo and the history `seq` the batch wrote (`undo_batch`: the `seq` now at the cursor).
     pub changed: Vec<(Hash, u64)>,
@@ -374,6 +393,7 @@ const MAX_BATCH: usize = 5000;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Counts {
     pub total: u64,
     pub exported: u64,
@@ -383,6 +403,7 @@ pub struct Counts {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ExportRowState {
     Writing,
@@ -392,6 +413,7 @@ pub enum ExportRowState {
 /// S08 §3.2. In `mark_exported` rows (and rows made before S08) the numbers read back as 0.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ExportMeta {
     pub format: ExportFormat,
     pub width: u32,
@@ -408,6 +430,7 @@ pub struct ExportMeta {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ExportRow {
     pub hash: String,
     pub path: PathBuf,
@@ -422,6 +445,7 @@ pub type Ratio = (u32, u32);
 /// The GPS IFD entries of an original (S04 §3 `Meta.gps`), as read; written back by S08 §2 item 4.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Gps {
     pub version: Option<[u8; 4]>,
     pub lat_ref: Option<String>,
@@ -437,6 +461,7 @@ pub struct Gps {
 /// S04 §3 `Meta`: the fields of `photo_meta`, plus the ones S08 §2 item 4 writes. `exif::read` fills it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Meta {
     pub captured_at: Option<String>,
     pub width: u32,

@@ -23,6 +23,8 @@ wgpu = { version = "31", optional = true }
 pollster = { version = "1", optional = true }
 bytemuck = { version = "1", features = ["derive"], optional = true }
 ts-rs = { version = "12", optional = true }
+# JSON Schema for the native Swift types (S14 §2.10 item 1); 0.8.22 is in the lock through Tauri.
+schemars = { version = "0.8", optional = true }
 # Preset sharing (S06 §2 items 10–12; licences in docs/v2/STATE.md, "New dependencies in Phase 5").
 miniz_oxide = "0.8"
 crc32fast = "1"
@@ -38,6 +40,8 @@ clip = ["dep:ort", "dep:ureq"]
 gpu = ["dep:wgpu", "dep:pollster", "dep:bytemuck"]
 # TypeScript bindings for the app (S09 §3.9); the app crate turns it on, the CLI never does.
 ts = ["dep:ts-rs"]
+# JSON Schema of the wire types for the Swift app (S14 §2.10); the CLI turns it on only for `serve --schema`.
+schema = ["dep:schemars"]
 # Test-only failpoints (S11 §2.2); off in release builds.
 failpoints = []
 

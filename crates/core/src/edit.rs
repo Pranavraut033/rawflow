@@ -41,6 +41,7 @@ pub fn before_doc(doc: &EditDoc) -> EditDoc {
 /// A set of fields that paste and reset move together. Every field of S01 §3.1–3.2 is in exactly one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Group {
     Preset,
@@ -214,6 +215,7 @@ macro_rules! opt_struct {
         $(#[$m])*
         #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
         #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+        #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
         #[serde(deny_unknown_fields)]
         pub struct $name {
             $(
@@ -227,6 +229,7 @@ macro_rules! opt_struct {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum AutoWb {
     Off,
@@ -236,6 +239,7 @@ pub enum AutoWb {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum WbPreset {
     AsShot,
@@ -338,6 +342,7 @@ opt_struct!(Normalize {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[allow(clippy::large_enum_variant)] // ponytail: at most six ops per photo; size is irrelevant
 pub enum Op {
@@ -365,6 +370,7 @@ impl Op {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct EditDoc {
     pub v: u32,
@@ -396,6 +402,7 @@ impl Default for EditDoc {
 /// A stored document as read: current, or written by a newer rawflow (kept byte for byte).
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum Loaded {
     Current(EditDoc),
     Newer { v: u64, raw: String },
@@ -1538,4 +1545,313 @@ pub fn validate_preset_normalize(n: &Normalize) -> Result<(), EditError> {
         return Err(invalid("normalize.subject_lift", "not allowed in a preset"));
     }
     Ok(())
+}
+
+// ---------- the edit panel (S14 §2.11, §3.4) ----------
+
+/// The S10 §2.2 control table as data: the sections in S10 order and the strength slider.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Panel {
+    pub sections: Vec<PanelSection>,
+    /// The document strength; it has no section (S10 §2.2 "outside the groups").
+    pub strength: PanelControl,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct PanelSection {
+    /// `light`, `colour`, `detail`, `effects`, `geometry` or `optics`.
+    pub id: String,
+    pub label: String,
+    /// In S10 §2.2 order.
+    pub controls: Vec<PanelControl>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct PanelControl {
+    /// The S01 path the control edits, or a composite id such as `curve`.
+    pub id: String,
+    pub label: String,
+    /// Shown before the section's "More".
+    pub front: bool,
+    pub kind: ControlKind,
+}
+
+/// What a control is. Composites carry no data; their editors are later slices except the tone curve.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ControlKind {
+    /// `(lo, hi)` is the validator's range for the id; a `null` default means the field is absent.
+    Slider {
+        lo: f64,
+        hi: f64,
+        step: f64,
+        default: Option<f64>,
+    },
+    Switch {
+        default: bool,
+    },
+    Choice {
+        default: String,
+        options: Vec<String>,
+    },
+    Curve,
+    Hsl,
+    SplitTone,
+    Crop,
+    Rotate,
+    WbPicker,
+    Auto,
+}
+
+/// The edit panel (S14 §2.11): ranges from `range`, steps from S10 §2.2, defaults from S01 §3.2.
+pub fn panel() -> Panel {
+    let c = |id: &str, label: &str, front: bool, kind: ControlKind| PanelControl {
+        id: id.to_string(),
+        label: label.to_string(),
+        front,
+        kind,
+    };
+    let slider = |id: &str, label: &str, front: bool, step: f64, default: Option<f64>| {
+        let (lo, hi) = range(id);
+        c(
+            id,
+            label,
+            front,
+            ControlKind::Slider {
+                lo,
+                hi,
+                step,
+                default,
+            },
+        )
+    };
+    let switch =
+        |id: &str, label: &str, default: bool| c(id, label, false, ControlKind::Switch { default });
+    let section = |id: &str, label: &str, controls: Vec<PanelControl>| PanelSection {
+        id: id.to_string(),
+        label: label.to_string(),
+        controls,
+    };
+    const WB_PRESETS: [WbPreset; 7] = [
+        WbPreset::AsShot,
+        WbPreset::Daylight,
+        WbPreset::Cloudy,
+        WbPreset::Shade,
+        WbPreset::Tungsten,
+        WbPreset::Fluorescent,
+        WbPreset::Flash,
+    ];
+    // The serde name of each preset, so the options are exactly what the document accepts.
+    let wb_options = WB_PRESETS
+        .iter()
+        .filter_map(|w| match serde_json::to_value(w) {
+            Ok(Value::String(s)) => Some(s),
+            _ => None,
+        })
+        .collect();
+    let zero = Some(0.0);
+    Panel {
+        sections: vec![
+            section(
+                "light",
+                "Light",
+                vec![
+                    c("auto", "Auto", true, ControlKind::Auto),
+                    slider("basic.exposure_ev", "Exposure", true, 0.05, zero),
+                    slider("basic.contrast", "Contrast", true, 1.0, zero),
+                    slider("basic.highlights", "Highlights", true, 1.0, zero),
+                    slider("basic.shadows", "Shadows", true, 1.0, zero),
+                    slider("basic.whites", "Whites", false, 1.0, zero),
+                    slider("basic.blacks", "Blacks", false, 1.0, zero),
+                    slider("basic.skew", "Midtone balance", false, 1.0, zero),
+                    c("curve", "Tone curve", false, ControlKind::Curve),
+                ],
+            ),
+            section(
+                "colour",
+                "Colour",
+                vec![
+                    slider("basic.temp", "Temperature", true, 1.0, zero),
+                    slider("basic.vibrance", "Vibrance", true, 1.0, zero),
+                    slider("basic.tint", "Tint", false, 1.0, zero),
+                    c(
+                        "basic.wb_preset",
+                        "White balance",
+                        false,
+                        ControlKind::Choice {
+                            default: "as_shot".to_string(),
+                            options: wb_options,
+                        },
+                    ),
+                    c(
+                        "wb_picker",
+                        "White balance picker",
+                        false,
+                        ControlKind::WbPicker,
+                    ),
+                    slider("basic.saturation", "Saturation", false, 1.0, zero),
+                    c("basic.hsl", "HSL", false, ControlKind::Hsl),
+                    c(
+                        "basic.split_tone",
+                        "Split toning",
+                        false,
+                        ControlKind::SplitTone,
+                    ),
+                    switch("basic.monochrome", "Black and white", false),
+                ],
+            ),
+            section(
+                "detail",
+                "Detail",
+                vec![
+                    slider(
+                        "detail.sharpen.amount",
+                        "Sharpening amount",
+                        false,
+                        1.0,
+                        zero,
+                    ),
+                    slider(
+                        "detail.sharpen.radius",
+                        "Sharpening radius",
+                        false,
+                        0.1,
+                        None,
+                    ),
+                    slider(
+                        "detail.sharpen.masking",
+                        "Sharpening masking",
+                        false,
+                        1.0,
+                        None,
+                    ),
+                    slider(
+                        "detail.nr.luma",
+                        "Noise reduction, luminance",
+                        false,
+                        1.0,
+                        zero,
+                    ),
+                    slider(
+                        "detail.nr.color",
+                        "Noise reduction, colour",
+                        false,
+                        1.0,
+                        zero,
+                    ),
+                    slider("detail.clarity", "Clarity", false, 1.0, zero),
+                ],
+            ),
+            section(
+                "effects",
+                "Effects",
+                vec![
+                    slider("effects.vignette", "Vignette", false, 1.0, zero),
+                    slider("effects.grain.amount", "Grain amount", false, 1.0, zero),
+                    slider("effects.grain.size", "Grain size", false, 0.1, None),
+                    slider("effects.fade", "Fade", false, 1.0, zero),
+                ],
+            ),
+            section(
+                "geometry",
+                "Geometry",
+                vec![
+                    c("geometry.crop", "Crop", true, ControlKind::Crop),
+                    c("geometry.rotate", "Rotate", true, ControlKind::Rotate),
+                    switch("geometry.flip_h", "Flip horizontal", false),
+                    switch("geometry.flip_v", "Flip vertical", false),
+                    slider("geometry.straighten", "Straighten", false, 0.1, zero),
+                ],
+            ),
+            section(
+                "optics",
+                "Optics",
+                vec![switch("optics.distortion", "Distortion correction", true)],
+            ),
+        ],
+        strength: slider("strength", "Strength", false, 0.01, Some(1.0)),
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+mod panel_tests {
+    use super::*;
+
+    /// S14-A14: the panel agrees with the validator, its defaults are accepted, its sections are in
+    /// S10 order, and it equals the committed fixture.
+    #[test]
+    fn s14_a14_panel_matches_validator() {
+        let p = panel();
+        let ids: Vec<&str> = p.sections.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["light", "colour", "detail", "effects", "geometry", "optics"]
+        );
+
+        let all: Vec<&PanelControl> = p
+            .sections
+            .iter()
+            .flat_map(|s| &s.controls)
+            .chain([&p.strength])
+            .collect();
+        let mut seen = std::collections::HashSet::new();
+        for c in &all {
+            assert!(seen.insert(c.id.as_str()), "{}: duplicate id", c.id);
+            // The value of the default in the S14 §2.11 item 7 form; `None` for composites and null.
+            let default = match &c.kind {
+                ControlKind::Slider {
+                    lo,
+                    hi,
+                    step,
+                    default,
+                } => {
+                    assert_eq!((*lo, *hi), range(&c.id), "{}: range", c.id);
+                    assert!(*step > 0.0, "{}: step", c.id);
+                    default.map(|d| {
+                        assert!((*lo..=*hi).contains(&d), "{}: default {d} outside", c.id);
+                        format!("{d}")
+                    })
+                }
+                ControlKind::Switch { default } => Some(format!("{default}")),
+                ControlKind::Choice { default, options } => {
+                    assert!(options.contains(default), "{}: default not an option", c.id);
+                    for o in options {
+                        EditDoc::default()
+                            .set(&c.id, o)
+                            .unwrap_or_else(|e| panic!("{}={o}: {e:?}", c.id));
+                    }
+                    Some(default.clone())
+                }
+                _ => None,
+            };
+            if let Some(v) = default {
+                EditDoc::default()
+                    .set(&c.id, &v)
+                    .unwrap_or_else(|e| panic!("{}={v}: {e:?}", c.id));
+            }
+        }
+        let wb = all.iter().find(|c| c.id == "basic.wb_preset").unwrap();
+        let ControlKind::Choice { options, .. } = &wb.kind else {
+            panic!("basic.wb_preset is not a choice");
+        };
+        assert_eq!(options.len(), 7, "every WbPreset is an option");
+        for o in options {
+            serde_json::from_value::<WbPreset>(json!(o)).unwrap();
+        }
+
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/panel.json");
+        let text = std::fs::read_to_string(path).unwrap();
+        let fixture: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(serde_json::to_value(&p).unwrap(), fixture, "panel.json");
+        assert_eq!(serde_json::from_value::<Panel>(fixture).unwrap(), p);
+    }
 }

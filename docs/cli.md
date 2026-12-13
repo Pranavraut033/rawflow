@@ -296,3 +296,27 @@ name is refused until then.
 Without `--apply`, prints what would move; `E_TRIP_COLLISION` (with the names) when a photo id or a file name is in
 both trips. `--apply` moves every file and index row of `from` into `into`, then deletes `from`'s index and empty
 folder. Nothing is ever overwritten; stopped part-way, `--apply` again finishes it.
+
+## Serve (S14)
+
+The engine for the native macOS app. See `docs/v2/specs/S14-native-shell.md` §2.2–2.9 and §3.
+
+### `rawflow serve`
+
+Speaks JSON lines on stdin and stdout until end of input; `--json` and `--shoot` are ignored. The first line out is
+always the `serve_ready` event (protocol version, the frame ring's path and size). A request is
+`{"v":1,"id":7,"cmd":"library_state","req":{…}}`, where `cmd` is any app command and `req` its request (`null` for
+none). The reply is `{"id":7,"ok":…}` or `{"id":7,"err":{…}}`, in any order; events arrive as
+`{"event":…,"payload":…}`. A line that cannot be read answers `E_IPC_ARG` with its `id` (`id` 0 when none can be
+read, or the line is over 8 MiB). Preview frames go into a shared-memory ring at
+`<cache_dir>/serve/<pid>-frames.bin`; their reply says which slot. Logs go to `<data_dir>/logs/rawflow.log`, never
+to stdout.
+
+Exit 0 after end of input; 1 when the ring cannot be created or filled (one stderr line) or when stdout breaks; 2 on
+a usage error. Closing stdin cancels running jobs and exits within 11.5 s.
+
+### `rawflow serve --schema <path>`
+
+Only in a build with `--features schema`: writes the protocol's JSON Schema (draft-07) to `<path>` and exits 0, or 1
+when the file cannot be written. Without the feature the flag is a usage error (exit 2). `mac/tools/gen.sh` runs it
+to make the Swift types.

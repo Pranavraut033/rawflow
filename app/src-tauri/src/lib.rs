@@ -2,39 +2,36 @@
 //! rawflow desktop app (S09): the Tauri 2 shell around `rawflow-core`. Command wrappers, event forwarding,
 //! app state and window setup only; every rule lives in the core (ENGINEERING §2.2).
 //!
+//! The command layer is `rawflow-api` (S14 §2.1), re-exported here under its old paths:
 //! - `commands`: the plain command functions and `AppState` (tested without a window)
 //! - `card`: the v1 card commands (import, cull, back up, free the card), re-exported by `commands`
-//! - `registry`: the one command table (Tauri wrappers, handler, generator input)
 //! - `jobs`: `JobTable`, jobs, events; `error`: `IpcError` and the code registry
+//! - `log`: the rotating log file
+//!
+//! This crate keeps every `tauri` item:
+//! - `registry`: the Tauri wrappers and handler over the api's command table
 //! - `bindings`: TypeScript generation into `app/src/bindings/`
-//! - `log`: the rotating log file; `menu`: the native menu from `keys.json`
+//! - `menu`: the native menu from `keys.json`
 
 pub mod bindings;
-pub mod card;
-pub mod commands;
-pub mod error;
-pub mod jobs;
-pub mod log;
 pub mod menu;
 pub mod registry;
+
+pub use api::{card, commands, jobs, log};
+
+/// `api::error`, plus `blocking`, which needs Tauri's runtime and so stays in this crate.
+pub mod error {
+    pub use crate::registry::blocking;
+    pub use api::error::*;
+}
+pub use api::{wind_down, QUIT_WAIT};
 
 use commands::AppState;
 use jobs::Emit;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
 use tauri::Manager;
 use tauri_plugin_opener::OpenerExt;
-
-/// S09 §2 item 10: how long quit waits for running jobs to stop between items.
-pub const QUIT_WAIT: Duration = Duration::from_secs(10);
-
-/// Quit with jobs running: sets every cancel flag and waits up to `limit`. True when none is left;
-/// a job still running is abandoned and its next run resumes (S04, S07, S08).
-pub fn wind_down(jobs: &jobs::JobTable, limit: Duration) -> bool {
-    jobs.cancel_all();
-    jobs.wait_idle(limit)
-}
 
 /// The one quit path, for a closed window and for Cmd+Q or the Dock's Quit (`ExitRequested`): with jobs
 /// running, true means "keep the app open"; a thread winds the jobs down, then exits. `done` is set

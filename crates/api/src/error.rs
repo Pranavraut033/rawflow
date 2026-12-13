@@ -11,13 +11,14 @@ use rawflow_core::workflow::AutoError;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use ts_rs::TS;
 
 macro_rules! error_codes {
     ($($c:ident),* $(,)?) => {
         /// Every code of S09 §3.4, all sheets, plus the shell's own. The variant name is the wire string.
         #[allow(non_camel_case_types)]
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+        #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+        #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
         pub enum ErrorCode { $($c),* }
 
         impl ErrorCode {
@@ -75,7 +76,9 @@ fn silent(c: ErrorCode) -> bool {
     )
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct IpcError {
     pub code: ErrorCode,
     pub message: String,
@@ -209,10 +212,24 @@ impl From<TripError> for IpcError {
     }
 }
 
+thread_local! {
+    /// How many `guard`s this thread is inside (they nest: serve's request thread wraps `dispatch`).
+    static GUARDS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// True while this thread runs inside `guard`, which logs its own panics: a panic hook skips them
+/// (S14 §2.8 item 1).
+pub fn in_guard() -> bool {
+    GUARDS.with(std::cell::Cell::get) > 0
+}
+
 /// The panic boundary of every command and job body: a panic is `E_INTERNAL`, the app stays open.
 /// (The `Library` mutex is poison-tolerant in the core, and its transactions roll back on drop.)
 pub fn guard<T>(f: impl FnOnce() -> Result<T, IpcError>) -> Result<T, IpcError> {
-    match catch_unwind(AssertUnwindSafe(f)) {
+    GUARDS.with(|g| g.set(g.get() + 1));
+    let caught = catch_unwind(AssertUnwindSafe(f));
+    GUARDS.with(|g| g.set(g.get().saturating_sub(1)));
+    match caught {
         Ok(r) => r,
         Err(p) => {
             let what = p
@@ -224,18 +241,4 @@ pub fn guard<T>(f: impl FnOnce() -> Result<T, IpcError>) -> Result<T, IpcError> 
             Err(IpcError::internal())
         }
     }
-}
-
-/// Runs a command body on the blocking pool (S09 §2 item 5), so a slow call (a thumbnail decode)
-/// never holds an async runtime worker that other commands wait on. A join error (the task was
-/// cancelled; a panic is already caught by `guard` inside `f`) is `E_INTERNAL`.
-pub async fn blocking<T: Send + 'static>(
-    f: impl FnOnce() -> Result<T, IpcError> + Send + 'static,
-) -> Result<T, IpcError> {
-    tauri::async_runtime::spawn_blocking(f)
-        .await
-        .unwrap_or_else(|e| {
-            crate::log::bug("E_INTERNAL", &format!("blocking task not joined: {e}"));
-            Err(IpcError::internal())
-        })
 }

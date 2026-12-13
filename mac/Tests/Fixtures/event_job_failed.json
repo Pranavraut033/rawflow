@@ -1,0 +1,12 @@
+{
+  "event": "job_failed",
+  "payload": {
+    "error": {
+      "code": "E_JOB_BUSY",
+      "detail": null,
+      "message": "This is already running."
+    },
+    "job": 4,
+    "kind": "scan"
+  }
+}

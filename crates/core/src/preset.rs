@@ -1115,6 +1115,7 @@ fn write_lock() -> std::sync::MutexGuard<'static, ()> {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum InstallOutcome {
     Installed { id: String },
     AlreadyInstalled { id: String },

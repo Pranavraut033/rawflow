@@ -1,0 +1,426 @@
+{
+  "sections": [
+    {
+      "controls": [
+        {
+          "front": true,
+          "id": "auto",
+          "kind": {
+            "kind": "auto"
+          },
+          "label": "Auto"
+        },
+        {
+          "front": true,
+          "id": "basic.exposure_ev",
+          "kind": {
+            "default": 0.0,
+            "hi": 3.0,
+            "kind": "slider",
+            "lo": -3.0,
+            "step": 0.05
+          },
+          "label": "Exposure"
+        },
+        {
+          "front": true,
+          "id": "basic.contrast",
+          "kind": {
+            "default": 0.0,
+            "hi": 100.0,
+            "kind": "slider",
+            "lo": -100.0,
+            "step": 1.0
+          },
+          "label": "Contrast"
+        },
+        {
+          "front": true,
+          "id": "basic.highlights",
+          "kind": {
+            "default": 0.0,
+            "hi": 100.0,
+            "kind": "slider",
+            "lo": -100.0,
+            "step": 1.0
+          },
+          "label": "Highlights"
+        },
+        {
+          "front": true,
+          "id": "basic.shadows",
+          "kind": {
+            "default": 0.0,
+            "hi": 100.0,
+            "kind": "slider",
+            "lo": -100.0,
+            "step": 1.0
+          },
+          "label": "Shadows"
+        },
+        {
+          "front": false,
+          "id": "basic.whites",
+          "kind": {
+            "default": 0.0,
+            "hi": 100.0,
+            "kind": "slider",
+            "lo": -100.0,
+            "step": 1.0
+          },
+          "label": "Whites"
+        },
+        {
+          "front": false,
+          "id": "basic.blacks",
+          "kind": {
+            "default": 0.0,
+            "hi": 100.0,
+            "kind": "slider",
+            "lo": -100.0,
+            "step": 1.0
+          },
+          "label": "Blacks"
+        },
+        {
+          "front": false,
+          "id": "basic.skew",
+          "kind": {
+            "default": 0.0,
+            "hi": 100.0,
+            "kind": "slider",
+            "lo": -100.0,
+            "step": 1.0
+          },
+          "label": "Midtone balance"
+        },
+        {
+          "front": false,
+          "id": "curve",
+          "kind": {
+            "kind": "curve"
+          },
+          "label": "Tone curve"
+        }
+      ],
+      "id": "light",
+      "label": "Light"
+    },
+    {
+      "controls": [
+        {
+          "front": true,
+          "id": "basic.temp",
+          "kind": {
+            "default": 0.0,
+            "hi": 100.0,
+            "kind": "slider",
+            "lo": -100.0,
+            "step": 1.0
+          },
+          "label": "Temperature"
+        },
+        {
+          "front": true,
+          "id": "basic.vibrance",
+          "kind": {
+            "default": 0.0,
+            "hi": 100.0,
+            "kind": "slider",
+            "lo": -100.0,
+            "step": 1.0
+          },
+          "label": "Vibrance"
+        },
+        {
+          "front": false,
+          "id": "basic.tint",
+          "kind": {
+            "default": 0.0,
+            "hi": 100.0,
+            "kind": "slider",
+            "lo": -100.0,
+            "step": 1.0
+          },
+          "label": "Tint"
+        },
+        {
+          "front": false,
+          "id": "basic.wb_preset",
+          "kind": {
+            "default": "as_shot",
+            "kind": "choice",
+            "options": [
+              "as_shot",
+              "daylight",
+              "cloudy",
+              "shade",
+              "tungsten",
+              "fluorescent",
+              "flash"
+            ]
+          },
+          "label": "White balance"
+        },
+        {
+          "front": false,
+          "id": "wb_picker",
+          "kind": {
+            "kind": "wb_picker"
+          },
+          "label": "White balance picker"
+        },
+        {
+          "front": false,
+          "id": "basic.saturation",
+          "kind": {
+            "default": 0.0,
+            "hi": 100.0,
+            "kind": "slider",
+            "lo": -100.0,
+            "step": 1.0
+          },
+          "label": "Saturation"
+        },
+        {
+          "front": false,
+          "id": "basic.hsl",
+          "kind": {
+            "kind": "hsl"
+          },
+          "label": "HSL"
+        },
+        {
+          "front": false,
+          "id": "basic.split_tone",
+          "kind": {
+            "kind": "split_tone"
+          },
+          "label": "Split toning"
+        },
+        {
+          "front": false,
+          "id": "basic.monochrome",
+          "kind": {
+            "default": false,
+            "kind": "switch"
+          },
+          "label": "Black and white"
+        }
+      ],
+      "id": "colour",
+      "label": "Colour"
+    },
+    {
+      "controls": [
+        {
+          "front": false,
+          "id": "detail.sharpen.amount",
+          "kind": {
+            "default": 0.0,
+            "hi": 100.0,
+            "kind": "slider",
+            "lo": 0.0,
+            "step": 1.0
+          },
+          "label": "Sharpening amount"
+        },
+        {
+          "front": false,
+          "id": "detail.sharpen.radius",
+          "kind": {
+            "default": null,
+            "hi": 3.0,
+            "kind": "slider",
+            "lo": 0.5,
+            "step": 0.1
+          },
+          "label": "Sharpening radius"
+        },
+        {
+          "front": false,
+          "id": "detail.sharpen.masking",
+          "kind": {
+            "default": null,
+            "hi": 100.0,
+            "kind": "slider",
+            "lo": 0.0,
+            "step": 1.0
+          },
+          "label": "Sharpening masking"
+        },
+        {
+          "front": false,
+          "id": "detail.nr.luma",
+          "kind": {
+            "default": 0.0,
+            "hi": 100.0,
+            "kind": "slider",
+            "lo": 0.0,
+            "step": 1.0
+          },
+          "label": "Noise reduction, luminance"
+        },
+        {
+          "front": false,
+          "id": "detail.nr.color",
+          "kind": {
+            "default": 0.0,
+            "hi": 100.0,
+            "kind": "slider",
+            "lo": 0.0,
+            "step": 1.0
+          },
+          "label": "Noise reduction, colour"
+        },
+        {
+          "front": false,
+          "id": "detail.clarity",
+          "kind": {
+            "default": 0.0,
+            "hi": 100.0,
+            "kind": "slider",
+            "lo": -100.0,
+            "step": 1.0
+          },
+          "label": "Clarity"
+        }
+      ],
+      "id": "detail",
+      "label": "Detail"
+    },
+    {
+      "controls": [
+        {
+          "front": false,
+          "id": "effects.vignette",
+          "kind": {
+            "default": 0.0,
+            "hi": 100.0,
+            "kind": "slider",
+            "lo": -100.0,
+            "step": 1.0
+          },
+          "label": "Vignette"
+        },
+        {
+          "front": false,
+          "id": "effects.grain.amount",
+          "kind": {
+            "default": 0.0,
+            "hi": 100.0,
+            "kind": "slider",
+            "lo": 0.0,
+            "step": 1.0
+          },
+          "label": "Grain amount"
+        },
+        {
+          "front": false,
+          "id": "effects.grain.size",
+          "kind": {
+            "default": null,
+            "hi": 4.0,
+            "kind": "slider",
+            "lo": 0.5,
+            "step": 0.1
+          },
+          "label": "Grain size"
+        },
+        {
+          "front": false,
+          "id": "effects.fade",
+          "kind": {
+            "default": 0.0,
+            "hi": 100.0,
+            "kind": "slider",
+            "lo": 0.0,
+            "step": 1.0
+          },
+          "label": "Fade"
+        }
+      ],
+      "id": "effects",
+      "label": "Effects"
+    },
+    {
+      "controls": [
+        {
+          "front": true,
+          "id": "geometry.crop",
+          "kind": {
+            "kind": "crop"
+          },
+          "label": "Crop"
+        },
+        {
+          "front": true,
+          "id": "geometry.rotate",
+          "kind": {
+            "kind": "rotate"
+          },
+          "label": "Rotate"
+        },
+        {
+          "front": false,
+          "id": "geometry.flip_h",
+          "kind": {
+            "default": false,
+            "kind": "switch"
+          },
+          "label": "Flip horizontal"
+        },
+        {
+          "front": false,
+          "id": "geometry.flip_v",
+          "kind": {
+            "default": false,
+            "kind": "switch"
+          },
+          "label": "Flip vertical"
+        },
+        {
+          "front": false,
+          "id": "geometry.straighten",
+          "kind": {
+            "default": 0.0,
+            "hi": 45.0,
+            "kind": "slider",
+            "lo": -45.0,
+            "step": 0.1
+          },
+          "label": "Straighten"
+        }
+      ],
+      "id": "geometry",
+      "label": "Geometry"
+    },
+    {
+      "controls": [
+        {
+          "front": false,
+          "id": "optics.distortion",
+          "kind": {
+            "default": true,
+            "kind": "switch"
+          },
+          "label": "Distortion correction"
+        }
+      ],
+      "id": "optics",
+      "label": "Optics"
+    }
+  ],
+  "strength": {
+    "front": false,
+    "id": "strength",
+    "kind": {
+      "default": 1.0,
+      "hi": 1.5,
+      "kind": "slider",
+      "lo": 0.0,
+      "step": 0.01
+    },
+    "label": "Strength"
+  }
+}

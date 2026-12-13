@@ -3855,10 +3855,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "rawflow-api"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "memmap2",
+ "rawflow-core",
+ "schemars 0.8.22",
+ "serde",
+ "serde_json",
+ "ts-rs",
+]
+
+[[package]]
 name = "rawflow-app"
 version = "0.1.0"
 dependencies = [
  "log",
+ "rawflow-api",
  "rawflow-core",
  "serde",
  "serde_json",
@@ -3876,6 +3890,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "image",
+ "rawflow-api",
  "rawflow-core",
  "serde_json",
 ]
@@ -3899,6 +3914,7 @@ dependencies = [
  "rayon",
  "rqrr",
  "rusqlite",
+ "schemars 0.8.22",
  "serde",
  "serde_json",
  "ts-rs",

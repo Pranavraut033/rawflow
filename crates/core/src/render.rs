@@ -80,6 +80,9 @@ impl std::error::Error for RenderError {}
 /// White-balance preset of the decode (S01 §3.2).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+// `edit::WbPreset` holds the same name; one schema name per type keeps both stable (S14 §2.10).
+#[cfg_attr(feature = "schema", schemars(rename = "RenderWbPreset"))]
 #[serde(rename_all = "snake_case")]
 pub enum WbPreset {
     #[default]

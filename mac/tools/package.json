@@ -1,0 +1,9 @@
+{
+  "name": "rawflow-mac-tools",
+  "private": true,
+  "description": "Build tools for the native macOS shell (S14 §2.10): Schema → Swift Codable generation. Not shipped.",
+  "license": "GPL-3.0-or-later",
+  "devDependencies": {
+    "quicktype": "26.0.0"
+  }
+}

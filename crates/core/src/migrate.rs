@@ -18,6 +18,7 @@ use std::path::Path;
 /// A v1 row, or a whole v1 index (`id` empty), that was not migrated or not read as an edit.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct RowNote {
     /// The v1 index file name.
     pub source: String,
@@ -29,6 +30,7 @@ pub struct RowNote {
 /// photos). K skipped."
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MigrationReport {
     /// Indexes that gave at least one photo in this run.
     pub shoots: u64,

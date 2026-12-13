@@ -1,0 +1,31 @@
+[
+  {
+    "builtin": true,
+    "category": "warm",
+    "has_lut": false,
+    "id": "golden-hour@1.0.0",
+    "name": "Golden Hour",
+    "state": "Ok",
+    "version": "1.0.0"
+  },
+  {
+    "builtin": true,
+    "category": "warm",
+    "has_lut": false,
+    "id": "future@9.0.0",
+    "name": "Golden Hour",
+    "state": "NeedsNewer",
+    "version": "1.0.0"
+  },
+  {
+    "builtin": true,
+    "category": "warm",
+    "has_lut": false,
+    "id": "broken.json",
+    "name": "Golden Hour",
+    "state": {
+      "Problem": "not JSON"
+    },
+    "version": "1.0.0"
+  }
+]

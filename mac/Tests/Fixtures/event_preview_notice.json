@@ -1,0 +1,7 @@
+{
+  "event": "preview_notice",
+  "payload": {
+    "code": "E_PREVIEW_GPU_LOST",
+    "text": "The graphics card was reset; previews use the CPU for now."
+  }
+}

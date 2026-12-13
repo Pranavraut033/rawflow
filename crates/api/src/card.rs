@@ -20,27 +20,34 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use ts_rs::TS;
 
 // ---------- requests ----------
 
-#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct CardImportReq {
     pub src: PathBuf,
     pub shoot: Option<String>,
 }
 
 /// `shoots` not empty: those trips, together (S13 §3.5); empty: `shoot` as before.
-#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct CardCullReq {
     pub shoot: Option<String>,
     #[serde(default)]
-    #[ts(optional = nullable)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub shoots: Vec<String>,
 }
 
 /// Where a backup goes (v1 `backup::Dest`): a local folder or an rclone remote.
-#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum CardDest {
     Local(PathBuf),
@@ -48,39 +55,54 @@ pub enum CardDest {
 }
 
 /// Request of `card_backup_plan` and `card_backup_apply`.
-#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct CardBackupReq {
     pub shoot: Option<String>,
     #[serde(default)]
-    #[ts(optional = nullable)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub shoots: Vec<String>,
     pub dest: CardDest,
     pub rejects: bool,
     pub videos: bool,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct CardFreePlanReq {
     pub shoot: Option<String>,
     #[serde(default)]
-    #[ts(optional = nullable)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub shoots: Vec<String>,
     pub rejects_without_backup: bool,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct CardFreeApplyReq {
     pub plan_id: String,
 }
 
 /// Request of `card_trips_plan`: the card folder.
-#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct CardTripsPlanReq {
     pub src: PathBuf,
 }
 
 /// Request of `card_import_trips`: the trips to copy (S13 §3.2) and the folder new trips go in.
-#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct CardImportTripsReq {
     pub src: PathBuf,
     pub root: PathBuf,
@@ -88,14 +110,20 @@ pub struct CardImportTripsReq {
 }
 
 /// Request of `library_trip_rename`.
-#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct TripRenameReq {
     pub from: String,
     pub to: String,
 }
 
 /// Request of `library_trip_merge_plan` and `library_trip_merge_apply`: merge trip `from` into `into`.
-#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct TripMergeReq {
     pub from: String,
     pub into: String,
@@ -104,7 +132,9 @@ pub struct TripMergeReq {
 // ---------- responses (mirrors of the v1 reports) ----------
 
 /// `shoot::ImportReport`.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ImportReport {
     pub shoot: String,
     pub cache_dir: String,
@@ -121,7 +151,9 @@ pub struct ImportReport {
 
 /// Result of `card_import`: the report, the shoot's name and the library folder that shows it
 /// (none when the import was cancelled: nothing was added or scanned).
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CardImportResult {
     pub report: ImportReport,
     pub shoot: String,
@@ -130,7 +162,9 @@ pub struct CardImportResult {
 
 /// `trips::TripImport`: one trip of a `card_import_trips`; `complete` false when the import stopped
 /// before or inside it.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct TripImport {
     pub name: String,
     pub dir: PathBuf,
@@ -139,7 +173,9 @@ pub struct TripImport {
 }
 
 /// `trips::TripsReport`.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct TripsReport {
     pub trips: Vec<TripImport>,
     pub cancelled: bool,
@@ -147,21 +183,27 @@ pub struct TripsReport {
 
 /// A trip of a `card_import_trips` and the library folder that shows it (none when nothing of it was
 /// copied or the import stopped before it was scanned).
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct TripFolder {
     pub name: String,
     pub folder: Option<FolderId>,
 }
 
 /// Result of `card_import_trips`.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct TripsImportResult {
     pub report: TripsReport,
     pub trips: Vec<TripFolder>,
 }
 
 /// `cull::PhotoSuggestion`; `suggestion` is v1's `Suggestion` as JSON.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CullPhoto {
     pub id: String,
     pub blake3: String,
@@ -170,11 +212,13 @@ pub struct CullPhoto {
 }
 
 /// `cull::SuggestReport`; `failed` rows and `tuning` stay JSON.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CullReport {
     pub measured: u64,
     pub failed: Vec<Value>,
-    #[ts(type = "Record<string, number>")]
+    #[cfg_attr(feature = "ts", ts(type = "Record<string, number>"))]
     pub tags: BTreeMap<String, u64>,
     pub bursts: u64,
     pub animals_model: bool,
@@ -184,7 +228,9 @@ pub struct CullReport {
 }
 
 /// `backup::PlanEntry`; `sub` is "", "rejects" or "videos".
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BackupPlanEntry {
     pub name: String,
     pub size: u64,
@@ -192,7 +238,9 @@ pub struct BackupPlanEntry {
 }
 
 /// `backup::BackupPlan`.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BackupPlan {
     pub dest: String,
     pub selected: u64,
@@ -204,7 +252,9 @@ pub struct BackupPlan {
 }
 
 /// `backup::Report`; `method` is `check` or `cryptcheck`, `layout` v1's `LayoutReport` as JSON.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BackupReport {
     pub dest: String,
     pub method: Option<String>,
@@ -218,13 +268,17 @@ pub struct BackupReport {
 }
 
 /// `freecard::Skip`: a card file and why it is left alone.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct FreeSkip {
     pub card_path: String,
     pub why: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct FreeFile {
     pub card_path: String,
     pub size: u64,
@@ -232,7 +286,9 @@ pub struct FreeFile {
 
 /// Answer of `card_free_plan`. `remotes`: every remote or `local:` folder holding a verified copy;
 /// `only_copy`: the remotes that would hold the only copy (`freecard::only_copy`).
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CardFreePlan {
     pub plan_id: String,
     pub shoot: String,
@@ -244,7 +300,9 @@ pub struct CardFreePlan {
 }
 
 /// Result of `card_free_apply`. `refused` not empty: the precheck found problems and nothing was deleted.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct FreeResult {
     pub refused: Vec<FreeSkip>,
     pub deleted: Vec<String>,

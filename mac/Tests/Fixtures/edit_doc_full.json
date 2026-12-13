@@ -1,0 +1,173 @@
+{
+  "normalize": {
+    "auto_wb": "assist",
+    "exposure_target_ev": 0.3,
+    "subject_lift": 0.2
+  },
+  "ops": [
+    {
+      "basic": {
+        "blacks": -5.0,
+        "contrast": 10.0,
+        "exposure_ev": 0.5,
+        "highlights": -20.0,
+        "hsl": {
+          "aqua": {
+            "h": 2.0,
+            "l": -4.0,
+            "s": 0.0
+          },
+          "blue": {
+            "h": -5.0,
+            "l": -6.0,
+            "s": 12.0
+          },
+          "green": {
+            "h": -8.0,
+            "l": 0.0,
+            "s": -20.0
+          },
+          "magenta": {
+            "h": 4.0,
+            "l": 1.0,
+            "s": -2.0
+          },
+          "orange": {
+            "h": -3.0,
+            "l": 1.0,
+            "s": 4.0
+          },
+          "purple": {
+            "h": 0.0,
+            "l": 5.0,
+            "s": 3.0
+          },
+          "red": {
+            "h": 5.0,
+            "l": 2.0,
+            "s": -10.0
+          },
+          "yellow": {
+            "h": 1.0,
+            "l": 3.0,
+            "s": 2.0
+          }
+        },
+        "monochrome": true,
+        "saturation": -6.0,
+        "shadows": 15.0,
+        "skew": 3.0,
+        "split_tone": {
+          "balance": 10.0,
+          "highlight_hue": 40.0,
+          "highlight_sat": 20.0,
+          "shadow_hue": 220.0,
+          "shadow_sat": 15.0
+        },
+        "temp": 12.0,
+        "tint": -4.0,
+        "vibrance": 8.0,
+        "wb_pick": [
+          0.4,
+          0.6
+        ],
+        "wb_preset": "cloudy",
+        "whites": 5.0
+      }
+    },
+    {
+      "curve": {
+        "b": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ],
+        "g": [
+          [
+            0.0,
+            0.02
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ],
+        "luma": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.5,
+            0.55
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ],
+        "r": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            0.95
+          ]
+        ]
+      }
+    },
+    {
+      "detail": {
+        "clarity": 12.0,
+        "nr": {
+          "color": 25.0,
+          "luma": 20.0
+        },
+        "sharpen": {
+          "amount": 40.0,
+          "masking": 30.0,
+          "radius": 1.2
+        }
+      }
+    },
+    {
+      "effects": {
+        "fade": 10.0,
+        "grain": {
+          "amount": 15.0,
+          "size": 1.5
+        },
+        "vignette": -20.0
+      }
+    },
+    {
+      "optics": {
+        "distortion": false
+      }
+    },
+    {
+      "geometry": {
+        "crop": [
+          0.1,
+          0.1,
+          0.8,
+          0.8
+        ],
+        "flip_h": true,
+        "flip_v": false,
+        "rotate": 90,
+        "straighten": 2.5
+      }
+    }
+  ],
+  "preset": "golden-hour@1.0.0",
+  "strength": 0.8,
+  "v": 2
+}

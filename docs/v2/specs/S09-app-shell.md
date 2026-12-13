@@ -2,6 +2,14 @@
 
 > Status: accepted (2026-12-07) after review and three fix-up rounds. Types, functions and codes are S01–S08's (and S12's `UpscaleError`, registered in §3.3–3.4), except
 > what this sheet adds: the settings tables and functions (§3.7), `share::open_link` use (§3.8) and the shell codes `E_IPC_ARG`, `E_INTERNAL`, `E_JOB_BUSY` and `E_V1` (§3.3).
+>
+> **Second front end (owner, 2026-12-12; blueprint §2, Phase N1).** On macOS the shipped app is native SwiftUI over
+> `rawflow serve`, fixed in `docs/v2/specs/S14-native-shell.md`. It uses this sheet's command table (§3.1), with the
+> same names, through the shared `crates/api`, and this sheet's `IpcError` registry (§3.3–3.4) and log rules (§2.12)
+> unchanged. S14 restates natively: the typed contract and generated types (§2.3, §3.9: JSON Schema and Swift in place
+> of `ts-rs`), jobs and quick-command threads (§2.5, §3.2), events (§2.6, §3.5), preview frames (§2.7, §3.6: a
+> shared-memory ring in place of the raw IPC response), quit (§2.10) and testing (§2.13). Everything here
+> still holds for the Tauri app, which stays buildable and tested; where the two differ on macOS, S14 governs the native app.
 
 ## 1. Purpose
 
@@ -99,6 +107,7 @@ Request fields are the core function's arguments by name, with the owning sheet'
 | S05 | `workflow_auto` | `workflow::auto_one(&Library, hash) -> Result<AutoDoc, AutoError>` (`AutoDoc { doc, reason, expect_cursor }`; a scene-model error falls back to rules only) | `hash` | `AutoDoc` (the UI commits it with origin `auto`) | Q |
 | S05 | `edit_reset_group`, `edit_before_doc` | `edit::reset_group`, `before_doc` | `doc_json` (+ `group: Group`) | `EditDoc` | Q |
 | S05 | `edit_origin_label` | `edit::origin_label` | `origin`, `label`, `preset_name`, `device_name` | `String` | Q |
+| S14 | `edit_panel` | `edit::panel` | — | `Panel` (S14 §3.4) | Q |
 | S06 | `preset_from_edit` | `preset::from_edit` | `source_preset: Option<Preset>`, `doc_json`, `name`, `groups` | `Preset` | Q |
 | S06 | `preset_install`, `preset_update`, `preset_delete` | `preset::install`, `update`, `delete` | `preset` + `lut`; `id` + `preset`; `id` | `InstallOutcome`; `()`; `()` | Q |
 | S06 | `preset_list`, `share_credit`, `library_preset_usage` | `preset::list`, `share::credit`, `Library::preset_usage` | —; `Preset`; `id` | `Vec<PresetEntry>`; `Credit`; `u64` | Q |
@@ -284,7 +293,7 @@ variant per §3.7 key with its typed value), `ErrorCode` (a string-literal union
 | Id | Case |
 |---|---|
 | S09-A1 | Every §3.1 command has a Rust test named after it that calls the command function with a temp library and no window and gets what the core function returns for the same input; a test fails when a registered command is not in §3.1 or a §3.1 command is not registered. It checks the commands built up to `exited_phase` (card at Phase 4, upscale at Phase 7). |
-| S09-A2 | Adding a field to a core request type without re-running `cargo test -p rawflow-app export_bindings` fails the CI bindings step; after re-running and committing `app/src/bindings/` it passes. `cargo tree -p rawflow-cli` lists no `ts-rs`. |
+| S09-A2 | Adding a field to a request type (in the core, or in `crates/api` after the S14 extraction) without re-running `cargo test -p rawflow-app export_bindings` fails the CI bindings step; after re-running and committing `app/src/bindings/` it passes. `cargo tree -p rawflow-cli -e normal` lists no `ts-rs` (the `ts` derives sit behind the `ts` feature of `rawflow-core` and `rawflow-api`, which the CLI never enables; S14-A13). |
 | S09-A3 | A lint step finds no call of Tauri's `invoke` and no command-name string in `app/src/` outside `app/src/bindings/`; the generated `ErrorCode` union holds every code of §3.4 and `JobKind` the 19 kinds of §3.2 (those built up to `exited_phase`: card at Phase 4, upscale at Phase 7). |
 | S09-A4 | `library_set_rating` with rating 6 returns `{ code: "E_ARG", message: S01's sentence with name and why, detail: {name, why} }`; the component shows that `message` inline. |
 | S09-A5 | `library_commit` with `doc_json` `{"v":2,"ops":[{"basic":{"exposure_ev":99}}]}` returns `E_DOC_RANGE` with `detail` `{path, value: 99, lo: -3, hi: 3}`; `{"v":2,"bogus":1}` returns `E_DOC_INVALID`; `not json` returns `E_DOC_PARSE`; nothing is written. |

@@ -21,6 +21,7 @@ logged below. **This rule covers only the run started 2026-12-07; a later run mu
 | S10 Views | sonnet | accepted | accepted after 1 fix-up; orchestrator decided Q4 (one `pinned` order) and Q5 (UI edits document JSON, core validates) | 1.0 M | 368 lines, 56 cases |
 | S11 Tests | sonnet | accepted | accepted after 1 fix-up; orchestrator decided 7 open items; S10 rows added by orchestrator | 2.2 M | 283 lines, 18 cases |
 | S12 Guidance | opus | accepted | accepted after 2 fix-ups; orchestrator decided Q4 (`LongEdge` no larger than the input writes nothing); S12 rows added to S11 and S03-A47 (`explain_doc`) by orchestrator | | 308 lines, 40 cases |
+| S14 Native shell (Phase N1) | orchestrator | accepted by owner 2026-12-13 (§7 proposed answers; ring 4 slots) | reviewer (fail: 1 blocker, 10 majors, 4 minors), one fix-up round | | 766 lines, 40 cases; S11 §3.3 rows carry placeholder Phase 6 until S14 §7 Q7 is settled; Q1–Q11 decided |
 | Consistency pass | multi-agent workflow | done | 3 rounds over S01–S12, 5 dimensions (API names, errors, storage, case mapping, numbers), each finding verified before fixing; confirmed 77 / 43 / 41 (majors 31 / 14 / 8); round 3 checked against a closed list (39 of 41 resolved by editors, last 2 fixed by the orchestrator), no fourth sweep run, so new minor gaps may remain | finders and verifiers 3.35 M; editors and checkers 5.79 M; closed-list check 0.42 M | lists in the run's scratchpad (`consistency-findings*.json`) |
 
 Every reviewer finding was applied; "not re-reviewed" means the text written in the last fix-up round has not had
@@ -1083,6 +1084,23 @@ history drops the redo steps after a new edit and the oldest beyond 200; new pho
     with a parallel cargo run; it passed 5 runs of 5 when idle. Run the app tests alone in the gate.
 
 ## Notes for the next session
+
+- 2026-12-13: Phase N1 is built in part and not exited. All 10 gates pass. S14 cases with no test: A12, generated
+  Swift types and `gen.sh` (not built); A16, which decodes only `panel.json` with hand-written types and has no
+  `mac_fixtures.rs`; and A26, the restart after a SIGKILL (not written). The owner cases A21, A22, A23, A38 and the
+  Finder half of A24 have not been run. The full list, and the two points that need the owner's word, are in
+  `docs/v2/N1-skipped.md`. The S14-A24 text was amended to two history entries, which matches the core's cursor
+  model (S01 §2.10).
+
+- 2026-12-13: Phase N1 (native macOS shell, blueprint §5) starts with its spec step. Work is on branch `feat/serve` in
+  the worktree `../rawflow-serve`, an owner exception to "all work stays on `main`" (blueprint decisions log
+  2026-12-12); merged to `main` only with the owner's OK. Owner decisions of 2026-12-12: SwiftUI on macOS over
+  `rawflow serve`, Tauri kept buildable for Windows/Linux and not shipped; a shared `crates/api` so Tauri and serve use
+  one command table; N1 runs before Phase 6 (sync); the approved compact Edit mockup covers the SwiftUI version, with
+  glass on the chrome only, never on or around the photo. Spec step: new sheet `docs/v2/specs/S14-native-shell.md`
+  (reviewer, one fix-up round, then the owner's sign-off before any code; the no-sign-off rule has lapsed) and pointer
+  edits in the blueprint, S03, S09, S11, `docs/ENGINEERING.md` and `CLAUDE.md`. `exited_phase` stays 5. Exit criterion:
+  blueprint §5 Phase N1.
 
 - 2026-12-12: Run stopped by the owner ("wrap up whatever is done"). Phase 5 (presets and sharing) is built and
   committed; its gate ran everything except `parity.rs` (A141), so `exited_phase` stays 5. The whole app was then

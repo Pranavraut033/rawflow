@@ -1,0 +1,720 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The compact Edit view (design/wireframes/v2-edit-compact.html, approved for SwiftUI): header, tool rail, canvas,
+// right panel, filmstrip and footer, plus the S14 §2.14 states. Text from data uses `Text(verbatim:)`.
+import AppKit
+import RawflowKit
+// Named one by one: the generated `View` (`preview::View`) would hide SwiftUI's.
+import struct RawflowProtocol.Histogram
+import struct RawflowProtocol.Item
+import struct RawflowProtocol.Panel
+import struct RawflowProtocol.PanelControl
+import struct RawflowProtocol.PanelSection
+import SwiftUI
+
+struct RootView: View {
+    @Bindable var model: EditModel
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.controlActiveState) private var activeState
+
+    var tokens: Tokens {
+        let variant =
+            (try? ThemePalette.variant(
+                setting: model.themeSetting, systemIsDark: scheme == .dark, increasedContrast: contrast == .increased))
+            ?? .dark
+        return Tokens(palette: model.palette, variant: variant)
+    }
+
+    var policy: UIPolicy {
+        UIPolicy(
+            settings: AccessibilitySettings(reduceMotion: reduceMotion, reduceTransparency: reduceTransparency),
+            announcer: VoiceOverAnnouncer())
+    }
+
+    var body: some View {
+        Group {
+            switch model.phase {
+            case .ready:
+                EditView(model: model, tokens: tokens, policy: policy)
+            case .loading(let text):
+                StateCard(tokens: tokens) {
+                    ProgressView()
+                    Text(verbatim: text)
+                }
+            case .failed(let message, let retry):
+                StateCard(tokens: tokens) {
+                    Label { Text(verbatim: message) } icon: { Image(systemName: "exclamationmark.triangle") }
+                    HStack {
+                        if retry { Button("Retry") { Task { await model.restart() } }.glassButton(prominent: true) }
+                        Button("Quit") { model.quit() }.glassButton()
+                    }
+                }
+            case .engine(let card):
+                StateCard(tokens: tokens) {
+                    Label { Text(verbatim: card.text) } icon: { Image(systemName: "xmark.octagon") }
+                    if case .stopped(let last) = card, !last.isEmpty {
+                        Text(verbatim: last).font(.caption).foregroundStyle(tokens(.muted))
+                    }
+                    HStack {
+                        ForEach(card.actions, id: \.self) { action in
+                            switch action {
+                            case .restart:
+                                Button("Restart") { Task { await model.restart() } }.glassButton(prominent: true)
+                            case .quit:
+                                Button("Quit") { model.quit() }.glassButton()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .foregroundStyle(tokens(.text))
+        .frame(minWidth: 1100, minHeight: 700)
+        .task { await model.start() }
+        // The window gained focus: read the open view again (S14 §2.12 item 3).
+        .onChange(of: activeState) { _, state in
+            if state == .key { Task { await model.reread() } }
+        }
+    }
+}
+
+struct StateCard<Content: View>: View {
+    let tokens: Tokens
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(spacing: 12) { content }
+            .padding(24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(tokens(.bg))
+    }
+}
+
+struct EditView: View {
+    @Bindable var model: EditModel
+    let tokens: Tokens
+    let policy: UIPolicy
+    @FocusState private var focus: FocusStop?
+
+    /// The stops this view has now (S10 §2.7.3): no presets panel yet, and the top bar is the window toolbar, whose
+    /// controls are all disabled in this slice. The action bar is disabled and the panel empty with no photo open.
+    private var present: Set<FocusStop> {
+        var stops: Set<FocusStop> = [.toolStrip, .photo, .filmstrip, .helpLine]
+        if model.current != nil {
+            stops.insert(.actionBar)
+            if model.panel != nil { stops.insert(.rightPanel) }
+        }
+        return stops
+    }
+
+    var body: some View {
+        // Regions are declared in `UIPolicy.focusOrder`, each a focus section; Tab on the custom stops (photo,
+        // filmstrip, help line) moves by that order (`tab`), and native controls follow it from their region.
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                rail.frame(width: 44).background(Backdrop(region: .toolRail, policy: policy, tokens: tokens))
+                    .focusSection()
+                divider
+                CanvasView(model: model, tokens: tokens, policy: policy, focus: $focus, tab: tab)
+                    .focusSection()
+                divider
+                PanelView(model: model, tokens: tokens, focus: $focus)
+                    .frame(width: PanelView.width(labelWidth: model.labelWidth))
+                    .background(Backdrop(region: .rightPanel, policy: policy, tokens: tokens))
+                    .focusSection()
+            }
+            divider
+            FilmstripView(model: model, tokens: tokens, focus: $focus, tab: tab)
+                .frame(height: 84)
+                .background(Backdrop(region: .filmstrip, policy: policy, tokens: tokens))
+                .focusSection()
+            divider
+            footer.frame(height: 22).background(Backdrop(region: .footer, policy: policy, tokens: tokens))
+        }
+        // The header is the window's own toolbar: Liquid Glass on macOS 26, the standard toolbar before.
+        .navigationTitle("rawflow")
+        .navigationSubtitle(Text(verbatim: model.current?.name ?? ""))
+        .toolbar { toolbar }
+    }
+
+    /// Tab or ⇧Tab on a custom stop: the next stop of `UIPolicy.focusOrder` that can take focus now.
+    /// ponytail: only the custom stops (photo, filmstrip, help line) take Tab here. Inside the rail, the action bar and
+    /// the right panel, and when leaving them, Tab is AppKit's key-view loop, so S14-A38 checks that order by hand.
+    /// The filmstrip's handler also catches Tab from a focused tile, so the filmstrip is one stop; tiles take ← →.
+    private func tab(_ press: KeyPress, from stop: FocusStop) -> KeyPress.Result {
+        let backward = press.modifiers.contains(.shift) || press.key == Self.backTab
+        guard
+            let next = UIPolicy.nextStop(
+                from: stop, backward: backward, present: present,
+                fullKeyboardAccess: NSApp.isFullKeyboardAccessEnabled)
+        else { return .ignored }
+        focus = next
+        return .handled
+    }
+
+    /// AppKit's ⇧Tab character (`NSBackTabCharacter`).
+    static let backTab = KeyEquivalent("\u{19}")
+
+    private var divider: some View { Divider().overlay(tokens(.line)) }
+
+    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        ToolbarItem(placement: .navigation) {
+            Picker("View", selection: .constant(1)) {
+                Text("Library").tag(0)
+                Text("Edit").tag(1)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .disabled(true)
+        }
+        ToolbarItem(placement: .primaryAction) {
+            // ponytail: Export is the Export slice's; shown disabled so the toolbar does not move later.
+            Button("Export", systemImage: "square.and.arrow.up") {}.disabled(true)
+        }
+    }
+
+    private var rail: some View {
+        GlassRail(glass: policy.backdrop(.toolRail) == .glass) {
+            railButton("slider.horizontal.3", "Adjust", on: true) {}.focused($focus, equals: .toolStrip)
+            railButton("crop", "Crop", on: false) {}.disabled(true)
+            railButton("eyedropper", "White balance picker", on: false) {}.disabled(true)
+            Rectangle().fill(tokens(.line)).frame(width: 20, height: 1)
+            railButton("square.split.2x1", "Before and after split", on: model.split) { model.toggleSplit() }
+                .disabled(model.current == nil)
+            Spacer()
+        }
+    }
+
+    private func railButton(_ symbol: String, _ label: String, on: Bool, _ action: @escaping () -> Void)
+        -> some View
+    {
+        RailButton(
+            symbol: symbol, on: on, glass: policy.backdrop(.toolRail) == .glass, tokens: tokens, action: action
+        )
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(on ? .isSelected : [])
+        .help(label)
+    }
+
+    private var footer: some View {
+        HStack(spacing: 10) {
+            if let banner = model.banner {
+                Label { Text(verbatim: banner) } icon: { Image(systemName: "exclamationmark.triangle") }
+            } else if model.offline {
+                Label("Offline", systemImage: "externaldrive.badge.xmark")
+            } else {
+                Text(verbatim: "\(model.items.count) photos")
+            }
+            Spacer()
+            if let perf = model.perf {
+                Text(verbatim: perf.readout).monospacedDigit()
+            }
+        }
+        .font(.system(size: 11))
+        .foregroundStyle(tokens(.muted))
+        .padding(.horizontal, 10)
+        .frame(maxHeight: .infinity)
+        .contentShape(.rect)
+        // The help line is the last focus stop (S10 §2.7.3), so a keyboard user can read it.
+        .focusable()
+        .focused($focus, equals: .helpLine)
+        .focusRing(focus == .helpLine, tokens: tokens, cornerRadius: 0)
+        .onKeyPress(keys: [.tab, Self.backTab]) { tab($0, from: .helpLine) }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The photo on the solid `photo-surround` token: no shadow, gradient, material or glass on or around it (S14 §2.13
+/// item 2). Base thumbnail first, then each frame as it comes; a spinner after 200 ms. In split mode the before
+/// frame fills the photo left of a solid divider.
+struct CanvasView: View {
+    @Bindable var model: EditModel
+    let tokens: Tokens
+    let policy: UIPolicy
+    let focus: FocusState<FocusStop?>.Binding
+    let tab: (KeyPress, FocusStop) -> KeyPress.Result
+    @Environment(\.displayScale) private var scale
+    @State private var slow = false
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                photo(geo.size)
+                VStack {
+                    Spacer()
+                    actionBar
+                }
+                .padding(12)
+            }
+            .onChange(of: geo.size, initial: true) { _, size in model.setViewport(size, scale: scale) }
+        }
+        .task(id: model.opening) {
+            slow = false
+            guard model.opening else { return }
+            try? await Task.sleep(for: .milliseconds(200))
+            slow = model.opening
+        }
+    }
+
+    /// The photo stop: the surround, the photo (or the split), the spinner; the canvas keys go here.
+    private func photo(_ size: CGSize) -> some View {
+        ZStack {
+            Rectangle().fill(tokens(.photoSurround))
+            if let frame = model.frame {
+                if model.split, let before = model.beforeFrame {
+                    SplitPhoto(
+                        after: frame, before: before, split: $model.splitGeometry, container: size, tokens: tokens)
+                } else {
+                    Image(decorative: frame, scale: 1).resizable().scaledToFit()
+                }
+            } else if let thumb = model.baseThumb {
+                Image(nsImage: thumb).resizable().scaledToFit()
+            } else if model.current == nil {
+                Text(verbatim: model.emptyText)
+                    .padding(8)
+                    .background(tokens(.surface), in: .rect(cornerRadius: 6))
+            }
+            if model.opening && slow { ProgressView() }
+        }
+        .focusable()
+        .focused(focus, equals: .photo)
+        .focusRing(focus.wrappedValue == .photo, tokens: tokens, cornerRadius: 0)
+        .onKeyPress(keys: [.tab, EditView.backTab]) { tab($0, .photo) }
+        .onKeyPress { model.key($0, focus: .canvas) }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text(verbatim: photoLabel))
+    }
+
+    private var photoLabel: String {
+        guard let item = model.current else { return "No photo open" }
+        return [
+            item.name, model.offline ? "offline" : nil, model.showBefore ? "before" : nil,
+            model.split ? "before and after split" : nil, item.edited ? "edited" : nil,
+        ]
+        .compactMap { $0 }.joined(separator: ", ")
+    }
+
+    /// The floating action bar: a Liquid Glass capsule over the photo (owner, 2026-12-13; S14 §2.13 item 2).
+    private var actionBar: some View {
+        HStack(spacing: 2) {
+            barButton("Undo", "arrow.uturn.backward") { model.undo() }.focused(focus, equals: .actionBar)
+            barButton("Redo", "arrow.uturn.forward") { model.redo() }
+            barButton(model.showBefore ? "After" : "Before", "square.split.2x1") { model.toggleBefore() }
+        }
+        .padding(3)
+        .padding(.horizontal, 4)
+        .glassBar(policy.backdrop(.actionBar), tokens: tokens)
+        .disabled(model.current == nil)
+    }
+
+    private func barButton(_ label: String, _ symbol: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).frame(width: 26, height: 26).contentShape(.rect)
+        }
+        .ringButton(tokens, cornerRadius: 6)
+        .accessibilityLabel(Text(verbatim: label))
+        .help(Text(verbatim: label))
+    }
+}
+
+/// The split: the after frame, the before frame left of the divider, and the divider, all drawn into the photo's
+/// fitted rect so frames of different sizes line up. The divider and its handle are solid tokens, never glass
+/// (S14 §2.13 item 2). Drag the handle, or adjust it with VoiceOver, to move it.
+struct SplitPhoto: View {
+    let after: CGImage
+    let before: CGImage
+    @Binding var split: SplitGeometry
+    let container: CGSize
+    let tokens: Tokens
+
+    var body: some View {
+        let rect = SplitGeometry.fit(CGSize(width: after.width, height: after.height), in: container)
+        let x = split.dividerX(photo: rect)
+        ZStack(alignment: .topLeading) {
+            Canvas { ctx, _ in
+                ctx.draw(Image(decorative: after, scale: 1), in: rect)
+                var left = ctx
+                left.clip(to: Path(split.beforeRect(photo: rect)))
+                left.draw(Image(decorative: before, scale: 1), in: rect)
+                ctx.fill(
+                    Path(CGRect(x: x - 1, y: rect.minY, width: 2, height: rect.height)), with: .color(tokens(.text)))
+            }
+            .accessibilityHidden(true)
+            if rect.width > 160 {
+                chip("Before").position(x: rect.minX + 34, y: rect.minY + 16)
+                chip("After").position(x: rect.maxX - 30, y: rect.minY + 16)
+            }
+            handle(height: rect.height)
+                .position(x: x, y: rect.midY)
+                .gesture(
+                    DragGesture(minimumDistance: 0, coordinateSpace: .named("split"))
+                        .onChanged { split.drag(toX: $0.location.x, photo: rect) })
+        }
+        .frame(width: container.width, height: container.height)
+        .coordinateSpace(.named("split"))
+    }
+
+    /// A 26 × 26 point grip on the divider; the whole 28 pt strip along the divider takes the drag.
+    /// ponytail: the divider has no key of its own (the photo's arrows are photo.prev and photo.next); it moves by
+    /// drag and by VoiceOver adjust.
+    private func handle(height: CGFloat) -> some View {
+        ZStack {
+            Rectangle().fill(.clear).frame(width: 28, height: height).contentShape(.rect)
+            Circle()
+                .fill(tokens(.surface))
+                .overlay { Circle().strokeBorder(tokens(.text), lineWidth: 1) }
+                .overlay {
+                    Image(systemName: "arrow.left.and.right").font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(tokens(.text))
+                }
+                .frame(width: 26, height: 26)
+        }
+        .frame(width: 28, height: max(26, height))
+        .pointerStyle(.columnResize)
+        .accessibilityElement()
+        .accessibilityLabel("Before and after divider")
+        .accessibilityValue(Text(verbatim: "\(Int((split.fraction * 100).rounded())) percent before"))
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: split.move(1)
+            case .decrement: split.move(-1)
+            @unknown default: break
+            }
+        }
+    }
+
+    private func chip(_ text: String) -> some View {
+        Text(verbatim: text)
+            .font(.system(size: 11))
+            .foregroundStyle(tokens(.text))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(tokens(.surface), in: .rect(cornerRadius: 4))
+            .accessibilityHidden(true)
+    }
+}
+
+struct PanelView: View {
+    @Bindable var model: EditModel
+    let tokens: Tokens
+    /// The Edit view's focus: the first slider (Strength) is the right panel's entry stop.
+    let focus: FocusState<FocusStop?>.Binding
+
+    /// The rows' text size: the wireframe's 12 px body (design/wireframes/v2-edit-compact.html).
+    static let fontSize: CGFloat = 12
+    static let valueWidth: CGFloat = 38
+    static let sliderMinWidth: CGFloat = 110
+    static let rowPadding: CGFloat = 10
+
+    /// The label column: the widest slider label of the panel at the row font, so every label fits on one line.
+    static func labelWidth(_ panel: Panel?) -> CGFloat {
+        let font = NSFont.systemFont(ofSize: fontSize)
+        let labels = (panel?.sections.flatMap(\.controls) ?? []) + (panel.map { [$0.strength] } ?? [])
+        let widest = labels.filter { if case .slider = $0.kind { true } else { false } }
+            .map { ($0.label as NSString).size(withAttributes: [.font: font]).width }
+            .max() ?? 76
+        return widest.rounded(.up)
+    }
+
+    /// The panel is the wireframe's 272 pt, or wider when the label column needs it: the longest label
+    /// ("Noise reduction, luminance", 154 pt at 12 pt) does not fit the wireframe's 76 pt column.
+    static func width(labelWidth: CGFloat) -> CGFloat {
+        max(272, rowPadding * 2 + labelWidth + 8 + sliderMinWidth + 8 + valueWidth)
+    }
+
+    var body: some View {
+        let labelWidth = model.labelWidth
+        VStack(spacing: 0) {
+            // The histogram does not scroll, so the scroll view never reaches up under the window toolbar.
+            HistogramView(histogram: model.histogram, tokens: tokens)
+                .frame(height: 72)
+                .padding(8)
+            Divider().overlay(tokens(.line))
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    if let panel = model.panel, model.current != nil {
+                        SliderRow(
+                            model: model, control: panel.strength, tokens: tokens, labelWidth: labelWidth,
+                            entry: focus
+                        )
+                        .padding(.horizontal, Self.rowPadding)
+                        ForEach(panel.sections) { section in
+                            SectionView(model: model, section: section, tokens: tokens, labelWidth: labelWidth)
+                        }
+                    }
+                    historyList
+                }
+                .font(.system(size: Self.fontSize))
+            }
+            .clipped()
+        }
+    }
+
+    private var historyList: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("History").font(.headline).padding(.vertical, 6)
+            if let error = model.historyError {
+                Text(verbatim: error).foregroundStyle(tokens(.muted))
+            }
+            ForEach(model.history.reversed(), id: \.entry.seq) { row in
+                Button {
+                    model.restore(row.entry.seq)
+                } label: {
+                    HStack {
+                        Image(systemName: row.entry.isCursor ? "circle.fill" : "circle").font(.system(size: 6))
+                        Text(verbatim: row.label)
+                        Spacer()
+                    }
+                    .contentShape(.rect)
+                }
+                .ringButton(tokens)
+                .frame(minHeight: 24)
+                .accessibilityLabel(Text(verbatim: row.label + (row.entry.isCursor ? ", current" : "")))
+            }
+        }
+        .padding(.horizontal, Self.rowPadding)
+    }
+}
+
+/// One panel section: a header that opens and closes it, its front controls, then "More" in place (S10 §2.2).
+/// Rows keep the section's own inset, so "More" rows line up with the front rows and get the same slider width.
+struct SectionView: View {
+    @Bindable var model: EditModel
+    let section: PanelSection
+    let tokens: Tokens
+    let labelWidth: CGFloat
+    @State private var expanded = true
+    @State private var more = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            disclosure(section.label, open: $expanded).font(.headline)
+            if expanded {
+                ForEach(section.controls.filter(\.front)) { row($0) }
+                let rest = section.controls.filter { !$0.front }
+                if !rest.isEmpty {
+                    disclosure("More", open: $more).foregroundStyle(tokens(.muted))
+                    if more { ForEach(rest) { row($0) } }
+                }
+            }
+        }
+        .padding(.horizontal, PanelView.rowPadding)
+        .padding(.vertical, 4)
+    }
+
+    private func disclosure(_ title: String, open: Binding<Bool>) -> some View {
+        Button {
+            open.wrappedValue.toggle()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: open.wrappedValue ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 9, weight: .semibold))
+                    .frame(width: 12)
+                Text(verbatim: title)
+                Spacer()
+            }
+            .frame(minHeight: 24)
+            .contentShape(.rect)
+        }
+        .ringButton(tokens)
+        .accessibilityValue(open.wrappedValue ? "expanded" : "collapsed")
+    }
+
+    @ViewBuilder private func row(_ control: PanelControl) -> some View {
+        switch control.kind {
+        case .slider: SliderRow(model: model, control: control, tokens: tokens, labelWidth: labelWidth)
+        case .switch(let d):
+            Ringed(tokens: tokens) {
+                Toggle(
+                    isOn: Binding(
+                        get: {
+                            DocPath.get(model.doc, control.id).flatMap { if case .bool(let b) = $0 { b } else { nil } }
+                                ?? d
+                        },
+                        set: { model.setToggle(control, $0) })
+                ) { Text(verbatim: control.label) }
+            }
+        case .choice(let d, let options):
+            Ringed(tokens: tokens) {
+                Picker(
+                    selection: Binding(
+                        get: { DocPath.get(model.doc, control.id)?.string ?? d }, set: { model.setChoice(control, $0) })
+                ) {
+                    ForEach(options, id: \.self) { Text(verbatim: $0).tag($0) }
+                } label: {
+                    Text(verbatim: control.label)
+                }
+            }
+        case .curve, .hsl, .splitTone, .crop, .rotate, .wbPicker, .auto:
+            // ponytail: composite editors (curve, HSL, split tone, crop, rotate, WB picker, auto) are later slices.
+            EmptyView()
+        }
+    }
+}
+
+/// A native slider with label, value text and accessibility value (S14 §2.13 item 6, S10 §2.2):
+/// - arrows move by the panel step and ⇧-arrows by 10 steps, committing 600 ms after the last nudge;
+/// - Backspace or a double-click resets;
+/// - clicking the value opens a field that commits on Enter and reverts on Esc or when focus leaves.
+struct SliderRow: View {
+    @Bindable var model: EditModel
+    let control: PanelControl
+    let tokens: Tokens
+    let labelWidth: CGFloat
+    /// The Edit view's focus, on the panel's first slider only (its entry stop).
+    var entry: FocusState<FocusStop?>.Binding? = nil
+    @State private var typing = false
+    @State private var typed = ""
+    @FocusState private var fieldFocused: Bool
+
+    var body: some View {
+        if case .slider(_, let hi, let lo, let step) = control.kind {
+            let value = model.value(control)
+            let text = EditModel.format(value, step: step)
+            HStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    Text(verbatim: control.label)
+                        .lineLimit(1)
+                        .foregroundStyle(tokens(.muted))
+                        .frame(width: labelWidth, alignment: .leading)
+                    Ringed(tokens: tokens, entry: entry) {
+                        Slider(
+                            value: Binding(get: { value }, set: { model.change(control, to: $0) }), in: lo...hi,
+                            step: step
+                        ) {
+                            Text(verbatim: control.label)
+                        } onEditingChanged: { editing in
+                            model.gesture(editing)
+                        }
+                        .labelsHidden()
+                        .accessibilityValue(Text(verbatim: text))
+                        .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .delete]) { press in
+                            let by = press.modifiers.contains(.shift) ? 10 : 1
+                            switch press.key {
+                            case .leftArrow, .downArrow: model.nudge(control, steps: -by)
+                            case .rightArrow, .upArrow: model.nudge(control, steps: by)
+                            default: model.reset(control)
+                            }
+                            return .handled
+                        }
+                    }
+                }
+                .contentShape(.rect)
+                .onTapGesture(count: 2) { model.reset(control) }
+                if typing {
+                    TextField(text: $typed) { Text(verbatim: control.label) }
+                        .labelsHidden()
+                        .textFieldStyle(.plain)
+                        .multilineTextAlignment(.trailing)
+                        .monospacedDigit()
+                        .focused($fieldFocused)
+                        .onAppear { fieldFocused = true }
+                        .onSubmit {
+                            model.type(control, typed)
+                            typing = false
+                        }
+                        .onExitCommand { typing = false }
+                        .onDisappear { model.fieldEditing = false }
+                        .onChange(of: fieldFocused) { _, focused in
+                            if !focused { typing = false }
+                        }
+                        .frame(width: PanelView.valueWidth)
+                } else {
+                    Button {
+                        typed = text
+                        typing = true
+                    } label: {
+                        Text(verbatim: text).monospacedDigit().frame(width: PanelView.valueWidth, alignment: .trailing)
+                    }
+                    .ringButton(tokens)
+                    .accessibilityLabel(Text(verbatim: "Type a value for \(control.label)"))
+                }
+            }
+            .padding(.vertical, 2)
+            .onChange(of: typing) { _, now in model.fieldEditing = now }
+        }
+    }
+}
+
+struct HistogramView: View {
+    let histogram: Histogram?
+    let tokens: Tokens
+
+    var body: some View {
+        Canvas { ctx, size in
+            guard let h = histogram, let top = h.luma.max(), top > 0 else { return }
+            for (bins, token) in [(h.r, Token.danger), (h.g, .success), (h.b, .info), (h.luma, .text)] {
+                guard bins.count > 1 else { continue }
+                var path = Path()
+                path.move(to: CGPoint(x: 0, y: size.height))
+                for (i, n) in bins.enumerated() {
+                    let x = size.width * Double(i) / Double(bins.count - 1)
+                    path.addLine(to: CGPoint(x: x, y: size.height * (1 - min(1, Double(n) / Double(top)))))
+                }
+                path.addLine(to: CGPoint(x: size.width, y: size.height))
+                ctx.fill(path, with: .color(tokens(token).opacity(0.35)))
+            }
+        }
+        .background(tokens(.bg), in: .rect(cornerRadius: 4))
+        .accessibilityLabel("Histogram")
+    }
+}
+
+struct FilmstripView: View {
+    @Bindable var model: EditModel
+    let tokens: Tokens
+    let focus: FocusState<FocusStop?>.Binding
+    let tab: (KeyPress, FocusStop) -> KeyPress.Result
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            LazyHStack(spacing: 4) {
+                if let error = model.itemsError {
+                    Text(verbatim: error).foregroundStyle(tokens(.muted))
+                }
+                ForEach(model.items) { item in
+                    Button {
+                        Task { await model.open(item) }
+                    } label: {
+                        tile(item)
+                    }
+                    // The ring sits 3 pt outside the tile, apart from the selection's 2 pt stroke on its edge.
+                    .ringButton(tokens, cornerRadius: 3, outset: 3)
+                    .accessibilityLabel(Text(verbatim: item.name + (item.offline ? ", offline" : "")))
+                    .task { await model.thumbnail(item) }
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+        }
+        .focusable()
+        .focused(focus, equals: .filmstrip)
+        .focusRing(focus.wrappedValue == .filmstrip, tokens: tokens, cornerRadius: 0)
+        .onKeyPress(keys: [.tab, EditView.backTab]) { tab($0, .filmstrip) }
+        .onKeyPress { model.key($0, focus: .filmstrip) }
+    }
+
+    private func tile(_ item: Item) -> some View {
+        ZStack(alignment: .bottomTrailing) {
+            Rectangle().fill(tokens(.bg))
+            if let image = model.thumbs[item.key] {
+                Image(nsImage: image).resizable().scaledToFill()
+            } else {
+                Image(systemName: "photo").foregroundStyle(tokens(.muted))
+            }
+            if item.offline {
+                Label("Offline", systemImage: "externaldrive.badge.xmark")
+                    .font(.system(size: 9)).padding(2).background(tokens(.surface))
+            }
+        }
+        .frame(width: 96, height: 64)
+        .clipShape(.rect(cornerRadius: 3))
+        .overlay {
+            if model.current?.key == item.key {
+                RoundedRectangle(cornerRadius: 3).stroke(tokens(.info), lineWidth: 2)
+            }
+        }
+    }
+}

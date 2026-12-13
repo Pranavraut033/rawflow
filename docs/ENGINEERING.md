@@ -13,10 +13,13 @@ A change is done only when all of these pass, and the output is pasted in the re
 | Format | `cargo fmt --all --check` |
 | Lint, both builds | `cargo clippy --all-targets -- -D warnings` and the same with `--no-default-features` |
 | Tests | `cargo test` |
-| No panics in core (v2 code) | `cargo clippy -p rawflow-core -- -D clippy::unwrap_used -D clippy::expect_used -D clippy::indexing_slicing` on new v2 modules; existing v1 modules are brought under it in Phase 2 |
+| No panics in core (v2 code) | `cargo clippy -p rawflow-core -- -D clippy::unwrap_used -D clippy::expect_used -D clippy::indexing_slicing` on new v2 modules; existing v1 modules are brought under it in Phase 2. `crates/api/src/serve/` and `crates/cli/src/serve.rs` carry the same three lints as `#![deny(...)]`, so the lint row covers them (S14 §2.5) |
 | Presets | `cargo run -q -p rawflow-cli -- presets validate presets` |
 | Themes (UI changes) | `python3 design/check_contrast.py` |
 | Frontend (once `app/` exists) | `npm run typecheck && npm run lint && npm test` in `app/` |
+| Native macOS app (once `mac/` exists; S14) | `cd mac && swift build -c release && swift test` |
+| Generated Swift types (once `mac/` exists; S14) | `mac/tools/gen.sh` then `git diff --exit-code mac/` (no drift from the core's JSON Schema) |
+| Schema and serve (once `rawflow serve` exists; S14) | `cargo test -p rawflow-cli --features schema` and `cargo test -p rawflow-api --features serve,failpoints -- --test-threads=1` |
 
 Plus: the spec sheet's acceptance cases for the feature each have a test, named after the case id.
 
@@ -25,7 +28,8 @@ Plus: the spec sheet's acceptance cases for the feature each have a test, named 
 1. **Spec first.** No behaviour without a spec sheet section. If the sheet is silent or wrong, stop
    and report; do not invent.
 2. **Core owns logic.** CLI and app call core functions. No pixel maths, file rules or sync rules in
-   `crates/cli` or `app/`.
+   `crates/cli`, `crates/api`, `app/` or `mac/`. `crates/api` holds transport only: the command table, job
+   plumbing, and the serve envelope and frame ring (S14 §2.1).
 3. **No panics on user data.** No `unwrap`/`expect`/indexing on anything read from a file, the
    network, the index or IPC. Return a typed error. `unwrap` is allowed in tests and on values
    proven by the line above.
@@ -49,9 +53,13 @@ Plus: the spec sheet's acceptance cases for the feature each have a test, named 
 10. **No new dependency without a line in the report**: what it replaces, its licence (must be
     GPL-3.0 compatible), and why std or an existing crate cannot do it.
 11. **No speculative code.** No abstraction with one user, no config for a constant, no code "for later".
-12. **Unsafe**: none, unless a spec sheet names the block and why.
+12. **Unsafe**: none, unless a spec sheet names the block and why. A crate that has such a block denies
+    `unsafe_code` at its root and allows it only on that item (S14 §2.5).
 
-## 3. Rules for the app (Tauri + web UI)
+## 3. Rules for the apps (Tauri + web UI, and the native macOS app)
+
+The same rules apply to the native SwiftUI app in `mac/` (S14): Swift holds layout, drawing and input only, and
+every command type is generated from the core's schema.
 
 1. The UI holds view state only. Truth lives in the core index; the UI re-reads after each command.
 2. Every IPC command has a typed request and response generated from, or checked against, the Rust

@@ -1,0 +1,19 @@
+{
+  "event": "job_done",
+  "payload": {
+    "job": 2,
+    "kind": "scan",
+    "result": {
+      "kind": "scan",
+      "value": {
+        "cancelled": false,
+        "known": 0,
+        "listed": 3,
+        "new_pending": 3,
+        "pending": 3,
+        "unreadable": 0,
+        "vanished": 0
+      }
+    }
+  }
+}

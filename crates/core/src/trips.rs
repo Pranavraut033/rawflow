@@ -433,6 +433,7 @@ fn add_and_scan(lib: &Library, dir: &Path) -> Result<FolderId, TripError> {
 /// One trip the card holds (§3.2 item 1). Dates are `YYYY-MM-DD`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PlannedTrip {
     pub name: String,
     pub start: String,
@@ -450,6 +451,7 @@ pub struct PlannedTrip {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct TripPlan {
     pub src: PathBuf,
     /// Where new trips go unless the user picks another root.
@@ -463,6 +465,7 @@ pub struct TripPlan {
 /// One trip to import: the files whose capture day is in `start..=end` go to `name`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct TripSel {
     pub name: String,
     pub start: String,
@@ -855,6 +858,7 @@ pub fn import(
 /// A trip and the library folder that shows it (`None` when it is not one, e.g. inside an added folder).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Trip {
     pub name: String,
     pub dir: PathBuf,
@@ -1103,6 +1107,7 @@ fn finish_rename(lib: &Library, old: &str, new: &str, old_dir: &Path, new_dir: &
 /// What `merge_apply` would move. `resume`: an earlier apply stopped part-way; this finishes it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MergePlan {
     pub from: String,
     pub into: String,
@@ -1226,6 +1231,7 @@ pub fn merge_plan(from: &str, into: &str) -> Result<MergePlan, TripError> {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MergeReport {
     pub from: String,
     pub into: String,
