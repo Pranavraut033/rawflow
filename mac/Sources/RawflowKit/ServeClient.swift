@@ -90,11 +90,11 @@ public actor ServeClient: Calls {
     private var knownJobs: Set<JobId> = []
     /// Events for job ids whose reply has not come yet, in serve's order (S09 §2.6, S14 §2.2 item 3).
     private var buffered: [JobId: [ServeEvent]] = [:]
-    private var jobs: [JobId: CheckedContinuation<Void, any Error>] = [:]
+    private var jobs: [JobId: CheckedContinuation<JobResult?, any Error>] = [:]
     /// Job ends applied before anyone waited for them.
-    /// ponytail: never evicted until the client stops; every `startJob` caller today (`migrateV1`) awaits
-    /// `waitJob`, which removes its entry. A caller that starts jobs without waiting must drop them here.
-    private var finished: [JobId: IPCError?] = [:]
+    /// ponytail: never evicted until the client stops; every caller that starts a job awaits `waitJob`, which
+    /// removes its entry. A caller that starts jobs without waiting must drop them here.
+    private var finished: [JobId: Result<JobResult?, IPCError>] = [:]
     private var ready: CheckedContinuation<ServeReady, any Error>?
     private var stderrTail = Data()
     private var alive = true
@@ -255,32 +255,30 @@ public actor ServeClient: Calls {
     private func apply(_ e: ServeEvent) {
         sink.yield(.serve(e))
         switch e {
-        case .jobDone(let d): finishJob(d.job, nil)
-        case .jobFailed(let f): finishJob(f.job, f.error)
+        case .jobDone(let d): finishJob(d.job, .success(d.result))
+        case .jobFailed(let f): finishJob(f.job, .failure(f.error))
         default: break
         }
     }
 
-    private func finishJob(_ job: JobId, _ error: IPCError?) {
+    private func finishJob(_ job: JobId, _ end: Result<JobResult?, IPCError>) {
         knownJobs.remove(job)
         guard let waiter = jobs.removeValue(forKey: job) else {
-            finished[job] = error
+            finished[job] = end
             return
         }
-        if let error { waiter.resume(throwing: ServeError.ipc(error)) } else { waiter.resume() }
+        waiter.resume(with: end.mapError { ServeError.ipc($0) })
     }
 
     /// Job ids whose events wait for a reply that has not come.
     var bufferedJobs: [JobId] { buffered.keys.sorted() }
 
-    /// Waits for `job_done` or `job_failed` of `job`, which may already have come.
-    public func waitJob(_ job: JobId) async throws {
-        if let done = finished.removeValue(forKey: job) {
-            if let done { throw ServeError.ipc(done) }
-            return
-        }
+    /// Waits for `job_done` or `job_failed` of `job`, which may already have come; the job's result.
+    @discardableResult
+    public func waitJob(_ job: JobId) async throws -> JobResult? {
+        if let done = finished.removeValue(forKey: job) { return try done.mapError { ServeError.ipc($0) }.get() }
         guard alive else { throw ServeError.stopped }
-        try await withCheckedThrowingContinuation { jobs[job] = $0 }
+        return try await withCheckedThrowingContinuation { jobs[job] = $0 }
     }
 
     /// End of serve's stdout: it exited, crashed or broke the pipe.

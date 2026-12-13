@@ -101,7 +101,7 @@ struct ShellView: View {
             Group {
                 switch app.view {
                 case .edit: EditView(model: app.edit, tokens: tokens, policy: policy)
-                case .library: later("Library")
+                case .library: LibraryView(app: app, tokens: tokens)
                 case .card: later("Card")
                 case .export: later("Export")
                 case .presets: later("Presets")

@@ -35,6 +35,7 @@ func s14_a18_keys_ignored_in_text_fields() throws {
     #expect(route(KeyCombo(key: "ArrowRight", shift: true), .other) == nil)
     #expect(route(KeyCombo(key: "Backspace"), .other) == nil)
     #expect(route(KeyCombo(key: "ArrowLeft"), .filmstrip) == "photo.prev")
+    #expect(route(KeyCombo(key: "P"), .grid) == "photo.pick")
     let rate = router.route(KeyCombo(key: "3"), focus: .canvas, modalOpen: false, at: later())
     #expect(rate == KeyHit(action: "photo.rate", key: "3"))
     #expect(route(KeyCombo(key: "?", shift: true), .canvas) == "help.shortcuts")

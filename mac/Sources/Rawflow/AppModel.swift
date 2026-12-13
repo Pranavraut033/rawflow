@@ -30,11 +30,28 @@ final class AppModel {
     var themeSetting = "system"
     var palette: ThemePalette?
     private(set) var router: KeyRouter?
-    // ponytail: opens on Edit until the Library view is built; then Library, as Tauri's `openLibrary` does.
-    private(set) var nav = Navigation(view: .edit)
+    private(set) var nav = Navigation(view: .library)
     var items: [Item] = []
     var itemsError: String?
     var thumbs: [ItemKey: NSImage] = [:]
+    /// Library's view of the photos: chips, smart list and sort, and the folder (nil: all folders).
+    var options = GridOptions.all
+    var folder: Int?
+    var folders: [Folder] = []
+    var trips: [Trip] = []
+    var selection = Selection()
+    var presets: [PresetEntry] = []
+    var learningMode = true
+    /// "Cannot use this folder" (Tauri `Library.tsx`): the core's message.
+    var folderError: String?
+    /// The last batch on the selection and its report, with Undo once (Tauri `SelectionPanel.tsx`).
+    var batch: BatchNote?
+    /// The hash job runs (S04 item 13); `pumpAgain` starts it once the job that refused it ends.
+    var hashing = false
+    @ObservationIgnored var pumpAgain = false
+    @ObservationIgnored var reloadTask: Task<Void, Never>?
+    @ObservationIgnored var thumbSlots = 4
+    @ObservationIgnored var thumbQueue: [CheckedContinuation<Void, Never>] = []
     /// Running jobs by id, from `job_progress`; a job leaves at its end.
     var jobs: [JobId: JobProgress] = [:]
     var toast: String?
@@ -85,7 +102,8 @@ final class AppModel {
             // Progress arrives as `job_progress`; the call returns at the job's end.
             try await client.waitJob(try await client.libraryMigrateV1(MigrateReq(dryRun: false)))
             try await edit.load(client)
-            await loadItems()
+            if case .bool(let on)? = try await client.settingsGet()["learning_mode"] { learningMode = on }
+            await openLibrary()
             phase = .ready
         } catch let ServeError.ipc(err) {
             phase = .failed(err.message, retry: true)  // E_LIBRARY_BUSY and a failed migration both offer Retry
@@ -132,16 +150,24 @@ final class AppModel {
             if case .loading = phase { phase = .loading("Preparing library… \(p.done) of \(p.total)") }
         case .serve(.jobDone(let d)):
             jobs[d.job] = nil  // the waiting call gets the job's result
+            jobEnded(d)
         case .serve(.jobFailed(let f)):
             jobs[f.job] = nil
             // The other jobs report to whoever waits for them (Tauri `state/app.tsx`).
             if f.kind == .scan || f.kind == .hashPending, !f.error.silent {
                 notice = Notice(text: f.error.message, alert: true)
             }
-        case .serve(.serveReady), .serve(.photoHashed):
+            if f.kind == .hashPending { hashing = false }
+            if pumpAgain { pump() }
+        case .serve(.serveReady):
             break
+        case .serve(.photoHashed(let p)):
+            selection.swap(path: p.path, hash: p.hash)
+            if let image = thumbs.removeValue(forKey: .pending(p.path)) { thumbs[.hash(p.hash)] = image }
+            reloadSoon()
         case .serve(.libraryChanged(let c)):
-            if c.folders { Task { await loadItems() } }
+            for h in c.hashes { thumbs[.hash(h)] = nil }  // the tile asks for its edited thumbnail again
+            reloadSoon()
             edit.libraryChanged(c)
         case .serve(.settingsChanged(let changed)):
             if changed.keys.contains("theme"), let client {
@@ -160,16 +186,20 @@ final class AppModel {
 
     // MARK: Photos
 
+    /// Reads the photos of this view and the folders (Tauri `refresh`); the selection keeps the photos still here.
     func loadItems() async {
         guard let client else { return }
         do {
-            let folder = try await client.localGet(LocalGetReq(key: "last_folder"))
-            // `Query` has no serde defaults, so every field is sent.
-            let filter = Filter(edited: nil, export: nil, flags: nil, kinds: nil, minRating: 0, offline: nil)
-            items = try await client.libraryQuery(
-                Query(
-                    descending: false, filter: filter, folder: { if case .int(let i) = folder { Int(i) } else { nil } }(),
-                    showPairedJpegs: false, sort: .captureTime))
+            let (items, folders) = (
+                try await client.libraryGridQuery(GridQueryReq(folder: folder, options: options)),
+                try await client.libraryFolders()
+            )
+            self.items = items
+            selection.settle(items)
+            if folders.map(\.path) != self.folders.map(\.path) {
+                trips = (try? await client.libraryTrips()) ?? []
+            }
+            self.folders = folders
             itemsError = nil
         } catch let ServeError.ipc(err) {
             itemsError = err.message
@@ -179,13 +209,19 @@ final class AppModel {
         }
     }
 
+    /// The tile's thumbnail: the edited one for an edited photo, the base one otherwise or when that fails. Four
+    /// requests at a time, newest first; a tile gone from the screen before its turn asks nothing (Tauri `thumb.ts`).
     func thumbnail(_ item: Item) async {
         guard thumbs[item.key] == nil, let client else { return }
-        if let path = try? await client.libraryThumbnail(ThumbnailReq(key: item.key, kind: .base)),
-            let image = NSImage(contentsOfFile: path)
-        {
-            thumbs[item.key] = image
+        if thumbSlots == 0 { await withCheckedContinuation { thumbQueue.append($0) } } else { thumbSlots -= 1 }
+        defer {
+            if let next = thumbQueue.popLast() { next.resume() } else { thumbSlots += 1 }
         }
+        guard !Task.isCancelled, thumbs[item.key] == nil else { return }
+        var path: String?
+        if item.edited { path = try? await client.libraryThumbnail(ThumbnailReq(key: item.key, kind: .edited)) }
+        if path == nil { path = try? await client.libraryThumbnail(ThumbnailReq(key: item.key, kind: .base)) }
+        if let path, let image = NSImage(contentsOfFile: path) { thumbs[item.key] = image }
     }
 
     /// Reads the open view again: on window focus, and after a busy command later succeeds (S14 §2.12 item 3).
@@ -197,7 +233,10 @@ final class AppModel {
 
     // MARK: Views and jobs
 
-    func go(_ next: AppView) { nav.go(next) }
+    func go(_ next: AppView) {
+        nav.go(next)
+        if next == .edit { openCursor() }
+    }
     func back() { nav.back() }
 
     func cancel(_ job: JobId) {
@@ -216,10 +255,15 @@ final class AppModel {
     func enabled(_ action: String) -> Bool {
         guard phase == .ready else { return false }
         if Self.shellActions.contains(action) { return true }
-        return view == .edit && EditModel.built.contains(action)
+        switch view {
+        case .edit: return EditModel.built.contains(action)
+        case .library: return Self.libraryActions.contains(action)
+        default: return false
+        }
     }
 
-    func perform(_ action: String) {
+    func perform(_ action: String, key: String = "") {
+        if view == .library, Self.libraryActions.contains(action) { return library(action, key: key) }
         switch action {
         case "view.library": go(.library)
         case "view.edit": go(.edit)
@@ -275,7 +319,7 @@ final class AppModel {
         let hit = router.route(combo, focus: focus, modalOpen: false, at: .now)
         self.router = router
         guard let hit, enabled(hit.action) else { return .ignored }
-        perform(hit.action)
+        perform(hit.action, key: hit.key)
         return .handled
     }
 }
