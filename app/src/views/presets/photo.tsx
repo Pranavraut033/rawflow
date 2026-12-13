@@ -6,6 +6,7 @@ import type { EditDoc } from "../../bindings/EditDoc";
 import type { Item } from "../../bindings/Item";
 import { errorText, useApi } from "../../ipc/client";
 import { parseFrames } from "../../ipc/frame";
+import { openLatest } from "../../ipc/previewOpen";
 import { useApp } from "../../state/app";
 import { withPreset } from "../../state/doc";
 
@@ -36,18 +37,19 @@ export function usePhotoLook(item: Item | null): PhotoLook {
   useEffect(() => {
     setSession(null);
     if (path === null) return;
-    let dead = false;
     let open: number | null = null;
-    commands
-      .previewOpen({ path, wb: "as_shot" })
-      .then((s) => {
-        if (dead) return void commands.previewClose({ session: s }).catch(() => {});
+    const cancel = openLatest(
+      commands,
+      "presets",
+      path,
+      (s) => {
         open = s;
         setSession(s);
-      })
-      .catch(() => {});
+      },
+      () => {},
+    );
     return () => {
-      dead = true;
+      cancel();
       if (open !== null) commands.previewClose({ session: open }).catch(() => {});
     };
   }, [commands, path]);

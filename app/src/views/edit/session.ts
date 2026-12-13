@@ -11,6 +11,7 @@ import type { Meta } from "../../bindings/Meta";
 import type { Origin } from "../../bindings/Origin";
 import { errorCode, errorText, useApi } from "../../ipc/client";
 import { acceptFrame, noFrames, parseFrame, type FrameOrder } from "../../ipc/frame";
+import { openLatest } from "../../ipc/previewOpen";
 import { latency } from "../../perf/latency";
 import { useApp } from "../../state/app";
 import { EMPTY_DOC, readGeometry, withBasic, withGeometry } from "../../state/doc";
@@ -369,21 +370,22 @@ export function useEditSession(item: Item | null, flush: Flush) {
   useEffect(() => {
     if (!here) return;
     const l = live.current;
-    let dead = false;
     if (path === null) {
       setLoadError("This photo's file is not available.");
       return;
     }
-    commands
-      .previewOpen({ path, wb: "as_shot" })
-      .then((s) => {
-        if (dead) return void commands.previewClose({ session: s }).catch(() => {});
+    const cancel = openLatest(
+      commands,
+      "edit",
+      path,
+      (s) => {
         l.session = s;
         setSessionId(s);
-      })
-      .catch((e) => !dead && setLoadError(errorText(e)));
+      },
+      (e) => setLoadError(errorText(e)),
+    );
     return () => {
-      dead = true;
+      cancel();
       if (l.session !== null) commands.previewClose({ session: l.session }).catch(() => {});
       l.session = null;
       l.order = noFrames;
