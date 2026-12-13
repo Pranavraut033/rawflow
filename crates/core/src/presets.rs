@@ -272,9 +272,30 @@ pub fn cached() -> std::sync::Arc<BTreeMap<String, Look>> {
     all
 }
 
-/// Forget the cached presets; the next `cached` call reads the folder again.
+type Fingerprints = std::sync::Arc<std::collections::HashMap<String, String>>;
+static FP_CACHE: std::sync::Mutex<Option<(Key, Fingerprints)>> = std::sync::Mutex::new(None);
+
+/// `fingerprints`, read once per folder state (the key of `cached`) and kept for the process (an
+/// empty result is not kept). The library list and edited thumbnails call it per query and per
+/// tile, where re-reading every preset and LUT each time cost a full folder read.
+pub fn fingerprints_cached() -> Fingerprints {
+    let key = cache_key();
+    let mut c = FP_CACHE.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some((k, fps)) = c.as_ref() {
+        if *k == key {
+            return fps.clone();
+        }
+    }
+    let fps = std::sync::Arc::new(fingerprints());
+    *c = (!fps.is_empty()).then(|| (key, fps.clone()));
+    fps
+}
+
+/// Forget the cached presets and fingerprints; the next `cached` or `fingerprints_cached` call
+/// reads the folder again.
 pub fn invalidate() {
     *CACHE.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    *FP_CACHE.lock().unwrap_or_else(|p| p.into_inner()) = None;
 }
 
 /// Whether a preset can be used (S06 §3.5).

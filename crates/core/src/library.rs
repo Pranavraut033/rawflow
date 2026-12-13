@@ -1343,7 +1343,7 @@ fn edited_thumb(
     if !is_edited(doc_json) {
         return None;
     }
-    let edit_hash = hash_doc(&doc, &presets::fingerprints())?;
+    let edit_hash = hash_doc(&doc, &presets::fingerprints_cached())?;
     let name = blake3::hash(format!("{hash}{edit_hash}").as_bytes()).to_hex();
     let out = dir.join(format!("{name}.jpg"));
     if cached(&out) {
@@ -1976,7 +1976,7 @@ impl Library {
         if q.filter.min_rating > 5 {
             return Err(arg("min_rating", "must be 0 to 5"));
         }
-        let fps = presets::fingerprints();
+        let fps = presets::fingerprints_cached();
         let data = self.with(|c| load_query_data(c))?;
         let exists = |p: &Path| p.exists();
         struct Row {

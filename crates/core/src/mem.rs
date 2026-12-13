@@ -10,6 +10,10 @@
 //! photo in the editor), so a saturated export never blocks the photo the user is looking at.
 //! A [`Permit`] gives its slot back on drop, also when the holder panics.
 //!
+//! [`Pool`] shares loaded ONNX models across threads: `SUBJECT` (2), `SCENE` (1) and
+//! `DETECTORS` (2) hold at most that many sessions each for the life of the process, where
+//! there was one per worker thread or one per run.
+//!
 //! Lock order: decode permit, then model pool, then preview `held`, then `levels`. Nothing that
 //! holds a model waits for a permit.
 //!
@@ -258,6 +262,161 @@ pub fn acquire(class: Class) -> Permit<'static> {
 pub fn set_decode_permits(total: usize) {
     gate().set_permits(total);
 }
+
+/// A small pool of loaded models (ONNX sessions) shared by every thread: at most `cap` exist,
+/// each made on first need and kept for the process. [`get`](Self::get) hands out an idle one,
+/// loads a new one while under the cap (outside the lock, so a slow load blocks no other
+/// borrower) or waits for one to come back. A failed load is not kept and frees its slot. A
+/// [`Lease`] gives its model back on drop, also when the borrower panics.
+///
+/// Lock order: a thread takes its decode permit before it borrows a model, and never waits for
+/// a permit while it holds one.
+pub struct Pool<T> {
+    cap: usize,
+    state: Mutex<PoolState<T>>,
+    back: Condvar,
+}
+
+struct PoolState<T> {
+    idle: Vec<T>,
+    /// Models that exist or are being loaded.
+    live: usize,
+    /// Most models lent at once.
+    peak_lent: usize,
+    lent: usize,
+}
+
+/// A model borrowed from a [`Pool`]; returned on drop.
+pub struct Lease<'a, T> {
+    pool: &'a Pool<T>,
+    item: Option<T>,
+}
+
+impl<T> std::ops::Deref for Lease<'_, T> {
+    type Target = T;
+    // proven: `item` is `Some` from construction until `drop`.
+    #[allow(clippy::expect_used)]
+    fn deref(&self) -> &T {
+        self.item
+            .as_ref()
+            .expect("a lease holds its model until dropped")
+    }
+}
+
+impl<T> std::ops::DerefMut for Lease<'_, T> {
+    // proven: as for `deref`.
+    #[allow(clippy::expect_used)]
+    fn deref_mut(&mut self) -> &mut T {
+        self.item
+            .as_mut()
+            .expect("a lease holds its model until dropped")
+    }
+}
+
+impl<T> Drop for Lease<'_, T> {
+    fn drop(&mut self) {
+        let mut s = self.pool.lock();
+        s.lent = s.lent.saturating_sub(1);
+        if let Some(t) = self.item.take() {
+            s.idle.push(t);
+        }
+        drop(s);
+        self.pool.back.notify_one();
+    }
+}
+
+/// Frees a loading slot unless the load succeeded (a failed or panicking load).
+struct Loading<'a, T> {
+    pool: &'a Pool<T>,
+    done: bool,
+}
+
+impl<T> Drop for Loading<'_, T> {
+    fn drop(&mut self) {
+        if !self.done {
+            let mut s = self.pool.lock();
+            s.live = s.live.saturating_sub(1);
+            s.lent = s.lent.saturating_sub(1);
+            drop(s);
+            self.pool.back.notify_one();
+        }
+    }
+}
+
+impl<T> Pool<T> {
+    /// A pool of at most `cap` models (at least 1).
+    pub const fn new(cap: usize) -> Self {
+        Self {
+            cap: if cap == 0 { 1 } else { cap },
+            state: Mutex::new(PoolState {
+                idle: Vec::new(),
+                live: 0,
+                peak_lent: 0,
+                lent: 0,
+            }),
+            back: Condvar::new(),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, PoolState<T>> {
+        self.state.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Borrow a model, loading one with `load` when none is idle and the pool is under its cap,
+    /// else wait for one to come back.
+    pub fn get<E>(&self, load: impl FnOnce() -> Result<T, E>) -> Result<Lease<'_, T>, E> {
+        let mut s = self.lock();
+        loop {
+            if let Some(t) = s.idle.pop() {
+                s.lent += 1;
+                s.peak_lent = s.peak_lent.max(s.lent);
+                return Ok(Lease {
+                    pool: self,
+                    item: Some(t),
+                });
+            }
+            if s.live < self.cap {
+                break;
+            }
+            s = self.back.wait(s).unwrap_or_else(|p| p.into_inner());
+        }
+        s.live += 1;
+        s.lent += 1;
+        s.peak_lent = s.peak_lent.max(s.lent);
+        drop(s);
+        let mut slot = Loading {
+            pool: self,
+            done: false,
+        };
+        crate::failpoint!("mem.pool_load");
+        let t = load()?;
+        slot.done = true;
+        Ok(Lease {
+            pool: self,
+            item: Some(t),
+        })
+    }
+
+    /// Models loaded and kept (idle or lent).
+    pub fn loaded(&self) -> usize {
+        self.lock().live
+    }
+
+    /// Most models lent at once.
+    pub fn peak(&self) -> usize {
+        self.lock().peak_lent
+    }
+}
+
+/// U-2-Net person masks (render's subject lift and `look auto`).
+#[cfg(feature = "clip")]
+pub static SUBJECT: Pool<crate::subject::SubjectModel> = Pool::new(2);
+/// CLIP scene scores (`look auto`).
+#[cfg(feature = "clip")]
+pub static SCENE: Pool<crate::scene::SceneModel> = Pool::new(1);
+/// Face, eye and animal detectors (cull).
+#[cfg(feature = "clip")]
+pub static DETECTORS: Pool<crate::faces::Detectors> = Pool::new(2);
 
 #[cfg(test)]
 mod tests {

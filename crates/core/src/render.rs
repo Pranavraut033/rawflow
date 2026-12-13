@@ -912,17 +912,13 @@ pub(crate) fn subject_mask(
             .map(|v| (v * gain).max(0.0));
         image::Rgb(c.map(|v| to_u8(srgb_encode(v.min(1.0)))))
     });
-    // One model per worker thread: loading it per photo made a 259-photo run take 25 min.
-    thread_local! {
-        static MODEL: std::cell::RefCell<Option<subject::SubjectModel>> = const { std::cell::RefCell::new(None) };
-    }
-    let mask = MODEL.with(|m| {
-        let mut m = m.borrow_mut();
-        if m.is_none() {
-            *m = subject::SubjectModel::load().ok();
-        }
-        m.as_mut()?.mask(&small).ok()
-    })?;
+    // Borrowed from the shared pool: loading it per photo made a 259-photo run take 25 min, and
+    // one per worker thread held a 200–300 MB session per thread.
+    let mask = crate::mem::SUBJECT
+        .get(subject::SubjectModel::load)
+        .ok()?
+        .mask(&small)
+        .ok()?;
     // Edge-aware refinement on a finer grid, guided by the image's own (perceptual) luminance.
     let n = subject::REFINED;
     let guide: Vec<f32> = (0..n * n)

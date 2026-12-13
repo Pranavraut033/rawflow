@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The `mem.decode_held` failpoint (S11 §3.4). Run with `--features failpoints -- --test-threads=1`.
+//! The `mem.decode_held` and `mem.pool_load` failpoints (S11 §3.4). Run with
+//! `--features failpoints -- --test-threads=1`.
 #![cfg(feature = "failpoints")]
+
+mod common;
 
 use rawflow_core::failpoint::{set, Action, Guard};
 use rawflow_core::mem::{Class, DecodeGate};
@@ -39,4 +42,51 @@ fn fp_mem_decode_held_panic_frees_the_permit() {
     rawflow_core::failpoint::clear();
     let _p = gate.acquire(Class::Background);
     assert_eq!(gate.peak(), 1);
+}
+
+/// The app's Auto button twice: the scene and subject models load on the first call only, then
+/// stay in the shared pools (they were reloaded on every click).
+#[cfg(feature = "clip")]
+#[test]
+fn fp_mem_auto_one_twice_loads_models_once() {
+    use rawflow_core::library::Library;
+    let present = usize::from(rawflow_core::scene::model_present())
+        + usize::from(rawflow_core::subject::model_present());
+    if present == 0 {
+        return common::skip("model", "no scene or subject model installed; pool reuse");
+    }
+    let _g = Guard::new();
+    let loads = Arc::new(AtomicU64::new(0));
+    set("mem.pool_load", Action::Count(loads.clone()));
+    let dir = common::tmp_dir("fp-mem-auto");
+    let lib = Library::open_in(&dir.join("data/library"), &dir.join("cache")).unwrap();
+    let folder = dir.join("photos");
+    std::fs::create_dir_all(&folder).unwrap();
+    lib.add_folder(&folder).unwrap();
+    let p = folder.join("a.jpg");
+    image::RgbImage::from_pixel(8, 8, image::Rgb([90, 120, 150]))
+        .save_with_format(&p, image::ImageFormat::Jpeg)
+        .unwrap();
+    let h = lib.ensure_hashed(&p).unwrap();
+    // The JPEG is refused after the models are borrowed, which is all this test needs.
+    let _ = rawflow_core::workflow::auto_one(&lib, &h);
+    let first = loads.load(SeqCst);
+    assert!((1..=present as u64).contains(&first), "{first}");
+    let _ = rawflow_core::workflow::auto_one(&lib, &h);
+    assert_eq!(loads.load(SeqCst), first, "the second Auto loads nothing");
+}
+
+/// A load that panics at the point frees its slot: the next borrow loads again.
+#[test]
+fn fp_mem_pool_load_panic_frees_the_slot() {
+    let _g = Guard::new();
+    set("mem.pool_load", Action::Panic);
+    let pool = Arc::new(rawflow_core::mem::Pool::<u8>::new(1));
+    let p = pool.clone();
+    assert!(std::thread::spawn(move || drop(p.get(|| Ok::<_, ()>(1))))
+        .join()
+        .is_err());
+    rawflow_core::failpoint::clear();
+    assert_eq!(pool.loaded(), 0);
+    assert_eq!(*pool.get(|| Ok::<_, ()>(2)).unwrap(), 2);
 }

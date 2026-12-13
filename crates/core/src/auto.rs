@@ -225,16 +225,16 @@ impl Cond {
     }
 }
 
-/// The preset set, loaded once for a whole `look auto` run: the rules check, the display names
+/// The preset set (`presets::cached`, read once per folder state), held for a whole `look auto` run: the rules check, the display names
 /// `decide` needs and the stored `id@version` key of a chosen preset all read from it.
 pub struct Catalog {
-    looks: BTreeMap<String, Look>,
+    looks: std::sync::Arc<BTreeMap<String, Look>>,
     names: BTreeMap<String, String>,
 }
 
 impl Catalog {
     pub fn load() -> Self {
-        let looks = crate::presets::load_all();
+        let looks = crate::presets::cached();
         let names = looks
             .iter()
             .map(|(k, l)| (k.clone(), l.preset.name.clone()))
@@ -257,28 +257,29 @@ impl Catalog {
     }
 }
 
-/// The models of a `look auto` run, loaded once (none without the `clip` feature or `no_clip`).
+/// Which models a `look auto` run uses (none without the `clip` feature or `no_clip`). The models
+/// themselves live in the process-wide pools (`mem::SCENE`, `mem::SUBJECT`): loaded on the first
+/// run and borrowed per photo, so a second run (the app's Auto button) loads nothing.
 pub struct Models {
     #[cfg(feature = "clip")]
-    scene: Option<crate::scene::SceneModel>,
+    scene: bool,
     #[cfg(feature = "clip")]
-    subject: Option<crate::subject::SubjectModel>,
+    subject: bool,
 }
 
 impl Models {
     pub fn load(no_clip: bool) -> Result<Self, String> {
         #[cfg(feature = "clip")]
         {
-            let scene = if no_clip || !crate::scene::model_present() {
-                None
-            } else {
-                Some(crate::scene::SceneModel::load()?)
-            };
-            let subject = if no_clip || !crate::subject::model_present() {
-                None
-            } else {
-                Some(crate::subject::SubjectModel::load()?)
-            };
+            // Borrow each once now, so a model that will not load is an error here, as before.
+            let scene = !no_clip && crate::scene::model_present();
+            if scene {
+                drop(crate::mem::SCENE.get(crate::scene::SceneModel::load)?);
+            }
+            let subject = !no_clip && crate::subject::model_present();
+            if subject {
+                drop(crate::mem::SUBJECT.get(crate::subject::SubjectModel::load)?);
+            }
             Ok(Self { scene, subject })
         }
         #[cfg(not(feature = "clip"))]
@@ -292,7 +293,7 @@ impl Models {
     pub fn scene_on(&self) -> bool {
         #[cfg(feature = "clip")]
         {
-            self.scene.is_some()
+            self.scene
         }
         #[cfg(not(feature = "clip"))]
         {
@@ -305,8 +306,12 @@ impl Models {
         &mut self,
         preview: Option<&image::DynamicImage>,
     ) -> Result<Option<BTreeMap<String, f32>>, String> {
-        match (self.scene.as_mut(), preview) {
-            (Some(m), Some(img)) => Ok(Some(m.scores(img)?)),
+        match preview {
+            Some(img) if self.scene => Ok(Some(
+                crate::mem::SCENE
+                    .get(crate::scene::SceneModel::load)?
+                    .scores(img)?,
+            )),
             _ => Ok(None),
         }
     }
@@ -323,7 +328,7 @@ impl Models {
     #[cfg(feature = "clip")]
     fn subject_ev(&mut self, preview: Option<&image::DynamicImage>) -> Result<Option<f32>, String> {
         use crate::subject::{lift_ev, stats, SIZE};
-        let (Some(m), Some(img)) = (self.subject.as_mut(), preview) else {
+        let (true, Some(img)) = (self.subject, preview) else {
             return Ok(None);
         };
         let rgb = img.to_rgb8();
@@ -345,7 +350,9 @@ impl Models {
             .pixels()
             .map(|p| 0.2126 * lin(p.0[0]) + 0.7152 * lin(p.0[1]) + 0.0722 * lin(p.0[2]))
             .collect();
-        let mask = m.mask(&rgb)?;
+        let mask = crate::mem::SUBJECT
+            .get(crate::subject::SubjectModel::load)?
+            .mask(&rgb)?;
         Ok(Some(stats(&mask, &lum).map_or(0.0, |s| lift_ev(&s))))
     }
 

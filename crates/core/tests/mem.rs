@@ -2,7 +2,7 @@
 //! RAM-sized limits and the decode gate (`mem`). Every test uses its own `DecodeGate`, never
 //! the process-wide one, so tests running in parallel do not share permits.
 
-use rawflow_core::mem::{limits_for, Class, DecodeGate, Limits};
+use rawflow_core::mem::{limits_for, Class, DecodeGate, Limits, Pool};
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::sync::mpsc;
 use std::sync::{Arc, Barrier};
@@ -228,4 +228,69 @@ fn physical_ram_is_plausible() {
     let ram = rawflow_core::mem::physical_ram();
     assert!(ram >= GIB, "{ram}");
     assert_eq!(rawflow_core::mem::physical_ram(), ram);
+}
+
+/// 16 threads borrowing from a pool of 2: never more than 2 lent or loaded, and loads stop once
+/// the pool is full.
+#[test]
+fn pool_cap_is_respected() {
+    let pool: Pool<usize> = Pool::new(2);
+    let loads = AtomicUsize::new(0);
+    let lent = AtomicUsize::new(0);
+    let most = AtomicUsize::new(0);
+    thread::scope(|s| {
+        for _ in 0..16 {
+            s.spawn(|| {
+                for _ in 0..20 {
+                    let _m = pool
+                        .get(|| Ok::<_, ()>(loads.fetch_add(1, SeqCst)))
+                        .unwrap();
+                    let now = lent.fetch_add(1, SeqCst) + 1;
+                    most.fetch_max(now, SeqCst);
+                    thread::yield_now();
+                    lent.fetch_sub(1, SeqCst);
+                }
+            });
+        }
+    });
+    assert!(most.load(SeqCst) <= 2, "{}", most.load(SeqCst));
+    assert!(pool.peak() <= 2 && pool.loaded() <= 2);
+    assert_eq!(loads.load(SeqCst), pool.loaded());
+}
+
+/// A borrower that panics gives the model back; the next borrow reuses it, no second load.
+#[test]
+fn pool_panic_returns_the_model() {
+    let pool: Arc<Pool<u32>> = Arc::new(Pool::new(1));
+    let p = pool.clone();
+    let r = thread::spawn(move || {
+        let _m = p.get(|| Ok::<_, ()>(7)).unwrap();
+        panic!("inference failed");
+    })
+    .join();
+    assert!(r.is_err());
+    let m = pool
+        .get(|| -> Result<u32, ()> { panic!("must reuse the model") })
+        .unwrap();
+    assert_eq!(*m, 7);
+    assert_eq!(pool.loaded(), 1);
+}
+
+/// A failed load is not kept and frees its slot: the next borrow loads again.
+#[test]
+fn pool_failed_load_is_not_cached() {
+    let pool: Pool<u32> = Pool::new(1);
+    assert!(pool.get(|| Err::<u32, _>("missing")).is_err());
+    assert_eq!(pool.loaded(), 0);
+    assert_eq!(*pool.get(|| Ok::<_, ()>(3)).unwrap(), 3);
+    // A panicking load frees its slot too.
+    let pool: Arc<Pool<u32>> = Arc::new(Pool::new(1));
+    let p = pool.clone();
+    assert!(
+        thread::spawn(move || drop(p.get(|| -> Result<u32, ()> { panic!("load") })))
+            .join()
+            .is_err()
+    );
+    assert_eq!(pool.loaded(), 0);
+    assert_eq!(*pool.get(|| Ok::<_, ()>(4)).unwrap(), 4);
 }
