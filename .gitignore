@@ -5,6 +5,9 @@
 *.ARW
 *.arw
 *.onnx
+# The two small face models are bundled into the binary (crates/core/models/NOTICE.md).
+!crates/core/models/face_detection_yunet_2023mar.onnx
+!crates/core/models/face_mesh_v2.onnx
 .DS_Store
 /spikes/out
 /spikes/k7-mac/.build
