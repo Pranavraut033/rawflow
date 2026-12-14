@@ -6,7 +6,10 @@ use crate::commands::*;
 use crate::error::{ErrorCode, IpcError};
 use crate::jobs::*;
 use crate::registry::{commands, Kind};
-use rawflow_core::edit::{ControlKind, EditDoc, Panel, PanelControl, PanelSection};
+use rawflow_core::edit::{
+    ChoiceOption, ControlKind, CropHandle, CurveChannel, CurveEdit, CurveOp, EditDoc, Panel,
+    PanelControl, PanelSection,
+};
 use rawflow_core::export::{ExportPlan, ExportReport};
 use rawflow_core::library::*;
 use rawflow_core::migrate::MigrationReport;
@@ -137,6 +140,14 @@ fn export_types(dir: &Path) -> Result<(), String> {
     export::<PanelSection>(dir)?;
     export::<PanelControl>(dir)?;
     export::<ControlKind>(dir)?;
+    export::<ChoiceOption>(dir)?;
+    export::<RotateReq>(dir)?;
+    export::<CropNudgeReq>(dir)?;
+    export::<CurveReq>(dir)?;
+    export::<CropHandle>(dir)?;
+    export::<CurveChannel>(dir)?;
+    export::<CurveOp>(dir)?;
+    export::<CurveEdit>(dir)?;
     export::<PresetEntry>(dir)?;
     export::<PresetFromEditReq>(dir)?;
     export::<PresetInstallReq>(dir)?;

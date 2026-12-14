@@ -4,7 +4,7 @@
 //! `PresetError` enum of the whole preset and share feature (§4).
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use crate::edit::{self, AutoWb, Curve, EditDoc, EditError, Group, Op};
+use crate::edit::{self, round4, AutoWb, Curve, EditDoc, EditError, Group, Op};
 use crate::library::Library;
 use crate::look as v1;
 use crate::lut::Lut;
@@ -1806,10 +1806,6 @@ fn blend(path: &str, p: Option<&Value>, q: Option<&Value>, s: f64) -> Option<Val
     };
     let (lo, hi) = edit::range(path);
     Some(json!(v.clamp(lo, hi)))
-}
-
-fn round4(v: f64) -> f64 {
-    (v * 10_000.0).round() / 10_000.0
 }
 
 type Points = Vec<[f64; 2]>;

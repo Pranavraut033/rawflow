@@ -1566,3 +1566,161 @@ fn s01_a30_a_no_op_write_while_another_process_holds_the_lock_is_busy() {
     assert_eq!(r.revs(&h), (0, 0, 0));
     assert_eq!(r.lib.state(&h).unwrap().rating, 0);
 }
+
+fn canon(s: &str, turns: i32) -> String {
+    edit::rotate_by(&cur(s), turns).to_canonical_json()
+}
+
+/// S10-A34: the rotate buttons turn the stored rotation by quarter turns; 0° is stored absent.
+#[test]
+fn s10_a59_rotate_by_quarter_turns() {
+    let v2 = r#"{"v":2}"#;
+    assert_eq!(
+        canon(v2, 1),
+        r#"{"v":2,"ops":[{"geometry":{"rotate":90}}]}"#
+    );
+    assert_eq!(
+        canon(v2, -1),
+        r#"{"v":2,"ops":[{"geometry":{"rotate":270}}]}"#
+    );
+    assert_eq!(
+        canon(r#"{"v":2,"ops":[{"geometry":{"rotate":90}}]}"#, -1),
+        v2
+    );
+    assert_eq!(
+        canon(r#"{"v":2,"ops":[{"geometry":{"rotate":270}}]}"#, 1),
+        v2
+    );
+    assert_eq!(canon(v2, 5), canon(v2, 1));
+    assert_eq!(
+        canon(v2, -6),
+        r#"{"v":2,"ops":[{"geometry":{"rotate":180}}]}"#
+    );
+    assert_eq!(canon(v2, i32::MIN), v2);
+}
+
+#[test]
+fn s10_a59_rotate_by_keeps_other_geometry_and_orders_ops() {
+    let d = cur(
+        r#"{"v":2,"ops":[{"geometry":{"rotate":90,"flip_h":true,"crop":[0.1,0.1,0.5,0.5]}},{"basic":{"exposure_ev":1}}]}"#,
+    );
+    let out = edit::rotate_by(&d, -1);
+    assert_eq!(
+        out.to_canonical_json(),
+        r#"{"v":2,"ops":[{"basic":{"exposure_ev":1.0}},{"geometry":{"flip_h":true,"crop":[0.1,0.1,0.5,0.5]}}]}"#
+    );
+    assert!(matches!(
+        out.ops.as_slice(),
+        [Op::Basic(_), Op::Geometry(_)]
+    ));
+    assert!(out.validate().is_ok());
+}
+
+#[test]
+fn s10_a58_crop_nudge_ports_tauri() {
+    use edit::CropHandle::{Bottom, Left, Move, Right, Top};
+    let cases = [
+        ([0., 0., 1., 1.], Right, (-0.05, 0.), [0., 0., 0.95, 1.]),
+        (
+            [0.1, 0.1, 0.5, 0.5],
+            Move,
+            (0.01, -0.02),
+            [0.11, 0.08, 0.5, 0.5],
+        ),
+        ([0.6, 0., 0.4, 0.5], Move, (0.1, -0.1), [0.6, 0., 0.4, 0.5]),
+        (
+            [0.2, 0.1, 0.5, 0.5],
+            Left,
+            (-0.05, 0.),
+            [0.15, 0.1, 0.55, 0.5],
+        ),
+        (
+            [0.2, 0.1, 0.5, 0.5],
+            Left,
+            (0.9, 0.),
+            [0.65, 0.1, 0.05, 0.5],
+        ),
+        ([0.2, 0.1, 0.5, 0.5], Left, (-0.5, 0.), [0., 0.1, 0.7, 0.5]),
+        ([0.2, 0.1, 0.5, 0.5], Left, (0., 0.3), [0.2, 0.1, 0.5, 0.5]),
+        ([0.2, 0.1, 0.5, 0.5], Right, (0.5, 0.), [0.2, 0.1, 0.8, 0.5]),
+        (
+            [0.2, 0.1, 0.5, 0.5],
+            Right,
+            (-1., 0.),
+            [0.2, 0.1, 0.05, 0.5],
+        ),
+        (
+            [0.1, 0.2, 0.5, 0.5],
+            Top,
+            (0., -0.05),
+            [0.1, 0.15, 0.5, 0.55],
+        ),
+        ([0.1, 0.2, 0.5, 0.5], Bottom, (0., 1.), [0.1, 0.2, 0.5, 0.8]),
+        (
+            [0., 0., 1., 1.],
+            Right,
+            (-0.123456, 0.),
+            [0., 0., 0.8765, 1.],
+        ),
+    ];
+    for (rect, handle, (dx, dy), want) in cases {
+        assert_eq!(
+            edit::crop_nudge(rect, handle, dx, dy).unwrap(),
+            want,
+            "{rect:?} {handle:?} ({dx}, {dy})"
+        );
+    }
+}
+
+fn crop_validates(c: [f64; 4]) -> bool {
+    let s = format!(r#"{{"v":2,"ops":[{{"geometry":{{"crop":{c:?}}}}}]}}"#);
+    matches!(EditDoc::parse(&s), Ok(Loaded::Current(_)))
+}
+
+#[test]
+fn s10_a58_crop_nudge_output_always_validates() {
+    use edit::CropHandle::{Bottom, Left, Move, Right, Top};
+    let r = edit::crop_nudge([0.33333, 0., 0.5, 1.], Right, 1., 0.).unwrap();
+    assert_eq!(r[2], 0.6667);
+    assert!(r[0] + r[2] <= 1. + 1e-9);
+    let r = edit::crop_nudge([0.1, 0., 0.33333, 1.], Move, 1., 0.).unwrap();
+    assert!(r[0] + r[2] <= 1. + 1e-9);
+    assert_eq!(
+        edit::crop_nudge([0.9500000005, 0., 0.05, 1.], Right, 0.01, 0.).unwrap(),
+        [0.95, 0., 0.05, 1.]
+    );
+    let grid: Vec<f64> = (0..20).map(|i| f64::from(i) * 0.05).collect();
+    let deltas = [0.01, -0.01, 0.05, -0.05, 1., -1., 0.123456];
+    for (&x, &y) in grid.iter().flat_map(|x| grid.iter().map(move |y| (x, y))) {
+        for w in [0.05, 0.3, 1.] {
+            for h in [0.05, 0.3, 1.] {
+                if x + w > 1. + 1e-9 || y + h > 1. + 1e-9 {
+                    continue;
+                }
+                for handle in [Move, Left, Right, Top, Bottom] {
+                    for dx in deltas {
+                        for dy in deltas {
+                            let out = edit::crop_nudge([x, y, w, h], handle, dx, dy).unwrap();
+                            assert!(
+                                crop_validates(out),
+                                "{:?} {handle:?} ({dx}, {dy}) -> {out:?}",
+                                [x, y, w, h]
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn s10_a58_crop_nudge_rejects_invalid_rect() {
+    let code = |r| {
+        edit::crop_nudge(r, edit::CropHandle::Move, 0.1, 0.1)
+            .unwrap_err()
+            .code()
+    };
+    assert_eq!(code([0.5, 0., 0.6, 1.]), "E_DOC_INVALID");
+    assert_eq!(code([0., 0., 0.01, 1.]), "E_DOC_RANGE");
+}

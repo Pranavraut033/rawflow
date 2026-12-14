@@ -13,7 +13,9 @@ use crate::jobs::{
     SettingsChanged,
 };
 use crate::jobs::{JobKind, JobTable};
-use rawflow_core::edit::{self, EditDoc, EditError, Group, Loaded};
+use rawflow_core::edit::{
+    self, CropHandle, CurveChannel, CurveEdit, CurveOp, EditDoc, EditError, Group, Loaded,
+};
 use rawflow_core::exif;
 use rawflow_core::export::{self, ExportPlan, ExportSettings};
 use rawflow_core::library::{
@@ -401,6 +403,37 @@ pub struct AutoBatchReq {
 pub struct ResetGroupReq {
     pub doc_json: String,
     pub group: Group,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct RotateReq {
+    pub doc_json: String,
+    /// Clockwise quarter turns; -1 left, 1 right.
+    pub quarter_turns: i32,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CropNudgeReq {
+    pub rect: [f64; 4],
+    pub handle: CropHandle,
+    pub dx: f64,
+    pub dy: f64,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CurveReq {
+    pub doc_json: String,
+    pub channel: CurveChannel,
+    pub op: CurveOp,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -803,6 +836,37 @@ pub fn edit_reset_group(
     req: ResetGroupReq,
 ) -> Result<EditDoc, IpcError> {
     Ok(edit::reset_group(&parse_doc(&req.doc_json)?, req.group))
+}
+
+pub fn edit_rotate(
+    _state: &AppState,
+    _events: &dyn Emit,
+    req: RotateReq,
+) -> Result<EditDoc, IpcError> {
+    Ok(edit::rotate_by(
+        &parse_doc(&req.doc_json)?,
+        req.quarter_turns,
+    ))
+}
+
+pub fn edit_crop_nudge(
+    _state: &AppState,
+    _events: &dyn Emit,
+    req: CropNudgeReq,
+) -> Result<[f64; 4], IpcError> {
+    Ok(edit::crop_nudge(req.rect, req.handle, req.dx, req.dy)?)
+}
+
+pub fn edit_curve(
+    _state: &AppState,
+    _events: &dyn Emit,
+    req: CurveReq,
+) -> Result<CurveEdit, IpcError> {
+    Ok(edit::curve_edit(
+        &parse_doc(&req.doc_json)?,
+        req.channel,
+        req.op,
+    )?)
 }
 
 /// A newer or unreadable `doc_json` gives the implicit document's before, not an error (S05-A42).

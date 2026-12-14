@@ -81,7 +81,7 @@ private let checks: [String: @Sendable (Data, String) throws -> Void] = [
                 #expect(lo < hi && step > 0, "\(control.id)")
                 if let d { #expect(d >= lo && d <= hi, "\(control.id)") }
             case .choice(let d, let options):
-                #expect(options.contains(d), "\(control.id)")
+                #expect(options.map(\.value).contains(d), "\(control.id)")
             default:
                 break
             }

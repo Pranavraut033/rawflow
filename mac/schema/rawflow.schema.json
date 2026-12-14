@@ -114,6 +114,30 @@
         "$ref": "#/definitions/EditDoc"
       }
     },
+    "edit_crop_nudge": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/CropNudgeReq"
+      },
+      "res": {
+        "items": {
+          "format": "double",
+          "type": "number"
+        },
+        "maxItems": 4,
+        "minItems": 4,
+        "type": "array"
+      }
+    },
+    "edit_curve": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/CurveReq"
+      },
+      "res": {
+        "$ref": "#/definitions/CurveEdit"
+      }
+    },
     "edit_origin_label": {
       "kind": "quick",
       "req": {
@@ -159,6 +183,15 @@
       "kind": "quick",
       "req": {
         "$ref": "#/definitions/ResetGroupReq"
+      },
+      "res": {
+        "$ref": "#/definitions/EditDoc"
+      }
+    },
+    "edit_rotate": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/RotateReq"
       },
       "res": {
         "$ref": "#/definitions/EditDoc"
@@ -1525,6 +1558,23 @@
       ],
       "type": "object"
     },
+    "ChoiceOption": {
+      "description": "One value of a choice control and its visible name.",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "value": {
+          "description": "The value written to the document (serde name).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "value"
+      ],
+      "type": "object"
+    },
     "CommitReq": {
       "additionalProperties": false,
       "properties": {
@@ -1552,7 +1602,7 @@
       "type": "object"
     },
     "ControlKind": {
-      "description": "What a control is. Composites carry no data; their editors are later slices except the tone curve.",
+      "description": "What a control is. HSL and split toning carry their child sliders; the other composites carry no data.",
       "oneOf": [
         {
           "description": "`(lo, hi)` is the validator's range for the id; a `null` default means the field is absent.",
@@ -1622,7 +1672,7 @@
             },
             "options": {
               "items": {
-                "type": "string"
+                "$ref": "#/definitions/ChoiceOption"
               },
               "type": "array"
             }
@@ -1649,21 +1699,36 @@
           "type": "object"
         },
         {
+          "description": "Tabs `h` (Hue), `s` (Saturation), `l` (Luminance): the `HslTab` serde names; one slider per `look::HUES`.",
           "properties": {
             "kind": {
               "enum": [
                 "hsl"
               ],
               "type": "string"
+            },
+            "tabs": {
+              "items": {
+                "$ref": "#/definitions/PanelSection"
+              },
+              "type": "array"
             }
           },
           "required": [
-            "kind"
+            "kind",
+            "tabs"
           ],
           "type": "object"
         },
         {
+          "description": "The five split-toning sliders in panel order.",
           "properties": {
+            "controls": {
+              "items": {
+                "$ref": "#/definitions/PanelControl"
+              },
+              "type": "array"
+            },
             "kind": {
               "enum": [
                 "split_tone"
@@ -1672,6 +1737,7 @@
             }
           },
           "required": [
+            "controls",
             "kind"
           ],
           "type": "object"
@@ -1852,6 +1918,49 @@
       ],
       "type": "object"
     },
+    "CropHandle": {
+      "description": "Which part of the crop frame a nudge moves.",
+      "enum": [
+        "move",
+        "left",
+        "right",
+        "top",
+        "bottom"
+      ],
+      "type": "string"
+    },
+    "CropNudgeReq": {
+      "additionalProperties": false,
+      "properties": {
+        "dx": {
+          "format": "double",
+          "type": "number"
+        },
+        "dy": {
+          "format": "double",
+          "type": "number"
+        },
+        "handle": {
+          "$ref": "#/definitions/CropHandle"
+        },
+        "rect": {
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        }
+      },
+      "required": [
+        "dx",
+        "dy",
+        "handle",
+        "rect"
+      ],
+      "type": "object"
+    },
     "CullPhoto": {
       "description": "`cull::PhotoSuggestion`; `suggestion` is v1's `Suggestion` as JSON.",
       "properties": {
@@ -1990,6 +2099,210 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "CurveChannel": {
+      "enum": [
+        "luma",
+        "r",
+        "g",
+        "b"
+      ],
+      "type": "string"
+    },
+    "CurveEdit": {
+      "properties": {
+        "can_add": {
+          "description": "The channel has fewer than `MAX_POINTS` points (enables \"Add point\").",
+          "type": "boolean"
+        },
+        "doc": {
+          "$ref": "#/definitions/EditDoc",
+          "description": "The input document with the channel changed; an identity channel is absent. Not canonicalised."
+        },
+        "index": {
+          "description": "The moved or inserted point; None for read, remove, reset, or a refused insert or add.",
+          "format": "uint",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "points": {
+          "description": "The channel's points after the op (the identity when absent).",
+          "items": {
+            "items": {
+              "format": "double",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "samples": {
+          "description": "`SAMPLES` values at x = i/127, through the renderer's own table and lookup.",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "can_add",
+        "doc",
+        "points",
+        "samples"
+      ],
+      "type": "object"
+    },
+    "CurveOp": {
+      "oneOf": [
+        {
+          "description": "No change.",
+          "properties": {
+            "kind": {
+              "enum": [
+                "read"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Point `index` toward (x, y), absolute 0..1.",
+          "properties": {
+            "index": {
+              "format": "uint",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "kind": {
+              "enum": [
+                "move"
+              ],
+              "type": "string"
+            },
+            "x": {
+              "format": "double",
+              "type": "number"
+            },
+            "y": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "index",
+            "kind",
+            "x",
+            "y"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A new point; refused (index None) when the channel is full or the point too close to another.",
+          "properties": {
+            "kind": {
+              "enum": [
+                "insert"
+              ],
+              "type": "string"
+            },
+            "x": {
+              "format": "double",
+              "type": "number"
+            },
+            "y": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "kind",
+            "x",
+            "y"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "On the chord at the middle of the widest x gap (the first wins ties).",
+          "properties": {
+            "kind": {
+              "enum": [
+                "add"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Interior points only; an end point is a no-op.",
+          "properties": {
+            "index": {
+              "format": "uint",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "kind": {
+              "enum": [
+                "remove"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "index",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The channel absent.",
+          "properties": {
+            "kind": {
+              "enum": [
+                "reset"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "CurveReq": {
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "$ref": "#/definitions/CurveChannel"
+        },
+        "doc_json": {
+          "type": "string"
+        },
+        "op": {
+          "$ref": "#/definitions/CurveOp"
+        }
+      },
+      "required": [
+        "channel",
+        "doc_json",
+        "op"
+      ],
       "type": "object"
     },
     "Detail": {
@@ -4660,6 +4973,13 @@
     },
     "PanelControl": {
       "properties": {
+        "fields": {
+          "description": "The S01 paths this control owns, in order: Reset makes each absent, and a use of any of them counts as a use of this control. Empty for `auto` (no Reset, no \"?\").",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "front": {
           "description": "Shown before the section's \"More\".",
           "type": "boolean"
@@ -4676,6 +4996,7 @@
         }
       },
       "required": [
+        "fields",
         "front",
         "id",
         "kind",
@@ -4728,7 +5049,7 @@
           "type": "array"
         },
         "id": {
-          "description": "`light`, `colour`, `detail`, `effects`, `geometry` or `optics`.",
+          "description": "`light`, `colour`, `detail`, `effects`, `geometry` or `optics`; for the tabs of the HSL control `h`, `s` or `l`.",
           "type": "string"
         },
         "label": {
@@ -5610,6 +5931,24 @@
       "required": [
         "hash",
         "seq"
+      ],
+      "type": "object"
+    },
+    "RotateReq": {
+      "additionalProperties": false,
+      "properties": {
+        "doc_json": {
+          "type": "string"
+        },
+        "quarter_turns": {
+          "description": "Clockwise quarter turns; -1 left, 1 right.",
+          "format": "int32",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "doc_json",
+        "quarter_turns"
       ],
       "type": "object"
     },

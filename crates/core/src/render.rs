@@ -1591,6 +1591,14 @@ fn curve_lookup(table: &[f32], x: f32) -> f32 {
     a + (b - a) * (s - i as f32)
 }
 
+/// `n` values of the curve at x = i/(n-1), from `curve_table` read with the render's own `curve_lookup`,
+/// so a drawn line is the curve the render applies. n = 1: the value at 0; n = 0: empty.
+pub(crate) fn curve_samples(points: &[[f32; 2]], n: usize) -> Vec<f32> {
+    let t = curve_table(points);
+    let last = n.saturating_sub(1).max(1) as f32;
+    (0..n).map(|i| curve_lookup(&t, i as f32 / last)).collect()
+}
+
 /// The tables of one `Curves` (luma first, then r, g, b); `None` entries are identities.
 struct CurveSet {
     luma: Option<Vec<f32>>,

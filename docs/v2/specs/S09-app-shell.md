@@ -106,6 +106,8 @@ Request fields are the core function's arguments by name, with the owning sheet'
 | S05 | `workflow_apply_preset_batch`; `workflow_auto_batch` | `workflow::apply_preset_batch`; `auto_batch` | `preset_id`, `targets`; `targets` | `BatchReport` | J |
 | S05 | `workflow_auto` | `workflow::auto_one(&Library, hash) -> Result<AutoDoc, AutoError>` (`AutoDoc { doc, reason, expect_cursor }`; a scene-model error falls back to rules only) | `hash` | `AutoDoc` (the UI commits it with origin `auto`) | Q |
 | S05 | `edit_reset_group`, `edit_before_doc` | `edit::reset_group`, `before_doc` | `doc_json` (+ `group: Group`) | `EditDoc` | Q |
+| S10 | `edit_rotate`; `edit_crop_nudge` | `edit::rotate_by`; `edit::crop_nudge` | `doc_json`, `quarter_turns`; `rect`, `handle: CropHandle`, `dx`, `dy` | `EditDoc`; `[f64; 4]` | Q |
+| S10 | `edit_curve` | `edit::curve_edit` | `doc_json`, `channel: CurveChannel`, `op: CurveOp` | `CurveEdit` | Q |
 | S05 | `edit_origin_label` | `edit::origin_label` | `origin`, `label`, `preset_name`, `device_name` | `String` | Q |
 | S14 | `edit_panel` | `edit::panel` | — | `Panel` (S14 §3.4) | Q |
 | S10 §2.4 | `edit_panel_state`; `edit_panel_change`; `edit_panel_used` | `PanelRun::state`; `change`; `used` (run in `AppState`) | —; `change`, `id`; `ids` | `PanelState`; `PanelState`; — | Q |

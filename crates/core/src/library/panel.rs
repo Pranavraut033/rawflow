@@ -26,6 +26,17 @@ fn table() -> Vec<(String, String, bool)> {
         .collect()
 }
 
+/// The top-level control that owns `id`: the control itself, or the one whose `fields` list it
+/// (`basic.hsl.red.h` → `basic.hsl`, `basic.wb_pick` → `wb_picker`). `strength` and unknown ids have none.
+fn owner(id: &str) -> Option<String> {
+    panel()
+        .sections
+        .into_iter()
+        .flat_map(|s| s.controls)
+        .find(|c| c.id == id || c.fields.iter().any(|f| f == id))
+        .map(|c| c.id)
+}
+
 /// Appends the ids not yet in `list`, once each.
 fn append(list: &[String], ids: &[String]) -> Vec<String> {
     let mut out = list.to_vec();
@@ -377,14 +388,15 @@ impl PanelRun {
     }
 
     /// Controls changed and committed through the panel: each count goes up once per run
-    /// (S10-A22). Ids outside the table are ignored. Returns the synced keys a run start changed.
+    /// (S10-A22). Ids outside the table and its fields are ignored. Returns the synced keys a run
+    /// start changed.
     pub fn used(&mut self, lib: &Library, ids: &[String]) -> Result<Vec<String>, ExportError> {
         let keys = self.start(lib)?;
-        let table = table();
         let mut changed = false;
         for id in ids {
-            if table.iter().any(|(t, _, _)| t == id) && self.recorded.insert(id.clone()) {
-                *self.counts.entry(id.clone()).or_insert(0) += 1;
+            let Some(owner) = owner(id) else { continue };
+            if self.recorded.insert(owner.clone()) {
+                *self.counts.entry(owner).or_insert(0) += 1;
                 changed = true;
             }
         }

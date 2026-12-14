@@ -15,7 +15,7 @@
 use crate::commands::*;
 use crate::error::{guard, IpcError};
 use crate::jobs::{Emit, JobId};
-use rawflow_core::edit::{EditDoc, Panel};
+use rawflow_core::edit::{CurveEdit, EditDoc, Panel};
 use rawflow_core::export::ExportPlan;
 use rawflow_core::library::{
     BatchReport, Counts, ExportState, Folder, FolderId, HistoryEntry, Item, Meta, PanelState,
@@ -72,6 +72,9 @@ macro_rules! for_each_command {
             workflow_auto_batch (AutoBatchReq => JobId) Job;
             workflow_auto (HashReq => AutoDoc) Quick;
             edit_reset_group (ResetGroupReq => EditDoc) Quick;
+            edit_rotate (RotateReq => EditDoc) Quick;
+            edit_crop_nudge (CropNudgeReq => [f64; 4]) Quick;
+            edit_curve (CurveReq => CurveEdit) Quick;
             edit_before_doc (BeforeDocReq => EditDoc) Quick;
             edit_origin_label (OriginLabelReq => String) Quick;
             edit_panel (() => Panel) Quick;

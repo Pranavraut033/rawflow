@@ -25,6 +25,9 @@ import type { CardTripsPlanReq } from "./CardTripsPlanReq";
 import type { CommitReq } from "./CommitReq";
 import type { Counts } from "./Counts";
 import type { Credit } from "./Credit";
+import type { CropNudgeReq } from "./CropNudgeReq";
+import type { CurveEdit } from "./CurveEdit";
+import type { CurveReq } from "./CurveReq";
 import type { EditDoc } from "./EditDoc";
 import type { EnsureHashedReq } from "./EnsureHashedReq";
 import type { ExportPlan } from "./ExportPlan";
@@ -87,6 +90,7 @@ import type { Query } from "./Query";
 import type { ReasonPartsReq } from "./ReasonPartsReq";
 import type { ResetGroupReq } from "./ResetGroupReq";
 import type { RestoreReq } from "./RestoreReq";
+import type { RotateReq } from "./RotateReq";
 import type { ScanReq } from "./ScanReq";
 import type { SessionId } from "./SessionId";
 import type { SetFlagReq } from "./SetFlagReq";
@@ -250,6 +254,21 @@ export function workflowAuto(req: HashReq): Promise<AutoDoc> {
 /** `edit_reset_group` (quick) */
 export function editResetGroup(req: ResetGroupReq): Promise<EditDoc> {
   return invoke<EditDoc>("edit_reset_group", { req });
+}
+
+/** `edit_rotate` (quick) */
+export function editRotate(req: RotateReq): Promise<EditDoc> {
+  return invoke<EditDoc>("edit_rotate", { req });
+}
+
+/** `edit_crop_nudge` (quick) */
+export function editCropNudge(req: CropNudgeReq): Promise<[number, number, number, number]> {
+  return invoke<[number, number, number, number]>("edit_crop_nudge", { req });
+}
+
+/** `edit_curve` (quick) */
+export function editCurve(req: CurveReq): Promise<CurveEdit> {
+  return invoke<CurveEdit>("edit_curve", { req });
 }
 
 /** `edit_before_doc` (quick) */
@@ -558,6 +577,9 @@ export interface Commands {
   workflowAutoBatch(req: AutoBatchReq): Promise<JobId>;
   workflowAuto(req: HashReq): Promise<AutoDoc>;
   editResetGroup(req: ResetGroupReq): Promise<EditDoc>;
+  editRotate(req: RotateReq): Promise<EditDoc>;
+  editCropNudge(req: CropNudgeReq): Promise<[number, number, number, number]>;
+  editCurve(req: CurveReq): Promise<CurveEdit>;
   editBeforeDoc(req: BeforeDocReq): Promise<EditDoc>;
   editOriginLabel(req: OriginLabelReq): Promise<string>;
   editPanel(): Promise<Panel>;
@@ -645,6 +667,9 @@ export const commands: Commands = {
   workflowAutoBatch,
   workflowAuto,
   editResetGroup,
+  editRotate,
+  editCropNudge,
+  editCurve,
   editBeforeDoc,
   editOriginLabel,
   editPanel,

@@ -116,6 +116,18 @@
     "kind": "quick"
   },
   {
+    "name": "edit_rotate",
+    "kind": "quick"
+  },
+  {
+    "name": "edit_crop_nudge",
+    "kind": "quick"
+  },
+  {
+    "name": "edit_curve",
+    "kind": "quick"
+  },
+  {
     "name": "edit_before_doc",
     "kind": "quick"
   },

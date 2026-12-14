@@ -578,7 +578,7 @@ struct SectionView: View {
                     selection: Binding(
                         get: { DocPath.get(model.doc, control.id)?.string ?? d }, set: { model.setChoice(control, $0) })
                 ) {
-                    ForEach(options, id: \.self) { Text(verbatim: $0).tag($0) }
+                    ForEach(options, id: \.value) { Text(verbatim: $0.label).tag($0.value) }
                 } label: {
                     Text(verbatim: control.label)
                 }

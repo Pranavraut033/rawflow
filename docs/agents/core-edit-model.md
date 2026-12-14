@@ -31,6 +31,12 @@ S06 (presets) in `docs/v2/specs/`. Preset schema 2 is defined in `docs/v2/specs/
 - `edit::before_doc` keeps only geometry and optics ops so "before" and "after" line up.
 - Edit documents are capped at `edit::MAX_BYTES` (64 KiB).
 - Paste and reset move whole `edit::Group`s; every field is in exactly one group (S05 §3.2).
+- `edit::curve_edit(doc, channel, op)` (`edit/curve.rs`) is every tone-curve point rule (move, insert, add, remove,
+  reset) for one channel; its reply carries the doc, points, drawn `samples` (the renderer's own table) and `can_add`.
+- `edit::rotate_by(doc, quarter_turns)` turns `geometry.rotate`; `edit::crop_nudge(rect, handle, dx, dy)` moves a crop
+  handle and always returns a valid crop. Front ends send input, never do this arithmetic.
+- `PanelControl.fields` lists the S01 paths a control owns: Reset clears each, and a use of any counts for the control
+  (`library::panel::owner`). `basic.hsl` and `basic.split_tone` carry their child sliders in `ControlKind`.
 - `edit.rs` denies `unwrap`, `expect` and indexing at the top of the file. Keep it that way.
 - **Shared presets are data only.** `share.rs` `from_*` functions read; nothing is installed or executed.
 - Bundle only presets and LUTs whose licence was read at the primary source. Each preset carries licence

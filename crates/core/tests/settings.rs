@@ -346,6 +346,30 @@ fn s09_a45_vv_is_capped_at_64_keeping_the_winner_and_the_largest() {
     assert_eq!(capped.keys().cloned().collect::<Vec<_>>(), want);
 }
 
+/// S10-A22: the child ids of the composites count for their control; `strength` and unknown ids for none.
+#[test]
+fn s10_a22_child_ids_count_for_their_control() {
+    let root = tmp("panel-run-children");
+    let lib = open(&root);
+    let ids: Vec<String> = [
+        "basic.hsl.red.h",
+        "basic.hsl.blue.s",
+        "basic.split_tone.balance",
+        "basic.wb_pick",
+        "strength",
+        "nope",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    let mut run = PanelRun::default();
+    run.used(&lib, &ids).unwrap();
+    assert_eq!(
+        lib.local_setting("control_usage").unwrap(),
+        Some(json!({"basic.hsl": 1, "basic.split_tone": 1, "wb_picker": 1}))
+    );
+}
+
 /// S10 §2.4 run: counts go up once per run, promotion at the next start with its notice once, a
 /// reset elsewhere zeroes counts, and Undo of a reset puts the layout and counts back.
 #[test]

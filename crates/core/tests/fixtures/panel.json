@@ -10,7 +10,8 @@
           "front": true,
           "kind": {
             "kind": "auto"
-          }
+          },
+          "fields": []
         },
         {
           "id": "basic.exposure_ev",
@@ -22,7 +23,10 @@
             "hi": 3.0,
             "step": 0.05,
             "default": 0.0
-          }
+          },
+          "fields": [
+            "basic.exposure_ev"
+          ]
         },
         {
           "id": "basic.contrast",
@@ -34,7 +38,10 @@
             "hi": 100.0,
             "step": 1.0,
             "default": 0.0
-          }
+          },
+          "fields": [
+            "basic.contrast"
+          ]
         },
         {
           "id": "basic.highlights",
@@ -46,7 +53,10 @@
             "hi": 100.0,
             "step": 1.0,
             "default": 0.0
-          }
+          },
+          "fields": [
+            "basic.highlights"
+          ]
         },
         {
           "id": "basic.shadows",
@@ -58,7 +68,10 @@
             "hi": 100.0,
             "step": 1.0,
             "default": 0.0
-          }
+          },
+          "fields": [
+            "basic.shadows"
+          ]
         },
         {
           "id": "basic.whites",
@@ -70,7 +83,10 @@
             "hi": 100.0,
             "step": 1.0,
             "default": 0.0
-          }
+          },
+          "fields": [
+            "basic.whites"
+          ]
         },
         {
           "id": "basic.blacks",
@@ -82,7 +98,10 @@
             "hi": 100.0,
             "step": 1.0,
             "default": 0.0
-          }
+          },
+          "fields": [
+            "basic.blacks"
+          ]
         },
         {
           "id": "basic.skew",
@@ -94,7 +113,10 @@
             "hi": 100.0,
             "step": 1.0,
             "default": 0.0
-          }
+          },
+          "fields": [
+            "basic.skew"
+          ]
         },
         {
           "id": "curve",
@@ -102,7 +124,13 @@
           "front": false,
           "kind": {
             "kind": "curve"
-          }
+          },
+          "fields": [
+            "curve.luma",
+            "curve.r",
+            "curve.g",
+            "curve.b"
+          ]
         }
       ]
     },
@@ -120,7 +148,10 @@
             "hi": 100.0,
             "step": 1.0,
             "default": 0.0
-          }
+          },
+          "fields": [
+            "basic.temp"
+          ]
         },
         {
           "id": "basic.vibrance",
@@ -132,7 +163,10 @@
             "hi": 100.0,
             "step": 1.0,
             "default": 0.0
-          }
+          },
+          "fields": [
+            "basic.vibrance"
+          ]
         },
         {
           "id": "basic.tint",
@@ -144,7 +178,10 @@
             "hi": 100.0,
             "step": 1.0,
             "default": 0.0
-          }
+          },
+          "fields": [
+            "basic.tint"
+          ]
         },
         {
           "id": "basic.wb_preset",
@@ -154,15 +191,39 @@
             "kind": "choice",
             "default": "as_shot",
             "options": [
-              "as_shot",
-              "daylight",
-              "cloudy",
-              "shade",
-              "tungsten",
-              "fluorescent",
-              "flash"
+              {
+                "value": "as_shot",
+                "label": "As shot"
+              },
+              {
+                "value": "daylight",
+                "label": "Daylight"
+              },
+              {
+                "value": "cloudy",
+                "label": "Cloudy"
+              },
+              {
+                "value": "shade",
+                "label": "Shade"
+              },
+              {
+                "value": "tungsten",
+                "label": "Tungsten"
+              },
+              {
+                "value": "fluorescent",
+                "label": "Fluorescent"
+              },
+              {
+                "value": "flash",
+                "label": "Flash"
+              }
             ]
-          }
+          },
+          "fields": [
+            "basic.wb_preset"
+          ]
         },
         {
           "id": "wb_picker",
@@ -170,7 +231,10 @@
           "front": false,
           "kind": {
             "kind": "wb_picker"
-          }
+          },
+          "fields": [
+            "basic.wb_pick"
+          ]
         },
         {
           "id": "basic.saturation",
@@ -182,23 +246,516 @@
             "hi": 100.0,
             "step": 1.0,
             "default": 0.0
-          }
+          },
+          "fields": [
+            "basic.saturation"
+          ]
         },
         {
           "id": "basic.hsl",
           "label": "HSL",
           "front": false,
           "kind": {
-            "kind": "hsl"
-          }
+            "kind": "hsl",
+            "tabs": [
+              {
+                "id": "h",
+                "label": "Hue",
+                "controls": [
+                  {
+                    "id": "basic.hsl.red.h",
+                    "label": "Red hue",
+                    "front": false,
+                    "kind": {
+                      "kind": "slider",
+                      "lo": -100.0,
+                      "hi": 100.0,
+                      "step": 1.0,
+                      "default": 0.0
+                    },
+                    "fields": [
+                      "basic.hsl.red.h"
+                    ]
+                  },
+                  {
+                    "id": "basic.hsl.orange.h",
+                    "label": "Orange hue",
+                    "front": false,
+                    "kind": {
+                      "kind": "slider",
+                      "lo": -100.0,
+                      "hi": 100.0,
+                      "step": 1.0,
+                      "default": 0.0
+                    },
+                    "fields": [
+                      "basic.hsl.orange.h"
+                    ]
+                  },
+                  {
+                    "id": "basic.hsl.yellow.h",
+                    "label": "Yellow hue",
+                    "front": false,
+                    "kind": {
+                      "kind": "slider",
+                      "lo": -100.0,
+                      "hi": 100.0,
+                      "step": 1.0,
+                      "default": 0.0
+                    },
+                    "fields": [
+                      "basic.hsl.yellow.h"
+                    ]
+                  },
+                  {
+                    "id": "basic.hsl.green.h",
+                    "label": "Green hue",
+                    "front": false,
+                    "kind": {
+                      "kind": "slider",
+                      "lo": -100.0,
+                      "hi": 100.0,
+                      "step": 1.0,
+                      "default": 0.0
+                    },
+                    "fields": [
+                      "basic.hsl.green.h"
+                    ]
+                  },
+                  {
+                    "id": "basic.hsl.aqua.h",
+                    "label": "Aqua hue",
+                    "front": false,
+                    "kind": {
+                      "kind": "slider",
+                      "lo": -100.0,
+                      "hi": 100.0,
+                      "step": 1.0,
+                      "default": 0.0
+                    },
+                    "fields": [
+                      "basic.hsl.aqua.h"
+                    ]
+                  },
+                  {
+                    "id": "basic.hsl.blue.h",
+                    "label": "Blue hue",
+                    "front": false,
+                    "kind": {
+                      "kind": "slider",
+                      "lo": -100.0,
+                      "hi": 100.0,
+                      "step": 1.0,
+                      "default": 0.0
+                    },
+                    "fields": [
+                      "basic.hsl.blue.h"
+                    ]
+                  },
+                  {
+                    "id": "basic.hsl.purple.h",
+                    "label": "Purple hue",
+                    "front": false,
+                    "kind": {
+                      "kind": "slider",
+                      "lo": -100.0,
+                      "hi": 100.0,
+                      "step": 1.0,
+                      "default": 0.0
+                    },
+                    "fields": [
+                      "basic.hsl.purple.h"
+                    ]
+                  },
+                  {
+                    "id": "basic.hsl.magenta.h",
+                    "label": "Magenta hue",
+                    "front": false,
+                    "kind": {
+                      "kind": "slider",
+                      "lo": -100.0,
+                      "hi": 100.0,
+                      "step": 1.0,
+                      "default": 0.0
+                    },
+                    "fields": [
+                      "basic.hsl.magenta.h"
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "s",
+                "label": "Saturation",
+                "controls": [
+                  {
+                    "id": "basic.hsl.red.s",
+                    "label": "Red saturation",
+                    "front": false,
+                    "kind": {
+                      "kind": "slider",
+                      "lo": -100.0,
+                      "hi": 100.0,
+                      "step": 1.0,
+                      "default": 0.0
+                    },
+                    "fields": [
+                      "basic.hsl.red.s"
+                    ]
+                  },
+                  {
+                    "id": "basic.hsl.orange.s",
+                    "label": "Orange saturation",
+                    "front": false,
+                    "kind": {
+                      "kind": "slider",
+                      "lo": -100.0,
+                      "hi": 100.0,
+                      "step": 1.0,
+                      "default": 0.0
+                    },
+                    "fields": [
+                      "basic.hsl.orange.s"
+                    ]
+                  },
+                  {
+                    "id": "basic.hsl.yellow.s",
+                    "label": "Yellow saturation",
+                    "front": false,
+                    "kind": {
+                      "kind": "slider",
+                      "lo": -100.0,
+                      "hi": 100.0,
+                      "step": 1.0,
+                      "default": 0.0
+                    },
+                    "fields": [
+                      "basic.hsl.yellow.s"
+                    ]
+                  },
+                  {
+                    "id": "basic.hsl.green.s",
+                    "label": "Green saturation",
+                    "front": false,
+                    "kind": {
+                      "kind": "slider",
+                      "lo": -100.0,
+                      "hi": 100.0,
+                      "step": 1.0,
+                      "default": 0.0
+                    },
+                    "fields": [
+                      "basic.hsl.green.s"
+                    ]
+                  },
+                  {
+                    "id": "basic.hsl.aqua.s",
+                    "label": "Aqua saturation",
+                    "front": false,
+                    "kind": {
+                      "kind": "slider",
+                      "lo": -100.0,
+                      "hi": 100.0,
+                      "step": 1.0,
+                      "default": 0.0
+                    },
+                    "fields": [
+                      "basic.hsl.aqua.s"
+                    ]
+                  },
+                  {
+                    "id": "basic.hsl.blue.s",
+                    "label": "Blue saturation",
+                    "front": false,
+                    "kind": {
+                      "kind": "slider",
+                      "lo": -100.0,
+                      "hi": 100.0,
+                      "step": 1.0,
+                      "default": 0.0
+                    },
+                    "fields": [
+                      "basic.hsl.blue.s"
+                    ]
+                  },
+                  {
+                    "id": "basic.hsl.purple.s",
+                    "label": "Purple saturation",
+                    "front": false,
+                    "kind": {
+                      "kind": "slider",
+                      "lo": -100.0,
+                      "hi": 100.0,
+                      "step": 1.0,
+                      "default": 0.0
+                    },
+                    "fields": [
+                      "basic.hsl.purple.s"
+                    ]
+                  },
+                  {
+                    "id": "basic.hsl.magenta.s",
+                    "label": "Magenta saturation",
+                    "front": false,
+                    "kind": {
+                      "kind": "slider",
+                      "lo": -100.0,
+                      "hi": 100.0,
+                      "step": 1.0,
+                      "default": 0.0
+                    },
+                    "fields": [
+                      "basic.hsl.magenta.s"
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "l",
+                "label": "Luminance",
+                "controls": [
+                  {
+                    "id": "basic.hsl.red.l",
+                    "label": "Red luminance",
+                    "front": false,
+                    "kind": {
+                      "kind": "slider",
+                      "lo": -100.0,
+                      "hi": 100.0,
+                      "step": 1.0,
+                      "default": 0.0
+                    },
+                    "fields": [
+                      "basic.hsl.red.l"
+                    ]
+                  },
+                  {
+                    "id": "basic.hsl.orange.l",
+                    "label": "Orange luminance",
+                    "front": false,
+                    "kind": {
+                      "kind": "slider",
+                      "lo": -100.0,
+                      "hi": 100.0,
+                      "step": 1.0,
+                      "default": 0.0
+                    },
+                    "fields": [
+                      "basic.hsl.orange.l"
+                    ]
+                  },
+                  {
+                    "id": "basic.hsl.yellow.l",
+                    "label": "Yellow luminance",
+                    "front": false,
+                    "kind": {
+                      "kind": "slider",
+                      "lo": -100.0,
+                      "hi": 100.0,
+                      "step": 1.0,
+                      "default": 0.0
+                    },
+                    "fields": [
+                      "basic.hsl.yellow.l"
+                    ]
+                  },
+                  {
+                    "id": "basic.hsl.green.l",
+                    "label": "Green luminance",
+                    "front": false,
+                    "kind": {
+                      "kind": "slider",
+                      "lo": -100.0,
+                      "hi": 100.0,
+                      "step": 1.0,
+                      "default": 0.0
+                    },
+                    "fields": [
+                      "basic.hsl.green.l"
+                    ]
+                  },
+                  {
+                    "id": "basic.hsl.aqua.l",
+                    "label": "Aqua luminance",
+                    "front": false,
+                    "kind": {
+                      "kind": "slider",
+                      "lo": -100.0,
+                      "hi": 100.0,
+                      "step": 1.0,
+                      "default": 0.0
+                    },
+                    "fields": [
+                      "basic.hsl.aqua.l"
+                    ]
+                  },
+                  {
+                    "id": "basic.hsl.blue.l",
+                    "label": "Blue luminance",
+                    "front": false,
+                    "kind": {
+                      "kind": "slider",
+                      "lo": -100.0,
+                      "hi": 100.0,
+                      "step": 1.0,
+                      "default": 0.0
+                    },
+                    "fields": [
+                      "basic.hsl.blue.l"
+                    ]
+                  },
+                  {
+                    "id": "basic.hsl.purple.l",
+                    "label": "Purple luminance",
+                    "front": false,
+                    "kind": {
+                      "kind": "slider",
+                      "lo": -100.0,
+                      "hi": 100.0,
+                      "step": 1.0,
+                      "default": 0.0
+                    },
+                    "fields": [
+                      "basic.hsl.purple.l"
+                    ]
+                  },
+                  {
+                    "id": "basic.hsl.magenta.l",
+                    "label": "Magenta luminance",
+                    "front": false,
+                    "kind": {
+                      "kind": "slider",
+                      "lo": -100.0,
+                      "hi": 100.0,
+                      "step": 1.0,
+                      "default": 0.0
+                    },
+                    "fields": [
+                      "basic.hsl.magenta.l"
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "fields": [
+            "basic.hsl.red.h",
+            "basic.hsl.red.s",
+            "basic.hsl.red.l",
+            "basic.hsl.orange.h",
+            "basic.hsl.orange.s",
+            "basic.hsl.orange.l",
+            "basic.hsl.yellow.h",
+            "basic.hsl.yellow.s",
+            "basic.hsl.yellow.l",
+            "basic.hsl.green.h",
+            "basic.hsl.green.s",
+            "basic.hsl.green.l",
+            "basic.hsl.aqua.h",
+            "basic.hsl.aqua.s",
+            "basic.hsl.aqua.l",
+            "basic.hsl.blue.h",
+            "basic.hsl.blue.s",
+            "basic.hsl.blue.l",
+            "basic.hsl.purple.h",
+            "basic.hsl.purple.s",
+            "basic.hsl.purple.l",
+            "basic.hsl.magenta.h",
+            "basic.hsl.magenta.s",
+            "basic.hsl.magenta.l"
+          ]
         },
         {
           "id": "basic.split_tone",
           "label": "Split toning",
           "front": false,
           "kind": {
-            "kind": "split_tone"
-          }
+            "kind": "split_tone",
+            "controls": [
+              {
+                "id": "basic.split_tone.shadow_hue",
+                "label": "Shadow hue",
+                "front": false,
+                "kind": {
+                  "kind": "slider",
+                  "lo": 0.0,
+                  "hi": 360.0,
+                  "step": 1.0,
+                  "default": 0.0
+                },
+                "fields": [
+                  "basic.split_tone.shadow_hue"
+                ]
+              },
+              {
+                "id": "basic.split_tone.shadow_sat",
+                "label": "Shadow saturation",
+                "front": false,
+                "kind": {
+                  "kind": "slider",
+                  "lo": 0.0,
+                  "hi": 100.0,
+                  "step": 1.0,
+                  "default": 0.0
+                },
+                "fields": [
+                  "basic.split_tone.shadow_sat"
+                ]
+              },
+              {
+                "id": "basic.split_tone.highlight_hue",
+                "label": "Highlight hue",
+                "front": false,
+                "kind": {
+                  "kind": "slider",
+                  "lo": 0.0,
+                  "hi": 360.0,
+                  "step": 1.0,
+                  "default": 0.0
+                },
+                "fields": [
+                  "basic.split_tone.highlight_hue"
+                ]
+              },
+              {
+                "id": "basic.split_tone.highlight_sat",
+                "label": "Highlight saturation",
+                "front": false,
+                "kind": {
+                  "kind": "slider",
+                  "lo": 0.0,
+                  "hi": 100.0,
+                  "step": 1.0,
+                  "default": 0.0
+                },
+                "fields": [
+                  "basic.split_tone.highlight_sat"
+                ]
+              },
+              {
+                "id": "basic.split_tone.balance",
+                "label": "Balance",
+                "front": false,
+                "kind": {
+                  "kind": "slider",
+                  "lo": -100.0,
+                  "hi": 100.0,
+                  "step": 1.0,
+                  "default": 0.0
+                },
+                "fields": [
+                  "basic.split_tone.balance"
+                ]
+              }
+            ]
+          },
+          "fields": [
+            "basic.split_tone.shadow_hue",
+            "basic.split_tone.shadow_sat",
+            "basic.split_tone.highlight_hue",
+            "basic.split_tone.highlight_sat",
+            "basic.split_tone.balance"
+          ]
         },
         {
           "id": "basic.monochrome",
@@ -207,7 +764,10 @@
           "kind": {
             "kind": "switch",
             "default": false
-          }
+          },
+          "fields": [
+            "basic.monochrome"
+          ]
         }
       ]
     },
@@ -225,7 +785,10 @@
             "hi": 100.0,
             "step": 1.0,
             "default": 0.0
-          }
+          },
+          "fields": [
+            "detail.sharpen.amount"
+          ]
         },
         {
           "id": "detail.sharpen.radius",
@@ -237,7 +800,10 @@
             "hi": 3.0,
             "step": 0.1,
             "default": null
-          }
+          },
+          "fields": [
+            "detail.sharpen.radius"
+          ]
         },
         {
           "id": "detail.sharpen.masking",
@@ -249,7 +815,10 @@
             "hi": 100.0,
             "step": 1.0,
             "default": null
-          }
+          },
+          "fields": [
+            "detail.sharpen.masking"
+          ]
         },
         {
           "id": "detail.nr.luma",
@@ -261,7 +830,10 @@
             "hi": 100.0,
             "step": 1.0,
             "default": 0.0
-          }
+          },
+          "fields": [
+            "detail.nr.luma"
+          ]
         },
         {
           "id": "detail.nr.color",
@@ -273,7 +845,10 @@
             "hi": 100.0,
             "step": 1.0,
             "default": 0.0
-          }
+          },
+          "fields": [
+            "detail.nr.color"
+          ]
         },
         {
           "id": "detail.clarity",
@@ -285,7 +860,10 @@
             "hi": 100.0,
             "step": 1.0,
             "default": 0.0
-          }
+          },
+          "fields": [
+            "detail.clarity"
+          ]
         }
       ]
     },
@@ -303,7 +881,10 @@
             "hi": 100.0,
             "step": 1.0,
             "default": 0.0
-          }
+          },
+          "fields": [
+            "effects.vignette"
+          ]
         },
         {
           "id": "effects.grain.amount",
@@ -315,7 +896,10 @@
             "hi": 100.0,
             "step": 1.0,
             "default": 0.0
-          }
+          },
+          "fields": [
+            "effects.grain.amount"
+          ]
         },
         {
           "id": "effects.grain.size",
@@ -327,7 +911,10 @@
             "hi": 4.0,
             "step": 0.1,
             "default": null
-          }
+          },
+          "fields": [
+            "effects.grain.size"
+          ]
         },
         {
           "id": "effects.fade",
@@ -339,7 +926,10 @@
             "hi": 100.0,
             "step": 1.0,
             "default": 0.0
-          }
+          },
+          "fields": [
+            "effects.fade"
+          ]
         }
       ]
     },
@@ -353,7 +943,10 @@
           "front": true,
           "kind": {
             "kind": "crop"
-          }
+          },
+          "fields": [
+            "geometry.crop"
+          ]
         },
         {
           "id": "geometry.rotate",
@@ -361,7 +954,10 @@
           "front": true,
           "kind": {
             "kind": "rotate"
-          }
+          },
+          "fields": [
+            "geometry.rotate"
+          ]
         },
         {
           "id": "geometry.flip_h",
@@ -370,7 +966,10 @@
           "kind": {
             "kind": "switch",
             "default": false
-          }
+          },
+          "fields": [
+            "geometry.flip_h"
+          ]
         },
         {
           "id": "geometry.flip_v",
@@ -379,7 +978,10 @@
           "kind": {
             "kind": "switch",
             "default": false
-          }
+          },
+          "fields": [
+            "geometry.flip_v"
+          ]
         },
         {
           "id": "geometry.straighten",
@@ -391,7 +993,10 @@
             "hi": 45.0,
             "step": 0.1,
             "default": 0.0
-          }
+          },
+          "fields": [
+            "geometry.straighten"
+          ]
         }
       ]
     },
@@ -406,7 +1011,10 @@
           "kind": {
             "kind": "switch",
             "default": true
-          }
+          },
+          "fields": [
+            "optics.distortion"
+          ]
         }
       ]
     }
@@ -421,6 +1029,9 @@
       "hi": 1.5,
       "step": 0.01,
       "default": 1.0
-    }
+    },
+    "fields": [
+      "strength"
+    ]
   }
 }

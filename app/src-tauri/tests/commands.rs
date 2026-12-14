@@ -360,6 +360,9 @@ const BUILT: &[&str] = &[
     "workflow_auto_batch",
     "workflow_auto",
     "edit_reset_group",
+    "edit_rotate",
+    "edit_crop_nudge",
+    "edit_curve",
     "edit_before_doc",
     "edit_origin_label",
     "edit_panel",
@@ -2004,6 +2007,80 @@ fn s09_a1_edit_reset_group() {
     };
     let e = edit_reset_group(&f.state, &*f.ev, req).unwrap_err();
     assert_eq!(e.code, ErrorCode::E_DOC_PARSE);
+}
+
+#[test]
+fn s09_a1_edit_rotate() {
+    let f = Fx::new("a1-rotate");
+    let req = RotateReq {
+        doc_json: DOC_A.into(),
+        quarter_turns: 1,
+    };
+    let got = edit_rotate(&f.state, &*f.ev, req).unwrap();
+    assert_eq!(got, rawflow_core::edit::rotate_by(&doc(DOC_A), 1));
+    let req = RotateReq {
+        doc_json: "not json".into(),
+        quarter_turns: 1,
+    };
+    let e = edit_rotate(&f.state, &*f.ev, req).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_DOC_PARSE);
+}
+
+#[test]
+fn s09_a1_edit_crop_nudge() {
+    use rawflow_core::edit::CropHandle;
+    let f = Fx::new("a1-crop-nudge");
+    let req = CropNudgeReq {
+        rect: [0.1, 0.1, 0.5, 0.5],
+        handle: CropHandle::Move,
+        dx: 0.01,
+        dy: -0.02,
+    };
+    let got = edit_crop_nudge(&f.state, &*f.ev, req).unwrap();
+    let want = rawflow_core::edit::crop_nudge([0.1, 0.1, 0.5, 0.5], CropHandle::Move, 0.01, -0.02)
+        .unwrap();
+    assert_eq!(got, want);
+    let req = CropNudgeReq {
+        rect: [0.5, 0.0, 0.6, 1.0],
+        handle: CropHandle::Move,
+        dx: 0.01,
+        dy: 0.0,
+    };
+    let e = edit_crop_nudge(&f.state, &*f.ev, req).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_DOC_INVALID);
+}
+
+#[test]
+fn s09_a1_edit_curve() {
+    use rawflow_core::edit::{CurveChannel, CurveOp};
+    let f = Fx::new("a1-curve");
+    let op = CurveOp::Insert { x: 0.25, y: 0.4 };
+    let req = CurveReq {
+        doc_json: DOC_A.into(),
+        channel: CurveChannel::Luma,
+        op,
+    };
+    let got = edit_curve(&f.state, &*f.ev, req).unwrap();
+    let want = rawflow_core::edit::curve_edit(&doc(DOC_A), CurveChannel::Luma, op).unwrap();
+    assert_eq!(got, want);
+    let req = CurveReq {
+        doc_json: "not json".into(),
+        channel: CurveChannel::Luma,
+        op,
+    };
+    let e = edit_curve(&f.state, &*f.ev, req).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_DOC_PARSE);
+    let req = CurveReq {
+        doc_json: DOC_A.into(),
+        channel: CurveChannel::Luma,
+        op: CurveOp::Move {
+            index: 9,
+            x: 0.5,
+            y: 0.5,
+        },
+    };
+    let e = edit_curve(&f.state, &*f.ev, req).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_ARG);
 }
 
 #[test]
