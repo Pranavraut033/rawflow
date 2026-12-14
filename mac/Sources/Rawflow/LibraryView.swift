@@ -33,15 +33,15 @@ struct LibraryView: View {
             } else {
                 HStack(spacing: 0) {
                     SidebarView(app: app, tokens: tokens).frame(width: 220).background(tokens(.surface))
-                    Divider().overlay(tokens(.line))
+                    Divider().overlay(Rectangle().fill(tokens(.line)))
                     VStack(spacing: 0) {
                         FilterBar(app: app, tokens: tokens, size: $size)
-                        Divider().overlay(tokens(.line))
+                        Divider().overlay(Rectangle().fill(tokens(.line)))
                         if app.items.isEmpty { empty } else { PhotoGrid(app: app, tokens: tokens, size: size) }
                     }
                     .frame(minWidth: 0)
                     .background(tokens(.bg))
-                    Divider().overlay(tokens(.line))
+                    Divider().overlay(Rectangle().fill(tokens(.line)))
                     SelectionPanel(app: app, tokens: tokens).frame(width: 260).background(tokens(.surface))
                 }
             }

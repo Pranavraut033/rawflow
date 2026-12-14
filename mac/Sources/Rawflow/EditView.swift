@@ -73,7 +73,8 @@ struct EditView: View {
     /// AppKit's ⇧Tab character (`NSBackTabCharacter`).
     static let backTab = KeyEquivalent("\u{19}")
 
-    private var divider: some View { Divider().overlay(tokens(.line)) }
+    // A shape, not a bare Color: a Color overlay spreads into the safe area and ran up through the toolbar.
+    private var divider: some View { Divider().overlay(Rectangle().fill(tokens(.line))) }
 
     private var rail: some View {
         GlassRail(glass: policy.backdrop(.toolRail) == .glass) {
@@ -380,7 +381,7 @@ struct PanelView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 look
-                Divider().overlay(tokens(.line))
+                Divider().overlay(Rectangle().fill(tokens(.line)))
                 fineTune
             }
             .font(.system(size: Self.fontSize))
@@ -604,12 +605,24 @@ struct SectionView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Disclosure(title: section.label, open: $expanded, tokens: tokens).font(.headline)
+            HStack {
+                Disclosure(title: section.label, open: $expanded, tokens: tokens).font(.headline)
+                if expanded {
+                    Button("Reset") { model.resetSection(section.id) }
+                        .buttonStyle(.borderless).font(.caption).foregroundStyle(tokens(.muted))
+                        .disabled(model.disabled != nil)
+                        .help(Text(verbatim: "Reset \(section.label)"))
+                        .accessibilityLabel(Text(verbatim: "Reset \(section.label)"))
+                }
+            }
             if expanded {
                 ForEach(controls(\.front)) { row($0) }
-                // "More" shows in every section, even an empty one (Tauri `Panel.tsx`, S10-A20).
-                Disclosure(title: "More", open: moreBinding, tokens: tokens).foregroundStyle(tokens(.muted))
-                if model.moreOpen.contains(section.id) { ForEach(controls(\.more)) { row($0) } }
+                // The core leaves "More" empty unless it hides two or more controls behind a front one (S10-A20).
+                let more = controls(\.more)
+                if !more.isEmpty {
+                    Disclosure(title: "More", open: moreBinding, tokens: tokens).foregroundStyle(tokens(.muted))
+                    if model.moreOpen.contains(section.id) { ForEach(more) { row($0) } }
+                }
             }
         }
         .padding(.horizontal, PanelView.rowPadding)
