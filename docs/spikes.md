@@ -1048,3 +1048,25 @@ dehaze):
   6× at 1. The `t` floor (0.1 against 0.3) barely matters in this crop.
 - **Coloured airlight** (DSC02828, A = 0.07, 0.17, 0.40) loses chroma: 0.355 → 0.317 at 0.5.
 - **A clear frame** (DSC02773) gains chroma and a little contrast, and 0.15% of its pixels crush to black at 0.5.
+
+### Dehaze timing (built, 2026-12-14)
+
+The `TIME=1` mode of `dehaze_probe` times the core, three runs each, on an Apple M1 Pro (8 cores) in a release build
+with no default features. It measures `render::haze_map` on the full decode, then `render::develop_region` over the
+whole 24 MP frame with dehaze off and with dehaze at 50. The `on` runs are given the map, so on minus off is the
+per-pixel step alone. Other sessions were idle, but other processes were not controlled.
+
+```bash
+TIME=1 dehaze_probe <out> samples/DSC02368.ARW samples-sep/DSC01453.ARW samples/DSC02341.ARW
+```
+
+| photo | size | map | `haze_map` ms | develop off ms | develop on (50) ms |
+|---|---|---|---|---|---|
+| DSC02368 | 6000×4000 | 750×500 | 66 / 64 / 63 | 303 / 830 / 729 | 982 / 934 / 887 |
+| DSC01453 | 6000×4000 | 750×500 | 100 / 92 / 82 | 378 / 698 / 615 | 947 / 881 / 774 |
+| DSC02341 | 6000×4000 | 750×500 | 101 / 94 / 85 | 339 / 666 / 625 | 999 / 945 / 920 |
+
+An earlier run of DSC02368 in the same build gave map 166 / 148 / 146, off 940 / 654 / 572 and on 910 / 1728 / 873.
+The runs scatter a lot. Read roughly: the map takes 60–170 ms once per decode, and the per-pixel step adds about
+200–300 ms to a full 24 MP CPU develop. The first `off` run is often the fastest of its three, which is noise, not a
+warm-up effect in dehaze.
