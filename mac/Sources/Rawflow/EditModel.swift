@@ -132,7 +132,8 @@ final class EditModel {
     func load(_ client: ServeClient) async throws {
         let panel = try await client.editPanel()
         self.panel = panel
-        show(try await client.editPanelState())
+        // The panel works without its layout (the table's own front flags), so a failure here is shown, not fatal.
+        do { show(try await client.editPanelState()) } catch { failed(error) }
         schedule = RenderSchedule(gpu: try await client.previewBackend().isGPU)
     }
 
@@ -211,6 +212,7 @@ final class EditModel {
         if let session { try? await client.previewClose(PreviewCloseReq(session: session)) }
         current = item
         hash = item.key.hash
+        touched = []
         stored = .ok
         autoReason = nil
         uncommitted = false
@@ -539,17 +541,20 @@ final class EditModel {
         defer { schedule.commitDone() }
         // A newer or unreadable stored edit is never written over; Reset is the way out.
         guard let client, let hash, stored == .ok else { return }
+        let used = touched
+        touched = []
         do {
-            let used = touched
-            touched = []
             if try await client.libraryCommit(CommitReq(docJson: doc.text(), hash: hash, origin: origin, reason: nil)) {
                 announce("Edit saved")
-                if origin == .edit, !used.isEmpty { try? await client.editPanelUsed(PanelUsedReq(ids: used.sorted())) }
+                if origin == .edit, !used.isEmpty {
+                    do { try await client.editPanelUsed(PanelUsedReq(ids: used.sorted())) } catch { failed(error) }
+                }
                 await loadHistory()
             }
             uncommitted = false
             succeeded()
         } catch {
+            touched.formUnion(used)
             uncommitted = true
             failed(error)
         }
@@ -568,9 +573,12 @@ final class EditModel {
     /// Pin, Unpin, Show everything, Reset layout, or Undo of the notice.
     func panelChange(_ change: PanelChange, _ id: String? = nil) {
         guard let client else { return }
-        if change == .undo { panelNotice = nil }
         Task {
-            do { show(try await client.editPanelChange(PanelChangeReq(change: change, id: id))) } catch { failed(error) }
+            do {
+                let state = try await client.editPanelChange(PanelChangeReq(change: change, id: id))
+                if change == .undo { panelNotice = nil }
+                show(state)
+            } catch { failed(error) }
         }
     }
 
@@ -677,6 +685,7 @@ final class EditModel {
             case .slider(_, let hi, let lo, let step) = control.kind
         else { return }
         sweeping = true
+        let touchedBefore = touched  // the sweep is not the user's use of Exposure
         let activity = ProcessInfo.processInfo.beginActivity(
             options: [.userInitiated, .latencyCritical], reason: "rawflow --perf sweep")
         defer {
@@ -693,6 +702,7 @@ final class EditModel {
             try? await clock.sleep(until: start + .microseconds(8333 * (i + 1)))
         }
         put(control, before)
+        touched = touchedBefore
         schedule.change(at: now())
         gesture(false)
     }

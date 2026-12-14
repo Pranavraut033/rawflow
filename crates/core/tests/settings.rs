@@ -429,3 +429,64 @@ fn s10_a22_panel_run() {
     assert_eq!(layout(&lib).pinned, ids(&["remote.id", "detail.clarity"]));
     assert_eq!(st.sections[2].front, ids(&["detail.clarity"]));
 }
+
+/// S10-A24/A26 undo of a promotion hides the control for good; A46 the notice survives a first
+/// `used` call; A28 Undo of Show everything restores the lists; A29 a reset writes the new
+/// generation; A31 a remote change mid-run does not move the shown layout.
+#[test]
+fn s10_a24_panel_run_undo_and_notice() {
+    let root = tmp("panel-run-undo");
+    let lib = open(&root);
+    let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let layout = |lib: &Library| -> PanelLayout {
+        serde_json::from_value(lib.settings().unwrap()["panel_layout"].clone()).unwrap()
+    };
+    lib.set_local_setting("control_usage", &json!({"basic.blacks": 3}))
+        .unwrap();
+
+    let mut run = PanelRun::default();
+    assert_eq!(run.used(&lib, &[]).unwrap(), ["panel_layout"]);
+    let (st, _) = run.state(&lib).unwrap();
+    assert_eq!(
+        st.notice.as_deref(),
+        Some("Added Blacks to the panel because you use it often."),
+        "a first `used` call keeps the notice for the panel"
+    );
+    run.change(&lib, PanelChange::Undo, "").unwrap();
+    assert_eq!(layout(&lib).hidden, ids(&["basic.blacks"]));
+    let (st, keys) = PanelRun::default().state(&lib).unwrap();
+    assert_eq!((st.notice, keys.len()), (None, 0), "never promoted again");
+
+    // A31: another device's change mid-run leaves this run's layout alone.
+    let mut run = PanelRun::default();
+    let (before, _) = run.state(&lib).unwrap();
+    lib.set_setting(Setting::PanelLayout(PanelLayout {
+        pinned: ids(&["effects.fade"]),
+        ..layout(&lib)
+    }))
+    .unwrap();
+    assert_eq!(run.state(&lib).unwrap().0.sections, before.sections);
+
+    // A28: Show everything, then Undo: the stored lists come back as they were.
+    let stored = layout(&lib);
+    let (st, _) = run.change(&lib, PanelChange::ShowEverything, "").unwrap();
+    assert_eq!(
+        st.notice.as_deref(),
+        Some("Every control is now in the panel.")
+    );
+    assert!(st.sections.iter().all(|s| s.more.is_empty()));
+    run.change(&lib, PanelChange::Undo, "").unwrap();
+    assert_eq!(layout(&lib), stored);
+
+    // A29: Reset layout writes the new generation in the same step.
+    run.change(&lib, PanelChange::ResetLayout, "").unwrap();
+    assert_eq!(layout(&lib).reset_gen, stored.reset_gen + 1);
+    assert_eq!(
+        lib.local_setting("control_usage_gen").unwrap(),
+        Some(json!(stored.reset_gen + 1))
+    );
+    assert!(
+        run.change(&lib, PanelChange::Unpin, "").is_err(),
+        "unpin needs a control"
+    );
+}

@@ -894,11 +894,13 @@ pub fn edit_panel_change(
 
 pub fn edit_panel_used(
     state: &AppState,
-    _events: &dyn Emit,
+    events: &dyn Emit,
     req: PanelUsedReq,
 ) -> Result<(), IpcError> {
     let lib = state.library()?;
-    Ok(panel_run(state).used(&lib, &req.ids)?)
+    let keys = panel_run(state).used(&lib, &req.ids)?;
+    panel_emit(events, keys);
+    Ok(())
 }
 
 /// The auto-look of one photo; the UI commits it with `library_commit`, origin `auto`.

@@ -248,11 +248,21 @@ impl PanelRun {
     /// device's counts, then often-used controls are promoted with a notice. Returns the synced
     /// keys that changed.
     pub fn state(&mut self, lib: &Library) -> Result<(PanelState, Vec<String>), ExportError> {
+        let keys = self.start(lib)?;
+        Ok((self.view(), keys))
+    }
+
+    /// Starts the run once; the notice waits for the next `state` or `change`.
+    fn start(&mut self, lib: &Library) -> Result<Vec<String>, ExportError> {
         let mut keys = vec![];
         if !self.started {
             let start = stored(lib)?;
             let gen = lib.local_setting("control_usage_gen")?;
-            self.gen = gen.as_ref().and_then(Value::as_u64).unwrap_or(0) as u32;
+            self.gen = gen
+                .as_ref()
+                .and_then(Value::as_u64)
+                .and_then(|g| u32::try_from(g).ok())
+                .unwrap_or(0);
             self.counts = lib
                 .local_setting("control_usage")?
                 .and_then(|v| serde_json::from_value(v).ok())
@@ -272,7 +282,7 @@ impl PanelRun {
             }
             self.started = true;
         }
-        Ok((self.view(), keys))
+        Ok(keys)
     }
 
     /// The display lists, and the notice once.
@@ -299,17 +309,20 @@ impl PanelRun {
         change: PanelChange,
         id: &str,
     ) -> Result<(PanelState, Vec<String>), ExportError> {
-        let (_, mut keys) = self.state(lib)?;
+        if matches!(change, PanelChange::Pin | PanelChange::Unpin) && id.is_empty() {
+            return Err(super::arg("id", "pin and unpin need a control").into());
+        }
+        let mut keys = self.start(lib)?;
         match change {
-            PanelChange::Pin => keys = self.hand(lib, |l| pin(l, id))?,
-            PanelChange::Unpin => keys = self.hand(lib, |l| unpin(l, id))?,
+            PanelChange::Pin => keys.extend(self.hand(lib, |l| pin(l, id))?),
+            PanelChange::Unpin => keys.extend(self.hand(lib, |l| unpin(l, id))?),
             PanelChange::ShowEverything | PanelChange::ResetLayout => {
                 let show = change == PanelChange::ShowEverything;
                 let (shown, counts, gen) = (self.layout.clone(), self.counts.clone(), self.gen);
                 let bulk: fn(&PanelLayout) -> PanelLayout =
                     if show { show_everything } else { reset_layout };
                 let (stored, k) = update_stored(lib, bulk)?;
-                keys = k;
+                keys.extend(k);
                 if show {
                     self.layout = show_everything(&shown);
                     self.notice = Some("Every control is now in the panel.".into());
@@ -332,14 +345,16 @@ impl PanelRun {
                 });
             }
             PanelChange::Undo => match self.undo.take() {
-                Some(Undo::Promotion(ids)) => keys = self.hand(lib, |l| undo_promotion(l, &ids))?,
+                Some(Undo::Promotion(ids)) => {
+                    keys.extend(self.hand(lib, |l| undo_promotion(l, &ids))?)
+                }
                 Some(Undo::Restore {
                     stored,
                     shown,
                     counts,
                     gen,
                 }) => {
-                    keys = lib.set_setting(Setting::PanelLayout(stored))?;
+                    keys.extend(lib.set_setting(Setting::PanelLayout(stored))?);
                     self.layout = shown;
                     self.counts = counts;
                     self.gen = gen;
@@ -362,9 +377,9 @@ impl PanelRun {
     }
 
     /// Controls changed and committed through the panel: each count goes up once per run
-    /// (S10-A22). Ids outside the table are ignored.
-    pub fn used(&mut self, lib: &Library, ids: &[String]) -> Result<(), ExportError> {
-        self.state(lib)?;
+    /// (S10-A22). Ids outside the table are ignored. Returns the synced keys a run start changed.
+    pub fn used(&mut self, lib: &Library, ids: &[String]) -> Result<Vec<String>, ExportError> {
+        let keys = self.start(lib)?;
         let table = table();
         let mut changed = false;
         for id in ids {
@@ -376,7 +391,7 @@ impl PanelRun {
         if changed {
             lib.set_local_setting("control_usage", &json!(self.counts))?;
         }
-        Ok(())
+        Ok(keys)
     }
 }
 
