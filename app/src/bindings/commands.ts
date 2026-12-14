@@ -7,6 +7,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { AddFolderReq } from "./AddFolderReq";
 import type { AppPaths } from "./AppPaths";
 import type { ApplyPresetBatchReq } from "./ApplyPresetBatchReq";
+import type { ApplyPresetReq } from "./ApplyPresetReq";
 import type { AutoBatchReq } from "./AutoBatchReq";
 import type { AutoDoc } from "./AutoDoc";
 import type { Backend } from "./Backend";
@@ -24,13 +25,19 @@ import type { CardTripsPlanReq } from "./CardTripsPlanReq";
 import type { CommitReq } from "./CommitReq";
 import type { Counts } from "./Counts";
 import type { Credit } from "./Credit";
+import type { CropNudgeReq } from "./CropNudgeReq";
+import type { CurveEdit } from "./CurveEdit";
+import type { CurveReq } from "./CurveReq";
 import type { EditDoc } from "./EditDoc";
 import type { EnsureHashedReq } from "./EnsureHashedReq";
+import type { ExplainPlan } from "./ExplainPlan";
+import type { ExplainPlanReq } from "./ExplainPlanReq";
 import type { ExportPlan } from "./ExportPlan";
 import type { ExportPlanReq } from "./ExportPlanReq";
 import type { ExportRunReq } from "./ExportRunReq";
 import type { ExportState } from "./ExportState";
 import type { Folder } from "./Folder";
+import type { GridQueryReq } from "./GridQueryReq";
 import type { HashPendingReq } from "./HashPendingReq";
 import type { HashReq } from "./HashReq";
 import type { Histogram } from "./Histogram";
@@ -44,6 +51,7 @@ import type { JobFailed } from "./JobFailed";
 import type { JobId } from "./JobId";
 import type { JobProgress } from "./JobProgress";
 import type { LibraryChanged } from "./LibraryChanged";
+import type { LibraryNotesSummaryReq } from "./LibraryNotesSummaryReq";
 import type { LocalGetReq } from "./LocalGetReq";
 import type { LocalSetReq } from "./LocalSetReq";
 import type { MenuAction } from "./MenuAction";
@@ -54,8 +62,14 @@ import type { MigrateReq } from "./MigrateReq";
 import type { OpenExternalReq } from "./OpenExternalReq";
 import type { OriginLabelReq } from "./OriginLabelReq";
 import type { Panel } from "./Panel";
+import type { PanelChangeReq } from "./PanelChangeReq";
+import type { PanelState } from "./PanelState";
+import type { PanelUsedReq } from "./PanelUsedReq";
 import type { PasteBatchReq } from "./PasteBatchReq";
+import type { PhotoCheckReq } from "./PhotoCheckReq";
 import type { PhotoHashed } from "./PhotoHashed";
+import type { PhotoNotes } from "./PhotoNotes";
+import type { PhotoNotesReq } from "./PhotoNotesReq";
 import type { PhotoState } from "./PhotoState";
 import type { PickWhiteReq } from "./PickWhiteReq";
 import type { PresetEntry } from "./PresetEntry";
@@ -63,8 +77,10 @@ import type { PresetFromEditReq } from "./PresetFromEditReq";
 import type { PresetIdReq } from "./PresetIdReq";
 import type { PresetInstallReq } from "./PresetInstallReq";
 import type { PresetJsonReq } from "./PresetJsonReq";
+import type { PresetShelves } from "./PresetShelves";
 import type { PresetUpdateReq } from "./PresetUpdateReq";
 import type { PreviewCloseReq } from "./PreviewCloseReq";
+import type { PreviewExplainPairReq } from "./PreviewExplainPairReq";
 import type { PreviewExplainReq } from "./PreviewExplainReq";
 import type { PreviewHistogramReq } from "./PreviewHistogramReq";
 import type { PreviewHoverReq } from "./PreviewHoverReq";
@@ -77,15 +93,18 @@ import type { Query } from "./Query";
 import type { ReasonPartsReq } from "./ReasonPartsReq";
 import type { ResetGroupReq } from "./ResetGroupReq";
 import type { RestoreReq } from "./RestoreReq";
+import type { RotateReq } from "./RotateReq";
 import type { ScanReq } from "./ScanReq";
 import type { SessionId } from "./SessionId";
 import type { SetFlagReq } from "./SetFlagReq";
 import type { SetRatingReq } from "./SetRatingReq";
 import type { SettingsChanged } from "./SettingsChanged";
 import type { SettingsSetReq } from "./SettingsSetReq";
+import type { Severity } from "./Severity";
 import type { ShareCodeReq } from "./ShareCodeReq";
 import type { ShareExportReq } from "./ShareExportReq";
 import type { SharePathReq } from "./SharePathReq";
+import type { ShelfQueryReq } from "./ShelfQueryReq";
 import type { SnapshotReq } from "./SnapshotReq";
 import type { ThumbnailReq } from "./ThumbnailReq";
 import type { Trip } from "./Trip";
@@ -240,6 +259,21 @@ export function editResetGroup(req: ResetGroupReq): Promise<EditDoc> {
   return invoke<EditDoc>("edit_reset_group", { req });
 }
 
+/** `edit_rotate` (quick) */
+export function editRotate(req: RotateReq): Promise<EditDoc> {
+  return invoke<EditDoc>("edit_rotate", { req });
+}
+
+/** `edit_crop_nudge` (quick) */
+export function editCropNudge(req: CropNudgeReq): Promise<[number, number, number, number]> {
+  return invoke<[number, number, number, number]>("edit_crop_nudge", { req });
+}
+
+/** `edit_curve` (quick) */
+export function editCurve(req: CurveReq): Promise<CurveEdit> {
+  return invoke<CurveEdit>("edit_curve", { req });
+}
+
 /** `edit_before_doc` (quick) */
 export function editBeforeDoc(req: BeforeDocReq): Promise<EditDoc> {
   return invoke<EditDoc>("edit_before_doc", { req });
@@ -253,6 +287,26 @@ export function editOriginLabel(req: OriginLabelReq): Promise<string> {
 /** `edit_panel` (quick) */
 export function editPanel(): Promise<Panel> {
   return invoke<Panel>("edit_panel", { req: null });
+}
+
+/** `edit_panel_state` (quick) */
+export function editPanelState(): Promise<PanelState> {
+  return invoke<PanelState>("edit_panel_state", { req: null });
+}
+
+/** `edit_panel_change` (quick) */
+export function editPanelChange(req: PanelChangeReq): Promise<PanelState> {
+  return invoke<PanelState>("edit_panel_change", { req });
+}
+
+/** `edit_panel_used` (quick) */
+export function editPanelUsed(req: PanelUsedReq): Promise<null> {
+  return invoke<null>("edit_panel_used", { req });
+}
+
+/** `edit_explain_plan` (quick) */
+export function editExplainPlan(req: ExplainPlanReq): Promise<ExplainPlan> {
+  return invoke<ExplainPlan>("edit_explain_plan", { req });
 }
 
 /** `preview_backend` (quick) */
@@ -295,6 +349,11 @@ export function previewExplain(req: PreviewExplainReq): Promise<ArrayBuffer> {
   return invoke<ArrayBuffer>("preview_explain", { req });
 }
 
+/** `preview_explain_pair` (raw bytes, S09 §3.6) */
+export function previewExplainPair(req: PreviewExplainPairReq): Promise<ArrayBuffer> {
+  return invoke<ArrayBuffer>("preview_explain_pair", { req });
+}
+
 /** `preview_pick_white` (quick) */
 export function previewPickWhite(req: PickWhiteReq): Promise<[number, number]> {
   return invoke<[number, number]>("preview_pick_white", { req });
@@ -308,6 +367,11 @@ export function autoReasonParts(req: ReasonPartsReq): Promise<Array<[string, Arr
 /** `preset_list` (quick) */
 export function presetList(): Promise<Array<PresetEntry>> {
   return invoke<Array<PresetEntry>>("preset_list", { req: null });
+}
+
+/** `preset_shelf_query` (quick) */
+export function presetShelfQuery(req: ShelfQueryReq): Promise<PresetShelves> {
+  return invoke<PresetShelves>("preset_shelf_query", { req });
 }
 
 /** `preset_get` (quick) */
@@ -470,6 +534,31 @@ export function libraryTripMergeApply(req: TripMergeReq): Promise<JobId> {
   return invoke<JobId>("library_trip_merge_apply", { req });
 }
 
+/** `library_grid_query` (quick) */
+export function libraryGridQuery(req: GridQueryReq): Promise<Array<Item>> {
+  return invoke<Array<Item>>("library_grid_query", { req });
+}
+
+/** `library_apply_preset` (quick) */
+export function libraryApplyPreset(req: ApplyPresetReq): Promise<PhotoState> {
+  return invoke<PhotoState>("library_apply_preset", { req });
+}
+
+/** `photo_notes` (quick) */
+export function photoNotes(req: PhotoNotesReq): Promise<PhotoNotes> {
+  return invoke<PhotoNotes>("photo_notes", { req });
+}
+
+/** `photo_check` (job, answers a JobId; progress and result arrive as events) */
+export function photoCheck(req: PhotoCheckReq): Promise<JobId> {
+  return invoke<JobId>("photo_check", { req });
+}
+
+/** `library_notes_summary` (quick) */
+export function libraryNotesSummary(req: LibraryNotesSummaryReq): Promise<{ [key in string]: Severity }> {
+  return invoke<{ [key in string]: Severity }>("library_notes_summary", { req });
+}
+
 /** All commands as one object, so tests can swap it (`src/ipc/mock.ts`). */
 export interface Commands {
   libraryAddFolder(req: AddFolderReq): Promise<number>;
@@ -501,9 +590,16 @@ export interface Commands {
   workflowAutoBatch(req: AutoBatchReq): Promise<JobId>;
   workflowAuto(req: HashReq): Promise<AutoDoc>;
   editResetGroup(req: ResetGroupReq): Promise<EditDoc>;
+  editRotate(req: RotateReq): Promise<EditDoc>;
+  editCropNudge(req: CropNudgeReq): Promise<[number, number, number, number]>;
+  editCurve(req: CurveReq): Promise<CurveEdit>;
   editBeforeDoc(req: BeforeDocReq): Promise<EditDoc>;
   editOriginLabel(req: OriginLabelReq): Promise<string>;
   editPanel(): Promise<Panel>;
+  editPanelState(): Promise<PanelState>;
+  editPanelChange(req: PanelChangeReq): Promise<PanelState>;
+  editPanelUsed(req: PanelUsedReq): Promise<null>;
+  editExplainPlan(req: ExplainPlanReq): Promise<ExplainPlan>;
   previewBackend(): Promise<Backend>;
   previewOpen(req: PreviewOpenReq): Promise<SessionId>;
   previewClose(req: PreviewCloseReq): Promise<null>;
@@ -512,9 +608,11 @@ export interface Commands {
   previewLookThumbs(req: PreviewLookThumbsReq): Promise<ArrayBuffer>;
   previewHistogram(req: PreviewHistogramReq): Promise<Histogram>;
   previewExplain(req: PreviewExplainReq): Promise<ArrayBuffer>;
+  previewExplainPair(req: PreviewExplainPairReq): Promise<ArrayBuffer>;
   previewPickWhite(req: PickWhiteReq): Promise<[number, number]>;
   autoReasonParts(req: ReasonPartsReq): Promise<Array<[string, Array<string>]>>;
   presetList(): Promise<Array<PresetEntry>>;
+  presetShelfQuery(req: ShelfQueryReq): Promise<PresetShelves>;
   presetGet(req: PresetIdReq): Promise<string>;
   presetFromEdit(req: PresetFromEditReq): Promise<string>;
   presetInstall(req: PresetInstallReq): Promise<InstallOutcome>;
@@ -547,6 +645,11 @@ export interface Commands {
   libraryTripRename(req: TripRenameReq): Promise<Trip>;
   libraryTripMergePlan(req: TripMergeReq): Promise<MergePlan>;
   libraryTripMergeApply(req: TripMergeReq): Promise<JobId>;
+  libraryGridQuery(req: GridQueryReq): Promise<Array<Item>>;
+  libraryApplyPreset(req: ApplyPresetReq): Promise<PhotoState>;
+  photoNotes(req: PhotoNotesReq): Promise<PhotoNotes>;
+  photoCheck(req: PhotoCheckReq): Promise<JobId>;
+  libraryNotesSummary(req: LibraryNotesSummaryReq): Promise<{ [key in string]: Severity }>;
 }
 
 export const commands: Commands = {
@@ -579,9 +682,16 @@ export const commands: Commands = {
   workflowAutoBatch,
   workflowAuto,
   editResetGroup,
+  editRotate,
+  editCropNudge,
+  editCurve,
   editBeforeDoc,
   editOriginLabel,
   editPanel,
+  editPanelState,
+  editPanelChange,
+  editPanelUsed,
+  editExplainPlan,
   previewBackend,
   previewOpen,
   previewClose,
@@ -590,9 +700,11 @@ export const commands: Commands = {
   previewLookThumbs,
   previewHistogram,
   previewExplain,
+  previewExplainPair,
   previewPickWhite,
   autoReasonParts,
   presetList,
+  presetShelfQuery,
   presetGet,
   presetFromEdit,
   presetInstall,
@@ -625,6 +737,11 @@ export const commands: Commands = {
   libraryTripRename,
   libraryTripMergePlan,
   libraryTripMergeApply,
+  libraryGridQuery,
+  libraryApplyPreset,
+  photoNotes,
+  photoCheck,
+  libraryNotesSummary,
 };
 
 /** Event payloads by event name (S09 §3.5). */

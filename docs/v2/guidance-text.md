@@ -52,7 +52,9 @@ HSL tab sentences (no `push`; the "?" uses the `basic.hsl` row):
 | `detail.sharpen.masking` | Sharpening masking | limits sharpening to clear edges, so smooth areas like sky and skin stay smooth. | a portrait keeps soft skin but sharp eyes when you drag right. | `[0, 90]`, with `detail.sharpen.amount` 80 |
 | `detail.nr.luma` | Noise reduction, luminance | smooths the grainy speckle you see in dark or high-ISO photos. | a night photo taken at ISO 6400 looks cleaner when you drag right. | `[0, 80]` |
 | `detail.nr.color` | Noise reduction, colour | removes the coloured blotches that appear in dark areas. | red and green specks in a night sky turn plain dark. | `[0, 80]` |
+| `detail.nr.detail` | Noise reduction, detail | keeps more of the finest texture while noise reduction works. | skin and fabric keep their fine texture when you drag right. | `[0, 100]`, with `detail.nr.luma` 60 |
 | `detail.clarity` | Clarity | adds or removes punch in mid-sized detail and texture. | clouds and rock texture stand out when you drag right. | `[-80, 80]` |
+| `detail.dehaze` | Dehaze | cuts through haze and mist by bringing back contrast and colour. | a misty mountain view looks clearer when you drag right. | `[0, 80]` |
 
 ## Effects
 
@@ -100,6 +102,27 @@ S12 §2.1 gives order and caps.
 | `tip.high_iso_noise` | EXIF ISO ≥ 3200 and the document's resolved `detail.nr.luma` is 0 | This photo was taken at high ISO; try Detail › More › Noise reduction, luminance. |
 | `tip.dont_show_again` | — (button) | Don't show again |
 | `tip.show_it` | — (button; opens that group's "More") | Show it |
+
+## Photo notes (`notes.*`)
+
+Notes are objective, style-neutral checks on a photo (never taste). The text lives in core `notes.rs` (`NOTES`); this
+table documents it. Exposure notes come from the luma histogram and EXIF; focus notes come from the cull measurement,
+so editing can't fully fix them. The trigger column is documentation; the last part of each row is the edit control
+that helps, if any.
+
+| id | trigger (documentation) | text |
+|---|---|---|
+| `notes.highlights_clipped` | `200 × luma[255] > N`; control `basic.highlights` | The brightest parts have lost their detail. |
+| `notes.shadows_clipped` | `200 × luma[0] > N`; control `basic.shadows` | The darkest parts have lost their detail. |
+| `notes.dark_photo` | median bin `b ≤ 50`; control `basic.exposure_ev` | This photo looks too dark. |
+| `notes.bright_photo` | median bin `b ≥ 205`; control `basic.exposure_ev` | This photo looks too bright. |
+| `notes.high_iso_noise` | EXIF ISO ≥ 3200 and `detail.nr.luma` is 0; control `detail.nr.luma` | Taken at high ISO, so it may look grainy. |
+| `notes.eyes_closed` | cull tag `eyes_closed`, or a main face with `eyes_closed` | Someone's eyes are closed. |
+| `notes.eyes_soft` | a main face with `soft` | The eyes look out of focus. |
+| `notes.subject_soft` | cull tag `blurry`, basis `faces` or `animals`, no `eyes_soft` | The subject looks out of focus. |
+| `notes.photo_soft` | cull tag `blurry`, any other basis | The photo looks blurry. |
+| `notes.softer_than_burst` | cull tag `softer` | A similar frame in this burst is sharper. |
+| `notes.slow_shutter` | a soft note above and shutter seconds `> 1 / focal length (mm)` | The shutter was slow for this lens, so this may be motion blur. |
 
 ## "?" texts (`help.*`)
 

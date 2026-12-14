@@ -162,11 +162,24 @@
       "example": "red and green specks in a night sky turn plain dark.",
       "push": [0, 80]
     },
+    "detail.nr.detail": {
+      "label": "Noise reduction, detail",
+      "sentence": "keeps more of the finest texture while noise reduction works.",
+      "example": "skin and fabric keep their fine texture when you drag right.",
+      "push": [0, 100],
+      "with": {"detail.nr.luma": 60}
+    },
     "detail.clarity": {
       "label": "Clarity",
       "sentence": "adds or removes punch in mid-sized detail and texture.",
       "example": "clouds and rock texture stand out when you drag right.",
       "push": [-80, 80]
+    },
+    "detail.dehaze": {
+      "label": "Dehaze",
+      "sentence": "cuts through haze and mist by bringing back contrast and colour.",
+      "example": "a misty mountain view looks clearer when you drag right.",
+      "push": [0, 80]
     },
     "effects.vignette": {
       "label": "Vignette",

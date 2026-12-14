@@ -15,13 +15,15 @@
 use crate::commands::*;
 use crate::error::{guard, IpcError};
 use crate::jobs::{Emit, JobId};
-use rawflow_core::edit::{EditDoc, Panel};
+use rawflow_core::edit::{CurveEdit, EditDoc, ExplainPlan, Panel};
 use rawflow_core::export::ExportPlan;
 use rawflow_core::library::{
-    BatchReport, Counts, ExportState, Folder, FolderId, HistoryEntry, Item, Meta, PhotoState, Query,
+    BatchReport, Counts, ExportState, Folder, FolderId, HistoryEntry, Item, Meta, PanelState,
+    PhotoState, Query,
 };
+use rawflow_core::notes::Severity;
 use rawflow_core::preset::InstallOutcome;
-use rawflow_core::presets::PresetEntry;
+use rawflow_core::presets::{PresetEntry, PresetShelves};
 use rawflow_core::preview::{Backend, Histogram, SessionId};
 use rawflow_core::share::Credit;
 use rawflow_core::trips::{MergePlan, Trip, TripPlan};
@@ -29,6 +31,7 @@ use rawflow_core::workflow::AutoDoc;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -69,9 +72,16 @@ macro_rules! for_each_command {
             workflow_auto_batch (AutoBatchReq => JobId) Job;
             workflow_auto (HashReq => AutoDoc) Quick;
             edit_reset_group (ResetGroupReq => EditDoc) Quick;
+            edit_rotate (RotateReq => EditDoc) Quick;
+            edit_crop_nudge (CropNudgeReq => [f64; 4]) Quick;
+            edit_curve (CurveReq => CurveEdit) Quick;
             edit_before_doc (BeforeDocReq => EditDoc) Quick;
             edit_origin_label (OriginLabelReq => String) Quick;
             edit_panel (() => Panel) Quick;
+            edit_panel_state (() => PanelState) Quick;
+            edit_panel_change (PanelChangeReq => PanelState) Quick;
+            edit_panel_used (PanelUsedReq => ()) Quick;
+            edit_explain_plan (ExplainPlanReq => ExplainPlan) Quick;
             preview_backend (() => Backend) Quick;
             preview_open (PreviewOpenReq => SessionId) Quick;
             preview_close (PreviewCloseReq => ()) Quick;
@@ -80,9 +90,11 @@ macro_rules! for_each_command {
             preview_look_thumbs (PreviewLookThumbsReq => Vec<u8>) Raw;
             preview_histogram (PreviewHistogramReq => Histogram) Quick;
             preview_explain (PreviewExplainReq => Vec<u8>) Raw;
+            preview_explain_pair (PreviewExplainPairReq => Vec<u8>) Raw;
             preview_pick_white (PickWhiteReq => [f32; 2]) Quick;
             auto_reason_parts (ReasonPartsReq => Vec<(String, Vec<String>)>) Quick;
             preset_list (() => Vec<PresetEntry>) Quick;
+            preset_shelf_query (ShelfQueryReq => PresetShelves) Quick;
             preset_get (PresetIdReq => String) Quick;
             preset_from_edit (PresetFromEditReq => String) Quick;
             preset_install (PresetInstallReq => InstallOutcome) Quick;
@@ -115,6 +127,11 @@ macro_rules! for_each_command {
             library_trip_rename (TripRenameReq => Trip) Quick;
             library_trip_merge_plan (TripMergeReq => MergePlan) Quick;
             library_trip_merge_apply (TripMergeReq => JobId) Job;
+            library_grid_query (GridQueryReq => Vec<Item>) Quick;
+            library_apply_preset (ApplyPresetReq => PhotoState) Quick;
+            photo_notes (PhotoNotesReq => PhotoNotes) Quick;
+            photo_check (PhotoCheckReq => JobId) Job;
+            library_notes_summary (LibraryNotesSummaryReq => BTreeMap<String, Severity>) Quick;
         }
     };
 }

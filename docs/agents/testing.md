@@ -32,7 +32,7 @@ homes are spec S11 (`docs/v2/specs/S11-tests.md`); the required tests per change
 | `RAWFLOW_PRESETS_DIR` | Redirect the bundled presets folder |
 | `RAWFLOW_NO_SKIP=1` | Every skip panics |
 | `RAWFLOW_AB=1` | Run S11-A9 (two release builds, about 5 min) |
-| `RAWFLOW_BLESS=1` | Rewrite golden PNGs ([core-pipeline.md](core-pipeline.md)) |
+| `RAWFLOW_BLESS=1` | Rewrite golden PNGs ([core-pipeline.md](core-pipeline.md)), `crates/core/tests/fixtures/panel.json` (`cargo test -p rawflow-core --lib s14_a14`) and `mac/Tests/Fixtures/*.json` (`cargo test -p rawflow-api --features serve --test mac_fixtures`) |
 | `RAWFLOW_NO_GPU=1` | Force the CPU preview backend |
 | `RAWFLOW_TIMINGS=1` | Print pipeline stage timers |
 | `RAWFLOW_FAILPOINTS=a=abort,b=abort@3` | Abort at failpoints (feature `failpoints`) |

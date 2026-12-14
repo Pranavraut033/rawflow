@@ -354,6 +354,10 @@ Cases are component tests unless the text says "checklist". S11 decides the fina
 | S10-A54 | `sync_remove_from_cloud_apply` over two hashes, one with no local file: the job's result lists that hash skipped with `E_SYNC_LAST_COPY` and S07's message, shown in a dialog; the other is removed. |
 | S10-A55 | "Download original" on a cloud-only file runs `sync_download_original` as a job with progress; on `job_done` the row leaves "Cloud files". |
 | S10-A56 | Device A resets (`reset_gen` 1), changes Whites once, restarts: the count stays 1 (`control_usage_gen` already equals `reset_gen`) and is not zeroed. |
+| S10-A57 | Tone curve points (core `edit_curve`): a moved interior point stays between its neighbours (at least 1/1024 apart) and the end points keep x; a point is inserted in x order, never past 16 points or within 1/1024 of another; "Add point" goes to the widest gap (first wins ties); only interior points are removed; a channel back to the diagonal is absent from the document, also after Reset; the drawn samples are the render's own curve table. |
+| S10-A58 | Crop nudge (core `edit_crop_nudge`): Move keeps the size inside 0..1; Left and Top keep the far edge; no side gets smaller than 0.05; values are rounded to 1e-4; every result validates as `geometry.crop`; an invalid rect is refused with `E_DOC_INVALID`. |
+| S10-A59 | Rotate (core `edit_rotate`): a quarter turn left or right from any stored angle gives (angle ± 90) mod 360, 0 stored as absent, other geometry kept. |
+| S10-A60 | Composite controls in `edit_panel`: each control lists the document paths it owns (`fields`): Reset makes them absent and a use of any of them counts for the control; Auto owns none; white balance shows "As shot", "Daylight", "Cloudy", "Shade", "Tungsten", "Fluorescent", "Flash"; HSL has tabs Hue, Saturation, Luminance with 8 sliders each ("Red hue" … "Magenta luminance", -100..100); split toning has Shadow hue, Shadow saturation, Highlight hue, Highlight saturation, Balance. |
 
 ## 6. Non-goals
 

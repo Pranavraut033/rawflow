@@ -10,6 +10,9 @@ use crate::render::Look;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
+pub mod curve;
+pub use curve::{curve_edit, CurveChannel, CurveEdit, CurveOp};
+
 /// The document of a photo that has none stored (S01 §2.4).
 pub const IMPLICIT_PRESET: &str = "true-natural@1.0.0";
 /// Largest document, in bytes (S01 §3.1).
@@ -176,6 +179,89 @@ pub fn reset_group(doc: &EditDoc, g: Group) -> EditDoc {
         g => copy_group(&mut out, &none, g),
     }
     out
+}
+
+/// `doc` turned by `quarter_turns` × 90° clockwise (negative: anticlockwise), as the rotate buttons and ⌘[ / ⌘]
+/// (S10-A34). 0° is stored absent and an emptied geometry op is dropped; flips, straighten and crop unchanged.
+pub fn rotate_by(doc: &EditDoc, quarter_turns: i32) -> EditDoc {
+    let mut out = doc.clone();
+    let mut g = geometry_of(&out);
+    let cur = g.rotate.unwrap_or(0) / 90 % 4; // a parsed doc holds 0/90/180/270
+    let next = (cur + quarter_turns.rem_euclid(4) as u32) % 4 * 90; // rem_euclid is 0..=3: no overflow
+    g.rotate = (next != 0).then_some(next);
+    put_geometry(&mut out, g);
+    out.ops.sort_by_key(Op::rank);
+    out
+}
+
+/// Which part of the crop frame a nudge moves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum CropHandle {
+    Move,
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+/// `geometry.crop` after moving `handle` by (`dx`, `dy`), fractions of the picture (S10 §2.7.3). Stays in 0..1 and at
+/// least `range("geometry.crop.w").0` wide/high; Left/Top keep the far edge; Move keeps the size; values on the 1e-4
+/// grid (unless the given size is off it: the origin then gives way to keep the far edge in); the other axis's delta is ignored; the result always validates. `rect` must be a valid crop.
+pub fn crop_nudge(
+    rect: [f64; 4],
+    handle: CropHandle,
+    dx: f64,
+    dy: f64,
+) -> Result<[f64; 4], EditError> {
+    let validate = |crop: [f64; 4]| {
+        let mut d = EditDoc::default();
+        put_geometry(
+            &mut d,
+            Geometry {
+                crop: Some(crop),
+                ..Default::default()
+            },
+        );
+        d.validate()
+    };
+    validate(rect)?;
+    let min = range("geometry.crop.w").0;
+    // Never `f64::clamp`: lo > hi is possible on valid input.
+    let clamp = |n: f64, lo: f64, hi: f64| n.max(lo).min(hi);
+    let [x, y, w, h] = rect;
+    let [mut x, mut y, w, h] = match handle {
+        CropHandle::Move => [
+            round4(clamp(x + dx, 0.0, 1.0 - w)),
+            round4(clamp(y + dy, 0.0, 1.0 - h)),
+            w,
+            h,
+        ],
+        CropHandle::Left => {
+            let nx = clamp(x + dx, 0.0, x + w - min);
+            [round4(nx), y, round4(w - (nx - x)), h]
+        }
+        CropHandle::Right => [x, y, round4(clamp(w + dx, min, 1.0 - x)), h],
+        CropHandle::Top => {
+            let ny = clamp(y + dy, 0.0, y + h - min);
+            [x, round4(ny), w, round4(h - (ny - y))]
+        }
+        CropHandle::Bottom => [x, y, w, round4(clamp(h + dy, min, 1.0 - y))],
+    };
+    // Rounding the size can push the far edge past 1 (by less than 1e-4): the origin gives way.
+    if x + w > 1.0 {
+        x = (1.0 - w).max(0.0);
+    }
+    if y + h > 1.0 {
+        y = (1.0 - h).max(0.0);
+    }
+    debug_assert!(
+        validate([x, y, w, h]).is_ok(),
+        "nudged crop does not validate"
+    );
+    Ok([x, y, w, h])
 }
 
 /// The history label of an entry (S05 §3.4). `origin` is the history row's text, which has more
@@ -981,12 +1067,28 @@ impl EditDoc {
     /// `edit set`: `preset`, `strength`, `normalize.<f>`, `<op>.<path>` or a v1 bare key (S01 §3.5).
     /// The document changes only when the whole result validates.
     pub fn set(&mut self, key: &str, value: &str) -> Result<(), EditError> {
-        let arg = |why: &str| EditError::Arg {
+        let path = expand_key(key).ok_or_else(|| EditError::Arg {
             name: key.to_string(),
+            why: "unknown key".to_string(),
+        })?;
+        let leaf = leaf(key, &path, value)?;
+        // The caller typed `key` (maybe a v1 bare key): errors name it, not the expanded path.
+        self.set_value(&path, leaf).map_err(|e| match e {
+            EditError::Arg { name, why } if name == path => EditError::Arg {
+                name: key.to_string(),
+                why,
+            },
+            e => e,
+        })
+    }
+
+    /// Sets the full v2 `path` (`preset`, `strength`, `normalize.<f>`, `<op>.<path>`) to `leaf`; ops back in
+    /// canonical order; the whole result validated; on any error `self` is unchanged. Not pruned.
+    pub(crate) fn set_value(&mut self, path: &str, leaf: Value) -> Result<(), EditError> {
+        let arg = |why: &str| EditError::Arg {
+            name: path.to_string(),
             why: why.to_string(),
         };
-        let path = expand_key(key).ok_or_else(|| arg("unknown key"))?;
-        let leaf = leaf(key, &path, value)?;
         let parts: Vec<&str> = path.split('.').collect();
         let mut root = serde_json::to_value(&*self).map_err(|e| arg(&e.to_string()))?;
         if matches!(parts.first(), Some(&("preset" | "strength" | "normalize"))) {
@@ -1011,13 +1113,37 @@ impl EditDoc {
         *self = new;
         Ok(())
     }
+
+    /// The stored value at the full v2 `path` (same addressing as `set_value`); None when absent.
+    pub(crate) fn get_value(&self, path: &str) -> Option<Value> {
+        let root = serde_json::to_value(self).ok()?;
+        let mut parts = path.split('.');
+        let head = parts.next()?;
+        let mut cur = if matches!(head, "preset" | "strength" | "normalize") {
+            root.get(head)?
+        } else {
+            root.get("ops")?
+                .as_array()?
+                .iter()
+                .find_map(|o| o.get(head))?
+        };
+        for p in parts {
+            cur = cur.get(p)?;
+        }
+        Some(cur.clone())
+    }
+}
+
+/// Rounded to 4 decimals (the 1e-4 grid of crop and curve edits and preset blending).
+pub(crate) fn round4(v: f64) -> f64 {
+    (v * 10_000.0).round() / 10_000.0
 }
 
 fn check_curves(c: &Curve) -> Result<(), EditError> {
     for (name, pts) in [("luma", &c.luma), ("r", &c.r), ("g", &c.g), ("b", &c.b)] {
         let Some(pts) = pts else { continue };
         let path = format!("curve.{name}");
-        if !(2..=16).contains(&pts.len()) {
+        if !(2..=curve::MAX_POINTS).contains(&pts.len()) {
             return Err(invalid(&path, "needs 2 to 16 points"));
         }
         let x = |p: Option<&[f64; 2]>| p.map(|&[x, _]| x);
@@ -1027,7 +1153,7 @@ fn check_curves(c: &Curve) -> Result<(), EditError> {
         // ponytail: 1e-12 slack so a step of exactly 1/1024 written in decimal is accepted.
         if pts
             .windows(2)
-            .any(|w| matches!(w, [[a, _], [b, _]] if *b - *a < 1.0 / 1024.0 - 1e-12))
+            .any(|w| matches!(w, [[a, _], [b, _]] if *b - *a < curve::MIN_DX - 1e-12))
         {
             return Err(invalid(&path, "x must increase by at least 1/1024"));
         }
@@ -1580,7 +1706,7 @@ pub struct Panel {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PanelSection {
-    /// `light`, `colour`, `detail`, `effects`, `geometry` or `optics`.
+    /// `light`, `colour`, `detail`, `effects`, `geometry` or `optics`; for the tabs of the HSL control `h`, `s` or `l`.
     pub id: String,
     pub label: String,
     /// In S10 §2.2 order.
@@ -1597,9 +1723,57 @@ pub struct PanelControl {
     /// Shown before the section's "More".
     pub front: bool,
     pub kind: ControlKind,
+    /// The S01 paths this control owns, in order: Reset makes each absent, and a use of any of them counts as a
+    /// use of this control. Empty for `auto` (no Reset, no "?").
+    pub fields: Vec<String>,
 }
 
-/// What a control is. Composites carry no data; their editors are later slices except the tone curve.
+/// One value of a choice control and its visible name.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ChoiceOption {
+    /// The value written to the document (serde name).
+    pub value: String,
+    pub label: String,
+}
+
+impl WbPreset {
+    /// In panel order (S10 §2.2); the options of the white-balance choice.
+    pub const ALL: [WbPreset; 7] = [
+        Self::AsShot,
+        Self::Daylight,
+        Self::Cloudy,
+        Self::Shade,
+        Self::Tungsten,
+        Self::Fluorescent,
+        Self::Flash,
+    ];
+
+    /// The visible name of the preset.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::AsShot => "As shot",
+            Self::Daylight => "Daylight",
+            Self::Cloudy => "Cloudy",
+            Self::Shade => "Shade",
+            Self::Tungsten => "Tungsten",
+            Self::Fluorescent => "Fluorescent",
+            Self::Flash => "Flash",
+        }
+    }
+}
+
+/// The five split-toning fields in panel order, with their labels.
+const SPLIT_FIELDS: [(&str, &str); 5] = [
+    ("shadow_hue", "Shadow hue"),
+    ("shadow_sat", "Shadow saturation"),
+    ("highlight_hue", "Highlight hue"),
+    ("highlight_sat", "Highlight saturation"),
+    ("balance", "Balance"),
+];
+
+/// What a control is. HSL and split toning carry their child sliders; the other composites carry no data.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1617,11 +1791,17 @@ pub enum ControlKind {
     },
     Choice {
         default: String,
-        options: Vec<String>,
+        options: Vec<ChoiceOption>,
     },
     Curve,
-    Hsl,
-    SplitTone,
+    /// Tabs `h` (Hue), `s` (Saturation), `l` (Luminance): the `HslTab` serde names; one slider per `look::HUES`.
+    Hsl {
+        tabs: Vec<PanelSection>,
+    },
+    /// The five split-toning sliders in panel order.
+    SplitTone {
+        controls: Vec<PanelControl>,
+    },
     Crop,
     Rotate,
     WbPicker,
@@ -1630,15 +1810,21 @@ pub enum ControlKind {
 
 /// The edit panel (S14 §2.11): ranges from `range`, steps from S10 §2.2, defaults from S01 §3.2.
 pub fn panel() -> Panel {
-    let c = |id: &str, label: &str, front: bool, kind: ControlKind| PanelControl {
-        id: id.to_string(),
-        label: label.to_string(),
-        front,
-        kind,
+    let c =
+        |id: &str, label: &str, front: bool, kind: ControlKind, fields: Vec<String>| PanelControl {
+            id: id.to_string(),
+            label: label.to_string(),
+            front,
+            kind,
+            fields,
+        };
+    // A composite that owns just its own id.
+    let own = |id: &str, label: &str, front: bool, kind: ControlKind| {
+        c(id, label, front, kind, vec![id.to_string()])
     };
     let slider = |id: &str, label: &str, front: bool, step: f64, default: Option<f64>| {
         let (lo, hi) = range(id);
-        c(
+        own(
             id,
             label,
             front,
@@ -1650,38 +1836,66 @@ pub fn panel() -> Panel {
             },
         )
     };
-    let switch =
-        |id: &str, label: &str, default: bool| c(id, label, false, ControlKind::Switch { default });
+    let switch = |id: &str, label: &str, default: bool| {
+        own(id, label, false, ControlKind::Switch { default })
+    };
     let section = |id: &str, label: &str, controls: Vec<PanelControl>| PanelSection {
         id: id.to_string(),
         label: label.to_string(),
         controls,
     };
-    const WB_PRESETS: [WbPreset; 7] = [
-        WbPreset::AsShot,
-        WbPreset::Daylight,
-        WbPreset::Cloudy,
-        WbPreset::Shade,
-        WbPreset::Tungsten,
-        WbPreset::Fluorescent,
-        WbPreset::Flash,
-    ];
     // The serde name of each preset, so the options are exactly what the document accepts.
-    let wb_options = WB_PRESETS
+    let wb_options = WbPreset::ALL
         .iter()
         .filter_map(|w| match serde_json::to_value(w) {
-            Ok(Value::String(s)) => Some(s),
+            Ok(Value::String(value)) => Some(ChoiceOption {
+                value,
+                label: w.label().to_string(),
+            }),
             _ => None,
         })
         .collect();
     let zero = Some(0.0);
+    let hsl_tabs: Vec<PanelSection> = [("h", "Hue"), ("s", "Saturation"), ("l", "Luminance")]
+        .into_iter()
+        .map(|(t, tab_label)| {
+            let controls = v1::HUES
+                .iter()
+                .map(|hue| {
+                    let mut name = hue.chars();
+                    let cap: String = name
+                        .next()
+                        .map(|f| f.to_uppercase().chain(name).collect())
+                        .unwrap_or_default();
+                    slider(
+                        &format!("basic.hsl.{hue}.{t}"),
+                        &format!("{cap} {}", tab_label.to_lowercase()),
+                        false,
+                        1.0,
+                        zero,
+                    )
+                })
+                .collect();
+            section(t, tab_label, controls)
+        })
+        .collect();
+    // Hue-major, then h, s, l.
+    let hsl_fields = v1::HUES
+        .iter()
+        .flat_map(|hue| ["h", "s", "l"].map(|t| format!("basic.hsl.{hue}.{t}")))
+        .collect();
+    let split_controls: Vec<PanelControl> = SPLIT_FIELDS
+        .iter()
+        .map(|(k, label)| slider(&format!("basic.split_tone.{k}"), label, false, 1.0, zero))
+        .collect();
+    let split_fields = split_controls.iter().map(|c| c.id.clone()).collect();
     Panel {
         sections: vec![
             section(
                 "light",
                 "Light",
                 vec![
-                    c("auto", "Auto", true, ControlKind::Auto),
+                    c("auto", "Auto", true, ControlKind::Auto, vec![]),
                     slider("basic.exposure_ev", "Exposure", true, 0.05, zero),
                     slider("basic.contrast", "Contrast", true, 1.0, zero),
                     slider("basic.highlights", "Highlights", true, 1.0, zero),
@@ -1689,7 +1903,15 @@ pub fn panel() -> Panel {
                     slider("basic.whites", "Whites", false, 1.0, zero),
                     slider("basic.blacks", "Blacks", false, 1.0, zero),
                     slider("basic.skew", "Midtone balance", false, 1.0, zero),
-                    c("curve", "Tone curve", false, ControlKind::Curve),
+                    c(
+                        "curve",
+                        "Tone curve",
+                        false,
+                        ControlKind::Curve,
+                        ["luma", "r", "g", "b"]
+                            .map(|ch| format!("curve.{ch}"))
+                            .to_vec(),
+                    ),
                 ],
             ),
             section(
@@ -1699,7 +1921,7 @@ pub fn panel() -> Panel {
                     slider("basic.temp", "Temperature", true, 1.0, zero),
                     slider("basic.vibrance", "Vibrance", true, 1.0, zero),
                     slider("basic.tint", "Tint", false, 1.0, zero),
-                    c(
+                    own(
                         "basic.wb_preset",
                         "White balance",
                         false,
@@ -1713,14 +1935,24 @@ pub fn panel() -> Panel {
                         "White balance picker",
                         false,
                         ControlKind::WbPicker,
+                        vec!["basic.wb_pick".to_string()],
                     ),
                     slider("basic.saturation", "Saturation", false, 1.0, zero),
-                    c("basic.hsl", "HSL", false, ControlKind::Hsl),
+                    c(
+                        "basic.hsl",
+                        "HSL",
+                        false,
+                        ControlKind::Hsl { tabs: hsl_tabs },
+                        hsl_fields,
+                    ),
                     c(
                         "basic.split_tone",
                         "Split toning",
                         false,
-                        ControlKind::SplitTone,
+                        ControlKind::SplitTone {
+                            controls: split_controls,
+                        },
+                        split_fields,
                     ),
                     switch("basic.monochrome", "Black and white", false),
                 ],
@@ -1789,8 +2021,8 @@ pub fn panel() -> Panel {
                 "geometry",
                 "Geometry",
                 vec![
-                    c("geometry.crop", "Crop", true, ControlKind::Crop),
-                    c("geometry.rotate", "Rotate", true, ControlKind::Rotate),
+                    own("geometry.crop", "Crop", true, ControlKind::Crop),
+                    own("geometry.rotate", "Rotate", true, ControlKind::Rotate),
                     switch("geometry.flip_h", "Flip horizontal", false),
                     switch("geometry.flip_v", "Flip vertical", false),
                     slider("geometry.straighten", "Straighten", false, 0.1, zero),
@@ -1803,6 +2035,277 @@ pub fn panel() -> Panel {
             ),
         ],
         strength: slider("strength", "Strength", false, 0.01, Some(1.0)),
+    }
+}
+
+// ---------- explain: the "?" of a control (S12 §2.1 item 3) ----------
+
+/// The HSL editor's open tab: which of `.h`, `.s`, `.l` the "?" pushes. Serde names equal the panel's HSL tab ids.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum HslTab {
+    #[default]
+    H,
+    S,
+    L,
+}
+
+impl HslTab {
+    fn field(self) -> &'static str {
+        match self {
+            Self::H => "h",
+            Self::S => "s",
+            Self::L => "l",
+        }
+    }
+
+    fn text_key(self) -> &'static str {
+        match self {
+            Self::H => "basic.hsl.tab_hue",
+            Self::S => "basic.hsl.tab_saturation",
+            Self::L => "basic.hsl.tab_luminance",
+        }
+    }
+}
+
+/// What the "?" of one control shows (S12 §2.1 item 3). The documents are never committed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ExplainPlan {
+    /// The current document with the control at each `push` value (companions set first).
+    pub docs: [EditDoc; 2],
+    /// A number or string push value as text ("-1.5", "3", "tungsten"), else "Look 1"/"Look 2".
+    pub captions: [String; 2],
+    pub view: crate::preview::ExplainView,
+    /// The control's help line, or the open tab's for `basic.hsl`; "" when the text has none.
+    pub help: String,
+    /// `help.no_change` and `help.updating`, so no front end needs the text file.
+    pub no_change: String,
+    pub updating: String,
+}
+
+/// The explain view of a control that a fitted render shows well.
+pub const EXPLAIN_FIT: crate::preview::ExplainView =
+    crate::preview::ExplainView::Fit { w: 480, h: 320 };
+/// A fitted render skips kernels below 0.3 px, so detail and grain controls are looked at 1:1.
+pub const EXPLAIN_CROP: crate::preview::ExplainView =
+    crate::preview::ExplainView::Crop1to1 { w: 240, h: 160 };
+
+fn explain_set(d: &mut EditDoc, path: &str, v: &Value) -> Result<(), EditError> {
+    d.set_value(path, v.clone())
+}
+
+fn explain_pushed(
+    base: &EditDoc,
+    control: &str,
+    v: &Value,
+    tab: HslTab,
+) -> Result<EditDoc, EditError> {
+    let mut d = base.clone();
+    match control {
+        "basic.hsl" => {
+            for hue in crate::look::HUES {
+                explain_set(&mut d, &format!("basic.hsl.{hue}.{}", tab.field()), v)?;
+            }
+        }
+        "curve" => explain_set(&mut d, "curve.luma", v)?,
+        "wb_picker" => explain_set(&mut d, "basic.wb_pick", v)?,
+        "basic.split_tone" => {
+            for (k, x) in v.as_object().into_iter().flatten() {
+                explain_set(&mut d, &format!("basic.split_tone.{k}"), x)?;
+            }
+        }
+        _ => explain_set(&mut d, control, v)?,
+    }
+    Ok(d)
+}
+
+/// The two documents of control `control` on `doc` (a panel control id or `strength`) with their captions, view and
+/// help text. `E_ARG` when the text file gives `control` no two-value `push` (`auto`, an HSL tab key, an HSL or
+/// split-tone child, an unknown id).
+pub fn explain_plan(doc: &EditDoc, control: &str, tab: HslTab) -> Result<ExplainPlan, EditError> {
+    let no = || EditError::Arg {
+        name: control.to_string(),
+        why: "has no explain".to_string(),
+    };
+    let entry = crate::text::entry(control).ok_or_else(no)?;
+    let Some([v0, v1]) = entry
+        .get("push")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+    else {
+        return Err(no());
+    };
+    // A companion value is set when the stored value is absent or 0, so the two renders differ.
+    let mut base = doc.clone();
+    for (field, v) in entry
+        .get("with")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+    {
+        if doc.get_value(field).is_none_or(|h| h.as_f64() == Some(0.0)) {
+            explain_set(&mut base, field, v)?;
+        }
+    }
+    let caption = |v: &Value, i: usize| match v {
+        Value::Number(n) => n.as_f64().map_or_else(|| v.to_string(), |f| f.to_string()),
+        Value::String(s) => s.clone(),
+        _ => format!("Look {}", i + 1),
+    };
+    let help_key = if control == "basic.hsl" {
+        tab.text_key()
+    } else {
+        control
+    };
+    let msg = |k: &str| crate::text::text(k).unwrap_or_default().to_string();
+    Ok(ExplainPlan {
+        docs: [
+            explain_pushed(&base, control, v0, tab)?,
+            explain_pushed(&base, control, v1, tab)?,
+        ],
+        captions: [caption(v0, 0), caption(v1, 1)],
+        view: if control.starts_with("detail.") || control.starts_with("effects.grain.") {
+            EXPLAIN_CROP
+        } else {
+            EXPLAIN_FIT
+        },
+        help: crate::text::help_line(help_key).unwrap_or_default(),
+        no_change: msg("help.no_change"),
+        updating: msg("help.updating"),
+    })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+mod explain_tests {
+    use super::*;
+
+    fn num(d: &EditDoc, path: &str) -> Option<f64> {
+        d.get_value(path).and_then(|v| v.as_f64())
+    }
+
+    #[test]
+    fn s12_a13_explain_exposure() {
+        let p = explain_plan(&EditDoc::default(), "basic.exposure_ev", HslTab::H).unwrap();
+        assert_eq!(p.view, EXPLAIN_FIT);
+        assert_eq!(num(&p.docs[0], "basic.exposure_ev"), Some(-1.5));
+        assert_eq!(num(&p.docs[1], "basic.exposure_ev"), Some(1.5));
+        assert_eq!(p.captions, ["-1.5", "1.5"]);
+        assert_eq!(p.help, crate::text::help_line("basic.exposure_ev").unwrap());
+        assert_eq!(p.no_change, "No visible change on this photo.");
+        assert_eq!(p.updating, "Updating…");
+    }
+
+    #[test]
+    fn s12_a14_explain_companions() {
+        let d = EditDoc::default();
+        let p = explain_plan(&d, "detail.sharpen.radius", HslTab::H).unwrap();
+        assert_eq!(p.view, EXPLAIN_CROP);
+        for (i, r) in [0.5, 3.0].into_iter().enumerate() {
+            assert_eq!(num(&p.docs[i], "detail.sharpen.amount"), Some(80.0));
+            assert_eq!(num(&p.docs[i], "detail.sharpen.radius"), Some(r));
+        }
+        assert_eq!(p.captions, ["0.5", "3"]);
+        let mut d20 = EditDoc::default();
+        d20.set_value("detail.sharpen.amount", json!(20)).unwrap();
+        let p = explain_plan(&d20, "detail.sharpen.radius", HslTab::H).unwrap();
+        assert_eq!(num(&p.docs[0], "detail.sharpen.amount"), Some(20.0));
+        let mut d0 = EditDoc::default();
+        d0.set_value("detail.sharpen.amount", json!(0)).unwrap();
+        let p = explain_plan(&d0, "detail.sharpen.radius", HslTab::H).unwrap();
+        assert_eq!(num(&p.docs[0], "detail.sharpen.amount"), Some(80.0));
+        let p = explain_plan(&d, "effects.grain.size", HslTab::H).unwrap();
+        assert_eq!(p.view, EXPLAIN_CROP);
+        for (i, s) in [0.5, 4.0].into_iter().enumerate() {
+            assert_eq!(num(&p.docs[i], "effects.grain.amount"), Some(60.0));
+            assert_eq!(num(&p.docs[i], "effects.grain.size"), Some(s));
+        }
+    }
+
+    #[test]
+    fn s12_a15_explain_special_rows() {
+        let d = EditDoc::default();
+        let p = explain_plan(&d, "wb_picker", HslTab::H).unwrap();
+        assert_eq!(
+            p.docs[0].get_value("basic.wb_pick"),
+            Some(json!([0.8, 1.25]))
+        );
+        assert_eq!(
+            p.docs[1].get_value("basic.wb_pick"),
+            Some(json!([1.25, 0.8]))
+        );
+        assert_eq!(p.captions, ["Look 1", "Look 2"]);
+
+        let p = explain_plan(&d, "basic.hsl", HslTab::S).unwrap();
+        for hue in crate::look::HUES {
+            assert_eq!(num(&p.docs[0], &format!("basic.hsl.{hue}.s")), Some(-60.0));
+            assert_eq!(num(&p.docs[1], &format!("basic.hsl.{hue}.s")), Some(60.0));
+            assert_eq!(p.docs[0].get_value(&format!("basic.hsl.{hue}.h")), None);
+        }
+        assert_eq!(
+            p.help,
+            crate::text::help_line("basic.hsl.tab_saturation").unwrap()
+        );
+
+        let p = explain_plan(&d, "curve", HslTab::H).unwrap();
+        assert_eq!(
+            p.docs[0].get_value("curve.luma"),
+            Some(json!([[0.0, 0.0], [0.25, 0.32], [0.75, 0.68], [1.0, 1.0]]))
+        );
+
+        let mut sp = EditDoc::default();
+        sp.set_value("basic.split_tone.balance", json!(30)).unwrap();
+        let p = explain_plan(&sp, "basic.split_tone", HslTab::H).unwrap();
+        assert_eq!(num(&p.docs[0], "basic.split_tone.shadow_hue"), Some(220.0));
+        assert_eq!(
+            num(&p.docs[0], "basic.split_tone.highlight_hue"),
+            Some(40.0)
+        );
+        assert_eq!(num(&p.docs[0], "basic.split_tone.balance"), Some(30.0));
+
+        let p = explain_plan(&d, "basic.monochrome", HslTab::H).unwrap();
+        assert_eq!(p.captions, ["Look 1", "Look 2"]);
+        let p = explain_plan(&d, "basic.wb_preset", HslTab::H).unwrap();
+        assert_eq!(p.captions, ["tungsten", "shade"]);
+    }
+
+    #[test]
+    fn s12_a13_explain_auto_and_unknown() {
+        for id in ["auto", "nope", "basic.hsl.tab_hue", "basic.hsl.red.h"] {
+            assert!(
+                matches!(
+                    explain_plan(&EditDoc::default(), id, HslTab::H),
+                    Err(EditError::Arg { .. })
+                ),
+                "{id}"
+            );
+        }
+    }
+
+    #[test]
+    fn s12_a1_every_panel_control_explains() {
+        let p = panel();
+        let ids = p
+            .sections
+            .iter()
+            .flat_map(|s| &s.controls)
+            .filter(|c| c.kind != ControlKind::Auto)
+            .chain([&p.strength])
+            .map(|c| c.id.as_str());
+        for id in ids {
+            let plan = explain_plan(&EditDoc::default(), id, HslTab::H).unwrap_or_else(|e| {
+                panic!("{id}: {e:?}");
+            });
+            assert_ne!(plan.docs[0], plan.docs[1], "{id}");
+            assert!(
+                !plan.no_change.is_empty() && !plan.updating.is_empty(),
+                "{id}: help texts missing"
+            );
+        }
     }
 }
 
@@ -1822,11 +2325,24 @@ mod panel_tests {
             ["light", "colour", "detail", "effects", "geometry", "optics"]
         );
 
+        // A control and the children of HSL and split toning.
+        fn walk(c: &PanelControl) -> Vec<&PanelControl> {
+            let mut out = vec![c];
+            match &c.kind {
+                ControlKind::Hsl { tabs } => {
+                    out.extend(tabs.iter().flat_map(|t| &t.controls));
+                }
+                ControlKind::SplitTone { controls } => out.extend(controls),
+                _ => {}
+            }
+            out
+        }
         let all: Vec<&PanelControl> = p
             .sections
             .iter()
             .flat_map(|s| &s.controls)
             .chain([&p.strength])
+            .flat_map(walk)
             .collect();
         let mut seen = std::collections::HashSet::new();
         for c in &all {
@@ -1848,11 +2364,15 @@ mod panel_tests {
                 }
                 ControlKind::Switch { default } => Some(format!("{default}")),
                 ControlKind::Choice { default, options } => {
-                    assert!(options.contains(default), "{}: default not an option", c.id);
+                    assert!(
+                        options.iter().any(|o| o.value == *default),
+                        "{}: default not an option",
+                        c.id
+                    );
                     for o in options {
                         EditDoc::default()
-                            .set(&c.id, o)
-                            .unwrap_or_else(|e| panic!("{}={o}: {e:?}", c.id));
+                            .set(&c.id, &o.value)
+                            .unwrap_or_else(|e| panic!("{}={}: {e:?}", c.id, o.value));
                     }
                     Some(default.clone())
                 }
@@ -1870,13 +2390,303 @@ mod panel_tests {
         };
         assert_eq!(options.len(), 7, "every WbPreset is an option");
         for o in options {
-            serde_json::from_value::<WbPreset>(json!(o)).unwrap();
+            serde_json::from_value::<WbPreset>(json!(o.value)).unwrap();
         }
 
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/panel.json");
+        if std::env::var_os("RAWFLOW_BLESS").is_some() {
+            let mut text = serde_json::to_string_pretty(&p).unwrap();
+            text.push('\n');
+            std::fs::write(path, text).unwrap();
+        }
         let text = std::fs::read_to_string(path).unwrap();
         let fixture: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(serde_json::to_value(&p).unwrap(), fixture, "panel.json");
         assert_eq!(serde_json::from_value::<Panel>(fixture).unwrap(), p);
+    }
+
+    fn top_level(p: &Panel) -> Vec<&PanelControl> {
+        p.sections
+            .iter()
+            .flat_map(|s| &s.controls)
+            .chain([&p.strength])
+            .collect()
+    }
+
+    fn fields_of<'a>(p: &'a Panel, id: &str) -> Vec<&'a str> {
+        let c = top_level(p).into_iter().find(|c| c.id == id).unwrap();
+        c.fields.iter().map(String::as_str).collect()
+    }
+
+    #[test]
+    fn s10_a60_panel_fields_match_tauri() {
+        let p = panel();
+        assert!(fields_of(&p, "auto").is_empty());
+        let hsl = fields_of(&p, "basic.hsl");
+        assert_eq!(hsl.len(), 24);
+        assert_eq!(hsl[0], "basic.hsl.red.h");
+        assert_eq!(hsl[1], "basic.hsl.red.s");
+        assert_eq!(hsl[23], "basic.hsl.magenta.l");
+        assert_eq!(
+            fields_of(&p, "basic.split_tone"),
+            [
+                "basic.split_tone.shadow_hue",
+                "basic.split_tone.shadow_sat",
+                "basic.split_tone.highlight_hue",
+                "basic.split_tone.highlight_sat",
+                "basic.split_tone.balance",
+            ]
+        );
+        assert_eq!(
+            fields_of(&p, "curve"),
+            ["curve.luma", "curve.r", "curve.g", "curve.b"]
+        );
+        assert_eq!(fields_of(&p, "wb_picker"), ["basic.wb_pick"]);
+        for id in [
+            "geometry.crop",
+            "geometry.rotate",
+            "basic.exposure_ev",
+            "strength",
+        ] {
+            assert_eq!(fields_of(&p, id), [id]);
+        }
+        for c in top_level(&p) {
+            let kids: Vec<&PanelControl> = match &c.kind {
+                ControlKind::Hsl { tabs } => tabs.iter().flat_map(|t| &t.controls).collect(),
+                ControlKind::SplitTone { controls } => controls.iter().collect(),
+                _ => vec![],
+            };
+            for k in kids {
+                assert_eq!(k.fields, std::slice::from_ref(&k.id), "{}", k.id);
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        for c in top_level(&p) {
+            for f in &c.fields {
+                assert!(seen.insert(f.as_str()), "{f} is owned twice");
+            }
+        }
+    }
+
+    /// The `ops` of the mac fixtures' full document (crates/api/tests/mac_fixtures.rs `FULL_DOC`).
+    const FULL_OPS: &str = r#"{"v":2,"ops":[
+{"basic":{"exposure_ev":0.5,"contrast":10,"highlights":-20,"shadows":15,"whites":5,"blacks":-5,"skew":3,
+"temp":12,"tint":-4,"vibrance":8,"saturation":-6,"wb_preset":"cloudy","wb_pick":[0.4,0.6],"monochrome":true,
+"hsl":{"red":{"h":5,"s":-10,"l":2},"orange":{"h":-3,"s":4,"l":1},"yellow":{"h":1,"s":2,"l":3},
+"green":{"h":-8,"s":-20,"l":0},"aqua":{"h":2,"s":0,"l":-4},"blue":{"h":-5,"s":12,"l":-6},
+"purple":{"h":0,"s":3,"l":5},"magenta":{"h":4,"s":-2,"l":1}},
+"split_tone":{"balance":10,"highlight_hue":40,"highlight_sat":20,"shadow_hue":220,"shadow_sat":15}}},
+{"curve":{"luma":[[0,0],[0.5,0.55],[1,1]],"r":[[0,0],[1,0.95]],"g":[[0,0.02],[1,1]],"b":[[0,0],[1,1]]}},
+{"detail":{"clarity":12,"dehaze":30,"nr":{"luma":20,"color":25,"detail":60},"sharpen":{"amount":40,"radius":1.2,"masking":30}}},
+{"effects":{"fade":10,"vignette":-20,"grain":{"amount":15,"size":1.5}}},
+{"optics":{"distortion":false}},
+{"geometry":{"crop":[0.1,0.1,0.8,0.8],"flip_h":true,"flip_v":false,"rotate":90,"straighten":2.5}}
+]}"#;
+
+    fn leaves(prefix: &str, v: &Value, out: &mut std::collections::BTreeSet<String>) {
+        match v {
+            Value::Object(m) => {
+                for (k, x) in m {
+                    let p = if prefix.is_empty() {
+                        k.clone()
+                    } else {
+                        format!("{prefix}.{k}")
+                    };
+                    leaves(&p, x, out);
+                }
+            }
+            _ => {
+                out.insert(prefix.to_string());
+            }
+        }
+    }
+
+    #[test]
+    fn s10_a60_panel_fields_cover_the_doc_and_reset_with_their_group() {
+        let p = panel();
+        let full: EditDoc = serde_json::from_str(FULL_OPS).unwrap();
+        for (section, g) in [
+            ("light", Group::Light),
+            ("colour", Group::Colour),
+            ("detail", Group::Detail),
+            ("effects", Group::Effects),
+            ("geometry", Group::Geometry),
+            ("optics", Group::Optics),
+        ] {
+            let s = p.sections.iter().find(|s| s.id == section).unwrap();
+            let reset = reset_group(&full, g);
+            for f in s.controls.iter().flat_map(|c| &c.fields) {
+                assert!(full.get_value(f).is_some(), "{f}: absent in the full doc");
+                assert!(
+                    reset.get_value(f).is_none(),
+                    "{f}: kept by reset of {section}"
+                );
+            }
+        }
+        let owned: std::collections::BTreeSet<String> = p
+            .sections
+            .iter()
+            .flat_map(|s| &s.controls)
+            .flat_map(|c| c.fields.clone())
+            .collect();
+        let mut doc_leaves = std::collections::BTreeSet::new();
+        let root = serde_json::to_value(&full).unwrap();
+        for op in root["ops"].as_array().unwrap() {
+            leaves("", op, &mut doc_leaves);
+        }
+        assert_eq!(owned, doc_leaves);
+    }
+
+    #[test]
+    fn s10_a60_wb_choice_labels() {
+        assert_eq!(
+            WbPreset::ALL.map(WbPreset::label),
+            [
+                "As shot",
+                "Daylight",
+                "Cloudy",
+                "Shade",
+                "Tungsten",
+                "Fluorescent",
+                "Flash"
+            ]
+        );
+        let p = panel();
+        let wb = top_level(&p)
+            .into_iter()
+            .find(|c| c.id == "basic.wb_preset")
+            .unwrap();
+        let ControlKind::Choice { options, .. } = &wb.kind else {
+            panic!("not a choice");
+        };
+        let values: Vec<&str> = options.iter().map(|o| o.value.as_str()).collect();
+        assert_eq!(
+            values,
+            [
+                "as_shot",
+                "daylight",
+                "cloudy",
+                "shade",
+                "tungsten",
+                "fluorescent",
+                "flash"
+            ]
+        );
+        for o in options {
+            let w: WbPreset = serde_json::from_value(json!(o.value)).unwrap();
+            assert_eq!(o.label, w.label());
+        }
+    }
+
+    #[test]
+    fn s10_a60_hsl_and_split_tone_children() {
+        let p = panel();
+        let find = |id: &str| {
+            top_level(&p)
+                .into_iter()
+                .find(|c| c.id == id)
+                .unwrap()
+                .kind
+                .clone()
+        };
+        let ControlKind::Hsl { tabs } = find("basic.hsl") else {
+            panic!("not hsl");
+        };
+        let ids: Vec<&str> = tabs.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["h", "s", "l"]);
+        let parsed: Vec<HslTab> = ids
+            .iter()
+            .map(|id| serde_json::from_value(json!(id)).unwrap())
+            .collect();
+        assert_eq!(parsed, [HslTab::H, HslTab::S, HslTab::L]);
+        let labels: Vec<&str> = tabs.iter().map(|t| t.label.as_str()).collect();
+        assert_eq!(labels, ["Hue", "Saturation", "Luminance"]);
+        assert!(tabs.iter().all(|t| t.controls.len() == 8));
+        let pair = |t: usize, i: usize| {
+            let c = &tabs[t].controls[i];
+            (c.id.as_str(), c.label.as_str())
+        };
+        assert_eq!(pair(0, 0), ("basic.hsl.red.h", "Red hue"));
+        assert_eq!(pair(1, 1), ("basic.hsl.orange.s", "Orange saturation"));
+        assert_eq!(pair(2, 7), ("basic.hsl.magenta.l", "Magenta luminance"));
+        for c in tabs.iter().flat_map(|t| &t.controls) {
+            assert_eq!(
+                c.kind,
+                ControlKind::Slider {
+                    lo: -100.0,
+                    hi: 100.0,
+                    step: 1.0,
+                    default: Some(0.0)
+                },
+                "{}",
+                c.id
+            );
+        }
+        let ControlKind::SplitTone { controls } = find("basic.split_tone") else {
+            panic!("not split tone");
+        };
+        let got: Vec<(&str, &str, f64, f64)> = controls
+            .iter()
+            .map(|c| {
+                let ControlKind::Slider {
+                    lo,
+                    hi,
+                    step,
+                    default,
+                } = c.kind
+                else {
+                    panic!("{}: not a slider", c.id);
+                };
+                assert_eq!((step, default), (1.0, Some(0.0)), "{}", c.id);
+                (c.id.as_str(), c.label.as_str(), lo, hi)
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("basic.split_tone.shadow_hue", "Shadow hue", 0.0, 360.0),
+                (
+                    "basic.split_tone.shadow_sat",
+                    "Shadow saturation",
+                    0.0,
+                    100.0
+                ),
+                (
+                    "basic.split_tone.highlight_hue",
+                    "Highlight hue",
+                    0.0,
+                    360.0
+                ),
+                (
+                    "basic.split_tone.highlight_sat",
+                    "Highlight saturation",
+                    0.0,
+                    100.0
+                ),
+                ("basic.split_tone.balance", "Balance", -100.0, 100.0),
+            ]
+        );
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+mod value_tests {
+    use super::*;
+
+    #[test]
+    fn set_value_round_trip() {
+        let mut d = EditDoc::default();
+        d.set_value("basic.split_tone.balance", json!(30)).unwrap();
+        assert_eq!(
+            d.get_value("basic.split_tone.balance")
+                .and_then(|v| v.as_f64()),
+            Some(30.0)
+        );
+        assert_eq!(EditDoc::default().get_value("detail.sharpen.amount"), None);
+        let before = d.clone();
+        let err = d.set_value("basic.exposure_ev", json!(9.0)).unwrap_err();
+        assert!(matches!(err, EditError::DocRange { .. }), "{err:?}");
+        assert_eq!(d, before);
     }
 }

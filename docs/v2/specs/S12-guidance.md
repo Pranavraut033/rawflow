@@ -29,19 +29,24 @@ ordered spec for each N-tier item so that the design does not block it.
 3. **"?"** on each control except `auto` (only while `learning_mode` is true): the same text plus two renders of the
    user's photo, each a copy of the current document with that control set to one `push` value. The copy is never
    committed, never enters history and is never saved. Rules for the renders:
-   - They use S03 `engine.explain_doc(session, request_id, &EditDoc, ExplainView)`, `ExplainView` = Fit into 480×320
-     centred at (0.5, 0.5). `Frame.kind = Explain` runs in its own latest-wins lane per (session, kind) and never
-     changes the session's cached zoom level; a main render never cancels an Explain render. If one is superseded
-     within its own lane, its pane shows `help.updating` ("Updating…") and asks again once the main lane is idle.
+   - They come from one S03 `engine.explain_pair_doc(session, request_id, &EditDoc, control, tab)` call (api
+     `preview_explain_pair`), which draws both with `explain_doc`'s rules: `ExplainView` = Fit into 480×320 centred at
+     (0.5, 0.5). `Frame.kind = Explain` runs in its own latest-wins lane per (session, kind) and never
+     changes the session's cached zoom level; a main render never cancels an Explain render. If the pair is superseded
+     within its own lane (it is never half-drawn), both panes show `help.updating` ("Updating…") and it asks again
+     once the main lane is idle.
    - `detail.*` and `effects.grain.*` instead render a 1:1 crop of 240×160 at the photo's centre on the CPU with S02
      `develop_region`, because a fitted render skips kernels below 0.3 px (S02 §2 item 6).
-   - A companion value ("with" in the text file) is set when the document's resolved value of that field is 0
+   - A companion value ("with" in the text file) is set when the document's stored value of that field is absent or 0
      (`detail.sharpen.radius`, `.masking`, `effects.grain.size`), so the two renders differ.
+   - Core makes both documents and both renders: `edit::explain_plan(doc, control, tab)` (the `edit_explain_plan`
+     command) and `engine.explain_pair_doc` (the `preview_explain_pair` command). Front ends only lay the result out.
    - `basic.hsl`: the push applies to the open tab's field for all eight hues; `curve`: to `curve.luma`; `wb_picker`:
      to `basic.wb_pick`.
    - **No visible change:** when the two renders, quantised (`quantize8`), differ by at most 2/255 in every channel
      (a RAW-only field on a JPEG, `strength` with no preset, no lens data), the "?" shows the text and
-     `help.no_change` ("No visible change on this photo.") with no renders.
+     `help.no_change` ("No visible change on this photo.") with no renders. `explain_pair_doc` signals this by
+     returning one frame instead of two.
    - `auto` has no "?": its explanation is S10's "Why this look" (§2.2).
 4. **Tips.** One line, rule-based on data the app already has: the S03 luma histogram of the current document (`N` =
    sum of `luma`) and S04 metadata. Each tip has an id, a trigger, a text and "Don't show again". Texts are in the text
@@ -263,7 +268,7 @@ exception §3.3); `size` bytes (u64 > 0); `sha256` 64 lower-case hex; `licence` 
 | S12-A10 | `tip.high_iso_noise` with Detail's "More" closed shows "Detail › More › Noise reduction, luminance" and "Show it"; clicking it opens Detail's "More"; with "More" open there is no "Show it". |
 | S12-A11 | With `learning_mode` false: hovering Exposure puts no control text in the help line, no "?" is drawn, no tip is evaluated; the Auto reason and an `E_PICK_UNUSABLE` message still appear in the help line. |
 | S12-A12 | Help line: right after Auto the reason shows; a hover within 8 s replaces it with the control text; with no hover it leaves after 8 s and a pending tip shows; an `E_PICK_UNUSABLE` error replaces both; "Why this look" still shows the reason afterwards. |
-| S12-A13 | "?" on Exposure calls `explain_doc` twice (Fit 480×320 at (0.5, 0.5)) with copies at −1.5 and +1.5; afterwards the photo's `cursor`, history length and `edit_hash` are unchanged and the main view's zoom level is the same. `auto` has no "?". |
+| S12-A13 | "?" on Exposure renders one explain pair (Fit 480×320 at (0.5, 0.5)) with copies at −1.5 and +1.5; afterwards the photo's `cursor`, history length and `edit_hash` are unchanged and the main view's zoom level is the same. `auto` has no "?". |
 | S12-A14 | "?" on `detail.sharpen.radius` with amount 0 renders 240×160 1:1 centre crops with `develop_region` at amount 80, radius 0.5 and 3.0; `effects.grain.size` with amount 0 renders at amount 60, size 0.5 and 4.0. |
 | S12-A15 | "?" on `wb_picker` renders with `basic.wb_pick` `[0.8, 1.25]` and `[1.25, 0.8]`; on the HSL Hue, Saturation and Luminance tabs it renders all eight `.h`, `.s`, `.l` at −60 and +60 respectively. |
 | S12-A16 | Two renders whose `quantize8` bytes differ by at most 2/255 in every channel show `help.no_change` and no renders; a 3/255 difference shows both. `basic.wb_preset` on a JPEG and `strength` with no preset show `help.no_change`. |

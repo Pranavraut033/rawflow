@@ -33,23 +33,23 @@ build order. One view per commit. When every row is done and the owner agrees, t
 
 | Part | Tauri | What the user can do | Commands | Serve | Core/api work | Swift | Status |
 |---|---|---|---|---|---|---|---|
-| View switching | `App.tsx`, `state/app.tsx` | Library / Edit / Card / Export / Presets / Settings; `G`, `E` keys | none | n/a | none | `RootView` + toolbar picker (today disabled, fixed to Edit) | missing |
-| Job tray | `App.tsx`, `components/Progress.tsx`, `ExportControl.tsx` | See running jobs, cancel one | `job_cancel`, events `job_progress/done/failed` | yes | none | `Chrome.swift` | missing |
-| Toasts, banners, help line | `components/Toast.tsx`, `Banner.tsx`, `HelpLine.tsx`, `state/help.tsx` | Read results and errors; learning-mode hints | `settings_get` | yes | none | `Chrome.swift` | partial (footer banner only) |
-| Shortcut overlay | `components/ShortcutOverlay.tsx`, `keys.json` | `?` lists the keys | none | n/a | none | sheet over `KeyRouter` data | missing |
-| Library state | `state/app.tsx`, `state/selection.ts` | Folder, filter, selection kept across views; new photos read in the background | `library_query`, `library_folders`, `library_hash_pending`, `library_ensure_hashed`, `library_remove_folder` | yes | **yes**: the hash pump (`app.tsx:365-407`) becomes one core job. Selection helpers stay in Swift as view state | an `AppModel` above `EditModel` | missing |
+| View switching | `App.tsx`, `state/app.tsx` | Library / Edit / Card / Export / Presets / Settings; `G`, `E` keys | none | n/a | none | `Shell.swift` `ShellView`, `AppModel`, `Navigation` | done |
+| Job tray | `App.tsx`, `components/Progress.tsx`, `ExportControl.tsx` | See running jobs, cancel one | `job_cancel`, events `job_progress/done/failed` | yes | none | `Shell.swift` `JobChip` | done (not yet seen with a live job: Library starts the first one) |
+| Toasts, banners, help line | `components/Toast.tsx`, `Banner.tsx`, `HelpLine.tsx`, `state/help.tsx` | Read results and errors; learning-mode hints | `settings_get` | yes | none | `Shell.swift` footer and toast | done; the learning-mode hover hints come with Edit |
+| Shortcut overlay | `components/ShortcutOverlay.tsx`, `keys.json` | `?` lists the keys | none | n/a | none | `ShortcutsSheet` in its own window (AppKit will not quit with a sheet open) | done |
+| Library state | `state/app.tsx`, `state/selection.ts` | Folder, filter, selection kept across views; new photos read in the background | `library_query`, `library_folders`, `library_hash_pending`, `library_ensure_hashed`, `library_remove_folder` | yes | **yes**: the hash pump (`app.tsx:365-407`) becomes one core job. Selection helpers stay in Swift as view state | `AppModel` above `EditModel` | done (hash pump: one `library_hash_pending` job; visible-first order dropped) |
 
 ## 1. Library
 
 | Part | Tauri | What the user can do | Commands | Serve | Core/api work | Swift | Status |
 |---|---|---|---|---|---|---|---|
-| Workspace | `Library.tsx` | Add a folder (picker), rescan, open the card flow | `library_add_folder`, `library_scan`, `local_set` | yes | none | `LibraryView.swift` | missing (placeholder) |
-| Sidebar | `library/Sidebar.tsx` | Folders, trips, smart lists (unedited, unexported, rejects), remove a folder | `library_trips`, `library_folders`, `library_remove_folder` | yes | none | `List` with sections | missing |
-| Trip actions | `library/TripActions.tsx` | Rename a trip, plan and merge two trips | `library_trip_rename`, `library_trip_merge_plan`, `library_trip_merge_apply` | yes | none | context menu + sheet | missing |
-| Filter bar | `library/FilterBar.tsx` | Kept / rejected / edited / exported / min rating chips, smart lists, sort | `library_query` | yes | **yes**: chips and smart lists to `Query` (`buildQuery`, `narrowed`) move to core. The rejects list is client-side (cull results) and waits for Card | toolbar chips | missing |
-| Grid | `library/Grid.tsx`, `library/thumb.ts` | Virtual thumbnail grid; click, ⇧/⌘ select; rate 0–5, flag P/X; Enter opens Edit | `library_thumbnail`, `library_set_rating`, `library_set_flag` | yes | none | `LazyVGrid` | missing |
-| Selection panel | `library/SelectionPanel.tsx` | Apply preset / Auto / paste to the selection, undo the batch | `preset_list`, `workflow_apply_preset_batch`, `workflow_auto_batch`, `workflow_paste_batch`, `library_undo_batch` | yes | none | right column | missing |
-| Info card | `library/InfoCard.tsx` | EXIF line, look, export state of the focused photo | `library_metadata`, `library_state` | yes | none | right column | missing |
+| Workspace | `Library.tsx` | Add a folder (picker), rescan, open the card flow | `library_add_folder`, `library_scan`, `local_set` | yes | none | `LibraryView.swift` | done |
+| Sidebar | `library/Sidebar.tsx` | Folders, trips, smart lists (unedited, unexported, rejects), remove a folder | `library_trips`, `library_folders`, `library_remove_folder` | yes | none | `List` with sections | done |
+| Trip actions | `library/TripActions.tsx` | Rename a trip, plan and merge two trips | `library_trip_rename`, `library_trip_merge_plan`, `library_trip_merge_apply` | yes | none | context menu + sheet | done (rename/merge not yet seen with a trip) |
+| Filter bar | `library/FilterBar.tsx` | Kept / rejected / edited / exported / min rating chips, smart lists, sort | `library_query` | yes | **yes**: chips and smart lists to `Query` (`buildQuery`, `narrowed`) move to core. The rejects list is client-side (cull results) and waits for Card | toolbar chips | done |
+| Grid | `library/Grid.tsx`, `library/thumb.ts` | Virtual thumbnail grid; click, ⇧/⌘ select; rate 0–5, flag P/X; Enter opens Edit | `library_thumbnail`, `library_set_rating`, `library_set_flag` | yes | none | `LazyVGrid` | done |
+| Selection panel | `library/SelectionPanel.tsx` | Apply preset / Auto / paste to the selection, undo the batch | `preset_list`, `workflow_apply_preset_batch`, `workflow_auto_batch`, `workflow_paste_batch`, `library_undo_batch` | yes | none | right column | done |
+| Info card | `library/InfoCard.tsx` | EXIF line, look, export state of the focused photo | `library_metadata`, `library_state` | yes | none | right column | done |
 
 ## 2. Edit (completeness)
 
@@ -60,18 +60,19 @@ is look-first (owner OK 2026-12-12): a Look column (Auto, preset cards, strength
 | Part | Tauri | What the user can do | Commands | Serve | Core/api work | Swift | Status |
 |---|---|---|---|---|---|---|---|
 | Canvas, split, before | `edit/Canvas.tsx`, `edit/ActionBar.tsx` | Photo, before/after split, undo/redo | `preview_open/render/close`, `edit_before_doc`, `library_undo/redo` | yes | none | `CanvasView`, `SplitPhoto` | done; `\` toggles instead of hold (N1-skipped) |
-| Sliders, sections | `edit/panel/Panel.tsx`, `Row.tsx`, `Slider.tsx` | Adjust, reset a value, typed field | `edit_panel`, `library_commit`, `edit_reset_group`, `library_metadata` | yes | none | `PanelView`, `SliderRow` | done; group reset missing |
-| Adaptive panel | `edit/panel/run.ts` | Panel shows the controls you use; "show all" / "reset" with undo notice | `local_get/set`, `settings_get` | yes | **yes**: usage counts and layout rules (`bulkChange`, `recordUsage`, `startRun`) are TS logic; move to core | panel | missing |
-| Composites | `edit/panel/Composites.tsx` | Curve, HSL, split tone, WB picker, Auto | `preview_pick_white`, `workflow_auto`, `auto_reason_parts` | yes | check `Composites.tsx` for doc math before building | composite editors | missing (render nothing; N1-skipped) |
-| Crop, rotate | `edit/Crop.tsx`, `state/doc.ts` (`readGeometry`, `withGeometry`) | Crop box, aspect, straighten | `library_commit` | yes | **maybe**: geometry doc edits in `doc.ts`; Swift has `DocPath.swift` for paths, check it covers geometry | crop overlay | missing |
-| Look panel | `edit/LookPanel.tsx`, `presets/photo.tsx` | Auto button, preset cards drawn on this photo, strength | `preset_list`, `preview_look_thumbs`, `workflow_auto`, `library_commit` | yes | `withPreset` (`doc.ts`): check | look column | missing (`lookThumbs` unused) |
-| Explain popover | `edit/panel/ExplainPopover.tsx` | "What does this do" with a live example | `preview_explain` | yes | none | popover | missing (explain lane unused) |
-| Hover preview | `edit/session.ts` | Hover a preset card to preview it | `preview_hover` | yes | none | hover lane | missing (N1-skipped) |
+| Sliders, sections | `edit/panel/Panel.tsx`, `Row.tsx`, `Slider.tsx` | Adjust, reset a value, typed field | `edit_panel`, `library_commit`, `edit_reset_group`, `library_metadata` | yes | none | `PanelView`, `SliderRow` | done (Tauri has no group-reset button either) |
+| Adaptive panel | `edit/panel/run.ts`, `layout.ts` | Panel shows the controls you use; pin/unpin, Customise, "show everything" / "reset layout" with undo notice | `edit_panel_state`, `edit_panel_change`, `edit_panel_used` | yes | done: `library/panel.rs` (`PanelRun`, run state in api `AppState`) | panel header, notice, row context menu | done (learning-mode tips and the explain "?" come with the explain slice) |
+| Composites | `edit/panel/Composites.tsx` | Curve, HSL, split tone, WB picker, Auto | `preview_pick_white`, `workflow_auto`, `auto_reason_parts` | yes | check `Composites.tsx` for doc math before building | composite editors | done (owner OK 2026-12-14) |
+| Crop, rotate | `edit/Crop.tsx`, `state/doc.ts` (`readGeometry`, `withGeometry`) | Crop box, aspect, straighten | `library_commit` | yes | **maybe**: geometry doc edits in `doc.ts`; Swift has `DocPath.swift` for paths, check it covers geometry | crop overlay | done (owner OK 2026-12-14; straighten preview applies on release) |
+| Look panel | `edit/LookPanel.tsx`, `presets/photo.tsx` | Auto button, preset cards drawn on this photo, strength | `preset_list`, `preview_look_thumbs`, `workflow_auto`, `library_commit` | yes | `shelf_query`, single-photo apply moved to core (`preset_shelf_query`, `library_apply_preset`) | look column | done (owner OK 2026-12-14) |
+| Explain popover | `edit/panel/ExplainPopover.tsx` | "What does this do" with a live example | `preview_explain` | yes | none | popover | done (owner OK 2026-12-14) |
+| Photo notes (new, not in Tauri) | — (wireframe OK'd by the owner, via the photo-notes session) | "Photo notes" fold above Look: at most 4 rows, warn first, "Go to <control>" button, "Checking focus…"; ⚠ on Library tiles with notes in the help text | `photo_notes`, `photo_check` (job), `library_notes_summary` (branch `claude/photo-notes`) | yes | core `notes.rs` done on that branch; api pending | Edit column, Library tile | missing (after the Edit slices) |
+| Hover preview | `edit/session.ts` | Hover a preset card to preview it | `preview_hover` | yes | none | hover lane | done (with the Look panel) |
 | Histogram, info | `edit/Histogram.tsx`, `edit/Info.tsx` | Histogram, clipping switches, EXIF line | `preview_histogram`, `library_metadata` | yes | none | `HistogramView` | partial (no clipping switches, no EXIF line) |
 | History | `edit/History.tsx` | List, restore a step, origin labels | `library_history`, `library_restore`, `edit_origin_label` | yes | none | `historyList` | done |
 | Paste picker | `edit/PastePicker.tsx` | Copy settings, paste chosen groups to selection | `workflow_paste_batch`, `library_undo_batch` | yes | none | sheet | missing |
 | Filmstrip | `edit/Filmstrip.tsx` | Thumbs, ← →, multi-select for batch | `library_thumbnail` | yes | none | `FilmstripView` | partial (no multi-select) |
-| Tool strip, top bar | `edit/ToolStrip.tsx`, `edit/TopBar.tsx` | Tools; batch Auto with cancel; rating/flag keys | `workflow_auto_batch`, `job_cancel`, `library_set_rating/flag` | yes | none | rail, toolbar | partial (crop, WB disabled; no batch) |
+| Tool strip, top bar | `edit/ToolStrip.tsx`, `edit/TopBar.tsx` | Tools; batch Auto with cancel; rating/flag keys | `workflow_auto_batch`, `job_cancel`, `library_set_rating/flag` | yes | none | rail, toolbar | partial (no batch Auto) |
 
 ## 3. Card (Import → Cull → Backup → Free)
 

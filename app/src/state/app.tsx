@@ -594,7 +594,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const job = await commands.exportRun({ plan });
         patch({ jobId: job });
         const rep = (await watch.wait(job)).result.value;
-        if (typeof rep === "string" || !("written" in rep)) throw new Error("unexpected job result");
+        if (rep === null || typeof rep === "string" || !("written" in rep)) throw new Error("unexpected job result");
         const n = rep.written.length;
         const parts = [`Exported ${n} photo${n === 1 ? "" : "s"} to ${dest}`];
         if (rep.failed.length > 0) parts.push(`${rep.failed.length} failed (${rep.failed[0][1]})`);

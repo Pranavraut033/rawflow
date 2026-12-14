@@ -6,7 +6,7 @@
 use rawler::decoders::RawDecodeParams;
 use rawler::imgop::develop::{Intermediate, ProcessingStep, RawDevelop};
 use rawler::rawsource::RawSource;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 /// Half-size grey image, upright, perceptual (sqrt of linear). Made from the Bayer mosaic by
@@ -309,7 +309,7 @@ pub fn bursts(
 }
 
 /// What `cull suggest` stores per photo (as JSON in the index).
-#[derive(Debug, Clone, Serialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Suggestion {
     /// `ok`, `best_of_burst`, `softer` (than best of burst), `blurry`, `eyes_closed`.
     pub tag: String,
@@ -327,7 +327,7 @@ pub struct Suggestion {
     pub animals: usize,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FaceNote {
     /// Normalised box in the upright frame.
     pub bbox: [f32; 4],

@@ -156,7 +156,7 @@ export function Export() {
       const job = await commands.exportRun({ plan: running });
       setJobId(job);
       const rep = (await watch.wait(job)).result.value;
-      if (typeof rep === "string" || !("written" in rep)) throw new Error("unexpected job result");
+      if (rep === null || typeof rep === "string" || !("written" in rep)) throw new Error("unexpected job result");
       setRun({ at: "done", report: rep, names });
     } catch (e) {
       setRun({ at: "idle" });

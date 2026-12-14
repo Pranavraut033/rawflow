@@ -42,6 +42,7 @@ pub enum JobKind {
     CardFree,
     CardImportTrips,
     TripMerge,
+    PhotoCheck,
 }
 
 impl JobKind {
@@ -60,6 +61,7 @@ impl JobKind {
         JobKind::CardFree,
         JobKind::CardImportTrips,
         JobKind::TripMerge,
+        JobKind::PhotoCheck,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -78,6 +80,7 @@ impl JobKind {
             Self::CardFree => "card_free",
             Self::CardImportTrips => "card_import_trips",
             Self::TripMerge => "trip_merge",
+            Self::PhotoCheck => "photo_check",
         }
     }
 
@@ -120,6 +123,7 @@ pub enum JobResult {
     CardFree(FreeResult),
     CardImportTrips(TripsImportResult),
     TripMerge(MergeReport),
+    PhotoCheck(Option<Vec<rawflow_core::notes::Note>>),
 }
 
 // ---------- event payloads (§3.5) ----------
@@ -429,7 +433,8 @@ impl JobTable {
             return Err(IpcError::job_busy());
         }
         if t.running.iter().any(|r| {
-            (r.kind == kind && r.folder == folder)
+            // photo_check: one per photo opened, several may run (S09 §3.1)
+            (r.kind == kind && r.folder == folder && kind != JobKind::PhotoCheck)
                 || (kind == JobKind::Scan && folder.is_some() && r.scanning == folder)
         }) {
             return Err(IpcError::job_busy());

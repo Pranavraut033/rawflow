@@ -1,0 +1,254 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The tone curve editor (Tauri `Composites.tsx` Curve): channel chips, Reset, the graph, the readout and Add point.
+// Layout, drawing and input only. Every point rule (order, spacing, the 16-point limit, the drawn line) is the core's
+// `edit_curve`, asked through `EditModel`; a drag previews like a slider and commits once on release.
+import RawflowKit
+import enum RawflowProtocol.CurveChannel
+import enum RawflowProtocol.CurveOp
+import struct RawflowProtocol.PanelControl
+import SwiftUI
+
+struct CurveRow: View {
+    @Bindable var model: EditModel
+    let control: PanelControl
+    let tokens: Tokens
+    /// The point with the keyboard focus.
+    @FocusState private var focused: Int?
+    /// A press is on the graph; `removing` when it was the second press on a point, which removed it.
+    @State private var pressed = false
+    @State private var removing = false
+    /// The last press on a point, for the double press that removes it.
+    @State private var last: (index: Int, time: Date)?
+
+    private static let channels: [(channel: CurveChannel, name: String, token: Token)] = [
+        (.luma, "Luma", .text), (.r, "Red", .danger), (.g, "Green", .success), (.b, "Blue", .info),
+    ]
+    /// Two presses on one point this close together remove it (Tauri `DOUBLE_PRESS_MS`).
+    private static let doublePress = 0.350
+    /// The graph is drawn in Tauri's 256-unit box: dots, hit radius and dashes scale from it.
+    private static let side = 256.0
+    private static let hitRadius = 12.0
+
+    private var current: (channel: CurveChannel, name: String, token: Token) {
+        Self.channels.first { $0.channel == model.curveChannel } ?? Self.channels[0]
+    }
+
+    private static func to255(_ v: Double) -> Int { Int((v * 255).rounded()) }
+
+    var body: some View {
+        let ch = current
+        let points = model.curvePoints
+        let shown = model.curveActive.flatMap { points.indices.contains($0) ? points[$0] : nil }
+        VStack(alignment: .leading, spacing: 8) {
+            Text(verbatim: control.label).foregroundStyle(.secondary)
+            HStack(spacing: 4) {
+                HStack(spacing: 4) {
+                    ForEach(Self.channels, id: \.name) { c in chip(c.channel, c.name) }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Curve channel")
+                .accessibilityAddTraits(.isTabBar)
+                Spacer()
+                Button { model.curveOp(.reset) } label: { chipLabel(Text("Reset"), selected: false) }
+                    .ringButton(tokens)
+                    .disabled(model.disabled != nil || DocPath.get(model.doc, "curve.\(ch.channel.rawValue)") == nil)
+                    .accessibilityLabel(Text(verbatim: "Reset \(ch.name) curve"))
+            }
+            graph(ch, points)
+            HStack {
+                Text(verbatim: shown.map { "Input \(Self.to255($0[0])) · Output \(Self.to255($0[1]))" }
+                    ?? "Click to add a point, drag to shape")
+                    .foregroundStyle(tokens(.muted))
+                    .monospacedDigit()
+                Spacer()
+                Button { model.curveOp(.add) } label: { chipLabel(Text("Add point"), selected: false) }
+                    .ringButton(tokens)
+                    .disabled(model.disabled != nil || !model.curveCanAdd)
+            }
+        }
+        // Only the curve part of the document matters here; a slider frame elsewhere asks nothing. A channel change
+        // reads from `setCurveChannel`.
+        .onChange(of: DocPath.get(model.doc, "curve"), initial: true) { model.curveRead() }
+        .onChange(of: focused) { _, now in
+            if let now { model.curveActive = now } else if !model.curveDragging { model.curveActive = nil }
+        }
+        .onChange(of: model.curveActive) { _, now in if let now, focused != now { focused = now } }
+    }
+
+    private func chipLabel(_ text: Text, selected: Bool) -> some View {
+        text.font(.system(size: 11))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 2)
+            .overlay(RoundedRectangle(cornerRadius: 4).stroke(selected ? tokens(.accent) : tokens(.line), lineWidth: 1))
+            .contentShape(.rect)
+    }
+
+    private func chip(_ channel: CurveChannel, _ name: String) -> some View {
+        let selected = model.curveChannel == channel
+        return Button { model.setCurveChannel(channel) } label: { chipLabel(Text(verbatim: name), selected: selected) }
+            .ringButton(tokens)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    // MARK: The graph
+
+    private func graph(_ ch: (channel: CurveChannel, name: String, token: Token), _ points: [[Double]]) -> some View {
+        let samples = model.curveSamples
+        let active = model.curveActive
+        let bins = model.histogram.map { h in
+            switch ch.channel {
+            case .luma: h.luma
+            case .r: h.r
+            case .g: h.g
+            case .b: h.b
+            }
+        }
+        return GeometryReader { geo in
+            let size = geo.size
+            ZStack {
+                Canvas { ctx, size in
+                    draw(&ctx, size, ch.token, points: points, samples: samples, bins: bins, active: active)
+                }
+                .accessibilityHidden(true)
+                ForEach(points.indices, id: \.self) { i in
+                    // A focusable, pointer-transparent stand-in for the dot: the graph's gesture does the pointer.
+                    Color.clear.frame(width: 24, height: 24)
+                        .focusable()
+                        .focused($focused, equals: i)
+                        .focusEffectDisabled()
+                        .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .delete, .deleteForward]) {
+                            key($0, i)
+                        }
+                        .position(x: points[i][0] * size.width, y: (1 - points[i][1]) * size.height)
+                        .allowsHitTesting(false)
+                        .accessibilityElement()
+                        .accessibilityLabel(Text(verbatim: "\(ch.name) point \(i + 1)"))
+                        .accessibilityValue(
+                            Text(verbatim: "input \(Self.to255(points[i][0])), output \(Self.to255(points[i][1]))")
+                        )
+                        .accessibilityAdjustableAction { direction in
+                            switch direction {
+                            case .increment: model.curveKey(i, dx: 0, dy: 1.0 / 255)
+                            case .decrement: model.curveKey(i, dx: 0, dy: -1.0 / 255)
+                            @unknown default: break
+                            }
+                        }
+                }
+            }
+            .frame(width: size.width, height: size.height)
+            .contentShape(.rect)
+            .gesture(drag(in: size, points: points))
+        }
+        .aspectRatio(1, contentMode: .fit)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text(verbatim: "\(ch.name) curve"))
+    }
+
+    private func draw(
+        _ ctx: inout GraphicsContext, _ size: CGSize, _ token: Token, points: [[Double]], samples: [Double],
+        bins: [Int]?, active: Int?
+    ) {
+        let k = size.width / Self.side
+        let box = Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 8)
+        ctx.fill(box, with: .color(tokens(.bg)))
+        ctx.clip(to: box)
+        if let bins, bins.count > 1 {
+            let peak = Double(max(1, bins.max() ?? 1))
+            var fill = Path()
+            fill.move(to: CGPoint(x: 0, y: size.height))
+            for (i, n) in bins.enumerated() {
+                fill.addLine(
+                    to: CGPoint(
+                        x: size.width * Double(i) / Double(bins.count - 1),
+                        y: size.height - Double(n) / peak * size.height * 0.9))
+            }
+            fill.addLine(to: CGPoint(x: size.width, y: size.height))
+            ctx.fill(fill, with: .color(tokens(token).opacity(0.15)))
+        }
+        var grid = Path()
+        for q in 1...3 {
+            let (x, y) = (size.width * Double(q) / 4, size.height * Double(q) / 4)
+            grid.move(to: CGPoint(x: x, y: 0))
+            grid.addLine(to: CGPoint(x: x, y: size.height))
+            grid.move(to: CGPoint(x: 0, y: y))
+            grid.addLine(to: CGPoint(x: size.width, y: y))
+        }
+        ctx.stroke(grid, with: .color(tokens(.line)), lineWidth: 1)
+        var diagonal = Path()
+        diagonal.move(to: CGPoint(x: 0, y: size.height))
+        diagonal.addLine(to: CGPoint(x: size.width, y: 0))
+        ctx.stroke(
+            diagonal, with: .color(tokens(.muted).opacity(0.5)), style: StrokeStyle(lineWidth: 1, dash: [4 * k, 4 * k]))
+        if samples.count > 1 {
+            var line = Path()
+            for (i, y) in samples.enumerated() {
+                let p = CGPoint(
+                    x: size.width * Double(i) / Double(samples.count - 1), y: size.height * (1 - min(1, max(0, y))))
+                if i == 0 { line.move(to: p) } else { line.addLine(to: p) }
+            }
+            ctx.stroke(line, with: .color(tokens(token)), lineWidth: 2)
+        }
+        for (i, p) in points.enumerated() {
+            let r = (active == i ? 7 : 5.5) * k
+            let c = CGPoint(x: p[0] * size.width, y: (1 - p[1]) * size.height)
+            let dot = Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r))
+            ctx.fill(dot, with: .color(active == i ? tokens(.accent) : tokens(.bg)))
+            ctx.stroke(dot, with: .color(focused == i ? tokens(.accent) : tokens(.text)), lineWidth: 2)
+        }
+        ctx.stroke(box, with: .color(tokens(.line)), lineWidth: 1)
+    }
+
+    // MARK: Input
+
+    /// A press on a point drags it; a press on empty graph asks the core for a point there and drags that; a second
+    /// press on an interior point within 350 ms removes it.
+    private func drag(in size: CGSize, points: [[Double]]) -> some Gesture {
+        DragGesture(minimumDistance: 0).onChanged { v in
+            let rect = CGRect(origin: .zero, size: size)
+            guard pressed else {
+                pressed = true
+                let hit = nearest(v.startLocation, in: size, points: points)
+                if let hit, hit > 0, hit < points.count - 1, let last, last.index == hit,
+                    v.time.timeIntervalSince(last.time) < Self.doublePress
+                {
+                    self.last = nil
+                    removing = true
+                    return model.curveRemove(hit)
+                }
+                last = hit.map { ($0, v.time) }
+                focused = hit
+                model.curveBegin(hit: hit, at: unitPointFlipped(v.startLocation, in: rect))
+                return
+            }
+            if !removing { model.curveMove(to: unitPointFlipped(v.location, in: rect)) }
+        }
+        .onEnded { _ in
+            if !removing { model.curveEnd() }
+            pressed = false
+            removing = false
+        }
+    }
+
+    /// The point whose dot (24 pt across at the 256 pt graph) holds `p`, the nearest if several do.
+    private func nearest(_ p: CGPoint, in size: CGSize, points: [[Double]]) -> Int? {
+        let reach = Self.hitRadius * size.width / Self.side
+        let near = points.enumerated().map { i, q in
+            (i, hypot(q[0] * size.width - p.x, (1 - q[1]) * size.height - p.y))
+        }
+        return near.filter { $0.1 <= reach }.min { $0.1 < $1.1 }?.0
+    }
+
+    /// Arrows move the point 1/255 (10/255 with ⇧), Delete removes it; ⌘, ⌃ and ⌥ keys are left alone.
+    private func key(_ press: KeyPress, _ i: Int) -> KeyPress.Result {
+        guard press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
+        let step = (press.modifiers.contains(.shift) ? 10.0 : 1.0) / 255
+        switch press.key {
+        case .leftArrow: model.curveKey(i, dx: -step, dy: 0)
+        case .rightArrow: model.curveKey(i, dx: step, dy: 0)
+        case .upArrow: model.curveKey(i, dx: 0, dy: step)
+        case .downArrow: model.curveKey(i, dx: 0, dy: -step)
+        default: model.curveRemove(i)
+        }
+        return .handled
+    }
+}

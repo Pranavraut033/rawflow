@@ -7,21 +7,25 @@
 //! Job commands take `&Arc<AppState>` and `&Arc<dyn Emit>` (not `&AppState`, `&dyn Emit`): the job thread
 //! outlives the call and keeps both.
 
-use crate::error::IpcError;
+use crate::error::{ErrorCode, IpcError};
 use crate::jobs::{
     spawn, Emit, Event, Job, JobId, JobResult, LibraryChanged, PhotoHashed, PreviewNotice,
     SettingsChanged,
 };
 use crate::jobs::{JobKind, JobTable};
-use rawflow_core::edit::{self, EditDoc, EditError, Group, Loaded};
+use rawflow_core::edit::{
+    self, CropHandle, CurveChannel, CurveEdit, CurveOp, EditDoc, EditError, ExplainPlan, Group,
+    HslTab, Loaded,
+};
 use rawflow_core::exif;
 use rawflow_core::export::{self, ExportPlan, ExportSettings};
 use rawflow_core::library::{
-    BatchReport, Counts, ExportState, Flag, Folder, FolderId, Hash, HistoryEntry, Item, ItemKey,
-    Library, Meta, Origin, PhotoState, Progress, Query, Setting, ThumbKind,
+    BatchReport, Counts, ExportState, Flag, Folder, FolderId, GridOptions, Hash, HistoryEntry,
+    Item, ItemKey, Library, Meta, Origin, PanelChange, PanelRun, PanelState, PhotoState, Progress,
+    Query, Setting, ThumbKind,
 };
 use rawflow_core::preset::{self, InstallOutcome};
-use rawflow_core::presets::PresetEntry;
+use rawflow_core::presets::{self, PresetEntry, PresetShelves};
 use rawflow_core::preview::{
     Backend, DocRequest, Engine, ExplainView, Frame, FrameKind, Histogram, SessionId, View,
     FRAME_HEADER,
@@ -33,6 +37,7 @@ use rawflow_core::{auto, shoot};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, OnceLock};
 
 pub use crate::card::*;
@@ -50,6 +55,8 @@ pub struct AppState {
     url_opener: OnceLock<UrlOpener>,
     pub engine: Engine,
     pub jobs: JobTable,
+    /// The adaptive panel's app run (S10 §2.4): one per serve process or app window.
+    pub panel: Mutex<PanelRun>,
 }
 
 impl AppState {
@@ -60,6 +67,7 @@ impl AppState {
             url_opener: OnceLock::new(),
             engine,
             jobs: JobTable::default(),
+            panel: Mutex::default(),
         }
     }
 
@@ -87,6 +95,7 @@ impl AppState {
             url_opener: OnceLock::new(),
             engine,
             jobs: JobTable::default(),
+            panel: Mutex::default(),
         }
     }
 
@@ -401,6 +410,37 @@ pub struct ResetGroupReq {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+pub struct RotateReq {
+    pub doc_json: String,
+    /// Clockwise quarter turns; -1 left, 1 right.
+    pub quarter_turns: i32,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CropNudgeReq {
+    pub rect: [f64; 4],
+    pub handle: CropHandle,
+    pub dx: f64,
+    pub dy: f64,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CurveReq {
+    pub doc_json: String,
+    pub channel: CurveChannel,
+    pub op: CurveOp,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct BeforeDocReq {
     pub doc_json: String,
 }
@@ -426,6 +466,20 @@ pub struct PreviewExplainReq {
     pub request_id: u64,
     pub doc_json: String,
     pub view: ExplainView,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct PreviewExplainPairReq {
+    pub session: SessionId,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub request_id: u64,
+    pub doc_json: String,
+    /// A S10 §2.2 control id or `strength` (not `auto`).
+    pub control: String,
+    pub tab: HslTab,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -619,6 +673,24 @@ pub fn library_query(
     Ok(state.library()?.query(&req)?)
 }
 
+/// Library's view of a folder (all folders when `folder` is None): its chips and smart list as a query.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct GridQueryReq {
+    pub folder: Option<FolderId>,
+    pub options: GridOptions,
+}
+
+pub fn library_grid_query(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: GridQueryReq,
+) -> Result<Vec<Item>, IpcError> {
+    Ok(state.library()?.query(&req.options.query(req.folder))?)
+}
+
 pub fn library_thumbnail(
     state: &AppState,
     _events: &dyn Emit,
@@ -781,6 +853,37 @@ pub fn edit_reset_group(
     Ok(edit::reset_group(&parse_doc(&req.doc_json)?, req.group))
 }
 
+pub fn edit_rotate(
+    _state: &AppState,
+    _events: &dyn Emit,
+    req: RotateReq,
+) -> Result<EditDoc, IpcError> {
+    Ok(edit::rotate_by(
+        &parse_doc(&req.doc_json)?,
+        req.quarter_turns,
+    ))
+}
+
+pub fn edit_crop_nudge(
+    _state: &AppState,
+    _events: &dyn Emit,
+    req: CropNudgeReq,
+) -> Result<[f64; 4], IpcError> {
+    Ok(edit::crop_nudge(req.rect, req.handle, req.dx, req.dy)?)
+}
+
+pub fn edit_curve(
+    _state: &AppState,
+    _events: &dyn Emit,
+    req: CurveReq,
+) -> Result<CurveEdit, IpcError> {
+    Ok(edit::curve_edit(
+        &parse_doc(&req.doc_json)?,
+        req.channel,
+        req.op,
+    )?)
+}
+
 /// A newer or unreadable `doc_json` gives the implicit document's before, not an error (S05-A42).
 pub fn edit_before_doc(
     _state: &AppState,
@@ -816,6 +919,93 @@ pub fn edit_panel(
     Ok(edit::panel())
 }
 
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct PanelChangeReq {
+    pub change: PanelChange,
+    /// The control for `pin` and `unpin`.
+    pub id: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct PanelUsedReq {
+    /// Controls changed through the panel in one commit.
+    pub ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ExplainPlanReq {
+    pub doc_json: String,
+    /// A S10 §2.2 control id or `strength` (not `auto`).
+    pub control: String,
+    pub tab: HslTab,
+}
+
+fn panel_emit(events: &dyn Emit, keys: Vec<String>) {
+    if !keys.is_empty() {
+        events.emit(Event::SettingsChanged(SettingsChanged { keys }));
+    }
+}
+
+fn panel_run(state: &AppState) -> std::sync::MutexGuard<'_, PanelRun> {
+    state.panel.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// The adaptive panel's front and More lists; the first call starts the run (promotion, notice).
+pub fn edit_panel_state(
+    state: &AppState,
+    events: &dyn Emit,
+    _req: (),
+) -> Result<PanelState, IpcError> {
+    let lib = state.library()?;
+    let (st, keys) = panel_run(state).state(&lib)?;
+    panel_emit(events, keys);
+    Ok(st)
+}
+
+pub fn edit_panel_change(
+    state: &AppState,
+    events: &dyn Emit,
+    req: PanelChangeReq,
+) -> Result<PanelState, IpcError> {
+    let lib = state.library()?;
+    let id = req.id.unwrap_or_default();
+    let (st, keys) = panel_run(state).change(&lib, req.change, &id)?;
+    panel_emit(events, keys);
+    Ok(st)
+}
+
+pub fn edit_panel_used(
+    state: &AppState,
+    events: &dyn Emit,
+    req: PanelUsedReq,
+) -> Result<(), IpcError> {
+    let lib = state.library()?;
+    let keys = panel_run(state).used(&lib, &req.ids)?;
+    panel_emit(events, keys);
+    Ok(())
+}
+
+pub fn edit_explain_plan(
+    _state: &AppState,
+    _events: &dyn Emit,
+    req: ExplainPlanReq,
+) -> Result<ExplainPlan, IpcError> {
+    Ok(edit::explain_plan(
+        &parse_doc(&req.doc_json)?,
+        &req.control,
+        req.tab,
+    )?)
+}
+
 /// The auto-look of one photo; the UI commits it with `library_commit`, origin `auto`.
 pub fn workflow_auto(
     state: &AppState,
@@ -839,6 +1029,84 @@ pub fn preset_list(
     _req: (),
 ) -> Result<Vec<PresetEntry>, IpcError> {
     Ok(preset::list(&*state.library()?))
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ShelfQueryReq {
+    pub shelf: String,
+    pub query: String,
+    pub doc_preset: Option<String>,
+}
+
+/// The string array at `key` of the settings; missing or another shape is empty.
+fn setting_strings(settings: &Value, key: &str) -> Vec<String> {
+    settings
+        .get(key)
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The Look panel's shelves, the presets to show and the active one.
+pub fn preset_shelf_query(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: ShelfQueryReq,
+) -> Result<PresetShelves, IpcError> {
+    let lib = state.library()?;
+    let settings = lib.settings()?;
+    Ok(presets::shelf_query(
+        &preset::list(&lib),
+        &setting_strings(&settings, "favourite_presets"),
+        &setting_strings(&settings, "hidden_presets"),
+        &req.shelf,
+        &req.query,
+        req.doc_preset.as_deref(),
+    ))
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ApplyPresetReq {
+    pub hash: Hash,
+    pub preset_id: String,
+}
+
+/// One preset on one photo; the photo's state after it. A photo the batch skipped is its code's error.
+pub fn library_apply_preset(
+    state: &AppState,
+    events: &dyn Emit,
+    req: ApplyPresetReq,
+) -> Result<PhotoState, IpcError> {
+    let lib = state.library()?;
+    let targets = [ItemKey::Hash(req.hash.clone())];
+    let rep = workflow::apply_preset_batch(
+        &lib,
+        &req.preset_id,
+        &targets,
+        &|_| {},
+        &AtomicBool::new(false),
+    )?;
+    if let Some((_, code)) = rep.skipped.first() {
+        return Err(IpcError {
+            code: ErrorCode::from_code(code).unwrap_or(ErrorCode::E_INTERNAL),
+            message: "That photo could not be changed.".to_string(),
+            detail: None,
+        });
+    }
+    if let Some(ch) = batch_changed(&rep, &targets) {
+        events.emit(Event::LibraryChanged(ch));
+    }
+    Ok(lib.state(&req.hash)?)
 }
 
 /// A preset from the UI's JSON text: over the core's size limit is refused before parsing, with the
@@ -1385,6 +1653,20 @@ pub fn preview_explain(
     Ok(frame_bytes(r?))
 }
 
+/// `[a, b]`, or `[a]` alone for "no visible change" (S12-A16); frames back to back as `preview_look_thumbs`.
+pub fn preview_explain_pair(
+    state: &AppState,
+    events: &dyn Emit,
+    req: PreviewExplainPairReq,
+) -> Result<Vec<u8>, IpcError> {
+    let doc = parse_doc(&req.doc_json)?;
+    let r = state
+        .engine
+        .explain_pair_doc(req.session, req.request_id, &doc, &req.control, req.tab);
+    notice(state, events);
+    Ok(r?.into_iter().flat_map(frame_bytes).collect())
+}
+
 pub fn preview_pick_white(
     state: &AppState,
     _events: &dyn Emit,
@@ -1411,4 +1693,122 @@ pub fn app_paths(_state: &AppState, _events: &dyn Emit, _req: ()) -> Result<AppP
         cache_dir: shoot::cache_dir(),
         data_dir,
     })
+}
+
+// ---------- photo notes ----------
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct PhotoNotesReq {
+    pub session: SessionId,
+    pub doc_json: String,
+    pub hash: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct PhotoCheckReq {
+    pub hash: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct LibraryNotesSummaryReq {
+    pub hashes: Vec<String>,
+}
+
+/// `exposure` always; `focus` is `None` until the photo has been checked.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct PhotoNotes {
+    pub exposure: Vec<rawflow_core::notes::Note>,
+    pub focus: Option<Vec<rawflow_core::notes::Note>>,
+}
+
+/// The photo's EXIF numbers from its first readable original; defaults when it is offline.
+fn notes_meta(lib: &Library, hash: &str) -> Result<Meta, IpcError> {
+    let st = lib.state(hash)?;
+    Ok(st
+        .paths
+        .iter()
+        .find(|p| p.is_file())
+        .and_then(|p| exif::read(p).ok())
+        .unwrap_or_default())
+}
+
+fn focus_notes_of(
+    s: &rawflow_core::cull::Suggestion,
+    meta: &Meta,
+) -> Vec<rawflow_core::notes::Note> {
+    rawflow_core::notes::focus_notes(
+        s,
+        meta.shutter_s.map(|x| x as f32),
+        meta.focal_mm.map(|x| x as f32),
+    )
+}
+
+pub fn photo_notes(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: PhotoNotesReq,
+) -> Result<PhotoNotes, IpcError> {
+    let doc = parse_doc(&req.doc_json)?;
+    let lib = state.library()?;
+    let meta = notes_meta(&lib, &req.hash)?;
+    let (look, _) = edit::to_v1(&doc)?;
+    let nr_luma = edit::resolve(&look.preset, &doc).nr_luma;
+    let hist = state.engine.histogram_doc(req.session, &doc)?;
+    Ok(PhotoNotes {
+        exposure: rawflow_core::notes::exposure_notes(&hist, meta.iso, nr_luma),
+        focus: lib
+            .photo_check(&req.hash)?
+            .map(|s| focus_notes_of(&s, &meta)),
+    })
+}
+
+/// Measures one photo's focus (not cancellable: one photo) and answers with its focus notes.
+pub fn photo_check(
+    state: &Arc<AppState>,
+    events: &Arc<dyn Emit>,
+    req: PhotoCheckReq,
+) -> Result<JobId, IpcError> {
+    let lib = state.library()?;
+    spawn(state, events, JobKind::PhotoCheck, None, move |_job| {
+        let s = lib.measure_photo(&req.hash)?;
+        let notes = match s {
+            Some(s) => {
+                let meta = notes_meta(&lib, &req.hash)?;
+                Some(focus_notes_of(&s, &meta))
+            }
+            None => None,
+        };
+        Ok((JobResult::PhotoCheck(notes), None))
+    })
+}
+
+/// The worst note of each checked photo; reads the cache only, never measures.
+pub fn library_notes_summary(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: LibraryNotesSummaryReq,
+) -> Result<std::collections::BTreeMap<String, rawflow_core::notes::Severity>, IpcError> {
+    let lib = state.library()?;
+    let mut out = std::collections::BTreeMap::new();
+    // No EXIF: the only EXIF note (slow shutter) is Info and comes with a soft Warn/Info note,
+    // so it never changes the worst severity.
+    for (hash, s) in lib.photo_checks(&req.hashes)? {
+        if let Some(w) =
+            rawflow_core::notes::worst(&rawflow_core::notes::focus_notes(&s, None, None))
+        {
+            out.insert(hash, w);
+        }
+    }
+    Ok(out)
 }

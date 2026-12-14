@@ -78,6 +78,8 @@ public enum KeyFocus: Sendable {
     case textField
     case canvas
     case filmstrip
+    /// Library's photo grid.
+    case grid
     /// Any other control: a slider (which keeps its own arrows and Backspace), a button, a switch.
     case other
 }
@@ -156,15 +158,16 @@ public struct KeyRouter: Sendable {
     /// The action a key press runs, with its `keys.json` key, or nil when the key is not the app's here:
     /// - nothing fires while a modal is open (S10-A48), and ⌃ combinations are never the app's;
     /// - in a text field bare keys type, and ⌘Z, ⇧⌘Z, ⌘A, ⌘C, ⌘V and ⌘X stay with the field (S10-A32);
-    /// - every other key without ⌘ acts only on the canvas or the filmstrip, where the app handles it with
-    ///   `.onKeyPress` (S14 §2.13 item 5). So a focused slider keeps its arrows and Backspace (S14 §2.13 item 6);
+    /// - every other key without ⌘ acts only on the canvas, the filmstrip or Library's grid, where the app handles
+    ///   it with `.onKeyPress` (S14 §2.13 item 5). So a focused slider keeps its arrows and Backspace (S14 §2.13
+    ///   item 6);
     /// - a key and its menu item within `samePress` run once.
     public mutating func route(
         _ press: KeyCombo, focus: KeyFocus, modalOpen: Bool, at now: ContinuousClock.Instant
     ) -> KeyHit? {
         if modalOpen || press.control { return nil }
         if focus == .textField && (!press.command || press.fieldOwns) { return nil }
-        if !press.command && focus != .canvas && focus != .filmstrip { return nil }
+        if !press.command && focus != .canvas && focus != .filmstrip && focus != .grid { return nil }
         guard let hit = match(press) else { return nil }
         return fresh(hit.action, viaMenu: false, at: now) ? hit : nil
     }
@@ -199,5 +202,14 @@ public struct KeyRouter: Sendable {
             last.map { $0.action == action && $0.viaMenu != viaMenu && now - $0.at < Self.samePress } ?? false
         last = (action, viaMenu, now)
         return !duplicate
+    }
+}
+
+extension KeyMenuItem {
+    /// A `keys.json` key as people read it: "Shift+Cmd+Z" as "⇧⌘Z", "ArrowLeft" as "←" (Tauri `showKey`).
+    public static func symbols(_ key: String) -> String {
+        [("Shift+", "⇧"), ("Alt+", "⌥"), ("Cmd+", "⌘"), ("Plus", "+"), ("Arrow", ""), ("Left", "←"),
+         ("Right", "→"), ("Up", "↑"), ("Down", "↓")]
+            .reduce(key) { $0.replacingOccurrences(of: $1.0, with: $1.1) }
     }
 }

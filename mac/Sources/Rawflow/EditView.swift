@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The compact Edit view (design/wireframes/v2-edit-compact.html, approved for SwiftUI): header, tool rail, canvas,
-// right panel, filmstrip and footer, plus the S14 §2.14 states. Text from data uses `Text(verbatim:)`.
+// The compact Edit view (design/wireframes/v2-edit-compact.html, approved for SwiftUI): tool rail, canvas, right
+// panel and filmstrip. The toolbar, footer and start-up states are the shell's (`Shell.swift`). Text from data uses
+// `Text(verbatim:)`.
 import AppKit
 import RawflowKit
 // Named one by one: the generated `View` (`preview::View`) would hide SwiftUI's.
@@ -9,88 +10,8 @@ import struct RawflowProtocol.Item
 import struct RawflowProtocol.Panel
 import struct RawflowProtocol.PanelControl
 import struct RawflowProtocol.PanelSection
+import struct RawflowProtocol.SectionLayout
 import SwiftUI
-
-struct RootView: View {
-    @Bindable var model: EditModel
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.controlActiveState) private var activeState
-
-    var tokens: Tokens {
-        let variant =
-            (try? ThemePalette.variant(
-                setting: model.themeSetting, systemIsDark: scheme == .dark, increasedContrast: contrast == .increased))
-            ?? .dark
-        return Tokens(palette: model.palette, variant: variant)
-    }
-
-    var policy: UIPolicy {
-        UIPolicy(
-            settings: AccessibilitySettings(reduceMotion: reduceMotion, reduceTransparency: reduceTransparency),
-            announcer: VoiceOverAnnouncer())
-    }
-
-    var body: some View {
-        Group {
-            switch model.phase {
-            case .ready:
-                EditView(model: model, tokens: tokens, policy: policy)
-            case .loading(let text):
-                StateCard(tokens: tokens) {
-                    ProgressView()
-                    Text(verbatim: text)
-                }
-            case .failed(let message, let retry):
-                StateCard(tokens: tokens) {
-                    Label { Text(verbatim: message) } icon: { Image(systemName: "exclamationmark.triangle") }
-                    HStack {
-                        if retry { Button("Retry") { Task { await model.restart() } }.glassButton(prominent: true) }
-                        Button("Quit") { model.quit() }.glassButton()
-                    }
-                }
-            case .engine(let card):
-                StateCard(tokens: tokens) {
-                    Label { Text(verbatim: card.text) } icon: { Image(systemName: "xmark.octagon") }
-                    if case .stopped(let last) = card, !last.isEmpty {
-                        Text(verbatim: last).font(.caption).foregroundStyle(tokens(.muted))
-                    }
-                    HStack {
-                        ForEach(card.actions, id: \.self) { action in
-                            switch action {
-                            case .restart:
-                                Button("Restart") { Task { await model.restart() } }.glassButton(prominent: true)
-                            case .quit:
-                                Button("Quit") { model.quit() }.glassButton()
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        .foregroundStyle(tokens(.text))
-        .frame(minWidth: 1100, minHeight: 700)
-        .task { await model.start() }
-        // The window gained focus: read the open view again (S14 §2.12 item 3).
-        .onChange(of: activeState) { _, state in
-            if state == .key { Task { await model.reread() } }
-        }
-    }
-}
-
-struct StateCard<Content: View>: View {
-    let tokens: Tokens
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        VStack(spacing: 12) { content }
-            .padding(24)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(tokens(.bg))
-    }
-}
 
 struct EditView: View {
     @Bindable var model: EditModel
@@ -98,8 +19,8 @@ struct EditView: View {
     let policy: UIPolicy
     @FocusState private var focus: FocusStop?
 
-    /// The stops this view has now (S10 §2.7.3): no presets panel yet, and the top bar is the window toolbar, whose
-    /// controls are all disabled in this slice. The action bar is disabled and the panel empty with no photo open.
+    /// The stops this view has now (S10 §2.7.3): no presets panel yet; the top bar is the window toolbar. The
+    /// action bar is disabled and the panel empty with no photo open.
     private var present: Set<FocusStop> {
         // ponytail: help line is not a stop until the accessibility pass (owner, 2026-12-13).
         var stops: Set<FocusStop> = [.toolStrip, .photo, .filmstrip]
@@ -122,7 +43,7 @@ struct EditView: View {
                     .focusSection()
                 divider
                 PanelView(model: model, tokens: tokens, focus: $focus)
-                    .frame(width: PanelView.width(labelWidth: model.labelWidth))
+                    .frame(width: PanelView.width)
                     .background(Backdrop(region: .rightPanel, policy: policy, tokens: tokens))
                     .focusSection()
             }
@@ -131,13 +52,7 @@ struct EditView: View {
                 .frame(height: 84)
                 .background(Backdrop(region: .filmstrip, policy: policy, tokens: tokens))
                 .focusSection()
-            divider
-            footer.frame(height: 22).background(Backdrop(region: .footer, policy: policy, tokens: tokens))
         }
-        // The header is the window's own toolbar: Liquid Glass on macOS 26, the standard toolbar before.
-        .navigationTitle("rawflow")
-        .navigationSubtitle(Text(verbatim: model.current?.name ?? ""))
-        .toolbar { toolbar }
     }
 
     /// Tab or ⇧Tab on a custom stop: the next stop of `UIPolicy.focusOrder` that can take focus now.
@@ -160,27 +75,27 @@ struct EditView: View {
 
     private var divider: some View { Divider().overlay(tokens(.line)) }
 
-    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-        ToolbarItem(placement: .navigation) {
-            Picker("View", selection: .constant(1)) {
-                Text("Library").tag(0)
-                Text("Edit").tag(1)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .disabled(true)
-        }
-        ToolbarItem(placement: .primaryAction) {
-            // ponytail: Export is the Export slice's; shown disabled so the toolbar does not move later.
-            Button("Export", systemImage: "square.and.arrow.up") {}.disabled(true)
-        }
-    }
-
     private var rail: some View {
         GlassRail(glass: policy.backdrop(.toolRail) == .glass) {
             railButton("slider.horizontal.3", "Adjust", on: true) {}.focused($focus, equals: .toolStrip)
-            railButton("crop", "Crop", on: false) {}.disabled(true)
-            railButton("eyedropper", "White balance picker", on: false) {}.disabled(true)
+            railButton("crop", "Crop", on: model.cropping) { model.toggleCropping() }
+                .disabled(model.disabled != nil)
+            railButton("eyedropper", "White balance picker", on: model.picking) { model.togglePicking() }
+                .disabled(model.disabled != nil)
+            railButton("rotate.left", "Rotate left", on: false) { model.rotate(-1) }.disabled(model.disabled != nil)
+            railButton("rotate.right", "Rotate right", on: false) { model.rotate(1) }.disabled(model.disabled != nil)
+            railButton(
+                "arrow.left.and.right.righttriangle.left.righttriangle.right", "Flip horizontal",
+                on: model.flipped("geometry.flip_h")
+            ) { model.flip("geometry.flip_h") }
+            .disabled(model.disabled != nil)
+            railButton(
+                "arrow.up.and.down.righttriangle.up.righttriangle.down", "Flip vertical",
+                on: model.flipped("geometry.flip_v")
+            ) { model.flip("geometry.flip_v") }
+            .disabled(model.disabled != nil)
+            railButton("ruler", "Level", on: model.levelling) { model.levelling.toggle() }
+                .disabled(model.disabled != nil)
             Rectangle().fill(tokens(.line)).frame(width: 20, height: 1)
             railButton("square.split.2x1", "Before and after split", on: model.split) { model.toggleSplit() }
                 .disabled(model.current == nil)
@@ -199,27 +114,6 @@ struct EditView: View {
         .help(label)
     }
 
-    private var footer: some View {
-        HStack(spacing: 10) {
-            if let banner = model.banner {
-                Label { Text(verbatim: banner) } icon: { Image(systemName: "exclamationmark.triangle") }
-            } else if model.offline {
-                Label("Offline", systemImage: "externaldrive.badge.xmark")
-            } else {
-                Text(verbatim: "\(model.items.count) photos")
-            }
-            Spacer()
-            if let perf = model.perf {
-                Text(verbatim: perf.readout).monospacedDigit()
-            }
-        }
-        .font(.system(size: 11))
-        .foregroundStyle(tokens(.muted))
-        .padding(.horizontal, 10)
-        .frame(maxHeight: .infinity)
-        .contentShape(.rect)
-        .accessibilityElement(children: .combine)
-    }
 }
 
 /// The photo on the solid `photo-surround` token: no shadow, gradient, material or glass on or around it (S14 §2.13
@@ -238,9 +132,23 @@ struct CanvasView: View {
         GeometryReader { geo in
             ZStack {
                 photo(geo.size)
+                if model.levelling, let straighten = model.panel?.sections.flatMap(\.controls).first(where: {
+                    $0.id == "geometry.straighten"
+                }) {
+                    // The rail's Level flyout: the panel's own slider (typed value, arrows, one commit per gesture).
+                    SliderRow(model: model, control: straighten, tokens: tokens)
+                        .font(.system(size: PanelView.fontSize))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .frame(width: 300)
+                        .background(tokens(.surface), in: .rect(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(tokens(.line), lineWidth: 1))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .padding(12)
+                }
                 VStack {
                     Spacer()
-                    actionBar
+                    if model.cropping { CropBar(model: model, tokens: tokens) } else { actionBar }
                 }
                 .padding(12)
             }
@@ -265,6 +173,9 @@ struct CanvasView: View {
                 } else {
                     Image(decorative: frame, scale: 1).resizable().scaledToFit()
                 }
+                if let hover = model.hoverFrame {
+                    Image(decorative: hover, scale: 1).resizable().scaledToFit()
+                }
             } else if let thumb = model.baseThumb {
                 Image(nsImage: thumb).resizable().scaledToFit()
             } else if model.current == nil {
@@ -273,12 +184,45 @@ struct CanvasView: View {
                     .background(tokens(.surface), in: .rect(cornerRadius: 6))
             }
             if model.opening && slow { ProgressView() }
+            if model.levelling, let frame = model.frame {
+                LevelGrid(size: SplitGeometry.fit(CGSize(width: frame.width, height: frame.height), in: size).size)
+            }
+            if model.cropping, let frame = model.frame {
+                CropOverlay(
+                    model: model, size: SplitGeometry.fit(CGSize(width: frame.width, height: frame.height), in: size).size,
+                    tokens: tokens)
+            }
+            if model.picking, let frame = model.frame {
+                let rect = SplitGeometry.fit(CGSize(width: frame.width, height: frame.height), in: size)
+                PickOverlay(size: rect.size) { model.pickWhite($0.x, $0.y) }
+                Text("Click a grey area, or press Enter for the centre")
+                    .font(.system(size: 11))
+                    .foregroundStyle(tokens(.text))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(tokens(.surface), in: .rect(cornerRadius: 4))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                    .padding(8)
+                    .allowsHitTesting(false)
+            }
         }
         .focusable()
         .focused(focus, equals: .photo)
         .focusEffectDisabled() // ponytail: no region ring until the accessibility pass
+        .onChange(of: model.picking) { _, on in if on { focus.wrappedValue = .photo } }
         .onKeyPress(keys: [.tab, EditView.backTab]) { tab($0, .photo) }
-        .onKeyPress { model.key($0, focus: .canvas) }
+        // Enter picks the centre and Esc cancels, only while the white balance picker is on; Esc also cancels the crop.
+        .onKeyPress(keys: [.return, .escape]) { press in
+            guard model.picking || (model.cropping && press.key == .escape) else { return .ignored }
+            if press.key == .escape {
+                model.picking = false
+                model.cancelCrop()
+            } else {
+                model.pickWhite(0.5, 0.5)
+            }
+            return .handled
+        }
+        .onKeyPress { model.app.key($0, focus: .canvas) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(verbatim: photoLabel))
     }
@@ -312,6 +256,28 @@ struct CanvasView: View {
         .ringButton(tokens, cornerRadius: 6)
         .accessibilityLabel(Text(verbatim: label))
         .help(Text(verbatim: label))
+    }
+}
+
+/// A transparent layer over the fitted photo while the white balance picker is on: a crosshair, and a click gives the
+/// spot as fractions (u, v) of the photo.
+struct PickOverlay: View {
+    let size: CGSize
+    let pick: (CGPoint) -> Void
+    @State private var inside = false
+
+    var body: some View {
+        Rectangle().fill(.clear)
+            .frame(width: size.width, height: size.height)
+            .contentShape(.rect)
+            .onHover { hovering in
+                // push and pop stay paired: one push per enter, one pop per exit or removal
+                if hovering, !inside { NSCursor.crosshair.push() } else if !hovering, inside { NSCursor.pop() }
+                inside = hovering
+            }
+            .onDisappear { if inside { NSCursor.pop() } }
+            .onTapGesture { pick(unitPoint($0, in: CGRect(origin: .zero, size: size))) }
+            .accessibilityHidden(true)
     }
 }
 
@@ -400,112 +366,213 @@ struct PanelView: View {
 
     /// The rows' text size: the wireframe's 12 px body (design/wireframes/v2-edit-compact.html).
     static let fontSize: CGFloat = 12
-    static let valueWidth: CGFloat = 38
-    static let sliderMinWidth: CGFloat = 110
+    static let valueWidth: CGFloat = 46
     static let rowPadding: CGFloat = 10
-
-    /// The label column: the widest slider label of the panel at the row font, so every label fits on one line.
-    static func labelWidth(_ panel: Panel?) -> CGFloat {
-        let font = NSFont.systemFont(ofSize: fontSize)
-        let labels = (panel?.sections.flatMap(\.controls) ?? []) + (panel.map { [$0.strength] } ?? [])
-        let widest = labels.filter { if case .slider = $0.kind { true } else { false } }
-            .map { ($0.label as NSString).size(withAttributes: [.font: font]).width }
-            .max() ?? 76
-        return widest.rounded(.up)
-    }
-
-    /// The panel is the wireframe's 272 pt, or wider when the label column needs it: the longest label
-    /// ("Noise reduction, luminance", 154 pt at 12 pt) does not fit the wireframe's 76 pt column.
-    static func width(labelWidth: CGFloat) -> CGFloat {
-        max(272, rowPadding * 2 + labelWidth + 8 + sliderMinWidth + 8 + valueWidth)
-    }
+    /// Tauri's 288 px column (`Edit.tsx`), with its 78 px label column; a long label is cut and shown on hover.
+    static let width: CGFloat = 288
+    static let labelWidth: CGFloat = 78
 
     var body: some View {
-        let labelWidth = model.labelWidth
-        VStack(spacing: 0) {
-            // The histogram does not scroll, so the scroll view never reaches up under the window toolbar.
-            HistogramView(histogram: model.histogram, tokens: tokens)
-                .frame(height: 72)
-                .padding(8)
-            Divider().overlay(tokens(.line))
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    if let panel = model.panel, model.current != nil {
-                        SliderRow(
-                            model: model, control: panel.strength, tokens: tokens, labelWidth: labelWidth,
-                            entry: focus
-                        )
-                        .padding(.horizontal, Self.rowPadding)
-                        ForEach(panel.sections) { section in
-                            SectionView(model: model, section: section, tokens: tokens, labelWidth: labelWidth)
-                        }
-                    }
-                    historyList
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                if let off = model.disabled, model.current != nil {
+                    Text(verbatim: off).foregroundStyle(tokens(.muted)).padding(Self.rowPadding)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .font(.system(size: Self.fontSize))
+                look
+                Divider().overlay(tokens(.line))
+                fineTune
             }
-            .clipped()
+            .font(.system(size: Self.fontSize))
         }
+        .clipped()
     }
 
-    private var historyList: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("History").font(.headline).padding(.vertical, 6)
-            if let error = model.historyError {
-                Text(verbatim: error).foregroundStyle(tokens(.muted))
-            }
-            ForEach(model.history.reversed(), id: \.entry.seq) { row in
-                Button {
-                    model.restore(row.entry.seq)
-                } label: {
-                    HStack {
-                        Image(systemName: row.entry.isCursor ? "circle.fill" : "circle").font(.system(size: 6))
-                        Text(verbatim: row.label)
-                        Spacer()
+    // MARK: Look (Tauri `LookPanel.tsx`): Auto with its reason, then strength. ponytail: preset cards, search
+    // and Save / Share / Import come with the Look slice.
+
+    private var look: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Look").font(.system(size: 14, weight: .semibold))
+            VStack(alignment: .leading, spacing: 4) {
+                Button { model.auto() } label: {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "sparkles")
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Auto").bold()
+                            (model.autoReason == nil
+                                ? Text("Pick a look for this photo and say why.") : Text("Chosen for this photo:"))
+                            .font(.system(size: 11)).foregroundStyle(tokens(.muted))
+                        }
+                        Spacer(minLength: 0)
                     }
+                    .padding(10)
                     .contentShape(.rect)
                 }
-                .ringButton(tokens)
-                .frame(minHeight: 24)
-                .accessibilityLabel(Text(verbatim: row.label + (row.entry.isCursor ? ", current" : "")))
+                .buttonStyle(.plain)
+                .help("Auto (A)")
+                if let reason = model.autoReason {
+                    Text(verbatim: reason).font(.system(size: 11)).foregroundStyle(tokens(.muted))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding([.horizontal, .bottom], 10)
+                }
+            }
+            .overlay(
+                RoundedRectangle(cornerRadius: 10).stroke(
+                    model.autoReason == nil ? tokens(.line) : tokens(.accent), lineWidth: 1))
+            LookPresetsView(model: model, tokens: tokens)
+            if let panel = model.panel {
+                SliderRow(model: model, control: panel.strength, tokens: tokens, entry: focus, percent: true)
+                    .disabled(DocPath.get(model.doc, "preset") == nil)
+            }
+            HStack(spacing: 4) {
+                ForEach(
+                    [
+                        ("square.and.arrow.down", "Save as preset…"), ("square.and.arrow.up", "Share…"),
+                        ("tray.and.arrow.down", "Import…"),
+                    ], id: \.1
+                ) { symbol, label in
+                    Button {} label: { Image(systemName: symbol) }
+                        .buttonStyle(.borderless)
+                        .disabled(true)
+                        .help("Comes with the Presets view.")
+                        .accessibilityLabel(label)
+                }
             }
         }
+        .disabled(model.disabled != nil)
+        .padding(Self.rowPadding)
+    }
+
+    // MARK: Fine-tune fold: histogram, the sections, history (closed at first, kept across photos)
+
+    private var fineTune: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Disclosure(title: "Fine-tune", open: $model.fineTune, tokens: tokens)
+                .font(.system(size: 14, weight: .semibold))
+                .padding(.horizontal, Self.rowPadding)
+            if model.fineTune {
+                HistogramView(histogram: model.histogram, tokens: tokens)
+                    .frame(height: 72)
+                    .padding(8)
+                if let panel = model.panel, model.current != nil {
+                    VStack(alignment: .leading, spacing: 0) {
+                        adjustments(panel)
+                        if let notice = model.panelNotice { noticeRow(notice) }
+                        ForEach(panel.sections) { section in
+                            SectionView(model: model, section: section, tokens: tokens)
+                        }
+                    }
+                    .disabled(model.disabled != nil)
+                }
+                HistoryList(model: model, tokens: tokens)
+            }
+        }
+        .padding(.vertical, 6)
+    }
+
+    // MARK: The adaptive panel's header (Tauri `Panel.tsx`): "Adjustments" and the panel menu
+
+    private func adjustments(_ panel: Panel) -> some View {
+        HStack {
+            Text("Adjustments").font(.headline)
+            Spacer()
+            Menu {
+                Toggle(
+                    "Learning mode",
+                    isOn: Binding(get: { model.learningMode }, set: { model.setLearningMode($0) }))
+                Button("Show everything") { model.panelChange(.showEverything) }
+                Button("Reset layout") { model.panelChange(.resetLayout) }
+                Menu("Customise") {
+                    ForEach(panel.sections) { section in
+                        Section(section.label) {
+                            ForEach(section.controls) { control in
+                                Toggle(
+                                    isOn: Binding(
+                                        get: { model.isFront(control.id) },
+                                        set: { model.panelChange($0 ? .pin : .unpin, control.id) })
+                                ) { Text(verbatim: control.label) }
+                            }
+                        }
+                    }
+                }
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Panel menu")
+            .accessibilityLabel("Panel menu")
+        }
         .padding(.horizontal, Self.rowPadding)
+        .padding(.vertical, 4)
+    }
+
+    /// The promotion or bulk-change notice, with Undo and Close (S10-A26, A28).
+    private func noticeRow(_ notice: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(verbatim: notice).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Button("Undo") { model.panelChange(.undo) }
+                Button("Close") { model.panelNotice = nil }
+            }
+            .controlSize(.small)
+        }
+        .padding(8)
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(tokens(.line), lineWidth: 1))
+        .padding(.horizontal, Self.rowPadding)
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.updatesFrequently)
     }
 }
 
-/// One panel section: a header that opens and closes it, its front controls, then "More" in place (S10 §2.2).
-/// Rows keep the section's own inset, so "More" rows line up with the front rows and get the same slider width.
-struct SectionView: View {
+/// The history, newest first as the core lists it, folded closed at first (Tauri `History.tsx`).
+struct HistoryList: View {
     @Bindable var model: EditModel
-    let section: PanelSection
     let tokens: Tokens
-    let labelWidth: CGFloat
-    @State private var expanded = true
-    @State private var more = false
+    @State private var open = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            disclosure(section.label, open: $expanded).font(.headline)
-            if expanded {
-                ForEach(section.controls.filter(\.front)) { row($0) }
-                let rest = section.controls.filter { !$0.front }
-                if !rest.isEmpty {
-                    disclosure("More", open: $more).foregroundStyle(tokens(.muted))
-                    if more { ForEach(rest) { row($0) } }
+        VStack(alignment: .leading, spacing: 2) {
+            Disclosure(title: "History", open: $open, tokens: tokens).font(.headline)
+            if open {
+                if let error = model.historyError {
+                    Text(verbatim: error).foregroundStyle(tokens(.muted))
+                }
+                ForEach(model.history, id: \.entry.seq) { row in
+                    Button {
+                        model.restore(row.entry.seq)
+                    } label: {
+                        HStack {
+                            Image(systemName: row.entry.isCursor ? "circle.fill" : "circle").font(.system(size: 6))
+                            Text(verbatim: row.label)
+                            Spacer()
+                        }
+                        .contentShape(.rect)
+                    }
+                    .ringButton(tokens)
+                    .frame(minHeight: 24)
+                    .accessibilityLabel(Text(verbatim: row.label + (row.entry.isCursor ? ", current" : "")))
                 }
             }
         }
         .padding(.horizontal, PanelView.rowPadding)
-        .padding(.vertical, 4)
     }
+}
 
-    private func disclosure(_ title: String, open: Binding<Bool>) -> some View {
+/// A heading that opens and closes what follows it.
+struct Disclosure: View {
+    let title: String
+    @Binding var open: Bool
+    let tokens: Tokens
+
+    var body: some View {
         Button {
-            open.wrappedValue.toggle()
+            open.toggle()
         } label: {
             HStack(spacing: 4) {
-                Image(systemName: open.wrappedValue ? "chevron.down" : "chevron.right")
+                Image(systemName: open ? "chevron.down" : "chevron.right")
                     .font(.system(size: 9, weight: .semibold))
                     .frame(width: 12)
                 Text(verbatim: title)
@@ -515,12 +582,75 @@ struct SectionView: View {
             .contentShape(.rect)
         }
         .ringButton(tokens)
-        .accessibilityValue(open.wrappedValue ? "expanded" : "collapsed")
+        .accessibilityValue(open ? "expanded" : "collapsed")
+    }
+}
+
+/// One panel section: a header that opens and closes it, its front controls, then "More" in place (S10 §2.2).
+/// Rows keep the section's own inset, so "More" rows line up with the front rows and get the same slider width.
+struct SectionView: View {
+    @Bindable var model: EditModel
+    let section: PanelSection
+    let tokens: Tokens
+    @State private var expanded: Bool
+
+    /// Light and Colour start open (Tauri `Panel.tsx` OPEN).
+    init(model: EditModel, section: PanelSection, tokens: Tokens) {
+        self.model = model
+        self.section = section
+        self.tokens = tokens
+        _expanded = State(initialValue: ["light", "colour"].contains(section.id))
     }
 
-    @ViewBuilder private func row(_ control: PanelControl) -> some View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Disclosure(title: section.label, open: $expanded, tokens: tokens).font(.headline)
+            if expanded {
+                ForEach(controls(\.front)) { row($0) }
+                // "More" shows in every section, even an empty one (Tauri `Panel.tsx`, S10-A20).
+                Disclosure(title: "More", open: moreBinding, tokens: tokens).foregroundStyle(tokens(.muted))
+                if model.moreOpen.contains(section.id) { ForEach(controls(\.more)) { row($0) } }
+            }
+        }
+        .padding(.horizontal, PanelView.rowPadding)
+        .padding(.vertical, 4)
+    }
+
+    /// The section's controls in the core's layout order; unknown ids are skipped.
+    private func controls(_ list: KeyPath<SectionLayout, [String]>) -> [PanelControl] {
+        guard let layout = model.layout?.sections.first(where: { $0.id == section.id }) else {
+            return section.controls.filter { list == \.front ? $0.front : !$0.front }
+        }
+        return layout[keyPath: list].compactMap { id in section.controls.first { $0.id == id } }
+    }
+
+    private var moreBinding: Binding<Bool> {
+        Binding(
+            get: { model.moreOpen.contains(section.id) },
+            set: { open in
+                if open { model.moreOpen.insert(section.id) } else { model.moreOpen.remove(section.id) }
+            })
+    }
+
+    private func row(_ control: PanelControl) -> some View {
+        HStack(alignment: .top, spacing: 4) {
+            rowBody(control).frame(maxWidth: .infinity, alignment: .leading)
+            // Learning mode: "?" on top-level rows with fields (not Auto); HSL and split children have none.
+            if model.learningMode, !control.fields.isEmpty { ExplainButton(model: model, control: control, tokens: tokens) }
+        }
+        .contextMenu {
+            if !control.fields.isEmpty { Button("Reset") { model.reset(control) } }
+            if model.isFront(control.id) {
+                Button("Unpin") { model.panelChange(.unpin, control.id) }
+            } else {
+                Button("Pin") { model.panelChange(.pin, control.id) }
+            }
+        }
+    }
+
+    @ViewBuilder private func rowBody(_ control: PanelControl) -> some View {
         switch control.kind {
-        case .slider: SliderRow(model: model, control: control, tokens: tokens, labelWidth: labelWidth)
+        case .slider: SliderRow(model: model, control: control, tokens: tokens)
         case .switch(let d):
             Ringed(tokens: tokens) {
                 Toggle(
@@ -538,14 +668,18 @@ struct SectionView: View {
                     selection: Binding(
                         get: { DocPath.get(model.doc, control.id)?.string ?? d }, set: { model.setChoice(control, $0) })
                 ) {
-                    ForEach(options, id: \.self) { Text(verbatim: $0).tag($0) }
+                    ForEach(options, id: \.value) { Text(verbatim: $0.label).tag($0.value) }
                 } label: {
                     Text(verbatim: control.label)
                 }
             }
-        case .curve, .hsl, .splitTone, .crop, .rotate, .wbPicker, .auto:
-            // ponytail: composite editors (curve, HSL, split tone, crop, rotate, WB picker, auto) are later slices.
-            EmptyView()
+        case .hsl(let tabs): HslRow(model: model, control: control, tabs: tabs, tokens: tokens)
+        case .splitTone(let controls): SplitToneRow(model: model, control: control, controls: controls, tokens: tokens)
+        case .rotate: RotateRow(model: model, control: control)
+        case .auto: AutoRow(model: model, control: control)
+        case .wbPicker: WbPickerRow(model: model, control: control)
+        case .curve: CurveRow(model: model, control: control, tokens: tokens)
+        case .crop: CropRow(model: model, control: control)
         }
     }
 }
@@ -558,9 +692,10 @@ struct SliderRow: View {
     @Bindable var model: EditModel
     let control: PanelControl
     let tokens: Tokens
-    let labelWidth: CGFloat
     /// The Edit view's focus, on the panel's first slider only (its entry stop).
     var entry: FocusState<FocusStop?>.Binding? = nil
+    /// The value is shown as a percent of 1 ("100 %"), for Strength.
+    var percent = false
     @State private var typing = false
     @State private var typed = ""
     @FocusState private var fieldFocused: Bool
@@ -568,13 +703,15 @@ struct SliderRow: View {
     var body: some View {
         if case .slider(_, let hi, let lo, let step) = control.kind {
             let value = model.value(control)
-            let text = EditModel.format(value, step: step)
+            let text = percent ? "\(Int((value * 100).rounded())) %" : EditModel.format(value, step: step)
             HStack(spacing: 8) {
                 HStack(spacing: 8) {
                     Text(verbatim: control.label)
                         .lineLimit(1)
                         .foregroundStyle(tokens(.muted))
-                        .frame(width: labelWidth, alignment: .leading)
+                        .truncationMode(.tail)
+                        .frame(width: PanelView.labelWidth, alignment: .leading)
+                        .help(Text(verbatim: control.label))
                     Ringed(tokens: tokens, entry: entry) {
                         Slider(
                             value: Binding(get: { value }, set: { model.change(control, to: $0) }), in: lo...hi,
@@ -608,7 +745,9 @@ struct SliderRow: View {
                         .focused($fieldFocused)
                         .onAppear { fieldFocused = true }
                         .onSubmit {
-                            model.type(control, typed)
+                            // A percent field is typed in percent ("100"), the control's unit is 0–1.5.
+                            let number = Double(typed.replacingOccurrences(of: "%", with: "").trimmingCharacters(in: .whitespaces))
+                            model.type(control, percent ? number.map { String($0 / 100) } ?? typed : typed)
                             typing = false
                         }
                         .onExitCommand { typing = false }
@@ -619,7 +758,7 @@ struct SliderRow: View {
                         .frame(width: PanelView.valueWidth)
                 } else {
                     Button {
-                        typed = text
+                        typed = percent ? "\(Int((value * 100).rounded()))" : EditModel.format(value, step: step)
                         typing = true
                     } label: {
                         Text(verbatim: text).monospacedDigit().frame(width: PanelView.valueWidth, alignment: .trailing)
@@ -679,7 +818,8 @@ struct FilmstripView: View {
                     // The ring sits 3 pt outside the tile, apart from the selection's 2 pt stroke on its edge.
                     .ringButton(tokens, cornerRadius: 3, outset: 3)
                     .accessibilityLabel(Text(verbatim: item.name + (item.offline ? ", offline" : "")))
-                    .task { await model.thumbnail(item) }
+                    // Asks again when an edit drops the thumbnail, so the tile shows the edited look.
+                    .task(id: model.thumbs[item.key] == nil) { await model.thumbnail(item) }
                 }
             }
             .padding(.horizontal, 8)
@@ -689,7 +829,7 @@ struct FilmstripView: View {
         .focused(focus, equals: .filmstrip)
         .focusEffectDisabled() // ponytail: no region ring until the accessibility pass
         .onKeyPress(keys: [.tab, EditView.backTab]) { tab($0, .filmstrip) }
-        .onKeyPress { model.key($0, focus: .filmstrip) }
+        .onKeyPress { model.app.key($0, focus: .filmstrip) }
     }
 
     private func tile(_ item: Item) -> some View {

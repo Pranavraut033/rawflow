@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The Look section's presets (Tauri `LookPanel.tsx`): search, shelf chips and a grid of cards drawn on this photo.
+// Which presets are shown and which is active come from the core (`PresetShelves`); this only lays them out.
+import RawflowKit
+// Named one by one: the generated `View` (`preview::View`) would hide SwiftUI's.
+import struct RawflowProtocol.PresetEntry
+import SwiftUI
+
+struct LookPresetsView: View {
+    @Bindable var model: EditModel
+    let tokens: Tokens
+    @FocusState private var searching: Bool
+
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 3)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            search
+            shelfChips
+            if let shelves = model.shelves, shelves.shown.isEmpty {
+                Text("No preset found.").foregroundStyle(tokens(.muted))
+            }
+            LazyVGrid(columns: columns, spacing: 6) {
+                ForEach(model.shelves?.shown ?? [], id: \.id) { entry in card(entry) }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Presets")
+        }
+        .onChange(of: model.shelf) { model.requeryPresets() }
+    }
+
+    private var search: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").foregroundStyle(tokens(.muted)).accessibilityHidden(true)
+            TextField("Find a preset", text: $model.query)
+                .textFieldStyle(.plain)
+                .focused($searching)
+                .onChange(of: searching) { _, on in model.searchFocus = on }
+                .onChange(of: model.searchFocus) { _, on in if on { searching = true } }
+                .onChange(of: model.query) { model.requeryPresets() }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(tokens(.line), lineWidth: 1))
+    }
+
+    private var shelfChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                ForEach(model.shelves?.shelves ?? [], id: \.self) { name in
+                    let on = model.shelf == name
+                    Button { model.shelf = name } label: { Text(verbatim: name) }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .tint(on ? tokens(.accent) : nil)
+                        .accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Preset shelves")
+    }
+
+    private func card(_ entry: PresetEntry) -> some View {
+        let ok = entry.state == .ok
+        let on = model.shelves?.active == entry.id
+        return Button { model.applyPreset(entry) } label: {
+            VStack(alignment: .leading, spacing: 3) {
+                Rectangle().fill(tokens(.photoSurround))
+                    .aspectRatio(4 / 3, contentMode: .fit)
+                    .overlay {
+                        if let image = model.lookThumbs[entry.id] {
+                            Image(decorative: image, scale: 1).resizable().scaledToFill()
+                        }
+                    }
+                    .clipShape(.rect(cornerRadius: 5))
+                Text(verbatim: entry.name).font(.system(size: 11)).lineLimit(1).truncationMode(.tail)
+            }
+            .padding(3)
+            .overlay(
+                RoundedRectangle(cornerRadius: 8).stroke(on ? tokens(.accent) : tokens(.line), lineWidth: on ? 2 : 1)
+            )
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(!ok)
+        .help(ok ? entry.name : "This preset cannot be used.")
+        .onHover { model.hover(ok && $0 ? entry.id : nil) }
+        .accessibilityLabel(Text(verbatim: entry.name))
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}

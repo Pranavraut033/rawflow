@@ -324,6 +324,76 @@ pub struct PresetEntry {
     pub state: PresetState,
 }
 
+/// The Look panel's shelf names, the rows to show and the preset the photo uses.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct PresetShelves {
+    pub shelves: Vec<String>,
+    pub shown: Vec<PresetEntry>,
+    /// The `id` of the entry the photo's preset names, in any version.
+    pub active: Option<String>,
+}
+
+fn bare(id: &str) -> &str {
+    id.split('@').next().unwrap_or(id)
+}
+
+/// The Look panel's shelves, search and active preset (`favourites` and `hidden` hold bare ids).
+pub fn shelf_query(
+    entries: &[PresetEntry],
+    favourites: &[String],
+    hidden: &[String],
+    shelf: &str,
+    query: &str,
+    doc_preset: Option<&str>,
+) -> PresetShelves {
+    let is_fav = |e: &PresetEntry| favourites.iter().any(|f| f == bare(&e.id));
+    let usable: Vec<&PresetEntry> = entries
+        .iter()
+        .filter(|e| !hidden.iter().any(|h| h == bare(&e.id)))
+        .collect();
+    let mut shelves = vec!["All".to_string()];
+    if usable.iter().any(|e| is_fav(e)) {
+        shelves.push("Favourites".to_string());
+    }
+    for e in &usable {
+        let name = preset::category_name(&e.category);
+        if !shelves.contains(&name) {
+            shelves.push(name);
+        }
+    }
+    let q = query.trim().to_lowercase();
+    let shown = usable
+        .into_iter()
+        .filter(|e| match shelf {
+            "Favourites" => is_fav(e),
+            "All" => true,
+            s if shelves.iter().any(|n| n == s) => preset::category_name(&e.category) == s,
+            _ => true,
+        })
+        .filter(|e| {
+            q.is_empty()
+                || e.name.to_lowercase().contains(&q)
+                || preset::category_name(&e.category)
+                    .to_lowercase()
+                    .contains(&q)
+        })
+        .cloned()
+        .collect();
+    let active = doc_preset.and_then(|d| {
+        entries
+            .iter()
+            .find(|e| e.id == d || bare(&e.id) == bare(d))
+            .map(|e| e.id.clone())
+    });
+    PresetShelves {
+        shelves,
+        shown,
+        active,
+    }
+}
+
 /// Every bundled preset, a file that fails to load as a `Problem` entry (S06 §3.5).
 pub fn list() -> Vec<PresetEntry> {
     let dir = presets_dir();
@@ -424,6 +494,64 @@ mod tests {
     use super::*;
 
     use super::PRESETS_ENV_LOCK as LOCK;
+
+    fn entry(id: &str, name: &str, category: &str) -> PresetEntry {
+        PresetEntry {
+            id: id.to_string(),
+            name: name.to_string(),
+            version: String::new(),
+            category: category.to_string(),
+            builtin: true,
+            has_lut: false,
+            state: PresetState::Ok,
+        }
+    }
+
+    fn strs(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn shelves_follow_list_order_and_favourites_need_a_usable_one() {
+        let es = [
+            entry("a@1.0.0", "Alpha", "vintage"),
+            entry("b@1.0.0", "Beta", "black-and-white"),
+            entry("c@1.0.0", "Gamma", ""),
+            entry("d@1.0.0", "Delta", "vintage"),
+        ];
+        let r = shelf_query(&es, &[], &[], "All", "", None);
+        assert_eq!(r.shelves, ["All", "Vintage", "Black & white", "Utility"]);
+        assert_eq!(r.shown.len(), 4);
+        // a favourite that is hidden does not make the shelf
+        let r = shelf_query(&es, &strs(&["b"]), &strs(&["b"]), "All", "", None);
+        assert_eq!(r.shelves, ["All", "Vintage", "Utility"]);
+        assert!(r.shown.iter().all(|e| e.id != "b@1.0.0"));
+        let r = shelf_query(&es, &strs(&["d"]), &[], "Favourites", "", None);
+        assert_eq!(r.shelves[1], "Favourites");
+        assert_eq!(r.shown.len(), 1);
+        assert_eq!(r.shown[0].id, "d@1.0.0");
+        let r = shelf_query(&es, &[], &[], "Vintage", "", None);
+        assert_eq!(r.shown.len(), 2);
+        // Favourites with no favourite shows nothing (as the panel does); an unknown shelf shows all
+        assert!(shelf_query(&es, &[], &[], "Favourites", "", None)
+            .shown
+            .is_empty());
+        assert_eq!(shelf_query(&es, &[], &[], "Nope", "", None).shown.len(), 4);
+    }
+
+    #[test]
+    fn query_matches_name_and_category_name_and_active_ignores_version() {
+        let es = [
+            entry("x@1.0.0", "Warm Glow", "black-and-white"),
+            entry("y@1.0.0", "Plain", "night"),
+        ];
+        let r = shelf_query(&es, &[], &[], "All", "  WARM ", Some("x@2.0.0"));
+        assert_eq!(r.shown.len(), 1);
+        assert_eq!(r.active.as_deref(), Some("x@1.0.0"));
+        let r = shelf_query(&es, &[], &[], "All", "black &", Some("z@1.0.0"));
+        assert_eq!(r.shown[0].id, "x@1.0.0");
+        assert_eq!(r.active, None);
+    }
 
     fn fixtures() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/bad-presets")

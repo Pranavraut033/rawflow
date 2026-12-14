@@ -46,10 +46,12 @@ a core function (ENGINEERING §2.2). View layout, menus and shortcuts are S10.
    state, before `job_done` of the same job; views read again (ENGINEERING §3.1). The UI also re-reads the open view
    when the window gains focus and when a command that returned `E_LIBRARY_BUSY` later succeeds (the CLI may have
    written). On `photo_hashed` the UI swaps `Pending(path)` for `Hash` in its selection (view state). (`S09-A14`–`S09-A16`)
-7. **Preview frames** from `preview_render`, `preview_hover` and `preview_explain` are a raw response (§3.6), the route K2 measured. The UI
+7. **Preview frames** from `preview_render`, `preview_hover`, `preview_explain` and `preview_explain_pair` are a raw response (§3.6), the route K2 measured. The UI
    never builds `Params`: preview commands take the document. Per `(session, kind)` the UI drops a frame whose
    `request_id` is not higher than the newest drawn for that pair, and drops every frame whose session is not the
-   active photo's. (`S09-A17`, `S09-A18`, `S09-A36`)
+   active photo's. The frames of one multi-frame response (`preview_look_thumbs`, `preview_explain_pair`) share one
+   `request_id` and are accepted or dropped as a unit; `preview_explain_pair` sends one frame instead of two when the
+   two renders show no visible change (S12-A16). (`S09-A17`, `S09-A18`, `S09-A36`)
 8. **Start-up.** `AppState { library: Library, engine: preview::Engine, jobs: JobTable }`, created once. (1)
    `Library::open`; `E_LIBRARY_NEWER` or `E_LIBRARY_IO` → start screen with S01's text and Quit; `E_LIBRARY_BUSY` →
    the same with Retry and Quit. (2) `migrate_v1` as a job with a progress screen, then S01's summary line; if it ends
@@ -95,6 +97,7 @@ Request fields are the core function's arguments by name, with the owning sheet'
 | S03 | `preview_look_thumbs` | `preview::Engine::look_thumbs_doc` | `session`, `request_id`, `doc_json`, `preset_ids`, `long_edge` | raw bytes, §3.6 frames back to back, `kind` 3 | Q |
 | S03 | `preview_histogram` | `preview::Engine::histogram_doc` | `session` and S03 §3's arguments, document as `doc_json` | `Histogram` | Q |
 | S03 | `preview_explain` | `preview::Engine::explain_doc` | `session`, `request_id`, `doc_json`, `view: ExplainView` | raw bytes, §3.6 | Q |
+| S12 | `preview_explain_pair` | `preview::Engine::explain_pair_doc` | `session`, `request_id`, `doc_json`, `control`, `tab: HslTab` | raw bytes §3.6: 2 frames, or 1 for "no visible change" | Q |
 | S03 | `preview_pick_white` | `preview::Engine::pick_white` | `session`, `doc_json`, `u`, `v` | `[f32; 2]` | Q |
 | S04 | `library_add_folder`; `library_remove_folder`; `library_folders` | `Library::add_folder`; `remove_folder`; `folders` | `path`; `FolderId`; — | `FolderId`; `()`; `Vec<Folder>` | Q |
 | S04 | `library_scan`; `library_hash_pending` | `Library::scan`; `hash_pending` | `FolderId`, `show_paired_jpegs`; `max_files`, `visible: Vec<PathBuf>` | `ScanReport`; `HashReport` | J |
@@ -106,8 +109,12 @@ Request fields are the core function's arguments by name, with the owning sheet'
 | S05 | `workflow_apply_preset_batch`; `workflow_auto_batch` | `workflow::apply_preset_batch`; `auto_batch` | `preset_id`, `targets`; `targets` | `BatchReport` | J |
 | S05 | `workflow_auto` | `workflow::auto_one(&Library, hash) -> Result<AutoDoc, AutoError>` (`AutoDoc { doc, reason, expect_cursor }`; a scene-model error falls back to rules only) | `hash` | `AutoDoc` (the UI commits it with origin `auto`) | Q |
 | S05 | `edit_reset_group`, `edit_before_doc` | `edit::reset_group`, `before_doc` | `doc_json` (+ `group: Group`) | `EditDoc` | Q |
+| S10 | `edit_rotate`; `edit_crop_nudge` | `edit::rotate_by`; `edit::crop_nudge` | `doc_json`, `quarter_turns`; `rect`, `handle: CropHandle`, `dx`, `dy` | `EditDoc`; `[f64; 4]` | Q |
+| S10 | `edit_curve` | `edit::curve_edit` | `doc_json`, `channel: CurveChannel`, `op: CurveOp` | `CurveEdit` | Q |
 | S05 | `edit_origin_label` | `edit::origin_label` | `origin`, `label`, `preset_name`, `device_name` | `String` | Q |
 | S14 | `edit_panel` | `edit::panel` | — | `Panel` (S14 §3.4) | Q |
+| S10 §2.4 | `edit_panel_state`; `edit_panel_change`; `edit_panel_used` | `PanelRun::state`; `change`; `used` (run in `AppState`) | —; `change`, `id`; `ids` | `PanelState`; `PanelState`; — | Q |
+| S12 | `edit_explain_plan` | `edit::explain_plan` | `doc_json`, `control`, `tab: HslTab` | `ExplainPlan` | Q |
 | S06 | `preset_from_edit` | `preset::from_edit` | `source_preset: Option<Preset>`, `doc_json`, `name`, `groups` | `Preset` | Q |
 | S06 | `preset_install`, `preset_update`, `preset_delete` | `preset::install`, `update`, `delete` | `preset` + `lut`; `id` + `preset`; `id` | `InstallOutcome`; `()`; `()` | Q |
 | S06 | `preset_list`, `share_credit`, `library_preset_usage` | `preset::list`, `share::credit`, `Library::preset_usage` | —; `Preset`; `id` | `Vec<PresetEntry>`; `Credit`; `u64` | Q |
@@ -130,8 +137,12 @@ Request fields are the core function's arguments by name, with the owning sheet'
 | v1 (Phase 4) | `card_import`; `card_cull`; `card_backup_plan`, `card_backup_apply`; `card_free_plan`, `card_free_apply` | `shoot::import_with` then `add_folder` + `scan` of the shoot's working copy (the enclosing added folder on `E_FOLDER_NESTED`; a cancelled import adds nothing); `cull::suggest`; `backup::plan` / `backup::run` (`Dest` = local folder or rclone remote); `freecard::plan` + `only_copy`; `freecard::apply_with` (precheck inside; problems → `refused`, nothing deleted) | every request carries `shoot: Option<String>` (None = newest shoot; a name is one path component, else `E_IPC_ARG`); `card_free_apply` takes `plan_id` | v1's reports; errors → `E_V1` | J (the two `_plan` commands: Q) |
 | S13 | `card_cull`; `card_backup_plan`, `card_backup_apply`; `card_free_plan`, `card_free_apply` over several trips | `trips::cull_all`; `backup_plan_all` / `backup_all`; `free_plan_all` / `free_apply_all` (S13 §3.5) | the v1 requests gain `shoots: Vec<String>` (`#[serde(default)]`; not empty: these trips together, each name checked like `shoot`; empty: `shoot` as before); `card_free_apply` routes a `plan_id` holding `+` (`trips::PLAN_ID_SEP`) to `free_apply_all` | the v1 reports, summed and concatenated; errors → `E_V1` or S13 §4 | as above |
 | S13 | `card_trips_plan`; `card_import_trips` | `trips::plan`; `trips::import`, then `add_folder` + `scan` of each trip folder that holds files (the enclosing added folder on `E_FOLDER_NESTED`, each folder scanned once; a trip the import did not finish adds nothing) | `src`; `src`, `root`, `trips: Vec<TripSel>` | `TripPlan`; `TripsImportResult { report: TripsReport, trips: [{ name, folder: Option<FolderId> }] }` | Q; J |
+| notes | `photo_notes`; `photo_check`; `library_notes_summary` | `notes::exposure_notes` (histogram, ISO, luminance noise reduction) and `notes::focus_notes` over `library::checks` `photo_check`; `Library::measure_photo` (a stored check is returned as is, so a cull's burst result is never replaced; else `cull::measure` + `cull::decide` on the one frame, stored in `photo_checks` with `CHECK_VERSION`; a row of another version reads as unchecked); `card_cull` also stores its results there in one transaction, a failed write adds a `failed` row; several `photo_check` jobs may run at once (not single-flight); `notes::worst` over `photo_checks` (never measures) | `session`, `doc_json`, `hash`; `hash`; `hashes: Vec<String>` | `PhotoNotes { exposure: Vec<Note>, focus: Option<Vec<Note>> }` (`focus` None until checked); `JobId` (the job's result is `Option<Vec<Note>>`, None without the `clip` feature); `{ hash: Severity }` for hashes that have notes | Q; J; Q |
 | S13 | `library_trips`; `library_trip_rename` | `trips::list`; `trips::rename` | —; `from`, `to` | `Vec<Trip>` (`{ name, dir, folder: Option<FolderId> }`); `Trip` | Q (rename sends `library_changed` with `folders`) |
 | S13 | `library_trip_merge_plan`; `library_trip_merge_apply` | `trips::merge_plan`; `trips::merge_apply` | `from`, `into` | `MergePlan`; `MergeReport` | Q; J (not cancellable; progress 0 of 1, 1 of 1) |
+| S10 | `library_grid_query` | `GridOptions::query`, `Library::query` | `folder`, `options` | `Vec<Item>` | Q |
+| S06 | `preset_shelf_query` | `presets::shelf_query` (favourites and hidden from `settings`) | `shelf`, `query`, `doc_preset` | `PresetShelves` | Q |
+| S06 | `library_apply_preset` | `workflow::apply_preset_batch` for one photo, then `Library::state` (sends `library_changed` when it wrote) | `hash`, `preset_id` | `PhotoState` | Q |
 | S12 (Phase 7) | `upscale_models`; `upscale_fetch`; `upscale_run`; `upscale_output_size` | S12 §3 | S12 §3 | S12 §3 | Q; J; J; Q |
 | S12 | `auto_reason_parts` | `auto::reason_parts` | `reason: String` | `Vec<(String, Vec<String>)>` | Q |
 | S09 | `job_cancel` | sets the job's cancel flag | `job: JobId` | `bool` (§3.2) | Q |
@@ -145,7 +156,7 @@ Every command that takes a document passes `doc_json` to `EditDoc::parse`, so `E
 
 | Item | Contract |
 |---|---|
-| Job commands (`JobKind`) | `library_scan` (scan), `library_hash_pending` (hash_pending), `library_migrate_v1` (migrate), `library_ensure_hashed` (ensure_hashed), `workflow_paste_batch` (paste_batch), `workflow_apply_preset_batch` (apply_preset_batch), `workflow_auto_batch` (auto_batch), `export_run` (export_run), `sync_run` (sync_run), `sync_setup` (sync_setup), `sync_download_original` (download_original), `sync_remove_from_cloud_apply` (remove_from_cloud), `sync_empty_trash_apply` (empty_trash), `card_import` (card_import), `card_cull` (card_cull), `card_backup_apply` (card_backup), `card_free_apply` (card_free), `card_import_trips` (card_import_trips), `library_trip_merge_apply` (trip_merge), `upscale_fetch` (upscale_fetch), `upscale_run` (upscale_run) |
+| Job commands (`JobKind`) | `library_scan` (scan), `library_hash_pending` (hash_pending), `library_migrate_v1` (migrate), `library_ensure_hashed` (ensure_hashed), `workflow_paste_batch` (paste_batch), `workflow_apply_preset_batch` (apply_preset_batch), `workflow_auto_batch` (auto_batch), `export_run` (export_run), `sync_run` (sync_run), `sync_setup` (sync_setup), `sync_download_original` (download_original), `sync_remove_from_cloud_apply` (remove_from_cloud), `sync_empty_trash_apply` (empty_trash), `card_import` (card_import), `card_cull` (card_cull), `card_backup_apply` (card_backup), `card_free_apply` (card_free), `card_import_trips` (card_import_trips), `library_trip_merge_apply` (trip_merge), `upscale_fetch` (upscale_fetch), `upscale_run` (upscale_run), `photo_check` (photo_check) |
 | Answer | a `JobId` at once; `JobTable` holds each running job's kind, folder (scan) and cancel flag |
 | Pool | `max(2, cores − 2)` threads for jobs; 2 threads reserved for quick commands |
 | Progress | core `Progress { done, total, current }` (S04 §3.2) → `job_progress`, at most 10 per second per job. Paste and apply-preset batches report the hashing step of `resolve_keys`; the auto batch reports that step, then one step per photo whose auto-look is computed (total = pending keys hashed + photos). Migrate, ensure_hashed, sync_setup, download_original, remove_from_cloud and empty_trash send two: 0 of 1 at start, 1 of 1 at the end. The four card_* jobs report the core's progress per file (Phase 4 run, STATE entry 105) |
@@ -211,7 +222,7 @@ S01–S08 also prints `E_DIR` and `E_VERSION`: not codes, but tails of `RAWFLOW_
 | `sync_status` | `{ status: SyncStatus }` | the command layer calls `sync::status()` and sends it: after `sync_setup`; when a sync job starts; while it runs, each time it differs from the last one sent; when it ends |
 | `preview_notice` | `{ code, text }` | S03's one-time slower-preview notice (`code` = `E_PREVIEW_GPU_LOST`) |
 
-### 3.6 Preview frame (raw response of `preview_render`, `preview_hover` and `preview_explain`; all little-endian)
+### 3.6 Preview frame (raw response of `preview_render`, `preview_hover`, `preview_explain` and `preview_explain_pair`; all little-endian)
 
 | Bytes | Content |
 |---|---|

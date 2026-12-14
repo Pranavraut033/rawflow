@@ -360,6 +360,9 @@ const BUILT: &[&str] = &[
     "workflow_auto_batch",
     "workflow_auto",
     "edit_reset_group",
+    "edit_rotate",
+    "edit_crop_nudge",
+    "edit_curve",
     "edit_before_doc",
     "edit_origin_label",
     "edit_panel",
@@ -370,6 +373,7 @@ const BUILT: &[&str] = &[
     "preview_hover",
     "preview_histogram",
     "preview_explain",
+    "preview_explain_pair",
     "preview_pick_white",
     "preview_look_thumbs",
     "auto_reason_parts",
@@ -406,6 +410,16 @@ const BUILT: &[&str] = &[
     "library_trip_rename",
     "library_trip_merge_plan",
     "library_trip_merge_apply",
+    "library_grid_query",
+    "photo_notes",
+    "photo_check",
+    "library_notes_summary",
+    "edit_panel_state",
+    "edit_panel_change",
+    "edit_panel_used",
+    "edit_explain_plan",
+    "preset_shelf_query",
+    "library_apply_preset",
 ];
 
 /// Every §3.1 command name the sheet lists for the built phases, read from the sheet itself, must be
@@ -437,6 +451,7 @@ fn s09_a1_registry_equals_built_list() {
         "card_free_apply",
         "card_import_trips",
         "library_trip_merge_apply",
+        "photo_check",
     ];
     assert_eq!(jobs, want_jobs);
     let spec = std::fs::read_to_string(
@@ -1060,8 +1075,8 @@ fn s09_a3_error_code_holds_every_section_3_4_code() {
     assert_eq!(ours, spec_codes());
     assert_eq!(
         JobKind::ALL.len(),
-        14,
-        "the Phase 4 job kinds and S13's two"
+        15,
+        "the Phase 4 job kinds, S13's two and photo_check"
     );
     for k in [
         "card_import",
@@ -1070,6 +1085,7 @@ fn s09_a3_error_code_holds_every_section_3_4_code() {
         "card_free",
         "card_import_trips",
         "trip_merge",
+        "photo_check",
     ] {
         assert!(JobKind::ALL.iter().any(|j| j.as_str() == k), "{k}");
     }
@@ -1996,6 +2012,80 @@ fn s09_a1_edit_reset_group() {
 }
 
 #[test]
+fn s09_a1_edit_rotate() {
+    let f = Fx::new("a1-rotate");
+    let req = RotateReq {
+        doc_json: DOC_A.into(),
+        quarter_turns: 1,
+    };
+    let got = edit_rotate(&f.state, &*f.ev, req).unwrap();
+    assert_eq!(got, rawflow_core::edit::rotate_by(&doc(DOC_A), 1));
+    let req = RotateReq {
+        doc_json: "not json".into(),
+        quarter_turns: 1,
+    };
+    let e = edit_rotate(&f.state, &*f.ev, req).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_DOC_PARSE);
+}
+
+#[test]
+fn s09_a1_edit_crop_nudge() {
+    use rawflow_core::edit::CropHandle;
+    let f = Fx::new("a1-crop-nudge");
+    let req = CropNudgeReq {
+        rect: [0.1, 0.1, 0.5, 0.5],
+        handle: CropHandle::Move,
+        dx: 0.01,
+        dy: -0.02,
+    };
+    let got = edit_crop_nudge(&f.state, &*f.ev, req).unwrap();
+    let want = rawflow_core::edit::crop_nudge([0.1, 0.1, 0.5, 0.5], CropHandle::Move, 0.01, -0.02)
+        .unwrap();
+    assert_eq!(got, want);
+    let req = CropNudgeReq {
+        rect: [0.5, 0.0, 0.6, 1.0],
+        handle: CropHandle::Move,
+        dx: 0.01,
+        dy: 0.0,
+    };
+    let e = edit_crop_nudge(&f.state, &*f.ev, req).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_DOC_INVALID);
+}
+
+#[test]
+fn s09_a1_edit_curve() {
+    use rawflow_core::edit::{CurveChannel, CurveOp};
+    let f = Fx::new("a1-curve");
+    let op = CurveOp::Insert { x: 0.25, y: 0.4 };
+    let req = CurveReq {
+        doc_json: DOC_A.into(),
+        channel: CurveChannel::Luma,
+        op,
+    };
+    let got = edit_curve(&f.state, &*f.ev, req).unwrap();
+    let want = rawflow_core::edit::curve_edit(&doc(DOC_A), CurveChannel::Luma, op).unwrap();
+    assert_eq!(got, want);
+    let req = CurveReq {
+        doc_json: "not json".into(),
+        channel: CurveChannel::Luma,
+        op,
+    };
+    let e = edit_curve(&f.state, &*f.ev, req).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_DOC_PARSE);
+    let req = CurveReq {
+        doc_json: DOC_A.into(),
+        channel: CurveChannel::Luma,
+        op: CurveOp::Move {
+            index: 9,
+            x: 0.5,
+            y: 0.5,
+        },
+    };
+    let e = edit_curve(&f.state, &*f.ev, req).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_ARG);
+}
+
+#[test]
 fn s09_a1_edit_before_doc() {
     let f = Fx::new("a1-before");
     let ask = |json: &str| {
@@ -2078,6 +2168,54 @@ fn s09_a1_preview_explain() {
         )
         .unwrap();
     assert_eq!(bytes[32..], want.rgba[..]);
+}
+
+#[test]
+fn s09_a1_edit_explain_plan() {
+    use rawflow_core::edit::HslTab;
+    use rawflow_core::preview::ExplainView;
+    let f = Fx::new("a1-explain-plan");
+    let req = |control: &str| ExplainPlanReq {
+        doc_json: DOC_EMPTY.into(),
+        control: control.into(),
+        tab: HslTab::H,
+    };
+    let plan = edit_explain_plan(&f.state, &*f.ev, req("basic.exposure_ev")).unwrap();
+    assert_eq!(plan.captions, ["-1.5", "1.5"]);
+    assert_eq!(plan.view, ExplainView::Fit { w: 480, h: 320 });
+    let e = edit_explain_plan(&f.state, &*f.ev, req("auto")).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_ARG);
+}
+
+#[test]
+fn s09_a1_preview_explain_pair() {
+    use rawflow_core::edit::HslTab;
+    let f = Fx::new("a1-explain-pair");
+    let session = f.state.engine.open_linear(synth(64, 48)).unwrap();
+    let req = PreviewExplainPairReq {
+        session,
+        request_id: 9,
+        doc_json: DOC_EMPTY.into(),
+        control: "basic.exposure_ev".into(),
+        tab: HslTab::H,
+    };
+    let bytes = preview_explain_pair(&f.state, &*f.ev, req).unwrap();
+    let h = header(&bytes);
+    assert_eq!((h.kind, h.request_id, h.session), (2, 9, session.0));
+    let core = Engine::new(false);
+    let s2 = core.open_linear(synth(64, 48)).unwrap();
+    let want = core
+        .explain_pair_doc(s2, 9, &EditDoc::default(), "basic.exposure_ev", HslTab::H)
+        .unwrap();
+    assert_eq!(want.len(), 2);
+    let mut at = 0;
+    for w in &want {
+        let h = header(&bytes[at..]);
+        assert_eq!((h.kind, h.request_id, h.session), (2, 9, session.0));
+        assert_eq!(bytes[at + 32..at + 32 + w.rgba.len()], w.rgba[..]);
+        at += 32 + w.rgba.len();
+    }
+    assert_eq!(at, bytes.len());
 }
 
 #[test]

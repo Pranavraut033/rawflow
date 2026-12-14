@@ -154,7 +154,8 @@ cases need (`library_scan`).
   `local_get` (`last_folder`, the filmstrip's scope).
 - **Events used:** `library_changed`, `preview_notice`, `settings_changed`, `job_progress`, `job_done`, `job_failed`.
 - **Second tier, later:** `preview_hover`, `preview_pick_white`, `preview_explain`, `workflow_auto`, `auto_reason_parts`,
-  `library_metadata`, `library_set_rating`, `library_set_flag`.
+  `library_metadata`, `library_set_rating`, `library_set_flag`, `edit_rotate`, `edit_crop_nudge`, `edit_curve`,
+  `edit_explain_plan`, `preview_explain_pair`.
 - **`share_qr_png`** is the one Raw row that is not a frame. Its serve form is decided in the Presets slice; until then
   the client does not call it.
 
@@ -634,8 +635,9 @@ The owner gets screenshots of the real window in each of the six states (`S14-A2
 | `Panel` | `sections: Vec<PanelSection>`, `strength: PanelControl` (the strength slider has no section, `group: null` in `controls.ts`) |
 | `PanelSection` | `id: String` (`light`, `colour`, `detail`, `effects`, `geometry`, `optics`, in that order), `label: String` (S10 §2.2) |
 | `PanelSection.controls` | `Vec<PanelControl>` in S10 §2.2 order |
-| `PanelControl` | `id: String` (the S01 path, or a composite id such as `curve`), `label: String`, `front: bool`, `kind: ControlKind` |
-| `ControlKind` (tag `kind`, snake_case) | `slider { lo: f64, hi: f64, step: f64, default: Option<f64> }` with `(lo, hi) == edit::range(id)`; `switch { default: bool }`; `choice { default: String, options: Vec<String> }` (`basic.wb_preset`, options = `WbPreset` names); `curve`, `hsl`, `split_tone`, `crop`, `rotate`, `wb_picker`, `auto` (composites; their controls are later slices except the tone curve) |
+| `PanelControl` | `id: String` (the S01 path, or a composite id such as `curve`), `label: String`, `front: bool`, `kind: ControlKind`, `fields: Vec<String>` (the S01 paths the control owns, in order: Reset makes each absent and a use of any counts as a use of the control; empty for `auto`) |
+| `ChoiceOption` | `value: String` (the serde name written to the document), `label: String` |
+| `ControlKind` (tag `kind`, snake_case) | `slider { lo: f64, hi: f64, step: f64, default: Option<f64> }` with `(lo, hi) == edit::range(id)`; `switch { default: bool }`; `choice { default: String, options: Vec<ChoiceOption> }` (`basic.wb_preset`, option values = `WbPreset` names); `hsl { tabs: Vec<PanelSection> }` (tabs `h`, `s`, `l`, one slider per hue); `split_tone { controls: Vec<PanelControl> }` (the five split-toning sliders); `curve`, `crop`, `rotate`, `wb_picker`, `auto` (composites with no data; the curve is edited through `edit_curve`, rotate through `edit_rotate`, crop through `edit_crop_nudge`) |
 
 ### 3.5 `rawflow serve` command line
 

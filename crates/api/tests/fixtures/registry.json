@@ -116,6 +116,18 @@
     "kind": "quick"
   },
   {
+    "name": "edit_rotate",
+    "kind": "quick"
+  },
+  {
+    "name": "edit_crop_nudge",
+    "kind": "quick"
+  },
+  {
+    "name": "edit_curve",
+    "kind": "quick"
+  },
+  {
     "name": "edit_before_doc",
     "kind": "quick"
   },
@@ -125,6 +137,22 @@
   },
   {
     "name": "edit_panel",
+    "kind": "quick"
+  },
+  {
+    "name": "edit_panel_state",
+    "kind": "quick"
+  },
+  {
+    "name": "edit_panel_change",
+    "kind": "quick"
+  },
+  {
+    "name": "edit_panel_used",
+    "kind": "quick"
+  },
+  {
+    "name": "edit_explain_plan",
     "kind": "quick"
   },
   {
@@ -160,6 +188,10 @@
     "kind": "raw"
   },
   {
+    "name": "preview_explain_pair",
+    "kind": "raw"
+  },
+  {
     "name": "preview_pick_white",
     "kind": "quick"
   },
@@ -169,6 +201,10 @@
   },
   {
     "name": "preset_list",
+    "kind": "quick"
+  },
+  {
+    "name": "preset_shelf_query",
     "kind": "quick"
   },
   {
@@ -298,5 +334,25 @@
   {
     "name": "library_trip_merge_apply",
     "kind": "job"
+  },
+  {
+    "name": "library_grid_query",
+    "kind": "quick"
+  },
+  {
+    "name": "library_apply_preset",
+    "kind": "quick"
+  },
+  {
+    "name": "photo_notes",
+    "kind": "quick"
+  },
+  {
+    "name": "photo_check",
+    "kind": "job"
+  },
+  {
+    "name": "library_notes_summary",
+    "kind": "quick"
   }
 ]

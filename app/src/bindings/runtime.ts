@@ -93,6 +93,7 @@ export const JOB_KINDS = [
   "card_free",
   "card_import_trips",
   "trip_merge",
+  "photo_check",
 ] as const;
 
 export const COMMAND_NAMES = [
@@ -125,9 +126,16 @@ export const COMMAND_NAMES = [
   "workflow_auto_batch",
   "workflow_auto",
   "edit_reset_group",
+  "edit_rotate",
+  "edit_crop_nudge",
+  "edit_curve",
   "edit_before_doc",
   "edit_origin_label",
   "edit_panel",
+  "edit_panel_state",
+  "edit_panel_change",
+  "edit_panel_used",
+  "edit_explain_plan",
   "preview_backend",
   "preview_open",
   "preview_close",
@@ -136,9 +144,11 @@ export const COMMAND_NAMES = [
   "preview_look_thumbs",
   "preview_histogram",
   "preview_explain",
+  "preview_explain_pair",
   "preview_pick_white",
   "auto_reason_parts",
   "preset_list",
+  "preset_shelf_query",
   "preset_get",
   "preset_from_edit",
   "preset_install",
@@ -171,6 +181,11 @@ export const COMMAND_NAMES = [
   "library_trip_rename",
   "library_trip_merge_plan",
   "library_trip_merge_apply",
+  "library_grid_query",
+  "library_apply_preset",
+  "photo_notes",
+  "photo_check",
+  "library_notes_summary",
 ] as const;
 
 export const EVENT_NAMES = [

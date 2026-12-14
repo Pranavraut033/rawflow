@@ -10,4 +10,9 @@ id: string, label: string,
 /**
  * Shown before the section's "More".
  */
-front: boolean, kind: ControlKind, };
+front: boolean, kind: ControlKind, 
+/**
+ * The S01 paths this control owns, in order: Reset makes each absent, and a use of any of them counts as a
+ * use of this control. Empty for `auto` (no Reset, no "?").
+ */
+fields: Array<string>, };

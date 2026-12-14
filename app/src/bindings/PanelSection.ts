@@ -4,7 +4,7 @@ import type { PanelControl } from "./PanelControl";
 
 export type PanelSection = { 
 /**
- * `light`, `colour`, `detail`, `effects`, `geometry` or `optics`.
+ * `light`, `colour`, `detail`, `effects`, `geometry` or `optics`; for the tabs of the HSL control `h`, `s` or `l`.
  */
 id: string, label: string, 
 /**

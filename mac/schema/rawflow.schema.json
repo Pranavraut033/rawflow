@@ -114,6 +114,39 @@
         "$ref": "#/definitions/EditDoc"
       }
     },
+    "edit_crop_nudge": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/CropNudgeReq"
+      },
+      "res": {
+        "items": {
+          "format": "double",
+          "type": "number"
+        },
+        "maxItems": 4,
+        "minItems": 4,
+        "type": "array"
+      }
+    },
+    "edit_curve": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/CurveReq"
+      },
+      "res": {
+        "$ref": "#/definitions/CurveEdit"
+      }
+    },
+    "edit_explain_plan": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/ExplainPlanReq"
+      },
+      "res": {
+        "$ref": "#/definitions/ExplainPlan"
+      }
+    },
     "edit_origin_label": {
       "kind": "quick",
       "req": {
@@ -130,10 +163,44 @@
         "$ref": "#/definitions/Panel"
       }
     },
+    "edit_panel_change": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/PanelChangeReq"
+      },
+      "res": {
+        "$ref": "#/definitions/PanelState"
+      }
+    },
+    "edit_panel_state": {
+      "kind": "quick",
+      "req": null,
+      "res": {
+        "$ref": "#/definitions/PanelState"
+      }
+    },
+    "edit_panel_used": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/PanelUsedReq"
+      },
+      "res": {
+        "type": "null"
+      }
+    },
     "edit_reset_group": {
       "kind": "quick",
       "req": {
         "$ref": "#/definitions/ResetGroupReq"
+      },
+      "res": {
+        "$ref": "#/definitions/EditDoc"
+      }
+    },
+    "edit_rotate": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/RotateReq"
       },
       "res": {
         "$ref": "#/definitions/EditDoc"
@@ -174,6 +241,15 @@
       "res": {
         "format": "int64",
         "type": "integer"
+      }
+    },
+    "library_apply_preset": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/ApplyPresetReq"
+      },
+      "res": {
+        "$ref": "#/definitions/PhotoState"
       }
     },
     "library_commit": {
@@ -220,6 +296,18 @@
         "type": "array"
       }
     },
+    "library_grid_query": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/GridQueryReq"
+      },
+      "res": {
+        "items": {
+          "$ref": "#/definitions/Item"
+        },
+        "type": "array"
+      }
+    },
     "library_hash_pending": {
       "kind": "job",
       "req": {
@@ -257,6 +345,18 @@
       },
       "res": {
         "$ref": "#/definitions/JobId"
+      }
+    },
+    "library_notes_summary": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/LibraryNotesSummaryReq"
+      },
+      "res": {
+        "additionalProperties": {
+          "$ref": "#/definitions/Severity"
+        },
+        "type": "object"
       }
     },
     "library_preset_usage": {
@@ -453,6 +553,24 @@
         "type": "null"
       }
     },
+    "photo_check": {
+      "kind": "job",
+      "req": {
+        "$ref": "#/definitions/PhotoCheckReq"
+      },
+      "res": {
+        "$ref": "#/definitions/JobId"
+      }
+    },
+    "photo_notes": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/PhotoNotesReq"
+      },
+      "res": {
+        "$ref": "#/definitions/PhotoNotes"
+      }
+    },
     "preset_delete": {
       "kind": "quick",
       "req": {
@@ -499,6 +617,15 @@
         "type": "array"
       }
     },
+    "preset_shelf_query": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/ShelfQueryReq"
+      },
+      "res": {
+        "$ref": "#/definitions/PresetShelves"
+      }
+    },
     "preset_update": {
       "kind": "quick",
       "req": {
@@ -528,6 +655,15 @@
       "kind": "raw",
       "req": {
         "$ref": "#/definitions/PreviewExplainReq"
+      },
+      "res": {
+        "$ref": "#/definitions/FrameRef"
+      }
+    },
+    "preview_explain_pair": {
+      "kind": "raw",
+      "req": {
+        "$ref": "#/definitions/PreviewExplainPairReq"
       },
       "res": {
         "$ref": "#/definitions/FrameRef"
@@ -744,6 +880,22 @@
       "required": [
         "preset_id",
         "targets"
+      ],
+      "type": "object"
+    },
+    "ApplyPresetReq": {
+      "additionalProperties": false,
+      "properties": {
+        "hash": {
+          "type": "string"
+        },
+        "preset_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "hash",
+        "preset_id"
       ],
       "type": "object"
     },
@@ -1424,6 +1576,23 @@
       ],
       "type": "object"
     },
+    "ChoiceOption": {
+      "description": "One value of a choice control and its visible name.",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "value": {
+          "description": "The value written to the document (serde name).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "value"
+      ],
+      "type": "object"
+    },
     "CommitReq": {
       "additionalProperties": false,
       "properties": {
@@ -1451,7 +1620,7 @@
       "type": "object"
     },
     "ControlKind": {
-      "description": "What a control is. Composites carry no data; their editors are later slices except the tone curve.",
+      "description": "What a control is. HSL and split toning carry their child sliders; the other composites carry no data.",
       "oneOf": [
         {
           "description": "`(lo, hi)` is the validator's range for the id; a `null` default means the field is absent.",
@@ -1521,7 +1690,7 @@
             },
             "options": {
               "items": {
-                "type": "string"
+                "$ref": "#/definitions/ChoiceOption"
               },
               "type": "array"
             }
@@ -1548,21 +1717,36 @@
           "type": "object"
         },
         {
+          "description": "Tabs `h` (Hue), `s` (Saturation), `l` (Luminance): the `HslTab` serde names; one slider per `look::HUES`.",
           "properties": {
             "kind": {
               "enum": [
                 "hsl"
               ],
               "type": "string"
+            },
+            "tabs": {
+              "items": {
+                "$ref": "#/definitions/PanelSection"
+              },
+              "type": "array"
             }
           },
           "required": [
-            "kind"
+            "kind",
+            "tabs"
           ],
           "type": "object"
         },
         {
+          "description": "The five split-toning sliders in panel order.",
           "properties": {
+            "controls": {
+              "items": {
+                "$ref": "#/definitions/PanelControl"
+              },
+              "type": "array"
+            },
             "kind": {
               "enum": [
                 "split_tone"
@@ -1571,6 +1755,7 @@
             }
           },
           "required": [
+            "controls",
             "kind"
           ],
           "type": "object"
@@ -1751,6 +1936,49 @@
       ],
       "type": "object"
     },
+    "CropHandle": {
+      "description": "Which part of the crop frame a nudge moves.",
+      "enum": [
+        "move",
+        "left",
+        "right",
+        "top",
+        "bottom"
+      ],
+      "type": "string"
+    },
+    "CropNudgeReq": {
+      "additionalProperties": false,
+      "properties": {
+        "dx": {
+          "format": "double",
+          "type": "number"
+        },
+        "dy": {
+          "format": "double",
+          "type": "number"
+        },
+        "handle": {
+          "$ref": "#/definitions/CropHandle"
+        },
+        "rect": {
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        }
+      },
+      "required": [
+        "dx",
+        "dy",
+        "handle",
+        "rect"
+      ],
+      "type": "object"
+    },
     "CullPhoto": {
       "description": "`cull::PhotoSuggestion`; `suggestion` is v1's `Suggestion` as JSON.",
       "properties": {
@@ -1889,6 +2117,210 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "CurveChannel": {
+      "enum": [
+        "luma",
+        "r",
+        "g",
+        "b"
+      ],
+      "type": "string"
+    },
+    "CurveEdit": {
+      "properties": {
+        "can_add": {
+          "description": "The channel has fewer than `MAX_POINTS` points (enables \"Add point\").",
+          "type": "boolean"
+        },
+        "doc": {
+          "$ref": "#/definitions/EditDoc",
+          "description": "The input document with the channel changed; an identity channel is absent. Not canonicalised."
+        },
+        "index": {
+          "description": "The moved or inserted point; None for read, remove, reset, or a refused insert or add.",
+          "format": "uint",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "points": {
+          "description": "The channel's points after the op (the identity when absent).",
+          "items": {
+            "items": {
+              "format": "double",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "samples": {
+          "description": "`SAMPLES` values at x = i/127, through the renderer's own table and lookup.",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "can_add",
+        "doc",
+        "points",
+        "samples"
+      ],
+      "type": "object"
+    },
+    "CurveOp": {
+      "oneOf": [
+        {
+          "description": "No change.",
+          "properties": {
+            "kind": {
+              "enum": [
+                "read"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Point `index` toward (x, y), absolute 0..1.",
+          "properties": {
+            "index": {
+              "format": "uint",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "kind": {
+              "enum": [
+                "move"
+              ],
+              "type": "string"
+            },
+            "x": {
+              "format": "double",
+              "type": "number"
+            },
+            "y": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "index",
+            "kind",
+            "x",
+            "y"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A new point; refused (index None) when the channel is full or the point too close to another.",
+          "properties": {
+            "kind": {
+              "enum": [
+                "insert"
+              ],
+              "type": "string"
+            },
+            "x": {
+              "format": "double",
+              "type": "number"
+            },
+            "y": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "kind",
+            "x",
+            "y"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "On the chord at the middle of the widest x gap (the first wins ties).",
+          "properties": {
+            "kind": {
+              "enum": [
+                "add"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Interior points only; an end point is a no-op.",
+          "properties": {
+            "index": {
+              "format": "uint",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "kind": {
+              "enum": [
+                "remove"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "index",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The channel absent.",
+          "properties": {
+            "kind": {
+              "enum": [
+                "reset"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "CurveReq": {
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "$ref": "#/definitions/CurveChannel"
+        },
+        "doc_json": {
+          "type": "string"
+        },
+        "op": {
+          "$ref": "#/definitions/CurveOp"
+        }
+      },
+      "required": [
+        "channel",
+        "doc_json",
+        "op"
+      ],
       "type": "object"
     },
     "Detail": {
@@ -2169,6 +2601,73 @@
       "required": [
         "event",
         "payload"
+      ],
+      "type": "object"
+    },
+    "ExplainPlan": {
+      "description": "What the \"?\" of one control shows (S12 §2.1 item 3). The documents are never committed.",
+      "properties": {
+        "captions": {
+          "description": "A number or string push value as text (\"-1.5\", \"3\", \"tungsten\"), else \"Look 1\"/\"Look 2\".",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "docs": {
+          "description": "The current document with the control at each `push` value (companions set first).",
+          "items": {
+            "$ref": "#/definitions/EditDoc"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "help": {
+          "description": "The control's help line, or the open tab's for `basic.hsl`; \"\" when the text has none.",
+          "type": "string"
+        },
+        "no_change": {
+          "description": "`help.no_change` and `help.updating`, so no front end needs the text file.",
+          "type": "string"
+        },
+        "updating": {
+          "type": "string"
+        },
+        "view": {
+          "$ref": "#/definitions/ExplainView"
+        }
+      },
+      "required": [
+        "captions",
+        "docs",
+        "help",
+        "no_change",
+        "updating",
+        "view"
+      ],
+      "type": "object"
+    },
+    "ExplainPlanReq": {
+      "additionalProperties": false,
+      "properties": {
+        "control": {
+          "description": "A S10 §2.2 control id or `strength` (not `auto`).",
+          "type": "string"
+        },
+        "doc_json": {
+          "type": "string"
+        },
+        "tab": {
+          "$ref": "#/definitions/HslTab"
+        }
+      },
+      "required": [
+        "control",
+        "doc_json",
+        "tab"
       ],
       "type": "object"
     },
@@ -2891,6 +3390,74 @@
       },
       "type": "object"
     },
+    "GridOptions": {
+      "description": "How Library shows the photos: the filter chips (S04 item 23), a smart list and the sort.",
+      "properties": {
+        "descending": {
+          "type": "boolean"
+        },
+        "edited": {
+          "type": "boolean"
+        },
+        "exported": {
+          "type": "boolean"
+        },
+        "kept": {
+          "type": "boolean"
+        },
+        "min_rating": {
+          "format": "uint8",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "rejected": {
+          "type": "boolean"
+        },
+        "smart": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Smart"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sort": {
+          "$ref": "#/definitions/Sort"
+        }
+      },
+      "required": [
+        "descending",
+        "edited",
+        "exported",
+        "kept",
+        "min_rating",
+        "rejected",
+        "sort"
+      ],
+      "type": "object"
+    },
+    "GridQueryReq": {
+      "additionalProperties": false,
+      "description": "Library's view of a folder (all folders when `folder` is None): its chips and smart list as a query.",
+      "properties": {
+        "folder": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "options": {
+          "$ref": "#/definitions/GridOptions"
+        }
+      },
+      "required": [
+        "options"
+      ],
+      "type": "object"
+    },
     "Group": {
       "description": "A set of fields that paste and reset move together. Every field of S01 §3.1–3.2 is in exactly one.",
       "enum": [
@@ -3186,6 +3753,15 @@
         }
       },
       "type": "object"
+    },
+    "HslTab": {
+      "description": "The HSL editor's open tab: which of `.h`, `.s`, `.l` the \"?\" pushes. Serde names equal the panel's HSL tab ids.",
+      "enum": [
+        "h",
+        "s",
+        "l"
+      ],
+      "type": "string"
     },
     "ImportReport": {
       "description": "`shoot::ImportReport`.",
@@ -3495,7 +4071,8 @@
         "card_backup",
         "card_free",
         "card_import_trips",
-        "trip_merge"
+        "trip_merge",
+        "photo_check"
       ],
       "type": "string"
     },
@@ -3786,6 +4363,30 @@
             "value"
           ],
           "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "photo_check"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "items": {
+                "$ref": "#/definitions/Note"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -3803,6 +4404,21 @@
       },
       "required": [
         "folders",
+        "hashes"
+      ],
+      "type": "object"
+    },
+    "LibraryNotesSummaryReq": {
+      "additionalProperties": false,
+      "properties": {
+        "hashes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
         "hashes"
       ],
       "type": "object"
@@ -4193,6 +4809,33 @@
       },
       "type": "object"
     },
+    "Note": {
+      "properties": {
+        "control": {
+          "description": "The edit control id that helps, if any.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "Like `notes.dark_photo`.",
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/definitions/Severity"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "severity",
+        "text"
+      ],
+      "type": "object"
+    },
     "Nr": {
       "additionalProperties": false,
       "properties": {
@@ -4397,8 +5040,54 @@
       ],
       "type": "object"
     },
+    "PanelChange": {
+      "oneOf": [
+        {
+          "enum": [
+            "pin",
+            "unpin",
+            "show_everything",
+            "reset_layout"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Undoes the last notice's change.",
+          "enum": [
+            "undo"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "PanelChangeReq": {
+      "additionalProperties": false,
+      "properties": {
+        "change": {
+          "$ref": "#/definitions/PanelChange"
+        },
+        "id": {
+          "description": "The control for `pin` and `unpin`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "change"
+      ],
+      "type": "object"
+    },
     "PanelControl": {
       "properties": {
+        "fields": {
+          "description": "The S01 paths this control owns, in order: Reset makes each absent, and a use of any of them counts as a use of this control. Empty for `auto` (no Reset, no \"?\").",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "front": {
           "description": "Shown before the section's \"More\".",
           "type": "boolean"
@@ -4415,6 +5104,7 @@
         }
       },
       "required": [
+        "fields",
         "front",
         "id",
         "kind",
@@ -4467,7 +5157,7 @@
           "type": "array"
         },
         "id": {
-          "description": "`light`, `colour`, `detail`, `effects`, `geometry` or `optics`.",
+          "description": "`light`, `colour`, `detail`, `effects`, `geometry` or `optics`; for the tabs of the HSL control `h`, `s` or `l`.",
           "type": "string"
         },
         "label": {
@@ -4478,6 +5168,43 @@
         "controls",
         "id",
         "label"
+      ],
+      "type": "object"
+    },
+    "PanelState": {
+      "description": "What the panel shows. `notice` is handed out once; its Undo is `PanelChange::Undo`.",
+      "properties": {
+        "notice": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sections": {
+          "items": {
+            "$ref": "#/definitions/SectionLayout"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "sections"
+      ],
+      "type": "object"
+    },
+    "PanelUsedReq": {
+      "additionalProperties": false,
+      "properties": {
+        "ids": {
+          "description": "Controls changed through the panel in one commit.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "ids"
       ],
       "type": "object"
     },
@@ -4507,6 +5234,18 @@
       ],
       "type": "object"
     },
+    "PhotoCheckReq": {
+      "additionalProperties": false,
+      "properties": {
+        "hash": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "hash"
+      ],
+      "type": "object"
+    },
     "PhotoHashed": {
       "properties": {
         "hash": {
@@ -4519,6 +5258,50 @@
       "required": [
         "hash",
         "path"
+      ],
+      "type": "object"
+    },
+    "PhotoNotes": {
+      "description": "`exposure` always; `focus` is `None` until the photo has been checked.",
+      "properties": {
+        "exposure": {
+          "items": {
+            "$ref": "#/definitions/Note"
+          },
+          "type": "array"
+        },
+        "focus": {
+          "items": {
+            "$ref": "#/definitions/Note"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "exposure"
+      ],
+      "type": "object"
+    },
+    "PhotoNotesReq": {
+      "additionalProperties": false,
+      "properties": {
+        "doc_json": {
+          "type": "string"
+        },
+        "hash": {
+          "type": "string"
+        },
+        "session": {
+          "$ref": "#/definitions/SessionId"
+        }
+      },
+      "required": [
+        "doc_json",
+        "hash",
+        "session"
       ],
       "type": "object"
     },
@@ -4807,6 +5590,35 @@
       ],
       "type": "object"
     },
+    "PresetShelves": {
+      "description": "The Look panel's shelf names, the rows to show and the preset the photo uses.",
+      "properties": {
+        "active": {
+          "description": "The `id` of the entry the photo's preset names, in any version.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "shelves": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "shown": {
+          "items": {
+            "$ref": "#/definitions/PresetEntry"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "shelves",
+        "shown"
+      ],
+      "type": "object"
+    },
     "PresetState": {
       "description": "Whether a preset can be used (S06 §3.5).",
       "oneOf": [
@@ -4856,6 +5668,37 @@
       },
       "required": [
         "session"
+      ],
+      "type": "object"
+    },
+    "PreviewExplainPairReq": {
+      "additionalProperties": false,
+      "properties": {
+        "control": {
+          "description": "A S10 §2.2 control id or `strength` (not `auto`).",
+          "type": "string"
+        },
+        "doc_json": {
+          "type": "string"
+        },
+        "request_id": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "session": {
+          "$ref": "#/definitions/SessionId"
+        },
+        "tab": {
+          "$ref": "#/definitions/HslTab"
+        }
+      },
+      "required": [
+        "control",
+        "doc_json",
+        "request_id",
+        "session",
+        "tab"
       ],
       "type": "object"
     },
@@ -5230,6 +6073,24 @@
       ],
       "type": "object"
     },
+    "RotateReq": {
+      "additionalProperties": false,
+      "properties": {
+        "doc_json": {
+          "type": "string"
+        },
+        "quarter_turns": {
+          "description": "Clockwise quarter turns; -1 left, 1 right.",
+          "format": "int32",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "doc_json",
+        "quarter_turns"
+      ],
+      "type": "object"
+    },
     "RowNote": {
       "description": "A v1 row, or a whole v1 index (`id` empty), that was not migrated or not read as an edit.",
       "properties": {
@@ -5321,6 +6182,32 @@
         "all"
       ],
       "type": "string"
+    },
+    "SectionLayout": {
+      "description": "One section's layout: front ids, then More ids, both in display order.",
+      "properties": {
+        "front": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "more": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "front",
+        "id",
+        "more"
+      ],
+      "type": "object"
     },
     "ServeReady": {
       "description": "The payload of `serve_ready`, always serve's first line (§2.2 item 1, §3.7).",
@@ -5614,6 +6501,13 @@
       ],
       "type": "object"
     },
+    "Severity": {
+      "enum": [
+        "warn",
+        "info"
+      ],
+      "type": "string"
+    },
     "ShareCodeReq": {
       "additionalProperties": false,
       "properties": {
@@ -5688,6 +6582,36 @@
         }
       },
       "type": "object"
+    },
+    "ShelfQueryReq": {
+      "additionalProperties": false,
+      "properties": {
+        "doc_preset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "query": {
+          "type": "string"
+        },
+        "shelf": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "query",
+        "shelf"
+      ],
+      "type": "object"
+    },
+    "Smart": {
+      "description": "A smart list of Library's sidebar (S10 §2.7.2). Its terms win over a chip's.",
+      "enum": [
+        "unedited",
+        "unexported"
+      ],
+      "type": "string"
     },
     "SnapshotReq": {
       "additionalProperties": false,

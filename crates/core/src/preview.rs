@@ -15,7 +15,7 @@
 #[cfg(feature = "gpu")]
 mod gpu;
 
-use crate::edit::{EditDoc, EditError};
+use crate::edit::{self, EditDoc, EditError, HslTab};
 use crate::geometry::{self, Mapper};
 use crate::look::{AutoWb, Params};
 use crate::lut::Lut;
@@ -106,6 +106,21 @@ pub struct DocRequest {
     pub clip_highlights: bool,
     pub clip_shadows: bool,
     pub dragging: bool,
+}
+
+/// Two explain renders differing by at most this in every colour channel (of 255) show `help.no_change` (S12-A16).
+pub const NO_CHANGE_MAX: u8 = 2;
+
+/// The largest |a−b| in any R, G or B byte of two RGBA8 buffers (alpha ignored); None when lengths differ.
+pub fn max_channel_diff(a: &[u8], b: &[u8]) -> Option<u8> {
+    if a.len() != b.len() {
+        return None;
+    }
+    a.chunks_exact(4)
+        .zip(b.chunks_exact(4))
+        .flat_map(|(p, q)| p.iter().zip(q).take(3).map(|(x, y)| x.abs_diff(*y)))
+        .max()
+        .or(Some(0))
 }
 
 /// What an explain render shows (S03 §3.1), both centred at (0.5, 0.5).
@@ -1383,6 +1398,45 @@ impl Engine {
         let (look, params) = resolve_doc(doc)?;
         let sess = self.session(session)?;
         let _slot = sess.enter(FrameKind::Explain, request_id)?;
+        self.explain_frame(&sess, session, request_id, &look, &params, view, t0)
+    }
+
+    /// S12's "?" in one call: `edit::explain_plan`, both documents resolved, the Explain lane entered once (like
+    /// `look_thumbs_doc`), both drawn as `explain_doc` draws them. Returns `[a, b]`, or `[a]` alone when both have
+    /// the same size and `max_channel_diff <= NO_CHANGE_MAX`: one frame means "no visible change".
+    pub fn explain_pair_doc(
+        &self,
+        session: SessionId,
+        request_id: u64,
+        doc: &EditDoc,
+        control: &str,
+        tab: HslTab,
+    ) -> Result<Vec<Frame>, PreviewError> {
+        let t0 = Instant::now();
+        let plan = edit::explain_plan(doc, control, tab)?;
+        let [d0, d1] = &plan.docs;
+        let (look0, params0) = resolve_doc(d0)?;
+        let (look1, params1) = resolve_doc(d1)?;
+        let sess = self.session(session)?;
+        let _slot = sess.enter(FrameKind::Explain, request_id)?;
+        let a = self.explain_frame(&sess, session, request_id, &look0, &params0, plan.view, t0)?;
+        let b = self.explain_frame(&sess, session, request_id, &look1, &params1, plan.view, t0)?;
+        let same = (a.width, a.height) == (b.width, b.height)
+            && max_channel_diff(&a.rgba, &b.rgba).is_some_and(|d| d <= NO_CHANGE_MAX);
+        Ok(if same { vec![a] } else { vec![a, b] })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn explain_frame(
+        &self,
+        sess: &Session,
+        session: SessionId,
+        request_id: u64,
+        look: &Look,
+        params: &Params,
+        view: ExplainView,
+        t0: Instant,
+    ) -> Result<Frame, PreviewError> {
         let target = match view {
             ExplainView::Fit { w, h } => Target::View {
                 view: View {
@@ -1394,7 +1448,7 @@ impl Engine {
             },
             ExplainView::Crop1to1 { w, h } => Target::Crop(w, h),
         };
-        let (img, backend) = self.draw(&sess, &params, Some(&look), target, true)?;
+        let (img, backend) = self.draw(sess, params, Some(look), target, true)?;
         Ok(frame(img, backend).done(request_id, session, FrameKind::Explain, t0))
     }
 
@@ -1783,5 +1837,23 @@ impl Frame {
         self.kind = kind;
         self.ms = t0.elapsed().as_secs_f32() * 1e3;
         self
+    }
+}
+
+#[cfg(test)]
+mod explain_tests {
+    use super::*;
+
+    #[test]
+    fn s12_a16_max_channel_diff() {
+        assert_eq!(
+            max_channel_diff(&[10, 10, 10, 255], &[12, 8, 10, 0]),
+            Some(2)
+        );
+        assert_eq!(
+            max_channel_diff(&[10, 10, 10, 255], &[13, 10, 10, 255]),
+            Some(3)
+        );
+        assert_eq!(max_channel_diff(&[0; 4], &[0; 8]), None);
     }
 }

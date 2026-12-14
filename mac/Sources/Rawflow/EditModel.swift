@@ -13,27 +13,16 @@ import SwiftUI
 @MainActor
 @Observable
 final class EditModel {
-    /// The S14 §2.14 states the window shows instead of the editor.
-    enum Phase: Equatable {
-        case loading(String)
-        case failed(String, retry: Bool)
-        case engine(EngineCard)
-        case ready
-    }
+    unowned let app: AppModel
+
+    init(app: AppModel) { self.app = app }
 
     /// §2.14 "empty": photos exist but none is open.
     static let chooseText = "Choose a photo in the filmstrip, or press G for the grid."
     /// §2.14 "empty" with no photo in the library, until the Library slice (§7 Q6).
     static let noPhotosText = "No photos yet. Add a folder in rawflow's Library view."
 
-    var phase: Phase = .loading("Starting rawflow…")
-    var themeSetting = "system"
-    var palette: ThemePalette?
-    var router: KeyRouter?
     var panel: Panel?
-    var items: [Item] = []
-    var itemsError: String?
-    var thumbs: [ItemKey: NSImage] = [:]
     var current: Item?
     var hash: String?
     var doc: JSON = .object(["v": .int(2)])
@@ -52,15 +41,44 @@ final class EditModel {
     var historyError: String?
     var banner: String?
     var offline = false
-    /// The `--perf` record, nil without the flag (S14 §4).
-    var perf: PerfLog? = CommandLine.arguments.contains("--perf") ? PerfLog() : nil
     var sweeping = false
     /// A slider's value field is being typed in: menu ⌘Z and the rest go to the field (S10-A32).
     var fieldEditing = false
-    /// The panel's label column, measured once when the panel loads (`PanelView.labelWidth`).
-    var labelWidth: CGFloat = 76
+    /// The stored document is from a newer rawflow or cannot be read: the controls stay off until Reset.
+    var stored: Stored = .ok
+    enum Stored { case ok, newer, unreadable }
+    /// A pending photo is being read (hashed) before it can be edited.
+    var reading = false
+    /// The Fine-tune fold under the Look section; kept across photos (Tauri `Edit.tsx`).
+    var fineTune = false
+    /// Why Auto chose this look, when the look is Auto's (`PhotoState.reason`).
+    var autoReason: String?
+    /// The adaptive panel's front and More lists from the core's run (S10 §2.4).
+    var layout: PanelState?
+    /// The panel's notice (promotion, Show everything, Reset layout) until Undo or Close.
+    var panelNotice: String?
+    /// Sections whose "More" is open: kept for the app run, never stored (S10-A21).
+    var moreOpen: Set<String> = []
+    /// The white balance picker is on: a click on the photo picks (S10 §2.5).
+    var picking = false
+    /// The crop frame is on (rail, panel row, key R): the photo shows whole under it and `cropDraft` is the frame.
+    private(set) var cropping = false
+    /// The frame being drawn, as fractions of the whole picture (x, y, w, h).
+    private(set) var cropDraft: [Double] = [0, 0, 1, 1]
+    /// The Level flyout (straighten slider) is open, with its grid over the photo.
+    var levelling = false
+    /// Controls changed since the last commit; counted when the commit changes the photo (S10-A22).
+    private var touched: Set<String> = []
 
-    private var client: ServeClient?
+    private var client: ServeClient? { app.client }
+    private var phase: AppModel.Phase { app.phase }
+    var items: [Item] { app.items }
+    var itemsError: String? { app.itemsError }
+    var thumbs: [ItemKey: NSImage] { app.thumbs }
+    var perf: PerfLog? {
+        get { app.perf }
+        set { app.perf = newValue }
+    }
     private var session: SessionId?
     private var viewport = EditModel.view(width: 1600, height: 1067)
     private var schedule = RenderSchedule(gpu: false)
@@ -71,6 +89,9 @@ final class EditModel {
     /// Counts document changes made here (edits, undo, redo, restore); a re-read that started before one is
     /// dropped, so it never puts back a document older than one already shown.
     private var docVersion = 0
+    /// Bumped by every document change that is not the curve's own (open, history, Auto, a slider); a curve reply
+    /// asked of an older epoch, or of another photo, is dropped.
+    private var epoch = EditEpoch()
     /// After renders sent and not answered yet; a before render waits until none is (`BeforeTracker`).
     private var afterInFlight = 0
     @ObservationIgnored private lazy var ticker = DisplayTicker { [weak self] now, interval in
@@ -84,115 +105,73 @@ final class EditModel {
     /// One reopen per `E_PREVIEW_SESSION` until a frame is drawn again.
     private var reopening = false
     /// A command answered `E_LIBRARY_BUSY`; the next success re-reads the open view (S09 §2.6, S14 §2.12 item 3).
-    private var busySeen = false
+    var busySeen = false
     /// The last `library_commit` failed (for example `E_LIBRARY_BUSY`), so the document here is newer than the
     /// library's; a re-read must not put the older one back. The next commit that succeeds clears it.
     private var uncommitted = false
 
     var emptyText: String { items.isEmpty && itemsError == nil ? Self.noPhotosText : Self.chooseText }
 
-    // MARK: Start-up (S14 §2.9 item 1)
-
-    func start() async {
-        palette = try? ThemePalette.loadFromBundle()
-        router = try? KeyRouter.loadFromBundle()
-        #if DEBUG
-            if palette == nil { palette = try? ThemePalette.load(Data(contentsOf: Self.repo("design/themes.json"))) }
-            if router == nil { router = try? KeyRouter(Data(contentsOf: Self.repo("app/src/keys.json"))) }
-        #endif
-        phase = .loading("Starting rawflow…")
-        let client: ServeClient
-        do {
-            if let old = self.client {
-                self.client = nil
-                client = try await ServeClient.restart(after: old) { try await ServeClient.start() }
-            } else {
-                client = try await ServeClient.start()
-            }
-        } catch ServeError.protocolMismatch {
-            phase = .engine(.mismatch)
-            return
-        } catch {
-            phase = .engine(.stopped(lastStderr: String(describing: error)))
-            return
-        }
-        self.client = client
-        Task { [weak self] in
-            for await event in client.events { self?.handle(event) }
-        }
-        do {
-            if case .string(let theme)? = try await client.settingsGet()["theme"] { themeSetting = theme }
-            phase = .loading("Preparing library…")
-            // Progress arrives as `job_progress`; the call returns at the job's end.
-            try await client.waitJob(try await client.libraryMigrateV1(MigrateReq(dryRun: false)))
-            let panel = try await client.editPanel()
-            self.panel = panel
-            labelWidth = PanelView.labelWidth(panel)
-            schedule = RenderSchedule(gpu: try await client.previewBackend().isGPU)
-            await loadItems()
-            phase = .ready
-        } catch let ServeError.ipc(err) {
-            phase = .failed(err.message, retry: true)  // E_LIBRARY_BUSY and a failed migration both offer Retry
-        } catch {
-            phase = .failed(String(describing: error), retry: true)
+    /// Why the edit controls are off, or nil when they are on (Tauri `session.ts` disabled reasons).
+    var disabled: String? {
+        if current == nil { return Self.chooseText }
+        if reading { return "Reading this photo…" }
+        if hash == nil { return "This photo's file is not available." }
+        switch stored {
+        case .newer: return "This photo's edits are from a newer version, so the controls are off."
+        case .unreadable:
+            return "This photo's edits cannot be read, so the controls are off. Reset starts again from the original."
+        case .ok: return opening ? "Loading this photo…" : nil
         }
     }
 
-    #if DEBUG
-        static func repo(_ path: String) -> URL {
-            URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../\(path)")
+    /// The stored document, its status and Auto's reason from a photo state.
+    private func take(_ state: PhotoState) {
+        switch state.document {
+        case .current: stored = .ok
+        case .newer: stored = .newer
+        case .unreadable: stored = .unreadable
         }
-    #endif
+        let older = doc
+        doc = state.document.doc ?? .object(["v": .int(2)])
+        if doc != older { epoch.bump() }
+        offline = state.offline
+        autoReason = state.lookSource == "auto" ? state.reason : nil
+        requeryPresets()
+    }
 
-    /// Restart and Retry (S14 §2.7 item 4): the old client is stopped first, then a new serve starts and the photo
-    /// reopens. The document is in the library, so the last commit is kept.
-    func restart() async {
+    // MARK: Start-up and stop (S14 §2.9)
+
+    /// The panel and the preview backend, once serve is up.
+    func load(_ client: ServeClient) async throws {
+        let panel = try await client.editPanel()
+        self.panel = panel
+        // The panel works without its layout (the table's own front flags), so a failure here is shown, not fatal.
+        do { show(try await client.editPanelState()) } catch { failed(error) }
+        requeryPresets()
+        schedule = RenderSchedule(gpu: try await client.previewBackend().isGPU)
+    }
+
+    /// Before a restart: the session is gone with the old serve. Returns the photo to open again.
+    func detach() -> Item? {
         session = nil
         activate(nil)
-        let reopen = current
-        await start()
-        if let reopen, phase == .ready { await open(reopen) }
+        return current
     }
 
-    /// Goes through the app delegate, which waits for serve's clean exit (`shutdown`).
-    func quit() {
-        NSApp.terminate(nil)
-    }
-
-    /// Quit (S14 §2.9 item 2): a pending nudge commit goes first, then stdin closes and the app waits up to 12 s
-    /// for serve to exit before SIGTERM. With `--perf`, one JSON summary line goes to stdout (S14 §4).
-    func shutdown() async {
+    /// Before quit: a pending nudge commit goes first.
+    func flush() async {
         ticker.run(false)
         if schedule.flushCommit() { await commit(.edit) }
-        if let perf {
-            let line = perf.summary(serveStartMs: await client?.startMs) + "\n"
-            FileHandle.standardOutput.write(Data(line.utf8))
-        }
-        _ = await client?.shutdown()
-        client = nil
     }
 
-    private func handle(_ event: ClientEvent) {
-        switch event {
-        case .serve(.jobProgress(let p)):
-            if case .loading = phase { phase = .loading("Preparing library… \(p.done) of \(p.total)") }
-        case .serve(.jobDone), .serve(.jobFailed), .serve(.serveReady), .serve(.photoHashed):
-            break  // the waiting call gets a job's end
-        case .serve(.libraryChanged(let c)):
-            if c.folders { Task { await loadItems() } }
-            if let hash, c.hashes.contains(hash) { Task { await rereadPhoto() } }
-        case .serve(.settingsChanged(let changed)):
-            if changed.keys.contains("theme"), let client {
-                Task {
-                    if case .string(let t)? = try? await client.settingsGet()["theme"] { themeSetting = t }
-                }
-            }
-        case .serve(.previewNotice(let notice)):
-            banner = notice.text
-        case .stopped(let last):
-            ticker.run(false)
-            phase = .engine(.stopped(lastStderr: last))
-        }
+    func stopped() {
+        ticker.run(false)
+    }
+
+    /// Another front end, or a batch, changed photos; the open one is read again.
+    func libraryChanged(_ c: LibraryChanged) {
+        if let hash, c.hashes.contains(hash) { Task { await rereadPhoto() } }
     }
 
     /// A core error from a library command: its message on the banner unless it is silent; `E_LIBRARY_BUSY` marks
@@ -212,31 +191,9 @@ final class EditModel {
         Task { await reread() }
     }
 
-    private func loadItems() async {
-        guard let client else { return }
-        do {
-            let folder = try await client.localGet(LocalGetReq(key: "last_folder"))
-            // `Query` has no serde defaults, so every field is sent.
-            let filter = Filter(edited: nil, export: nil, flags: nil, kinds: nil, minRating: 0, offline: nil)
-            items = try await client.libraryQuery(
-                Query(
-                    descending: false, filter: filter, folder: { if case .int(let i) = folder { Int(i) } else { nil } }(),
-                    showPairedJpegs: false, sort: .captureTime))
-            itemsError = nil
-        } catch let ServeError.ipc(err) {
-            itemsError = err.message
-            if err.code == .eLibraryBusy { busySeen = true }
-        } catch {
-            itemsError = String(describing: error)
-        }
-    }
+    private func loadItems() async { await app.loadItems() }
 
-    func thumbnail(_ item: Item) async {
-        guard thumbs[item.key] == nil, let client else { return }
-        if let path = try? await client.libraryThumbnail(ThumbnailReq(key: item.key, kind: .base)), let image = NSImage(contentsOfFile: path) {
-            thumbs[item.key] = image
-        }
-    }
+    func thumbnail(_ item: Item) async { await app.thumbnail(item) }
 
     /// Reads the open view again: on window focus, after a busy command later succeeds, and when another front
     /// end changed this photo (S14 §2.12 item 3). An edit not yet committed keeps its document.
@@ -247,18 +204,16 @@ final class EditModel {
     }
 
     /// The open photo's document, offline state and history.
-    private func rereadPhoto() async {
+    func rereadPhoto() async {
         guard phase == .ready, let client, let hash, !schedule.editing, !uncommitted else { return }
         let version = docVersion
         do {
             let state = try await client.libraryState(HashReq(hash: hash))
             // The user may have started an edit, or undone one, while the state was on its way.
             guard !schedule.editing, !uncommitted, hash == self.hash, version == docVersion else { return }
-            if let d = state.document.doc, d != doc {
-                doc = d
-                invalidate()
-            }
-            offline = state.offline
+            let before = doc
+            take(state)
+            if doc != before { invalidate() }
             await loadHistory()
         } catch {
             failed(error)
@@ -268,10 +223,14 @@ final class EditModel {
     // MARK: Opening a photo
 
     func open(_ item: Item) async {
-        guard let client, let path = item.path else { return }
+        guard let client else { return }
+        resetTools()  // first, so a gesture ends (and its commit goes) while the old photo is still the open one
         if let session { try? await client.previewClose(PreviewCloseReq(session: session)) }
         current = item
         hash = item.key.hash
+        touched = []
+        stored = .ok
+        autoReason = nil
         uncommitted = false
         session = nil
         activate(nil)
@@ -283,11 +242,24 @@ final class EditModel {
         offline = item.offline
         baseThumb = thumbs[item.key]
         defer { opening = false }
+        guard let path = item.path else {
+            banner = "This photo's file is not available."
+            return
+        }
         do {
+            // A pending photo is read first, so its edits have a key (Tauri `ensureHashed`).
+            if hash == nil {
+                reading = true
+                defer { reading = false }
+                if case .ensureHashed(let h)? = try await client.waitJob(
+                    try await client.libraryEnsureHashed(EnsureHashedReq(path: path)))
+                {
+                    guard current?.key == item.key else { return }
+                    hash = h
+                }
+            }
             if let hash {
-                let state = try await client.libraryState(HashReq(hash: hash))
-                doc = state.document.doc ?? .object(["v": .int(2)])
-                offline = state.offline
+                take(try await client.libraryState(HashReq(hash: hash)))
                 await loadHistory()
             }
             let opened = try await client.previewOpen(PreviewOpenReq(path: path, wb: .asShot))
@@ -309,6 +281,13 @@ final class EditModel {
         beforeLanes.activate(session)
         before.reset()
         beforeFrame = nil
+        lookLanes.activate(session)
+        hoverLanes.activate(session)
+        explainLanes.activate(session)
+        thumbPlan = LookThumbs()
+        lookThumbs = [:]
+        hoverFrame = nil
+        hovering = nil
     }
 
     /// `E_PREVIEW_SESSION` (S14 §2.7 item 3): the engine lost the session, so the photo opens again with the
@@ -346,6 +325,7 @@ final class EditModel {
     // MARK: Rendering (S14 §2.6)
 
     private func invalidate() {
+        pumpThumbs()
         schedule.invalidate()
         ticker.run(true)
     }
@@ -375,7 +355,10 @@ final class EditModel {
         guard let client, let session else { return }
         let input = inputAt
         inputAt = nil
-        let (text, view, before) = (doc.text(), viewport, showBefore && !split)
+        // While the crop frame is drawn the whole picture shows under it (Tauri `session.ts` renderMain).
+        let (text, view, before) = (
+            (cropping ? DocPath.set(doc, "geometry.crop", nil) : doc).text(), viewport, showBefore && !split
+        )
         afterInFlight += 1
         Task {
             defer { afterInFlight -= 1 }
@@ -506,9 +489,12 @@ final class EditModel {
     }
 
     private func put(_ control: PanelControl, _ value: JSON?) {
+        touched.insert(control.id)
         doc = DocPath.set(doc, control.id, value)
         docVersion += 1
+        epoch.bump()
         stampInput()
+        pumpThumbs()
     }
 
     /// A slider gesture starts or ends (S14 §2.6 items 2 and 5).
@@ -554,18 +540,397 @@ final class EditModel {
         return (min(hi, max(lo, stepped)) * 1e6).rounded() / 1e6
     }
 
-    /// Backspace or double-click: the panel default, or the field removed when the default is null; commits at once.
+    /// Backspace, double-click or the context menu: every path the control owns (`fields`) is removed; commits at once.
     func reset(_ control: PanelControl) {
-        let value: JSON? =
-            switch control.kind {
-            case .slider(let d, _, _, _): d.map(JSON.number)
-            case .switch(let d): .bool(d)
-            case .choice(let d, _): .string(d)
-            case .curve, .hsl, .splitTone, .crop, .rotate, .wbPicker, .auto: nil
-            }
-        put(control, value)
+        touched.insert(control.id)
+        for path in control.fields { doc = DocPath.set(doc, path, nil) }
+        docVersion += 1
+        epoch.bump()
+        stampInput()
+        pumpThumbs()
         schedule.set(at: now())
         ticker.run(true)
+    }
+
+    /// A whole-document change made here (rotate, flip, white balance pick): one commit with origin edit.
+    private func replaced(_ next: JSON) {
+        doc = next
+        docVersion += 1
+        epoch.bump()
+        stampInput()
+        pumpThumbs()
+        schedule.set(at: now())
+        ticker.run(true)
+    }
+
+    private var rotates = RotateQueue()
+    /// A press of the panel row's Rotate is among the turns not applied yet.
+    private var rotateCounted = false
+
+    /// Turns the photo by `quarterTurns` × 90° (the core does the arithmetic); the pending edit commits first.
+    /// `count` is the panel row's use of Rotate (the rail and the keys are not counted). One request is in flight:
+    /// presses meanwhile add up and go as one, and a reply is applied only to the document it was asked of.
+    func rotate(_ quarterTurns: Int, count: Bool = false) {
+        guard disabled == nil else { return }
+        if count { rotateCounted = true }
+        rotates.add(quarterTurns)
+        sendRotate()
+    }
+
+    private func sendRotate() {
+        guard let client, let hash, let (turns, token) = rotates.next() else { return }
+        Task {
+            if schedule.flushCommit() { await commit(.edit) }
+            let (text, version) = (doc.text(), docVersion)
+            var next: JSON?
+            do {
+                next = try JSON(encoding: try await client.editRotate(RotateReq(docJson: text, quarterTurns: turns)))
+            } catch {
+                failed(error)
+            }
+            guard rotates.done(token), hash == self.hash else { return }
+            if let next {
+                if version == docVersion {
+                    if rotateCounted { touched.insert("geometry.rotate") }
+                    rotateCounted = false
+                    replaced(next)
+                } else {
+                    rotates.add(turns)  // something else changed the document: turn the current one
+                }
+            }
+            sendRotate()
+        }
+    }
+
+    /// Whether a flip (`geometry.flip_h` or `geometry.flip_v`) is on.
+    func flipped(_ path: String) -> Bool { DocPath.get(doc, path) == .bool(true) }
+
+    /// Flips the photo on one axis: the path is set, or removed when turning off; not counted as a use.
+    func flip(_ path: String) {
+        guard disabled == nil else { return }
+        replaced(DocPath.set(doc, path, flipped(path) ? nil : .bool(true)))
+    }
+
+    /// The white balance picker on or off (the panel button, the rail, key W; Esc cancels).
+    func togglePicking() {
+        if picking {
+            picking = false
+        } else if disabled == nil {
+            picking = true
+            if cropping { cancelCrop() }
+        }
+    }
+
+    // MARK: Crop (Tauri `Crop.tsx`): the frame's arithmetic is the core's `edit_crop_nudge`.
+
+    /// The crop tool on or off (rail, panel row, key R); turning it on turns the picker off. Off is Cancel.
+    func toggleCropping() {
+        if cropping { return cancelCrop() }
+        guard disabled == nil else { return }
+        picking = false
+        cropDraft = DocPath.get(doc, "geometry.crop").flatMap(Self.rect) ?? [0, 0, 1, 1]
+        crop.reset()
+        cropping = true
+        invalidate()
+    }
+
+    private static func rect(_ json: JSON) -> [Double]? {
+        guard case .array(let a) = json else { return nil }
+        let r = a.compactMap(\.number)
+        return r.count == 4 ? r : nil
+    }
+
+    /// Esc or "Cancel crop": the draft is dropped and the photo shows as stored again.
+    func cancelCrop() {
+        guard cropping else { return }
+        cropping = false
+        crop.reset()
+        invalidate()
+    }
+
+    /// Enter or "Confirm crop": one commit with origin edit. A nudge still on its way settles first, so the rect
+    /// written is the one the frame shows after it.
+    func confirmCrop() {
+        guard cropping, crop.confirm() else { return }
+        finishCrop()
+    }
+
+    private func finishCrop() {
+        cropping = false
+        crop.reset()
+        // A frame over the whole picture is no crop: the key goes, as the core would prune it.
+        let full = cropDraft == [0, 0, 1, 1]
+        replaced(DocPath.set(doc, "geometry.crop", full ? nil : .array(cropDraft.map(JSON.number))))
+    }
+
+    private var crop = NudgeQueue<CropHandle>()
+
+    /// Moves `handle` by (dx, dy), fractions of the picture. At most one request is in flight, and only the newest
+    /// ask waits: keys on one handle add up, a drag's latest cumulative delta replaces the one before.
+    func cropNudge(_ handle: CropHandle, dx: Double, dy: Double, from start: [Double]? = nil) {
+        guard cropping else { return }
+        crop.add(handle, dx: dx, dy: dy, from: start)
+        sendCrop()
+    }
+
+    private func sendCrop() {
+        guard cropping, let client, let (ask, token) = crop.next() else { return }
+        let rect = ask.from ?? cropDraft
+        Task {
+            var next: [Double] = []
+            do {
+                next = try await client.editCropNudge(
+                    CropNudgeReq(dx: ask.dx, dy: ask.dy, handle: ask.handle, rect: rect))
+            } catch {
+                failed(error)
+            }
+            guard crop.done(token) else { return }  // the frame ended or the photo changed meanwhile
+            if cropping, next.count == 4 { cropDraft = next }
+            sendCrop()
+            if crop.takeConfirm() { finishCrop() }
+        }
+    }
+
+    // MARK: Tone curve (Tauri `Composites.tsx` Curve): every point rule is the core's `edit_curve`.
+
+    var curveChannel: CurveChannel = .luma
+    /// The open channel's points (x, y in 0...1) and drawn line, as the core last answered.
+    private(set) var curvePoints: [[Double]] = [[0, 0], [1, 1]]
+    private(set) var curveSamples: [Double] = []
+    private(set) var curveCanAdd = true
+    /// The point the readout shows: the one pressed, dragged or focused.
+    var curveActive: Int?
+    var curveDragging: Bool { curveDrag != nil }
+
+    private struct CurveDrag {
+        /// The document the gesture started from: every move is asked of it, so the same pointer gives the same point.
+        var base: JSON
+        var index: Int?
+        var channel: CurveChannel
+        /// Keys, not a pointer: no schedule gesture, the commit comes 600 ms after the last key.
+        var keys = false
+        var released = false
+    }
+    private var curveDrag: CurveDrag?
+    /// The newest place asked for and not sent yet; one `move` is in flight at most.
+    private var curveWant: CGPoint?
+    /// Where the keys have taken the point, while their replies are on the way.
+    private var curveTarget: CGPoint?
+    private var curveBusy = false
+    /// A read was asked for while a request was in flight; it goes when that one is done.
+    private var curveReadWanted = false
+
+    /// A request is done: the next move goes, then a read that had to wait.
+    private func curveFree() {
+        curveBusy = false
+        curvePump()
+        if curveReadWanted, curveDrag == nil, !curveBusy {
+            curveReadWanted = false
+            curveRead()
+        }
+    }
+
+    /// The pointer or key gesture on the curve ends without a reply (stale reply, another photo): the schedule's
+    /// gesture is released, and nothing waits to be sent.
+    private func endCurve() {
+        if let drag = curveDrag, !drag.keys { gesture(false) }
+        curveDrag = nil
+        curveWant = nil
+        curveTarget = nil
+    }
+
+    /// Ends every tool of the photo being left: crop, Level, the picker, the curve gesture and Rotate presses.
+    /// Replies still on their way find the epoch changed or their queue reset, and are dropped.
+    private func resetTools() {
+        endCurve()
+        curveActive = nil
+        crop.reset()
+        rotates.reset()
+        rotateCounted = false
+        picking = false
+        cropping = false
+        levelling = false
+        explainClose()
+        epoch.bump()
+    }
+
+    /// Asks the core for the open channel's points and line (on show, channel change, a document change from outside).
+    func curveRead() {
+        guard let client, curveDrag == nil else { return }
+        guard !curveBusy else {
+            curveReadWanted = true
+            return
+        }
+        let (text, channel, version, stamp) = (doc.text(), curveChannel, docVersion, epoch.stamp(hash: hash))
+        Task {
+            do {
+                let r = try await client.editCurve(CurveReq(channel: channel, docJson: text, op: .read))
+                guard version == docVersion, epoch.accepts(stamp, hash: hash), channel == curveChannel,
+                    curveDrag == nil, !curveBusy
+                else { return }
+                curveShow(r)
+            } catch {
+                failed(error)
+            }
+        }
+    }
+
+    private func curveShow(_ r: CurveEdit) {
+        curvePoints = r.points
+        curveSamples = r.samples
+        curveCanAdd = r.canAdd
+    }
+
+    func setCurveChannel(_ channel: CurveChannel) {
+        guard curveDrag == nil else { return }
+        curveChannel = channel
+        curveActive = nil
+        curveRead()
+    }
+
+    /// The reply's document becomes the photo's: drag and keys schedule like a slider, `now` commits at once.
+    private func curveApply(_ r: CurveEdit, now commitNow: Bool) {
+        curveShow(r)
+        guard let next = try? JSON(encoding: r.doc), next != doc else { return }
+        doc = next
+        touched.insert("curve")
+        docVersion += 1
+        stampInput()
+        pumpThumbs()
+        if commitNow { schedule.set(at: now()) } else { schedule.change(at: now()) }
+        ticker.run(true)
+    }
+
+    /// A press on the graph: on a point (`hit`) it is dragged; on empty graph the core inserts one at `u` first.
+    func curveBegin(hit: Int?, at u: CGPoint) {
+        guard let client, let hash, disabled == nil, curveDrag == nil, !curveBusy else { return }
+        curveDrag = CurveDrag(base: doc, index: hit, channel: curveChannel)
+        curveActive = hit
+        gesture(true)
+        guard hit == nil else { return }
+        let (text, channel, stamp) = (doc.text(), curveChannel, epoch.stamp(hash: hash))
+        curveBusy = true
+        Task {
+            do {
+                let r = try await client.editCurve(CurveReq(channel: channel, docJson: text, op: .insert(x: u.x, y: u.y)))
+                if epoch.accepts(stamp, hash: self.hash), let i = r.index {
+                    curveApply(r, now: false)
+                    curveDrag?.index = i
+                    curveDrag?.base = doc
+                    curveActive = i
+                } else {
+                    curveDrag?.released = true  // refused: nothing to drag
+                    curveDrag?.index = nil
+                    curveWant = nil
+                }
+            } catch {
+                curveDrag?.released = true
+                curveWant = nil
+                failed(error)
+            }
+            curveFree()
+        }
+    }
+
+    /// The pointer moved while pressed.
+    func curveMove(to u: CGPoint) {
+        guard curveDrag != nil else { return }
+        curveWant = u
+        curvePump()
+    }
+
+    /// The pointer was released.
+    func curveEnd() {
+        curveDrag?.released = true
+        curvePump()
+    }
+
+    /// An arrow key on a focused point: 1/255 (10/255 with ⇧) through `move`; commits 600 ms after the last key.
+    func curveKey(_ i: Int, dx: Double, dy: Double) {
+        guard disabled == nil, curvePoints.indices.contains(i), curveDrag == nil || curveDrag?.keys == true else {
+            return
+        }
+        if curveDrag == nil { curveDrag = CurveDrag(base: doc, index: i, channel: curveChannel, keys: true) }
+        // Keys sent but not answered add up from where they were taking the point; once answered, the point is
+        // wherever the core put it (it may have stopped short), so a key starts from there.
+        let from = curveTarget ?? CGPoint(x: curvePoints[i][0], y: curvePoints[i][1])
+        curveTarget = CGPoint(x: min(1, max(0, from.x + dx)), y: min(1, max(0, from.y + dy)))
+        curveWant = curveTarget
+        curveActive = i
+        curvePump()
+    }
+
+    private func curvePump() {
+        guard !curveBusy, let client, let drag = curveDrag else { return }
+        guard let i = drag.index, let want = curveWant else {
+            if drag.released || drag.keys {
+                curveDrag = nil
+                curveTarget = nil
+                if !drag.keys { gesture(false) }
+            }
+            return
+        }
+        curveWant = nil
+        curveBusy = true
+        let (text, stamp) = (drag.base.text(), epoch.stamp(hash: hash))
+        Task {
+            do {
+                let r = try await client.editCurve(
+                    CurveReq(channel: drag.channel, docJson: text, op: .move(index: i, x: want.x, y: want.y)))
+                if curveDrag != nil, drag.channel == curveChannel {
+                    if epoch.accepts(stamp, hash: hash) {
+                        curveApply(r, now: false)
+                        if curveWant == nil { curveTarget = nil }  // the next key starts from the answered point
+                    } else {
+                        endCurve()  // the document under the gesture changed
+                    }
+                }
+            } catch {
+                failed(error)
+            }
+            curveFree()
+        }
+    }
+
+    /// A double press or Delete on an interior point; the core refuses an end point. One commit at once.
+    func curveRemove(_ i: Int) {
+        curveOp(.remove(index: i))
+    }
+
+    /// "Add point" and "Reset" (and remove): the op on the current document, committed at once.
+    func curveOp(_ op: CurveOp) {
+        guard let client, let hash, disabled == nil, curveDrag == nil, !curveBusy else { return }
+        let (text, channel, stamp) = (doc.text(), curveChannel, epoch.stamp(hash: hash))
+        curveBusy = true
+        Task {
+            do {
+                let r = try await client.editCurve(CurveReq(channel: channel, docJson: text, op: op))
+                if epoch.accepts(stamp, hash: self.hash), channel == curveChannel {
+                    curveApply(r, now: true)
+                    curveActive = r.index
+                }
+            } catch {
+                failed(error)
+            }
+            curveFree()
+        }
+    }
+
+    /// A click (or Enter) on the photo while picking: the core finds the neutral, `basic.wb_pick` takes it.
+    func pickWhite(_ u: Double, _ v: Double) {
+        picking = false
+        guard let client, let session, disabled == nil else { return }
+        let (text, version) = (doc.text(), docVersion)
+        Task {
+            do {
+                let xy = try await client.previewPickWhite(PickWhiteReq(docJson: text, session: session, u: u, v: v))
+                guard self.session == session else { return }
+                guard version == docVersion else { return pickWhite(u, v) }  // the document changed: pick on the new one
+                replaced(DocPath.set(doc, "basic.wb_pick", .array(xy.map(JSON.number))))
+            } catch {
+                failed(error)
+            }
+        }
     }
 
     func setToggle(_ control: PanelControl, _ on: Bool) {
@@ -582,17 +947,46 @@ final class EditModel {
 
     private func commit(_ origin: Origin) async {
         defer { schedule.commitDone() }
-        guard let client, let hash else { return }
+        // A newer or unreadable stored edit is never written over; Reset is the way out.
+        guard let client, let hash, stored == .ok else { return }
+        let used = touched
+        touched = []
         do {
             if try await client.libraryCommit(CommitReq(docJson: doc.text(), hash: hash, origin: origin, reason: nil)) {
                 announce("Edit saved")
+                if origin == .edit, !used.isEmpty {
+                    do { try await client.editPanelUsed(PanelUsedReq(ids: used.sorted())) } catch { failed(error) }
+                }
                 await loadHistory()
             }
             uncommitted = false
             succeeded()
         } catch {
+            touched.formUnion(used)
             uncommitted = true
             failed(error)
+        }
+    }
+
+    // MARK: Adaptive panel (S10 §2.4): the rules are the core's; this only sends the change and shows the result.
+
+    private func show(_ state: PanelState) {
+        layout = state
+        if let notice = state.notice { panelNotice = notice }
+    }
+
+    /// Whether a control shows before its section's "More".
+    func isFront(_ id: String) -> Bool { layout?.sections.contains { $0.front.contains(id) } ?? false }
+
+    /// Pin, Unpin, Show everything, Reset layout, or Undo of the notice.
+    func panelChange(_ change: PanelChange, _ id: String? = nil) {
+        guard let client else { return }
+        Task {
+            do {
+                let state = try await client.editPanelChange(PanelChangeReq(change: change, id: id))
+                if change == .undo { panelNotice = nil }
+                show(state)
+            } catch { failed(error) }
         }
     }
 
@@ -608,13 +1002,41 @@ final class EditModel {
         Task {
             do {
                 if try await step(client, hash) {
-                    doc = try await client.libraryState(HashReq(hash: hash)).document.doc ?? doc
+                    take(try await client.libraryState(HashReq(hash: hash)))
                     docVersion += 1
+                    epoch.bump()
                     uncommitted = false
                     announce(said)
                     invalidate()
                     await loadHistory()
                 }
+                succeeded()
+            } catch {
+                failed(error)
+            }
+        }
+    }
+
+    /// Auto picks a look for this photo and says why (key A, the Auto card); one commit with origin auto.
+    func auto() {
+        guard let client, let hash, disabled == nil else { return }
+        Task {
+            if schedule.flushCommit() { await commit(.edit) }
+            do {
+                let a = try await client.workflowAuto(HashReq(hash: hash))
+                let next = try JSON(encoding: a.doc)
+                _ = try await client.libraryCommit(
+                    CommitReq(docJson: next.text(), hash: hash, origin: .auto, reason: a.reason))
+                guard hash == self.hash else { return }
+                doc = next
+                docVersion += 1
+                epoch.bump()
+                uncommitted = false
+                autoReason = a.reason
+                app.notice = AppModel.Notice(text: a.reason, alert: false)
+                announce(a.reason)
+                invalidate()
+                await loadHistory()
                 succeeded()
             } catch {
                 failed(error)
@@ -673,6 +1095,7 @@ final class EditModel {
             case .slider(_, let hi, let lo, let step) = control.kind
         else { return }
         sweeping = true
+        let touchedBefore = touched  // the sweep is not the user's use of Exposure
         let activity = ProcessInfo.processInfo.beginActivity(
             options: [.userInitiated, .latencyCritical], reason: "rawflow --perf sweep")
         defer {
@@ -689,8 +1112,255 @@ final class EditModel {
             try? await clock.sleep(until: start + .microseconds(8333 * (i + 1)))
         }
         put(control, before)
+        touched = touchedBefore
         schedule.change(at: now())
         gesture(false)
+    }
+
+    // MARK: Look panel (Tauri `LookPanel.tsx`): the shelves, search and which presets are shown are the core's.
+
+    var shelves: PresetShelves?
+    var shelf = "All"
+    var query = ""
+    /// Preset id → its card drawn on this photo; a card keeps its old image until the new one comes.
+    var lookThumbs: [String: CGImage] = [:]
+    /// The hovered preset on the whole photo, drawn over the main frame while the pointer is on its card.
+    var hoverFrame: CGImage?
+    /// The "Find a preset" field takes focus (key `go.preset_search`).
+    var searchFocus = false
+    private var thumbPlan = LookThumbs()
+    /// Thumbs and hover keep their own drop rules, apart from the main lane's.
+    private var lookLanes = LaneFilter()
+    private var hoverLanes = LaneFilter()
+    private var hovering: String?
+    private var thumbTimer: Task<Void, Never>?
+
+    /// The shown presets for the current shelf and search; also after a photo state, a favourite or hidden change.
+    func requeryPresets() {
+        guard let client else { return }
+        let req = ShelfQueryReq(docPreset: DocPath.get(doc, "preset")?.string, query: query, shelf: shelf)
+        Task {
+            do {
+                let found = try await client.presetShelfQuery(req)
+                guard req.query == query, req.shelf == shelf else { return }  // a newer query is on its way
+                shelves = found
+                pumpThumbs()
+            } catch {
+                failed(error)
+            }
+        }
+    }
+
+    /// Asks for the next batch of card thumbs when `LookThumbs` allows; while it settles, looks again afterwards.
+    private func pumpThumbs() {
+        guard let client, let session, let shown = shelves?.shown else { return }
+        // The core ignores preset and strength in the thumbs document, so they are not part of the key either.
+        let key = DocPath.set(DocPath.set(doc, "preset", nil), "strength", nil).text()
+        let ids = shown.filter { $0.state == .ok }.map(\.id)
+        let batch = thumbPlan.next(key: key, ids: ids, now: now())
+        guard !batch.isEmpty else {
+            let wait = thumbPlan.remaining(at: now())
+            guard wait > 0 else { return }
+            thumbTimer?.cancel()
+            thumbTimer = Task {
+                try? await Task.sleep(for: .seconds(wait + 0.02))
+                if !Task.isCancelled { pumpThumbs() }
+            }
+            return
+        }
+        let text = doc.text()
+        Task {
+            do {
+                let result = try await client.previewLookThumbs { id in
+                    PreviewLookThumbsReq(docJson: text, longEdge: 160, presetIds: batch, requestId: id, session: session)
+                }
+                // One admit for the reply, on its first frame: the frames of a reply share a request id.
+                if self.session == session, let copied = result.frames, let first = copied.frames.first,
+                    lookLanes.admit(session: first.session, kind: first.kind, requestId: first.requestId)
+                {
+                    for (id, f) in zip(batch, copied.frames) {
+                        if let image = Self.image(copied, f) { lookThumbs[id] = image }
+                    }
+                }
+            } catch {
+                failed(error)
+            }
+            guard self.session == session else { return }  // a new session started its own plan
+            thumbPlan.done(batch, key: key)
+            pumpThumbs()
+        }
+    }
+
+    /// The pointer is on a card (or left it): the preset on the whole photo, over the main frame.
+    func hover(_ id: String?) {
+        hovering = id
+        guard let id else {
+            hoverFrame = nil
+            return
+        }
+        guard let client, let session, disabled == nil else { return }
+        let text = doc.text()
+        Task {
+            do {
+                let result = try await client.previewHover { rid in
+                    PreviewHoverReq(docJson: text, presetId: id, requestId: rid, session: session)
+                }
+                guard hovering == id, self.session == session, let copied = result.frames,
+                    let f = copied.frames.first,
+                    hoverLanes.admit(session: f.session, kind: f.kind, requestId: f.requestId),
+                    let image = Self.image(copied, f)
+                else { return }
+                hoverFrame = image
+            } catch {
+                failed(error)
+            }
+        }
+    }
+
+    /// A card was clicked: the preset is applied (one commit in the core), the pending edit going first.
+    func applyPreset(_ entry: PresetEntry) {
+        guard let client, let hash, disabled == nil, entry.state == .ok else { return }
+        hovering = nil
+        hoverFrame = nil
+        Task {
+            if schedule.flushCommit() { await commit(.edit) }
+            do {
+                let state = try await client.libraryApplyPreset(ApplyPresetReq(hash: hash, presetId: entry.id))
+                guard hash == self.hash else { return }
+                take(state)  // also asks the shelves again: the active card moves
+                docVersion += 1
+                uncommitted = false
+                invalidate()
+                await loadHistory()
+                announce("\(entry.name) applied")
+                succeeded()
+            } catch {
+                failed(error)
+            }
+        }
+    }
+
+    // MARK: "?" explain (Tauri `ExplainPopover.tsx`): the help line, the two documents and the "no change" call are the core's.
+
+    struct Explain {
+        let control: PanelControl
+        var plan: ExplainPlan?
+        /// Two panes, or none (no visible change, or not answered yet).
+        var images: [CGImage] = []
+        var same = false
+        var failure: String?
+        /// An ask is waiting, in flight or to be repeated: the captions say "updating".
+        var busy = true
+    }
+    private(set) var explain: Explain?
+    /// The HSL row's open tab; its "?" explains that tab.
+    var hslTab: HslTab = .h
+    var hslTabId: String {
+        get { hslTab.rawValue }
+        set { hslTab = HslTab(rawValue: newValue) ?? .h }
+    }
+    private var explainAsk = ExplainAsk()
+    private var explainLanes = LaneFilter()
+    private var explainTimer: Task<Void, Never>?
+
+    var learningMode: Bool { app.learningMode }
+
+    /// The panel menu's "Learning mode": the setting is written as the Library view writes it.
+    func setLearningMode(_ on: Bool) {
+        Task {
+            if let message = await app.setLearningMode(on) {
+                banner = message
+                announce(message)
+            } else if !on {
+                explainClose()
+            }
+        }
+    }
+
+    private func explainTab(_ control: PanelControl) -> HslTab { control.id == "basic.hsl" ? hslTab : .h }
+
+    /// The popover opens (or the HSL tab changed under it): the plan's text first, then the first ask at once.
+    func explainOpen(_ control: PanelControl) {
+        guard disabled == nil, let client else { return }
+        let token = explainAsk.open(control.id)
+        explain = Explain(control: control)
+        let req = ExplainPlanReq(control: control.id, docJson: doc.text(), tab: explainTab(control))
+        Task {
+            do {
+                let plan = try await client.editExplainPlan(req)
+                guard explainAsk.isCurrent(token) else { return }
+                explain?.plan = plan
+                explainPump()
+            } catch {
+                guard explainAsk.isCurrent(token) else { return }
+                explainAsk.close()
+                explain?.failure = Self.message(error)
+                explain?.busy = false
+            }
+        }
+    }
+
+    /// The popover closes; with `id`, only when it is that control's (a closing popover must not close the next one).
+    func explainClose(_ id: String? = nil) {
+        if let id, explain?.control.id != id { return }
+        explainAsk.close()
+        explainTimer?.cancel()
+        explain = nil
+    }
+
+    /// The document changed while the popover is open: the renders are asked for again after 250 ms of quiet.
+    func explainDocChanged() {
+        explainAsk.changed(at: now())
+        explainPump()
+    }
+
+    private static func message(_ error: any Error) -> String {
+        if case ServeError.ipc(let err) = error { return err.message }
+        return String(describing: error)
+    }
+
+    private func explainPump() {
+        explainTimer?.cancel()
+        guard let explain, explain.plan != nil else { return }
+        if let token = explainAsk.next(at: now()) {
+            explainSend(token, explain.control)
+        } else if let wait = explainAsk.remaining(at: now()) {
+            explainTimer = Task {
+                try? await Task.sleep(for: .seconds(wait + 0.01))
+                if !Task.isCancelled { explainPump() }
+            }
+        }
+        self.explain?.busy = explainAsk.busy
+    }
+
+    private func explainSend(_ token: Int, _ control: PanelControl) {
+        guard let client, let session else { return explainAsk.close() }
+        let (text, tab) = (doc.text(), explainTab(control))
+        Task {
+            do {
+                let result = try await client.previewExplainPair { id in
+                    PreviewExplainPairReq(
+                        control: control.id, docJson: text, requestId: id, session: session, tab: tab)
+                }
+                // One admit for the reply, on its first frame: the frames of a reply share a request id.
+                if explainAsk.done(token), self.session == session, let copied = result.frames,
+                    let first = copied.frames.first,
+                    explainLanes.admit(session: first.session, kind: first.kind, requestId: first.requestId)
+                {
+                    let images = copied.frames.compactMap { Self.image(copied, $0) }
+                    if images.count == copied.frames.count, images.count <= 2 {
+                        explain?.images = images.count == 2 ? images : []
+                        explain?.same = images.count == 1  // one frame: no visible change
+                        explain?.failure = nil
+                    }
+                }
+            } catch ServeError.ipc(let err) where err.code == .ePreviewSuperseded {
+                _ = explainAsk.superseded(token, at: now())  // still updating: asked again after the quiet
+            } catch {
+                if explainAsk.done(token) { explain?.failure = Self.message(error) }
+            }
+            explainPump()
+        }
     }
 
     // MARK: Keys and menus (S14 §2.13 item 5)
@@ -698,6 +1368,8 @@ final class EditModel {
     /// The actions this slice runs; every other `keys.json` row keeps its menu item, disabled.
     static let built: Set<String> = [
         "edit.undo", "edit.redo", "photo.prev", "photo.next", "view.before_hold", "view.split", "edit.reset_all",
+        "edit.auto", "go.preset_search", "photo.rotate_left", "photo.rotate_right", "tool.wb_picker",
+        "tool.crop",
     ]
 
     func perform(_ action: String) {
@@ -709,53 +1381,14 @@ final class EditModel {
         case "view.before_hold": toggleBefore()
         case "view.split": toggleSplit()
         case "edit.reset_all": resetAll()
+        case "edit.auto": auto()
+        case "go.preset_search": searchFocus = true
+        case "photo.rotate_left": rotate(-1)
+        case "photo.rotate_right": rotate(1)
+        case "tool.wb_picker": togglePicking()
+        case "tool.crop": toggleCropping()
         default: break
         }
-    }
-
-    func menu(_ action: String) {
-        guard var router else { return }
-        let route = router.menu(action, focus: fieldEditing ? .textField : .canvas, modalOpen: false, at: .now)
-        self.router = router
-        switch route {
-        case .run: perform(action)
-        case .toField(let edit): NSApp.sendAction(Self.selector(edit), to: nil, from: nil)
-        case .ignore: break
-        }
-    }
-
-    /// The responder action of a text field's standard edit.
-    private static func selector(_ edit: FieldEdit) -> Selector {
-        switch edit {
-        case .undo: Selector(("undo:"))
-        case .redo: Selector(("redo:"))
-        case .selectAll: #selector(NSText.selectAll(_:))
-        case .copy: #selector(NSText.copy(_:))
-        case .paste: #selector(NSText.paste(_:))
-        case .cut: #selector(NSText.cut(_:))
-        }
-    }
-
-    func key(_ press: KeyPress, focus: KeyFocus) -> KeyPress.Result {
-        guard var router else { return .ignored }
-        let name: String =
-            switch press.key {
-            case .leftArrow: "ArrowLeft"
-            case .rightArrow: "ArrowRight"
-            case .upArrow: "ArrowUp"
-            case .downArrow: "ArrowDown"
-            case .return: "Enter"
-            case .delete: "Backspace"
-            default: press.characters.uppercased()
-            }
-        let combo = KeyCombo(
-            key: name, command: press.modifiers.contains(.command), shift: press.modifiers.contains(.shift),
-            option: press.modifiers.contains(.option), control: press.modifiers.contains(.control))
-        let hit = router.route(combo, focus: focus, modalOpen: false, at: .now)
-        self.router = router
-        guard let hit, Self.built.contains(hit.action) else { return .ignored }
-        perform(hit.action)
-        return .handled
     }
 
     private func announce(_ text: String) {
