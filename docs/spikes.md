@@ -994,3 +994,57 @@ DSC02341 1.120 / 1.454 / 1.770 / 2.379, between the two knot spacings. So the pr
   is under 2 px at the extreme corner.
 - **The decisive test:** two ARWs of one evenly lit scene at 16 mm f/4, one with Shading Comp. Off and one on Auto. If
   the Auto frame's corners are brighter in the RAW, the gain is baked in.
+
+## v2 — dehaze candidates on real hazy RAWs (2026-12-14)
+
+**Probe:** `spikes/src/bin/dehaze_probe.rs` (throwaway). It uses rawflow's own formulas on the textbook haze model
+(Koschmieder, as in He et al. 2009): `I = J·t + A·(1 − t)`, and it removes haze with `J = (I − A·(1 − t)) / max(t, floor)`.
+- **Input:** the scene-linear decode, before exposure, box-averaged by 8 (a panel is the whole frame).
+- **A (airlight):** the mean colour of the 0.1% of pixels with the highest min-filtered dark channel.
+- **`d`:** the per-pixel dark channel of `I/A`. `R = min(w, h)/40`.
+- **global:** one `t` per frame, from the 2nd percentile of `d`.
+- **local:** `d` min-filtered (`R/4`), then box-blurred (`R`); `t = 1 − 0.95·s·D`.
+- **guided:** the local `D` refined by a guided filter on luma (`R`, eps 1e-3).
+- **fast guided (the buildable one):** the guided filter's smoothed coefficients `ā, b̄` are computed once on the 1/8
+  map. Each full-resolution pixel then gets `D = ā·luma + b̄` from bilinear samples. This uses no neighbours at full
+  resolution, so it adds no preview margin and no GPU passes.
+
+```bash
+SCORE=1 dehaze_probe <out> samples/*.ARW samples-sep/*.ARW     # rank by haze
+dehaze_probe <out> samples/DSC02368.ARW …                       # whole-frame panels
+CROP=0.72,0.12 TFLOOR=0.3 dehaze_probe <out> samples/DSC02368.ARW   # 1000×700 at 100%, full-res filters
+```
+
+Ranking: of 157 frames, the median `d` runs from 0.82 (DSC01453) down. DSC02368 (the owner's foggy valley) sits at
+0.20, because its foreground is clear.
+
+Whole frame, display-referred (contrast = RMS of luma in the top and bottom thirds; neutral edit, auto EV before
+dehaze):
+
+| photo | variant | contrast top | contrast bottom | luma < 0.02 | mean chroma | mean luma |
+|---|---|---|---|---|---|---|
+| DSC02368 | none | 0.1069 | 0.1192 | 0.00% | 0.0356 | 0.523 |
+| | global 0.5 / 1 | 0.1167 / 0.1284 | 0.1369 / 0.1622 | 0.01 / 0.68% | 0.0409 / 0.0496 | 0.492 / 0.451 |
+| | local 0.5 / 1 | 0.1442 / 0.2070 | 0.1335 / 0.1568 | 0.00 / 1.99% | 0.0450 / 0.0756 | 0.456 / 0.313 |
+| | guided 0.5 / 1 | 0.1441 / 0.2061 | 0.1338 / 0.1579 | 0.00 / 1.93% | 0.0450 / 0.0756 | 0.455 / 0.313 |
+| DSC01453 | none → guided 0.5 / 1 | 0.0329 → 0.0472 / 0.0747 | 0.0254 → 0.0373 / 0.0662 | 0 → 0.10 / 0.30% | 0.0768 → 0.0795 / 0.1018 | 0.454 → 0.425 / 0.294 |
+| DSC02585 | none → guided 0.5 / 1 | 0.0780 → 0.0984 / 0.1222 | 0.0814 → 0.0738 / 0.0478 | 0 → 0 / 0.45% | 0.1395 → 0.1381 / 0.1480 | 0.462 → 0.398 / 0.224 |
+| DSC02828 | none → guided 0.5 / 1 | 0.0982 → 0.1149 / 0.1367 | 0.0813 → 0.0763 / 0.0811 | 0 → 0.15 / 2.17% | 0.3551 → 0.3173 / 0.2486 | 0.454 → 0.400 / 0.287 |
+| DSC02773 (not hazy) | none → guided 0.5 / 1 | 0.2324 → 0.2418 / 0.2515 | 0.2306 → 0.2324 / 0.2330 | 0 → 0.15 / 2.55% | 0.1422 → 0.1691 / 0.2091 | 0.466 → 0.429 / 0.384 |
+
+100% crop of DSC02368, the far valley with tree tops, filters at full resolution (R = 100):
+- **Fast against full-resolution guided:** `D` differs by max 0.060 and mean 0.041. Part of that is the min filter
+  running on box-averaged pixels against full-resolution ones.
+- **Top-band noise** (RMS of luma minus its 3×3 mean, top 120 rows): 0.0024 with none; 0.0040 at strength 0.5;
+  0.0143 at strength 1 with floor 0.1, 0.0162 with floor 0.3.
+- **Crop mean luma:** 0.690 with none, 0.625 at 0.5, 0.41 at 1.
+
+**What it shows (measured, the look is the owner's call):**
+- **Local and guided add the most far-field contrast** (top third ×1.35 at 0.5 on DSC02368). The global veil removal
+  adds less and only where the haze is even.
+- **Local's box blur leaves a dark halo at depth edges** (a black blob on a tree top against fog, at 100%). Guided and
+  fast guided do not.
+- **Dehaze darkens:** mean luma drops 6–14% at 0.5 and 26–52% at 1. Noise in fog and sky grows about 1.7× at 0.5 and
+  6× at 1. The `t` floor (0.1 against 0.3) barely matters in this crop.
+- **Coloured airlight** (DSC02828, A = 0.07, 0.17, 0.40) loses chroma: 0.355 → 0.317 at 0.5.
+- **A clear frame** (DSC02773) gains chroma and a little contrast, and 0.15% of its pixels crush to black at 0.5.
