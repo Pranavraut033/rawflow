@@ -109,7 +109,7 @@ struct ShellView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            Divider().overlay(tokens(.line))
+            Divider().overlay(Rectangle().fill(tokens(.line)))
             footer.frame(height: 22).background(Backdrop(region: .footer, policy: policy, tokens: tokens))
         }
         .overlay(alignment: .bottom) { toast }

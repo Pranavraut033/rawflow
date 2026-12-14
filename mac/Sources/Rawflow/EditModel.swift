@@ -602,6 +602,23 @@ final class EditModel {
         }
     }
 
+    /// A section header's Reset: the core's `edit_reset_group` drops that group's fields (Colour takes white balance
+    /// with it); the pending edit commits first, and a reply for a document that changed meanwhile is dropped.
+    func resetSection(_ id: String) {
+        guard disabled == nil, let client, let hash, let group = Group(rawValue: id) else { return }
+        if cropping { cancelCrop() }
+        Task {
+            if schedule.flushCommit() { await commit(.edit) }
+            let (text, version) = (doc.text(), docVersion)
+            do {
+                let next = try JSON(encoding: try await client.editResetGroup(ResetGroupReq(docJson: text, group: group)))
+                if hash == self.hash, version == docVersion { replaced(next) }
+            } catch {
+                failed(error)
+            }
+        }
+    }
+
     /// Whether a flip (`geometry.flip_h` or `geometry.flip_v`) is on.
     func flipped(_ path: String) -> Bool { DocPath.get(doc, path) == .bool(true) }
 

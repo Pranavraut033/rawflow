@@ -81,6 +81,21 @@ pub fn more_ids(section: &PanelSection, l: &PanelLayout) -> Vec<String> {
         .collect()
 }
 
+/// A section's display lists. "More" is a second fold, so it only appears when it hides two or more
+/// controls behind at least one front control; otherwise the whole section is at the front (owner, 2026-12-14).
+pub fn section_layout(section: &PanelSection, l: &PanelLayout) -> SectionLayout {
+    let mut front = front_ids(section, l);
+    let mut more = more_ids(section, l);
+    if more.len() == 1 || front.is_empty() {
+        front.append(&mut more);
+    }
+    SectionLayout {
+        id: section.id.clone(),
+        front,
+        more,
+    }
+}
+
 pub fn pin(l: &PanelLayout, id: &str) -> PanelLayout {
     let id = [id.to_string()];
     PanelLayout {
@@ -302,11 +317,7 @@ impl PanelRun {
             sections: panel()
                 .sections
                 .iter()
-                .map(|s| SectionLayout {
-                    id: s.id.clone(),
-                    front: front_ids(s, &self.layout),
-                    more: more_ids(s, &self.layout),
-                })
+                .map(|s| section_layout(s, &self.layout))
                 .collect(),
             notice: self.notice.take(),
         }
@@ -451,6 +462,28 @@ mod tests {
         );
         assert!(l.pinned.contains(&"zzz".to_string()));
         assert_eq!(more_ids(&section("light"), &l), s(&["basic.skew", "curve"]));
+    }
+
+    /// S10-A20: no section shows a More of one control, or a More with nothing in front of it.
+    #[test]
+    fn s10_a20_single_more_is_shown() {
+        let l = PanelLayout::default();
+        for sec in &panel().sections {
+            let lay = section_layout(sec, &l);
+            assert_ne!(lay.more.len(), 1, "{}", sec.id);
+            assert!(lay.more.is_empty() || !lay.front.is_empty(), "{}", sec.id);
+            let mut all = lay.front.clone();
+            all.extend(lay.more.clone());
+            assert_eq!(all.len(), sec.controls.len(), "{}", sec.id);
+        }
+        let mut one = section("light");
+        one.controls.retain(|c| c.front || c.id == "curve");
+        let lay = section_layout(&one, &l);
+        assert!(lay.more.is_empty());
+        assert_eq!(lay.front.last().map(String::as_str), Some("curve"));
+        let lay = section_layout(&section("detail"), &l);
+        assert!(lay.more.is_empty());
+        assert_eq!(lay.front.len(), section("detail").controls.len());
     }
 
     /// S10-A23..A26: count >= 3, at most two, highest first then table order; undo hides them.
