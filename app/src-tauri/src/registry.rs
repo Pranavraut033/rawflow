@@ -22,7 +22,7 @@ use rawflow_core::library::{
     PhotoState, Query,
 };
 use rawflow_core::preset::InstallOutcome;
-use rawflow_core::presets::PresetEntry;
+use rawflow_core::presets::{PresetEntry, PresetShelves};
 use rawflow_core::preview::{Backend, Histogram, SessionId};
 use rawflow_core::share::Credit;
 use rawflow_core::trips::{MergePlan, Trip, TripPlan};

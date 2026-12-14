@@ -7,6 +7,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { AddFolderReq } from "./AddFolderReq";
 import type { AppPaths } from "./AppPaths";
 import type { ApplyPresetBatchReq } from "./ApplyPresetBatchReq";
+import type { ApplyPresetReq } from "./ApplyPresetReq";
 import type { AutoBatchReq } from "./AutoBatchReq";
 import type { AutoDoc } from "./AutoDoc";
 import type { Backend } from "./Backend";
@@ -67,6 +68,7 @@ import type { PresetFromEditReq } from "./PresetFromEditReq";
 import type { PresetIdReq } from "./PresetIdReq";
 import type { PresetInstallReq } from "./PresetInstallReq";
 import type { PresetJsonReq } from "./PresetJsonReq";
+import type { PresetShelves } from "./PresetShelves";
 import type { PresetUpdateReq } from "./PresetUpdateReq";
 import type { PreviewCloseReq } from "./PreviewCloseReq";
 import type { PreviewExplainReq } from "./PreviewExplainReq";
@@ -90,6 +92,7 @@ import type { SettingsSetReq } from "./SettingsSetReq";
 import type { ShareCodeReq } from "./ShareCodeReq";
 import type { ShareExportReq } from "./ShareExportReq";
 import type { SharePathReq } from "./SharePathReq";
+import type { ShelfQueryReq } from "./ShelfQueryReq";
 import type { SnapshotReq } from "./SnapshotReq";
 import type { ThumbnailReq } from "./ThumbnailReq";
 import type { Trip } from "./Trip";
@@ -329,6 +332,11 @@ export function presetList(): Promise<Array<PresetEntry>> {
   return invoke<Array<PresetEntry>>("preset_list", { req: null });
 }
 
+/** `preset_shelf_query` (quick) */
+export function presetShelfQuery(req: ShelfQueryReq): Promise<PresetShelves> {
+  return invoke<PresetShelves>("preset_shelf_query", { req });
+}
+
 /** `preset_get` (quick) */
 export function presetGet(req: PresetIdReq): Promise<string> {
   return invoke<string>("preset_get", { req });
@@ -494,6 +502,11 @@ export function libraryGridQuery(req: GridQueryReq): Promise<Array<Item>> {
   return invoke<Array<Item>>("library_grid_query", { req });
 }
 
+/** `library_apply_preset` (quick) */
+export function libraryApplyPreset(req: ApplyPresetReq): Promise<PhotoState> {
+  return invoke<PhotoState>("library_apply_preset", { req });
+}
+
 /** All commands as one object, so tests can swap it (`src/ipc/mock.ts`). */
 export interface Commands {
   libraryAddFolder(req: AddFolderReq): Promise<number>;
@@ -542,6 +555,7 @@ export interface Commands {
   previewPickWhite(req: PickWhiteReq): Promise<[number, number]>;
   autoReasonParts(req: ReasonPartsReq): Promise<Array<[string, Array<string>]>>;
   presetList(): Promise<Array<PresetEntry>>;
+  presetShelfQuery(req: ShelfQueryReq): Promise<PresetShelves>;
   presetGet(req: PresetIdReq): Promise<string>;
   presetFromEdit(req: PresetFromEditReq): Promise<string>;
   presetInstall(req: PresetInstallReq): Promise<InstallOutcome>;
@@ -575,6 +589,7 @@ export interface Commands {
   libraryTripMergePlan(req: TripMergeReq): Promise<MergePlan>;
   libraryTripMergeApply(req: TripMergeReq): Promise<JobId>;
   libraryGridQuery(req: GridQueryReq): Promise<Array<Item>>;
+  libraryApplyPreset(req: ApplyPresetReq): Promise<PhotoState>;
 }
 
 export const commands: Commands = {
@@ -624,6 +639,7 @@ export const commands: Commands = {
   previewPickWhite,
   autoReasonParts,
   presetList,
+  presetShelfQuery,
   presetGet,
   presetFromEdit,
   presetInstall,
@@ -657,6 +673,7 @@ export const commands: Commands = {
   libraryTripMergePlan,
   libraryTripMergeApply,
   libraryGridQuery,
+  libraryApplyPreset,
 };
 
 /** Event payloads by event name (S09 §3.5). */

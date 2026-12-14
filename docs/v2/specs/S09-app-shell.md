@@ -134,6 +134,8 @@ Request fields are the core function's arguments by name, with the owning sheet'
 | S13 | `library_trips`; `library_trip_rename` | `trips::list`; `trips::rename` | —; `from`, `to` | `Vec<Trip>` (`{ name, dir, folder: Option<FolderId> }`); `Trip` | Q (rename sends `library_changed` with `folders`) |
 | S13 | `library_trip_merge_plan`; `library_trip_merge_apply` | `trips::merge_plan`; `trips::merge_apply` | `from`, `into` | `MergePlan`; `MergeReport` | Q; J (not cancellable; progress 0 of 1, 1 of 1) |
 | S10 | `library_grid_query` | `GridOptions::query`, `Library::query` | `folder`, `options` | `Vec<Item>` | Q |
+| S06 | `preset_shelf_query` | `presets::shelf_query` (favourites and hidden from `settings`) | `shelf`, `query`, `doc_preset` | `PresetShelves` | Q |
+| S06 | `library_apply_preset` | `workflow::apply_preset_batch` for one photo, then `Library::state` (sends `library_changed` when it wrote) | `hash`, `preset_id` | `PhotoState` | Q |
 | S12 (Phase 7) | `upscale_models`; `upscale_fetch`; `upscale_run`; `upscale_output_size` | S12 §3 | S12 §3 | S12 §3 | Q; J; J; Q |
 | S12 | `auto_reason_parts` | `auto::reason_parts` | `reason: String` | `Vec<(String, Vec<String>)>` | Q |
 | S09 | `job_cancel` | sets the job's cancel flag | `job: JobId` | `bool` (§3.2) | Q |

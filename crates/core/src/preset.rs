@@ -274,6 +274,46 @@ impl Category {
             Self::Utility => "utility",
         }
     }
+
+    /// The name the shelves and rows show.
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::FilmColour => "Film colour",
+            Self::BlackAndWhite => "Black & white",
+            Self::Portrait => "Portrait",
+            Self::Landscape => "Landscape",
+            Self::Cinematic => "Cinematic",
+            Self::Vintage => "Vintage",
+            Self::TravelStreet => "Travel / street",
+            Self::FoodLifestyle => "Food / lifestyle",
+            Self::Night => "Night",
+            Self::WarmCool => "Warm / cool",
+            Self::Utility => "Utility",
+        }
+    }
+}
+
+/// The display name of a category's kebab id: "" is Utility, an unknown id is shown as it is.
+pub fn category_name(id: &str) -> String {
+    const ALL: [Category; 11] = [
+        Category::FilmColour,
+        Category::BlackAndWhite,
+        Category::Portrait,
+        Category::Landscape,
+        Category::Cinematic,
+        Category::Vintage,
+        Category::TravelStreet,
+        Category::FoodLifestyle,
+        Category::Night,
+        Category::WarmCool,
+        Category::Utility,
+    ];
+    if id.is_empty() {
+        return Category::Utility.display_name().to_string();
+    }
+    ALL.iter()
+        .find(|c| c.id() == id)
+        .map_or_else(|| id.to_string(), |c| c.display_name().to_string())
 }
 
 /// What the render does before the look: the exposure target and the white-balance help (S01 §2.8:

@@ -11,7 +11,7 @@ use rawflow_core::export::{ExportPlan, ExportReport};
 use rawflow_core::library::*;
 use rawflow_core::migrate::MigrationReport;
 use rawflow_core::preset::InstallOutcome;
-use rawflow_core::presets::PresetEntry;
+use rawflow_core::presets::{PresetEntry, PresetShelves};
 use rawflow_core::preview::{Backend, Histogram, SessionId};
 use rawflow_core::share::Credit;
 use rawflow_core::trips::{MergePlan, MergeReport, PlannedTrip, Trip, TripPlan, TripSel};
@@ -104,6 +104,9 @@ fn export_types(dir: &Path) -> Result<(), String> {
     export::<TripRenameReq>(dir)?;
     export::<TripMergeReq>(dir)?;
     export::<GridQueryReq>(dir)?;
+    export::<ShelfQueryReq>(dir)?;
+    export::<ApplyPresetReq>(dir)?;
+    export::<PresetShelves>(dir)?;
     export::<GridOptions>(dir)?;
     export::<Smart>(dir)?;
     export::<TripsImportResult>(dir)?;

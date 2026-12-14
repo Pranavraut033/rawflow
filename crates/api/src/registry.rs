@@ -22,7 +22,7 @@ use rawflow_core::library::{
     PhotoState, Query,
 };
 use rawflow_core::preset::InstallOutcome;
-use rawflow_core::presets::PresetEntry;
+use rawflow_core::presets::{PresetEntry, PresetShelves};
 use rawflow_core::preview::{Backend, Histogram, SessionId};
 use rawflow_core::share::Credit;
 use rawflow_core::trips::{MergePlan, Trip, TripPlan};
@@ -87,6 +87,7 @@ macro_rules! for_each_command {
             preview_pick_white (PickWhiteReq => [f32; 2]) Quick;
             auto_reason_parts (ReasonPartsReq => Vec<(String, Vec<String>)>) Quick;
             preset_list (() => Vec<PresetEntry>) Quick;
+            preset_shelf_query (ShelfQueryReq => PresetShelves) Quick;
             preset_get (PresetIdReq => String) Quick;
             preset_from_edit (PresetFromEditReq => String) Quick;
             preset_install (PresetInstallReq => InstallOutcome) Quick;
@@ -120,6 +121,7 @@ macro_rules! for_each_command {
             library_trip_merge_plan (TripMergeReq => MergePlan) Quick;
             library_trip_merge_apply (TripMergeReq => JobId) Job;
             library_grid_query (GridQueryReq => Vec<Item>) Quick;
+            library_apply_preset (ApplyPresetReq => PhotoState) Quick;
         }
     };
 }

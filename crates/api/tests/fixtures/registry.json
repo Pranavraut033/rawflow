@@ -184,6 +184,10 @@
     "kind": "quick"
   },
   {
+    "name": "preset_shelf_query",
+    "kind": "quick"
+  },
+  {
     "name": "preset_get",
     "kind": "quick"
   },
@@ -313,6 +317,10 @@
   },
   {
     "name": "library_grid_query",
+    "kind": "quick"
+  },
+  {
+    "name": "library_apply_preset",
     "kind": "quick"
   }
 ]

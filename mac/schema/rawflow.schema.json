@@ -201,6 +201,15 @@
         "type": "integer"
       }
     },
+    "library_apply_preset": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/ApplyPresetReq"
+      },
+      "res": {
+        "$ref": "#/definitions/PhotoState"
+      }
+    },
     "library_commit": {
       "kind": "quick",
       "req": {
@@ -536,6 +545,15 @@
         "type": "array"
       }
     },
+    "preset_shelf_query": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/ShelfQueryReq"
+      },
+      "res": {
+        "$ref": "#/definitions/PresetShelves"
+      }
+    },
     "preset_update": {
       "kind": "quick",
       "req": {
@@ -781,6 +799,22 @@
       "required": [
         "preset_id",
         "targets"
+      ],
+      "type": "object"
+    },
+    "ApplyPresetReq": {
+      "additionalProperties": false,
+      "properties": {
+        "hash": {
+          "type": "string"
+        },
+        "preset_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "hash",
+        "preset_id"
       ],
       "type": "object"
     },
@@ -4974,6 +5008,35 @@
       ],
       "type": "object"
     },
+    "PresetShelves": {
+      "description": "The Look panel's shelf names, the rows to show and the preset the photo uses.",
+      "properties": {
+        "active": {
+          "description": "The `id` of the entry the photo's preset names, in any version.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "shelves": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "shown": {
+          "items": {
+            "$ref": "#/definitions/PresetEntry"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "shelves",
+        "shown"
+      ],
+      "type": "object"
+    },
     "PresetState": {
       "description": "Whether a preset can be used (S06 §3.5).",
       "oneOf": [
@@ -5880,6 +5943,28 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "ShelfQueryReq": {
+      "additionalProperties": false,
+      "properties": {
+        "doc_preset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "query": {
+          "type": "string"
+        },
+        "shelf": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "query",
+        "shelf"
+      ],
       "type": "object"
     },
     "Smart": {

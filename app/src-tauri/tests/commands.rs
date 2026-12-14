@@ -410,6 +410,8 @@ const BUILT: &[&str] = &[
     "edit_panel_state",
     "edit_panel_change",
     "edit_panel_used",
+    "preset_shelf_query",
+    "library_apply_preset",
 ];
 
 /// Every §3.1 command name the sheet lists for the built phases, read from the sheet itself, must be

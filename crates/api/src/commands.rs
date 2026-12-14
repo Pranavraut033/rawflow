@@ -7,7 +7,7 @@
 //! Job commands take `&Arc<AppState>` and `&Arc<dyn Emit>` (not `&AppState`, `&dyn Emit`): the job thread
 //! outlives the call and keeps both.
 
-use crate::error::IpcError;
+use crate::error::{ErrorCode, IpcError};
 use crate::jobs::{
     spawn, Emit, Event, Job, JobId, JobResult, LibraryChanged, PhotoHashed, PreviewNotice,
     SettingsChanged,
@@ -22,7 +22,7 @@ use rawflow_core::library::{
     Query, Setting, ThumbKind,
 };
 use rawflow_core::preset::{self, InstallOutcome};
-use rawflow_core::presets::PresetEntry;
+use rawflow_core::presets::{self, PresetEntry, PresetShelves};
 use rawflow_core::preview::{
     Backend, DocRequest, Engine, ExplainView, Frame, FrameKind, Histogram, SessionId, View,
     FRAME_HEADER,
@@ -34,6 +34,7 @@ use rawflow_core::{auto, shoot};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, OnceLock};
 
 pub use crate::card::*;
@@ -926,6 +927,84 @@ pub fn preset_list(
     _req: (),
 ) -> Result<Vec<PresetEntry>, IpcError> {
     Ok(preset::list(&*state.library()?))
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ShelfQueryReq {
+    pub shelf: String,
+    pub query: String,
+    pub doc_preset: Option<String>,
+}
+
+/// The string array at `key` of the settings; missing or another shape is empty.
+fn setting_strings(settings: &Value, key: &str) -> Vec<String> {
+    settings
+        .get(key)
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The Look panel's shelves, the presets to show and the active one.
+pub fn preset_shelf_query(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: ShelfQueryReq,
+) -> Result<PresetShelves, IpcError> {
+    let lib = state.library()?;
+    let settings = lib.settings()?;
+    Ok(presets::shelf_query(
+        &preset::list(&lib),
+        &setting_strings(&settings, "favourite_presets"),
+        &setting_strings(&settings, "hidden_presets"),
+        &req.shelf,
+        &req.query,
+        req.doc_preset.as_deref(),
+    ))
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ApplyPresetReq {
+    pub hash: Hash,
+    pub preset_id: String,
+}
+
+/// One preset on one photo; the photo's state after it. A photo the batch skipped is its code's error.
+pub fn library_apply_preset(
+    state: &AppState,
+    events: &dyn Emit,
+    req: ApplyPresetReq,
+) -> Result<PhotoState, IpcError> {
+    let lib = state.library()?;
+    let targets = [ItemKey::Hash(req.hash.clone())];
+    let rep = workflow::apply_preset_batch(
+        &lib,
+        &req.preset_id,
+        &targets,
+        &|_| {},
+        &AtomicBool::new(false),
+    )?;
+    if let Some((_, code)) = rep.skipped.first() {
+        return Err(IpcError {
+            code: ErrorCode::from_code(code).unwrap_or(ErrorCode::E_INTERNAL),
+            message: "That photo could not be changed.".to_string(),
+            detail: None,
+        });
+    }
+    if let Some(ch) = batch_changed(&rep, &targets) {
+        events.emit(Event::LibraryChanged(ch));
+    }
+    Ok(lib.state(&req.hash)?)
 }
 
 /// A preset from the UI's JSON text: over the core's size limit is refused before parsing, with the

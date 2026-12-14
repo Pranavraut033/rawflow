@@ -142,6 +142,7 @@ export const COMMAND_NAMES = [
   "preview_pick_white",
   "auto_reason_parts",
   "preset_list",
+  "preset_shelf_query",
   "preset_get",
   "preset_from_edit",
   "preset_install",
@@ -175,6 +176,7 @@ export const COMMAND_NAMES = [
   "library_trip_merge_plan",
   "library_trip_merge_apply",
   "library_grid_query",
+  "library_apply_preset",
 ] as const;
 
 export const EVENT_NAMES = [
