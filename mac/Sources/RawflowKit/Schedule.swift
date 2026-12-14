@@ -26,6 +26,8 @@ public struct RenderSchedule: Sendable {
     private var gestureChanged = false
     private var dirty = false
     private var finalDue = false
+    /// A `.render` handed out whose reply (a frame, a failure or a supersede) has not come yet (`renderDone`).
+    private var renderInFlight = false
     private var lastChange: Double?
     private var commitDue: Double?
     /// `.commit`s handed out whose `library_commit` has not answered yet (`commitDone`); two can overlap.
@@ -46,6 +48,9 @@ public struct RenderSchedule: Sendable {
     /// True while a value the user set is not committed yet, or its commit is still on its way; a re-read must not
     /// replace the document then (S14 §2.12 item 3), since the library may still hold the older one.
     public var editing: Bool { gesture || dragging || commitDue != nil || committing > 0 }
+
+    /// A slider gesture is on (begun, not released): per-change side work waits for its end.
+    public var inGesture: Bool { gesture }
 
     /// A slider gesture starts.
     public mutating func begin() {
@@ -112,8 +117,10 @@ public struct RenderSchedule: Sendable {
             dragging = false
             finalDue = true
         }
-        if dirty || finalDue {
+        // One main-lane render in flight: a newer document waits (`dirty` stays) and goes when `renderDone` is called.
+        if (dirty || finalDue) && !renderInFlight {
             out.append(.render(dragging: dragging))
+            renderInFlight = true
             dirty = false
             finalDue = false
         }
@@ -129,10 +136,16 @@ public struct RenderSchedule: Sendable {
         return out
     }
 
-    /// A main frame was drawn; `dragging` is what its request carried. GPU: a histogram ask now. CPU: one after
-    /// 150 ms with no change, for a full (non-dragging) frame only.
+    /// The render in flight answered, with any outcome (drawn, dropped as old, superseded, failed): the next one may go.
+    public mutating func renderDone() {
+        renderInFlight = false
+    }
+
+    /// A main frame was drawn; `dragging` is what its request carried. GPU: a histogram ask now, for a full
+    /// (non-dragging) frame only, so none competes with a drag and the final frame asks once. CPU: one after
+    /// 150 ms with no change, for a full frame only.
     public mutating func frameDrawn(dragging: Bool) -> [Action] {
-        if gpu { return askHistogram() }
+        if gpu { return dragging ? [] : askHistogram() }
         if !dragging { histogramWanted = true }
         return []
     }

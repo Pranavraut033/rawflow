@@ -26,6 +26,10 @@ final class EditModel {
     var current: Item?
     var hash: String?
     var doc: JSON = .object(["v": .int(2)])
+    /// The document's `curve` subtree, assigned only when it changes, so the curve row does not follow every slider.
+    private(set) var curveDoc: JSON?
+    /// Counts committed document changes (a commit, history, Auto), not drag ticks: the Explain popover refreshes on it.
+    private(set) var docStamp = 0
     var frame: CGImage?
     var baseThumb: NSImage?
     var opening = false
@@ -134,7 +138,11 @@ final class EditModel {
         }
         let older = doc
         doc = state.document.doc ?? .object(["v": .int(2)])
-        if doc != older { epoch.bump() }
+        syncCurve()
+        if doc != older {
+            epoch.bump()
+            docStamp += 1
+        }
         offline = state.offline
         autoReason = state.lookSource == "auto" ? state.reason : nil
         requeryPresets()
@@ -347,12 +355,14 @@ final class EditModel {
         switch action {
         case .render(let dragging): sendRender(dragging: dragging)
         case .histogram: Task { await fetchHistogram() }
-        case .commit: Task { await commit(.edit) }
+        case .commit:
+            pumpThumbs()
+            Task { await commit(.edit) }
         }
     }
 
     private func sendRender(dragging: Bool) {
-        guard let client, let session else { return }
+        guard let client, let session else { return schedule.renderDone() }
         let input = inputAt
         inputAt = nil
         // While the crop frame is drawn the whole picture shows under it (Tauri `session.ts` renderMain).
@@ -361,7 +371,10 @@ final class EditModel {
         )
         afterInFlight += 1
         Task {
-            defer { afterInFlight -= 1 }
+            defer {
+                afterInFlight -= 1
+                schedule.renderDone()  // a newer document waiting in `dirty` goes at the next tick
+            }
             do {
                 let result = try await client.previewRender { id in
                     PreviewRenderReq(
@@ -446,11 +459,23 @@ final class EditModel {
         return true
     }
 
-    private static func image(_ copied: CopiedFrames, _ f: RingFrame) -> CGImage? {
+    /// Holds a reply's bytes for as long as an image reads them.
+    private final class Pixels { let bytes: [UInt8]; init(_ bytes: [UInt8]) { self.bytes = bytes } }
+
+    /// The frame's pixels are read in place: the reply's array is kept alive by the image, not copied again.
+    /// ponytail: relies on a native array's buffer staying put while unmutated and retained.
+    nonisolated private static func image(_ copied: CopiedFrames, _ f: RingFrame) -> CGImage? {
         let size = f.width * f.height * 4
-        guard f.pixelOffset + size <= copied.bytes.count else { return nil }
-        let data = Data(copied.bytes[f.pixelOffset..<f.pixelOffset + size]) as CFData
-        guard let provider = CGDataProvider(data: data), let space = CGColorSpace(name: CGColorSpace.sRGB) else {
+        guard f.pixelOffset + size <= copied.bytes.count, let space = CGColorSpace(name: CGColorSpace.sRGB) else {
+            return nil
+        }
+        let keep = Unmanaged.passRetained(Pixels(copied.bytes))
+        guard let base = keep.takeUnretainedValue().bytes.withUnsafeBufferPointer({ $0.baseAddress }),
+            let provider = CGDataProvider(
+                dataInfo: keep.toOpaque(), data: base + f.pixelOffset, size: size,
+                releaseData: { info, _, _ in if let info { Unmanaged<Pixels>.fromOpaque(info).release() } })
+        else {
+            keep.release()
             return nil
         }
         return CGImage(
@@ -488,13 +513,20 @@ final class EditModel {
         if perf != nil, inputAt == nil { inputAt = now() }
     }
 
+    private func syncCurve() {
+        let curve = DocPath.get(doc, "curve")
+        if curve != curveDoc { curveDoc = curve }
+    }
+
     private func put(_ control: PanelControl, _ value: JSON?) {
         touched.insert(control.id)
         doc = DocPath.set(doc, control.id, value)
+        syncCurve()
         docVersion += 1
+        docStamp += 1  // the open explain popover follows every change; ExplainAsk throttles
         epoch.bump()
         stampInput()
-        pumpThumbs()
+        if !schedule.dragging { pumpThumbs() }  // while a slider is dragged it waits for the release
     }
 
     /// A slider gesture starts or ends (S14 §2.6 items 2 and 5).
@@ -503,6 +535,7 @@ final class EditModel {
             schedule.begin()
         } else {
             schedule.release(at: now())
+            pumpThumbs()
         }
         ticker.run(true)
     }
@@ -510,7 +543,11 @@ final class EditModel {
     /// A slider value from the native control: `dragging: true` while the gesture runs, false 150 ms after the
     /// last change or at release. A change outside a gesture (VoiceOver increment) counts as a nudge.
     func change(_ control: PanelControl, to value: Double) {
-        put(control, .number(value))
+        // The slider has no `step:`, so the knob glides; the document keeps stepped values.
+        var v = value
+        if case .slider(_, let hi, let lo, let step) = control.kind { v = Self.snap(value, lo: lo, hi: hi, step: step) }
+        guard v != self.value(control) else { return }  // a move inside one step: nothing changed
+        put(control, .number(v))
         schedule.change(at: now())
         ticker.run(true)
     }
@@ -544,7 +581,9 @@ final class EditModel {
     func reset(_ control: PanelControl) {
         touched.insert(control.id)
         for path in control.fields { doc = DocPath.set(doc, path, nil) }
+        syncCurve()
         docVersion += 1
+        docStamp += 1  // the open explain popover follows every change; ExplainAsk throttles
         epoch.bump()
         stampInput()
         pumpThumbs()
@@ -555,7 +594,9 @@ final class EditModel {
     /// A whole-document change made here (rotate, flip, white balance pick): one commit with origin edit.
     private func replaced(_ next: JSON) {
         doc = next
+        syncCurve()
         docVersion += 1
+        docStamp += 1  // the open explain popover follows every change; ExplainAsk throttles
         epoch.bump()
         stampInput()
         pumpThumbs()
@@ -810,8 +851,10 @@ final class EditModel {
         curveShow(r)
         guard let next = try? JSON(encoding: r.doc), next != doc else { return }
         doc = next
+        syncCurve()
         touched.insert("curve")
         docVersion += 1
+        docStamp += 1  // the open explain popover follows every change; ExplainAsk throttles
         stampInput()
         pumpThumbs()
         if commitNow { schedule.set(at: now()) } else { schedule.change(at: now()) }
@@ -964,6 +1007,7 @@ final class EditModel {
 
     private func commit(_ origin: Origin) async {
         defer { schedule.commitDone() }
+        docStamp += 1
         // A newer or unreadable stored edit is never written over; Reset is the way out.
         guard let client, let hash, stored == .ok else { return }
         let used = touched
@@ -1046,6 +1090,8 @@ final class EditModel {
                     CommitReq(docJson: next.text(), hash: hash, origin: .auto, reason: a.reason))
                 guard hash == self.hash else { return }
                 doc = next
+                syncCurve()
+                docStamp += 1
                 docVersion += 1
                 epoch.bump()
                 uncommitted = false

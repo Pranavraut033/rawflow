@@ -51,7 +51,7 @@ struct CurveRow: View {
                 Spacer()
                 Button { model.curveOp(.reset) } label: { chipLabel(Text("Reset"), selected: false) }
                     .ringButton(tokens)
-                    .disabled(model.disabled != nil || DocPath.get(model.doc, "curve.\(ch.channel.rawValue)") == nil)
+                    .disabled(model.disabled != nil || model.curveDoc.flatMap { DocPath.get($0, ch.channel.rawValue) } == nil)
                     .accessibilityLabel(Text(verbatim: "Reset \(ch.name) curve"))
             }
             graph(ch, points)
@@ -68,7 +68,7 @@ struct CurveRow: View {
         }
         // Only the curve part of the document matters here; a slider frame elsewhere asks nothing. A channel change
         // reads from `setCurveChannel`.
-        .onChange(of: DocPath.get(model.doc, "curve"), initial: true) { model.curveRead() }
+        .onChange(of: model.curveDoc, initial: true) { model.curveRead() }
         .onChange(of: focused) { _, now in
             if let now { model.curveActive = now } else if !model.curveDragging { model.curveActive = nil }
         }

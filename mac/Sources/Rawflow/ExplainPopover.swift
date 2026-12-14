@@ -77,7 +77,7 @@ struct ExplainPopover: View {
         .frame(width: Self.frameWidth * 2 + 8 + 24, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(verbatim: "About \(control.label)"))
-        .onChange(of: model.doc) { model.explainDocChanged() }
+        .onChange(of: model.docStamp) { model.explainDocChanged() }
         .onChange(of: model.hslTab) { if control.id == "basic.hsl" { model.explainOpen(control) } }
     }
 }

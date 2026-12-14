@@ -85,16 +85,7 @@ struct EditView: View {
                 .disabled(model.disabled != nil)
             railButton("rotate.left", "Rotate left", on: false) { model.rotate(-1) }.disabled(model.disabled != nil)
             railButton("rotate.right", "Rotate right", on: false) { model.rotate(1) }.disabled(model.disabled != nil)
-            railButton(
-                "arrow.left.and.right.righttriangle.left.righttriangle.right", "Flip horizontal",
-                on: model.flipped("geometry.flip_h")
-            ) { model.flip("geometry.flip_h") }
-            .disabled(model.disabled != nil)
-            railButton(
-                "arrow.up.and.down.righttriangle.up.righttriangle.down", "Flip vertical",
-                on: model.flipped("geometry.flip_v")
-            ) { model.flip("geometry.flip_v") }
-            .disabled(model.disabled != nil)
+            FlipButtons(model: model, tokens: tokens, glass: policy.backdrop(.toolRail) == .glass)
             railButton("ruler", "Level", on: model.levelling) { model.levelling.toggle() }
                 .disabled(model.disabled != nil)
             Rectangle().fill(tokens(.line)).frame(width: 20, height: 1)
@@ -117,6 +108,27 @@ struct EditView: View {
 
 }
 
+/// The rail's two flip buttons: their own view, so the document read stays out of the Edit view's body.
+struct FlipButtons: View {
+    let model: EditModel
+    let tokens: Tokens
+    let glass: Bool
+
+    var body: some View {
+        flip("arrow.left.and.right.righttriangle.left.righttriangle.right", "Flip horizontal", "geometry.flip_h")
+        flip("arrow.up.and.down.righttriangle.up.righttriangle.down", "Flip vertical", "geometry.flip_v")
+    }
+
+    private func flip(_ symbol: String, _ label: String, _ path: String) -> some View {
+        let on = model.flipped(path)
+        return RailButton(symbol: symbol, on: on, glass: glass, tokens: tokens) { model.flip(path) }
+            .accessibilityLabel(label)
+            .accessibilityAddTraits(on ? .isSelected : [])
+            .help(label)
+            .disabled(model.disabled != nil)
+    }
+}
+
 /// The photo on the solid `photo-surround` token: no shadow, gradient, material or glass on or around it (S14 §2.13
 /// item 2). Base thumbnail first, then each frame as it comes; a spinner after 200 ms. In split mode the before
 /// frame fills the photo left of a solid divider.
@@ -137,7 +149,7 @@ struct CanvasView: View {
                     $0.id == "geometry.straighten"
                 }) {
                     // The rail's Level flyout: the panel's own slider (typed value, arrows, one commit per gesture).
-                    SliderRow(model: model, control: straighten, tokens: tokens)
+                    LiveSliderRow(model: model, control: straighten, tokens: tokens)
                         .font(.system(size: PanelView.fontSize))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
@@ -359,6 +371,31 @@ struct SplitPhoto: View {
     }
 }
 
+/// A slider row that reads its own value, for a parent whose body must not read the document (the Level flyout).
+struct LiveSliderRow: View {
+    let model: EditModel
+    let control: PanelControl
+    let tokens: Tokens
+
+    var body: some View {
+        SliderRow(model: model, control: control, tokens: tokens, value: model.value(control)).equatable()
+    }
+}
+
+/// The Look's Strength slider, off while no preset is set; its own view, so the document read stays out of `PanelView`.
+struct StrengthRow: View {
+    let model: EditModel
+    let control: PanelControl
+    let tokens: Tokens
+    let focus: FocusState<FocusStop?>.Binding
+
+    var body: some View {
+        SliderRow(model: model, control: control, tokens: tokens, value: model.value(control), entry: focus, percent: true)
+            .equatable()
+            .disabled(DocPath.get(model.doc, "preset") == nil)
+    }
+}
+
 struct PanelView: View {
     @Bindable var model: EditModel
     let tokens: Tokens
@@ -423,8 +460,7 @@ struct PanelView: View {
                     model.autoReason == nil ? tokens(.line) : tokens(.accent), lineWidth: 1))
             LookPresetsView(model: model, tokens: tokens)
             if let panel = model.panel {
-                SliderRow(model: model, control: panel.strength, tokens: tokens, entry: focus, percent: true)
-                    .disabled(DocPath.get(model.doc, "preset") == nil)
+                StrengthRow(model: model, control: panel.strength, tokens: tokens, focus: focus)
             }
             HStack(spacing: 4) {
                 ForEach(
@@ -453,7 +489,7 @@ struct PanelView: View {
                 .font(.system(size: 14, weight: .semibold))
                 .padding(.horizontal, Self.rowPadding)
             if model.fineTune {
-                HistogramView(histogram: model.histogram, tokens: tokens)
+                HistogramBox(model: model, tokens: tokens)
                     .frame(height: 72)
                     .padding(8)
                 if let panel = model.panel, model.current != nil {
@@ -663,24 +699,18 @@ struct SectionView: View {
 
     @ViewBuilder private func rowBody(_ control: PanelControl) -> some View {
         switch control.kind {
-        case .slider: SliderRow(model: model, control: control, tokens: tokens)
+        case .slider: SliderRow(model: model, control: control, tokens: tokens, value: model.value(control)).equatable()
         case .switch(let d):
+            let on = DocPath.get(model.doc, control.id).flatMap { if case .bool(let b) = $0 { b } else { nil } } ?? d
             Ringed(tokens: tokens) {
-                Toggle(
-                    isOn: Binding(
-                        get: {
-                            DocPath.get(model.doc, control.id).flatMap { if case .bool(let b) = $0 { b } else { nil } }
-                                ?? d
-                        },
-                        set: { model.setToggle(control, $0) })
-                ) { Text(verbatim: control.label) }
+                Toggle(isOn: Binding(get: { on }, set: { model.setToggle(control, $0) })) {
+                    Text(verbatim: control.label)
+                }
             }
         case .choice(let d, let options):
+            let chosen = DocPath.get(model.doc, control.id)?.string ?? d
             Ringed(tokens: tokens) {
-                Picker(
-                    selection: Binding(
-                        get: { DocPath.get(model.doc, control.id)?.string ?? d }, set: { model.setChoice(control, $0) })
-                ) {
+                Picker(selection: Binding(get: { chosen }, set: { model.setChoice(control, $0) })) {
                     ForEach(options, id: \.value) { Text(verbatim: $0.label).tag($0.value) }
                 } label: {
                     Text(verbatim: control.label)
@@ -701,21 +731,31 @@ struct SectionView: View {
 /// - arrows move by the panel step and ⇧-arrows by 10 steps, committing 600 ms after the last nudge;
 /// - Backspace or a double-click resets;
 /// - clicking the value opens a field that commits on Enter and reverts on Esc or when focus leaves.
-struct SliderRow: View {
+struct SliderRow: View, Equatable {
     @Bindable var model: EditModel
     let control: PanelControl
     let tokens: Tokens
+    /// The document's value, read by the parent, so this row does not depend on the whole document.
+    let value: Double
     /// The Edit view's focus, on the panel's first slider only (its entry stop).
     var entry: FocusState<FocusStop?>.Binding? = nil
     /// The value is shown as a percent of 1 ("100 %"), for Strength.
     var percent = false
     @State private var typing = false
     @State private var typed = ""
+    /// The knob's own position while it is dragged, so it glides while the document keeps the stepped value.
+    @State private var live: Double?
+    @State private var gesturing = false
     @FocusState private var fieldFocused: Bool
+
+    nonisolated static func == (a: SliderRow, b: SliderRow) -> Bool {
+        // The theme too: a switch of theme, or the palette arriving at start-up, must redraw the row.
+        a.control == b.control && a.value == b.value && a.percent == b.percent
+            && a.tokens.variant == b.tokens.variant && (a.tokens.palette == nil) == (b.tokens.palette == nil)
+    }
 
     var body: some View {
         if case .slider(_, let hi, let lo, let step) = control.kind {
-            let value = model.value(control)
             let text = percent ? "\(Int((value * 100).rounded())) %" : EditModel.format(value, step: step)
             HStack(spacing: 8) {
                 HStack(spacing: 8) {
@@ -724,18 +764,39 @@ struct SliderRow: View {
                         .foregroundStyle(tokens(.muted))
                         .truncationMode(.tail)
                         .frame(width: PanelView.labelWidth, alignment: .leading)
+                        .contentShape(.rect)
+                        .onTapGesture(count: 2) { model.reset(control) }
                         .help(Text(verbatim: control.label))
                     Ringed(tokens: tokens, entry: entry) {
+                        // No `step:`: the model snaps the value, the knob follows the pointer.
                         Slider(
-                            value: Binding(get: { value }, set: { model.change(control, to: $0) }), in: lo...hi,
-                            step: step
+                            value: Binding(
+                                get: { live ?? value },
+                                set: {
+                                    if gesturing { live = $0 }
+                                    model.change(control, to: $0)
+                                }), in: lo...hi
                         ) {
                             Text(verbatim: control.label)
                         } onEditingChanged: { editing in
+                            gesturing = editing
+                            if !editing { live = nil }
                             model.gesture(editing)
                         }
                         .labelsHidden()
                         .accessibilityValue(Text(verbatim: text))
+                        // Without `step:` VoiceOver's own increment is not the panel step: adjust by one step.
+                        .accessibilityAdjustableAction { dir in
+                            model.nudge(control, steps: dir == .increment ? 1 : -1)
+                        }
+                        // A slider removed mid-drag (photo switch, fold closed) never sends the end of its gesture.
+                        .onDisappear {
+                            if gesturing {
+                                gesturing = false
+                                live = nil
+                                model.gesture(false)
+                            }
+                        }
                         .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .delete]) { press in
                             let by = press.modifiers.contains(.shift) ? 10 : 1
                             switch press.key {
@@ -747,8 +808,6 @@ struct SliderRow: View {
                         }
                     }
                 }
-                .contentShape(.rect)
-                .onTapGesture(count: 2) { model.reset(control) }
                 if typing {
                     TextField(text: $typed) { Text(verbatim: control.label) }
                         .labelsHidden()
@@ -784,6 +843,14 @@ struct SliderRow: View {
             .onChange(of: typing) { _, now in model.fieldEditing = now }
         }
     }
+}
+
+/// The histogram's own view, so a reply that sets it does not re-run `PanelView`.
+struct HistogramBox: View {
+    let model: EditModel
+    let tokens: Tokens
+
+    var body: some View { HistogramView(histogram: model.histogram, tokens: tokens) }
 }
 
 struct HistogramView: View {

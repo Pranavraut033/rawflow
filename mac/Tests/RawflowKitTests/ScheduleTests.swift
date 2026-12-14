@@ -105,7 +105,9 @@ private func simulate(
             let action = queue.removeFirst()
             steps.append(Step(t: now, action: action))
             switch action {
-            case .render(let dragging): queue += schedule.frameDrawn(dragging: dragging)
+            case .render(let dragging):
+                schedule.renderDone()
+                queue += schedule.frameDrawn(dragging: dragging)
             case .histogram: queue += schedule.histogramDone()
             case .commit: break
             }
@@ -148,8 +150,9 @@ func s14_a20_drag_and_histogram_schedule() {
 
         let histograms = steps.filter { $0.action == .histogram }
         if gpu {
-            // GPU: one ask after each drawn main frame (each answers at once here, so none is held back).
-            #expect(histograms.count == sent.count)
+            // GPU: none while dragging, one ask after the full frame that follows the drag.
+            #expect(histograms.count == 1)
+            if let h = histograms.first, let f = final.first { #expect(h.t == f.t) }
         } else {
             // CPU: none during the drag, one 150 ms after it, after the full frame.
             #expect(histograms.count == 1)
@@ -169,9 +172,10 @@ func s14_a20_drag_and_histogram_schedule() {
 
     // GPU histogram: at most one in flight, and only the newest pending ask is remembered.
     var gpu = RenderSchedule(gpu: true)
-    #expect(step(&gpu, { $0.frameDrawn(dragging: true) }) == [.histogram])
-    #expect(step(&gpu, { $0.frameDrawn(dragging: true) }) == [])
-    #expect(step(&gpu, { $0.frameDrawn(dragging: true) }) == [])
+    #expect(step(&gpu, { $0.frameDrawn(dragging: true) }) == [], "no histogram render during a drag")
+    #expect(step(&gpu, { $0.frameDrawn(dragging: false) }) == [.histogram])
+    #expect(step(&gpu, { $0.frameDrawn(dragging: false) }) == [])
+    #expect(step(&gpu, { $0.frameDrawn(dragging: false) }) == [])
     #expect(step(&gpu, { $0.histogramDone() }) == [.histogram])
     #expect(step(&gpu, { $0.histogramDone() }) == [])
 
@@ -180,6 +184,7 @@ func s14_a20_drag_and_histogram_schedule() {
     #expect(step(&keys, { $0.tick(at: 0) }) == [])
     keys.nudge(at: 0.01)
     #expect(step(&keys, { $0.tick(at: 0.02) }) == [.render(dragging: false)])
+    keys.renderDone()
     keys.nudge(at: 0.30)
     #expect(step(&keys, { $0.tick(at: 0.31) }) == [.render(dragging: false)])
     #expect(step(&keys, { $0.tick(at: 0.80) }) == [])  // 0.5 s after the last nudge: not yet
@@ -203,6 +208,7 @@ func s14_a20_commit_in_flight_counts_as_editing() {
     s.nudge(at: 0)
     #expect(s.editing)
     #expect(step(&s, { $0.tick(at: 0.01) }) == [.render(dragging: false)])
+    s.renderDone()
     #expect(step(&s, { $0.tick(at: 0.61) }) == [.commit])
     #expect(s.editing, "the commit was handed out but has not answered")
     s.commitDone()
@@ -211,6 +217,7 @@ func s14_a20_commit_in_flight_counts_as_editing() {
     // Two commits overlap (a nudge commit on its way, then a reset): editing until both answer.
     s.nudge(at: 2)
     #expect(step(&s, { $0.tick(at: 2.61) }) == [.render(dragging: false), .commit])
+    s.renderDone()
     s.set(at: 2.7)
     #expect(step(&s, { $0.tick(at: 2.71) }) == [.render(dragging: false), .commit])
     s.commitDone()
@@ -285,4 +292,34 @@ func s14_a19_before_frame_refresh() {
     #expect(!admit(&before, session: 1, kind: 0, requestId: 9))
     before.activate(2)
     #expect(!admit(&before, session: 1, kind: 0, requestId: 12))
+}
+
+@Test
+func slider_drag_backpressure_and_histogram() {
+    // A change while a render is in flight sends nothing; the newest document goes once, after the reply.
+    var s = RenderSchedule(gpu: true)
+    s.begin()
+    s.change(at: 0)
+    #expect(step(&s, { $0.tick(at: 0.01) }) == [.render(dragging: true)])
+    s.change(at: 0.02)
+    s.change(at: 0.03)
+    #expect(step(&s, { $0.tick(at: 0.04) }) == [], "one render in flight")
+    #expect(s.needsTicks, "the waiting change keeps the ticks going")
+    s.renderDone()
+    #expect(step(&s, { $0.tick(at: 0.05) }) == [.render(dragging: true)], "once, for both changes")
+    #expect(step(&s, { $0.tick(at: 0.06) }) == [])
+
+    // A failure (or a supersede) clears the flight too, so the document waiting is not lost.
+    s.change(at: 0.07)
+    s.renderDone()  // the reply of the second render came back as an error
+    #expect(step(&s, { $0.tick(at: 0.08) }) == [.render(dragging: true)])
+
+    // A reply for an old request (dropped by the lane filter) still clears it; the release's full render follows.
+    s.release(at: 0.09)
+    #expect(step(&s, { $0.tick(at: 0.10) }) == [.commit], "the commit goes; the final render waits for the flight")
+    s.renderDone()
+    #expect(step(&s, { $0.tick(at: 0.11) }) == [.render(dragging: false)])
+    // No histogram for the dragging frames; one for the full frame.
+    #expect(step(&s, { $0.frameDrawn(dragging: true) }) == [])
+    #expect(step(&s, { $0.frameDrawn(dragging: false) }) == [.histogram])
 }

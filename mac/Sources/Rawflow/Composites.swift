@@ -28,7 +28,7 @@ struct HslRow: View {
             .labelsHidden()
             .disabled(model.disabled != nil)
             ForEach(tabs.first { $0.id == model.hslTabId }?.controls ?? []) { child in
-                SliderRow(model: model, control: child, tokens: tokens)
+                SliderRow(model: model, control: child, tokens: tokens, value: model.value(child)).equatable()
             }
         }
     }
@@ -44,7 +44,9 @@ struct SplitToneRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(verbatim: control.label).foregroundStyle(.secondary)
-            ForEach(controls) { child in SliderRow(model: model, control: child, tokens: tokens) }
+            ForEach(controls) { child in
+                SliderRow(model: model, control: child, tokens: tokens, value: model.value(child)).equatable()
+            }
         }
     }
 }
