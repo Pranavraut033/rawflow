@@ -31,6 +31,9 @@ add to it without reworking it. Pixel maths is S02; folder scanning and filters 
    JSON integer 1 → migrate (§3.6); 2 → parse; above 2 → not parsed, kept byte for byte, read-only (`E_DOC_NEWER`);
    anything else (0, negative, fraction, string, null) → `E_DOC_INVALID`. Every older version has a migration and a
    fixture test. Presets and share codes follow the same rule (S06). (`S01-A7`–`S01-A10`)
+   *Note (decided 2026-12-14, owner):* v2 stays open until the first release. Fields added before then (such as
+   `detail.dehaze` and `detail.nr.detail`) go into v2 without a version bump, and v2 is frozen when the first release
+   ships. The rule above applies from the first release on.
 8. **Preset = partial document.** A preset's look is an op list limited to `basic`, `curve`, `detail`, `effects`, plus
    its LUT. It never holds `geometry`, `optics`, `basic.wb_preset`, `basic.wb_pick`, `strength` or `subject_lift`. The preset-level
    `normalize` (`exposure_target_ev`, `auto_wb`) of v1 stays: it is the look's intent, not a measurement of one photo.
@@ -108,6 +111,8 @@ Numbers are finite. (`S01-A28`)
 
 UI "Auto" white balance sets `normalize.auto_wb = full`; the grey-point picker writes `basic.wb_pick` (§7 Q3).
 Aspect presets only write `crop`. N-tier fields (texture, dehaze, glow, perspective, grading) need a new version.
+*Note (decided 2026-12-14, owner):* this applies from the first release on. Until then v2 stays open, so N-tier
+fields built before the release (dehaze so far) are added to v2; see the version rule (§2 item 7).
 
 ### 3.3 Strength per field (`resolve`)
 
