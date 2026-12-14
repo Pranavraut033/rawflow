@@ -476,6 +476,7 @@ const NR_LUMA: &[(&str, &str)] = &[("detail.nr.luma", "70")];
 const NR_COLOR: &[(&str, &str)] = &[("detail.nr.color", "80")];
 // Detail 0: the finest luma level is shrunk at full weight.
 const NR_DETAIL: &[(&str, &str)] = &[("detail.nr.luma", "70"), ("detail.nr.detail", "0")];
+const DEHAZE: &[(&str, &str)] = &[("detail.dehaze", "70")];
 const SHARPEN: &[(&str, &str)] = &[("detail.sharpen.amount", "80")];
 const SHARPEN_MASKING: &[(&str, &str)] = &[
     ("detail.sharpen.amount", "80"),
@@ -493,6 +494,7 @@ const NEW_GOLDENS: &[(&str, &[(&str, &str)], bool)] = &[
     ("nr_luma", NR_LUMA, true),
     ("nr_color", NR_COLOR, true),
     ("nr_detail", NR_DETAIL, true),
+    ("dehaze", DEHAZE, false),
     ("sharpen", SHARPEN, true),
     ("sharpen_masking", SHARPEN_MASKING, true),
 ];
@@ -653,6 +655,8 @@ fn s02_a3_neutral_params_change_nothing() {
         nr_color: 0.0,
         nr_detail: 50.0,
         nr_sigma: None,
+        dehaze: 0.0,
+        haze: None,
         sharpen_amount: 0.0,
         sharpen_radius: 3.0,
         sharpen_masking: 100.0,

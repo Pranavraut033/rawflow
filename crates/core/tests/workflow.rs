@@ -223,6 +223,7 @@ fn full(k: u32) -> EditDoc {
             }),
             Op::Detail(Detail {
                 clarity: Some(5.0 * f),
+                dehaze: Some(3.0 * f),
                 sharpen: Some(Sharpen {
                     amount: Some(20.0 * f),
                     radius: Some(f),

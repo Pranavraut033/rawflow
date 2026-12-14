@@ -49,6 +49,8 @@ pub(super) struct Uni {
     ex: [f32; 4],
     kern: [[f32; 4]; 5],
     cm: [u32; 4],
+    /// `detail.dehaze`: airlight R, G, B; strength 0..1 (0 = off).
+    hz: [f32; 4],
 }
 
 pub(super) struct UniIn<'a> {
@@ -191,6 +193,10 @@ impl Uni {
             ex: [ex[0], ex[1], ex[2], if i.raw { 1.0 } else { 0.0 }],
             kern,
             cm: [i.curves.map_or(0, |c| c.mask), 0, 0, 0],
+            hz: match (&p.haze, p.dehaze.clamp(0.0, 100.0)) {
+                (Some(m), s) if s > 0.0 => [m.air[0], m.air[1], m.air[2], s / 100.0],
+                _ => [0.0; 4],
+            },
         }
     }
 }
@@ -254,6 +260,8 @@ pub(super) struct Gpu {
     lut: Option<(String, wgpu::TextureView)>,
     /// The last subject mask, by decode generation (one mask per decode).
     mask: Option<(u64, wgpu::TextureView)>,
+    /// The last dehaze map (`Rg32Float`), by decode generation.
+    haze: Option<(u64, wgpu::TextureView)>,
     /// The last curve tables, by their content.
     curves: Option<(Vec<f32>, wgpu::TextureView)>,
     /// The source-position maps (`Rg32Float`, frame size) by identity, least recently used first,
@@ -346,6 +354,7 @@ impl Gpu {
                 entry(5, tex(wgpu::TextureSampleType::Uint, d2)),
                 entry(6, tex(float, d2)),
                 entry(7, tex(float, d2)),
+                entry(8, tex(float, d2)),
             ],
         });
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -481,6 +490,7 @@ impl Gpu {
             slots: Vec::new(),
             lut: None,
             mask: None,
+            haze: None,
             curves: None,
             maps: Vec::new(),
             last_passes: 0,
@@ -589,6 +599,9 @@ impl Gpu {
         if self.mask.as_ref().is_some_and(|m| m.0 == gen) {
             self.mask = None;
         }
+        if self.haze.as_ref().is_some_and(|m| m.0 == gen) {
+            self.haze = None;
+        }
         self.maps.retain(|m| m.0.first() != Some(&gen));
     }
 
@@ -682,6 +695,24 @@ impl Gpu {
                 self.mask = Some((gen, t));
             }
         }
+        if let Some((gen, m)) = a.haze {
+            if self.haze.as_ref().is_none_or(|c| c.0 != gen) {
+                let data: Vec<u8> =
+                    m.ab.iter()
+                        .flatten()
+                        .flat_map(|v| v.to_le_bytes())
+                        .collect();
+                let t = texture(
+                    &self.device,
+                    &self.queue,
+                    (m.w as u32, m.h as u32, 1),
+                    wgpu::TextureFormat::Rg32Float,
+                    &data,
+                    8,
+                );
+                self.haze = Some((gen, t));
+            }
+        }
         let i = self
             .slots
             .iter()
@@ -731,6 +762,7 @@ impl Gpu {
         let lut_v = lut.and(self.lut.as_ref().map(|c| &c.1));
         let mask_v = mask.and(self.mask.as_ref().map(|c| &c.1));
         let curves_v = a.curves.and(self.curves.as_ref().map(|c| &c.1));
+        let haze_v = a.haze.and(self.haze.as_ref().map(|c| &c.1));
         let cell_v = |c: &[u32]| {
             let data: Vec<u8> = c.iter().flat_map(|v| v.to_le_bytes()).collect();
             texture(
@@ -784,6 +816,10 @@ impl Gpu {
                     wgpu::BindGroupEntry {
                         binding: 7,
                         resource: tv(t2),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 8,
+                        resource: tv(haze_v.unwrap_or(&self.dummy_f)),
                     },
                 ],
             })
@@ -944,6 +980,7 @@ impl Gpu {
                 entry(5, tv(&self.dummy_u)),
                 entry(6, tv(&self.dummy_f)),
                 entry(7, tv(&self.dummy_f)),
+                entry(8, tv(&self.dummy_f)),
             ],
         });
         let mut enc = d.create_command_encoder(&Default::default());
@@ -1078,6 +1115,8 @@ pub(super) struct Draw<'a> {
     pub u: &'a Uni,
     pub lut: Option<(&'a str, &'a Lut)>,
     pub mask: Option<(u64, &'a [f32])>,
+    /// The dehaze map of the decode, when `detail.dehaze` is on.
+    pub haze: Option<(u64, &'a crate::render::HazeMap)>,
     pub cells: Option<(&'a [u32], &'a [u32])>,
     pub curves: Option<&'a CurveTex>,
     /// Stage 5: the map set with `set_map`, when the geometry moves pixels.

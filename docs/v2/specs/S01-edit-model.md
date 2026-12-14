@@ -97,6 +97,7 @@ Numbers are finite. (`S01-A28`)
 | `detail.sharpen.amount` | f64 | 0..100 | 0 | 0 | new |
 | `detail.sharpen.radius`; `.masking` | f64 | 0.5..3.0; 0..100 | absent (S02: renders as 1.0; 0), so an explicit value is always kept | any while the resolved amount (§3.3) is 0 | new |
 | `detail.nr.luma`, `.color`, `effects.fade`, `effects.grain.amount` | f64 | 0..100 | 0 | 0 | nr new; v1 `basic.fade`, `.grain` |
+| `detail.dehaze` | f64 | 0..100 | 0 | 0 | new (2026-12-14) |
 | `detail.nr.detail` | f64 | 0..100 | absent (S02: renders as 50), so an explicit value is always kept | any while both resolved `nr` amounts (§3.3) are 0 | new (2026-12-13, `PIPELINE_VERSION` 5) |
 | `effects.grain.size` | f64 | 0.5..4.0 | absent (S02: renders as 1.0) | any while the resolved amount (§3.3) is 0 | v1 `basic.grain` |
 | `optics.distortion` | bool | — | **true** | false | v1 (always on) |

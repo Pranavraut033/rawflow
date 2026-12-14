@@ -489,6 +489,14 @@ fn s02_a34_op_parity() {
             },
         ),
         (
+            "dehaze",
+            &chart,
+            Params {
+                dehaze: 70.0,
+                ..p()
+            },
+        ),
+        (
             "sharpen",
             &detail,
             Params {

@@ -495,6 +495,11 @@ pub struct Params {
     /// Noise σ of the photo's Y, C1, C2 planes (`render::nr_sigma` on the full decode; None =
     /// measure on the pixels given). Set by `render` and the preview, like `wb_auto`.
     pub nr_sigma: Option<[f32; 3]>,
+    /// `detail.dehaze` (S02 §3.4a), read clamped to 0..100.
+    pub dehaze: f32,
+    /// The photo's haze map (`render::haze_map` on the full decode; None = measure on the pixels
+    /// given). Set by `render` and the preview, like `nr_sigma`.
+    pub haze: Option<std::sync::Arc<crate::render::HazeMap>>,
     /// `detail.sharpen` (S02 §3.8): amount and masking read clamped to 0..100; radius 1.0 when unset.
     pub sharpen_amount: f32,
     pub sharpen_radius: f32,
@@ -543,6 +548,8 @@ impl Default for Params {
             nr_color: 0.0,
             nr_detail: 50.0,
             nr_sigma: None,
+            dehaze: 0.0,
+            haze: None,
             sharpen_amount: 0.0,
             sharpen_radius: 1.0,
             sharpen_masking: 0.0,

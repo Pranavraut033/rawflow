@@ -760,6 +760,19 @@ pub(crate) fn develop_into(
         .map(|_| p.nr_sigma.unwrap_or_else(|| nr_sigma(px, w, h)))
         .and_then(|sigma| nr_plan(p, sigma, scale));
     let hsl_on = p.hsl.iter().any(|a| a.iter().any(|&v| v != 0.0));
+    let dehaze = p.dehaze.clamp(0.0, 100.0) / 100.0;
+    let haze_own;
+    let haze = if dehaze > 0.0 {
+        match &p.haze {
+            Some(m) => Some(&**m),
+            None => {
+                haze_own = haze_map(px, w, h);
+                haze_own.as_ref()
+            }
+        }
+    } else {
+        None
+    };
     let clamp_desat = |c: [f32; 3]| highlight_desat(c.map(|x| x.max(0.0)), raw);
 
     // Scene-linear → display-encoded, in place. Stages 2 and 3 are one pass; with
@@ -777,6 +790,13 @@ pub(crate) fn develop_into(
             }
             None => 0.0,
         };
+        if let Some(m) = haze {
+            let (u, y) = (
+                ((ox + i % w) as f32 + 0.5) / fw as f32,
+                ((oy + i / w) as f32 + 0.5) / fh as f32,
+            );
+            v = m.remove(v, u, y, dehaze);
+        }
         let g = gain * lift.exp2();
         let ([a, b, c], [x, y, z]) = (v, wb);
         v = [a * g * x, b * g * y, c * g * z];
@@ -1901,6 +1921,183 @@ fn nr_denoise(px: &mut [[f32; 3]], w: usize, h: usize, plan: &NrPlan) {
     });
 }
 
+// ---------- detail.dehaze (S02 §3.4a) ----------
+
+/// The `detail.dehaze` map of one photo, measured once on the full decode (like `nr_sigma`), so a
+/// preview rectangle and the export remove the same haze. Haze model `I = J·t + A·(1 − t)` (Koschmieder);
+/// `t` comes from the dark channel of `I/A` (after He et al. 2009), refined by a guided filter on luma
+/// whose smoothed coefficients are kept at map resolution and applied per full-resolution pixel
+/// (He & Sun's fast guided filter). rawflow's own formulas and constants.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HazeMap {
+    /// Airlight colour `A`, scene-linear before exposure.
+    pub air: [f32; 3],
+    /// Map size; `ab` holds the guided filter's `(ā, b̄)` per map pixel, rows top to bottom.
+    pub w: usize,
+    pub h: usize,
+    pub ab: Vec<[f32; 2]>,
+}
+
+/// Lowest transmission: the most a pixel's distance from the airlight is multiplied (1 / 0.3).
+const HAZE_T_MIN: f32 = 0.3;
+
+/// Running filter of radius `r` along rows then columns, edges clamped: the mean, or the min.
+fn haze_filter(src: &[f32], w: usize, h: usize, r: usize, min: bool) -> Vec<f32> {
+    let pass = |s: &[f32], w: usize, h: usize| -> Vec<f32> {
+        let mut o = vec![0f32; w * h];
+        for (row, out) in s.chunks(w).zip(o.chunks_mut(w)) {
+            for (x, v) in out.iter_mut().enumerate() {
+                let win = row
+                    .get(x.saturating_sub(r)..=(x + r).min(w - 1))
+                    .unwrap_or(&[]);
+                *v = if min {
+                    win.iter().copied().fold(f32::MAX, f32::min)
+                } else {
+                    win.iter().sum::<f32>() / win.len().max(1) as f32
+                };
+            }
+        }
+        o
+    };
+    let turn = |s: &[f32], w: usize, h: usize| -> Vec<f32> {
+        let mut o = vec![0f32; w * h];
+        for (y, row) in s.chunks(w).enumerate() {
+            for (x, &v) in row.iter().enumerate() {
+                if let Some(t) = o.get_mut(x * h + y) {
+                    *t = v;
+                }
+            }
+        }
+        o
+    };
+    let a = pass(src, w, h);
+    let b = pass(&turn(&a, w, h), h, w);
+    turn(&b, h, w)
+}
+
+/// The haze map of a full decode `px` (`w × h`); None for an empty or black image.
+pub fn haze_map(px: &[[f32; 3]], w: usize, h: usize) -> Option<HazeMap> {
+    // Box-average to a map whose long side is at most 768 pixels.
+    let k = w.max(h).div_ceil(768).max(1);
+    let (mw, mh) = (w / k, h / k);
+    if mw < 4 || mh < 4 {
+        return None;
+    }
+    let m: Vec<[f32; 3]> = (0..mw * mh)
+        .into_par_iter()
+        .map(|i| {
+            let (mx, my) = (i % mw, i / mw);
+            let mut s = [0f32; 3];
+            for y in my * k..(my + 1) * k {
+                for c in px.get(y * w + mx * k..y * w + (mx + 1) * k).unwrap_or(&[]) {
+                    for (a, v) in s.iter_mut().zip(c) {
+                        *a += v.max(0.0);
+                    }
+                }
+            }
+            s.map(|v| v / (k * k) as f32)
+        })
+        .collect();
+    let r = (mw.min(mh) / 40).max(2);
+    // Airlight: the mean colour of the 0.1% of map pixels with the highest min-filtered dark channel.
+    let dark: Vec<f32> = m.iter().map(|c| c[0].min(c[1]).min(c[2])).collect();
+    let dark = haze_filter(&dark, mw, mh, r / 2, true);
+    let mut sorted = dark.clone();
+    let n = sorted.len() - 1 - sorted.len() / 1000;
+    let thr = *sorted.select_nth_unstable_by(n, f32::total_cmp).1;
+    let (mut air, mut cnt) = ([0f64; 3], 0f64);
+    for (c, _) in m.iter().zip(&dark).filter(|(_, &d)| d >= thr) {
+        for (a, v) in air.iter_mut().zip(c) {
+            *a += f64::from(*v);
+        }
+        cnt += 1.0;
+    }
+    let air = air.map(|v| (v / cnt.max(1.0)) as f32);
+    if !air.iter().all(|&a| a > 1e-6) {
+        return None;
+    }
+    // Dark channel of I/A, min-filtered then box-blurred, refined by a guided filter on luma.
+    let la = luma(&air);
+    let d: Vec<f32> = m
+        .iter()
+        .map(|c| {
+            (c[0] / air[0])
+                .min(c[1] / air[1])
+                .min(c[2] / air[2])
+                .max(0.0)
+        })
+        .collect();
+    let d = haze_filter(
+        &haze_filter(&d, mw, mh, (r / 4).max(1), true),
+        mw,
+        mh,
+        r,
+        false,
+    );
+    let g: Vec<f32> = m.iter().map(|c| luma(c) / la).collect();
+    let mean = |v: &[f32]| haze_filter(v, mw, mh, r, false);
+    let (mg, md) = (mean(&g), mean(&d));
+    let gd: Vec<f32> = g.iter().zip(&d).map(|(a, b)| a * b).collect();
+    let gg: Vec<f32> = g.iter().map(|a| a * a).collect();
+    let (mgd, mgg) = (mean(&gd), mean(&gg));
+    let a: Vec<f32> = (0..mw * mh)
+        .map(|i| {
+            let (mg, md) = (
+                mg.get(i).copied().unwrap_or(0.0),
+                md.get(i).copied().unwrap_or(0.0),
+            );
+            let cov = mgd.get(i).copied().unwrap_or(0.0) - mg * md;
+            let var = mgg.get(i).copied().unwrap_or(0.0) - mg * mg;
+            cov / (var + 1e-3)
+        })
+        .collect();
+    let b: Vec<f32> = (0..mw * mh)
+        .map(|i| {
+            md.get(i).copied().unwrap_or(0.0)
+                - a.get(i).copied().unwrap_or(0.0) * mg.get(i).copied().unwrap_or(0.0)
+        })
+        .collect();
+    let (a, b) = (mean(&a), mean(&b));
+    Some(HazeMap {
+        air,
+        w: mw,
+        h: mh,
+        ab: a.into_iter().zip(b).map(|(a, b)| [a, b]).collect(),
+    })
+}
+
+impl HazeMap {
+    /// `(ā, b̄)` at a pixel centre `(u, v)` in 0..1 of the full image, bilinear, edges clamped.
+    pub fn at(&self, u: f32, v: f32) -> [f32; 2] {
+        let (w, h) = (self.w as f32, self.h as f32);
+        let x = (u * w - 0.5).clamp(0.0, w - 1.0);
+        let y = (v * h - 0.5).clamp(0.0, h - 1.0);
+        let (x0, y0) = (x as usize, y as usize);
+        let (x1, y1) = ((x0 + 1).min(self.w - 1), (y0 + 1).min(self.h - 1));
+        let (fx, fy) = (x - x0 as f32, y - y0 as f32);
+        let g = |xx: usize, yy: usize| self.ab.get(yy * self.w + xx).copied().unwrap_or([0.0; 2]);
+        let mix =
+            |p: [f32; 2], q: [f32; 2], t: f32| [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
+        mix(
+            mix(g(x0, y0), g(x1, y0), fx),
+            mix(g(x0, y1), g(x1, y1), fx),
+            fy,
+        )
+    }
+
+    /// Remove haze at strength `s` (0..1) from scene-linear `v` at pixel centre `(u, v)`.
+    pub fn remove(&self, c: [f32; 3], u: f32, v: f32, s: f32) -> [f32; 3] {
+        let [a, b] = self.at(u, v);
+        let d = (a * luma(&c) / luma(&self.air) + b).clamp(0.0, 1.0);
+        let t = (1.0 - 0.95 * s * d).max(HAZE_T_MIN);
+        let mut out = [0f32; 3];
+        for ((o, x), air) in out.iter_mut().zip(c).zip(self.air) {
+            *o = ((x - air * (1.0 - t)) / t).max(0.0);
+        }
+        out
+    }
+}
+
 // ---------- detail.sharpen (S02 §3.8) ----------
 
 /// Gaussian taps `−k..k`, `k = min(⌈3σ⌉, 9)`, `σ = radius · scale`, normalised to sum 1; `None` when `σ < 0.3`.
@@ -2267,6 +2464,62 @@ mod tests {
         }
         assert!(worst < 1e-5, "worst {worst}");
         assert_ne!(px, src, "nr did nothing");
+    }
+
+    #[test]
+    fn dehaze_keeps_a_uniform_image_and_removes_synthetic_haze() {
+        // A uniform image is all airlight: J = I wherever t lands.
+        let flat = vec![[0.3, 0.32, 0.35]; 64 * 48];
+        let m = haze_map(&flat, 64, 48).unwrap();
+        for c in &flat {
+            let o = m.remove(*c, 0.4, 0.6, 1.0);
+            assert!(o.iter().zip(c).all(|(a, b)| (a - b).abs() < 1e-5), "{o:?}");
+        }
+        // Texture J under haze that thickens towards the top (t from 0.05 to 1), A bluish.
+        let (w, h) = (160usize, 120usize);
+        let air = [0.6f32, 0.62, 0.66];
+        let j: Vec<[f32; 3]> = (0..w * h)
+            .map(|i| {
+                let (x, y) = (i % w, i / w);
+                let k = ((x / 5 + y / 5) % 3) as f32;
+                [0.02 + 0.06 * k, 0.03 + 0.05 * k, 0.04 + 0.04 * k]
+            })
+            .collect();
+        let hazy: Vec<[f32; 3]> = j
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let t = 0.05 + 0.95 * (i / w) as f32 / (h - 1) as f32;
+                [0, 1, 2].map(|k| c[k] * t + air[k] * (1.0 - t))
+            })
+            .collect();
+        let m = haze_map(&hazy, w, h).unwrap();
+        assert!(
+            m.air.iter().zip(air).all(|(a, b)| (a - b).abs() < 0.05),
+            "{:?}",
+            m.air
+        );
+        let rms = |v: &[[f32; 3]]| {
+            let s: f32 = v
+                .iter()
+                .zip(&j)
+                .map(|(a, b)| (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f32>())
+                .sum();
+            (s / (3 * v.len()) as f32).sqrt()
+        };
+        let out: Vec<[f32; 3]> = hazy
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let (u, v) = (
+                    ((i % w) as f32 + 0.5) / w as f32,
+                    ((i / w) as f32 + 0.5) / h as f32,
+                );
+                m.remove(*c, u, v, 1.0)
+            })
+            .collect();
+        let (before, after) = (rms(&hazy), rms(&out));
+        assert!(after < 0.6 * before, "rms {before} -> {after}");
     }
 
     #[test]

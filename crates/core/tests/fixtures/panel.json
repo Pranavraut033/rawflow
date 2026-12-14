@@ -298,6 +298,18 @@
             "step": 1.0,
             "default": 0.0
           }
+        },
+        {
+          "id": "detail.dehaze",
+          "label": "Dehaze",
+          "front": false,
+          "kind": {
+            "kind": "slider",
+            "lo": 0.0,
+            "hi": 100.0,
+            "step": 1.0,
+            "default": 0.0
+          }
         }
       ]
     },

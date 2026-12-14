@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Preview passes (S03 §2.12): S02 stages 2–5 with the formulas, order and skip rules of
 // render.rs `develop_region`. fs_nr_in, fs_nr_level: the `nr` wavelet levels (rgba32float,
-// LEVEL an override constant). fs_scene: stages 2–3 per pixel (the `nr` inverse, curve included). fs_blur_h /
+// LEVEL an override constant). fs_scene: stages 2–3 per pixel (the `nr` inverse, dehaze, curve included). fs_blur_h /
 // fs_blur_v: the clarity box blur of luma. fs_display: stage 4 per pixel; fs_style, fs_sh_h,
 // fs_sh_v, fs_final: the same with sharpen between the vignette and the grain. fs_geo: stage 5,
 // one bilinear resample of the float frame through a map of source positions built from
@@ -25,6 +25,7 @@ struct U {
     ex: vec4<f32>,     // sharpen amount, masking threshold, half-width k, raw (desaturate)
     kern: array<vec4<f32>, 5>, // sharpen taps, 2k+1 of them
     cm: vec4<u32>,     // curve mask: bit set*4 + (luma, r, g, b)
+    hz: vec4<f32>,     // dehaze: airlight R, G, B; strength (0 = off)
 };
 
 @group(0) @binding(0) var<uniform> u: U;
@@ -35,6 +36,7 @@ struct U {
 @group(0) @binding(5) var cells_y: texture_2d<u32>;
 @group(0) @binding(6) var curves: texture_2d<f32>;
 @group(0) @binding(7) var t2: texture_2d<f32>;
+@group(0) @binding(8) var haze: texture_2d<f32>;
 
 override LEVEL: u32 = 0u;
 
@@ -80,6 +82,31 @@ fn mask_sample(uu: f32, vv: f32) -> f32 {
     let fy = y - f32(y0);
     return (mask_at(x0, y0) * (1.0 - fx) + mask_at(x1, y0) * fx) * (1.0 - fy)
         + (mask_at(x0, y1) * (1.0 - fx) + mask_at(x1, y1) * fx) * fy;
+}
+
+// ---------- detail.dehaze: render.rs `HazeMap::remove` ----------
+
+fn haze_ab(uu: f32, vv: f32) -> vec2<f32> {
+    let dim = vec2<i32>(textureDimensions(haze));
+    let n = vec2<f32>(dim) - 1.0;
+    let x = clamp(uu * f32(dim.x) - 0.5, 0.0, n.x);
+    let y = clamp(vv * f32(dim.y) - 0.5, 0.0, n.y);
+    let x0 = i32(floor(x));
+    let y0 = i32(floor(y));
+    let x1 = min(x0 + 1, dim.x - 1);
+    let y1 = min(y0 + 1, dim.y - 1);
+    let fx = x - f32(x0);
+    let fy = y - f32(y0);
+    let top = mix(textureLoad(haze, vec2<i32>(x0, y0), 0).rg, textureLoad(haze, vec2<i32>(x1, y0), 0).rg, fx);
+    let bot = mix(textureLoad(haze, vec2<i32>(x0, y1), 0).rg, textureLoad(haze, vec2<i32>(x1, y1), 0).rg, fx);
+    return mix(top, bot, fy);
+}
+
+fn dehaze(v: vec3<f32>, p: vec2<i32>) -> vec3<f32> {
+    let ab = haze_ab((u.geo.x + f32(p.x) + 0.5) / u.geo.z, (u.geo.y + f32(p.y) + 0.5) / u.geo.w);
+    let d = clamp(ab.x * luma(v) / luma(u.hz.rgb) + ab.y, 0.0, 1.0);
+    let t = max(1.0 - 0.95 * u.hz.w * d, 0.3);
+    return max((v - u.hz.rgb * (1.0 - t)) / t, vec3<f32>(0.0));
 }
 
 fn bump(z: f32, c: f32, s: f32) -> f32 {
@@ -251,6 +278,7 @@ fn curve_set(which: i32, v0: vec3<f32>) -> vec3<f32> {
     let p = vec2<i32>(pos.xy);
     var v: vec3<f32>;
     if (u.nrv.w != 0.0) { v = nr_back(p); } else { v = src_px(p); }
+    if (u.hz.w > 0.0) { v = dehaze(v, p); }
     var lift = 0.0;
     if (u.seed.z != 0u) {
         lift = u.a.y * mask_sample((u.geo.x + f32(p.x)) / u.geo.z, (u.geo.y + f32(p.y)) / u.geo.w);

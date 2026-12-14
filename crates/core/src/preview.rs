@@ -373,6 +373,8 @@ struct Decoded {
     subject: OnceLock<Option<Vec<f32>>>,
     /// `detail.nr` noise σ of the full decode, measured on the first render with NR on.
     nr_sigma: OnceLock<[f32; 3]>,
+    /// `detail.dehaze` map of the full decode, made on the first render with dehaze on.
+    haze: OnceLock<Option<Arc<render::HazeMap>>>,
     levels: Mutex<Vec<Level>>,
     /// Pixels in `levels`, set under its lock whenever it changes, so `bytes` (called under
     /// `held`) never waits for a render that holds `levels`.
@@ -1123,6 +1125,7 @@ impl Engine {
             wb_full: render::wb_assist(&lin.px, AutoWb::Full),
             subject: OnceLock::new(),
             nr_sigma: OnceLock::new(),
+            haze: OnceLock::new(),
             levels: Mutex::default(),
             level_px: AtomicU64::new(0),
             lin,
@@ -1487,6 +1490,13 @@ impl Engine {
                     .get_or_init(|| render::nr_sigma(&lin.px, lin.w, lin.h)),
             );
         }
+        if p.dehaze > 0.0 {
+            let lin = &dec.lin;
+            p.haze = dec
+                .haze
+                .get_or_init(|| render::haze_map(&lin.px, lin.w, lin.h).map(Arc::new))
+                .clone();
+        }
         // Non-RAW: no auto exposure and no target (S02 §2.10), as export.
         let auto_ev = if dec.lin.raw {
             dec.auto_ev + p.exposure_target_ev
@@ -1648,6 +1658,12 @@ impl Engine {
             u: &uni,
             lut,
             mask: j.subject.map(|s| (dec.gen, s.0)),
+            haze: j
+                .p
+                .haze
+                .as_deref()
+                .filter(|_| j.p.dehaze > 0.0)
+                .map(|m| (dec.gen, m)),
             cells,
             curves: curves.as_ref(),
             geo: geo.as_ref(),

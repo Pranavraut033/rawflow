@@ -1901,6 +1901,13 @@
             "null"
           ]
         },
+        "dehaze": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
         "nr": {
           "anyOf": [
             {

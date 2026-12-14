@@ -296,6 +296,18 @@
             "step": 1.0
           },
           "label": "Clarity"
+        },
+        {
+          "front": false,
+          "id": "detail.dehaze",
+          "kind": {
+            "default": 0.0,
+            "hi": 100.0,
+            "kind": "slider",
+            "lo": 0.0,
+            "step": 1.0
+          },
+          "label": "Dehaze"
         }
       ],
       "id": "detail",

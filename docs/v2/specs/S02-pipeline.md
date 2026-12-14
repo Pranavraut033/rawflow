@@ -43,7 +43,7 @@ Fix the v2 pixel maths once, so a Rust CPU function (the reference) and a WGSL s
 
 8. **White balance.** `wb_preset` acts in camera space inside `decode` (§3.5); changing it needs a new decode (S03).
    Stage 2 multiplies v1 auto-WB × v1 `wb_gains(temp, tint)` × `wb_pick` as `[r, 1, b]`. (`S02-A22`–`S02-A25`, `S02-A37`–`S02-A39`)
-9. **Resolved amounts of new ops are clamped where the op reads them:** `nr_luma`, `nr_color`, `nr_detail`, `sharpen_amount`,
+9. **Resolved amounts of new ops are clamped where the op reads them:** `nr_luma`, `nr_color`, `nr_detail`, `dehaze`, `sharpen_amount`,
    `sharpen_masking` to 0..100 (the S01 sum `preset × strength + photo` can exceed 100). (`S02-A46`)
 10. **Non-RAW input** (JPEG, PNG, TIFF 8/16 bit). "Ignored" = no pixel change, no error, path in `RenderInfo.ignored` (§3.10).
 
@@ -125,6 +125,7 @@ rawler errors (`RawlerError`, `lib.rs` 120–127, two variants) and file errors 
 | clamp | `v = max(v, 0)` per channel | 159 | never |
 | highlight desat. | `m = max(R,G,B)`, `t = clamp((m−0.75)/0.25, 0, 1)`; `t = t²(3−2t)`; `l = max(Y, 0.9m)`; `v += (l−v)·t` | 301–310 | `t = 0`; skipped on non-RAW |
 | **`detail.nr`** | §3.4 | new | §3.4 |
+| **`detail.dehaze`** | §3.4a | new | §3.4a |
 | auto EV (measured on the decoded pixels, before clamp, desat. and nr; render.rs 75–84) | over every 16th pixel: `Y(clamp(v,0,1))`, keep `< 0.99`; fewer than 100 → 0; `med`, `p995` (sorted, index `n/2`, `n·995/1000`, each ≥ 1e-4); `ev = min(clamp(log2(0.18/med), −2, 2), log2(4/p995))`; `auto_ev = ev + exposure_target_ev` (f64 sum in `resolve`) | 576–591, 76 | non-RAW: `auto_ev = 0` |
 | gain + lift | `lift = subject_ev · sample(mask, x/w, y/h)` (mask: v1 `subject_mask`, render.rs from 240; 0 without mask); `g = 2^(auto_ev + exposure_ev) · 2^lift`; `v_i = v_i · g · wb_i` (`wb` from §3.5); if `lift > 0`: `v = max(Y + (v−Y)(1 + 0.15·lift), 0)` | 151, 160–174 | lift part when `lift = 0` |
 | tone regions | `z = log2(max(Y,1e-6)/0.18)`; `b(c,s) = exp(−((z−c)/s)²)`; `ev = 0.015(shadows·b(−2,1.5) + highlights·b(1.5,1.2)) + 0.01(blacks·b(−4.5,1.5) + whites·b(2.8,1.0))`; `v ·= 2^ev` | 362–376 | all four 0 |
@@ -149,6 +150,22 @@ code), all sums f32.
 | Inverse | `[Y, C1, C2] = C + A`; `q = [Y + C1 − 2C2/3, Y + 4C2/3, Y − C1 − 2C2/3]`; `c = max(q, 0)² + v_c` |
 | Add-back `v` | per plane `v_P = Σ_j (σ_P·s·BAND_j)² · g(k_P,f)`, `g(τ) = E[min(|X|,τ)²]` for standard normal X = `2Φ(τ)−1 − 2τφ(τ) + 2τ²(1−Φ(τ))` (Φ by Abramowitz & Stegun 7.1.26); `v_r = v_b = v_Y + v_C1 + 4/9·v_C2`, `v_g = v_Y + 16/9·v_C2`. It replaces the energy the shrink removed, so means hold (`E[q²] = E[q̂]² + Var`) |
 | Reach | `2·(2^levels − 1)` rendered pixels (62 at `scale = 1`), `render::nr_reach` |
+
+### 3.4a `detail.dehaze` (scene-linear, after `nr`, before exposure; input ≥ 0)
+
+New (2026-12-14; candidates measured in `docs/spikes.md` § "dehaze candidates", fast guided chosen by the owner).
+Haze model `I = J·t + A·(1 − t)` (Koschmieder); the transmission comes from the dark channel (after He et al. 2009),
+refined by a guided filter whose coefficients are kept at map resolution (He & Sun 2015). rawflow's own code and
+constants. No neighbours at full resolution: no preview margin, no extra GPU pass.
+
+| Item | Rule |
+|---|---|
+| Map | `render::haze_map` on the **full decode**, once per photo (the preview caches it per decode; export makes it in `develop`): box average by `k = max(⌈max(w,h)/768⌉, 1)` of `max(c, 0)` to `⌊w/k⌋ × ⌊h/k⌋` (none under 4×4 → skipped); `r = max(⌊min(mw,mh)/40⌋, 2)`. `Params.haze`; `None` = make it from the pixels `develop` is given |
+| Airlight `A` | per-pixel `min(R,G,B)`, min-filtered (radius `⌊r/2⌋`, rows then columns, clamped); `A` = mean colour (f64 sums) of the map pixels at or above the value at sorted index `n − 1 − ⌊n/1000⌋`; any channel ≤ 1e-6 → skipped |
+| Dark channel | `d = max(min_c(I_c/A_c), 0)`; min filter radius `max(⌊r/4⌋, 1)`, then mean filter radius `r` |
+| Guided filter | guide `g = Y/Y(A)`; with mean filter `μ` of radius `r`: `a = (μ(g·d) − μ(g)μ(d)) / (μ(g²) − μ(g)² + 1e-3)`, `b = μ(d) − a·μ(g)`; stored `(ā, b̄) = (μ(a), μ(b))` |
+| Per pixel | at the pixel centre `u = (x+0.5)/W`, `v = (y+0.5)/H` of the full (level) image: `(ā, b̄)` bilinear at map position `(u·mw − 0.5, v·mh − 0.5)`, clamped; `D = clamp(ā·Y(c)/Y(A) + b̄, 0, 1)`; `t = max(1 − 0.95·s·D, 0.3)`, `s = clamp(dehaze,0,100)/100`; `c = max((c − A(1 − t))/t, 0)` |
+| Skip | `s = 0` (the map is not made) |
 
 ### 3.5 White balance
 
@@ -245,7 +262,7 @@ the same function and the same pass, so their geometry is the same maths.
 | `render::develop(px: &mut [[f32; 3]], w: usize, h: usize, auto_ev: f32, p: &Params, lut: Option<&Lut>, seed: u64, subject: Option<(&[f32], f32)>, scale: f32) -> Frame32` | v1's parameters (render.rs 141–150) plus `scale` (§2.6); v1 call sites pass 1.0. Stages 2–4; a pure function of its inputs. The goldens call `develop` then `quantize8`; stage 2–4 maths is unchanged, so their recorded v1 hashes (§3.12) still match exactly |
 | `render::quantize8`, `render::quantize16` | §3.9 |
 | `render::decode(path, wb: WbPreset) -> Result<Linear, RenderError>` | §3.2, §3.5. `Linear { px: Vec<[f32; 3]>, w: usize, h: usize, orientation: u16, raw: bool, knots: Option<Vec<f32>>, has_matrix: bool }` (`knots` as `lens::knots_for` returns) |
-| new `Params` fields (from S01 §3.2) | f32: `nr_luma`, `nr_color`, `nr_detail` (default 50), `sharpen_amount`, plus the measured `nr_sigma: Option<[f32; 3]>` (§3.4), `sharpen_radius`, `sharpen_masking`; `wb_pick: [f32; 2]`; `curves_preset: Curves`, `curves_photo: Curves` with `Curves { luma, r, g, b: Vec<[f32; 2]> }`; `distortion: bool`; `wb_preset: WbPreset` (enum of S01's seven values; read by `decode` only). `Geometry` gains `flip_h`, `flip_v: bool` |
+| new `Params` fields (from S01 §3.2) | f32: `nr_luma`, `nr_color`, `nr_detail` (default 50), `sharpen_amount`, plus the measured `nr_sigma: Option<[f32; 3]>` (§3.4), `dehaze` with the measured `haze: Option<Arc<HazeMap>>` (§3.4a), `sharpen_radius`, `sharpen_masking`; `wb_pick: [f32; 2]`; `curves_preset: Curves`, `curves_photo: Curves` with `Curves { luma, r, g, b: Vec<[f32; 2]> }`; `distortion: bool`; `wb_preset: WbPreset` (enum of S01's seven values; read by `decode` only). `Geometry` gains `flip_h`, `flip_v: bool` |
 | `render::pick_white(linear, &Params, u, v) -> Result<[f32; 2], RenderError>`; `geometry::view_to_source`; `render::cct_to_xy`; `render::wb_preset_coeffs`; panic guard | §3.2, §3.5 |
 | `render::RenderInfo` | v1 fields plus `ignored: Vec<&'static str>`, set by file kind whatever the field values: non-RAW → `basic.wb_preset`, `normalize.exposure_target_ev`, `optics.distortion`; RAW without camera knots → `optics.distortion`; RAW whose `wb_preset` is ignored (§3.5) → `basic.wb_preset`; else empty. `RenderError`: one enum, codes §4 |
 

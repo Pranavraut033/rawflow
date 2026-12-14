@@ -302,6 +302,7 @@ opt_struct!(
 );
 opt_struct!(Detail {
     clarity: f64,
+    dehaze: f64,
     sharpen: Sharpen,
     nr: Nr,
 });
@@ -694,6 +695,7 @@ pub(crate) fn range(p: &str) -> (f64, f64) {
         | "detail.nr.luma"
         | "detail.nr.color"
         | "detail.nr.detail"
+        | "detail.dehaze"
         | "effects.fade"
         | "effects.grain.amount" => (0.0, 100.0),
         "detail.sharpen.radius" => (0.5, 3.0),
@@ -812,6 +814,7 @@ impl EditDoc {
                 }
                 Op::Detail(d) => {
                     n(&mut o, "detail.clarity", d.clarity);
+                    n(&mut o, "detail.dehaze", d.dehaze);
                     if let Some(s) = &d.sharpen {
                         n(&mut o, "detail.sharpen.amount", s.amount);
                         n(&mut o, "detail.sharpen.radius", s.radius);
@@ -1076,7 +1079,7 @@ fn expand_key(key: &str) -> Option<String> {
         | "whites" | "blacks" | "saturation" | "vibrance" | "hsl" | "split_tone" | "monochrome" => {
             format!("basic.{key}")
         }
-        "clarity" => format!("detail.{key}"),
+        "clarity" | "dehaze" => format!("detail.{key}"),
         "fade" | "vignette" | "grain" => format!("effects.{key}"),
         "rotate" | "straighten" | "crop" => format!("geometry.{key}"),
         "auto_wb" | "subject_lift" => format!("normalize.{key}"),
@@ -1242,7 +1245,7 @@ fn look_for(doc: &EditDoc) -> Result<Look, EditError> {
 }
 
 /// The v1 inputs that render `doc`: the preset's `Look` (neutral with no preset) and the v1 document.
-// ponytail: v1 cannot render `curve`, `detail.sharpen`, `detail.nr`, `basic.wb_preset`, `basic.wb_pick`,
+// ponytail: v1 cannot render `curve`, `detail.sharpen`, `detail.nr`, `detail.dehaze`, `basic.wb_preset`, `basic.wb_pick`,
 // `geometry.flip_h`, `geometry.flip_v` and `optics.distortion = false`; they are dropped here and
 // rendered from Phase 2 (S02).
 pub fn to_v1(doc: &EditDoc) -> Result<(Look, v1::EditDoc), EditError> {
@@ -1345,6 +1348,7 @@ impl Flat {
             saturation: f(b.saturation),
             vibrance: f(b.vibrance),
             clarity: f(d.clarity),
+            dehaze: f(d.dehaze),
             fade: f(e.fade),
             vignette: f(e.vignette),
             mono: if b.monochrome.unwrap_or(false) {
@@ -1472,6 +1476,7 @@ pub fn resolve_ops(
         saturation: a.saturation * s + b.saturation,
         vibrance: a.vibrance * s + b.vibrance,
         clarity: a.clarity * s + b.clarity,
+        dehaze: a.dehaze * s + b.dehaze,
         fade: a.fade * s + b.fade,
         vignette: a.vignette * s + b.vignette,
         grain_amount: a.grain_amount * s + b.grain_amount,
@@ -1767,6 +1772,7 @@ pub fn panel() -> Panel {
                         None,
                     ),
                     slider("detail.clarity", "Clarity", false, 1.0, zero),
+                    slider("detail.dehaze", "Dehaze", false, 1.0, zero),
                 ],
             ),
             section(

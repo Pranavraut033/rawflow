@@ -3,4 +3,4 @@
 import type { Nr } from "./Nr";
 import type { Sharpen } from "./Sharpen";
 
-export type Detail = { clarity?: number, sharpen?: Sharpen, nr?: Nr, };
+export type Detail = { clarity?: number, dehaze?: number, sharpen?: Sharpen, nr?: Nr, };

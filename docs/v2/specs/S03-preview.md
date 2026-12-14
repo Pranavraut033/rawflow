@@ -122,6 +122,8 @@ the margin and, when `distortion` is on, by `lens::max_shift(knots, w, h)`. **Bo
 (the viewport, or the `Fit` frame when larger), and the bounding box of a rotated `F_w × F_h` box is at most
 `F_w + F_h` on each side, so each side of the texture is ≤ `F_w + F_h + 2·⌈(margin + max_shift)·s⌉` pixels, whatever the
 photo's size (Q16 covers a sum above the adapter's `max_texture_dimension_2d`).
+`detail.dehaze` adds no margin and no pass: its map (S02 §3.4a, `rg32float`, at most 768 on the long side) is made once
+per decode on the CPU, uploaded once per decode (binding 8) and sampled per pixel in the scene pass.
 
 ### 3.4 Spike evidence (quoted from `docs/spikes.md`, Apple M1 Pro, `wgpu` 31.0.1)
 
