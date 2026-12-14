@@ -174,6 +174,36 @@ fn main() {
         let name = f.file_stem().unwrap().to_string_lossy().to_string();
         let lin = render::decode(f, WbPreset::default()).unwrap();
         let ev = render::auto_exposure_ev(&lin.px);
+        if std::env::var_os("TIME").is_some() {
+            // Core timings, three runs each: the map on the full decode, and the full develop with and without
+            // dehaze (map given, so the difference is the per-pixel step).
+            let ms = |t: std::time::Instant| t.elapsed().as_secs_f64() * 1000.0;
+            let mut map_ms = Vec::new();
+            let mut map = None;
+            for _ in 0..3 {
+                let t = std::time::Instant::now();
+                map = render::haze_map(&lin.px, lin.w, lin.h);
+                map_ms.push(ms(t));
+            }
+            let map = map.map(std::sync::Arc::new);
+            let full = (lin.w as u32, lin.h as u32);
+            let dev = |p: &Params| {
+                let mut c = lin.px.clone();
+                let t = std::time::Instant::now();
+                let _ = render::develop_region(&mut c, lin.w, lin.h, (0, 0), full, ev, p, None, 0, None, 1.0, true);
+                ms(t)
+            };
+            let off: Vec<f64> = (0..3).map(|_| dev(&Params::default())).collect();
+            let on_p = Params { dehaze: 50.0, haze: map.clone(), ..Params::default() };
+            let on: Vec<f64> = (0..3).map(|_| dev(&on_p)).collect();
+            let f = |v: &[f64]| v.iter().map(|x| format!("{x:.0}")).collect::<Vec<_>>().join(" / ");
+            let m = map.as_ref().map_or((0, 0), |m| (m.w, m.h));
+            println!(
+                "| {name} | {}×{} | {}×{} | {} | {} | {} |",
+                lin.w, lin.h, m.0, m.1, f(&map_ms), f(&off), f(&on)
+            );
+            continue;
+        }
         let (px, w, h) = shrink(&lin.px, lin.w, lin.h);
         let hz = haze(&px, w, h);
         if let Ok(c) = std::env::var("CROP") {
