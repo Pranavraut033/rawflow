@@ -6,4 +6,4 @@
  * SyncRun, SyncSetup, DownloadOriginal, RemoveFromCloud, EmptyTrash (Phase 5/6), UpscaleFetch,
  * UpscaleRun (Phase 7). `CardImportTrips` and `TripMerge` are S13's.
  */
-export type JobKind = "scan" | "hash_pending" | "ensure_hashed" | "export_run" | "migrate" | "paste_batch" | "apply_preset_batch" | "auto_batch" | "card_import" | "card_cull" | "card_backup" | "card_free" | "card_import_trips" | "trip_merge";
+export type JobKind = "scan" | "hash_pending" | "ensure_hashed" | "export_run" | "migrate" | "paste_batch" | "apply_preset_batch" | "auto_batch" | "card_import" | "card_cull" | "card_backup" | "card_free" | "card_import_trips" | "trip_merge" | "photo_check";

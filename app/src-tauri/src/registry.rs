@@ -21,6 +21,7 @@ use rawflow_core::library::{
     BatchReport, Counts, ExportState, Folder, FolderId, HistoryEntry, Item, Meta, PanelState,
     PhotoState, Query,
 };
+use rawflow_core::notes::Severity;
 use rawflow_core::preset::InstallOutcome;
 use rawflow_core::presets::PresetEntry;
 use rawflow_core::preview::{Backend, Histogram, SessionId};
@@ -28,6 +29,7 @@ use rawflow_core::share::Credit;
 use rawflow_core::trips::{MergePlan, Trip, TripPlan};
 use rawflow_core::workflow::AutoDoc;
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::Emitter;

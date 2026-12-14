@@ -10,6 +10,7 @@ use rawflow_core::edit::{ControlKind, EditDoc, Panel, PanelControl, PanelSection
 use rawflow_core::export::{ExportPlan, ExportReport};
 use rawflow_core::library::*;
 use rawflow_core::migrate::MigrationReport;
+use rawflow_core::notes::{Note, Severity};
 use rawflow_core::preset::InstallOutcome;
 use rawflow_core::presets::PresetEntry;
 use rawflow_core::preview::{Backend, Histogram, SessionId};
@@ -104,6 +105,12 @@ fn export_types(dir: &Path) -> Result<(), String> {
     export::<TripRenameReq>(dir)?;
     export::<TripMergeReq>(dir)?;
     export::<GridQueryReq>(dir)?;
+    export::<PhotoNotesReq>(dir)?;
+    export::<PhotoCheckReq>(dir)?;
+    export::<LibraryNotesSummaryReq>(dir)?;
+    export::<PhotoNotes>(dir)?;
+    export::<Note>(dir)?;
+    export::<Severity>(dir)?;
     export::<GridOptions>(dir)?;
     export::<Smart>(dir)?;
     export::<TripsImportResult>(dir)?;

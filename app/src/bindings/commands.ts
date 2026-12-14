@@ -45,6 +45,7 @@ import type { JobFailed } from "./JobFailed";
 import type { JobId } from "./JobId";
 import type { JobProgress } from "./JobProgress";
 import type { LibraryChanged } from "./LibraryChanged";
+import type { LibraryNotesSummaryReq } from "./LibraryNotesSummaryReq";
 import type { LocalGetReq } from "./LocalGetReq";
 import type { LocalSetReq } from "./LocalSetReq";
 import type { MenuAction } from "./MenuAction";
@@ -59,7 +60,10 @@ import type { PanelChangeReq } from "./PanelChangeReq";
 import type { PanelState } from "./PanelState";
 import type { PanelUsedReq } from "./PanelUsedReq";
 import type { PasteBatchReq } from "./PasteBatchReq";
+import type { PhotoCheckReq } from "./PhotoCheckReq";
 import type { PhotoHashed } from "./PhotoHashed";
+import type { PhotoNotes } from "./PhotoNotes";
+import type { PhotoNotesReq } from "./PhotoNotesReq";
 import type { PhotoState } from "./PhotoState";
 import type { PickWhiteReq } from "./PickWhiteReq";
 import type { PresetEntry } from "./PresetEntry";
@@ -87,6 +91,7 @@ import type { SetFlagReq } from "./SetFlagReq";
 import type { SetRatingReq } from "./SetRatingReq";
 import type { SettingsChanged } from "./SettingsChanged";
 import type { SettingsSetReq } from "./SettingsSetReq";
+import type { Severity } from "./Severity";
 import type { ShareCodeReq } from "./ShareCodeReq";
 import type { ShareExportReq } from "./ShareExportReq";
 import type { SharePathReq } from "./SharePathReq";
@@ -494,6 +499,21 @@ export function libraryGridQuery(req: GridQueryReq): Promise<Array<Item>> {
   return invoke<Array<Item>>("library_grid_query", { req });
 }
 
+/** `photo_notes` (quick) */
+export function photoNotes(req: PhotoNotesReq): Promise<PhotoNotes> {
+  return invoke<PhotoNotes>("photo_notes", { req });
+}
+
+/** `photo_check` (job, answers a JobId; progress and result arrive as events) */
+export function photoCheck(req: PhotoCheckReq): Promise<JobId> {
+  return invoke<JobId>("photo_check", { req });
+}
+
+/** `library_notes_summary` (quick) */
+export function libraryNotesSummary(req: LibraryNotesSummaryReq): Promise<{ [key in string]: Severity }> {
+  return invoke<{ [key in string]: Severity }>("library_notes_summary", { req });
+}
+
 /** All commands as one object, so tests can swap it (`src/ipc/mock.ts`). */
 export interface Commands {
   libraryAddFolder(req: AddFolderReq): Promise<number>;
@@ -575,6 +595,9 @@ export interface Commands {
   libraryTripMergePlan(req: TripMergeReq): Promise<MergePlan>;
   libraryTripMergeApply(req: TripMergeReq): Promise<JobId>;
   libraryGridQuery(req: GridQueryReq): Promise<Array<Item>>;
+  photoNotes(req: PhotoNotesReq): Promise<PhotoNotes>;
+  photoCheck(req: PhotoCheckReq): Promise<JobId>;
+  libraryNotesSummary(req: LibraryNotesSummaryReq): Promise<{ [key in string]: Severity }>;
 }
 
 export const commands: Commands = {
@@ -657,6 +680,9 @@ export const commands: Commands = {
   libraryTripMergePlan,
   libraryTripMergeApply,
   libraryGridQuery,
+  photoNotes,
+  photoCheck,
+  libraryNotesSummary,
 };
 
 /** Event payloads by event name (S09 §3.5). */

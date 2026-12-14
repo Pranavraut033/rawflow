@@ -1497,3 +1497,121 @@ pub fn app_paths(_state: &AppState, _events: &dyn Emit, _req: ()) -> Result<AppP
         data_dir,
     })
 }
+
+// ---------- photo notes ----------
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct PhotoNotesReq {
+    pub session: SessionId,
+    pub doc_json: String,
+    pub hash: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct PhotoCheckReq {
+    pub hash: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct LibraryNotesSummaryReq {
+    pub hashes: Vec<String>,
+}
+
+/// `exposure` always; `focus` is `None` until the photo has been checked.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct PhotoNotes {
+    pub exposure: Vec<rawflow_core::notes::Note>,
+    pub focus: Option<Vec<rawflow_core::notes::Note>>,
+}
+
+/// The photo's EXIF numbers from its first readable original; defaults when it is offline.
+fn notes_meta(lib: &Library, hash: &str) -> Result<Meta, IpcError> {
+    let st = lib.state(hash)?;
+    Ok(st
+        .paths
+        .iter()
+        .find(|p| p.is_file())
+        .and_then(|p| exif::read(p).ok())
+        .unwrap_or_default())
+}
+
+fn focus_notes_of(
+    s: &rawflow_core::cull::Suggestion,
+    meta: &Meta,
+) -> Vec<rawflow_core::notes::Note> {
+    rawflow_core::notes::focus_notes(
+        s,
+        meta.shutter_s.map(|x| x as f32),
+        meta.focal_mm.map(|x| x as f32),
+    )
+}
+
+pub fn photo_notes(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: PhotoNotesReq,
+) -> Result<PhotoNotes, IpcError> {
+    let doc = parse_doc(&req.doc_json)?;
+    let lib = state.library()?;
+    let meta = notes_meta(&lib, &req.hash)?;
+    let (look, _) = edit::to_v1(&doc)?;
+    let nr_luma = edit::resolve(&look.preset, &doc).nr_luma;
+    let hist = state.engine.histogram_doc(req.session, &doc)?;
+    Ok(PhotoNotes {
+        exposure: rawflow_core::notes::exposure_notes(&hist, meta.iso, nr_luma),
+        focus: lib
+            .photo_check(&req.hash)?
+            .map(|s| focus_notes_of(&s, &meta)),
+    })
+}
+
+/// Measures one photo's focus (not cancellable: one photo) and answers with its focus notes.
+pub fn photo_check(
+    state: &Arc<AppState>,
+    events: &Arc<dyn Emit>,
+    req: PhotoCheckReq,
+) -> Result<JobId, IpcError> {
+    let lib = state.library()?;
+    spawn(state, events, JobKind::PhotoCheck, None, move |_job| {
+        let s = lib.measure_photo(&req.hash)?;
+        let notes = match s {
+            Some(s) => {
+                let meta = notes_meta(&lib, &req.hash)?;
+                Some(focus_notes_of(&s, &meta))
+            }
+            None => None,
+        };
+        Ok((JobResult::PhotoCheck(notes), None))
+    })
+}
+
+/// The worst note of each checked photo; reads the cache only, never measures.
+pub fn library_notes_summary(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: LibraryNotesSummaryReq,
+) -> Result<std::collections::BTreeMap<String, rawflow_core::notes::Severity>, IpcError> {
+    let lib = state.library()?;
+    let mut out = std::collections::BTreeMap::new();
+    // No EXIF: the only EXIF note (slow shutter) is Info and comes with a soft Warn/Info note,
+    // so it never changes the worst severity.
+    for (hash, s) in lib.photo_checks(&req.hashes)? {
+        if let Some(w) =
+            rawflow_core::notes::worst(&rawflow_core::notes::focus_notes(&s, None, None))
+        {
+            out.insert(hash, w);
+        }
+    }
+    Ok(out)
+}

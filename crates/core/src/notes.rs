@@ -5,7 +5,7 @@
 
 use crate::cull::Suggestion;
 use crate::preview::Histogram;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Clipping trigger: `CLIP_DIV × luma[edge] > N` (S12 §2.1 item 4).
 pub const CLIP_DIV: u64 = 200;
@@ -16,7 +16,7 @@ pub const BRIGHT_MEDIAN: usize = 205;
 /// ISO at or above this with no luminance noise reduction is noisy (S12 §2.1 item 4).
 pub const HIGH_ISO: u32 = 3200;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -25,7 +25,7 @@ pub enum Severity {
     Info,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Note {

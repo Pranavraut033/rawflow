@@ -93,6 +93,7 @@ export const JOB_KINDS = [
   "card_free",
   "card_import_trips",
   "trip_merge",
+  "photo_check",
 ] as const;
 
 export const COMMAND_NAMES = [
@@ -175,6 +176,9 @@ export const COMMAND_NAMES = [
   "library_trip_merge_plan",
   "library_trip_merge_apply",
   "library_grid_query",
+  "photo_notes",
+  "photo_check",
+  "library_notes_summary",
 ] as const;
 
 export const EVENT_NAMES = [

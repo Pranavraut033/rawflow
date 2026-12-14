@@ -21,6 +21,7 @@ use rawflow_core::library::{
     BatchReport, Counts, ExportState, Folder, FolderId, HistoryEntry, Item, Meta, PanelState,
     PhotoState, Query,
 };
+use rawflow_core::notes::Severity;
 use rawflow_core::preset::InstallOutcome;
 use rawflow_core::presets::PresetEntry;
 use rawflow_core::preview::{Backend, Histogram, SessionId};
@@ -30,6 +31,7 @@ use rawflow_core::workflow::AutoDoc;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -120,6 +122,9 @@ macro_rules! for_each_command {
             library_trip_merge_plan (TripMergeReq => MergePlan) Quick;
             library_trip_merge_apply (TripMergeReq => JobId) Job;
             library_grid_query (GridQueryReq => Vec<Item>) Quick;
+            photo_notes (PhotoNotesReq => PhotoNotes) Quick;
+            photo_check (PhotoCheckReq => JobId) Job;
+            library_notes_summary (LibraryNotesSummaryReq => BTreeMap<String, Severity>) Quick;
         }
     };
 }
