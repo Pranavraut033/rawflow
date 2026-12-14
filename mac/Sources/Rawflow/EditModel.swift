@@ -53,6 +53,14 @@ final class EditModel {
     var fineTune = false
     /// Why Auto chose this look, when the look is Auto's (`PhotoState.reason`).
     var autoReason: String?
+    /// The adaptive panel's front and More lists from the core's run (S10 §2.4).
+    var layout: PanelState?
+    /// The panel's notice (promotion, Show everything, Reset layout) until Undo or Close.
+    var panelNotice: String?
+    /// Sections whose "More" is open: kept for the app run, never stored (S10-A21).
+    var moreOpen: Set<String> = []
+    /// Controls changed since the last commit; counted when the commit changes the photo (S10-A22).
+    private var touched: Set<String> = []
 
     private var client: ServeClient? { app.client }
     private var phase: AppModel.Phase { app.phase }
@@ -124,6 +132,7 @@ final class EditModel {
     func load(_ client: ServeClient) async throws {
         let panel = try await client.editPanel()
         self.panel = panel
+        show(try await client.editPanelState())
         schedule = RenderSchedule(gpu: try await client.previewBackend().isGPU)
     }
 
@@ -451,6 +460,7 @@ final class EditModel {
     }
 
     private func put(_ control: PanelControl, _ value: JSON?) {
+        touched.insert(control.id)
         doc = DocPath.set(doc, control.id, value)
         docVersion += 1
         stampInput()
@@ -530,8 +540,11 @@ final class EditModel {
         // A newer or unreadable stored edit is never written over; Reset is the way out.
         guard let client, let hash, stored == .ok else { return }
         do {
+            let used = touched
+            touched = []
             if try await client.libraryCommit(CommitReq(docJson: doc.text(), hash: hash, origin: origin, reason: nil)) {
                 announce("Edit saved")
+                if origin == .edit, !used.isEmpty { try? await client.editPanelUsed(PanelUsedReq(ids: used.sorted())) }
                 await loadHistory()
             }
             uncommitted = false
@@ -539,6 +552,25 @@ final class EditModel {
         } catch {
             uncommitted = true
             failed(error)
+        }
+    }
+
+    // MARK: Adaptive panel (S10 §2.4): the rules are the core's; this only sends the change and shows the result.
+
+    private func show(_ state: PanelState) {
+        layout = state
+        if let notice = state.notice { panelNotice = notice }
+    }
+
+    /// Whether a control shows before its section's "More".
+    func isFront(_ id: String) -> Bool { layout?.sections.contains { $0.front.contains(id) } ?? false }
+
+    /// Pin, Unpin, Show everything, Reset layout, or Undo of the notice.
+    func panelChange(_ change: PanelChange, _ id: String? = nil) {
+        guard let client else { return }
+        if change == .undo { panelNotice = nil }
+        Task {
+            do { show(try await client.editPanelChange(PanelChangeReq(change: change, id: id))) } catch { failed(error) }
         }
     }
 

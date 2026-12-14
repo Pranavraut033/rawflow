@@ -10,6 +10,7 @@ import struct RawflowProtocol.Item
 import struct RawflowProtocol.Panel
 import struct RawflowProtocol.PanelControl
 import struct RawflowProtocol.PanelSection
+import struct RawflowProtocol.SectionLayout
 import SwiftUI
 
 struct EditView: View {
@@ -352,6 +353,8 @@ struct PanelView: View {
                     .padding(8)
                 if let panel = model.panel, model.current != nil {
                     VStack(alignment: .leading, spacing: 0) {
+                        adjustments(panel)
+                        if let notice = model.panelNotice { noticeRow(notice) }
                         ForEach(panel.sections) { section in
                             SectionView(model: model, section: section, tokens: tokens)
                         }
@@ -362,6 +365,58 @@ struct PanelView: View {
             }
         }
         .padding(.vertical, 6)
+    }
+
+    // MARK: The adaptive panel's header (Tauri `Panel.tsx`): "Adjustments" and the panel menu
+
+    private func adjustments(_ panel: Panel) -> some View {
+        HStack {
+            Text("Adjustments").font(.headline)
+            Spacer()
+            Menu {
+                Button("Show everything") { model.panelChange(.showEverything) }
+                Button("Reset layout") { model.panelChange(.resetLayout) }
+                Menu("Customise") {
+                    ForEach(panel.sections) { section in
+                        Section(section.label) {
+                            ForEach(section.controls) { control in
+                                Toggle(
+                                    isOn: Binding(
+                                        get: { model.isFront(control.id) },
+                                        set: { model.panelChange($0 ? .pin : .unpin, control.id) })
+                                ) { Text(verbatim: control.label) }
+                            }
+                        }
+                    }
+                }
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Panel menu")
+            .accessibilityLabel("Panel menu")
+        }
+        .padding(.horizontal, Self.rowPadding)
+        .padding(.vertical, 4)
+    }
+
+    /// The promotion or bulk-change notice, with Undo and Close (S10-A26, A28).
+    private func noticeRow(_ notice: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(verbatim: notice).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Button("Undo") { model.panelChange(.undo) }
+                Button("Close") { model.panelNotice = nil }
+            }
+            .controlSize(.small)
+        }
+        .padding(8)
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(tokens(.line), lineWidth: 1))
+        .padding(.horizontal, Self.rowPadding)
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.updatesFrequently)
     }
 }
 
@@ -431,7 +486,6 @@ struct SectionView: View {
     let section: PanelSection
     let tokens: Tokens
     @State private var expanded: Bool
-    @State private var more = false
 
     /// Light and Colour start open (Tauri `Panel.tsx` OPEN).
     init(model: EditModel, section: PanelSection, tokens: Tokens) {
@@ -445,19 +499,47 @@ struct SectionView: View {
         VStack(alignment: .leading, spacing: 0) {
             Disclosure(title: section.label, open: $expanded, tokens: tokens).font(.headline)
             if expanded {
-                ForEach(section.controls.filter(\.front)) { row($0) }
-                let rest = section.controls.filter { !$0.front }
-                if !rest.isEmpty {
-                    Disclosure(title: "More", open: $more, tokens: tokens).foregroundStyle(tokens(.muted))
-                    if more { ForEach(rest) { row($0) } }
-                }
+                ForEach(controls(\.front)) { row($0) }
+                // "More" shows in every section, even an empty one (Tauri `Panel.tsx`, S10-A20).
+                Disclosure(title: "More", open: moreBinding, tokens: tokens).foregroundStyle(tokens(.muted))
+                if model.moreOpen.contains(section.id) { ForEach(controls(\.more)) { row($0) } }
             }
         }
         .padding(.horizontal, PanelView.rowPadding)
         .padding(.vertical, 4)
     }
 
-    @ViewBuilder private func row(_ control: PanelControl) -> some View {
+    /// The section's controls in the core's layout order; unknown ids are skipped.
+    private func controls(_ list: KeyPath<SectionLayout, [String]>) -> [PanelControl] {
+        guard let layout = model.layout?.sections.first(where: { $0.id == section.id }) else {
+            return section.controls.filter { list == \.front ? $0.front : !$0.front }
+        }
+        return layout[keyPath: list].compactMap { id in section.controls.first { $0.id == id } }
+    }
+
+    private var moreBinding: Binding<Bool> {
+        Binding(
+            get: { model.moreOpen.contains(section.id) },
+            set: { open in
+                if open { model.moreOpen.insert(section.id) } else { model.moreOpen.remove(section.id) }
+            })
+    }
+
+    private func row(_ control: PanelControl) -> some View {
+        rowBody(control).contextMenu {
+            switch control.kind {
+            case .slider, .switch, .choice: Button("Reset") { model.reset(control) }
+            default: EmptyView()
+            }
+            if model.isFront(control.id) {
+                Button("Unpin") { model.panelChange(.unpin, control.id) }
+            } else {
+                Button("Pin") { model.panelChange(.pin, control.id) }
+            }
+        }
+    }
+
+    @ViewBuilder private func rowBody(_ control: PanelControl) -> some View {
         switch control.kind {
         case .slider: SliderRow(model: model, control: control, tokens: tokens)
         case .switch(let d):
