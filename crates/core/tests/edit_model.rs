@@ -1679,7 +1679,9 @@ fn crop_validates(c: [f64; 4]) -> bool {
 
 #[test]
 fn s10_a58_crop_nudge_output_always_validates() {
-    use edit::CropHandle::{Bottom, Left, Move, Right, Top};
+    use edit::CropHandle::{
+        Bottom, BottomLeft, BottomRight, Left, Move, Right, Top, TopLeft, TopRight,
+    };
     let r = edit::crop_nudge([0.33333, 0., 0.5, 1.], Right, 1., 0.).unwrap();
     assert_eq!(r[2], 0.6667);
     assert!(r[0] + r[2] <= 1. + 1e-9);
@@ -1697,7 +1699,17 @@ fn s10_a58_crop_nudge_output_always_validates() {
                 if x + w > 1. + 1e-9 || y + h > 1. + 1e-9 {
                     continue;
                 }
-                for handle in [Move, Left, Right, Top, Bottom] {
+                for handle in [
+                    Move,
+                    Left,
+                    Right,
+                    Top,
+                    Bottom,
+                    TopLeft,
+                    TopRight,
+                    BottomLeft,
+                    BottomRight,
+                ] {
                     for dx in deltas {
                         for dy in deltas {
                             let out = edit::crop_nudge([x, y, w, h], handle, dx, dy).unwrap();
@@ -1723,6 +1735,338 @@ fn s10_a58_crop_nudge_rejects_invalid_rect() {
     };
     assert_eq!(code([0.5, 0., 0.6, 1.]), "E_DOC_INVALID");
     assert_eq!(code([0., 0., 0.01, 1.]), "E_DOC_RANGE");
+}
+
+// ---------- S10-A65..A67: crop corners, ratio lock, fit and swap ----------
+
+#[test]
+fn s10_a65_crop_corners() {
+    use edit::CropHandle::{BottomLeft, BottomRight, TopLeft, TopRight};
+    let r = [0.2, 0.1, 0.5, 0.5];
+    let cases = [
+        (TopLeft, (-0.05, -0.05), [0.15, 0.05, 0.55, 0.55]),
+        (TopRight, (0.1, -0.05), [0.2, 0.05, 0.6, 0.55]),
+        (BottomLeft, (-0.1, 0.2), [0.1, 0.1, 0.6, 0.7]),
+        (BottomRight, (0.5, 1.), [0.2, 0.1, 0.8, 0.9]),
+    ];
+    for (handle, (dx, dy), want) in cases {
+        assert_eq!(
+            edit::crop_nudge(r, handle, dx, dy).unwrap(),
+            want,
+            "{handle:?}"
+        );
+    }
+    // A corner is exactly its two edges: x and w from the left/right nudge by dx, y and h from top/bottom by dy.
+    let grid: Vec<f64> = (0..20).map(|i| f64::from(i) * 0.05).collect();
+    let deltas = [0.01, -0.01, 0.05, -0.05, 1., -1., 0.123456];
+    for (&x, &y) in grid.iter().flat_map(|x| grid.iter().map(move |y| (x, y))) {
+        for w in [0.05, 0.3, 1.] {
+            for h in [0.05, 0.3, 1.] {
+                if x + w > 1. + 1e-9 || y + h > 1. + 1e-9 {
+                    continue;
+                }
+                let r = [x, y, w, h];
+                for dx in deltas {
+                    for dy in deltas {
+                        let n = |handle, dx, dy| edit::crop_nudge(r, handle, dx, dy).unwrap();
+                        let (l, rt) = (
+                            n(edit::CropHandle::Left, dx, 0.),
+                            n(edit::CropHandle::Right, dx, 0.),
+                        );
+                        let (t, b) = (
+                            n(edit::CropHandle::Top, 0., dy),
+                            n(edit::CropHandle::Bottom, 0., dy),
+                        );
+                        let msg = format!("{r:?} ({dx}, {dy})");
+                        assert_eq!(n(TopLeft, dx, dy), [l[0], t[1], l[2], t[3]], "TL {msg}");
+                        assert_eq!(n(TopRight, dx, dy), [rt[0], t[1], rt[2], t[3]], "TR {msg}");
+                        assert_eq!(n(BottomLeft, dx, dy), [l[0], b[1], l[2], b[3]], "BL {msg}");
+                        assert_eq!(
+                            n(BottomRight, dx, dy),
+                            [rt[0], b[1], rt[2], b[3]],
+                            "BR {msg}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn s10_a66_crop_nudge_lock() {
+    use edit::CropHandle::{
+        Bottom, BottomLeft, BottomRight, Left, Move, Right, Top, TopLeft, TopRight,
+    };
+    let cases = [
+        (
+            [0., 0., 1., 1.],
+            BottomRight,
+            (-0.5, -0.5),
+            1.,
+            [0., 0., 0.5, 0.5],
+        ),
+        (
+            [0.5, 0.5, 0.5, 0.5],
+            TopLeft,
+            (-0.25, 0.),
+            1.,
+            [0.25, 0.25, 0.75, 0.75],
+        ),
+        // The other axis of an edge handle keeps its centre.
+        (
+            [0.25, 0.25, 0.5, 0.5],
+            Right,
+            (0.5, 0.),
+            1.,
+            [0.25, 0.125, 0.75, 0.75],
+        ),
+        // Never below 0.05 on a side.
+        (
+            [0.25, 0.25, 0.5, 0.5],
+            Left,
+            (10., 0.),
+            1.,
+            [0.7, 0.475, 0.05, 0.05],
+        ),
+        (
+            [0., 0., 0.6, 0.4],
+            Bottom,
+            (0., -0.2),
+            1.5,
+            [0.15, 0., 0.3, 0.2],
+        ),
+    ];
+    for (rect, handle, (dx, dy), frac, want) in cases {
+        assert_eq!(
+            edit::crop_nudge_lock(rect, handle, dx, dy, frac).unwrap(),
+            want,
+            "{rect:?} {handle:?} ({dx}, {dy}) {frac}"
+        );
+    }
+    // Move is the unlocked move.
+    let r = [0.1, 0.1, 0.5, 0.5];
+    assert_eq!(
+        edit::crop_nudge_lock(r, Move, 0.01, -0.02, 1.).unwrap(),
+        edit::crop_nudge(r, Move, 0.01, -0.02).unwrap()
+    );
+    // A rect off the ratio is fitted first.
+    assert_eq!(
+        edit::crop_nudge_lock([0., 0., 1., 0.5], Move, 0., 0., 1.).unwrap(),
+        [0.25, 0., 0.5, 0.5]
+    );
+    let code = |rect, frac| {
+        edit::crop_nudge_lock(rect, Left, 0.1, 0., frac)
+            .unwrap_err()
+            .code()
+    };
+    assert_eq!(code([0., 0., 1., 1.], 0.01), "E_DOC_RANGE");
+    assert_eq!(code([0., 0., 1., 1.], 25.), "E_DOC_RANGE");
+    assert_eq!(code([0.5, 0., 0.6, 1.], 1.), "E_DOC_INVALID");
+
+    // 'n': the near edge moves (far edge fixed), 'f': the far edge moves (near edge fixed), 'c': centred.
+    let handles = [
+        (Left, 'n', 'c'),
+        (Right, 'f', 'c'),
+        (Top, 'c', 'n'),
+        (Bottom, 'c', 'f'),
+        (TopLeft, 'n', 'n'),
+        (TopRight, 'f', 'n'),
+        (BottomLeft, 'n', 'f'),
+        (BottomRight, 'f', 'f'),
+    ];
+    let kept = |k: char, o: f64, s: f64, no: f64, ns: f64| match k {
+        'n' => (no + ns - (o + s)).abs() <= 1e-4,
+        'f' => (no - o).abs() <= 1e-4,
+        _ => ((no + ns / 2.) - (o + s / 2.)).abs() <= 1e-4,
+    };
+    let grid = [0., 0.25, 0.3333, 0.5, 0.6667, 0.75];
+    let deltas = [0.01, -0.01, 0.05, -0.05, 1., -1., 0.123456];
+    let tol = 1e-3 + 1e-9;
+    // (frac, rect): fitted rects on and off the grid, rects 1.4e-3 off the ratio (not snapped), rects far off (snapped).
+    let mut sweep = Vec::new();
+    for frac in [0.05, 0.375, 1., 1.5, 20.] {
+        for (&x, &y) in grid.iter().flat_map(|x| grid.iter().map(move |y| (x, y))) {
+            for (w, h) in [(0.05, 0.05), (0.3, 0.3), (1., 1.), (0.5, 0.2)] {
+                if x + w > 1. + 1e-9 || y + h > 1. + 1e-9 {
+                    continue;
+                }
+                sweep.push((frac, edit::crop_fit([x, y, w, h], frac).unwrap()));
+            }
+        }
+    }
+    sweep.push((1., [0.1, 0.1, 0.5, 0.4993]));
+    sweep.push((1., [0.3333, 0.1, 0.6, 0.5994]));
+    sweep.push((1., [0.5, 0.5, 0.5, 0.4993]));
+    sweep.push((1., [0.1, 0.1, 0.8, 0.4]));
+    sweep.push((1.5, [0.2, 0.3, 0.5, 0.5]));
+    sweep.push((0.375, [0., 0.6667, 0.9, 0.3333]));
+    for (frac, r) in sweep {
+        // The rect the nudge starts from: a rect more than 2e-3 off is fitted first.
+        let base = if ((r[2] / r[3]) / frac - 1.).abs() > 2e-3 {
+            edit::crop_fit(r, frac).unwrap()
+        } else {
+            r
+        };
+        for dx in deltas {
+            for dy in deltas {
+                let msg = format!("{r:?} ({dx}, {dy}) frac {frac}");
+                let out = edit::crop_nudge_lock(r, Move, dx, dy, frac).unwrap();
+                assert!(crop_validates(out), "Move {msg} -> {out:?}");
+                assert_eq!((out[2], out[3]), (base[2], base[3]), "Move {msg}");
+                for (handle, kx, ky) in handles {
+                    let out = edit::crop_nudge_lock(r, handle, dx, dy, frac).unwrap();
+                    let msg = format!("{handle:?} {msg} -> {out:?}");
+                    assert!(crop_validates(out), "{msg}");
+                    assert!(out[2] >= 0.05 - 1e-12 && out[3] >= 0.05 - 1e-12, "{msg}");
+                    assert!(((out[2] / out[3]) / frac - 1.).abs() <= tol, "ratio {msg}");
+                    assert!(kept(kx, base[0], base[2], out[0], out[2]), "x anchor {msg}");
+                    assert!(kept(ky, base[1], base[3], out[1], out[3]), "y anchor {msg}");
+                }
+            }
+        }
+    }
+
+    // No drift: 50 nudges, each fed the previous output, keep the ratio.
+    let all = [
+        Move,
+        Left,
+        Right,
+        Top,
+        Bottom,
+        TopLeft,
+        TopRight,
+        BottomLeft,
+        BottomRight,
+    ];
+    for frac in [0.375, 1., 1.5, 20.] {
+        let mut r = edit::crop_fit([0.1, 0.1, 0.8, 0.8], frac).unwrap();
+        for i in 0..50_usize {
+            let handle = all[(i * 7) % all.len()];
+            let dx = [0.013, -0.021, 0.0071, -0.034][i % 4];
+            let dy = [-0.017, 0.029, -0.0043, 0.011][(i / 2) % 4];
+            r = edit::crop_nudge_lock(r, handle, dx, dy, frac).unwrap();
+            assert!(
+                ((r[2] / r[3]) / frac - 1.).abs() <= tol,
+                "step {i} {handle:?} frac {frac} -> {r:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn s10_a67_crop_fit_swap() {
+    // Fit: the largest rect at the ratio, centred.
+    assert_eq!(
+        edit::crop_fit([0.1, 0.1, 0.8, 0.6], 1.).unwrap(),
+        [0.2, 0.1, 0.6, 0.6]
+    );
+    assert_eq!(
+        edit::crop_fit([0., 0., 0.5, 0.5], 2.).unwrap(),
+        [0., 0.125, 0.5, 0.25]
+    );
+    // A side under 0.05 grows about the centre to 0.05, then the rect shifts inside.
+    assert_eq!(
+        edit::crop_fit([0.4, 0.4, 0.05, 0.05], 20.).unwrap(),
+        [0., 0.4, 1., 0.05]
+    );
+    let grid = [0., 0.25, 0.5, 0.75];
+    for frac in [0.05, 0.375, 1., 1.5, 2., 20.] {
+        for (&x, &y) in grid.iter().flat_map(|x| grid.iter().map(move |y| (x, y))) {
+            for (w, h) in [(0.05, 0.05), (0.3, 0.3), (1., 1.), (0.5, 0.2), (0.2, 0.5)] {
+                if x + w > 1. + 1e-9 || y + h > 1. + 1e-9 {
+                    continue;
+                }
+                let out = edit::crop_fit([x, y, w, h], frac).unwrap();
+                let msg = format!("{:?} frac {frac} -> {out:?}", [x, y, w, h]);
+                assert!(crop_validates(out), "{msg}");
+                assert!(
+                    ((out[2] / out[3]) / frac - 1.).abs() <= 1e-3 + 1e-9,
+                    "ratio {msg}"
+                );
+                if frac > 0.3 && frac < 3. && w >= 0.2 && h >= 0.2 {
+                    // No growing here: one side is the bounding side and the frame is centred.
+                    assert!(
+                        (out[2] - w).abs() <= 1e-4 || (out[3] - h).abs() <= 1e-4,
+                        "{msg}"
+                    );
+                    assert!(
+                        ((out[0] + out[2] / 2.) - (x + w / 2.)).abs() <= 1e-4,
+                        "{msg}"
+                    );
+                    assert!(
+                        ((out[1] + out[3] / 2.) - (y + h / 2.)).abs() <= 1e-4,
+                        "{msg}"
+                    );
+                }
+            }
+        }
+    }
+    let code = |frac| edit::crop_fit([0., 0., 1., 1.], frac).unwrap_err().code();
+    assert_eq!(code(0.01), "E_DOC_RANGE");
+    assert_eq!(code(21.), "E_DOC_RANGE");
+
+    // Swap on a full frame of a 3:2 picture.
+    let full = [0., 0., 1., 1.];
+    let swap = |rect, id: &str| edit::crop_swap(rect, id, 1.5).unwrap();
+    let s = swap(full, "3:2");
+    assert_eq!(s.ratio, "2:3");
+    assert!(
+        (s.rect[2] / s.rect[3] - (2. / 3.) / 1.5).abs() <= 1e-3 + 1e-9,
+        "{s:?}"
+    );
+    let back = swap(s.rect, "2:3");
+    assert_eq!((back.rect, back.ratio.as_str()), (full, "3:2"));
+    let s = swap(full, "4:5");
+    assert_eq!(s.ratio, "5:4");
+    assert!(
+        (s.rect[2] / s.rect[3] - 1.25 / 1.5).abs() <= 1e-3 + 1e-9,
+        "{s:?}"
+    );
+    assert_eq!(swap(s.rect, "5:4").ratio, "4:5");
+    // Free inverts the pixel shape and stays free.
+    let s = swap([0.1, 0.1, 0.6, 0.3], "free");
+    assert_eq!(s.ratio, "free");
+    assert!(
+        (s.rect[2] / s.rect[3] - 1. / (2. * 1.5 * 1.5)).abs() <= 1e-3 + 1e-9,
+        "{s:?}"
+    );
+    // Original and 1:1 are their own inverse.
+    for id in ["original", "1:1"] {
+        let s = swap([0.1, 0.1, 0.5, 0.5], id);
+        assert_eq!((s.rect, s.ratio.as_str()), ([0.1, 0.1, 0.5, 0.5], id));
+    }
+    let code = |rect, id| edit::crop_swap(rect, id, 1.5).unwrap_err().code();
+    assert_eq!(code(full, "7:3"), "E_DOC_INVALID");
+    assert_eq!(code([0., 0., 1., 0.05], "free"), "E_DOC_RANGE");
+
+    // The menu.
+    let near = |a: f64, b: f64| (a - b).abs() < 1e-12;
+    let menu = edit::crop_ratios(1.5);
+    let ids: Vec<&str> = menu.iter().map(|r| r.id.as_str()).collect();
+    let want: Vec<&str> = edit::CROP_RATIOS.iter().map(|&(id, _)| id).collect();
+    assert_eq!(ids, want);
+    assert_eq!(
+        menu.first().map(|r| (r.id.as_str(), r.frac)),
+        Some(("free", None))
+    );
+    for (id, frac) in [
+        ("original", 1.),
+        ("1:1", 1. / 1.5),
+        ("3:2", 1.),
+        ("4:5", 0.8 / 1.5),
+        ("16:9", (16. / 9.) / 1.5),
+    ] {
+        let got = menu.iter().find(|r| r.id == id).and_then(|r| r.frac);
+        assert!(got.is_some_and(|g| near(g, frac)), "{id}: {got:?}");
+    }
+    // 9:16 on a 12:1 picture is 0.047: left out.
+    let menu = edit::crop_ratios(12.);
+    assert_eq!(menu.len(), 12);
+    assert!(menu.iter().all(|r| r.id != "9:16"));
+    // 16:9 on a 1:12 picture is 21.3: left out.
+    let menu = edit::crop_ratios(1. / 12.);
+    assert!(menu.iter().all(|r| r.id != "16:9"));
 }
 
 // ---------- S10-A61..A63: fine-tune values ----------

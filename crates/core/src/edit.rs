@@ -209,51 +209,62 @@ pub enum CropHandle {
     Right,
     Top,
     Bottom,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
 }
 
-/// `geometry.crop` after moving `handle` by (`dx`, `dy`), fractions of the picture (S10 §2.7.3). Stays in 0..1 and at
-/// least `range("geometry.crop.w").0` wide/high; Left/Top keep the far edge; Move keeps the size; values on the 1e-4
-/// grid (unless the given size is off it: the origin then gives way to keep the far edge in); the other axis's delta is ignored; the result always validates. `rect` must be a valid crop.
+/// `crop` must validate as `geometry.crop` (S01 §3.1): `E_DOC_INVALID` / `E_DOC_RANGE` otherwise.
+fn validate_crop(crop: [f64; 4]) -> Result<(), EditError> {
+    let mut d = EditDoc::default();
+    put_geometry(
+        &mut d,
+        Geometry {
+            crop: Some(crop),
+            ..Default::default()
+        },
+    );
+    d.validate()
+}
+
+/// `geometry.crop` after moving `handle` by (`dx`, `dy`), fractions of the straightened picture (S10 §2.7.3). Stays in
+/// 0..1 and at least `range("geometry.crop.w").0` wide/high; Left/Top keep the far edge; Move keeps the size; values on
+/// the 1e-4 grid (unless the given size is off it: the origin then gives way to keep the far edge in); the other axis's
+/// delta is ignored; the result always validates. A corner is its two edges at once: `dx` acts as for Left/Right and `dy`
+/// as for Top/Bottom, so `crop_nudge(r, TopLeft, dx, dy)` is `[L.x, T.y, L.w, T.h]` with `L` = Left by `dx` and `T` =
+/// Top by `dy`. `rect` must be a valid crop.
 pub fn crop_nudge(
     rect: [f64; 4],
     handle: CropHandle,
     dx: f64,
     dy: f64,
 ) -> Result<[f64; 4], EditError> {
-    let validate = |crop: [f64; 4]| {
-        let mut d = EditDoc::default();
-        put_geometry(
-            &mut d,
-            Geometry {
-                crop: Some(crop),
-                ..Default::default()
-            },
-        );
-        d.validate()
-    };
-    validate(rect)?;
+    use CropHandle::{BottomLeft, BottomRight, TopLeft, TopRight};
+    validate_crop(rect)?;
     let min = range("geometry.crop.w").0;
     // Never `f64::clamp`: lo > hi is possible on valid input.
     let clamp = |n: f64, lo: f64, hi: f64| n.max(lo).min(hi);
     let [x, y, w, h] = rect;
-    let [mut x, mut y, w, h] = match handle {
-        CropHandle::Move => [
-            round4(clamp(x + dx, 0.0, 1.0 - w)),
-            round4(clamp(y + dy, 0.0, 1.0 - h)),
-            w,
-            h,
-        ],
-        CropHandle::Left => {
+    let (mut x, nw) = match handle {
+        CropHandle::Move => (round4(clamp(x + dx, 0.0, 1.0 - w)), w),
+        CropHandle::Left | TopLeft | BottomLeft => {
             let nx = clamp(x + dx, 0.0, x + w - min);
-            [round4(nx), y, round4(w - (nx - x)), h]
+            (round4(nx), round4(w - (nx - x)))
         }
-        CropHandle::Right => [x, y, round4(clamp(w + dx, min, 1.0 - x)), h],
-        CropHandle::Top => {
-            let ny = clamp(y + dy, 0.0, y + h - min);
-            [x, round4(ny), w, round4(h - (ny - y))]
-        }
-        CropHandle::Bottom => [x, y, w, round4(clamp(h + dy, min, 1.0 - y))],
+        CropHandle::Right | TopRight | BottomRight => (x, round4(clamp(w + dx, min, 1.0 - x))),
+        CropHandle::Top | CropHandle::Bottom => (x, w),
     };
+    let (mut y, h) = match handle {
+        CropHandle::Move => (round4(clamp(y + dy, 0.0, 1.0 - h)), h),
+        CropHandle::Top | TopLeft | TopRight => {
+            let ny = clamp(y + dy, 0.0, y + h - min);
+            (round4(ny), round4(h - (ny - y)))
+        }
+        CropHandle::Bottom | BottomLeft | BottomRight => (y, round4(clamp(h + dy, min, 1.0 - y))),
+        CropHandle::Left | CropHandle::Right => (y, h),
+    };
+    let w = nw;
     // Rounding the size can push the far edge past 1 (by less than 1e-4): the origin gives way.
     if x + w > 1.0 {
         x = (1.0 - w).max(0.0);
@@ -262,10 +273,249 @@ pub fn crop_nudge(
         y = (1.0 - h).max(0.0);
     }
     debug_assert!(
-        validate([x, y, w, h]).is_ok(),
+        validate_crop([x, y, w, h]).is_ok(),
         "nudged crop does not validate"
     );
     Ok([x, y, w, h])
+}
+
+/// One axis of a locked nudge: `Some(true)` = Left/Top moves (far edge fixed), `Some(false)` = Right/Bottom moves,
+/// `None` = not touched (kept about its centre).
+type Edge = Option<bool>;
+
+/// `crop_nudge` keeping the crop-fraction ratio `frac` = w/h (S10 §2.7.3 Lock). A rect more than 2e-3 off `frac` is
+/// first made `crop_fit(rect, frac)`. Move is `crop_nudge`'s. An edge handle scales the rect by the new length of its
+/// axis, a corner by whichever axis moved further; both sides then come from `frac`, so the ratio does not drift (within
+/// 1e-3). The edge(s) opposite the handle stay put (within 1e-4: the derived sides are cut to fit the room, and a
+/// far-edge origin is put on the 1e-4 grid); the other axis of an edge handle keeps its centre. `frac` outside
+/// 0.05..20 is `E_DOC_RANGE`; `rect` must be a valid crop.
+pub fn crop_nudge_lock(
+    rect: [f64; 4],
+    handle: CropHandle,
+    dx: f64,
+    dy: f64,
+    frac: f64,
+) -> Result<[f64; 4], EditError> {
+    use CropHandle::{BottomLeft, BottomRight, TopLeft, TopRight};
+    validate_crop(rect)?;
+    check_frac(frac)?;
+    let m = range("geometry.crop.w").0;
+    let [_, _, rw, rh] = rect;
+    let rect = if ((rw / rh) / frac - 1.0).abs() > 2e-3 {
+        crop_fit(rect, frac)?
+    } else {
+        rect
+    };
+    let (hx, hy): (Edge, Edge) = match handle {
+        CropHandle::Move => return crop_nudge(rect, handle, dx, dy),
+        CropHandle::Left => (Some(true), None),
+        CropHandle::Right => (Some(false), None),
+        CropHandle::Top => (None, Some(true)),
+        CropHandle::Bottom => (None, Some(false)),
+        TopLeft => (Some(true), Some(true)),
+        TopRight => (Some(false), Some(true)),
+        BottomLeft => (Some(true), Some(false)),
+        BottomRight => (Some(false), Some(false)),
+    };
+    let [x, y, w, h] = rect;
+    let scale = |near: bool, d: f64, side: f64| (if near { side - d } else { side + d }) / side;
+    // The scale of each moved axis; a corner takes the one further from 1 (a tie goes to x).
+    let t = hx
+        .map(|a| scale(a, dx, w))
+        .into_iter()
+        .chain(hy.map(|b| scale(b, dy, h)))
+        .fold(1.0, |best: f64, v| {
+            if (v - 1.0).abs() > (best - 1.0).abs() {
+                v
+            } else {
+                best
+            }
+        });
+    // How far an axis can grow: a far-edge axis up to the picture border behind the fixed edge, a centred one both ways.
+    let room = |edge: Edge, o: f64, side: f64| match edge {
+        Some(true) => o + side,
+        Some(false) => 1.0 - o,
+        None => 2.0 * (o + side / 2.0).min(1.0 - (o + side / 2.0)),
+    };
+    let (rx, ry) = (room(hx, x, w), room(hy, y, h));
+    let lo = (m / w).max(m / h);
+    let t = t.max(lo);
+    // Both sides come from `frac` off the longer side `l`; `l` is cut so the derived sides fit their room.
+    let wide = w >= h;
+    let sides = |l: f64| {
+        if wide {
+            (l, round4(l / frac).max(m).min(1.0))
+        } else {
+            (round4(l * frac).max(m).min(1.0), l)
+        }
+    };
+    let floor4 = |v: f64| (v * 10_000.0 + 1e-9).floor() / 10_000.0;
+    let mut l = round4(if wide { w } else { h } * t);
+    l = l.min(floor4(if wide {
+        rx.min(ry * frac)
+    } else {
+        ry.min(rx / frac)
+    }));
+    let (mut nw, mut nh) = sides(l);
+    // Rounding the derived side can still overshoot by 1e-4: step the longer side down (a few steps at most).
+    while (nw > rx + 1e-12 || nh > ry + 1e-12) && l > m {
+        l = round4(l - 1e-4);
+        (nw, nh) = sides(l);
+    }
+    let origin = |edge: Edge, o: f64, side: f64, ns: f64| {
+        let n = match edge {
+            Some(true) => round4(o + side - ns),
+            Some(false) => o,
+            None => round4(o + side / 2.0 - ns / 2.0),
+        };
+        n.max(0.0).min(1.0 - ns)
+    };
+    let out = [origin(hx, x, w, nw), origin(hy, y, h, nh), nw, nh];
+    debug_assert!(validate_crop(out).is_ok(), "locked crop does not validate");
+    Ok(out)
+}
+
+/// `frac` (a crop's w/h) must lie in 0.05..20: `E_DOC_RANGE` otherwise.
+fn check_frac(frac: f64) -> Result<(), EditError> {
+    let (lo, hi) = (range("geometry.crop.w").0, 20.0);
+    if (lo..=hi).contains(&frac) {
+        Ok(())
+    } else {
+        Err(EditError::DocRange {
+            path: "geometry.crop.ratio".to_string(),
+            value: frac,
+            lo,
+            hi,
+        })
+    }
+}
+
+/// The largest rect with w/h = `frac` centred in `rect` (S10 §2.7.3 ratio menu), on the 1e-4 grid, ratio within 1e-3;
+/// a side under `range("geometry.crop.w").0` grows about the centre to it, then the rect shifts inside 0..1. `frac`
+/// outside 0.05..20 is `E_DOC_RANGE`; `rect` must be a valid crop.
+pub fn crop_fit(rect: [f64; 4], frac: f64) -> Result<[f64; 4], EditError> {
+    validate_crop(rect)?;
+    check_frac(frac)?;
+    let m = range("geometry.crop.w").0;
+    let [x, y, w, h] = rect;
+    let (mut nw, mut nh) = if h * frac < w {
+        let nh = round4(h);
+        (round4(nh * frac), nh)
+    } else {
+        (round4(w), round4(w / frac))
+    };
+    if nw.min(nh) < m {
+        // frac is in 0.05..20, so the other side comes out at most 1.
+        if nw <= nh {
+            (nw, nh) = (m, round4(m / frac).min(1.0));
+        } else {
+            (nw, nh) = (round4(m * frac).min(1.0), m);
+        }
+    }
+    let at = |o: f64, side: f64, ns: f64| round4(o + side / 2.0 - ns / 2.0).max(0.0).min(1.0 - ns);
+    Ok([at(x, w, nw), at(y, h, nh), nw, nh])
+}
+
+/// The ratio menu (S10 §2.7.3): id and label.
+pub const CROP_RATIOS: [(&str, &str); 13] = [
+    ("free", "Free"),
+    ("original", "Original"),
+    ("1:1", "1:1"),
+    ("4:5", "4:5"),
+    ("5:4", "5:4"),
+    ("3:4", "3:4"),
+    ("4:3", "4:3"),
+    ("2:3", "2:3"),
+    ("3:2", "3:2"),
+    ("9:16", "9:16"),
+    ("16:9", "16:9"),
+    ("5:7", "5:7"),
+    ("7:5", "7:5"),
+];
+
+/// One entry of the crop ratio menu (S10 §2.7.3).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct CropRatio {
+    /// One of `CROP_RATIOS`.
+    pub id: String,
+    pub label: String,
+    /// w/h in crop fractions (a shape in pixels divided by the picture's aspect); None for Free.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub frac: Option<f64>,
+}
+
+/// The crop fraction w/h of ratio `id` on a picture of pixel aspect `aspect` (iw/ih of the straightened picture):
+/// "original" is 1.0, "a:b" is (a/b)/aspect, "free" and unknown ids have none.
+fn ratio_frac(id: &str, aspect: f64) -> Option<f64> {
+    if id == "original" {
+        return Some(1.0);
+    }
+    let (a, b) = id.split_once(':')?;
+    Some((a.parse::<f64>().ok()? / b.parse::<f64>().ok()?) / aspect)
+}
+
+/// The menu for a picture of pixel aspect `aspect` (S10 §2.7.3): `CROP_RATIOS` in order, each with its crop fraction;
+/// entries whose fraction falls outside 0.05..20 are left out.
+pub fn crop_ratios(aspect: f64) -> Vec<CropRatio> {
+    CROP_RATIOS
+        .iter()
+        .filter_map(|&(id, label)| {
+            let frac = ratio_frac(id, aspect);
+            (id == "free" || frac.is_some_and(|f| check_frac(f).is_ok())).then(|| CropRatio {
+                id: id.to_string(),
+                label: label.to_string(),
+                frac,
+            })
+        })
+        .collect()
+}
+
+/// A swapped crop (S10 §2.7.3): the new rect and the ratio id that now applies.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct CropSwap {
+    pub rect: [f64; 4],
+    pub ratio: String,
+}
+
+/// Swap the orientation of a crop (S10 §2.7.3): "a:b" becomes "b:a" (crop fraction (b/a)/`aspect`); "free" keeps its
+/// id and takes the inverted pixel shape, 1/((w/h)·aspect²); "original" and "1:1" are unchanged. The new rect is the
+/// largest at the new fraction that fits 0..1, centred on `rect`'s centre, then shifted inside. An id not in
+/// `CROP_RATIOS` is `E_DOC_INVALID`; a new fraction outside 0.05..20 is `E_DOC_RANGE`; `rect` must be a valid crop.
+pub fn crop_swap(rect: [f64; 4], ratio: &str, aspect: f64) -> Result<CropSwap, EditError> {
+    validate_crop(rect)?;
+    if !CROP_RATIOS.iter().any(|&(id, _)| id == ratio) {
+        return Err(invalid("ratio", "not a crop ratio"));
+    }
+    let [x, y, w, h] = rect;
+    let (id, frac) = match ratio {
+        "original" | "1:1" => {
+            return Ok(CropSwap {
+                rect,
+                ratio: ratio.to_string(),
+            })
+        }
+        "free" => ("free".to_string(), 1.0 / ((w / h) * aspect * aspect)),
+        _ => {
+            let (a, b) = ratio
+                .split_once(':')
+                .ok_or_else(|| invalid("ratio", "not a crop ratio"))?;
+            let id = format!("{b}:{a}");
+            let frac = ratio_frac(&id, aspect).unwrap_or(f64::NAN);
+            (id, frac)
+        }
+    };
+    check_frac(frac)?;
+    let [_, _, nw, nh] = crop_fit([0.0, 0.0, 1.0, 1.0], frac)?;
+    let at = |o: f64, side: f64, ns: f64| round4(o + side / 2.0 - ns / 2.0).max(0.0).min(1.0 - ns);
+    Ok(CropSwap {
+        rect: [at(x, w, nw), at(y, h, nh), nw, nh],
+        ratio: id,
+    })
 }
 
 /// The history label of an entry (S05 §3.4). `origin` is the history row's text, which has more
@@ -417,7 +667,7 @@ opt_struct!(Grain {
 });
 opt_struct!(Optics { distortion: bool });
 opt_struct!(
-    /// `crop` = [x, y, w, h] as fractions of the rotated, flipped image.
+    /// `crop` = [x, y, w, h] as fractions of the straightened image (after rotate, flips and straighten).
     Geometry {
         rotate: u32,
         flip_h: bool,

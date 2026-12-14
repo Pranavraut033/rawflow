@@ -112,6 +112,7 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S10-A17–A18, S10-A53–A55 | `app/src/**/*.test.tsx` | 6 | Sync view |
 | S10-A57–A63 | `crates/core/src/edit.rs`, `crates/core/src/edit/curve.rs`, `crates/core/src/edit/fine.rs`, `crates/core/tests/edit_model.rs` | 5.5 | Edit composites in core for native parity (curve points, crop nudge, rotate, panel `fields`, fine-tune values: A61–A63); the Swift views are judged in the real window |
 | S10-A64 | §5a | 5.5 | manual: Look / Fine-tune tabs, judged by the owner |
+| S10-A65–A67 | `crates/core/src/edit.rs`, `crates/core/tests/edit_model.rs` | 5.5 | Crop corners, ratio lock, fit, swap and the ratio menu in core |
 | S10-A40 | §5a | 3 | manual: contrast in the four theme modes |
 | S10-A41 | §5a | 4 | manual: 1,000-photo scroll gate on the owner's Mac; component clause (visible + 40 tiles) in `app/src/**/*.test.tsx` |
 | S12-A1–A19 | `crates/core/tests/*.rs` (A18–A19), `app/src/text/en.test.ts` (A1–A2), `app/src/**/*.test.tsx` (the rest); the core halves of A1 and A13–A16 (explain plan and pair) are in `crates/core/src/edit.rs` `explain_tests`, `crates/core/tests/preview.rs` and `app/src-tauri/tests/commands.rs` | 3 | text file, tips, help line, "?" renders, explained Auto; A17's 1 s fill is also a §5a row |

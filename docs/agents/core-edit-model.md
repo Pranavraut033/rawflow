@@ -35,6 +35,15 @@ S06 (presets) in `docs/v2/specs/`. Preset schema 2 is defined in `docs/v2/specs/
   reset) for one channel; its reply carries the doc, points, drawn `samples` (the renderer's own table) and `can_add`.
 - `edit::rotate_by(doc, quarter_turns)` turns `geometry.rotate`; `edit::crop_nudge(rect, handle, dx, dy)` moves a crop
   handle and always returns a valid crop. Front ends send input, never do this arithmetic.
+- Crop ratio rules (S10 §2.7.3, all in `edit.rs`): `crop_nudge` handles are Move, 4 edges, 4 corners (a corner is its x
+  edge and y edge computed separately). `crop_nudge_lock(rect, handle, dx, dy, frac)` keeps crop-fraction ratio
+  `frac` = w/h: far edge(s) fixed, other axis of an edge handle centred, both sides derived from `frac` (no drift), a rect
+  more than 2e-3 off is `crop_fit` first. `crop_fit` = largest rect at `frac` centred in the rect (grows to 0.05 if
+  needed). `crop_swap` turns "a:b" into "b:a", free inverts, original and 1:1 stay; the result is the largest rect at the
+  new ratio centred on the old centre. `frac` is outside 0.05..20 → `E_DOC_RANGE`. `CROP_RATIOS` (free, original, 1:1,
+  4:5, 5:4, 3:4, 4:3, 2:3, 3:2, 9:16, 16:9, 5:7, 7:5) is closed under a:b → b:a; `crop_ratios(aspect)` gives each
+  entry's fraction (a/b)/aspect (original 1.0, free none) and drops those outside 0.05..20. Use `.max().min()`, never
+  `f64::clamp`, in this arithmetic.
 - `edit::explain_plan(doc, control, tab)` makes the two documents, captions and help text of a control's "?" from
   `app/src/text/en.json` (read by `text.rs`); `Engine::explain_pair_doc` renders them, one frame meaning "no change".
   `text.rs` embeds that file with `include_str!`, so `crates/core` builds only inside the full workspace (it is not
