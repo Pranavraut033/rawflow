@@ -15,4 +15,12 @@ front: boolean, kind: ControlKind,
  * The S01 paths this control owns, in order: Reset makes each absent, and a use of any of them counts as a
  * use of this control. Empty for `auto` (no Reset, no "?").
  */
-fields: Array<string>, };
+fields: Array<string>, 
+/**
+ * A heading shared with the controls next to it ("Sharpening"), drawn once above them; None for most.
+ */
+group?: string, 
+/**
+ * The name shown under `group` ("Amount"); `label` stays the full name for VoiceOver, tooltips and help.
+ */
+short?: string, };

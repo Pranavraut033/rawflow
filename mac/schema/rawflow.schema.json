@@ -5275,6 +5275,13 @@
           "description": "Shown before the section's \"More\".",
           "type": "boolean"
         },
+        "group": {
+          "description": "A heading shared with the controls next to it (\"Sharpening\"), drawn once above them; None for most.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "id": {
           "description": "The S01 path the control edits, or a composite id such as `curve`.",
           "type": "string"
@@ -5284,6 +5291,13 @@
         },
         "label": {
           "type": "string"
+        },
+        "short": {
+          "description": "The name shown under `group` (\"Amount\"); `label` stays the full name for VoiceOver, tooltips and help.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [

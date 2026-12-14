@@ -80,31 +80,39 @@ struct EditView: View {
     private var rail: some View {
         GlassRail(glass: policy.backdrop(.toolRail) == .glass) {
             railButton("slider.horizontal.3", "Adjust", on: true) {}.focused($focus, equals: .toolStrip)
-            railButton("crop", "Crop", on: model.cropping) { model.toggleCropping() }
+            railButton("crop", "Crop", key: "tool.crop", on: model.cropping) { model.toggleCropping() }
                 .disabled(model.disabled != nil)
-            railButton("eyedropper", "White balance picker", on: model.picking) { model.togglePicking() }
+            railButton("eyedropper", "White balance picker", key: "tool.wb_picker", on: model.picking) { model.togglePicking() }
                 .disabled(model.disabled != nil)
-            railButton("rotate.left", "Rotate left", on: false) { model.rotate(-1) }.disabled(model.disabled != nil)
-            railButton("rotate.right", "Rotate right", on: false) { model.rotate(1) }.disabled(model.disabled != nil)
+            railButton("rotate.left", "Rotate left", key: "photo.rotate_left", on: false) { model.rotate(-1) }.disabled(model.disabled != nil)
+            railButton("rotate.right", "Rotate right", key: "photo.rotate_right", on: false) { model.rotate(1) }.disabled(model.disabled != nil)
             FlipButtons(model: model, tokens: tokens, glass: policy.backdrop(.toolRail) == .glass)
             railButton("ruler", "Level", on: model.levelling) { model.levelling.toggle() }
                 .disabled(model.disabled != nil)
             Rectangle().fill(tokens(.line)).frame(width: 20, height: 1)
-            railButton("square.split.2x1", "Before and after split", on: model.split) { model.toggleSplit() }
+            railButton("square.split.2x1", "Before and after split", key: "view.split", on: model.split) { model.toggleSplit() }
                 .disabled(model.current == nil)
             Spacer()
         }
     }
 
-    private func railButton(_ symbol: String, _ label: String, on: Bool, _ action: @escaping () -> Void)
-        -> some View
-    {
+    private func railButton(
+        _ symbol: String, _ label: String, key: String? = nil, on: Bool, _ action: @escaping () -> Void
+    ) -> some View {
         RailButton(
-            symbol: symbol, on: on, glass: policy.backdrop(.toolRail) == .glass, tokens: tokens, action: action
+            symbol: symbol, on: on, glass: policy.backdrop(.toolRail) == .glass, tokens: tokens,
+            help: Self.tip(label, key, model.app.router), action: action
         )
         .accessibilityLabel(label)
         .accessibilityAddTraits(on ? .isSelected : [])
-        .help(label)
+    }
+
+    /// "Crop  R": the label and the action's first key from `keys.json`, when it has one.
+    static func tip(_ label: String, _ action: String?, _ router: KeyRouter?) -> String {
+        guard let action, let key = router?.menuItems.first(where: { $0.action == action })?.shown.first else {
+            return label
+        }
+        return "\(label)  \(key)"
     }
 
 }
@@ -122,10 +130,9 @@ struct FlipButtons: View {
 
     private func flip(_ symbol: String, _ label: String, _ path: String) -> some View {
         let on = model.flipped(path)
-        return RailButton(symbol: symbol, on: on, glass: glass, tokens: tokens) { model.flip(path) }
+        return RailButton(symbol: symbol, on: on, glass: glass, tokens: tokens, help: label) { model.flip(path) }
             .accessibilityLabel(label)
             .accessibilityAddTraits(on ? .isSelected : [])
-            .help(label)
             .disabled(model.disabled != nil)
     }
 }
@@ -253,8 +260,8 @@ struct CanvasView: View {
     /// The floating action bar: a Liquid Glass capsule over the photo (owner, 2026-12-13; S14 §2.13 item 2).
     private var actionBar: some View {
         HStack(spacing: 2) {
-            barButton("Undo", "arrow.uturn.backward") { model.undo() }.focused(focus, equals: .actionBar)
-            barButton("Redo", "arrow.uturn.forward") { model.redo() }
+            barButton("Undo", "arrow.uturn.backward", key: "edit.undo") { model.undo() }.focused(focus, equals: .actionBar)
+            barButton("Redo", "arrow.uturn.forward", key: "edit.redo") { model.redo() }
             // No Before button: the rail's split shows before and after (owner 2026-12-14); `\` still holds Before.
         }
         .padding(3)
@@ -263,13 +270,15 @@ struct CanvasView: View {
         .disabled(model.current == nil)
     }
 
-    private func barButton(_ label: String, _ symbol: String, _ action: @escaping () -> Void) -> some View {
+    private func barButton(
+        _ label: String, _ symbol: String, key: String? = nil, _ action: @escaping () -> Void
+    ) -> some View {
         Button(action: action) {
             Image(systemName: symbol).frame(width: 26, height: 26).contentShape(.rect)
         }
         .ringButton(tokens, cornerRadius: 6)
         .accessibilityLabel(Text(verbatim: label))
-        .help(Text(verbatim: label))
+        .help(Text(verbatim: EditView.tip(label, key, model.app.router)))
     }
 }
 
@@ -624,12 +633,12 @@ struct SectionView: View {
                 }
             }
             if expanded {
-                ForEach(controls(\.front)) { row($0) }
+                rows(controls(\.front))
                 // The core leaves "More" empty unless it hides two or more controls behind a front one (S10-A20).
                 let more = controls(\.more)
                 if !more.isEmpty {
                     Disclosure(title: "More", open: moreBinding, tokens: tokens).foregroundStyle(tokens(.muted))
-                    if model.moreOpen.contains(section.id) { ForEach(more) { row($0) } }
+                    if model.moreOpen.contains(section.id) { rows(more) }
                 }
             }
         }
@@ -643,6 +652,17 @@ struct SectionView: View {
             return section.controls.filter { list == \.front ? $0.front : !$0.front }
         }
         return layout[keyPath: list].compactMap { id in section.controls.first { $0.id == id } }
+    }
+
+    /// The rows, with a control's `group` heading ("Sharpening") above the first of a run that shares it.
+    @ViewBuilder private func rows(_ list: [PanelControl]) -> some View {
+        ForEach(Array(list.enumerated()), id: \.element.id) { i, control in
+            if let group = control.group, i == 0 || list[i - 1].group != group {
+                Text(verbatim: group).font(.subheadline).foregroundStyle(tokens(.text)).padding(.top, 4)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            row(control)
+        }
     }
 
     private var moreBinding: Binding<Bool> {
@@ -741,10 +761,12 @@ struct SliderRow: View, Equatable {
             let text = fine?.text ?? (percent ? "\(Int((value * 100).rounded())) %" : EditModel.format(value, step: step))
             HStack(spacing: 8) {
                 HStack(spacing: 8) {
-                    Text(verbatim: control.label)
-                        .lineLimit(1)
+                    // A long name ("Noise reduction, detail") wraps to a second line instead of being cut off.
+                    Text(verbatim: control.short ?? control.label)
+                        .lineLimit(2)
                         .foregroundStyle(tokens(.muted))
                         .truncationMode(.tail)
+                        .fixedSize(horizontal: false, vertical: true)
                         .frame(width: PanelView.labelWidth, alignment: .leading)
                         .contentShape(.rect)
                         .onTapGesture(count: 2) { model.reset(control) }

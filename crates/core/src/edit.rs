@@ -1800,6 +1800,14 @@ pub struct PanelControl {
     /// The S01 paths this control owns, in order: Reset makes each absent, and a use of any of them counts as a
     /// use of this control. Empty for `auto` (no Reset, no "?").
     pub fields: Vec<String>,
+    /// A heading shared with the controls next to it ("Sharpening"), drawn once above them; None for most.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub group: Option<String>,
+    /// The name shown under `group` ("Amount"); `label` stays the full name for VoiceOver, tooltips and help.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub short: Option<String>,
 }
 
 /// One value of a choice control and its visible name.
@@ -1891,6 +1899,8 @@ pub fn panel() -> Panel {
             front,
             kind,
             fields,
+            group: None,
+            short: None,
         };
     // A composite that owns just its own id.
     let own = |id: &str, label: &str, front: bool, kind: ControlKind| {
@@ -1963,7 +1973,7 @@ pub fn panel() -> Panel {
         .map(|(k, label)| slider(&format!("basic.split_tone.{k}"), label, false, 1.0, zero))
         .collect();
     let split_fields = split_controls.iter().map(|c| c.id.clone()).collect();
-    Panel {
+    let mut panel = Panel {
         sections: vec![
             section(
                 "light",
@@ -2109,7 +2119,21 @@ pub fn panel() -> Panel {
             ),
         ],
         strength: slider("strength", "Strength", false, 0.01, Some(1.0)),
+    };
+    // Sub-groups (owner 2026-12-14): the three sharpening and three noise reduction sliders under one heading each.
+    for c in panel.sections.iter_mut().flat_map(|s| &mut s.controls) {
+        let (group, short) = match c.id.as_str() {
+            "detail.sharpen.amount" => ("Sharpening", "Amount"),
+            "detail.sharpen.radius" => ("Sharpening", "Radius"),
+            "detail.sharpen.masking" => ("Sharpening", "Masking"),
+            "detail.nr.luma" => ("Noise reduction", "Luma"),
+            "detail.nr.color" => ("Noise reduction", "Colour"),
+            "detail.nr.detail" => ("Noise reduction", "Detail"),
+            _ => continue,
+        };
+        (c.group, c.short) = (Some(group.to_string()), Some(short.to_string()));
     }
+    panel
 }
 
 // ---------- explain: the "?" of a control (S12 §2.1 item 3) ----------

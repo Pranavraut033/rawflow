@@ -60,6 +60,9 @@ struct RailButton: View {
     let on: Bool
     let glass: Bool
     let tokens: Tokens
+    /// The tooltip. Set on the button inside the glass: an interactive glass effect takes the hover, so a `.help`
+    /// outside it never shows.
+    var help = ""
     let action: () -> Void
     @Environment(\.isEnabled) private var enabled
 
@@ -73,6 +76,7 @@ struct RailButton: View {
                     .foregroundStyle(tokens(.muted))
             }
             .ringButton(tokens, cornerRadius: 8)
+            .help(help)
             .glassEffect(.regular.interactive(enabled), in: .rect(cornerRadius: 8))
         } else {
             Button(action: action) {
@@ -82,6 +86,7 @@ struct RailButton: View {
                     .foregroundStyle(on ? tokens(.onAccent) : tokens(.muted))
             }
             .ringButton(tokens, cornerRadius: 6)
+            .help(help)
         }
     }
 }

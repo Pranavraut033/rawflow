@@ -788,7 +788,9 @@
           },
           "fields": [
             "detail.sharpen.amount"
-          ]
+          ],
+          "group": "Sharpening",
+          "short": "Amount"
         },
         {
           "id": "detail.sharpen.radius",
@@ -803,7 +805,9 @@
           },
           "fields": [
             "detail.sharpen.radius"
-          ]
+          ],
+          "group": "Sharpening",
+          "short": "Radius"
         },
         {
           "id": "detail.sharpen.masking",
@@ -818,7 +822,9 @@
           },
           "fields": [
             "detail.sharpen.masking"
-          ]
+          ],
+          "group": "Sharpening",
+          "short": "Masking"
         },
         {
           "id": "detail.nr.luma",
@@ -833,7 +839,9 @@
           },
           "fields": [
             "detail.nr.luma"
-          ]
+          ],
+          "group": "Noise reduction",
+          "short": "Luma"
         },
         {
           "id": "detail.nr.color",
@@ -848,7 +856,9 @@
           },
           "fields": [
             "detail.nr.color"
-          ]
+          ],
+          "group": "Noise reduction",
+          "short": "Colour"
         },
         {
           "id": "detail.nr.detail",
@@ -863,7 +873,9 @@
           },
           "fields": [
             "detail.nr.detail"
-          ]
+          ],
+          "group": "Noise reduction",
+          "short": "Detail"
         },
         {
           "id": "detail.clarity",

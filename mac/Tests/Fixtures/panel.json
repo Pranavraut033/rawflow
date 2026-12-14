@@ -778,6 +778,7 @@
             "detail.sharpen.amount"
           ],
           "front": false,
+          "group": "Sharpening",
           "id": "detail.sharpen.amount",
           "kind": {
             "default": 0.0,
@@ -786,13 +787,15 @@
             "lo": 0.0,
             "step": 1.0
           },
-          "label": "Sharpening amount"
+          "label": "Sharpening amount",
+          "short": "Amount"
         },
         {
           "fields": [
             "detail.sharpen.radius"
           ],
           "front": false,
+          "group": "Sharpening",
           "id": "detail.sharpen.radius",
           "kind": {
             "default": null,
@@ -801,13 +804,15 @@
             "lo": 0.5,
             "step": 0.1
           },
-          "label": "Sharpening radius"
+          "label": "Sharpening radius",
+          "short": "Radius"
         },
         {
           "fields": [
             "detail.sharpen.masking"
           ],
           "front": false,
+          "group": "Sharpening",
           "id": "detail.sharpen.masking",
           "kind": {
             "default": null,
@@ -816,13 +821,15 @@
             "lo": 0.0,
             "step": 1.0
           },
-          "label": "Sharpening masking"
+          "label": "Sharpening masking",
+          "short": "Masking"
         },
         {
           "fields": [
             "detail.nr.luma"
           ],
           "front": false,
+          "group": "Noise reduction",
           "id": "detail.nr.luma",
           "kind": {
             "default": 0.0,
@@ -831,13 +838,15 @@
             "lo": 0.0,
             "step": 1.0
           },
-          "label": "Noise reduction, luminance"
+          "label": "Noise reduction, luminance",
+          "short": "Luma"
         },
         {
           "fields": [
             "detail.nr.color"
           ],
           "front": false,
+          "group": "Noise reduction",
           "id": "detail.nr.color",
           "kind": {
             "default": 0.0,
@@ -846,13 +855,15 @@
             "lo": 0.0,
             "step": 1.0
           },
-          "label": "Noise reduction, colour"
+          "label": "Noise reduction, colour",
+          "short": "Colour"
         },
         {
           "fields": [
             "detail.nr.detail"
           ],
           "front": false,
+          "group": "Noise reduction",
           "id": "detail.nr.detail",
           "kind": {
             "default": null,
@@ -861,7 +872,8 @@
             "lo": 0.0,
             "step": 1.0
           },
-          "label": "Noise reduction, detail"
+          "label": "Noise reduction, detail",
+          "short": "Detail"
         },
         {
           "fields": [
