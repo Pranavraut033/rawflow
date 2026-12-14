@@ -1798,7 +1798,10 @@ fn blend(path: &str, p: Option<&Value>, q: Option<&Value>, s: f64) -> Option<Val
     }
     let v = if matches!(
         path,
-        "detail.sharpen.radius" | "detail.sharpen.masking" | "effects.grain.size"
+        "detail.sharpen.radius"
+            | "detail.sharpen.masking"
+            | "detail.nr.detail"
+            | "effects.grain.size"
     ) {
         qn.or(pn).unwrap_or(0.0)
     } else {
