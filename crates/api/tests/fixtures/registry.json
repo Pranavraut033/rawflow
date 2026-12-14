@@ -322,5 +322,17 @@
   {
     "name": "library_apply_preset",
     "kind": "quick"
+  },
+  {
+    "name": "photo_notes",
+    "kind": "quick"
+  },
+  {
+    "name": "photo_check",
+    "kind": "job"
+  },
+  {
+    "name": "library_notes_summary",
+    "kind": "quick"
   }
 ]

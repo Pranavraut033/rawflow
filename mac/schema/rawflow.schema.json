@@ -305,6 +305,18 @@
         "$ref": "#/definitions/JobId"
       }
     },
+    "library_notes_summary": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/LibraryNotesSummaryReq"
+      },
+      "res": {
+        "additionalProperties": {
+          "$ref": "#/definitions/Severity"
+        },
+        "type": "object"
+      }
+    },
     "library_preset_usage": {
       "kind": "quick",
       "req": {
@@ -497,6 +509,24 @@
       },
       "res": {
         "type": "null"
+      }
+    },
+    "photo_check": {
+      "kind": "job",
+      "req": {
+        "$ref": "#/definitions/PhotoCheckReq"
+      },
+      "res": {
+        "$ref": "#/definitions/JobId"
+      }
+    },
+    "photo_notes": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/PhotoNotesReq"
+      },
+      "res": {
+        "$ref": "#/definitions/PhotoNotes"
       }
     },
     "preset_delete": {
@@ -3627,7 +3657,8 @@
         "card_backup",
         "card_free",
         "card_import_trips",
-        "trip_merge"
+        "trip_merge",
+        "photo_check"
       ],
       "type": "string"
     },
@@ -3918,6 +3949,30 @@
             "value"
           ],
           "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "photo_check"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "items": {
+                "$ref": "#/definitions/Note"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -3935,6 +3990,21 @@
       },
       "required": [
         "folders",
+        "hashes"
+      ],
+      "type": "object"
+    },
+    "LibraryNotesSummaryReq": {
+      "additionalProperties": false,
+      "properties": {
+        "hashes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
         "hashes"
       ],
       "type": "object"
@@ -4325,6 +4395,33 @@
       },
       "type": "object"
     },
+    "Note": {
+      "properties": {
+        "control": {
+          "description": "The edit control id that helps, if any.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "Like `notes.dark_photo`.",
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/definitions/Severity"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "severity",
+        "text"
+      ],
+      "type": "object"
+    },
     "Nr": {
       "additionalProperties": false,
       "properties": {
@@ -4708,6 +4805,18 @@
       ],
       "type": "object"
     },
+    "PhotoCheckReq": {
+      "additionalProperties": false,
+      "properties": {
+        "hash": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "hash"
+      ],
+      "type": "object"
+    },
     "PhotoHashed": {
       "properties": {
         "hash": {
@@ -4720,6 +4829,50 @@
       "required": [
         "hash",
         "path"
+      ],
+      "type": "object"
+    },
+    "PhotoNotes": {
+      "description": "`exposure` always; `focus` is `None` until the photo has been checked.",
+      "properties": {
+        "exposure": {
+          "items": {
+            "$ref": "#/definitions/Note"
+          },
+          "type": "array"
+        },
+        "focus": {
+          "items": {
+            "$ref": "#/definitions/Note"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "exposure"
+      ],
+      "type": "object"
+    },
+    "PhotoNotesReq": {
+      "additionalProperties": false,
+      "properties": {
+        "doc_json": {
+          "type": "string"
+        },
+        "hash": {
+          "type": "string"
+        },
+        "session": {
+          "$ref": "#/definitions/SessionId"
+        }
+      },
+      "required": [
+        "doc_json",
+        "hash",
+        "session"
       ],
       "type": "object"
     },
@@ -5869,6 +6022,13 @@
         "value"
       ],
       "type": "object"
+    },
+    "Severity": {
+      "enum": [
+        "warn",
+        "info"
+      ],
+      "type": "string"
     },
     "ShareCodeReq": {
       "additionalProperties": false,

@@ -478,20 +478,42 @@ pub fn card_cull(
     req: CardCullReq,
 ) -> Result<JobId, IpcError> {
     check_shoots(req.shoot.as_deref(), &req.shoots)?;
+    let lib = state.library();
+    // The v1 index already holds the result; a failed library cache write is reported in
+    // `failed`, not as a failed cull.
+    let cache = move |rep: &mut cull::SuggestReport| {
+        let rows: Vec<_> = rep
+            .photos
+            .iter()
+            .map(|p| (p.blake3.as_str(), &p.suggestion))
+            .collect();
+        let res = match &lib {
+            Ok(lib) => lib.put_photo_checks(&rows).map_err(|e| e.to_string()),
+            Err(e) => Err(e.message.clone()),
+        };
+        if let Err(e) = res {
+            rep.failed.push(serde_json::json!({
+                "id": null,
+                "error": format!("the photo notes cache was not updated: {e}"),
+            }));
+        }
+    };
     spawn(state, events, JobKind::CardCull, None, move |job| {
         let jobs = std::thread::available_parallelism().map_or(1, |n| n.get());
         if !req.shoots.is_empty() {
-            let rep = trips::cull_all(&req.shoots, jobs, &|p| job.progress(p), &job.cancel)?;
+            let mut rep = trips::cull_all(&req.shoots, jobs, &|p| job.progress(p), &job.cancel)?;
+            cache(&mut rep);
             return Ok((JobResult::CardCull(mirror(&rep)?), None));
         }
         let (_, ix) = v1(shoot::open_shoot(req.shoot.as_deref()))?;
-        let rep = v1(cull::suggest(
+        let mut rep = v1(cull::suggest(
             &ix,
             &[],
             jobs,
             &|p| job.progress(p),
             &job.cancel,
         ))?;
+        cache(&mut rep);
         Ok((JobResult::CardCull(mirror(&rep)?), None))
     })
 }

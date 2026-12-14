@@ -407,6 +407,9 @@ const BUILT: &[&str] = &[
     "library_trip_merge_plan",
     "library_trip_merge_apply",
     "library_grid_query",
+    "photo_notes",
+    "photo_check",
+    "library_notes_summary",
     "edit_panel_state",
     "edit_panel_change",
     "edit_panel_used",
@@ -443,6 +446,7 @@ fn s09_a1_registry_equals_built_list() {
         "card_free_apply",
         "card_import_trips",
         "library_trip_merge_apply",
+        "photo_check",
     ];
     assert_eq!(jobs, want_jobs);
     let spec = std::fs::read_to_string(
@@ -1066,8 +1070,8 @@ fn s09_a3_error_code_holds_every_section_3_4_code() {
     assert_eq!(ours, spec_codes());
     assert_eq!(
         JobKind::ALL.len(),
-        14,
-        "the Phase 4 job kinds and S13's two"
+        15,
+        "the Phase 4 job kinds, S13's two and photo_check"
     );
     for k in [
         "card_import",
@@ -1076,6 +1080,7 @@ fn s09_a3_error_code_holds_every_section_3_4_code() {
         "card_free",
         "card_import_trips",
         "trip_merge",
+        "photo_check",
     ] {
         assert!(JobKind::ALL.iter().any(|j| j.as_str() == k), "{k}");
     }

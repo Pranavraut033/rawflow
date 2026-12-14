@@ -20,6 +20,7 @@ pub mod look;
 pub mod lut;
 pub mod mem;
 pub mod migrate;
+pub mod notes;
 pub mod preset;
 pub mod presets;
 pub mod preview;
