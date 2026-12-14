@@ -143,6 +143,9 @@ struct CanvasView: View {
                 } else {
                     Image(decorative: frame, scale: 1).resizable().scaledToFit()
                 }
+                if let hover = model.hoverFrame {
+                    Image(decorative: hover, scale: 1).resizable().scaledToFit()
+                }
             } else if let thumb = model.baseThumb {
                 Image(nsImage: thumb).resizable().scaledToFit()
             } else if model.current == nil {
@@ -332,8 +335,24 @@ struct PanelView: View {
             .overlay(
                 RoundedRectangle(cornerRadius: 10).stroke(
                     model.autoReason == nil ? tokens(.line) : tokens(.accent), lineWidth: 1))
+            LookPresetsView(model: model, tokens: tokens)
             if let panel = model.panel {
-                SliderRow(model: model, control: panel.strength, tokens: tokens, entry: focus)
+                SliderRow(model: model, control: panel.strength, tokens: tokens, entry: focus, percent: true)
+                    .disabled(DocPath.get(model.doc, "preset") == nil)
+            }
+            HStack(spacing: 4) {
+                ForEach(
+                    [
+                        ("square.and.arrow.down", "Save as preset…"), ("square.and.arrow.up", "Share…"),
+                        ("tray.and.arrow.down", "Import…"),
+                    ], id: \.1
+                ) { symbol, label in
+                    Button {} label: { Image(systemName: symbol) }
+                        .buttonStyle(.borderless)
+                        .disabled(true)
+                        .help("Comes with the Presets view.")
+                        .accessibilityLabel(label)
+                }
             }
         }
         .disabled(model.disabled != nil)
@@ -581,6 +600,8 @@ struct SliderRow: View {
     let tokens: Tokens
     /// The Edit view's focus, on the panel's first slider only (its entry stop).
     var entry: FocusState<FocusStop?>.Binding? = nil
+    /// The value is shown as a percent of 1 ("100 %"), for Strength.
+    var percent = false
     @State private var typing = false
     @State private var typed = ""
     @FocusState private var fieldFocused: Bool
@@ -588,7 +609,7 @@ struct SliderRow: View {
     var body: some View {
         if case .slider(_, let hi, let lo, let step) = control.kind {
             let value = model.value(control)
-            let text = EditModel.format(value, step: step)
+            let text = percent ? "\(Int((value * 100).rounded())) %" : EditModel.format(value, step: step)
             HStack(spacing: 8) {
                 HStack(spacing: 8) {
                     Text(verbatim: control.label)
@@ -630,7 +651,9 @@ struct SliderRow: View {
                         .focused($fieldFocused)
                         .onAppear { fieldFocused = true }
                         .onSubmit {
-                            model.type(control, typed)
+                            // A percent field is typed in percent ("100"), the control's unit is 0–1.5.
+                            let number = Double(typed.replacingOccurrences(of: "%", with: "").trimmingCharacters(in: .whitespaces))
+                            model.type(control, percent ? number.map { String($0 / 100) } ?? typed : typed)
                             typing = false
                         }
                         .onExitCommand { typing = false }
@@ -641,7 +664,7 @@ struct SliderRow: View {
                         .frame(width: PanelView.valueWidth)
                 } else {
                     Button {
-                        typed = text
+                        typed = percent ? "\(Int((value * 100).rounded()))" : EditModel.format(value, step: step)
                         typing = true
                     } label: {
                         Text(verbatim: text).monospacedDigit().frame(width: PanelView.valueWidth, alignment: .trailing)

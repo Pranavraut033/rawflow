@@ -124,6 +124,7 @@ final class EditModel {
         doc = state.document.doc ?? .object(["v": .int(2)])
         offline = state.offline
         autoReason = state.lookSource == "auto" ? state.reason : nil
+        requeryPresets()
     }
 
     // MARK: Start-up and stop (S14 §2.9)
@@ -134,6 +135,7 @@ final class EditModel {
         self.panel = panel
         // The panel works without its layout (the table's own front flags), so a failure here is shown, not fatal.
         do { show(try await client.editPanelState()) } catch { failed(error) }
+        requeryPresets()
         schedule = RenderSchedule(gpu: try await client.previewBackend().isGPU)
     }
 
@@ -265,6 +267,12 @@ final class EditModel {
         beforeLanes.activate(session)
         before.reset()
         beforeFrame = nil
+        lookLanes.activate(session)
+        hoverLanes.activate(session)
+        thumbPlan = LookThumbs()
+        lookThumbs = [:]
+        hoverFrame = nil
+        hovering = nil
     }
 
     /// `E_PREVIEW_SESSION` (S14 §2.7 item 3): the engine lost the session, so the photo opens again with the
@@ -302,6 +310,7 @@ final class EditModel {
     // MARK: Rendering (S14 §2.6)
 
     private func invalidate() {
+        pumpThumbs()
         schedule.invalidate()
         ticker.run(true)
     }
@@ -466,6 +475,7 @@ final class EditModel {
         doc = DocPath.set(doc, control.id, value)
         docVersion += 1
         stampInput()
+        pumpThumbs()
     }
 
     /// A slider gesture starts or ends (S14 §2.6 items 2 and 5).
@@ -707,12 +717,135 @@ final class EditModel {
         gesture(false)
     }
 
+    // MARK: Look panel (Tauri `LookPanel.tsx`): the shelves, search and which presets are shown are the core's.
+
+    var shelves: PresetShelves?
+    var shelf = "All"
+    var query = ""
+    /// Preset id → its card drawn on this photo; a card keeps its old image until the new one comes.
+    var lookThumbs: [String: CGImage] = [:]
+    /// The hovered preset on the whole photo, drawn over the main frame while the pointer is on its card.
+    var hoverFrame: CGImage?
+    /// The "Find a preset" field takes focus (key `go.preset_search`).
+    var searchFocus = false
+    private var thumbPlan = LookThumbs()
+    /// Thumbs and hover keep their own drop rules, apart from the main lane's.
+    private var lookLanes = LaneFilter()
+    private var hoverLanes = LaneFilter()
+    private var hovering: String?
+    private var thumbTimer: Task<Void, Never>?
+
+    /// The shown presets for the current shelf and search; also after a photo state, a favourite or hidden change.
+    func requeryPresets() {
+        guard let client else { return }
+        let req = ShelfQueryReq(docPreset: DocPath.get(doc, "preset")?.string, query: query, shelf: shelf)
+        Task {
+            do {
+                let found = try await client.presetShelfQuery(req)
+                guard req.query == query, req.shelf == shelf else { return }  // a newer query is on its way
+                shelves = found
+                pumpThumbs()
+            } catch {
+                failed(error)
+            }
+        }
+    }
+
+    /// Asks for the next batch of card thumbs when `LookThumbs` allows; while it settles, looks again afterwards.
+    private func pumpThumbs() {
+        guard let client, let session, let shown = shelves?.shown else { return }
+        // The core ignores preset and strength in the thumbs document, so they are not part of the key either.
+        let key = DocPath.set(DocPath.set(doc, "preset", nil), "strength", nil).text()
+        let ids = shown.filter { $0.state == .ok }.map(\.id)
+        let batch = thumbPlan.next(key: key, ids: ids, now: now())
+        guard !batch.isEmpty else {
+            let wait = thumbPlan.remaining(at: now())
+            guard wait > 0 else { return }
+            thumbTimer?.cancel()
+            thumbTimer = Task {
+                try? await Task.sleep(for: .seconds(wait + 0.02))
+                if !Task.isCancelled { pumpThumbs() }
+            }
+            return
+        }
+        let text = doc.text()
+        Task {
+            do {
+                let result = try await client.previewLookThumbs { id in
+                    PreviewLookThumbsReq(docJson: text, longEdge: 160, presetIds: batch, requestId: id, session: session)
+                }
+                // One admit for the reply, on its first frame: the frames of a reply share a request id.
+                if self.session == session, let copied = result.frames, let first = copied.frames.first,
+                    lookLanes.admit(session: first.session, kind: first.kind, requestId: first.requestId)
+                {
+                    for (id, f) in zip(batch, copied.frames) {
+                        if let image = Self.image(copied, f) { lookThumbs[id] = image }
+                    }
+                }
+            } catch {
+                failed(error)
+            }
+            guard self.session == session else { return }  // a new session started its own plan
+            thumbPlan.done(batch, key: key)
+            pumpThumbs()
+        }
+    }
+
+    /// The pointer is on a card (or left it): the preset on the whole photo, over the main frame.
+    func hover(_ id: String?) {
+        hovering = id
+        guard let id else {
+            hoverFrame = nil
+            return
+        }
+        guard let client, let session, disabled == nil else { return }
+        let text = doc.text()
+        Task {
+            do {
+                let result = try await client.previewHover { rid in
+                    PreviewHoverReq(docJson: text, presetId: id, requestId: rid, session: session)
+                }
+                guard hovering == id, self.session == session, let copied = result.frames,
+                    let f = copied.frames.first,
+                    hoverLanes.admit(session: f.session, kind: f.kind, requestId: f.requestId),
+                    let image = Self.image(copied, f)
+                else { return }
+                hoverFrame = image
+            } catch {
+                failed(error)
+            }
+        }
+    }
+
+    /// A card was clicked: the preset is applied (one commit in the core), the pending edit going first.
+    func applyPreset(_ entry: PresetEntry) {
+        guard let client, let hash, disabled == nil, entry.state == .ok else { return }
+        hovering = nil
+        hoverFrame = nil
+        Task {
+            if schedule.flushCommit() { await commit(.edit) }
+            do {
+                let state = try await client.libraryApplyPreset(ApplyPresetReq(hash: hash, presetId: entry.id))
+                guard hash == self.hash else { return }
+                take(state)  // also asks the shelves again: the active card moves
+                docVersion += 1
+                uncommitted = false
+                invalidate()
+                await loadHistory()
+                announce("\(entry.name) applied")
+                succeeded()
+            } catch {
+                failed(error)
+            }
+        }
+    }
+
     // MARK: Keys and menus (S14 §2.13 item 5)
 
     /// The actions this slice runs; every other `keys.json` row keeps its menu item, disabled.
     static let built: Set<String> = [
         "edit.undo", "edit.redo", "photo.prev", "photo.next", "view.before_hold", "view.split", "edit.reset_all",
-        "edit.auto",
+        "edit.auto", "go.preset_search",
     ]
 
     func perform(_ action: String) {
@@ -725,6 +858,7 @@ final class EditModel {
         case "view.split": toggleSplit()
         case "edit.reset_all": resetAll()
         case "edit.auto": auto()
+        case "go.preset_search": searchFocus = true
         default: break
         }
     }

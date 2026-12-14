@@ -170,6 +170,7 @@ final class AppModel {
             reloadSoon()
             edit.libraryChanged(c)
         case .serve(.settingsChanged(let changed)):
+            if changed.keys.contains(where: ["favourite_presets", "hidden_presets"].contains) { edit.requeryPresets() }
             if changed.keys.contains("theme"), let client {
                 Task {
                     if case .string(let t)? = try? await client.settingsGet()["theme"] { themeSetting = t }
