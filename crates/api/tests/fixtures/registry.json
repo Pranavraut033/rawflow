@@ -156,6 +156,10 @@
     "kind": "quick"
   },
   {
+    "name": "edit_fine_tune",
+    "kind": "quick"
+  },
+  {
     "name": "preview_backend",
     "kind": "quick"
   },

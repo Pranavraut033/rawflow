@@ -15,7 +15,7 @@
 use crate::commands::*;
 use crate::error::{guard, IpcError};
 use crate::jobs::{Emit, JobId};
-use rawflow_core::edit::{CurveEdit, EditDoc, ExplainPlan, Panel};
+use rawflow_core::edit::{CurveEdit, EditDoc, ExplainPlan, FineTune, Panel};
 use rawflow_core::export::ExportPlan;
 use rawflow_core::library::{
     BatchReport, Counts, ExportState, Folder, FolderId, HistoryEntry, Item, Meta, PanelState,
@@ -82,6 +82,7 @@ macro_rules! for_each_command {
             edit_panel_change (PanelChangeReq => PanelState) Quick;
             edit_panel_used (PanelUsedReq => ()) Quick;
             edit_explain_plan (ExplainPlanReq => ExplainPlan) Quick;
+            edit_fine_tune (FineTuneReq => FineTune) Quick;
             preview_backend (() => Backend) Quick;
             preview_open (PreviewOpenReq => SessionId) Quick;
             preview_close (PreviewCloseReq => ()) Quick;

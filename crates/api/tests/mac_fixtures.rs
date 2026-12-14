@@ -225,6 +225,15 @@ fn fixtures() -> Vec<(&'static str, String)> {
         ("histogram.json", text(&histogram)),
         ("presets.json", text(&presets)),
         ("panel.json", text(&rawflow_core::edit::panel())),
+        (
+            "fine_tune.json",
+            text(
+                &rawflow_core::edit::fine_tune(&doc(
+                    r#"{"v":2,"preset":"punchy@1.0.0","strength":0.7,"ops":[{"basic":{"contrast":5,"exposure_ev":0.3,"vibrance":-10}}]}"#,
+                ))
+                .unwrap(),
+            ),
+        ),
         ("ipc_error_detail.json", text(&with_detail)),
         ("ipc_error_plain.json", text(&without_detail)),
         ("frame_ref.json", text(&frame)),

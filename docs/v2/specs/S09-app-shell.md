@@ -115,6 +115,7 @@ Request fields are the core function's arguments by name, with the owning sheet'
 | S14 | `edit_panel` | `edit::panel` | — | `Panel` (S14 §3.4) | Q |
 | S10 §2.4 | `edit_panel_state`; `edit_panel_change`; `edit_panel_used` | `PanelRun::state`; `change`; `used` (run in `AppState`) | —; `change`, `id`; `ids` | `PanelState`; `PanelState`; — | Q |
 | S12 | `edit_explain_plan` | `edit::explain_plan` | `doc_json`, `control`, `tab: HslTab` | `ExplainPlan` | Q |
+| S10 §2.2a | `edit_fine_tune` | `edit::fine_tune` | `doc_json` | `FineTune` (a preset that is not installed is `preset_missing`, not an error) | Q |
 | S06 | `preset_from_edit` | `preset::from_edit` | `source_preset: Option<Preset>`, `doc_json`, `name`, `groups` | `Preset` | Q |
 | S06 | `preset_install`, `preset_update`, `preset_delete` | `preset::install`, `update`, `delete` | `preset` + `lut`; `id` + `preset`; `id` | `InstallOutcome`; `()`; `()` | Q |
 | S06 | `preset_list`, `share_credit`, `library_preset_usage` | `preset::list`, `share::credit`, `Library::preset_usage` | —; `Preset`; `id` | `Vec<PresetEntry>`; `Credit`; `u64` | Q |

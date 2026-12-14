@@ -12,7 +12,8 @@ export type ExplainPlan = {
  */
 docs: [EditDoc, EditDoc], 
 /**
- * A number or string push value as text ("-1.5", "3", "tungsten"), else "Look 1"/"Look 2".
+ * A number or string push value as text ("-1.5", "3", "tungsten"), else "Look 1"/"Look 2"; for an `add` or
+ * `replace` control the field's total in that document (over the preset), as text.
  */
 captions: [string, string], view: ExplainView, 
 /**

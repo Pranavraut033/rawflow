@@ -36,6 +36,8 @@ import type { ExportPlan } from "./ExportPlan";
 import type { ExportPlanReq } from "./ExportPlanReq";
 import type { ExportRunReq } from "./ExportRunReq";
 import type { ExportState } from "./ExportState";
+import type { FineTune } from "./FineTune";
+import type { FineTuneReq } from "./FineTuneReq";
 import type { Folder } from "./Folder";
 import type { GridQueryReq } from "./GridQueryReq";
 import type { HashPendingReq } from "./HashPendingReq";
@@ -307,6 +309,11 @@ export function editPanelUsed(req: PanelUsedReq): Promise<null> {
 /** `edit_explain_plan` (quick) */
 export function editExplainPlan(req: ExplainPlanReq): Promise<ExplainPlan> {
   return invoke<ExplainPlan>("edit_explain_plan", { req });
+}
+
+/** `edit_fine_tune` (quick) */
+export function editFineTune(req: FineTuneReq): Promise<FineTune> {
+  return invoke<FineTune>("edit_fine_tune", { req });
 }
 
 /** `preview_backend` (quick) */
@@ -600,6 +607,7 @@ export interface Commands {
   editPanelChange(req: PanelChangeReq): Promise<PanelState>;
   editPanelUsed(req: PanelUsedReq): Promise<null>;
   editExplainPlan(req: ExplainPlanReq): Promise<ExplainPlan>;
+  editFineTune(req: FineTuneReq): Promise<FineTune>;
   previewBackend(): Promise<Backend>;
   previewOpen(req: PreviewOpenReq): Promise<SessionId>;
   previewClose(req: PreviewCloseReq): Promise<null>;
@@ -692,6 +700,7 @@ export const commands: Commands = {
   editPanelChange,
   editPanelUsed,
   editExplainPlan,
+  editFineTune,
   previewBackend,
   previewOpen,
   previewClose,

@@ -3,11 +3,11 @@
 // values) decodes with the generated types into the generated enum case, not a struct of optionals, and re-encodes to
 // an equal JSON value.
 //
-// "Equal" compares numbers as numbers (serde writes 10.0, Swift 10). Three fixtures also count an object member
+// "Equal" compares numbers as numbers (serde writes 10.0, Swift 10). Four fixtures also count an object member
 // holding `null` the same as an absent one: serde writes a `None` field as `null` (`IpcError.detail`,
-// `HistoryEntry.label` and `rev`), and quicktype's synthesized `Codable` leaves a nil field out. serde reads an absent
-// `Option` field as `None`, so both texts are the same value to the core. Every other fixture, the panel with its
-// `"default": null` included, must come back with the same members.
+// `HistoryEntry.label` and `rev`, `FineTune.lut` and its curve channels), and quicktype's synthesized `Codable` leaves
+// a nil field out. serde reads an absent `Option` field as `None`, so both texts are the same value to the core. Every
+// other fixture, the panel with its `"default": null` included, must come back with the same members.
 import Foundation
 import RawflowProtocol
 import Testing
@@ -15,7 +15,9 @@ import Testing
 @testable import RawflowKit
 
 /// The fixtures whose serde text holds a `null` member that quicktype's encoder leaves out (see the header).
-private let nullAsAbsent: Set<String> = ["history.json", "ipc_error_plain.json", "event_job_failed.json"]
+private let nullAsAbsent: Set<String> = [
+    "history.json", "ipc_error_plain.json", "event_job_failed.json", "fine_tune.json",
+]
 
 /// Decodes `data` as `T`, re-encodes it, and expects the same JSON value back.
 private func roundTrip<T: Codable>(_: T.Type, _ data: Data, _ name: String) throws -> T {
@@ -122,6 +124,11 @@ private let checks: [String: @Sendable (Data, String) throws -> Void] = [
     "histogram.json": { data, name in
         let h = try roundTrip(Histogram.self, data, name)
         #expect([h.r, h.g, h.b, h.luma].allSatisfy { $0.count == 256 })
+    },
+    "fine_tune.json": { data, name in
+        let f = try roundTrip(FineTune.self, data, name)
+        let contrast = f.fields.first { $0.path == "basic.contrast" }
+        #expect(contrast?.blend == .add && contrast?.ownLo == -100 && f.preset == "punchy@1.0.0")
     },
     "presets.json": { data, name in
         let presets = try roundTrip([PresetEntry].self, data, name)

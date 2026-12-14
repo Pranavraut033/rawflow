@@ -147,6 +147,15 @@
         "$ref": "#/definitions/ExplainPlan"
       }
     },
+    "edit_fine_tune": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/FineTuneReq"
+      },
+      "res": {
+        "$ref": "#/definitions/FineTune"
+      }
+    },
     "edit_origin_label": {
       "kind": "quick",
       "req": {
@@ -1315,6 +1324,39 @@
         "doc_json"
       ],
       "type": "object"
+    },
+    "Blend": {
+      "description": "How a field's shown value combines the preset's and the photo's (S01 §3.3, S10 §2.2a).",
+      "oneOf": [
+        {
+          "description": "`preset × strength + own`.",
+          "enum": [
+            "add"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "own if set, else the preset's, never scaled by strength.",
+          "enum": [
+            "replace"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "A split-tone hue: own if the photo's saturation on that side is not 0, else the preset's.",
+          "enum": [
+            "split_hue"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "`max(own, preset × clamp(strength, 0, 1))`.",
+          "enum": [
+            "max"
+          ],
+          "type": "string"
+        }
+      ]
     },
     "CardBackupReq": {
       "additionalProperties": false,
@@ -2608,7 +2650,7 @@
       "description": "What the \"?\" of one control shows (S12 §2.1 item 3). The documents are never committed.",
       "properties": {
         "captions": {
-          "description": "A number or string push value as text (\"-1.5\", \"3\", \"tungsten\"), else \"Look 1\"/\"Look 2\".",
+          "description": "A number or string push value as text (\"-1.5\", \"3\", \"tungsten\"), else \"Look 1\"/\"Look 2\"; for an `add` or `replace` control the field's total in that document (over the preset), as text.",
           "items": {
             "type": "string"
           },
@@ -2992,6 +3034,147 @@
       },
       "required": [
         "min_rating"
+      ],
+      "type": "object"
+    },
+    "FineField": {
+      "properties": {
+        "base": {
+          "description": "Where the preset alone puts the field at this strength (the tick). A switch is 0/1 (`max` may be fractional).",
+          "format": "double",
+          "type": "number"
+        },
+        "blend": {
+          "$ref": "#/definitions/Blend"
+        },
+        "live": {
+          "description": "False when changing own would not change the render (split hue with own saturation 0; monochrome with base > 0).",
+          "type": "boolean"
+        },
+        "offset": {
+          "description": "own = snap(position − offset): the preset's value at this strength, before the floor at 0, for `add`; else 0.",
+          "format": "double",
+          "type": "number"
+        },
+        "own": {
+          "description": "The photo's own stored value; None when absent. A switch is 0/1.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "own_hi": {
+          "format": "double",
+          "type": "number"
+        },
+        "own_lo": {
+          "description": "The range a photo's own value must stay in (`EditDoc::validate`): clamp `position − offset` to it.",
+          "format": "double",
+          "type": "number"
+        },
+        "path": {
+          "description": "An S01 path from `PanelControl.fields`.",
+          "type": "string"
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Seed"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "shown": {
+          "description": "The value the render uses: the slider position and the value text.",
+          "format": "double",
+          "type": "number"
+        },
+        "unset": {
+          "description": "`shown` when the photo's own value is absent: `base`, except 0 for a live split hue.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "base",
+        "blend",
+        "live",
+        "offset",
+        "own_hi",
+        "own_lo",
+        "path",
+        "shown",
+        "unset"
+      ],
+      "type": "object"
+    },
+    "FineTune": {
+      "properties": {
+        "auto_wb": {
+          "$ref": "#/definitions/AutoWb",
+          "description": "The resolved `normalize.auto_wb` (read-only info line)."
+        },
+        "curve": {
+          "$ref": "#/definitions/PresetCurve"
+        },
+        "fields": {
+          "description": "In `panel()` order (sections, controls, `fields`); photo-only and `curve.*` paths are left out.",
+          "items": {
+            "$ref": "#/definitions/FineField"
+          },
+          "type": "array"
+        },
+        "lut": {
+          "description": "The preset LUT's strength × the document's strength; None without a LUT.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "preset": {
+          "description": "The document's `id@version`; None with no preset.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "preset_missing": {
+          "description": "The preset is not installed: bases are the neutral preset's and the controls keep working (S05-A33).",
+          "type": "boolean"
+        },
+        "strength": {
+          "format": "double",
+          "type": "number"
+        },
+        "target_ev": {
+          "description": "The resolved `normalize.exposure_target_ev` (read-only info line).",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "auto_wb",
+        "curve",
+        "fields",
+        "preset_missing",
+        "strength",
+        "target_ev"
+      ],
+      "type": "object"
+    },
+    "FineTuneReq": {
+      "additionalProperties": false,
+      "properties": {
+        "doc_json": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "doc_json"
       ],
       "type": "object"
     },
@@ -5475,6 +5658,52 @@
       ],
       "type": "object"
     },
+    "PresetCurve": {
+      "description": "The preset's curve per channel as `curve::SAMPLES` values (blended toward the diagonal by strength, as the render does); None when the preset has no points for the channel.",
+      "properties": {
+        "b": {
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "g": {
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "luma": {
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "r": {
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "PresetEntry": {
       "description": "One row of the Edit panel's preset list (S06 §3.5).",
       "properties": {
@@ -6206,6 +6435,23 @@
         "front",
         "id",
         "more"
+      ],
+      "type": "object"
+    },
+    "Seed": {
+      "description": "A value the front end writes together with a non-zero own value of the field (split-tone saturation → its hue).",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "value": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "path",
+        "value"
       ],
       "type": "object"
     },

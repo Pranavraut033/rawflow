@@ -8,7 +8,7 @@ use crate::jobs::*;
 use crate::registry::{commands, Kind};
 use rawflow_core::edit::{
     ChoiceOption, ControlKind, CropHandle, CurveChannel, CurveEdit, CurveOp, EditDoc, ExplainPlan,
-    HslTab, Panel, PanelControl, PanelSection,
+    FineTune, HslTab, Panel, PanelControl, PanelSection,
 };
 use rawflow_core::export::{ExportPlan, ExportReport};
 use rawflow_core::library::*;
@@ -150,6 +150,8 @@ fn export_types(dir: &Path) -> Result<(), String> {
     export::<CurveEdit>(dir)?;
     export::<ExplainPlanReq>(dir)?;
     export::<ExplainPlan>(dir)?;
+    export::<FineTuneReq>(dir)?;
+    export::<FineTune>(dir)?;
     export::<HslTab>(dir)?;
     export::<PreviewExplainPairReq>(dir)?;
     export::<PresetEntry>(dir)?;

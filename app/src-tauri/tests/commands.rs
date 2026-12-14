@@ -418,6 +418,7 @@ const BUILT: &[&str] = &[
     "edit_panel_change",
     "edit_panel_used",
     "edit_explain_plan",
+    "edit_fine_tune",
     "preset_shelf_query",
     "library_apply_preset",
 ];
@@ -2185,6 +2186,32 @@ fn s09_a1_edit_explain_plan() {
     assert_eq!(plan.view, ExplainView::Fit { w: 480, h: 320 });
     let e = edit_explain_plan(&f.state, &*f.ev, req("auto")).unwrap_err();
     assert_eq!(e.code, ErrorCode::E_ARG);
+}
+
+#[test]
+fn s09_a1_edit_fine_tune() {
+    let f = Fx::new("a1-fine-tune");
+    let req = |doc: &str| FineTuneReq {
+        doc_json: doc.into(),
+    };
+    let t = edit_fine_tune(
+        &f.state,
+        &*f.ev,
+        req(r#"{"v":2,"preset":"punchy@1.0.0","ops":[{"basic":{"contrast":5}}]}"#),
+    )
+    .unwrap();
+    assert!(!t.preset_missing);
+    let c = t
+        .fields
+        .iter()
+        .find(|x| x.path == "basic.contrast")
+        .unwrap();
+    assert_eq!((c.base, c.own), (20.0, Some(5.0)));
+    assert_eq!(c.shown, c.base + 5.0);
+    let t = edit_fine_tune(&f.state, &*f.ev, req(r#"{"v":2,"preset":"nope@1"}"#)).unwrap();
+    assert!(t.preset_missing);
+    let e = edit_fine_tune(&f.state, &*f.ev, req("not json")).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_DOC_PARSE);
 }
 
 #[test]

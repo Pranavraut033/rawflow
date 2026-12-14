@@ -14,8 +14,8 @@ use crate::jobs::{
 };
 use crate::jobs::{JobKind, JobTable};
 use rawflow_core::edit::{
-    self, CropHandle, CurveChannel, CurveEdit, CurveOp, EditDoc, EditError, ExplainPlan, Group,
-    HslTab, Loaded,
+    self, CropHandle, CurveChannel, CurveEdit, CurveOp, EditDoc, EditError, ExplainPlan, FineTune,
+    Group, HslTab, Loaded,
 };
 use rawflow_core::exif;
 use rawflow_core::export::{self, ExportPlan, ExportSettings};
@@ -949,6 +949,14 @@ pub struct ExplainPlanReq {
     pub tab: HslTab,
 }
 
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct FineTuneReq {
+    pub doc_json: String,
+}
+
 fn panel_emit(events: &dyn Emit, keys: Vec<String>) {
     if !keys.is_empty() {
         events.emit(Event::SettingsChanged(SettingsChanged { keys }));
@@ -1004,6 +1012,15 @@ pub fn edit_explain_plan(
         &req.control,
         req.tab,
     )?)
+}
+
+/// The fine-tune values of a document over its own preset; a preset that is not installed is not an error.
+pub fn edit_fine_tune(
+    _state: &AppState,
+    _events: &dyn Emit,
+    req: FineTuneReq,
+) -> Result<FineTune, IpcError> {
+    Ok(edit::fine_tune(&parse_doc(&req.doc_json)?)?)
 }
 
 /// The auto-look of one photo; the UI commits it with `library_commit`, origin `auto`.

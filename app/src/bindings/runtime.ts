@@ -136,6 +136,7 @@ export const COMMAND_NAMES = [
   "edit_panel_change",
   "edit_panel_used",
   "edit_explain_plan",
+  "edit_fine_tune",
   "preview_backend",
   "preview_open",
   "preview_close",

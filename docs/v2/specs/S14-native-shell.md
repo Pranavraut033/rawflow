@@ -155,7 +155,7 @@ cases need (`library_scan`).
 - **Events used:** `library_changed`, `preview_notice`, `settings_changed`, `job_progress`, `job_done`, `job_failed`.
 - **Second tier, later:** `preview_hover`, `preview_pick_white`, `preview_explain`, `workflow_auto`, `auto_reason_parts`,
   `library_metadata`, `library_set_rating`, `library_set_flag`, `edit_rotate`, `edit_crop_nudge`, `edit_curve`,
-  `edit_explain_plan`, `preview_explain_pair`.
+  `edit_explain_plan`, `edit_fine_tune`, `preview_explain_pair`.
 - **`share_qr_png`** is the one Raw row that is not a frame. Its serve form is decided in the Presets slice; until then
   the client does not call it.
 
