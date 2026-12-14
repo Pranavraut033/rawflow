@@ -78,8 +78,24 @@ struct EditView: View {
     private var rail: some View {
         GlassRail(glass: policy.backdrop(.toolRail) == .glass) {
             railButton("slider.horizontal.3", "Adjust", on: true) {}.focused($focus, equals: .toolStrip)
-            railButton("crop", "Crop", on: false) {}.disabled(true)
-            railButton("eyedropper", "White balance picker", on: false) {}.disabled(true)
+            railButton("crop", "Crop", on: model.cropping) { model.toggleCropping() }
+                .disabled(model.disabled != nil)
+            railButton("eyedropper", "White balance picker", on: model.picking) { model.togglePicking() }
+                .disabled(model.disabled != nil)
+            railButton("rotate.left", "Rotate left", on: false) { model.rotate(-1) }.disabled(model.disabled != nil)
+            railButton("rotate.right", "Rotate right", on: false) { model.rotate(1) }.disabled(model.disabled != nil)
+            railButton(
+                "arrow.left.and.right.righttriangle.left.righttriangle.right", "Flip horizontal",
+                on: model.flipped("geometry.flip_h")
+            ) { model.flip("geometry.flip_h") }
+            .disabled(model.disabled != nil)
+            railButton(
+                "arrow.up.and.down.righttriangle.up.righttriangle.down", "Flip vertical",
+                on: model.flipped("geometry.flip_v")
+            ) { model.flip("geometry.flip_v") }
+            .disabled(model.disabled != nil)
+            railButton("ruler", "Level", on: model.levelling) { model.levelling.toggle() }
+                .disabled(model.disabled != nil)
             Rectangle().fill(tokens(.line)).frame(width: 20, height: 1)
             railButton("square.split.2x1", "Before and after split", on: model.split) { model.toggleSplit() }
                 .disabled(model.current == nil)
@@ -116,9 +132,23 @@ struct CanvasView: View {
         GeometryReader { geo in
             ZStack {
                 photo(geo.size)
+                if model.levelling, let straighten = model.panel?.sections.flatMap(\.controls).first(where: {
+                    $0.id == "geometry.straighten"
+                }) {
+                    // The rail's Level flyout: the panel's own slider (typed value, arrows, one commit per gesture).
+                    SliderRow(model: model, control: straighten, tokens: tokens)
+                        .font(.system(size: PanelView.fontSize))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .frame(width: 300)
+                        .background(tokens(.surface), in: .rect(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(tokens(.line), lineWidth: 1))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .padding(12)
+                }
                 VStack {
                     Spacer()
-                    actionBar
+                    if model.cropping { CropBar(model: model, tokens: tokens) } else { actionBar }
                 }
                 .padding(12)
             }
@@ -154,11 +184,44 @@ struct CanvasView: View {
                     .background(tokens(.surface), in: .rect(cornerRadius: 6))
             }
             if model.opening && slow { ProgressView() }
+            if model.levelling, let frame = model.frame {
+                LevelGrid(size: SplitGeometry.fit(CGSize(width: frame.width, height: frame.height), in: size).size)
+            }
+            if model.cropping, let frame = model.frame {
+                CropOverlay(
+                    model: model, size: SplitGeometry.fit(CGSize(width: frame.width, height: frame.height), in: size).size,
+                    tokens: tokens)
+            }
+            if model.picking, let frame = model.frame {
+                let rect = SplitGeometry.fit(CGSize(width: frame.width, height: frame.height), in: size)
+                PickOverlay(size: rect.size) { model.pickWhite($0.x, $0.y) }
+                Text("Click a grey area, or press Enter for the centre")
+                    .font(.system(size: 11))
+                    .foregroundStyle(tokens(.text))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(tokens(.surface), in: .rect(cornerRadius: 4))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                    .padding(8)
+                    .allowsHitTesting(false)
+            }
         }
         .focusable()
         .focused(focus, equals: .photo)
         .focusEffectDisabled() // ponytail: no region ring until the accessibility pass
+        .onChange(of: model.picking) { _, on in if on { focus.wrappedValue = .photo } }
         .onKeyPress(keys: [.tab, EditView.backTab]) { tab($0, .photo) }
+        // Enter picks the centre and Esc cancels, only while the white balance picker is on; Esc also cancels the crop.
+        .onKeyPress(keys: [.return, .escape]) { press in
+            guard model.picking || (model.cropping && press.key == .escape) else { return .ignored }
+            if press.key == .escape {
+                model.picking = false
+                model.cancelCrop()
+            } else {
+                model.pickWhite(0.5, 0.5)
+            }
+            return .handled
+        }
         .onKeyPress { model.app.key($0, focus: .canvas) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(verbatim: photoLabel))
@@ -193,6 +256,28 @@ struct CanvasView: View {
         .ringButton(tokens, cornerRadius: 6)
         .accessibilityLabel(Text(verbatim: label))
         .help(Text(verbatim: label))
+    }
+}
+
+/// A transparent layer over the fitted photo while the white balance picker is on: a crosshair, and a click gives the
+/// spot as fractions (u, v) of the photo.
+struct PickOverlay: View {
+    let size: CGSize
+    let pick: (CGPoint) -> Void
+    @State private var inside = false
+
+    var body: some View {
+        Rectangle().fill(.clear)
+            .frame(width: size.width, height: size.height)
+            .contentShape(.rect)
+            .onHover { hovering in
+                // push and pop stay paired: one push per enter, one pop per exit or removal
+                if hovering, !inside { NSCursor.crosshair.push() } else if !hovering, inside { NSCursor.pop() }
+                inside = hovering
+            }
+            .onDisappear { if inside { NSCursor.pop() } }
+            .onTapGesture { pick(unitPoint($0, in: CGRect(origin: .zero, size: size))) }
+            .accessibilityHidden(true)
     }
 }
 
@@ -393,6 +478,9 @@ struct PanelView: View {
             Text("Adjustments").font(.headline)
             Spacer()
             Menu {
+                Toggle(
+                    "Learning mode",
+                    isOn: Binding(get: { model.learningMode }, set: { model.setLearningMode($0) }))
                 Button("Show everything") { model.panelChange(.showEverything) }
                 Button("Reset layout") { model.panelChange(.resetLayout) }
                 Menu("Customise") {
@@ -545,11 +633,13 @@ struct SectionView: View {
     }
 
     private func row(_ control: PanelControl) -> some View {
-        rowBody(control).contextMenu {
-            switch control.kind {
-            case .slider, .switch, .choice: Button("Reset") { model.reset(control) }
-            default: EmptyView()
-            }
+        HStack(alignment: .top, spacing: 4) {
+            rowBody(control).frame(maxWidth: .infinity, alignment: .leading)
+            // Learning mode: "?" on top-level rows with fields (not Auto); HSL and split children have none.
+            if model.learningMode, !control.fields.isEmpty { ExplainButton(model: model, control: control, tokens: tokens) }
+        }
+        .contextMenu {
+            if !control.fields.isEmpty { Button("Reset") { model.reset(control) } }
             if model.isFront(control.id) {
                 Button("Unpin") { model.panelChange(.unpin, control.id) }
             } else {
@@ -583,9 +673,13 @@ struct SectionView: View {
                     Text(verbatim: control.label)
                 }
             }
-        case .curve, .hsl, .splitTone, .crop, .rotate, .wbPicker, .auto:
-            // ponytail: composite editors (curve, HSL, split tone, crop, rotate, WB picker, auto) are later slices.
-            EmptyView()
+        case .hsl(let tabs): HslRow(model: model, control: control, tabs: tabs, tokens: tokens)
+        case .splitTone(let controls): SplitToneRow(model: model, control: control, controls: controls, tokens: tokens)
+        case .rotate: RotateRow(model: model, control: control)
+        case .auto: AutoRow(model: model, control: control)
+        case .wbPicker: WbPickerRow(model: model, control: control)
+        case .curve: CurveRow(model: model, control: control, tokens: tokens)
+        case .crop: CropRow(model: model, control: control)
         }
     }
 }
