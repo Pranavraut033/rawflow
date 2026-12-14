@@ -75,13 +75,21 @@ final class EditModel {
     /// Sections whose "More" is open: kept for the app run, never stored (S10-A21).
     var moreOpen: Set<String> = []
     /// The white balance picker is on: a click on the photo picks (S10 §2.5).
-    var picking = false
+    var picking = false {
+        didSet { if picking != oldValue, viewPos != .fit { invalidate() } }  // Fit while it is on, the view after
+    }
     /// The crop frame is on (rail, panel row, key R): the photo shows whole under it and `cropDraft` is the frame.
     private(set) var cropping = false
     /// The frame being drawn, as fractions of the whole picture (x, y, w, h).
     private(set) var cropDraft: [Double] = [0, 0, 1, 1]
     /// The Level flyout (straighten slider) is open, with its grid over the photo.
-    var levelling = false
+    var levelling = false {
+        didSet {
+            guard levelling, !oldValue, viewPos != .fit else { return }
+            viewPos = .fit  // the Level grid sits on the whole picture
+            invalidate()
+        }
+    }
     /// Controls changed since the last commit; counted when the commit changes the photo (S10-A22).
     private var touched: Set<String> = []
 
@@ -96,6 +104,14 @@ final class EditModel {
     }
     private var session: SessionId?
     private var viewport = EditModel.view(width: 1600, height: 1067)
+    /// Device pixels per point of the canvas (the viewport is capped at 2560), for pointer maths and the stand-in.
+    private var pointScale = 1.0
+    /// The zoom and centre asked of the core (nil zoom = Fit); `shownPos` is what a render asks for.
+    private(set) var viewPos = ViewPos.fit
+    /// The view the frame on screen was rendered for; the stand-in transform runs from it to `shownPos`.
+    private(set) var drawnPos = ViewPos.fit
+    /// The open photo's size and orientation, for the zoom arithmetic (`library_metadata`).
+    private var meta: Meta?
     private var schedule = RenderSchedule(gpu: false)
     private var lanes = LaneFilter()
     /// Before frames keep their own drop rule, so a newer after frame on the same lane never drops one.
@@ -280,6 +296,9 @@ final class EditModel {
         activate(nil)
         fine = [:]  // the last photo's values must not show over this one's document
         fineMeta = nil
+        viewPos = .fit
+        drawnPos = .fit
+        meta = nil
         frame = nil
         histogram = nil
         history = []
@@ -291,6 +310,10 @@ final class EditModel {
         guard let path = item.path else {
             banner = "This photo's file is not available."
             return
+        }
+        Task {  // the zoom arithmetic needs the photo's size; Fit does not, so nothing waits for it
+            let m = try? await client.libraryMetadata(MetadataReq(path: path))
+            if current?.key == item.key { meta = m }
         }
         do {
             // A pending photo is read first, so its edits have a key (Tauri `ensureHashed`).
@@ -357,6 +380,7 @@ final class EditModel {
         let long = max(w, h)
         // S03 §3.3: the long edge is capped at 2560.
         let k = long > 2560 ? 2560 / Double(long) : 1
+        pointScale = scale * k
         let next = Self.view(width: max(1, Int(Double(w) * k)), height: max(1, Int(Double(h) * k)))
         guard next != viewport else { return }
         viewport = next
@@ -366,6 +390,67 @@ final class EditModel {
     /// The `preview::View` of a render: fit to `width × height` device pixels.
     private static func view(width: Int, height: Int) -> RawflowProtocol.View {
         RawflowProtocol.View(center: [0.5, 0.5], viewport: [width, height], zoom: .fit)
+    }
+
+    // MARK: Zoom and pan (Tauri `session.ts`): the arithmetic is `ViewMath.swift`.
+
+    /// What a render asks for: Fit while the crop frame, Level or the picker is on (they sit on the whole picture).
+    var shownPos: ViewPos { cropping || levelling || picking ? .fit : viewPos }
+    /// Zoom and pan are free: a photo is open and no tool is using the whole picture.
+    var canZoom: Bool { disabled == nil && !cropping && !levelling && !picking }
+    /// "Fit" or "NN%" for the action bar.
+    var zoomLabel: String { shownPos.zoom.map { "\(Int(($0 * 100).rounded()))%" } ?? "Fit" }
+
+    private func wire(_ v: ViewPos) -> RawflowProtocol.View {
+        RawflowProtocol.View(center: v.center, viewport: viewport.viewport, zoom: v.zoom.map { .ratio($0) } ?? .fit)
+    }
+
+    /// The output size and the viewport in device pixels; nil before the photo's size is known.
+    private func geo() -> (o: Out, vw: Double, vh: Double)? {
+        let g = Geometry(
+            crop: DocPath.get(doc, "geometry.crop").flatMap(Self.rect), flipH: nil, flipV: nil,
+            rotate: DocPath.get(doc, "geometry.rotate")?.number.map { Int($0) },
+            straighten: DocPath.get(doc, "geometry.straighten")?.number)
+        guard let o = outSize(meta, g) else { return nil }
+        return (o, Double(viewport.viewport[0]), Double(viewport.viewport[1]))
+    }
+
+    /// The stand-in for the frame on screen until the one for `shownPos` arrives (scale about its centre, then
+    /// shift, in points). Reads the document only while a render is pending, so a drag does not redraw the canvas.
+    var standIn: (scale: Double, dx: Double, dy: Double)? {
+        guard drawnPos != shownPos, let g = geo() else { return nil }
+        return viewTransform(drawnPos, shownPos, g.o, g.vw, g.vh, dpr: pointScale)
+    }
+
+    private func setPos(_ v: ViewPos) {
+        guard v != viewPos else { return }
+        viewPos = v
+        invalidate()
+    }
+
+    /// Z: Fit ↔ 100 %, centred.
+    func zoomToggle() { if canZoom { setPos(ViewPos(zoom: viewPos.zoom == nil ? 1 : nil)) } }
+    /// ⌘+: Fit → 100 %, else twice as much, up to the largest zoom.
+    func zoomIn() {
+        guard canZoom else { return }
+        setPos(ViewPos(zoom: viewPos.zoom.map { min(ViewMath.maxZoom, $0 * 2) } ?? 1, center: viewPos.center))
+    }
+    /// ⌘−: half as much; from 50 % or less, or from Fit, back to Fit.
+    func zoomOut() {
+        guard canZoom else { return }
+        setPos(viewPos.zoom.map { $0 <= 0.5 ? .fit : ViewPos(zoom: $0 / 2, center: viewPos.center) } ?? .fit)
+    }
+
+    /// ⌘-scroll or pinch: zoom by `factor` about (px, py), points from the canvas centre.
+    func zoomAt(factor: Double, px: Double, py: Double) {
+        guard canZoom, let g = geo() else { return }
+        setPos(RawflowKit.zoomAt(viewPos, g.o, g.vw, g.vh, factor: factor, px: px * pointScale, py: py * pointScale))
+    }
+
+    /// Scroll: moves the view by (dx, dy) points; nothing at Fit.
+    func panBy(dx: Double, dy: Double) {
+        guard canZoom, let g = geo() else { return }
+        setPos(RawflowKit.panBy(viewPos, g.o, g.vw, g.vh, dx: dx * pointScale, dy: dy * pointScale))
     }
 
     // MARK: Rendering (S14 §2.6)
@@ -404,9 +489,10 @@ final class EditModel {
         let input = inputAt
         inputAt = nil
         // While the crop frame is drawn the whole picture shows under it (Tauri `session.ts` renderMain).
-        let (text, view, before) = (
-            (cropping ? DocPath.set(doc, "geometry.crop", nil) : doc).text(), viewport, showBefore && !split
+        let (text, shown, before) = (
+            (cropping ? DocPath.set(doc, "geometry.crop", nil) : doc).text(), shownPos, showBefore && !split
         )
+        let view = wire(shown)
         afterInFlight += 1
         Task {
             defer {
@@ -419,7 +505,7 @@ final class EditModel {
                         before: before, clipHighlights: false, clipShadows: false, docJson: text, dragging: dragging,
                         requestId: id, session: session, view: view)
                 }
-                draw(result, dragging: dragging, input: input)
+                draw(result, dragging: dragging, input: input, shown: shown)
             } catch ServeError.ipc(let err) where err.code == .ePreviewSession {
                 if self.session == session { await reopenSession() }
             } catch {
@@ -428,12 +514,13 @@ final class EditModel {
         }
     }
 
-    private func draw(_ result: FrameResult, dragging: Bool, input: Double?) {
+    private func draw(_ result: FrameResult, dragging: Bool, input: Double?, shown: ViewPos) {
         guard let copied = result.frames, let f = copied.frames.first,
             lanes.admit(session: f.session, kind: f.kind, requestId: f.requestId),
             let image = Self.image(copied, f)
         else { return }
         frame = image
+        drawnPos = shown
         reopening = false
         if perf != nil {
             let t = result.timing
@@ -462,7 +549,7 @@ final class EditModel {
     /// render on the engine's main lane; a superseded or dropped before render is asked again next time.
     private func refreshBefore() {
         guard let client, let session else { return }
-        let (text, view) = (doc.text(), viewport)
+        let (text, view) = (doc.text(), wire(shownPos))
         Task {
             let key: BeforeKey
             do {
@@ -789,6 +876,7 @@ final class EditModel {
     func toggleCropping() {
         if cropping { return cancelCrop() }
         guard disabled == nil else { return }
+        viewPos = .fit
         picking = false
         cropDraft = DocPath.get(doc, "geometry.crop").flatMap(Self.rect) ?? [0, 0, 1, 1]
         crop.reset()
@@ -1538,7 +1626,7 @@ final class EditModel {
     static let built: Set<String> = [
         "edit.undo", "edit.redo", "photo.prev", "photo.next", "view.before_hold", "view.split", "edit.reset_all",
         "edit.auto", "go.preset_search", "photo.rotate_left", "photo.rotate_right", "tool.wb_picker",
-        "tool.crop",
+        "tool.crop", "view.zoom_toggle", "view.zoom_in", "view.zoom_out",
     ]
 
     func perform(_ action: String) {
@@ -1558,6 +1646,9 @@ final class EditModel {
         case "photo.rotate_right": rotate(1)
         case "tool.wb_picker": togglePicking()
         case "tool.crop": toggleCropping()
+        case "view.zoom_toggle": zoomToggle()
+        case "view.zoom_in": zoomIn()
+        case "view.zoom_out": zoomOut()
         default: break
         }
     }

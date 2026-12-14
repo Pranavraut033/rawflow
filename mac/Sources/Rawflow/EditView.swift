@@ -148,6 +148,9 @@ struct CanvasView: View {
     let tab: (KeyPress, FocusStop) -> KeyPress.Result
     @Environment(\.displayScale) private var scale
     @State private var slow = false
+    @State private var scroll = CanvasScroll()
+    /// The pinch's last scale, so each change zooms by the step since the one before.
+    @State private var pinched = 1.0
 
     var body: some View {
         GeometryReader { geo in
@@ -175,6 +178,8 @@ struct CanvasView: View {
             }
             .onChange(of: geo.size, initial: true) { _, size in model.setViewport(size, scale: scale) }
         }
+        .onAppear { scroll.start(model) }
+        .onDisappear { scroll.stop() }
         .task(id: model.opening) {
             slow = false
             guard model.opening else { return }
@@ -185,18 +190,23 @@ struct CanvasView: View {
 
     /// The photo stop: the surround, the photo (or the split), the spinner; the canvas keys go here.
     private func photo(_ size: CGSize) -> some View {
-        ZStack {
+        let move = model.standIn  // until the frame for the asked view arrives
+        return ZStack {
             Rectangle().fill(tokens(.photoSurround))
             if let frame = model.frame {
-                if model.split, let before = model.beforeFrame {
-                    SplitPhoto(
-                        after: frame, before: before, split: $model.splitGeometry, container: size, tokens: tokens)
-                } else {
-                    Image(decorative: frame, scale: 1).resizable().scaledToFit()
+                ZStack {
+                    if model.split, let before = model.beforeFrame {
+                        SplitPhoto(
+                            after: frame, before: before, split: $model.splitGeometry, container: size, tokens: tokens)
+                    } else {
+                        Image(decorative: frame, scale: 1).resizable().scaledToFit()
+                    }
+                    if let hover = model.hoverFrame {
+                        Image(decorative: hover, scale: 1).resizable().scaledToFit()
+                    }
                 }
-                if let hover = model.hoverFrame {
-                    Image(decorative: hover, scale: 1).resizable().scaledToFit()
-                }
+                .scaleEffect(move?.scale ?? 1)
+                .offset(x: move?.dx ?? 0, y: move?.dy ?? 0)
             } else if let thumb = model.baseThumb {
                 Image(nsImage: thumb).resizable().scaledToFit()
             } else if model.current == nil {
@@ -227,6 +237,25 @@ struct CanvasView: View {
                     .allowsHitTesting(false)
             }
         }
+        .clipped()  // the stand-in may reach past the canvas
+        .onContinuousHover { phase in
+            if case .active(let p) = phase {
+                scroll.pointer = CGPoint(x: p.x - size.width / 2, y: p.y - size.height / 2)
+            } else {
+                scroll.pointer = nil
+            }
+        }
+        // Pinch zooms about where it started; ⌘-scroll and scroll are `CanvasScroll`'s.
+        .gesture(
+            MagnifyGesture()
+                .onChanged { pinch in
+                    model.zoomAt(
+                        factor: pinch.magnification / pinched, px: pinch.startLocation.x - size.width / 2,
+                        py: pinch.startLocation.y - size.height / 2)
+                    pinched = pinch.magnification
+                }
+                .onEnded { _ in pinched = 1 }
+        )
         .focusable()
         .focused(focus, equals: .photo)
         .focusEffectDisabled() // ponytail: no region ring until the accessibility pass
@@ -262,6 +291,18 @@ struct CanvasView: View {
         HStack(spacing: 2) {
             barButton("Undo", "arrow.uturn.backward", key: "edit.undo") { model.undo() }.focused(focus, equals: .actionBar)
             barButton("Redo", "arrow.uturn.forward", key: "edit.redo") { model.redo() }
+            barButton("Zoom out", "minus.magnifyingglass", key: "view.zoom_out") { model.zoomOut() }
+                .disabled(model.shownPos.zoom == nil || !model.canZoom)
+            Button { model.zoomToggle() } label: {
+                Text(verbatim: model.zoomLabel).font(.system(size: 12).monospacedDigit())
+                    .frame(minWidth: 44, minHeight: 26).contentShape(.rect)
+            }
+            .ringButton(tokens, cornerRadius: 6)
+            .accessibilityLabel(Text(verbatim: "Zoom: \(model.zoomLabel)"))
+            .help(Text(verbatim: "Fit ↔ 100 % (Z) · ⌘-scroll or pinch to zoom, scroll to pan"))
+            .disabled(!model.canZoom)
+            barButton("Zoom in", "plus.magnifyingglass", key: "view.zoom_in") { model.zoomIn() }
+                .disabled(!model.canZoom)
             // No Before button: the rail's split shows before and after (owner 2026-12-14); `\` still holds Before.
         }
         .padding(3)
@@ -279,6 +320,45 @@ struct CanvasView: View {
         .ringButton(tokens, cornerRadius: 6)
         .accessibilityLabel(Text(verbatim: label))
         .help(Text(verbatim: EditView.tip(label, key, model.app.router)))
+    }
+}
+
+/// Scroll over the canvas: ⌘-scroll zooms about the pointer, plain scroll pans (Figma style, as Tauri's `Canvas.tsx`).
+/// ponytail: SwiftUI has no scroll-wheel event with deltas and modifier keys, so an `NSEvent` local monitor reads
+/// them; the canvas only tells it where the pointer is.
+@MainActor
+final class CanvasScroll {
+    /// The pointer in points from the canvas centre; nil outside the canvas.
+    var pointer: CGPoint?
+    private var monitor: Any?
+
+    func start(_ model: EditModel) {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self, weak model] event in
+            // Local monitors run on the main thread; only a Bool crosses back, as `NSEvent` is not Sendable.
+            let (dx, dy, command, shift, precise) = (
+                event.scrollingDeltaX, event.scrollingDeltaY, event.modifierFlags.contains(.command),
+                event.modifierFlags.contains(.shift), event.hasPreciseScrollingDeltas
+            )
+            let used = MainActor.assumeIsolated {
+                guard let self, let model, let at = self.pointer, model.canZoom else { return false }
+                let k = precise ? 1.0 : 10.0  // a wheel's lines are not trackpad points
+                if command {
+                    model.zoomAt(factor: min(2, max(0.5, exp(dy * 0.01))), px: at.x, py: at.y)
+                } else if shift && dx == 0 {
+                    model.panBy(dx: -dy * k, dy: 0)
+                } else {
+                    model.panBy(dx: -dx * k, dy: -dy * k)
+                }
+                return true
+            }
+            return used ? nil : event
+        }
+    }
+
+    func stop() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
     }
 }
 
