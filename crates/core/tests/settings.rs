@@ -345,3 +345,87 @@ fn s09_a45_vv_is_capped_at_64_keeping_the_winner_and_the_largest() {
     want.sort();
     assert_eq!(capped.keys().cloned().collect::<Vec<_>>(), want);
 }
+
+/// S10 §2.4 run: counts go up once per run, promotion at the next start with its notice once, a
+/// reset elsewhere zeroes counts, and Undo of a reset puts the layout and counts back.
+#[test]
+fn s10_a22_panel_run() {
+    let root = tmp("panel-run");
+    let lib = open(&root);
+    let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let layout = |lib: &Library| -> PanelLayout {
+        serde_json::from_value(lib.settings().unwrap()["panel_layout"].clone()).unwrap()
+    };
+    // Three runs that each touch Whites twice: one count per run.
+    for _ in 0..3 {
+        let mut run = PanelRun::default();
+        let (st, _) = run.state(&lib).unwrap();
+        assert_eq!(st.notice, None);
+        run.used(&lib, &ids(&["basic.whites", "basic.whites", "nope"]))
+            .unwrap();
+        run.used(&lib, &ids(&["basic.whites"])).unwrap();
+    }
+    assert_eq!(
+        lib.local_setting("control_usage").unwrap(),
+        Some(json!({"basic.whites": 3}))
+    );
+
+    let mut run = PanelRun::default();
+    let (st, keys) = run.state(&lib).unwrap();
+    assert_eq!(keys, ["panel_layout"]);
+    assert_eq!(
+        st.notice.as_deref(),
+        Some("Added Whites to the panel because you use it often.")
+    );
+    assert!(st.sections[0].front.contains(&"basic.whites".to_string()));
+    assert_eq!(
+        run.state(&lib).unwrap().0.notice,
+        None,
+        "the notice is handed out once"
+    );
+    assert_eq!(layout(&lib).promoted, ids(&["basic.whites"]));
+
+    // Reset, then Undo: the stored layout and this device's counts come back.
+    let (st, _) = run.change(&lib, PanelChange::ResetLayout, "").unwrap();
+    assert_eq!(
+        st.notice.as_deref(),
+        Some("The panel is back to its default layout.")
+    );
+    assert_eq!(layout(&lib).reset_gen, 1);
+    assert_eq!(lib.local_setting("control_usage").unwrap(), Some(json!({})));
+    let (st, _) = run.change(&lib, PanelChange::Undo, "").unwrap();
+    assert!(st.sections[0].front.contains(&"basic.whites".to_string()));
+    assert_eq!(layout(&lib).reset_gen, 0);
+    assert_eq!(
+        lib.local_setting("control_usage").unwrap(),
+        Some(json!({"basic.whites": 3}))
+    );
+
+    // A reset on another device (a higher reset_gen) zeroes the counts at the next start.
+    lib.set_setting(Setting::PanelLayout(PanelLayout {
+        reset_gen: 4,
+        ..PanelLayout::default()
+    }))
+    .unwrap();
+    PanelRun::default().state(&lib).unwrap();
+    assert_eq!(lib.local_setting("control_usage").unwrap(), Some(json!({})));
+    assert_eq!(
+        lib.local_setting("control_usage_gen").unwrap(),
+        Some(json!(4))
+    );
+
+    // Pin goes to the fresh stored copy, so a remote addition survives (S10-A45).
+    let mut run = PanelRun::default();
+    run.state(&lib).unwrap();
+    lib.set_setting(Setting::PanelLayout(PanelLayout {
+        pinned: ids(&["remote.id"]),
+        reset_gen: 4,
+        ..PanelLayout::default()
+    }))
+    .unwrap();
+    let (st, _) = run
+        .change(&lib, PanelChange::Pin, "detail.clarity")
+        .unwrap();
+    assert_eq!(layout(&lib).pinned, ids(&["remote.id", "detail.clarity"]));
+    assert_eq!(st.sections[2].front, ids(&["detail.clarity"]));
+}

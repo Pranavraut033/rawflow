@@ -119,6 +119,11 @@ fn export_types(dir: &Path) -> Result<(), String> {
     export::<AutoDoc>(dir)?;
     export::<EditDoc>(dir)?;
     export::<Panel>(dir)?;
+    export::<PanelState>(dir)?;
+    export::<SectionLayout>(dir)?;
+    export::<PanelChange>(dir)?;
+    export::<PanelChangeReq>(dir)?;
+    export::<PanelUsedReq>(dir)?;
     export::<PanelSection>(dir)?;
     export::<PanelControl>(dir)?;
     export::<ControlKind>(dir)?;

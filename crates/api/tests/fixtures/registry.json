@@ -128,6 +128,18 @@
     "kind": "quick"
   },
   {
+    "name": "edit_panel_state",
+    "kind": "quick"
+  },
+  {
+    "name": "edit_panel_change",
+    "kind": "quick"
+  },
+  {
+    "name": "edit_panel_used",
+    "kind": "quick"
+  },
+  {
     "name": "preview_backend",
     "kind": "quick"
   },
@@ -298,5 +310,9 @@
   {
     "name": "library_trip_merge_apply",
     "kind": "job"
+  },
+  {
+    "name": "library_grid_query",
+    "kind": "quick"
   }
 ]

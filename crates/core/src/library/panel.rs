@@ -1,0 +1,471 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The adaptive edit panel (S10 §2.4): which controls show before "More", pin and unpin, promotion
+//! of often-used controls, and one app run's state. Ids this version does not know are kept.
+#![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+use super::{Library, PanelLayout, Setting};
+use crate::edit::{panel, PanelSection};
+use crate::export::ExportError;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Promotion: a count of at least this, at most this many controls per run.
+pub const PROMOTE_AT: u64 = 3;
+pub const PROMOTE_MAX: usize = 2;
+
+/// Per-control use counts, one per device (local key `control_usage`).
+pub type UsageCounts = BTreeMap<String, u64>;
+
+/// Every group control (not `strength`) in table order, with its label and default `front`.
+fn table() -> Vec<(String, String, bool)> {
+    panel()
+        .sections
+        .into_iter()
+        .flat_map(|s| s.controls)
+        .map(|c| (c.id, c.label, c.front))
+        .collect()
+}
+
+/// Appends the ids not yet in `list`, once each.
+fn append(list: &[String], ids: &[String]) -> Vec<String> {
+    let mut out = list.to_vec();
+    for id in ids {
+        if !out.contains(id) {
+            out.push(id.clone());
+        }
+    }
+    out
+}
+
+fn without(list: &[String], ids: &[String]) -> Vec<String> {
+    list.iter().filter(|x| !ids.contains(x)).cloned().collect()
+}
+
+/// Front controls of a section: its default ones in table order minus `hidden`, then its others in
+/// `pinned` order (a re-pinned default goes back to its own slot, S10-A43).
+pub fn front_ids(section: &PanelSection, l: &PanelLayout) -> Vec<String> {
+    let mut out: Vec<String> = section
+        .controls
+        .iter()
+        .filter(|c| c.front && !l.hidden.contains(&c.id))
+        .map(|c| c.id.clone())
+        .collect();
+    for id in &l.pinned {
+        let extra = section.controls.iter().any(|c| &c.id == id && !c.front);
+        if extra && !out.contains(id) {
+            out.push(id.clone());
+        }
+    }
+    out
+}
+
+/// The rest of the section in table order: what "More" opens.
+pub fn more_ids(section: &PanelSection, l: &PanelLayout) -> Vec<String> {
+    let front = front_ids(section, l);
+    section
+        .controls
+        .iter()
+        .map(|c| c.id.clone())
+        .filter(|id| !front.contains(id))
+        .collect()
+}
+
+pub fn pin(l: &PanelLayout, id: &str) -> PanelLayout {
+    let id = [id.to_string()];
+    PanelLayout {
+        pinned: append(&l.pinned, &id),
+        hidden: without(&l.hidden, &id),
+        ..l.clone()
+    }
+}
+
+pub fn unpin(l: &PanelLayout, id: &str) -> PanelLayout {
+    let id = [id.to_string()];
+    PanelLayout {
+        pinned: without(&l.pinned, &id),
+        hidden: append(&l.hidden, &id),
+        ..l.clone()
+    }
+}
+
+/// Every group control is pinned and nothing is hidden.
+pub fn show_everything(l: &PanelLayout) -> PanelLayout {
+    let ids: Vec<String> = table().into_iter().map(|(id, _, _)| id).collect();
+    PanelLayout {
+        pinned: append(&l.pinned, &ids),
+        hidden: vec![],
+        ..l.clone()
+    }
+}
+
+/// The three lists empty and `reset_gen` one higher, so other devices zero their counts.
+pub fn reset_layout(l: &PanelLayout) -> PanelLayout {
+    PanelLayout {
+        pinned: vec![],
+        hidden: vec![],
+        promoted: vec![],
+        reset_gen: l.reset_gen.saturating_add(1),
+    }
+}
+
+pub fn promote(l: &PanelLayout, ids: &[String]) -> PanelLayout {
+    PanelLayout {
+        promoted: append(&l.promoted, ids),
+        pinned: append(&l.pinned, ids),
+        ..l.clone()
+    }
+}
+
+/// Undo of a promotion: the ids go to `hidden`, so they are never promoted again (S10-A26).
+pub fn undo_promotion(l: &PanelLayout, ids: &[String]) -> PanelLayout {
+    PanelLayout {
+        pinned: without(&l.pinned, ids),
+        promoted: without(&l.promoted, ids),
+        hidden: append(&l.hidden, ids),
+        ..l.clone()
+    }
+}
+
+/// The More controls to promote: count >= 3, not hidden, pinned or promoted before; highest count
+/// first, ties in table order, at most two.
+pub fn to_promote(l: &PanelLayout, counts: &UsageCounts) -> Vec<String> {
+    let mut rows: Vec<(u64, usize, String)> = table()
+        .into_iter()
+        .enumerate()
+        .filter_map(|(order, (id, _, front))| {
+            let n = counts.get(&id).copied().unwrap_or(0);
+            let known =
+                l.hidden.contains(&id) || l.pinned.contains(&id) || l.promoted.contains(&id);
+            (!front && n >= PROMOTE_AT && !known).then_some((n, order, id))
+        })
+        .collect();
+    rows.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    rows.into_iter().take(PROMOTE_MAX).map(|r| r.2).collect()
+}
+
+/// "Added Whites and Clarity to the panel because you use them often."
+pub fn promotion_text(ids: &[String]) -> String {
+    let table = table();
+    let names: Vec<&str> = ids
+        .iter()
+        .map(|id| {
+            table
+                .iter()
+                .find(|(t, _, _)| t == id)
+                .map_or(id.as_str(), |(_, label, _)| label.as_str())
+        })
+        .collect();
+    let them = if names.len() == 1 { "it" } else { "them" };
+    format!(
+        "Added {} to the panel because you use {them} often.",
+        names.join(" and ")
+    )
+}
+
+/// One section's layout: front ids, then More ids, both in display order.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct SectionLayout {
+    pub id: String,
+    pub front: Vec<String>,
+    pub more: Vec<String>,
+}
+
+/// What the panel shows. `notice` is handed out once; its Undo is `PanelChange::Undo`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct PanelState {
+    pub sections: Vec<SectionLayout>,
+    pub notice: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum PanelChange {
+    Pin,
+    Unpin,
+    ShowEverything,
+    ResetLayout,
+    /// Undoes the last notice's change.
+    Undo,
+}
+
+#[derive(Debug, Clone)]
+enum Undo {
+    Promotion(Vec<String>),
+    Restore {
+        stored: PanelLayout,
+        shown: PanelLayout,
+        counts: UsageCounts,
+        gen: u32,
+    },
+}
+
+/// One app run (S10 §2.4): the layout read once at the start plus this run's changes, the counts,
+/// and the controls already counted. Hand changes are also applied to a fresh read of the stored
+/// layout, so additions from another device survive (S10-A45).
+#[derive(Debug, Default)]
+pub struct PanelRun {
+    started: bool,
+    layout: PanelLayout,
+    counts: UsageCounts,
+    gen: u32,
+    recorded: BTreeSet<String>,
+    notice: Option<String>,
+    undo: Option<Undo>,
+}
+
+fn stored(lib: &Library) -> Result<PanelLayout, ExportError> {
+    let s = lib.settings()?;
+    Ok(s.get("panel_layout")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default())
+}
+
+/// Applies `change` to a fresh read of the stored layout and writes it. Returns the layout as it
+/// was and the keys that changed.
+fn update_stored(
+    lib: &Library,
+    change: impl Fn(&PanelLayout) -> PanelLayout,
+) -> Result<(PanelLayout, Vec<String>), ExportError> {
+    let before = stored(lib)?;
+    let keys = lib.set_setting(Setting::PanelLayout(change(&before)))?;
+    Ok((before, keys))
+}
+
+fn save_counts(lib: &Library, counts: &UsageCounts, gen: u32) -> Result<(), ExportError> {
+    lib.set_local_setting("control_usage", &json!(counts))?;
+    lib.set_local_setting("control_usage_gen", &json!(gen))?;
+    Ok(())
+}
+
+impl PanelRun {
+    /// The panel, starting the run on the first call: a reset on another device zeroes this
+    /// device's counts, then often-used controls are promoted with a notice. Returns the synced
+    /// keys that changed.
+    pub fn state(&mut self, lib: &Library) -> Result<(PanelState, Vec<String>), ExportError> {
+        let mut keys = vec![];
+        if !self.started {
+            let start = stored(lib)?;
+            let gen = lib.local_setting("control_usage_gen")?;
+            self.gen = gen.as_ref().and_then(Value::as_u64).unwrap_or(0) as u32;
+            self.counts = lib
+                .local_setting("control_usage")?
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
+            if start.reset_gen != self.gen {
+                self.counts.clear();
+                self.gen = start.reset_gen;
+                save_counts(lib, &self.counts, self.gen)?;
+            }
+            let ids = to_promote(&start, &self.counts);
+            self.layout = start;
+            if !ids.is_empty() {
+                self.layout = promote(&self.layout, &ids);
+                keys = update_stored(lib, |l| promote(l, &ids))?.1;
+                self.notice = Some(promotion_text(&ids));
+                self.undo = Some(Undo::Promotion(ids));
+            }
+            self.started = true;
+        }
+        Ok((self.view(), keys))
+    }
+
+    /// The display lists, and the notice once.
+    fn view(&mut self) -> PanelState {
+        PanelState {
+            sections: panel()
+                .sections
+                .iter()
+                .map(|s| SectionLayout {
+                    id: s.id.clone(),
+                    front: front_ids(s, &self.layout),
+                    more: more_ids(s, &self.layout),
+                })
+                .collect(),
+            notice: self.notice.take(),
+        }
+    }
+
+    /// A change from the panel menu, a row's Pin/Unpin, or Undo on a notice. `id` is the control
+    /// for Pin and Unpin.
+    pub fn change(
+        &mut self,
+        lib: &Library,
+        change: PanelChange,
+        id: &str,
+    ) -> Result<(PanelState, Vec<String>), ExportError> {
+        let (_, mut keys) = self.state(lib)?;
+        match change {
+            PanelChange::Pin => keys = self.hand(lib, |l| pin(l, id))?,
+            PanelChange::Unpin => keys = self.hand(lib, |l| unpin(l, id))?,
+            PanelChange::ShowEverything | PanelChange::ResetLayout => {
+                let show = change == PanelChange::ShowEverything;
+                let (shown, counts, gen) = (self.layout.clone(), self.counts.clone(), self.gen);
+                let bulk: fn(&PanelLayout) -> PanelLayout =
+                    if show { show_everything } else { reset_layout };
+                let (stored, k) = update_stored(lib, bulk)?;
+                keys = k;
+                if show {
+                    self.layout = show_everything(&shown);
+                    self.notice = Some("Every control is now in the panel.".into());
+                } else {
+                    // The lists, the generation and this device's counts, in one step.
+                    self.layout = PanelLayout {
+                        reset_gen: stored.reset_gen.saturating_add(1),
+                        ..reset_layout(&shown)
+                    };
+                    self.counts.clear();
+                    self.gen = self.layout.reset_gen;
+                    save_counts(lib, &self.counts, self.gen)?;
+                    self.notice = Some("The panel is back to its default layout.".into());
+                }
+                self.undo = Some(Undo::Restore {
+                    stored,
+                    shown,
+                    counts,
+                    gen,
+                });
+            }
+            PanelChange::Undo => match self.undo.take() {
+                Some(Undo::Promotion(ids)) => keys = self.hand(lib, |l| undo_promotion(l, &ids))?,
+                Some(Undo::Restore {
+                    stored,
+                    shown,
+                    counts,
+                    gen,
+                }) => {
+                    keys = lib.set_setting(Setting::PanelLayout(stored))?;
+                    self.layout = shown;
+                    self.counts = counts;
+                    self.gen = gen;
+                    save_counts(lib, &self.counts, self.gen)?;
+                }
+                None => {}
+            },
+        }
+        Ok((self.view(), keys))
+    }
+
+    /// A hand change: shown at once, and applied to the fresh stored layout.
+    fn hand(
+        &mut self,
+        lib: &Library,
+        change: impl Fn(&PanelLayout) -> PanelLayout,
+    ) -> Result<Vec<String>, ExportError> {
+        self.layout = change(&self.layout);
+        Ok(update_stored(lib, change)?.1)
+    }
+
+    /// Controls changed and committed through the panel: each count goes up once per run
+    /// (S10-A22). Ids outside the table are ignored.
+    pub fn used(&mut self, lib: &Library, ids: &[String]) -> Result<(), ExportError> {
+        self.state(lib)?;
+        let table = table();
+        let mut changed = false;
+        for id in ids {
+            if table.iter().any(|(t, _, _)| t == id) && self.recorded.insert(id.clone()) {
+                *self.counts.entry(id.clone()).or_insert(0) += 1;
+                changed = true;
+            }
+        }
+        if changed {
+            lib.set_local_setting("control_usage", &json!(self.counts))?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+mod tests {
+    use super::*;
+
+    fn section(id: &str) -> PanelSection {
+        panel().sections.into_iter().find(|s| s.id == id).unwrap()
+    }
+    fn s(ids: &[&str]) -> Vec<String> {
+        ids.iter().map(|x| x.to_string()).collect()
+    }
+
+    /// S10-A20, A43, A44: first-run fronts, pins in pinned order, a re-pinned default in its slot,
+    /// unknown ids kept but not shown.
+    #[test]
+    fn s10_a20_front_and_more() {
+        let l = PanelLayout::default();
+        assert_eq!(
+            front_ids(&section("light"), &l),
+            s(&[
+                "auto",
+                "basic.exposure_ev",
+                "basic.contrast",
+                "basic.highlights",
+                "basic.shadows"
+            ])
+        );
+        assert!(front_ids(&section("detail"), &l).is_empty());
+        let l = pin(&pin(&unpin(&l, "basic.contrast"), "zzz"), "basic.blacks");
+        let l = pin(&pin(&l, "basic.whites"), "basic.contrast");
+        assert_eq!(
+            front_ids(&section("light"), &l),
+            s(&[
+                "auto",
+                "basic.exposure_ev",
+                "basic.contrast",
+                "basic.highlights",
+                "basic.shadows",
+                "basic.blacks",
+                "basic.whites"
+            ])
+        );
+        assert!(l.pinned.contains(&"zzz".to_string()));
+        assert_eq!(more_ids(&section("light"), &l), s(&["basic.skew", "curve"]));
+    }
+
+    /// S10-A23..A26: count >= 3, at most two, highest first then table order; undo hides them.
+    #[test]
+    fn s10_a23_promotion() {
+        let l = PanelLayout::default();
+        let counts: UsageCounts = [
+            ("detail.clarity", 5),
+            ("basic.whites", 5),
+            ("basic.blacks", 9),
+            ("basic.exposure_ev", 9),
+            ("effects.fade", 2),
+        ]
+        .into_iter()
+        .map(|(k, n)| (k.to_string(), n))
+        .collect();
+        let ids = to_promote(&l, &counts);
+        assert_eq!(ids, s(&["basic.blacks", "basic.whites"]));
+        assert_eq!(
+            promotion_text(&ids),
+            "Added Blacks and Whites to the panel because you use them often."
+        );
+        assert_eq!(
+            promotion_text(&s(&["basic.blacks"])),
+            "Added Blacks to the panel because you use it often."
+        );
+        let p = promote(&l, &ids);
+        assert_eq!(to_promote(&p, &counts), s(&["detail.clarity"]));
+        let u = undo_promotion(&p, &ids);
+        assert_eq!(u.hidden, ids);
+        assert!(u.pinned.is_empty() && u.promoted.is_empty());
+        assert_eq!(to_promote(&u, &counts), s(&["detail.clarity"]));
+    }
+
+    #[test]
+    fn show_and_reset() {
+        let l = unpin(&PanelLayout::default(), "auto");
+        let all = show_everything(&l);
+        assert!(all.hidden.is_empty());
+        assert_eq!(all.pinned.len(), table().len());
+        assert!(!all.pinned.contains(&"strength".to_string()));
+        let r = reset_layout(&all);
+        assert_eq!((r.pinned.len(), r.reset_gen), (0, 1));
+    }
+}

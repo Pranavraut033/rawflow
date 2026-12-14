@@ -725,7 +725,9 @@ fn export_state_of(
 
 // ---------- the library ----------
 
+mod panel;
 mod settings;
+pub use panel::*;
 pub use settings::{PanelLayout, Setting, Theme};
 
 pub struct Library {

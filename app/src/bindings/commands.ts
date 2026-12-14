@@ -55,6 +55,9 @@ import type { MigrateReq } from "./MigrateReq";
 import type { OpenExternalReq } from "./OpenExternalReq";
 import type { OriginLabelReq } from "./OriginLabelReq";
 import type { Panel } from "./Panel";
+import type { PanelChangeReq } from "./PanelChangeReq";
+import type { PanelState } from "./PanelState";
+import type { PanelUsedReq } from "./PanelUsedReq";
 import type { PasteBatchReq } from "./PasteBatchReq";
 import type { PhotoHashed } from "./PhotoHashed";
 import type { PhotoState } from "./PhotoState";
@@ -254,6 +257,21 @@ export function editOriginLabel(req: OriginLabelReq): Promise<string> {
 /** `edit_panel` (quick) */
 export function editPanel(): Promise<Panel> {
   return invoke<Panel>("edit_panel", { req: null });
+}
+
+/** `edit_panel_state` (quick) */
+export function editPanelState(): Promise<PanelState> {
+  return invoke<PanelState>("edit_panel_state", { req: null });
+}
+
+/** `edit_panel_change` (quick) */
+export function editPanelChange(req: PanelChangeReq): Promise<PanelState> {
+  return invoke<PanelState>("edit_panel_change", { req });
+}
+
+/** `edit_panel_used` (quick) */
+export function editPanelUsed(req: PanelUsedReq): Promise<null> {
+  return invoke<null>("edit_panel_used", { req });
 }
 
 /** `preview_backend` (quick) */
@@ -510,6 +528,9 @@ export interface Commands {
   editBeforeDoc(req: BeforeDocReq): Promise<EditDoc>;
   editOriginLabel(req: OriginLabelReq): Promise<string>;
   editPanel(): Promise<Panel>;
+  editPanelState(): Promise<PanelState>;
+  editPanelChange(req: PanelChangeReq): Promise<PanelState>;
+  editPanelUsed(req: PanelUsedReq): Promise<null>;
   previewBackend(): Promise<Backend>;
   previewOpen(req: PreviewOpenReq): Promise<SessionId>;
   previewClose(req: PreviewCloseReq): Promise<null>;
@@ -589,6 +610,9 @@ export const commands: Commands = {
   editBeforeDoc,
   editOriginLabel,
   editPanel,
+  editPanelState,
+  editPanelChange,
+  editPanelUsed,
   previewBackend,
   previewOpen,
   previewClose,

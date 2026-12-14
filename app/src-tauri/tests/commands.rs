@@ -406,6 +406,10 @@ const BUILT: &[&str] = &[
     "library_trip_rename",
     "library_trip_merge_plan",
     "library_trip_merge_apply",
+    "library_grid_query",
+    "edit_panel_state",
+    "edit_panel_change",
+    "edit_panel_used",
 ];
 
 /// Every §3.1 command name the sheet lists for the built phases, read from the sheet itself, must be

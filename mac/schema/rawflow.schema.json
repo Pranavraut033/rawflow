@@ -130,6 +130,31 @@
         "$ref": "#/definitions/Panel"
       }
     },
+    "edit_panel_change": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/PanelChangeReq"
+      },
+      "res": {
+        "$ref": "#/definitions/PanelState"
+      }
+    },
+    "edit_panel_state": {
+      "kind": "quick",
+      "req": null,
+      "res": {
+        "$ref": "#/definitions/PanelState"
+      }
+    },
+    "edit_panel_used": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/PanelUsedReq"
+      },
+      "res": {
+        "type": "null"
+      }
+    },
     "edit_reset_group": {
       "kind": "quick",
       "req": {
@@ -4463,6 +4488,45 @@
       ],
       "type": "object"
     },
+    "PanelChange": {
+      "oneOf": [
+        {
+          "enum": [
+            "pin",
+            "unpin",
+            "show_everything",
+            "reset_layout"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Undoes the last notice's change.",
+          "enum": [
+            "undo"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "PanelChangeReq": {
+      "additionalProperties": false,
+      "properties": {
+        "change": {
+          "$ref": "#/definitions/PanelChange"
+        },
+        "id": {
+          "description": "The control for `pin` and `unpin`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "change"
+      ],
+      "type": "object"
+    },
     "PanelControl": {
       "properties": {
         "front": {
@@ -4544,6 +4608,43 @@
         "controls",
         "id",
         "label"
+      ],
+      "type": "object"
+    },
+    "PanelState": {
+      "description": "What the panel shows. `notice` is handed out once; its Undo is `PanelChange::Undo`.",
+      "properties": {
+        "notice": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sections": {
+          "items": {
+            "$ref": "#/definitions/SectionLayout"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "sections"
+      ],
+      "type": "object"
+    },
+    "PanelUsedReq": {
+      "additionalProperties": false,
+      "properties": {
+        "ids": {
+          "description": "Controls changed through the panel in one commit.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "ids"
       ],
       "type": "object"
     },
@@ -5387,6 +5488,32 @@
         "all"
       ],
       "type": "string"
+    },
+    "SectionLayout": {
+      "description": "One section's layout: front ids, then More ids, both in display order.",
+      "properties": {
+        "front": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "more": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "front",
+        "id",
+        "more"
+      ],
+      "type": "object"
     },
     "ServeReady": {
       "description": "The payload of `serve_ready`, always serve's first line (§2.2 item 1, §3.7).",

@@ -18,7 +18,8 @@ use rawflow_core::exif;
 use rawflow_core::export::{self, ExportPlan, ExportSettings};
 use rawflow_core::library::{
     BatchReport, Counts, ExportState, Flag, Folder, FolderId, GridOptions, Hash, HistoryEntry,
-    Item, ItemKey, Library, Meta, Origin, PhotoState, Progress, Query, Setting, ThumbKind,
+    Item, ItemKey, Library, Meta, Origin, PanelChange, PanelRun, PanelState, PhotoState, Progress,
+    Query, Setting, ThumbKind,
 };
 use rawflow_core::preset::{self, InstallOutcome};
 use rawflow_core::presets::PresetEntry;
@@ -50,6 +51,8 @@ pub struct AppState {
     url_opener: OnceLock<UrlOpener>,
     pub engine: Engine,
     pub jobs: JobTable,
+    /// The adaptive panel's app run (S10 §2.4): one per serve process or app window.
+    pub panel: Mutex<PanelRun>,
 }
 
 impl AppState {
@@ -60,6 +63,7 @@ impl AppState {
             url_opener: OnceLock::new(),
             engine,
             jobs: JobTable::default(),
+            panel: Mutex::default(),
         }
     }
 
@@ -87,6 +91,7 @@ impl AppState {
             url_opener: OnceLock::new(),
             engine,
             jobs: JobTable::default(),
+            panel: Mutex::default(),
         }
     }
 
@@ -832,6 +837,68 @@ pub fn edit_panel(
     _req: (),
 ) -> Result<edit::Panel, IpcError> {
     Ok(edit::panel())
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct PanelChangeReq {
+    pub change: PanelChange,
+    /// The control for `pin` and `unpin`.
+    pub id: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct PanelUsedReq {
+    /// Controls changed through the panel in one commit.
+    pub ids: Vec<String>,
+}
+
+fn panel_emit(events: &dyn Emit, keys: Vec<String>) {
+    if !keys.is_empty() {
+        events.emit(Event::SettingsChanged(SettingsChanged { keys }));
+    }
+}
+
+fn panel_run(state: &AppState) -> std::sync::MutexGuard<'_, PanelRun> {
+    state.panel.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// The adaptive panel's front and More lists; the first call starts the run (promotion, notice).
+pub fn edit_panel_state(
+    state: &AppState,
+    events: &dyn Emit,
+    _req: (),
+) -> Result<PanelState, IpcError> {
+    let lib = state.library()?;
+    let (st, keys) = panel_run(state).state(&lib)?;
+    panel_emit(events, keys);
+    Ok(st)
+}
+
+pub fn edit_panel_change(
+    state: &AppState,
+    events: &dyn Emit,
+    req: PanelChangeReq,
+) -> Result<PanelState, IpcError> {
+    let lib = state.library()?;
+    let id = req.id.unwrap_or_default();
+    let (st, keys) = panel_run(state).change(&lib, req.change, &id)?;
+    panel_emit(events, keys);
+    Ok(st)
+}
+
+pub fn edit_panel_used(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: PanelUsedReq,
+) -> Result<(), IpcError> {
+    let lib = state.library()?;
+    Ok(panel_run(state).used(&lib, &req.ids)?)
 }
 
 /// The auto-look of one photo; the UI commits it with `library_commit`, origin `auto`.

@@ -18,7 +18,8 @@ use api::registry::call;
 use rawflow_core::edit::{EditDoc, Panel};
 use rawflow_core::export::ExportPlan;
 use rawflow_core::library::{
-    BatchReport, Counts, ExportState, Folder, FolderId, HistoryEntry, Item, Meta, PhotoState, Query,
+    BatchReport, Counts, ExportState, Folder, FolderId, HistoryEntry, Item, Meta, PanelState,
+    PhotoState, Query,
 };
 use rawflow_core::preset::InstallOutcome;
 use rawflow_core::presets::PresetEntry;

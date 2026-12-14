@@ -18,7 +18,8 @@ use crate::jobs::{Emit, JobId};
 use rawflow_core::edit::{EditDoc, Panel};
 use rawflow_core::export::ExportPlan;
 use rawflow_core::library::{
-    BatchReport, Counts, ExportState, Folder, FolderId, HistoryEntry, Item, Meta, PhotoState, Query,
+    BatchReport, Counts, ExportState, Folder, FolderId, HistoryEntry, Item, Meta, PanelState,
+    PhotoState, Query,
 };
 use rawflow_core::preset::InstallOutcome;
 use rawflow_core::presets::PresetEntry;
@@ -72,6 +73,9 @@ macro_rules! for_each_command {
             edit_before_doc (BeforeDocReq => EditDoc) Quick;
             edit_origin_label (OriginLabelReq => String) Quick;
             edit_panel (() => Panel) Quick;
+            edit_panel_state (() => PanelState) Quick;
+            edit_panel_change (PanelChangeReq => PanelState) Quick;
+            edit_panel_used (PanelUsedReq => ()) Quick;
             preview_backend (() => Backend) Quick;
             preview_open (PreviewOpenReq => SessionId) Quick;
             preview_close (PreviewCloseReq => ()) Quick;
