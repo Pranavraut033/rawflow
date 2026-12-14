@@ -90,3 +90,60 @@ struct LookPresetsView: View {
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
+
+/// The Look tab: Auto with its reason, the presets, Strength, then Save / Share / Import.
+struct LookPanel: View {
+    @Bindable var model: EditModel
+    let tokens: Tokens
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                Button { model.auto() } label: {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "sparkles")
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Auto").bold()
+                            (model.autoReason == nil
+                                ? Text("Pick a look for this photo and say why.") : Text("Chosen for this photo:"))
+                            .font(.system(size: 11)).foregroundStyle(tokens(.muted))
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(10)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .help("Auto (A)")
+                if let reason = model.autoReason {
+                    Text(verbatim: reason).font(.system(size: 11)).foregroundStyle(tokens(.muted))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding([.horizontal, .bottom], 10)
+                }
+            }
+            .overlay(
+                RoundedRectangle(cornerRadius: 10).stroke(
+                    model.autoReason == nil ? tokens(.line) : tokens(.accent), lineWidth: 1))
+            LookPresetsView(model: model, tokens: tokens)
+            if let panel = model.panel {
+                StrengthRow(model: model, control: panel.strength, tokens: tokens)
+            }
+            HStack(spacing: 4) {
+                ForEach(
+                    [
+                        ("square.and.arrow.down", "Save as preset…"), ("square.and.arrow.up", "Share…"),
+                        ("tray.and.arrow.down", "Import…"),
+                    ], id: \.1
+                ) { symbol, label in
+                    Button {} label: { Image(systemName: symbol) }
+                        .buttonStyle(.borderless)
+                        .disabled(true)
+                        .help("Comes with the Presets view.")
+                        .accessibilityLabel(label)
+                }
+            }
+        }
+        .disabled(model.disabled != nil)
+        .padding(PanelView.rowPadding)
+    }
+}

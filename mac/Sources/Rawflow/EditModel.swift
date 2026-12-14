@@ -53,8 +53,19 @@ final class EditModel {
     enum Stored { case ok, newer, unreadable }
     /// A pending photo is being read (hashed) before it can be edited.
     var reading = false
-    /// The Fine-tune fold under the Look section; kept across photos (Tauri `Edit.tsx`).
-    var fineTune = false
+    /// The right column's tab; kept across photos. Fine-tune shows each field's total over the preset.
+    var panelTab: PanelTab = .look {
+        didSet {
+            guard panelTab != oldValue, panelTab == .fineTune else { return }
+            hover(nil)  // a card's preview is not shown over the fine-tune values
+            refreshFine()
+        }
+    }
+    /// The core's fine-tune values by path (`edit_fine_tune`), read when the tab opens and after each commit; a
+    /// drag reads the live document instead (`value`).
+    private(set) var fine: [String: FineField] = [:]
+    private(set) var fineMeta: FineTune?
+    private var fineBusy = false
     /// Why Auto chose this look, when the look is Auto's (`PhotoState.reason`).
     var autoReason: String?
     /// The adaptive panel's front and More lists from the core's run (S10 §2.4).
@@ -146,6 +157,29 @@ final class EditModel {
         offline = state.offline
         autoReason = state.lookSource == "auto" ? state.reason : nil
         requeryPresets()
+        refreshFine()
+    }
+
+    /// Asks the core for the fine-tune values of the document shown. One request at a time; a reply is applied
+    /// only to the document it was asked of, else the document is asked again, except mid-drag (the commit at the
+    /// release asks). Only while the Fine-tune tab is open, and never from a drag tick.
+    private func refreshFine() {
+        guard panelTab == .fineTune, !fineBusy, let client, let asked = hash else { return }
+        fineBusy = true
+        let text = doc
+        Task {
+            var reply: FineTune?
+            do { reply = try await client.editFineTune(FineTuneReq(docJson: text.text())) } catch { failed(error) }
+            fineBusy = false
+            if doc == text, hash == asked {
+                if let reply {
+                    fineMeta = reply
+                    fine = Dictionary(reply.fields.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
+                }
+            } else if !schedule.dragging {
+                refreshFine()
+            }
+        }
     }
 
     // MARK: Start-up and stop (S14 §2.9)
@@ -164,6 +198,8 @@ final class EditModel {
     func detach() -> Item? {
         session = nil
         activate(nil)
+        fine = [:]
+        fineMeta = nil
         return current
     }
 
@@ -242,6 +278,8 @@ final class EditModel {
         uncommitted = false
         session = nil
         activate(nil)
+        fine = [:]  // the last photo's values must not show over this one's document
+        fineMeta = nil
         frame = nil
         histogram = nil
         history = []
@@ -495,7 +533,18 @@ final class EditModel {
 
     // MARK: Editing
 
+    /// The photo's own value of a fine-tune field, read from the live document (a switch is 0/1).
+    private func currentOwn(_ f: FineField) -> Double? {
+        if case .bool(let on)? = DocPath.get(doc, f.path) { return on ? 1 : 0 }
+        return DocPath.get(doc, f.path)?.number
+    }
+
+    /// The knob position: with a fine-tune field the total over the preset, pinned to the track; else the document's
+    /// value.
     func value(_ control: PanelControl) -> Double {
+        if let f = fine[control.id], case .slider(_, let hi, let lo, _) = control.kind {
+            return min(hi, max(lo, f.shown(own: currentOwn(f), lo: lo)))
+        }
         if let v = DocPath.get(doc, control.id)?.number { return v }
         if case .slider(let d, _, _, _) = control.kind { return d ?? 0 }
         return 0
@@ -505,6 +554,38 @@ final class EditModel {
     static func format(_ v: Double, step: Double) -> String {
         step < 1 ? String(format: "%.2f", v) : String(format: "%.0f", v)
     }
+
+    /// What a fine-tune slider shows besides its knob: the true total (it may pass the track), the tick, the
+    /// spoken value and whether the preset holds it. Nil for a control without a field.
+    struct FineRead: Equatable {
+        let text: String
+        let tick: Double?
+        let a11y: String
+        let locked: Bool
+    }
+
+    private var hasPreset: Bool { fineMeta.map { $0.preset != nil && !$0.presetMissing } ?? false }
+
+    func fineRead(_ control: PanelControl) -> FineRead? {
+        guard let f = fine[control.id], case .slider(_, let hi, let lo, let step) = control.kind else { return nil }
+        let own = currentOwn(f)
+        let total = Self.format(f.shown(own: own, lo: lo), step: step)
+        let tick = hasPreset ? f.tick(lo: lo, hi: hi) : nil
+        let signed: String? = own.flatMap { $0 == 0 ? nil : (($0 < 0 ? "-" : "+") + Self.format(abs($0), step: step)) }
+        return FineRead(
+            text: total, tick: tick,
+            a11y: tick == nil ? total : f.a11y(total: total, tick: Self.format(f.base, step: step), own: signed),
+            locked: !f.live)
+    }
+
+    /// A switch's state with a fine-tune field: the total over the preset is on.
+    func switchShown(_ control: PanelControl) -> Bool? {
+        fine[control.id].map { $0.shown(own: currentOwn($0), lo: -.infinity) > 0 }
+    }
+
+    /// The preset holds this switch or slider ("From the preset"): changing own would change nothing.
+    func switchLocked(_ control: PanelControl) -> Bool { fine[control.id]?.live == false }
+    func locked(_ control: PanelControl) -> Bool { fine[control.id]?.live == false }
 
     private func now() -> Double { CACurrentMediaTime() }
 
@@ -518,9 +599,12 @@ final class EditModel {
         if curve != curveDoc { curveDoc = curve }
     }
 
-    private func put(_ control: PanelControl, _ value: JSON?) {
+    private func put(_ control: PanelControl, _ value: JSON?) { put(control, [(path: control.id, value: value)]) }
+
+    /// One change, written to every path it owns (a fine-tune field's own and its seed) as one document change.
+    private func put(_ control: PanelControl, _ writes: [(path: String, value: JSON?)]) {
         touched.insert(control.id)
-        doc = DocPath.set(doc, control.id, value)
+        for w in writes { doc = DocPath.set(doc, w.path, w.value) }
         syncCurve()
         docVersion += 1
         docStamp += 1  // the open explain popover follows every change; ExplainAsk throttles
@@ -543,6 +627,14 @@ final class EditModel {
     /// A slider value from the native control: `dragging: true` while the gesture runs, false 150 ms after the
     /// last change or at release. A change outside a gesture (VoiceOver increment) counts as a nudge.
     func change(_ control: PanelControl, to value: Double) {
+        if let f = fine[control.id], case .slider(_, let hi, let lo, let step) = control.kind {
+            let own = f.own(forPosition: value, lo: lo, hi: hi, step: step)
+            guard own != currentOwn(f) else { return }  // a move inside one step: nothing changed
+            putOwn(control, f, own)
+            schedule.change(at: now())
+            ticker.run(true)
+            return
+        }
         // The slider has no `step:`, so the knob glides; the document keeps stepped values.
         var v = value
         if case .slider(_, let hi, let lo, let step) = control.kind { v = Self.snap(value, lo: lo, hi: hi, step: step) }
@@ -552,10 +644,19 @@ final class EditModel {
         ticker.run(true)
     }
 
+    /// A fine-tune field's own value, with its seed, in one document change.
+    private func putOwn(_ control: PanelControl, _ f: FineField, _ own: Double) {
+        put(control, f.writes(own: own).map { (path: $0.path, value: JSON?.some(.number($0.value))) })
+    }
+
     /// Arrow keys on a focused slider: one panel step, ten with ⇧ (S10 §2.2); commits after 600 ms of quiet.
     func nudge(_ control: PanelControl, steps: Int) {
         guard case .slider(_, let hi, let lo, let step) = control.kind else { return }
-        put(control, .number(Self.snap(value(control) + Double(steps) * step, lo: lo, hi: hi, step: step)))
+        if let f = fine[control.id] {
+            putOwn(control, f, f.nudged(own: currentOwn(f), steps: steps, step: step))
+        } else {
+            put(control, .number(Self.snap(value(control) + Double(steps) * step, lo: lo, hi: hi, step: step)))
+        }
         schedule.nudge(at: now())
         ticker.run(true)
     }
@@ -566,15 +667,17 @@ final class EditModel {
         guard case .slider(_, let hi, let lo, let step) = control.kind,
             let typed = Double(text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: "."))
         else { return }
-        put(control, .number(Self.snap(typed, lo: lo, hi: hi, step: step)))
+        if let f = fine[control.id] {
+            putOwn(control, f, f.own(forPosition: typed, lo: lo, hi: hi, step: step))  // typed text is a total
+        } else {
+            put(control, .number(Self.snap(typed, lo: lo, hi: hi, step: step)))
+        }
         schedule.set(at: now())
         ticker.run(true)
     }
 
-    /// Clamps to the range and snaps to the step from `lo`; rounded to 1e-6 so 0.05 steps stay short in the JSON.
     static func snap(_ v: Double, lo: Double, hi: Double, step: Double) -> Double {
-        let stepped = step > 0 ? lo + ((v - lo) / step).rounded() * step : v
-        return (min(hi, max(lo, stepped)) * 1e6).rounded() / 1e6
+        FineInput.snap(v, lo: lo, hi: hi, step: step)
     }
 
     /// Backspace, double-click or the context menu: every path the control owns (`fields`) is removed; commits at once.
@@ -602,6 +705,7 @@ final class EditModel {
         pumpThumbs()
         schedule.set(at: now())
         ticker.run(true)
+        refreshFine()
     }
 
     private var rotates = RotateQueue()
@@ -1027,6 +1131,7 @@ final class EditModel {
             uncommitted = true
             failed(error)
         }
+        if origin == .edit { refreshFine() }
     }
 
     // MARK: Adaptive panel (S10 §2.4): the rules are the core's; this only sends the change and shows the result.
@@ -1096,6 +1201,7 @@ final class EditModel {
                 epoch.bump()
                 uncommitted = false
                 autoReason = a.reason
+                refreshFine()
                 app.notice = AppModel.Notice(text: a.reason, alert: false)
                 announce(a.reason)
                 invalidate()
@@ -1445,7 +1551,9 @@ final class EditModel {
         case "view.split": toggleSplit()
         case "edit.reset_all": resetAll()
         case "edit.auto": auto()
-        case "go.preset_search": searchFocus = true
+        case "go.preset_search":
+            panelTab = .look
+            searchFocus = true
         case "photo.rotate_left": rotate(-1)
         case "photo.rotate_right": rotate(1)
         case "tool.wb_picker": togglePicking()

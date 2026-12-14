@@ -103,11 +103,20 @@ struct CurveRow: View {
             case .b: h.b
             }
         }
+        // The preset's curve for this channel (nil: the preset has none), drawn dashed under the photo's.
+        let preset = model.fineMeta.flatMap { m in
+            switch ch.channel {
+            case .luma: m.curve.luma
+            case .r: m.curve.r
+            case .g: m.curve.g
+            case .b: m.curve.b
+            }
+        }
         return GeometryReader { geo in
             let size = geo.size
             ZStack {
                 Canvas { ctx, size in
-                    draw(&ctx, size, ch.token, points: points, samples: samples, bins: bins, active: active)
+                    draw(&ctx, size, ch.token, points: points, samples: samples, preset: preset, bins: bins, active: active)
                 }
                 .accessibilityHidden(true)
                 ForEach(points.indices, id: \.self) { i in
@@ -146,7 +155,7 @@ struct CurveRow: View {
 
     private func draw(
         _ ctx: inout GraphicsContext, _ size: CGSize, _ token: Token, points: [[Double]], samples: [Double],
-        bins: [Int]?, active: Int?
+        preset: [Double]?, bins: [Int]?, active: Int?
     ) {
         let k = size.width / Self.side
         let box = Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 8)
@@ -179,6 +188,15 @@ struct CurveRow: View {
         diagonal.addLine(to: CGPoint(x: size.width, y: 0))
         ctx.stroke(
             diagonal, with: .color(tokens(.muted).opacity(0.5)), style: StrokeStyle(lineWidth: 1, dash: [4 * k, 4 * k]))
+        if let preset, preset.count > 1 {
+            var dashed = Path()
+            for (i, y) in preset.enumerated() {
+                let p = CGPoint(
+                    x: size.width * Double(i) / Double(preset.count - 1), y: size.height * (1 - min(1, max(0, y))))
+                if i == 0 { dashed.move(to: p) } else { dashed.addLine(to: p) }
+            }
+            ctx.stroke(dashed, with: .color(tokens(.muted)), style: StrokeStyle(lineWidth: 1.5, dash: [5 * k, 3 * k]))
+        }
         if samples.count > 1 {
             var line = Path()
             for (i, y) in samples.enumerated() {

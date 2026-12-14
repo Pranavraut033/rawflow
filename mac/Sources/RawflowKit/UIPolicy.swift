@@ -58,6 +58,12 @@ public enum FocusStop: CaseIterable, Sendable {
     case helpLine
 }
 
+/// The Edit right column's two tabs (S10 §2.2a).
+public enum PanelTab: String, Sendable {
+    case look
+    case fineTune
+}
+
 /// Posts a live message to assistive technology.
 public protocol Announcer {
     func announce(_ text: String)
