@@ -1085,6 +1085,58 @@ fn s03_geometry_below_one_parity() {
     assert!(within(d), "max {} mean {:.4}", d.0, d.1);
 }
 
+/// S03-A52 (the GPU half): the uncropped frame (alpha 0 off the turned picture) with lens, rotate 90,
+/// straighten 10° and `flip_h`: the GPU against the CPU preview, alpha equal byte for byte.
+#[test]
+fn s03_a52_uncropped_frame_parity() {
+    let Some(gpu) = gpu() else {
+        return common::skip("gpu", "no adapter; S03-A52 uncropped parity");
+    };
+    let cpu = engine(false, false);
+    let mut lin = synth(6000, 4000);
+    lin.knots = Some(vec![1.0, 1.03, 1.1]);
+    let mut r = fit(1, (1600, 1000));
+    r.params = Params {
+        geometry: geo(|g| {
+            g.rotate = 90;
+            g.flip_h = true;
+            g.straighten = 10.0;
+            g.uncropped = true;
+        }),
+        ..params()
+    };
+    let (c, g) = (
+        cpu.open_linear(lin.clone()).unwrap(),
+        gpu.open_linear(lin).unwrap(),
+    );
+    let (fc, fg) = (cpu.render(c, &r).unwrap(), gpu.render(g, &r).unwrap());
+    assert!(
+        matches!(fg.backend, Backend::Gpu { .. }),
+        "{:?}",
+        fg.backend
+    );
+    let alpha = |f: &Frame| {
+        f.rgba
+            .iter()
+            .skip(3)
+            .step_by(4)
+            .copied()
+            .collect::<Vec<u8>>()
+    };
+    let a = alpha(&fc);
+    assert!(
+        a.contains(&0) && a.contains(&255),
+        "both inside and outside pixels"
+    );
+    assert_eq!(a, alpha(&fg), "alpha");
+    let d = diff(&fc, &fg);
+    eprintln!(
+        "PARITY uncropped ({}x{}): gpu vs cpu max {} mean {:.4}",
+        fc.width, fc.height, d.0, d.1
+    );
+    assert!(within(d), "max {} mean {:.4}", d.0, d.1);
+}
+
 /// Auto white balance (measured on the decode, applied in the gain step) on the chart: GPU
 /// against CPU for a preset and for both modes.
 #[test]

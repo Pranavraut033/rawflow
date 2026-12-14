@@ -17,6 +17,16 @@ Edit documents and presets that feed `Params` are in [core-edit-model.md](core-e
 - **Stage 5 (geometry) is one bilinear resample.** `geometry::Mapper` maps each output pixel to a source
   position (lens → EXIF orientation → rotate → flips → straighten → crop). The CPU path and the GPU path
   use the same positions. A geometry that moves no pixel adds no pass.
+- **Uncropped mode (preview only, S02 §3.9, S03 §2.26).** `Geometry.uncropped` (set from `DocRequest.uncropped`,
+  never by export or `frame`, so the goldens are unchanged) renders the whole turned picture on its bounding
+  canvas, crop ignored. The canvas is rounded up so that `BW − iw` and `BH − ih` are even: the kept picture sits at a
+  whole-pixel offset and its source positions are bit-identical to the cropped render's. `Mapper::map_inside`
+  tests the position **before** the lens (the lens map does not keep outside positions outside); NaN is outside.
+  `source_map` writes the `OUTSIDE` sentinel (`-1.0e9`) for such pixels; the CPU zeroes them (RGBA 0) and `fs_geo`
+  returns 0 on `raw.x < -1.0e8`. The GPU readback skips its alpha = 255 loop only when `resample && uncropped`, and
+  `overlay()` skips alpha 0. `geometry::crop_space` gives the kept picture's place (`inscribed`) on the canvas.
+- **`map_key` (preview.rs) is the GPU's stage-5 map cache key and its field list is hand-maintained.** A new
+  geometry input that changes `source_map` must be added to it, or the GPU keeps a stale map.
 - **A neutral op adds no GPU pass** (S02 §2.3). Keep it that way when adding a control.
 - Preview is "latest request wins": a newer render request for a session supersedes an older one.
 - Export never replaces a file it did not write (exit code 4 in the CLI, see `docs/cli.md`).

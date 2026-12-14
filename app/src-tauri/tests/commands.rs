@@ -1462,6 +1462,7 @@ fn s09_a1_preview_render() {
                 clip_highlights: false,
                 clip_shadows: false,
                 dragging: false,
+                uncropped: false,
             },
         )
         .unwrap();

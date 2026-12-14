@@ -1927,6 +1927,7 @@ fn resolve_unclamped(
             crop: g.crop.unwrap_or([0.0, 0.0, 1.0, 1.0]),
             flip_h: g.flip_h.unwrap_or(false),
             flip_v: g.flip_v.unwrap_or(false),
+            uncropped: false,
         },
         nr_luma: a.nr_luma * s + b.nr_luma,
         nr_color: a.nr_color * s + b.nr_color,

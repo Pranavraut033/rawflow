@@ -18,6 +18,8 @@ pub struct Geometry {
     pub crop: [f64; 4],
     pub flip_h: bool,
     pub flip_v: bool,
+    /// Preview only: the whole turned picture on its bounding canvas, crop ignored.
+    pub uncropped: bool,
 }
 
 impl Default for Geometry {
@@ -28,6 +30,7 @@ impl Default for Geometry {
             crop: [0.0, 0.0, 1.0, 1.0],
             flip_h: false,
             flip_v: false,
+            uncropped: false,
         }
     }
 }
@@ -99,6 +102,15 @@ impl Straighten {
         let (ow, oh) = (((w * k) as usize).max(1), ((h * k) as usize).max(1));
         Self { c, s, w, h, ow, oh }
     }
+
+    /// Size of the canvas that holds the whole turned picture (round up).
+    fn bounds(&self) -> (usize, usize) {
+        let (c, s) = (self.c.abs(), self.s.abs());
+        (
+            (self.w * c + self.h * s).ceil() as usize,
+            (self.w * s + self.h * c).ceil() as usize,
+        )
+    }
 }
 
 /// Everything about the chain that depends only on the geometry, the orientation and the buffer size.
@@ -122,9 +134,29 @@ impl Plan {
         let turn_r = rotate_turn(g.rotate);
         let after_o = turned(full, turn_o);
         let after_r = turned(after_o, turn_r);
-        let straighten = (g.straighten.abs() > 0.01)
+        let mut straighten = (g.straighten.abs() > 0.01)
             .then(|| Straighten::new(g.straighten, after_r.0, after_r.1));
         let (iw, ih) = straighten.as_ref().map_or(after_r, |s| (s.ow, s.oh));
+        if g.uncropped {
+            // The bounding canvas, grown so that its offset to the kept picture is whole pixels.
+            let out = straighten.as_mut().map_or(after_r, |s| {
+                let (bw, bh) = s.bounds();
+                let even = |b: usize, i: usize| i + 2 * b.saturating_sub(i).div_ceil(2);
+                (s.ow, s.oh) = (even(bw, iw), even(bh, ih));
+                (s.ow, s.oh)
+            });
+            return Self {
+                turn_o,
+                turn_r,
+                flip_h: g.flip_h,
+                flip_v: g.flip_v,
+                after_o,
+                after_r,
+                straighten,
+                origin: (0, 0),
+                out,
+            };
+        }
         // v1 crop rounding (render.rs 873–880), in f64 on the straightened size.
         let [x, y, w, h] = g.crop;
         let cx = ((x * iw as f64) as usize).min(iw.saturating_sub(1));
@@ -155,8 +187,8 @@ impl Plan {
             && self.out == self.after_r
     }
 
-    /// Output pixel `(x, y)` → position in the decoded buffer.
-    fn source(&self, x: f32, y: f32, lens: Option<&Undistort>) -> (f32, f32) {
+    /// Output pixel `(x, y)` → position in the decoded buffer, before the lens.
+    fn unlensed(&self, x: f32, y: f32) -> (f32, f32) {
         let (mut x, mut y) = (x + self.origin.0 as f32, y + self.origin.1 as f32);
         if let Some(s) = &self.straighten {
             let (dx, dy) = (x - s.ow as f32 / 2.0, y - s.oh as f32 / 2.0);
@@ -179,6 +211,12 @@ impl Plan {
             y,
             (self.after_o.0 as f32, self.after_o.1 as f32),
         );
+        (x, y)
+    }
+
+    /// Output pixel `(x, y)` → position in the decoded buffer.
+    fn source(&self, x: f32, y: f32, lens: Option<&Undistort>) -> (f32, f32) {
+        let (x, y) = self.unlensed(x, y);
         match lens {
             Some(l) => l.map(x, y),
             None => (x, y),
@@ -212,6 +250,7 @@ pub fn output_to_source(
 pub struct Mapper<'a> {
     plan: Plan,
     lens: Option<Undistort<'a>>,
+    full: (usize, usize),
 }
 
 impl<'a> Mapper<'a> {
@@ -224,6 +263,7 @@ impl<'a> Mapper<'a> {
         Self {
             plan: Plan::new(g, orientation, full),
             lens: knots.and_then(|k| Undistort::new(k, full.0 as f32, full.1 as f32)),
+            full,
         }
     }
 
@@ -231,6 +271,49 @@ impl<'a> Mapper<'a> {
     pub fn map(&self, x: f32, y: f32) -> (f32, f32) {
         self.plan.source(x, y, self.lens.as_ref())
     }
+
+    /// As `map`, plus whether the unlensed position lies on the turned picture: −0.5 ≤ ux ≤ W−0.5, same for y
+    /// (W, H = `full`); NaN counts as outside.
+    pub fn map_inside(&self, x: f32, y: f32) -> ((f32, f32), bool) {
+        let (ux, uy) = self.plan.unlensed(x, y);
+        let (w, h) = (self.full.0 as f32, self.full.1 as f32);
+        let inside = (-0.5..=w - 0.5).contains(&ux) && (-0.5..=h - 0.5).contains(&uy);
+        let pos = match self.lens.as_ref() {
+            Some(l) => l.map(ux, uy),
+            None => (ux, uy),
+        };
+        (pos, inside)
+    }
+}
+
+/// g.crop and g.uncropped ignored. (iw, ih) = kept output with crop [0,0,1,1]; (BW, BH) = uncropped output.
+/// inscribed = [(BW−iw)/2/BW, (BH−ih)/2/BH, iw/BW, ih/BH] (the offsets are whole pixels); aspect = iw/ih.
+pub fn crop_space(g: &Geometry, orientation: u16, full: (usize, usize)) -> ([f64; 4], f64) {
+    let kept = Geometry {
+        crop: [0.0, 0.0, 1.0, 1.0],
+        uncropped: false,
+        ..*g
+    };
+    let (iw, ih) = Plan::new(&kept, orientation, full).out;
+    let (bw, bh) = Plan::new(
+        &Geometry {
+            uncropped: true,
+            ..kept
+        },
+        orientation,
+        full,
+    )
+    .out;
+    let (iw, ih, bw, bh) = (
+        iw as f64,
+        ih as f64,
+        (bw as f64).max(1.0),
+        (bh as f64).max(1.0),
+    );
+    (
+        [(bw - iw) / 2.0 / bw, (bh - ih) / 2.0 / bh, iw / bw, ih / bh],
+        iw / ih,
+    )
 }
 
 /// A click `(u, v)` in 0..1 on the displayed image → 0..1 of the decoded buffer `w × h` (S02 §3.5).

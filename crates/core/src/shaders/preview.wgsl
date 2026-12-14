@@ -485,7 +485,12 @@ fn smooth_step(a: f32, b: f32, x: f32) -> f32 {
 // coordinates (`geometry::Mapper`), `geo.xy` = the rectangle's origin.
 @fragment fn fs_geo(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let p = vec2<i32>(pos.xy);
-    let m = textureLoad(t1, p, 0).rg - u.geo.xy;
+    let raw = textureLoad(t1, p, 0).rg;
+    // Off the turned picture (uncropped preview): alpha 0, see `OUTSIDE` in preview.rs.
+    if (raw.x < -1.0e8) {
+        return vec4<f32>(0.0);
+    }
+    let m = raw - u.geo.xy;
     let f0 = floor(m);
     let f = m - f0;
     let lim = vec2<f32>(f32(u.dims.x), f32(u.dims.y));

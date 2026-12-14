@@ -106,6 +106,21 @@ pub struct DocRequest {
     pub clip_highlights: bool,
     pub clip_shadows: bool,
     pub dragging: bool,
+    /// The whole turned picture on its bounding canvas, crop ignored, alpha 0 outside the picture (S03 §2.26).
+    #[serde(default)]
+    pub uncropped: bool,
+}
+
+/// The crop tool's frame of reference (S03 §3.1 `crop_frame`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct CropFrame {
+    /// `[x, y, w, h]` of the kept picture (crop full) as fractions of the uncropped canvas.
+    pub inscribed: [f64; 4],
+    /// w/h of the kept picture in pixels.
+    pub aspect: f64,
+    pub ratios: Vec<edit::CropRatio>,
 }
 
 /// Two explain renders differing by at most this in every colour channel (of 255) show `help.no_change` (S12-A16).
@@ -507,18 +522,27 @@ fn moves_pixels(g: &geometry::Geometry, orientation: u16, knots: Option<&[f32]>)
         || knots.is_some_and(|k| k.len() >= 2)
 }
 
+/// `source_map` entry of a pixel off the turned picture (uncropped mode); the shader tests for it too.
+const OUTSIDE: f32 = -1.0e9;
+
 /// The source position of every pixel of the plan's frame, in level coordinates (S02 §3.13
 /// `output_to_source`); the CPU resample and the GPU's map texture read the same values.
 fn source_map(lin: &Linear, p: &Params, pl: &Plan) -> Vec<[f32; 2]> {
     let mapper = Mapper::new(&p.geometry, lin.orientation, lens_knots(lin, p), pl.level);
+    let uncropped = p.geometry.uncropped;
     let f = pl.frame;
     let mut map = vec![[0f32; 2]; f.w * f.h];
     map.par_chunks_mut(f.w.max(1))
         .enumerate()
         .for_each(|(j, row)| {
             for (i, m) in row.iter_mut().enumerate() {
-                let (x, y) = mapper.map((f.x + i) as f32, (f.y + j) as f32);
-                *m = [x, y];
+                let (px, py) = ((f.x + i) as f32, (f.y + j) as f32);
+                let ((x, y), inside) = if uncropped {
+                    mapper.map_inside(px, py)
+                } else {
+                    (mapper.map(px, py), true)
+                };
+                *m = if inside { [x, y] } else { [OUTSIDE; 2] };
             }
         });
     map
@@ -542,6 +566,7 @@ fn map_key(gen: u64, lin: &Linear, p: &Params, pl: &Plan) -> Vec<u64> {
         u64::from(g.flip_h),
         u64::from(g.flip_v),
         g.straighten.to_bits(),
+        u64::from(g.uncropped),
     ];
     key.extend(g.crop.iter().map(|c| c.to_bits()));
     key
@@ -785,6 +810,10 @@ fn overlay(rgba: &mut [u8], highlights: bool, shadows: bool) {
         return;
     }
     for px in rgba.chunks_exact_mut(4) {
+        // Off the picture (uncropped mode): alpha 0 stays.
+        if px.get(3) == Some(&0) {
+            continue;
+        }
         let rgb = px.iter().take(3);
         if highlights && rgb.clone().any(|&c| c >= 254) {
             px.copy_from_slice(&[255, 0, 0, 255]);
@@ -1312,7 +1341,8 @@ impl Engine {
     pub fn render_doc(&self, session: SessionId, req: &DocRequest) -> Result<Frame, PreviewError> {
         // `before` renders S05's "before" document (S03 §2.18).
         let before = req.before.then(|| crate::edit::before_doc(&req.doc));
-        let (look, params) = resolve_doc(before.as_ref().unwrap_or(&req.doc))?;
+        let (look, mut params) = resolve_doc(before.as_ref().unwrap_or(&req.doc))?;
+        params.geometry.uncropped = req.uncropped;
         self.render(
             session,
             &RenderRequest {
@@ -1469,6 +1499,23 @@ impl Engine {
         let lin = &dec.lin;
         let (su, sv) = geometry::view_to_source(u, v, &p.geometry, lin.orientation, lin.w, lin.h);
         Ok(render::pick_white(lin, &p, su, sv)?)
+    }
+
+    /// The crop frame of `doc` (S03 §3.1): where the kept picture lies on the uncropped canvas, its
+    /// aspect and the ratio menu for that aspect (`geometry::crop_space`, `edit::crop_ratios`).
+    pub fn crop_frame(&self, session: SessionId, doc: &EditDoc) -> Result<CropFrame, PreviewError> {
+        let (_, p) = resolve_doc(doc)?;
+        let sess = self.session(session)?;
+        let _work = lock(&sess.work);
+        let dec = self.decoded(&sess, p.wb_preset)?;
+        let lin = &dec.lin;
+        let (inscribed, aspect) =
+            geometry::crop_space(&p.geometry, lin.orientation, (lin.w, lin.h));
+        Ok(CropFrame {
+            inscribed,
+            aspect,
+            ratios: edit::crop_ratios(aspect),
+        })
     }
 
     /// The camera's embedded JPEG of the session's RAW, upright, as a `Main` frame of that
@@ -1640,7 +1687,15 @@ impl Engine {
         let img = if j.pl.resample {
             let map = source_map(&dec.lin, &j.p, &j.pl);
             let fr = j.pl.frame;
-            rgba8(&resample(&f, g, &map, (fr.w, fr.h)))
+            let mut img = rgba8(&resample(&f, g, &map, (fr.w, fr.h)));
+            if j.p.geometry.uncropped {
+                for (px, m) in img.px.chunks_exact_mut(4).zip(&map) {
+                    if m[0] == OUTSIDE {
+                        px.fill(0);
+                    }
+                }
+            }
+            img
         } else {
             trim(rgba8(&f), j)
         };
@@ -1725,9 +1780,12 @@ impl Engine {
         self.gpu_bytes.store(g.bytes(), Ordering::SeqCst);
         match drawn {
             Ok(mut px) => {
-                // The shader writes alpha 1.0; set it anyway, as the CPU path does.
-                for a in px.iter_mut().skip(3).step_by(4) {
-                    *a = 255;
+                // The shader writes alpha 1.0; set it anyway, as the CPU path does. Not in the
+                // uncropped mode, where alpha 0 marks the pixels off the picture.
+                if !(j.pl.resample && j.p.geometry.uncropped) {
+                    for a in px.iter_mut().skip(3).step_by(4) {
+                        *a = 255;
+                    }
                 }
                 let backend = Backend::Gpu {
                     adapter: g.name().to_string(),

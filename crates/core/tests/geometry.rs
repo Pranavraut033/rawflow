@@ -5,7 +5,7 @@ use image::imageops::{self, FilterType};
 use image::{DynamicImage, Rgb, RgbImage};
 use rawflow_core::geometry::Geometry;
 use rawflow_core::geometry::{
-    apply, output_size, output_to_source, resize, view_to_source, Mapper,
+    apply, crop_space, output_size, output_to_source, resize, view_to_source, Mapper,
 };
 use rawflow_core::lens::max_shift;
 use rawflow_core::render::{quantize8, Frame32};
@@ -443,6 +443,7 @@ fn apply_is_bit_equal_for_1_and_8_threads() {
         crop: [0.1, 0.1, 0.7, 0.8],
         flip_h: true,
         flip_v: false,
+        uncropped: false,
     };
     let knots = [1.0f32, 1.03, 1.08];
     let run = |n| with_threads(n, || apply(smooth_frame(97, 61), &g, 6, Some(&knots)));
@@ -613,4 +614,211 @@ fn max_shift_equals_the_largest_displacement_over_a_grid() {
             "{k:?}: max_shift {ms} vs grid {grid}"
         );
     }
+}
+
+// ---- uncropped canvas (S02-A56, S02-A57) ---------------------------------------------------------
+
+/// The kept size `(iw, ih)` and the bounding canvas `(BW, BH)` by the S02 §3.9 formula, written out.
+fn canvas(
+    g: &Geometry,
+    orientation: u16,
+    full: (usize, usize),
+) -> ((usize, usize), (usize, usize)) {
+    let flipped =
+        |(w, h): (usize, usize), turn: u32| if turn % 180 == 90 { (h, w) } else { (w, h) };
+    let o = match orientation {
+        3 => 180,
+        6 => 90,
+        8 => 270,
+        _ => 0,
+    };
+    let (rw, rh) = flipped(flipped(full, o), g.rotate);
+    let kept = Geometry {
+        crop: [0.0, 0.0, 1.0, 1.0],
+        ..*g
+    };
+    let (iw, ih) = output_size(&kept, orientation, full);
+    if g.straighten.abs() <= 0.01 {
+        return ((iw, ih), (rw, rh));
+    }
+    let (s, c) = (g.straighten as f32).to_radians().sin_cos();
+    let (bw, bh) = (
+        (rw as f32 * c.abs() + rh as f32 * s.abs()).ceil() as usize,
+        (rw as f32 * s.abs() + rh as f32 * c.abs()).ceil() as usize,
+    );
+    let even = |b: usize, i: usize| i + 2 * (b - i).div_ceil(2);
+    ((iw, ih), (even(bw, iw), even(bh, ih)))
+}
+
+#[test]
+fn s02_a56_uncropped_canvas() {
+    for (w, h) in [(60usize, 40usize), (61, 41), (60, 41), (61, 40)] {
+        for (straighten, rotate, flip_h, flip_v, orientation) in [
+            (5.0, 0, false, false, 1u16),
+            (-30.0, 0, false, false, 1),
+            (5.0, 90, true, false, 1),
+            (-30.0, 90, true, false, 6),
+            (0.0, 0, false, false, 1),
+            (0.0, 270, true, false, 8),
+            (5.0, 180, false, true, 1),
+            (-30.0, 180, true, true, 3),
+        ] {
+            let kept = Geometry {
+                straighten,
+                rotate,
+                flip_h,
+                flip_v,
+                ..Geometry::default()
+            };
+            // The crop is ignored in the uncropped mode.
+            let un = Geometry {
+                crop: [0.2, 0.3, 0.5, 0.4],
+                uncropped: true,
+                ..kept
+            };
+            let ((iw, ih), (bw, bh)) = canvas(&kept, orientation, (w, h));
+            let tag = format!(
+                "{w}x{h} {straighten}° rotate {rotate} flip {flip_h} {flip_v} o {orientation}"
+            );
+            assert_eq!(output_size(&un, orientation, (w, h)), (bw, bh), "{tag}");
+            assert!(
+                bw >= iw && bh >= ih && (bw - iw) % 2 == 0 && (bh - ih) % 2 == 0,
+                "{tag}"
+            );
+            let (dx, dy) = ((bw - iw) / 2, (bh - ih) / 2);
+            let (mk, mu) = (
+                Mapper::new(&kept, orientation, None, (w, h)),
+                Mapper::new(&un, orientation, None, (w, h)),
+            );
+            for j in 0..ih {
+                for i in 0..iw {
+                    let a = mk.map(i as f32, j as f32);
+                    let b = mu.map((i + dx) as f32, (j + dy) as f32);
+                    assert_eq!(
+                        (a.0.to_bits(), a.1.to_bits()),
+                        (b.0.to_bits(), b.1.to_bits()),
+                        "{tag}: ({i}, {j})"
+                    );
+                    assert!(
+                        mu.map_inside((i + dx) as f32, (j + dy) as f32).1,
+                        "{tag}: ({i}, {j}) inside"
+                    );
+                }
+            }
+            let fa = apply(
+                frame_of(&index_image(w as u32, h as u32)),
+                &kept,
+                orientation,
+                None,
+            );
+            let fb = apply(
+                frame_of(&index_image(w as u32, h as u32)),
+                &un,
+                orientation,
+                None,
+            );
+            assert_eq!((fa.w, fa.h, fb.w, fb.h), (iw, ih, bw, bh), "{tag}");
+            for j in 0..ih {
+                for i in 0..iw {
+                    assert_eq!(
+                        fa.px[j * iw + i],
+                        fb.px[(j + dy) * bw + i + dx],
+                        "{tag}: ({i}, {j})"
+                    );
+                }
+            }
+        }
+    }
+    // Inside test: the canvas corners lie off a turned picture, its centre on it; NaN is outside.
+    let g = Geometry {
+        straighten: 30.0,
+        uncropped: true,
+        ..Geometry::default()
+    };
+    let (bw, bh) = output_size(&g, 1, (600, 400));
+    let m = Mapper::new(&g, 1, None, (600, 400));
+    for (x, y) in [(0, 0), (bw - 1, 0), (0, bh - 1), (bw - 1, bh - 1)] {
+        assert!(!m.map_inside(x as f32, y as f32).1, "corner ({x}, {y})");
+    }
+    let (pos, inside) = m.map_inside((bw / 2) as f32, (bh / 2) as f32);
+    assert!(inside);
+    assert_eq!(pos, m.map((bw / 2) as f32, (bh / 2) as f32));
+    assert!(!m.map_inside(f32::NAN, 5.0).1);
+    // At 0° the canvas is the turned picture itself and every pixel is inside.
+    let flat = Geometry {
+        uncropped: true,
+        crop: [0.5, 0.5, 0.2, 0.2],
+        ..Geometry::default()
+    };
+    assert_eq!(output_size(&flat, 1, (60, 40)), (60, 40));
+    let m = Mapper::new(&flat, 1, None, (60, 40));
+    assert!(m.map_inside(0.0, 0.0).1 && m.map_inside(59.0, 39.0).1);
+}
+
+#[test]
+fn s02_a57_crop_space() {
+    let full = (6000usize, 4000usize);
+    // 0°: the whole canvas, aspect of the turned picture.
+    let g = Geometry {
+        crop: [0.1, 0.1, 0.5, 0.5],
+        ..Geometry::default()
+    };
+    assert_eq!(crop_space(&g, 1, full), ([0.0, 0.0, 1.0, 1.0], 1.5));
+    assert_eq!(
+        crop_space(&Geometry { rotate: 90, ..g }, 1, full),
+        ([0.0, 0.0, 1.0, 1.0], 4000.0 / 6000.0)
+    );
+    assert_eq!(crop_space(&g, 6, full).1, 4000.0 / 6000.0);
+    // 10°: the formula; the offsets are whole pixels.
+    for rotate in [0, 90] {
+        let g = Geometry {
+            straighten: 10.0,
+            rotate,
+            ..g
+        };
+        let ((iw, ih), (bw, bh)) = canvas(&g, 1, full);
+        let (r, aspect) = crop_space(&g, 1, full);
+        let (fw, fh) = (bw as f64, bh as f64);
+        let want = [
+            (fw - iw as f64) / 2.0 / fw,
+            (fh - ih as f64) / 2.0 / fh,
+            iw as f64 / fw,
+            ih as f64 / fh,
+        ];
+        assert_eq!(r, want, "rotate {rotate}");
+        assert_eq!(aspect, iw as f64 / ih as f64);
+        for (off, n) in [(r[0], fw), (r[1], fh)] {
+            assert!(
+                off > 0.0 && (off * n - (off * n).round()).abs() < 1e-6,
+                "{off} * {n}"
+            );
+        }
+        // Uncropped and crop flags are ignored.
+        let u = Geometry {
+            uncropped: true,
+            crop: [0.3, 0.3, 0.3, 0.3],
+            ..g
+        };
+        assert_eq!(crop_space(&u, 1, full), (r, aspect));
+    }
+    let a0 = crop_space(
+        &Geometry {
+            straighten: 10.0,
+            ..g
+        },
+        1,
+        full,
+    )
+    .1;
+    let a90 = crop_space(
+        &Geometry {
+            straighten: 10.0,
+            rotate: 90,
+            ..g
+        },
+        1,
+        full,
+    )
+    .1;
+    assert!((a0 * a90 - 1.0).abs() < 1e-3, "{a0} {a90}");
 }

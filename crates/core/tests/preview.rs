@@ -821,6 +821,7 @@ fn s03_a42_doc_forms_match_params() {
                 clip_highlights: false,
                 clip_shadows: false,
                 dragging: false,
+                uncropped: false,
             },
         )
         .unwrap();
@@ -1303,6 +1304,7 @@ fn doc_req(id: u64, doc: &EditDoc, zoom: Zoom, viewport: (u32, u32)) -> DocReque
         clip_highlights: false,
         clip_shadows: false,
         dragging: false,
+        uncropped: false,
     }
 }
 
@@ -2023,4 +2025,126 @@ fn s12_a13_explain_pair_auto_is_arg() {
         ExplainView::Fit { w: 480, h: 320 },
     );
     assert!(x.is_ok());
+}
+
+/// The pixel `(x, y)` of a frame.
+fn rgba_at(f: &Frame, x: usize, y: usize) -> [u8; 4] {
+    let i = (y * f.width as usize + x) * 4;
+    [f.rgba[i], f.rgba[i + 1], f.rgba[i + 2], f.rgba[i + 3]]
+}
+
+#[test]
+fn s03_a52_uncropped_frame() {
+    use rawflow_core::geometry::{output_size, Geometry};
+    let e = Engine::new(false);
+    let s = e.open_linear(synth(6000, 4000)).unwrap();
+    let doc = doc_with(&[("geometry.straighten", "10")]);
+    let mut r = doc_req(1, &doc, Zoom::Fit, (800, 600));
+    r.uncropped = true;
+    let f = e.render_doc(s, &r).unwrap();
+    // The frame has the aspect of the bounding canvas.
+    let g = Geometry {
+        straighten: 10.0,
+        uncropped: true,
+        ..Geometry::default()
+    };
+    let (bw, bh) = output_size(&g, 1, (6000, 4000));
+    let (w, h) = (f.width as usize, f.height as usize);
+    assert!(
+        (w as f64 / h as f64 - bw as f64 / bh as f64).abs() < 0.01,
+        "{w}x{h} against {bw}x{bh}"
+    );
+    let corners = [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)];
+    for (x, y) in corners {
+        assert_eq!(rgba_at(&f, x, y), [0; 4], "corner ({x}, {y})");
+    }
+    assert_eq!(rgba_at(&f, w / 2, h / 2)[3], 255);
+    assert!(f.rgba.chunks_exact(4).all(|p| p[3] == 0 || p[3] == 255));
+    // The clipping overlay leaves the transparent pixels alone.
+    r.clip_shadows = true;
+    r.clip_highlights = true;
+    r.request_id = 2;
+    let f = e.render_doc(s, &r).unwrap();
+    for (x, y) in corners {
+        assert_eq!(rgba_at(&f, x, y), [0; 4], "clipping on, corner ({x}, {y})");
+    }
+    // After uncropped renders, histogram and hover equal those of a session that never made one.
+    let fresh = e.open_linear(synth(6000, 4000)).unwrap();
+    assert_eq!(
+        e.histogram_doc(s, &doc).unwrap(),
+        e.histogram_doc(fresh, &doc).unwrap()
+    );
+    let (pid, _) = rawflow_core::presets::load_all()
+        .into_iter()
+        .next()
+        .unwrap();
+    assert_eq!(
+        e.hover_doc(s, 10, &doc, &pid).unwrap().rgba,
+        e.hover_doc(fresh, 10, &doc, &pid).unwrap().rgba
+    );
+    // Lens distortion (the test is before the lens): no panic, the corners stay transparent.
+    let mut lin = synth(1200, 800);
+    lin.knots = Some(vec![1.0, 1.04, 1.12]);
+    let s = e.open_linear(lin).unwrap();
+    r.request_id = 3;
+    let f = e.render_doc(s, &r).unwrap();
+    let (w, h) = (f.width as usize, f.height as usize);
+    for (x, y) in [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)] {
+        assert_eq!(rgba_at(&f, x, y), [0; 4], "lens, corner ({x}, {y})");
+    }
+    assert_eq!(rgba_at(&f, w / 2, h / 2)[3], 255);
+}
+
+/// A crop alone: `uncropped` shows the whole picture, nothing is transparent. The document
+/// never carries the flag into `Params` (export reads the document only, via `resolve`).
+#[test]
+fn s03_a52_uncropped_crop_only_and_resolve_clears_the_flag() {
+    let e = Engine::new(false);
+    let s = e.open_linear(synth(600, 400)).unwrap();
+    let doc = doc_with(&[("geometry.crop", "0.2,0.2,0.5,0.5")]);
+    let mut r = doc_req(1, &doc, Zoom::Fit, (800, 600));
+    let cropped = e.render_doc(s, &r).unwrap();
+    r.uncropped = true;
+    r.request_id = 2;
+    let f = e.render_doc(s, &r).unwrap();
+    assert!(f.rgba.chunks_exact(4).all(|p| p[3] == 255));
+    // The whole picture: the frame of a document without the crop; the cropped frame differs.
+    let whole = e
+        .render_doc(s, &doc_req(3, &doc_with(&[]), Zoom::Fit, (800, 600)))
+        .unwrap();
+    assert_eq!(f.rgba, whole.rgba);
+    assert_ne!(f.rgba, cropped.rgba);
+    let (look, _) = rawflow_core::edit::to_v1(&doc).unwrap();
+    let g = rawflow_core::edit::resolve(&look.preset, &doc).geometry;
+    assert_eq!(g.crop, [0.2, 0.2, 0.5, 0.5]);
+    assert!(!g.uncropped);
+    let doc = doc_with(&[
+        ("geometry.straighten", "10"),
+        ("geometry.crop", "0.1,0.1,0.5,0.5"),
+    ]);
+    let g = rawflow_core::edit::resolve(&look.preset, &doc).geometry;
+    assert!(g.straighten == 10.0 && !g.uncropped);
+}
+
+#[test]
+fn s03_a53_crop_frame() {
+    use rawflow_core::edit::crop_ratios;
+    use rawflow_core::geometry::{crop_space, Geometry};
+    let e = Engine::new(false);
+    let s = e.open_linear(synth(600, 400)).unwrap();
+    let doc = doc_with(&[("geometry.straighten", "10"), ("geometry.rotate", "90")]);
+    let g = Geometry {
+        straighten: 10.0,
+        rotate: 90,
+        ..Geometry::default()
+    };
+    let (inscribed, aspect) = crop_space(&g, 1, (600, 400));
+    let f = e.crop_frame(s, &doc).unwrap();
+    assert_eq!(f.inscribed, inscribed);
+    assert_eq!(f.aspect, aspect);
+    assert_eq!(f.ratios, crop_ratios(aspect));
+    assert_eq!(
+        e.crop_frame(SessionId(u64::MAX), &doc).unwrap_err().code(),
+        "E_PREVIEW_SESSION"
+    );
 }
