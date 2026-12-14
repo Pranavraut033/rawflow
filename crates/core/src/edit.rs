@@ -12,6 +12,10 @@ use serde_json::{json, Map, Value};
 
 pub mod curve;
 pub use curve::{curve_edit, CurveChannel, CurveEdit, CurveOp};
+mod fine;
+pub use fine::{
+    blend_of, fine_tune, fine_tune_ops, Blend, FineField, FineTune, PresetCurve, Seed, PHOTO_ONLY,
+};
 
 /// The document of a photo that has none stored (S01 §2.4).
 pub const IMPLICIT_PRESET: &str = "true-natural@1.0.0";
@@ -794,6 +798,28 @@ pub(crate) fn range(p: &str) -> (f64, f64) {
     }
 }
 
+/// The 0..100 add-fields: a photo's own value may go below zero, to lower a preset's value (owner 2026-12-14);
+/// presets keep `range`, and `resolve_ops` floors the total at 0 (the top stays as v1 summed it, so no render changes).
+const ADD_0_100: [&str; 8] = [
+    "basic.split_tone.shadow_sat",
+    "basic.split_tone.highlight_sat",
+    "detail.sharpen.amount",
+    "detail.nr.luma",
+    "detail.nr.color",
+    "detail.dehaze",
+    "effects.fade",
+    "effects.grain.amount",
+];
+
+/// Allowed range of a photo's own value (`EditDoc::validate`): `range`, with `ADD_0_100` widened to −100..100.
+pub(crate) fn own_range(p: &str) -> (f64, f64) {
+    if ADD_0_100.contains(&p) {
+        (-100.0, 100.0)
+    } else {
+        range(p)
+    }
+}
+
 type Nums = Vec<(String, f64)>;
 
 fn n(o: &mut Nums, k: &str, v: Option<f64>) {
@@ -952,7 +978,7 @@ impl EditDoc {
             return Err(invalid("ops", "two ops of the same kind"));
         }
         for (path, value) in self.nums() {
-            let (lo, hi) = range(&path);
+            let (lo, hi) = own_range(&path);
             if !(lo..=hi).contains(&value) {
                 return Err(EditError::DocRange {
                     path,
@@ -1256,7 +1282,7 @@ fn leaf(key: &str, path: &str, value: &str) -> Result<Value, EditError> {
                 if f.is_finite() {
                     Ok(json!(f))
                 } else {
-                    let (lo, hi) = range(path);
+                    let (lo, hi) = own_range(path);
                     Err(EditError::DocRange {
                         path: path.to_string(),
                         value: f,
@@ -1357,13 +1383,17 @@ pub(crate) fn from_v1(d: &v1::EditDoc) -> Result<EditDoc, EditError> {
 
 const NEUTRAL: &str = r#"{"schema":2,"id":"neutral","name":"Neutral","version":"1.0.0","attribution":{"authors":[{"name":"rawflow"}]}}"#;
 
+/// No adjustments, no LUT: the look of a photo with no preset, and `fine_tune`'s stand-in for a missing one.
+fn neutral_look() -> Result<Look, EditError> {
+    let preset = crate::preset::parse(NEUTRAL).map_err(|e| bad(&e.to_string()))?;
+    Ok(Look { preset, lut: None })
+}
+
 /// The installed preset of a photo's reference. Only the id counts: the version in the reference is
 /// informational (S06 §2.4, S06-A9). Read through `presets::cached`; `presets::invalidate` makes an installed or changed preset show.
 fn look_for(doc: &EditDoc) -> Result<Look, EditError> {
     let Some(r) = &doc.preset else {
-        // No preset: no adjustments, no LUT.
-        let preset = crate::preset::parse(NEUTRAL).map_err(|e| bad(&e.to_string()))?;
-        return Ok(Look { preset, lut: None });
+        return neutral_look();
     };
     let missing = || EditError::PresetMissing { r#ref: r.clone() };
     let (id, _) = r.split_once('@').ok_or_else(missing)?;
@@ -1561,7 +1591,35 @@ pub fn resolve(preset: &crate::preset::Preset, doc: &EditDoc) -> Params {
 /// `resolve` for a preset given as ops: every field is `preset × strength + photo` (v1 arithmetic)
 /// except the ones S01 §3.3 lists (hues, `grain.size`, `sharpen.radius`, `sharpen.masking`, `nr.detail`, `monochrome`,
 /// curves, and the photo-only fields).
+/// The totals of the `ADD_0_100` fields are floored at 0 (a photo's own value may be negative); the top is not
+/// clamped, as in v1.
 pub fn resolve_ops(
+    preset_ops: &[Op],
+    preset_normalize: &crate::preset::Normalize,
+    lut_strength: f32,
+    doc: &EditDoc,
+) -> Params {
+    let mut p = resolve_unclamped(preset_ops, preset_normalize, lut_strength, doc);
+    for v in [
+        &mut p.sharpen_amount,
+        &mut p.nr_luma,
+        &mut p.nr_color,
+        &mut p.dehaze,
+        &mut p.fade,
+        &mut p.grain_amount,
+    ] {
+        *v = v.max(0.0);
+    }
+    for i in [1, 3] {
+        if let Some(v) = p.split.get_mut(i) {
+            *v = v.max(0.0);
+        }
+    }
+    p
+}
+
+/// `resolve_ops` before the `ADD_0_100` floor: the sum `preset × strength + photo`, which Fine-tune's `offset` reads.
+fn resolve_unclamped(
     preset_ops: &[Op],
     preset_normalize: &crate::preset::Normalize,
     lut_strength: f32,
@@ -1677,6 +1735,22 @@ pub fn validate_preset_ops(ops: &[Op]) -> Result<(), EditError> {
                 return Err(invalid("basic.wb_pick", WHY));
             }
             _ => {}
+        }
+    }
+    // `EditDoc::validate` lets a photo's own value of an `ADD_0_100` field go below 0; a preset's stays in `range`.
+    let doc = EditDoc {
+        ops: ops.to_vec(),
+        ..Default::default()
+    };
+    for (path, value) in doc.nums() {
+        let (lo, hi) = range(&path);
+        if ADD_0_100.contains(&path.as_str()) && !(lo..=hi).contains(&value) {
+            return Err(EditError::DocRange {
+                path,
+                value,
+                lo,
+                hi,
+            });
         }
     }
     Ok(())
@@ -2077,7 +2151,8 @@ impl HslTab {
 pub struct ExplainPlan {
     /// The current document with the control at each `push` value (companions set first).
     pub docs: [EditDoc; 2],
-    /// A number or string push value as text ("-1.5", "3", "tungsten"), else "Look 1"/"Look 2".
+    /// A number or string push value as text ("-1.5", "3", "tungsten"), else "Look 1"/"Look 2"; for an `add` or
+    /// `replace` control the field's total in that document (over the preset), as text.
     pub captions: [String; 2],
     pub view: crate::preview::ExplainView,
     /// The control's help line, or the open tab's for `basic.hsl`; "" when the text has none.
@@ -2126,7 +2201,20 @@ fn explain_pushed(
 /// The two documents of control `control` on `doc` (a panel control id or `strength`) with their captions, view and
 /// help text. `E_ARG` when the text file gives `control` no two-value `push` (`auto`, an HSL tab key, an HSL or
 /// split-tone child, an unknown id).
+///
+/// A single-field control (`add` or `replace`, S10 §2.2a) is captioned with that field's total in each document,
+/// the value the render uses over the preset, and its companion is set only when the companion's total is 0.
 pub fn explain_plan(doc: &EditDoc, control: &str, tab: HslTab) -> Result<ExplainPlan, EditError> {
+    explain_plan_with(doc, control, tab, &fine_tune)
+}
+
+/// `explain_plan` with the fine-tune values read through `tune` (the tests give it a preset as ops).
+fn explain_plan_with(
+    doc: &EditDoc,
+    control: &str,
+    tab: HslTab,
+    tune: &dyn Fn(&EditDoc) -> Result<FineTune, EditError>,
+) -> Result<ExplainPlan, EditError> {
     let no = || EditError::Arg {
         name: control.to_string(),
         why: "has no explain".to_string(),
@@ -2139,22 +2227,48 @@ pub fn explain_plan(doc: &EditDoc, control: &str, tab: HslTab) -> Result<Explain
     else {
         return Err(no());
     };
-    // A companion value is set when the stored value is absent or 0, so the two renders differ.
+    // The field's fine-tune values in `d` (`shown` is what the render uses), when it is a fine-tune field.
+    let field = |d: &EditDoc, path: &str| -> Result<Option<FineField>, EditError> {
+        Ok(tune(d)?.fields.into_iter().find(|x| x.path == path))
+    };
+    // A companion value is set when its total is 0 (stored value absent or 0 with no preset), so the two renders
+    // differ; over a preset its own value is `v − offset`, so the total is `v`.
     let mut base = doc.clone();
-    for (field, v) in entry
+    for (path, v) in entry
         .get("with")
         .and_then(Value::as_object)
         .into_iter()
         .flatten()
     {
-        if doc.get_value(field).is_none_or(|h| h.as_f64() == Some(0.0)) {
-            explain_set(&mut base, field, v)?;
+        match field(doc, path)? {
+            Some(f) if f.shown == 0.0 => {
+                let own = v.as_f64().map_or_else(
+                    || v.clone(),
+                    |n| serde_json::json!((n - f.offset).max(f.own_lo).min(f.own_hi)),
+                );
+                explain_set(&mut base, path, &own)?;
+            }
+            Some(_) => {}
+            None if doc.get_value(path).is_none_or(|h| h.as_f64() == Some(0.0)) => {
+                explain_set(&mut base, path, v)?;
+            }
+            None => {}
         }
     }
-    let caption = |v: &Value, i: usize| match v {
-        Value::Number(n) => n.as_f64().map_or_else(|| v.to_string(), |f| f.to_string()),
-        Value::String(s) => s.clone(),
-        _ => format!("Look {}", i + 1),
+    let single = matches!(blend_of(control), Some(Blend::Add | Blend::Replace));
+    let caption = |d: &EditDoc, v: &Value, i: usize| -> Result<String, EditError> {
+        let total = match v {
+            // The totals are f32 values: round them, and `+ 0.0` turns -0 into 0.
+            Value::Number(_) if single => {
+                field(d, control)?.map(|f| (round4(f.shown) + 0.0).to_string())
+            }
+            _ => None,
+        };
+        Ok(total.unwrap_or_else(|| match v {
+            Value::Number(n) => n.as_f64().map_or_else(|| v.to_string(), |f| f.to_string()),
+            Value::String(s) => s.clone(),
+            _ => format!("Look {}", i + 1),
+        }))
     };
     let help_key = if control == "basic.hsl" {
         tab.text_key()
@@ -2162,12 +2276,14 @@ pub fn explain_plan(doc: &EditDoc, control: &str, tab: HslTab) -> Result<Explain
         control
     };
     let msg = |k: &str| crate::text::text(k).unwrap_or_default().to_string();
+    let docs = [
+        explain_pushed(&base, control, v0, tab)?,
+        explain_pushed(&base, control, v1, tab)?,
+    ];
+    let captions = [caption(&docs[0], v0, 0)?, caption(&docs[1], v1, 1)?];
     Ok(ExplainPlan {
-        docs: [
-            explain_pushed(&base, control, v0, tab)?,
-            explain_pushed(&base, control, v1, tab)?,
-        ],
-        captions: [caption(v0, 0), caption(v1, 1)],
+        docs,
+        captions,
         view: if control.starts_with("detail.") || control.starts_with("effects.grain.") {
             EXPLAIN_CROP
         } else {
@@ -2271,6 +2387,43 @@ mod explain_tests {
         assert_eq!(p.captions, ["Look 1", "Look 2"]);
         let p = explain_plan(&d, "basic.wb_preset", HslTab::H).unwrap();
         assert_eq!(p.captions, ["tungsten", "shade"]);
+    }
+
+    /// Over a preset the labels are the totals of the pushed documents, and a companion the preset already sets is
+    /// left alone.
+    #[test]
+    fn s12_a13_explain_labels_are_totals_over_a_preset() {
+        let preset: Vec<Op> = serde_json::from_value(json!([
+            { "basic": { "contrast": 30 } },
+            { "detail": { "sharpen": { "amount": 60 } } }
+        ]))
+        .unwrap();
+        let norm = crate::preset::Normalize::default();
+        let tune = |d: &EditDoc| Ok(fine_tune_ops(&preset, &norm, 0.0, d));
+        let mut d = EditDoc::default();
+        d.set_value("strength", json!(0.5)).unwrap();
+        d.set_value("basic.contrast", json!(10)).unwrap();
+        let p = explain_plan_with(&d, "basic.contrast", HslTab::H, &tune).unwrap();
+        for (doc, v) in p.docs.iter().zip([-60.0, 60.0]) {
+            assert_eq!(num(doc, "basic.contrast"), Some(v));
+        }
+        // 30 × 0.5 + (−60) and 30 × 0.5 + 60
+        assert_eq!(p.captions, ["-45", "75"]);
+        // No own value, only the preset's 30 × 0.5.
+        let mut d = EditDoc::default();
+        d.set_value("strength", json!(0.5)).unwrap();
+        let p = explain_plan_with(&d, "basic.contrast", HslTab::H, &tune).unwrap();
+        assert_eq!(p.captions, ["-45", "75"]);
+        // The preset's sharpen amount 60 × 0.5 is not 0, so the companion is not forced to 80.
+        let p = explain_plan_with(&d, "detail.sharpen.radius", HslTab::H, &tune).unwrap();
+        assert_eq!(num(&p.docs[0], "detail.sharpen.amount"), None);
+        assert_eq!(p.captions, ["0.5", "3"]);
+        // A negative own that cancels the preset's value to 0 does get the companion: own 80 − 30, so the total is 80.
+        d.set_value("detail.sharpen.amount", json!(-30)).unwrap();
+        let p = explain_plan_with(&d, "detail.sharpen.radius", HslTab::H, &tune).unwrap();
+        assert_eq!(num(&p.docs[0], "detail.sharpen.amount"), Some(50.0));
+        let amount = |d: &EditDoc| resolve_ops(&preset, &norm, 0.0, d).sharpen_amount;
+        assert_eq!(amount(&p.docs[0]), 80.0);
     }
 
     #[test]
@@ -2688,5 +2841,64 @@ mod value_tests {
         let err = d.set_value("basic.exposure_ev", json!(9.0)).unwrap_err();
         assert!(matches!(err, EditError::DocRange { .. }), "{err:?}");
         assert_eq!(d, before);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+mod own_range_tests {
+    use super::*;
+
+    fn fade_ops(v: f64) -> Vec<Op> {
+        serde_json::from_value(json!([{ "effects": { "fade": v } }])).unwrap()
+    }
+
+    fn fade_of(preset: &[Op], own: Option<f64>) -> f32 {
+        let mut d = EditDoc::default();
+        if let Some(v) = own {
+            d.set_value("effects.fade", json!(v)).unwrap();
+        }
+        resolve_ops(preset, &crate::preset::Normalize::default(), 0.0, &d).fade
+    }
+
+    /// A photo's own 0..100 add-field may go below zero; the total is floored at 0; presets and the panel keep 0..100.
+    #[test]
+    fn s01_a39_own_value_below_zero_and_the_floor() {
+        assert_eq!(fade_of(&fade_ops(40.0), Some(-30.0)), 10.0);
+        assert_eq!(fade_of(&[], Some(-30.0)), 0.0);
+        assert_eq!(fade_of(&fade_ops(40.0), Some(-100.0)), 0.0);
+        // The top is not clamped: totals above 100 render as v1 summed them (grain, split saturation).
+        assert_eq!(fade_of(&fade_ops(90.0), Some(30.0)), 120.0);
+        let over: Vec<Op> = serde_json::from_value(json!([
+            { "effects": { "grain": { "amount": 80 } } },
+            { "basic": { "split_tone": { "shadow_sat": 90 } } }
+        ]))
+        .unwrap();
+        let mut d = EditDoc::default();
+        d.set_value("effects.grain.amount", json!(50)).unwrap();
+        d.set_value("basic.split_tone.shadow_sat", json!(40))
+            .unwrap();
+        let p = resolve_ops(&over, &crate::preset::Normalize::default(), 0.0, &d);
+        assert_eq!((p.grain_amount, p.split[1]), (130.0, 130.0));
+        let mut d = EditDoc::default();
+        assert!(d.set_value("effects.fade", json!(-100)).is_ok());
+        assert!(matches!(
+            d.set_value("effects.fade", json!(-101)),
+            Err(EditError::DocRange { .. })
+        ));
+        assert!(matches!(
+            validate_preset_ops(&fade_ops(-1.0)),
+            Err(EditError::DocRange { lo, hi, .. }) if (lo, hi) == (0.0, 100.0)
+        ));
+        assert_eq!(validate_preset_ops(&fade_ops(0.0)), Ok(()));
+        let fade = panel()
+            .sections
+            .iter()
+            .flat_map(|s| &s.controls)
+            .find(|c| c.id == "effects.fade")
+            .unwrap()
+            .kind
+            .clone();
+        assert!(matches!(fade, ControlKind::Slider { lo, hi, .. } if (lo, hi) == (0.0, 100.0)));
     }
 }

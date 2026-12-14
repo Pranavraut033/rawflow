@@ -37,8 +37,11 @@ ordered spec for each N-tier item so that the design does not block it.
      once the main lane is idle.
    - `detail.*` and `effects.grain.*` instead render a 1:1 crop of 240×160 at the photo's centre on the CPU with S02
      `develop_region`, because a fitted render skips kernels below 0.3 px (S02 §2 item 6).
-   - A companion value ("with" in the text file) is set when the document's stored value of that field is absent or 0
-     (`detail.sharpen.radius`, `.masking`, `effects.grain.size`), so the two renders differ.
+   - A companion value ("with" in the text file) is set when that field's total over the preset (S10 §2.2a `shown`)
+     is 0 (`detail.sharpen.radius`, `.masking`, `effects.grain.size`), so the two renders differ; its own value is
+     `with − offset`, clamped to its own range, so the total is the "with" value.
+   - Captions: a single-field control (`add` or `replace`, S10 §2.2a) is captioned with that field's total in each
+     document (what the render uses over the preset), not the push value.
    - Core makes both documents and both renders: `edit::explain_plan(doc, control, tab)` (the `edit_explain_plan`
      command) and `engine.explain_pair_doc` (the `preview_explain_pair` command). Front ends only lay the result out.
    - `basic.hsl`: the push applies to the open tab's field for all eight hues; `curve`: to `curve.luma`; `wb_picker`:
@@ -268,7 +271,8 @@ exception §3.3); `size` bytes (u64 > 0); `sha256` 64 lower-case hex; `licence` 
 | S12-A10 | `tip.high_iso_noise` with Detail's "More" closed shows "Detail › More › Noise reduction, luminance" and "Show it"; clicking it opens Detail's "More"; with "More" open there is no "Show it". |
 | S12-A11 | With `learning_mode` false: hovering Exposure puts no control text in the help line, no "?" is drawn, no tip is evaluated; the Auto reason and an `E_PICK_UNUSABLE` message still appear in the help line. |
 | S12-A12 | Help line: right after Auto the reason shows; a hover within 8 s replaces it with the control text; with no hover it leaves after 8 s and a pending tip shows; an `E_PICK_UNUSABLE` error replaces both; "Why this look" still shows the reason afterwards. |
-| S12-A13 | "?" on Exposure renders one explain pair (Fit 480×320 at (0.5, 0.5)) with copies at −1.5 and +1.5; afterwards the photo's `cursor`, history length and `edit_hash` are unchanged and the main view's zoom level is the same. `auto` has no "?". |
+| S12-A13 | "?" on Exposure renders one explain pair (Fit 480×320 at (0.5, 0.5)) with copies at −1.5 and +1.5; over a preset of contrast 30 at strength 0.5, "?" on Contrast is captioned with the totals
+"-45" and "75", and a companion whose total is 0 is set so the rendered total is its "with" value; afterwards the photo's `cursor`, history length and `edit_hash` are unchanged and the main view's zoom level is the same. `auto` has no "?". |
 | S12-A14 | "?" on `detail.sharpen.radius` with amount 0 renders 240×160 1:1 centre crops with `develop_region` at amount 80, radius 0.5 and 3.0; `effects.grain.size` with amount 0 renders at amount 60, size 0.5 and 4.0. |
 | S12-A15 | "?" on `wb_picker` renders with `basic.wb_pick` `[0.8, 1.25]` and `[1.25, 0.8]`; on the HSL Hue, Saturation and Luminance tabs it renders all eight `.h`, `.s`, `.l` at −60 and +60 respectively. |
 | S12-A16 | Two renders whose `quantize8` bytes differ by at most 2/255 in every channel show `help.no_change` and no renders; a 3/255 difference shows both. `basic.wb_preset` on a JPEG and `strength` with no preset show `help.no_change`. |

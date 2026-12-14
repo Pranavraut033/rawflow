@@ -84,6 +84,52 @@ place, one click, and stays open for that group until the app quits.
 grain size and straighten; 1° for hues. An arrow key moves one step; ⇧-arrow moves 10 steps. Reset (double-click,
 Backspace, context menu "Reset") sets the S01 §3.2 default (`optics.distortion` → on).
 
+### 2.2a Fine-tune values (decided, owner 2026-12-14)
+
+The Edit right column has a segmented control "Look | Fine-tune". Look holds Auto, search, shelves, preset cards and
+Strength; picking a card stays on Look. Fine-tune holds the histogram and clipping switches, the §2.2 sections, then
+History. The core command `edit_fine_tune` (core `edit::fine_tune(doc)`; the api row is S09 §3.1's) gives, for the
+document over its preset, each panel field's values, so no front end does preset arithmetic:
+
+- **Per field** (`FineField`): `base` (the preset alone at the document's strength: the tick), `own` (the photo's stored
+  value, absent = none), `shown` (the value the render uses: the slider position and the value text), `unset` (`shown`
+  when `own` is absent), `offset`, `own_lo`/`own_hi`, `live` and `seed`. A switch is 0/1. The front end writes only
+  the photo's own value: `own = snap(position − offset)`, clamped to `own_lo...own_hi` (S01 §3.2, the range
+  `EditDoc::validate` takes); the preset stays live. `shown` of a field is `own.map { offset + own } ?? unset`, except
+  that for the eight 0..100 add-fields (S01 §3.2 note) `shown` is that sum floored at 0, and `offset` is the sum before
+  the floor.
+- **Fixed track, true total in the text.** The slider track stays the panel's range (`edit_panel` `lo..hi`, 0..100 for
+  the eight fields) and `own` stays in its own range. A total past the track (strength above 1, or `base + own` past
+  the end) pins the knob at the end and the tick at the end; the value text shows the true total, unclamped.
+- **Unset.** Writing 0 or removing `own` (Reset) returns a control to its tick: `shown = unset = base`. A live split hue
+  with no own hue has `unset` 0, which is what the render uses.
+- **Negative own on the 0..100 add-fields.** A photo may lower its preset's value: own −30 over a preset fade of 40 at
+  strength 1 shows 10; own −30 with no preset shows 0. The knob stops at 0; a preset itself stays 0..100.
+- **Split hues** are live only while the photo has its own saturation on that side (`live`), and a first own saturation
+  also writes the side's hue (`seed`: the hue the preset shows), so the hue does not jump.
+- **Black and white** set by the preset is shown on and locked ("From the preset"; `live` false): S01 §3.3 is a `max` rule.
+- **Info lines** (read-only, `FineTune`): the preset's LUT as "Colour table, NN%" (`lut`), `target_ev` as "Exposure
+  target" and `auto_wb` as "Auto white balance".
+- **Preset curve.** The preset's curve per channel (`FineTune.curve`, the renderer's own table at strength
+  clamp(s, 0, 1), `None` when the channel is absent) is drawn as a dashed line under the photo's curve.
+- A preset that is not installed is not an error: `preset_missing` is true and the bases are the neutral preset's
+  (S05-A33). Photo-only controls (white balance choice and picker, crop, rotate, flips, straighten, distortion) show the
+  document as before and are not in `fields`.
+
+| Path(s) | Blend | `base` | `shown` | `offset` | `unset` | `live` |
+|---|---|---|---|---|---|---|
+| `basic.exposure_ev`, `basic.contrast`, `highlights`, `shadows`, `whites`, `blacks`, `skew`, `temp`, `tint`, `vibrance`, `saturation`; the 24 `basic.hsl.<hue>.{h,s,l}`; `basic.split_tone.balance`; `detail.clarity`; `effects.vignette` | `add` | P × s | base + own | base | base | true |
+| `basic.split_tone.shadow_sat`, `.highlight_sat`; `detail.sharpen.amount`, `detail.nr.luma`, `.color`, `detail.dehaze`; `effects.fade`, `effects.grain.amount` (the eight) | `add` | max(P × s, 0) | max(P × s + own, 0) | P × s | base | true; the saturations carry `seed` {their hue} while own is absent or 0 and the photo has no own hue on that side |
+| `basic.split_tone.shadow_hue`, `.highlight_hue` | `split_hue` | P, not scaled | own saturation of that side ≠ 0 ? own ?? 0 : P | 0 | live ? 0 : P | own saturation of that side ≠ 0 |
+| `basic.monochrome` | `max` | P × clamp(s, 0, 1) | max(own, base) | 0 | base | base = 0 |
+| `detail.sharpen.radius`, `effects.grain.size` | `replace` | P ?? the render default (1.0) | own ?? base | 0 | base | true |
+| `detail.sharpen.masking`, `detail.nr.detail` | `replace` | P ?? the render default (0; 50) | own ?? base | 0 | base | true |
+
+P is the preset's value (absent = 0) and s the document strength. `strength`, `curve.*` and the photo-only paths are not
+in `fields`; `fields` is in panel order.
+
+The Mac tabs, ticks and locked switches are judged in the real window (S10-A64), not by the core cases.
+
 ### 2.3 Coverage of tier M (blueprint §3.1; an item without a home is `OPEN`)
 | M item | View | Element |
 |---|---|---|
@@ -203,7 +249,7 @@ colours only from `design/themes.json` tokens; minimum window 1100 × 700 (S09).
 #### 2.7.3 Edit
 - **Purpose, regions.** Edit one photo. Top bar (Undo, Redo, Before / After, sync status, Export…); left presets panel (search, groups, `strength`, Save / Share / Import, History); tool strip (Crop, Level, Rotate, Flip, WB picker, 1:1); centre photo on `photo-surround` with the action bar (Auto, Copy edits, Paste edits…, Apply to N selected, Reset); right histogram, clipping switches, EXIF line, "Why this look", edit groups (§2.2), Panel menu (Customise, Show everything, Reset layout, learning mode); filmstrip; help line.
 - **States → next step.** empty, no photo → "Choose a photo in the filmstrip, or press G for the grid." loading → the base thumbnail at once, replaced by the render; spinner on the photo after 200 ms; next step: wait. A `Pending` photo shows the embedded preview (S03) and its sliders enable after its hash. normal → "Auto", then fine-tune. error banner on the photo (§4) → the banner's action, or another photo; rating and flag still work. newer or unreadable document → controls disabled (S05 §2.16); next step "Reset" for unreadable. offline photo → "Offline" badge, edits still work. busy: a batch job shows progress in the top bar with Cancel.
-- **Commands, events.** `preview_backend`, `preview_open`, `preview_close`, `preview_render`, `preview_hover`, `preview_histogram`, `preview_explain`, `preview_pick_white`, `library_state`, `library_commit`, `library_undo`, `library_redo`, `library_reset`, `library_restore`, `library_history`, `library_set_rating`, `library_set_flag`, `edit_reset_group`, `edit_before_doc`, `edit_origin_label`, `library_query`, `library_thumbnail`, `library_ensure_hashed`, `library_metadata`, `preset_list`, `preset_from_edit`, `preset_install`, `preset_update`, `share_*`, `workflow_paste_batch`, `workflow_apply_preset_batch`, `workflow_auto_batch`, `library_undo_batch`, `auto_reason_parts`, `settings_get`, `settings_set`, `local_set` (`control_usage`); `library_changed`, `preview_notice`, `settings_changed`, `sync_status`, `job_*`. Auto and paste on the active photo commit through `library_commit` (S05 items 9 and 13) and show a returned error (e.g. `E_DOC_NEWER`) in the help line; Auto first runs the core auto-look (`OPEN: needs a one-photo Auto command, e.g. workflow_auto`). ⌘Z after it calls `library_undo` on that photo (one commit is one history entry, S05). "Save as preset…", "Share…" and "Import…" open the Presets dialogs over Edit; their errors appear there.
+- **Commands, events.** `preview_backend`, `preview_open`, `preview_close`, `preview_render`, `preview_hover`, `preview_histogram`, `preview_explain`, `preview_pick_white`, `library_state`, `library_commit`, `library_undo`, `library_redo`, `library_reset`, `library_restore`, `library_history`, `library_set_rating`, `library_set_flag`, `edit_reset_group`, `edit_before_doc`, `edit_origin_label`, `edit_fine_tune`, `library_query`, `library_thumbnail`, `library_ensure_hashed`, `library_metadata`, `preset_list`, `preset_from_edit`, `preset_install`, `preset_update`, `share_*`, `workflow_paste_batch`, `workflow_apply_preset_batch`, `workflow_auto_batch`, `library_undo_batch`, `auto_reason_parts`, `settings_get`, `settings_set`, `local_set` (`control_usage`); `library_changed`, `preview_notice`, `settings_changed`, `sync_status`, `job_*`. Auto and paste on the active photo commit through `library_commit` (S05 items 9 and 13) and show a returned error (e.g. `E_DOC_NEWER`) in the help line; Auto first runs the core auto-look (`OPEN: needs a one-photo Auto command, e.g. workflow_auto`). ⌘Z after it calls `library_undo` on that photo (one commit is one history entry, S05). "Save as preset…", "Share…" and "Import…" open the Presets dialogs over Edit; their errors appear there.
 - **Keys, access.** §2.5: E, G, ← →, ⌘Z, ⇧⌘Z, ⌘C, ⌘V, ⇧⌘V, `\`, Y, Z, J, R, A, W, ⌘+, ⌘=, ⌘−, ⌥-arrows, ⌘[, ⌘], ⌥⌘R, ⌘F, 0–5, P, X, U. Every slider is a range input with label, value text and arrow steps (§2.2); double-click or Backspace resets it; "?" per control (S12 text); the help line is a polite live region; crop handles have key equivalents (arrows move, Shift = larger step); photo alt text is file name and states; `prefers-reduced-motion` stops transitions. Focus order: top bar, presets panel, tool strip, photo, action bar, right panel (top to bottom), filmstrip, help line.
 
 #### 2.7.4 Presets
@@ -243,7 +289,7 @@ colours only from `design/themes.json` tokens; minimum window 1100 × 700 (S09).
 ## 3. Data and API contract
 
 Settings used: `theme`, `learning_mode`, `panel_layout`, `control_usage`, `control_usage_gen` (S09 §3.7), plus the keys named
-in §2.7. No new command, type or error code. Each `OPEN` in this sheet is for the orchestrator. Error surfaces follow
+in §2.7. One new command, `edit_fine_tune` (S09 §3.1; core `edit::fine_tune`, §2.2a), and its `FineTune` type; no new error code. Each `OPEN` in this sheet is for the orchestrator. Error surfaces follow
 S09 §3.4; this sheet moves one, with its reason: `E_ARG` from `open_external` shows as a toast, because that call has no
 control to show it by.
 
@@ -358,6 +404,10 @@ Cases are component tests unless the text says "checklist". S11 decides the fina
 | S10-A58 | Crop nudge (core `edit_crop_nudge`): Move keeps the size inside 0..1; Left and Top keep the far edge; no side gets smaller than 0.05; values are rounded to 1e-4; every result validates as `geometry.crop`; an invalid rect is refused with `E_DOC_INVALID`. |
 | S10-A59 | Rotate (core `edit_rotate`): a quarter turn left or right from any stored angle gives (angle ± 90) mod 360, 0 stored as absent, other geometry kept. |
 | S10-A60 | Composite controls in `edit_panel`: each control lists the document paths it owns (`fields`): Reset makes them absent and a use of any of them counts for the control; Auto owns none; white balance shows "As shot", "Daylight", "Cloudy", "Shade", "Tungsten", "Fluorescent", "Flash"; HSL has tabs Hue, Saturation, Luminance with 8 sliders each ("Red hue" … "Magenta luminance", -100..100); split toning has Shadow hue, Shadow saturation, Highlight hue, Highlight saturation, Balance. |
+| S10-A61 | Fine-tune values (core `edit::fine_tune`, §2.2a) equal the render: over every bundled preset, strengths 0, 0.5, 1 and 1.5 and random own values, each field's `shown` is the field of `edit::resolve`, `base` is the same with the strength alone, `unset` is the same with the field's own value removed, and the blend rule of the §2.2a table holds; the preset curve is the renderer's table at clamp(s, 0, 1); `lut` is the LUT strength × s; `target_ev` and `auto_wb` are the resolved `normalize`; a preset that is not installed is not an error (`preset_missing`, neutral bases). The explain labels of a single `add` or `replace` control are the totals of the two pushed documents (S12-A13). |
+| S10-A62 | Every `edit_panel` field is exactly one of: a fine-tune field with the blend of the §2.2a table, a `curve.*` path, or photo-only; `strength` is not a field; `fields` is in panel order. |
+| S10-A63 | Drag, clamp, seed and fallbacks: writing `own = clamp(snap(target − offset))` shows the target within half a step; another strength keeps `own` and moves `shown` by the change of `base`; removing `own` shows `base`; own −40 over a 0..100 add-field with base 40 shows 0 and −101 is refused with `E_DOC_RANGE`; base 150 on a ±100 field shows totals past the track; a split hue is live only with an own saturation and the saturation carries the hue as `seed` unless the photo has its own hue; a preset black and white is not live; replace fields fall back to 1.0, 0, 50 and 1.0 and are never scaled; `preset::from_edit` with all groups, resolved at strength 1, equals `shown` for every in-range `add` and `replace` field (a saved preset value is clamped to the track, so a total past it is not kept) except own `temp` and `tint` (the WB group is never saved). |
+| S10-A64 | Manual, in the real `Rawflow.app`: the Look and Fine-tune tabs; picking a card stays on Look; the ticks move when Strength changes; Reset returns a control to its tick; a split hue is disabled while its own saturation is 0, with "From the preset"; black and white is locked on under a black and white preset; the ghost curve is drawn; undo and Auto both update the totals. |
 
 ## 6. Non-goals
 

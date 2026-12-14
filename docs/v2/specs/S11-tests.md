@@ -51,6 +51,7 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | Ids | Suite | Phase | Note |
 |---|---|---|---|
 | S01-A1–A7, S01-A9–A21, S01-A28, S01-A30–A33, S01-A35 | `edit_model.rs` | 2 | A6, A28 property |
+| S01-A39 | `edit.rs` unit tests | 2 | own range and the floor |
 | S01-A38 | `crates/cli/tests/cli.rs` | 2 | CLI JSON |
 | S01-A8, S01-A22–A25, S01-A27, S01-A34, S01-A37 | `migrate.rs` | 2 | A8, A22 exact v1 hashes |
 | S01-A26, S01-A29, S01-A36 | `fp_migrate.rs` | 2 | kill/resume |
@@ -109,7 +110,8 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S10-A6–A7, S10-A9, S10-A33, S10-A49–A50, S10-A52 | `app/src/**/*.test.tsx` | 4 | Library, selection, pending photos |
 | S10-A13–A14 | `app/src/**/*.test.tsx` | 5 | Presets view |
 | S10-A17–A18, S10-A53–A55 | `app/src/**/*.test.tsx` | 6 | Sync view |
-| S10-A57–A60 | `crates/core/src/edit.rs`, `crates/core/src/edit/curve.rs`, `crates/core/tests/edit_model.rs` | 5.5 | Edit composites in core for native parity (curve points, crop nudge, rotate, panel `fields`); the Swift views are judged in the real window |
+| S10-A57–A63 | `crates/core/src/edit.rs`, `crates/core/src/edit/curve.rs`, `crates/core/src/edit/fine.rs`, `crates/core/tests/edit_model.rs` | 5.5 | Edit composites in core for native parity (curve points, crop nudge, rotate, panel `fields`, fine-tune values: A61–A63); the Swift views are judged in the real window |
+| S10-A64 | §5a | 5.5 | manual: Look / Fine-tune tabs, judged by the owner |
 | S10-A40 | §5a | 3 | manual: contrast in the four theme modes |
 | S10-A41 | §5a | 4 | manual: 1,000-photo scroll gate on the owner's Mac; component clause (visible + 40 tiles) in `app/src/**/*.test.tsx` |
 | S12-A1–A19 | `crates/core/tests/*.rs` (A18–A19), `app/src/text/en.test.ts` (A1–A2), `app/src/**/*.test.tsx` (the rest); the core halves of A1 and A13–A16 (explain plan and pair) are in `crates/core/src/edit.rs` `explain_tests`, `crates/core/tests/preview.rs` and `app/src-tauri/tests/commands.rs` | 3 | text file, tips, help line, "?" renders, explained Auto; A17's 1 s fill is also a §5a row |
@@ -296,6 +298,7 @@ The tester is the owner unless stated. Each row is checked off in `docs/v2/REVIE
 | S10-A39 | 3 | Tabs through Edit in the real window from the top bar | Order and 2 px focus ring as in S10-A39 |
 | S10-A40 | 3 | Runs `python3 design/check_contrast.py` in each of the four theme modes and checks the UI | Passes; body text ≥ 4.5:1 (7:1 High contrast); every status is icon + text |
 | S10-A41 | 4 | Scrolls a 1,000-photo folder top to bottom in 5 s on the owner's Mac | No frame longer than the refresh interval; rate and frame times recorded |
+| S10-A64 | 5.5 (N1) | In the real `Rawflow.app`, switches between Look and Fine-tune; picks a card; changes Strength; resets a control; opens a split hue with no own saturation and a black and white preset; looks at the tone curve; undoes and runs Auto | A card pick stays on Look; ticks move with Strength; Reset returns to the tick; the split hue is disabled ("From the preset") and black and white is locked; the preset curve is a dashed line under the photo's; undo and Auto update the totals; the owner judges the look |
 | S12-A17 | 3 | Runs the S12-A17 step in the built app | Both panes fill within 1 s |
 | S14-A21 | 5.5 (N1) | In the real `Rawflow.app`, in every appearance, looks at the photo surround, the floating action bar and the chrome | No glass, material, blur, tint or shadow on or around the photo or the action bar; glass only behind the icon-only tool rail; no text on glass |
 | S14-A22 | 5.5 (N1) | Takes screenshots of the release `Rawflow.app` in each S14 §2.14 state, in the default theme and in high contrast | The owner judges the look and approves or names the fix |

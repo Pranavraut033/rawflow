@@ -1724,3 +1724,461 @@ fn s10_a58_crop_nudge_rejects_invalid_rect() {
     assert_eq!(code([0.5, 0., 0.6, 1.]), "E_DOC_INVALID");
     assert_eq!(code([0., 0., 0.01, 1.]), "E_DOC_RANGE");
 }
+
+// ---------- S10-A61..A63: fine-tune values ----------
+
+/// The 0..100 add-fields: a photo's own value may be −100..100; the total is floored at 0.
+const EIGHT: [&str; 8] = [
+    "basic.split_tone.shadow_sat",
+    "basic.split_tone.highlight_sat",
+    "detail.sharpen.amount",
+    "detail.nr.luma",
+    "detail.nr.color",
+    "detail.dehaze",
+    "effects.fade",
+    "effects.grain.amount",
+];
+
+/// Own values of a random document as (path, value text); the eight go below zero too.
+fn random_own(rng: &mut Lcg) -> Vec<(String, String)> {
+    let mut keys = num_keys();
+    keys.push(("detail.dehaze".to_string(), -10000, 10000));
+    keys.push(("detail.nr.detail".to_string(), 0, 10000));
+    let mut out = Vec::new();
+    for (p, lo, hi) in keys {
+        if p == "geometry.straighten" || rng.below(3) != 0 {
+            continue;
+        }
+        let (lo, hi) = if EIGHT.contains(&p.as_str()) {
+            (-10000, 10000)
+        } else {
+            (lo, hi)
+        };
+        out.push((p, rng.hundredths(lo, hi)));
+    }
+    if rng.below(4) == 0 {
+        out.push(("basic.monochrome".to_string(), "true".to_string()));
+    }
+    out
+}
+
+fn doc_with(preset: Option<&str>, strength: f64, own: &[(String, String)]) -> EditDoc {
+    let mut d = EditDoc {
+        preset: preset.map(str::to_string),
+        strength: Some(strength),
+        ..Default::default()
+    };
+    for (p, v) in own {
+        d.set(p, v).unwrap();
+    }
+    d
+}
+
+fn ref_of(p: &rawflow_core::preset::Preset) -> String {
+    format!("{}@{}", p.id, p.version)
+}
+
+/// A resolved `Params` value by path, read by a table of its own (not `edit::param_of`).
+fn pv(p: &look::Params, path: &str) -> f64 {
+    let f = f64::from;
+    if let Some((hue, c)) = path
+        .strip_prefix("basic.hsl.")
+        .and_then(|r| r.split_once('.'))
+    {
+        let i = look::HUES.iter().position(|h| *h == hue).unwrap();
+        return f(p.hsl[i]["hsl".find(c).unwrap()]);
+    }
+    if let Some(k) = path.strip_prefix("basic.split_tone.") {
+        let names = [
+            "shadow_hue",
+            "shadow_sat",
+            "highlight_hue",
+            "highlight_sat",
+            "balance",
+        ];
+        return f(p.split[names.iter().position(|n| *n == k).unwrap()]);
+    }
+    f(match path {
+        "basic.exposure_ev" => p.exposure_ev,
+        "basic.temp" => p.temp,
+        "basic.tint" => p.tint,
+        "basic.contrast" => p.contrast,
+        "basic.skew" => p.skew,
+        "basic.highlights" => p.highlights,
+        "basic.shadows" => p.shadows,
+        "basic.whites" => p.whites,
+        "basic.blacks" => p.blacks,
+        "basic.saturation" => p.saturation,
+        "basic.vibrance" => p.vibrance,
+        "basic.monochrome" => p.mono,
+        "detail.clarity" => p.clarity,
+        "detail.dehaze" => p.dehaze,
+        "detail.sharpen.amount" => p.sharpen_amount,
+        "detail.sharpen.radius" => p.sharpen_radius,
+        "detail.sharpen.masking" => p.sharpen_masking,
+        "detail.nr.luma" => p.nr_luma,
+        "detail.nr.color" => p.nr_color,
+        "detail.nr.detail" => p.nr_detail,
+        "effects.vignette" => p.vignette,
+        "effects.fade" => p.fade,
+        "effects.grain.amount" => p.grain_amount,
+        "effects.grain.size" if p.grain_size > 0.0 => p.grain_size,
+        "effects.grain.size" => 1.0,
+        _ => panic!("no param for {path}"),
+    })
+}
+
+fn close(a: f64, b: f64, what: &str) {
+    assert!((a - b).abs() < 1e-3, "{what}: {a} vs {b}");
+}
+
+/// (lo, hi, step) of every slider of the panel, by path.
+fn tracks() -> std::collections::HashMap<String, (f64, f64, f64)> {
+    fn add(m: &mut std::collections::HashMap<String, (f64, f64, f64)>, c: &edit::PanelControl) {
+        match &c.kind {
+            edit::ControlKind::Slider { lo, hi, step, .. } => {
+                m.insert(c.id.clone(), (*lo, *hi, *step));
+            }
+            edit::ControlKind::Hsl { tabs } => {
+                tabs.iter()
+                    .flat_map(|t| &t.controls)
+                    .for_each(|c| add(m, c));
+            }
+            edit::ControlKind::SplitTone { controls } => controls.iter().for_each(|c| add(m, c)),
+            _ => {}
+        }
+    }
+    let mut m = std::collections::HashMap::new();
+    edit::panel()
+        .sections
+        .iter()
+        .flat_map(|s| &s.controls)
+        .for_each(|c| add(&mut m, c));
+    m
+}
+
+fn num_of(s: &str) -> f64 {
+    if s == "true" {
+        1.0
+    } else {
+        s.parse().unwrap()
+    }
+}
+
+#[test]
+fn s10_a61_fine_tune_is_the_render_value() {
+    let mut rng = Lcg(0x61);
+    // 40 random documents; each is tried over every preset and strength. For the first two own values of a
+    // document, the document without that value gives `unset`.
+    let docs: Vec<_> = (0..40)
+        .map(|_| {
+            let own = random_own(&mut rng);
+            let without: Vec<_> = (0..2.min(own.len()))
+                .map(|i| {
+                    let rest: Vec<_> = own
+                        .iter()
+                        .filter(|(p, _)| *p != own[i].0)
+                        .cloned()
+                        .collect();
+                    (own[i].0.clone(), doc_with(None, 1.0, &rest))
+                })
+                .collect();
+            (doc_with(None, 1.0, &own), own, without)
+        })
+        .collect();
+    let all = presets::cached();
+    assert!(all.len() > 10);
+    for look in all.values() {
+        let p = &look.preset;
+        let id = ref_of(p);
+        for s in [0.0, 0.5, 1.0, 1.5] {
+            let alone = EditDoc {
+                strength: Some(s),
+                ..Default::default()
+            };
+            let base_p = edit::resolve(p, &alone);
+            for (d, own, without) in &docs {
+                let mut d = d.clone();
+                d.preset = Some(id.clone());
+                d.strength = Some(s);
+                let f = edit::fine_tune(&d).unwrap();
+                assert!(!f.preset_missing);
+                assert_eq!(f.preset.as_deref(), Some(id.as_str()));
+                let shown_p = edit::resolve(p, &d);
+                let owns: std::collections::HashMap<&str, f64> =
+                    own.iter().map(|(k, v)| (k.as_str(), num_of(v))).collect();
+                for x in &f.fields {
+                    let what = format!("{} {} s={s} {:?}", p.id, x.path, x.blend);
+                    let o = owns.get(x.path.as_str()).copied();
+                    assert_eq!(x.own, o, "{what}: own");
+                    let (base, shown) = (pv(&base_p, &x.path), pv(&shown_p, &x.path));
+                    close(x.base, base, &what);
+                    close(x.shown, shown, &what);
+                    let on = o.unwrap_or(0.0);
+                    let want = match x.blend {
+                        edit::Blend::Add if EIGHT.contains(&x.path.as_str()) => {
+                            close(x.base, x.offset.max(0.0), &what);
+                            (x.offset + on).max(0.0)
+                        }
+                        edit::Blend::Add => {
+                            close(x.offset, base, &what);
+                            base + on
+                        }
+                        edit::Blend::Replace => o.unwrap_or(base),
+                        edit::Blend::SplitHue => {
+                            let sat = x.path.replace("_hue", "_sat");
+                            if owns.get(sat.as_str()).is_some_and(|v| *v != 0.0) {
+                                on
+                            } else {
+                                base
+                            }
+                        }
+                        edit::Blend::Max => on.max(base),
+                    };
+                    close(x.shown, want, &what);
+                    if o.is_none() {
+                        close(x.shown, x.unset, &what);
+                    }
+                    if s == 1.0 {
+                        if let Some((_, w)) = without.iter().find(|(path, _)| *path == x.path) {
+                            let mut w = w.clone();
+                            w.preset = Some(id.clone());
+                            close(x.unset, pv(&edit::resolve(p, &w), &x.path), &what);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn s10_a62_fine_tune_covers_every_panel_field() {
+    use edit::Blend::{Add, Max, Replace, SplitHue};
+    let mut want: Vec<(String, edit::Blend)> = Vec::new();
+    let mut add = |p: &str, b| want.push((p.to_string(), b));
+    for p in [
+        "basic.exposure_ev",
+        "basic.contrast",
+        "basic.highlights",
+        "basic.shadows",
+        "basic.whites",
+        "basic.blacks",
+        "basic.skew",
+        "basic.temp",
+        "basic.vibrance",
+        "basic.tint",
+        "basic.saturation",
+    ] {
+        add(p, Add);
+    }
+    for hue in look::HUES {
+        for c in ["h", "s", "l"] {
+            add(&format!("basic.hsl.{hue}.{c}"), Add);
+        }
+    }
+    for (p, b) in [
+        ("basic.split_tone.shadow_hue", SplitHue),
+        ("basic.split_tone.shadow_sat", Add),
+        ("basic.split_tone.highlight_hue", SplitHue),
+        ("basic.split_tone.highlight_sat", Add),
+        ("basic.split_tone.balance", Add),
+        ("basic.monochrome", Max),
+        ("detail.sharpen.amount", Add),
+        ("detail.sharpen.radius", Replace),
+        ("detail.sharpen.masking", Replace),
+        ("detail.nr.luma", Add),
+        ("detail.nr.color", Add),
+        ("detail.nr.detail", Replace),
+        ("detail.clarity", Add),
+        ("detail.dehaze", Add),
+        ("effects.vignette", Add),
+        ("effects.grain.amount", Add),
+        ("effects.grain.size", Replace),
+        ("effects.fade", Add),
+    ] {
+        add(p, b);
+    }
+    let panel = edit::panel();
+    let paths: Vec<&String> = panel
+        .sections
+        .iter()
+        .flat_map(|s| &s.controls)
+        .flat_map(|c| &c.fields)
+        .collect();
+    // Each panel field is a fine-tune field with exactly its blend, a curve path, or photo-only; never two of them.
+    let mut in_order = Vec::new();
+    for p in &paths {
+        let blend = edit::blend_of(p);
+        let photo_only = edit::PHOTO_ONLY.contains(&p.as_str());
+        let curve = p.starts_with("curve.");
+        assert_eq!(
+            usize::from(blend.is_some()) + usize::from(photo_only) + usize::from(curve),
+            1,
+            "{p}"
+        );
+        if let Some(b) = blend {
+            assert!(want.contains(&((*p).clone(), b)), "{p}: {b:?}");
+            in_order.push(((*p).clone(), b));
+        }
+    }
+    assert_eq!(in_order.len(), want.len());
+    for p in edit::PHOTO_ONLY {
+        assert!(paths.iter().any(|x| *x == p), "{p}");
+    }
+    assert_eq!(edit::blend_of("strength"), None);
+    let f = edit::fine_tune(&EditDoc::default()).unwrap();
+    assert_eq!(
+        f.fields
+            .iter()
+            .map(|x| (x.path.clone(), x.blend))
+            .collect::<Vec<_>>(),
+        in_order
+    );
+    assert!(f.fields.iter().all(|x| x.path != "strength"));
+}
+
+#[test]
+fn s10_a63_fine_tune_drag_round_trip() {
+    let tracks = tracks();
+    let all = presets::cached();
+    let snap = |v: f64, lo: f64, step: f64| lo + ((v - lo) / step).round() * step;
+    for look in all.values().step_by(10) {
+        let id = ref_of(&look.preset);
+        for s in [0.5, 1.0, 1.5] {
+            let f0 = edit::fine_tune(&doc_with(Some(&id), s, &[])).unwrap();
+            // Removing own gives the tick.
+            for x in &f0.fields {
+                close(x.shown, x.base, &x.path);
+            }
+            // Drag every add field at once to a point of its track (the nearest reachable one).
+            let mut writes = Vec::new();
+            let mut targets = std::collections::HashMap::new();
+            for x in f0.fields.iter().filter(|x| x.blend == edit::Blend::Add) {
+                let (lo, hi, step) = tracks[&x.path];
+                let (olo, ohi) = (x.own_lo, x.own_hi);
+                let want = if EIGHT.contains(&x.path.as_str()) {
+                    (-100.0, 100.0)
+                } else {
+                    (lo, hi)
+                };
+                assert_eq!((olo, ohi), want, "{}: own range", x.path);
+                let t = (lo + (hi - lo) * 0.37).clamp(x.offset + olo, x.offset + ohi);
+                let own = snap(t - x.offset, lo, step).clamp(olo, ohi);
+                writes.push((x.path.clone(), format!("{own:.4}")));
+                targets.insert(x.path.clone(), (t, step));
+            }
+            let d = doc_with(Some(&id), s, &writes);
+            let f1 = edit::fine_tune(&d).unwrap();
+            for x in f1.fields.iter().filter(|x| x.blend == edit::Blend::Add) {
+                let (t, step) = targets[&x.path];
+                assert!(
+                    (x.shown - t).abs() <= step / 2.0 + 1e-3,
+                    "{} s={s}: shown {} target {t}",
+                    x.path,
+                    x.shown
+                );
+            }
+            // Another strength keeps own and moves shown by the change of base.
+            let s2 = if s == 0.5 { 1.0 } else { 0.5 };
+            let mut d2 = d.clone();
+            d2.strength = Some(s2);
+            let f2 = edit::fine_tune(&d2).unwrap();
+            for (a, b) in f1.fields.iter().zip(&f2.fields) {
+                assert_eq!(a.own, b.own, "{}", a.path);
+                if a.blend != edit::Blend::Add {
+                    continue;
+                }
+                if EIGHT.contains(&a.path.as_str()) {
+                    close(b.shown, (b.offset + b.own.unwrap_or(0.0)).max(0.0), &a.path);
+                } else {
+                    close(b.shown - a.shown, b.base - a.base, &a.path);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn s10_a63_fine_tune_own_below_zero_and_base_past_the_track() {
+    let ops = |v: serde_json::Value| -> Vec<edit::Op> { serde_json::from_value(v).unwrap() };
+    let tune = |preset, d: &EditDoc| {
+        edit::fine_tune_ops(
+            &ops(preset),
+            &rawflow_core::preset::Normalize::default(),
+            0.0,
+            d,
+        )
+    };
+    let get = |f: &edit::FineTune, p: &str| f.fields.iter().find(|x| x.path == p).unwrap().clone();
+    // A 0..100 add-field with base 40: a negative own lowers it, down to 0 and no further.
+    let fade = serde_json::json!([{ "effects": { "fade": 40 } }]);
+    let f = get(&tune(fade.clone(), &EditDoc::default()), "effects.fade");
+    assert_eq!((f.base, f.offset, f.shown), (40.0, 40.0, 40.0));
+    for (own, shown) in [("-15", 25.0), ("-40", 0.0), ("-100", 0.0), ("30", 70.0)] {
+        let d = doc_with(None, 1.0, &[("effects.fade".to_string(), own.to_string())]);
+        let f = get(&tune(fade.clone(), &d), "effects.fade");
+        assert_eq!((f.own, f.shown), (Some(num_of(own)), shown), "{own}");
+    }
+    assert_eq!(
+        code(r#"{"v":2,"ops":[{"effects":{"fade":-101}}]}"#),
+        "E_DOC_RANGE"
+    );
+    // Base 150 on a −100..100 field: the total can pass the track; own stays in range.
+    let contrast = serde_json::json!([{ "basic": { "contrast": 100 } }]);
+    for (own, shown) in [(None, 150.0), (Some("100"), 250.0), (Some("-100"), 50.0)] {
+        let own: Vec<_> = own
+            .map(|o| ("basic.contrast".to_string(), o.to_string()))
+            .into_iter()
+            .collect();
+        let d = doc_with(None, 1.5, &own);
+        let f = get(&tune(contrast.clone(), &d), "basic.contrast");
+        assert_eq!((f.base, f.offset, f.shown), (150.0, 150.0, shown));
+    }
+}
+
+#[test]
+fn s10_a63_from_edit_matches_fine_tune() {
+    use edit::Group::{Colour, Detail, Effects, Light, Preset};
+    let tracks = tracks();
+    let mut rng = Lcg(0x63);
+    let owns: Vec<_> = (0..3).map(|_| random_own(&mut rng)).collect();
+    let all = presets::cached();
+    for look in all.values().step_by(10) {
+        let id = ref_of(&look.preset);
+        for own in &owns {
+            let d = doc_with(Some(&id), 0.7, own);
+            let f = edit::fine_tune(&d).unwrap();
+            let saved = rawflow_core::preset::from_edit(
+                Some(&look.preset),
+                &d,
+                "Saved",
+                &[Preset, Light, Colour, Detail, Effects],
+                "t",
+            );
+            let p = edit::resolve(&saved, &EditDoc::default());
+            for x in &f.fields {
+                // Own temp and tint are the WB group (never saved).
+                if ["basic.temp", "basic.tint"].contains(&x.path.as_str()) {
+                    continue;
+                }
+                let total = x.offset + x.own.unwrap_or(0.0);
+                let in_range = match x.blend {
+                    edit::Blend::Add => {
+                        let (lo, hi, _) = tracks[&x.path];
+                        (lo..=hi).contains(&total)
+                    }
+                    edit::Blend::Replace => true,
+                    _ => false,
+                };
+                if in_range {
+                    close(
+                        pv(&p, &x.path),
+                        x.shown,
+                        &format!("{} {}", look.preset.id, x.path),
+                    );
+                }
+            }
+        }
+    }
+}

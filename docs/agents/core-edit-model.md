@@ -39,6 +39,13 @@ S06 (presets) in `docs/v2/specs/`. Preset schema 2 is defined in `docs/v2/specs/
   `app/src/text/en.json` (read by `text.rs`); `Engine::explain_pair_doc` renders them, one frame meaning "no change".
   `text.rs` embeds that file with `include_str!`, so `crates/core` builds only inside the full workspace (it is not
   packaged on its own); en.json stays the one copy the Tauri app, core and, through serve, the Swift app all read.
+- `edit::fine_tune(doc)` (`edit/fine.rs`, S10 §2.2a) gives each panel field's `base` (preset alone), `own`, `shown` (= what
+  `resolve` uses), `unset`, `offset`, `live` and `seed`, plus the blended preset curve, LUT strength, `target_ev` and
+  `auto_wb`. It reads everything from `resolve_ops` (never restate S01 §3.3 there) and never fails on a missing preset
+  (`preset_missing`). `explain_plan` labels single `add` and `replace` controls with its `shown`.
+- A photo's own value of the eight 0..100 add-fields (`ADD_0_100` in `edit.rs`: split sats, sharpen amount, nr luma and
+  colour, dehaze, fade, grain amount) is −100..100 (`own_range`, used by `EditDoc::validate`); presets
+  (`validate_preset_ops`) and the panel track keep `range` (0..100); `resolve_ops` floors those totals at 0 (the top is not clamped, as in v1, so no look changes).
 - `PanelControl.fields` lists the S01 paths a control owns: Reset clears each, and a use of any counts for the control
   (`library::panel::owner`). `basic.hsl` and `basic.split_tone` carry their child sliders in `ControlKind`.
 - `edit.rs` denies `unwrap`, `expect` and indexing at the top of the file. Keep it that way.
@@ -51,6 +58,7 @@ S06 (presets) in `docs/v2/specs/`. Preset schema 2 is defined in `docs/v2/specs/
 | Path | Purpose |
 |---|---|
 | `crates/core/src/edit.rs` | v2 `EditDoc`, `Op`, `Group`, validation, canonical JSON, `resolve`, `to_v1`, `EditError` |
+| `crates/core/src/edit/fine.rs` | `fine_tune`, `fine_tune_ops`, `FineTune`, `FineField`, `Blend`, `blend_of`, `PHOTO_ONLY` |
 | `crates/core/src/look.rs` | v1 editor model and preset JSON v1; `Params` (render input) |
 | `crates/core/src/preset.rs` | Preset schema 2: `parse`, `validate`, `fingerprint`, `slug`, `PresetError` |
 | `crates/core/src/presets.rs` | Preset library on disk and the validator behind `rawflow presets validate` |

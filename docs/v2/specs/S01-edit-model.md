@@ -90,17 +90,17 @@ Numbers are finite. (`S01-A28`)
 | `basic.temp`, `.tint`, `.contrast`, `.skew`, `.highlights`, `.shadows`, `.whites`, `.blacks`, `.saturation`, `.vibrance` | f64 | −100..100 | 0 | 0 | v1 |
 | `basic.hsl.<hue>.h`, `.s`, `.l`; hue ∈ red orange yellow green aqua blue purple magenta | f64 | −100..100 | 0 | 0 | v1 |
 | `basic.split_tone.shadow_hue`, `.highlight_hue` | f64 | 0..360 | 0 | any while the resolved `_sat` (§3.3) is 0 | v1 |
-| `basic.split_tone.shadow_sat`, `.highlight_sat` | f64 | 0..100 | 0 | 0 | v1 |
+| `basic.split_tone.shadow_sat`, `.highlight_sat` | f64 | 0..100; own −100..100 (note below) | 0 | 0 | v1 |
 | `basic.split_tone.balance` | f64 | −100..100 | 0 | 0 | v1 |
 | `basic.monochrome` | bool | — | false | false | v1 |
 | `basic.wb_preset` | `as_shot` \| `daylight` \| `cloudy` \| `shade` \| `tungsten` \| `fluorescent` \| `flash` | — | `as_shot` | `as_shot` | new |
 | `basic.wb_pick` | `[r, b]` gains relative to green, set by the grey-point picker | each 0.25..4 | `[1,1]` | `[1,1]` | new |
 | `curve.luma`, `.r`, `.g`, `.b` | list of `[x, y]`; 2–16 points; x increasing by at least 1/1024 per point; first x = 0, last x = 1 | x, y ∈ 0..1 | `[[0,0],[1,1]]` | `[[0,0],[1,1]]` | new |
 | `detail.clarity`, `effects.vignette` | f64 | −100..100 | 0 | 0 | v1 `basic.clarity`, `.vignette` |
-| `detail.sharpen.amount` | f64 | 0..100 | 0 | 0 | new |
+| `detail.sharpen.amount` | f64 | 0..100; own −100..100 (note below) | 0 | 0 | new |
 | `detail.sharpen.radius`; `.masking` | f64 | 0.5..3.0; 0..100 | absent (S02: renders as 1.0; 0), so an explicit value is always kept | any while the resolved amount (§3.3) is 0 | new |
-| `detail.nr.luma`, `.color`, `effects.fade`, `effects.grain.amount` | f64 | 0..100 | 0 | 0 | nr new; v1 `basic.fade`, `.grain` |
-| `detail.dehaze` | f64 | 0..100 | 0 | 0 | new (2026-12-14) |
+| `detail.nr.luma`, `.color`, `effects.fade`, `effects.grain.amount` | f64 | 0..100; own −100..100 (note below) | 0 | 0 | nr new; v1 `basic.fade`, `.grain` |
+| `detail.dehaze` | f64 | 0..100; own −100..100 (note below) | 0 | 0 | new (2026-12-14) |
 | `detail.nr.detail` | f64 | 0..100 | absent (S02: renders as 50), so an explicit value is always kept | any while both resolved `nr` amounts (§3.3) are 0 | new (2026-12-13, `PIPELINE_VERSION` 5) |
 | `effects.grain.size` | f64 | 0.5..4.0 | absent (S02: renders as 1.0) | any while the resolved amount (§3.3) is 0 | v1 `basic.grain` |
 | `optics.distortion` | bool | — | **true** | false | v1 (always on) |
@@ -113,6 +113,15 @@ UI "Auto" white balance sets `normalize.auto_wb = full`; the grey-point picker w
 Aspect presets only write `crop`. N-tier fields (texture, dehaze, glow, perspective, grading) need a new version.
 *Note (decided 2026-12-14, owner):* this applies from the first release on. Until then v2 stays open, so N-tier
 fields built before the release (dehaze so far) are added to v2; see the version rule (§2 item 7).
+*Note (decided 2026-12-14, owner):* for the eight 0..100 add-fields (`basic.split_tone.shadow_sat`, `.highlight_sat`,
+`detail.sharpen.amount`, `detail.nr.luma`, `.color`, `detail.dehaze`, `effects.fade`, `effects.grain.amount`) a photo's
+own value in an `EditDoc` may be −100..100, so a photo can lower its preset's value; a preset (`validate_preset_ops`)
+and the panel's slider track stay 0..100, and `resolve` floors the total at 0 (§3.3); the top is not clamped, as in
+v1. `sharpen.masking` and `nr.detail` replace the preset's value (§3.3) and stay 0..100. No existing look changes: own
+was never below 0 before, and a total above 100 renders as before. The change only widens what is accepted: a document
+with a negative own value is refused (`E_DOC_RANGE`) by builds before 2026-12-14; none of those was ever released, so no
+synced device runs one and the doc version stays (bump it, so older builds say `E_DOC_NEWER`, if a release ever
+predates this). (`S01-A39`)
 
 ### 3.3 Strength per field (`resolve`)
 
@@ -124,6 +133,9 @@ fields built before the release (dehaze so far) are added to v2; see the version
 | `monochrome` | v1: `max(photo, preset × clamp(strength, 0, 1))` |
 | `curve.*` | preset curve blended to identity per point, `y' = x + clamp(strength, 0, 1) × (y − x)`; the photo's curve is then applied to its output |
 | `geometry`, `optics`, `wb_preset`, `wb_pick`, `normalize.subject_lift` | the photo's; invalid in a preset |
+| the eight 0..100 add-fields (§3.2 note) | the `preset × strength + photo` total is floored at 0 (not clamped at 100, as in v1) |
+
+S10 §2.2a shows these per field in the Fine-tune tab (core `edit::fine_tune`).
 
 ### 3.4 Library database (`<data_dir>/library/library.db`, SQLite, WAL, `synchronous=FULL`)
 
@@ -272,6 +284,7 @@ pinned `migrate_other` entry whose `label` is the shoot name (S05 §3.4 adds "Fr
 | S01-A36 | A second `migrate_v1` with unchanged v1 indexes copies and opens nothing (`library/tmp/` is never written). A file left in `library/tmp/` by a killed run is deleted at the start of the next. An index modified during its copy is not recorded and is migrated by the next run. |
 | S01-A37 | After migration, a photo flagged `reject` in the library whose v1 `cull` is `''` is reported with `reject = true` by `backup::card_files` (which backup and free-card both read); one flagged `''` in the library with v1 `cull = reject` is not. |
 | S01-A38 | `photo rate <hash> 4`, `photo flag <path> reject` (a `src_path` of a migrated photo) and `edit snapshot <shoot>/<id> --label x` print the envelope with the core result and leave the library as the core calls do; `--shoot <s> edit reset <id>` with a bare v1 id resets the same photo as `edit reset <s>/<id>`; `photo show <hash>` prints `state`; `photo rate <hash> 6` and `edit snapshot <hash> --label` with 81 characters give `E_ARG`; `photo show /no/such.ARW` gives `E_ARG`; an unknown hash gives `E_PHOTO_UNKNOWN`; nothing is written on an error. |
+| S01-A39 | For the eight 0..100 add-fields an own value of −100 is accepted and −101 gives `E_DOC_RANGE`; a preset value of −1 gives `E_DOC_RANGE` from `validate_preset_ops`; the resolved total is floored at 0 (fade 40 with own −100 is 0) and not clamped at 100 (fade 90 + own 30 is 120; grain 80 + 50 and split saturation 90 + 40 are 130). |
 
 ## 6. Non-goals
 
