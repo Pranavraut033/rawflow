@@ -109,9 +109,10 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S10-A6–A7, S10-A9, S10-A33, S10-A49–A50, S10-A52 | `app/src/**/*.test.tsx` | 4 | Library, selection, pending photos |
 | S10-A13–A14 | `app/src/**/*.test.tsx` | 5 | Presets view |
 | S10-A17–A18, S10-A53–A55 | `app/src/**/*.test.tsx` | 6 | Sync view |
+| S10-A57–A60 | `crates/core/src/edit.rs`, `crates/core/src/edit/curve.rs`, `crates/core/tests/edit_model.rs` | 5.5 | Edit composites in core for native parity (curve points, crop nudge, rotate, panel `fields`); the Swift views are judged in the real window |
 | S10-A40 | §5a | 3 | manual: contrast in the four theme modes |
 | S10-A41 | §5a | 4 | manual: 1,000-photo scroll gate on the owner's Mac; component clause (visible + 40 tiles) in `app/src/**/*.test.tsx` |
-| S12-A1–A19 | `crates/core/tests/*.rs` (A18–A19), `app/src/text/en.test.ts` (A1–A2), `app/src/**/*.test.tsx` (the rest) | 3 | text file, tips, help line, "?" renders, explained Auto; A17's 1 s fill is also a §5a row |
+| S12-A1–A19 | `crates/core/tests/*.rs` (A18–A19), `app/src/text/en.test.ts` (A1–A2), `app/src/**/*.test.tsx` (the rest); the core halves of A1 and A13–A16 (explain plan and pair) are in `crates/core/src/edit.rs` `explain_tests`, `crates/core/tests/preview.rs` and `app/src-tauri/tests/commands.rs` | 3 | text file, tips, help line, "?" renders, explained Auto; A17's 1 s fill is also a §5a row |
 | S12-A20–A40 | `crates/core/tests/*.rs`, `fp_*.rs` (A23, A28, A35), `crates/cli/tests/*.rs` (A39; CLI clauses of A29 and A37), `app/src/**/*.test.tsx` (A29, A40 dialog) | 7 | Enlarge and models |
 | S13-A1–A6 | `crates/core/src/trips.rs` (A1), `crates/core/tests/trips.rs` (A2–A6; failpoint cases of A4–A5 need `--features failpoints`) | 5 | trips (S13) |
 | S13-A7 | `app/src/**/*.test.tsx` | 5 | trips screen and rail menu |

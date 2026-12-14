@@ -35,6 +35,10 @@ S06 (presets) in `docs/v2/specs/`. Preset schema 2 is defined in `docs/v2/specs/
   reset) for one channel; its reply carries the doc, points, drawn `samples` (the renderer's own table) and `can_add`.
 - `edit::rotate_by(doc, quarter_turns)` turns `geometry.rotate`; `edit::crop_nudge(rect, handle, dx, dy)` moves a crop
   handle and always returns a valid crop. Front ends send input, never do this arithmetic.
+- `edit::explain_plan(doc, control, tab)` makes the two documents, captions and help text of a control's "?" from
+  `app/src/text/en.json` (read by `text.rs`); `Engine::explain_pair_doc` renders them, one frame meaning "no change".
+  `text.rs` embeds that file with `include_str!`, so `crates/core` builds only inside the full workspace (it is not
+  packaged on its own); en.json stays the one copy the Tauri app, core and, through serve, the Swift app all read.
 - `PanelControl.fields` lists the S01 paths a control owns: Reset clears each, and a use of any counts for the control
   (`library::panel::owner`). `basic.hsl` and `basic.split_tone` carry their child sliders in `ControlKind`.
 - `edit.rs` denies `unwrap`, `expect` and indexing at the top of the file. Keep it that way.

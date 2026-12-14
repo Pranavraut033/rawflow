@@ -15,7 +15,7 @@
 use crate::commands::*;
 use crate::error::{guard, IpcError};
 use crate::jobs::{Emit, JobId};
-use rawflow_core::edit::{CurveEdit, EditDoc, Panel};
+use rawflow_core::edit::{CurveEdit, EditDoc, ExplainPlan, Panel};
 use rawflow_core::export::ExportPlan;
 use rawflow_core::library::{
     BatchReport, Counts, ExportState, Folder, FolderId, HistoryEntry, Item, Meta, PanelState,
@@ -81,6 +81,7 @@ macro_rules! for_each_command {
             edit_panel_state (() => PanelState) Quick;
             edit_panel_change (PanelChangeReq => PanelState) Quick;
             edit_panel_used (PanelUsedReq => ()) Quick;
+            edit_explain_plan (ExplainPlanReq => ExplainPlan) Quick;
             preview_backend (() => Backend) Quick;
             preview_open (PreviewOpenReq => SessionId) Quick;
             preview_close (PreviewCloseReq => ()) Quick;
@@ -89,6 +90,7 @@ macro_rules! for_each_command {
             preview_look_thumbs (PreviewLookThumbsReq => Vec<u8>) Raw;
             preview_histogram (PreviewHistogramReq => Histogram) Quick;
             preview_explain (PreviewExplainReq => Vec<u8>) Raw;
+            preview_explain_pair (PreviewExplainPairReq => Vec<u8>) Raw;
             preview_pick_white (PickWhiteReq => [f32; 2]) Quick;
             auto_reason_parts (ReasonPartsReq => Vec<(String, Vec<String>)>) Quick;
             preset_list (() => Vec<PresetEntry>) Quick;

@@ -29,6 +29,7 @@ pub mod scene;
 pub mod share;
 pub mod shoot;
 pub mod subject;
+pub mod text;
 pub mod tiff;
 pub mod trips;
 pub mod workflow;

@@ -7,8 +7,8 @@ use crate::error::{ErrorCode, IpcError};
 use crate::jobs::*;
 use crate::registry::{commands, Kind};
 use rawflow_core::edit::{
-    ChoiceOption, ControlKind, CropHandle, CurveChannel, CurveEdit, CurveOp, EditDoc, Panel,
-    PanelControl, PanelSection,
+    ChoiceOption, ControlKind, CropHandle, CurveChannel, CurveEdit, CurveOp, EditDoc, ExplainPlan,
+    HslTab, Panel, PanelControl, PanelSection,
 };
 use rawflow_core::export::{ExportPlan, ExportReport};
 use rawflow_core::library::*;
@@ -148,6 +148,10 @@ fn export_types(dir: &Path) -> Result<(), String> {
     export::<CurveChannel>(dir)?;
     export::<CurveOp>(dir)?;
     export::<CurveEdit>(dir)?;
+    export::<ExplainPlanReq>(dir)?;
+    export::<ExplainPlan>(dir)?;
+    export::<HslTab>(dir)?;
+    export::<PreviewExplainPairReq>(dir)?;
     export::<PresetEntry>(dir)?;
     export::<PresetFromEditReq>(dir)?;
     export::<PresetInstallReq>(dir)?;

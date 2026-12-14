@@ -14,7 +14,8 @@ use crate::jobs::{
 };
 use crate::jobs::{JobKind, JobTable};
 use rawflow_core::edit::{
-    self, CropHandle, CurveChannel, CurveEdit, CurveOp, EditDoc, EditError, Group, Loaded,
+    self, CropHandle, CurveChannel, CurveEdit, CurveOp, EditDoc, EditError, ExplainPlan, Group,
+    HslTab, Loaded,
 };
 use rawflow_core::exif;
 use rawflow_core::export::{self, ExportPlan, ExportSettings};
@@ -465,6 +466,20 @@ pub struct PreviewExplainReq {
     pub request_id: u64,
     pub doc_json: String,
     pub view: ExplainView,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct PreviewExplainPairReq {
+    pub session: SessionId,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub request_id: u64,
+    pub doc_json: String,
+    /// A S10 §2.2 control id or `strength` (not `auto`).
+    pub control: String,
+    pub tab: HslTab,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -923,6 +938,17 @@ pub struct PanelUsedReq {
     pub ids: Vec<String>,
 }
 
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ExplainPlanReq {
+    pub doc_json: String,
+    /// A S10 §2.2 control id or `strength` (not `auto`).
+    pub control: String,
+    pub tab: HslTab,
+}
+
 fn panel_emit(events: &dyn Emit, keys: Vec<String>) {
     if !keys.is_empty() {
         events.emit(Event::SettingsChanged(SettingsChanged { keys }));
@@ -966,6 +992,18 @@ pub fn edit_panel_used(
     let keys = panel_run(state).used(&lib, &req.ids)?;
     panel_emit(events, keys);
     Ok(())
+}
+
+pub fn edit_explain_plan(
+    _state: &AppState,
+    _events: &dyn Emit,
+    req: ExplainPlanReq,
+) -> Result<ExplainPlan, IpcError> {
+    Ok(edit::explain_plan(
+        &parse_doc(&req.doc_json)?,
+        &req.control,
+        req.tab,
+    )?)
 }
 
 /// The auto-look of one photo; the UI commits it with `library_commit`, origin `auto`.
@@ -1613,6 +1651,20 @@ pub fn preview_explain(
         .explain_doc(req.session, req.request_id, &doc, req.view);
     notice(state, events);
     Ok(frame_bytes(r?))
+}
+
+/// `[a, b]`, or `[a]` alone for "no visible change" (S12-A16); frames back to back as `preview_look_thumbs`.
+pub fn preview_explain_pair(
+    state: &AppState,
+    events: &dyn Emit,
+    req: PreviewExplainPairReq,
+) -> Result<Vec<u8>, IpcError> {
+    let doc = parse_doc(&req.doc_json)?;
+    let r = state
+        .engine
+        .explain_pair_doc(req.session, req.request_id, &doc, &req.control, req.tab);
+    notice(state, events);
+    Ok(r?.into_iter().flat_map(frame_bytes).collect())
 }
 
 pub fn preview_pick_white(

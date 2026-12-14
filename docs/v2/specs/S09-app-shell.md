@@ -46,10 +46,12 @@ a core function (ENGINEERING §2.2). View layout, menus and shortcuts are S10.
    state, before `job_done` of the same job; views read again (ENGINEERING §3.1). The UI also re-reads the open view
    when the window gains focus and when a command that returned `E_LIBRARY_BUSY` later succeeds (the CLI may have
    written). On `photo_hashed` the UI swaps `Pending(path)` for `Hash` in its selection (view state). (`S09-A14`–`S09-A16`)
-7. **Preview frames** from `preview_render`, `preview_hover` and `preview_explain` are a raw response (§3.6), the route K2 measured. The UI
+7. **Preview frames** from `preview_render`, `preview_hover`, `preview_explain` and `preview_explain_pair` are a raw response (§3.6), the route K2 measured. The UI
    never builds `Params`: preview commands take the document. Per `(session, kind)` the UI drops a frame whose
    `request_id` is not higher than the newest drawn for that pair, and drops every frame whose session is not the
-   active photo's. (`S09-A17`, `S09-A18`, `S09-A36`)
+   active photo's. The frames of one multi-frame response (`preview_look_thumbs`, `preview_explain_pair`) share one
+   `request_id` and are accepted or dropped as a unit; `preview_explain_pair` sends one frame instead of two when the
+   two renders show no visible change (S12-A16). (`S09-A17`, `S09-A18`, `S09-A36`)
 8. **Start-up.** `AppState { library: Library, engine: preview::Engine, jobs: JobTable }`, created once. (1)
    `Library::open`; `E_LIBRARY_NEWER` or `E_LIBRARY_IO` → start screen with S01's text and Quit; `E_LIBRARY_BUSY` →
    the same with Retry and Quit. (2) `migrate_v1` as a job with a progress screen, then S01's summary line; if it ends
@@ -95,6 +97,7 @@ Request fields are the core function's arguments by name, with the owning sheet'
 | S03 | `preview_look_thumbs` | `preview::Engine::look_thumbs_doc` | `session`, `request_id`, `doc_json`, `preset_ids`, `long_edge` | raw bytes, §3.6 frames back to back, `kind` 3 | Q |
 | S03 | `preview_histogram` | `preview::Engine::histogram_doc` | `session` and S03 §3's arguments, document as `doc_json` | `Histogram` | Q |
 | S03 | `preview_explain` | `preview::Engine::explain_doc` | `session`, `request_id`, `doc_json`, `view: ExplainView` | raw bytes, §3.6 | Q |
+| S12 | `preview_explain_pair` | `preview::Engine::explain_pair_doc` | `session`, `request_id`, `doc_json`, `control`, `tab: HslTab` | raw bytes §3.6: 2 frames, or 1 for "no visible change" | Q |
 | S03 | `preview_pick_white` | `preview::Engine::pick_white` | `session`, `doc_json`, `u`, `v` | `[f32; 2]` | Q |
 | S04 | `library_add_folder`; `library_remove_folder`; `library_folders` | `Library::add_folder`; `remove_folder`; `folders` | `path`; `FolderId`; — | `FolderId`; `()`; `Vec<Folder>` | Q |
 | S04 | `library_scan`; `library_hash_pending` | `Library::scan`; `hash_pending` | `FolderId`, `show_paired_jpegs`; `max_files`, `visible: Vec<PathBuf>` | `ScanReport`; `HashReport` | J |
@@ -111,6 +114,7 @@ Request fields are the core function's arguments by name, with the owning sheet'
 | S05 | `edit_origin_label` | `edit::origin_label` | `origin`, `label`, `preset_name`, `device_name` | `String` | Q |
 | S14 | `edit_panel` | `edit::panel` | — | `Panel` (S14 §3.4) | Q |
 | S10 §2.4 | `edit_panel_state`; `edit_panel_change`; `edit_panel_used` | `PanelRun::state`; `change`; `used` (run in `AppState`) | —; `change`, `id`; `ids` | `PanelState`; `PanelState`; — | Q |
+| S12 | `edit_explain_plan` | `edit::explain_plan` | `doc_json`, `control`, `tab: HslTab` | `ExplainPlan` | Q |
 | S06 | `preset_from_edit` | `preset::from_edit` | `source_preset: Option<Preset>`, `doc_json`, `name`, `groups` | `Preset` | Q |
 | S06 | `preset_install`, `preset_update`, `preset_delete` | `preset::install`, `update`, `delete` | `preset` + `lut`; `id` + `preset`; `id` | `InstallOutcome`; `()`; `()` | Q |
 | S06 | `preset_list`, `share_credit`, `library_preset_usage` | `preset::list`, `share::credit`, `Library::preset_usage` | —; `Preset`; `id` | `Vec<PresetEntry>`; `Credit`; `u64` | Q |
@@ -218,7 +222,7 @@ S01–S08 also prints `E_DIR` and `E_VERSION`: not codes, but tails of `RAWFLOW_
 | `sync_status` | `{ status: SyncStatus }` | the command layer calls `sync::status()` and sends it: after `sync_setup`; when a sync job starts; while it runs, each time it differs from the last one sent; when it ends |
 | `preview_notice` | `{ code, text }` | S03's one-time slower-preview notice (`code` = `E_PREVIEW_GPU_LOST`) |
 
-### 3.6 Preview frame (raw response of `preview_render`, `preview_hover` and `preview_explain`; all little-endian)
+### 3.6 Preview frame (raw response of `preview_render`, `preview_hover`, `preview_explain` and `preview_explain_pair`; all little-endian)
 
 | Bytes | Content |
 |---|---|

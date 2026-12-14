@@ -1942,3 +1942,81 @@ fn s03_a47_explain_fit_and_crop() {
     assert_eq!(first.join().unwrap().unwrap().request_id, 11);
     assert_eq!(third.join().unwrap().unwrap().request_id, 13);
 }
+
+#[test]
+fn s12_a13_explain_pair_two_frames() {
+    use rawflow_core::edit::{explain_plan, HslTab, EXPLAIN_FIT};
+    let doc = EditDoc::default();
+    let e = Engine::new(false);
+    let s = e.open_linear(synth(1200, 800)).unwrap();
+    let frames = e
+        .explain_pair_doc(s, 5, &doc, "basic.exposure_ev", HslTab::H)
+        .unwrap();
+    assert_eq!(frames.len(), 2);
+    let plan = explain_plan(&doc, "basic.exposure_ev", HslTab::H).unwrap();
+    assert_eq!(plan.view, EXPLAIN_FIT);
+    let e2 = Engine::new(false);
+    let s2 = e2.open_linear(synth(1200, 800)).unwrap();
+    for (f, d) in frames.iter().zip(&plan.docs) {
+        assert_eq!((f.kind, f.request_id), (FrameKind::Explain, 5));
+        let x = e2.explain_doc(s2, 1, d, plan.view).unwrap();
+        assert_eq!(f.rgba, x.rgba);
+    }
+}
+
+/// The synthetic image has no lens knots, so distortion correction changes nothing.
+#[test]
+fn s12_a16_explain_pair_no_change() {
+    use rawflow_core::edit::HslTab;
+    let e = Engine::new(false);
+    let s = e.open_linear(synth(1200, 800)).unwrap();
+    let frames = e
+        .explain_pair_doc(s, 1, &EditDoc::default(), "optics.distortion", HslTab::H)
+        .unwrap();
+    assert_eq!(frames.len(), 1);
+    // Not a RAW: the white balance preset changes nothing; no preset: strength changes nothing.
+    for (i, id) in ["basic.wb_preset", "strength"].into_iter().enumerate() {
+        let frames = e
+            .explain_pair_doc(s, 2 + i as u64, &EditDoc::default(), id, HslTab::H)
+            .unwrap();
+        assert_eq!(frames.len(), 1, "{id}");
+    }
+    let frames = e
+        .explain_pair_doc(s, 9, &EditDoc::default(), "basic.exposure_ev", HslTab::H)
+        .unwrap();
+    assert_eq!(frames.len(), 2);
+}
+
+#[test]
+fn s12_a14_explain_pair_crop() {
+    use rawflow_core::edit::HslTab;
+    let e = Engine::new(false);
+    let s = e.open_linear(synth(1200, 800)).unwrap();
+    let frames = e
+        .explain_pair_doc(
+            s,
+            1,
+            &EditDoc::default(),
+            "detail.sharpen.radius",
+            HslTab::H,
+        )
+        .unwrap();
+    assert_eq!(frames.len(), 2);
+    assert!(frames.iter().all(|f| size(f) == (240, 160)));
+}
+
+#[test]
+fn s12_a13_explain_pair_auto_is_arg() {
+    use rawflow_core::edit::{EditError, HslTab};
+    let e = Engine::new(false);
+    let s = e.open_linear(synth(1200, 800)).unwrap();
+    let r = e.explain_pair_doc(s, 1, &EditDoc::default(), "auto", HslTab::H);
+    assert!(matches!(r, Err(PreviewError::Edit(EditError::Arg { .. }))));
+    let x = e.explain_doc(
+        s,
+        1,
+        &EditDoc::default(),
+        ExplainView::Fit { w: 480, h: 320 },
+    );
+    assert!(x.is_ok());
+}

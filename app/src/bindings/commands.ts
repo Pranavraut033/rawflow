@@ -30,6 +30,8 @@ import type { CurveEdit } from "./CurveEdit";
 import type { CurveReq } from "./CurveReq";
 import type { EditDoc } from "./EditDoc";
 import type { EnsureHashedReq } from "./EnsureHashedReq";
+import type { ExplainPlan } from "./ExplainPlan";
+import type { ExplainPlanReq } from "./ExplainPlanReq";
 import type { ExportPlan } from "./ExportPlan";
 import type { ExportPlanReq } from "./ExportPlanReq";
 import type { ExportRunReq } from "./ExportRunReq";
@@ -78,6 +80,7 @@ import type { PresetJsonReq } from "./PresetJsonReq";
 import type { PresetShelves } from "./PresetShelves";
 import type { PresetUpdateReq } from "./PresetUpdateReq";
 import type { PreviewCloseReq } from "./PreviewCloseReq";
+import type { PreviewExplainPairReq } from "./PreviewExplainPairReq";
 import type { PreviewExplainReq } from "./PreviewExplainReq";
 import type { PreviewHistogramReq } from "./PreviewHistogramReq";
 import type { PreviewHoverReq } from "./PreviewHoverReq";
@@ -301,6 +304,11 @@ export function editPanelUsed(req: PanelUsedReq): Promise<null> {
   return invoke<null>("edit_panel_used", { req });
 }
 
+/** `edit_explain_plan` (quick) */
+export function editExplainPlan(req: ExplainPlanReq): Promise<ExplainPlan> {
+  return invoke<ExplainPlan>("edit_explain_plan", { req });
+}
+
 /** `preview_backend` (quick) */
 export function previewBackend(): Promise<Backend> {
   return invoke<Backend>("preview_backend", { req: null });
@@ -339,6 +347,11 @@ export function previewHistogram(req: PreviewHistogramReq): Promise<Histogram> {
 /** `preview_explain` (raw bytes, S09 §3.6) */
 export function previewExplain(req: PreviewExplainReq): Promise<ArrayBuffer> {
   return invoke<ArrayBuffer>("preview_explain", { req });
+}
+
+/** `preview_explain_pair` (raw bytes, S09 §3.6) */
+export function previewExplainPair(req: PreviewExplainPairReq): Promise<ArrayBuffer> {
+  return invoke<ArrayBuffer>("preview_explain_pair", { req });
 }
 
 /** `preview_pick_white` (quick) */
@@ -586,6 +599,7 @@ export interface Commands {
   editPanelState(): Promise<PanelState>;
   editPanelChange(req: PanelChangeReq): Promise<PanelState>;
   editPanelUsed(req: PanelUsedReq): Promise<null>;
+  editExplainPlan(req: ExplainPlanReq): Promise<ExplainPlan>;
   previewBackend(): Promise<Backend>;
   previewOpen(req: PreviewOpenReq): Promise<SessionId>;
   previewClose(req: PreviewCloseReq): Promise<null>;
@@ -594,6 +608,7 @@ export interface Commands {
   previewLookThumbs(req: PreviewLookThumbsReq): Promise<ArrayBuffer>;
   previewHistogram(req: PreviewHistogramReq): Promise<Histogram>;
   previewExplain(req: PreviewExplainReq): Promise<ArrayBuffer>;
+  previewExplainPair(req: PreviewExplainPairReq): Promise<ArrayBuffer>;
   previewPickWhite(req: PickWhiteReq): Promise<[number, number]>;
   autoReasonParts(req: ReasonPartsReq): Promise<Array<[string, Array<string>]>>;
   presetList(): Promise<Array<PresetEntry>>;
@@ -676,6 +691,7 @@ export const commands: Commands = {
   editPanelState,
   editPanelChange,
   editPanelUsed,
+  editExplainPlan,
   previewBackend,
   previewOpen,
   previewClose,
@@ -684,6 +700,7 @@ export const commands: Commands = {
   previewLookThumbs,
   previewHistogram,
   previewExplain,
+  previewExplainPair,
   previewPickWhite,
   autoReasonParts,
   presetList,

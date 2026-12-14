@@ -1109,7 +1109,6 @@ impl EditDoc {
     }
 
     /// The stored value at the full v2 `path` (same addressing as `set_value`); None when absent.
-    #[cfg(test)] // the explain plan uses it next; until then only the panel tests read it
     pub(crate) fn get_value(&self, path: &str) -> Option<Value> {
         let root = serde_json::to_value(self).ok()?;
         let mut parts = path.split('.');
@@ -2014,6 +2013,277 @@ pub fn panel() -> Panel {
     }
 }
 
+// ---------- explain: the "?" of a control (S12 §2.1 item 3) ----------
+
+/// The HSL editor's open tab: which of `.h`, `.s`, `.l` the "?" pushes. Serde names equal the panel's HSL tab ids.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum HslTab {
+    #[default]
+    H,
+    S,
+    L,
+}
+
+impl HslTab {
+    fn field(self) -> &'static str {
+        match self {
+            Self::H => "h",
+            Self::S => "s",
+            Self::L => "l",
+        }
+    }
+
+    fn text_key(self) -> &'static str {
+        match self {
+            Self::H => "basic.hsl.tab_hue",
+            Self::S => "basic.hsl.tab_saturation",
+            Self::L => "basic.hsl.tab_luminance",
+        }
+    }
+}
+
+/// What the "?" of one control shows (S12 §2.1 item 3). The documents are never committed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ExplainPlan {
+    /// The current document with the control at each `push` value (companions set first).
+    pub docs: [EditDoc; 2],
+    /// A number or string push value as text ("-1.5", "3", "tungsten"), else "Look 1"/"Look 2".
+    pub captions: [String; 2],
+    pub view: crate::preview::ExplainView,
+    /// The control's help line, or the open tab's for `basic.hsl`; "" when the text has none.
+    pub help: String,
+    /// `help.no_change` and `help.updating`, so no front end needs the text file.
+    pub no_change: String,
+    pub updating: String,
+}
+
+/// The explain view of a control that a fitted render shows well.
+pub const EXPLAIN_FIT: crate::preview::ExplainView =
+    crate::preview::ExplainView::Fit { w: 480, h: 320 };
+/// A fitted render skips kernels below 0.3 px, so detail and grain controls are looked at 1:1.
+pub const EXPLAIN_CROP: crate::preview::ExplainView =
+    crate::preview::ExplainView::Crop1to1 { w: 240, h: 160 };
+
+fn explain_set(d: &mut EditDoc, path: &str, v: &Value) -> Result<(), EditError> {
+    d.set_value(path, v.clone())
+}
+
+fn explain_pushed(
+    base: &EditDoc,
+    control: &str,
+    v: &Value,
+    tab: HslTab,
+) -> Result<EditDoc, EditError> {
+    let mut d = base.clone();
+    match control {
+        "basic.hsl" => {
+            for hue in crate::look::HUES {
+                explain_set(&mut d, &format!("basic.hsl.{hue}.{}", tab.field()), v)?;
+            }
+        }
+        "curve" => explain_set(&mut d, "curve.luma", v)?,
+        "wb_picker" => explain_set(&mut d, "basic.wb_pick", v)?,
+        "basic.split_tone" => {
+            for (k, x) in v.as_object().into_iter().flatten() {
+                explain_set(&mut d, &format!("basic.split_tone.{k}"), x)?;
+            }
+        }
+        _ => explain_set(&mut d, control, v)?,
+    }
+    Ok(d)
+}
+
+/// The two documents of control `control` on `doc` (a panel control id or `strength`) with their captions, view and
+/// help text. `E_ARG` when the text file gives `control` no two-value `push` (`auto`, an HSL tab key, an HSL or
+/// split-tone child, an unknown id).
+pub fn explain_plan(doc: &EditDoc, control: &str, tab: HslTab) -> Result<ExplainPlan, EditError> {
+    let no = || EditError::Arg {
+        name: control.to_string(),
+        why: "has no explain".to_string(),
+    };
+    let entry = crate::text::entry(control).ok_or_else(no)?;
+    let Some([v0, v1]) = entry
+        .get("push")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+    else {
+        return Err(no());
+    };
+    // A companion value is set when the stored value is absent or 0, so the two renders differ.
+    let mut base = doc.clone();
+    for (field, v) in entry
+        .get("with")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+    {
+        if doc.get_value(field).is_none_or(|h| h.as_f64() == Some(0.0)) {
+            explain_set(&mut base, field, v)?;
+        }
+    }
+    let caption = |v: &Value, i: usize| match v {
+        Value::Number(n) => n.as_f64().map_or_else(|| v.to_string(), |f| f.to_string()),
+        Value::String(s) => s.clone(),
+        _ => format!("Look {}", i + 1),
+    };
+    let help_key = if control == "basic.hsl" {
+        tab.text_key()
+    } else {
+        control
+    };
+    let msg = |k: &str| crate::text::text(k).unwrap_or_default().to_string();
+    Ok(ExplainPlan {
+        docs: [
+            explain_pushed(&base, control, v0, tab)?,
+            explain_pushed(&base, control, v1, tab)?,
+        ],
+        captions: [caption(v0, 0), caption(v1, 1)],
+        view: if control.starts_with("detail.") || control.starts_with("effects.grain.") {
+            EXPLAIN_CROP
+        } else {
+            EXPLAIN_FIT
+        },
+        help: crate::text::help_line(help_key).unwrap_or_default(),
+        no_change: msg("help.no_change"),
+        updating: msg("help.updating"),
+    })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+mod explain_tests {
+    use super::*;
+
+    fn num(d: &EditDoc, path: &str) -> Option<f64> {
+        d.get_value(path).and_then(|v| v.as_f64())
+    }
+
+    #[test]
+    fn s12_a13_explain_exposure() {
+        let p = explain_plan(&EditDoc::default(), "basic.exposure_ev", HslTab::H).unwrap();
+        assert_eq!(p.view, EXPLAIN_FIT);
+        assert_eq!(num(&p.docs[0], "basic.exposure_ev"), Some(-1.5));
+        assert_eq!(num(&p.docs[1], "basic.exposure_ev"), Some(1.5));
+        assert_eq!(p.captions, ["-1.5", "1.5"]);
+        assert_eq!(p.help, crate::text::help_line("basic.exposure_ev").unwrap());
+        assert_eq!(p.no_change, "No visible change on this photo.");
+        assert_eq!(p.updating, "Updating…");
+    }
+
+    #[test]
+    fn s12_a14_explain_companions() {
+        let d = EditDoc::default();
+        let p = explain_plan(&d, "detail.sharpen.radius", HslTab::H).unwrap();
+        assert_eq!(p.view, EXPLAIN_CROP);
+        for (i, r) in [0.5, 3.0].into_iter().enumerate() {
+            assert_eq!(num(&p.docs[i], "detail.sharpen.amount"), Some(80.0));
+            assert_eq!(num(&p.docs[i], "detail.sharpen.radius"), Some(r));
+        }
+        assert_eq!(p.captions, ["0.5", "3"]);
+        let mut d20 = EditDoc::default();
+        d20.set_value("detail.sharpen.amount", json!(20)).unwrap();
+        let p = explain_plan(&d20, "detail.sharpen.radius", HslTab::H).unwrap();
+        assert_eq!(num(&p.docs[0], "detail.sharpen.amount"), Some(20.0));
+        let mut d0 = EditDoc::default();
+        d0.set_value("detail.sharpen.amount", json!(0)).unwrap();
+        let p = explain_plan(&d0, "detail.sharpen.radius", HslTab::H).unwrap();
+        assert_eq!(num(&p.docs[0], "detail.sharpen.amount"), Some(80.0));
+        let p = explain_plan(&d, "effects.grain.size", HslTab::H).unwrap();
+        assert_eq!(p.view, EXPLAIN_CROP);
+        for (i, s) in [0.5, 4.0].into_iter().enumerate() {
+            assert_eq!(num(&p.docs[i], "effects.grain.amount"), Some(60.0));
+            assert_eq!(num(&p.docs[i], "effects.grain.size"), Some(s));
+        }
+    }
+
+    #[test]
+    fn s12_a15_explain_special_rows() {
+        let d = EditDoc::default();
+        let p = explain_plan(&d, "wb_picker", HslTab::H).unwrap();
+        assert_eq!(
+            p.docs[0].get_value("basic.wb_pick"),
+            Some(json!([0.8, 1.25]))
+        );
+        assert_eq!(
+            p.docs[1].get_value("basic.wb_pick"),
+            Some(json!([1.25, 0.8]))
+        );
+        assert_eq!(p.captions, ["Look 1", "Look 2"]);
+
+        let p = explain_plan(&d, "basic.hsl", HslTab::S).unwrap();
+        for hue in crate::look::HUES {
+            assert_eq!(num(&p.docs[0], &format!("basic.hsl.{hue}.s")), Some(-60.0));
+            assert_eq!(num(&p.docs[1], &format!("basic.hsl.{hue}.s")), Some(60.0));
+            assert_eq!(p.docs[0].get_value(&format!("basic.hsl.{hue}.h")), None);
+        }
+        assert_eq!(
+            p.help,
+            crate::text::help_line("basic.hsl.tab_saturation").unwrap()
+        );
+
+        let p = explain_plan(&d, "curve", HslTab::H).unwrap();
+        assert_eq!(
+            p.docs[0].get_value("curve.luma"),
+            Some(json!([[0.0, 0.0], [0.25, 0.32], [0.75, 0.68], [1.0, 1.0]]))
+        );
+
+        let mut sp = EditDoc::default();
+        sp.set_value("basic.split_tone.balance", json!(30)).unwrap();
+        let p = explain_plan(&sp, "basic.split_tone", HslTab::H).unwrap();
+        assert_eq!(num(&p.docs[0], "basic.split_tone.shadow_hue"), Some(220.0));
+        assert_eq!(
+            num(&p.docs[0], "basic.split_tone.highlight_hue"),
+            Some(40.0)
+        );
+        assert_eq!(num(&p.docs[0], "basic.split_tone.balance"), Some(30.0));
+
+        let p = explain_plan(&d, "basic.monochrome", HslTab::H).unwrap();
+        assert_eq!(p.captions, ["Look 1", "Look 2"]);
+        let p = explain_plan(&d, "basic.wb_preset", HslTab::H).unwrap();
+        assert_eq!(p.captions, ["tungsten", "shade"]);
+    }
+
+    #[test]
+    fn s12_a13_explain_auto_and_unknown() {
+        for id in ["auto", "nope", "basic.hsl.tab_hue", "basic.hsl.red.h"] {
+            assert!(
+                matches!(
+                    explain_plan(&EditDoc::default(), id, HslTab::H),
+                    Err(EditError::Arg { .. })
+                ),
+                "{id}"
+            );
+        }
+    }
+
+    #[test]
+    fn s12_a1_every_panel_control_explains() {
+        let p = panel();
+        let ids = p
+            .sections
+            .iter()
+            .flat_map(|s| &s.controls)
+            .filter(|c| c.kind != ControlKind::Auto)
+            .chain([&p.strength])
+            .map(|c| c.id.as_str());
+        for id in ids {
+            let plan = explain_plan(&EditDoc::default(), id, HslTab::H).unwrap_or_else(|e| {
+                panic!("{id}: {e:?}");
+            });
+            assert_ne!(plan.docs[0], plan.docs[1], "{id}");
+            assert!(
+                !plan.no_change.is_empty() && !plan.updating.is_empty(),
+                "{id}: help texts missing"
+            );
+        }
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod panel_tests {
@@ -2299,6 +2569,11 @@ mod panel_tests {
         };
         let ids: Vec<&str> = tabs.iter().map(|t| t.id.as_str()).collect();
         assert_eq!(ids, ["h", "s", "l"]);
+        let parsed: Vec<HslTab> = ids
+            .iter()
+            .map(|id| serde_json::from_value(json!(id)).unwrap())
+            .collect();
+        assert_eq!(parsed, [HslTab::H, HslTab::S, HslTab::L]);
         let labels: Vec<&str> = tabs.iter().map(|t| t.label.as_str()).collect();
         assert_eq!(labels, ["Hue", "Saturation", "Luminance"]);
         assert!(tabs.iter().all(|t| t.controls.len() == 8));

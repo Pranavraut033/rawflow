@@ -373,6 +373,7 @@ const BUILT: &[&str] = &[
     "preview_hover",
     "preview_histogram",
     "preview_explain",
+    "preview_explain_pair",
     "preview_pick_white",
     "preview_look_thumbs",
     "auto_reason_parts",
@@ -416,6 +417,7 @@ const BUILT: &[&str] = &[
     "edit_panel_state",
     "edit_panel_change",
     "edit_panel_used",
+    "edit_explain_plan",
     "preset_shelf_query",
     "library_apply_preset",
 ];
@@ -2166,6 +2168,54 @@ fn s09_a1_preview_explain() {
         )
         .unwrap();
     assert_eq!(bytes[32..], want.rgba[..]);
+}
+
+#[test]
+fn s09_a1_edit_explain_plan() {
+    use rawflow_core::edit::HslTab;
+    use rawflow_core::preview::ExplainView;
+    let f = Fx::new("a1-explain-plan");
+    let req = |control: &str| ExplainPlanReq {
+        doc_json: DOC_EMPTY.into(),
+        control: control.into(),
+        tab: HslTab::H,
+    };
+    let plan = edit_explain_plan(&f.state, &*f.ev, req("basic.exposure_ev")).unwrap();
+    assert_eq!(plan.captions, ["-1.5", "1.5"]);
+    assert_eq!(plan.view, ExplainView::Fit { w: 480, h: 320 });
+    let e = edit_explain_plan(&f.state, &*f.ev, req("auto")).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_ARG);
+}
+
+#[test]
+fn s09_a1_preview_explain_pair() {
+    use rawflow_core::edit::HslTab;
+    let f = Fx::new("a1-explain-pair");
+    let session = f.state.engine.open_linear(synth(64, 48)).unwrap();
+    let req = PreviewExplainPairReq {
+        session,
+        request_id: 9,
+        doc_json: DOC_EMPTY.into(),
+        control: "basic.exposure_ev".into(),
+        tab: HslTab::H,
+    };
+    let bytes = preview_explain_pair(&f.state, &*f.ev, req).unwrap();
+    let h = header(&bytes);
+    assert_eq!((h.kind, h.request_id, h.session), (2, 9, session.0));
+    let core = Engine::new(false);
+    let s2 = core.open_linear(synth(64, 48)).unwrap();
+    let want = core
+        .explain_pair_doc(s2, 9, &EditDoc::default(), "basic.exposure_ev", HslTab::H)
+        .unwrap();
+    assert_eq!(want.len(), 2);
+    let mut at = 0;
+    for w in &want {
+        let h = header(&bytes[at..]);
+        assert_eq!((h.kind, h.request_id, h.session), (2, 9, session.0));
+        assert_eq!(bytes[at + 32..at + 32 + w.rgba.len()], w.rgba[..]);
+        at += 32 + w.rgba.len();
+    }
+    assert_eq!(at, bytes.len());
 }
 
 #[test]

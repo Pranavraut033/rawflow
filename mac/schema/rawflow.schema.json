@@ -138,6 +138,15 @@
         "$ref": "#/definitions/CurveEdit"
       }
     },
+    "edit_explain_plan": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/ExplainPlanReq"
+      },
+      "res": {
+        "$ref": "#/definitions/ExplainPlan"
+      }
+    },
     "edit_origin_label": {
       "kind": "quick",
       "req": {
@@ -646,6 +655,15 @@
       "kind": "raw",
       "req": {
         "$ref": "#/definitions/PreviewExplainReq"
+      },
+      "res": {
+        "$ref": "#/definitions/FrameRef"
+      }
+    },
+    "preview_explain_pair": {
+      "kind": "raw",
+      "req": {
+        "$ref": "#/definitions/PreviewExplainPairReq"
       },
       "res": {
         "$ref": "#/definitions/FrameRef"
@@ -2579,6 +2597,73 @@
       ],
       "type": "object"
     },
+    "ExplainPlan": {
+      "description": "What the \"?\" of one control shows (S12 §2.1 item 3). The documents are never committed.",
+      "properties": {
+        "captions": {
+          "description": "A number or string push value as text (\"-1.5\", \"3\", \"tungsten\"), else \"Look 1\"/\"Look 2\".",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "docs": {
+          "description": "The current document with the control at each `push` value (companions set first).",
+          "items": {
+            "$ref": "#/definitions/EditDoc"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "help": {
+          "description": "The control's help line, or the open tab's for `basic.hsl`; \"\" when the text has none.",
+          "type": "string"
+        },
+        "no_change": {
+          "description": "`help.no_change` and `help.updating`, so no front end needs the text file.",
+          "type": "string"
+        },
+        "updating": {
+          "type": "string"
+        },
+        "view": {
+          "$ref": "#/definitions/ExplainView"
+        }
+      },
+      "required": [
+        "captions",
+        "docs",
+        "help",
+        "no_change",
+        "updating",
+        "view"
+      ],
+      "type": "object"
+    },
+    "ExplainPlanReq": {
+      "additionalProperties": false,
+      "properties": {
+        "control": {
+          "description": "A S10 §2.2 control id or `strength` (not `auto`).",
+          "type": "string"
+        },
+        "doc_json": {
+          "type": "string"
+        },
+        "tab": {
+          "$ref": "#/definitions/HslTab"
+        }
+      },
+      "required": [
+        "control",
+        "doc_json",
+        "tab"
+      ],
+      "type": "object"
+    },
     "ExplainView": {
       "description": "What an explain render shows (S03 §3.1), both centred at (0.5, 0.5).",
       "oneOf": [
@@ -3661,6 +3746,15 @@
         }
       },
       "type": "object"
+    },
+    "HslTab": {
+      "description": "The HSL editor's open tab: which of `.h`, `.s`, `.l` the \"?\" pushes. Serde names equal the panel's HSL tab ids.",
+      "enum": [
+        "h",
+        "s",
+        "l"
+      ],
+      "type": "string"
     },
     "ImportReport": {
       "description": "`shoot::ImportReport`.",
@@ -5560,6 +5654,37 @@
       },
       "required": [
         "session"
+      ],
+      "type": "object"
+    },
+    "PreviewExplainPairReq": {
+      "additionalProperties": false,
+      "properties": {
+        "control": {
+          "description": "A S10 §2.2 control id or `strength` (not `auto`).",
+          "type": "string"
+        },
+        "doc_json": {
+          "type": "string"
+        },
+        "request_id": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "session": {
+          "$ref": "#/definitions/SessionId"
+        },
+        "tab": {
+          "$ref": "#/definitions/HslTab"
+        }
+      },
+      "required": [
+        "control",
+        "doc_json",
+        "request_id",
+        "session",
+        "tab"
       ],
       "type": "object"
     },

@@ -152,6 +152,10 @@
     "kind": "quick"
   },
   {
+    "name": "edit_explain_plan",
+    "kind": "quick"
+  },
+  {
     "name": "preview_backend",
     "kind": "quick"
   },
@@ -181,6 +185,10 @@
   },
   {
     "name": "preview_explain",
+    "kind": "raw"
+  },
+  {
+    "name": "preview_explain_pair",
     "kind": "raw"
   },
   {
