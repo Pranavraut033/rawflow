@@ -5,7 +5,9 @@
 set -eu
 mac="$(cd "$(dirname "$0")/.." && pwd)"
 repo="$(cd "$mac/.." && pwd)"
-target="${CARGO_TARGET_DIR:-$repo/target}"
+# cargo reads .cargo/config.toml from the working directory, so run from the repo and ask it where output goes.
+cd "$repo"
+target="$(cargo metadata --format-version 1 --no-deps | plutil -extract target_directory raw -o - -)"
 
 cargo build --release -p rawflow-cli --manifest-path "$repo/Cargo.toml"
 swift build -c release --arch arm64 --package-path "$mac"
