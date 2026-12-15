@@ -47,6 +47,16 @@ func select_toggle_range_and_extend() {
 }
 
 @Test
+func range_keeps_the_focus() {
+    let items = (0..<5).map { item($0) }
+    var s = Selection()
+    s.selectOne("/p/1.ARW", in: items)
+    s.selectRange(to: "/p/3.ARW", in: items)
+    #expect(s.keys == [.hash("h1"), .hash("h2"), .hash("h3")])
+    #expect(s.cursor == "/p/1.ARW")
+}
+
+@Test
 func pending_keys_become_hashes() {
     let pending = [item(0, hashed: false), item(1, hashed: false)]
     var s = Selection()

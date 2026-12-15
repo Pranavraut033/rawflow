@@ -247,51 +247,139 @@ extension AppModel {
 
     func applyPreset(_ id: String) {
         let keys = targets.map(\.key)
-        runBatch { try await $0.workflowApplyPresetBatch(ApplyPresetBatchReq(presetId: id, targets: keys)) }
+        runBatch(lead: "Applied to") { try await $0.workflowApplyPresetBatch(ApplyPresetBatchReq(presetId: id, targets: keys)) }
     }
 
     func autoLook() {
         let keys = targets.map(\.key)
-        runBatch { try await $0.workflowAutoBatch(AutoBatchReq(targets: keys)) }
+        runBatch(lead: "Auto applied to") { try await $0.workflowAutoBatch(AutoBatchReq(targets: keys)) }
     }
 
-    /// Paste needs edits copied in Edit; the native Edit view cannot copy yet, so this says so (Tauri's empty case).
+    private static let nothingCopied = "Nothing copied yet. Copy edits in Edit first."
+
+    /// "Paste edits…" (Library: onto the selection) and ⇧⌘V (Edit: into the open photo): the group picker over what
+    /// Edit copied, or the empty case when nothing is.
     func paste() {
-        toast = "Nothing copied yet. Copy edits in Edit first."
+        pasteMode = .paste
+        Task {
+            await copying?.value
+            guard copied != nil else { return toast = Self.nothingCopied }
+            await readPasteGroups()
+            pasting = true
+        }
     }
 
-    private func runBatch(_ start: @escaping (ServeClient) async throws -> JobId) {
-        guard let client else { return }
-        batch = BatchNote(text: "Working…", report: nil)
+    /// "Apply to N selected" in Edit: the open photo's document onto the selection, through the picker.
+    func applyPicker() {
+        pasteMode = .apply
         Task {
+            await readPasteGroups()
+            pasting = true
+        }
+    }
+
+    /// ⌘V in Edit: paste into the open photo with the groups last chosen.
+    func pasteNow() {
+        pasteMode = .paste
+        Task {
+            await copying?.value
+            guard copied != nil else { return toast = Self.nothingCopied }
+            await readPasteGroups()
+            pasteInto(pasteGroups)
+        }
+    }
+
+    private func readPasteGroups() async {
+        if case .array(let stored)? = try? await client?.settingsGet()["paste_groups"] {
+            pasteGroups = stored.compactMap { $0.string.flatMap(RawflowProtocol.Group.init(rawValue:)) }
+        }
+    }
+
+    /// The picker's Paste: the choice is kept (`paste_groups`) and the copy goes to the photos.
+    /// In Edit, Paste goes to the open photo and Apply sends the open photo's own document to the selection (Tauri
+    /// `session.ts` `paste`, `Edit.tsx` `runBatch`); in Library the copy goes to the selection.
+    func pasteInto(_ groups: [RawflowProtocol.Group]) {
+        pasting = false
+        pasteGroups = groups
+        let (mode, inEdit) = (pasteMode, view == .edit)
+        runBatch(lead: "Pasted to") { client in
             do {
-                let result = try await client.waitJob(try await start(client))
-                switch result {
+                try await client.settingsSet(
+                    SettingsSetReq(key: "paste_groups", value: .array(groups.map { .string($0.rawValue) })))
+            } catch ServeError.ipc(let err) {
+                self.toast = err.message
+            }
+            await self.edit.flush()
+            let (doc, keys): (JSON?, [ItemKey])
+            if inEdit, mode == .apply {
+                (doc, keys) = (self.edit.doc, self.editTargets)
+            } else {
+                await self.copying?.value
+                (doc, keys) = (self.copied, inEdit ? self.edit.current.map { [$0.key] } ?? [] : self.targets.map(\.key))
+            }
+            guard let doc else {
+                self.toast = Self.nothingCopied
+                return nil
+            }
+            return try await client.workflowPasteBatch(PasteBatchReq(docJson: doc.text(), groups: groups, targets: keys))
+        }
+    }
+
+    /// The photos Paste and Auto go to in Edit: the filmstrip's selection and the open photo.
+    var editTargets: [ItemKey] {
+        var keys = items.map(\.key).filter { selection.contains($0) }
+        if let open = edit.current?.key, !keys.contains(open) { keys.append(open) }
+        return keys
+    }
+
+    /// "Auto on N selected" in Edit.
+    func autoEdit() {
+        let keys = editTargets
+        runBatch(lead: "Auto applied to") { try await $0.workflowAutoBatch(AutoBatchReq(targets: keys)) }
+    }
+
+    /// One batch job on the selection: awaited to its report (the note under the photos: Edit's own `editBatch`
+    /// when Edit is open, else Library's `batch`), cancellable by its job id (`cancel`). A pending commit in Edit
+    /// goes first, and only one batch runs at a time. `start` returns nil when there is nothing to run.
+    private func runBatch(lead: String, _ start: @escaping (ServeClient) async throws -> JobId?) {
+        guard let client, !batchRunning else { return }
+        batchRunning = true
+        let inEdit = view == .edit
+        func show(_ note: BatchNote?) { if inEdit { editBatch = note } else { batch = note } }
+        show(BatchNote(text: "Working…", report: nil))
+        Task {
+            defer { batchRunning = false }
+            await edit.flush()
+            do {
+                guard let job = try await start(client) else { return show(nil) }
+                switch try await client.waitJob(job) {
                 case .pasteBatch(let r)?, .applyPresetBatch(let r)?, .autoBatch(let r)?:
                     let text =
                         r.cancelled
                         ? "Cancelled. No photo was changed."
-                        : "Applied to \(Self.photos(r.changed.count))."
+                        : "\(lead) \(Self.photos(r.changed.count + r.unchanged.count))."
                             + (r.skipped.isEmpty ? "" : " \(r.skipped.count) skipped")
-                    batch = BatchNote(text: text, report: r)
+                    show(BatchNote(text: text, report: r))
                 default:
-                    batch = nil
+                    show(nil)
                 }
             } catch ServeError.ipc(let err) {
-                batch = BatchNote(text: err.message, report: nil)
+                show(BatchNote(text: err.message, report: nil))
             } catch {
-                batch = nil
+                show(nil)
             }
         }
     }
 
-    func undoBatch() {
-        guard let client, let report = batch?.report, batch?.undone == false else { return }
-        batch?.undone = true
+    /// Undo of the last batch, once: Library's, or Edit's own with `inEdit`.
+    func undoBatch(inEdit: Bool = false) {
+        guard let client, let note = inEdit ? editBatch : batch, let report = note.report, !note.undone else { return }
+        func show(_ note: BatchNote) { if inEdit { editBatch = note } else { batch = note } }
+        show(BatchNote(text: note.text, report: report, undone: true))
         Task {
             do {
                 _ = try await client.libraryUndoBatch(UndoBatchReq(done: report.changed))
-                batch = BatchNote(text: "Undone.", report: nil, undone: true)
+                show(BatchNote(text: "Undone.", report: nil, undone: true))
             } catch ServeError.ipc(let err) {
                 notice = Notice(text: err.message, alert: true)
             } catch {}

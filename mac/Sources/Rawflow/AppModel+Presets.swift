@@ -51,6 +51,8 @@ final class PresetsModel {
     var failed: String?
     var shelf = Shelf.all
     var query = ""
+    /// The "Find a preset" field takes focus (key `go.preset_search`, ⌘F).
+    var searchFocus = false
     var selectedId: String?
     var sheet: Sheet?
     var deleting = false

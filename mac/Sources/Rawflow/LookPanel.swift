@@ -37,6 +37,7 @@ struct LookPresetsView: View {
                 .focused($searching)
                 .onChange(of: searching) { _, on in model.searchFocus = on }
                 .onChange(of: model.searchFocus) { _, on in if on { searching = true } }
+                .onDisappear { model.searchFocus = false }
                 .onChange(of: model.query) { model.requeryPresets() }
         }
         .padding(.horizontal, 8)
@@ -95,6 +96,9 @@ struct LookPresetsView: View {
 struct LookPanel: View {
     @Bindable var model: EditModel
     let tokens: Tokens
+    @State private var saving = false
+    @State private var docJson = ""
+    @State private var activeId: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -115,11 +119,8 @@ struct LookPanel: View {
                 }
                 .buttonStyle(.plain)
                 .help("Auto (A)")
-                if let reason = model.autoReason {
-                    Text(verbatim: reason).font(.system(size: 11)).foregroundStyle(tokens(.muted))
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding([.horizontal, .bottom], 10)
-                }
+                AutoParts(model: model, tokens: tokens)
+                    .padding([.horizontal, .bottom], model.autoReason == nil ? 0 : 10)
             }
             .overlay(
                 RoundedRectangle(cornerRadius: 10).stroke(
@@ -129,11 +130,12 @@ struct LookPanel: View {
                 StrengthRow(model: model, control: panel.strength, tokens: tokens)
             }
             HStack(spacing: 4) {
+                Button { openSave() } label: { Image(systemName: "square.and.arrow.down") }
+                    .buttonStyle(.borderless)
+                    .help("Save as preset…")
+                    .accessibilityLabel("Save as preset…")
                 ForEach(
-                    [
-                        ("square.and.arrow.down", "Save as preset…"), ("square.and.arrow.up", "Share…"),
-                        ("tray.and.arrow.down", "Import…"),
-                    ], id: \.1
+                    [("square.and.arrow.up", "Share…"), ("tray.and.arrow.down", "Import…")], id: \.1
                 ) { symbol, label in
                     Button {} label: { Image(systemName: symbol) }
                         .buttonStyle(.borderless)
@@ -145,5 +147,26 @@ struct LookPanel: View {
         }
         .disabled(model.disabled != nil)
         .padding(PanelView.rowPadding)
+        .sheet(isPresented: $saving, onDismiss: { model.requeryPresets() }) {
+            SaveSheet(model: model.app.presetShelf, tokens: tokens, docJson: docJson, activeId: activeId)
+        }
+    }
+
+    /// Save as preset…: what waits in a control is committed first, then the sheet opens on this photo's look.
+    private func openSave() {
+        Task {
+            await model.flush()
+            docJson = model.doc.text()
+            // Only a preset that is installed can be kept as the base: its id, or the id before `@`.
+            let used = DocPath.get(model.doc, "preset")?.string
+            let bare = used.map(PresetsModel.bareId)
+            activeId = model.app.presets.first { used != nil && ($0.id == used || PresetsModel.bareId($0.id) == bare) }?.id
+            if let client = model.app.client,
+                case .string(let name)? = try? await client.settingsGet()["author_name"]
+            {
+                model.app.presetShelf.author = name
+            }
+            saving = true
+        }
     }
 }

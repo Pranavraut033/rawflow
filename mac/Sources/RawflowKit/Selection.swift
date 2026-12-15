@@ -50,6 +50,13 @@ public struct Selection: Equatable, Sendable {
         edge = id
     }
 
+    /// ⇧-click in the Edit filmstrip: the range from the anchor, with the focus (the open photo) left where it is.
+    public mutating func selectRange(to id: String, in items: [Item]) {
+        let (a, e) = (anchor, edge)
+        select(to: id, in: items)
+        (anchor, edge) = (a, e)
+    }
+
     /// ⇧-arrows: the range from the anchor to the edge moved by `delta`, from the first photo when none is focused.
     public mutating func extend(by delta: Int, in items: [Item]) {
         guard !items.isEmpty else { return }

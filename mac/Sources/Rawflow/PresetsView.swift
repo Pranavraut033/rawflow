@@ -13,6 +13,7 @@ struct PresetsView: View {
     @Bindable var app: AppModel
     @Bindable var model: PresetsModel
     let tokens: Tokens
+    @FocusState private var searching: Bool
 
     private let columns = [GridItem(.adaptive(minimum: 140), spacing: 8)]
     private let chipColumns = [GridItem(.adaptive(minimum: 96), spacing: 4)]
@@ -81,6 +82,10 @@ struct PresetsView: View {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").foregroundStyle(tokens(.muted)).accessibilityHidden(true)
                 TextField("Find a preset", text: $model.query).textFieldStyle(.plain)
+                    .focused($searching)
+                    .onChange(of: searching) { _, on in model.searchFocus = on }
+                    .onChange(of: model.searchFocus) { _, on in if on { searching = true } }
+                    .onDisappear { model.searchFocus = false }
             }
             .padding(.horizontal, 8).padding(.vertical, 5)
             .frame(maxWidth: 260)

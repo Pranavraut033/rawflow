@@ -544,12 +544,12 @@ struct SelectionPanel: View {
                 Menu("Apply preset") {
                     ForEach(app.presets) { p in Button(p.name) { app.applyPreset(p.id) } }
                 }
-                .disabled(none || app.presets.isEmpty)
+                .disabled(none || app.presets.isEmpty || app.batchRunning)
                 HStack {
                     Button("Paste edits…") { app.paste() }
                     Button("Auto look") { app.autoLook() }
                 }
-                .disabled(none)
+                .disabled(none || app.batchRunning)
                 if let note = app.batch {
                     Text(verbatim: note.text)
                     HStack {
@@ -569,6 +569,11 @@ struct SelectionPanel: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .sheet(isPresented: $details) { SkippedSheet(report: app.batch?.report) }
+        .sheet(isPresented: $app.pasting) {
+            PasteSheet(
+                initial: app.pasteGroups, tokens: tokens, action: "Apply to \(AppModel.photos(app.targets.count))"
+            ) { app.pasteInto($0) }
+        }
     }
 }
 

@@ -57,6 +57,20 @@ final class AppModel {
     /// Running jobs by id, from `job_progress`; a job leaves at its end.
     var jobs: [JobId: JobProgress] = [:]
     var toast: String?
+    /// The edit document copied in Edit (⌘C), for Paste there and in Library (Tauri `clipboard`).
+    var copied: JSON?
+    /// The copy in progress (Edit's ⌘C); Paste waits for it before it reads `copied`.
+    @ObservationIgnored var copying: Task<Void, Never>?
+    /// A batch (paste, apply, Auto) is running; another does not start meanwhile and its buttons are off.
+    var batchRunning = false
+    /// Edit's own last batch line, apart from Library's `batch` (Tauri keeps it in `Edit.tsx`).
+    var editBatch: BatchNote?
+    /// The paste picker (`PasteSheet`) is open; `pasteGroups` is what it starts with (setting `paste_groups`).
+    var pasting = false
+    /// What the picker confirms: Paste into the open photo (Edit) or the copy onto the selection ("Apply to N").
+    var pasteMode = PasteMode.paste
+    enum PasteMode { case paste, apply }
+    var pasteGroups = RawflowProtocol.Group.defaultPaste
     var notice: Notice?
     /// Asks the window to open the keyboard shortcuts window (`help.shortcuts`).
     var shortcuts = false
@@ -146,7 +160,7 @@ final class AppModel {
     /// Quit (S14 §2.9 item 2): a pending nudge commit goes first, then stdin closes and the app waits up to 12 s
     /// for serve to exit before SIGTERM. With `--perf`, one JSON summary line goes to stdout (S14 §4).
     func shutdown() async {
-        await edit.flush()
+        await edit.shutdownFlush()
         if let perf {
             let line = perf.summary(serveStartMs: await client?.startMs) + "\n"
             FileHandle.standardOutput.write(Data(line.utf8))
@@ -271,12 +285,19 @@ final class AppModel {
         switch view {
         case .edit: return EditModel.built.contains(action)
         case .library: return Self.libraryActions.contains(action)
+        case .presets: return action == "go.preset_search"
         default: return false
         }
     }
 
     func perform(_ action: String, key: String = "") {
         if view == .library, Self.libraryActions.contains(action) { return library(action, key: key) }
+        // The selection is the library's, shared with the filmstrip; ⇧ arrows need an open photo to start from.
+        if view == .edit, ["select.all", "select.none", "select.extend"].contains(action) {
+            guard let open = edit.current else { return }
+            if action == "select.extend", selection.cursor == nil { selection.focus(open.itemId) }
+            return library(action, key: key)
+        }
         switch action {
         case "view.library": go(.library)
         case "view.edit": go(.edit)
@@ -286,14 +307,20 @@ final class AppModel {
         case "go.presets": go(.presets)
         case "go.sync": toast = "Coming in a later version."
         case "help.shortcuts": shortcuts = true
+        // The key holds Before (menu click toggles, as Tauri's `useAction` with no key); repeats set it again.
+        case "go.preset_search" where view == .presets: presetShelf.searchFocus = true
+        case "view.before_hold" where view == .edit: edit.holdBefore(key.isEmpty ? !edit.showBefore : true)
         default: if view == .edit { edit.perform(action) }
         }
     }
 
     func menu(_ action: String) {
         guard var router else { return }
-        let focus: KeyFocus = edit.fieldEditing ? .textField : .canvas
-        let route = router.menu(action, focus: focus, modalOpen: false, at: .now)
+        // A text field (the slider's value, the preset search, notes, a sheet's name) keeps ⌘C, ⌘V and the rest, and
+        // nothing runs under a sheet (S10-A32, A48).
+        let typing = edit.fieldEditing || NSApp.keyWindow?.firstResponder is NSText
+        let sheet = NSApp.keyWindow?.sheetParent != nil || NSApp.modalWindow != nil
+        let route = router.menu(action, focus: typing ? .textField : .canvas, modalOpen: sheet, at: .now)
         self.router = router
         switch route {
         case .run: perform(action)

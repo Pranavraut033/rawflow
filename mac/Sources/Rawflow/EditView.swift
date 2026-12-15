@@ -8,6 +8,8 @@ import RawflowKit
 import struct RawflowProtocol.FineTune
 import struct RawflowProtocol.Histogram
 import struct RawflowProtocol.Item
+import struct RawflowProtocol.JobProgress
+import struct RawflowProtocol.Meta
 import struct RawflowProtocol.Panel
 import struct RawflowProtocol.PanelControl
 import struct RawflowProtocol.PanelSection
@@ -53,6 +55,12 @@ struct EditView: View {
                 .frame(height: 84)
                 .background(Backdrop(region: .filmstrip, policy: policy, tokens: tokens))
                 .focusSection()
+        }
+        .sheet(isPresented: Binding(get: { model.app.pasting }, set: { model.app.pasting = $0 })) {
+            PasteSheet(
+                initial: model.app.pasteGroups, tokens: tokens,
+                action: model.app.pasteMode == .apply ? "Apply to \(AppModel.photos(model.app.editTargets.count))" : "Paste"
+            ) { model.app.pasteInto($0) }
         }
     }
 
@@ -172,7 +180,12 @@ struct CanvasView: View {
                 }
                 VStack {
                     Spacer()
-                    if model.cropping { CropBar(model: model, tokens: tokens, policy: policy) } else { actionBar }
+                    if model.cropping {
+                        CropBar(model: model, tokens: tokens, policy: policy)
+                    } else {
+                        BatchLine(app: model.app, tokens: tokens)
+                        actionBar
+                    }
                 }
                 .padding(12)
             }
@@ -195,7 +208,7 @@ struct CanvasView: View {
             Rectangle().fill(tokens(.photoSurround))
             if let frame = model.frame {
                 ZStack {
-                    if model.split, let before = model.beforeFrame {
+                    if model.splitShown, let before = model.beforeFrame {
                         SplitPhoto(
                             after: frame, before: before, split: $model.splitGeometry, container: size, tokens: tokens)
                     } else {
@@ -305,6 +318,22 @@ struct CanvasView: View {
             barButton("Zoom in", "plus.magnifyingglass", key: "view.zoom_in") { model.zoomIn() }
                 .disabled(!model.canZoom)
             // No Before button: the rail's split shows before and after (owner 2026-12-14); `\` still holds Before.
+            Divider().frame(height: 18)
+            barButton("Copy edits", "doc.on.doc", key: "edit.copy") { model.copyEdits() }.disabled(model.hash == nil)
+            barButton("Paste edits…", "doc.on.clipboard", key: "edit.paste_picker") { model.app.paste() }
+                .disabled(model.disabled != nil || model.app.batchRunning)
+            let n = model.app.editTargets.count
+            if n > 1 {
+                let off = model.disabled != nil || model.app.batchRunning
+                Button { model.app.applyPicker() } label: { Text(verbatim: "Apply to \(n) selected").font(.system(size: 12)) }
+                    .ringButton(tokens, cornerRadius: 6)
+                    .padding(.horizontal, 4)
+                    .disabled(off)
+                Button { model.app.autoEdit() } label: { Text(verbatim: "Auto on \(n) selected").font(.system(size: 12)) }
+                    .ringButton(tokens, cornerRadius: 6)
+                    .padding(.horizontal, 4)
+                    .disabled(off)
+            }
         }
         .padding(3)
         .padding(.horizontal, 4)
@@ -332,9 +361,31 @@ final class CanvasScroll {
     /// The pointer in points from the canvas centre; nil outside the canvas.
     var pointer: CGPoint?
     private var monitor: Any?
+    /// The `\` hold ends at key up, or when the app loses focus (Tauri `Edit.tsx` listens for keyup and blur).
+    private var keyUp: Any?
+    private var holdCode: UInt16?
+    private var resign: NSObjectProtocol?
+    private weak var held: EditModel?
 
     func start(_ model: EditModel) {
         guard monitor == nil else { return }
+        held = model
+        // The hold ends at the key up of the same physical key that went down (a layout's characters can change).
+        keyUp = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self, weak model] event in
+            let (down, code, text) = (event.type == .keyDown, event.keyCode, event.characters)
+            MainActor.assumeIsolated {
+                if down {
+                    if text == "\\" { self?.holdCode = code }
+                } else if code == self?.holdCode {
+                    self?.holdCode = nil
+                    model?.holdBefore(false)
+                }
+            }
+            return event
+        }
+        resign = NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
+        ) { [weak model] _ in MainActor.assumeIsolated { model?.holdBefore(false) } }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self, weak model] event in
             // Local monitors run on the main thread; only a Bool crosses back, as `NSEvent` is not Sendable.
             let (dx, dy, command, shift, precise) = (
@@ -360,6 +411,11 @@ final class CanvasScroll {
     func stop() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+        if let keyUp { NSEvent.removeMonitor(keyUp) }
+        keyUp = nil
+        if let resign { NotificationCenter.default.removeObserver(resign) }
+        resign = nil
+        held?.holdBefore(false)
     }
 }
 
@@ -539,6 +595,7 @@ struct PanelView: View {
             HistogramBox(model: model, tokens: tokens)
                 .frame(height: 72)
                 .padding(8)
+            InfoLines(model: model, tokens: tokens)
             if let panel = model.panel, model.current != nil {
                 VStack(alignment: .leading, spacing: 0) {
                     adjustments(panel)
@@ -805,7 +862,7 @@ struct SectionView: View {
         case .hsl(let tabs): HslRow(model: model, control: control, tabs: tabs, tokens: tokens)
         case .splitTone(let controls): SplitToneRow(model: model, control: control, controls: controls, tokens: tokens)
         case .rotate: RotateRow(model: model, control: control)
-        case .auto: AutoRow(model: model, control: control)
+        case .auto: AutoRow(model: model, control: control, tokens: tokens)
         case .wbPicker: WbPickerRow(model: model, control: control)
         case .curve: CurveRow(model: model, control: control, tokens: tokens)
         case .crop: CropRow(model: model, control: control)
@@ -971,6 +1028,90 @@ struct HistogramBox: View {
     var body: some View { HistogramView(histogram: model.histogram, tokens: tokens) }
 }
 
+/// Over the action bar: the running paste, apply or Auto batch with Cancel (Tauri `TopBar.tsx`), then the last batch's
+/// line with Undo and its skipped photos (Tauri `ActionBar.tsx`).
+struct BatchLine: View {
+    let app: AppModel
+    let tokens: Tokens
+    @State private var details = false
+
+    private func label(_ p: JobProgress) -> String? {
+        switch p.kind {
+        case .pasteBatch: "Pasting…"
+        case .applyPresetBatch: "Applying…"
+        case .autoBatch: "Auto…"
+        default: nil
+        }
+    }
+
+    var body: some View {
+        let running = app.jobs.values.sorted { $0.job < $1.job }.first { label($0) != nil }
+        if running != nil || app.editBatch != nil {
+            Group {
+                if let running, let text = label(running) {
+                    JobChip(label: text, progress: running, tokens: tokens) { app.cancel(running.job) }
+                } else if let note = app.editBatch {
+                    HStack(spacing: 8) {
+                        Text(verbatim: note.text)
+                        if let r = note.report, !r.skipped.isEmpty { Button("Show details") { details = true } }
+                        if let r = note.report, !r.changed.isEmpty, !note.undone { Button("Undo") { app.undoBatch(inEdit: true) } }
+                    }
+                    .font(.system(size: 12))
+                    .controlSize(.small)
+                    .accessibilityElement(children: .contain)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(tokens(.surface), in: .capsule)
+            .overlay(Capsule().stroke(tokens(.line), lineWidth: 1))
+            .sheet(isPresented: $details) { SkippedSheet(report: app.editBatch?.report) }
+        }
+    }
+}
+
+/// Under the histogram: the two clipping switches and the camera settings line (Tauri `Info.tsx`).
+struct InfoLines: View {
+    @Bindable var model: EditModel
+    let tokens: Tokens
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 12) {
+                Toggle("Highlights", isOn: $model.clipHighlights).accessibilityLabel("Highlight clipping")
+                Toggle("Shadows", isOn: $model.clipShadows).accessibilityLabel("Shadow clipping")
+                Spacer()
+                Text("clipping").accessibilityHidden(true)
+            }
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+            .disabled(model.current == nil)
+            Text(verbatim: Self.exif(model.meta).isEmpty ? " " : Self.exif(model.meta))
+                .lineLimit(1).truncationMode(.tail)
+                .help(Self.exif(model.meta))
+                .accessibilityLabel("Camera settings")
+        }
+        .font(.caption)
+        .foregroundStyle(tokens(.muted))
+        .padding(.horizontal, PanelView.rowPadding)
+        .padding(.bottom, 4)
+    }
+
+    /// "ILCE-6100 · 35 mm · f/1.8 · 1/250 s · ISO 100": only what the file has (Tauri `exifLine`). Display only.
+    static func exif(_ m: Meta?) -> String {
+        guard let m else { return "" }
+        let shutter = m.shutterS.map { $0 >= 1 ? "\(num($0)) s" : "1/\(Int((1 / $0).rounded())) s" }
+        return [
+            m.camera ?? m.model, m.lens, m.focalMm.map { "\(num($0)) mm" }, m.aperture.map { "f/\(num($0))" }, shutter,
+            m.iso.map { "ISO \($0)" },
+        ]
+        .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    /// A number as JavaScript prints it: 35, not 35.0.
+    private static func num(_ d: Double) -> String { d == d.rounded() && abs(d) < 1e15 ? String(Int(d)) : "\(d)" }
+}
+
 struct HistogramView: View {
     let histogram: Histogram?
     let tokens: Tokens
@@ -1009,7 +1150,7 @@ struct FilmstripView: View {
                 }
                 ForEach(model.items) { item in
                     Button {
-                        Task { await model.open(item) }
+                        pick(item)
                     } label: {
                         tile(item)
                     }
@@ -1018,6 +1159,7 @@ struct FilmstripView: View {
                     .buttonStyle(.plain)
                     .focusEffectDisabled()
                     .accessibilityLabel(Text(verbatim: item.name + (item.offline ? ", offline" : "")))
+                    .accessibilityAddTraits(model.app.selection.contains(item.key) ? .isSelected : [])
                     // Asks again when an edit drops the thumbnail, so the tile shows the edited look.
                     .task(id: model.thumbs[item.key] == nil) { await model.thumbnail(item) }
                 }
@@ -1030,6 +1172,24 @@ struct FilmstripView: View {
         .focusEffectDisabled() // ponytail: no region ring until the accessibility pass
         .onKeyPress(keys: [.tab, EditView.backTab]) { tab($0, .filmstrip) }
         .onKeyPress { model.app.key($0, focus: .filmstrip) }
+    }
+
+    /// Click opens the photo alone, ⌘-click adds or drops one (not the open photo), ⇧-click selects the range from the
+    /// anchor (Tauri `Edit.tsx` `pick`). The selection is Library's.
+    private func pick(_ item: Item) {
+        let app = model.app
+        let mods = NSEvent.modifierFlags
+        // ⌘ and ⇧ leave the focus on the open photo, so leaving Edit and coming back keeps it open.
+        if let open = model.current, mods.contains(.command) || mods.contains(.shift) {
+            if app.selection.cursor != open.itemId { app.selection.focus(open.itemId) }
+            if mods.contains(.command) {
+                if item.key != open.key { app.selection.toggle(item.itemId, in: app.items) }
+            } else {
+                app.selection.selectRange(to: item.itemId, in: app.items)
+            }
+        } else {
+            model.pick(item)
+        }
     }
 
     private func tile(_ item: Item) -> some View {
@@ -1050,6 +1210,8 @@ struct FilmstripView: View {
         .overlay {
             if model.current?.key == item.key {
                 RoundedRectangle(cornerRadius: 3).stroke(tokens(.info), lineWidth: 2)
+            } else if model.app.selection.contains(item.key) {
+                RoundedRectangle(cornerRadius: 3).stroke(tokens(.info), lineWidth: 1)
             }
         }
     }

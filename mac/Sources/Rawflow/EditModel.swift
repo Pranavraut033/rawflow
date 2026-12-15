@@ -46,6 +46,9 @@ final class EditModel {
     /// The split's left half: the core's before document rendered on the main lane (`before: true`).
     var beforeFrame: CGImage?
     var histogram: Histogram?
+    /// The histogram's clipping switches: the render marks the highlights or shadows that clip (`PreviewRenderReq`).
+    var clipHighlights = false { didSet { if clipHighlights != oldValue { invalidate() } } }
+    var clipShadows = false { didSet { if clipShadows != oldValue { invalidate() } } }
     var history: [(entry: HistoryEntry, label: String)] = []
     var historyError: String?
     var banner: String?
@@ -72,7 +75,9 @@ final class EditModel {
     private(set) var fineMeta: FineTune?
     private var fineBusy = false
     /// Why Auto chose this look, when the look is Auto's (`PhotoState.reason`).
-    var autoReason: String?
+    var autoReason: String? { didSet { if autoReason != oldValue { readReasonParts() } } }
+    /// `autoReason` as the core splits it (`auto_reason_parts`): a title and its lines, for the Auto card.
+    private(set) var autoParts: [(title: String, lines: [String])] = []
     /// The adaptive panel's front and More lists from the core's run (S10 §2.4).
     var layout: PanelState?
     /// The panel's notice (promotion, Show everything, Reset layout) until Undo or Close.
@@ -127,7 +132,7 @@ final class EditModel {
     /// The view the frame on screen was rendered for; the stand-in transform runs from it to `shownPos`.
     private(set) var drawnPos = ViewPos.fit
     /// The open photo's size and orientation, for the zoom arithmetic (`library_metadata`).
-    private var meta: Meta?
+    private(set) var meta: Meta?
     private var schedule = RenderSchedule(gpu: false)
     private var lanes = LaneFilter()
     /// Before frames keep their own drop rule, so a newer after frame on the same lane never drops one.
@@ -236,10 +241,20 @@ final class EditModel {
         return current
     }
 
-    /// Before quit: a pending nudge commit goes first.
+    /// A commit the tick started and that has not ended; `flush` waits for it.
+    @ObservationIgnored private var commitTask: Task<Void, Never>?
+
+    /// What waits in a control is committed: the commit already under way ends first, then a pending one goes. The
+    /// render ticker keeps running, so an edit made meanwhile still draws.
     func flush() async {
-        ticker.run(false)
+        await commitTask?.value
         if schedule.flushCommit() { await commit(.edit) }
+    }
+
+    /// Before quit: the commit as `flush`, and the ticker stops.
+    func shutdownFlush() async {
+        ticker.run(false)
+        await flush()
     }
 
     func stopped() {
@@ -305,6 +320,7 @@ final class EditModel {
         if let session { try? await client.previewClose(PreviewCloseReq(session: session)) }
         current = item
         hash = item.key.hash
+        showBefore = false  // a held `\` ends with the photo it was held on
         touched = []
         stored = .ok
         autoReason = nil
@@ -503,7 +519,7 @@ final class EditModel {
         case .histogram: Task { await fetchHistogram() }
         case .commit:
             pumpThumbs()
-            Task { await commit(.edit) }
+            commitTask = Task { await commit(.edit) }
         }
     }
 
@@ -512,7 +528,8 @@ final class EditModel {
         let input = inputAt
         inputAt = nil
         // While the crop frame or Level is on, the core renders the whole turned picture (`uncropped`).
-        let (text, shown, before, uncropped) = (doc.text(), shownPos, showBefore && !split, self.uncropped)
+        let (text, shown, before, uncropped) = (doc.text(), shownPos, showBefore, self.uncropped)
+        let (clipH, clipS) = (clipHighlights, clipShadows)
         let view = wire(shown)
         let geometry = uncropped ? geometryKey() : nil
         afterInFlight += 1
@@ -526,7 +543,7 @@ final class EditModel {
                 async let space = cropSpace(client, session, text, geometry)
                 let result = try await client.previewRender { id in
                     PreviewRenderReq(
-                        before: before, clipHighlights: false, clipShadows: false, docJson: text, dragging: dragging,
+                        before: before, clipHighlights: clipH, clipShadows: clipS, docJson: text, dragging: dragging,
                         requestId: id, session: session, uncropped: uncropped, view: view)
                 }
                 draw(result, dragging: dragging, input: input, shown: shown, space: await space)
@@ -1391,6 +1408,38 @@ final class EditModel {
         }
     }
 
+    /// Copy edits (⌘C): this photo's stored document, after what waits in a control is committed, goes to the app
+    /// for Paste here and in Library.
+    func copyEdits() {
+        guard let client, let hash else { return }
+        // Paste waits for this task (`app.copying`), so it never reads the copy before it is made.
+        app.copying = Task {
+            await flush()
+            do {
+                if let stored = try await client.libraryState(HashReq(hash: hash)).document.doc {
+                    app.copied = stored
+                } else {
+                    app.toast = "This photo's edit cannot be copied."
+                }
+            } catch {
+                app.toast = "This photo's edit cannot be copied."
+            }
+        }
+    }
+
+    private func readReasonParts() {
+        guard let client, let reason = autoReason else { return autoParts = [] }
+        let hash = hash
+        Task {
+            let raw = (try? await client.autoReasonParts(ReasonPartsReq(reason: reason))) ?? []
+            guard self.hash == hash, autoReason == reason else { return }  // another photo or reason came meanwhile
+            autoParts = raw.compactMap { part in
+                guard part.count == 2, case .string(let title) = part[0], case .array(let lines) = part[1] else { return nil }
+                return (title, lines.compactMap { if case .string(let s) = $0 { s } else { nil } })
+            }
+        }
+    }
+
     /// Auto picks a look for this photo and says why (key A, the Auto card); one commit with origin auto.
     func auto() {
         guard let client, let hash, disabled == nil else { return }
@@ -1444,6 +1493,16 @@ final class EditModel {
         invalidate()
     }
 
+    /// `\` held: the before frame shows from key down to key up (repeats change nothing).
+    func holdBefore(_ on: Bool) {
+        guard showBefore != on else { return }
+        showBefore = on  // the split, if on, stays on and shows again at key up (`splitShown`)
+        invalidate()
+    }
+
+    /// The split is drawn unless `\` is held, which shows the before frame whole.
+    var splitShown: Bool { split && !showBefore }
+
     /// The split mode on or off. Turning it on renders a settled after frame, after which the before frame goes.
     func toggleSplit() {
         split.toggle()
@@ -1451,14 +1510,20 @@ final class EditModel {
         invalidate()
     }
 
+    /// Opens the photo and makes it the whole selection (a plain click, ← →); ⌘ and ⇧ clicks only change the selection.
+    func pick(_ item: Item) {
+        app.selection.selectOne(item.itemId, in: items)
+        Task { await open(item) }
+    }
+
     func step(_ by: Int) {
         guard let current, let i = items.firstIndex(where: { $0.key == current.key }) else {
-            if let first = items.first { Task { await open(first) } }
+            if let first = items.first { pick(first) }
             return
         }
         let j = i + by
         guard items.indices.contains(j) else { return }
-        Task { await open(items[j]) }
+        pick(items[j])
     }
 
     // MARK: --perf sweep (S14 §4)
@@ -1967,7 +2032,8 @@ final class EditModel {
     static let built: Set<String> = [
         "edit.undo", "edit.redo", "photo.prev", "photo.next", "view.before_hold", "view.split", "edit.reset_all",
         "edit.auto", "go.preset_search", "photo.rotate_left", "photo.rotate_right", "tool.wb_picker",
-        "tool.crop", "view.zoom_toggle", "view.zoom_in", "view.zoom_out",
+        "tool.crop", "view.zoom_toggle", "view.zoom_in", "view.zoom_out", "edit.copy", "edit.paste",
+        "edit.paste_picker", "select.all", "select.none", "select.extend", "view.clipping",
     ]
 
     func perform(_ action: String) {
@@ -1980,6 +2046,12 @@ final class EditModel {
         case "view.split": toggleSplit()
         case "edit.reset_all": resetAll()
         case "edit.auto": auto()
+        case "edit.copy": copyEdits()
+        case "edit.paste": if disabled == nil { app.pasteNow() }
+        case "edit.paste_picker": if disabled == nil { app.paste() }
+        case "view.clipping":
+            let on = !(clipHighlights || clipShadows)
+            (clipHighlights, clipShadows) = (on, on)
         case "go.preset_search":
             panelTab = .look
             searchFocus = true
