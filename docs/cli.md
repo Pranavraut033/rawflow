@@ -1,4 +1,4 @@
-# `rawflow` CLI (P1)
+# `rawflow` CLI
 
 Every app operation is a CLI command. Logs and progress go to stderr.
 
@@ -20,9 +20,9 @@ On failure the object holds `"ok": false` and `"error": "<message>"`. Fields are
 | 1 | Error, nothing or little done (I/O, decode, database) |
 | 2 | Bad usage: unknown flag or key, out-of-range value, unknown photo or shoot |
 | 3 | Partial failure: some items failed or conflicted, the rest were done (see `failed` / `conflicts`) |
-| 4 | Refused as unsafe: `export` won't overwrite a file it didn't export itself (listed in `refused`); later also `free-card --apply` |
+| 4 | Refused as unsafe: `export` won't overwrite a file it didn't export itself (listed in `refused`); `free-card --apply` refuses when it cannot verify or confirm |
 
-P1 has **no destructive command**. Nothing deletes from the card, the cache or the index.
+`free-card --apply` is the only command that deletes photos. It deletes card files whose backup it has verified by hash, plus unbacked rejects if the plan was made with `--rejects-without-backup`, and it asks a person first unless `free_card.allow_noninteractive` is on. `trips merge --apply` moves files and removes the emptied trip.
 
 ## Global options
 
@@ -296,6 +296,26 @@ name is refused until then.
 Without `--apply`, prints what would move; `E_TRIP_COLLISION` (with the names) when a photo id or a file name is in
 both trips. `--apply` moves every file and index row of `from` into `into`, then deletes `from`'s index and empty
 folder. Nothing is ever overwritten; stopped part-way, `--apply` again finishes it.
+
+## Photo and library (v2)
+
+These work on the v2 library, not on a shoot's index. `<photo>` is a hash, a path or `<shoot>/<id>`.
+
+| Command | What it does |
+|---|---|
+| `rawflow library add <dir>` | Add a folder of originals |
+| `rawflow library remove` | Remove an added folder from the library; files and edits stay |
+| `rawflow library folders` | The added folders |
+| `rawflow library scan <folder> [--paired-jpegs]` | List a folder's files |
+| `rawflow library hash [--max 1000]` | Hash the files a scan listed |
+| `rawflow library query` | List photos; `--folder`, `--sort`, `--desc`, `--min-rating`, `--flag`, `--edited`, `--export`, `--kind`, `--offline`, `--paired-jpegs` |
+| `rawflow photo show <photo>` | Edit, rating, flag, look and paths |
+| `rawflow photo rate <photo> <0..5>` | Set the rating |
+| `rawflow photo flag <photo> none\|pick\|reject` | Set the flag |
+| `rawflow photo thumbnail <photo> [--edited]` | Print the thumbnail's path |
+| `rawflow photo export-state <photo>` | `left`, `changed` or `exported` |
+| `rawflow photo exif <path>` | Metadata read from an original on disk |
+| `rawflow photo details <path>` | The main facts, then every other EXIF field (serial numbers included) |
 
 ## Serve (S14)
 

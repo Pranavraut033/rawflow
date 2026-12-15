@@ -58,7 +58,7 @@ working copy, which tests use to stay out of the real app data.
   (`api::serve`: JSON lines, shared-memory frame ring; `crates/cli/src/serve.rs` is only the front door);
   `mac/` is the SwiftUI app over serve, with types generated from the core's JSON Schema. Tauri stays buildable for Windows/Linux. Swift holds layout, drawing and input only.
 - **Edit model** (v2 `edit.rs`, v1 `look.rs`; see `docs/agents/core-edit-model.md`): a photo's edit is an `EditDoc`, a versioned, ordered list of `Op`s
-  plus a strength. The preset reference (`id@version`) is stored beside it in the index, and
+  plus a strength. The preset reference (`id@version`) is a field of the v2 document (v1 stores it beside the document), and
   `resolve(preset, edit)` flattens the two into render `Params`. RAW files are never modified. Serde uses `deny_unknown_fields` throughout, so
   adding a field is a schema change (see `docs/preset-schema.md`).
 - **Pipeline** (`render.rs`, order documented at the top of the file): decode with `rawler` →
@@ -83,7 +83,7 @@ Detail lives in `docs/agents/`, one file per area. Read the one you need; don't 
 |---|---|---|
 | [`docs/agents/core-pipeline.md`](docs/agents/core-pipeline.md) | Render pipeline, preview (CPU/GPU), geometry, LUTs, export, goldens | Changing pixels, a stage, preview or export; a golden fails |
 | [`docs/agents/core-edit-model.md`](docs/agents/core-edit-model.md) | v1/v2 edit documents, presets, sharing, migration | Adding an edit field or op, touching presets or `presets/` |
-| [`docs/agents/core-library.md`](docs/agents/core-library.md) | v1 per-shoot index, v2 library, trips, cull | Storage, hashing, import, trips, cull suggestions |
+| [`docs/agents/core-library.md`](docs/agents/core-library.md) | v1 per-shoot index, v2 library, trips, cull | Storage, hashing, import, trips, cull suggestions, photo notes, Details, adaptive panel |
 | [`docs/agents/core-card-backup.md`](docs/agents/core-card-backup.md) | Backup, free card, card restore, failpoints | Anything that copies to or deletes from a card or remote |
 | [`docs/agents/core-auto.md`](docs/agents/core-auto.md) | Auto look, CLIP scenes, subject, face models, `clip` feature | Auto look, ONNX models, the no-default-features build |
 | [`docs/agents/cli.md`](docs/agents/cli.md) | `crates/cli` | Adding or changing a CLI command |
@@ -109,4 +109,4 @@ starting or pitching a phase or cluster, read `.claude/learning.md` and name the
 concepts it uses. Claude writes all the code (no `TODO(owner)` pieces). Remind the
 owner to run `/learn-log` at the end of a phase or session.
 
-<!-- last-sync-docs: 317fa1bfe892a1b3397c29551749171926120be8 -->
+<!-- last-sync-docs: 1b38588b4a4efc234e5d18f97c11fc57f765dbbd -->

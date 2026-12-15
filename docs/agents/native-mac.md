@@ -18,7 +18,8 @@ What N1 left out is listed in `docs/v2/N1-skipped.md`.
   `crates/cli/src/main.rs`); logs go to the log file.
 - **The core never asks before freeing a card**: the Mac app must show its own confirmation
   ([core-card-backup.md](core-card-backup.md)).
-- Copy the existing Tauri layouts; the owner judges each view in the real window, never an agent.
+- Views that Tauri also has follow its layout. Close-ups, Photo notes and the Details tab are Mac only so far. The owner
+  judges each view in the real window, never an agent.
 
 ## How it fits together
 
@@ -34,7 +35,11 @@ What N1 left out is listed in `docs/v2/N1-skipped.md`.
 | `mac/Package.swift` | Targets `Rawflow` (app), `RawflowKit`, `RawflowProtocol`, `RawflowAtomic`; tests `RawflowKitTests` |
 | `mac/Sources/RawflowKit/ServeClient.swift`, `ServeTransport.swift` | Starts and restarts serve, matches replies to requests |
 | `mac/Sources/RawflowKit/FrameRing.swift` | Reads frames from the shared ring (atomics in `RawflowAtomic`) |
-| `mac/Sources/Rawflow/` | The app: today only the Edit view (`EditView.swift`, `EditModel.swift`) plus chrome and focus |
+| `mac/Sources/Rawflow/AppModel.swift`, `Shell.swift` | State above every view (serve client, its one event loop, start-up, job tray) and the window around them |
+| `mac/Sources/Rawflow/AppModel+<View>.swift`, `<View>View.swift` | One pair per view: state and serve calls, then layout (Library, Card, Export, Presets, Settings) |
+| `mac/Sources/Rawflow/EditModel.swift`, `EditView.swift` | The Edit view; its panels are their own files (`LookPanel`, `Composites`, `CurveEditor`, `CropOverlay`, `LevelJoystick`, `CloseUps`, `PhotoNotes`, `DetailsPanel`, `PasteSheet`) |
+| `mac/Sources/Rawflow/Chrome.swift` | The one file where glass and material appear (S14 §2.12) |
+| `mac/Sources/RawflowKit/` | View-free state machines and input maths, so tests run them without a window: `KeyRouter`, `Selection`, `Schedule`, `NudgeQueue`, `EditEpoch`, `FineInput`, `ViewMath`, `CropLayout` |
 | `mac/schema/rawflow.schema.json` | Generated schema, committed |
 | `mac/tools/gen.sh` | Schema → Swift types (runs `rawflow serve --schema`, then quicktype via `mac/tools/`) |
 | `mac/scripts/bundle.sh` | Builds `Rawflow.app` with the serve binary inside |
@@ -56,6 +61,6 @@ cargo test -p rawflow-api --features serve,failpoints --test fp_serve -- --test-
 ## Spikes
 
 `spikes/` is a separate throwaway crate (own `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`), **not** a
-workspace member. Binaries in `spikes/src/bin/` (`k1`, `k3`, `k6`, `k7_serve`, `clip`, `libraw`), the K7/K7b
+workspace member. Binaries in `spikes/src/bin/` (such as `k1`, `k7_serve`, `nr_probe`, `dehaze_probe`, `lens_probe`), the K7/K7b
 Swift spikes in `spikes/k7-mac/`, results in `docs/spikes.md`. Don't import spike code into the product;
 rewrite it in the core.

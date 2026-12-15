@@ -33,6 +33,14 @@ S13 (trips) in `docs/v2/specs/`. File locations for users: the "Where files live
 - `local_settings` are never synced or sent; `ui_settings` are synced (S07) as `settings/ui.json`.
 - **Cull only suggests.** `cull.rs` never changes the human flag (`cull set` does). Sharpness is judged
   within a burst, at the focus point and on faces from `faces.rs` ([core-auto.md](core-auto.md)).
+- **A stored focus check is never replaced by a single-photo one** (`Library::measure_photo`): a cull's result has burst
+  context that one frame lacks. Bump `library::checks::CHECK_VERSION` when `cull::Suggestion`, `cull::Tuning` or the
+  detectors change; rows of another version read as unchecked.
+- `notes.rs` is pure: notes come from the histogram, EXIF numbers and the stored check. `notes::worst` over stored checks
+  (the Library tile mark) never measures.
+- A new local setting must be added to `LOCAL_KEYS` **and** `check_local` in `library/settings.rs`; an unlisted key is
+  rejected.
+- `details.rs` shows serial numbers because it is local display only; export still strips them.
 - Trip grouping (`trips::group`) is a pure function over `(file, day)` pairs; test it without disk.
 - Tests redirect everything with `RAWFLOW_DATA_DIR`, `RAWFLOW_CACHE_DIR` and `RAWFLOW_PHOTO_DIR`; never
   let a test touch the real app data.
@@ -43,6 +51,10 @@ S13 (trips) in `docs/v2/specs/`. File locations for users: the "Where files live
 |---|---|
 | `crates/core/src/library.rs` | v2 `Library`: folders, scan, hashing, query, thumbnails, state, history, exports |
 | `crates/core/src/library/settings.rs` | UI (synced) and local (never synced) settings |
+| `crates/core/src/library/checks.rs` | Focus checks cached per photo hash (`photo_checks`) |
+| `crates/core/src/library/panel.rs` | Adaptive edit panel (S10 §2.4): what shows before "More", pins, promotion of often-used controls |
+| `crates/core/src/notes.rs` | Photo notes: "too dark", "eyes out of focus" and the like |
+| `crates/core/src/details.rs` | The Details tab's label/value rows for one original |
 | `crates/core/src/index.rs` | v1 per-shoot SQLite index: photos, scenes, videos, backups, export state |
 | `crates/core/src/shoot.rs` | `data_dir`, `cache_dir`, `index_path`, `open_shoot`, `hash_file`, v1 `import` |
 | `crates/core/src/trips.rs` | S13: card split into trips (`plan`, `import`, `group`), rename, merge |
@@ -59,6 +71,8 @@ trips in `~/Pictures/rawflow/`. Check `shoot.rs` and `trips.rs` before stating a
 cargo test -p rawflow-core --test library
 cargo test -p rawflow-core --test trips
 cargo test -p rawflow-core --test settings
+cargo test -p rawflow-core --test photo_checks
+cargo test -p rawflow-core --test details
 cargo test -p rawflow-core --test migrate
 cargo test -p rawflow-core --features failpoints --test fp_library -- --test-threads=1
 ```

@@ -41,6 +41,13 @@ Edit documents and presets that feed `Params` are in [core-edit-model.md](core-e
   decode (`Decoded::nr_sigma`, like auto EV) and passed in `Params::nr_sigma`, so a preview rectangle and the export
   shrink by the same amount. It reaches `render::nr_reach(s)` pixels (62 at `s = 1`), which the preview margin always
   includes. On the GPU it is `fs_nr_in` plus one `fs_nr_level` pipeline per level (override constant `LEVEL`).
+- **`detail.dehaze` is also measured once per decode** (`render::haze_map`, kept beside the decode, passed in
+  `Params::haze`), so a preview rectangle and the export remove the same haze. The airlight is **neutral on purpose**:
+  a coloured one shifts hue (a blue sky turned mint). Do not "restore" its colour (S02 §3.4a).
+- `Engine::hover_doc` renders at the main view when the request carries one (`PreviewHoverReq.view`), so a zoomed hover
+  lines up with the photo; without it, the whole picture at long edge 320.
+- `Engine::faces` finds faces on a render of the document, so its boxes are already in output space: never map them
+  through the geometry again. Empty without `clip`.
 - `RAWFLOW_NO_GPU=1` forces the CPU preview backend. It is process-wide, so tests that set it hold a lock.
 
 ## Files

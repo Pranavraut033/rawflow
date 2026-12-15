@@ -18,7 +18,7 @@ Plans and measured traps: `docs/p4-plan.md`, `docs/p4-exit-check.md`.
   must show its own confirmation before calling it.
 - On the CLI only `free-card` has `--plan`/`--apply`. `backup::plan` exists as a core function (the app
   shows it before a backup), but backup only copies (`rclone copy`) and never deletes, and
-  `card restore` only adds. Keep them additive. (`CLAUDE.md` calls all three files two-step.)
+  `card restore` only adds. Keep them additive.
 - Never run backup tests against a real remote; tests back up to a local temp folder and point
   `RCLONE_CONFIG` at an empty file.
 
@@ -45,7 +45,7 @@ Plans and measured traps: `docs/p4-plan.md`, `docs/p4-exit-check.md`.
 | `crates/core/src/freecard.rs` | Free the card: `plan`, `load`, `apply` |
 | `crates/core/src/card.rs` | `restore`: rebuild a card's layout from a backup |
 | `crates/core/src/trips.rs` | Card import trip by trip ([core-library.md](core-library.md)) |
-| `app/src-tauri/src/card.rs` | The app's card commands; forwards to these functions |
+| `crates/api/src/card.rs` | Card commands of both front ends; forwards to these functions |
 
 CLI: `rawflow backup`, `rawflow free-card`, `rawflow card restore`; flags and exit codes in `docs/cli.md`
 (exit 4 = refused as unsafe).

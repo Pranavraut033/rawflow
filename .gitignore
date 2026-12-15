@@ -2,6 +2,7 @@
 /spikes/target
 /samples
 /out
+/.codegraph/
 *.ARW
 *.arw
 *.onnx

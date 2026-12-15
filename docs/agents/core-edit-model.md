@@ -15,7 +15,6 @@ S06 (presets) in `docs/v2/specs/`. Preset schema 2 is defined in `docs/v2/specs/
 - `look::Params` is the render input for both; `edit::to_v1` bridges a v2 document to the unchanged v1
   pipeline. The golden tests already import `edit::{resolve, EditDoc}`.
 - New edit work goes in `edit.rs`. Touch `look.rs` only when the render input (`Params`) itself changes.
-- `CLAUDE.md`'s Architecture line still names `look.rs` for `EditDoc`; for v2 that is `edit.rs`.
 
 ## Invariants
 
@@ -33,8 +32,12 @@ S06 (presets) in `docs/v2/specs/`. Preset schema 2 is defined in `docs/v2/specs/
 - Paste and reset move whole `edit::Group`s; every field is in exactly one group (S05 §3.2).
 - `edit::curve_edit(doc, channel, op)` (`edit/curve.rs`) is every tone-curve point rule (move, insert, add, remove,
   reset) for one channel; its reply carries the doc, points, drawn `samples` (the renderer's own table) and `can_add`.
-- `edit::rotate_by(doc, quarter_turns)` turns `geometry.rotate`; `edit::crop_nudge(rect, handle, dx, dy)` moves a crop
-  handle and always returns a valid crop. Front ends send input, never do this arithmetic.
+- `edit::rotate_by(doc, quarter_turns)` and `edit::flip_by(doc, horizontal)` carry the stored crop along, so it keeps its
+  place on the picture. Rotate comes before the flips, so under one flip the stored turn runs the other way; a flip
+  negates `straighten`. `edit::crop_nudge(rect, handle, dx, dy)` moves a crop handle and always returns a valid crop.
+  Front ends send input, never do this arithmetic.
+- `edit::crop_nudge_snap` is `crop_nudge` plus a snap to a menu ratio within 2 % (never for Move); it and
+  `crop_ratio_of(rect, aspect)` name the ratio a frame has. Front ends show that name, never their own guess.
 - Crop ratio rules (S10 §2.7.3, all in `edit.rs`): `crop_nudge` handles are Move, 4 edges, 4 corners (a corner is its x
   edge and y edge computed separately). `crop_nudge_lock(rect, handle, dx, dy, frac)` keeps crop-fraction ratio
   `frac` = w/h: far edge(s) fixed, other axis of an edge handle centred, both sides derived from `frac` (no drift), a rect
@@ -67,7 +70,9 @@ S06 (presets) in `docs/v2/specs/`. Preset schema 2 is defined in `docs/v2/specs/
 | Path | Purpose |
 |---|---|
 | `crates/core/src/edit.rs` | v2 `EditDoc`, `Op`, `Group`, validation, canonical JSON, `resolve`, `to_v1`, `EditError` |
+| `crates/core/src/edit/curve.rs` | `curve_edit`: every tone-curve point rule |
 | `crates/core/src/edit/fine.rs` | `fine_tune`, `fine_tune_ops`, `FineTune`, `FineField`, `Blend`, `blend_of`, `PHOTO_ONLY` |
+| `crates/core/src/text.rs` | Guidance text read from `app/src/text/en.json` |
 | `crates/core/src/look.rs` | v1 editor model and preset JSON v1; `Params` (render input) |
 | `crates/core/src/preset.rs` | Preset schema 2: `parse`, `validate`, `fingerprint`, `slug`, `PresetError` |
 | `crates/core/src/presets.rs` | Preset library on disk and the validator behind `rawflow presets validate` |
