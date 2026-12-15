@@ -100,6 +100,7 @@ Request fields are the core function's arguments by name, with the owning sheet'
 | S12 | `preview_explain_pair` | `preview::Engine::explain_pair_doc` | `session`, `request_id`, `doc_json`, `control`, `tab: HslTab` | raw bytes §3.6: 2 frames, or 1 for "no visible change" | Q |
 | S03 | `preview_pick_white` | `preview::Engine::pick_white` | `session`, `doc_json`, `u`, `v` | `[f32; 2]` | Q |
 | S03 | `preview_crop_frame` | `preview::Engine::crop_frame` | `session`, `doc_json` | `CropFrame` | Q |
+| S03 | `preview_faces` | `preview::Engine::faces` | `session`, `doc_json` | `Vec<[f64; 4]>` | Q |
 | S04 | `library_add_folder`; `library_remove_folder`; `library_folders` | `Library::add_folder`; `remove_folder`; `folders` | `path`; `FolderId`; — | `FolderId`; `()`; `Vec<Folder>` | Q |
 | S04 | `library_scan`; `library_hash_pending` | `Library::scan`; `hash_pending` | `FolderId`, `show_paired_jpegs`; `max_files`, `visible: Vec<PathBuf>` | `ScanReport`; `HashReport` | J |
 | S04 | `library_ensure_hashed` | `Library::ensure_hashed` | `path` | `Hash` (an already hashed file: `job_done` at once) | J |

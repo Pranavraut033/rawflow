@@ -385,6 +385,11 @@ export function previewCropFrame(req: PreviewHistogramReq): Promise<CropFrame> {
   return invoke<CropFrame>("preview_crop_frame", { req });
 }
 
+/** `preview_faces` (quick) */
+export function previewFaces(req: PreviewHistogramReq): Promise<Array<[number, number, number, number]>> {
+  return invoke<Array<[number, number, number, number]>>("preview_faces", { req });
+}
+
 /** `auto_reason_parts` (quick) */
 export function autoReasonParts(req: ReasonPartsReq): Promise<Array<[string, Array<string>]>> {
   return invoke<Array<[string, Array<string>]>>("auto_reason_parts", { req });
@@ -640,6 +645,7 @@ export interface Commands {
   previewExplainPair(req: PreviewExplainPairReq): Promise<ArrayBuffer>;
   previewPickWhite(req: PickWhiteReq): Promise<[number, number]>;
   previewCropFrame(req: PreviewHistogramReq): Promise<CropFrame>;
+  previewFaces(req: PreviewHistogramReq): Promise<Array<[number, number, number, number]>>;
   autoReasonParts(req: ReasonPartsReq): Promise<Array<[string, Array<string>]>>;
   presetList(): Promise<Array<PresetEntry>>;
   presetShelfQuery(req: ShelfQueryReq): Promise<PresetShelves>;
@@ -736,6 +742,7 @@ export const commands: Commands = {
   previewExplainPair,
   previewPickWhite,
   previewCropFrame,
+  previewFaces,
   autoReasonParts,
   presetList,
   presetShelfQuery,

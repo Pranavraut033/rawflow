@@ -117,6 +117,7 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S02-A56–A57 | `geometry.rs` | 5.5 | Uncropped canvas and `crop_space` |
 | S03-A52 | `preview.rs` | 5.5 | Uncropped frame; GPU half in `parity.rs` (skip `gpu`) |
 | S03-A53 | `preview.rs` | 5.5 | `Engine::crop_frame` |
+| S03-A54 | `preview.rs` | 5.5 | `Engine::faces` |
 | S10-A40 | §5a | 3 | manual: contrast in the four theme modes |
 | S10-A41 | §5a | 4 | manual: 1,000-photo scroll gate on the owner's Mac; component clause (visible + 40 tiles) in `app/src/**/*.test.tsx` |
 | S12-A1–A19 | `crates/core/tests/*.rs` (A18–A19), `app/src/text/en.test.ts` (A1–A2), `app/src/**/*.test.tsx` (the rest); the core halves of A1 and A13–A16 (explain plan and pair) are in `crates/core/src/edit.rs` `explain_tests`, `crates/core/tests/preview.rs` and `app/src-tauri/tests/commands.rs` | 3 | text file, tips, help line, "?" renders, explained Auto; A17's 1 s fill is also a §5a row |

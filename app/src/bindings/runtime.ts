@@ -150,6 +150,7 @@ export const COMMAND_NAMES = [
   "preview_explain_pair",
   "preview_pick_white",
   "preview_crop_frame",
+  "preview_faces",
   "auto_reason_parts",
   "preset_list",
   "preset_shelf_query",

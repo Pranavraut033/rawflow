@@ -711,6 +711,24 @@
         "$ref": "#/definitions/FrameRef"
       }
     },
+    "preview_faces": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/PreviewHistogramReq"
+      },
+      "res": {
+        "items": {
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        },
+        "type": "array"
+      }
+    },
     "preview_histogram": {
       "kind": "quick",
       "req": {

@@ -378,6 +378,7 @@ const BUILT: &[&str] = &[
     "preview_explain_pair",
     "preview_pick_white",
     "preview_crop_frame",
+    "preview_faces",
     "preview_look_thumbs",
     "auto_reason_parts",
     "preset_list",
@@ -2141,6 +2142,25 @@ fn s09_a1_preview_crop_frame() {
         doc_json: DOC_EMPTY.into(),
     };
     let e = preview_crop_frame(&f.state, &*f.ev, req).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_PREVIEW_SESSION);
+}
+
+#[test]
+fn s09_a1_preview_faces() {
+    let f = Fx::new("a1-faces");
+    let session = f.state.engine.open_linear(synth(64, 48)).unwrap();
+    let req = PreviewHistogramReq {
+        session,
+        doc_json: DOC_EMPTY.into(),
+    };
+    let got = preview_faces(&f.state, &*f.ev, req).unwrap();
+    assert!(got.is_empty());
+    preview_close(&f.state, &*f.ev, PreviewCloseReq { session }).unwrap();
+    let req = PreviewHistogramReq {
+        session,
+        doc_json: DOC_EMPTY.into(),
+    };
+    let e = preview_faces(&f.state, &*f.ev, req).unwrap_err();
     assert_eq!(e.code, ErrorCode::E_PREVIEW_SESSION);
 }
 

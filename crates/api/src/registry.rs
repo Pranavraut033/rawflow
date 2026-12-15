@@ -96,6 +96,7 @@ macro_rules! for_each_command {
             preview_explain_pair (PreviewExplainPairReq => Vec<u8>) Raw;
             preview_pick_white (PickWhiteReq => [f32; 2]) Quick;
             preview_crop_frame (PreviewHistogramReq => CropFrame) Quick;
+            preview_faces (PreviewHistogramReq => Vec<[f64; 4]>) Quick;
             auto_reason_parts (ReasonPartsReq => Vec<(String, Vec<String>)>) Quick;
             preset_list (() => Vec<PresetEntry>) Quick;
             preset_shelf_query (ShelfQueryReq => PresetShelves) Quick;

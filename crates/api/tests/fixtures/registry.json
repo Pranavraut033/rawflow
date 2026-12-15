@@ -212,6 +212,10 @@
     "kind": "quick"
   },
   {
+    "name": "preview_faces",
+    "kind": "quick"
+  },
+  {
     "name": "auto_reason_parts",
     "kind": "quick"
   },

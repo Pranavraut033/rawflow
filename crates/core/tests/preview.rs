@@ -2148,3 +2148,16 @@ fn s03_a53_crop_frame() {
         "E_PREVIEW_SESSION"
     );
 }
+
+#[test]
+fn s03_a54_faces_empty_without_faces() {
+    let e = Engine::new(false);
+    let s = e.open_linear(synth(600, 400)).unwrap();
+    assert!(e.faces(s, &doc_with(&[])).unwrap().is_empty());
+    assert_eq!(
+        e.faces(SessionId(u64::MAX), &doc_with(&[]))
+            .unwrap_err()
+            .code(),
+        "E_PREVIEW_SESSION"
+    );
+}

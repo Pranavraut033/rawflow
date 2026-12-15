@@ -1518,6 +1518,44 @@ impl Engine {
         })
     }
 
+    /// Face boxes `[x0, y0, x1, y1]` in 0..1 of the photo as `doc` renders it (the space of a
+    /// frame's `View.center`), largest first, at most 12 (S03 §3.1). Detection runs on a `Fit`
+    /// frame of about 1024 px. Without the `clip` feature, or when the detector cannot load or
+    /// run, the list is empty, never an error; an unknown session gives `E_PREVIEW_SESSION`.
+    pub fn faces(&self, session: SessionId, doc: &EditDoc) -> Result<Vec<[f64; 4]>, PreviewError> {
+        self.session(session)?;
+        #[cfg(not(feature = "clip"))]
+        {
+            let _ = doc;
+            Ok(Vec::new())
+        }
+        #[cfg(feature = "clip")]
+        {
+            let view = ExplainView::Fit { w: 1024, h: 1024 };
+            let f = self.explain_doc(session, 0, doc, view)?;
+            let rgb: Vec<u8> = f
+                .rgba
+                .chunks_exact(4)
+                .flat_map(|p| p.iter().take(3).copied())
+                .collect();
+            let Some(img) = image::RgbImage::from_raw(f.width, f.height, rgb) else {
+                return Ok(Vec::new());
+            };
+            // Borrowed from the shared pool after the render, as cull does (lock order: decode, then models).
+            let Ok(mut det) = crate::mem::DETECTORS.get(crate::faces::Detectors::load) else {
+                return Ok(Vec::new());
+            };
+            let Ok(found) = det.faces(&img) else {
+                return Ok(Vec::new());
+            };
+            let mut boxes: Vec<[f64; 4]> = found.iter().map(|f| f.bbox.map(f64::from)).collect();
+            let area = |b: &[f64; 4]| (b[2] - b[0]) * (b[3] - b[1]);
+            boxes.sort_by(|a, b| area(b).total_cmp(&area(a)));
+            boxes.truncate(12);
+            Ok(boxes)
+        }
+    }
+
     /// The camera's embedded JPEG of the session's RAW, upright, as a `Main` frame of that
     /// session with `request_id` 0 and `embedded: true` (S03 §2.22); `None` when the photo is not
     /// a RAW, has none, or the session is unknown. Reads only the embedded preview, not the RAW.

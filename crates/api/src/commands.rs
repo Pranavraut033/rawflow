@@ -1748,6 +1748,17 @@ pub fn preview_crop_frame(
     Ok(state.engine.crop_frame(req.session, &doc)?)
 }
 
+/// Face boxes of the photo as `doc` renders it, largest first, at most 12; empty without the
+/// `clip` feature (S03 §3.1 `faces`).
+pub fn preview_faces(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: PreviewHistogramReq,
+) -> Result<Vec<[f64; 4]>, IpcError> {
+    let doc = parse_doc(&req.doc_json)?;
+    Ok(state.engine.faces(req.session, &doc)?)
+}
+
 // ---------- shell ----------
 
 pub fn job_cancel(
