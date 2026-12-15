@@ -419,6 +419,7 @@ struct PhotoGrid: View {
                 .focused($focused)
                 .focusEffectDisabled()  // ponytail: no region ring until the accessibility pass
                 .onKeyPress { key($0, cols: cols) }
+                .task(id: app.items) { await app.loadNoteMarks() }
                 .onChange(of: app.selection.cursor) { _, id in
                     if let id { scroller.scrollTo(id) }
                 }
@@ -459,6 +460,11 @@ struct PhotoGrid: View {
                         if selected { pill("☑ Selected") }
                         ForEach(states.cull, id: \.self) { pill($0) }
                         Spacer()
+                        if let mark = item.key.hash.flatMap({ app.edit.noteMarks[$0] }) {
+                            Image(systemName: "exclamationmark.circle.fill")
+                                .foregroundStyle(mark == .warn ? tokens(.warning) : tokens(.muted))
+                                .help("This photo has notes. Open it in Edit to read them.")
+                        }
                     }
                     Spacer()
                     HStack(spacing: 3) {

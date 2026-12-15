@@ -43,6 +43,13 @@ extension AppModel {
         }
     }
 
+    /// The tiles' note marks for the photos shown (`library_notes_summary`); held by `edit` (the store is there).
+    func loadNoteMarks() async {
+        guard let client else { return }
+        let hashes = items.compactMap(\.key.hash)
+        edit.noteMarks = hashes.isEmpty ? [:] : ((try? await client.libraryNotesSummary(LibraryNotesSummaryReq(hashes: hashes))) ?? [:])
+    }
+
     var reading: Bool { jobs.values.contains { $0.kind == .scan || $0.kind == .hashPending } }
 
     func setOptions(_ next: GridOptions) {

@@ -29,7 +29,9 @@ final class EditModel {
     /// The document's `curve` subtree, assigned only when it changes, so the curve row does not follow every slider.
     private(set) var curveDoc: JSON?
     /// Counts committed document changes (a commit, history, Auto), not drag ticks: the Explain popover refreshes on it.
-    private(set) var docStamp = 0
+    private(set) var docStamp = 0 {
+        didSet { notesSoon() }
+    }
     var frame: CGImage?
     var baseThumb: NSImage?
     var opening = false
@@ -312,6 +314,8 @@ final class EditModel {
         meta = nil
         frame = nil
         histogram = nil
+        notes = nil
+        tried = nil
         history = []
         banner = nil
         opening = true
@@ -350,6 +354,7 @@ final class EditModel {
             session = opened
             activate(UInt64(opened))
             invalidate()
+            notesSoon()
         } catch {
             failed(error)
         }
@@ -1726,6 +1731,70 @@ final class EditModel {
             }
             explainPump()
         }
+    }
+
+    // MARK: Photo notes: what is a note, its words and its control are the core's (`photo_notes`, `photo_check`).
+
+    /// The open photo's notes; `focus` is nil until the photo has been checked.
+    private(set) var notes: PhotoNotes?
+    /// The photo whose focus check is running.
+    private var checking: String?
+    var checkingFocus: Bool { checking != nil && checking == hash }
+    /// Library's tile marks (`library_notes_summary`): the worst severity by photo hash.
+    var noteMarks: [String: Severity] = [:]
+    /// The control "Go to" asked for; the Fine-tune tab opens its section and scrolls to it, then clears this.
+    var reveal: String?
+    @ObservationIgnored private var tried: String?
+    @ObservationIgnored private var notesTimer: Task<Void, Never>?
+
+    /// Reads the notes 400 ms after the last change, so a drag asks once.
+    private func notesSoon() {
+        notesTimer?.cancel()
+        notesTimer = Task {
+            try? await Task.sleep(for: .milliseconds(400))
+            if !Task.isCancelled { await loadNotes() }
+        }
+    }
+
+    private func loadNotes() async {
+        guard let client, let asked = hash, let session, stored == .ok else { return }
+        let text = doc
+        do {
+            let got = try await client.photoNotes(PhotoNotesReq(docJson: text.text(), hash: asked, session: session))
+            guard asked == hash else { return }  // the latest photo wins
+            notes = got
+            if got.focus == nil, tried != asked {  // one check per opening, whatever it finds
+                tried = asked
+                await checkFocus(asked)
+            }
+        } catch {
+            failed(error)
+        }
+    }
+
+    /// The focus check job, awaited; its notes join the exposure ones of the photo if that is still the open one.
+    private func checkFocus(_ asked: String) async {
+        guard let client, checking != asked else { return }
+        checking = asked
+        defer { if checking == asked { checking = nil } }
+        do {
+            let done = try await client.waitJob(try await client.photoCheck(PhotoCheckReq(hash: asked)))
+            if asked == hash, case .photoCheck(let found)? = done, let found, let now = notes {
+                notes = PhotoNotes(exposure: now.exposure, focus: found)
+            }
+        } catch {
+            failed(error)
+        }
+    }
+
+    /// The panel's own label of a control, for "Go to …"; nil when the panel has no such control.
+    func controlLabel(_ id: String) -> String? {
+        panel?.sections.lazy.flatMap(\.controls).first { $0.id == id }?.label
+    }
+
+    func goTo(_ id: String) {
+        panelTab = .fineTune
+        reveal = id
     }
 
     // MARK: Keys and menus (S14 §2.13 item 5)

@@ -507,10 +507,19 @@ struct PanelView: View {
             }
             .padding(.horizontal, Self.rowPadding)
             .padding(.vertical, 6)
-            ScrollView {
-                switch model.panelTab {
-                case .look: LookPanel(model: model, tokens: tokens)
-                case .fineTune: fineTune
+            ScrollViewReader { scroller in
+                ScrollView {
+                    PhotoNotesFold(model: model, tokens: tokens)
+                    switch model.panelTab {
+                    case .look: LookPanel(model: model, tokens: tokens)
+                    case .fineTune: fineTune
+                    }
+                }
+                .task(id: model.reveal) {  // "Go to": the sections open first (`SectionView`), then the row is brought in
+                    guard let id = model.reveal else { return }
+                    try? await Task.sleep(for: .milliseconds(150))
+                    withAnimation { scroller.scrollTo(id, anchor: .center) }
+                    model.reveal = nil
                 }
             }
             .clipped()
@@ -713,6 +722,11 @@ struct SectionView: View {
         }
         .padding(.horizontal, PanelView.rowPadding)
         .padding(.vertical, 4)
+        .task(id: model.reveal) {  // "Go to" a control of this section: open it and its "More"
+            guard let id = model.reveal, section.controls.contains(where: { $0.id == id }) else { return }
+            expanded = true
+            if controls(\.more).contains(where: { $0.id == id }) { model.moreOpen.insert(section.id) }
+        }
     }
 
     /// The section's controls in the core's layout order; unknown ids are skipped.
@@ -748,6 +762,7 @@ struct SectionView: View {
             // Learning mode: "?" on top-level rows with fields (not Auto); HSL and split children have none.
             if model.learningMode, !control.fields.isEmpty { ExplainButton(model: model, control: control, tokens: tokens) }
         }
+        .id(control.id)
         .contextMenu {
             if !control.fields.isEmpty { Button("Reset") { model.reset(control) } }
             if model.isFront(control.id) {
