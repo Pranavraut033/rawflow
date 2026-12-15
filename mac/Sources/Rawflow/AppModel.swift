@@ -66,6 +66,8 @@ final class AppModel {
 
     @ObservationIgnored private(set) lazy var edit = EditModel(app: self)
     @ObservationIgnored private(set) lazy var card = CardModel(app: self)
+    /// The Presets view's state (`presets` above is the Edit panel's list).
+    @ObservationIgnored private(set) lazy var presetShelf = PresetsModel(app: self)
     @ObservationIgnored private(set) lazy var export = ExportModel(app: self)
 
     var view: AppView { nav.view }

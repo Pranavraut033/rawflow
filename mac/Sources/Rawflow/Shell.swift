@@ -121,7 +121,7 @@ struct ShellView: View {
                 case .library: LibraryView(app: app, tokens: tokens)
                 case .card: CardView(app: app, tokens: tokens)
                 case .export: ExportView(app: app, tokens: tokens)
-                case .presets: later("Presets")
+                case .presets: PresetsView(app: app, model: app.presetShelf, tokens: tokens)
                 case .settings: SettingsView(app: app, tokens: tokens)
                 }
             }
@@ -140,13 +140,6 @@ struct ShellView: View {
                 openWindow(id: ShortcutsSheet.windowId)
                 app.shortcuts = false
             }
-        }
-    }
-
-    /// A view this build does not draw yet (native parity, `docs/v2/native-parity.md`).
-    private func later(_ name: String) -> some View {
-        StateCard(tokens: tokens) {
-            Text(verbatim: "\(name) is not in the native app yet.").foregroundStyle(tokens(.muted))
         }
     }
 
