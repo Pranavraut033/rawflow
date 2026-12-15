@@ -124,6 +124,14 @@
     "kind": "quick"
   },
   {
+    "name": "edit_crop_fit",
+    "kind": "quick"
+  },
+  {
+    "name": "edit_crop_swap",
+    "kind": "quick"
+  },
+  {
     "name": "edit_curve",
     "kind": "quick"
   },
@@ -197,6 +205,10 @@
   },
   {
     "name": "preview_pick_white",
+    "kind": "quick"
+  },
+  {
+    "name": "preview_crop_frame",
     "kind": "quick"
   },
   {

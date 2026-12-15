@@ -25,7 +25,11 @@ import type { CardTripsPlanReq } from "./CardTripsPlanReq";
 import type { CommitReq } from "./CommitReq";
 import type { Counts } from "./Counts";
 import type { Credit } from "./Credit";
+import type { CropFitReq } from "./CropFitReq";
+import type { CropFrame } from "./CropFrame";
 import type { CropNudgeReq } from "./CropNudgeReq";
+import type { CropSwap } from "./CropSwap";
+import type { CropSwapReq } from "./CropSwapReq";
 import type { CurveEdit } from "./CurveEdit";
 import type { CurveReq } from "./CurveReq";
 import type { EditDoc } from "./EditDoc";
@@ -271,6 +275,16 @@ export function editCropNudge(req: CropNudgeReq): Promise<[number, number, numbe
   return invoke<[number, number, number, number]>("edit_crop_nudge", { req });
 }
 
+/** `edit_crop_fit` (quick) */
+export function editCropFit(req: CropFitReq): Promise<[number, number, number, number]> {
+  return invoke<[number, number, number, number]>("edit_crop_fit", { req });
+}
+
+/** `edit_crop_swap` (quick) */
+export function editCropSwap(req: CropSwapReq): Promise<CropSwap> {
+  return invoke<CropSwap>("edit_crop_swap", { req });
+}
+
 /** `edit_curve` (quick) */
 export function editCurve(req: CurveReq): Promise<CurveEdit> {
   return invoke<CurveEdit>("edit_curve", { req });
@@ -364,6 +378,11 @@ export function previewExplainPair(req: PreviewExplainPairReq): Promise<ArrayBuf
 /** `preview_pick_white` (quick) */
 export function previewPickWhite(req: PickWhiteReq): Promise<[number, number]> {
   return invoke<[number, number]>("preview_pick_white", { req });
+}
+
+/** `preview_crop_frame` (quick) */
+export function previewCropFrame(req: PreviewHistogramReq): Promise<CropFrame> {
+  return invoke<CropFrame>("preview_crop_frame", { req });
 }
 
 /** `auto_reason_parts` (quick) */
@@ -599,6 +618,8 @@ export interface Commands {
   editResetGroup(req: ResetGroupReq): Promise<EditDoc>;
   editRotate(req: RotateReq): Promise<EditDoc>;
   editCropNudge(req: CropNudgeReq): Promise<[number, number, number, number]>;
+  editCropFit(req: CropFitReq): Promise<[number, number, number, number]>;
+  editCropSwap(req: CropSwapReq): Promise<CropSwap>;
   editCurve(req: CurveReq): Promise<CurveEdit>;
   editBeforeDoc(req: BeforeDocReq): Promise<EditDoc>;
   editOriginLabel(req: OriginLabelReq): Promise<string>;
@@ -618,6 +639,7 @@ export interface Commands {
   previewExplain(req: PreviewExplainReq): Promise<ArrayBuffer>;
   previewExplainPair(req: PreviewExplainPairReq): Promise<ArrayBuffer>;
   previewPickWhite(req: PickWhiteReq): Promise<[number, number]>;
+  previewCropFrame(req: PreviewHistogramReq): Promise<CropFrame>;
   autoReasonParts(req: ReasonPartsReq): Promise<Array<[string, Array<string>]>>;
   presetList(): Promise<Array<PresetEntry>>;
   presetShelfQuery(req: ShelfQueryReq): Promise<PresetShelves>;
@@ -692,6 +714,8 @@ export const commands: Commands = {
   editResetGroup,
   editRotate,
   editCropNudge,
+  editCropFit,
+  editCropSwap,
   editCurve,
   editBeforeDoc,
   editOriginLabel,
@@ -711,6 +735,7 @@ export const commands: Commands = {
   previewExplain,
   previewExplainPair,
   previewPickWhite,
+  previewCropFrame,
   autoReasonParts,
   presetList,
   presetShelfQuery,

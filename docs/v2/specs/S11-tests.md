@@ -113,6 +113,7 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S10-A57–A63 | `crates/core/src/edit.rs`, `crates/core/src/edit/curve.rs`, `crates/core/src/edit/fine.rs`, `crates/core/tests/edit_model.rs` | 5.5 | Edit composites in core for native parity (curve points, crop nudge, rotate, panel `fields`, fine-tune values: A61–A63); the Swift views are judged in the real window |
 | S10-A64 | §5a | 5.5 | manual: Look / Fine-tune tabs, judged by the owner |
 | S10-A65–A67 | `crates/core/src/edit.rs`, `crates/core/tests/edit_model.rs` | 5.5 | Crop corners, ratio lock, fit, swap and the ratio menu in core |
+| S10-A68 | §5a | 5.5 | manual: Crop and Level in the real window, judged by the owner |
 | S02-A56–A57 | `geometry.rs` | 5.5 | Uncropped canvas and `crop_space` |
 | S03-A52 | `preview.rs` | 5.5 | Uncropped frame; GPU half in `parity.rs` (skip `gpu`) |
 | S03-A53 | `preview.rs` | 5.5 | `Engine::crop_frame` |
@@ -303,6 +304,7 @@ The tester is the owner unless stated. Each row is checked off in `docs/v2/REVIE
 | S10-A40 | 3 | Runs `python3 design/check_contrast.py` in each of the four theme modes and checks the UI | Passes; body text ≥ 4.5:1 (7:1 High contrast); every status is icon + text |
 | S10-A41 | 4 | Scrolls a 1,000-photo folder top to bottom in 5 s on the owner's Mac | No frame longer than the refresh interval; rate and frame times recorded |
 | S10-A64 | 5.5 (N1) | In the real `Rawflow.app`, switches between Look and Fine-tune; picks a card; changes Strength; resets a control; opens a split hue with no own saturation and a black and white preset; looks at the tone curve; undoes and runs Auto | A card pick stays on Look; ticks move with Strength; Reset returns to the tick; the split hue is disabled ("From the preset") and black and white is locked; the preset curve is a dashed line under the photo's; undo and Auto update the totals; the owner judges the look |
+| S10-A68 | 5.5 (N1) | In the real `Rawflow.app`, drags the crop frame, each edge and each corner; picks a ratio, uses Swap and Lock; turns the level joystick with the mouse and the keys (← → 0.1, ⇧ 1.0), resets it by double-click and Backspace | The frame follows the pointer; a ratio fits the largest frame centred in the old one and turns Lock on; Swap turns the ratio around (not for Original and 1:1); a locked ratio does not drift; while cropping and levelling the whole turned picture shows and the area outside the kept frame is faded; the owner judges the look |
 | S12-A17 | 3 | Runs the S12-A17 step in the built app | Both panes fill within 1 s |
 | S14-A21 | 5.5 (N1) | In the real `Rawflow.app`, in every appearance, looks at the photo surround, the floating action bar and the chrome | No glass, material, blur, tint or shadow on or around the photo or the action bar; glass only behind the icon-only tool rail; no text on glass |
 | S14-A22 | 5.5 (N1) | Takes screenshots of the release `Rawflow.app` in each S14 §2.14 state, in the default theme and in high contrast | The owner judges the look and approves or names the fix |

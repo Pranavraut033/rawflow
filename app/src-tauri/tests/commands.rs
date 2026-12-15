@@ -362,6 +362,8 @@ const BUILT: &[&str] = &[
     "edit_reset_group",
     "edit_rotate",
     "edit_crop_nudge",
+    "edit_crop_fit",
+    "edit_crop_swap",
     "edit_curve",
     "edit_before_doc",
     "edit_origin_label",
@@ -375,6 +377,7 @@ const BUILT: &[&str] = &[
     "preview_explain",
     "preview_explain_pair",
     "preview_pick_white",
+    "preview_crop_frame",
     "preview_look_thumbs",
     "auto_reason_parts",
     "preset_list",
@@ -878,6 +881,7 @@ fn s09_a17_frame_header_render_hover_histogram() {
         clip_highlights: false,
         clip_shadows: false,
         dragging: false,
+        uncropped: false,
     };
     let bytes = preview_render(&f.state, &*f.ev, req).unwrap();
     assert_eq!(bytes.len(), 32 + 6_828_800);
@@ -1447,6 +1451,7 @@ fn s09_a1_preview_render() {
         clip_highlights: false,
         clip_shadows: false,
         dragging: false,
+        uncropped: false,
     };
     let bytes = preview_render(&f.state, &*f.ev, req).unwrap();
     let core = Engine::new(false);
@@ -2039,19 +2044,104 @@ fn s09_a1_edit_crop_nudge() {
         handle: CropHandle::Move,
         dx: 0.01,
         dy: -0.02,
+        ratio: None,
     };
     let got = edit_crop_nudge(&f.state, &*f.ev, req).unwrap();
     let want = rawflow_core::edit::crop_nudge([0.1, 0.1, 0.5, 0.5], CropHandle::Move, 0.01, -0.02)
         .unwrap();
+    assert_eq!(got, want);
+    // locked: the core's `crop_nudge_lock`
+    let req = CropNudgeReq {
+        rect: [0.1, 0.1, 0.5, 0.5],
+        handle: CropHandle::BottomRight,
+        dx: 0.05,
+        dy: 0.0,
+        ratio: Some(1.0),
+    };
+    let got = edit_crop_nudge(&f.state, &*f.ev, req).unwrap();
+    let want = rawflow_core::edit::crop_nudge_lock(
+        [0.1, 0.1, 0.5, 0.5],
+        CropHandle::BottomRight,
+        0.05,
+        0.0,
+        1.0,
+    )
+    .unwrap();
     assert_eq!(got, want);
     let req = CropNudgeReq {
         rect: [0.5, 0.0, 0.6, 1.0],
         handle: CropHandle::Move,
         dx: 0.01,
         dy: 0.0,
+        ratio: None,
     };
     let e = edit_crop_nudge(&f.state, &*f.ev, req).unwrap_err();
     assert_eq!(e.code, ErrorCode::E_DOC_INVALID);
+    let req = CropNudgeReq {
+        rect: [0.1, 0.1, 0.5, 0.5],
+        handle: CropHandle::Move,
+        dx: 0.0,
+        dy: 0.0,
+        ratio: Some(0.01),
+    };
+    let e = edit_crop_nudge(&f.state, &*f.ev, req).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_DOC_RANGE);
+}
+
+#[test]
+fn s09_a1_edit_crop_fit() {
+    let f = Fx::new("a1-crop-fit");
+    let rect = [0.1, 0.1, 0.6, 0.6];
+    let req = CropFitReq { rect, frac: 1.5 };
+    let got = edit_crop_fit(&f.state, &*f.ev, req).unwrap();
+    assert_eq!(got, rawflow_core::edit::crop_fit(rect, 1.5).unwrap());
+    let req = CropFitReq { rect, frac: 0.01 };
+    let e = edit_crop_fit(&f.state, &*f.ev, req).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_DOC_RANGE);
+}
+
+#[test]
+fn s09_a1_edit_crop_swap() {
+    let f = Fx::new("a1-crop-swap");
+    let rect = [0.0, 0.0, 1.0, 1.0];
+    let req = CropSwapReq {
+        rect,
+        ratio: "4:5".into(),
+        aspect: 1.5,
+    };
+    let got = edit_crop_swap(&f.state, &*f.ev, req).unwrap();
+    assert_eq!(
+        got,
+        rawflow_core::edit::crop_swap(rect, "4:5", 1.5).unwrap()
+    );
+    let req = CropSwapReq {
+        rect,
+        ratio: "nope".into(),
+        aspect: 1.5,
+    };
+    let e = edit_crop_swap(&f.state, &*f.ev, req).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_DOC_INVALID);
+}
+
+#[test]
+fn s09_a1_preview_crop_frame() {
+    let f = Fx::new("a1-crop-frame");
+    let session = f.state.engine.open_linear(synth(64, 48)).unwrap();
+    let req = PreviewHistogramReq {
+        session,
+        doc_json: DOC_EMPTY.into(),
+    };
+    let got = preview_crop_frame(&f.state, &*f.ev, req).unwrap();
+    let core = Engine::new(false);
+    let s2 = core.open_linear(synth(64, 48)).unwrap();
+    assert_eq!(got, core.crop_frame(s2, &EditDoc::default()).unwrap());
+    preview_close(&f.state, &*f.ev, PreviewCloseReq { session }).unwrap();
+    let req = PreviewHistogramReq {
+        session,
+        doc_json: DOC_EMPTY.into(),
+    };
+    let e = preview_crop_frame(&f.state, &*f.ev, req).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_PREVIEW_SESSION);
 }
 
 #[test]
@@ -3026,6 +3116,7 @@ fn s09_a13_a_third_job_waits_for_a_slot_while_quick_commands_answer() {
         clip_highlights: false,
         clip_shadows: false,
         dragging: false,
+        uncropped: false,
     };
     assert!(preview_render(&f.state, &*f.ev, req).is_ok());
     assert_eq!(f.state.jobs.running(), 3);

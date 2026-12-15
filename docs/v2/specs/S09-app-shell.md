@@ -92,13 +92,14 @@ Request fields are the core function's arguments by name, with the owning sheet'
 | S01 | `library_restore`, `library_snapshot`, `library_set_rating`, `library_set_flag` | `Library::restore`, `snapshot`, `set_rating`, `set_flag` | `hash` + `seq`; `label`; `rating: u8`; `flag: Flag` | as S01 §3.5 | Q |
 | S01 | `library_export_counts`; `library_migrate_v1` | `Library::export_counts`; `migrate_v1` | —; `dry_run` | `Counts`; `MigrationReport` | Q; J |
 | S03 | `preview_backend`, `preview_open`, `preview_close` | `preview::Engine::backend`, `open`, `close` | —; `path`, `wb: WbPreset`; `session` | `Backend`; `SessionId`; `()` | Q |
-| S03 | `preview_render` | `preview::Engine::render_doc` | `session`, `DocRequest` (S03 §3; its document as `doc_json`) | raw bytes, §3.6 | Q |
+| S03 | `preview_render` | `preview::Engine::render_doc` | `session`, `DocRequest` (S03 §3; its document as `doc_json`; `uncropped` defaults to false) | raw bytes, §3.6 | Q |
 | S03 | `preview_hover` | `preview::Engine::hover_doc` | `session`, `request_id`, `doc_json`, `preset_id` | raw bytes, §3.6 | Q |
 | S03 | `preview_look_thumbs` | `preview::Engine::look_thumbs_doc` | `session`, `request_id`, `doc_json`, `preset_ids`, `long_edge` | raw bytes, §3.6 frames back to back, `kind` 3 | Q |
 | S03 | `preview_histogram` | `preview::Engine::histogram_doc` | `session` and S03 §3's arguments, document as `doc_json` | `Histogram` | Q |
 | S03 | `preview_explain` | `preview::Engine::explain_doc` | `session`, `request_id`, `doc_json`, `view: ExplainView` | raw bytes, §3.6 | Q |
 | S12 | `preview_explain_pair` | `preview::Engine::explain_pair_doc` | `session`, `request_id`, `doc_json`, `control`, `tab: HslTab` | raw bytes §3.6: 2 frames, or 1 for "no visible change" | Q |
 | S03 | `preview_pick_white` | `preview::Engine::pick_white` | `session`, `doc_json`, `u`, `v` | `[f32; 2]` | Q |
+| S03 | `preview_crop_frame` | `preview::Engine::crop_frame` | `session`, `doc_json` | `CropFrame` | Q |
 | S04 | `library_add_folder`; `library_remove_folder`; `library_folders` | `Library::add_folder`; `remove_folder`; `folders` | `path`; `FolderId`; — | `FolderId`; `()`; `Vec<Folder>` | Q |
 | S04 | `library_scan`; `library_hash_pending` | `Library::scan`; `hash_pending` | `FolderId`, `show_paired_jpegs`; `max_files`, `visible: Vec<PathBuf>` | `ScanReport`; `HashReport` | J |
 | S04 | `library_ensure_hashed` | `Library::ensure_hashed` | `path` | `Hash` (an already hashed file: `job_done` at once) | J |
@@ -109,7 +110,9 @@ Request fields are the core function's arguments by name, with the owning sheet'
 | S05 | `workflow_apply_preset_batch`; `workflow_auto_batch` | `workflow::apply_preset_batch`; `auto_batch` | `preset_id`, `targets`; `targets` | `BatchReport` | J |
 | S05 | `workflow_auto` | `workflow::auto_one(&Library, hash) -> Result<AutoDoc, AutoError>` (`AutoDoc { doc, reason, expect_cursor }`; a scene-model error falls back to rules only) | `hash` | `AutoDoc` (the UI commits it with origin `auto`) | Q |
 | S05 | `edit_reset_group`, `edit_before_doc` | `edit::reset_group`, `before_doc` | `doc_json` (+ `group: Group`) | `EditDoc` | Q |
-| S10 | `edit_rotate`; `edit_crop_nudge` | `edit::rotate_by`; `edit::crop_nudge` | `doc_json`, `quarter_turns`; `rect`, `handle: CropHandle`, `dx`, `dy` | `EditDoc`; `[f64; 4]` | Q |
+| S10 | `edit_rotate`; `edit_crop_nudge` | `edit::rotate_by`; `edit::crop_nudge`, or `edit::crop_nudge_lock` with `ratio` | `doc_json`, `quarter_turns`; `rect`, `handle: CropHandle`, `dx`, `dy`, `ratio: Option<f64>` | `EditDoc`; `[f64; 4]` | Q |
+| S10 | `edit_crop_fit` | `edit::crop_fit` | `rect`, `frac` | `[f64; 4]` | Q |
+| S10 | `edit_crop_swap` | `edit::crop_swap` | `rect`, `ratio`, `aspect` | `CropSwap` | Q |
 | S10 | `edit_curve` | `edit::curve_edit` | `doc_json`, `channel: CurveChannel`, `op: CurveOp` | `CurveEdit` | Q |
 | S05 | `edit_origin_label` | `edit::origin_label` | `origin`, `label`, `preset_name`, `device_name` | `String` | Q |
 | S14 | `edit_panel` | `edit::panel` | — | `Panel` (S14 §3.4) | Q |

@@ -6,4 +6,8 @@ import type { View } from "./View";
 /**
  * `DocRequest` (S03 §3) with its document as `doc_json`.
  */
-export type PreviewRenderReq = { session: SessionId, request_id: number, doc_json: string, view: View, before: boolean, clip_highlights: boolean, clip_shadows: boolean, dragging: boolean, };
+export type PreviewRenderReq = { session: SessionId, request_id: number, doc_json: string, view: View, before: boolean, clip_highlights: boolean, clip_shadows: boolean, dragging: boolean, 
+/**
+ * The whole turned picture on its bounding canvas, crop ignored (S03 §3.1).
+ */
+uncropped: boolean, };

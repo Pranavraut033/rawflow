@@ -7,8 +7,8 @@ use crate::error::{ErrorCode, IpcError};
 use crate::jobs::*;
 use crate::registry::{commands, Kind};
 use rawflow_core::edit::{
-    ChoiceOption, ControlKind, CropHandle, CurveChannel, CurveEdit, CurveOp, EditDoc, ExplainPlan,
-    FineTune, HslTab, Panel, PanelControl, PanelSection,
+    ChoiceOption, ControlKind, CropHandle, CropRatio, CropSwap, CurveChannel, CurveEdit, CurveOp,
+    EditDoc, ExplainPlan, FineTune, HslTab, Panel, PanelControl, PanelSection,
 };
 use rawflow_core::export::{ExportPlan, ExportReport};
 use rawflow_core::library::*;
@@ -16,7 +16,7 @@ use rawflow_core::migrate::MigrationReport;
 use rawflow_core::notes::{Note, Severity};
 use rawflow_core::preset::InstallOutcome;
 use rawflow_core::presets::{PresetEntry, PresetShelves};
-use rawflow_core::preview::{Backend, Histogram, SessionId};
+use rawflow_core::preview::{Backend, CropFrame, Histogram, SessionId};
 use rawflow_core::share::Credit;
 use rawflow_core::trips::{MergePlan, MergeReport, PlannedTrip, Trip, TripPlan, TripSel};
 use rawflow_core::workflow::AutoDoc;
@@ -143,6 +143,11 @@ fn export_types(dir: &Path) -> Result<(), String> {
     export::<ChoiceOption>(dir)?;
     export::<RotateReq>(dir)?;
     export::<CropNudgeReq>(dir)?;
+    export::<CropFitReq>(dir)?;
+    export::<CropSwapReq>(dir)?;
+    export::<CropSwap>(dir)?;
+    export::<CropRatio>(dir)?;
+    export::<CropFrame>(dir)?;
     export::<CurveReq>(dir)?;
     export::<CropHandle>(dir)?;
     export::<CurveChannel>(dir)?;

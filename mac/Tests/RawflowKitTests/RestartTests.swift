@@ -101,7 +101,7 @@ func s14_a26_restart_after_serve_dies() async throws {
     let result = try await second.previewRender { id in
         PreviewRenderReq(
             before: false, clipHighlights: false, clipShadows: false, docJson: edit, dragging: false,
-            requestId: id, session: session, view: View(center: [0.5, 0.5], viewport: [64, 64], zoom: .fit))
+            requestId: id, session: session, uncropped: nil, view: View(center: [0.5, 0.5], viewport: [64, 64], zoom: .fit))
     }
     #expect(result.frames?.frames.first?.session == UInt64(session))
     #expect(await second.shutdown())

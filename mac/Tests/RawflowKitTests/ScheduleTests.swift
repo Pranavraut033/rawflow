@@ -39,7 +39,7 @@ func s14_a19_lane_drop_rule() async throws {
     async let render = client.previewRender { id in
         PreviewRenderReq(
             before: false, clipHighlights: false, clipShadows: false, docJson: #"{"v":2}"#, dragging: true,
-            requestId: id, session: session, view: View(center: [0.5, 0.5], viewport: [4, 4], zoom: .fit))
+            requestId: id, session: session, uncropped: nil, view: View(center: [0.5, 0.5], viewport: [4, 4], zoom: .fit))
     }
     let req = try #require(await pipe.nextSent())
     await client.receive(Serve.err(req.id, "E_PREVIEW_SUPERSEDED"))

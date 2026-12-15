@@ -4,4 +4,4 @@
 /**
  * Which part of the crop frame a nudge moves.
  */
-export type CropHandle = "move" | "left" | "right" | "top" | "bottom";
+export type CropHandle = "move" | "left" | "right" | "top" | "bottom" | "top_left" | "top_right" | "bottom_left" | "bottom_right";

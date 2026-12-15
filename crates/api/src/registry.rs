@@ -15,7 +15,7 @@
 use crate::commands::*;
 use crate::error::{guard, IpcError};
 use crate::jobs::{Emit, JobId};
-use rawflow_core::edit::{CurveEdit, EditDoc, ExplainPlan, FineTune, Panel};
+use rawflow_core::edit::{CropSwap, CurveEdit, EditDoc, ExplainPlan, FineTune, Panel};
 use rawflow_core::export::ExportPlan;
 use rawflow_core::library::{
     BatchReport, Counts, ExportState, Folder, FolderId, HistoryEntry, Item, Meta, PanelState,
@@ -24,7 +24,7 @@ use rawflow_core::library::{
 use rawflow_core::notes::Severity;
 use rawflow_core::preset::InstallOutcome;
 use rawflow_core::presets::{PresetEntry, PresetShelves};
-use rawflow_core::preview::{Backend, Histogram, SessionId};
+use rawflow_core::preview::{Backend, CropFrame, Histogram, SessionId};
 use rawflow_core::share::Credit;
 use rawflow_core::trips::{MergePlan, Trip, TripPlan};
 use rawflow_core::workflow::AutoDoc;
@@ -74,6 +74,8 @@ macro_rules! for_each_command {
             edit_reset_group (ResetGroupReq => EditDoc) Quick;
             edit_rotate (RotateReq => EditDoc) Quick;
             edit_crop_nudge (CropNudgeReq => [f64; 4]) Quick;
+            edit_crop_fit (CropFitReq => [f64; 4]) Quick;
+            edit_crop_swap (CropSwapReq => CropSwap) Quick;
             edit_curve (CurveReq => CurveEdit) Quick;
             edit_before_doc (BeforeDocReq => EditDoc) Quick;
             edit_origin_label (OriginLabelReq => String) Quick;
@@ -93,6 +95,7 @@ macro_rules! for_each_command {
             preview_explain (PreviewExplainReq => Vec<u8>) Raw;
             preview_explain_pair (PreviewExplainPairReq => Vec<u8>) Raw;
             preview_pick_white (PickWhiteReq => [f32; 2]) Quick;
+            preview_crop_frame (PreviewHistogramReq => CropFrame) Quick;
             auto_reason_parts (ReasonPartsReq => Vec<(String, Vec<String>)>) Quick;
             preset_list (() => Vec<PresetEntry>) Quick;
             preset_shelf_query (ShelfQueryReq => PresetShelves) Quick;

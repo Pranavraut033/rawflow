@@ -114,6 +114,21 @@
         "$ref": "#/definitions/EditDoc"
       }
     },
+    "edit_crop_fit": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/CropFitReq"
+      },
+      "res": {
+        "items": {
+          "format": "double",
+          "type": "number"
+        },
+        "maxItems": 4,
+        "minItems": 4,
+        "type": "array"
+      }
+    },
     "edit_crop_nudge": {
       "kind": "quick",
       "req": {
@@ -127,6 +142,15 @@
         "maxItems": 4,
         "minItems": 4,
         "type": "array"
+      }
+    },
+    "edit_crop_swap": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/CropSwapReq"
+      },
+      "res": {
+        "$ref": "#/definitions/CropSwap"
       }
     },
     "edit_curve": {
@@ -658,6 +682,15 @@
       },
       "res": {
         "type": "null"
+      }
+    },
+    "preview_crop_frame": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/PreviewHistogramReq"
+      },
+      "res": {
+        "$ref": "#/definitions/CropFrame"
       }
     },
     "preview_explain": {
@@ -1978,6 +2011,61 @@
       ],
       "type": "object"
     },
+    "CropFitReq": {
+      "additionalProperties": false,
+      "properties": {
+        "frac": {
+          "format": "double",
+          "type": "number"
+        },
+        "rect": {
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        }
+      },
+      "required": [
+        "frac",
+        "rect"
+      ],
+      "type": "object"
+    },
+    "CropFrame": {
+      "description": "The crop tool's frame of reference (S03 §3.1 `crop_frame`).",
+      "properties": {
+        "aspect": {
+          "description": "w/h of the kept picture in pixels.",
+          "format": "double",
+          "type": "number"
+        },
+        "inscribed": {
+          "description": "`[x, y, w, h]` of the kept picture (crop full) as fractions of the uncropped canvas.",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        },
+        "ratios": {
+          "items": {
+            "$ref": "#/definitions/CropRatio"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "aspect",
+        "inscribed",
+        "ratios"
+      ],
+      "type": "object"
+    },
     "CropHandle": {
       "description": "Which part of the crop frame a nudge moves.",
       "enum": [
@@ -1985,7 +2073,11 @@
         "left",
         "right",
         "top",
-        "bottom"
+        "bottom",
+        "top_left",
+        "top_right",
+        "bottom_left",
+        "bottom_right"
       ],
       "type": "string"
     },
@@ -2003,6 +2095,15 @@
         "handle": {
           "$ref": "#/definitions/CropHandle"
         },
+        "ratio": {
+          "default": null,
+          "description": "Crop-fraction ratio w/h to keep (Lock); absent = unlocked.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
         "rect": {
           "items": {
             "format": "double",
@@ -2017,6 +2118,80 @@
         "dx",
         "dy",
         "handle",
+        "rect"
+      ],
+      "type": "object"
+    },
+    "CropRatio": {
+      "description": "One entry of the crop ratio menu (S10 §2.7.3).",
+      "properties": {
+        "frac": {
+          "description": "w/h in crop fractions (a shape in pixels divided by the picture's aspect); None for Free.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "One of `CROP_RATIOS`.",
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "type": "object"
+    },
+    "CropSwap": {
+      "description": "A swapped crop (S10 §2.7.3): the new rect and the ratio id that now applies.",
+      "properties": {
+        "ratio": {
+          "type": "string"
+        },
+        "rect": {
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        }
+      },
+      "required": [
+        "ratio",
+        "rect"
+      ],
+      "type": "object"
+    },
+    "CropSwapReq": {
+      "additionalProperties": false,
+      "properties": {
+        "aspect": {
+          "format": "double",
+          "type": "number"
+        },
+        "ratio": {
+          "type": "string"
+        },
+        "rect": {
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        }
+      },
+      "required": [
+        "aspect",
+        "ratio",
         "rect"
       ],
       "type": "object"
@@ -3369,7 +3544,7 @@
     },
     "Geometry": {
       "additionalProperties": false,
-      "description": "`crop` = [x, y, w, h] as fractions of the rotated, flipped image.",
+      "description": "`crop` = [x, y, w, h] as fractions of the straightened image (after rotate, flips and straighten).",
       "properties": {
         "crop": {
           "items": {
@@ -6105,6 +6280,11 @@
         },
         "session": {
           "$ref": "#/definitions/SessionId"
+        },
+        "uncropped": {
+          "default": false,
+          "description": "The whole turned picture on its bounding canvas, crop ignored (S03 §3.1).",
+          "type": "boolean"
         },
         "view": {
           "$ref": "#/definitions/View"

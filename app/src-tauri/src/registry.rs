@@ -15,7 +15,7 @@ use crate::commands::{AppState, *};
 use crate::error::IpcError;
 use crate::jobs::{Emit, Event, JobId};
 use api::registry::call;
-use rawflow_core::edit::{CurveEdit, EditDoc, ExplainPlan, FineTune, Panel};
+use rawflow_core::edit::{CropSwap, CurveEdit, EditDoc, ExplainPlan, FineTune, Panel};
 use rawflow_core::export::ExportPlan;
 use rawflow_core::library::{
     BatchReport, Counts, ExportState, Folder, FolderId, HistoryEntry, Item, Meta, PanelState,
@@ -24,7 +24,7 @@ use rawflow_core::library::{
 use rawflow_core::notes::Severity;
 use rawflow_core::preset::InstallOutcome;
 use rawflow_core::presets::{PresetEntry, PresetShelves};
-use rawflow_core::preview::{Backend, Histogram, SessionId};
+use rawflow_core::preview::{Backend, CropFrame, Histogram, SessionId};
 use rawflow_core::share::Credit;
 use rawflow_core::trips::{MergePlan, Trip, TripPlan};
 use rawflow_core::workflow::AutoDoc;

@@ -503,7 +503,7 @@ final class EditModel {
                 let result = try await client.previewRender { id in
                     PreviewRenderReq(
                         before: before, clipHighlights: false, clipShadows: false, docJson: text, dragging: dragging,
-                        requestId: id, session: session, view: view)
+                        requestId: id, session: session, uncropped: nil, view: view)
                 }
                 draw(result, dragging: dragging, input: input, shown: shown)
             } catch ServeError.ipc(let err) where err.code == .ePreviewSession {
@@ -565,7 +565,7 @@ final class EditModel {
                 let result = try await client.previewRender { id in
                     PreviewRenderReq(
                         before: true, clipHighlights: false, clipShadows: false, docJson: text, dragging: false,
-                        requestId: id, session: session, view: view)
+                        requestId: id, session: session, uncropped: nil, view: view)
                 }
                 if drawBefore(result) { before.drawn(key) } else { before.failed(key) }
             } catch {
@@ -930,7 +930,7 @@ final class EditModel {
             var next: [Double] = []
             do {
                 next = try await client.editCropNudge(
-                    CropNudgeReq(dx: ask.dx, dy: ask.dy, handle: ask.handle, rect: rect))
+                    CropNudgeReq(dx: ask.dx, dy: ask.dy, handle: ask.handle, ratio: nil, rect: rect))
             } catch {
                 failed(error)
             }

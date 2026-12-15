@@ -11,7 +11,7 @@ import Testing
 @Sendable private func render4(_ id: Int) -> PreviewRenderReq {
     PreviewRenderReq(
         before: false, clipHighlights: false, clipShadows: false, docJson: #"{"v":2}"#, dragging: false,
-        requestId: id, session: 1, view: View(center: [0.5, 0.5], viewport: [4, 4], zoom: .fit))
+        requestId: id, session: 1, uncropped: nil, view: View(center: [0.5, 0.5], viewport: [4, 4], zoom: .fit))
 }
 
 @Test

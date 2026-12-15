@@ -14,8 +14,8 @@ use crate::jobs::{
 };
 use crate::jobs::{JobKind, JobTable};
 use rawflow_core::edit::{
-    self, CropHandle, CurveChannel, CurveEdit, CurveOp, EditDoc, EditError, ExplainPlan, FineTune,
-    Group, HslTab, Loaded,
+    self, CropHandle, CropSwap, CurveChannel, CurveEdit, CurveOp, EditDoc, EditError, ExplainPlan,
+    FineTune, Group, HslTab, Loaded,
 };
 use rawflow_core::exif;
 use rawflow_core::export::{self, ExportPlan, ExportSettings};
@@ -27,8 +27,8 @@ use rawflow_core::library::{
 use rawflow_core::preset::{self, InstallOutcome};
 use rawflow_core::presets::{self, PresetEntry, PresetShelves};
 use rawflow_core::preview::{
-    Backend, DocRequest, Engine, ExplainView, Frame, FrameKind, Histogram, SessionId, View,
-    FRAME_HEADER,
+    Backend, CropFrame, DocRequest, Engine, ExplainView, Frame, FrameKind, Histogram, SessionId,
+    View, FRAME_HEADER,
 };
 use rawflow_core::render::WbPreset;
 use rawflow_core::share::{self, Credit, ExportKind};
@@ -273,6 +273,9 @@ pub struct PreviewRenderReq {
     pub clip_highlights: bool,
     pub clip_shadows: bool,
     pub dragging: bool,
+    /// The whole turned picture on its bounding canvas, crop ignored (S03 §3.1).
+    #[serde(default)]
+    pub uncropped: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -425,6 +428,29 @@ pub struct CropNudgeReq {
     pub handle: CropHandle,
     pub dx: f64,
     pub dy: f64,
+    /// Crop-fraction ratio w/h to keep (Lock); absent = unlocked.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub ratio: Option<f64>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CropFitReq {
+    pub rect: [f64; 4],
+    pub frac: f64,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CropSwapReq {
+    pub rect: [f64; 4],
+    pub ratio: String,
+    pub aspect: f64,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -869,7 +895,26 @@ pub fn edit_crop_nudge(
     _events: &dyn Emit,
     req: CropNudgeReq,
 ) -> Result<[f64; 4], IpcError> {
-    Ok(edit::crop_nudge(req.rect, req.handle, req.dx, req.dy)?)
+    Ok(match req.ratio {
+        None => edit::crop_nudge(req.rect, req.handle, req.dx, req.dy)?,
+        Some(frac) => edit::crop_nudge_lock(req.rect, req.handle, req.dx, req.dy, frac)?,
+    })
+}
+
+pub fn edit_crop_fit(
+    _state: &AppState,
+    _events: &dyn Emit,
+    req: CropFitReq,
+) -> Result<[f64; 4], IpcError> {
+    Ok(edit::crop_fit(req.rect, req.frac)?)
+}
+
+pub fn edit_crop_swap(
+    _state: &AppState,
+    _events: &dyn Emit,
+    req: CropSwapReq,
+) -> Result<CropSwap, IpcError> {
+    Ok(edit::crop_swap(req.rect, &req.ratio, req.aspect)?)
 }
 
 pub fn edit_curve(
@@ -1611,7 +1656,7 @@ pub fn preview_render(
             clip_highlights: req.clip_highlights,
             clip_shadows: req.clip_shadows,
             dragging: req.dragging,
-            uncropped: false,
+            uncropped: req.uncropped,
         },
     );
     notice(state, events);
@@ -1692,6 +1737,15 @@ pub fn preview_pick_white(
 ) -> Result<[f32; 2], IpcError> {
     let doc = parse_doc(&req.doc_json)?;
     Ok(state.engine.pick_white(req.session, &doc, req.u, req.v)?)
+}
+
+pub fn preview_crop_frame(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: PreviewHistogramReq,
+) -> Result<CropFrame, IpcError> {
+    let doc = parse_doc(&req.doc_json)?;
+    Ok(state.engine.crop_frame(req.session, &doc)?)
 }
 
 // ---------- shell ----------
