@@ -30,7 +30,10 @@ final class EditModel {
     private(set) var curveDoc: JSON?
     /// Counts committed document changes (a commit, history, Auto), not drag ticks: the Explain popover refreshes on it.
     private(set) var docStamp = 0 {
-        didSet { notesSoon() }
+        didSet {
+            notesSoon()
+            closeupsSoon()
+        }
     }
     var frame: CGImage?
     var baseThumb: NSImage?
@@ -220,6 +223,7 @@ final class EditModel {
         // The panel works without its layout (the table's own front flags), so a failure here is shown, not fatal.
         do { show(try await client.editPanelState()) } catch { failed(error) }
         requeryPresets()
+        if case .bool(let on)? = try? await client.localGet(LocalGetReq(key: "closeups_open")) { closeupsOpen = on }
         schedule = RenderSchedule(gpu: try await client.previewBackend().isGPU)
     }
 
@@ -316,6 +320,7 @@ final class EditModel {
         histogram = nil
         notes = nil
         tried = nil
+        resetCloseups()
         history = []
         banner = nil
         opening = true
@@ -355,6 +360,7 @@ final class EditModel {
             activate(UInt64(opened))
             invalidate()
             notesSoon()
+            closeupsSoon()
         } catch {
             failed(error)
         }
@@ -369,6 +375,7 @@ final class EditModel {
         lookLanes.activate(session)
         hoverLanes.activate(session)
         explainLanes.activate(session)
+        closeLanes.activate(session)
         thumbPlan = LookThumbs()
         lookThumbs = [:]
         hoverFrame = nil
@@ -1795,6 +1802,163 @@ final class EditModel {
     func goTo(_ id: String) {
         panelTab = .fineTune
         reveal = id
+    }
+
+    // MARK: Close-ups: a 1:1 loupe under the pointer and a crop of each face the core finds (`preview_faces`).
+    // ponytail: both render on the core's main lane (no view-taking command has its own), so they go only while no
+    // main render is in flight or an edit is running, one at a time; a superseded one waits for the next change.
+
+    struct CloseFace: Identifiable {
+        let id: Int
+        /// x0, y0, x1, y1 as fractions of the rendered photo.
+        let box: [Double]
+        var image: CGImage?
+        /// The document the image was rendered for (or tried for).
+        var key: String?
+    }
+
+    /// The fold is open; kept in the library's local store, default open. Nothing is fetched while it is closed.
+    var closeupsOpen = true {
+        didSet {
+            guard closeupsOpen != oldValue else { return }
+            let on = closeupsOpen
+            if let client { Task { try? await client.localSet(LocalSetReq(key: "closeups_open", value: .bool(on))) } }
+            closeupsSoon()
+        }
+    }
+    static let loupeSize = CGSize(width: 256, height: 160)
+    static let faceSide: CGFloat = 40
+    static let mostFaces = 6
+    /// The last loupe image stays when the pointer leaves the photo.
+    private(set) var loupe: CGImage?
+    private(set) var faces: [CloseFace] = []
+    /// `previewFaces` has answered for this photo, so an empty list means no faces.
+    private(set) var facesKnown = false
+    private var facesDoc: String?
+    private var loupePoint: [Double]?
+    private var loupeDirty = false
+    private var closeBusy = false
+    private var closeLanes = LaneFilter()
+    @ObservationIgnored private var closeupsTimer: Task<Void, Never>?
+
+    private func resetCloseups() {
+        loupe = nil
+        faces = []
+        facesKnown = false
+        facesDoc = nil
+        loupePoint = nil
+        loupeDirty = false
+    }
+
+    /// Looks again 400 ms after the last change (a drag asks once), and when the fold opens.
+    private func closeupsSoon() {
+        closeupsTimer?.cancel()
+        guard closeupsOpen else { return }
+        closeupsTimer = Task {
+            try? await Task.sleep(for: .milliseconds(400))
+            if !Task.isCancelled { await refreshCloseups() }
+        }
+    }
+
+    private func refreshCloseups() async {
+        guard closeupsOpen, let client, let session, let asked = hash, stored == .ok, !schedule.editing else { return }
+        loupeDirty = loupePoint != nil  // the edit changed what is under the pointer
+        let text = doc.text()
+        if text != facesDoc {
+            do {
+                let boxes = try await client.previewFaces(PreviewHistogramReq(docJson: text, session: session))
+                guard asked == hash, self.session == session else { return }  // the latest photo wins
+                // An old crop stays on its tile until the new one is drawn, so tiles do not blink.
+                faces = boxes.filter { $0.count == 4 }.prefix(Self.mostFaces).enumerated().map { i, box in
+                    CloseFace(id: i, box: box, image: faces.indices.contains(i) ? faces[i].image : nil, key: nil)
+                }
+                facesDoc = text
+                facesKnown = true
+            } catch ServeError.ipc(let err) where err.code == .ePreviewSession {
+            } catch {
+                failed(error)
+            }
+        }
+        closePump()
+    }
+
+    /// The pointer over the photo, in points from the canvas centre: the loupe follows it. Off the picture or at
+    /// nil the last loupe stays.
+    func loupeMove(_ p: CGPoint?) {
+        guard closeupsOpen, let p, !uncropped, let g = geo() else { return }
+        let (r, c) = resolve(shownPos, g.o, g.vw, g.vh)
+        let u = c[0] + p.x * pointScale / (g.o.w * r)
+        let v = c[1] + p.y * pointScale / (g.o.h * r)
+        guard (0...1).contains(u), (0...1).contains(v) else { return }
+        loupePoint = [u, v]
+        loupeDirty = true
+        closePump()
+    }
+
+    /// The next close-up render: the loupe first, then the faces without a crop of the current document.
+    private func closePump() {
+        guard closeupsOpen, !closeBusy, afterInFlight == 0, !schedule.editing, !uncropped, let session, let g = geo()
+        else { return }
+        if loupeDirty, let at = loupePoint {
+            loupeDirty = false
+            let size = Self.loupeSize
+            let view = RawflowProtocol.View(
+                center: at, viewport: [Int(size.width * pointScale), Int(size.height * pointScale)], zoom: .ratio(1))
+            closeRender(session, doc.text(), view) { [self] in if let image = $0 { loupe = image } }
+            return
+        }
+        guard let text = facesDoc, let i = faces.firstIndex(where: { $0.key != text }) else { return }
+        let b = faces[i].box
+        let side = Int(Self.faceSide * pointScale)
+        // The face box fills about two thirds of the tile.
+        let ratio = Double(side) * 0.66 / max(1, (b[2] - b[0]) * g.o.w, (b[3] - b[1]) * g.o.h)
+        let view = RawflowProtocol.View(
+            center: [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], viewport: [side, side],
+            zoom: .ratio(min(ViewMath.maxZoom, max(ViewMath.minZoom, ratio))))
+        closeRender(session, text, view) { [self] image in
+            guard faces.indices.contains(i), faces[i].box == b else { return }
+            if let image { faces[i].image = image }
+            faces[i].key = text  // tried: a failure waits for the next document change
+        }
+    }
+
+    private func closeRender(
+        _ session: SessionId, _ text: String, _ view: RawflowProtocol.View, done: @escaping (CGImage?) -> Void
+    ) {
+        guard let client else { return }
+        closeBusy = true
+        Task {
+            var image: CGImage?
+            do {
+                let result = try await client.previewRender { id in
+                    PreviewRenderReq(
+                        before: false, clipHighlights: false, clipShadows: false, docJson: text, dragging: false,
+                        requestId: id, session: session, uncropped: false, view: view)
+                }
+                if self.session == session, let copied = result.frames, let f = copied.frames.first,
+                    closeLanes.admit(session: f.session, kind: f.kind, requestId: f.requestId)
+                {
+                    image = Self.image(copied, f)
+                }
+            } catch ServeError.ipc(let err) where err.code == .ePreviewSuperseded || err.code == .ePreviewSession {
+            } catch {
+                failed(error)
+            }
+            closeBusy = false
+            if self.session == session { done(image) }
+            closePump()
+        }
+    }
+
+    /// A face tile was clicked: the main view centres on it with the face filling about 60 % of the view.
+    func zoomToFace(_ i: Int) {
+        guard canZoom, faces.indices.contains(i), let g = geo() else { return }
+        let b = faces[i].box
+        let z = 0.6 * min(g.vw / max(1, (b[2] - b[0]) * g.o.w), g.vh / max(1, (b[3] - b[1]) * g.o.h))
+        setPos(
+            z <= fitScale(g.o, g.vw, g.vh) * 1.001
+                ? .fit
+                : ViewPos(zoom: min(ViewMath.maxZoom, z), center: [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]))
     }
 
     // MARK: Keys and menus (S14 §2.13 item 5)

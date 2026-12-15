@@ -26,17 +26,15 @@ STATE.md's 2026-12-13 note points to this list.
   push.
 
 ## Not built: Rust (`rawflow serve`)
-- `share_qr_png` answers `E_IPC_ARG` in serve until the Presets slice (`ponytail:` in `server.rs`).
-- `open_external` has no URL opener in serve, so it answers its "no opener" error.
+- `share_qr_png` answers `E_IPC_ARG` in serve (`ponytail:` in `server.rs`); the Mac Share sheet writes the QR with
+  `share_export_path` (kind `qr_png`) and draws its preview locally, so nothing waits on it.
+- `open_external` has no URL opener in serve; the Mac opens links itself with `NSWorkspace`.
 - An empty Raw payload answers `E_INTERNAL` (logged as a bug).
 
 ## Not built: Swift (`mac/`)
 - **Rendering:**
-  - only the main lane is used (no hover or explain lanes);
   - the frame copy runs on the ServeClient actor (`ponytail:`).
 - **Not shown or not used:**
-  - composite controls (curve, HSL, split tone, crop, rotate, WB picker, auto) render nothing;
-  - Library, Export and the preset strip are placeholders, and `lookThumbs` is unused;
   - `\` (`view.before_hold`) toggles the before frame; it does not show it only while held.
 - **Focus:** Tab inside the rail, the action bar and the right panel, and when leaving them, is AppKit's key-view
   loop, so the S10 §2.7.3 order there is not enforced (`ponytail:` in `EditView.swift`); S14-A38 checks it by hand.

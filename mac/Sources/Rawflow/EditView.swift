@@ -241,6 +241,7 @@ struct CanvasView: View {
         .onContinuousHover { phase in
             if case .active(let p) = phase {
                 scroll.pointer = CGPoint(x: p.x - size.width / 2, y: p.y - size.height / 2)
+                model.loupeMove(scroll.pointer)
             } else {
                 scroll.pointer = nil
             }
@@ -509,6 +510,7 @@ struct PanelView: View {
             .padding(.vertical, 6)
             ScrollViewReader { scroller in
                 ScrollView {
+                    if model.current != nil { CloseUpsFold(model: model, tokens: tokens) }
                     PhotoNotesFold(model: model, tokens: tokens)
                     switch model.panelTab {
                     case .look: LookPanel(model: model, tokens: tokens)
