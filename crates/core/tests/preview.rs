@@ -418,12 +418,12 @@ fn s03_hover_doc() {
     };
     let (look, v1) = rawflow_core::edit::to_v1(&applied).unwrap();
     let p = v1_resolve(&look.preset, &v1);
-    let a = e.hover_doc(s, 3, &doc, &pid).unwrap();
+    let a = e.hover_doc(s, 3, &doc, &pid, None).unwrap();
     assert_eq!((a.request_id, a.kind), (3, FrameKind::Hover));
-    let b = e.hover(s, 4, &p, Some(&look)).unwrap();
+    let b = e.hover(s, 4, &p, Some(&look), None).unwrap();
     assert_eq!(a.rgba, b.rgba);
     assert_eq!(
-        e.hover_doc(s, 5, &doc, "no-such-preset")
+        e.hover_doc(s, 5, &doc, "no-such-preset", None)
             .unwrap_err()
             .code(),
         "E_PRESET_MISSING"
@@ -474,7 +474,7 @@ fn s03_a25_hover_frame_and_latest_wins() {
         ..Default::default()
     };
     let p = rawflow_core::edit::resolve(&look.preset, &doc);
-    let f = e.hover(id, 7, &p, Some(&look)).unwrap();
+    let f = e.hover(id, 7, &p, Some(&look), None).unwrap();
     assert_eq!((f.request_id, f.kind), (7, FrameKind::Hover));
     assert_eq!(size(&f), (320, 200));
     // The reference: the same Params and preset, rendered at s = 320 / 640 = 0.5 (a Ratio view).
@@ -494,7 +494,7 @@ fn s03_a25_hover_frame_and_latest_wins() {
     // Latest wins on the hover lane, as on Main's (`s03_a14_latest_wins`).
     let spawn = |n: u64| {
         let (e, p, look) = (e.clone(), p.clone(), look.clone());
-        std::thread::spawn(move || e.hover(id, n, &p, Some(&look)))
+        std::thread::spawn(move || e.hover(id, n, &p, Some(&look), None))
     };
     let until = |want: (Option<u64>, bool, Option<u64>)| {
         wait_lane(&e, id, FrameKind::Hover, Some(want));
@@ -537,12 +537,12 @@ fn s03_a44_hover_doc_is_hover_of_the_document_with_the_preset_applied() {
     };
     assert_ne!(applied, doc);
     let p = rawflow_core::edit::resolve(&look.preset, &applied);
-    let want = e.hover(s, 3, &p, Some(&look)).unwrap();
-    let got = e.hover_doc(s, 3, &doc, "moody-dark").unwrap();
+    let want = e.hover(s, 3, &p, Some(&look), None).unwrap();
+    let got = e.hover_doc(s, 3, &doc, "moody-dark", None).unwrap();
     assert_eq!((got.request_id, got.kind), (3, FrameKind::Hover));
     assert_eq!(got.rgba, want.rgba);
     // The version in the id is informational, as everywhere (S06-A9).
-    let again = e.hover_doc(s, 4, &doc, "moody-dark@0.0.1").unwrap();
+    let again = e.hover_doc(s, 4, &doc, "moody-dark@0.0.1", None).unwrap();
     assert_eq!(again.rgba, want.rgba);
 }
 
@@ -603,7 +603,7 @@ fn s03_a51_histogram_and_hover_keep_the_levels() {
     levels.sort();
     assert_eq!(levels, vec![(800, 600), (1000, 750)]);
     let h = e.histogram(s, &Params::default(), None).unwrap();
-    e.hover(s, 1, &Params::default(), None).unwrap();
+    e.hover(s, 1, &Params::default(), None, None).unwrap();
     let mut after = e.levels(s);
     after.sort();
     assert_eq!(after, levels, "the Fit and zoom levels stay");
@@ -786,7 +786,7 @@ fn s03_a43_lower_id_after_higher() {
         PreviewError::Superseded
     );
     e.render(id, &fit(10, (800, 600))).unwrap();
-    let h = e.hover(id, 1, &Params::default(), None).unwrap();
+    let h = e.hover(id, 1, &Params::default(), None, None).unwrap();
     assert_eq!((h.request_id, h.kind), (1, FrameKind::Hover));
     assert_eq!(h.width.max(h.height), 256); // the chart is smaller than 320: s = 1
 }
@@ -1925,7 +1925,7 @@ fn s03_a47_explain_fit_and_crop() {
     let gate = e.pause();
     let hover = {
         let e = e.clone();
-        std::thread::spawn(move || e.hover(big, 7, &Params::default(), None))
+        std::thread::spawn(move || e.hover(big, 7, &Params::default(), None, None))
     };
     wait_lane(&e, big, FrameKind::Hover, Some((Some(7), true, None)));
     let first = spawn_explain(11, ExplainView::Fit { w: 480, h: 320 });
@@ -2079,8 +2079,8 @@ fn s03_a52_uncropped_frame() {
         .next()
         .unwrap();
     assert_eq!(
-        e.hover_doc(s, 10, &doc, &pid).unwrap().rgba,
-        e.hover_doc(fresh, 10, &doc, &pid).unwrap().rgba
+        e.hover_doc(s, 10, &doc, &pid, None).unwrap().rgba,
+        e.hover_doc(fresh, 10, &doc, &pid, None).unwrap().rgba
     );
     // Lens distortion (the test is before the lens): no panic, the corners stay transparent.
     let mut lin = synth(1200, 800);
@@ -2160,4 +2160,19 @@ fn s03_a54_faces_empty_without_faces() {
             .code(),
         "E_PREVIEW_SESSION"
     );
+}
+
+/// A hover with a view is the frame a main render of that view would be: same size, same pixels.
+#[test]
+fn hover_with_a_view_matches_the_main_frame() {
+    let e = Engine::new(false);
+    let s = e.open_linear(synth(2000, 1500)).unwrap();
+    let r = req(1, Params::default(), Zoom::Ratio(2.0), (400, 300));
+    let main = e.render(s, &r).unwrap();
+    let hover = e
+        .hover(s, 2, &Params::default(), None, Some(r.view))
+        .unwrap();
+    assert_eq!((hover.kind, hover.request_id), (FrameKind::Hover, 2));
+    assert_eq!(size(&hover), size(&main));
+    assert_eq!(hover.rgba, main.rgba);
 }

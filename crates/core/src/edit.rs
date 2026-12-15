@@ -186,13 +186,28 @@ pub fn reset_group(doc: &EditDoc, g: Group) -> EditDoc {
 }
 
 /// `doc` turned by `quarter_turns` × 90° clockwise (negative: anticlockwise), as the rotate buttons and ⌘[ / ⌘]
-/// (S10-A34). 0° is stored absent and an emptied geometry op is dropped; flips, straighten and crop unchanged.
+/// (S10-A34). 0° is stored absent and an emptied geometry op is dropped; flips and straighten unchanged. The crop turns
+/// with the picture, each clockwise quarter turn mapping [x, y, w, h] to [1−y−h, x, h, w].
 pub fn rotate_by(doc: &EditDoc, quarter_turns: i32) -> EditDoc {
     let mut out = doc.clone();
     let mut g = geometry_of(&out);
     let cur = g.rotate.unwrap_or(0) / 90 % 4; // a parsed doc holds 0/90/180/270
-    let next = (cur + quarter_turns.rem_euclid(4) as u32) % 4 * 90; // rem_euclid is 0..=3: no overflow
+    let turns = quarter_turns.rem_euclid(4) as u32; // 0..=3: no overflow
+                                                    // rotate comes before the flips in the chain, so under one flip the stored turn runs the other way
+    let stored = if g.flip_h.unwrap_or(false) ^ g.flip_v.unwrap_or(false) {
+        (4 - turns) % 4
+    } else {
+        turns
+    };
+    let next = (cur + stored) % 4 * 90;
     g.rotate = (next != 0).then_some(next);
+    if let Some(mut c) = g.crop {
+        for _ in 0..turns {
+            let [x, y, w, h] = c;
+            c = [round4(1.0 - y - h), x, h, w];
+        }
+        g.crop = Some(c);
+    }
     put_geometry(&mut out, g);
     out.ops.sort_by_key(Op::rank);
     out
@@ -516,6 +531,119 @@ pub fn crop_swap(rect: [f64; 4], ratio: &str, aspect: f64) -> Result<CropSwap, E
         rect: [at(x, w, nw), at(y, h, nh), nw, nh],
         ratio: id,
     })
+}
+
+/// The `CROP_RATIOS` id (never "free") whose crop fraction is `rect`'s w/h within 1e-3 (relative) on a picture of pixel
+/// aspect `aspect`; the first match in menu order, so "original" wins over a ratio that equals it. None for a free shape.
+pub fn crop_ratio_of(rect: [f64; 4], aspect: f64) -> Option<String> {
+    let [_, _, w, h] = rect;
+    CROP_RATIOS
+        .iter()
+        .filter(|&&(id, _)| id != "free")
+        .find(|&&(id, _)| ratio_frac(id, aspect).is_some_and(|f| ((w / h) / f - 1.0).abs() <= 1e-3))
+        .map(|&(id, _)| id.to_string())
+}
+
+/// A nudged crop and the ratio id its shape matches (`crop_ratio_of`, or the one it snapped to).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct CropNudge {
+    pub rect: [f64; 4],
+    pub ratio: Option<String>,
+}
+
+/// `crop_nudge`, then (when `snap` and `handle` is not Move) a gentle snap to the nearest ratio of the menu: when the
+/// pixel shape (w/h)·`aspect` is within 2% of it (nearest in log space, "free" skipped), only the axis that moved is
+/// changed, keeping the far edge (within 1e-4); a corner changes the axis that moved less. The snap is skipped when
+/// it would leave 0..1 or go under the minimum size. `ratio` is the snapped id, else `crop_ratio_of` the result.
+pub fn crop_nudge_snap(
+    rect: [f64; 4],
+    handle: CropHandle,
+    dx: f64,
+    dy: f64,
+    aspect: f64,
+    snap: bool,
+) -> Result<CropNudge, EditError> {
+    use CropHandle::{BottomLeft, BottomRight, TopLeft, TopRight};
+    let r = crop_nudge(rect, handle, dx, dy)?;
+    let [x, y, w, h] = r;
+    let none = |r: [f64; 4]| CropNudge {
+        rect: r,
+        ratio: crop_ratio_of(r, aspect),
+    };
+    if !snap || handle == CropHandle::Move {
+        return Ok(none(r));
+    }
+    let px = (w / h) * aspect;
+    let best = CROP_RATIOS
+        .iter()
+        .filter(|&&(id, _)| id != "free")
+        .filter_map(|&(id, _)| {
+            let frac = ratio_frac(id, aspect).filter(|f| check_frac(*f).is_ok())?;
+            Some((id, frac, (px / (frac * aspect)).ln().abs()))
+        })
+        .min_by(|a, b| a.2.total_cmp(&b.2));
+    let Some((id, frac, _)) = best.filter(|b| (px / (b.1 * aspect) - 1.0).abs() <= 0.02) else {
+        return Ok(none(r));
+    };
+    let min = range("geometry.crop.w").0;
+    let (left, top) = (
+        matches!(handle, CropHandle::Left | TopLeft | BottomLeft),
+        matches!(handle, CropHandle::Top | TopLeft | TopRight),
+    );
+    let along_x = match handle {
+        CropHandle::Left | CropHandle::Right => true,
+        CropHandle::Top | CropHandle::Bottom => false,
+        TopLeft | TopRight | BottomLeft | BottomRight => (w - rect[2]).abs() <= (h - rect[3]).abs(),
+        CropHandle::Move => return Ok(none(r)),
+    };
+    let s = if along_x {
+        let nw = round4(h * frac);
+        let nx = if left { round4(x + w - nw) } else { x };
+        [nx, y, nw, h]
+    } else {
+        let nh = round4(w / frac);
+        let ny = if top { round4(y + h - nh) } else { y };
+        [x, ny, w, nh]
+    };
+    let fits = s[0] >= 0.0
+        && s[1] >= 0.0
+        && s[0] + s[2] <= 1.0
+        && s[1] + s[3] <= 1.0
+        && s[2] >= min
+        && s[3] >= min;
+    if !fits || validate_crop(s).is_err() {
+        return Ok(none(r));
+    }
+    Ok(CropNudge {
+        rect: s,
+        ratio: Some(id.to_string()),
+    })
+}
+
+/// `doc` flipped on one axis (`horizontal`: `geometry.flip_h`, else `flip_v`; a set flag is removed): the crop mirrors
+/// with the picture, x → 1−x−w or y → 1−y−h, so it keeps its place on the picture.
+pub fn flip_by(doc: &EditDoc, horizontal: bool) -> EditDoc {
+    let mut out = doc.clone();
+    let mut g = geometry_of(&out);
+    if let Some([x, y, w, h]) = g.crop {
+        g.crop = Some(if horizontal {
+            [round4(1.0 - x - w), y, w, h]
+        } else {
+            [x, round4(1.0 - y - h), w, h]
+        });
+    }
+    g.straighten = g.straighten.map(|s| 0.0 - s); // 0.0 - s: a stored 0 stays +0
+    let flag = if horizontal {
+        &mut g.flip_h
+    } else {
+        &mut g.flip_v
+    };
+    *flag = (!flag.unwrap_or(false)).then_some(true);
+    put_geometry(&mut out, g);
+    out.ops.sort_by_key(Op::rank);
+    out
 }
 
 /// The history label of an entry (S05 §3.4). `origin` is the history row's text, which has more

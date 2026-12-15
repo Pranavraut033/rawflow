@@ -13,9 +13,10 @@ use crate::jobs::{
     SettingsChanged,
 };
 use crate::jobs::{JobKind, JobTable};
+use rawflow_core::details::{self, Details};
 use rawflow_core::edit::{
-    self, CropHandle, CropSwap, CurveChannel, CurveEdit, CurveOp, EditDoc, EditError, ExplainPlan,
-    FineTune, Group, HslTab, Loaded,
+    self, CropHandle, CropNudge, CropSwap, CurveChannel, CurveEdit, CurveOp, EditDoc, EditError,
+    ExplainPlan, FineTune, Group, HslTab, Loaded,
 };
 use rawflow_core::exif;
 use rawflow_core::export::{self, ExportPlan, ExportSettings};
@@ -288,6 +289,10 @@ pub struct PreviewHoverReq {
     pub request_id: u64,
     pub doc_json: String,
     pub preset_id: String,
+    /// Render this view (as the main frame) instead of the whole picture at long edge 320.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub view: Option<View>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -335,6 +340,18 @@ pub struct AppPaths {
 #[serde(deny_unknown_fields)]
 pub struct MetadataReq {
     pub path: PathBuf,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct DetailsReq {
+    pub path: PathBuf,
+    /// The library's hash of the file, shown as a row when given.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub hash: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -423,6 +440,16 @@ pub struct RotateReq {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+pub struct FlipReq {
+    pub doc_json: String,
+    /// True flips left-right (`geometry.flip_h`), false top-bottom (`geometry.flip_v`).
+    pub horizontal: bool,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct CropNudgeReq {
     pub rect: [f64; 4],
     pub handle: CropHandle,
@@ -432,6 +459,21 @@ pub struct CropNudgeReq {
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub ratio: Option<f64>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CropSnapReq {
+    pub rect: [f64; 4],
+    pub handle: CropHandle,
+    pub dx: f64,
+    pub dy: f64,
+    /// Pixel aspect (w/h) of the straightened picture (`CropFrame.aspect`).
+    pub aspect: f64,
+    /// Snap to a near ratio; false for keyboard nudges.
+    pub snap: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -823,6 +865,14 @@ pub fn library_metadata(
     Ok(exif::read(&req.path)?)
 }
 
+pub fn library_details(
+    _state: &AppState,
+    _events: &dyn Emit,
+    req: DetailsReq,
+) -> Result<Details, IpcError> {
+    Ok(details::details(&req.path, req.hash.as_deref())?)
+}
+
 pub fn library_set_rating(
     state: &AppState,
     events: &dyn Emit,
@@ -890,6 +940,10 @@ pub fn edit_rotate(
     ))
 }
 
+pub fn edit_flip(_state: &AppState, _events: &dyn Emit, req: FlipReq) -> Result<EditDoc, IpcError> {
+    Ok(edit::flip_by(&parse_doc(&req.doc_json)?, req.horizontal))
+}
+
 pub fn edit_crop_nudge(
     _state: &AppState,
     _events: &dyn Emit,
@@ -899,6 +953,16 @@ pub fn edit_crop_nudge(
         None => edit::crop_nudge(req.rect, req.handle, req.dx, req.dy)?,
         Some(frac) => edit::crop_nudge_lock(req.rect, req.handle, req.dx, req.dy, frac)?,
     })
+}
+
+pub fn edit_crop_snap(
+    _state: &AppState,
+    _events: &dyn Emit,
+    req: CropSnapReq,
+) -> Result<CropNudge, IpcError> {
+    Ok(edit::crop_nudge_snap(
+        req.rect, req.handle, req.dx, req.dy, req.aspect, req.snap,
+    )?)
 }
 
 pub fn edit_crop_fit(
@@ -1671,7 +1735,7 @@ pub fn preview_hover(
     let doc = parse_doc(&req.doc_json)?;
     let r = state
         .engine
-        .hover_doc(req.session, req.request_id, &doc, &req.preset_id);
+        .hover_doc(req.session, req.request_id, &doc, &req.preset_id, req.view);
     notice(state, events);
     Ok(frame_bytes(r?))
 }

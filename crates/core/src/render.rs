@@ -2020,10 +2020,13 @@ pub fn haze_map(px: &[[f32; 3]], w: usize, h: usize) -> Option<HazeMap> {
         }
         cnt += 1.0;
     }
-    let air = air.map(|v| (v / cnt.max(1.0)) as f32);
+    let mut air = air.map(|v| (v / cnt.max(1.0)) as f32);
     if !air.iter().all(|&a| a > 1e-6) {
         return None;
     }
+    // Neutral airlight: a coloured one shifts hue (a blue sky turned mint).
+    let y = luma(&air);
+    air = [y; 3];
     // Dark channel of I/A, min-filtered then box-blurred, refined by a guided filter on luma.
     let la = luma(&air);
     let d: Vec<f32> = m
@@ -2477,15 +2480,15 @@ mod tests {
     #[test]
     fn dehaze_keeps_a_uniform_image_and_removes_synthetic_haze() {
         // A uniform image is all airlight: J = I wherever t lands.
-        let flat = vec![[0.3, 0.32, 0.35]; 64 * 48];
+        let flat = vec![[0.32, 0.32, 0.32]; 64 * 48];
         let m = haze_map(&flat, 64, 48).unwrap();
         for c in &flat {
             let o = m.remove(*c, 0.4, 0.6, 1.0);
             assert!(o.iter().zip(c).all(|(a, b)| (a - b).abs() < 1e-5), "{o:?}");
         }
-        // Texture J under haze that thickens towards the top (t from 0.05 to 1), A bluish.
+        // Texture J under haze that thickens towards the top (t from 0.05 to 1), A neutral.
         let (w, h) = (160usize, 120usize);
-        let air = [0.6f32, 0.62, 0.66];
+        let air = [0.62f32; 3];
         let j: Vec<[f32; 3]> = (0..w * h)
             .map(|i| {
                 let (x, y) = (i % w, i / w);
@@ -2528,6 +2531,28 @@ mod tests {
             .collect();
         let (before, after) = (rms(&hazy), rms(&out));
         assert!(after < 0.6 * before, "rms {before} -> {after}");
+    }
+
+    #[test]
+    fn dehaze_keeps_a_blue_sky_blue() {
+        // Top third: the brightest bluish region (sets A); middle: a less blue sky; bottom: dark ground.
+        let (w, h) = (96usize, 72usize);
+        let px: Vec<[f32; 3]> = (0..w * h)
+            .map(|i| match i / w {
+                0..=23 => [0.70, 0.80, 0.95],
+                24..=47 => [0.60, 0.72, 0.82],
+                _ => [0.05 + 0.02 * ((i % w / 4) % 3) as f32, 0.06, 0.05],
+            })
+            .collect();
+        let m = haze_map(&px, w, h).unwrap();
+        for i in (24 * w..48 * w).step_by(w + 7) {
+            let (u, v) = (
+                ((i % w) as f32 + 0.5) / w as f32,
+                ((i / w) as f32 + 0.5) / h as f32,
+            );
+            let o = m.remove(px[i], u, v, 1.0);
+            assert!(o[2] >= o[1] && o[1] >= o[0], "{o:?}");
+        }
     }
 
     #[test]

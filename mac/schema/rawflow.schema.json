@@ -144,6 +144,15 @@
         "type": "array"
       }
     },
+    "edit_crop_snap": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/CropSnapReq"
+      },
+      "res": {
+        "$ref": "#/definitions/CropNudge"
+      }
+    },
     "edit_crop_swap": {
       "kind": "quick",
       "req": {
@@ -178,6 +187,15 @@
       },
       "res": {
         "$ref": "#/definitions/FineTune"
+      }
+    },
+    "edit_flip": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/FlipReq"
+      },
+      "res": {
+        "$ref": "#/definitions/EditDoc"
       }
     },
     "edit_origin_label": {
@@ -292,6 +310,15 @@
       },
       "res": {
         "type": "boolean"
+      }
+    },
+    "library_details": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/DetailsReq"
+      },
+      "res": {
+        "$ref": "#/definitions/Details"
       }
     },
     "library_ensure_hashed": {
@@ -2099,6 +2126,30 @@
       ],
       "type": "string"
     },
+    "CropNudge": {
+      "description": "A nudged crop and the ratio id its shape matches (`crop_ratio_of`, or the one it snapped to).",
+      "properties": {
+        "ratio": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rect": {
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        }
+      },
+      "required": [
+        "rect"
+      ],
+      "type": "object"
+    },
     "CropNudgeReq": {
       "additionalProperties": false,
       "properties": {
@@ -2162,6 +2213,49 @@
       "required": [
         "id",
         "label"
+      ],
+      "type": "object"
+    },
+    "CropSnapReq": {
+      "additionalProperties": false,
+      "properties": {
+        "aspect": {
+          "description": "Pixel aspect (w/h) of the straightened picture (`CropFrame.aspect`).",
+          "format": "double",
+          "type": "number"
+        },
+        "dx": {
+          "format": "double",
+          "type": "number"
+        },
+        "dy": {
+          "format": "double",
+          "type": "number"
+        },
+        "handle": {
+          "$ref": "#/definitions/CropHandle"
+        },
+        "rect": {
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        },
+        "snap": {
+          "description": "Snap to a near ratio; false for keyboard nudges.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "aspect",
+        "dx",
+        "dy",
+        "handle",
+        "rect",
+        "snap"
       ],
       "type": "object"
     },
@@ -2596,6 +2690,62 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "Detail2": {
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "value"
+      ],
+      "type": "object"
+    },
+    "Details": {
+      "properties": {
+        "all": {
+          "items": {
+            "$ref": "#/definitions/Detail2"
+          },
+          "type": "array"
+        },
+        "important": {
+          "items": {
+            "$ref": "#/definitions/Detail2"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "all",
+        "important"
+      ],
+      "type": "object"
+    },
+    "DetailsReq": {
+      "additionalProperties": false,
+      "properties": {
+        "hash": {
+          "default": null,
+          "description": "The library's hash of the file, shown as a row when given.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
       "type": "object"
     },
     "EditDoc": {
@@ -3378,6 +3528,23 @@
         "reject"
       ],
       "type": "string"
+    },
+    "FlipReq": {
+      "additionalProperties": false,
+      "properties": {
+        "doc_json": {
+          "type": "string"
+        },
+        "horizontal": {
+          "description": "True flips left-right (`geometry.flip_h`), false top-bottom (`geometry.flip_v`).",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "doc_json",
+        "horizontal"
+      ],
+      "type": "object"
     },
     "Folder": {
       "properties": {
@@ -6196,6 +6363,18 @@
         },
         "session": {
           "$ref": "#/definitions/SessionId"
+        },
+        "view": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/View"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Render this view (as the main frame) instead of the whole picture at long edge 320."
         }
       },
       "required": [

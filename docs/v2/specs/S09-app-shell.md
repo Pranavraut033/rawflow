@@ -93,7 +93,7 @@ Request fields are the core function's arguments by name, with the owning sheet'
 | S01 | `library_export_counts`; `library_migrate_v1` | `Library::export_counts`; `migrate_v1` | —; `dry_run` | `Counts`; `MigrationReport` | Q; J |
 | S03 | `preview_backend`, `preview_open`, `preview_close` | `preview::Engine::backend`, `open`, `close` | —; `path`, `wb: WbPreset`; `session` | `Backend`; `SessionId`; `()` | Q |
 | S03 | `preview_render` | `preview::Engine::render_doc` | `session`, `DocRequest` (S03 §3; its document as `doc_json`; `uncropped` defaults to false) | raw bytes, §3.6 | Q |
-| S03 | `preview_hover` | `preview::Engine::hover_doc` | `session`, `request_id`, `doc_json`, `preset_id` | raw bytes, §3.6 | Q |
+| S03 | `preview_hover` | `preview::Engine::hover_doc` | `session`, `request_id`, `doc_json`, `preset_id`, `view: Option<View>` (when set, the frame is that view as a main render would draw it, so a zoomed hover lines up with the main frame; absent: the whole picture at long edge 320) | raw bytes, §3.6 | Q |
 | S03 | `preview_look_thumbs` | `preview::Engine::look_thumbs_doc` | `session`, `request_id`, `doc_json`, `preset_ids`, `long_edge` | raw bytes, §3.6 frames back to back, `kind` 3 | Q |
 | S03 | `preview_histogram` | `preview::Engine::histogram_doc` | `session` and S03 §3's arguments, document as `doc_json` | `Histogram` | Q |
 | S03 | `preview_explain` | `preview::Engine::explain_doc` | `session`, `request_id`, `doc_json`, `view: ExplainView` | raw bytes, §3.6 | Q |
@@ -112,6 +112,8 @@ Request fields are the core function's arguments by name, with the owning sheet'
 | S05 | `workflow_auto` | `workflow::auto_one(&Library, hash) -> Result<AutoDoc, AutoError>` (`AutoDoc { doc, reason, expect_cursor }`; a scene-model error falls back to rules only) | `hash` | `AutoDoc` (the UI commits it with origin `auto`) | Q |
 | S05 | `edit_reset_group`, `edit_before_doc` | `edit::reset_group`, `before_doc` | `doc_json` (+ `group: Group`) | `EditDoc` | Q |
 | S10 | `edit_rotate`; `edit_crop_nudge` | `edit::rotate_by`; `edit::crop_nudge`, or `edit::crop_nudge_lock` with `ratio` | `doc_json`, `quarter_turns`; `rect`, `handle: CropHandle`, `dx`, `dy`, `ratio: Option<f64>` | `EditDoc`; `[f64; 4]` | Q |
+| S10 | `edit_flip` | `edit::flip_by` (toggles `geometry.flip_h` or `flip_v`; the crop mirrors with the picture) | `doc_json`, `horizontal: bool` | `EditDoc` | Q |
+| S10 | `edit_crop_snap` | `edit::crop_nudge_snap` (a drag within 2% of a menu ratio snaps to it, far edge kept; `snap: false` is `crop_nudge`) | `rect`, `handle: CropHandle`, `dx`, `dy`, `aspect`, `snap: bool` | `CropNudge { rect, ratio: Option<String> }` (`ratio` = the snapped or matching menu id, `edit::crop_ratio_of`) | Q |
 | S10 | `edit_crop_fit` | `edit::crop_fit` | `rect`, `frac` | `[f64; 4]` | Q |
 | S10 | `edit_crop_swap` | `edit::crop_swap` | `rect`, `ratio`, `aspect` | `CropSwap` | Q |
 | S10 | `edit_curve` | `edit::curve_edit` | `doc_json`, `channel: CurveChannel`, `op: CurveOp` | `CurveEdit` | Q |
@@ -137,6 +139,7 @@ Request fields are the core function's arguments by name, with the owning sheet'
 | S07 | `sync_list` | `sync::list` | `kind` (`Proposals` \| `CloudOnly` \| `Trash` \| `Conflicts`) | `Vec<SyncListItem>` | Q |
 | S08 | `export_plan`; `export_run` | `export::plan`; `run` | `keys: Vec<ItemKey>`, `settings: ExportSettings`; `plan: ExportPlan` | `ExportPlan`; `ExportReport` | Q; J |
 | S04 | `library_metadata` | `exif::read` (S04 item 30) | `path` | `Meta` | Q |
+| S04 | `library_details` | `details::details` (the Edit view's Details tab: `important` rows in a fixed order, `all` = the rest of rawler's EXIF fields for a RAW, sorted by label) | `path`, `hash: Option<String>` | `Details { important: Vec<Detail>, all: Vec<Detail> }`, `Detail { label, value }` | Q |
 | S06 | `share_qr_png` | `share::to_qr_png` | `code: String`, `px` | raw response: PNG bytes (no header) | Q |
 | S09 | `app_paths` | `shoot::data_dir`, `cache_dir` | — | `{ data_dir, cache_dir, log_dir }` (shown in Settings, opened only through the dialog plugin) | Q |
 | v1 (Phase 4) | `card_import`; `card_cull`; `card_backup_plan`, `card_backup_apply`; `card_free_plan`, `card_free_apply` | `shoot::import_with` then `add_folder` + `scan` of the shoot's working copy (the enclosing added folder on `E_FOLDER_NESTED`; a cancelled import adds nothing); `cull::suggest`; `backup::plan` / `backup::run` (`Dest` = local folder or rclone remote); `freecard::plan` + `only_copy`; `freecard::apply_with` (precheck inside; problems → `refused`, nothing deleted) | every request carries `shoot: Option<String>` (None = newest shoot; a name is one path component, else `E_IPC_ARG`); `card_free_apply` takes `plan_id` | v1's reports; errors → `E_V1` | J (the two `_plan` commands: Q) |
@@ -265,6 +268,7 @@ K2 (`docs/spikes.md`, 1600×1067 RGBA8 buffer, 6.8 MB, 100 frames): raw IPC resp
 | local | `tips_dismissed` (S12 §2.1) | array of tip id strings, ≤ 100 | `[]` |
 | local | `export_dest` (S08) | absolute path string | unset |
 | local | `window` (S09); `last_folder` (S09) | object `{x, y, w, h}` of integers; integer `FolderId` | unset |
+| local | `closeups_open`; `loupe_on` (S14, Edit Close-ups fold and its loupe) | boolean | unset |
 
 ### 3.8 Security and paths
 

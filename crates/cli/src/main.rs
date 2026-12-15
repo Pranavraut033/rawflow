@@ -371,6 +371,8 @@ enum PhotoCmd {
     ExportState { photo: String },
     /// Metadata read from an original on disk.
     Exif { path: PathBuf },
+    /// What the Edit view's Details tab shows for an original: the main facts, then every other EXIF field.
+    Details { path: PathBuf },
 }
 
 #[derive(Subcommand)]
@@ -683,6 +685,7 @@ fn command_name(c: &Cmd) -> &'static str {
             PhotoCmd::Thumbnail { .. } => "photo thumbnail",
             PhotoCmd::ExportState { .. } => "photo export-state",
             PhotoCmd::Exif { .. } => "photo exif",
+            PhotoCmd::Details { .. } => "photo details",
         },
         Cmd::Library { cmd } => match cmd {
             LibraryCmd::Add { .. } => "library add",
@@ -1464,6 +1467,9 @@ fn photo_cmd(cli: &Cli, cmd: &PhotoCmd) -> Result<Value, Coded> {
     if let PhotoCmd::Exif { path } = cmd {
         return Ok(json!({ "path": path, "meta": rawflow_core::exif::read(path)? }));
     }
+    if let PhotoCmd::Details { path } = cmd {
+        return Ok(json!({ "path": path, "details": rawflow_core::details::details(path, None)? }));
+    }
     let lib = open_lib()?;
     let resolve = |p: &str| lib.resolve_photo(p, cli.shoot.as_deref());
     match cmd {
@@ -1502,7 +1508,7 @@ fn photo_cmd(cli: &Cli, cmd: &PhotoCmd) -> Result<Value, Coded> {
             let hash = resolve(photo)?;
             Ok(json!({ "hash": hash, "export_state": lib.export_state(&hash)? }))
         }
-        PhotoCmd::Exif { .. } => Ok(Value::Null),
+        PhotoCmd::Exif { .. } | PhotoCmd::Details { .. } => Ok(Value::Null),
     }
 }
 

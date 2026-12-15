@@ -349,6 +349,7 @@ const BUILT: &[&str] = &[
     "library_undo_batch",
     "library_migrate_v1",
     "library_metadata",
+    "library_details",
     "library_set_rating",
     "library_set_flag",
     "library_export_counts",
@@ -361,7 +362,9 @@ const BUILT: &[&str] = &[
     "workflow_auto",
     "edit_reset_group",
     "edit_rotate",
+    "edit_flip",
     "edit_crop_nudge",
+    "edit_crop_snap",
     "edit_crop_fit",
     "edit_crop_swap",
     "edit_curve",
@@ -916,6 +919,7 @@ fn s09_a17_frame_header_render_hover_histogram() {
         request_id: 3,
         doc_json: DOC_EMPTY.into(),
         preset_id: preset,
+        view: None,
     };
     let bytes = preview_hover(&f.state, &*f.ev, req).unwrap();
     let h = header(&bytes);
@@ -1492,11 +1496,14 @@ fn s09_a1_preview_hover() {
         request_id: 2,
         doc_json: DOC_EMPTY.into(),
         preset_id: preset.clone(),
+        view: None,
     };
     let bytes = preview_hover(&f.state, &*f.ev, req).unwrap();
     let core = Engine::new(false);
     let s2 = core.open_linear(synth(64, 48)).unwrap();
-    let want = core.hover_doc(s2, 2, &EditDoc::default(), &preset).unwrap();
+    let want = core
+        .hover_doc(s2, 2, &EditDoc::default(), &preset, None)
+        .unwrap();
     assert_eq!(bytes[32..], want.rgba[..]);
     assert_eq!(header(&bytes).kind, 1);
 }
@@ -1668,6 +1675,29 @@ fn s09_a1_library_metadata() {
         path: f.root.join("none.ARW"),
     };
     let e = library_metadata(&f.state, &*f.ev, req).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_FILE_UNREADABLE);
+}
+
+#[test]
+fn s09_a1_library_details() {
+    let f = Fx::new("a1-details");
+    let png = f.dir("p").join("t.png");
+    write_png(&png, 40, 30);
+    let req = DetailsReq {
+        path: png.clone(),
+        hash: Some("h1".into()),
+    };
+    let got = library_details(&f.state, &*f.ev, req).unwrap();
+    assert_eq!(
+        got,
+        rawflow_core::details::details(&png, Some("h1")).unwrap()
+    );
+    assert!(got.important.iter().any(|d| d.label == "Dimensions"));
+    let req = DetailsReq {
+        path: f.root.join("none.ARW"),
+        hash: None,
+    };
+    let e = library_details(&f.state, &*f.ev, req).unwrap_err();
     assert_eq!(e.code, ErrorCode::E_FILE_UNREADABLE);
 }
 
@@ -2037,6 +2067,23 @@ fn s09_a1_edit_rotate() {
 }
 
 #[test]
+fn s09_a1_edit_flip() {
+    let f = Fx::new("a1-flip");
+    let req = FlipReq {
+        doc_json: DOC_A.into(),
+        horizontal: true,
+    };
+    let got = edit_flip(&f.state, &*f.ev, req).unwrap();
+    assert_eq!(got, rawflow_core::edit::flip_by(&doc(DOC_A), true));
+    let req = FlipReq {
+        doc_json: "not json".into(),
+        horizontal: false,
+    };
+    let e = edit_flip(&f.state, &*f.ev, req).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_DOC_PARSE);
+}
+
+#[test]
 fn s09_a1_edit_crop_nudge() {
     use rawflow_core::edit::CropHandle;
     let f = Fx::new("a1-crop-nudge");
@@ -2087,6 +2134,49 @@ fn s09_a1_edit_crop_nudge() {
     };
     let e = edit_crop_nudge(&f.state, &*f.ev, req).unwrap_err();
     assert_eq!(e.code, ErrorCode::E_DOC_RANGE);
+}
+
+#[test]
+fn s09_a1_edit_crop_snap() {
+    use rawflow_core::edit::CropHandle;
+    let f = Fx::new("a1-crop-snap");
+    let rect = [0.1, 0.1, 0.5, 0.5];
+    let req = CropSnapReq {
+        rect,
+        handle: CropHandle::Right,
+        dx: -0.0275,
+        dy: 0.0,
+        aspect: 1.6,
+        snap: true,
+    };
+    let got = edit_crop_snap(&f.state, &*f.ev, req).unwrap();
+    let want =
+        rawflow_core::edit::crop_nudge_snap(rect, CropHandle::Right, -0.0275, 0.0, 1.6, true)
+            .unwrap();
+    assert_eq!(got, want);
+    assert_eq!(got.ratio.as_deref(), Some("3:2"));
+    // snap: false is the plain nudge
+    let req = CropSnapReq {
+        rect,
+        handle: CropHandle::Right,
+        dx: -0.0275,
+        dy: 0.0,
+        aspect: 1.6,
+        snap: false,
+    };
+    let got = edit_crop_snap(&f.state, &*f.ev, req).unwrap();
+    let plain = rawflow_core::edit::crop_nudge(rect, CropHandle::Right, -0.0275, 0.0).unwrap();
+    assert_eq!(got.rect, plain);
+    let req = CropSnapReq {
+        rect: [0.5, 0.0, 0.6, 1.0],
+        handle: CropHandle::Move,
+        dx: 0.01,
+        dy: 0.0,
+        aspect: 1.5,
+        snap: true,
+    };
+    let e = edit_crop_snap(&f.state, &*f.ev, req).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_DOC_INVALID);
 }
 
 #[test]

@@ -27,11 +27,15 @@ import type { Counts } from "./Counts";
 import type { Credit } from "./Credit";
 import type { CropFitReq } from "./CropFitReq";
 import type { CropFrame } from "./CropFrame";
+import type { CropNudge } from "./CropNudge";
 import type { CropNudgeReq } from "./CropNudgeReq";
+import type { CropSnapReq } from "./CropSnapReq";
 import type { CropSwap } from "./CropSwap";
 import type { CropSwapReq } from "./CropSwapReq";
 import type { CurveEdit } from "./CurveEdit";
 import type { CurveReq } from "./CurveReq";
+import type { Details } from "./Details";
+import type { DetailsReq } from "./DetailsReq";
 import type { EditDoc } from "./EditDoc";
 import type { EnsureHashedReq } from "./EnsureHashedReq";
 import type { ExplainPlan } from "./ExplainPlan";
@@ -42,6 +46,7 @@ import type { ExportRunReq } from "./ExportRunReq";
 import type { ExportState } from "./ExportState";
 import type { FineTune } from "./FineTune";
 import type { FineTuneReq } from "./FineTuneReq";
+import type { FlipReq } from "./FlipReq";
 import type { Folder } from "./Folder";
 import type { GridQueryReq } from "./GridQueryReq";
 import type { HashPendingReq } from "./HashPendingReq";
@@ -210,6 +215,11 @@ export function libraryMetadata(req: MetadataReq): Promise<Meta> {
   return invoke<Meta>("library_metadata", { req });
 }
 
+/** `library_details` (quick) */
+export function libraryDetails(req: DetailsReq): Promise<Details> {
+  return invoke<Details>("library_details", { req });
+}
+
 /** `library_set_rating` (quick) */
 export function librarySetRating(req: SetRatingReq): Promise<null> {
   return invoke<null>("library_set_rating", { req });
@@ -270,9 +280,19 @@ export function editRotate(req: RotateReq): Promise<EditDoc> {
   return invoke<EditDoc>("edit_rotate", { req });
 }
 
+/** `edit_flip` (quick) */
+export function editFlip(req: FlipReq): Promise<EditDoc> {
+  return invoke<EditDoc>("edit_flip", { req });
+}
+
 /** `edit_crop_nudge` (quick) */
 export function editCropNudge(req: CropNudgeReq): Promise<[number, number, number, number]> {
   return invoke<[number, number, number, number]>("edit_crop_nudge", { req });
+}
+
+/** `edit_crop_snap` (quick) */
+export function editCropSnap(req: CropSnapReq): Promise<CropNudge> {
+  return invoke<CropNudge>("edit_crop_snap", { req });
 }
 
 /** `edit_crop_fit` (quick) */
@@ -610,6 +630,7 @@ export interface Commands {
   libraryUndoBatch(req: UndoBatchReq): Promise<BatchReport>;
   libraryMigrateV1(req: MigrateReq): Promise<JobId>;
   libraryMetadata(req: MetadataReq): Promise<Meta>;
+  libraryDetails(req: DetailsReq): Promise<Details>;
   librarySetRating(req: SetRatingReq): Promise<null>;
   librarySetFlag(req: SetFlagReq): Promise<null>;
   libraryExportCounts(): Promise<Counts>;
@@ -622,7 +643,9 @@ export interface Commands {
   workflowAuto(req: HashReq): Promise<AutoDoc>;
   editResetGroup(req: ResetGroupReq): Promise<EditDoc>;
   editRotate(req: RotateReq): Promise<EditDoc>;
+  editFlip(req: FlipReq): Promise<EditDoc>;
   editCropNudge(req: CropNudgeReq): Promise<[number, number, number, number]>;
+  editCropSnap(req: CropSnapReq): Promise<CropNudge>;
   editCropFit(req: CropFitReq): Promise<[number, number, number, number]>;
   editCropSwap(req: CropSwapReq): Promise<CropSwap>;
   editCurve(req: CurveReq): Promise<CurveEdit>;
@@ -707,6 +730,7 @@ export const commands: Commands = {
   libraryUndoBatch,
   libraryMigrateV1,
   libraryMetadata,
+  libraryDetails,
   librarySetRating,
   librarySetFlag,
   libraryExportCounts,
@@ -719,7 +743,9 @@ export const commands: Commands = {
   workflowAuto,
   editResetGroup,
   editRotate,
+  editFlip,
   editCropNudge,
+  editCropSnap,
   editCropFit,
   editCropSwap,
   editCurve,

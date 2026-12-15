@@ -15,7 +15,8 @@ use crate::commands::{AppState, *};
 use crate::error::IpcError;
 use crate::jobs::{Emit, Event, JobId};
 use api::registry::call;
-use rawflow_core::edit::{CropSwap, CurveEdit, EditDoc, ExplainPlan, FineTune, Panel};
+use rawflow_core::details::Details;
+use rawflow_core::edit::{CropNudge, CropSwap, CurveEdit, EditDoc, ExplainPlan, FineTune, Panel};
 use rawflow_core::export::ExportPlan;
 use rawflow_core::library::{
     BatchReport, Counts, ExportState, Folder, FolderId, HistoryEntry, Item, Meta, PanelState,

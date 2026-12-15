@@ -1289,18 +1289,24 @@ impl Engine {
         Ok(f.done(req.request_id, session, FrameKind::Main, t0))
     }
 
-    /// Preset hover (S03 §2.21): the whole output, long edge 320, own latest-wins lane.
+    /// Preset hover (S03 §2.21): the whole output, long edge 320, own latest-wins lane. With `view` it
+    /// is that view (the region, size and zoom of the main frame, not dragging) so it lines up with it.
     pub fn hover(
         &self,
         session: SessionId,
         request_id: u64,
         p: &Params,
         look: Option<&Look>,
+        view: Option<View>,
     ) -> Result<Frame, PreviewError> {
         let t0 = Instant::now();
         let sess = self.session(session)?;
         let _slot = sess.enter(FrameKind::Hover, request_id)?;
-        let (img, backend) = self.draw(&sess, p, look, Target::Whole(320.0), false)?;
+        let target = view.map_or(Target::Whole(320.0), |view| Target::View {
+            view,
+            dragging: false,
+        });
+        let (img, backend) = self.draw(&sess, p, look, target, false)?;
         Ok(frame(img, backend).done(request_id, session, FrameKind::Hover, t0))
     }
 
@@ -1378,10 +1384,11 @@ impl Engine {
         request_id: u64,
         doc: &EditDoc,
         preset_id: &str,
+        view: Option<View>,
     ) -> Result<Frame, PreviewError> {
         let doc = with_preset(doc, preset_id)?;
         let (look, params) = resolve_doc(&doc)?;
-        self.hover(session, request_id, &params, Some(&look))
+        self.hover(session, request_id, &params, Some(&look), view)
     }
 
     /// Look-card thumbnails of a document (S03 §3.1): one `hover_doc`-style render per installed

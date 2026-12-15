@@ -72,6 +72,10 @@
     "kind": "quick"
   },
   {
+    "name": "library_details",
+    "kind": "quick"
+  },
+  {
     "name": "library_set_rating",
     "kind": "quick"
   },
@@ -120,7 +124,15 @@
     "kind": "quick"
   },
   {
+    "name": "edit_flip",
+    "kind": "quick"
+  },
+  {
     "name": "edit_crop_nudge",
+    "kind": "quick"
+  },
+  {
+    "name": "edit_crop_snap",
     "kind": "quick"
   },
   {

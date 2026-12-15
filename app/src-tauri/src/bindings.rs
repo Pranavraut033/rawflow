@@ -6,9 +6,10 @@ use crate::commands::*;
 use crate::error::{ErrorCode, IpcError};
 use crate::jobs::*;
 use crate::registry::{commands, Kind};
+use rawflow_core::details::{Detail, Details};
 use rawflow_core::edit::{
-    ChoiceOption, ControlKind, CropHandle, CropRatio, CropSwap, CurveChannel, CurveEdit, CurveOp,
-    EditDoc, ExplainPlan, FineTune, HslTab, Panel, PanelControl, PanelSection,
+    ChoiceOption, ControlKind, CropHandle, CropNudge, CropRatio, CropSwap, CurveChannel, CurveEdit,
+    CurveOp, EditDoc, ExplainPlan, FineTune, HslTab, Panel, PanelControl, PanelSection,
 };
 use rawflow_core::export::{ExportPlan, ExportReport};
 use rawflow_core::library::*;
@@ -79,6 +80,9 @@ fn export_types(dir: &Path) -> Result<(), String> {
     export::<JobCancelReq>(dir)?;
     export::<MetadataReq>(dir)?;
     export::<Meta>(dir)?;
+    export::<DetailsReq>(dir)?;
+    export::<Details>(dir)?;
+    export::<Detail>(dir)?;
     export::<RestoreReq>(dir)?;
     export::<SnapshotReq>(dir)?;
     export::<UndoBatchReq>(dir)?;
@@ -142,7 +146,10 @@ fn export_types(dir: &Path) -> Result<(), String> {
     export::<ControlKind>(dir)?;
     export::<ChoiceOption>(dir)?;
     export::<RotateReq>(dir)?;
+    export::<FlipReq>(dir)?;
     export::<CropNudgeReq>(dir)?;
+    export::<CropSnapReq>(dir)?;
+    export::<CropNudge>(dir)?;
     export::<CropFitReq>(dir)?;
     export::<CropSwapReq>(dir)?;
     export::<CropSwap>(dir)?;

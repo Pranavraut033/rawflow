@@ -1607,7 +1607,7 @@ fn s10_a59_rotate_by_keeps_other_geometry_and_orders_ops() {
     let out = edit::rotate_by(&d, -1);
     assert_eq!(
         out.to_canonical_json(),
-        r#"{"v":2,"ops":[{"basic":{"exposure_ev":1.0}},{"geometry":{"flip_h":true,"crop":[0.1,0.1,0.5,0.5]}}]}"#
+        r#"{"v":2,"ops":[{"basic":{"exposure_ev":1.0}},{"geometry":{"rotate":180,"flip_h":true,"crop":[0.1,0.4,0.5,0.5]}}]}"#
     );
     assert!(matches!(
         out.ops.as_slice(),
@@ -2525,4 +2525,228 @@ fn s10_a63_from_edit_matches_fine_tune() {
             }
         }
     }
+}
+
+fn crop_of(d: &EditDoc) -> Option<[f64; 4]> {
+    d.ops.iter().find_map(|o| match o {
+        Op::Geometry(g) => g.crop,
+        _ => None,
+    })
+}
+
+fn doc_with_crop(c: [f64; 4]) -> EditDoc {
+    cur(&format!(
+        r#"{{"v":2,"ops":[{{"geometry":{{"crop":[{},{},{},{}]}}}}]}}"#,
+        c[0], c[1], c[2], c[3]
+    ))
+}
+
+#[test]
+fn crop_ratio_of_finds_the_menu_id() {
+    for aspect in [0.6667, 0.75, 1.5] {
+        let r = edit::crop_fit([0., 0., 1., 1.], 1. / aspect).unwrap();
+        assert_eq!(edit::crop_ratio_of(r, aspect).as_deref(), Some("1:1"));
+    }
+    // "original" wins over an equal ratio (3:2 on a 3:2 picture); a free shape has none.
+    assert_eq!(
+        edit::crop_ratio_of([0., 0., 1., 1.], 1.5).as_deref(),
+        Some("original")
+    );
+    assert_eq!(edit::crop_ratio_of([0.1, 0.1, 0.5, 0.3], 1.6), None);
+}
+
+#[test]
+fn crop_nudge_snap_cases() {
+    use edit::CropHandle::{
+        Bottom, BottomLeft, BottomRight, Left, Move, Right, Top, TopLeft, TopRight,
+    };
+    // Aspect 1.6: 3:2 is a crop fraction of 0.9375 and no other menu entry is near it.
+    let a = 1.6;
+    let r = [0.1, 0.1, 0.5, 0.5];
+    // 0.8% off 3:2 snaps: width from the height, left edge and the other axis untouched.
+    let s = edit::crop_nudge_snap(r, Right, -0.0275, 0., a, true).unwrap();
+    assert_eq!(s.ratio.as_deref(), Some("3:2"));
+    assert!((s.rect[2] / s.rect[3] * a - 1.5).abs() < 1e-3, "{s:?}");
+    assert_eq!((s.rect[0], s.rect[1], s.rect[3]), (0.1, 0.1, 0.5));
+    // 2.9% off does not: the plain nudge, no ratio.
+    let n = edit::crop_nudge(r, Right, -0.0175, 0.).unwrap();
+    let s = edit::crop_nudge_snap(r, Right, -0.0175, 0., a, true).unwrap();
+    assert_eq!((s.rect, s.ratio), (n, None));
+    // Move never snaps (a 3:2 shape still reports its ratio); snap: false is crop_nudge.
+    let m = [0.1, 0.1, 0.4688, 0.5];
+    let s = edit::crop_nudge_snap(m, Move, 0.01, 0., a, true).unwrap();
+    assert_eq!(s.rect, edit::crop_nudge(m, Move, 0.01, 0.).unwrap());
+    assert_eq!(s.ratio.as_deref(), Some("3:2"));
+    let s = edit::crop_nudge_snap(r, Right, -0.0275, 0., a, false).unwrap();
+    assert_eq!(s.rect, edit::crop_nudge(r, Right, -0.0275, 0.).unwrap());
+    // Every edge and corner keeps its far edge(s) within 1e-4.
+    let r = [0.2, 0.2, 0.3, 0.32];
+    for (h, dx, dy) in [
+        (Left, 0.002, 0.),
+        (Right, -0.002, 0.),
+        (Top, 0., 0.002),
+        (Bottom, 0., -0.002),
+        (TopLeft, 0.002, 0.002),
+        (TopRight, -0.002, 0.002),
+        (BottomLeft, 0.002, -0.002),
+        (BottomRight, -0.002, -0.002),
+    ] {
+        let s = edit::crop_nudge_snap(r, h, dx, dy, a, true).unwrap();
+        assert_eq!(s.ratio.as_deref(), Some("3:2"), "{h:?}");
+        let [x, y, w, hh] = s.rect;
+        assert!((w / hh * a - 1.5).abs() < 2e-3, "{h:?} {:?}", s.rect);
+        if matches!(h, Left | TopLeft | BottomLeft) {
+            assert!((x + w - 0.5).abs() <= 1e-4, "{h:?} {:?}", s.rect);
+        } else if matches!(h, Right | TopRight | BottomRight) {
+            assert!((x - 0.2).abs() <= 1e-4, "{h:?} {:?}", s.rect);
+        }
+        if matches!(h, Top | TopLeft | TopRight) {
+            assert!((y + hh - 0.52).abs() <= 1e-4, "{h:?} {:?}", s.rect);
+        } else if matches!(h, Bottom | BottomLeft | BottomRight) {
+            assert!((y - 0.2).abs() <= 1e-4, "{h:?} {:?}", s.rect);
+        }
+    }
+    // A snap that would leave 0..1 is skipped.
+    let r = [0.6, 0.1, 0.4, 0.43];
+    let n = edit::crop_nudge(r, Right, 0.1, 0.).unwrap();
+    let s = edit::crop_nudge_snap(r, Right, 0.1, 0., a, true).unwrap();
+    assert_eq!((s.rect, s.ratio), (n, None));
+}
+
+/// A crop turns with the picture: still square in pixels after a quarter turn, and four turns are none.
+#[test]
+fn rotate_by_turns_the_crop() {
+    use rawflow_core::geometry::{crop_space, Geometry};
+    let g = |rotate| Geometry {
+        rotate,
+        straighten: 0.,
+        crop: [0., 0., 1., 1.],
+        flip_h: false,
+        flip_v: false,
+        uncropped: false,
+    };
+    let full = (3000, 2000);
+    let (_, a0) = crop_space(&g(0), 1, full);
+    let sq = edit::crop_fit([0., 0., 1., 1.], 1. / a0).unwrap();
+    let d = doc_with_crop([sq[0], sq[1], sq[2], sq[3]]);
+    let turned = edit::rotate_by(&d, 1);
+    let c = crop_of(&turned).unwrap();
+    let (_, a1) = crop_space(&g(90), 1, full);
+    assert!((c[2] / c[3] * a1 - 1.).abs() < 1e-3, "{c:?} {a1}");
+    // Clockwise: the top-left corner goes to the top-right.
+    let tl = crop_of(&edit::rotate_by(&doc_with_crop([0., 0., 0.2, 0.3]), 1)).unwrap();
+    assert_eq!(tl, [0.7, 0., 0.3, 0.2]);
+    let d = doc_with_crop([0.1, 0.2, 0.3, 0.4]);
+    let mut t = d.clone();
+    for _ in 0..4 {
+        t = edit::rotate_by(&t, 1);
+    }
+    assert_eq!(crop_of(&t), Some([0.1, 0.2, 0.3, 0.4]));
+    assert_eq!(
+        edit::rotate_by(&d, -1),
+        edit::rotate_by(&edit::rotate_by(&d, 1), 2)
+    );
+}
+
+#[test]
+fn flip_by_mirrors_the_crop() {
+    let d = doc_with_crop([0.1, 0.2, 0.3, 0.4]);
+    let h = edit::flip_by(&d, true);
+    assert_eq!(crop_of(&h), Some([0.6, 0.2, 0.3, 0.4]));
+    assert!(h.to_canonical_json().contains(r#""flip_h":true"#));
+    let v = edit::flip_by(&d, false);
+    assert_eq!(crop_of(&v), Some([0.1, 0.4, 0.3, 0.4]));
+    assert_eq!(edit::flip_by(&h, true), d);
+}
+
+/// The resolved geometry of the document's geometry op.
+fn geom_of(d: &EditDoc) -> rawflow_core::geometry::Geometry {
+    d.ops
+        .iter()
+        .find_map(|o| match o {
+            Op::Geometry(g) => Some(rawflow_core::geometry::Geometry {
+                rotate: g.rotate.unwrap_or(0),
+                straighten: g.straighten.unwrap_or(0.0),
+                crop: g.crop.unwrap_or([0.0, 0.0, 1.0, 1.0]),
+                flip_h: g.flip_h.unwrap_or(false),
+                flip_v: g.flip_v.unwrap_or(false),
+                uncropped: false,
+            }),
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+/// With one flip set the visible picture still turns the way asked: pixel (x, y) of the output before a clockwise turn is
+/// pixel (h−1−y, x) after it and shows the same source position (crop included), also for negative turns.
+#[test]
+fn rotate_by_under_a_flip_turns_the_visible_picture() {
+    use rawflow_core::geometry::{output_size, output_to_source};
+    let full = (400, 300);
+    for flips in [
+        r#""flip_h":true"#,
+        r#""flip_v":true"#,
+        r#""flip_h":true,"flip_v":true"#,
+    ] {
+        for rotate in [0, 90] {
+            for crop in ["[0,0,0.5,0.5]", "[0.25,0.5,0.5,0.25]"] {
+                let d0 = cur(&format!(
+                    r#"{{"v":2,"ops":[{{"geometry":{{"rotate":{rotate},{flips},"crop":{crop}}}}}]}}"#
+                ));
+                for q in [1, -1, 2, -3] {
+                    let d1 = edit::rotate_by(&d0, q);
+                    let (g0, g1) = (geom_of(&d0), geom_of(&d1));
+                    let (w0, h0) = output_size(&g0, 1, full);
+                    assert_eq!(
+                        output_size(&g1, 1, full),
+                        if q % 2 == 0 { (w0, h0) } else { (h0, w0) }
+                    );
+                    for (x, y) in [(0, 0), (w0 - 1, 0), (0, h0 - 1), (w0 / 2, h0 / 3)] {
+                        let (mut px, mut py, mut w, mut h) = (x, y, w0, h0);
+                        for _ in 0..q.rem_euclid(4) {
+                            (px, py, w, h) = (h - 1 - py, px, h, w);
+                        }
+                        let a = output_to_source(x as f32, y as f32, &g0, 1, None, full);
+                        let b = output_to_source(px as f32, py as f32, &g1, 1, None, full);
+                        assert!(
+                            (a.0 - b.0).abs() < 0.01 && (a.1 - b.1).abs() < 0.01,
+                            "{flips} {rotate} {crop} q={q} ({x},{y}): {a:?} {b:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A flip mirrors the straighten angle too: the output turns into its mirror image on the same source content.
+#[test]
+fn flip_by_negates_straighten() {
+    use rawflow_core::geometry::{output_size, output_to_source};
+    let full = (400, 300);
+    let d0 = cur(r#"{"v":2,"ops":[{"geometry":{"straighten":2,"crop":[0.1,0.2,0.5,0.4]}}]}"#);
+    let d1 = edit::flip_by(&d0, true);
+    let (g0, g1) = (geom_of(&d0), geom_of(&d1));
+    assert_eq!(g1.straighten, -2.0);
+    assert!(g1.flip_h);
+    let (w, h) = output_size(&g0, 1, full);
+    assert_eq!(output_size(&g1, 1, full), (w, h));
+    for (x, y) in [
+        (0, 0),
+        (w - 1, 0),
+        (0, h - 1),
+        (w - 1, h - 1),
+        (w / 2, h / 2),
+    ] {
+        let a = output_to_source(x as f32, y as f32, &g0, 1, None, full);
+        let b = output_to_source((w - 1 - x) as f32, y as f32, &g1, 1, None, full);
+        assert!(
+            (a.0 - b.0).abs() < 1.5 && (a.1 - b.1).abs() < 1.5,
+            "({x},{y}): {a:?} {b:?}"
+        );
+    }
+    // No straighten stays absent; zero never turns into -0.
+    assert!(!edit::flip_by(&doc_with_crop([0.1, 0.2, 0.3, 0.4]), true)
+        .to_canonical_json()
+        .contains("straighten"));
 }

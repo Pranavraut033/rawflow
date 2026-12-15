@@ -15,7 +15,8 @@
 use crate::commands::*;
 use crate::error::{guard, IpcError};
 use crate::jobs::{Emit, JobId};
-use rawflow_core::edit::{CropSwap, CurveEdit, EditDoc, ExplainPlan, FineTune, Panel};
+use rawflow_core::details::Details;
+use rawflow_core::edit::{CropNudge, CropSwap, CurveEdit, EditDoc, ExplainPlan, FineTune, Panel};
 use rawflow_core::export::ExportPlan;
 use rawflow_core::library::{
     BatchReport, Counts, ExportState, Folder, FolderId, HistoryEntry, Item, Meta, PanelState,
@@ -61,6 +62,7 @@ macro_rules! for_each_command {
             library_undo_batch (UndoBatchReq => BatchReport) Quick;
             library_migrate_v1 (MigrateReq => JobId) Job;
             library_metadata (MetadataReq => Meta) Quick;
+            library_details (DetailsReq => Details) Quick;
             library_set_rating (SetRatingReq => ()) Quick;
             library_set_flag (SetFlagReq => ()) Quick;
             library_export_counts (() => Counts) Quick;
@@ -73,7 +75,9 @@ macro_rules! for_each_command {
             workflow_auto (HashReq => AutoDoc) Quick;
             edit_reset_group (ResetGroupReq => EditDoc) Quick;
             edit_rotate (RotateReq => EditDoc) Quick;
+            edit_flip (FlipReq => EditDoc) Quick;
             edit_crop_nudge (CropNudgeReq => [f64; 4]) Quick;
+            edit_crop_snap (CropSnapReq => CropNudge) Quick;
             edit_crop_fit (CropFitReq => [f64; 4]) Quick;
             edit_crop_swap (CropSwapReq => CropSwap) Quick;
             edit_curve (CurveReq => CurveEdit) Quick;
