@@ -94,6 +94,8 @@ Detail lives in `docs/agents/`, one file per area. Read the one you need; don't 
 
 ## Project rules
 
+- Codegraph (0.9.9) misses Rust calls written as `module::function(...)`, in callers and impact alike. Before changing or
+  removing a Rust function, also run `git grep -n 'name('`. The index is local: run `codegraph init` in a fresh clone.
 - Conventional commits. SPDX header `// SPDX-License-Identifier: GPL-3.0-or-later` in every source file.
 - Do not copy code from RapidRAW (AGPL-3.0). darktable (GPL-3.0) and MIT sources are fine with notices kept.
 - Bundle only presets, LUTs and models whose licence was read at the primary source.
