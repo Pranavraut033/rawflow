@@ -304,6 +304,14 @@ struct CanvasView: View {
         HStack(spacing: 2) {
             barButton("Undo", "arrow.uturn.backward", key: "edit.undo") { model.undo() }.focused(focus, equals: .actionBar)
             barButton("Redo", "arrow.uturn.forward", key: "edit.redo") { model.redo() }
+            Button { model.resetAll() } label: {
+                Text("Reset").font(.system(size: 12)).padding(.horizontal, 6).frame(minHeight: 26).contentShape(.rect)
+            }
+            .ringButton(tokens, cornerRadius: 6)
+            .disabled(!model.canReset)
+            .accessibilityLabel(Text(verbatim: "Reset to original"))
+            .help(Text(verbatim: EditView.tip("Reset to original", "edit.reset_all", model.app.router) + " · Undo brings the edit back"))
+            Divider().frame(height: 18)
             barButton("Zoom out", "minus.magnifyingglass", key: "view.zoom_out") { model.zoomOut() }
                 .disabled(model.shownPos.zoom == nil || !model.canZoom)
             Button { model.zoomToggle() } label: {

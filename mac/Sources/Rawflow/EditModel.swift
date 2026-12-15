@@ -1479,6 +1479,9 @@ final class EditModel {
 
     func undo() { history(step: { try await $0.libraryUndo(HashReq(hash: $1)) }, said: "Undone") }
     func redo() { history(step: { try await $0.libraryRedo(HashReq(hash: $1)) }, said: "Redone") }
+    /// Reset is also the way out of an edit that cannot be read; one from a newer version is never written over.
+    var canReset: Bool { hash != nil && stored != .newer }
+    /// Back to the original photo; one history step, so Undo brings the edit back.
     func resetAll() { history(step: { try await $0.libraryReset(HashReq(hash: $1)) }, said: "Reset") }
     func restore(_ seq: Int) {
         history(step: { try await $0.libraryRestore(RestoreReq(hash: $1, seq: seq)) }, said: "Restored")
@@ -1487,9 +1490,12 @@ final class EditModel {
     private func history(step: @escaping (ServeClient, String) async throws -> Bool, said: String) {
         guard let client, let hash else { return }
         Task {
+            await flush()  // a change still waiting to be saved is part of what is undone or reset
             do {
                 if try await step(client, hash) {
-                    take(try await client.libraryState(HashReq(hash: hash)))
+                    let state = try await client.libraryState(HashReq(hash: hash))
+                    guard self.hash == hash else { return }  // another photo came meanwhile
+                    take(state)
                     docVersion += 1
                     epoch.bump()
                     uncommitted = false
