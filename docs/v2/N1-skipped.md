@@ -34,8 +34,6 @@ STATE.md's 2026-12-13 note points to this list.
 ## Not built: Swift (`mac/`)
 - **Rendering:**
   - the frame copy runs on the ServeClient actor (`ponytail:`).
-- **Not shown or not used:**
-  - `\` (`view.before_hold`) toggles the before frame; it does not show it only while held.
 - **Focus:** Tab inside the rail, the action bar and the right panel, and when leaving them, is AppKit's key-view
   loop, so the S10 §2.7.3 order there is not enforced (`ponytail:` in `EditView.swift`); S14-A38 checks it by hand.
 - **Accessibility pass deferred (owner, 2026-12-13):** functional UI first. The photo and filmstrip still take focus

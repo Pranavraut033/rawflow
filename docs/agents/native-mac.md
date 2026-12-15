@@ -2,9 +2,8 @@
 
 **Status: on `main` since Phase N1 (2026-12-13), spec `docs/v2/specs/S14-native-shell.md`.** A SwiftUI
 app on macOS talks to the Rust core through a long-running `rawflow serve` child process. Tauri stays for
-Windows and Linux ([tauri-app.md](tauri-app.md)). Direction is **native first**: the Mac app is brought up
-to the Tauri app view by view (checklist `docs/v2/native-parity.md`, tag `native-parity` when done), then
-new features land here first and Tauri catches up from `git log native-parity..main` (`docs/TODO.md`).
+Windows and Linux ([tauri-app.md](tauri-app.md)). Direction is **native first**: the Mac app reached the Tauri app
+at tag `native-parity`; new features land here first and Tauri catches up from `git log native-parity..main` (`docs/TODO.md`).
 What N1 left out is listed in `docs/v2/N1-skipped.md`.
 
 ## Never do

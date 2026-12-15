@@ -5,10 +5,10 @@ Small leftovers and known issues. Owner tasks (manual checks, real-window review
 
 ## Direction: native first (2026-12-13)
 
-1. Bring the SwiftUI app (`mac/`) up to the Tauri app (`app/src`), view by view. The checklist lives in
-   `docs/v2/native-parity.md` (the parity session writes it).
-2. When it matches, tag the commit `native-parity`. From then on new features go into the native app only.
-3. Tauri catches up later from `git log native-parity..main`. No separate change list.
+1. The SwiftUI app (`mac/`) reached the Tauri app on tag `native-parity`. New features go into the native app only.
+2. Tauri catches up later from `git log native-parity..main`. No separate change list.
+3. Not yet seen in a running app: crop corners, ratio lock, level joystick, Card, Export, Settings, Presets,
+   Close-ups, photo notes and the Edit gaps (paste picker, batch Auto, `\` hold). One real-window pass covers them.
 
 ## Tests
 
@@ -17,6 +17,12 @@ Small leftovers and known issues. Owner tasks (manual checks, real-window review
 
 ## Code
 
+- Card trip rows (already imported / adds to trip, merge next, name clashes, cull suggestions) are worked out in
+  Swift, ported from the TS. Move them to core: the plan returns the tag, a merge-rows command, cull returns its
+  suggested list. Also Library's "Suggested rejects" list and the card-run banner.
+- Crop: `canSwap` and the lock ratio are guessed in Swift; have the core return them with the crop frame.
+- Close-ups share the main preview lane (gated). A separate view lane in serve would stop a superseded render.
+- No unit tests for the Card, Export and Settings models or the crop lock in `mac/`.
 - The core frees the card without asking. The CLI and the Tauri app each ask first, so every new front end
   (`rawflow serve` clients, the Mac app) must add its own confirmation.
 
