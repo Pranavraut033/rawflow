@@ -58,10 +58,19 @@ public enum FocusStop: CaseIterable, Sendable {
     case helpLine
 }
 
-/// The Edit right column's two tabs (S10 §2.2a).
-public enum PanelTab: String, Sendable {
+/// The Edit right column's tabs (S10 §2.2a).
+public enum PanelTab: String, CaseIterable, Sendable {
     case look
     case fineTune
+    case details
+
+    public var title: String {
+        switch self {
+        case .look: "Look"
+        case .fineTune: "Fine-tune"
+        case .details: "Details"
+        }
+    }
 }
 
 /// Posts a live message to assistive technology.

@@ -109,6 +109,8 @@ final class EditModel {
     /// The ratio menu's pick (`CropRatio.id`; "free" is no ratio) and Lock: nudges send the ratio while locked.
     private(set) var ratioId = "free"
     private(set) var locked = false
+    /// The menu ratio the free frame has or snapped to (`CropNudge.ratio`); nil is "Free".
+    private(set) var matchedRatio: String?
     /// Lock on Free keeps the shape the frame had when Lock went on.
     private var lockFrac: Double?
     /// Controls changed since the last commit; counted when the commit changes the photo (S10-A22).
@@ -197,6 +199,24 @@ final class EditModel {
         refreshFine()
     }
 
+    /// The Details tab's rows (`library_details`) of the photo shown; nil until read, and cleared on a photo switch.
+    private(set) var details: Details?
+    private(set) var detailsFailed = false
+
+    /// Reads the details of the open photo; the Details tab asks when it shows or the photo (or its hash) changes. An
+    /// answer for another photo is dropped, and a read cut off by the tab leaving is not a failure.
+    func loadDetails() async {
+        guard let client, let item = current, let path = item.path else { return }
+        detailsFailed = false
+        let asked = hash
+        do {
+            let read = try await client.libraryDetails(DetailsReq(hash: asked, path: path))
+            if !Task.isCancelled, current?.key == item.key, hash == asked { details = read }
+        } catch {
+            if !Task.isCancelled, current?.key == item.key, hash == asked { detailsFailed = true }
+        }
+    }
+
     /// Asks the core for the fine-tune values of the document shown. One request at a time; a reply is applied
     /// only to the document it was asked of, else the document is asked again, except mid-drag (the commit at the
     /// release asks). Only while the Fine-tune tab is open, and never from a drag tick.
@@ -229,6 +249,7 @@ final class EditModel {
         do { show(try await client.editPanelState()) } catch { failed(error) }
         requeryPresets()
         if case .bool(let on)? = try? await client.localGet(LocalGetReq(key: "closeups_open")) { closeupsOpen = on }
+        if case .bool(let on)? = try? await client.localGet(LocalGetReq(key: "loupe_on")) { loupeOn = on }
         schedule = RenderSchedule(gpu: try await client.previewBackend().isGPU)
     }
 
@@ -332,6 +353,8 @@ final class EditModel {
         viewPos = .fit
         drawnPos = .fit
         meta = nil
+        details = nil
+        detailsFailed = false
         frame = nil
         histogram = nil
         notes = nil
@@ -423,7 +446,9 @@ final class EditModel {
         let next = Self.view(width: max(1, Int(Double(w) * k)), height: max(1, Int(Double(h) * k)))
         guard next != viewport else { return }
         viewport = next
+        hoverFrame = nil  // rendered for the old viewport
         invalidate()
+        if let id = hovering { hover(id) }
     }
 
     /// The `preview::View` of a render: fit to `width × height` device pixels.
@@ -464,7 +489,9 @@ final class EditModel {
     private func setPos(_ v: ViewPos) {
         guard v != viewPos else { return }
         viewPos = v
+        hoverFrame = nil  // rendered for the old view
         invalidate()
+        if let id = hovering { hover(id) }
     }
 
     /// Z: Fit ↔ 100 %, centred.
@@ -588,7 +615,12 @@ final class EditModel {
             let image = Self.image(copied, f)
         else { return }
         frame = image
+        let turned = cropping && locked && space != nil && shownCrop != nil && space?.aspect != shownCrop?.aspect
         shownCrop = space
+        if turned {
+            // rotate or flip changed the picture's shape: refit a locked ratio; a locked Free shape keeps the turned frame's
+            if frac(ratioId) != nil { pickRatio(ratioId) } else { lockFrac = shape(cropDraft) }
+        }
         drawnPos = shown
         reopening = false
         if perf != nil {
@@ -885,9 +917,16 @@ final class EditModel {
         Task {
             if schedule.flushCommit() { await commit(.edit) }
             let (text, version) = (doc.text(), docVersion)
+            let framed = framedDoc()
             var next: JSON?
+            var turned: [Double]?
             do {
                 next = try JSON(encoding: try await client.editRotate(RotateReq(docJson: text, quarterTurns: turns)))
+                if let framed {
+                    let reply = try JSON(
+                        encoding: try await client.editRotate(RotateReq(docJson: framed.text, quarterTurns: turns)))
+                    turned = Self.cropOf(reply)
+                }
             } catch {
                 failed(error)
             }
@@ -897,6 +936,7 @@ final class EditModel {
                     if rotateCounted { touched.insert("geometry.rotate") }
                     rotateCounted = false
                     replaced(next)
+                    followCrop(framed?.draft, turned)
                 } else {
                     rotates.add(turns)  // something else changed the document: turn the current one
                 }
@@ -925,10 +965,54 @@ final class EditModel {
     /// Whether a flip (`geometry.flip_h` or `geometry.flip_v`) is on.
     func flipped(_ path: String) -> Bool { DocPath.get(doc, path) == .bool(true) }
 
-    /// Flips the photo on one axis: the path is set, or removed when turning off; not counted as a use.
-    func flip(_ path: String) {
-        guard disabled == nil else { return }
-        replaced(DocPath.set(doc, path, flipped(path) ? nil : .bool(true)))
+    /// Flips the photo on one axis (the core's `edit_flip` also mirrors the crop); not counted as a use. The pending
+    /// edit commits first, and a reply for a document that changed meanwhile is asked again of the current one.
+    func flip(horizontal: Bool) {
+        guard disabled == nil, let client, let hash else { return }
+        Task {
+            if schedule.flushCommit() { await commit(.edit) }
+            let (text, version) = (doc.text(), docVersion)
+            let framed = framedDoc()
+            do {
+                let next = try JSON(encoding: try await client.editFlip(FlipReq(docJson: text, horizontal: horizontal)))
+                var turned: [Double]?
+                if let framed {
+                    let reply = try JSON(
+                        encoding: try await client.editFlip(FlipReq(docJson: framed.text, horizontal: horizontal)))
+                    turned = Self.cropOf(reply)
+                }
+                guard hash == self.hash else { return }
+                if version == docVersion {
+                    replaced(next)
+                    followCrop(framed?.draft, turned)
+                } else {
+                    flip(horizontal: horizontal)
+                }
+            } catch {
+                failed(error)
+            }
+        }
+    }
+
+    /// While cropping: the frame being drawn and the document with it as `geometry.crop` (the core turns or flips
+    /// that copy too, so the frame follows the picture); the committed document keeps its crop.
+    private func framedDoc() -> (draft: [Double], text: String)? {
+        guard cropping else { return nil }
+        let draft = cropDraft
+        let value: JSON? = draft == [0, 0, 1, 1] ? nil : .array(draft.map(JSON.number))
+        return (draft, DocPath.set(doc, "geometry.crop", value).text())
+    }
+
+    private static func cropOf(_ doc: JSON) -> [Double] { DocPath.get(doc, "geometry.crop").flatMap(rect) ?? [0, 0, 1, 1] }
+
+    /// Rotate or flip turned the stored crop with the picture: the frame being drawn follows it (`turned`, the core's
+    /// answer for `draft`; the stored crop when the frame moved meanwhile), and a locked ratio is fitted again when
+    /// the new shape's frame arrives (`draw`).
+    private func followCrop(_ draft: [Double]?, _ turned: [Double]?) {
+        guard cropping else { return }
+        crop.reset()  // a nudge on its way is of the old frame
+        cropDraft = (draft == cropDraft ? turned : nil) ?? storedCrop
+        matchedRatio = nil
     }
 
     /// The white balance picker on or off (the panel button, the rail, key W; Esc cancels).
@@ -952,7 +1036,7 @@ final class EditModel {
         picking = false
         cropDraft = DocPath.get(doc, "geometry.crop").flatMap(Self.rect) ?? [0, 0, 1, 1]
         crop.reset()
-        (ratioId, locked, lockFrac) = ("free", false, nil)
+        (ratioId, locked, lockFrac, matchedRatio) = ("free", false, nil, nil)
         cropping = true
         invalidate()
     }
@@ -1002,16 +1086,30 @@ final class EditModel {
     private func sendCrop() {
         guard cropping, let client, let (ask, token) = crop.next() else { return }
         let (rect, ratio) = (ask.from ?? cropDraft, lockedFrac)
+        // Free: the core snaps a pointer drag (it has `from`) to a near menu ratio and names the ratio the frame has.
+        let aspect = locked ? nil : shownCrop?.aspect
         Task {
             var next: [Double] = []
+            var matched: String?
             do {
-                next = try await client.editCropNudge(
-                    CropNudgeReq(dx: ask.dx, dy: ask.dy, handle: ask.handle, ratio: ratio, rect: rect))
+                if let aspect {
+                    let reply = try await client.editCropSnap(
+                        CropSnapReq(
+                            aspect: aspect, dx: ask.dx, dy: ask.dy, handle: ask.handle, rect: rect,
+                            snap: ask.from != nil))
+                    (next, matched) = (reply.rect, reply.ratio)
+                } else {
+                    next = try await client.editCropNudge(
+                        CropNudgeReq(dx: ask.dx, dy: ask.dy, handle: ask.handle, ratio: ratio, rect: rect))
+                }
             } catch {
                 failed(error)
             }
             guard crop.done(token) else { return }  // the frame ended or the photo changed meanwhile
-            if cropping, next.count == 4 { cropDraft = next }
+            if cropping, next.count == 4 {
+                cropDraft = next
+                if aspect != nil { matchedRatio = matched }
+            }
             sendCrop()
             if crop.takeConfirm() { finishCrop() }
         }
@@ -1035,6 +1133,7 @@ final class EditModel {
     func pickRatio(_ id: String) {
         guard cropping, let ratio = ratios.first(where: { $0.id == id }) else { return }
         ratioId = id
+        matchedRatio = nil
         guard let frac = ratio.frac else {
             (locked, lockFrac) = (false, nil)
             return
@@ -1057,6 +1156,8 @@ final class EditModel {
     func toggleLock() {
         guard cropping else { return }
         locked.toggle()
+        matchedRatio = nil
+        if !locked { ratioId = "free" }  // a free frame never keeps a ratio's label
         lockFrac = locked ? frac(ratioId) ?? shape(cropDraft) : nil
         if locked, frac(ratioId) != nil { pickRatio(ratioId) }  // fit the frame to the ratio already selected
     }
@@ -1065,6 +1166,7 @@ final class EditModel {
     func swap() {
         guard canSwap, let client, let aspect = shownCrop?.aspect else { return }
         crop.reset()
+        matchedRatio = nil
         let (rect, id) = (cropDraft, ratioId)
         Task {
             do {
@@ -1642,12 +1744,13 @@ final class EditModel {
         }
         guard let client, let session, disabled == nil else { return }
         let text = doc.text()
+        let view = wire(shownPos)  // the main frame's view, so the hover lines up with it when zoomed
         Task {
             do {
                 let result = try await client.previewHover { rid in
-                    PreviewHoverReq(docJson: text, presetId: id, requestId: rid, session: session)
+                    PreviewHoverReq(docJson: text, presetId: id, requestId: rid, session: session, view: view)
                 }
-                guard hovering == id, self.session == session, let copied = result.frames,
+                guard hovering == id, self.session == session, wire(shownPos) == view, let copied = result.frames,
                     let f = copied.frames.first,
                     hoverLanes.admit(session: f.session, kind: f.kind, requestId: f.requestId),
                     let image = Self.image(copied, f)
@@ -1891,6 +1994,19 @@ final class EditModel {
             closeupsSoon()
         }
     }
+    /// The loupe follows the pointer; off by default (it renders on every hover), kept in the library's local store.
+    var loupeOn = false {
+        didSet {
+            guard loupeOn != oldValue else { return }
+            let on = loupeOn
+            if let client { Task { try? await client.localSet(LocalSetReq(key: "loupe_on", value: .bool(on))) } }
+            if on {
+                closeupsSoon()
+            } else {
+                (loupe, loupePoint, loupeDirty) = (nil, nil, false)
+            }
+        }
+    }
     static let loupeSize = CGSize(width: 256, height: 160)
     static let faceSide: CGFloat = 40
     static let mostFaces = 6
@@ -1927,7 +2043,7 @@ final class EditModel {
 
     private func refreshCloseups() async {
         guard closeupsOpen, let client, let session, let asked = hash, stored == .ok, !schedule.editing else { return }
-        loupeDirty = loupePoint != nil  // the edit changed what is under the pointer
+        loupeDirty = loupeOn && loupePoint != nil  // the edit changed what is under the pointer
         let text = doc.text()
         if text != facesDoc {
             do {
@@ -1950,7 +2066,7 @@ final class EditModel {
     /// The pointer over the photo, in points from the canvas centre: the loupe follows it. Off the picture or at
     /// nil the last loupe stays.
     func loupeMove(_ p: CGPoint?) {
-        guard closeupsOpen, let p, !uncropped, let g = geo() else { return }
+        guard closeupsOpen, loupeOn, let p, !uncropped, let g = geo() else { return }
         let (r, c) = resolve(shownPos, g.o, g.vw, g.vh)
         let u = c[0] + p.x * pointScale / (g.o.w * r)
         let v = c[1] + p.y * pointScale / (g.o.h * r)
@@ -1964,7 +2080,7 @@ final class EditModel {
     private func closePump() {
         guard closeupsOpen, !closeBusy, afterInFlight == 0, !schedule.editing, !uncropped, let session, let g = geo()
         else { return }
-        if loupeDirty, let at = loupePoint {
+        if loupeOn, loupeDirty, let at = loupePoint {
             loupeDirty = false
             let size = Self.loupeSize
             let view = RawflowProtocol.View(

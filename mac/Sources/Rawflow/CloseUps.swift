@@ -14,7 +14,8 @@ struct CloseUpsFold: View {
         VStack(alignment: .leading, spacing: 6) {
             Disclosure(title: "Close-ups", open: $model.closeupsOpen, tokens: tokens).font(.headline)
             if model.closeupsOpen {
-                loupe
+                Toggle("Loupe", isOn: $model.loupeOn).toggleStyle(.switch).controlSize(.mini)
+                if model.loupeOn { loupe }
                 faces
             }
         }

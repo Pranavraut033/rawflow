@@ -14,6 +14,7 @@ struct CropLayer: View {
     let space: CropFrame
     let size: CGSize
     let tokens: Tokens
+    private var straightening: Bool { model.levelling && !model.cropping }
 
     var body: some View {
         let photo = CropLayout.photo(inscribed: space.inscribed, in: size)
@@ -23,9 +24,17 @@ struct CropLayer: View {
                 p.addRect(CGRect(origin: .zero, size: size))
                 p.addRect(kept)
             }
-            .fill(tokens(.photoSurround).opacity(0.7), style: FillStyle(eoFill: true))
+            .fill(straightening ? Color(.sRGB, red: 0, green: 0, blue: 0).opacity(0.5) : tokens(.photoSurround).opacity(0.7), style: FillStyle(eoFill: true))
             .allowsHitTesting(false)
             .accessibilityHidden(true)
+            if straightening {
+                // What stays: the cut-off photo is dimmed black (not the surround's colour) and the kept area has an edge.
+                Rectangle().strokeBorder(Color(.sRGB, red: 1, green: 1, blue: 1), lineWidth: 1.5)
+                    .frame(width: kept.width, height: kept.height)
+                    .offset(x: kept.minX, y: kept.minY)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
             if model.levelling { LevelGrid(size: kept.size).offset(x: kept.minX, y: kept.minY) }
             if model.cropping { CropOverlay(model: model, photo: photo, size: size, tokens: tokens) }
         }
@@ -89,6 +98,20 @@ struct CropOverlay: View {
                 .position(x: kept.midX, y: kept.midY)
             // Edges, then corners above them where the two meet.
             ForEach(Self.handles, id: \.0) { handle($0.0, $0.1, kept: kept) }
+            // While a free drag is near a menu ratio (the core snaps to it), its name sits at the top of the frame.
+            if from != nil, !model.locked, let id = model.matchedRatio,
+                let ratio = model.ratios.first(where: { $0.id == id })
+            {
+                Text(verbatim: "≈ \(ratio.label)")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(tokens(.text))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(tokens(.surface).opacity(0.85), in: .rect(cornerRadius: 4))
+                    .position(x: kept.midX, y: kept.minY + 16)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         .coordinateSpace(.named("crop"))
@@ -222,6 +245,12 @@ struct CropBar: View {
     let tokens: Tokens
     let policy: UIPolicy
 
+    /// Locked: the picked ratio. Free: the menu ratio the frame happens to have (`matchedRatio`), else "Free".
+    private var ratioLabel: String {
+        let id = model.locked ? model.ratioId : model.matchedRatio ?? "free"
+        return model.ratios.first { $0.id == id }?.label ?? "Free"
+    }
+
     var body: some View {
         HStack(spacing: 8) {
             HStack(spacing: 2) {
@@ -238,7 +267,7 @@ struct CropBar: View {
                         }
                     }
                 } label: {
-                    Text(verbatim: model.ratios.first { $0.id == model.ratioId }?.label ?? "Free")
+                    Text(verbatim: ratioLabel)
                         .font(.system(size: 12))
                         .frame(minWidth: 40, minHeight: 26)
                         .contentShape(.rect)
@@ -267,6 +296,9 @@ struct CropBar: View {
                 .disabled(!model.canSwap)
                 .accessibilityLabel(Text(verbatim: "Swap orientation"))
                 .help(Text(verbatim: "Swap orientation"))
+                turn("rotate.left", "Rotate left", "photo.rotate_left", -1)
+                turn("rotate.right", "Rotate right", "photo.rotate_right", 1)
+                FlipButtons(model: model, tokens: tokens, glass: false)
             }
             .padding(3)
             .padding(.horizontal, 4)
@@ -280,6 +312,15 @@ struct CropBar: View {
             model.cancelCrop()
             return .handled
         }
+    }
+
+    private func turn(_ symbol: String, _ label: String, _ key: String, _ quarterTurns: Int) -> some View {
+        RailButton(
+            symbol: symbol, on: false, glass: false, tokens: tokens,
+            help: EditView.tip(label, key, model.app.router)
+        ) { model.rotate(quarterTurns) }
+        .accessibilityLabel(label)
+        .disabled(model.disabled != nil)
     }
 }
 

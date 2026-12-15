@@ -92,9 +92,6 @@ struct EditView: View {
                 .disabled(model.disabled != nil)
             railButton("eyedropper", "White balance picker", key: "tool.wb_picker", on: model.picking) { model.togglePicking() }
                 .disabled(model.disabled != nil)
-            railButton("rotate.left", "Rotate left", key: "photo.rotate_left", on: false) { model.rotate(-1) }.disabled(model.disabled != nil)
-            railButton("rotate.right", "Rotate right", key: "photo.rotate_right", on: false) { model.rotate(1) }.disabled(model.disabled != nil)
-            FlipButtons(model: model, tokens: tokens, glass: policy.backdrop(.toolRail) == .glass)
             railButton("ruler", "Level", on: model.levelling) { model.levelling.toggle() }
                 .disabled(model.disabled != nil)
             Rectangle().fill(tokens(.line)).frame(width: 20, height: 1)
@@ -132,13 +129,15 @@ struct FlipButtons: View {
     let glass: Bool
 
     var body: some View {
-        flip("arrow.left.and.right.righttriangle.left.righttriangle.right", "Flip horizontal", "geometry.flip_h")
-        flip("arrow.up.and.down.righttriangle.up.righttriangle.down", "Flip vertical", "geometry.flip_v")
+        flip("arrow.left.and.right.righttriangle.left.righttriangle.right", "Flip horizontal", "geometry.flip_h", true)
+        flip("arrow.up.and.down.righttriangle.up.righttriangle.down", "Flip vertical", "geometry.flip_v", false)
     }
 
-    private func flip(_ symbol: String, _ label: String, _ path: String) -> some View {
+    private func flip(_ symbol: String, _ label: String, _ path: String, _ horizontal: Bool) -> some View {
         let on = model.flipped(path)
-        return RailButton(symbol: symbol, on: on, glass: glass, tokens: tokens, help: label) { model.flip(path) }
+        return RailButton(symbol: symbol, on: on, glass: glass, tokens: tokens, help: label) {
+            model.flip(horizontal: horizontal)
+        }
             .accessibilityLabel(label)
             .accessibilityAddTraits(on ? .isSelected : [])
             .disabled(model.disabled != nil)
@@ -215,7 +214,7 @@ struct CanvasView: View {
                         Image(decorative: frame, scale: 1).resizable().scaledToFit()
                     }
                     // A card's preview is rendered kept, so it does not fit the whole turned picture.
-                    if let hover = model.hoverFrame, model.shownCrop == nil {
+                    if let hover = model.hoverFrame, model.shownCrop == nil, !model.splitShown {
                         Image(decorative: hover, scale: 1).resizable().scaledToFit()
                     }
                 }
@@ -553,24 +552,21 @@ struct PanelView: View {
             }
             // Not off with the controls: the tab can be switched while a photo loads. It is the panel's entry stop.
             Ringed(tokens: tokens, entry: focus) {
-                Picker(selection: $model.panelTab) {
-                    Text("Look").tag(PanelTab.look)
-                    Text("Fine-tune").tag(PanelTab.fineTune)
-                } label: {
-                    Text("Panel tab")
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                PanelTabBar(selection: $model.panelTab, tokens: tokens)
             }
             .padding(.horizontal, Self.rowPadding)
-            .padding(.vertical, 6)
+            .padding(.top, 6)
+            .padding(.bottom, 2)
             ScrollViewReader { scroller in
                 ScrollView {
-                    if model.current != nil { CloseUpsFold(model: model, tokens: tokens) }
-                    PhotoNotesFold(model: model, tokens: tokens)
+                    if model.panelTab != .details {
+                        if model.current != nil { CloseUpsFold(model: model, tokens: tokens) }
+                        PhotoNotesFold(model: model, tokens: tokens)
+                    }
                     switch model.panelTab {
                     case .look: LookPanel(model: model, tokens: tokens)
                     case .fineTune: fineTune
+                    case .details: DetailsPanel(model: model, tokens: tokens)
                     }
                 }
                 .task(id: model.reveal) {  // "Go to": the sections open first (`SectionView`), then the row is brought in
@@ -954,8 +950,10 @@ struct SliderRow: View, Equatable {
                             return .handled
                         }
                     }
+                    // The tick sits in its own strip under the track, never on the knob; it is hidden while the knob is on it.
+                    .padding(.bottom, fine == nil ? 0 : 5)
                     .overlay(alignment: .bottom) {
-                        if let tick = fine?.tick, hi > lo {
+                        if let tick = fine?.tick, hi > lo, abs((live ?? value) - tick) >= step / 2 {
                             SliderTick(fraction: (tick - lo) / (hi - lo), tokens: tokens)
                         }
                     }

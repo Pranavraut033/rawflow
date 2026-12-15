@@ -87,6 +87,13 @@ struct LevelJoystick: View {
                     .ringButton(tokens)
                     .accessibilityLabel(Text(verbatim: "Type a value for \(control.label)"))
                 }
+                Button { model.reset(control) } label: {
+                    Image(systemName: "arrow.counterclockwise").frame(width: 24, height: 24).contentShape(.rect)
+                }
+                .ringButton(tokens, cornerRadius: 6)
+                .disabled(value == 0)
+                .accessibilityLabel(Text(verbatim: "Reset straighten"))
+                .help(Text(verbatim: "Reset straighten"))
             }
             .padding(.vertical, 2)
             .onChange(of: typing) { _, now in model.fieldEditing = now }
