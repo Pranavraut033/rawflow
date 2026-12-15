@@ -70,45 +70,15 @@ struct RotateRow: View {
     }
 }
 
+/// The Light section's Auto button. Why it chose the look is said once, on the Look tab's Auto card.
 struct AutoRow: View {
     @Bindable var model: EditModel
     let control: PanelControl
 
-    let tokens: Tokens
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Button { model.auto() } label: { Text(verbatim: control.label) }
-                .controlSize(.small)
-                .disabled(model.disabled != nil)
-            AutoParts(model: model, tokens: tokens)
-        }
-    }
-}
-
-/// Why Auto chose this look: each part's title over its lines (Tauri `LookPanel.tsx`, from `auto_reason_parts`); the
-/// core's plain sentence while the parts are not there.
-struct AutoParts: View {
-    let model: EditModel
-    let tokens: Tokens
-
-    var body: some View {
-        if !model.autoParts.isEmpty {
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(model.autoParts, id: \.title) { part in
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(verbatim: part.title).fontWeight(.semibold).foregroundStyle(tokens(.text))
-                        ForEach(part.lines, id: \.self) { Text(verbatim: $0) }
-                    }
-                }
-            }
-            .font(.system(size: 11)).foregroundStyle(tokens(.muted))
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .fixedSize(horizontal: false, vertical: true)
-        } else if let reason = model.autoReason {
-            Text(verbatim: reason).font(.system(size: 11)).foregroundStyle(tokens(.muted))
-                .fixedSize(horizontal: false, vertical: true)
-        }
+        Button { model.auto() } label: { Text(verbatim: control.label) }
+            .controlSize(.small)
+            .disabled(model.disabled != nil)
     }
 }
 

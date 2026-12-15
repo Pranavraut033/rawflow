@@ -75,9 +75,7 @@ final class EditModel {
     private(set) var fineMeta: FineTune?
     private var fineBusy = false
     /// Why Auto chose this look, when the look is Auto's (`PhotoState.reason`).
-    var autoReason: String? { didSet { if autoReason != oldValue { readReasonParts() } } }
-    /// `autoReason` as the core splits it (`auto_reason_parts`): a title and its lines, for the Auto card.
-    private(set) var autoParts: [(title: String, lines: [String])] = []
+    var autoReason: String?
     /// The adaptive panel's front and More lists from the core's run (S10 §2.4).
     var layout: PanelState?
     /// The panel's notice (promotion, Show everything, Reset layout) until Undo or Close.
@@ -558,7 +556,7 @@ final class EditModel {
         let (text, shown, before, uncropped) = (doc.text(), shownPos, showBefore, self.uncropped)
         let (clipH, clipS) = (clipHighlights, clipShadows)
         let view = wire(shown)
-        let geometry = uncropped ? geometryKey() : nil
+        let geometry = uncropped ? DocPath.geometryKey(doc) : nil
         afterInFlight += 1
         Task {
             defer {
@@ -584,10 +582,6 @@ final class EditModel {
 
     /// Whether a render shows the whole turned picture: the crop frame or Level is on.
     private var uncropped: Bool { cropping || levelling }
-    /// The geometry the crop frame depends on (the document's, without the crop), to ask for it once per change.
-    private func geometryKey() -> String {
-        DocPath.get(DocPath.set(doc, "geometry.crop", nil), "geometry")?.text() ?? ""
-    }
     private var lastSpace: (session: SessionId, key: String, frame: CropFrame)?
 
     /// The core's `preview_crop_frame` for an uncropped render (nil for a kept one): where the turned photo sits on
@@ -1525,19 +1519,6 @@ final class EditModel {
                 }
             } catch {
                 app.toast = "This photo's edit cannot be copied."
-            }
-        }
-    }
-
-    private func readReasonParts() {
-        guard let client, let reason = autoReason else { return autoParts = [] }
-        let hash = hash
-        Task {
-            let raw = (try? await client.autoReasonParts(ReasonPartsReq(reason: reason))) ?? []
-            guard self.hash == hash, autoReason == reason else { return }  // another photo or reason came meanwhile
-            autoParts = raw.compactMap { part in
-                guard part.count == 2, case .string(let title) = part[0], case .array(let lines) = part[1] else { return nil }
-                return (title, lines.compactMap { if case .string(let s) = $0 { s } else { nil } })
             }
         }
     }

@@ -858,7 +858,7 @@ struct SectionView: View {
         case .hsl(let tabs): HslRow(model: model, control: control, tabs: tabs, tokens: tokens)
         case .splitTone(let controls): SplitToneRow(model: model, control: control, controls: controls, tokens: tokens)
         case .rotate: RotateRow(model: model, control: control)
-        case .auto: AutoRow(model: model, control: control, tokens: tokens)
+        case .auto: AutoRow(model: model, control: control)
         case .wbPicker: WbPickerRow(model: model, control: control)
         case .curve: CurveRow(model: model, control: control, tokens: tokens)
         case .crop: CropRow(model: model, control: control)

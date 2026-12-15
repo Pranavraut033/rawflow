@@ -19,6 +19,12 @@ public enum DocPath {
         return parts.dropFirst().reduce(Optional(op)) { $0?[$1] }
     }
 
+    /// What the crop space depends on: every geometry field but the crop. It changes when the space must be asked again.
+    public static func geometryKey(_ doc: JSON) -> String {
+        ["rotate", "flip_h", "flip_v", "straighten"]
+            .map { get(doc, "geometry.\($0)")?.text() ?? "-" }.joined(separator: " ")
+    }
+
     /// The document with `path` set to `value`, or removed when `value` is nil. An op left empty is dropped, and a
     /// new op goes in canonical order.
     public static func set(_ doc: JSON, _ path: String, _ value: JSON?) -> JSON {

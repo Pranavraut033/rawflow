@@ -24,11 +24,11 @@ struct CropLayer: View {
                 p.addRect(CGRect(origin: .zero, size: size))
                 p.addRect(kept)
             }
-            .fill(straightening ? Color(.sRGB, red: 0, green: 0, blue: 0).opacity(0.5) : tokens(.photoSurround).opacity(0.7), style: FillStyle(eoFill: true))
+            .fill(tokens(.photoSurround).opacity(0.7), style: FillStyle(eoFill: true))
             .allowsHitTesting(false)
             .accessibilityHidden(true)
             if straightening {
-                // What stays: the cut-off photo is dimmed black (not the surround's colour) and the kept area has an edge.
+                // What stays in the final picture has an edge; what is cut off is faded, as while cropping.
                 Rectangle().strokeBorder(Color(.sRGB, red: 1, green: 1, blue: 1), lineWidth: 1.5)
                     .frame(width: kept.width, height: kept.height)
                     .offset(x: kept.minX, y: kept.minY)

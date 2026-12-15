@@ -102,26 +102,23 @@ struct LookPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 4) {
-                Button { model.auto() } label: {
-                    HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: "sparkles")
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Auto").bold()
-                            (model.autoReason == nil
-                                ? Text("Pick a look for this photo and say why.") : Text("Chosen for this photo:"))
+            Button { model.auto() } label: {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "sparkles")
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Auto").bold()
+                        // The core's own sentence: the preset, why, then the lens and ISO.
+                        Text(verbatim: model.autoReason ?? "Pick a look for this photo and say why.")
                             .font(.system(size: 11)).foregroundStyle(tokens(.muted))
-                        }
-                        Spacer(minLength: 0)
+                            .lineLimit(2)
                     }
-                    .padding(10)
-                    .contentShape(.rect)
+                    Spacer(minLength: 0)
                 }
-                .buttonStyle(.plain)
-                .help("Auto (A)")
-                AutoParts(model: model, tokens: tokens)
-                    .padding([.horizontal, .bottom], model.autoReason == nil ? 0 : 10)
+                .padding(10)
+                .contentShape(.rect)
             }
+            .buttonStyle(.plain)
+            .help(Text(verbatim: model.autoReason.map { "Auto (A): \($0)" } ?? "Auto (A)"))
             .overlay(
                 RoundedRectangle(cornerRadius: 10).stroke(
                     model.autoReason == nil ? tokens(.line) : tokens(.accent), lineWidth: 1))

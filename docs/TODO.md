@@ -10,6 +10,11 @@ Small leftovers and known issues. Owner tasks (manual checks, real-window review
 3. Not yet seen in a running app: crop corners, ratio lock, level joystick, Card, Export, Settings, Presets,
    Close-ups, photo notes and the Edit gaps (paste picker, batch Auto, `\` hold). One real-window pass covers them.
 
+## Ideas for later
+
+- Expand image (owner, 2026-12-15): make the canvas bigger than the photo and fill the new area, for example the
+  corners a straighten cuts off. Open: how to fill (plain, mirrored edge, or an AI model whose licence we can ship).
+
 ## Tests
 
 - `crates/core/tests/share.rs` `s06_a68_other_formats_big_images_and_the_ninth_code_are_not_found` (4,000 px QR
