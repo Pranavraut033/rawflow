@@ -40,6 +40,23 @@ struct RootView: View {
                     ProgressView()
                     Text(verbatim: text)
                 }
+            case .migrated(let report):
+                StateCard(tokens: tokens) {
+                    Label("Done", systemImage: "checkmark.circle").font(.headline)
+                    Text(verbatim: "Imported edits from \(report.shoots) shoots (\(report.photos) photos).")
+                    if !report.skipped.isEmpty {
+                        DisclosureGroup {
+                            ForEach(Array(report.skipped.enumerated()), id: \.offset) { _, n in
+                                Text(verbatim: "\(n.source) \(n.id): \(n.why)").font(.caption)
+                                    .foregroundStyle(tokens(.muted)).frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        } label: {
+                            Text(verbatim: "\(report.skipped.count) skipped — show details")
+                        }
+                    }
+                    Button("Continue") { app.phase = .ready }.glassButton(prominent: true)
+                        .keyboardShortcut(.defaultAction)
+                }
             case .failed(let message, let retry):
                 StateCard(tokens: tokens) {
                     Label { Text(verbatim: message) } icon: { Image(systemName: "exclamationmark.triangle") }
@@ -102,10 +119,10 @@ struct ShellView: View {
                 switch app.view {
                 case .edit: EditView(model: app.edit, tokens: tokens, policy: policy)
                 case .library: LibraryView(app: app, tokens: tokens)
-                case .card: later("Card")
-                case .export: later("Export")
+                case .card: CardView(app: app, tokens: tokens)
+                case .export: ExportView(app: app, tokens: tokens)
                 case .presets: later("Presets")
-                case .settings: later("Settings")
+                case .settings: SettingsView(app: app, tokens: tokens)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -17,6 +17,8 @@ final class AppModel {
         case loading(String)
         case failed(String, retry: Bool)
         case engine(EngineCard)
+        /// The v1 migration brought something in: say what (Tauri `Start.tsx` "Done"), then Continue.
+        case migrated(MigrationReport)
         case ready
     }
 
@@ -63,6 +65,8 @@ final class AppModel {
     private(set) var client: ServeClient?
 
     @ObservationIgnored private(set) lazy var edit = EditModel(app: self)
+    @ObservationIgnored private(set) lazy var card = CardModel(app: self)
+    @ObservationIgnored private(set) lazy var export = ExportModel(app: self)
 
     var view: AppView { nav.view }
 
@@ -98,15 +102,21 @@ final class AppModel {
         }
         do {
             if case .string(let theme)? = try await client.settingsGet()["theme"] { themeSetting = theme }
-            phase = .loading("Preparing library…")
+            phase = .loading("Bringing in your edits from rawflow 1…")
             // Progress arrives as `job_progress`; the call returns at the job's end.
-            try await client.waitJob(try await client.libraryMigrateV1(MigrateReq(dryRun: false)))
+            let result = try await client.waitJob(try await client.libraryMigrateV1(MigrateReq(dryRun: false)))
             try await edit.load(client)
             if case .bool(let on)? = try await client.settingsGet()["learning_mode"] { learningMode = on }
             await openLibrary()
-            phase = .ready
+            // Nothing to say (no v1 data) goes straight in, as Tauri does.
+            if case .migrate(let r)? = result, r.shoots > 0 || r.photos > 0 || !r.skipped.isEmpty {
+                phase = .migrated(r)
+            } else {
+                phase = .ready
+            }
         } catch let ServeError.ipc(err) {
-            phase = .failed(err.message, retry: true)  // E_LIBRARY_BUSY and a failed migration both offer Retry
+            // Busy library and a failed migration offer Retry; a newer library only Quit (S10 §4).
+            phase = .failed(err.message, retry: err.code != .eLibraryNewer)
         } catch {
             phase = .failed(String(describing: error), retry: true)
         }
@@ -147,7 +157,7 @@ final class AppModel {
         switch event {
         case .serve(.jobProgress(let p)):
             jobs[p.job] = p
-            if case .loading = phase { phase = .loading("Preparing library… \(p.done) of \(p.total)") }
+            if case .loading = phase { phase = .loading("Bringing in your edits from rawflow 1… \(p.done) of \(p.total)") }
         case .serve(.jobDone(let d)):
             jobs[d.job] = nil  // the waiting call gets the job's result
             jobEnded(d)

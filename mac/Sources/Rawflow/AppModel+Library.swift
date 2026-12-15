@@ -85,7 +85,10 @@ extension AppModel {
         guard let client else { return }
         Task {
             do {
-                try await client.waitJob(try await client.libraryScan(ScanReq(folder: id, showPairedJpegs: false)))
+                // The Settings toggle (S10 Settings › Photos), read as stored.
+                var paired = false
+                if case .bool(let on)? = (try? await client.settingsGet())?["show_paired_jpegs"] { paired = on }
+                try await client.waitJob(try await client.libraryScan(ScanReq(folder: id, showPairedJpegs: paired)))
             } catch ServeError.ipc(let err) where !err.silent {
                 notice = Notice(text: err.message, alert: true)
             } catch {}
