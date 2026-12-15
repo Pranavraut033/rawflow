@@ -159,8 +159,8 @@ struct CanvasView: View {
                 if model.levelling, let straighten = model.panel?.sections.flatMap(\.controls).first(where: {
                     $0.id == "geometry.straighten"
                 }) {
-                    // The rail's Level flyout: the panel's own slider (typed value, arrows, one commit per gesture).
-                    LiveSliderRow(model: model, control: straighten, tokens: tokens)
+                    // The rail's Level flyout: a joystick on the panel's straighten control (typed value, arrows, one commit per gesture).
+                    LevelJoystick(model: model, control: straighten, tokens: tokens)
                         .font(.system(size: PanelView.fontSize))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
@@ -172,7 +172,7 @@ struct CanvasView: View {
                 }
                 VStack {
                     Spacer()
-                    if model.cropping { CropBar(model: model, tokens: tokens) } else { actionBar }
+                    if model.cropping { CropBar(model: model, tokens: tokens, policy: policy) } else { actionBar }
                 }
                 .padding(12)
             }
@@ -201,7 +201,8 @@ struct CanvasView: View {
                     } else {
                         Image(decorative: frame, scale: 1).resizable().scaledToFit()
                     }
-                    if let hover = model.hoverFrame {
+                    // A card's preview is rendered kept, so it does not fit the whole turned picture.
+                    if let hover = model.hoverFrame, model.shownCrop == nil {
                         Image(decorative: hover, scale: 1).resizable().scaledToFit()
                     }
                 }
@@ -215,12 +216,11 @@ struct CanvasView: View {
                     .background(tokens(.surface), in: .rect(cornerRadius: 6))
             }
             if model.opening && slow { ProgressView() }
-            if model.levelling, let frame = model.frame {
-                LevelGrid(size: SplitGeometry.fit(CGSize(width: frame.width, height: frame.height), in: size).size)
-            }
-            if model.cropping, let frame = model.frame {
-                CropOverlay(
-                    model: model, size: SplitGeometry.fit(CGSize(width: frame.width, height: frame.height), in: size).size,
+            // The frame shows the whole turned picture (`shownCrop` is set with it): the kept frame and the fade sit on it.
+            if model.cropping || model.levelling, let frame = model.frame, let space = model.shownCrop {
+                CropLayer(
+                    model: model, space: space,
+                    size: SplitGeometry.fit(CGSize(width: frame.width, height: frame.height), in: size).size,
                     tokens: tokens)
             }
             if model.picking, let frame = model.frame {
@@ -458,17 +458,6 @@ struct SplitPhoto: View {
             .padding(.vertical, 2)
             .background(tokens(.surface), in: .rect(cornerRadius: 4))
             .accessibilityHidden(true)
-    }
-}
-
-/// A slider row that reads its own value, for a parent whose body must not read the document (the Level flyout).
-struct LiveSliderRow: View {
-    let model: EditModel
-    let control: PanelControl
-    let tokens: Tokens
-
-    var body: some View {
-        SliderRow(model: model, control: control, tokens: tokens, value: model.value(control)).equatable()
     }
 }
 

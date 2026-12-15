@@ -85,11 +85,22 @@ final class EditModel {
     /// The Level flyout (straighten slider) is open, with its grid over the photo.
     var levelling = false {
         didSet {
-            guard levelling, !oldValue, viewPos != .fit else { return }
-            viewPos = .fit  // the Level grid sits on the whole picture
-            invalidate()
+            guard levelling != oldValue else { return }
+            if levelling {
+                picking = false  // the picker's point maps on the kept picture
+                viewPos = .fit  // the Level grid sits on the whole picture
+            }
+            invalidate()  // on or off, the render changes (`uncropped`)
         }
     }
+    /// The core's crop space (`preview_crop_frame`) of the frame on screen when it shows the whole turned picture,
+    /// set with that frame; nil for a kept frame. Its `inscribed` is where the photo sits in the fitted frame.
+    private(set) var shownCrop: CropFrame?
+    /// The ratio menu's pick (`CropRatio.id`; "free" is no ratio) and Lock: nudges send the ratio while locked.
+    private(set) var ratioId = "free"
+    private(set) var locked = false
+    /// Lock on Free keeps the shape the frame had when Lock went on.
+    private var lockFrac: Double?
     /// Controls changed since the last commit; counted when the commit changes the photo (S10-A22).
     private var touched: Set<String> = []
 
@@ -488,11 +499,10 @@ final class EditModel {
         guard let client, let session else { return schedule.renderDone() }
         let input = inputAt
         inputAt = nil
-        // While the crop frame is drawn the whole picture shows under it (Tauri `session.ts` renderMain).
-        let (text, shown, before) = (
-            (cropping ? DocPath.set(doc, "geometry.crop", nil) : doc).text(), shownPos, showBefore && !split
-        )
+        // While the crop frame or Level is on, the core renders the whole turned picture (`uncropped`).
+        let (text, shown, before, uncropped) = (doc.text(), shownPos, showBefore && !split, self.uncropped)
         let view = wire(shown)
+        let geometry = uncropped ? geometryKey() : nil
         afterInFlight += 1
         Task {
             defer {
@@ -500,12 +510,14 @@ final class EditModel {
                 schedule.renderDone()  // a newer document waiting in `dirty` goes at the next tick
             }
             do {
+                // The frame's crop space is asked beside the render and shown with it, so the two always match.
+                async let space = cropSpace(client, session, text, geometry)
                 let result = try await client.previewRender { id in
                     PreviewRenderReq(
                         before: before, clipHighlights: false, clipShadows: false, docJson: text, dragging: dragging,
-                        requestId: id, session: session, uncropped: nil, view: view)
+                        requestId: id, session: session, uncropped: uncropped, view: view)
                 }
-                draw(result, dragging: dragging, input: input, shown: shown)
+                draw(result, dragging: dragging, input: input, shown: shown, space: await space)
             } catch ServeError.ipc(let err) where err.code == .ePreviewSession {
                 if self.session == session { await reopenSession() }
             } catch {
@@ -514,12 +526,40 @@ final class EditModel {
         }
     }
 
-    private func draw(_ result: FrameResult, dragging: Bool, input: Double?, shown: ViewPos) {
+    /// Whether a render shows the whole turned picture: the crop frame or Level is on.
+    private var uncropped: Bool { cropping || levelling }
+    /// The geometry the crop frame depends on (the document's, without the crop), to ask for it once per change.
+    private func geometryKey() -> String {
+        DocPath.get(DocPath.set(doc, "geometry.crop", nil), "geometry")?.text() ?? ""
+    }
+    private var lastSpace: (session: SessionId, key: String, frame: CropFrame)?
+
+    /// The core's `preview_crop_frame` for an uncropped render (nil for a kept one): where the turned photo sits on
+    /// the canvas, the picture's aspect and the ratio menu. Asked again only when the geometry changed.
+    private func cropSpace(_ client: ServeClient, _ session: SessionId, _ text: String, _ key: String?) async
+        -> CropFrame?
+    {
+        guard let key else { return nil }
+        if let last = lastSpace, last.session == session, last.key == key { return last.frame }
+        do {
+            let space = try await client.previewCropFrame(PreviewHistogramReq(docJson: text, session: session))
+            lastSpace = (session, key, space)
+            return space
+        } catch ServeError.ipc(let err) where err.code == .ePreviewSession {
+            return nil  // the render's own catch reopens the session
+        } catch {
+            failed(error)
+            return nil
+        }
+    }
+
+    private func draw(_ result: FrameResult, dragging: Bool, input: Double?, shown: ViewPos, space: CropFrame?) {
         guard let copied = result.frames, let f = copied.frames.first,
             lanes.admit(session: f.session, kind: f.kind, requestId: f.requestId),
             let image = Self.image(copied, f)
         else { return }
         frame = image
+        shownCrop = space
         drawnPos = shown
         reopening = false
         if perf != nil {
@@ -542,6 +582,7 @@ final class EditModel {
         let session: SessionId
         let view: RawflowProtocol.View
         let doc: EditDoc
+        let uncropped: Bool
     }
 
     /// After a settled after frame in split mode: asks the core for the before document and renders it when it,
@@ -549,12 +590,13 @@ final class EditModel {
     /// render on the engine's main lane; a superseded or dropped before render is asked again next time.
     private func refreshBefore() {
         guard let client, let session else { return }
-        let (text, view) = (doc.text(), wire(shownPos))
+        let (text, view, uncropped) = (doc.text(), wire(shownPos), self.uncropped)
         Task {
             let key: BeforeKey
             do {
                 key = BeforeKey(
-                    session: session, view: view, doc: try await client.editBeforeDoc(BeforeDocReq(docJson: text)))
+                    session: session, view: view, doc: try await client.editBeforeDoc(BeforeDocReq(docJson: text)),
+                    uncropped: uncropped)
             } catch {
                 return failed(error)
             }
@@ -565,7 +607,7 @@ final class EditModel {
                 let result = try await client.previewRender { id in
                     PreviewRenderReq(
                         before: true, clipHighlights: false, clipShadows: false, docJson: text, dragging: false,
-                        requestId: id, session: session, uncropped: nil, view: view)
+                        requestId: id, session: session, uncropped: uncropped, view: view)
                 }
                 if drawBefore(result) { before.drawn(key) } else { before.failed(key) }
             } catch {
@@ -605,7 +647,7 @@ final class EditModel {
         }
         return CGImage(
             width: f.width, height: f.height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: f.width * 4,
-            space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+            space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
             provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
     }
 
@@ -867,6 +909,7 @@ final class EditModel {
         } else if disabled == nil {
             picking = true
             if cropping { cancelCrop() }
+            levelling = false
         }
     }
 
@@ -880,9 +923,13 @@ final class EditModel {
         picking = false
         cropDraft = DocPath.get(doc, "geometry.crop").flatMap(Self.rect) ?? [0, 0, 1, 1]
         crop.reset()
+        (ratioId, locked, lockFrac) = ("free", false, nil)
         cropping = true
         invalidate()
     }
+
+    /// The stored crop, or the whole picture: the kept frame while Level is on.
+    var storedCrop: [Double] { DocPath.get(doc, "geometry.crop").flatMap(Self.rect) ?? [0, 0, 1, 1] }
 
     private static func rect(_ json: JSON) -> [Double]? {
         guard case .array(let a) = json else { return nil }
@@ -925,12 +972,12 @@ final class EditModel {
 
     private func sendCrop() {
         guard cropping, let client, let (ask, token) = crop.next() else { return }
-        let rect = ask.from ?? cropDraft
+        let (rect, ratio) = (ask.from ?? cropDraft, lockedFrac)
         Task {
             var next: [Double] = []
             do {
                 next = try await client.editCropNudge(
-                    CropNudgeReq(dx: ask.dx, dy: ask.dy, handle: ask.handle, ratio: nil, rect: rect))
+                    CropNudgeReq(dx: ask.dx, dy: ask.dy, handle: ask.handle, ratio: ratio, rect: rect))
             } catch {
                 failed(error)
             }
@@ -938,6 +985,67 @@ final class EditModel {
             if cropping, next.count == 4 { cropDraft = next }
             sendCrop()
             if crop.takeConfirm() { finishCrop() }
+        }
+    }
+
+    // The ratio menu, Lock and Swap: the arithmetic is the core's `edit_crop_fit` and `edit_crop_swap`.
+
+    /// The menu's ratios from the core's crop space of the frame on screen (empty until it arrives).
+    var ratios: [CropRatio] { shownCrop?.ratios ?? [] }
+    /// The ratio's w/h in crop fractions; nil for Free.
+    private func frac(_ id: String) -> Double? { ratios.first { $0.id == id }?.frac }
+    /// What nudges send while Lock is on: the picked ratio's w/h, or the shape Lock caught on Free.
+    private var lockedFrac: Double? { locked ? frac(ratioId) ?? lockFrac : nil }
+    /// Swap has no other orientation for Original and 1:1 (they keep their id), so the button is off.
+    var canSwap: Bool { cropping && ratioId != "original" && ratioId != "1:1" }
+
+    private func shape(_ r: [Double]) -> Double? { r.count == 4 && r[3] > 0 ? r[2] / r[3] : nil }
+
+    /// A menu pick: Free turns Lock off; any other ratio fits the largest frame of it, centred in the current one,
+    /// and turns Lock on.
+    func pickRatio(_ id: String) {
+        guard cropping, let ratio = ratios.first(where: { $0.id == id }) else { return }
+        ratioId = id
+        guard let frac = ratio.frac else {
+            (locked, lockFrac) = (false, nil)
+            return
+        }
+        (locked, lockFrac) = (true, frac)  // cached: still used if the crop space is gone when a nudge goes out
+        guard let client else { return }
+        crop.reset()  // a nudge on its way is of the old frame
+        let rect = cropDraft
+        Task {
+            do {
+                let next = try await client.editCropFit(CropFitReq(frac: frac, rect: rect))
+                if cropping, cropDraft == rect, ratioId == id, next.count == 4 { cropDraft = next }
+            } catch {
+                failed(error)
+            }
+        }
+    }
+
+    /// The Lock button: on Free it keeps the frame's current shape.
+    func toggleLock() {
+        guard cropping else { return }
+        locked.toggle()
+        lockFrac = locked ? frac(ratioId) ?? shape(cropDraft) : nil
+        if locked, frac(ratioId) != nil { pickRatio(ratioId) }  // fit the frame to the ratio already selected
+    }
+
+    /// The Swap button: the other orientation of the ratio, as the largest such frame centred on the current one.
+    func swap() {
+        guard canSwap, let client, let aspect = shownCrop?.aspect else { return }
+        crop.reset()
+        let (rect, id) = (cropDraft, ratioId)
+        Task {
+            do {
+                let next = try await client.editCropSwap(CropSwapReq(aspect: aspect, ratio: id, rect: rect))
+                guard cropping, cropDraft == rect, ratioId == id, next.rect.count == 4 else { return }
+                (cropDraft, ratioId) = (next.rect, next.ratio)
+                if locked { lockFrac = frac(next.ratio) ?? shape(next.rect) }
+            } catch {
+                failed(error)
+            }
         }
     }
 
