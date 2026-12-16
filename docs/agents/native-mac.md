@@ -46,6 +46,18 @@ What N1 left out is listed in `docs/v2/N1-skipped.md`.
 | `mac/scripts/run-temp.sh [data-dir]` | Runs that build from a temp copy, with the presets beside it, so macOS stops asking for Documents access after each rebuild |
 | `mac/Tests/Fixtures/` | JSON the Rust side also checks (`crates/api/tests/mac_fixtures.rs`), so both decode the same bytes |
 
+## Gotchas
+
+- **`DocPath.get(doc, "geometry")` is always nil.** A path without a dot reads the document's top level (`strength`,
+  `preset`); ops live in the `ops` array, so name a field: `geometry.rotate`. A cache key built from the bare op name
+  never changes, so its value is fetched once and goes stale without an error. For the crop space use `DocPath.geometryKey`.
+- **Save before undo, redo, reset or restore.** A slider move waits before it is stored, and the core only sees stored
+  edits. `EditModel.history` runs `flush()` first; new whole-edit commands must too.
+- **Check the photo again after an `await`.** The owner may have moved on: compare `self.hash` with the hash you started
+  with before applying a reply.
+- **Never pipe `bundle.sh` (`| tail`) before `run-temp.sh`.** The pipe hides a failed build and the old app opens as if it
+  were new. Chain them with `&&`.
+
 ## Commands
 
 ```bash

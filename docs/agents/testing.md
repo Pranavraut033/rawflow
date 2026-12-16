@@ -88,6 +88,7 @@ npm steps. Toolchain pinned in `rust-toolchain.toml`.
 
 - The main checkout has a **local-only** `.cargo/config.toml` (listed in `.git/info/exclude`, never
   committed) that sends plain `cargo` builds to `/Volumes/ExtSSD/rawflow/target`.
+  `Permission denied` on `/Volumes/ExtSSD/rawflow` means the SSD is not mounted: ask for it, don't redirect the build.
 - Cargo reads `.cargo/config.toml` from every parent directory, so worktrees under
   `.claude/worktrees/` inherit that target dir and share its build lock with the main checkout. Set
   `CARGO_TARGET_DIR` to a separate folder (under `/Volumes/ExtSSD/rawflow/`) to build in parallel.
