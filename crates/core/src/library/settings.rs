@@ -357,11 +357,12 @@ fn remote_inner(
     Ok(wins)
 }
 
-const LOCAL_KEYS: [&str; 8] = [
+const LOCAL_KEYS: [&str; 9] = [
     "control_usage",
     "control_usage_gen",
     "tips_dismissed",
     "export_dest",
+    "backup_dest",
     "window",
     "last_folder",
     "closeups_open",
@@ -381,6 +382,16 @@ fn check_local(key: &str, v: &Value) -> Result<(), EditError> {
         "export_dest" => v
             .as_str()
             .is_some_and(|s| std::path::Path::new(s).is_absolute()),
+        "backup_dest" => v.as_object().is_some_and(|o| {
+            let value = o.get("value").and_then(Value::as_str).unwrap_or("");
+            o.len() == 2
+                && !value.is_empty()
+                && match o.get("kind").and_then(Value::as_str) {
+                    Some("local") => std::path::Path::new(value).is_absolute(),
+                    Some("remote") => true,
+                    _ => false,
+                }
+        }),
         "window" => v.as_object().is_some_and(|o| {
             o.len() == 4
                 && ["x", "y", "w", "h"]
@@ -502,5 +513,15 @@ mod local_tests {
             assert_eq!(lib.local_setting(key).unwrap(), Some(json!(false)));
             assert!(lib.set_local_setting(key, &json!(1)).is_err());
         }
+    }
+
+    #[test]
+    fn backup_dest_validates() {
+        let ok = |v| check_local("backup_dest", &v).is_ok();
+        assert!(ok(json!({"kind": "local", "value": "/Volumes/Backup"})));
+        assert!(ok(json!({"kind": "remote", "value": "nas:photos"})));
+        assert!(!ok(json!({"kind": "local", "value": "Backup/rel"})));
+        assert!(!ok(json!({"kind": "cloud", "value": "/x"})));
+        assert!(!ok(json!({"kind": "remote", "value": ""})));
     }
 }

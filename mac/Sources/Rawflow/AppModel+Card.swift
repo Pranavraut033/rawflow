@@ -111,6 +111,8 @@ final class CardModel {
     var finished: Set<CardStep> = []
     /// The trips of the last import; before an import the steps act on the newest trip (empty list).
     var shoots: [String] = []
+    /// The last import's trips that exist in the library (for "Export <name> →"); empty in newest-trip mode.
+    var importedTrips: [TripFolder] = []
 
     var tripsLine: String { "Trips: \(shoots.isEmpty ? "newest trip" : shoots.joined(separator: ", "))" }
 
@@ -188,6 +190,7 @@ final class CardModel {
         let made = res.trips.filter { $0.folder != nil }.map(\.name)
         guard !made.isEmpty else { return }
         shoots = made
+        importedTrips = res.trips.filter { $0.folder != nil }
         newCard()
         finish(.import)
     }
@@ -197,6 +200,11 @@ final class CardModel {
     func openInLibrary(_ folder: Int) {
         app.choose(folder: folder)
         app.go(.library)
+    }
+
+    func exportTrip(_ folder: Int) {
+        app.choose(folder: folder)
+        app.go(.export)
     }
 
     /// "adds to existing trip", "already imported" or "new trip".
@@ -331,6 +339,7 @@ final class CardModel {
     var dest = Dest.local
     var folder: String?
     var remote = ""
+    @ObservationIgnored private var destLoaded = false
     var rejects = false
     var videos = false
     var backupPlan = CardPlan<BackupPlan>.none
@@ -353,10 +362,30 @@ final class CardModel {
         guard let path = pickFolder(prompt: "Choose") else { return }
         dest = .local
         folder = path
+        Task { await saveBackupDest() }
+    }
+
+    /// The last destination, kept per device; a failed save or read leaves things as they are.
+    private func saveBackupDest() async {
+        guard let client = app.client, let req = backupReq else { return }
+        let (kind, value) = switch req.dest {
+        case .local(let v): ("local", v)
+        case .remote(let v): ("remote", v)
+        }
+        _ = try? await client.localSet(LocalSetReq(key: "backup_dest", value: .object(["kind": .string(kind), "value": .string(value)])))
+    }
+
+    private func loadBackupDest() async {
+        guard !destLoaded, let client = app.client else { return }
+        let saved = try? await client.localGet(LocalGetReq(key: "backup_dest"))
+        destLoaded = true
+        guard case .object(let o)? = saved, case .string(let kind)? = o["kind"], case .string(let v)? = o["value"] else { return }
+        if kind == "local" { dest = .local; folder = v } else if kind == "remote" { dest = .remote; remote = v }
     }
 
     /// The plan is read whenever the choice changes (and when the step is shown or a run ended); it writes nothing.
     func readBackupPlan() async {
+        await loadBackupDest()
         guard !backupRun.running, let client = app.client else { return }
         guard let req = backupReq else { backupPlan = .none; return }
         backupPlan = .checking
@@ -375,7 +404,10 @@ final class CardModel {
         }
         if let rep {
             backupAgain += 1
-            if !rep.cancelled && rep.failed.isEmpty { finish(.backup) }
+            if !rep.cancelled && rep.failed.isEmpty {
+                finish(.backup)
+                await saveBackupDest()
+            }
         }
     }
 

@@ -484,7 +484,12 @@ private struct BackupPane: View {
             }
             primary("Retry failed", tokens: tokens) { Task { await m.backup() } }
         }
-        if rep.failed.isEmpty && !rep.cancelled { primary("Next: Free card →", tokens: tokens) { m.step = .free } }
+        if rep.failed.isEmpty && !rep.cancelled {
+            ForEach(m.importedTrips, id: \.folder) { t in
+                if let id = t.folder { plain("Export \(t.name) →") { m.exportTrip(id) } }
+            }
+            primary("Next: Free card →", tokens: tokens) { m.step = .free }
+        }
     }
 
     @ViewBuilder private var choices: some View {
