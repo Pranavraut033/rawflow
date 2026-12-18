@@ -1,0 +1,129 @@
+{
+  "schema": 2,
+  "id": "split-tone-dusk",
+  "name": "Split-Tone Dusk",
+  "version": "1.0.0",
+  "description": "Dramatic twilight colour split: deep indigo-violet shadows against glowing coral-amber highlights, muted foliage and moody vignette.",
+  "tags": [
+    "dusk",
+    "dramatic",
+    "split-tone",
+    "twilight"
+  ],
+  "category": "cinematic",
+  "normalize": {
+    "exposure_target_ev": -0.2
+  },
+  "look": {
+    "ops": [
+      {
+        "basic": {
+          "temp": -18,
+          "tint": 22,
+          "contrast": 42,
+          "highlights": -50,
+          "shadows": -24,
+          "whites": 18,
+          "blacks": -28,
+          "vibrance": 38,
+          "hsl": {
+            "red": {
+              "h": -10,
+              "s": 40,
+              "l": 10
+            },
+            "orange": {
+              "h": -15,
+              "s": 45,
+              "l": 15
+            },
+            "yellow": {
+              "h": -30,
+              "s": -25
+            },
+            "green": {
+              "h": -40,
+              "s": -55,
+              "l": -25
+            },
+            "aqua": {
+              "h": 20,
+              "s": 25,
+              "l": -20
+            },
+            "blue": {
+              "h": 24,
+              "s": 50,
+              "l": -32
+            },
+            "purple": {
+              "s": 55,
+              "l": 10
+            },
+            "magenta": {
+              "s": 50,
+              "l": 15
+            }
+          },
+          "split_tone": {
+            "shadow_hue": 236,
+            "shadow_sat": 55,
+            "highlight_hue": 16,
+            "highlight_sat": 52,
+            "balance": 5
+          }
+        }
+      },
+      {
+        "curve": {
+          "luma": [
+            [0.0, 0.05],
+            [0.24, 0.15],
+            [0.5, 0.49],
+            [0.78, 0.85],
+            [1.0, 0.96]
+          ],
+          "r": [
+            [0.0, 0.02],
+            [0.5, 0.52],
+            [1.0, 0.99]
+          ],
+          "b": [
+            [0.0, 0.09],
+            [0.35, 0.38],
+            [0.75, 0.72],
+            [1.0, 0.92]
+          ]
+        }
+      },
+      {
+        "detail": {
+          "clarity": 24,
+          "dehaze": 22
+        }
+      },
+      {
+        "effects": {
+          "vignette": -36,
+          "grain": {
+            "amount": 20,
+            "size": 1.3
+          }
+        }
+      }
+    ]
+  },
+  "attribution": {
+    "authors": [
+      {
+        "name": "rawflow contributors",
+        "role": "creator"
+      }
+    ],
+    "license": "CC0-1.0",
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "trademark_note": "Generic name; no affiliation with any film stock, camera or brand.",
+    "verified_by": "rawflow maintainers",
+    "verified": true
+  }
+}

@@ -1,0 +1,120 @@
+{
+  "schema": 2,
+  "id": "golden-glow-bloom",
+  "name": "Golden Glow Bloom",
+  "version": "1.0.0",
+  "description": "Sun-drenched golden hour glow: rich amber warmth, dreamy negative clarity bloom, glowing orange-yellow highlights and softened shadows.",
+  "tags": [
+    "golden-hour",
+    "dramatic",
+    "warm",
+    "glow"
+  ],
+  "category": "film-colour",
+  "normalize": {
+    "exposure_target_ev": 0.2
+  },
+  "look": {
+    "ops": [
+      {
+        "basic": {
+          "temp": 52,
+          "tint": 14,
+          "contrast": 24,
+          "highlights": -38,
+          "shadows": 30,
+          "whites": 18,
+          "blacks": -12,
+          "saturation": 18,
+          "vibrance": 42,
+          "hsl": {
+            "red": {
+              "h": 15,
+              "s": 30,
+              "l": 10
+            },
+            "orange": {
+              "h": -12,
+              "s": 48,
+              "l": 22
+            },
+            "yellow": {
+              "h": -35,
+              "s": 55,
+              "l": 24
+            },
+            "green": {
+              "h": -55,
+              "s": -35,
+              "l": -10
+            },
+            "aqua": {
+              "s": -40
+            },
+            "blue": {
+              "h": -20,
+              "s": -35,
+              "l": -15
+            }
+          },
+          "split_tone": {
+            "shadow_hue": 28,
+            "shadow_sat": 24,
+            "highlight_hue": 42,
+            "highlight_sat": 58,
+            "balance": 30
+          }
+        }
+      },
+      {
+        "curve": {
+          "luma": [
+            [0.0, 0.05],
+            [0.25, 0.23],
+            [0.55, 0.59],
+            [0.8, 0.88],
+            [1.0, 0.98]
+          ],
+          "r": [
+            [0.0, 0.03],
+            [0.5, 0.57],
+            [1.0, 1.0]
+          ],
+          "b": [
+            [0.0, 0.0],
+            [0.5, 0.43],
+            [1.0, 0.87]
+          ]
+        }
+      },
+      {
+        "detail": {
+          "clarity": -28
+        }
+      },
+      {
+        "effects": {
+          "fade": 12,
+          "vignette": -24,
+          "grain": {
+            "amount": 18,
+            "size": 1.3
+          }
+        }
+      }
+    ]
+  },
+  "attribution": {
+    "authors": [
+      {
+        "name": "rawflow contributors",
+        "role": "creator"
+      }
+    ],
+    "license": "CC0-1.0",
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "trademark_note": "Generic name; no affiliation with any film stock, camera or brand.",
+    "verified_by": "rawflow maintainers",
+    "verified": true
+  }
+}

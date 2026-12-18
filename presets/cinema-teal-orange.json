@@ -1,0 +1,119 @@
+{
+  "schema": 2,
+  "id": "cinema-teal-orange",
+  "name": "Cinema Teal & Orange",
+  "version": "1.0.0",
+  "description": "Bold blockbuster colour grade: deep teal shadows, glowing amber highlights, crushed contrast and desaturated greens.",
+  "tags": [
+    "cinematic",
+    "dramatic",
+    "teal-orange"
+  ],
+  "category": "cinematic",
+  "normalize": {
+    "exposure_target_ev": 0.0
+  },
+  "look": {
+    "ops": [
+      {
+        "basic": {
+          "contrast": 55,
+          "highlights": -45,
+          "shadows": -20,
+          "whites": 20,
+          "blacks": -35,
+          "saturation": -10,
+          "vibrance": 30,
+          "hsl": {
+            "red": {
+              "h": 20,
+              "s": 20
+            },
+            "orange": {
+              "h": -10,
+              "s": 35,
+              "l": 15
+            },
+            "yellow": {
+              "h": -55,
+              "s": -40
+            },
+            "green": {
+              "h": -45,
+              "s": -70,
+              "l": -25
+            },
+            "aqua": {
+              "h": -15,
+              "s": 55,
+              "l": -15
+            },
+            "blue": {
+              "h": -50,
+              "s": 50,
+              "l": -25
+            }
+          },
+          "split_tone": {
+            "shadow_hue": 195,
+            "shadow_sat": 48,
+            "highlight_hue": 36,
+            "highlight_sat": 42,
+            "balance": -15
+          }
+        }
+      },
+      {
+        "curve": {
+          "luma": [
+            [0.0, 0.06],
+            [0.2, 0.13],
+            [0.5, 0.5],
+            [0.8, 0.87],
+            [1.0, 0.97]
+          ],
+          "r": [
+            [0.0, 0.0],
+            [0.25, 0.21],
+            [0.75, 0.81],
+            [1.0, 1.0]
+          ],
+          "b": [
+            [0.0, 0.06],
+            [0.25, 0.29],
+            [0.75, 0.71],
+            [1.0, 0.93]
+          ]
+        }
+      },
+      {
+        "detail": {
+          "clarity": 28,
+          "dehaze": 18
+        }
+      },
+      {
+        "effects": {
+          "vignette": -32,
+          "grain": {
+            "amount": 20,
+            "size": 1.3
+          }
+        }
+      }
+    ]
+  },
+  "attribution": {
+    "authors": [
+      {
+        "name": "rawflow contributors",
+        "role": "creator"
+      }
+    ],
+    "license": "CC0-1.0",
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "trademark_note": "Generic name; no affiliation with any film stock, camera or brand.",
+    "verified_by": "rawflow maintainers",
+    "verified": true
+  }
+}

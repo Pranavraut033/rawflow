@@ -1,0 +1,93 @@
+{
+  "schema": 2,
+  "id": "infrared-wood-mono",
+  "name": "Infrared Wood Mono",
+  "version": "1.0.0",
+  "description": "Surreal infrared-inspired monochrome: glowing snow-white foliage, near-black skies, luminous highlights and subtle halation softness.",
+  "tags": [
+    "b&w",
+    "dramatic",
+    "infrared",
+    "surreal"
+  ],
+  "category": "black-and-white",
+  "normalize": {
+    "exposure_target_ev": 0.1
+  },
+  "look": {
+    "ops": [
+      {
+        "basic": {
+          "monochrome": true,
+          "contrast": 62,
+          "highlights": 15,
+          "shadows": -30,
+          "whites": 35,
+          "blacks": -35,
+          "hsl": {
+            "red": {
+              "l": 25
+            },
+            "orange": {
+              "l": 35
+            },
+            "yellow": {
+              "l": 80
+            },
+            "green": {
+              "l": 80
+            },
+            "aqua": {
+              "l": -70
+            },
+            "blue": {
+              "l": -80
+            },
+            "purple": {
+              "l": -45
+            }
+          }
+        }
+      },
+      {
+        "curve": {
+          "luma": [
+            [0.0, 0.0],
+            [0.22, 0.09],
+            [0.5, 0.52],
+            [0.74, 0.89],
+            [1.0, 1.0]
+          ]
+        }
+      },
+      {
+        "detail": {
+          "clarity": -14,
+          "dehaze": 24
+        }
+      },
+      {
+        "effects": {
+          "vignette": -30,
+          "grain": {
+            "amount": 28,
+            "size": 1.4
+          }
+        }
+      }
+    ]
+  },
+  "attribution": {
+    "authors": [
+      {
+        "name": "rawflow contributors",
+        "role": "creator"
+      }
+    ],
+    "license": "CC0-1.0",
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "trademark_note": "Generic name; no affiliation with any film stock, camera or brand.",
+    "verified_by": "rawflow maintainers",
+    "verified": true
+  }
+}

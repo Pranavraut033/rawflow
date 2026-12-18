@@ -1,0 +1,129 @@
+{
+  "schema": 2,
+  "id": "matte-pastel-dream",
+  "name": "Matte Pastel Dream",
+  "version": "1.0.0",
+  "description": "High-key dreamy pastel matte: heavily lifted blacks, airy exposure, soft negative clarity, dusty lavender shadows and peach highlights.",
+  "tags": [
+    "pastel",
+    "dramatic",
+    "matte",
+    "airy"
+  ],
+  "category": "film-colour",
+  "normalize": {
+    "exposure_target_ev": 0.45
+  },
+  "look": {
+    "ops": [
+      {
+        "basic": {
+          "temp": 14,
+          "tint": 18,
+          "contrast": -38,
+          "highlights": -50,
+          "shadows": 55,
+          "whites": -25,
+          "blacks": 35,
+          "saturation": -25,
+          "vibrance": 20,
+          "hsl": {
+            "red": {
+              "h": 15,
+              "s": -15,
+              "l": 25
+            },
+            "orange": {
+              "h": 12,
+              "s": -10,
+              "l": 35
+            },
+            "yellow": {
+              "h": -15,
+              "s": -30,
+              "l": 35
+            },
+            "green": {
+              "h": 45,
+              "s": -60,
+              "l": 20
+            },
+            "aqua": {
+              "h": -10,
+              "s": -45,
+              "l": 25
+            },
+            "blue": {
+              "h": -25,
+              "s": -55,
+              "l": 30
+            },
+            "purple": {
+              "s": -25,
+              "l": 25
+            },
+            "magenta": {
+              "s": -15,
+              "l": 30
+            }
+          },
+          "split_tone": {
+            "shadow_hue": 248,
+            "shadow_sat": 30,
+            "highlight_hue": 28,
+            "highlight_sat": 32,
+            "balance": 15
+          }
+        }
+      },
+      {
+        "curve": {
+          "luma": [
+            [0.0, 0.16],
+            [0.25, 0.34],
+            [0.5, 0.56],
+            [0.75, 0.77],
+            [1.0, 0.94]
+          ],
+          "r": [
+            [0.0, 0.06],
+            [0.5, 0.54],
+            [1.0, 0.98]
+          ],
+          "b": [
+            [0.0, 0.12],
+            [0.5, 0.52],
+            [1.0, 0.95]
+          ]
+        }
+      },
+      {
+        "detail": {
+          "clarity": -35
+        }
+      },
+      {
+        "effects": {
+          "fade": 35,
+          "grain": {
+            "amount": 18,
+            "size": 1.2
+          }
+        }
+      }
+    ]
+  },
+  "attribution": {
+    "authors": [
+      {
+        "name": "rawflow contributors",
+        "role": "creator"
+      }
+    ],
+    "license": "CC0-1.0",
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "trademark_note": "Generic name; no affiliation with any film stock, camera or brand.",
+    "verified_by": "rawflow maintainers",
+    "verified": true
+  }
+}

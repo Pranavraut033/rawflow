@@ -1,0 +1,128 @@
+{
+  "schema": 2,
+  "id": "emerald-shadow-noir",
+  "name": "Emerald Shadow Noir",
+  "version": "1.0.0",
+  "description": "Atmospheric neo-noir colour grade: deep emerald-green shadows, warm ochre highlights, heavy contrast, dark blues and cinematic grain.",
+  "tags": [
+    "cinematic",
+    "dramatic",
+    "noir",
+    "emerald"
+  ],
+  "category": "cinematic",
+  "normalize": {
+    "exposure_target_ev": -0.3
+  },
+  "look": {
+    "ops": [
+      {
+        "basic": {
+          "temp": -12,
+          "tint": -26,
+          "contrast": 56,
+          "highlights": -50,
+          "shadows": -35,
+          "whites": 20,
+          "blacks": -38,
+          "saturation": -18,
+          "hsl": {
+            "red": {
+              "h": 12,
+              "s": 25,
+              "l": -10
+            },
+            "orange": {
+              "h": -10,
+              "s": 30,
+              "l": 12
+            },
+            "yellow": {
+              "h": 15,
+              "s": -30,
+              "l": -10
+            },
+            "green": {
+              "h": 30,
+              "s": 40,
+              "l": -35
+            },
+            "aqua": {
+              "h": -30,
+              "s": 35,
+              "l": -30
+            },
+            "blue": {
+              "h": -45,
+              "s": -35,
+              "l": -45
+            },
+            "purple": {
+              "s": -60
+            },
+            "magenta": {
+              "s": -60
+            }
+          },
+          "split_tone": {
+            "shadow_hue": 155,
+            "shadow_sat": 54,
+            "highlight_hue": 46,
+            "highlight_sat": 38,
+            "balance": -20
+          }
+        }
+      },
+      {
+        "curve": {
+          "luma": [
+            [0.0, 0.04],
+            [0.22, 0.12],
+            [0.5, 0.48],
+            [0.78, 0.85],
+            [1.0, 0.96]
+          ],
+          "g": [
+            [0.0, 0.06],
+            [0.35, 0.39],
+            [0.75, 0.76],
+            [1.0, 0.96]
+          ],
+          "b": [
+            [0.0, 0.02],
+            [0.5, 0.45],
+            [1.0, 0.9]
+          ]
+        }
+      },
+      {
+        "detail": {
+          "clarity": 34,
+          "dehaze": 20
+        }
+      },
+      {
+        "effects": {
+          "vignette": -40,
+          "grain": {
+            "amount": 34,
+            "size": 1.5
+          }
+        }
+      }
+    ]
+  },
+  "attribution": {
+    "authors": [
+      {
+        "name": "rawflow contributors",
+        "role": "creator"
+      }
+    ],
+    "license": "CC0-1.0",
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "trademark_note": "Generic name; no affiliation with any film stock, camera or brand.",
+    "verified_by": "rawflow maintainers",
+    "verified": true
+  }
+}

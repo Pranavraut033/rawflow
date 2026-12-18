@@ -1,0 +1,116 @@
+{
+  "schema": 2,
+  "id": "crushed-faded-film",
+  "name": "Crushed Faded Film",
+  "version": "1.0.0",
+  "description": "Heavy matte film grade with crushed shadow detail lifted into charcoal, rolled-off whites, muted greens and organic grain.",
+  "tags": [
+    "film-like",
+    "dramatic",
+    "faded",
+    "matte"
+  ],
+  "category": "film-colour",
+  "normalize": {
+    "exposure_target_ev": 0.0
+  },
+  "look": {
+    "ops": [
+      {
+        "basic": {
+          "temp": 12,
+          "contrast": 30,
+          "highlights": -45,
+          "shadows": -35,
+          "whites": -25,
+          "blacks": -45,
+          "saturation": -22,
+          "hsl": {
+            "red": {
+              "h": 8,
+              "s": 15
+            },
+            "orange": {
+              "h": -8,
+              "s": 12,
+              "l": 10
+            },
+            "yellow": {
+              "h": -25,
+              "s": -30
+            },
+            "green": {
+              "h": -55,
+              "s": -60,
+              "l": -25
+            },
+            "aqua": {
+              "s": -40
+            },
+            "blue": {
+              "h": -20,
+              "s": -45,
+              "l": -15
+            }
+          },
+          "split_tone": {
+            "shadow_hue": 215,
+            "shadow_sat": 32,
+            "highlight_hue": 42,
+            "highlight_sat": 28,
+            "balance": -10
+          }
+        }
+      },
+      {
+        "curve": {
+          "luma": [
+            [0.0, 0.13],
+            [0.18, 0.14],
+            [0.45, 0.46],
+            [0.78, 0.82],
+            [1.0, 0.92]
+          ],
+          "r": [
+            [0.0, 0.04],
+            [0.5, 0.52],
+            [1.0, 0.96]
+          ],
+          "b": [
+            [0.0, 0.08],
+            [0.5, 0.48],
+            [1.0, 0.89]
+          ]
+        }
+      },
+      {
+        "detail": {
+          "clarity": -10
+        }
+      },
+      {
+        "effects": {
+          "fade": 28,
+          "vignette": -28,
+          "grain": {
+            "amount": 42,
+            "size": 1.8
+          }
+        }
+      }
+    ]
+  },
+  "attribution": {
+    "authors": [
+      {
+        "name": "rawflow contributors",
+        "role": "creator"
+      }
+    ],
+    "license": "CC0-1.0",
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "trademark_note": "Generic name; no affiliation with any film stock, camera or brand.",
+    "verified_by": "rawflow maintainers",
+    "verified": true
+  }
+}

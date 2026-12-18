@@ -1,0 +1,121 @@
+{
+  "schema": 2,
+  "id": "crimson-velvet-pop",
+  "name": "Crimson Velvet Pop",
+  "version": "1.0.0",
+  "description": "High-fashion editorial selective punch: deep velvety ruby reds and warm skin against desaturated slate blues, muted greens and crushed blacks.",
+  "tags": [
+    "editorial",
+    "dramatic",
+    "crimson",
+    "contrast"
+  ],
+  "category": "cinematic",
+  "normalize": {
+    "exposure_target_ev": -0.15
+  },
+  "look": {
+    "ops": [
+      {
+        "basic": {
+          "temp": 6,
+          "tint": 10,
+          "contrast": 60,
+          "highlights": -40,
+          "shadows": -35,
+          "whites": 28,
+          "blacks": -45,
+          "saturation": -35,
+          "hsl": {
+            "red": {
+              "h": -12,
+              "s": 78,
+              "l": -15
+            },
+            "orange": {
+              "h": -10,
+              "s": 30,
+              "l": 10
+            },
+            "yellow": {
+              "h": -25,
+              "s": -65
+            },
+            "green": {
+              "h": -30,
+              "s": -80,
+              "l": -30
+            },
+            "aqua": {
+              "s": -70,
+              "l": -25
+            },
+            "blue": {
+              "s": -65,
+              "l": -35
+            },
+            "purple": {
+              "s": -45
+            },
+            "magenta": {
+              "h": -20,
+              "s": 40,
+              "l": -15
+            }
+          },
+          "split_tone": {
+            "shadow_hue": 220,
+            "shadow_sat": 24,
+            "highlight_hue": 352,
+            "highlight_sat": 28,
+            "balance": -10
+          }
+        }
+      },
+      {
+        "curve": {
+          "luma": [
+            [0.0, 0.02],
+            [0.22, 0.1],
+            [0.5, 0.49],
+            [0.78, 0.87],
+            [1.0, 0.99]
+          ],
+          "r": [
+            [0.0, 0.0],
+            [0.5, 0.54],
+            [1.0, 1.0]
+          ]
+        }
+      },
+      {
+        "detail": {
+          "clarity": 38,
+          "dehaze": 22
+        }
+      },
+      {
+        "effects": {
+          "vignette": -38,
+          "grain": {
+            "amount": 24,
+            "size": 1.3
+          }
+        }
+      }
+    ]
+  },
+  "attribution": {
+    "authors": [
+      {
+        "name": "rawflow contributors",
+        "role": "creator"
+      }
+    ],
+    "license": "CC0-1.0",
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "trademark_note": "Generic name; no affiliation with any film stock, camera or brand.",
+    "verified_by": "rawflow maintainers",
+    "verified": true
+  }
+}

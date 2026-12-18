@@ -1,0 +1,113 @@
+{
+  "schema": 2,
+  "id": "gritty-street-raw",
+  "name": "Gritty Street Raw",
+  "version": "1.0.0",
+  "description": "Hard-edged urban street grade: heavy clarity and dehaze, deep asphalt shadows, muted greens, punchy reds and coarse grain.",
+  "tags": [
+    "street",
+    "dramatic",
+    "gritty",
+    "urban"
+  ],
+  "category": "cinematic",
+  "normalize": {
+    "exposure_target_ev": -0.25
+  },
+  "look": {
+    "ops": [
+      {
+        "basic": {
+          "temp": -8,
+          "contrast": 58,
+          "highlights": -45,
+          "shadows": -25,
+          "whites": 25,
+          "blacks": -38,
+          "saturation": -32,
+          "vibrance": 20,
+          "hsl": {
+            "red": {
+              "s": 35,
+              "l": -10
+            },
+            "orange": {
+              "h": -10,
+              "s": 15,
+              "l": -10
+            },
+            "yellow": {
+              "h": -20,
+              "s": -35
+            },
+            "green": {
+              "h": -45,
+              "s": -65,
+              "l": -35
+            },
+            "aqua": {
+              "s": -30,
+              "l": -25
+            },
+            "blue": {
+              "h": -15,
+              "s": -20,
+              "l": -40
+            }
+          },
+          "split_tone": {
+            "shadow_hue": 208,
+            "shadow_sat": 34,
+            "highlight_hue": 44,
+            "highlight_sat": 22,
+            "balance": -15
+          }
+        }
+      },
+      {
+        "curve": {
+          "luma": [
+            [0.0, 0.03],
+            [0.22, 0.12],
+            [0.5, 0.49],
+            [0.78, 0.86],
+            [1.0, 0.98]
+          ]
+        }
+      },
+      {
+        "detail": {
+          "clarity": 62,
+          "dehaze": 28,
+          "sharpen": {
+            "amount": 35,
+            "radius": 1.2,
+            "masking": 30
+          }
+        }
+      },
+      {
+        "effects": {
+          "vignette": -42,
+          "grain": {
+            "amount": 44,
+            "size": 1.7
+          }
+        }
+      }
+    ]
+  },
+  "attribution": {
+    "authors": [
+      {
+        "name": "rawflow contributors",
+        "role": "creator"
+      }
+    ],
+    "license": "CC0-1.0",
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "trademark_note": "Generic name; no affiliation with any film stock, camera or brand.",
+    "verified_by": "rawflow maintainers",
+    "verified": true
+  }
+}

@@ -1,0 +1,102 @@
+{
+  "schema": 2,
+  "id": "vivid-epic-landscape",
+  "name": "Vivid Epic Landscape",
+  "version": "1.0.0",
+  "description": "High-impact scenic punch: deep cobalt skies, rich emerald greens, warm earth tones, strong dehaze, crisp clarity and full-range S-curve.",
+  "tags": [
+    "landscape",
+    "dramatic",
+    "vivid",
+    "nature"
+  ],
+  "category": "landscape",
+  "normalize": {
+    "exposure_target_ev": 0.0
+  },
+  "look": {
+    "ops": [
+      {
+        "basic": {
+          "temp": 8,
+          "contrast": 48,
+          "highlights": -55,
+          "shadows": 40,
+          "whites": 28,
+          "blacks": -30,
+          "saturation": 32,
+          "vibrance": 65,
+          "hsl": {
+            "red": {
+              "s": 35,
+              "l": -10
+            },
+            "orange": {
+              "s": 40,
+              "l": 10
+            },
+            "yellow": {
+              "h": -10,
+              "s": 35,
+              "l": 10
+            },
+            "green": {
+              "h": 18,
+              "s": 45,
+              "l": -18
+            },
+            "aqua": {
+              "s": 55,
+              "l": -25
+            },
+            "blue": {
+              "h": -8,
+              "s": 60,
+              "l": -48
+            }
+          }
+        }
+      },
+      {
+        "curve": {
+          "luma": [
+            [0.0, 0.0],
+            [0.22, 0.14],
+            [0.5, 0.51],
+            [0.78, 0.87],
+            [1.0, 1.0]
+          ]
+        }
+      },
+      {
+        "detail": {
+          "clarity": 48,
+          "dehaze": 42,
+          "sharpen": {
+            "amount": 45,
+            "radius": 1.1,
+            "masking": 35
+          }
+        }
+      },
+      {
+        "effects": {
+          "vignette": -22
+        }
+      }
+    ]
+  },
+  "attribution": {
+    "authors": [
+      {
+        "name": "rawflow contributors",
+        "role": "creator"
+      }
+    ],
+    "license": "CC0-1.0",
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "trademark_note": "Generic name; no affiliation with any film stock, camera or brand.",
+    "verified_by": "rawflow maintainers",
+    "verified": true
+  }
+}

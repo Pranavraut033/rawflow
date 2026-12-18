@@ -1,0 +1,90 @@
+{
+  "schema": 2,
+  "id": "noir-punch-mono",
+  "name": "Noir Punch Mono",
+  "version": "1.0.0",
+  "description": "Stark, graphic black and white: steep S-curve, inky crushed blacks, dark skies, biting clarity and heavy film grain.",
+  "tags": [
+    "b&w",
+    "dramatic",
+    "high-contrast",
+    "noir"
+  ],
+  "category": "black-and-white",
+  "normalize": {
+    "exposure_target_ev": 0.0
+  },
+  "look": {
+    "ops": [
+      {
+        "basic": {
+          "monochrome": true,
+          "contrast": 72,
+          "highlights": -30,
+          "shadows": -45,
+          "whites": 38,
+          "blacks": -55,
+          "hsl": {
+            "red": {
+              "l": 25
+            },
+            "orange": {
+              "l": 30
+            },
+            "yellow": {
+              "l": 10
+            },
+            "green": {
+              "l": -35
+            },
+            "aqua": {
+              "l": -60
+            },
+            "blue": {
+              "l": -75
+            }
+          }
+        }
+      },
+      {
+        "curve": {
+          "luma": [
+            [0.0, 0.0],
+            [0.2, 0.07],
+            [0.5, 0.5],
+            [0.78, 0.89],
+            [1.0, 1.0]
+          ]
+        }
+      },
+      {
+        "detail": {
+          "clarity": 52,
+          "dehaze": 25
+        }
+      },
+      {
+        "effects": {
+          "vignette": -42,
+          "grain": {
+            "amount": 48,
+            "size": 1.6
+          }
+        }
+      }
+    ]
+  },
+  "attribution": {
+    "authors": [
+      {
+        "name": "rawflow contributors",
+        "role": "creator"
+      }
+    ],
+    "license": "CC0-1.0",
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "trademark_note": "Generic name; no affiliation with any film stock, camera or brand.",
+    "verified_by": "rawflow maintainers",
+    "verified": true
+  }
+}
