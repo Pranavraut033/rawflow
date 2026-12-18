@@ -65,6 +65,7 @@ macro_rules! for_each_command {
             library_details (DetailsReq => Details) Quick;
             library_set_rating (SetRatingReq => ()) Quick;
             library_set_flag (SetFlagReq => ()) Quick;
+            library_set_flags (SetFlagsReq => JobId) Job;
             library_export_counts (() => Counts) Quick;
             library_export_state (HashReq => ExportState) Quick;
             export_plan (ExportPlanReq => ExportPlan) Quick;
@@ -131,6 +132,8 @@ macro_rules! for_each_command {
             card_free_plan (CardFreePlanReq => CardFreePlan) Quick;
             card_free_apply (CardFreeApplyReq => JobId) Job;
             card_trips_plan (CardTripsPlanReq => TripPlan) Quick;
+            card_trips_rows (CardTripsRowsReq => CardTripsRows) Quick;
+            card_trips_merge (CardTripsMergeReq => CardTripsRows) Quick;
             card_import_trips (CardImportTripsReq => JobId) Job;
             library_trips (() => Vec<Trip>) Quick;
             library_trip_rename (TripRenameReq => Trip) Quick;

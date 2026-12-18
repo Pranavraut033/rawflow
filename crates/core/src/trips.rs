@@ -472,6 +472,111 @@ pub struct TripSel {
     pub end: String,
 }
 
+/// A planned trip as a person edits it: `include` is its checkbox.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct TripRow {
+    pub name: String,
+    pub start: String,
+    pub end: String,
+    pub photos: u64,
+    pub videos: u64,
+    pub bytes: u64,
+    pub already: u64,
+    pub joins: Option<String>,
+    pub include: bool,
+}
+
+/// What importing a row does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum RowTag {
+    AlreadyImported,
+    AddsToExisting,
+    NewTrip,
+}
+
+/// Why the selection cannot be imported. `alert`: an error to fix, not just nothing chosen.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Problem {
+    pub text: String,
+    pub alert: bool,
+}
+
+/// `existing`: the names of the library's trips.
+pub fn row_tag(row: &TripRow, existing: &[String]) -> RowTag {
+    let files = row.photos.saturating_add(row.videos);
+    if files > 0 && row.already >= files {
+        return RowTag::AlreadyImported;
+    }
+    let name = row.name.trim();
+    if row.joins.as_deref() == Some(name) || existing.iter().any(|e| e == name) {
+        RowTag::AddsToExisting
+    } else {
+        RowTag::NewTrip
+    }
+}
+
+/// Row `i` and the next become one: this row's start and name, the next row's end, the counts summed.
+pub fn merge_next(rows: &mut Vec<TripRow>, i: usize) {
+    if i + 1 >= rows.len() {
+        return;
+    }
+    let b = rows.remove(i + 1);
+    if let Some(a) = rows.get_mut(i) {
+        a.end = b.end;
+        a.photos = a.photos.saturating_add(b.photos);
+        a.videos = a.videos.saturating_add(b.videos);
+        a.bytes = a.bytes.saturating_add(b.bytes);
+        a.already = a.already.saturating_add(b.already);
+        a.include = a.include || b.include;
+    }
+}
+
+pub fn selection_problem(rows: &[TripRow]) -> Option<Problem> {
+    let names: Vec<&str> = rows
+        .iter()
+        .filter(|r| r.include)
+        .map(|r| r.name.trim())
+        .collect();
+    let problem = |text: String, alert| Some(Problem { text, alert });
+    if names.is_empty() {
+        return problem("Tick at least one trip to import.".into(), false);
+    }
+    if names.contains(&"") {
+        return problem("Every trip to import needs a name.".into(), true);
+    }
+    let twice = names
+        .iter()
+        .enumerate()
+        .find(|(i, n)| names.iter().position(|m| m == *n) != Some(*i))?;
+    problem(
+        format!(
+            "Two trips to import are named \"{}\". Give one another name, or merge them.",
+            twice.1
+        ),
+        true,
+    )
+}
+
+/// The ticked rows as the trips to import, names trimmed.
+pub fn selection(rows: &[TripRow]) -> Vec<TripSel> {
+    rows.iter()
+        .filter(|r| r.include)
+        .map(|r| TripSel {
+            name: r.name.trim().to_string(),
+            start: r.start.clone(),
+            end: r.end.clone(),
+        })
+        .collect()
+}
+
 /// A photo or video on the card, with its capture day.
 #[derive(Debug, Clone)]
 struct Media {
@@ -1682,6 +1787,86 @@ mod tests {
         gs.iter()
             .map(|g| (g.name.clone(), g.joins.clone()))
             .collect()
+    }
+
+    fn row(name: &str, photos: u64, already: u64) -> TripRow {
+        TripRow {
+            name: name.into(),
+            start: "2026-12-09".into(),
+            end: "2026-12-10".into(),
+            photos,
+            videos: 1,
+            bytes: 10,
+            already,
+            joins: None,
+            include: true,
+        }
+    }
+
+    #[test]
+    fn row_tags() {
+        let existing = vec!["Alps".to_string()];
+        assert_eq!(
+            row_tag(&row("Alps", 2, 3), &existing),
+            RowTag::AlreadyImported
+        );
+        assert_eq!(
+            row_tag(&row(" Alps ", 2, 0), &existing),
+            RowTag::AddsToExisting
+        );
+        let mut joined = row("Other", 2, 0);
+        joined.joins = Some("Other".into());
+        assert_eq!(row_tag(&joined, &existing), RowTag::AddsToExisting);
+        assert_eq!(row_tag(&row("Fresh", 2, 0), &existing), RowTag::NewTrip);
+    }
+
+    #[test]
+    fn merge_next_sums_and_ignores_out_of_range() {
+        let mut a = row("A", 2, 1);
+        a.include = false;
+        let mut b = row("B", 3, 2);
+        b.end = "2026-12-12".into();
+        let mut rows = vec![a, b];
+        merge_next(&mut rows, 1);
+        merge_next(&mut rows, 5);
+        assert_eq!(rows.len(), 2);
+        merge_next(&mut rows, 0);
+        assert_eq!(rows.len(), 1);
+        let m = &rows[0];
+        assert_eq!(
+            (m.name.as_str(), m.start.as_str(), m.end.as_str()),
+            ("A", "2026-12-09", "2026-12-12")
+        );
+        assert_eq!((m.photos, m.videos, m.bytes, m.already), (5, 2, 20, 3));
+        assert!(m.include);
+    }
+
+    #[test]
+    fn selection_problems() {
+        let mut rows = vec![row("A", 1, 0), row(" A ", 1, 0)];
+        let p = selection_problem(&rows).unwrap();
+        assert_eq!(
+            (p.text.as_str(), p.alert),
+            (
+                "Two trips to import are named \"A\". Give one another name, or merge them.",
+                true
+            )
+        );
+        rows[1].name = "  ".into();
+        let p = selection_problem(&rows).unwrap();
+        assert_eq!(
+            (p.text.as_str(), p.alert),
+            ("Every trip to import needs a name.", true)
+        );
+        rows[1].name = "B".into();
+        assert_eq!(selection_problem(&rows), None);
+        assert_eq!(selection(&rows)[1].name, "B");
+        rows.iter_mut().for_each(|r| r.include = false);
+        let p = selection_problem(&rows).unwrap();
+        assert_eq!(
+            (p.text.as_str(), p.alert),
+            ("Tick at least one trip to import.", false)
+        );
     }
 
     #[test]

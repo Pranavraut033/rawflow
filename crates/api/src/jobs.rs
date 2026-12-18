@@ -2,7 +2,7 @@
 //! Jobs (S09 §3.2) and events (§3.5): `JobTable`, single-flight, throttled progress, `Emit`.
 
 use crate::card::{BackupReport, CardImportResult, CullReport, FreeResult, TripsImportResult};
-use crate::commands::AppState;
+use crate::commands::{AppState, SetFlagsResult};
 use crate::error::{guard, ErrorCode, IpcError};
 use rawflow_core::export::ExportReport;
 use rawflow_core::library::{BatchReport, FolderId, Hash, HashReport, Progress, ScanReport};
@@ -43,6 +43,7 @@ pub enum JobKind {
     CardImportTrips,
     TripMerge,
     PhotoCheck,
+    SetFlags,
 }
 
 impl JobKind {
@@ -62,6 +63,7 @@ impl JobKind {
         JobKind::CardImportTrips,
         JobKind::TripMerge,
         JobKind::PhotoCheck,
+        JobKind::SetFlags,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -81,13 +83,17 @@ impl JobKind {
             Self::CardImportTrips => "card_import_trips",
             Self::TripMerge => "trip_merge",
             Self::PhotoCheck => "photo_check",
+            Self::SetFlags => "set_flags",
         }
     }
 
     /// `job_cancel` returns false for a job that is not cancellable (§3.2). The card jobs are
     /// cancellable (STATE entry 105, over §3.2); a trip merge is not (S13 §3.4: a re-run finishes it).
     fn cancellable(self) -> bool {
-        !matches!(self, Self::EnsureHashed | Self::Migrate | Self::TripMerge)
+        !matches!(
+            self,
+            Self::EnsureHashed | Self::Migrate | Self::TripMerge | Self::SetFlags
+        )
     }
 
     /// The jobs that read or write a shoot's files and index (S13 §3.6: no trip rename or merge then).
@@ -124,6 +130,7 @@ pub enum JobResult {
     CardImportTrips(TripsImportResult),
     TripMerge(MergeReport),
     PhotoCheck(Option<Vec<rawflow_core::notes::Note>>),
+    SetFlags(SetFlagsResult),
 }
 
 // ---------- event payloads (§3.5) ----------

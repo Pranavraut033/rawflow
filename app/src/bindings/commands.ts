@@ -21,7 +21,10 @@ import type { CardFreePlan } from "./CardFreePlan";
 import type { CardFreePlanReq } from "./CardFreePlanReq";
 import type { CardImportReq } from "./CardImportReq";
 import type { CardImportTripsReq } from "./CardImportTripsReq";
+import type { CardTripsMergeReq } from "./CardTripsMergeReq";
 import type { CardTripsPlanReq } from "./CardTripsPlanReq";
+import type { CardTripsRows } from "./CardTripsRows";
+import type { CardTripsRowsReq } from "./CardTripsRowsReq";
 import type { CommitReq } from "./CommitReq";
 import type { Counts } from "./Counts";
 import type { Credit } from "./Credit";
@@ -108,6 +111,7 @@ import type { RotateReq } from "./RotateReq";
 import type { ScanReq } from "./ScanReq";
 import type { SessionId } from "./SessionId";
 import type { SetFlagReq } from "./SetFlagReq";
+import type { SetFlagsReq } from "./SetFlagsReq";
 import type { SetRatingReq } from "./SetRatingReq";
 import type { SettingsChanged } from "./SettingsChanged";
 import type { SettingsSetReq } from "./SettingsSetReq";
@@ -228,6 +232,11 @@ export function librarySetRating(req: SetRatingReq): Promise<null> {
 /** `library_set_flag` (quick) */
 export function librarySetFlag(req: SetFlagReq): Promise<null> {
   return invoke<null>("library_set_flag", { req });
+}
+
+/** `library_set_flags` (job, answers a JobId; progress and result arrive as events) */
+export function librarySetFlags(req: SetFlagsReq): Promise<JobId> {
+  return invoke<JobId>("library_set_flags", { req });
 }
 
 /** `library_export_counts` (quick) */
@@ -560,6 +569,16 @@ export function cardTripsPlan(req: CardTripsPlanReq): Promise<TripPlan> {
   return invoke<TripPlan>("card_trips_plan", { req });
 }
 
+/** `card_trips_rows` (quick) */
+export function cardTripsRows(req: CardTripsRowsReq): Promise<CardTripsRows> {
+  return invoke<CardTripsRows>("card_trips_rows", { req });
+}
+
+/** `card_trips_merge` (quick) */
+export function cardTripsMerge(req: CardTripsMergeReq): Promise<CardTripsRows> {
+  return invoke<CardTripsRows>("card_trips_merge", { req });
+}
+
 /** `card_import_trips` (job, answers a JobId; progress and result arrive as events) */
 export function cardImportTrips(req: CardImportTripsReq): Promise<JobId> {
   return invoke<JobId>("card_import_trips", { req });
@@ -633,6 +652,7 @@ export interface Commands {
   libraryDetails(req: DetailsReq): Promise<Details>;
   librarySetRating(req: SetRatingReq): Promise<null>;
   librarySetFlag(req: SetFlagReq): Promise<null>;
+  librarySetFlags(req: SetFlagsReq): Promise<JobId>;
   libraryExportCounts(): Promise<Counts>;
   libraryExportState(req: HashReq): Promise<ExportState>;
   exportPlan(req: ExportPlanReq): Promise<ExportPlan>;
@@ -699,6 +719,8 @@ export interface Commands {
   cardFreePlan(req: CardFreePlanReq): Promise<CardFreePlan>;
   cardFreeApply(req: CardFreeApplyReq): Promise<JobId>;
   cardTripsPlan(req: CardTripsPlanReq): Promise<TripPlan>;
+  cardTripsRows(req: CardTripsRowsReq): Promise<CardTripsRows>;
+  cardTripsMerge(req: CardTripsMergeReq): Promise<CardTripsRows>;
   cardImportTrips(req: CardImportTripsReq): Promise<JobId>;
   libraryTrips(): Promise<Array<Trip>>;
   libraryTripRename(req: TripRenameReq): Promise<Trip>;
@@ -733,6 +755,7 @@ export const commands: Commands = {
   libraryDetails,
   librarySetRating,
   librarySetFlag,
+  librarySetFlags,
   libraryExportCounts,
   libraryExportState,
   exportPlan,
@@ -799,6 +822,8 @@ export const commands: Commands = {
   cardFreePlan,
   cardFreeApply,
   cardTripsPlan,
+  cardTripsRows,
+  cardTripsMerge,
   cardImportTrips,
   libraryTrips,
   libraryTripRename,

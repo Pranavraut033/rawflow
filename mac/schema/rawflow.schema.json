@@ -96,6 +96,15 @@
         "$ref": "#/definitions/JobId"
       }
     },
+    "card_trips_merge": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/CardTripsMergeReq"
+      },
+      "res": {
+        "$ref": "#/definitions/CardTripsRows"
+      }
+    },
     "card_trips_plan": {
       "kind": "quick",
       "req": {
@@ -103,6 +112,15 @@
       },
       "res": {
         "$ref": "#/definitions/TripPlan"
+      }
+    },
+    "card_trips_rows": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/CardTripsRowsReq"
+      },
+      "res": {
+        "$ref": "#/definitions/CardTripsRows"
       }
     },
     "edit_before_doc": {
@@ -495,6 +513,15 @@
       },
       "res": {
         "type": "null"
+      }
+    },
+    "library_set_flags": {
+      "kind": "job",
+      "req": {
+        "$ref": "#/definitions/SetFlagsReq"
+      },
+      "res": {
+        "$ref": "#/definitions/JobId"
       }
     },
     "library_set_rating": {
@@ -1708,6 +1735,28 @@
       ],
       "type": "object"
     },
+    "CardTripsMergeReq": {
+      "additionalProperties": false,
+      "description": "Request of `card_trips_merge`: row `index` absorbs the next row.",
+      "properties": {
+        "index": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/definitions/TripRow"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "index",
+        "rows"
+      ],
+      "type": "object"
+    },
     "CardTripsPlanReq": {
       "additionalProperties": false,
       "description": "Request of `card_trips_plan`: the card folder.",
@@ -1718,6 +1767,61 @@
       },
       "required": [
         "src"
+      ],
+      "type": "object"
+    },
+    "CardTripsRows": {
+      "description": "Result of `card_trips_rows` and `card_trips_merge`: `tags` has one entry per row, `selected` is what \"Import\" sends, `problem` why it cannot be sent.",
+      "properties": {
+        "problem": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Problem"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/definitions/TripRow"
+          },
+          "type": "array"
+        },
+        "selected": {
+          "items": {
+            "$ref": "#/definitions/TripSel"
+          },
+          "type": "array"
+        },
+        "tags": {
+          "items": {
+            "$ref": "#/definitions/RowTag"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "rows",
+        "selected",
+        "tags"
+      ],
+      "type": "object"
+    },
+    "CardTripsRowsReq": {
+      "additionalProperties": false,
+      "description": "Request of `card_trips_rows`: the rows as the person edited them.",
+      "properties": {
+        "rows": {
+          "items": {
+            "$ref": "#/definitions/TripRow"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "rows"
       ],
       "type": "object"
     },
@@ -2356,7 +2460,7 @@
       "type": "object"
     },
     "CullReport": {
-      "description": "`cull::SuggestReport`; `failed` rows and `tuning` stay JSON.",
+      "description": "`cull::SuggestReport`; `failed` rows and `tuning` stay JSON. `suggested` is added here: the photos whose tag is not `ok` or `best_of_burst`.",
       "properties": {
         "animals_model": {
           "type": "boolean"
@@ -2384,6 +2488,13 @@
           },
           "type": "array"
         },
+        "suggested": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/CullSuggested"
+          },
+          "type": "array"
+        },
         "tags": {
           "additionalProperties": {
             "format": "uint64",
@@ -2403,6 +2514,30 @@
         "photos",
         "tags",
         "tuning"
+      ],
+      "type": "object"
+    },
+    "CullSuggested": {
+      "description": "A photo the cull suggests rejecting, with the sentence for people.",
+      "properties": {
+        "hash": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "hash",
+        "name",
+        "path",
+        "reason"
       ],
       "type": "object"
     },
@@ -3554,6 +3689,39 @@
       ],
       "type": "string"
     },
+    "FlagFailure": {
+      "description": "A photo `library_set_flags` could not flag: its file name and why.",
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "error",
+        "name"
+      ],
+      "type": "object"
+    },
+    "FlagPhoto": {
+      "additionalProperties": false,
+      "description": "One photo of `library_set_flags`: by hash, and the file to hash first if the library does not know it yet.",
+      "properties": {
+        "hash": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "hash",
+        "path"
+      ],
+      "type": "object"
+    },
     "FlipReq": {
       "additionalProperties": false,
       "properties": {
@@ -4640,7 +4808,8 @@
         "card_free",
         "card_import_trips",
         "trip_merge",
-        "photo_check"
+        "photo_check",
+        "set_flags"
       ],
       "type": "string"
     },
@@ -4948,6 +5117,24 @@
                 "array",
                 "null"
               ]
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "set_flags"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/definitions/SetFlagsResult"
             }
           },
           "required": [
@@ -6524,6 +6711,22 @@
       ],
       "type": "object"
     },
+    "Problem": {
+      "description": "Why the selection cannot be imported. `alert`: an error to fix, not just nothing chosen.",
+      "properties": {
+        "alert": {
+          "type": "boolean"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "alert",
+        "text"
+      ],
+      "type": "object"
+    },
     "QrPngReq": {
       "additionalProperties": false,
       "properties": {
@@ -6757,6 +6960,15 @@
       ],
       "type": "object"
     },
+    "RowTag": {
+      "description": "What importing a row does.",
+      "enum": [
+        "already_imported",
+        "adds_to_existing",
+        "new_trip"
+      ],
+      "type": "string"
+    },
     "ScanReport": {
       "properties": {
         "cancelled": {
@@ -6938,6 +7150,45 @@
       "required": [
         "flag",
         "hash"
+      ],
+      "type": "object"
+    },
+    "SetFlagsReq": {
+      "additionalProperties": false,
+      "properties": {
+        "flag": {
+          "$ref": "#/definitions/Flag"
+        },
+        "photos": {
+          "items": {
+            "$ref": "#/definitions/FlagPhoto"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "flag",
+        "photos"
+      ],
+      "type": "object"
+    },
+    "SetFlagsResult": {
+      "properties": {
+        "done": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "failed": {
+          "items": {
+            "$ref": "#/definitions/FlagFailure"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "done",
+        "failed"
       ],
       "type": "object"
     },
@@ -7563,6 +7814,61 @@
       "required": [
         "from",
         "to"
+      ],
+      "type": "object"
+    },
+    "TripRow": {
+      "additionalProperties": false,
+      "description": "A planned trip as a person edits it: `include` is its checkbox.",
+      "properties": {
+        "already": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "end": {
+          "type": "string"
+        },
+        "include": {
+          "type": "boolean"
+        },
+        "joins": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "photos": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "start": {
+          "type": "string"
+        },
+        "videos": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "already",
+        "bytes",
+        "end",
+        "include",
+        "name",
+        "photos",
+        "start",
+        "videos"
       ],
       "type": "object"
     },

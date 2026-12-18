@@ -47,8 +47,8 @@ enum CardPlan<T> {
     var value: T? { if case .ready(let v) = self { v } else { nil } }
 }
 
-/// A planned trip as the person edits it (Tauri `TripRow`): `include` is its checkbox.
-struct TripRow: Identifiable, Equatable {
+/// A planned trip as the person edits it (the core's `TripRow`): `include` is its checkbox.
+struct EditableTrip: Identifiable, Equatable {
     var id: String { start }
     var name: String
     let start: String
@@ -71,6 +71,25 @@ struct TripRow: Identifiable, Equatable {
         already = t.already
     }
 
+    /// A row as the core returns it (tags, merging and the selection are the core's).
+    init(_ r: RawflowProtocol.TripRow) {
+        name = r.name
+        start = r.start
+        end = r.end
+        joins = r.joins
+        photos = r.photos
+        videos = r.videos
+        bytes = r.bytes
+        already = r.already
+        include = r.include
+    }
+
+    var wire: RawflowProtocol.TripRow {
+        RawflowProtocol.TripRow(
+            already: already, bytes: bytes, end: end, include: include, joins: joins, name: name, photos: photos,
+            start: start, videos: videos)
+    }
+
     /// "2026-12-09" for one day, "2026-12-09 to 2026-12-12" for several.
     var when: String { start == end ? start : "\(start) to \(end)" }
 }
@@ -82,6 +101,13 @@ struct Suggested: Identifiable, Equatable {
     let hash: String
     let path: String
     let reason: String
+
+    init(_ s: CullSuggested) {
+        name = s.name
+        hash = s.hash
+        path = s.path
+        reason = s.reason
+    }
 }
 
 struct BackupKey: Hashable {
@@ -142,12 +168,18 @@ final class CardModel {
 
     var src: String?
     var importPlan = CardPlan<Int>.none  // ready: files already imported
-    var rows: [TripRow] = []
+    var rows: [EditableTrip] = []
+    /// From the core, one per row, for the rows as they were last sent (`refreshRows`).
+    var tags: [RowTag] = []
+    var problem: Problem?
+    /// Why the core could not check or merge the rows.
+    var rowsError: String?
+    var selected: [TripSel] = []
     var root = ""
-    var existing: Set<String> = []
     var sent: CardImportTripsReq?
     var importRun = CardRun<TripsImportResult>.idle
     @ObservationIgnored private var reads = 0
+    @ObservationIgnored private var rowReads = 0
 
     func chooseCard() {
         if let path = pickFolder(prompt: "Choose", start: "/Volumes") { Task { await read(path) } }
@@ -167,11 +199,10 @@ final class CardModel {
         importPlan = .checking
         do {
             let p = try await client.cardTripsPlan(CardTripsPlanReq(src: from))
-            let trips = (try? await client.libraryTrips()) ?? []
+            let checked = try await client.cardTripsRows(CardTripsRowsReq(rows: p.trips.map { EditableTrip($0).wire }))
             guard at == reads else { return }  // a later read (two folders chosen in a row) wins
-            rows = p.trips.map(TripRow.init)
+            show(checked)
             root = p.defaultRoot
-            existing = Set(trips.map(\.name))
             importPlan = .ready(p.already)
         } catch {
             if at == reads { importPlan = .failed(Self.message(error)) }
@@ -207,40 +238,63 @@ final class CardModel {
         app.go(.export)
     }
 
-    /// "adds to existing trip", "already imported" or "new trip".
-    func tag(_ r: TripRow) -> String {
-        let files = r.photos + r.videos
-        if files > 0 && r.already >= files { return "already imported" }
-        let name = r.name.trimmingCharacters(in: .whitespaces)
-        return name == r.joins || existing.contains(name) ? "adds to existing trip" : "new trip"
+    private func show(_ r: CardTripsRows) {
+        rowReads += 1
+        rowsError = nil
+        rows = r.rows.map(EditableTrip.init)
+        tags = r.tags
+        problem = r.problem
+        selected = r.selected
     }
 
-    /// Row `i` and the next become one: this row's start and name, the next row's end, the counts summed.
-    func mergeNext(_ i: Int) {
-        guard i + 1 < rows.count else { return }
-        let b = rows[i + 1]
-        rows[i].end = b.end
-        rows[i].photos += b.photos
-        rows[i].videos += b.videos
-        rows[i].bytes += b.bytes
-        rows[i].already += b.already
-        rows[i].include = rows[i].include || b.include
-        rows.remove(at: i + 1)
-    }
-
-    /// Why the selection cannot be imported, or nil. `alert`: an error to fix, not just nothing chosen.
-    var problem: (text: String, alert: Bool)? {
-        let names = rows.filter(\.include).map { $0.name.trimmingCharacters(in: .whitespaces) }
-        if names.isEmpty { return ("Tick at least one trip to import.", false) }
-        if names.contains("") { return ("Every trip to import needs a name.", true) }
-        if let twice = names.enumerated().first(where: { names.firstIndex(of: $0.element) != $0.offset })?.element {
-            return ("Two trips to import are named \"\(twice)\". Give one another name, or merge them.", true)
+    /// Row `i` and the next become one (the core's `card_trips_merge`). An answer for rows that have been
+    /// edited since is dropped.
+    func mergeNext(_ i: Int) async {
+        guard let client = app.client else { return }
+        rowReads += 1
+        let at = rowReads
+        let sent = rows
+        do {
+            let merged = try await client.cardTripsMerge(CardTripsMergeReq(index: i, rows: sent.map(\.wire)))
+            guard at == rowReads, sent == rows else { return }
+            rowsError = nil
+            show(merged)
+        } catch {
+            if at == rowReads { rowsError = Self.message(error) }
         }
-        return nil
     }
 
-    var selected: [TripSel] {
-        rows.filter(\.include).map { TripSel(end: $0.end, name: $0.name.trimmingCharacters(in: .whitespaces), start: $0.start) }
+    /// Asks the core for the tags, problem and selection of the rows as they are now; called when they change.
+    func refreshRows() async {
+        guard let client = app.client, !rows.isEmpty else { return }
+        rowReads += 1
+        let at = rowReads
+        do {
+            let r = try await client.cardTripsRows(CardTripsRowsReq(rows: rows.map(\.wire)))
+            guard at == rowReads else { return }
+            rowsError = nil
+            tags = r.tags
+            problem = r.problem
+            selected = r.selected
+        } catch {
+            if at == rowReads { rowsError = Self.message(error) }
+        }
+    }
+
+    /// "Import N trips": the core checks the rows as they are now, then their selection is what is copied.
+    func importSelected() async {
+        guard let client = app.client, let src else { return }
+        do {
+            let r = try await client.cardTripsRows(CardTripsRowsReq(rows: rows.map(\.wire)))
+            rowsError = nil
+            tags = r.tags
+            problem = r.problem
+            selected = r.selected
+            guard r.problem == nil else { return }
+            await copy(CardImportTripsReq(auto: true, root: root, src: src, trips: r.selected))
+        } catch {
+            rowsError = Self.message(error)
+        }
     }
 
     // MARK: Cull
@@ -254,20 +308,9 @@ final class CardModel {
     var thumbs: [String: NSImage] = [:]
 
     var report: CullReport? { cullRun.value }
-    var list: [Suggested] { report.map(Self.suggested) ?? [] }
+    var list: [Suggested] { (report?.suggested ?? []).map(Suggested.init) }
     var ticked: [Suggested] { list.filter { !unticked.contains($0.hash) } }
     var reviewing: Bool { !list.isEmpty && confirmed == nil }
-
-    /// The photos whose tag is not `ok` or `best_of_burst`, with the sentence for people (S10 §2.7.8).
-    nonisolated static func suggested(_ r: CullReport) -> [Suggested] {
-        r.photos.compactMap { p in
-            guard case .object(let o) = p.suggestion, case .string(let tag)? = o["tag"], tag != "ok", tag != "best_of_burst"
-            else { return nil }
-            var reason = tag
-            if case .string(let s)? = o["reason"] { reason = s }
-            return Suggested(name: p.id, hash: p.blake3, path: p.path, reason: reason)
-        }
-    }
 
     func suggest() async {
         unticked = []
@@ -277,7 +320,7 @@ final class CardModel {
         let rep = await start(\.cullRun) { try await $0.cardCull(CardCullReq(shoot: nil, shoots: res)) } pick: {
             if case .cardCull(let v)? = $0 { v } else { nil }
         }
-        if let rep, !rep.cancelled, rep.failed.isEmpty, Self.suggested(rep).isEmpty { finish(.cull) }
+        if let rep, !rep.cancelled, rep.failed.isEmpty, (rep.suggested ?? []).isEmpty { finish(.cull) }
     }
 
     func toggle(_ hash: String) {
@@ -293,16 +336,12 @@ final class CardModel {
         thumbs[hash] = image
     }
 
-    /// By its hash; a photo still pending in the library (just imported) is hashed from its working copy first.
-    private func setFlag(_ s: Suggested, _ f: Flag, _ client: ServeClient) async throws {
-        do {
-            try await client.librarySetFlag(SetFlagReq(flag: f, hash: s.hash))
-        } catch ServeError.ipc(let err) where err.code == .ePhotoUnknown {
-            guard case .ensureHashed(let h)? = try await client.waitJob(
-                try await client.libraryEnsureHashed(EnsureHashedReq(path: s.path)))
-            else { throw CardFailure(text: "unexpected job result") }
-            try await client.librarySetFlag(SetFlagReq(flag: f, hash: h))
-        }
+    /// The core's `library_set_flags`: by hash, a photo still pending in the library is hashed from its path first.
+    private func setFlags(_ photos: [Suggested], _ f: Flag, _ client: ServeClient) async throws -> SetFlagsResult {
+        let job = try await client.librarySetFlags(
+            SetFlagsReq(flag: f, photos: photos.map { FlagPhoto(hash: $0.hash, path: $0.path) }))
+        guard case .setFlags(let r)? = try await client.waitJob(job) else { throw CardFailure(text: "unexpected job result") }
+        return r
     }
 
     /// P keep, X reject, U clear on one tile.
@@ -310,7 +349,12 @@ final class CardModel {
         guard let client = app.client else { return }
         if f == .pick { unticked.insert(s.hash) }  // a kept photo must not be rejected by Confirm
         do {
-            try await setFlag(s, f, client)
+            do {
+                try await client.librarySetFlag(SetFlagReq(flag: f, hash: s.hash))
+            } catch ServeError.ipc(let err) where err.code == .ePhotoUnknown {
+                // Just imported, not in the library yet: the core hashes it from its path first.
+                if let bad = try await setFlags([s], f, client).failed.first { throw CardFailure(text: bad.error) }
+            }
             note = ("\(s.name): \(f == .pick ? "kept" : f == .reject ? "rejected" : "cleared")", false)
             await app.loadItems()
         } catch {
@@ -321,14 +365,14 @@ final class CardModel {
     func confirmRejects() async {
         guard let client = app.client else { return }
         busy = true
-        let todo = ticked
-        var bad: [String] = []
-        // One at a time: a pending working copy is hashed into the library first.
-        for s in todo {
-            do { try await setFlag(s, .reject, client) } catch { bad.append("\(s.name): \(Self.message(error))") }
+        do {
+            let r = try await setFlags(ticked, .reject, client)
+            let bad = r.failed.map { "\($0.name): \($0.error)" }
+            confirmed = (r.done, bad)
+            if bad.isEmpty { finish(.cull) }
+        } catch {
+            confirmed = (0, [Self.message(error)])
         }
-        confirmed = (todo.count - bad.count, bad)
-        if bad.isEmpty { finish(.cull) }
         busy = false
         await app.loadItems()
     }

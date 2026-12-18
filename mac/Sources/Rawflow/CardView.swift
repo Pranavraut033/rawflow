@@ -10,6 +10,7 @@ import struct RawflowProtocol.CardImportTripsReq
 import struct RawflowProtocol.CullReport
 import enum RawflowProtocol.Flag
 import struct RawflowProtocol.FreeResult
+import enum RawflowProtocol.RowTag
 import struct RawflowProtocol.TripsImportResult
 import SwiftUI
 
@@ -229,6 +230,7 @@ private struct ImportPane: View {
             }
         }
         .background(RoundedRectangle(cornerRadius: 8).stroke(tokens(.line)))
+        .onChange(of: m.rows) { Task { await m.refreshRows() } }
         HStack {
             Text(verbatim: "Into: \(m.root)").lineLimit(1).truncationMode(.middle).help(m.root)
             plain("Change…") { m.changeRoot() }
@@ -236,18 +238,25 @@ private struct ImportPane: View {
         HStack(spacing: 12) {
             let n = m.rows.filter(\.include).count
             primary("Import \(CardModel.plural(n, "trip"))", tokens: tokens) {
-                if let src = m.src {
-                    Task { await m.copy(CardImportTripsReq(auto: true, root: m.root, src: src, trips: m.selected)) }
-                }
+                Task { await m.importSelected() }
             }
             .disabled(problem != nil)
             if let problem, !problem.alert { Text(verbatim: problem.text).muted(tokens) }
             plain("Choose another folder…") { m.chooseCard() }
         }
         if let problem, problem.alert { AlertLine(tokens: tokens, text: problem.text) }
+        if let text = m.rowsError { AlertLine(tokens: tokens, text: text) }
     }
 
-    private func row(_ b: Binding<TripRow>) -> some View {
+    private static func words(_ t: RowTag) -> String {
+        switch t {
+        case .alreadyImported: "already imported"
+        case .addsToExisting: "adds to existing trip"
+        case .newTrip: "new trip"
+        }
+    }
+
+    private func row(_ b: Binding<EditableTrip>) -> some View {
         let r = b.wrappedValue
         let i = m.rows.firstIndex { $0.id == r.id } ?? 0
         return HStack(spacing: 8) {
@@ -258,12 +267,12 @@ private struct ImportPane: View {
                 .textFieldStyle(.roundedBorder)
                 .accessibilityLabel(Text(verbatim: "Name of the trip of \(r.when)"))
             Text(verbatim: r.when).font(.caption).muted(tokens)
-            Text(verbatim: m.tag(r)).font(.caption).muted(tokens)
+            Text(verbatim: i < m.tags.count ? Self.words(m.tags[i]) : "").font(.caption).muted(tokens)
                 .padding(.horizontal, 8)
                 .background(Capsule().stroke(tokens(.line)))
             Text(verbatim: CardModel.plural(r.photos, "photo") + (r.videos > 0 ? ", \(CardModel.plural(r.videos, "video"))" : ""))
                 .monospacedDigit()
-            Button { m.mergeNext(i) } label: { Text("Merge with next") }
+            Button { Task { await m.mergeNext(i) } } label: { Text("Merge with next") }
                 .disabled(i == m.rows.count - 1)
                 .accessibilityLabel(Text(verbatim: "Merge with next (\(r.when))"))
         }

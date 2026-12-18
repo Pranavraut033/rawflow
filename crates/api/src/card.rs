@@ -12,7 +12,7 @@ use crate::error::IpcError;
 use crate::jobs::{spawn, spawn_trip, Emit, Event, JobId, JobKind, JobResult, LibraryChanged};
 use rawflow_core::backup::{self, Dest, Opts};
 use rawflow_core::library::{FolderId, GridOptions, ItemKey, Library, Progress, Smart};
-use rawflow_core::trips::{self, MergePlan, Trip, TripPlan, TripSel};
+use rawflow_core::trips::{self, MergePlan, Problem, RowTag, Trip, TripPlan, TripRow, TripSel};
 use rawflow_core::{cull, freecard, shoot, workflow};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -96,6 +96,37 @@ pub struct CardFreeApplyReq {
 #[serde(deny_unknown_fields)]
 pub struct CardTripsPlanReq {
     pub src: PathBuf,
+}
+
+/// Request of `card_trips_rows`: the rows as the person edited them.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CardTripsRowsReq {
+    pub rows: Vec<TripRow>,
+}
+
+/// Request of `card_trips_merge`: row `index` absorbs the next row.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CardTripsMergeReq {
+    pub rows: Vec<TripRow>,
+    pub index: u32,
+}
+
+/// Result of `card_trips_rows` and `card_trips_merge`: `tags` has one entry per row, `selected` is
+/// what "Import" sends, `problem` why it cannot be sent.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct CardTripsRows {
+    pub rows: Vec<TripRow>,
+    pub tags: Vec<RowTag>,
+    pub problem: Option<Problem>,
+    pub selected: Vec<TripSel>,
 }
 
 /// Request of `card_import_trips`: the trips to copy (S13 §3.2) and the folder new trips go in.
@@ -225,7 +256,19 @@ pub struct CullPhoto {
     pub suggestion: Value,
 }
 
-/// `cull::SuggestReport`; `failed` rows and `tuning` stay JSON.
+/// A photo the cull suggests rejecting, with the sentence for people.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct CullSuggested {
+    pub name: String,
+    pub hash: String,
+    pub path: String,
+    pub reason: String,
+}
+
+/// `cull::SuggestReport`; `failed` rows and `tuning` stay JSON. `suggested` is added here: the
+/// photos whose tag is not `ok` or `best_of_burst`.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -239,6 +282,31 @@ pub struct CullReport {
     pub tuning: Value,
     pub photos: Vec<CullPhoto>,
     pub cancelled: bool,
+    #[serde(default)]
+    pub suggested: Vec<CullSuggested>,
+}
+
+/// `mirror` plus the suggested list.
+fn cull_report(rep: &cull::SuggestReport) -> Result<CullReport, IpcError> {
+    let mut r: CullReport = mirror(rep)?;
+    r.suggested = r
+        .photos
+        .iter()
+        .filter_map(|p| {
+            let tag = p.suggestion.get("tag")?.as_str()?;
+            if tag == "ok" || tag == "best_of_burst" {
+                return None;
+            }
+            let reason = p.suggestion.get("reason").and_then(Value::as_str);
+            Some(CullSuggested {
+                name: p.id.clone(),
+                hash: p.blake3.clone(),
+                path: p.path.clone(),
+                reason: reason.unwrap_or(tag).to_string(),
+            })
+        })
+        .collect();
+    Ok(r)
 }
 
 /// `backup::PlanEntry`; `sub` is "", "rejects" or "videos".
@@ -517,7 +585,7 @@ pub fn card_cull(
         if !req.shoots.is_empty() {
             let mut rep = trips::cull_all(&req.shoots, jobs, &|p| job.progress(p), &job.cancel)?;
             cache(&mut rep);
-            return Ok((JobResult::CardCull(mirror(&rep)?), None));
+            return Ok((JobResult::CardCull(cull_report(&rep)?), None));
         }
         let (_, ix) = v1(shoot::open_shoot(req.shoot.as_deref()))?;
         let mut rep = v1(cull::suggest(
@@ -528,7 +596,7 @@ pub fn card_cull(
             &job.cancel,
         ))?;
         cache(&mut rep);
-        Ok((JobResult::CardCull(mirror(&rep)?), None))
+        Ok((JobResult::CardCull(cull_report(&rep)?), None))
     })
 }
 
@@ -667,6 +735,41 @@ pub fn card_trips_plan(
     req: CardTripsPlanReq,
 ) -> Result<TripPlan, IpcError> {
     Ok(trips::plan(&req.src)?)
+}
+
+/// Tags, problem and selection of the rows. The library's trip names are the existing ones; no
+/// library (or no list) means none exist.
+fn trip_rows(state: &AppState, rows: Vec<TripRow>) -> CardTripsRows {
+    let existing: Vec<String> = state
+        .library()
+        .ok()
+        .and_then(|lib| trips::list(&lib).ok())
+        .map(|ts| ts.into_iter().map(|t| t.name).collect())
+        .unwrap_or_default();
+    CardTripsRows {
+        tags: rows.iter().map(|r| trips::row_tag(r, &existing)).collect(),
+        problem: trips::selection_problem(&rows),
+        selected: trips::selection(&rows),
+        rows,
+    }
+}
+
+pub fn card_trips_rows(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: CardTripsRowsReq,
+) -> Result<CardTripsRows, IpcError> {
+    Ok(trip_rows(state, req.rows))
+}
+
+/// Row `index` and the next become one; out of range changes nothing.
+pub fn card_trips_merge(
+    state: &AppState,
+    _events: &dyn Emit,
+    mut req: CardTripsMergeReq,
+) -> Result<CardTripsRows, IpcError> {
+    trips::merge_next(&mut req.rows, req.index as usize);
+    Ok(trip_rows(state, req.rows))
 }
 
 /// `trips::import`, then each trip folder that now holds files is added and scanned, as `card_import`

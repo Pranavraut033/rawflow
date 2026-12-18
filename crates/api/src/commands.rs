@@ -1486,6 +1486,84 @@ pub fn library_hash_pending(
     })
 }
 
+/// One photo of `library_set_flags`: by hash, and the file to hash first if the library does not know it yet.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct FlagPhoto {
+    pub hash: Hash,
+    pub path: PathBuf,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct SetFlagsReq {
+    pub photos: Vec<FlagPhoto>,
+    pub flag: Flag,
+}
+
+/// A photo `library_set_flags` could not flag: its file name and why.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct FlagFailure {
+    pub name: String,
+    pub error: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct SetFlagsResult {
+    pub done: u32,
+    pub failed: Vec<FlagFailure>,
+}
+
+/// `set_flag` on each photo, one at a time; a photo the library does not know (a just imported
+/// working copy) is hashed from its path first, as `library_ensure_hashed` does.
+pub fn library_set_flags(
+    state: &Arc<AppState>,
+    events: &Arc<dyn Emit>,
+    req: SetFlagsReq,
+) -> Result<JobId, IpcError> {
+    let lib = state.library()?;
+    spawn(state, events, JobKind::SetFlags, None, move |_job| {
+        let (mut done, mut failed, mut hashes) = (0, vec![], vec![]);
+        for p in &req.photos {
+            let set = match lib.set_flag(&p.hash, req.flag) {
+                Err(EditError::PhotoUnknown { .. }) => lib
+                    .ensure_hashed(&p.path)
+                    .and_then(|h| lib.set_flag(&h, req.flag).map(|()| h)),
+                other => other.map(|()| p.hash.clone()),
+            };
+            match set {
+                Ok(h) => {
+                    done += 1;
+                    hashes.push(h);
+                }
+                Err(e) => failed.push(FlagFailure {
+                    name: p
+                        .path
+                        .file_name()
+                        .map_or_else(|| p.hash.clone(), |n| n.to_string_lossy().into_owned()),
+                    error: IpcError::from(e).message,
+                }),
+            }
+        }
+        let ch = LibraryChanged {
+            hashes,
+            folders: false,
+        };
+        Ok((
+            JobResult::SetFlags(SetFlagsResult { done, failed }),
+            Some(ch),
+        ))
+    })
+}
+
 pub fn library_ensure_hashed(
     state: &Arc<AppState>,
     events: &Arc<dyn Emit>,

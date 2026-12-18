@@ -412,6 +412,7 @@ const culled = (over: Partial<CullReport> = {}): CullReport => ({
   tuning: null,
   photos: [tag("DSC1", "h1", "blurry", "blurry"), tag("DSC2", "h2", "softer", "softer by 21%"), tag("DSC3", "h3", "eyes_closed", "eyes closed"), tag("DSC4", "h4", "ok")],
   cancelled: false,
+  suggested: [],
   ...over,
 });
 

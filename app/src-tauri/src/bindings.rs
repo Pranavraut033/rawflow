@@ -19,7 +19,9 @@ use rawflow_core::preset::InstallOutcome;
 use rawflow_core::presets::{PresetEntry, PresetShelves};
 use rawflow_core::preview::{Backend, CropFrame, Histogram, SessionId};
 use rawflow_core::share::Credit;
-use rawflow_core::trips::{MergePlan, MergeReport, PlannedTrip, Trip, TripPlan, TripSel};
+use rawflow_core::trips::{
+    MergePlan, MergeReport, PlannedTrip, Problem, RowTag, Trip, TripPlan, TripRow, TripSel,
+};
 use rawflow_core::workflow::AutoDoc;
 use std::fmt::Write as _;
 use std::path::Path;
@@ -69,6 +71,7 @@ fn export_types(dir: &Path) -> Result<(), String> {
     export::<CommitReq>(dir)?;
     export::<SetRatingReq>(dir)?;
     export::<SetFlagReq>(dir)?;
+    export::<SetFlagsReq>(dir)?;
     export::<ExportPlanReq>(dir)?;
     export::<ExportRunReq>(dir)?;
     export::<PreviewOpenReq>(dir)?;
@@ -108,6 +111,12 @@ fn export_types(dir: &Path) -> Result<(), String> {
     export::<BackupPlan>(dir)?;
     export::<CardFreePlan>(dir)?;
     export::<CardTripsPlanReq>(dir)?;
+    export::<CardTripsRowsReq>(dir)?;
+    export::<CardTripsMergeReq>(dir)?;
+    export::<CardTripsRows>(dir)?;
+    export::<TripRow>(dir)?;
+    export::<RowTag>(dir)?;
+    export::<Problem>(dir)?;
     export::<CardImportTripsReq>(dir)?;
     export::<TripRenameReq>(dir)?;
     export::<TripMergeReq>(dir)?;

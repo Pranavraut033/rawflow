@@ -820,7 +820,8 @@ fn s09_a1_card_mirrors_keep_every_key_of_the_core_reports() {
         }],
         cancelled: true,
     });
-    keeps::<CullReport>(&cull::SuggestReport {
+    // `suggested` is filled by the api, not the core report: it is `[]` after the round trip.
+    let mut cull_json = serde_json::to_value(cull::SuggestReport {
         measured: 2,
         failed: vec![serde_json::json!({"id": "a", "error": "e"})],
         tags: [("ok".to_string(), 3u64)].into(),
@@ -834,7 +835,10 @@ fn s09_a1_card_mirrors_keep_every_key_of_the_core_reports() {
             suggestion: cull::Suggestion::default(),
         }],
         cancelled: true,
-    });
+    })
+    .unwrap();
+    cull_json["suggested"] = serde_json::json!([]);
+    keeps::<CullReport>(&cull_json);
 }
 
 // ---------- S13 trips ----------

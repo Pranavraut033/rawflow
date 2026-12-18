@@ -22,9 +22,8 @@ Small leftovers and known issues. Owner tasks (manual checks, real-window review
 
 ## Code
 
-- Card trip rows (already imported / adds to trip, merge next, name clashes, cull suggestions) are worked out in
-  Swift, ported from the TS. Move them to core: the plan returns the tag, a merge-rows command, cull returns its
-  suggested list. Also Library's "Suggested rejects" list and the card-run banner.
+- Library's "Suggested rejects" list and the card-run banner (trip rows, cull list and batch reject moved to core 2026-12-18;
+  the Tauri app still computes them in TS: switch it to `card_trips_rows`/`card_trips_merge`/`library_set_flags`).
 - Crop: `canSwap` and the lock ratio are guessed in Swift; have the core return them with the crop frame.
 - Tauri's flip (`app/src/views/edit/session.ts`) sets the flag but doesn't mirror the crop. Call the core's `edit_flip`, as
   the Mac app does.

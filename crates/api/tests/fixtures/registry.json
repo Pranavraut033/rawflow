@@ -84,6 +84,10 @@
     "kind": "quick"
   },
   {
+    "name": "library_set_flags",
+    "kind": "job"
+  },
+  {
     "name": "library_export_counts",
     "kind": "quick"
   },
@@ -345,6 +349,14 @@
   },
   {
     "name": "card_trips_plan",
+    "kind": "quick"
+  },
+  {
+    "name": "card_trips_rows",
+    "kind": "quick"
+  },
+  {
+    "name": "card_trips_merge",
     "kind": "quick"
   },
   {

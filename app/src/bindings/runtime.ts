@@ -94,6 +94,7 @@ export const JOB_KINDS = [
   "card_import_trips",
   "trip_merge",
   "photo_check",
+  "set_flags",
 ] as const;
 
 export const COMMAND_NAMES = [
@@ -118,6 +119,7 @@ export const COMMAND_NAMES = [
   "library_details",
   "library_set_rating",
   "library_set_flag",
+  "library_set_flags",
   "library_export_counts",
   "library_export_state",
   "export_plan",
@@ -184,6 +186,8 @@ export const COMMAND_NAMES = [
   "card_free_plan",
   "card_free_apply",
   "card_trips_plan",
+  "card_trips_rows",
+  "card_trips_merge",
   "card_import_trips",
   "library_trips",
   "library_trip_rename",
