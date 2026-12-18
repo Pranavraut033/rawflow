@@ -22,13 +22,13 @@ Small leftovers and known issues. Owner tasks (manual checks, real-window review
 
 ## Code
 
-- Library's "Suggested rejects" list and the card-run banner (trip rows, cull list and batch reject moved to core 2026-12-18;
+- Library's "Suggested rejects" list (trip rows, cull list and batch reject moved to core 2026-12-18;
   the Tauri app still computes them in TS: switch it to `card_trips_rows`/`card_trips_merge`/`library_set_flags`).
 - Crop: `canSwap` and the lock ratio are guessed in Swift; have the core return them with the crop frame.
 - Tauri's flip (`app/src/views/edit/session.ts`) sets the flag but doesn't mirror the crop. Call the core's `edit_flip`, as
   the Mac app does.
 - Close-ups share the main preview lane (gated). A separate view lane in serve would stop a superseded render.
-- No unit tests for the Card, Export and Settings models or the crop lock in `mac/`.
+- No unit tests for the crop lock in `mac/`.
 - The core frees the card without asking. The CLI and the Tauri app each ask first, so every new front end
   (`rawflow serve` clients, the Mac app) must add its own confirmation.
 
