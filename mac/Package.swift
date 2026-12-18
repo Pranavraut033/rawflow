@@ -14,7 +14,7 @@ let package = Package(
         .target(name: "RawflowAtomic"),
         .target(name: "RawflowKit", dependencies: ["RawflowProtocol", "RawflowAtomic"]),
         .executableTarget(name: "Rawflow", dependencies: ["RawflowKit", "RawflowProtocol"]),
-        .testTarget(name: "RawflowKitTests", dependencies: ["RawflowKit", "RawflowProtocol"]),
+        .testTarget(name: "RawflowKitTests", dependencies: ["Rawflow", "RawflowKit", "RawflowProtocol"]),
     ],
     swiftLanguageModes: [.v6]
 )

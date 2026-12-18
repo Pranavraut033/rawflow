@@ -78,6 +78,9 @@ final class AppModel {
     var perf: PerfLog? = CommandLine.arguments.contains("--perf") ? PerfLog() : nil
     private(set) var client: ServeClient?
 
+    /// Tests: use a client that is already running, without starting serve.
+    func attach(_ client: ServeClient) { self.client = client }
+
     @ObservationIgnored private(set) lazy var edit = EditModel(app: self)
     @ObservationIgnored private(set) lazy var card = CardModel(app: self)
     /// The Presets view's state (`presets` above is the Edit panel's list).
