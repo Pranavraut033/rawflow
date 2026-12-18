@@ -20,9 +20,26 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
-/// `rclone` on PATH, or `RAWFLOW_RCLONE` (a bundled copy later; a wrapper in tests).
+/// `RAWFLOW_RCLONE` (a bundled copy later; a wrapper in tests), else `rclone` on PATH, else Homebrew's: an app
+/// opened from Finder gets a PATH without /opt/homebrew/bin.
 pub fn rclone() -> String {
-    std::env::var("RAWFLOW_RCLONE").unwrap_or_else(|_| "rclone".into())
+    std::env::var("RAWFLOW_RCLONE").unwrap_or_else(|_| {
+        find_rclone(
+            std::env::var_os("PATH"),
+            &["/opt/homebrew/bin/rclone", "/usr/local/bin/rclone"],
+        )
+        .unwrap_or_else(|| "rclone".into())
+    })
+}
+
+/// The first `rclone` file in `path`'s folders, then in `fallbacks`.
+fn find_rclone(path: Option<std::ffi::OsString>, fallbacks: &[&str]) -> Option<String> {
+    path.iter()
+        .flat_map(std::env::split_paths)
+        .map(|d| d.join("rclone"))
+        .chain(fallbacks.iter().map(PathBuf::from))
+        .find(|p| p.is_file())
+        .map(|p| p.to_string_lossy().into_owned())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
@@ -639,6 +656,22 @@ pub fn backup_local_with(
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rclone_is_found_on_path_then_in_fallbacks() {
+        let dir = std::env::temp_dir().join(format!("rawflow-rclone-{}", std::process::id()));
+        let (a, b) = (dir.join("a"), dir.join("b"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        std::fs::write(b.join("rclone"), "").unwrap();
+        let fb = b.join("rclone").to_string_lossy().into_owned();
+        let path = std::env::join_paths([&a, &b]).ok();
+        assert_eq!(find_rclone(path, &[]), Some(fb.clone()));
+        let only_a = std::env::join_paths([&a]).ok();
+        assert_eq!(find_rclone(only_a.clone(), &[&fb]), Some(fb));
+        assert_eq!(find_rclone(only_a, &["/nonexistent/rclone"]), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     fn rejects(files: &[CardFile]) -> Vec<(String, bool)> {
         files
