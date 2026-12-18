@@ -1559,6 +1559,43 @@ final class EditModel {
         }
     }
 
+    /// Auto light (the Light section's Auto row): sets the Light sliders in one commit with origin auto.
+    func autoLight() {
+        autoEdit(said: "Auto light applied") { try await $0.editAutoLight(HashReq(hash: $1)) }
+    }
+
+    /// Auto noise (the Detail section header's Auto button): sets the noise reduction sliders with origin auto.
+    func autoNoise() {
+        autoEdit(said: "Auto noise applied") { try await $0.editAutoNoise(HashReq(hash: $1)) }
+    }
+
+    private func autoEdit(
+        said: String,
+        step: @escaping (ServeClient, String) async throws -> EditDoc
+    ) {
+        guard let client, let hash, disabled == nil else { return }
+        Task {
+            await flush()
+            do {
+                let next = try JSON(encoding: try await step(client, hash))
+                guard hash == self.hash else { return }
+                doc = next
+                syncCurve()
+                docStamp += 1
+                docVersion += 1
+                epoch.bump()
+                uncommitted = false
+                refreshFine()
+                announce(said)
+                invalidate()
+                await loadHistory()
+                succeeded()
+            } catch {
+                failed(error)
+            }
+        }
+    }
+
     private func loadHistory() async {
         guard let client, let hash else { return }
         do {

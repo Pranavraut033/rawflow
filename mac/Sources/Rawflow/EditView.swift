@@ -766,6 +766,13 @@ struct SectionView: View {
             HStack {
                 Disclosure(title: section.label, open: $expanded, tokens: tokens).font(.headline)
                 if expanded {
+                    if section.id == "detail" {
+                        Button("Auto") { model.autoNoise() }
+                            .buttonStyle(.borderless).font(.caption).foregroundStyle(tokens(.muted))
+                            .disabled(model.disabled != nil)
+                            .help("Auto noise reduction")
+                            .accessibilityLabel("Auto noise reduction")
+                    }
                     Button("Reset") { model.resetSection(section.id) }
                         .buttonStyle(.borderless).font(.caption).foregroundStyle(tokens(.muted))
                         .disabled(model.disabled != nil)

@@ -123,6 +123,24 @@
         "$ref": "#/definitions/CardTripsRows"
       }
     },
+    "edit_auto_light": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/HashReq"
+      },
+      "res": {
+        "$ref": "#/definitions/EditDoc"
+      }
+    },
+    "edit_auto_noise": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/HashReq"
+      },
+      "res": {
+        "$ref": "#/definitions/EditDoc"
+      }
+    },
     "edit_before_doc": {
       "kind": "quick",
       "req": {

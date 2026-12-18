@@ -198,6 +198,8 @@ export const COMMAND_NAMES = [
   "photo_notes",
   "photo_check",
   "library_notes_summary",
+  "edit_auto_light",
+  "edit_auto_noise",
 ] as const;
 
 export const EVENT_NAMES = [

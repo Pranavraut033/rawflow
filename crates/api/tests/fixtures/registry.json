@@ -398,5 +398,13 @@
   {
     "name": "library_notes_summary",
     "kind": "quick"
+  },
+  {
+    "name": "edit_auto_light",
+    "kind": "quick"
+  },
+  {
+    "name": "edit_auto_noise",
+    "kind": "quick"
   }
 ]

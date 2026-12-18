@@ -70,13 +70,13 @@ struct RotateRow: View {
     }
 }
 
-/// The Light section's Auto button. Why it chose the look is said once, on the Look tab's Auto card.
+/// The Light section's Auto button: sets the Light sliders from the rendered histogram (`edit_auto_light`).
 struct AutoRow: View {
     @Bindable var model: EditModel
     let control: PanelControl
 
     var body: some View {
-        Button { model.auto() } label: { Text(verbatim: control.label) }
+        Button { model.autoLight() } label: { Text(verbatim: control.label) }
             .controlSize(.small)
             .disabled(model.disabled != nil)
     }

@@ -629,6 +629,16 @@ export function libraryNotesSummary(req: LibraryNotesSummaryReq): Promise<{ [key
   return invoke<{ [key in string]: Severity }>("library_notes_summary", { req });
 }
 
+/** `edit_auto_light` (quick) */
+export function editAutoLight(req: HashReq): Promise<EditDoc> {
+  return invoke<EditDoc>("edit_auto_light", { req });
+}
+
+/** `edit_auto_noise` (quick) */
+export function editAutoNoise(req: HashReq): Promise<EditDoc> {
+  return invoke<EditDoc>("edit_auto_noise", { req });
+}
+
 /** All commands as one object, so tests can swap it (`src/ipc/mock.ts`). */
 export interface Commands {
   libraryAddFolder(req: AddFolderReq): Promise<number>;
@@ -731,6 +741,8 @@ export interface Commands {
   photoNotes(req: PhotoNotesReq): Promise<PhotoNotes>;
   photoCheck(req: PhotoCheckReq): Promise<JobId>;
   libraryNotesSummary(req: LibraryNotesSummaryReq): Promise<{ [key in string]: Severity }>;
+  editAutoLight(req: HashReq): Promise<EditDoc>;
+  editAutoNoise(req: HashReq): Promise<EditDoc>;
 }
 
 export const commands: Commands = {
@@ -834,6 +846,8 @@ export const commands: Commands = {
   photoNotes,
   photoCheck,
   libraryNotesSummary,
+  editAutoLight,
+  editAutoNoise,
 };
 
 /** Event payloads by event name (S09 §3.5). */

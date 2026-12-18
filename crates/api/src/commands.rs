@@ -1141,6 +1141,34 @@ pub fn workflow_auto(
     Ok(workflow::auto_one(&*state.library()?, &req.hash)?)
 }
 
+/// Auto light on one photo: computes the five Light ops from its rendered histogram and commits
+/// with origin `auto`, returning the committed document.
+pub fn edit_auto_light(
+    state: &AppState,
+    events: &dyn Emit,
+    req: HashReq,
+) -> Result<EditDoc, IpcError> {
+    let (doc, wrote) = auto::apply_light(&*state.library()?, &state.engine, &req.hash)?;
+    if wrote {
+        changed(events, vec![req.hash], false);
+    }
+    Ok(doc)
+}
+
+/// Auto noise reduction on one photo: computes `detail.nr` ops from `render::nr_sigma` and commits
+/// with origin `auto`, returning the committed document.
+pub fn edit_auto_noise(
+    state: &AppState,
+    events: &dyn Emit,
+    req: HashReq,
+) -> Result<EditDoc, IpcError> {
+    let (doc, wrote) = auto::apply_noise(&*state.library()?, &state.engine, &req.hash)?;
+    if wrote {
+        changed(events, vec![req.hash], false);
+    }
+    Ok(doc)
+}
+
 pub fn auto_reason_parts(
     _state: &AppState,
     _events: &dyn Emit,

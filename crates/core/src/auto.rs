@@ -3,9 +3,10 @@
 //! (SPEC §3 "Dynamic apply" levels 1–2; P3). Rules are data in `presets/rules.json`.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use crate::edit::{EditDoc, EditError, Loaded};
+use crate::edit::{EditDoc, EditError, FineTune, Loaded, Op};
 use crate::library::{Library, Origin, PhotoState, StateDoc};
 use crate::look::{AutoWb, NormalizeEdit};
+use crate::preview::{Engine, Histogram, PreviewError, SessionId};
 use crate::render::{Look, RenderError};
 use crate::workflow::AutoError;
 use rawler::decoders::RawDecodeParams;
@@ -639,6 +640,366 @@ pub fn decide(
     }
 }
 
+// ---------- auto light ----------
+
+/// Suggested values for the Light panel sliders from a rendered luminance histogram.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Light {
+    pub exposure_ev: f64,
+    pub highlights: f64,
+    pub shadows: f64,
+    pub whites: f64,
+    pub blacks: f64,
+}
+
+fn snap_step(v: f64, step: f64, (lo, hi): (f64, f64)) -> f64 {
+    if !v.is_finite() || step <= 0.0 {
+        return 0.0;
+    }
+    let clamped = v.max(lo).min(hi);
+    let snapped = ((clamped / step).round() * step * 10_000.0).round() / 10_000.0;
+    let out = snapped.max(lo).min(hi);
+    if out == 0.0 {
+        0.0
+    } else {
+        out
+    }
+}
+
+fn luma_percentile(bins: &[u32], n: f64, q: f64) -> f64 {
+    if bins.is_empty() || n <= 0.0 {
+        return 0.0;
+    }
+    let denom = bins.len().saturating_sub(1).max(1) as f64;
+    let target = q.clamp(0.0, 1.0) * n;
+    let mut cum = 0.0;
+    for (i, &count) in bins.iter().enumerate() {
+        let c = f64::from(count);
+        if cum + c >= target {
+            let frac = if c > 0.0 {
+                ((target - cum) / c).clamp(0.0, 1.0)
+            } else {
+                0.5
+            };
+            return (i as f64 - 0.5 + frac).max(0.0).min(denom) / denom;
+        }
+        cum += c;
+    }
+    1.0
+}
+
+fn srgb_to_linear(y: f64) -> f64 {
+    let y = y.clamp(0.0, 1.0);
+    if y <= 0.04045 {
+        y / 12.92
+    } else {
+        ((y + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn linear_to_srgb(c: f64) -> f64 {
+    let c = c.clamp(0.0, 1.0);
+    if c <= 0.003_130_8 {
+        12.92 * c
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+fn after_ev(y: f64, ev: f64) -> f64 {
+    linear_to_srgb(srgb_to_linear(y) * ev.exp2())
+}
+
+/// Percentile-based Light adjustments from a photo's rendered luminance histogram: aims median
+/// ~0.45 in display space, recovers highlights when p99.5 clips, lifts shadows when p5 is crushed,
+/// and sets whites/blacks to stretch p0.5/p99.5 gently toward the ends, clamped to control ranges.
+pub fn light(hist: &Histogram) -> Light {
+    let total: u64 = hist.luma.iter().map(|&c| u64::from(c)).sum();
+    if total == 0 {
+        return Light::default();
+    }
+    let n = total as f64;
+    let p005 = luma_percentile(&hist.luma, n, 0.005);
+    let p05 = luma_percentile(&hist.luma, n, 0.05);
+    let p50 = luma_percentile(&hist.luma, n, 0.50);
+    let p995 = luma_percentile(&hist.luma, n, 0.995);
+
+    let bin = |i: usize| f64::from(hist.luma.get(i).copied().unwrap_or(0));
+    let last = hist.luma.len().saturating_sub(1);
+    let clip_hi = if last >= 1 {
+        (bin(last - 1) + bin(last)) / n
+    } else {
+        0.0
+    };
+    let clip_lo = if hist.luma.len() >= 2 {
+        (bin(0) + bin(1)) / n
+    } else {
+        0.0
+    };
+
+    let target_l = srgb_to_linear(0.45);
+    let cur_l = srgb_to_linear(p50).clamp(0.008, 0.92);
+    let raw_ev = (0.65 * (target_l / cur_l).log2()).clamp(-2.0, 2.0);
+    let exposure_ev = snap_step(raw_ev, 0.05, crate::edit::range("basic.exposure_ev"));
+
+    let p005_e = after_ev(p005, exposure_ev);
+    let p05_e = after_ev(p05, exposure_ev);
+    let p995_e = after_ev(p995, exposure_ev);
+
+    let hi = p995.max(p995_e);
+    let raw_hi = if hi > 0.97 || clip_hi > 0.005 {
+        let over = ((hi - 0.97) / 0.03).clamp(0.0, 1.0);
+        let pile = ((clip_hi - 0.005) / 0.05).clamp(0.0, 1.0);
+        -(25.0 * over + 30.0 * pile).clamp(0.0, 55.0)
+    } else {
+        0.0
+    };
+    let highlights = snap_step(raw_hi, 1.0, crate::edit::range("basic.highlights"));
+
+    let raw_sh = if p05_e < 0.12 || clip_lo > 0.05 {
+        let under = ((0.12 - p05_e) / 0.12).clamp(0.0, 1.0);
+        let pile = ((clip_lo - 0.05) / 0.15).clamp(0.0, 1.0);
+        (38.0 * under + 17.0 * pile).clamp(0.0, 55.0)
+    } else {
+        0.0
+    };
+    let shadows = snap_step(raw_sh, 1.0, crate::edit::range("basic.shadows"));
+
+    let raw_wh = if p995 < 0.98 && p995_e < 0.95 {
+        ((0.96 - p995_e) * 80.0).clamp(0.0, 35.0)
+    } else if hi > 0.99 && clip_hi > 0.01 {
+        -((clip_hi - 0.005) * 300.0).clamp(0.0, 20.0)
+    } else {
+        0.0
+    };
+    let whites = snap_step(raw_wh, 1.0, crate::edit::range("basic.whites"));
+
+    let raw_bl = if p005_e > 0.04 {
+        -((p005_e - 0.03) * 120.0).clamp(0.0, 35.0)
+    } else if p005_e < 0.01 && clip_lo > 0.01 {
+        ((clip_lo - 0.005) * 250.0).clamp(0.0, 20.0)
+    } else {
+        0.0
+    };
+    let blacks = snap_step(raw_bl, 1.0, crate::edit::range("basic.blacks"));
+
+    Light {
+        exposure_ev,
+        highlights,
+        shadows,
+        whites,
+        blacks,
+    }
+}
+
+fn without_light_ops(doc: &EditDoc) -> EditDoc {
+    let mut base = doc.clone();
+    for op in &mut base.ops {
+        if let Op::Basic(b) = op {
+            b.exposure_ev = None;
+            b.highlights = None;
+            b.shadows = None;
+            b.whites = None;
+            b.blacks = None;
+        }
+    }
+    base.canonical()
+}
+
+fn own_delta(ft: &FineTune, path: &str, delta: f64, step: f64) -> f64 {
+    let (lo, hi) = crate::edit::range(path);
+    let (offset, own_lo, own_hi) = match ft.fields.iter().find(|f| f.path == path) {
+        Some(f) => (f.offset, f.own_lo, f.own_hi),
+        None => {
+            let (olo, ohi) = crate::edit::own_range(path);
+            (0.0, olo, ohi)
+        }
+    };
+    let shown = (offset + delta).max(lo).min(hi);
+    snap_step(shown - offset, step, (own_lo, own_hi))
+}
+
+fn with_light(base: &EditDoc, l: Light) -> Result<EditDoc, EditError> {
+    let ft = crate::edit::fine_tune(base)?;
+    let mut out = base.clone();
+    let mut b = out
+        .ops
+        .iter()
+        .find_map(|o| match o {
+            Op::Basic(x) => Some(x.clone()),
+            _ => None,
+        })
+        .unwrap_or_default();
+    b.exposure_ev = Some(own_delta(&ft, "basic.exposure_ev", l.exposure_ev, 0.05));
+    b.highlights = Some(own_delta(&ft, "basic.highlights", l.highlights, 1.0));
+    b.shadows = Some(own_delta(&ft, "basic.shadows", l.shadows, 1.0));
+    b.whites = Some(own_delta(&ft, "basic.whites", l.whites, 1.0));
+    b.blacks = Some(own_delta(&ft, "basic.blacks", l.blacks, 1.0));
+    out.ops.retain(|o| !matches!(o, Op::Basic(_)));
+    out.ops.push(Op::Basic(b));
+    let out = out.canonical();
+    out.validate()?;
+    Ok(out)
+}
+
+/// `doc` with only the five auto-light controls updated from `session`'s rendered histogram.
+pub fn light_doc(
+    engine: &Engine,
+    session: SessionId,
+    doc: &EditDoc,
+) -> Result<EditDoc, PreviewError> {
+    let base = without_light_ops(doc);
+    let hist = engine.histogram_doc(session, &base)?;
+    Ok(with_light(&base, light(&hist))?)
+}
+
+/// Compute auto-light for `hash` and commit it to `lib` (`origin = auto`), returning `(doc, wrote)`.
+pub fn apply_light(
+    lib: &Library,
+    engine: &Engine,
+    hash: &str,
+) -> Result<(EditDoc, bool), PreviewError> {
+    let st = lib.state(hash)?;
+    let cur = match st.document {
+        StateDoc::Current(c) => c,
+        StateDoc::Newer { v, .. } => return Err(EditError::DocNewer { v }.into()),
+        StateDoc::Unreadable { .. } => return Err(EditError::DocParse.into()),
+    };
+    let file = st
+        .paths
+        .iter()
+        .find(|p| p.exists())
+        .ok_or_else(|| RenderError::Io("the original is not on disk".to_string()))?;
+    let base = without_light_ops(&cur);
+    let hist = engine.histogram_path(file, &base)?;
+    let next = with_light(&base, light(&hist))?;
+    let wrote = lib.commit(hash, &next, Origin::Auto, None)?;
+    Ok((next, wrote))
+}
+
+// ---------- auto noise ----------
+
+/// Suggested values for the `detail.nr` sliders from `render::nr_sigma`'s `[Y, C1, C2]` planes.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Noise {
+    pub luma: f64,
+    pub color: f64,
+    pub detail: f64,
+}
+
+/// Noise-reduction adjustments from measured per-plane `[Y, C1, C2]` sigma (`render::nr_sigma`):
+/// ISO-100-like sigma maps to ~0 and high sigma maps to strong NR while keeping `detail` ~50.
+pub fn noise(sigma: [f32; 3]) -> Noise {
+    let clean = |x: f32| {
+        let v = f64::from(x);
+        if v.is_finite() && v > 0.0 {
+            v
+        } else {
+            0.0
+        }
+    };
+    let [sy, sc1, sc2] = sigma.map(clean);
+    let sc = sc1.hypot(sc2) / std::f64::consts::SQRT_2;
+    let ramp = |s: f64, lo: f64, hi: f64, max: f64| -> f64 {
+        if s <= lo {
+            0.0
+        } else {
+            let t = ((s - lo) / (hi - lo)).clamp(0.0, 1.0);
+            t.powf(0.8) * max
+        }
+    };
+    let luma = snap_step(
+        ramp(sy, 0.003, 0.035, 85.0),
+        1.0,
+        crate::edit::range("detail.nr.luma"),
+    );
+    let color = snap_step(
+        ramp(sc, 0.0025, 0.030, 90.0),
+        1.0,
+        crate::edit::range("detail.nr.color"),
+    );
+    let detail = snap_step(50.0, 1.0, crate::edit::range("detail.nr.detail"));
+    Noise {
+        luma,
+        color,
+        detail,
+    }
+}
+
+fn without_nr_ops(doc: &EditDoc) -> EditDoc {
+    let mut base = doc.clone();
+    for op in &mut base.ops {
+        if let Op::Detail(d) = op {
+            d.nr = None;
+        }
+    }
+    base.canonical()
+}
+
+fn own_target(ft: &FineTune, path: &str, shown: f64, step: f64) -> f64 {
+    let (lo, hi) = crate::edit::range(path);
+    let pos = shown.max(lo).min(hi);
+    let (offset, own_lo, own_hi) = match ft.fields.iter().find(|f| f.path == path) {
+        Some(f) => (f.offset, f.own_lo, f.own_hi),
+        None => {
+            let (olo, ohi) = crate::edit::own_range(path);
+            (0.0, olo, ohi)
+        }
+    };
+    snap_step(pos - offset, step, (own_lo, own_hi))
+}
+
+fn with_noise(base: &EditDoc, n: Noise) -> Result<EditDoc, EditError> {
+    let ft = crate::edit::fine_tune(base)?;
+    let mut out = base.clone();
+    let mut d = out
+        .ops
+        .iter()
+        .find_map(|o| match o {
+            Op::Detail(x) => Some(x.clone()),
+            _ => None,
+        })
+        .unwrap_or_default();
+    d.nr = Some(crate::edit::Nr {
+        luma: Some(own_target(&ft, "detail.nr.luma", n.luma, 1.0)),
+        color: Some(own_target(&ft, "detail.nr.color", n.color, 1.0)),
+        detail: Some(own_target(&ft, "detail.nr.detail", n.detail, 1.0)),
+    });
+    out.ops.retain(|o| !matches!(o, Op::Detail(_)));
+    out.ops.push(Op::Detail(d));
+    let out = out.canonical();
+    out.validate()?;
+    Ok(out)
+}
+
+/// `doc` with only `detail.nr.{luma,color,detail}` updated from `sigma`.
+pub fn noise_doc(sigma: [f32; 3], doc: &EditDoc) -> Result<EditDoc, EditError> {
+    with_noise(&without_nr_ops(doc), noise(sigma))
+}
+
+/// Compute auto-noise for `hash` and commit it to `lib` (`origin = auto`), returning `(doc, wrote)`.
+pub fn apply_noise(
+    lib: &Library,
+    engine: &Engine,
+    hash: &str,
+) -> Result<(EditDoc, bool), PreviewError> {
+    let st = lib.state(hash)?;
+    let cur = match st.document {
+        StateDoc::Current(c) => c,
+        StateDoc::Newer { v, .. } => return Err(EditError::DocNewer { v }.into()),
+        StateDoc::Unreadable { .. } => return Err(EditError::DocParse.into()),
+    };
+    let file = st
+        .paths
+        .iter()
+        .find(|p| p.exists())
+        .ok_or_else(|| RenderError::Io("the original is not on disk".to_string()))?;
+    let sigma = engine.nr_sigma_path(file, &cur)?;
+    let next = noise_doc(sigma, &cur)?;
+    let wrote = lib.commit(hash, &next, Origin::Auto, None)?;
+    Ok((next, wrote))
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod tests {
@@ -768,5 +1129,160 @@ mod tests {
             assert_eq!(per_photo(f), (reason.to_string(), key.to_string()));
             assert_eq!(once(f), per_photo(f));
         }
+    }
+
+    fn synthetic_linear(val: f32, raw: bool) -> crate::render::Linear {
+        let (w, h) = (32, 32);
+        let px = (0..w * h)
+            .map(|i| {
+                let d = ((i % w) as f32 / w as f32 - 0.5) * 0.02;
+                let v = (val + d).clamp(0.0, 1.0);
+                [v, v, v]
+            })
+            .collect();
+        crate::render::Linear {
+            px,
+            w,
+            h,
+            orientation: 1,
+            raw,
+            knots: None,
+            has_matrix: false,
+        }
+    }
+
+    #[test]
+    fn auto_light_lifts_dark_and_lowers_bright_synthetic_images() {
+        let _env = crate::presets::PRESETS_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let engine = Engine::new(false);
+        let mut base = crate::edit::implicit();
+        base.set("basic.contrast", "12").unwrap();
+        base.set("basic.temp", "8").unwrap();
+
+        for raw in [false, true] {
+            let dark_sid = engine.open_linear(synthetic_linear(0.015, raw)).unwrap();
+            let dark_hist = engine
+                .histogram_doc(dark_sid, &without_light_ops(&base))
+                .unwrap();
+            let dark_l = light(&dark_hist);
+            assert!(
+                dark_l.exposure_ev > 0.0,
+                "raw={raw}: expected exposure > 0 for dark image, got {dark_l:?}"
+            );
+            let dark_doc = light_doc(&engine, dark_sid, &base).unwrap();
+            let dark_ev = dark_doc
+                .get_value("basic.exposure_ev")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            assert!(dark_ev > 0.0, "raw={raw}: doc exposure_ev={dark_ev}");
+            // Unrelated ops stay untouched, and running a second time is idempotent.
+            assert_eq!(
+                dark_doc
+                    .get_value("basic.contrast")
+                    .and_then(|v| v.as_f64()),
+                Some(12.0)
+            );
+            assert_eq!(
+                dark_doc.get_value("basic.temp").and_then(|v| v.as_f64()),
+                Some(8.0)
+            );
+            assert_eq!(light_doc(&engine, dark_sid, &dark_doc).unwrap(), dark_doc);
+            engine.close(dark_sid);
+
+            let bright_sid = engine.open_linear(synthetic_linear(0.85, raw)).unwrap();
+            let bright_hist = engine
+                .histogram_doc(bright_sid, &without_light_ops(&base))
+                .unwrap();
+            let bright_l = light(&bright_hist);
+            assert!(
+                bright_l.exposure_ev < 0.0,
+                "raw={raw}: expected exposure < 0 for bright image, got {bright_l:?}"
+            );
+            let bright_doc = light_doc(&engine, bright_sid, &base).unwrap();
+            let bright_ev = bright_doc
+                .get_value("basic.exposure_ev")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            assert!(bright_ev < 0.0, "raw={raw}: doc exposure_ev={bright_ev}");
+            engine.close(bright_sid);
+        }
+
+        // Clipped highlights and crushed shadows on a balanced median recover both ends gently.
+        let mut luma = vec![0u32; 256];
+        luma[0] = 60;
+        luma[115] = 880;
+        luma[255] = 60;
+        let ends = light(&Histogram {
+            r: vec![0; 256],
+            g: vec![0; 256],
+            b: vec![0; 256],
+            luma,
+        });
+        assert!(ends.highlights < 0.0, "{ends:?}");
+        assert!(ends.shadows > 0.0, "{ends:?}");
+    }
+
+    #[test]
+    fn auto_noise_increases_luma_nr_with_measured_sigma() {
+        let _env = crate::presets::PRESETS_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let (w, h) = (64usize, 64usize);
+        let noisy_px = |amp: f32| -> Vec<[f32; 3]> {
+            let mut seed = 42u32;
+            (0..w * h)
+                .map(|_| {
+                    [0, 1, 2].map(|_| {
+                        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                        let u = (seed >> 8) as f32 / 16_777_216.0 - 0.5;
+                        (0.18 + u * amp).clamp(0.0, 1.0)
+                    })
+                })
+                .collect()
+        };
+
+        let s_clean = crate::render::nr_sigma(&noisy_px(0.002), w, h);
+        let s_mid = crate::render::nr_sigma(&noisy_px(0.04), w, h);
+        let s_high = crate::render::nr_sigma(&noisy_px(0.16), w, h);
+        assert!(s_clean[0] < s_mid[0] && s_mid[0] < s_high[0]);
+
+        let n_clean = noise(s_clean);
+        let n_mid = noise(s_mid);
+        let n_high = noise(s_high);
+        assert!(n_clean.luma <= 2.0, "ISO-100-like sigma gave {n_clean:?}");
+        assert!(
+            n_clean.luma < n_mid.luma && n_mid.luma < n_high.luma,
+            "expected monotone luma NR: {n_clean:?} < {n_mid:?} < {n_high:?}"
+        );
+        assert!(n_high.luma >= 60.0, "expected strong NR: {n_high:?}");
+        assert!((n_high.detail - 50.0).abs() <= 5.0, "{n_high:?}");
+
+        let mut base = crate::edit::implicit();
+        base.set("detail.clarity", "15").unwrap();
+        base.set("detail.sharpen.amount", "30").unwrap();
+        let updated = noise_doc(s_high, &base).unwrap();
+        assert_eq!(
+            updated.get_value("detail.clarity").and_then(|v| v.as_f64()),
+            Some(15.0)
+        );
+        assert_eq!(
+            updated
+                .get_value("detail.sharpen.amount")
+                .and_then(|v| v.as_f64()),
+            Some(30.0)
+        );
+        assert_eq!(
+            updated.get_value("detail.nr.luma").and_then(|v| v.as_f64()),
+            Some(n_high.luma)
+        );
+        assert_eq!(
+            updated
+                .get_value("detail.nr.detail")
+                .and_then(|v| v.as_f64()),
+            Some(50.0)
+        );
+        assert_eq!(noise_doc(s_high, &updated).unwrap(), updated);
     }
 }

@@ -144,6 +144,8 @@ macro_rules! for_each_command {
             photo_notes (PhotoNotesReq => PhotoNotes) Quick;
             photo_check (PhotoCheckReq => JobId) Job;
             library_notes_summary (LibraryNotesSummaryReq => BTreeMap<String, Severity>) Quick;
+            edit_auto_light (HashReq => EditDoc) Quick;
+            edit_auto_noise (HashReq => EditDoc) Quick;
         }
     };
 }

@@ -599,6 +599,132 @@ pub(crate) fn now() -> String {
     iso_utc(secs)
 }
 
+fn civil_days(y: i64, m: i64, d: i64) -> Option<i64> {
+    if y < 1 {
+        return None;
+    }
+    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    let len = match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return None,
+    };
+    if !(1..=len).contains(&d) {
+        return None;
+    }
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Some(era * 146_097 + doe - 719_468)
+}
+
+/// Parses ISO 8601 (`YYYY-MM-DDTHH:MM[:SS][.sub][Z|±HH[:MM]]`) and EXIF (`YYYY:MM:DD HH:MM:SS`)
+/// capture-time strings into `(unix_secs, subsec_nanos)`.
+fn parse_timestamp(s: &str) -> Option<(i64, u32)> {
+    let s = s.trim();
+    if s.len() < 10 {
+        return None;
+    }
+    let b = s.as_bytes();
+    let sep = *b.get(4)?;
+    if !matches!(sep, b'-' | b':' | b'/') || b.get(7) != Some(&sep) {
+        return None;
+    }
+    let y: i64 = s.get(0..4)?.parse().ok()?;
+    let m: i64 = s.get(5..7)?.parse().ok()?;
+    let d: i64 = s.get(8..10)?.parse().ok()?;
+    let days = civil_days(y, m, d)?;
+    let rest = s.get(10..)?.trim_start_matches(['T', 't', ' ']);
+    if rest.is_empty() {
+        return matches!(sep, b'-' | b'/').then(|| (days.saturating_mul(86_400), 0));
+    }
+    if rest.len() < 5 || rest.as_bytes().get(2) != Some(&b':') {
+        return None;
+    }
+    let hh: i64 = rest.get(0..2)?.parse().ok()?;
+    let mm: i64 = rest.get(3..5)?.parse().ok()?;
+    if !(0..=23).contains(&hh) || !(0..=59).contains(&mm) {
+        return None;
+    }
+    let mut tail = rest.get(5..)?;
+    let ss: i64 = if tail.starts_with(':') {
+        let v: i64 = tail.get(1..3)?.parse().ok()?;
+        if !(0..=60).contains(&v) {
+            return None;
+        }
+        tail = tail.get(3..)?;
+        v
+    } else {
+        0
+    };
+    let mut nanos: u32 = 0;
+    if tail.starts_with(['.', ',']) {
+        let after = tail.get(1..)?;
+        let digits_len = after.bytes().take_while(u8::is_ascii_digit).count();
+        if digits_len == 0 {
+            return None;
+        }
+        let digits = after.get(..digits_len)?;
+        let mut acc: u32 = 0;
+        for i in 0..9 {
+            let digit = digits
+                .as_bytes()
+                .get(i)
+                .map_or(0, |c| u32::from(c.saturating_sub(b'0')));
+            acc = acc * 10 + digit;
+        }
+        nanos = acc;
+        tail = after.get(digits_len..)?;
+    }
+    let tail = tail.trim();
+    let offset_secs: i64 = if tail.is_empty() || tail == "Z" || tail == "z" {
+        0
+    } else if tail.starts_with(['+', '-']) {
+        let sign: i64 = if tail.starts_with('-') { -1 } else { 1 };
+        let tz = tail.get(1..)?;
+        let (oh, om): (i64, i64) = match tz.len() {
+            2 => (tz.parse().ok()?, 0),
+            4 => (tz.get(0..2)?.parse().ok()?, tz.get(2..4)?.parse().ok()?),
+            5 if tz.as_bytes().get(2) == Some(&b':') => {
+                (tz.get(0..2)?.parse().ok()?, tz.get(3..5)?.parse().ok()?)
+            }
+            _ => return None,
+        };
+        if !(0..=23).contains(&oh) || !(0..=59).contains(&om) {
+            return None;
+        }
+        sign * (oh * 3600 + om * 60)
+    } else {
+        return None;
+    };
+    let secs = days
+        .saturating_mul(86_400)
+        .saturating_add(hh * 3600 + mm * 60 + ss.min(59))
+        .saturating_sub(offset_secs);
+    Some((secs, nanos))
+}
+
+fn mtime_key(mtime_ns: Option<i64>) -> (i64, u32) {
+    match mtime_ns {
+        Some(ns) => (
+            ns.div_euclid(1_000_000_000),
+            ns.rem_euclid(1_000_000_000) as u32,
+        ),
+        None => (i64::MIN, 0),
+    }
+}
+
+fn capture_sort_key(captured_at: Option<&str>, mtime_ns: Option<i64>) -> (i64, u32) {
+    captured_at
+        .and_then(parse_timestamp)
+        .unwrap_or_else(|| mtime_key(mtime_ns))
+}
+
 pub(crate) fn mtime_ns(m: &std::fs::Metadata) -> i64 {
     m.modified()
         .ok()
@@ -1715,7 +1841,11 @@ impl Library {
         };
         // item 19: a JPEG with a same-stem RAW in the same directory is that RAW's camera JPEG
         let mut raws: HashMap<(PathBuf, String), Vec<&Path>> = HashMap::new();
-        for f in listing.found.iter().filter(|f| f.kind == FileKind::Raw) {
+        for f in listing
+            .found
+            .iter()
+            .filter(|f| f.kind == FileKind::Raw && f.path.exists())
+        {
             raws.entry(stem_key(&f.path)).or_default().push(&f.path);
         }
         let mut pairs: HashMap<&Path, &Path> = HashMap::new();
@@ -1758,7 +1888,9 @@ impl Library {
                             )?;
                             tx.execute("DELETE FROM pending_files WHERE path = ?1", [p.as_ref()])?;
                             rep.known += 1;
-                        } else if !show_paired_jpegs && pairs.contains_key(f.path.as_path()) {
+                        } else if !show_paired_jpegs
+                            && pairs.get(f.path.as_path()).is_some_and(|r| r.exists())
+                        {
                             // its RAW may have appeared after the JPEG was listed on its own
                             tx.execute("DELETE FROM pending_files WHERE path = ?1", [p.as_ref()])?;
                             continue;
@@ -1827,7 +1959,7 @@ impl Library {
                     rep.vanished += 1;
                 }
                 tx.execute("DELETE FROM pairs WHERE folder_id = ?1", [id])?;
-                for (j, r) in &pairs {
+                for (j, r) in pairs.iter().filter(|(_, r)| r.exists()) {
                     tx.execute(
                         "INSERT OR REPLACE INTO pairs(jpeg_path, raw_path, folder_id) VALUES(?1, ?2, ?3)",
                         params![j.to_string_lossy(), r.to_string_lossy(), id],
@@ -2079,9 +2211,34 @@ impl Library {
         let fps = presets::fingerprints_cached();
         let data = self.with(|c| load_query_data(c))?;
         let exists = |p: &Path| p.exists();
+        let mut live_paths: HashSet<&str> = HashSet::new();
+        let mut known_paths: HashSet<&str> = HashSet::new();
+        for ph in &data.photos {
+            for r in data.paths.get(&ph.hash).into_iter().flatten() {
+                if r.folder_id.is_some() {
+                    known_paths.insert(r.path.as_str());
+                    if r.present && exists(Path::new(&r.path)) {
+                        live_paths.insert(r.path.as_str());
+                    }
+                }
+            }
+        }
+        for pf in &data.pending {
+            known_paths.insert(pf.path.as_str());
+            if exists(Path::new(&pf.path)) {
+                live_paths.insert(pf.path.as_str());
+            }
+        }
+        let hide_paired = |jpeg_path: &str| {
+            !q.show_paired_jpegs
+                && data
+                    .pairs
+                    .get(jpeg_path)
+                    .is_some_and(|(raw, _)| live_paths.contains(raw.as_str()))
+        };
         struct Row {
             item: Item,
-            time: String,
+            time: (i64, u32),
             path: String,
         }
         let mut rows: Vec<Row> = Vec::new();
@@ -2103,7 +2260,7 @@ impl Library {
                 .find(|r| r.present)
                 .or_else(|| all.iter().find(|r| r.present))
                 .unwrap_or(first);
-            if !q.show_paired_jpegs && data.pairs.contains(&pick.path) {
+            if hide_paired(&pick.path) {
                 continue;
             }
             let path = PathBuf::from(&pick.path);
@@ -2126,10 +2283,7 @@ impl Library {
                 export_state: export_state_of(exp, hash_stored(&ph.doc_json, &fps)),
                 offline: !all.iter().any(|r| exists(Path::new(&r.path))),
             };
-            let time = ph.captured_at.clone().unwrap_or_else(|| {
-                pick.mtime_ns
-                    .map_or(String::new(), |n| iso_utc(n / 1_000_000_000))
-            });
+            let time = capture_sort_key(ph.captured_at.as_deref(), pick.mtime_ns);
             rows.push(Row {
                 item,
                 time,
@@ -2140,7 +2294,7 @@ impl Library {
             if q.folder.is_some() && Some(pf.folder_id) != q.folder {
                 continue;
             }
-            if !q.show_paired_jpegs && data.pairs.contains(&pf.path) {
+            if hide_paired(&pf.path) {
                 continue;
             }
             let path = PathBuf::from(&pf.path);
@@ -2158,8 +2312,36 @@ impl Library {
                     path: Some(path),
                 },
                 // S04 item 22: a pending photo sorts by its file mtime until it is hashed
-                time: iso_utc(pf.mtime_ns / 1_000_000_000),
+                time: mtime_key(Some(pf.mtime_ns)),
                 path: pf.path.clone(),
+            });
+        }
+        for (jpeg_path, (raw_path, folder_id)) in &data.pairs {
+            if q.folder.is_some() && Some(*folder_id) != q.folder {
+                continue;
+            }
+            if known_paths.contains(jpeg_path.as_str()) || live_paths.contains(raw_path.as_str()) {
+                continue;
+            }
+            let path = PathBuf::from(jpeg_path);
+            let Ok(m) = std::fs::metadata(&path) else {
+                continue;
+            };
+            rows.push(Row {
+                item: Item {
+                    key: ItemKey::Pending(path.clone()),
+                    name: file_name(&path),
+                    kind: FileKind::Jpeg,
+                    captured_at: None,
+                    rating: 0,
+                    flag: Flag::None,
+                    edited: false,
+                    export_state: ExportState::Left,
+                    offline: false,
+                    path: Some(path),
+                },
+                time: mtime_key(Some(mtime_ns(&m))),
+                path: jpeg_path.clone(),
             });
         }
         let f = &q.filter;
@@ -2174,34 +2356,30 @@ impl Library {
                 && f.kinds.as_ref().is_none_or(|v| v.contains(&i.kind))
                 && f.offline.is_none_or(|o| o == i.offline)
         });
-        rows.sort_by(|a, b| {
-            let by_key = match q.sort {
-                Sort::CaptureTime => {
-                    let o = a.time.cmp(&b.time);
-                    if q.descending {
-                        o.reverse()
-                    } else {
-                        o
-                    }
+        rows.sort_by(|a, b| match q.sort {
+            Sort::CaptureTime => {
+                let o = a.time.cmp(&b.time).then_with(|| a.path.cmp(&b.path));
+                if q.descending {
+                    o.reverse()
+                } else {
+                    o
                 }
-                Sort::Name => {
-                    let o = natural_key(&a.item.name).cmp(&natural_key(&b.item.name));
-                    if q.descending {
-                        o.reverse()
-                    } else {
-                        o
-                    }
+            }
+            Sort::Name => {
+                let o = natural_key(&a.item.name)
+                    .cmp(&natural_key(&b.item.name))
+                    .then_with(|| a.path.cmp(&b.path));
+                if q.descending {
+                    o.reverse()
+                } else {
+                    o
                 }
-                Sort::Rating => {
-                    let o = a.item.rating.cmp(&b.item.rating);
-                    if q.descending {
-                        o.reverse()
-                    } else {
-                        o
-                    }
-                }
-            };
-            by_key.then_with(|| a.path.cmp(&b.path))
+            }
+            Sort::Rating => {
+                let o = a.item.rating.cmp(&b.item.rating);
+                let by_key = if q.descending { o.reverse() } else { o };
+                by_key.then_with(|| a.path.cmp(&b.path))
+            }
         });
         Ok(rows.into_iter().map(|r| r.item).collect())
     }
@@ -3192,7 +3370,7 @@ struct PendRow {
 struct QueryData {
     photos: Vec<PhotoRow>,
     paths: HashMap<String, Vec<PRow>>,
-    pairs: HashSet<String>,
+    pairs: HashMap<String, (String, i64)>,
     exports: HashMap<String, Vec<(Option<String>, bool)>>,
     pending: Vec<PendRow>,
 }
@@ -3236,9 +3414,14 @@ fn load_query_data(c: &Connection) -> Result<QueryData, EditError> {
         paths.entry(h).or_default().push(p);
     }
     let pairs = c
-        .prepare("SELECT jpeg_path FROM pairs")?
-        .query_map([], |r| r.get::<_, String>(0))?
-        .collect::<Result<HashSet<_>, _>>()?;
+        .prepare("SELECT jpeg_path, raw_path, folder_id FROM pairs")?
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                (r.get::<_, String>(1)?, r.get::<_, i64>(2)?),
+            ))
+        })?
+        .collect::<Result<HashMap<_, _>, _>>()?;
     let mut exports: HashMap<String, Vec<(Option<String>, bool)>> = HashMap::new();
     let mut st = c.prepare("SELECT hash, edit_hash, state = 'done' FROM exports")?;
     let rows = st.query_map([], |r| {
@@ -3292,6 +3475,7 @@ fn stem_key(p: &Path) -> (PathBuf, String) {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod view_tests {
     use super::*;
 
@@ -3341,5 +3525,185 @@ mod view_tests {
             unexported.filter.export,
             Some(vec![ExportState::Left, ExportState::Changed])
         );
+    }
+
+    fn temp_lib(tag: &str) -> (Library, PathBuf) {
+        static N: AtomicU64 = AtomicU64::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "rawflow-core-lib-{}-{}-{tag}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let lib = Library::open_in(&root.join("data"), &root.join("cache")).unwrap();
+        let photos = root.join("photos");
+        std::fs::create_dir_all(&photos).unwrap();
+        (lib, photos)
+    }
+
+    fn write_jpeg(path: &Path, seed: u8, mtime_secs: u64) {
+        let img = image::RgbImage::from_fn(8, 8, |x, y| {
+            image::Rgb([
+                seed.wrapping_add(x as u8),
+                seed.wrapping_mul(3).wrapping_add(y as u8),
+                seed,
+            ])
+        });
+        img.save_with_format(path, image::ImageFormat::Jpeg)
+            .unwrap();
+        let t = UNIX_EPOCH + Duration::from_secs(mtime_secs);
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(t)
+            .unwrap();
+    }
+
+    #[test]
+    fn capture_time_sort_normalises_mixed_formats_and_breaks_ties_in_sort_direction() {
+        let (lib, photos) = temp_lib("capture-sort");
+        // 2026-03-05T00:00:00Z = 1_772_668_800
+        let base = 1_772_668_800u64;
+        write_jpeg(&photos.join("early_exif.jpg"), 1, base + 15 * 3600);
+        write_jpeg(&photos.join("tz_offset.jpg"), 2, base + 15 * 3600);
+        write_jpeg(&photos.join("tie_a.jpg"), 3, base + 15 * 3600);
+        write_jpeg(&photos.join("tie_b.jpg"), 4, base + 15 * 3600);
+        write_jpeg(&photos.join("bad_date.jpg"), 5, base + 11 * 3600); // fallback mtime 11:00
+        write_jpeg(&photos.join("pend_mtime.jpg"), 6, base + 10 * 3600 + 1800); // pending 10:30
+
+        let id = lib.add_folder(&photos).unwrap();
+        lib.scan(id, false, &|_| {}, &AtomicBool::new(false))
+            .unwrap();
+
+        let set_cap = |name: &str, cap: &str| {
+            let h = lib.ensure_hashed(&photos.join(name)).unwrap();
+            lib.with(|c| {
+                c.execute(
+                    "UPDATE photo_meta SET captured_at = ?2 WHERE hash = ?1",
+                    params![h, cap],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        };
+        set_cap("early_exif.jpg", "2026:03:05 09:00:00");
+        set_cap("tz_offset.jpg", "2026-03-05T11:30:00+02:00"); // 09:30 UTC
+        set_cap("tie_a.jpg", "2026-03-05T10:00:00");
+        set_cap("tie_b.jpg", "2026:03:05 10:00:00Z"); // tied with tie_a at 10:00 UTC
+        set_cap("bad_date.jpg", "0000:00:00 00:00:00"); // unparsable -> mtime 11:00 UTC
+
+        let asc: Vec<String> = lib
+            .query(&Query {
+                sort: Sort::CaptureTime,
+                descending: false,
+                ..Query::default()
+            })
+            .unwrap()
+            .into_iter()
+            .map(|i| i.name)
+            .collect();
+        assert_eq!(
+            asc,
+            [
+                "early_exif.jpg",
+                "tz_offset.jpg",
+                "tie_a.jpg",
+                "tie_b.jpg",
+                "pend_mtime.jpg",
+                "bad_date.jpg",
+            ]
+        );
+
+        let desc: Vec<String> = lib
+            .query(&Query {
+                sort: Sort::CaptureTime,
+                descending: true,
+                ..Query::default()
+            })
+            .unwrap()
+            .into_iter()
+            .map(|i| i.name)
+            .collect();
+        assert_eq!(
+            desc,
+            [
+                "bad_date.jpg",
+                "pend_mtime.jpg",
+                "tie_b.jpg",
+                "tie_a.jpg",
+                "tz_offset.jpg",
+                "early_exif.jpg",
+            ]
+        );
+    }
+
+    #[test]
+    fn paired_jpeg_is_shown_when_its_raw_is_offline_or_missing_from_library() {
+        let (lib, photos) = temp_lib("paired-offline");
+        let raw1 = photos.join("DSC1.ARW");
+        let jpg1 = photos.join("dsc1.jpg");
+        std::fs::write(&raw1, b"not-a-raw-1").unwrap();
+        write_jpeg(&jpg1, 1, 1_772_668_800);
+
+        let id = lib.add_folder(&photos).unwrap();
+        lib.scan(id, true, &|_| {}, &AtomicBool::new(false))
+            .unwrap();
+        lib.hash_pending(10, &[], &|_, _| {}, &|_| {}, &AtomicBool::new(false))
+            .unwrap();
+
+        let q_hide = Query {
+            show_paired_jpegs: false,
+            sort: Sort::Name,
+            ..Query::default()
+        };
+        let names = |q: &Query| -> Vec<String> {
+            lib.query(q).unwrap().into_iter().map(|i| i.name).collect()
+        };
+
+        // Both online and in the library: paired JPEG is hidden.
+        assert_eq!(names(&q_hide), ["DSC1.ARW"]);
+
+        // RAW goes offline on disk (without re-scanning): paired JPEG is shown alongside offline RAW.
+        let raw1_bytes = std::fs::read(&raw1).unwrap();
+        std::fs::remove_file(&raw1).unwrap();
+        assert_eq!(names(&q_hide), ["DSC1.ARW", "dsc1.jpg"]);
+
+        // RAW file returns on disk, then its library rows are removed while `pairs` still names it:
+        // paired JPEG is shown because its RAW is missing from the library.
+        std::fs::write(&raw1, &raw1_bytes).unwrap();
+        assert_eq!(names(&q_hide), ["DSC1.ARW"]);
+        let raw1_str = raw1.to_string_lossy().into_owned();
+        lib.with(|c| {
+            c.execute("DELETE FROM paths WHERE path = ?1", [&raw1_str])?;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(names(&q_hide), ["dsc1.jpg"]);
+
+        // Also when scanned with `show_paired_jpegs = false` (so the JPEG only had a `pairs` row)
+        // and the RAW later goes offline before or after re-scanning.
+        let (lib2, photos2) = temp_lib("paired-scan-false");
+        let raw2 = photos2.join("DSC2.ARW");
+        let jpg2 = photos2.join("dsc2.jpg");
+        std::fs::write(&raw2, b"not-a-raw-2").unwrap();
+        write_jpeg(&jpg2, 2, 1_772_668_900);
+        let id2 = lib2.add_folder(&photos2).unwrap();
+        lib2.scan(id2, false, &|_| {}, &AtomicBool::new(false))
+            .unwrap();
+        let names2 = || -> Vec<String> {
+            lib2.query(&q_hide)
+                .unwrap()
+                .into_iter()
+                .map(|i| i.name)
+                .collect()
+        };
+        assert_eq!(names2(), ["DSC2.ARW"]);
+        std::fs::remove_file(&raw2).unwrap();
+        assert_eq!(names2(), ["DSC2.ARW", "dsc2.jpg"]);
+        lib2.scan(id2, false, &|_| {}, &AtomicBool::new(false))
+            .unwrap();
+        assert_eq!(names2(), ["dsc2.jpg"]);
     }
 }

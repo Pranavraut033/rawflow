@@ -1251,6 +1251,13 @@ impl Engine {
             .ok_or(PreviewError::Session)
     }
 
+    fn session_for_path(&self, path: &Path) -> Option<SessionId> {
+        lock(&self.sessions)
+            .values()
+            .find(|s| s.source.as_ref().is_some_and(|(p, _)| p == path))
+            .map(|s| s.id)
+    }
+
     pub fn close(&self, session: SessionId) {
         lock(&self.sessions).remove(&session);
         let mut held = lock(&self.held);
@@ -1372,6 +1379,49 @@ impl Engine {
     ) -> Result<Histogram, PreviewError> {
         let (look, params) = resolve_doc(doc)?;
         self.histogram(session, &params, Some(&look))
+    }
+
+    /// `histogram_doc` for the file at `path`: reuses an open session on `path` when there is one,
+    /// else decodes in a temporary session that is closed on return.
+    pub fn histogram_path(&self, path: &Path, doc: &EditDoc) -> Result<Histogram, PreviewError> {
+        if let Some(id) = self.session_for_path(path) {
+            match self.histogram_doc(id, doc) {
+                Err(PreviewError::Session) => {}
+                other => return other,
+            }
+        }
+        let (_, p) = resolve_doc(doc)?;
+        let id = self.open(path, p.wb_preset)?;
+        let res = self.histogram_doc(id, doc);
+        self.close(id);
+        res
+    }
+
+    /// `render::nr_sigma` of `session`'s decode for `wb`, cached on the held decode.
+    pub fn nr_sigma(&self, session: SessionId, wb: WbPreset) -> Result<[f32; 3], PreviewError> {
+        let sess = self.session(session)?;
+        let _work = lock(&sess.work);
+        let dec = self.decoded(&sess, wb)?;
+        let lin = &dec.lin;
+        Ok(*dec
+            .nr_sigma
+            .get_or_init(|| render::nr_sigma(&lin.px, lin.w, lin.h)))
+    }
+
+    /// `render::nr_sigma` for the file at `path`: reuses an open session on `path` when there is
+    /// one, else decodes in a temporary session that is closed on return.
+    pub fn nr_sigma_path(&self, path: &Path, doc: &EditDoc) -> Result<[f32; 3], PreviewError> {
+        let wb = resolve_doc(doc).map_or(WbPreset::AsShot, |(_, p)| p.wb_preset);
+        if let Some(id) = self.session_for_path(path) {
+            match self.nr_sigma(id, wb) {
+                Err(PreviewError::Session) => {}
+                other => return other,
+            }
+        }
+        let id = self.open(path, wb)?;
+        let res = self.nr_sigma(id, wb);
+        self.close(id);
+        res
     }
 
     /// Preset hover of a document (S03 §3.1): `doc` with its preset replaced by the installed
