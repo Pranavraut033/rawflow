@@ -885,6 +885,7 @@ impl Fx {
         sels: Vec<rawflow_core::trips::TripSel>,
     ) -> TripsImportResult {
         let req = CardImportTripsReq {
+            auto: false,
             src: card.to_path_buf(),
             root: rawflow_core::trips::default_root(),
             trips: sels,
@@ -1043,6 +1044,7 @@ fn s13_card_import_trips_cancelled_adds_nothing_for_unfinished_trips() {
     let f = Fx::new("trips-cancel");
     let card = trips_card(&f.e.root);
     let req = CardImportTripsReq {
+        auto: false,
         src: card,
         root: rawflow_core::trips::default_root(),
         trips: vec![
@@ -1065,6 +1067,7 @@ fn s13_card_import_trips_bad_names_are_refused_before_a_job() {
     let card = trips_card(&f.e.root);
     for bad in ["", "../x", ".hidden", "a/b"] {
         let req = CardImportTripsReq {
+            auto: false,
             src: card.clone(),
             root: rawflow_core::trips::default_root(),
             trips: vec![sel(bad, "2026-09-01", "2026-09-03")],
@@ -1076,6 +1079,7 @@ fn s13_card_import_trips_bad_names_are_refused_before_a_job() {
     // a new trip onto a folder that is there already
     std::fs::create_dir_all(rawflow_core::trips::default_root().join("Taken")).unwrap();
     let req = CardImportTripsReq {
+        auto: false,
         src: card,
         root: rawflow_core::trips::default_root(),
         trips: vec![sel("Taken", "2026-09-01", "2026-09-03")],

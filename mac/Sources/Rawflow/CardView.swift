@@ -237,7 +237,7 @@ private struct ImportPane: View {
             let n = m.rows.filter(\.include).count
             primary("Import \(CardModel.plural(n, "trip"))", tokens: tokens) {
                 if let src = m.src {
-                    Task { await m.copy(CardImportTripsReq(root: m.root, src: src, trips: m.selected)) }
+                    Task { await m.copy(CardImportTripsReq(auto: true, root: m.root, src: src, trips: m.selected)) }
                 }
             }
             .disabled(problem != nil)
@@ -279,6 +279,9 @@ private struct ImportPane: View {
                 ? "Stopped; importing again copies only the rest."
                 : nothingNew ? "Nothing new to import from this card." : "✓ Imported \(CardModel.plural(rep.trips.count, "trip"))."
         )
+        if let a = res.auto {
+            Text(verbatim: "Auto look: \(CardModel.plural(a.decided, "photo"))" + (a.failed > 0 ? ", \(a.failed) failed" : ""))
+        }
         VStack(alignment: .leading, spacing: 6) {
             ForEach(rep.trips, id: \.name) { t in
                 let r = t.report

@@ -136,7 +136,7 @@ export function Import({ active, done, goto }: StepProps) {
             </button>
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            <button type="button" className={btnPrimary} disabled={problem !== null} onClick={() => void copy({ src, root, trips: selectionOf(rows) })}>
+            <button type="button" className={btnPrimary} disabled={problem !== null} onClick={() => void copy({ src, root, trips: selectionOf(rows), auto: false })}>
               {`Import ${plural(n, "trip")}`}
             </button>
             {problem && !problem.alert && <span className="text-rf-muted">{problem.text}</span>}

@@ -7,13 +7,13 @@
 //! S13 (trips): `card_trips_plan`, `card_import_trips` and the `library_trip_*` commands. `card_cull`,
 //! `card_backup_*` and `card_free_*` take `shoots` (several trips at once; empty = the old `shoot`).
 
-use crate::commands::AppState;
+use crate::commands::{batch_changed, batch_progress, AppState};
 use crate::error::IpcError;
 use crate::jobs::{spawn, spawn_trip, Emit, Event, JobId, JobKind, JobResult, LibraryChanged};
 use rawflow_core::backup::{self, Dest, Opts};
-use rawflow_core::library::{FolderId, Library, Progress};
+use rawflow_core::library::{FolderId, GridOptions, ItemKey, Library, Progress, Smart};
 use rawflow_core::trips::{self, MergePlan, Trip, TripPlan, TripSel};
-use rawflow_core::{cull, freecard, shoot};
+use rawflow_core::{cull, freecard, shoot, workflow};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -107,6 +107,9 @@ pub struct CardImportTripsReq {
     pub src: PathBuf,
     pub root: PathBuf,
     pub trips: Vec<TripSel>,
+    /// Run auto look on the scanned photos that have no edit yet, in the same job.
+    #[serde(default)]
+    pub auto: bool,
 }
 
 /// Request of `library_trip_rename`.
@@ -191,13 +194,24 @@ pub struct TripFolder {
     pub folder: Option<FolderId>,
 }
 
-/// Result of `card_import_trips`.
+/// What the auto look of a `card_import_trips` did: photos given a look, photos skipped.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct AutoSummary {
+    pub decided: u32,
+    pub failed: u32,
+}
+
+/// Result of `card_import_trips`; `auto` is none when the request did not ask for it or nothing was
+/// scanned.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct TripsImportResult {
     pub report: TripsReport,
     pub trips: Vec<TripFolder>,
+    pub auto: Option<AutoSummary>,
 }
 
 /// `cull::PhotoSuggestion`; `suggestion` is v1's `Suggestion` as JSON.
@@ -699,14 +713,51 @@ pub fn card_import_trips(
                 folder,
             });
         }
-        let res = TripsImportResult {
-            report: mirror(&rep)?,
-            trips: out,
-        };
-        let ch = (!scanned.is_empty()).then(|| LibraryChanged {
+        let mut auto = None;
+        let mut ch = (!scanned.is_empty()).then(|| LibraryChanged {
             hashes: vec![],
             folders: true,
         });
+        if req.auto && !scanned.is_empty() && !job.cancel.load(std::sync::atomic::Ordering::SeqCst)
+        {
+            let opts = GridOptions {
+                smart: Some(Smart::Unedited),
+                ..Default::default()
+            };
+            // Only this import's trip folders: a scanned folder may be an older enclosing root.
+            let dirs: Vec<&PathBuf> = rep
+                .trips
+                .iter()
+                .filter(|t| t.complete)
+                .map(|t| &t.dir)
+                .collect();
+            let mut targets: Vec<ItemKey> = vec![];
+            for id in &scanned {
+                targets.extend(
+                    lib.query(&opts.query(Some(*id)))?
+                        .into_iter()
+                        .filter(|i| {
+                            i.path
+                                .as_ref()
+                                .is_some_and(|p| dirs.iter().any(|d| p.starts_with(d)))
+                        })
+                        .map(|i| i.key),
+                );
+            }
+            let b = workflow::auto_batch(&lib, &targets, &|p| batch_progress(job, p), &job.cancel)?;
+            auto = Some(AutoSummary {
+                decided: b.changed.len() as u32,
+                failed: b.skipped.len() as u32,
+            });
+            if let (Some(c), Some(bc)) = (ch.as_mut(), batch_changed(&b, &targets)) {
+                c.hashes = bc.hashes;
+            }
+        }
+        let res = TripsImportResult {
+            report: mirror(&rep)?,
+            trips: out,
+            auto,
+        };
         Ok((JobResult::CardImportTrips(res), ch))
     })
 }

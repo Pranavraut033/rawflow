@@ -5,4 +5,8 @@ import type { TripSel } from "./TripSel";
 /**
  * Request of `card_import_trips`: the trips to copy (S13 §3.2) and the folder new trips go in.
  */
-export type CardImportTripsReq = { src: string, root: string, trips: Array<TripSel>, };
+export type CardImportTripsReq = { src: string, root: string, trips: Array<TripSel>, 
+/**
+ * Run auto look on the scanned photos that have no edit yet, in the same job.
+ */
+auto: boolean, };

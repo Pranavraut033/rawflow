@@ -124,6 +124,7 @@ const imported = (names: string[], over: Partial<ImportReport> = {}, complete = 
     cancelled: over.cancelled ?? false,
   },
   trips: names.map((name, i) => ({ name, folder: 7 + i })),
+  auto: null,
 });
 const importing = (answers: Partial<Commands> = {}, pickFolder?: Api["pickFolder"]) =>
   setup({ cardTripsPlan: async () => PLAN, libraryTrips: async () => [], cardImportTrips: async () => 11, ...answers }, pickFolder);
@@ -176,6 +177,7 @@ it("S13-A7 Import: the plan lists the card's trips with name, tag and count; Imp
       src: "/card",
       root: "/card",
       trips: [sel("2026-11-28 to 11-30", "2026-11-28", "2026-11-30"), sel("Lisbon", "2026-12-05", "2026-12-05")],
+      auto: false,
     },
   ]);
   t.progress("import", 11, 84, 332);

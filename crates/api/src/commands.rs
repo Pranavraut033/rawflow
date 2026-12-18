@@ -1556,7 +1556,7 @@ pub fn library_migrate_v1(
 
 /// Batch progress: the last step means only the commit transaction is left, so the job stops being
 /// cancellable (S09 §3.2). The core offers no hook at the commit itself.
-fn batch_progress(job: &Job, p: Progress) {
+pub(crate) fn batch_progress(job: &Job, p: Progress) {
     if p.done >= p.total {
         job.commit_started();
     }
@@ -1568,7 +1568,7 @@ fn has_pending(targets: &[ItemKey]) -> bool {
 }
 
 /// `library_changed` after a batch: the photos it changed; `folders` when pending files were hashed.
-fn batch_changed(rep: &BatchReport, targets: &[ItemKey]) -> Option<LibraryChanged> {
+pub(crate) fn batch_changed(rep: &BatchReport, targets: &[ItemKey]) -> Option<LibraryChanged> {
     let hashes: Vec<Hash> = rep.changed.iter().map(|(h, _)| h.clone()).collect();
     let folders = has_pending(targets);
     (!hashes.is_empty() || folders).then_some(LibraryChanged { hashes, folders })

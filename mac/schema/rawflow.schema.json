@@ -1026,6 +1026,26 @@
       ],
       "type": "object"
     },
+    "AutoSummary": {
+      "description": "What the auto look of a `card_import_trips` did: photos given a look, photos skipped.",
+      "properties": {
+        "decided": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "failed": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "decided",
+        "failed"
+      ],
+      "type": "object"
+    },
     "AutoWb": {
       "enum": [
         "off",
@@ -1663,6 +1683,11 @@
       "additionalProperties": false,
       "description": "Request of `card_import_trips`: the trips to copy (S13 §3.2) and the folder new trips go in.",
       "properties": {
+        "auto": {
+          "default": false,
+          "description": "Run auto look on the scanned photos that have no edit yet, in the same job.",
+          "type": "boolean"
+        },
         "root": {
           "type": "string"
         },
@@ -7562,8 +7587,18 @@
       "type": "object"
     },
     "TripsImportResult": {
-      "description": "Result of `card_import_trips`.",
+      "description": "Result of `card_import_trips`; `auto` is none when the request did not ask for it or nothing was scanned.",
       "properties": {
+        "auto": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AutoSummary"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "report": {
           "$ref": "#/definitions/TripsReport"
         },
