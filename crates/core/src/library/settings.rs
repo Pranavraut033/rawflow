@@ -357,12 +357,13 @@ fn remote_inner(
     Ok(wins)
 }
 
-const LOCAL_KEYS: [&str; 9] = [
+const LOCAL_KEYS: [&str; 10] = [
     "control_usage",
     "control_usage_gen",
     "tips_dismissed",
     "export_dest",
     "backup_dest",
+    "card_run",
     "window",
     "last_folder",
     "closeups_open",
@@ -392,6 +393,38 @@ fn check_local(key: &str, v: &Value) -> Result<(), EditError> {
                     _ => false,
                 }
         }),
+        // null: no run. Otherwise the card folder, its trips and the finished steps.
+        "card_run" => {
+            v.is_null()
+                || v.as_object().is_some_and(|o| {
+                    let steps = ["import", "cull", "backup", "free"];
+                    o.len() == 3
+                        && o.get("src")
+                            .and_then(Value::as_str)
+                            .is_some_and(|s| std::path::Path::new(s).is_absolute())
+                        && o.get("trips").and_then(Value::as_array).is_some_and(|a| {
+                            a.len() <= 100
+                                && a.iter().all(|t| {
+                                    t.as_object().is_some_and(|t| {
+                                        t.len() == 2
+                                            && t.get("name")
+                                                .and_then(Value::as_str)
+                                                .is_some_and(|n| !n.is_empty())
+                                            && t.get("folder").is_some_and(Value::is_u64)
+                                    })
+                                })
+                        })
+                        && o.get("finished")
+                            .and_then(Value::as_array)
+                            .is_some_and(|a| {
+                                a.iter()
+                                    .all(|s| s.as_str().is_some_and(|s| steps.contains(&s)))
+                                    && a.iter()
+                                        .enumerate()
+                                        .all(|(i, s)| !a.iter().take(i).any(|p| p == s))
+                            })
+                })
+        }
         "window" => v.as_object().is_some_and(|o| {
             o.len() == 4
                 && ["x", "y", "w", "h"]
@@ -523,5 +556,21 @@ mod local_tests {
         assert!(!ok(json!({"kind": "local", "value": "Backup/rel"})));
         assert!(!ok(json!({"kind": "cloud", "value": "/x"})));
         assert!(!ok(json!({"kind": "remote", "value": ""})));
+    }
+
+    #[test]
+    fn card_run_validates() {
+        let ok = |v| check_local("card_run", &v).is_ok();
+        let trips = json!([{"name": "Lisbon", "folder": 3}]);
+        let run = |src, finished| json!({"src": src, "trips": trips, "finished": finished});
+        assert!(ok(run("/Volumes/EOS", json!(["import", "cull"]))));
+        assert!(ok(json!(null)));
+        assert!(!ok(run("EOS/rel", json!([]))));
+        assert!(!ok(run("/Volumes/EOS", json!(["import", "print"]))));
+        assert!(!ok(run("/Volumes/EOS", json!(["import", "import"]))));
+        assert!(!ok(json!({"src": "/Volumes/EOS", "finished": []})));
+        assert!(!ok(
+            json!({"src": "/Volumes/EOS", "trips": [], "finished": [], "extra": 1})
+        ));
     }
 }

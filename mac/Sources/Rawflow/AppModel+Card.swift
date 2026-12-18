@@ -13,6 +13,16 @@ import RawflowProtocol
 enum CardStep: Int, CaseIterable {
     case `import`, cull, backup, free
 
+    /// The name kept in the saved run.
+    var wireName: String {
+        switch self {
+        case .import: "import"
+        case .cull: "cull"
+        case .backup: "backup"
+        case .free: "free"
+        }
+    }
+
     var label: String {
         switch self {
         case .import: "Import"
@@ -145,10 +155,91 @@ final class CardModel {
     /// The first unfinished step after the current one.
     var next: CardStep? { CardStep.allCases.first { $0.rawValue > step.rawValue && !finished.contains($0) } }
 
-    func finish(_ s: CardStep) { finished.insert(s) }
+    func finish(_ s: CardStep) {
+        finished.insert(s)
+        restored = false
+        saveRun()
+    }
+
+    /// The card run, kept per device so it survives a quit; `restored` is true until the person acts after a launch.
+    var restored = false
+    /// True once a `copy` succeeded for the current `src` (or the run was restored): only then is the run saved.
+    @ObservationIgnored private var runOwned = false
+    @ObservationIgnored private var runLoaded = false
+    @ObservationIgnored private var runLoading = false
+    /// Saves and clears go through one chain, so the last call is the last write. A failed write leaves things as they are.
+    @ObservationIgnored private var runWrite: Task<Void, Never>?
+
+    private func writeRun(_ value: JSON) {
+        guard let client = app.client else { return }
+        let before = runWrite
+        runWrite = Task {
+            await before?.value
+            _ = try? await client.localSet(LocalSetReq(key: "card_run", value: value))
+        }
+    }
+
+    private func saveRun() {
+        guard runOwned, let src, !importedTrips.isEmpty else { return }
+        let trips = importedTrips.compactMap { t in
+            t.folder.map { JSON.object(["name": .string(t.name), "folder": .int(Int64($0))]) }
+        }
+        let steps = CardStep.allCases.filter { finished.contains($0) }.map { JSON.string($0.wireName) }
+        writeRun(.object(["src": .string(src), "trips": .array(trips), "finished": .array(steps)]))
+    }
+
+    private func clearSavedRun() { writeRun(.null) }
+
+    /// Once, when Card is first shown: continue the card of the last launch, unless a card was already chosen.
+    /// Only saved trips that are still in the library (same folder and name) come back.
+    func loadRun() async {
+        guard !runLoaded, !runLoading, let client = app.client else { return }
+        runLoading = true
+        defer { runLoading = false }
+        guard let saved = try? await client.localGet(LocalGetReq(key: "card_run")), !Task.isCancelled else { return }
+        guard case .object(let o) = saved else { runLoaded = true; return }
+        guard let library = try? await client.libraryTrips(), !Task.isCancelled else { return }
+        runLoaded = true
+        guard src == nil, case .string(let from)? = o["src"], case .array(let trips)? = o["trips"],
+            case .array(let steps)? = o["finished"]
+        else { return }
+        let folders: [TripFolder] = trips.compactMap {
+            guard case .object(let t) = $0, case .string(let name)? = t["name"], case .int(let id)? = t["folder"],
+                library.contains(where: { $0.folder == Int(id) && $0.name == name })
+            else { return nil }
+            return TripFolder(folder: Int(id), name: name)
+        }
+        guard !folders.isEmpty else { clearSavedRun(); return }
+        let done = Set(steps.compactMap { s -> CardStep? in
+            guard case .string(let n) = s else { return nil }
+            return CardStep.allCases.first { $0.wireName == n }
+        })
+        src = from
+        importedTrips = folders
+        shoots = folders.map(\.name)
+        finished = done
+        step = CardStep.allCases.first { !done.contains($0) } ?? .free
+        runOwned = true
+        restored = true
+    }
+
+    /// "Start a new card": forget the restored run and go back to the first step.
+    func startNew() {
+        src = nil
+        importPlan = .none
+        rows = []
+        importRun = .idle
+        newCard()
+        step = .import
+        clearSavedRun()
+    }
 
     /// A new import: the other steps start from scratch, not from the last card's results.
     private func newCard() {
+        runOwned = false
+        restored = false
+        importedTrips = []
+        shoots = []
         finished = []
         cullRun = .idle
         unticked = []
@@ -194,6 +285,11 @@ final class CardModel {
         guard let client = app.client else { return }
         reads += 1
         let at = reads
+        if from != src {  // another card: its run is no longer this one's
+            newCard()
+            clearSavedRun()
+        }
+        restored = false
         src = from
         importRun = .idle
         importPlan = .checking
@@ -220,9 +316,10 @@ final class CardModel {
         // trips stay as they were (an empty list would mean the newest, unrelated shoot).
         let made = res.trips.filter { $0.folder != nil }.map(\.name)
         guard !made.isEmpty else { return }
+        newCard()
         shoots = made
         importedTrips = res.trips.filter { $0.folder != nil }
-        newCard()
+        runOwned = true
         finish(.import)
     }
 
@@ -502,7 +599,11 @@ final class CardModel {
         let res = await start(\.freeRun) { try await $0.cardFreeApply(CardFreeApplyReq(planId: plan.planId)) } pick: {
             if case .cardFree(let v)? = $0 { v } else { nil }
         }
-        if let res, res.refused.isEmpty, !res.deleted.isEmpty { finish(.free) }
+        if let res, res.refused.isEmpty, !res.deleted.isEmpty {
+            runOwned = false  // the card is done: the saved run goes, and no later `finish` saves it again
+            finish(.free)
+            clearSavedRun()
+        }
     }
 
     func newFreePlan() {

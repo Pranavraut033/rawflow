@@ -23,6 +23,16 @@ struct CardView: View {
         VStack(spacing: 0) {
             header(m)
             Divider().overlay(Rectangle().fill(tokens(.line)))
+            if m.restored, let src = m.src {
+                HStack(spacing: 12) {
+                    Text(verbatim: "Continuing the card from \(src): \(m.shoots.joined(separator: ", ")).")
+                        .muted(tokens).lineLimit(1).truncationMode(.middle)
+                    plain("Start a new card") { m.startNew() }
+                    Spacer()
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+            }
             ScrollView {
                 pane(m)
                     .frame(maxWidth: 760, alignment: .leading)
@@ -33,6 +43,7 @@ struct CardView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(tokens(.bg))
         .foregroundStyle(tokens(.text))
+        .task { await m.loadRun() }
     }
 
     // MARK: Header and stepper
