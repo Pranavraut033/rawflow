@@ -94,6 +94,7 @@ final class EditModel {
     var levelling = false {
         didSet {
             guard levelling != oldValue else { return }
+            pokeActionBar()
             if levelling {
                 picking = false  // the picker's point maps on the kept picture
                 viewPos = .fit  // the Level grid sits on the whole picture
@@ -458,8 +459,26 @@ final class EditModel {
 
     /// What a render asks for: Fit while the crop frame, Level or the picker is on (they sit on the whole picture).
     var shownPos: ViewPos { cropping || levelling || picking ? .fit : viewPos }
+    /// Bumped on any key or tool change so the Edit action bar wakes immediately.
+    private(set) var barPoke = 0
+    func pokeActionBar() { barPoke += 1 }
+    /// Space is held on the canvas: shows the hand tool and drags pan even when another tool is active.
+    var spaceHeld = false
     /// Zoom and pan are free: a photo is open and no tool is using the whole picture.
     var canZoom: Bool { disabled == nil && !cropping && !levelling && !picking }
+    /// Whether zooming out further is allowed (down to 0.25× Fit).
+    var canZoomOut: Bool {
+        guard canZoom else { return false }
+        guard let g = geo() else { return true }
+        let fit = fitScale(g.o, g.vw, g.vh)
+        let r = shownPos.zoom ?? fit
+        return r > ViewMath.minZoomRatio(fit: fit) * 1.001
+    }
+    /// Whether the currently shown zoom is larger than Fit (draggable to pan).
+    var isZoomedIn: Bool {
+        guard let z = shownPos.zoom, let g = geo() else { return false }
+        return z > fitScale(g.o, g.vw, g.vh) * 1.001
+    }
     /// "Fit" or "NN%" for the action bar.
     var zoomLabel: String { shownPos.zoom.map { "\(Int(($0 * 100).rounded()))%" } ?? "Fit" }
 
@@ -493,27 +512,52 @@ final class EditModel {
     }
 
     /// Z: Fit ↔ 100 %, centred.
-    func zoomToggle() { if canZoom { setPos(ViewPos(zoom: viewPos.zoom == nil ? 1 : nil)) } }
-    /// ⌘+: Fit → 100 %, else twice as much, up to the largest zoom.
+    func zoomToggle() {
+        guard canZoom else { return }
+        pokeActionBar()
+        setPos(ViewPos(zoom: viewPos.zoom == nil ? 1 : nil))
+    }
+    /// ⌘+: Fit → 100 %, else twice as much (snapping to Fit if crossing near it), up to the largest zoom.
     func zoomIn() {
         guard canZoom else { return }
-        setPos(ViewPos(zoom: viewPos.zoom.map { min(ViewMath.maxZoom, $0 * 2) } ?? 1, center: viewPos.center))
+        pokeActionBar()
+        guard let z = viewPos.zoom else { return setPos(ViewPos(zoom: 1, center: viewPos.center)) }
+        let next = min(ViewMath.maxZoom, z * 2)
+        if let g = geo() {
+            let fit = fitScale(g.o, g.vw, g.vh)
+            if abs(next - fit) <= fit * 0.001 { return setPos(.fit) }
+            setPos(ViewPos(zoom: next, center: clampCenter(viewPos.center, g.o, next, g.vw, g.vh)))
+        } else {
+            setPos(ViewPos(zoom: next, center: viewPos.center))
+        }
     }
-    /// ⌘−: half as much; from 50 % or less, or from Fit, back to Fit.
+    /// ⌘−: half as much, down to `ViewMath.minFitFraction` × Fit (centred with margin below Fit).
     func zoomOut() {
         guard canZoom else { return }
-        setPos(viewPos.zoom.map { $0 <= 0.5 ? .fit : ViewPos(zoom: $0 / 2, center: viewPos.center) } ?? .fit)
+        pokeActionBar()
+        guard let g = geo() else {
+            let next = max(ViewMath.minZoom, (viewPos.zoom ?? 1) / 2)
+            return setPos(ViewPos(zoom: next, center: viewPos.center))
+        }
+        let fit = fitScale(g.o, g.vw, g.vh)
+        let r = viewPos.zoom ?? fit
+        let next = max(ViewMath.minZoomRatio(fit: fit), r / 2)
+        if abs(next - fit) <= fit * 0.001 { return setPos(.fit) }
+        setPos(ViewPos(zoom: next, center: clampCenter(viewPos.center, g.o, next, g.vw, g.vh)))
     }
 
     /// ⌘-scroll or pinch: zoom by `factor` about (px, py), points from the canvas centre.
     func zoomAt(factor: Double, px: Double, py: Double) {
         guard canZoom, let g = geo() else { return }
+        pokeActionBar()
         setPos(RawflowKit.zoomAt(viewPos, g.o, g.vw, g.vh, factor: factor, px: px * pointScale, py: py * pointScale))
     }
 
-    /// Scroll: moves the view by (dx, dy) points; nothing at Fit.
-    func panBy(dx: Double, dy: Double) {
-        guard canZoom, let g = geo() else { return }
+    /// Scroll or drag: moves the view by (dx, dy) points; nothing at or below Fit.
+    /// `force` allows panning while Space is held even if another tool is active.
+    func panBy(dx: Double, dy: Double, force: Bool = false) {
+        guard (force ? disabled == nil : canZoom), let g = geo() else { return }
+        pokeActionBar()
         setPos(RawflowKit.panBy(viewPos, g.o, g.vw, g.vh, dx: dx * pointScale, dy: dy * pointScale))
     }
 
@@ -741,11 +785,18 @@ final class EditModel {
 
     /// What a fine-tune slider shows besides its knob: the true total (it may pass the track), the tick, the
     /// spoken value and whether the preset holds it. Nil for a control without a field.
+    /// The open photo's current cull flag, kept in sync with the library list.
+    var currentFlag: Flag {
+        guard let current else { return .none }
+        return app.items.first { $0.key == current.key }?.flag ?? current.flag
+    }
+
     struct FineRead: Equatable {
         let text: String
         let tick: Double?
         let a11y: String
         let locked: Bool
+        let own: Double?
     }
 
     private var hasPreset: Bool { fineMeta.map { $0.preset != nil && !$0.presetMissing } ?? false }
@@ -759,7 +810,7 @@ final class EditModel {
         return FineRead(
             text: total, tick: tick,
             a11y: tick == nil ? total : f.a11y(total: total, tick: Self.format(f.base, step: step), own: signed),
-            locked: !f.live)
+            locked: !f.live, own: own)
     }
 
     /// A switch's state with a fine-tune field: the total over the preset is on.
@@ -779,7 +830,7 @@ final class EditModel {
     }
 
     private func syncCurve() {
-        let curve = DocPath.get(doc, "curve")
+        let curve = DocPath.op(doc, "curve")
         if curve != curveDoc { curveDoc = curve }
     }
 
@@ -1011,6 +1062,7 @@ final class EditModel {
 
     /// The white balance picker on or off (the panel button, the rail, key W; Esc cancels).
     func togglePicking() {
+        pokeActionBar()
         if picking {
             picking = false
         } else if disabled == nil {
@@ -1024,6 +1076,7 @@ final class EditModel {
 
     /// The crop tool on or off (rail, panel row, key R); turning it on turns the picker off. Off is Cancel.
     func toggleCropping() {
+        pokeActionBar()
         if cropping { return cancelCrop() }
         guard disabled == nil else { return }
         viewPos = .fit
@@ -1622,6 +1675,7 @@ final class EditModel {
     /// `\` held: the before frame shows from key down to key up (repeats change nothing).
     func holdBefore(_ on: Bool) {
         guard showBefore != on else { return }
+        pokeActionBar()
         showBefore = on  // the split, if on, stays on and shows again at key up (`splitShown`)
         invalidate()
     }
@@ -1631,6 +1685,7 @@ final class EditModel {
 
     /// The split mode on or off. Turning it on renders a settled after frame, after which the before frame goes.
     func toggleSplit() {
+        pokeActionBar()
         split.toggle()
         if split { showBefore = false }
         invalidate()
@@ -2174,6 +2229,7 @@ final class EditModel {
         "edit.auto", "go.preset_search", "photo.rotate_left", "photo.rotate_right", "tool.wb_picker",
         "tool.crop", "view.zoom_toggle", "view.zoom_in", "view.zoom_out", "edit.copy", "edit.paste",
         "edit.paste_picker", "select.all", "select.none", "select.extend", "view.clipping",
+        "photo.pick", "photo.reject", "photo.unflag",
     ]
 
     func perform(_ action: String) {

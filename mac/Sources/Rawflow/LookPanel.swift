@@ -34,6 +34,7 @@ struct LookPresetsView: View {
             Image(systemName: "magnifyingglass").foregroundStyle(tokens(.muted)).accessibilityHidden(true)
             TextField("Find a preset", text: $model.query)
                 .textFieldStyle(.plain)
+                .help("Find a preset (⌘F)")
                 .focused($searching)
                 .onChange(of: searching) { _, on in model.searchFocus = on }
                 .onChange(of: model.searchFocus) { _, on in if on { searching = true } }
@@ -54,6 +55,7 @@ struct LookPresetsView: View {
                         .buttonStyle(.bordered)
                         .controlSize(.small)
                         .tint(on ? tokens(.accent) : nil)
+                        .help(Text(verbatim: "Show \(name) presets"))
                         .accessibilityAddTraits(on ? .isSelected : [])
                 }
             }

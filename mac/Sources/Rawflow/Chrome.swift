@@ -54,6 +54,60 @@ struct GlassRail<Content: View>: View {
     }
 }
 
+/// Native `ButtonStyle` for `RailButton`: full-rect click target, hover, pressed, disabled and focus-ring states.
+struct RailButtonStyle: ButtonStyle {
+    let on: Bool
+    let glass: Bool
+    let tokens: Tokens
+    let cornerRadius: CGFloat
+
+    func makeBody(configuration: Configuration) -> some View {
+        RailLabel(
+            configuration: configuration, on: on, glass: glass, tokens: tokens, cornerRadius: cornerRadius)
+    }
+
+    private struct RailLabel: View {
+        let configuration: Configuration
+        let on: Bool
+        let glass: Bool
+        let tokens: Tokens
+        let cornerRadius: CGFloat
+        @Environment(\.isEnabled) private var enabled
+        @Environment(\.isFocused) private var focused
+        @State private var hovered = false
+
+        private var background: Color {
+            if on {
+                if !enabled { return tokens(.accent) }
+                if configuration.isPressed { return tokens(.accent).opacity(0.75) }
+                return hovered ? tokens(.accent).opacity(0.9) : tokens(.accent)
+            }
+            if glass {
+                if configuration.isPressed && enabled { return tokens(.text).opacity(0.14) }
+                return hovered && enabled ? tokens(.text).opacity(0.08) : .clear
+            }
+            if configuration.isPressed && enabled { return tokens(.text).opacity(0.16) }
+            return hovered && enabled ? tokens(.text).opacity(0.09) : .clear
+        }
+
+        private var foreground: Color {
+            if on { return tokens(.onAccent) }
+            return hovered && enabled ? tokens(.text) : tokens(.muted)
+        }
+
+        var body: some View {
+            configuration.label
+                .frame(width: 28, height: 28)
+                .background(background, in: .rect(cornerRadius: cornerRadius))
+                .foregroundStyle(foreground)
+                .contentShape(.rect)
+                .opacity(enabled ? (configuration.isPressed ? 0.8 : 1) : 0.38)
+                .overlay { FocusRingShape(on: focused, tokens: tokens, cornerRadius: cornerRadius) }
+                .onHover { hovered = $0 }
+        }
+    }
+}
+
 /// One icon button of the rail: interactive Liquid Glass on macOS 26 when off; a solid accent fill when on.
 struct RailButton: View {
     let symbol: String
@@ -73,19 +127,20 @@ struct RailButton: View {
             Button(action: action) {
                 Image(systemName: symbol)
                     .frame(width: 28, height: 28)
-                    .foregroundStyle(tokens(.muted))
+                    .contentShape(.rect)
             }
-            .ringButton(tokens, cornerRadius: 8)
+            .buttonStyle(RailButtonStyle(on: false, glass: true, tokens: tokens, cornerRadius: 8))
+            .focusEffectDisabled()
             .help(help)
             .glassEffect(.regular.interactive(enabled), in: .rect(cornerRadius: 8))
         } else {
             Button(action: action) {
                 Image(systemName: symbol)
                     .frame(width: 28, height: 28)
-                    .background(on ? tokens(.accent) : .clear, in: .rect(cornerRadius: 6))
-                    .foregroundStyle(on ? tokens(.onAccent) : tokens(.muted))
+                    .contentShape(.rect)
             }
-            .ringButton(tokens, cornerRadius: 6)
+            .buttonStyle(RailButtonStyle(on: on, glass: false, tokens: tokens, cornerRadius: 6))
+            .focusEffectDisabled()
             .help(help)
         }
     }

@@ -9,6 +9,12 @@ import struct RawflowProtocol.Meta
 public enum ViewMath {
     public static let minZoom = 0.05
     public static let maxZoom = 8.0
+    /// Minimum zoom as a fraction of the fit scale (allows zooming out below Fit, centred with margin).
+    public static let minFitFraction = 0.25
+
+    public static func minZoomRatio(fit: Double) -> Double {
+        max(1e-4, fit * minFitFraction)
+    }
 }
 
 /// The view asked of the core: `zoom` is a ratio (1 = 100 %), nil = Fit; `center` is 0..1 of the output.
@@ -77,14 +83,14 @@ public func resolve(_ v: ViewPos, _ o: Out, _ vw: Double, _ vh: Double) -> (r: D
 }
 
 /// Zoom by `factor` keeping the picture point under (px, py) still; px, py in device pixels from the viewport's
-/// centre. At or below the fit scale the view goes back to Fit.
+/// centre. Allows zooming below Fit down to `ViewMath.minFitFraction` × Fit, centred with margin.
 public func zoomAt(
     _ v: ViewPos, _ o: Out, _ vw: Double, _ vh: Double, factor: Double, px: Double, py: Double
 ) -> ViewPos {
     let (r, c) = resolve(v, o, vw, vh)
     let fit = fitScale(o, vw, vh)
-    let r2 = clamp(r * factor, ViewMath.minZoom, ViewMath.maxZoom)
-    if r2 <= fit * 1.001 { return .fit }
+    let r2 = clamp(r * factor, ViewMath.minZoomRatio(fit: fit), ViewMath.maxZoom)
+    if abs(r2 - fit) <= fit * 0.001 { return .fit }
     let u = c[0] + px / (o.w * r)
     let w = c[1] + py / (o.h * r)
     return ViewPos(

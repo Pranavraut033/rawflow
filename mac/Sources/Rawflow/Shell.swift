@@ -112,6 +112,8 @@ struct ShellView: View {
     @Environment(\.openWindow) private var openWindow
     let tokens: Tokens
     let policy: UIPolicy
+    @State private var toastTimer = ToastTimer()
+    @State private var toastTask: Task<Void, Never>?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -130,6 +132,20 @@ struct ShellView: View {
             footer.frame(height: 22).background(Backdrop(region: .footer, policy: policy, tokens: tokens))
         }
         .overlay(alignment: .bottom) { toast }
+        .onChange(of: app.toastStamp, initial: true) { _, _ in
+            toastTimer.show(app.toast)
+            syncToastTask()
+        }
+        .onChange(of: app.toast) { _, next in
+            if next == nil {
+                toastTimer.dismiss()
+                syncToastTask()
+            }
+        }
+        .onDisappear {
+            toastTask?.cancel()
+            toastTask = nil
+        }
         // The header is the window's own toolbar: Liquid Glass on macOS 26, the standard toolbar before.
         .navigationTitle("rawflow")
         .navigationSubtitle(Text(verbatim: app.view == .edit ? app.edit.current?.name ?? "" : ""))
@@ -165,9 +181,13 @@ struct ShellView: View {
             viewButton("Export", "square.and.arrow.up", .export)
             if app.view != .export && app.view != .settings { viewButton("Settings", "gearshape", .settings) }
             if app.nav.canGoBack {
-                Button("Back", systemImage: "chevron.left") { app.back() }
-                    .keyboardShortcut(.cancelAction)
+                let back = Button("Back", systemImage: "chevron.left") { app.back() }
                     .help("Back (Esc)")
+                if app.toast == nil {
+                    back.keyboardShortcut(.cancelAction)
+                } else {
+                    back
+                }
             }
         }
     }
@@ -215,11 +235,36 @@ struct ShellView: View {
 
     // MARK: Toast (one at a time, Tauri `components/Toast.tsx`)
 
+    private func dismissToast() {
+        toastTimer.dismiss()
+        toastTask?.cancel()
+        toastTask = nil
+        app.toast = nil
+    }
+
+    private func syncToastTask() {
+        toastTask?.cancel()
+        toastTask = nil
+        guard toastTimer.shouldSchedule else { return }
+        let gen = toastTimer.generation
+        toastTask = Task {
+            try? await Task.sleep(for: .seconds(ToastTimer.duration))
+            guard !Task.isCancelled else { return }
+            if toastTimer.timerFired(generation: gen) {
+                app.toast = nil
+            }
+        }
+    }
+
     @ViewBuilder private var toast: some View {
         if let text = app.toast {
             HStack(spacing: 12) {
                 Text(verbatim: text)
-                Button("Close", systemImage: "xmark") { app.toast = nil }.labelStyle(.iconOnly)
+                Button("Close", systemImage: "xmark") { dismissToast() }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .keyboardShortcut(.cancelAction)
+                    .help("Close (Esc)")
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
@@ -227,6 +272,10 @@ struct ShellView: View {
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(tokens(.line)))
             .padding(.bottom, 40)
             .accessibilityElement(children: .combine)
+            .onHover { inside in
+                toastTimer.setHovered(inside)
+                syncToastTask()
+            }
             .onAppear { AccessibilityNotification.Announcement(text).post() }
         }
     }

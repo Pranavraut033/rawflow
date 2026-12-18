@@ -33,9 +33,21 @@ func view_math_zoom_about_a_point_keeps_it_under_the_pointer() {
 }
 
 @Test
-func view_math_zooming_out_to_fit_returns_to_fit() {
+func view_math_zooming_out_below_fit_centres_and_clamps_at_quarter_fit() {
     let f = fitScale(O, VW, VH)
-    #expect(zoomAt(ViewPos(zoom: f * 1.2), O, VW, VH, factor: 0.5, px: 0, py: 0) == .fit)
+    let below = zoomAt(ViewPos(zoom: f * 1.2), O, VW, VH, factor: 0.5, px: 0, py: 0)
+    #expect(below.zoom.map { abs($0 - f * 0.6) < 1e-6 } == true)
+    #expect(below.center == [0.5, 0.5])
+    let minZ = zoomAt(.fit, O, VW, VH, factor: 0.01, px: 200, py: 100)
+    #expect(minZ.zoom.map { abs($0 - ViewMath.minZoomRatio(fit: f)) < 1e-6 } == true)
+    #expect(minZ.center == [0.5, 0.5])
+    #expect(panBy(minZ, O, VW, VH, dx: 500, dy: 500).center == [0.5, 0.5])
+}
+
+@Test
+func view_math_zoom_at_fit_snaps_to_fit() {
+    let f = fitScale(O, VW, VH)
+    #expect(zoomAt(ViewPos(zoom: f * 2), O, VW, VH, factor: 0.5, px: 0, py: 0) == .fit)
 }
 
 @Test

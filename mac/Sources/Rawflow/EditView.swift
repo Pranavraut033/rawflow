@@ -5,6 +5,7 @@
 import AppKit
 import RawflowKit
 // Named one by one: the generated `View` (`preview::View`) would hide SwiftUI's.
+import enum RawflowProtocol.Flag
 import struct RawflowProtocol.FineTune
 import struct RawflowProtocol.Histogram
 import struct RawflowProtocol.Item
@@ -95,29 +96,34 @@ struct EditView: View {
             railButton("ruler", "Level", on: model.levelling) { model.levelling.toggle() }
                 .disabled(model.disabled != nil)
             Rectangle().fill(tokens(.line)).frame(width: 20, height: 1)
-            railButton("square.split.2x1", "Before and after split", key: "view.split", on: model.split) { model.toggleSplit() }
+            railButton(
+                "square.split.2x1", "Before and after split", key: "view.split", on: model.split,
+                help: EditView.tip("Before and after split", "view.split", model.app.router) + " · hold \\ for before"
+            ) { model.toggleSplit() }
                 .disabled(model.current == nil)
             Spacer()
         }
     }
 
     private func railButton(
-        _ symbol: String, _ label: String, key: String? = nil, on: Bool, _ action: @escaping () -> Void
+        _ symbol: String, _ label: String, key: String? = nil, on: Bool, help: String? = nil,
+        _ action: @escaping () -> Void
     ) -> some View {
         RailButton(
             symbol: symbol, on: on, glass: policy.backdrop(.toolRail) == .glass, tokens: tokens,
-            help: Self.tip(label, key, model.app.router), action: action
+            help: help ?? Self.tip(label, key, model.app.router), action: action
         )
         .accessibilityLabel(label)
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    /// "Crop  R": the label and the action's first key from `keys.json`, when it has one.
+    /// "Crop (R)": the label and the action's first key from `keys.json`, when it has one.
     static func tip(_ label: String, _ action: String?, _ router: KeyRouter?) -> String {
         guard let action, let key = router?.menuItems.first(where: { $0.action == action })?.shown.first else {
             return label
         }
-        return "\(label)  \(key)"
+        if action == "view.before_hold" { return "\(label) (hold \(key))" }
+        return "\(label) (\(KeyMenuItem.symbols(key)))"
     }
 
 }
@@ -158,6 +164,56 @@ struct CanvasView: View {
     @State private var scroll = CanvasScroll()
     /// The pinch's last scale, so each change zooms by the step since the one before.
     @State private var pinched = 1.0
+    @State private var hoveringCanvas = false
+    @State private var barVisible = true
+    @State private var fadeTask: Task<Void, Never>?
+    @State private var panning = false
+    @State private var panLast: CGSize = .zero
+    @State private var handCursor: HandCursor = .none
+
+    private enum HandCursor { case none, open, closed }
+
+    private func wakeActionBar() {
+        fadeTask?.cancel()
+        fadeTask = nil
+        barVisible = true
+        if !hoveringCanvas { scheduleActionBarFade() }
+    }
+
+    private func scheduleActionBarFade() {
+        fadeTask?.cancel()
+        let anim = policy.animation(Motion(seconds: 0.25))
+        fadeTask = Task {
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            if let anim {
+                withAnimation(.easeOut(duration: anim.seconds)) { barVisible = false }
+            } else {
+                barVisible = false
+            }
+        }
+    }
+
+    private var desiredHandCursor: HandCursor {
+        guard hoveringCanvas else { return .none }
+        if model.spaceHeld { return panning ? .closed : .open }
+        if model.isZoomedIn && !model.cropping && !model.levelling && !model.picking {
+            return panning ? .closed : .open
+        }
+        return .none
+    }
+
+    private func syncCursor() {
+        let want = desiredHandCursor
+        guard want != handCursor else { return }
+        if handCursor != .none { NSCursor.pop() }
+        switch want {
+        case .open: NSCursor.openHand.push()
+        case .closed: NSCursor.closedHand.push()
+        case .none: break
+        }
+        handCursor = want
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -184,14 +240,36 @@ struct CanvasView: View {
                     } else {
                         BatchLine(app: model.app, tokens: tokens)
                         actionBar
+                            .opacity(barVisible ? 1 : 0)
+                            .allowsHitTesting(barVisible)
                     }
                 }
                 .padding(12)
             }
+            .onHover { inside in
+                hoveringCanvas = inside
+                if inside { wakeActionBar() } else { scheduleActionBarFade() }
+            }
             .onChange(of: geo.size, initial: true) { _, size in model.setViewport(size, scale: scale) }
         }
         .onAppear { scroll.start(model) }
-        .onDisappear { scroll.stop() }
+        .onDisappear {
+            scroll.stop()
+            fadeTask?.cancel()
+            fadeTask = nil
+            if handCursor != .none {
+                NSCursor.pop()
+                handCursor = .none
+            }
+        }
+        .onChange(of: model.barPoke) { _, _ in wakeActionBar() }
+        .onChange(of: model.spaceHeld) { _, _ in syncCursor() }
+        .onChange(of: panning) { _, _ in syncCursor() }
+        .onChange(of: hoveringCanvas) { _, _ in syncCursor() }
+        .onChange(of: model.isZoomedIn) { _, _ in syncCursor() }
+        .onChange(of: model.cropping) { _, _ in syncCursor() }
+        .onChange(of: model.levelling) { _, _ in syncCursor() }
+        .onChange(of: model.picking) { _, _ in syncCursor() }
         .task(id: model.opening) {
             slow = false
             guard model.opening else { return }
@@ -248,6 +326,24 @@ struct CanvasView: View {
                     .padding(8)
                     .allowsHitTesting(false)
             }
+            if model.spaceHeld || (model.isZoomedIn && !model.cropping && !model.levelling && !model.picking) {
+                Color.clear
+                    .contentShape(.rect)
+                    .gesture(
+                        DragGesture(minimumDistance: 1)
+                            .onChanged { drag in
+                                panning = true
+                                let dx = -(drag.translation.width - panLast.width)
+                                let dy = -(drag.translation.height - panLast.height)
+                                panLast = drag.translation
+                                model.panBy(dx: dx, dy: dy, force: model.spaceHeld)
+                            }
+                            .onEnded { _ in
+                                panning = false
+                                panLast = .zero
+                            }
+                    )
+            }
         }
         .clipped()  // the stand-in may reach past the canvas
         .onContinuousHover { phase in
@@ -302,6 +398,8 @@ struct CanvasView: View {
     /// The floating action bar: a Liquid Glass capsule over the photo (owner, 2026-12-13; S14 §2.13 item 2).
     private var actionBar: some View {
         HStack(spacing: 2) {
+            flagChip
+            Divider().frame(height: 18)
             barButton("Undo", "arrow.uturn.backward", key: "edit.undo") { model.undo() }.focused(focus, equals: .actionBar)
             barButton("Redo", "arrow.uturn.forward", key: "edit.redo") { model.redo() }
             Button { model.resetAll() } label: {
@@ -313,21 +411,24 @@ struct CanvasView: View {
             .help(Text(verbatim: EditView.tip("Reset to original", "edit.reset_all", model.app.router) + " · Undo brings the edit back"))
             Divider().frame(height: 18)
             barButton("Zoom out", "minus.magnifyingglass", key: "view.zoom_out") { model.zoomOut() }
-                .disabled(model.shownPos.zoom == nil || !model.canZoom)
+                .disabled(!model.canZoomOut)
             Button { model.zoomToggle() } label: {
                 Text(verbatim: model.zoomLabel).font(.system(size: 12).monospacedDigit())
                     .frame(minWidth: 44, minHeight: 26).contentShape(.rect)
             }
             .ringButton(tokens, cornerRadius: 6)
             .accessibilityLabel(Text(verbatim: "Zoom: \(model.zoomLabel)"))
-            .help(Text(verbatim: "Fit ↔ 100 % (Z) · ⌘-scroll or pinch to zoom, scroll to pan"))
+            .help(Text(verbatim: "Fit ↔ 100 % (Z) · ⌘-scroll or pinch to zoom, drag or scroll to pan"))
             .disabled(!model.canZoom)
             barButton("Zoom in", "plus.magnifyingglass", key: "view.zoom_in") { model.zoomIn() }
                 .disabled(!model.canZoom)
             // No Before button: the rail's split shows before and after (owner 2026-12-14); `\` still holds Before.
             Divider().frame(height: 18)
             barButton("Copy edits", "doc.on.doc", key: "edit.copy") { model.copyEdits() }.disabled(model.hash == nil)
-            barButton("Paste edits…", "doc.on.clipboard", key: "edit.paste_picker") { model.app.paste() }
+            barButton(
+                "Paste edits…", "doc.on.clipboard", key: "edit.paste_picker",
+                help: EditView.tip("Paste edits…", "edit.paste_picker", model.app.router) + " · ⌘V pastes last groups"
+            ) { model.app.paste() }
                 .disabled(model.disabled != nil || model.app.batchRunning)
             let n = model.app.editTargets.count
             if n > 1 {
@@ -336,27 +437,58 @@ struct CanvasView: View {
                     .ringButton(tokens, cornerRadius: 6)
                     .padding(.horizontal, 4)
                     .disabled(off)
+                    .help(Text(verbatim: "Apply current edits to \(n) selected photos"))
                 Button { model.app.autoEdit() } label: { Text(verbatim: "Auto on \(n) selected").font(.system(size: 12)) }
                     .ringButton(tokens, cornerRadius: 6)
                     .padding(.horizontal, 4)
                     .disabled(off)
+                    .help(Text(verbatim: "Auto look on \(n) selected photos (A)"))
             }
         }
         .padding(3)
         .padding(.horizontal, 4)
         .glassBar(policy.backdrop(.actionBar), tokens: tokens)
+        .background(Color.black.opacity(0.45), in: .capsule)
         .disabled(model.current == nil)
     }
 
+    private var flagChip: some View {
+        let current = model.currentFlag
+        let (symbol, text, tint): (String, String, Color) =
+            switch current {
+            case .pick: ("checkmark.circle.fill", "Kept", tokens(.success))
+            case .reject: ("xmark.circle.fill", "Rejected", tokens(.danger))
+            case .none: ("flag", "Flag", tokens(.muted))
+            }
+        return Menu {
+            Button("Pick (P)") { if let open = model.current { model.app.flag(.pick, targets: [open]) } }
+            Button("Reject (X)") { if let open = model.current { model.app.flag(.reject, targets: [open]) } }
+            Button("Unflag (U)") { if let open = model.current { model.app.flag(.none, targets: [open]) } }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: symbol).foregroundStyle(tint)
+                Text(verbatim: text).font(.system(size: 11))
+            }
+            .padding(.horizontal, 6)
+            .frame(minHeight: 26)
+            .contentShape(.rect)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel(Text(verbatim: "Flag: \(text)"))
+        .help(Text(verbatim: "Flag: Pick (P) · Reject (X) · Unflag (U)"))
+    }
+
     private func barButton(
-        _ label: String, _ symbol: String, key: String? = nil, _ action: @escaping () -> Void
+        _ label: String, _ symbol: String, key: String? = nil, help: String? = nil, _ action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             Image(systemName: symbol).frame(width: 26, height: 26).contentShape(.rect)
         }
         .ringButton(tokens, cornerRadius: 6)
         .accessibilityLabel(Text(verbatim: label))
-        .help(Text(verbatim: EditView.tip(label, key, model.app.router)))
+        .help(Text(verbatim: help ?? EditView.tip(label, key, model.app.router)))
     }
 }
 
@@ -371,6 +503,7 @@ final class CanvasScroll {
     /// The `\` hold ends at key up, or when the app loses focus (Tauri `Edit.tsx` listens for keyup and blur).
     private var keyUp: Any?
     private var holdCode: UInt16?
+    private var spaceCode: UInt16?
     private var resign: NSObjectProtocol?
     private weak var held: EditModel?
 
@@ -379,20 +512,43 @@ final class CanvasScroll {
         held = model
         // The hold ends at the key up of the same physical key that went down (a layout's characters can change).
         keyUp = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self, weak model] event in
-            let (down, code, text) = (event.type == .keyDown, event.keyCode, event.characters)
-            MainActor.assumeIsolated {
+            let (down, code, text, mods) = (event.type == .keyDown, event.keyCode, event.characters, event.modifierFlags)
+            let consumed = MainActor.assumeIsolated {
+                guard let self, let model else { return false }
                 if down {
-                    if text == "\\" { self?.holdCode = code }
-                } else if code == self?.holdCode {
-                    self?.holdCode = nil
-                    model?.holdBefore(false)
+                    if text == "\\" { self.holdCode = code }
+                    let typing = model.fieldEditing || NSApp.keyWindow?.firstResponder is NSText
+                    let modal = NSApp.keyWindow?.sheetParent != nil || NSApp.modalWindow != nil
+                    let bareSpace = code == 49 && mods.intersection([.command, .control, .option]).isEmpty
+                    if bareSpace && model.app.view == .edit && !typing && !modal {
+                        self.spaceCode = code
+                        model.spaceHeld = true
+                        return true
+                    }
+                } else {
+                    if code == self.holdCode {
+                        self.holdCode = nil
+                        model.holdBefore(false)
+                    }
+                    if code == self.spaceCode {
+                        self.spaceCode = nil
+                        model.spaceHeld = false
+                        return true
+                    }
                 }
+                return false
             }
-            return event
+            return consumed ? nil : event
         }
         resign = NotificationCenter.default.addObserver(
             forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
-        ) { [weak model] _ in MainActor.assumeIsolated { model?.holdBefore(false) } }
+        ) { [weak self, weak model] _ in
+            MainActor.assumeIsolated {
+                self?.spaceCode = nil
+                model?.holdBefore(false)
+                model?.spaceHeld = false
+            }
+        }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self, weak model] event in
             // Local monitors run on the main thread; only a Bool crosses back, as `NSEvent` is not Sendable.
             let (dx, dy, command, shift, precise) = (
@@ -422,7 +578,9 @@ final class CanvasScroll {
         keyUp = nil
         if let resign { NotificationCenter.default.removeObserver(resign) }
         resign = nil
+        spaceCode = nil
         held?.holdBefore(false)
+        held?.spaceHeld = false
     }
 }
 
@@ -911,9 +1069,10 @@ struct SliderRow: View, Equatable {
     }
 
     var body: some View {
-        if case .slider(_, let hi, let lo, let step) = control.kind {
+        if case .slider(let d, let hi, let lo, let step) = control.kind {
             let text = fine?.text ?? (percent ? "\(Int((value * 100).rounded())) %" : EditModel.format(value, step: step))
-            HStack(spacing: 8) {
+            let differs = fine.map { $0.own.map { abs($0) > 1e-9 } ?? false } ?? (abs(value - (d ?? 0)) >= step / 2)
+            HStack(spacing: 6) {
                 HStack(spacing: 8) {
                     // A long name ("Noise reduction, detail") wraps to a second line instead of being cut off.
                     Text(verbatim: control.short ?? control.label)
@@ -1003,6 +1162,21 @@ struct SliderRow: View, Equatable {
                     .ringButton(tokens)
                     .accessibilityLabel(Text(verbatim: "Type a value for \(control.label)"))
                 }
+                Group {
+                    if fine != nil && differs {
+                        Button { model.reset(control) } label: {
+                            Image(systemName: "arrow.counterclockwise")
+                                .font(.system(size: 10))
+                                .foregroundStyle(tokens(.muted))
+                                .frame(width: 16, height: 16)
+                                .contentShape(.rect)
+                        }
+                        .ringButton(tokens, cornerRadius: 4)
+                        .accessibilityLabel(Text(verbatim: "Reset \(control.label)"))
+                        .help("Reset")
+                    }
+                }
+                .frame(width: 16, height: 16)
             }
             .padding(.vertical, 2)
             .disabled(fine?.locked == true)
@@ -1091,8 +1265,12 @@ struct InfoLines: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 12) {
-                Toggle("Highlights", isOn: $model.clipHighlights).accessibilityLabel("Highlight clipping")
-                Toggle("Shadows", isOn: $model.clipShadows).accessibilityLabel("Shadow clipping")
+                Toggle("Highlights", isOn: $model.clipHighlights)
+                    .accessibilityLabel("Highlight clipping")
+                    .help("Highlight clipping (J)")
+                Toggle("Shadows", isOn: $model.clipShadows)
+                    .accessibilityLabel("Shadow clipping")
+                    .help("Shadow clipping (J)")
                 Spacer()
                 Text("clipping").accessibilityHidden(true)
             }

@@ -26,6 +26,7 @@ struct HslRow: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
+            .help("HSL channel")
             .disabled(model.disabled != nil)
             ForEach(tabs.first { $0.id == model.hslTabId }?.controls ?? []) { child in
                 SliderRow(model: model, control: child, tokens: tokens, value: model.value(child), fine: model.fineRead(child))
@@ -63,7 +64,9 @@ struct RotateRow: View {
             Text(verbatim: control.label)
             Spacer()
             Button("Rotate left") { model.rotate(-1, count: true) }
+                .help("Rotate left (⌘[)")
             Button("Rotate right") { model.rotate(1, count: true) }
+                .help("Rotate right (⌘])")
         }
         .controlSize(.small)
         .disabled(model.disabled != nil)
@@ -78,6 +81,7 @@ struct AutoRow: View {
     var body: some View {
         Button { model.autoLight() } label: { Text(verbatim: control.label) }
             .controlSize(.small)
+            .help("Auto light adjustments")
             .disabled(model.disabled != nil)
     }
 }
@@ -90,6 +94,7 @@ struct CropRow: View {
     var body: some View {
         Button { model.toggleCropping() } label: { Text(verbatim: control.label) }
             .controlSize(.small)
+            .help("Crop (R)")
             .disabled(model.disabled != nil)
     }
 }
@@ -101,6 +106,7 @@ struct WbPickerRow: View {
     var body: some View {
         Button { model.togglePicking() } label: { Text(verbatim: control.label) }
             .controlSize(.small)
+            .help("White balance picker (W)")
             .disabled(model.disabled != nil)
     }
 }

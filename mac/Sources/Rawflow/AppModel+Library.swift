@@ -213,13 +213,15 @@ extension AppModel {
     // MARK: Ratings and flags
 
     func rate(_ n: Int) { each { try await $0.librarySetRating(SetRatingReq(hash: $1, rating: n)) } }
-    func flag(_ f: Flag) { each { try await $0.librarySetFlag(SetFlagReq(flag: f, hash: $1)) } }
+    func flag(_ f: Flag, targets override: [Item]? = nil) {
+        each(targets: override) { try await $0.librarySetFlag(SetFlagReq(flag: f, hash: $1)) }
+    }
 
     /// One action on each target in turn; a pending photo is hashed first. ponytail: no per-photo queue or 200 ms
     /// spinner (Tauri `photoOp`); actions on one photo run in the order they were pressed only within one press.
-    private func each(_ act: @escaping (ServeClient, String) async throws -> Void) {
+    private func each(targets override: [Item]? = nil, _ act: @escaping (ServeClient, String) async throws -> Void) {
         guard let client else { return }
-        let targets = targets
+        let targets = override ?? self.targets
         Task {
             var unreadable = 0
             for item in targets {

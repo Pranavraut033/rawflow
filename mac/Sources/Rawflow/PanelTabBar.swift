@@ -13,18 +13,19 @@ struct PanelTabBar: View {
         HStack(spacing: 16) {
             ForEach(PanelTab.allCases, id: \.self) { tab in
                 let on = tab == selection
-                Button { selection = tab } label: {
-                    Text(verbatim: tab.title)
-                        .fontWeight(on ? .semibold : .regular)
-                        .foregroundStyle(on ? tokens(.text) : tokens(.muted))
-                        .padding(.vertical, 5)
-                        .overlay(alignment: .bottom) {
-                            Rectangle().fill(on ? tokens(.accent) : .clear).frame(height: 2)
-                        }
-                        .contentShape(.rect)
+        Button { selection = tab } label: {
+            Text(verbatim: tab.title)
+                .fontWeight(on ? .semibold : .regular)
+                .foregroundStyle(on ? tokens(.text) : tokens(.muted))
+                .padding(.vertical, 5)
+                .overlay(alignment: .bottom) {
+                    Rectangle().fill(on ? tokens(.accent) : .clear).frame(height: 2)
                 }
-                .ringButton(tokens)
-                .accessibilityAddTraits(on ? .isSelected : [])
+                .contentShape(.rect)
+        }
+        .ringButton(tokens)
+        .accessibilityAddTraits(on ? .isSelected : [])
+        .help(Self.tip(tab))
             }
             Spacer(minLength: 0)
         }
@@ -32,5 +33,13 @@ struct PanelTabBar: View {
         .overlay(alignment: .bottom) { Rectangle().fill(tokens(.line)).frame(height: 1) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Panel tab")
+    }
+
+    private static func tip(_ tab: PanelTab) -> String {
+        switch tab {
+        case .look: "Look presets and strength"
+        case .fineTune: "Fine-tune adjustments and curve"
+        case .details: "File and camera details"
+        }
     }
 }

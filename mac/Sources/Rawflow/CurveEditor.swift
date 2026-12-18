@@ -5,6 +5,7 @@
 import RawflowKit
 import enum RawflowProtocol.CurveChannel
 import enum RawflowProtocol.CurveOp
+import enum RawflowProtocol.JSON
 import struct RawflowProtocol.PanelControl
 import SwiftUI
 
@@ -35,6 +36,17 @@ struct CurveRow: View {
 
     private static func to255(_ v: Double) -> Int { Int((v * 255).rounded()) }
 
+    private static func canResetCurve(_ curveDoc: JSON?, channel: CurveChannel) -> Bool {
+        guard let raw = curveDoc.flatMap({ DocPath.get($0, channel.rawValue) }) else { return false }
+        guard case .array(let pts) = raw, pts.count == 2,
+            case .array(let p0) = pts[0], p0.count == 2,
+            case .array(let p1) = pts[1], p1.count == 2,
+            let x0 = p0[0].number, let y0 = p0[1].number,
+            let x1 = p1[0].number, let y1 = p1[1].number
+        else { return true }
+        return !(x0 == 0 && y0 == 0 && x1 == 1 && y1 == 1)
+    }
+
     var body: some View {
         let ch = current
         let points = model.curvePoints
@@ -51,8 +63,9 @@ struct CurveRow: View {
                 Spacer()
                 Button { model.curveOp(.reset) } label: { chipLabel(Text("Reset"), selected: false) }
                     .ringButton(tokens)
-                    .disabled(model.disabled != nil || model.curveDoc.flatMap { DocPath.get($0, ch.channel.rawValue) } == nil)
+                    .disabled(model.disabled != nil || !Self.canResetCurve(model.curveDoc, channel: ch.channel))
                     .accessibilityLabel(Text(verbatim: "Reset \(ch.name) curve"))
+                    .help(Text(verbatim: "Reset \(ch.name) curve"))
             }
             graph(ch, points)
             HStack {
@@ -64,6 +77,7 @@ struct CurveRow: View {
                 Button { model.curveOp(.add) } label: { chipLabel(Text("Add point"), selected: false) }
                     .ringButton(tokens)
                     .disabled(model.disabled != nil || !model.curveCanAdd)
+                    .help(Text(verbatim: "Add point to \(ch.name) curve"))
             }
         }
         // Only the curve part of the document matters here; a slider frame elsewhere asks nothing. A channel change
@@ -87,6 +101,7 @@ struct CurveRow: View {
         let selected = model.curveChannel == channel
         return Button { model.setCurveChannel(channel) } label: { chipLabel(Text(verbatim: name), selected: selected) }
             .ringButton(tokens)
+            .help(Text(verbatim: "\(name) curve channel"))
             .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
@@ -149,6 +164,7 @@ struct CurveRow: View {
             .gesture(drag(in: size, points: points))
         }
         .aspectRatio(1, contentMode: .fit)
+        .help("Click to add a point, drag to shape · double-click removes · arrow keys nudge the focused point (⇧ larger step), Delete removes it")
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(verbatim: "\(ch.name) curve"))
     }

@@ -56,7 +56,8 @@ final class AppModel {
     @ObservationIgnored var thumbQueue: [CheckedContinuation<Void, Never>] = []
     /// Running jobs by id, from `job_progress`; a job leaves at its end.
     var jobs: [JobId: JobProgress] = [:]
-    var toast: String?
+    var toast: String? { didSet { if toast != nil { toastStamp += 1 } } }
+    private(set) var toastStamp = 0
     /// The edit document copied in Edit (⌘C), for Paste there and in Library (Tauri `clipboard`).
     var copied: JSON?
     /// The copy in progress (Edit's ⌘C); Paste waits for it before it reads `copied`.
@@ -294,12 +295,23 @@ final class AppModel {
     }
 
     func perform(_ action: String, key: String = "") {
+        if view == .edit { edit.pokeActionBar() }
         if view == .library, Self.libraryActions.contains(action) { return library(action, key: key) }
         // The selection is the library's, shared with the filmstrip; ⇧ arrows need an open photo to start from.
         if view == .edit, ["select.all", "select.none", "select.extend"].contains(action) {
             guard let open = edit.current else { return }
             if action == "select.extend", selection.cursor == nil { selection.focus(open.itemId) }
             return library(action, key: key)
+        }
+        if view == .edit, ["photo.pick", "photo.reject", "photo.unflag"].contains(action) {
+            guard let open = edit.current else { return }
+            let next: Flag =
+                switch action {
+                case "photo.pick": .pick
+                case "photo.reject": .reject
+                default: .none
+                }
+            return flag(next, targets: [open])
         }
         switch action {
         case "view.library": go(.library)

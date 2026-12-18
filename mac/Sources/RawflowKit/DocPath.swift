@@ -9,6 +9,12 @@ public enum DocPath {
     /// S01 §3.1 canonical op order.
     static let opOrder = ["basic", "curve", "detail", "effects", "optics", "geometry"]
 
+    /// The body of an op from the document's `ops` list (e.g. `DocPath.op(doc, "curve")`).
+    public static func op(_ doc: JSON, _ name: String) -> JSON? {
+        guard case .array(let ops)? = doc["ops"] else { return nil }
+        return ops.first(where: { $0[name] != nil })?[name]
+    }
+
     public static func get(_ doc: JSON, _ path: String) -> JSON? {
         let parts = path.split(separator: ".").map(String.init)
         guard let head = parts.first else { return nil }

@@ -95,6 +95,7 @@ struct CropOverlay: View {
                 .gesture(drag(.move))
                 .accessibilityElement()
                 .accessibilityLabel(Text(verbatim: label))
+                .help("Drag to move · arrow keys move, ⇧ larger steps · Enter confirms, Esc cancels")
                 .position(x: kept.midX, y: kept.midY)
             // Edges, then corners above them where the two meet.
             ForEach(Self.handles, id: \.0) { handle($0.0, $0.1, kept: kept) }
@@ -306,7 +307,9 @@ struct CropBar: View {
             Button("Confirm crop") { model.confirmCrop() }
                 .buttonStyle(.borderedProminent)
                 .tint(tokens(.accent))
+                .help("Confirm crop (Enter)")
             Button("Cancel crop") { model.cancelCrop() }
+                .help("Cancel crop (Esc)")
         }
         .onKeyPress(.escape) {
             model.cancelCrop()
