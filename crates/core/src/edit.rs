@@ -802,6 +802,8 @@ opt_struct!(
         flip_v: bool,
         straighten: f64,
         crop: [f64; 4],
+        vertical: f32,
+        horizontal: f32,
     }
 );
 opt_struct!(Normalize {
@@ -1169,6 +1171,7 @@ pub(crate) fn range(p: &str) -> (f64, f64) {
         "detail.sharpen.radius" => (0.5, 3.0),
         "effects.grain.size" => (0.5, 4.0),
         "geometry.straighten" => (-45.0, 45.0),
+        "geometry.vertical" | "geometry.horizontal" => (-100.0, 100.0),
         "geometry.crop.w" | "geometry.crop.h" => (0.05, 1.0),
         _ if p.starts_with("geometry.crop.") || p.starts_with("curve.") => (0.0, 1.0),
         _ if p.starts_with("basic.wb_pick.") => (0.25, 4.0),
@@ -1327,6 +1330,8 @@ impl EditDoc {
                 Op::Optics(_) => {}
                 Op::Geometry(g) => {
                     n(&mut o, "geometry.straighten", g.straighten);
+                    n(&mut o, "geometry.vertical", g.vertical.map(f64::from));
+                    n(&mut o, "geometry.horizontal", g.horizontal.map(f64::from));
                     if let Some([x, y, w, h]) = g.crop {
                         n(&mut o, "geometry.crop.x", Some(x));
                         n(&mut o, "geometry.crop.y", Some(y));
@@ -1813,6 +1818,8 @@ pub fn to_v1(doc: &EditDoc) -> Result<(Look, v1::EditDoc), EditError> {
     let mut gm = obj(&g);
     gm.remove("flip_h");
     gm.remove("flip_v");
+    gm.remove("vertical");
+    gm.remove("horizontal");
     let geometry: v1::Geometry = from_map(gm)?;
     let mut out = v1::EditDoc {
         v: 1,
@@ -2055,6 +2062,8 @@ fn resolve_unclamped(
             crop: g.crop.unwrap_or([0.0, 0.0, 1.0, 1.0]),
             flip_h: g.flip_h.unwrap_or(false),
             flip_v: g.flip_v.unwrap_or(false),
+            vertical: g.vertical.unwrap_or(0.0),
+            horizontal: g.horizontal.unwrap_or(0.0),
             uncropped: false,
         },
         nr_luma: a.nr_luma * s + b.nr_luma,

@@ -252,6 +252,8 @@ fn full(k: u32) -> EditDoc {
                 flip_v: Some(k == 1),
                 straighten: Some(2.0 * f),
                 crop: Some([0.1 * f, 0.1 * f, 0.5, 0.5]),
+                vertical: None,
+                horizontal: None,
             }),
         ],
     }

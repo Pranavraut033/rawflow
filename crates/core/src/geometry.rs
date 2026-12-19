@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Stage 5 on the float frame (S02 §3.9, §3.13): one bilinear resample through `output_to_source`
-//! (lens distortion → EXIF orientation → rotate → flip_h, flip_v → straighten → crop), then resize.
+//! (lens distortion → EXIF orientation → rotate → flip_h, flip_v → straighten → perspective → crop), then resize.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use crate::lens::Undistort;
@@ -18,6 +18,10 @@ pub struct Geometry {
     pub crop: [f64; 4],
     pub flip_h: bool,
     pub flip_v: bool,
+    /// Vertical keystone perspective correction in -100..100 (0 = none; positive widens top).
+    pub vertical: f32,
+    /// Horizontal keystone perspective correction in -100..100 (0 = none; positive widens left).
+    pub horizontal: f32,
     /// Preview only: the whole turned picture on its bounding canvas, crop ignored.
     pub uncropped: bool,
 }
@@ -30,6 +34,8 @@ impl Default for Geometry {
             crop: [0.0, 0.0, 1.0, 1.0],
             flip_h: false,
             flip_v: false,
+            vertical: 0.0,
+            horizontal: 0.0,
             uncropped: false,
         }
     }
@@ -69,6 +75,17 @@ fn unturn(turn: u32, x: f32, y: f32, (pw, ph): (f32, f32)) -> (f32, f32) {
         90 => (y, pw - 1.0 - x),
         180 => (pw - 1.0 - x, ph - 1.0 - y),
         270 => (ph - 1.0 - y, x),
+        _ => (x, y),
+    }
+}
+
+/// Forward inverse of `unturn`: position after a clockwise turn of `turn` degrees, given `(x, y)`
+/// before it in a buffer of size `(bw, bh)`.
+fn turn_pos(turn: u32, x: f32, y: f32, (bw, bh): (f32, f32)) -> (f32, f32) {
+    match turn {
+        90 => (bh - 1.0 - y, x),
+        180 => (bw - 1.0 - x, bh - 1.0 - y),
+        270 => (y, bw - 1.0 - x),
         _ => (x, y),
     }
 }
@@ -113,16 +130,98 @@ impl Straighten {
     }
 }
 
+/// Keystone homography strength at slider ±100 (`|kx| + |ky| ≤ 0.6 < 1`, so no singularity on the frame).
+const PERSPECTIVE_MAX_K: f32 = 0.3;
+/// Threshold below which vertical/horizontal perspective is treated as identity.
+pub(crate) const PERSPECTIVE_EPS: f32 = 1e-4;
+
+/// Keystone homography on a frame of size `(w, h)` (after orientation, rotate, flips and straighten).
+///
+/// In centred normalised coordinates `u = (x − w/2) / (w/2)`, `v = (y − h/2) / (h/2)`:
+/// - Forward (source → rectified): `(u', v') = (u, v) / (1 + kx·u + ky·v)`.
+///   Positive `vertical` (`ky > 0`) widens the top (`v = −1`) and narrows the bottom (`v = +1`).
+///   Positive `horizontal` (`kx > 0`) widens the left height (`u = −1`) and narrows the right (`u = +1`).
+/// - Inverse (rectified → source): `(u, v) = (u', v') / (1 − kx·u' − ky·v')`.
+///
+/// The kept output `(ow, oh)` is the largest centred inscribed rectangle of aspect `w:h` inside the
+/// forward-warped quad (`scale = 1 / (1 + |kx| + |ky|)`), so every kept pixel maps inside `[0, w] × [0, h]`.
+struct Perspective {
+    kx: f32,
+    ky: f32,
+    w: f32,
+    h: f32,
+    ow: usize,
+    oh: usize,
+}
+
+impl Perspective {
+    fn new(vertical: f32, horizontal: f32, w: usize, h: usize) -> Self {
+        let (w, h) = ((w as f32).max(1.0), (h as f32).max(1.0));
+        let ky = (vertical.clamp(-100.0, 100.0) / 100.0) * PERSPECTIVE_MAX_K;
+        let kx = (horizontal.clamp(-100.0, 100.0) / 100.0) * PERSPECTIVE_MAX_K;
+        let s = 1.0 / (1.0 + kx.abs() + ky.abs());
+        let ow = ((w * s) as usize).max(1);
+        let oh = ((h * s) as usize).max(1);
+        Self {
+            kx,
+            ky,
+            w,
+            h,
+            ow,
+            oh,
+        }
+    }
+
+    /// Output `(x, y)` → source `(sx, sy)` before perspective. Returns `(NaN, NaN)` past the horizon.
+    fn inverse(&self, x: f32, y: f32) -> (f32, f32) {
+        let (hw, hh) = (self.w / 2.0, self.h / 2.0);
+        let (u, v) = (
+            (x - self.ow as f32 / 2.0) / hw,
+            (y - self.oh as f32 / 2.0) / hh,
+        );
+        let d = 1.0 - self.kx * u - self.ky * v;
+        if d <= 1e-6 {
+            return (f32::NAN, f32::NAN);
+        }
+        ((u / d) * hw + hw, (v / d) * hh + hh)
+    }
+
+    /// Source `(x, y)` before perspective → output `(ox, oy)` after perspective.
+    fn forward(&self, x: f32, y: f32) -> (f32, f32) {
+        let (hw, hh) = (self.w / 2.0, self.h / 2.0);
+        let (u, v) = ((x - hw) / hw, (y - hh) / hh);
+        let d = 1.0 + self.kx * u + self.ky * v;
+        if d <= 1e-6 {
+            return (f32::NAN, f32::NAN);
+        }
+        (
+            (u / d) * hw + self.ow as f32 / 2.0,
+            (v / d) * hh + self.oh as f32 / 2.0,
+        )
+    }
+
+    /// Symmetric bounding canvas centred on `(ow/2, oh/2)` enclosing all four warped corners of `[0, w] × [0, h]`.
+    fn bounds(&self) -> (usize, usize) {
+        let max_scale = 1.0 / (1.0 - self.kx.abs() - self.ky.abs());
+        (
+            (self.w * max_scale).ceil() as usize,
+            (self.h * max_scale).ceil() as usize,
+        )
+    }
+}
+
 /// Everything about the chain that depends only on the geometry, the orientation and the buffer size.
 struct Plan {
     turn_o: u32,
     turn_r: u32,
     flip_h: bool,
     flip_v: bool,
-    /// Size after orientation, after rotate.
+    /// Decoded buffer size, size after orientation, size after rotate.
+    full: (usize, usize),
     after_o: (usize, usize),
     after_r: (usize, usize),
     straighten: Option<Straighten>,
+    perspective: Option<Perspective>,
     /// Crop origin and the output size.
     origin: (usize, usize),
     out: (usize, usize),
@@ -136,28 +235,56 @@ impl Plan {
         let after_r = turned(after_o, turn_r);
         let mut straighten = (g.straighten.abs() > 0.01)
             .then(|| Straighten::new(g.straighten, after_r.0, after_r.1));
-        let (iw, ih) = straighten.as_ref().map_or(after_r, |s| (s.ow, s.oh));
+        let (sw, sh) = straighten.as_ref().map_or(after_r, |s| (s.ow, s.oh));
+        let mut perspective = (g.vertical.abs() > PERSPECTIVE_EPS
+            || g.horizontal.abs() > PERSPECTIVE_EPS)
+            .then(|| Perspective::new(g.vertical, g.horizontal, sw, sh));
+        let (iw, ih) = perspective.as_ref().map_or((sw, sh), |p| (p.ow, p.oh));
         if g.uncropped {
             // The bounding canvas, grown so that its offset to the kept picture is whole pixels.
-            let out = straighten.as_mut().map_or(after_r, |s| {
+            let even = |b: usize, i: usize| i + 2 * b.saturating_sub(i).div_ceil(2);
+            let out = if let Some(p) = perspective.as_mut() {
+                let (mut bw, mut bh) = p.bounds();
+                if let Some(s) = &straighten {
+                    let cap = after_r.0.max(after_r.1).saturating_mul(4).max(1);
+                    let (rw, rh) = (after_r.0 as f32, after_r.1 as f32);
+                    for (rx, ry) in [(0.0, 0.0), (rw, 0.0), (0.0, rh), (rw, rh)] {
+                        let (dx, dy) = (rx - s.w / 2.0, ry - s.h / 2.0);
+                        let sx = s.c * dx + s.s * dy + s.ow as f32 / 2.0;
+                        let sy = -s.s * dx + s.c * dy + s.oh as f32 / 2.0;
+                        let (hw, hh) = (p.w / 2.0, p.h / 2.0);
+                        let (u, v) = ((sx - hw) / hw, (sy - hh) / hh);
+                        let d = 1.0 + p.kx * u + p.ky * v;
+                        if d > 0.1 {
+                            bw = bw.max(((2.0 * (u / d).abs() * hw).ceil() as usize).min(cap));
+                            bh = bh.max(((2.0 * (v / d).abs() * hh).ceil() as usize).min(cap));
+                        }
+                    }
+                }
+                (p.ow, p.oh) = (even(bw, iw), even(bh, ih));
+                (p.ow, p.oh)
+            } else if let Some(s) = straighten.as_mut() {
                 let (bw, bh) = s.bounds();
-                let even = |b: usize, i: usize| i + 2 * b.saturating_sub(i).div_ceil(2);
                 (s.ow, s.oh) = (even(bw, iw), even(bh, ih));
                 (s.ow, s.oh)
-            });
+            } else {
+                after_r
+            };
             return Self {
                 turn_o,
                 turn_r,
                 flip_h: g.flip_h,
                 flip_v: g.flip_v,
+                full,
                 after_o,
                 after_r,
                 straighten,
+                perspective,
                 origin: (0, 0),
                 out,
             };
         }
-        // v1 crop rounding (render.rs 873–880), in f64 on the straightened size.
+        // v1 crop rounding (render.rs 873–880), in f64 on the rectified size.
         let [x, y, w, h] = g.crop;
         let cx = ((x * iw as f64) as usize).min(iw.saturating_sub(1));
         let cy = ((y * ih as f64) as usize).min(ih.saturating_sub(1));
@@ -168,21 +295,24 @@ impl Plan {
             turn_r,
             flip_h: g.flip_h,
             flip_v: g.flip_v,
+            full,
             after_o,
             after_r,
             straighten,
+            perspective,
             origin: (cx, cy),
             out: (cw, ch),
         }
     }
 
-    /// No pixel moves: no turn, no flip, no straighten, full crop.
+    /// No pixel moves: no turn, no flip, no straighten, no perspective, full crop.
     fn is_identity(&self) -> bool {
         self.turn_o == 0
             && self.turn_r == 0
             && !self.flip_h
             && !self.flip_v
             && self.straighten.is_none()
+            && self.perspective.is_none()
             && self.origin == (0, 0)
             && self.out == self.after_r
     }
@@ -190,6 +320,9 @@ impl Plan {
     /// Output pixel `(x, y)` → position in the decoded buffer, before the lens.
     fn unlensed(&self, x: f32, y: f32) -> (f32, f32) {
         let (mut x, mut y) = (x + self.origin.0 as f32, y + self.origin.1 as f32);
+        if let Some(p) = &self.perspective {
+            (x, y) = p.inverse(x, y);
+        }
         if let Some(s) = &self.straighten {
             let (dx, dy) = (x - s.ow as f32 / 2.0, y - s.oh as f32 / 2.0);
             (x, y) = (
@@ -212,6 +345,35 @@ impl Plan {
             (self.after_o.0 as f32, self.after_o.1 as f32),
         );
         (x, y)
+    }
+
+    /// Forward inverse of `unlensed`: decoded-buffer position `(x, y)` (after lens) → stage-5 output position.
+    fn forward(&self, x: f32, y: f32) -> (f32, f32) {
+        let (mut x, mut y) = turn_pos(self.turn_o, x, y, (self.full.0 as f32, self.full.1 as f32));
+        (x, y) = turn_pos(
+            self.turn_r,
+            x,
+            y,
+            (self.after_o.0 as f32, self.after_o.1 as f32),
+        );
+        let size_r = (self.after_r.0 as f32, self.after_r.1 as f32);
+        if self.flip_h {
+            x = size_r.0 - 1.0 - x;
+        }
+        if self.flip_v {
+            y = size_r.1 - 1.0 - y;
+        }
+        if let Some(s) = &self.straighten {
+            let (dx, dy) = (x - s.w / 2.0, y - s.h / 2.0);
+            (x, y) = (
+                s.c * dx + s.s * dy + s.ow as f32 / 2.0,
+                -s.s * dx + s.c * dy + s.oh as f32 / 2.0,
+            );
+        }
+        if let Some(p) = &self.perspective {
+            (x, y) = p.forward(x, y);
+        }
+        (x - self.origin.0 as f32, y - self.origin.1 as f32)
     }
 
     /// Output pixel `(x, y)` → position in the decoded buffer.
@@ -272,6 +434,12 @@ impl<'a> Mapper<'a> {
         self.plan.source(x, y, self.lens.as_ref())
     }
 
+    /// Forward inverse of the unlensed geometry chain: source position `(x, y)` in the decoded buffer
+    /// → pixel position in the stage-5 output.
+    pub fn map_forward(&self, x: f32, y: f32) -> (f32, f32) {
+        self.plan.forward(x, y)
+    }
+
     /// As `map`, plus whether the unlensed position lies on the turned picture: −0.5 ≤ ux ≤ W−0.5, same for y
     /// (W, H = `full`); NaN counts as outside.
     pub fn map_inside(&self, x: f32, y: f32) -> ((f32, f32), bool) {
@@ -329,9 +497,19 @@ pub fn view_to_source(
     let (mut u, mut v) = (cx + u * cw, cy + v * ch);
     let turn_o = orientation_turn(orientation);
     let turn_r = rotate_turn(g.rotate);
-    if g.straighten.abs() > 0.01 {
-        let (rw, rh) = turned(turned((w, h), turn_o), turn_r);
-        let s = Straighten::new(g.straighten, rw, rh);
+    let (rw, rh) = turned(turned((w, h), turn_o), turn_r);
+    let straighten = (g.straighten.abs() > 0.01).then(|| Straighten::new(g.straighten, rw, rh));
+    let (sw, sh) = straighten.as_ref().map_or((rw, rh), |s| (s.ow, s.oh));
+    if g.vertical.abs() > PERSPECTIVE_EPS || g.horizontal.abs() > PERSPECTIVE_EPS {
+        let p = Perspective::new(g.vertical, g.horizontal, sw, sh);
+        let ur = (u - 0.5) * p.ow as f32 / (p.w / 2.0);
+        let vr = (v - 0.5) * p.oh as f32 / (p.h / 2.0);
+        let d = 1.0 - p.kx * ur - p.ky * vr;
+        if d > 1e-6 {
+            (u, v) = ((ur / d) * 0.5 + 0.5, (vr / d) * 0.5 + 0.5);
+        }
+    }
+    if let Some(s) = straighten {
         let (dx, dy) = ((u - 0.5) * s.ow as f32, (v - 0.5) * s.oh as f32);
         (u, v) = (
             (s.c * dx - s.s * dy) / s.w + 0.5,

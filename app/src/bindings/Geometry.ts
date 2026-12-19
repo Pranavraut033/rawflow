@@ -4,4 +4,4 @@
 /**
  * `crop` = [x, y, w, h] as fractions of the straightened image (after rotate, flips and straighten).
  */
-export type Geometry = { rotate?: number, flip_h?: boolean, flip_v?: boolean, straighten?: number, crop?: [number, number, number, number], };
+export type Geometry = { rotate?: number, flip_h?: boolean, flip_v?: boolean, straighten?: number, crop?: [number, number, number, number], vertical?: number, horizontal?: number, };

@@ -443,7 +443,7 @@ fn apply_is_bit_equal_for_1_and_8_threads() {
         crop: [0.1, 0.1, 0.7, 0.8],
         flip_h: true,
         flip_v: false,
-        uncropped: false,
+        ..Geometry::default()
     };
     let knots = [1.0f32, 1.03, 1.08];
     let run = |n| with_threads(n, || apply(smooth_frame(97, 61), &g, 6, Some(&knots)));
@@ -821,4 +821,252 @@ fn s02_a57_crop_space() {
     )
     .1;
     assert!((a0 * a90 - 1.0).abs() < 1e-3, "{a0} {a90}");
+}
+
+// ---- perspective correction (keystone homography) ------------------------------------------------
+
+#[test]
+fn perspective_zero_is_identity() {
+    let img = index_image(8, 6);
+    let f = frame_of(&img);
+    let ptr = f.px.as_ptr();
+    let g = Geometry {
+        vertical: 0.0,
+        horizontal: 0.0,
+        ..Geometry::default()
+    };
+    let out = apply(f, &g, 1, None);
+    assert_eq!(out.px.as_ptr(), ptr);
+    assert_eq!(output_size(&g, 1, (8, 6)), (8, 6));
+    let m = Mapper::new(&g, 1, None, (8, 6));
+    assert_eq!(m.map(3.5, 2.25), (3.5, 2.25));
+    assert_eq!(m.map_forward(3.5, 2.25), (3.5, 2.25));
+    assert_eq!(crop_space(&g, 1, (8, 6)), ([0.0, 0.0, 1.0, 1.0], 8.0 / 6.0));
+}
+
+#[test]
+fn perspective_corners_and_sign() {
+    let full = (300, 200);
+    // Positive vertical: top becomes wider than bottom under forward mapping.
+    let g_pos_v = Geometry {
+        vertical: 50.0,
+        ..Geometry::default()
+    };
+    let m = Mapper::new(&g_pos_v, 1, None, full);
+    let tl = m.map_forward(0.0, 0.0);
+    let tr = m.map_forward(300.0, 0.0);
+    let bl = m.map_forward(0.0, 200.0);
+    let br = m.map_forward(300.0, 200.0);
+    let top_w = tr.0 - tl.0;
+    let bot_w = br.0 - bl.0;
+    assert!(
+        top_w > bot_w * 1.2,
+        "positive vertical must widen top: top_w={top_w}, bot_w={bot_w}"
+    );
+    // Symmetric about vertical centreline.
+    let (ow, oh) = output_size(&g_pos_v, 1, full);
+    let c = m.map_forward(150.0, 100.0);
+    assert!((c.0 - ow as f32 / 2.0).abs() < 1e-4 && (c.1 - oh as f32 / 2.0).abs() < 1e-4);
+    // In inverse mapping, the top row spans a narrower source width than the bottom row (stretched out).
+    let inv_tl = m.map(0.0, 0.0);
+    let inv_tr = m.map((ow - 1) as f32, 0.0);
+    let inv_bl = m.map(0.0, (oh - 1) as f32);
+    let inv_br = m.map((ow - 1) as f32, (oh - 1) as f32);
+    assert!(
+        (inv_tr.0 - inv_tl.0) < (inv_br.0 - inv_bl.0),
+        "inverse top span must be narrower than bottom span"
+    );
+
+    // Negative vertical reverses the keystone: bottom wider than top.
+    let g_neg_v = Geometry {
+        vertical: -50.0,
+        ..Geometry::default()
+    };
+    let m_neg = Mapper::new(&g_neg_v, 1, None, full);
+    let top_w_neg = m_neg.map_forward(300.0, 0.0).0 - m_neg.map_forward(0.0, 0.0).0;
+    let bot_w_neg = m_neg.map_forward(300.0, 200.0).0 - m_neg.map_forward(0.0, 200.0).0;
+    assert!(
+        bot_w_neg > top_w_neg * 1.2,
+        "negative vertical must widen bottom: top={top_w_neg}, bot={bot_w_neg}"
+    );
+
+    // Positive horizontal: left edge becomes taller than right edge under forward mapping.
+    let g_pos_h = Geometry {
+        horizontal: 50.0,
+        ..Geometry::default()
+    };
+    let mh = Mapper::new(&g_pos_h, 1, None, full);
+    let left_h = mh.map_forward(0.0, 200.0).1 - mh.map_forward(0.0, 0.0).1;
+    let right_h = mh.map_forward(300.0, 200.0).1 - mh.map_forward(300.0, 0.0).1;
+    assert!(
+        left_h > right_h * 1.2,
+        "positive horizontal must widen left height: left={left_h}, right={right_h}"
+    );
+
+    // Negative horizontal: right edge becomes taller than left edge.
+    let g_neg_h = Geometry {
+        horizontal: -50.0,
+        ..Geometry::default()
+    };
+    let mhn = Mapper::new(&g_neg_h, 1, None, full);
+    let left_hn = mhn.map_forward(0.0, 200.0).1 - mhn.map_forward(0.0, 0.0).1;
+    let right_hn = mhn.map_forward(300.0, 200.0).1 - mhn.map_forward(300.0, 0.0).1;
+    assert!(
+        right_hn > left_hn * 1.2,
+        "negative horizontal must widen right height: left={left_hn}, right={right_hn}"
+    );
+}
+
+#[test]
+fn perspective_forward_inverse_round_trip() {
+    let full = (320, 200);
+    let cases = [
+        (
+            1u16,
+            Geometry {
+                vertical: 40.0,
+                ..Geometry::default()
+            },
+        ),
+        (
+            1,
+            Geometry {
+                horizontal: -60.0,
+                ..Geometry::default()
+            },
+        ),
+        (
+            1,
+            Geometry {
+                vertical: 75.0,
+                horizontal: -50.0,
+                ..Geometry::default()
+            },
+        ),
+        (
+            6,
+            Geometry {
+                rotate: 90,
+                flip_h: true,
+                straighten: 7.5,
+                vertical: -35.0,
+                horizontal: 45.0,
+                crop: [0.1, 0.15, 0.7, 0.65],
+                ..Geometry::default()
+            },
+        ),
+    ];
+    for (o, g) in cases {
+        let m = Mapper::new(&g, o, None, full);
+        let (ow, oh) = output_size(&g, o, full);
+        for (fx, fy) in [(0.0, 0.0), (0.25, 0.75), (0.5, 0.5), (0.9, 0.2)] {
+            let (ox, oy) = (fx * (ow - 1) as f32, fy * (oh - 1) as f32);
+            let (sx, sy) = m.map(ox, oy);
+            let (rx, ry) = m.map_forward(sx, sy);
+            assert!(
+                (rx - ox).abs() < 1e-3 && (ry - oy).abs() < 1e-3,
+                "o={o} {g:?} ({ox},{oy}) -> ({sx},{sy}) -> ({rx},{ry})"
+            );
+            let (sx2, sy2) = m.map(rx, ry);
+            assert!(
+                (sx2 - sx).abs() < 1e-3 && (sy2 - sy).abs() < 1e-3,
+                "o={o} {g:?} inverse round-trip"
+            );
+        }
+    }
+}
+
+#[test]
+fn perspective_crop_and_uncropped_stay_within_bounds() {
+    let full = (240, 160);
+    for (vertical, horizontal, straighten) in [
+        (50.0f32, 0.0f32, 0.0f64),
+        (0.0, -70.0, 0.0),
+        (100.0, 100.0, 0.0),
+        (-100.0, -100.0, 0.0),
+        (40.0, -30.0, 6.0),
+    ] {
+        let kept = Geometry {
+            vertical,
+            horizontal,
+            straighten,
+            ..Geometry::default()
+        };
+        let (iw, ih) = output_size(&kept, 1, full);
+        assert!(iw >= 1 && ih >= 1 && iw <= full.0 && ih <= full.1);
+        let mk = Mapper::new(&kept, 1, None, full);
+        // Every pixel in the kept frame (and any sub-crop of it) maps inside the source image.
+        for j in (0..ih).step_by(3).chain([ih - 1]) {
+            for i in (0..iw).step_by(3).chain([iw - 1]) {
+                let ((sx, sy), inside) = mk.map_inside(i as f32, j as f32);
+                assert!(
+                    inside && sx.is_finite() && sy.is_finite(),
+                    "v={vertical} h={horizontal} s={straighten}: ({i},{j}) -> ({sx},{sy}) inside={inside}"
+                );
+            }
+        }
+        // Sub-crop stays strictly inside source bounds too.
+        let cropped = Geometry {
+            crop: [0.15, 0.2, 0.6, 0.5],
+            ..kept
+        };
+        let (cw, ch) = output_size(&cropped, 1, full);
+        let mc = Mapper::new(&cropped, 1, None, full);
+        for (i, j) in [(0, 0), (cw - 1, 0), (0, ch - 1), (cw - 1, ch - 1)] {
+            assert!(mc.map_inside(i as f32, j as f32).1);
+        }
+        // Uncropped canvas matches kept pixels bit-for-bit at whole-pixel offsets and crop_space is valid.
+        let un = Geometry {
+            uncropped: true,
+            ..cropped
+        };
+        let (bw, bh) = output_size(&un, 1, full);
+        assert!(bw >= iw && bh >= ih && (bw - iw) % 2 == 0 && (bh - ih) % 2 == 0);
+        let (dx, dy) = ((bw - iw) / 2, (bh - ih) / 2);
+        let mu = Mapper::new(&un, 1, None, full);
+        for (i, j) in [(0, 0), (iw / 2, ih / 2), (iw - 1, ih - 1)] {
+            let a = mk.map(i as f32, j as f32);
+            let b = mu.map((i + dx) as f32, (j + dy) as f32);
+            assert_eq!(
+                (a.0.to_bits(), a.1.to_bits()),
+                (b.0.to_bits(), b.1.to_bits())
+            );
+        }
+        let ([rx, ry, rw, rh], aspect) = crop_space(&cropped, 1, full);
+        assert!(
+            rx >= 0.0
+                && ry >= 0.0
+                && rw > 0.0
+                && rh > 0.0
+                && rx + rw <= 1.0 + 1e-9
+                && ry + rh <= 1.0 + 1e-9,
+            "invalid crop_space: [{rx}, {ry}, {rw}, {rh}]"
+        );
+        assert!((aspect - iw as f64 / ih as f64).abs() < 1e-9);
+
+        // view_to_source matches output_to_source exactly at fractional pixel centres (full crop)
+        // and within crop-truncation slack on a sub-crop.
+        for (i, j) in [(0, 0), (iw / 2, ih / 2), (iw - 1, ih - 1)] {
+            let (px, py) = (i as f32 + 0.5, j as f32 + 0.5);
+            let (vu, vv) = view_to_source(px / iw as f32, py / ih as f32, &kept, 1, full.0, full.1);
+            let (ox, oy) = output_to_source(px, py, &kept, 1, None, full);
+            assert!(
+                (vu * full.0 as f32 - ox).abs() < 1e-2 && (vv * full.1 as f32 - oy).abs() < 1e-2,
+                "v={vertical} h={horizontal} ({i},{j}): view ({}, {}) vs output ({ox}, {oy})",
+                vu * full.0 as f32,
+                vv * full.1 as f32
+            );
+        }
+        for (i, j) in [(0, 0), (cw / 2, ch / 2), (cw - 1, ch - 1)] {
+            let (u, v) = ((i as f32 + 0.5) / cw as f32, (j as f32 + 0.5) / ch as f32);
+            let (vu, vv) = view_to_source(u, v, &cropped, 1, full.0, full.1);
+            let (ox, oy) = output_to_source(i as f32, j as f32, &cropped, 1, None, full);
+            assert!(
+                (vu * full.0 as f32 - ox).abs() <= 3.0 && (vv * full.1 as f32 - oy).abs() <= 3.0,
+                "v={vertical} h={horizontal} cropped ({i},{j}): view ({}, {}) vs output ({ox}, {oy})",
+                vu * full.0 as f32,
+                vv * full.1 as f32
+            );
+        }
+    }
 }

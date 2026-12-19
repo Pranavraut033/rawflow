@@ -42,6 +42,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, OnceLock};
 
 pub use crate::card::*;
+pub use rawflow_core::preview::FocusMap;
 
 type Opener = Box<dyn Fn() -> Result<Library, EditError> + Send + Sync>;
 /// Opens a URL in the browser; the app sets the opener plugin's, a test sets a recorder.
@@ -1927,6 +1928,16 @@ pub fn preview_faces(
 ) -> Result<Vec<[f64; 4]>, IpcError> {
     let doc = parse_doc(&req.doc_json)?;
     Ok(state.engine.faces(req.session, &doc)?)
+}
+
+/// Tile-by-tile sharpness grid (`16 × 12`, row-major) of the photo as `doc` renders it.
+pub fn preview_focus_map(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: PreviewHistogramReq,
+) -> Result<FocusMap, IpcError> {
+    let doc = parse_doc(&req.doc_json)?;
+    Ok(state.engine.focus_map_doc(req.session, &doc)?)
 }
 
 // ---------- shell ----------

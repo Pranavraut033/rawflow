@@ -419,6 +419,11 @@ export function previewFaces(req: PreviewHistogramReq): Promise<Array<[number, n
   return invoke<Array<[number, number, number, number]>>("preview_faces", { req });
 }
 
+/** `preview_focus_map` (quick) */
+export function previewFocusMap(req: PreviewHistogramReq): Promise<{ cols: number, rows: number, scores: Array<number>, }> {
+  return invoke<{ cols: number, rows: number, scores: Array<number>, }>("preview_focus_map", { req });
+}
+
 /** `auto_reason_parts` (quick) */
 export function autoReasonParts(req: ReasonPartsReq): Promise<Array<[string, Array<string>]>> {
   return invoke<Array<[string, Array<string>]>>("auto_reason_parts", { req });
@@ -699,6 +704,7 @@ export interface Commands {
   previewPickWhite(req: PickWhiteReq): Promise<[number, number]>;
   previewCropFrame(req: PreviewHistogramReq): Promise<CropFrame>;
   previewFaces(req: PreviewHistogramReq): Promise<Array<[number, number, number, number]>>;
+  previewFocusMap(req: PreviewHistogramReq): Promise<{ cols: number, rows: number, scores: Array<number>, }>;
   autoReasonParts(req: ReasonPartsReq): Promise<Array<[string, Array<string>]>>;
   presetList(): Promise<Array<PresetEntry>>;
   presetShelfQuery(req: ShelfQueryReq): Promise<PresetShelves>;
@@ -804,6 +810,7 @@ export const commands: Commands = {
   previewPickWhite,
   previewCropFrame,
   previewFaces,
+  previewFocusMap,
   autoReasonParts,
   presetList,
   presetShelfQuery,

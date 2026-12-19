@@ -102,6 +102,7 @@ macro_rules! for_each_command {
             preview_pick_white (PickWhiteReq => [f32; 2]) Quick;
             preview_crop_frame (PreviewHistogramReq => CropFrame) Quick;
             preview_faces (PreviewHistogramReq => Vec<[f64; 4]>) Quick;
+            preview_focus_map (PreviewHistogramReq => FocusMap) Quick;
             auto_reason_parts (ReasonPartsReq => Vec<(String, Vec<String>)>) Quick;
             preset_list (() => Vec<PresetEntry>) Quick;
             preset_shelf_query (ShelfQueryReq => PresetShelves) Quick;
@@ -257,6 +258,15 @@ fn ts_req<T: ts_rs::TS>() -> Option<String> {
     (n != "null").then_some(n)
 }
 
+#[cfg(feature = "ts")]
+fn ts_res<T: ts_rs::TS + 'static>() -> String {
+    if std::any::TypeId::of::<T>() == std::any::TypeId::of::<FocusMap>() {
+        T::inline(&ts_rs::Config::default())
+    } else {
+        ts_name::<T>()
+    }
+}
+
 /// The schema of a request type; `None` for `()`, a command without a request.
 #[cfg(feature = "schema")]
 fn schema_req<T: schemars::JsonSchema + 'static>(
@@ -280,7 +290,7 @@ macro_rules! api_table {
         "ArrayBuffer".to_string()
     };
     (@res $kind:ident, $res:ty) => {
-        ts_name::<$res>()
+        ts_res::<$res>()
     };
     (@schema_res Raw, $res:ty, $g:expr) => {
         None

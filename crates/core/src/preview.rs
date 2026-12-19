@@ -15,6 +15,7 @@
 #[cfg(feature = "gpu")]
 mod gpu;
 
+pub use crate::cull::FocusMap;
 use crate::edit::{self, EditDoc, EditError, HslTab};
 use crate::geometry::{self, Mapper};
 use crate::look::{AutoWb, Params};
@@ -519,6 +520,8 @@ fn moves_pixels(g: &geometry::Geometry, orientation: u16, knots: Option<&[f32]>)
         || g.flip_h
         || g.flip_v
         || g.straighten.abs() > 0.01
+        || g.vertical.abs() > geometry::PERSPECTIVE_EPS
+        || g.horizontal.abs() > geometry::PERSPECTIVE_EPS
         || knots.is_some_and(|k| k.len() >= 2)
 }
 
@@ -566,6 +569,8 @@ fn map_key(gen: u64, lin: &Linear, p: &Params, pl: &Plan) -> Vec<u64> {
         u64::from(g.flip_h),
         u64::from(g.flip_v),
         g.straighten.to_bits(),
+        u64::from(g.vertical.to_bits()),
+        u64::from(g.horizontal.to_bits()),
         u64::from(g.uncropped),
     ];
     key.extend(g.crop.iter().map(|c| c.to_bits()));
@@ -1397,6 +1402,44 @@ impl Engine {
         res
     }
 
+    /// Tile-by-tile sharpness grid (`16 × 12`, row-major) of the whole output, computed with
+    /// [`crate::cull::focus_map`] on the luma of a 1024 px render.
+    pub fn focus_map(
+        &self,
+        session: SessionId,
+        p: &Params,
+        look: Option<&Look>,
+    ) -> Result<FocusMap, PreviewError> {
+        let sess = self.session(session)?;
+        let (img, _) = self.draw(&sess, p, look, Target::Whole(1024.0), false)?;
+        let mut px = Vec::with_capacity(img.w * img.h);
+        for p in img.px.chunks_exact(4) {
+            let &[r, g, b, _] = p else { continue };
+            let y = (0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b)) / 255.0;
+            px.push(y);
+        }
+        let grey = crate::cull::Grey {
+            w: img.w,
+            h: img.h,
+            px,
+        };
+        Ok(crate::cull::focus_map(
+            &grey,
+            crate::cull::FOCUS_MAP_COLS,
+            crate::cull::FOCUS_MAP_ROWS,
+        ))
+    }
+
+    /// `focus_map` of a document.
+    pub fn focus_map_doc(
+        &self,
+        session: SessionId,
+        doc: &EditDoc,
+    ) -> Result<FocusMap, PreviewError> {
+        let (look, params) = resolve_doc(doc)?;
+        self.focus_map(session, &params, Some(&look))
+    }
+
     /// `render::nr_sigma` of `session`'s decode for `wb`, cached on the held decode.
     pub fn nr_sigma(&self, session: SessionId, wb: WbPreset) -> Result<[f32; 3], PreviewError> {
         let sess = self.session(session)?;
@@ -2008,5 +2051,89 @@ mod explain_tests {
             Some(3)
         );
         assert_eq!(max_channel_diff(&[0; 4], &[0; 8]), None);
+    }
+
+    #[test]
+    fn focus_map_doc_distinguishes_sharp_and_blurred_halves() {
+        let (w, h) = (512usize, 384usize);
+        let mut sharp = vec![0.0f32; w * h];
+        for (idx, v) in sharp.iter_mut().enumerate() {
+            let (x, y) = (idx % w, idx / w);
+            *v = if ((x / 8) + (y / 8)) % 2 == 0 {
+                0.7
+            } else {
+                0.05
+            };
+        }
+        let mut blurred = sharp.clone();
+        let mut tmp = vec![0.0f32; w * h];
+        for _ in 0..6 {
+            for y in 0..h {
+                for x in 0..w {
+                    let mut sum = 0.0f32;
+                    let mut n = 0.0f32;
+                    for dy in -2i32..=2 {
+                        let yy = (y as i32 + dy).clamp(0, h as i32 - 1) as usize;
+                        for dx in -2i32..=2 {
+                            let xx = (x as i32 + dx).clamp(0, w as i32 - 1) as usize;
+                            sum += blurred.get(yy * w + xx).copied().unwrap_or(0.0);
+                            n += 1.0;
+                        }
+                    }
+                    if let Some(o) = tmp.get_mut(y * w + x) {
+                        *o = sum / n;
+                    }
+                }
+            }
+            std::mem::swap(&mut blurred, &mut tmp);
+        }
+        let mut px = Vec::with_capacity(w * h);
+        for y in 0..h {
+            for x in 0..w {
+                let v = if x < w / 2 {
+                    sharp.get(y * w + x).copied().unwrap_or(0.0)
+                } else {
+                    blurred.get(y * w + x).copied().unwrap_or(0.0)
+                };
+                px.push([v, v, v]);
+            }
+        }
+        let eng = Engine::new(false);
+        let sess = eng
+            .open_linear(Linear {
+                px,
+                w,
+                h,
+                orientation: 1,
+                raw: false,
+                knots: None,
+                has_matrix: false,
+            })
+            .unwrap_or(SessionId(0));
+        let map = eng.focus_map_doc(sess, &EditDoc::default());
+        assert!(map.is_ok(), "{map:?}");
+        let Ok(map) = map else { return };
+        assert_eq!((map.cols, map.rows), (16, 12));
+        assert_eq!(map.scores.len(), 192);
+        let (mut left_sum, mut left_n, mut right_sum, mut right_n) =
+            (0.0f32, 0usize, 0.0f32, 0usize);
+        for r in 0..12 {
+            for c in 0..16 {
+                let s = map.scores.get(r * 16 + c).copied().unwrap_or(0.0);
+                if c < 7 {
+                    left_sum += s;
+                    left_n += 1;
+                } else if c > 8 {
+                    right_sum += s;
+                    right_n += 1;
+                }
+            }
+        }
+        let left_mean = left_sum / left_n as f32;
+        let right_mean = right_sum / right_n as f32;
+        assert!(
+            left_mean > right_mean + 0.3,
+            "left_mean={left_mean} right_mean={right_mean}"
+        );
     }
 }

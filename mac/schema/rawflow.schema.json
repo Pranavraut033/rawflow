@@ -801,6 +801,15 @@
         "type": "array"
       }
     },
+    "preview_focus_map": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/PreviewHistogramReq"
+      },
+      "res": {
+        "$ref": "#/definitions/FocusMap"
+      }
+    },
     "preview_histogram": {
       "kind": "quick",
       "req": {
@@ -3757,6 +3766,34 @@
       ],
       "type": "object"
     },
+    "FocusMap": {
+      "description": "Tile-by-tile sharpness grid over a photo (row-major, `cols * rows` entries; `0.0` where a tile is too small or edgeless).",
+      "properties": {
+        "cols": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "rows": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "scores": {
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "cols",
+        "rows",
+        "scores"
+      ],
+      "type": "object"
+    },
     "Folder": {
       "properties": {
         "id": {
@@ -3966,6 +4003,13 @@
             "null"
           ]
         },
+        "horizontal": {
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
         "rotate": {
           "format": "uint32",
           "minimum": 0.0,
@@ -3976,6 +4020,13 @@
         },
         "straighten": {
           "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "vertical": {
+          "format": "float",
           "type": [
             "number",
             "null"

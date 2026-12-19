@@ -33,3 +33,66 @@ fn s14_a15_registry_unchanged() {
         .collect();
     assert_eq!(got, want);
 }
+
+#[test]
+fn preview_focus_map_dispatches() {
+    use api::commands::AppState;
+    use api::jobs::{Emit, Event};
+    use api::{dispatch, Reply};
+    use rawflow_core::library::Library;
+    use rawflow_core::preview::Engine;
+    use rawflow_core::render::Linear;
+    use serde_json::json;
+    use std::sync::Arc;
+
+    struct NoopEmit;
+    impl Emit for NoopEmit {
+        fn emit(&self, _e: Event) {}
+    }
+
+    let tmp = std::env::temp_dir().join(format!("rawflow-api-focus-map-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let lib = Library::open_in(&tmp.join("data"), &tmp.join("cache")).unwrap();
+    let engine = Engine::new(false);
+    let (w, h) = (320usize, 240usize);
+    let px: Vec<[f32; 3]> = (0..w * h)
+        .map(|i| {
+            let (x, y) = (i % w, i / w);
+            let v = if x < w / 2 && ((x / 8) + (y / 8)) % 2 == 0 {
+                0.8
+            } else {
+                0.1
+            };
+            [v, v, v]
+        })
+        .collect();
+    let session = engine
+        .open_linear(Linear {
+            px,
+            w,
+            h,
+            orientation: 1,
+            raw: false,
+            knots: None,
+            has_matrix: false,
+        })
+        .unwrap();
+    let state = Arc::new(AppState::new(lib, engine));
+    let emit: Arc<dyn Emit> = Arc::new(NoopEmit);
+    let reply = dispatch(
+        &state,
+        &emit,
+        "preview_focus_map",
+        json!({ "session": session.0, "doc_json": "{\"v\":2}" }),
+    );
+    let _ = std::fs::remove_dir_all(&tmp);
+    let Reply::Json(val) = reply else {
+        panic!("expected Json reply, got {reply:?}");
+    };
+    assert_eq!(val["cols"], 16);
+    assert_eq!(val["rows"], 12);
+    let scores = val["scores"].as_array().unwrap();
+    assert_eq!(scores.len(), 192);
+    assert!(scores[0].as_f64().unwrap() > 1.0);
+    assert_eq!(scores[15].as_f64().unwrap(), 0.0);
+}

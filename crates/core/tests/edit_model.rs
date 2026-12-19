@@ -2623,6 +2623,8 @@ fn rotate_by_turns_the_crop() {
         crop: [0., 0., 1., 1.],
         flip_h: false,
         flip_v: false,
+        vertical: 0.0,
+        horizontal: 0.0,
         uncropped: false,
     };
     let full = (3000, 2000);
@@ -2670,6 +2672,8 @@ fn geom_of(d: &EditDoc) -> rawflow_core::geometry::Geometry {
                 crop: g.crop.unwrap_or([0.0, 0.0, 1.0, 1.0]),
                 flip_h: g.flip_h.unwrap_or(false),
                 flip_v: g.flip_v.unwrap_or(false),
+                vertical: g.vertical.unwrap_or(0.0),
+                horizontal: g.horizontal.unwrap_or(0.0),
                 uncropped: false,
             }),
             _ => None,
@@ -2749,4 +2753,46 @@ fn flip_by_negates_straighten() {
     assert!(!edit::flip_by(&doc_with_crop([0.1, 0.2, 0.3, 0.4]), true)
         .to_canonical_json()
         .contains("straighten"));
+}
+
+#[test]
+fn geometry_perspective_round_trip_and_validation() {
+    // Old document without vertical/horizontal round-trips unchanged.
+    let old =
+        r#"{"v":2,"ops":[{"geometry":{"rotate":90,"straighten":2.5,"crop":[0.1,0.1,0.8,0.8]}}]}"#;
+    let d_old = cur(old);
+    assert_eq!(d_old.to_canonical_json(), old);
+    let g_old = geom_of(&d_old);
+    assert_eq!((g_old.vertical, g_old.horizontal), (0.0, 0.0));
+
+    // Explicit 0 values are pruned so canonical JSON matches the old document.
+    let zero = r#"{"v":2,"ops":[{"geometry":{"rotate":90,"straighten":2.5,"crop":[0.1,0.1,0.8,0.8],"vertical":0,"horizontal":0}}]}"#;
+    assert_eq!(cur(zero).to_canonical_json(), old);
+
+    // Non-zero values in -100..=100 parse, canonicalise, resolve into Params, and pass to_v1.
+    let mut d = EditDoc::default();
+    d.set("geometry.vertical", "35").unwrap();
+    d.set("geometry.horizontal", "-20").unwrap();
+    let json = d.to_canonical_json();
+    let back = cur(&json);
+    assert_eq!(back.to_canonical_json(), json);
+    let g = geom_of(&back);
+    assert_eq!((g.vertical, g.horizontal), (35.0, -20.0));
+    assert!(edit::to_v1(&back).is_ok());
+
+    // Bounds: ±100 accepted, outside ±100 rejected with E_DOC_RANGE.
+    for ok in [
+        r#"{"v":2,"ops":[{"geometry":{"vertical":100,"horizontal":-100}}]}"#,
+        r#"{"v":2,"ops":[{"geometry":{"vertical":-100,"horizontal":100}}]}"#,
+    ] {
+        cur(ok);
+    }
+    for bad in [
+        r#"{"v":2,"ops":[{"geometry":{"vertical":100.5}}]}"#,
+        r#"{"v":2,"ops":[{"geometry":{"vertical":-101}}]}"#,
+        r#"{"v":2,"ops":[{"geometry":{"horizontal":101}}]}"#,
+        r#"{"v":2,"ops":[{"geometry":{"horizontal":-100.1}}]}"#,
+    ] {
+        assert_eq!(code(bad), "E_DOC_RANGE", "{bad}");
+    }
 }

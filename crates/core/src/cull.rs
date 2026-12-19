@@ -256,6 +256,43 @@ pub fn global_sharpness(g: &Grey) -> Option<f32> {
     v.get((v.len() * 9 / 10).min(v.len() - 1)).copied()
 }
 
+/// Default grid dimensions for [`focus_map`].
+pub const FOCUS_MAP_COLS: usize = 16;
+pub const FOCUS_MAP_ROWS: usize = 12;
+
+/// Tile-by-tile sharpness grid over a photo (row-major, `cols * rows` entries; `0.0` where a tile
+/// is too small or edgeless).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct FocusMap {
+    pub cols: u32,
+    pub rows: u32,
+    pub scores: Vec<f32>,
+}
+
+/// Sharpness score for each tile of a `cols × rows` grid over `g`, row-major.
+/// Tiles that are too small or below the edge noise floor score `0.0`.
+pub fn focus_map(g: &Grey, cols: usize, rows: usize) -> FocusMap {
+    let cols = cols.max(1);
+    let rows = rows.max(1);
+    let mut scores = Vec::with_capacity(cols * rows);
+    for r in 0..rows {
+        let y0 = r as f32 / rows as f32;
+        let y1 = (r + 1) as f32 / rows as f32;
+        for c in 0..cols {
+            let x0 = c as f32 / cols as f32;
+            let x1 = (c + 1) as f32 / cols as f32;
+            scores.push(sharpness(g, x0, y0, x1, y1).unwrap_or(0.0));
+        }
+    }
+    FocusMap {
+        cols: cols as u32,
+        rows: rows as u32,
+        scores,
+    }
+}
+
 // ---------- bursts ----------
 
 /// 32×32 grey thumbnail of the (upright) preview, for "do these frames look the same?".
@@ -940,6 +977,77 @@ mod tests {
         }
         assert_eq!(focus_location(&b), Some([6000, 4000, 3946, 2658]));
         assert_eq!(focus_location(b"nope"), None);
+    }
+
+    #[test]
+    fn focus_map_ranks_sharp_half_above_blurred_half() {
+        let (w, h) = (512usize, 384usize);
+        // Base crisp checkerboard/stripe pattern across the whole frame.
+        let mut sharp = vec![0.0f32; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                let s = if ((x / 8) + (y / 8)) % 2 == 0 {
+                    0.85
+                } else {
+                    0.15
+                };
+                sharp[y * w + x] = s;
+            }
+        }
+        // Strongly blur a copy (several 5×5 box-blur passes) for the right half.
+        let mut blurred = sharp.clone();
+        let mut tmp = vec![0.0f32; w * h];
+        for _ in 0..6 {
+            for y in 0..h {
+                for x in 0..w {
+                    let mut sum = 0.0f32;
+                    let mut n = 0.0f32;
+                    for dy in -2i32..=2 {
+                        let yy = (y as i32 + dy).clamp(0, h as i32 - 1) as usize;
+                        for dx in -2i32..=2 {
+                            let xx = (x as i32 + dx).clamp(0, w as i32 - 1) as usize;
+                            sum += blurred[yy * w + xx];
+                            n += 1.0;
+                        }
+                    }
+                    tmp[y * w + x] = sum / n;
+                }
+            }
+            std::mem::swap(&mut blurred, &mut tmp);
+        }
+        let mut px = vec![0.0f32; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                px[y * w + x] = if x < w / 2 {
+                    sharp[y * w + x]
+                } else {
+                    blurred[y * w + x]
+                };
+            }
+        }
+        let map = focus_map(&Grey { w, h, px }, FOCUS_MAP_COLS, FOCUS_MAP_ROWS);
+        assert_eq!(map.cols, FOCUS_MAP_COLS as u32);
+        assert_eq!(map.rows, FOCUS_MAP_ROWS as u32);
+        assert_eq!(map.scores.len(), FOCUS_MAP_COLS * FOCUS_MAP_ROWS);
+
+        let mut left_scores = Vec::new();
+        let mut right_scores = Vec::new();
+        for r in 0..FOCUS_MAP_ROWS {
+            for c in 0..FOCUS_MAP_COLS {
+                let score = map.scores[r * FOCUS_MAP_COLS + c];
+                if c < FOCUS_MAP_COLS / 2 - 1 {
+                    left_scores.push(score);
+                } else if c > FOCUS_MAP_COLS / 2 {
+                    right_scores.push(score);
+                }
+            }
+        }
+        let left_min = left_scores.iter().copied().fold(f32::MAX, f32::min);
+        let right_max = right_scores.iter().copied().fold(0.0f32, f32::max);
+        assert!(
+            left_min > right_max + 0.3,
+            "every sharp-half tile ({left_min}) must outscore every blurred-half tile ({right_max})"
+        );
     }
 }
 

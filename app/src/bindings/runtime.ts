@@ -156,6 +156,7 @@ export const COMMAND_NAMES = [
   "preview_pick_white",
   "preview_crop_frame",
   "preview_faces",
+  "preview_focus_map",
   "auto_reason_parts",
   "preset_list",
   "preset_shelf_query",

@@ -232,6 +232,10 @@
     "kind": "quick"
   },
   {
+    "name": "preview_focus_map",
+    "kind": "quick"
+  },
+  {
     "name": "auto_reason_parts",
     "kind": "quick"
   },
