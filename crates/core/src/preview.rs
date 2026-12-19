@@ -1742,7 +1742,7 @@ impl Engine {
         } else {
             0.0
         };
-        let mask = if p.subject_lift > 0.0 {
+        let mask = if p.subject_lift != 0.0 {
             dec.subject
                 .get_or_init(|| {
                     let lin = &dec.lin;
@@ -1842,7 +1842,7 @@ impl Engine {
 
     #[cfg(feature = "gpu")]
     fn develop_gpu(&self, dec: &Decoded, j: &Job) -> Result<Option<(Rgba, Backend)>, PreviewError> {
-        if j.cpu_only {
+        if j.cpu_only || (j.p.clarity != 0.0 && j.p.clarity_edge_aware) {
             return Ok(None);
         }
         let mut slot = lock(&self.gpu);

@@ -19,6 +19,9 @@ public enum DocPath {
         let parts = path.split(separator: ".").map(String.init)
         guard let head = parts.first else { return nil }
         if parts.count == 1 { return doc[head] }
+        if head == "normalize" {
+            return parts.dropFirst().reduce(doc[head]) { $0?[$1] }
+        }
         guard case .array(let ops)? = doc["ops"], let op = ops.first(where: { $0[head] != nil })?[head] else {
             return nil
         }
@@ -56,6 +59,12 @@ public enum DocPath {
         guard let head = parts.first else { return doc }
         if parts.count == 1 {
             top[head] = value
+            return .object(top)
+        }
+        if head == "normalize" {
+            let body = top[head] ?? .object([:])
+            let next = nested(body, Array(parts.dropFirst()), value)
+            if case .object(let o) = next, o.isEmpty { top[head] = nil } else { top[head] = next }
             return .object(top)
         }
         var ops: [JSON] = if case .array(let a)? = top["ops"] { a } else { [] }

@@ -68,6 +68,7 @@ final class EditModel {
             guard panelTab != oldValue, panelTab == .fineTune else { return }
             hover(nil)  // a card's preview is not shown over the fine-tune values
             refreshFine()
+            refreshSuggested()
         }
     }
     /// The core's fine-tune values by path (`edit_fine_tune`), read when the tab opens and after each commit; a
@@ -79,8 +80,16 @@ final class EditModel {
     var autoReason: String?
     /// The adaptive panel's front and More lists from the core's run (S10 §2.4).
     var layout: PanelState?
+    /// Top 4 suggested control ids for the current trip folder (or device-wide fallback).
+    private(set) var suggestedIds: [String] = []
     /// The panel's notice (promotion, Show everything, Reset layout) until Undo or Close.
     var panelNotice: String?
+    /// Whether the subject segmentation model is installed and available for Subject light.
+    var subjectModelAvailable = false
+    /// Fine-tune slider descriptor for `normalize.subject_lift` (-1.0..+1.5 EV).
+    static let subjectLightControl = PanelControl(
+        fields: ["normalize.subject_lift"], front: true, group: nil, id: "normalize.subject_lift",
+        kind: .slider(default: 0, hi: 1.5, lo: -1, step: 0.05), label: "Subject light", short: nil)
     /// Sections whose "More" is open: kept for the app run, never stored (S10-A21).
     var moreOpen: Set<String> = []
     /// The white balance picker is on: a click on the photo picks (S10 §2.5).
@@ -238,14 +247,47 @@ final class EditModel {
         }
     }
 
+    /// The panel's suggested controls, resolved against the panel table and excluding Crop-tool controls.
+    var suggestedControls: [PanelControl] {
+        guard let all = panel?.sections.flatMap(\.controls) else { return [] }
+        return suggestedIds.compactMap { id in
+            all.first { $0.id == id && !SectionView.isHiddenInPanel($0) }
+        }
+    }
+
+    /// Trip folder id of the open photo: the active folder filter, or the library folder containing its path.
+    private var currentFolderId: Int? {
+        if let f = app.folder { return f }
+        guard let path = current?.path else { return nil }
+        return app.folders.first { folder in
+            let prefix = folder.path.hasSuffix("/") ? folder.path : folder.path + "/"
+            return path.hasPrefix(prefix)
+        }?.id
+    }
+
+    /// Asks the core for the top 4 suggested controls for this trip folder (with device-wide fallback).
+    func refreshSuggested() {
+        guard let client else { return }
+        let fid = currentFolderId
+        Task {
+            if let ids = try? await client.editPanelSuggested(PanelSuggestedReq(folder: fid)),
+                fid == currentFolderId
+            {
+                suggestedIds = ids
+            }
+        }
+    }
+
     // MARK: Start-up and stop (S14 §2.9)
 
     /// The panel and the preview backend, once serve is up.
     func load(_ client: ServeClient) async throws {
         let panel = try await client.editPanel()
         self.panel = panel
+        subjectModelAvailable = (try? await client.subjectModelAvailable()) ?? false
         // The panel works without its layout (the table's own front flags), so a failure here is shown, not fatal.
         do { show(try await client.editPanelState()) } catch { failed(error) }
+        refreshSuggested()
         requeryPresets()
         if case .bool(let on)? = try? await client.localGet(LocalGetReq(key: "closeups_open")) { closeupsOpen = on }
         if case .bool(let on)? = try? await client.localGet(LocalGetReq(key: "loupe_on")) { loupeOn = on }
@@ -258,6 +300,7 @@ final class EditModel {
         activate(nil)
         fine = [:]
         fineMeta = nil
+        suggestedIds = []
         focusTimer?.cancel()
         focusTimer = nil
         focusMap = nil
@@ -370,6 +413,7 @@ final class EditModel {
         opening = true
         offline = item.offline
         baseThumb = thumbs[item.key]
+        refreshSuggested()
         defer { opening = false }
         guard let path = item.path else {
             banner = "This photo's file is not available."
@@ -1602,7 +1646,10 @@ final class EditModel {
             uncommitted = true
             failed(error)
         }
-        if origin == .edit { refreshFine() }
+        if origin == .edit {
+            refreshFine()
+            refreshSuggested()
+        }
     }
 
     // MARK: Adaptive panel (S10 §2.4): the rules are the core's; this only sends the change and shows the result.
@@ -1661,15 +1708,21 @@ final class EditModel {
     }
 
     /// Copy edits (⌘C): this photo's stored document, after what waits in a control is committed, goes to the app
-    /// for Paste here and in Library.
+    /// and local clipboard history for Paste here and in Library.
     func copyEdits() {
         guard let client, let hash else { return }
+        let photoName = current?.name
         // Paste waits for this task (`app.copying`), so it never reads the copy before it is made.
         app.copying = Task {
             await flush()
             do {
                 if let stored = try await client.libraryState(HashReq(hash: hash)).document.doc {
                     app.copied = stored
+                    if let updated = try? await client.clipboardAdd(
+                        ClipboardAddReq(docJson: stored.text(), label: nil, photoName: photoName))
+                    {
+                        app.clipboard = updated
+                    }
                 } else {
                     app.toast = "This photo's edit cannot be copied."
                 }

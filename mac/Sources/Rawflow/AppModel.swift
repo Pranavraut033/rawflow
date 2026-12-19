@@ -60,6 +60,10 @@ final class AppModel {
     private(set) var toastStamp = 0
     /// The edit document copied in Edit (⌘C), for Paste there and in Library (Tauri `clipboard`).
     var copied: JSON?
+    /// Persisted local clipboard history (pinned first, then most recent first).
+    var clipboard: [ClipboardEntry] = []
+    /// Last clipboard action error (such as exceeding the 5-pin cap), shown in `PasteSheet`.
+    var clipboardError: String?
     /// The copy in progress (Edit's ⌘C); Paste waits for it before it reads `copied`.
     @ObservationIgnored var copying: Task<Void, Never>?
     /// A batch (paste, apply, Auto) is running; another does not start meanwhile and its buttons are off.

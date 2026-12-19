@@ -642,6 +642,7 @@ fn s02_a3_neutral_params_change_nothing() {
         hsl: [[0.0; 3]; 8],
         split: [0.0; 5],
         clarity: 0.0,
+        clarity_edge_aware: false,
         fade: 0.0,
         vignette: 0.0,
         grain_amount: 0.0,

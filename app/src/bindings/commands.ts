@@ -644,6 +644,45 @@ export function editAutoNoise(req: HashReq): Promise<EditDoc> {
   return invoke<EditDoc>("edit_auto_noise", { req });
 }
 
+/** `subject_model_available` (quick) */
+export function subjectModelAvailable(): Promise<boolean> {
+  return invoke<boolean>("subject_model_available", { req: null });
+}
+
+/** `edit_panel_suggested` (quick) */
+export function editPanelSuggested(req: { 
+/**
+ * Trip folder id, or `None` to fall back directly to device-wide control usage.
+ */
+folder: number | null, }): Promise<Array<string>> {
+  return invoke<Array<string>>("edit_panel_suggested", { req });
+}
+
+/** `clipboard_list` (quick) */
+export function clipboardList(): Promise<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, }>> {
+  return invoke<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, }>>("clipboard_list", { req: null });
+}
+
+/** `clipboard_add` (quick) */
+export function clipboardAdd(req: { doc_json: string, label?: string, photo_name?: string, }): Promise<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, }>> {
+  return invoke<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, }>>("clipboard_add", { req });
+}
+
+/** `clipboard_pin` (quick) */
+export function clipboardPin(req: { index: number, }): Promise<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, }>> {
+  return invoke<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, }>>("clipboard_pin", { req });
+}
+
+/** `clipboard_unpin` (quick) */
+export function clipboardUnpin(req: { index: number, }): Promise<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, }>> {
+  return invoke<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, }>>("clipboard_unpin", { req });
+}
+
+/** `clipboard_remove` (quick) */
+export function clipboardRemove(req: { index: number, }): Promise<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, }>> {
+  return invoke<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, }>>("clipboard_remove", { req });
+}
+
 /** All commands as one object, so tests can swap it (`src/ipc/mock.ts`). */
 export interface Commands {
   libraryAddFolder(req: AddFolderReq): Promise<number>;
@@ -749,6 +788,17 @@ export interface Commands {
   libraryNotesSummary(req: LibraryNotesSummaryReq): Promise<{ [key in string]: Severity }>;
   editAutoLight(req: HashReq): Promise<EditDoc>;
   editAutoNoise(req: HashReq): Promise<EditDoc>;
+  subjectModelAvailable(): Promise<boolean>;
+  editPanelSuggested(req: { 
+/**
+ * Trip folder id, or `None` to fall back directly to device-wide control usage.
+ */
+folder: number | null, }): Promise<Array<string>>;
+  clipboardList(): Promise<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, }>>;
+  clipboardAdd(req: { doc_json: string, label?: string, photo_name?: string, }): Promise<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, }>>;
+  clipboardPin(req: { index: number, }): Promise<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, }>>;
+  clipboardUnpin(req: { index: number, }): Promise<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, }>>;
+  clipboardRemove(req: { index: number, }): Promise<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, }>>;
 }
 
 export const commands: Commands = {
@@ -855,6 +905,13 @@ export const commands: Commands = {
   libraryNotesSummary,
   editAutoLight,
   editAutoNoise,
+  subjectModelAvailable,
+  editPanelSuggested,
+  clipboardList,
+  clipboardAdd,
+  clipboardPin,
+  clipboardUnpin,
+  clipboardRemove,
 };
 
 /** Event payloads by event name (S09 §3.5). */

@@ -61,8 +61,12 @@ struct EditView: View {
         .sheet(isPresented: Binding(get: { model.app.pasting }, set: { model.app.pasting = $0 })) {
             PasteSheet(
                 initial: model.app.pasteGroups, tokens: tokens,
-                action: model.app.pasteMode == .apply ? "Apply to \(AppModel.photos(model.app.editTargets.count))" : "Paste"
-            ) { model.app.pasteInto($0) }
+                action: model.app.pasteMode == .apply ? "Apply to \(AppModel.photos(model.app.editTargets.count))" : "Paste",
+                history: model.app.pasteMode == .paste ? model.app.clipboard : [],
+                historyError: model.app.clipboardError,
+                onTogglePin: { model.app.toggleClipboardPin(at: $0) },
+                onRemove: { model.app.removeClipboardEntry(at: $0) }
+            ) { groups, doc in model.app.pasteInto(groups, doc: doc) }
         }
         .onKeyPress(keys: [.return, .escape]) { press in
             guard model.cropping else { return .ignored }
@@ -803,6 +807,10 @@ struct PanelView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     adjustments(panel)
                     if let notice = model.panelNotice { noticeRow(notice) }
+                    let suggested = model.suggestedControls
+                    if !suggested.isEmpty {
+                        SuggestedSectionView(model: model, controls: suggested, tokens: tokens)
+                    }
                     ForEach(panel.sections.filter { SectionView.hasVisibleControls($0) }) { section in
                         SectionView(model: model, section: section, tokens: tokens)
                     }
@@ -944,6 +952,91 @@ struct Disclosure: View {
     }
 }
 
+/// Top-of-Fine-tune "Suggested" group: the 4 controls most used on this trip (or device-wide fallback),
+/// reusing the standard panel control rows.
+struct SuggestedSectionView: View {
+    @Bindable var model: EditModel
+    let controls: [PanelControl]
+    let tokens: Tokens
+    @State private var expanded = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Disclosure(title: "Suggested", open: $expanded, tokens: tokens).font(.headline)
+            if expanded {
+                ForEach(controls) { control in
+                    PanelControlRow(
+                        model: model, control: control, tokens: tokens, scrollId: "suggested.\(control.id)")
+                }
+            }
+        }
+        .padding(.horizontal, PanelView.rowPadding)
+        .padding(.vertical, 4)
+    }
+}
+
+/// One standard control row shared by `SectionView` and `SuggestedSectionView`.
+struct PanelControlRow: View {
+    @Bindable var model: EditModel
+    let control: PanelControl
+    let tokens: Tokens
+    var scrollId: String? = nil
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 4) {
+            rowBody.frame(maxWidth: .infinity, alignment: .leading)
+            // Learning mode: "?" on top-level rows with fields (not Auto); HSL and split children have none.
+            if model.learningMode, !control.fields.isEmpty { ExplainButton(model: model, control: control, tokens: tokens) }
+        }
+        .id(scrollId ?? control.id)
+        .contextMenu {
+            if !control.fields.isEmpty { Button("Reset") { model.reset(control) } }
+            if model.isFront(control.id) {
+                Button("Unpin") { model.panelChange(.unpin, control.id) }
+            } else {
+                Button("Pin") { model.panelChange(.pin, control.id) }
+            }
+        }
+    }
+
+    @ViewBuilder private var rowBody: some View {
+        switch control.kind {
+        case .slider:
+            SliderRow(model: model, control: control, tokens: tokens, value: model.value(control), fine: model.fineRead(control))
+                .equatable()
+        case .switch(let d):
+            let on = model.switchShown(control)
+                ?? DocPath.get(model.doc, control.id).flatMap { if case .bool(let b) = $0 { b } else { nil } } ?? d
+            let locked = model.switchLocked(control)
+            VStack(alignment: .leading, spacing: 0) {
+                Ringed(tokens: tokens) {
+                    Toggle(isOn: Binding(get: { on }, set: { model.setToggle(control, $0) })) {
+                        Text(verbatim: control.label)
+                    }
+                    .disabled(locked)
+                }
+                if locked { Text("From the preset").font(.caption).foregroundStyle(tokens(.muted)) }
+            }
+        case .choice(let d, let options):
+            let chosen = DocPath.get(model.doc, control.id)?.string ?? d
+            Ringed(tokens: tokens) {
+                Picker(selection: Binding(get: { chosen }, set: { model.setChoice(control, $0) })) {
+                    ForEach(options, id: \.value) { Text(verbatim: $0.label).tag($0.value) }
+                } label: {
+                    Text(verbatim: control.label)
+                }
+            }
+        case .hsl(let tabs): HslRow(model: model, control: control, tabs: tabs, tokens: tokens)
+        case .splitTone(let controls): SplitToneRow(model: model, control: control, controls: controls, tokens: tokens)
+        case .rotate: RotateRow(model: model, control: control)
+        case .auto: AutoRow(model: model, control: control)
+        case .wbPicker: WbPickerRow(model: model, control: control)
+        case .curve: CurveRow(model: model, control: control, tokens: tokens)
+        case .crop: CropRow(model: model, control: control)
+        }
+    }
+}
+
 /// One panel section: a header that opens and closes it, its front controls, then "More" in place (S10 §2.2).
 /// Rows keep the section's own inset, so "More" rows line up with the front rows and get the same slider width.
 struct SectionView: View {
@@ -981,6 +1074,7 @@ struct SectionView: View {
             }
             if expanded {
                 rows(controls(\.front))
+                if section.id == "light" { subjectLightRow }
                 // The core leaves "More" empty unless it hides two or more controls behind a front one (S10-A20).
                 let more = controls(\.more)
                 if !more.isEmpty {
@@ -995,6 +1089,22 @@ struct SectionView: View {
             guard let id = model.reveal, section.controls.contains(where: { $0.id == id }) else { return }
             expanded = true
             if controls(\.more).contains(where: { $0.id == id }) { model.moreOpen.insert(section.id) }
+        }
+    }
+
+    /// Subject light slider when the subject model is installed, else a one-line hint to fetch it.
+    @ViewBuilder private var subjectLightRow: some View {
+        if model.subjectModelAvailable {
+            let control = EditModel.subjectLightControl
+            SliderRow(model: model, control: control, tokens: tokens, value: model.value(control))
+                .equatable()
+                .contextMenu { Button("Reset") { model.reset(control) } }
+        } else {
+            Text("Subject light: run rawflow models fetch subject to install the subject model.")
+                .font(.caption)
+                .foregroundStyle(tokens(.muted))
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 2)
         }
     }
 
@@ -1041,57 +1151,7 @@ struct SectionView: View {
     }
 
     private func row(_ control: PanelControl) -> some View {
-        HStack(alignment: .top, spacing: 4) {
-            rowBody(control).frame(maxWidth: .infinity, alignment: .leading)
-            // Learning mode: "?" on top-level rows with fields (not Auto); HSL and split children have none.
-            if model.learningMode, !control.fields.isEmpty { ExplainButton(model: model, control: control, tokens: tokens) }
-        }
-        .id(control.id)
-        .contextMenu {
-            if !control.fields.isEmpty { Button("Reset") { model.reset(control) } }
-            if model.isFront(control.id) {
-                Button("Unpin") { model.panelChange(.unpin, control.id) }
-            } else {
-                Button("Pin") { model.panelChange(.pin, control.id) }
-            }
-        }
-    }
-
-    @ViewBuilder private func rowBody(_ control: PanelControl) -> some View {
-        switch control.kind {
-        case .slider:
-            SliderRow(model: model, control: control, tokens: tokens, value: model.value(control), fine: model.fineRead(control))
-                .equatable()
-        case .switch(let d):
-            let on = model.switchShown(control)
-                ?? DocPath.get(model.doc, control.id).flatMap { if case .bool(let b) = $0 { b } else { nil } } ?? d
-            let locked = model.switchLocked(control)
-            VStack(alignment: .leading, spacing: 0) {
-                Ringed(tokens: tokens) {
-                    Toggle(isOn: Binding(get: { on }, set: { model.setToggle(control, $0) })) {
-                        Text(verbatim: control.label)
-                    }
-                    .disabled(locked)
-                }
-                if locked { Text("From the preset").font(.caption).foregroundStyle(tokens(.muted)) }
-            }
-        case .choice(let d, let options):
-            let chosen = DocPath.get(model.doc, control.id)?.string ?? d
-            Ringed(tokens: tokens) {
-                Picker(selection: Binding(get: { chosen }, set: { model.setChoice(control, $0) })) {
-                    ForEach(options, id: \.value) { Text(verbatim: $0.label).tag($0.value) }
-                } label: {
-                    Text(verbatim: control.label)
-                }
-            }
-        case .hsl(let tabs): HslRow(model: model, control: control, tabs: tabs, tokens: tokens)
-        case .splitTone(let controls): SplitToneRow(model: model, control: control, controls: controls, tokens: tokens)
-        case .rotate: RotateRow(model: model, control: control)
-        case .auto: AutoRow(model: model, control: control)
-        case .wbPicker: WbPickerRow(model: model, control: control)
-        case .curve: CurveRow(model: model, control: control, tokens: tokens)
-        case .crop: CropRow(model: model, control: control)
-        }
+        PanelControlRow(model: model, control: control, tokens: tokens)
     }
 }
 

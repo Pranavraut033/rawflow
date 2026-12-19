@@ -147,6 +147,13 @@ macro_rules! for_each_command {
             library_notes_summary (LibraryNotesSummaryReq => BTreeMap<String, Severity>) Quick;
             edit_auto_light (HashReq => EditDoc) Quick;
             edit_auto_noise (HashReq => EditDoc) Quick;
+            subject_model_available (() => bool) Quick;
+            edit_panel_suggested (PanelSuggestedReq => Vec<String>) Quick;
+            clipboard_list (() => Vec<ClipboardEntry>) Quick;
+            clipboard_add (ClipboardAddReq => Vec<ClipboardEntry>) Quick;
+            clipboard_pin (ClipboardIndexReq => Vec<ClipboardEntry>) Quick;
+            clipboard_unpin (ClipboardIndexReq => Vec<ClipboardEntry>) Quick;
+            clipboard_remove (ClipboardIndexReq => Vec<ClipboardEntry>) Quick;
         }
     };
 }
@@ -253,15 +260,28 @@ pub fn ts_name<T: ts_rs::TS>() -> String {
 }
 
 #[cfg(feature = "ts")]
-fn ts_req<T: ts_rs::TS>() -> Option<String> {
+fn ts_req<T: ts_rs::TS + 'static>() -> Option<String> {
+    use std::any::TypeId;
+    let cfg = ts_rs::Config::default();
+    let tid = TypeId::of::<T>();
+    if tid == TypeId::of::<PanelSuggestedReq>()
+        || tid == TypeId::of::<ClipboardAddReq>()
+        || tid == TypeId::of::<ClipboardIndexReq>()
+    {
+        return Some(T::inline(&cfg));
+    }
     let n = ts_name::<T>();
     (n != "null").then_some(n)
 }
 
 #[cfg(feature = "ts")]
 fn ts_res<T: ts_rs::TS + 'static>() -> String {
-    if std::any::TypeId::of::<T>() == std::any::TypeId::of::<FocusMap>() {
-        T::inline(&ts_rs::Config::default())
+    use std::any::TypeId;
+    let cfg = ts_rs::Config::default();
+    if TypeId::of::<T>() == TypeId::of::<FocusMap>() {
+        T::inline(&cfg)
+    } else if TypeId::of::<T>() == TypeId::of::<Vec<ClipboardEntry>>() {
+        format!("Array<{}>", <ClipboardEntry as ts_rs::TS>::inline(&cfg))
     } else {
         ts_name::<T>()
     }

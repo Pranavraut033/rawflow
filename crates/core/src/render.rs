@@ -781,14 +781,14 @@ pub(crate) fn develop_into(
     let scene = |i: usize, mut v: [f32; 3]| -> [f32; 3] {
         // Subject lift: extra EV only where the (feathered) person mask is.
         let lift = match subject {
-            Some((mask, ev)) => {
+            Some((mask, ev)) if ev != 0.0 => {
                 let (u, y) = (
                     (ox + i % w) as f32 / fw as f32,
                     (oy + i / w) as f32 / fh as f32,
                 );
                 ev * crate::subject::sample(mask, u, y)
             }
-            None => 0.0,
+            _ => 0.0,
         };
         if let Some(m) = haze {
             let (u, y) = (
@@ -848,7 +848,14 @@ pub(crate) fn develop_into(
     let t_display = timing::start();
 
     if p.clarity != 0.0 {
-        clarity(px, w, h, (fw.min(fh) / 150).max(2), p.clarity);
+        clarity(
+            px,
+            w,
+            h,
+            (fw.min(fh) / 150).max(2),
+            p.clarity,
+            p.clarity_edge_aware,
+        );
     }
 
     let lut_s = p.lut_strength.clamp(0.0, 1.5);
@@ -1007,7 +1014,7 @@ pub(crate) fn subject_mask(
     ev: f32,
 ) -> Option<(Vec<f32>, f32)> {
     use crate::subject::{self, SIZE};
-    if ev <= 0.0 || !subject::model_present() {
+    if ev == 0.0 || !subject::model_present() {
         return None;
     }
     let small = image::RgbImage::from_fn(SIZE as u32, SIZE as u32, |x, y| {
@@ -1229,10 +1236,44 @@ pub(crate) fn split_colours(s: &[f32; 5]) -> Option<([f32; 3], [f32; 3], f32)> {
     Some((tint(s[0], s[1]), tint(s[2], s[3]), s[4] / 100.0))
 }
 
-/// Local contrast: add back luminance detail (L − box blur), strongest in mid-tones.
-fn clarity(px: &mut [[f32; 3]], w: usize, h: usize, r: usize, amount: f32) {
+/// Self-guided filter (He, Sun & Tang 2010) on a `w × h` single-channel plane:
+/// preserves strong edges while smoothing flat and textured areas, avoiding halos.
+fn guided_self(src: &[f32], w: usize, h: usize, r: usize, eps: f32) -> Vec<f32> {
+    let mean_i = box_blur(src, w, h, r);
+    let ii: Vec<f32> = src.par_iter().map(|&x| x * x).collect();
+    let mean_ii = box_blur(&ii, w, h, r);
+    let a: Vec<f32> = mean_ii
+        .par_iter()
+        .zip(mean_i.par_iter())
+        .map(|(&mii, &mi)| {
+            let var = (mii - mi * mi).max(0.0);
+            var / (var + eps)
+        })
+        .collect();
+    let b: Vec<f32> = mean_i
+        .par_iter()
+        .zip(a.par_iter())
+        .map(|(&mi, &a)| (1.0 - a) * mi)
+        .collect();
+    let mean_a = box_blur(&a, w, h, r);
+    let mean_b = box_blur(&b, w, h, r);
+    mean_a
+        .par_iter()
+        .zip(mean_b.par_iter())
+        .zip(src.par_iter())
+        .map(|((&ma, &mb), &i)| ma * i + mb)
+        .collect()
+}
+
+/// Local contrast: add back luminance detail (L − base), strongest in mid-tones.
+/// `edge_aware = false` uses box blur (the golden reference); `true` uses a self-guided base layer.
+fn clarity(px: &mut [[f32; 3]], w: usize, h: usize, r: usize, amount: f32, edge_aware: bool) {
     let l: Vec<f32> = px.par_iter().map(luma).collect();
-    let blur = box_blur(&l, w, h, r);
+    let blur = if edge_aware {
+        guided_self(&l, w, h, r, 0.02)
+    } else {
+        box_blur(&l, w, h, r)
+    };
     let k = amount / 100.0 * 0.6;
     px.par_iter_mut()
         .zip(l.par_iter().zip(blur.par_iter()))
@@ -2585,6 +2626,113 @@ mod tests {
             (out.width() as i32 - 176).abs() <= 2 && (out.height() as i32 - 264).abs() <= 2,
             "{:?}",
             out.dimensions()
+        );
+    }
+
+    #[test]
+    fn subject_light_zero_is_byte_identical_and_signed_ev_affects_subject_only() {
+        let (w, h) = (32usize, 32usize);
+        let src: Vec<[f32; 3]> = (0..w * h).map(|_| [0.18, 0.14, 0.10]).collect();
+        let mask: Vec<f32> = (0..w * h)
+            .map(|i| if i % w < w / 2 { 1.0 } else { 0.0 })
+            .collect();
+        let p = Params::default();
+        let mut a = src.clone();
+        let mut b = src.clone();
+        let fa = quantize8(&develop(&mut a, w, h, 0.0, &p, None, 0, None, 1.0));
+        let fb = quantize8(&develop(
+            &mut b,
+            w,
+            h,
+            0.0,
+            &p,
+            None,
+            0,
+            Some((&mask, 0.0)),
+            1.0,
+        ));
+        assert_eq!(
+            fa.as_raw(),
+            fb.as_raw(),
+            "subject light 0 must be byte-identical"
+        );
+
+        let mut dark = src.clone();
+        let mut bright = src.clone();
+        let fd = develop(&mut dark, w, h, 0.0, &p, None, 0, Some((&mask, -0.8)), 1.0);
+        let fl = develop(&mut bright, w, h, 0.0, &p, None, 0, Some((&mask, 0.8)), 1.0);
+        let mut base = src;
+        let f0 = develop(&mut base, w, h, 0.0, &p, None, 0, None, 1.0);
+        // Inside mask (left): -0.8 darkens, +0.8 brightens.
+        let inside = 16 * w + 4;
+        assert!(luma(&fd.px[inside]) < luma(&f0.px[inside]) - 0.05);
+        assert!(luma(&fl.px[inside]) > luma(&f0.px[inside]) + 0.05);
+        // Outside mask (right): unchanged.
+        let outside = 16 * w + 28;
+        assert_eq!(fd.px[outside], f0.px[outside]);
+        assert_eq!(fl.px[outside], f0.px[outside]);
+    }
+
+    #[test]
+    fn clarity_edge_aware_default_unchanged_and_reduces_halos() {
+        let (w, h) = (64usize, 64usize);
+        // Sharp high-contrast step edge (dark left, bright right) to expose clarity halos.
+        let src: Vec<[f32; 3]> = (0..w * h)
+            .map(|i| {
+                if i % w < w / 2 {
+                    [0.04, 0.04, 0.04]
+                } else {
+                    [0.45, 0.45, 0.45]
+                }
+            })
+            .collect();
+        let p_default = Params {
+            clarity: 80.0,
+            ..Default::default()
+        };
+        assert!(!p_default.clarity_edge_aware);
+        let p_off = Params {
+            clarity: 80.0,
+            clarity_edge_aware: false,
+            ..Default::default()
+        };
+        let p_on = Params {
+            clarity: 80.0,
+            clarity_edge_aware: true,
+            ..Default::default()
+        };
+        let mut a = src.clone();
+        let mut b = src.clone();
+        let mut c = src.clone();
+        let mut plain = src;
+        let fa = quantize8(&develop(&mut a, w, h, 0.0, &p_default, None, 0, None, 1.0));
+        let fb = quantize8(&develop(&mut b, w, h, 0.0, &p_off, None, 0, None, 1.0));
+        assert_eq!(
+            fa.as_raw(),
+            fb.as_raw(),
+            "default clarity_edge_aware must match box-blur output byte-for-byte"
+        );
+        let f_box = develop(&mut c, w, h, 0.0, &p_off, None, 0, None, 1.0);
+        let mut c2 = plain.clone();
+        let f_guided = develop(&mut c2, w, h, 0.0, &p_on, None, 0, None, 1.0);
+        let f_none = develop(
+            &mut plain,
+            w,
+            h,
+            0.0,
+            &Params::default(),
+            None,
+            0,
+            None,
+            1.0,
+        );
+        // Measure halo overshoot on the bright side right next to the edge (column 33).
+        let at = 32 * w + 33;
+        let halo_box = (luma(&f_box.px[at]) - luma(&f_none.px[at])).abs();
+        let halo_guided = (luma(&f_guided.px[at]) - luma(&f_none.px[at])).abs();
+        assert!(
+            halo_guided < halo_box,
+            "edge-aware clarity should reduce halo near step edge: guided={halo_guided}, box={halo_box}"
         );
     }
 }

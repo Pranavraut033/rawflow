@@ -357,7 +357,7 @@ fn remote_inner(
     Ok(wins)
 }
 
-const LOCAL_KEYS: [&str; 10] = [
+const LOCAL_KEYS: [&str; 11] = [
     "control_usage",
     "control_usage_gen",
     "tips_dismissed",
@@ -368,6 +368,7 @@ const LOCAL_KEYS: [&str; 10] = [
     "last_folder",
     "closeups_open",
     "loupe_on",
+    "clipboard",
 ];
 
 /// S09 §3.7 local keys.
@@ -433,6 +434,8 @@ fn check_local(key: &str, v: &Value) -> Result<(), EditError> {
         }),
         "last_folder" => v.as_i64().is_some(),
         "closeups_open" | "loupe_on" => v.is_boolean(),
+        "clipboard" => serde_json::from_value::<Vec<super::ClipboardEntry>>(v.clone())
+            .is_ok_and(|list| super::clipboard::validate_entries(&list)),
         _ => return Err(super::arg(key, "unknown setting")),
     };
     if ok {

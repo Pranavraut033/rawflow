@@ -201,6 +201,13 @@ export const COMMAND_NAMES = [
   "library_notes_summary",
   "edit_auto_light",
   "edit_auto_noise",
+  "subject_model_available",
+  "edit_panel_suggested",
+  "clipboard_list",
+  "clipboard_add",
+  "clipboard_pin",
+  "clipboard_unpin",
+  "clipboard_remove",
 ] as const;
 
 export const EVENT_NAMES = [

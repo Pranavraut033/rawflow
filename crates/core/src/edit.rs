@@ -770,6 +770,7 @@ opt_struct!(
 );
 opt_struct!(Detail {
     clarity: f64,
+    clarity_edge_aware: bool,
     dehaze: f64,
     sharpen: Sharpen,
     nr: Nr,
@@ -1154,7 +1155,8 @@ fn bad_doc(val: &Value, msg: &str) -> EditError {
 /// Allowed range of a numeric field, by its full path (S01 §3.1–3.2).
 pub(crate) fn range(p: &str) -> (f64, f64) {
     match p {
-        "strength" | "normalize.subject_lift" => (0.0, 1.5),
+        "strength" => (0.0, 1.5),
+        "normalize.subject_lift" => (-1.0, 1.5),
         "normalize.exposure_target_ev" => (-2.0, 2.0),
         "basic.exposure_ev" => (-3.0, 3.0),
         "basic.split_tone.shadow_hue" | "basic.split_tone.highlight_hue" => (0.0, 360.0),
@@ -1859,6 +1861,7 @@ impl From<WbPreset> for crate::render::WbPreset {
 /// The `basic`, `detail` and `effects` fields of an op list as f32, absent = 0 (v1 `flat`, extended).
 struct Flat {
     p: Params,
+    clarity_edge_aware: Option<bool>,
     sharpen_radius: Option<f32>,
     sharpen_masking: Option<f32>,
     nr_detail: Option<f32>,
@@ -1936,6 +1939,7 @@ impl Flat {
         }
         Flat {
             p,
+            clarity_edge_aware: d.clarity_edge_aware,
             sharpen_radius,
             sharpen_masking,
             nr_detail,
@@ -2045,6 +2049,10 @@ fn resolve_unclamped(
         saturation: a.saturation * s + b.saturation,
         vibrance: a.vibrance * s + b.vibrance,
         clarity: a.clarity * s + b.clarity,
+        clarity_edge_aware: pb
+            .clarity_edge_aware
+            .or(pa.clarity_edge_aware)
+            .unwrap_or(false),
         dehaze: a.dehaze * s + b.dehaze,
         fade: a.fade * s + b.fade,
         vignette: a.vignette * s + b.vignette,

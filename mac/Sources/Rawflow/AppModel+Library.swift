@@ -30,6 +30,7 @@ extension AppModel {
             folder = f.id
         }
         await loadItems()
+        await loadClipboard()
         presets = ((try? await client.presetList()) ?? []).filter { $0.state == .ok }
         pump()
     }
@@ -259,13 +260,63 @@ extension AppModel {
 
     private static let nothingCopied = "Nothing copied yet. Copy edits in Edit first."
 
+    /// Reads the persisted local clipboard history and keeps `copied` synced to the top entry when unset.
+    func loadClipboard() async {
+        guard let client else { return }
+        if let entries = try? await client.clipboardList() {
+            clipboard = entries
+            if copied == nil, let top = entries.first {
+                copied = try? JSON(encoding: top.doc)
+            }
+        }
+    }
+
+    /// Toggles the pin state of the clipboard history entry at `index`.
+    func toggleClipboardPin(at index: Int) {
+        guard let client, clipboard.indices.contains(index) else { return }
+        let isPinned = clipboard[index].pinned == true
+        clipboardError = nil
+        Task {
+            do {
+                let req = ClipboardIndexReq(index: index)
+                clipboard = isPinned ? try await client.clipboardUnpin(req) : try await client.clipboardPin(req)
+            } catch ServeError.ipc(let err) {
+                clipboardError = err.message
+            } catch {
+                clipboardError = String(describing: error)
+            }
+        }
+    }
+
+    /// Removes the clipboard history entry at `index`.
+    func removeClipboardEntry(at index: Int) {
+        guard let client, clipboard.indices.contains(index) else { return }
+        clipboardError = nil
+        Task {
+            do {
+                clipboard = try await client.clipboardRemove(ClipboardIndexReq(index: index))
+                if clipboard.isEmpty {
+                    copied = nil
+                } else if let top = clipboard.first, copied == nil {
+                    copied = try? JSON(encoding: top.doc)
+                }
+            } catch ServeError.ipc(let err) {
+                clipboardError = err.message
+            } catch {
+                clipboardError = String(describing: error)
+            }
+        }
+    }
+
     /// "Paste edits…" (Library: onto the selection) and ⇧⌘V (Edit: into the open photo): the group picker over what
     /// Edit copied, or the empty case when nothing is.
     func paste() {
         pasteMode = .paste
+        clipboardError = nil
         Task {
             await copying?.value
-            guard copied != nil else { return toast = Self.nothingCopied }
+            await loadClipboard()
+            guard copied != nil || !clipboard.isEmpty else { return toast = Self.nothingCopied }
             await readPasteGroups()
             pasting = true
         }
@@ -274,17 +325,19 @@ extension AppModel {
     /// "Apply to N selected" in Edit: the open photo's document onto the selection, through the picker.
     func applyPicker() {
         pasteMode = .apply
+        clipboardError = nil
         Task {
             await readPasteGroups()
             pasting = true
         }
     }
 
-    /// ⌘V in Edit: paste into the open photo with the groups last chosen.
+    /// ⌘V in Edit: paste into the open photo with the groups last chosen (single-entry behaviour: top of the list).
     func pasteNow() {
         pasteMode = .paste
         Task {
             await copying?.value
+            if copied == nil { await loadClipboard() }
             guard copied != nil else { return toast = Self.nothingCopied }
             await readPasteGroups()
             pasteInto(pasteGroups)
@@ -297,10 +350,10 @@ extension AppModel {
         }
     }
 
-    /// The picker's Paste: the choice is kept (`paste_groups`) and the copy goes to the photos.
+    /// The picker's Paste: the choice is kept (`paste_groups`) and the chosen copy goes to the photos.
     /// In Edit, Paste goes to the open photo and Apply sends the open photo's own document to the selection (Tauri
     /// `session.ts` `paste`, `Edit.tsx` `runBatch`); in Library the copy goes to the selection.
-    func pasteInto(_ groups: [RawflowProtocol.Group]) {
+    func pasteInto(_ groups: [RawflowProtocol.Group], doc selectedDoc: JSON? = nil) {
         pasting = false
         pasteGroups = groups
         let (mode, inEdit) = (pasteMode, view == .edit)
@@ -317,7 +370,8 @@ extension AppModel {
                 (doc, keys) = (self.edit.doc, self.editTargets)
             } else {
                 await self.copying?.value
-                (doc, keys) = (self.copied, inEdit ? self.edit.current.map { [$0.key] } ?? [] : self.targets.map(\.key))
+                let chosen = selectedDoc ?? self.copied ?? self.clipboard.first.flatMap { try? JSON(encoding: $0.doc) }
+                (doc, keys) = (chosen, inEdit ? self.edit.current.map { [$0.key] } ?? [] : self.targets.map(\.key))
             }
             guard let doc else {
                 self.toast = Self.nothingCopied

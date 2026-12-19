@@ -2,8 +2,8 @@
 //! The adaptive edit panel (S10 §2.4): which controls show before "More", pin and unpin, promotion
 //! of often-used controls, and one app run's state. Ids this version does not know are kept.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
-use super::{Library, PanelLayout, Setting};
-use crate::edit::{panel, PanelSection};
+use super::{FolderId, Library, PanelLayout, Setting};
+use crate::edit::{implicit, panel, EditDoc, EditError, Loaded, PanelSection};
 use crate::export::ExportError;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -12,6 +12,9 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Promotion: a count of at least this, at most this many controls per run.
 pub const PROMOTE_AT: u64 = 3;
 pub const PROMOTE_MAX: usize = 2;
+/// Suggested controls at the top of Fine-tune: top 4, falling back to device-wide usage below 5 edited photos.
+pub const SUGGESTED_MAX: usize = 4;
+pub const SUGGESTED_MIN_EDITED: usize = 5;
 
 /// Per-control use counts, one per device (local key `control_usage`).
 pub type UsageCounts = BTreeMap<String, u64>;
@@ -186,6 +189,102 @@ pub fn promotion_text(ids: &[String]) -> String {
         "Added {} to the panel because you use {them} often.",
         names.join(" and ")
     )
+}
+
+/// Rank panel controls by descending count, breaking ties by panel table order, capped at `SUGGESTED_MAX`.
+pub fn rank_suggested(counts: &UsageCounts) -> Vec<String> {
+    let mut rows: Vec<(u64, usize, String)> = table()
+        .into_iter()
+        .enumerate()
+        .filter_map(|(order, (id, _, _))| {
+            if id == "auto" {
+                return None;
+            }
+            let n = counts.get(&id).copied().unwrap_or(0);
+            (n > 0).then_some((n, order, id))
+        })
+        .collect();
+    rows.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    rows.into_iter().take(SUGGESTED_MAX).map(|r| r.2).collect()
+}
+
+fn collect_leaves(prefix: &str, v: &Value, out: &mut Vec<String>) {
+    match v {
+        Value::Object(m) => {
+            for (k, x) in m {
+                let p = if prefix.is_empty() {
+                    k.clone()
+                } else {
+                    format!("{prefix}.{k}")
+                };
+                collect_leaves(&p, x, out);
+            }
+        }
+        _ => out.push(prefix.to_string()),
+    }
+}
+
+/// Top-level panel control ids set in `doc` (after canonical pruning, once per control).
+fn doc_controls(doc: &EditDoc) -> BTreeSet<String> {
+    let canon = doc.canonical();
+    let Ok(root) = serde_json::to_value(&canon) else {
+        return BTreeSet::new();
+    };
+    let mut leaves = Vec::new();
+    if let Some(ops) = root.get("ops").and_then(Value::as_array) {
+        for op in ops {
+            collect_leaves("", op, &mut leaves);
+        }
+    }
+    leaves.iter().filter_map(|leaf| owner(leaf)).collect()
+}
+
+/// Top 4 suggested controls for a trip folder: counts controls set across the folder's edited
+/// photos, falling back to device-wide `control_usage` when fewer than `SUGGESTED_MIN_EDITED`
+/// photos are edited (or when `folder` is `None` / no op controls are set).
+pub fn panel_suggested(lib: &Library, folder: Option<FolderId>) -> Result<Vec<String>, EditError> {
+    if let Some(fid) = folder {
+        let docs: Vec<String> = lib.with(|c| {
+            let mut stmt = c.prepare(
+                "SELECT DISTINCT s.hash, s.doc_json
+                 FROM paths p
+                 JOIN state s ON s.hash = p.hash
+                 WHERE p.folder_id = ?1 AND s.doc_json IS NOT NULL",
+            )?;
+            let rows = stmt
+                .query_map([fid], |r| r.get::<_, String>(1))?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        })?;
+        let implicit_json = implicit().to_canonical_json();
+        let mut edited = 0usize;
+        let mut trip_counts = UsageCounts::new();
+        for raw in &docs {
+            if let Ok(Loaded::Current(doc)) = EditDoc::parse(raw) {
+                if doc.to_canonical_json() != implicit_json {
+                    edited += 1;
+                    for ctrl in doc_controls(&doc) {
+                        *trip_counts.entry(ctrl).or_insert(0) += 1;
+                    }
+                }
+            }
+        }
+        if edited >= SUGGESTED_MIN_EDITED && !trip_counts.is_empty() {
+            return Ok(rank_suggested(&trip_counts));
+        }
+    }
+    let counts: UsageCounts = lib
+        .local_setting("control_usage")?
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default();
+    Ok(rank_suggested(&counts))
+}
+
+impl Library {
+    /// Top 4 suggested controls for a trip folder, falling back to device-wide `control_usage`.
+    pub fn panel_suggested(&self, folder: Option<FolderId>) -> Result<Vec<String>, EditError> {
+        panel_suggested(self, folder)
+    }
 }
 
 /// One section's layout: front ids, then More ids, both in display order.
@@ -527,5 +626,120 @@ mod tests {
         assert!(!all.pinned.contains(&"strength".to_string()));
         let r = reset_layout(&all);
         assert_eq!((r.pinned.len(), r.reset_gen), (0, 1));
+    }
+
+    #[test]
+    fn panel_suggested_trip_and_fallback() {
+        use super::super::Origin;
+        use std::sync::atomic::AtomicBool;
+
+        let root =
+            std::env::temp_dir().join(format!("rawflow-panel-suggested-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let trip_a = root.join("trip_a");
+        let trip_b = root.join("trip_b");
+        std::fs::create_dir_all(&trip_a).unwrap();
+        std::fs::create_dir_all(&trip_b).unwrap();
+        for i in 0..6 {
+            std::fs::write(trip_a.join(format!("A{i}.ARW")), format!("raw-a-{i}")).unwrap();
+        }
+        std::fs::write(trip_b.join("B0.ARW"), b"raw-b-0").unwrap();
+
+        let lib = Library::open_in(&root.join("data"), &root.join("cache")).unwrap();
+        let fid_a = lib.add_folder(&trip_a).unwrap();
+        let fid_b = lib.add_folder(&trip_b).unwrap();
+        lib.scan(fid_a, false, &|_| {}, &AtomicBool::new(false))
+            .unwrap();
+        lib.scan(fid_b, false, &|_| {}, &AtomicBool::new(false))
+            .unwrap();
+        lib.hash_pending(20, &[], &|_, _| {}, &|_| {}, &AtomicBool::new(false))
+            .unwrap();
+
+        // Seed device-wide control_usage for fallback verification.
+        lib.set_local_setting(
+            "control_usage",
+            &json!({
+                "effects.vignette": 10,
+                "effects.fade": 8,
+                "detail.dehaze": 6,
+                "basic.blacks": 4,
+                "basic.whites": 2,
+            }),
+        )
+        .unwrap();
+
+        let hashes: Vec<String> = (0..6)
+            .map(|i| {
+                lib.ensure_hashed(&trip_a.join(format!("A{i}.ARW")))
+                    .unwrap()
+            })
+            .collect();
+
+        // Fewer than 5 edited photos in trip_a -> falls back to device-wide control_usage.
+        for (idx, h) in hashes.iter().take(4).enumerate() {
+            let mut d = implicit();
+            d.set("basic.exposure_ev", "0.5").unwrap();
+            if idx < 3 {
+                d.set("basic.shadows", "20").unwrap();
+            }
+            if idx < 2 {
+                d.set("detail.clarity", "15").unwrap();
+            }
+            if idx < 1 {
+                d.set("basic.temp", "10").unwrap();
+            }
+            lib.commit(h, &d, Origin::Edit, None).unwrap();
+        }
+        assert_eq!(
+            lib.panel_suggested(Some(fid_a)).unwrap(),
+            s(&[
+                "effects.vignette",
+                "effects.fade",
+                "detail.dehaze",
+                "basic.blacks"
+            ])
+        );
+
+        // 5th edited photo crosses the threshold -> uses trip_a's top 4 controls.
+        let mut d5 = implicit();
+        d5.set("basic.exposure_ev", "-0.3").unwrap();
+        d5.set("basic.shadows", "10").unwrap();
+        d5.set("detail.clarity", "20").unwrap();
+        d5.set("basic.temp", "-5").unwrap();
+        d5.set("basic.contrast", "12").unwrap();
+        lib.commit(&hashes[4], &d5, Origin::Edit, None).unwrap();
+
+        // Counts in trip_a: exposure_ev=5, shadows=4, clarity=3, temp=2, contrast=1.
+        assert_eq!(
+            lib.panel_suggested(Some(fid_a)).unwrap(),
+            s(&[
+                "basic.exposure_ev",
+                "basic.shadows",
+                "detail.clarity",
+                "basic.temp"
+            ])
+        );
+
+        // Other trip folder and None still fall back to device-wide control_usage.
+        assert_eq!(
+            lib.panel_suggested(Some(fid_b)).unwrap(),
+            s(&[
+                "effects.vignette",
+                "effects.fade",
+                "detail.dehaze",
+                "basic.blacks"
+            ])
+        );
+        assert_eq!(
+            lib.panel_suggested(None).unwrap(),
+            s(&[
+                "effects.vignette",
+                "effects.fade",
+                "detail.dehaze",
+                "basic.blacks"
+            ])
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

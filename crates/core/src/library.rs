@@ -853,8 +853,10 @@ fn export_state_of(
 // ---------- the library ----------
 
 mod checks;
+mod clipboard;
 mod panel;
 mod settings;
+pub use clipboard::*;
 pub use panel::*;
 pub use settings::{PanelLayout, Setting, Theme};
 

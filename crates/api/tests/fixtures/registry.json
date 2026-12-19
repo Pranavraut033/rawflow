@@ -410,5 +410,33 @@
   {
     "name": "edit_auto_noise",
     "kind": "quick"
+  },
+  {
+    "name": "subject_model_available",
+    "kind": "quick"
+  },
+  {
+    "name": "edit_panel_suggested",
+    "kind": "quick"
+  },
+  {
+    "name": "clipboard_list",
+    "kind": "quick"
+  },
+  {
+    "name": "clipboard_add",
+    "kind": "quick"
+  },
+  {
+    "name": "clipboard_pin",
+    "kind": "quick"
+  },
+  {
+    "name": "clipboard_unpin",
+    "kind": "quick"
+  },
+  {
+    "name": "clipboard_remove",
+    "kind": "quick"
   }
 ]

@@ -207,7 +207,7 @@ impl EditDoc {
             }
             "subject_lift" => {
                 let v = num()?;
-                check(key, v, 0.0, 1.5)?;
+                check(key, v, -1.0, 1.5)?;
                 self.normalize
                     .get_or_insert_with(Default::default)
                     .subject_lift = Some(v);
@@ -476,6 +476,8 @@ pub struct Params {
     /// shadow_hue, shadow_sat, highlight_hue, highlight_sat, balance
     pub split: [f32; 5],
     pub clarity: f32,
+    /// Edge-aware clarity (guided-filter base layer instead of box blur); defaults off to keep goldens identical.
+    pub clarity_edge_aware: bool,
     pub fade: f32,
     pub vignette: f32,
     pub grain_amount: f32,
@@ -535,6 +537,7 @@ impl Default for Params {
             hsl: [[0.0; 3]; 8],
             split: [0.0; 5],
             clarity: 0.0,
+            clarity_edge_aware: false,
             fade: 0.0,
             vignette: 0.0,
             grain_amount: 0.0,

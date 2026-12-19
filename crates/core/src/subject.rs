@@ -53,9 +53,19 @@ pub fn guided(p: &[f32], i: &[f32], n: usize, r: usize, eps: f32) -> Vec<f32> {
         .collect()
 }
 
-/// Refined mask: guided filter, then fade out where the guide is far brighter than the
-/// subject's own median (sky right behind a backlit person, which the filter alone leaves
-/// ~40% lifted). Relative to the subject, so its highlights keep the full lift.
+/// Feather radius on an `n × n` grid proportional to the subject's linear size.
+pub fn feather_radius(mask: &[f32], n: usize) -> usize {
+    let count = mask.iter().filter(|&&m| m > 0.5).count();
+    if count == 0 {
+        return 0;
+    }
+    let side = (count as f32).sqrt();
+    ((side * 0.015).round() as usize).clamp(1, (n / 32).max(1))
+}
+
+/// Refined mask: guided filter, feathered by subject size, then fade out where the guide is far
+/// brighter than the subject's own median (sky right behind a backlit person, which the filter
+/// alone leaves ~40% lifted). Relative to the subject, so its highlights keep the full lift.
 pub fn refine(p: &[f32], i: &[f32], n: usize) -> Vec<f32> {
     let q = guided(p, i, n, 8, 1e-3);
     let mut inside: Vec<f32> = i
@@ -67,6 +77,12 @@ pub fn refine(p: &[f32], i: &[f32], n: usize) -> Vec<f32> {
     if inside.is_empty() {
         return q;
     }
+    let fr = feather_radius(p, n);
+    let q = if fr > 0 {
+        crate::render::box_blur(&q, n, n, fr)
+    } else {
+        q
+    };
     inside.sort_unstable_by(f32::total_cmp);
     let Some(&mid) = inside.get(inside.len() / 2) else {
         return q;
@@ -76,7 +92,7 @@ pub fn refine(p: &[f32], i: &[f32], n: usize) -> Vec<f32> {
         .zip(i)
         .map(|(m, v)| {
             let t = ((v / med - 1.8) / (2.8 - 1.8)).clamp(0.0, 1.0);
-            m * (1.0 - t * t * (3.0 - 2.0 * t))
+            (m * (1.0 - t * t * (3.0 - 2.0 * t))).clamp(0.0, 1.0)
         })
         .collect()
 }
@@ -90,6 +106,11 @@ pub fn model_path() -> PathBuf {
 
 pub fn model_present() -> bool {
     std::fs::metadata(model_path()).is_ok_and(|m| m.len() == MODEL_BYTES)
+}
+
+/// Whether subject light can run: the `clip` feature is compiled in and the model file is present.
+pub fn available() -> bool {
+    cfg!(feature = "clip") && model_present()
 }
 
 /// U-2-Net preprocessing (as rembg): resize to 320², divide by the image max, ImageNet mean/std.
@@ -313,5 +334,54 @@ mod tests {
         assert!(sample(&f, 0.1, 0.5) > 0.9 && sample(&f, 0.9, 0.5) < 0.1);
         let mid = sample(&f, 0.5, 0.5);
         assert!(mid > 0.2 && mid < 0.8, "edge is soft: {mid}");
+    }
+
+    #[test]
+    fn refine_keeps_range_and_softens_hard_edge() {
+        let n = 64;
+        // Hard binary mask with moderate guide contrast (not sky-bright, so fade-out stays off).
+        let guide: Vec<f32> = (0..n * n)
+            .map(|k| if k % n < 32 { 0.25 } else { 0.35 })
+            .collect();
+        let mask: Vec<f32> = (0..n * n)
+            .map(|k| if k % n < 32 { 1.0 } else { 0.0 })
+            .collect();
+        let q = refine(&mask, &guide, n);
+        assert!(q.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v)));
+        let row = 32 * n;
+        assert!(q[row + 10] > 0.9, "inside stays strong: {}", q[row + 10]);
+        assert!(q[row + 54] < 0.1, "outside stays weak: {}", q[row + 54]);
+        // Hard step (1.0 -> 0.0 across 31..32) becomes a soft transition with intermediate values.
+        let edge_step = (q[row + 31] - q[row + 32]).abs();
+        assert!(
+            edge_step < 0.85,
+            "hard edge should be softened: left={}, right={}",
+            q[row + 31],
+            q[row + 32]
+        );
+        assert!(
+            (30..=33).any(|x| q[row + x] > 0.05 && q[row + x] < 0.95),
+            "transition band has intermediate values"
+        );
+        // Feather radius grows with subject size on the refined grid.
+        let small: Vec<f32> = (0..REFINED * REFINED)
+            .map(|k| {
+                if k % REFINED < 64 && k / REFINED < 64 {
+                    1.0
+                } else {
+                    0.0
+                }
+            })
+            .collect();
+        let large: Vec<f32> = (0..REFINED * REFINED)
+            .map(|k| {
+                if k % REFINED < 400 && k / REFINED < 400 {
+                    1.0
+                } else {
+                    0.0
+                }
+            })
+            .collect();
+        assert!(feather_radius(&large, REFINED) > feather_radius(&small, REFINED));
     }
 }

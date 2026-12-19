@@ -571,8 +571,12 @@ struct SelectionPanel: View {
         .sheet(isPresented: $details) { SkippedSheet(report: app.batch?.report) }
         .sheet(isPresented: $app.pasting) {
             PasteSheet(
-                initial: app.pasteGroups, tokens: tokens, action: "Apply to \(AppModel.photos(app.targets.count))"
-            ) { app.pasteInto($0) }
+                initial: app.pasteGroups, tokens: tokens, action: "Apply to \(AppModel.photos(app.targets.count))",
+                history: app.clipboard,
+                historyError: app.clipboardError,
+                onTogglePin: { app.toggleClipboardPin(at: $0) },
+                onRemove: { app.removeClipboardEntry(at: $0) }
+            ) { groups, doc in app.pasteInto(groups, doc: doc) }
         }
     }
 }

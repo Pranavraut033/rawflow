@@ -42,6 +42,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, OnceLock};
 
 pub use crate::card::*;
+pub use rawflow_core::library::ClipboardEntry;
 pub use rawflow_core::preview::FocusMap;
 
 type Opener = Box<dyn Fn() -> Result<Library, EditError> + Send + Sync>;
@@ -1052,6 +1053,37 @@ pub struct PanelUsedReq {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+pub struct PanelSuggestedReq {
+    /// Trip folder id, or `None` to fall back directly to device-wide control usage.
+    pub folder: Option<FolderId>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ClipboardAddReq {
+    pub doc_json: String,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub label: Option<String>,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub photo_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ClipboardIndexReq {
+    pub index: usize,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct ExplainPlanReq {
     pub doc_json: String,
     /// A S10 §2.2 control id or `strength` (not `auto`).
@@ -1110,6 +1142,24 @@ pub fn edit_panel_used(
     let keys = panel_run(state).used(&lib, &req.ids)?;
     panel_emit(events, keys);
     Ok(())
+}
+
+/// Top 4 suggested controls for a trip folder, falling back to device-wide usage.
+pub fn edit_panel_suggested(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: PanelSuggestedReq,
+) -> Result<Vec<String>, IpcError> {
+    Ok(state.library()?.panel_suggested(req.folder)?)
+}
+
+/// Whether the subject segmentation model is installed and available for Subject light.
+pub fn subject_model_available(
+    _state: &AppState,
+    _events: &dyn Emit,
+    _req: (),
+) -> Result<bool, IpcError> {
+    Ok(rawflow_core::subject::available())
 }
 
 pub fn edit_explain_plan(
@@ -1457,6 +1507,49 @@ pub fn local_get(
 
 pub fn local_set(state: &AppState, _events: &dyn Emit, req: LocalSetReq) -> Result<(), IpcError> {
     Ok(state.library()?.set_local_setting(&req.key, &req.value)?)
+}
+
+pub fn clipboard_list(
+    state: &AppState,
+    _events: &dyn Emit,
+    _req: (),
+) -> Result<Vec<ClipboardEntry>, IpcError> {
+    Ok(state.library()?.clipboard_list()?)
+}
+
+pub fn clipboard_add(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: ClipboardAddReq,
+) -> Result<Vec<ClipboardEntry>, IpcError> {
+    let doc = parse_doc(&req.doc_json)?;
+    Ok(state
+        .library()?
+        .clipboard_add(req.label.as_deref(), req.photo_name.as_deref(), &doc)?)
+}
+
+pub fn clipboard_pin(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: ClipboardIndexReq,
+) -> Result<Vec<ClipboardEntry>, IpcError> {
+    Ok(state.library()?.clipboard_pin(req.index)?)
+}
+
+pub fn clipboard_unpin(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: ClipboardIndexReq,
+) -> Result<Vec<ClipboardEntry>, IpcError> {
+    Ok(state.library()?.clipboard_unpin(req.index)?)
+}
+
+pub fn clipboard_remove(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: ClipboardIndexReq,
+) -> Result<Vec<ClipboardEntry>, IpcError> {
+    Ok(state.library()?.clipboard_remove(req.index)?)
 }
 
 // ---------- library, export and batches: jobs ----------

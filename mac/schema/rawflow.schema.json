@@ -123,6 +123,64 @@
         "$ref": "#/definitions/CardTripsRows"
       }
     },
+    "clipboard_add": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/ClipboardAddReq"
+      },
+      "res": {
+        "items": {
+          "$ref": "#/definitions/ClipboardEntry"
+        },
+        "type": "array"
+      }
+    },
+    "clipboard_list": {
+      "kind": "quick",
+      "req": null,
+      "res": {
+        "items": {
+          "$ref": "#/definitions/ClipboardEntry"
+        },
+        "type": "array"
+      }
+    },
+    "clipboard_pin": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/ClipboardIndexReq"
+      },
+      "res": {
+        "items": {
+          "$ref": "#/definitions/ClipboardEntry"
+        },
+        "type": "array"
+      }
+    },
+    "clipboard_remove": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/ClipboardIndexReq"
+      },
+      "res": {
+        "items": {
+          "$ref": "#/definitions/ClipboardEntry"
+        },
+        "type": "array"
+      }
+    },
+    "clipboard_unpin": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/ClipboardIndexReq"
+      },
+      "res": {
+        "items": {
+          "$ref": "#/definitions/ClipboardEntry"
+        },
+        "type": "array"
+      }
+    },
     "edit_auto_light": {
       "kind": "quick",
       "req": {
@@ -264,6 +322,18 @@
       "req": null,
       "res": {
         "$ref": "#/definitions/PanelState"
+      }
+    },
+    "edit_panel_suggested": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/PanelSuggestedReq"
+      },
+      "res": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
       }
     },
     "edit_panel_used": {
@@ -927,6 +997,13 @@
       },
       "res": {
         "type": "string"
+      }
+    },
+    "subject_model_available": {
+      "kind": "quick",
+      "req": null,
+      "res": {
+        "type": "boolean"
       }
     },
     "workflow_apply_preset_batch": {
@@ -1866,6 +1943,71 @@
       "required": [
         "label",
         "value"
+      ],
+      "type": "object"
+    },
+    "ClipboardAddReq": {
+      "additionalProperties": false,
+      "properties": {
+        "doc_json": {
+          "type": "string"
+        },
+        "label": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "photo_name": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "doc_json"
+      ],
+      "type": "object"
+    },
+    "ClipboardEntry": {
+      "additionalProperties": false,
+      "description": "One entry in the local clipboard history (`clipboard` local setting).",
+      "properties": {
+        "doc": {
+          "$ref": "#/definitions/EditDoc"
+        },
+        "label": {
+          "type": "string"
+        },
+        "pinned": {
+          "default": false,
+          "type": "boolean"
+        },
+        "time": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "doc",
+        "label",
+        "time"
+      ],
+      "type": "object"
+    },
+    "ClipboardIndexReq": {
+      "additionalProperties": false,
+      "properties": {
+        "index": {
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "index"
       ],
       "type": "object"
     },
@@ -2846,6 +2988,12 @@
           "format": "double",
           "type": [
             "number",
+            "null"
+          ]
+        },
+        "clarity_edge_aware": {
+          "type": [
+            "boolean",
             "null"
           ]
         },
@@ -6028,6 +6176,20 @@
       "required": [
         "sections"
       ],
+      "type": "object"
+    },
+    "PanelSuggestedReq": {
+      "additionalProperties": false,
+      "properties": {
+        "folder": {
+          "description": "Trip folder id, or `None` to fall back directly to device-wide control usage.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "PanelUsedReq": {
