@@ -118,6 +118,9 @@ public enum KeyRouterError: Error, Equatable {
 public struct KeyRouter: Sendable {
     /// A press that arrives by both paths (key and menu) inside this window runs once (`keys.ts:113`).
     public static let samePress: Duration = .milliseconds(100)
+    /// Crop & rotate tool modal actions routed from bare Return and Esc.
+    public static let cropConfirm = "crop.confirm"
+    public static let cropCancel = "crop.cancel"
 
     public let rows: [KeyRow]
     private let combos: [(hit: KeyHit, combo: KeyCombo)]
@@ -158,15 +161,27 @@ public struct KeyRouter: Sendable {
     /// The action a key press runs, with its `keys.json` key, or nil when the key is not the app's here:
     /// - nothing fires while a modal is open (S10-A48), and ⌃ combinations are never the app's;
     /// - in a text field bare keys type, and ⌘Z, ⇧⌘Z, ⌘A, ⌘C, ⌘V and ⌘X stay with the field (S10-A32);
+    /// - while `cropping` is true, bare Esc cancels (`cropCancel`) and bare Enter confirms (`cropConfirm`) from any
+    ///   non-text-field focus;
     /// - every other key without ⌘ acts only on the canvas, the filmstrip or Library's grid, where the app handles
     ///   it with `.onKeyPress` (S14 §2.13 item 5). So a focused slider keeps its arrows and Backspace (S14 §2.13
     ///   item 6);
     /// - a key and its menu item within `samePress` run once.
     public mutating func route(
-        _ press: KeyCombo, focus: KeyFocus, modalOpen: Bool, at now: ContinuousClock.Instant
+        _ press: KeyCombo, focus: KeyFocus, modalOpen: Bool, cropping: Bool = false, at now: ContinuousClock.Instant
     ) -> KeyHit? {
         if modalOpen || press.control { return nil }
         if focus == .textField && (!press.command || press.fieldOwns) { return nil }
+        if cropping, !press.command, !press.option, !press.shift {
+            if press.key == "Escape" {
+                return fresh(Self.cropCancel, viaMenu: false, at: now)
+                    ? KeyHit(action: Self.cropCancel, key: "Escape") : nil
+            }
+            if press.key == "Enter" {
+                return fresh(Self.cropConfirm, viaMenu: false, at: now)
+                    ? KeyHit(action: Self.cropConfirm, key: "Enter") : nil
+            }
+        }
         if !press.command && focus != .canvas && focus != .filmstrip && focus != .grid { return nil }
         guard let hit = match(press) else { return nil }
         return fresh(hit.action, viaMenu: false, at: now) ? hit : nil

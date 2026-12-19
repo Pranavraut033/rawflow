@@ -104,3 +104,43 @@ func s14_a18_keys_ignored_in_text_fields() throws {
         #expect((item.keyEquivalent != nil) == row.accelerator, "\(row.action)")
     }
 }
+
+@Test
+func crop_mode_routes_escape_and_enter() throws {
+    var router = try KeyRouter(repoFile("app/src/keys.json"))
+    let t0 = ContinuousClock.now
+    var tick = 0
+    func later() -> ContinuousClock.Instant {
+        tick += 1
+        return t0 + .seconds(tick)
+    }
+
+    let esc = KeyCombo(key: "Escape")
+    let enter = KeyCombo(key: "Enter")
+
+    // Outside crop mode: Escape is unhandled, Enter on grid stays photo.open.
+    #expect(router.route(esc, focus: .canvas, modalOpen: false, cropping: false, at: later()) == nil)
+    #expect(router.route(enter, focus: .grid, modalOpen: false, cropping: false, at: later())?.action == "photo.open")
+
+    // Inside crop mode: bare Escape cancels and bare Enter confirms from canvas or other controls.
+    #expect(
+        router.route(esc, focus: .canvas, modalOpen: false, cropping: true, at: later())
+            == KeyHit(action: KeyRouter.cropCancel, key: "Escape"))
+    #expect(
+        router.route(esc, focus: .other, modalOpen: false, cropping: true, at: later())
+            == KeyHit(action: KeyRouter.cropCancel, key: "Escape"))
+    #expect(
+        router.route(enter, focus: .canvas, modalOpen: false, cropping: true, at: later())
+            == KeyHit(action: KeyRouter.cropConfirm, key: "Enter"))
+    #expect(
+        router.route(enter, focus: .other, modalOpen: false, cropping: true, at: later())
+            == KeyHit(action: KeyRouter.cropConfirm, key: "Enter"))
+
+    // Text fields, modals and modified keys are not stolen by crop confirm/cancel.
+    #expect(router.route(esc, focus: .textField, modalOpen: false, cropping: true, at: later()) == nil)
+    #expect(router.route(enter, focus: .textField, modalOpen: false, cropping: true, at: later()) == nil)
+    #expect(router.route(esc, focus: .canvas, modalOpen: true, cropping: true, at: later()) == nil)
+    #expect(router.route(enter, focus: .canvas, modalOpen: true, cropping: true, at: later()) == nil)
+    #expect(router.route(KeyCombo(key: "Escape", command: true), focus: .canvas, modalOpen: false, cropping: true, at: later()) == nil)
+    #expect(router.route(KeyCombo(key: "Enter", shift: true), focus: .canvas, modalOpen: false, cropping: true, at: later()) == nil)
+}

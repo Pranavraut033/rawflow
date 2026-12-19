@@ -183,7 +183,7 @@ struct ShellView: View {
             if app.nav.canGoBack {
                 let back = Button("Back", systemImage: "chevron.left") { app.back() }
                     .help("Back (Esc)")
-                if app.toast == nil {
+                if app.toast == nil && !(app.view == .edit && app.edit.cropping) {
                     back.keyboardShortcut(.cancelAction)
                 } else {
                     back

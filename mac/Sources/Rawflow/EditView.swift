@@ -7,6 +7,7 @@ import RawflowKit
 // Named one by one: the generated `View` (`preview::View`) would hide SwiftUI's.
 import enum RawflowProtocol.Flag
 import struct RawflowProtocol.FineTune
+import struct RawflowProtocol.FocusMap
 import struct RawflowProtocol.Histogram
 import struct RawflowProtocol.Item
 import struct RawflowProtocol.JobProgress
@@ -63,6 +64,10 @@ struct EditView: View {
                 action: model.app.pasteMode == .apply ? "Apply to \(AppModel.photos(model.app.editTargets.count))" : "Paste"
             ) { model.app.pasteInto($0) }
         }
+        .onKeyPress(keys: [.return, .escape]) { press in
+            guard model.cropping else { return .ignored }
+            return model.app.key(press, focus: .other)
+        }
     }
 
     /// Tab or ⇧Tab on a custom stop: the next stop of `UIPolicy.focusOrder` that can take focus now.
@@ -89,13 +94,13 @@ struct EditView: View {
     private var rail: some View {
         GlassRail(glass: policy.backdrop(.toolRail) == .glass) {
             railButton("slider.horizontal.3", "Adjust", on: true) {}.focused($focus, equals: .toolStrip)
-            railButton("crop", "Crop", key: "tool.crop", on: model.cropping) { model.toggleCropping() }
+            railButton("crop.rotate", "Crop & rotate", key: "tool.crop", on: model.cropping) { model.toggleCropping() }
                 .disabled(model.disabled != nil)
             railButton("eyedropper", "White balance picker", key: "tool.wb_picker", on: model.picking) { model.togglePicking() }
                 .disabled(model.disabled != nil)
-            railButton("ruler", "Level", on: model.levelling) { model.levelling.toggle() }
-                .disabled(model.disabled != nil)
             Rectangle().fill(tokens(.line)).frame(width: 20, height: 1)
+            railButton("scope", "Focus peek", on: model.focusPeek) { model.toggleFocusPeek() }
+                .disabled(model.current == nil)
             railButton(
                 "square.split.2x1", "Before and after split", key: "view.split", on: model.split,
                 help: EditView.tip("Before and after split", "view.split", model.app.router) + " · hold \\ for before"
@@ -197,7 +202,7 @@ struct CanvasView: View {
     private var desiredHandCursor: HandCursor {
         guard hoveringCanvas else { return .none }
         if model.spaceHeld { return panning ? .closed : .open }
-        if model.isZoomedIn && !model.cropping && !model.levelling && !model.picking {
+        if model.isZoomedIn && !model.cropping && !model.picking {
             return panning ? .closed : .open
         }
         return .none
@@ -216,41 +221,55 @@ struct CanvasView: View {
     }
 
     var body: some View {
-        GeometryReader { geo in
-            ZStack {
-                photo(geo.size)
-                if model.levelling, let straighten = model.panel?.sections.flatMap(\.controls).first(where: {
-                    $0.id == "geometry.straighten"
-                }) {
-                    // The rail's Level flyout: a joystick on the panel's straighten control (typed value, arrows, one commit per gesture).
-                    LevelJoystick(model: model, control: straighten, tokens: tokens)
-                        .font(.system(size: PanelView.fontSize))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .frame(width: 300)
-                        .background(tokens(.surface), in: .rect(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(tokens(.line), lineWidth: 1))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                        .padding(12)
-                }
-                VStack {
-                    Spacer()
-                    if model.cropping {
-                        CropBar(model: model, tokens: tokens, policy: policy)
-                    } else {
-                        BatchLine(app: model.app, tokens: tokens)
-                        actionBar
-                            .opacity(barVisible ? 1 : 0)
-                            .allowsHitTesting(barVisible)
+        ZStack {
+            Rectangle().fill(tokens(.photoSurround))
+            if model.cropping {
+                VStack(spacing: 0) {
+                    CropTopStrip(model: model, tokens: tokens, policy: policy)
+                        .padding(.horizontal, 12)
+                        .padding(.top, 10)
+                        .padding(.bottom, 6)
+                    HStack(spacing: 8) {
+                        GeometryReader { geo in
+                            photo(geo.size)
+                                .onChange(of: geo.size, initial: true) { _, size in
+                                    model.setViewport(size, scale: scale)
+                                }
+                        }
+                        TransformSlidersPanel(model: model, tokens: tokens)
+                            .frame(width: 204)
                     }
+                    .padding(.horizontal, 12)
+                    VStack(spacing: 6) {
+                        StraightenDial(model: model, tokens: tokens)
+                            .frame(maxWidth: 460)
+                        CropBottomButtons(model: model, tokens: tokens)
+                    }
+                    .frame(minHeight: 64)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 8)
+                    .padding(.bottom, 10)
                 }
-                .padding(12)
+            } else {
+                GeometryReader { geo in
+                    ZStack {
+                        photo(geo.size)
+                        VStack {
+                            Spacer()
+                            BatchLine(app: model.app, tokens: tokens)
+                            actionBar
+                                .opacity(barVisible ? 1 : 0)
+                                .allowsHitTesting(barVisible)
+                        }
+                        .padding(12)
+                    }
+                    .onChange(of: geo.size, initial: true) { _, size in model.setViewport(size, scale: scale) }
+                }
             }
-            .onHover { inside in
-                hoveringCanvas = inside
-                if inside { wakeActionBar() } else { scheduleActionBarFade() }
-            }
-            .onChange(of: geo.size, initial: true) { _, size in model.setViewport(size, scale: scale) }
+        }
+        .onHover { inside in
+            hoveringCanvas = inside
+            if inside { wakeActionBar() } else { scheduleActionBarFade() }
         }
         .onAppear { scroll.start(model) }
         .onDisappear {
@@ -268,7 +287,6 @@ struct CanvasView: View {
         .onChange(of: hoveringCanvas) { _, _ in syncCursor() }
         .onChange(of: model.isZoomedIn) { _, _ in syncCursor() }
         .onChange(of: model.cropping) { _, _ in syncCursor() }
-        .onChange(of: model.levelling) { _, _ in syncCursor() }
         .onChange(of: model.picking) { _, _ in syncCursor() }
         .task(id: model.opening) {
             slow = false
@@ -295,6 +313,13 @@ struct CanvasView: View {
                     if let hover = model.hoverFrame, model.shownCrop == nil, !model.splitShown {
                         Image(decorative: hover, scale: 1).resizable().scaledToFit()
                     }
+                    if model.focusPeek, !model.cropping, let focusMap = model.focusMap {
+                        FocusOverlay(
+                            map: focusMap,
+                            photoRect: SplitGeometry.fit(CGSize(width: frame.width, height: frame.height), in: size),
+                            containerSize: size
+                        )
+                    }
                 }
                 .scaleEffect(move?.scale ?? 1)
                 .offset(x: move?.dx ?? 0, y: move?.dy ?? 0)
@@ -307,7 +332,7 @@ struct CanvasView: View {
             }
             if model.opening && slow { ProgressView() }
             // The frame shows the whole turned picture (`shownCrop` is set with it): the kept frame and the fade sit on it.
-            if model.cropping || model.levelling, let frame = model.frame, let space = model.shownCrop {
+            if model.cropping, let frame = model.frame, let space = model.shownCrop {
                 CropLayer(
                     model: model, space: space,
                     size: SplitGeometry.fit(CGSize(width: frame.width, height: frame.height), in: size).size,
@@ -326,7 +351,7 @@ struct CanvasView: View {
                     .padding(8)
                     .allowsHitTesting(false)
             }
-            if model.spaceHeld || (model.isZoomedIn && !model.cropping && !model.levelling && !model.picking) {
+            if model.spaceHeld || (model.isZoomedIn && !model.cropping && !model.picking) {
                 Color.clear
                     .contentShape(.rect)
                     .gesture(
@@ -370,16 +395,13 @@ struct CanvasView: View {
         .focusEffectDisabled() // ponytail: no region ring until the accessibility pass
         .onChange(of: model.picking) { _, on in if on { focus.wrappedValue = .photo } }
         .onKeyPress(keys: [.tab, EditView.backTab]) { tab($0, .photo) }
-        // Enter picks the centre and Esc cancels, only while the white balance picker is on; Esc also cancels the crop.
+        // Enter picks the centre and Esc cancels while the white balance picker is on; otherwise route through KeyRouter.
         .onKeyPress(keys: [.return, .escape]) { press in
-            guard model.picking || (model.cropping && press.key == .escape) else { return .ignored }
-            if press.key == .escape {
-                model.picking = false
-                model.cancelCrop()
-            } else {
-                model.pickWhite(0.5, 0.5)
+            if model.picking {
+                if press.key == .escape { model.picking = false } else { model.pickWhite(0.5, 0.5) }
+                return .handled
             }
-            return .handled
+            return model.app.key(press, focus: .canvas)
         }
         .onKeyPress { model.app.key($0, focus: .canvas) }
         .accessibilityElement(children: .contain)
@@ -584,6 +606,25 @@ final class CanvasScroll {
     }
 }
 
+/// Semi-transparent red tint over the sharp grid cells (`score >= 2.0`) of the displayed photo.
+struct FocusOverlay: View {
+    let map: FocusMap
+    let photoRect: CGRect
+    let containerSize: CGSize
+    private static let tint = Color(.sRGB, red: 1, green: 0.1, blue: 0.1).opacity(0.35)
+
+    var body: some View {
+        Canvas { ctx, _ in
+            for rect in FocusMapLayout.sharpRects(in: map, photoRect: photoRect) {
+                ctx.fill(Path(rect), with: .color(Self.tint))
+            }
+        }
+        .frame(width: containerSize.width, height: containerSize.height)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
 /// A transparent layer over the fitted photo while the white balance picker is on: a crosshair, and a click gives the
 /// spot as fractions (u, v) of the photo.
 struct PickOverlay: View {
@@ -762,7 +803,7 @@ struct PanelView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     adjustments(panel)
                     if let notice = model.panelNotice { noticeRow(notice) }
-                    ForEach(panel.sections) { section in
+                    ForEach(panel.sections.filter { SectionView.hasVisibleControls($0) }) { section in
                         SectionView(model: model, section: section, tokens: tokens)
                     }
                 }
@@ -801,9 +842,9 @@ struct PanelView: View {
                 Button("Show everything") { model.panelChange(.showEverything) }
                 Button("Reset layout") { model.panelChange(.resetLayout) }
                 Menu("Customise") {
-                    ForEach(panel.sections) { section in
+                    ForEach(panel.sections.filter { SectionView.hasVisibleControls($0) }) { section in
                         Section(section.label) {
-                            ForEach(section.controls) { control in
+                            ForEach(section.controls.filter { !SectionView.isHiddenInPanel($0) }) { control in
                                 Toggle(
                                     isOn: Binding(
                                         get: { model.isFront(control.id) },
@@ -957,12 +998,27 @@ struct SectionView: View {
         }
     }
 
-    /// The section's controls in the core's layout order; unknown ids are skipped.
-    private func controls(_ list: KeyPath<SectionLayout, [String]>) -> [PanelControl] {
-        guard let layout = model.layout?.sections.first(where: { $0.id == section.id }) else {
-            return section.controls.filter { list == \.front ? $0.front : !$0.front }
+    /// Rotate, Crop and Straighten live in the Crop & rotate tool rather than the Fine-tune panel.
+    static func isHiddenInPanel(_ control: PanelControl) -> Bool {
+        switch control.kind {
+        case .rotate, .crop: true
+        default: control.id == "geometry.straighten"
         }
-        return layout[keyPath: list].compactMap { id in section.controls.first { $0.id == id } }
+    }
+
+    static func hasVisibleControls(_ section: PanelSection) -> Bool {
+        section.controls.contains { !isHiddenInPanel($0) }
+    }
+
+    /// The section's controls in the core's layout order; unknown ids and geometry tool controls are skipped.
+    private func controls(_ list: KeyPath<SectionLayout, [String]>) -> [PanelControl] {
+        let items: [PanelControl]
+        if let layout = model.layout?.sections.first(where: { $0.id == section.id }) {
+            items = layout[keyPath: list].compactMap { id in section.controls.first { $0.id == id } }
+        } else {
+            items = section.controls.filter { list == \.front ? $0.front : !$0.front }
+        }
+        return items.filter { !Self.isHiddenInPanel($0) }
     }
 
     /// The rows, with a control's `group` heading ("Sharpening") above the first of a run that shares it.

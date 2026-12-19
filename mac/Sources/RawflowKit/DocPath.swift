@@ -27,8 +27,25 @@ public enum DocPath {
 
     /// What the crop space depends on: every geometry field but the crop. It changes when the space must be asked again.
     public static func geometryKey(_ doc: JSON) -> String {
-        ["rotate", "flip_h", "flip_v", "straighten"]
+        ["rotate", "flip_h", "flip_v", "straighten", "vertical", "horizontal"]
             .map { get(doc, "geometry.\($0)")?.text() ?? "-" }.joined(separator: " ")
+    }
+
+    /// Replaces the whole body of `name` in `ops`, or removes it when `body` is nil or an empty object.
+    public static func setOp(_ doc: JSON, _ name: String, _ body: JSON?) -> JSON {
+        guard case .object(var top) = doc else { return doc }
+        var ops: [JSON] = if case .array(let a)? = top["ops"] { a } else { [] }
+        if let at = ops.firstIndex(where: { $0[name] != nil }) { ops.remove(at: at) }
+        if case .object(let o)? = body, !o.isEmpty {
+            let rank = opOrder.firstIndex(of: name) ?? opOrder.count
+            let insert = ops.firstIndex { op in
+                guard case .object(let o) = op, let key = o.keys.first else { return false }
+                return (opOrder.firstIndex(of: key) ?? opOrder.count) > rank
+            }
+            ops.insert(.object([name: .object(o)]), at: insert ?? ops.count)
+        }
+        top["ops"] = ops.isEmpty ? nil : .array(ops)
+        return .object(top)
     }
 
     /// The document with `path` set to `value`, or removed when `value` is nil. An op left empty is dropped, and a

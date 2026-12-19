@@ -13,7 +13,7 @@ private let VW = 1600.0
 private let VH = 1000.0
 
 private func geometry(rotate: Int? = nil, crop: [Double]? = nil) -> Geometry {
-    Geometry(crop: crop, flipH: nil, flipV: nil, rotate: rotate, straighten: nil)
+    Geometry(crop: crop, flipH: nil, flipV: nil, horizontal: nil, rotate: rotate, straighten: nil, vertical: nil)
 }
 
 private func meta(width: Int, height: Int, orientation: Int) -> Meta {

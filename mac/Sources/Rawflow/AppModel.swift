@@ -365,13 +365,19 @@ final class AppModel {
             case .upArrow: "ArrowUp"
             case .downArrow: "ArrowDown"
             case .return: "Enter"
+            case .escape: "Escape"
             case .delete: "Backspace"
             default: press.characters.uppercased()
             }
         let combo = KeyCombo(
             key: name, command: press.modifiers.contains(.command), shift: press.modifiers.contains(.shift),
             option: press.modifiers.contains(.option), control: press.modifiers.contains(.control))
-        let hit = router.route(combo, focus: focus, modalOpen: false, at: .now)
+        let typing = edit.fieldEditing || NSApp.keyWindow?.firstResponder is NSText
+        let effectiveFocus: KeyFocus = typing ? .textField : focus
+        let modal = NSApp.keyWindow?.sheetParent != nil || NSApp.modalWindow != nil
+        let hit = router.route(
+            combo, focus: effectiveFocus, modalOpen: modal,
+            cropping: view == .edit && edit.cropping, at: .now)
         self.router = router
         guard let hit, enabled(hit.action) else { return .ignored }
         perform(hit.action, key: hit.key)

@@ -33,6 +33,7 @@ final class EditModel {
         didSet {
             notesSoon()
             closeupsSoon()
+            focusMapSoon()
         }
     }
     var frame: CGImage?
@@ -86,22 +87,21 @@ final class EditModel {
     var picking = false {
         didSet { if picking != oldValue, viewPos != .fit { invalidate() } }  // Fit while it is on, the view after
     }
-    /// The crop frame is on (rail, panel row, key R): the photo shows whole under it and `cropDraft` is the frame.
+    /// The crop & rotate tool is on (rail, key R): the photo shows whole under it and `cropDraft` is the frame.
     private(set) var cropping = false
     /// The frame being drawn, as fractions of the whole picture (x, y, w, h).
     private(set) var cropDraft: [Double] = [0, 0, 1, 1]
-    /// The Level flyout (straighten slider) is open, with its grid over the photo.
-    var levelling = false {
-        didSet {
-            guard levelling != oldValue else { return }
-            pokeActionBar()
-            if levelling {
-                picking = false  // the picker's point maps on the kept picture
-                viewPos = .fit  // the Level grid sits on the whole picture
-            }
-            invalidate()  // on or off, the render changes (`uncropped`)
-        }
-    }
+    /// True while dragging the straighten dial so the finer alignment grid shows over the crop frame.
+    var straightening = false
+    /// The photo's `geometry` op on entering Crop & rotate, restored on Cancel (Esc).
+    private var cropEntryGeometry: JSON?
+    /// True if a pre-crop edit was pending commit on entry and must still commit if Crop & rotate is cancelled.
+    private var cropEntryPendingCommit = false
+    /// Focus peek overlay toggle (rail `scope` button): off by default.
+    var focusPeek = false
+    /// Sharpness grid for the open photo while Focus peek is on; nil when off or before the reply arrives.
+    private(set) var focusMap: FocusMap?
+    @ObservationIgnored private var focusTimer: Task<Void, Never>?
     /// The core's crop space (`preview_crop_frame`) of the frame on screen when it shows the whole turned picture,
     /// set with that frame; nil for a kept frame. Its `inscribed` is where the photo sits in the fitted frame.
     private(set) var shownCrop: CropFrame?
@@ -258,6 +258,9 @@ final class EditModel {
         activate(nil)
         fine = [:]
         fineMeta = nil
+        focusTimer?.cancel()
+        focusTimer = nil
+        focusMap = nil
         return current
     }
 
@@ -317,12 +320,12 @@ final class EditModel {
 
     /// The open photo's document, offline state and history.
     func rereadPhoto() async {
-        guard phase == .ready, let client, let hash, !schedule.editing, !uncommitted else { return }
+        guard phase == .ready, let client, let hash, !schedule.editing, !uncommitted, !cropping else { return }
         let version = docVersion
         do {
             let state = try await client.libraryState(HashReq(hash: hash))
             // The user may have started an edit, or undone one, while the state was on its way.
-            guard !schedule.editing, !uncommitted, hash == self.hash, version == docVersion else { return }
+            guard !schedule.editing, !uncommitted, !cropping, hash == self.hash, version == docVersion else { return }
             let before = doc
             take(state)
             if doc != before { invalidate() }
@@ -356,6 +359,9 @@ final class EditModel {
         detailsFailed = false
         frame = nil
         histogram = nil
+        focusTimer?.cancel()
+        focusTimer = nil
+        focusMap = nil
         notes = nil
         tried = nil
         resetCloseups()
@@ -399,6 +405,7 @@ final class EditModel {
             invalidate()
             notesSoon()
             closeupsSoon()
+            focusMapSoon()
         } catch {
             failed(error)
         }
@@ -430,6 +437,7 @@ final class EditModel {
             session = opened
             activate(UInt64(opened))
             invalidate()
+            focusMapSoon()
         } catch {
             failed(error)
         }
@@ -457,15 +465,15 @@ final class EditModel {
 
     // MARK: Zoom and pan (Tauri `session.ts`): the arithmetic is `ViewMath.swift`.
 
-    /// What a render asks for: Fit while the crop frame, Level or the picker is on (they sit on the whole picture).
-    var shownPos: ViewPos { cropping || levelling || picking ? .fit : viewPos }
+    /// What a render asks for: Fit while the crop tool or the picker is on (they sit on the whole picture).
+    var shownPos: ViewPos { cropping || picking ? .fit : viewPos }
     /// Bumped on any key or tool change so the Edit action bar wakes immediately.
     private(set) var barPoke = 0
     func pokeActionBar() { barPoke += 1 }
     /// Space is held on the canvas: shows the hand tool and drags pan even when another tool is active.
     var spaceHeld = false
     /// Zoom and pan are free: a photo is open and no tool is using the whole picture.
-    var canZoom: Bool { disabled == nil && !cropping && !levelling && !picking }
+    var canZoom: Bool { disabled == nil && !cropping && !picking }
     /// Whether zooming out further is allowed (down to 0.25× Fit).
     var canZoomOut: Bool {
         guard canZoom else { return false }
@@ -490,8 +498,10 @@ final class EditModel {
     private func geo() -> (o: Out, vw: Double, vh: Double)? {
         let g = Geometry(
             crop: DocPath.get(doc, "geometry.crop").flatMap(Self.rect), flipH: nil, flipV: nil,
+            horizontal: DocPath.get(doc, "geometry.horizontal")?.number,
             rotate: DocPath.get(doc, "geometry.rotate")?.number.map { Int($0) },
-            straighten: DocPath.get(doc, "geometry.straighten")?.number)
+            straighten: DocPath.get(doc, "geometry.straighten")?.number,
+            vertical: DocPath.get(doc, "geometry.vertical")?.number)
         guard let o = outSize(meta, g) else { return nil }
         return (o, Double(viewport.viewport[0]), Double(viewport.viewport[1]))
     }
@@ -587,6 +597,10 @@ final class EditModel {
         case .render(let dragging): sendRender(dragging: dragging)
         case .histogram: Task { await fetchHistogram() }
         case .commit:
+            if cropping {
+                schedule.commitDone()
+                return
+            }
             pumpThumbs()
             commitTask = Task { await commit(.edit) }
         }
@@ -624,8 +638,8 @@ final class EditModel {
         }
     }
 
-    /// Whether a render shows the whole turned picture: the crop frame or Level is on.
-    private var uncropped: Bool { cropping || levelling }
+    /// Whether a render shows the whole turned picture: the crop & rotate tool is on.
+    private var uncropped: Bool { cropping }
     private var lastSpace: (session: SessionId, key: String, frame: CropFrame)?
 
     /// The core's `preview_crop_frame` for an uncropped render (nil for a kept one): where the turned photo sits on
@@ -929,6 +943,56 @@ final class EditModel {
         ticker.run(true)
     }
 
+    /// Reads a numeric geometry field (`geometry.straighten`, `geometry.vertical`, `geometry.horizontal`), default 0.
+    func geometryValue(_ path: String) -> Double {
+        DocPath.get(doc, path)?.number ?? 0
+    }
+
+    private func putGeometry(_ path: String, _ value: JSON?) {
+        doc = DocPath.set(doc, path, value)
+        syncCurve()
+        docVersion += 1
+        docStamp += 1
+        epoch.bump()
+        stampInput()
+        if !schedule.dragging { pumpThumbs() }
+    }
+
+    /// Writes a numeric geometry path (straighten, vertical, horizontal) through the throttled drag/nudge schedule.
+    func setGeometry(_ path: String, to value: Double, lo: Double, hi: Double, step: Double) {
+        let v = Self.snap(value, lo: lo, hi: hi, step: step)
+        guard v != geometryValue(path) else { return }
+        putGeometry(path, abs(v) < 1e-9 ? nil : .number(v))
+        schedule.change(at: now())
+        ticker.run(true)
+    }
+
+    func nudgeGeometry(_ path: String, steps: Int, lo: Double, hi: Double, step: Double) {
+        let v = Self.snap(geometryValue(path) + Double(steps) * step, lo: lo, hi: hi, step: step)
+        guard v != geometryValue(path) else { return }
+        putGeometry(path, abs(v) < 1e-9 ? nil : .number(v))
+        schedule.nudge(at: now())
+        ticker.run(true)
+    }
+
+    func typeGeometry(_ path: String, _ text: String, lo: Double, hi: Double, step: Double) {
+        let cleaned = text.replacingOccurrences(of: "°", with: "")
+            .trimmingCharacters(in: .whitespaces)
+            .replacingOccurrences(of: ",", with: ".")
+        guard let typed = Double(cleaned) else { return }
+        let v = Self.snap(typed, lo: lo, hi: hi, step: step)
+        putGeometry(path, abs(v) < 1e-9 ? nil : .number(v))
+        schedule.set(at: now())
+        ticker.run(true)
+    }
+
+    func resetGeometry(_ path: String) {
+        guard DocPath.get(doc, path) != nil else { return }
+        putGeometry(path, nil)
+        schedule.set(at: now())
+        ticker.run(true)
+    }
+
     /// A whole-document change made here (rotate, flip, white balance pick): one commit with origin edit.
     private func replaced(_ next: JSON) {
         doc = next
@@ -960,7 +1024,7 @@ final class EditModel {
     private func sendRotate() {
         guard let client, let hash, let (turns, token) = rotates.next() else { return }
         Task {
-            if schedule.flushCommit() { await commit(.edit) }
+            if !cropping, schedule.flushCommit() { await commit(.edit) }
             let (text, version) = (doc.text(), docVersion)
             let framed = framedDoc()
             var next: JSON?
@@ -1015,7 +1079,7 @@ final class EditModel {
     func flip(horizontal: Bool) {
         guard disabled == nil, let client, let hash else { return }
         Task {
-            if schedule.flushCommit() { await commit(.edit) }
+            if !cropping, schedule.flushCommit() { await commit(.edit) }
             let (text, version) = (doc.text(), docVersion)
             let framed = framedDoc()
             do {
@@ -1026,7 +1090,7 @@ final class EditModel {
                         encoding: try await client.editFlip(FlipReq(docJson: framed.text, horizontal: horizontal)))
                     turned = Self.cropOf(reply)
                 }
-                guard hash == self.hash else { return }
+                guard hash == self.hash, framed == nil || cropping else { return }
                 if version == docVersion {
                     replaced(next)
                     followCrop(framed?.draft, turned)
@@ -1068,17 +1132,18 @@ final class EditModel {
         } else if disabled == nil {
             picking = true
             if cropping { cancelCrop() }
-            levelling = false
         }
     }
 
-    // MARK: Crop (Tauri `Crop.tsx`): the frame's arithmetic is the core's `edit_crop_nudge`.
+    // MARK: Crop & rotate: the frame's arithmetic is the core's `edit_crop_nudge`.
 
-    /// The crop tool on or off (rail, panel row, key R); turning it on turns the picker off. Off is Cancel.
+    /// The crop & rotate tool on or off (rail, key R); turning it on turns the picker off. Off is Cancel.
     func toggleCropping() {
         pokeActionBar()
         if cropping { return cancelCrop() }
         guard disabled == nil else { return }
+        cropEntryPendingCommit = schedule.editing
+        cropEntryGeometry = DocPath.op(doc, "geometry")
         viewPos = .fit
         picking = false
         cropDraft = DocPath.get(doc, "geometry.crop").flatMap(Self.rect) ?? [0, 0, 1, 1]
@@ -1088,7 +1153,7 @@ final class EditModel {
         invalidate()
     }
 
-    /// The stored crop, or the whole picture: the kept frame while Level is on.
+    /// The stored crop, or the whole picture.
     var storedCrop: [Double] { DocPath.get(doc, "geometry.crop").flatMap(Self.rect) ?? [0, 0, 1, 1] }
 
     private static func rect(_ json: JSON) -> [Double]? {
@@ -1097,15 +1162,35 @@ final class EditModel {
         return r.count == 4 ? r : nil
     }
 
-    /// Esc or "Cancel crop": the draft is dropped and the photo shows as stored again.
+    /// Esc or "Cancel": restores geometry and crop as they were on entry and leaves the tool.
     func cancelCrop() {
         guard cropping else { return }
+        let restore = cropEntryGeometry
+        let hadPending = cropEntryPendingCommit
         cropping = false
+        straightening = false
+        cropEntryGeometry = nil
+        cropEntryPendingCommit = false
         crop.reset()
-        invalidate()
+        rotates.reset()
+        rotateCounted = false
+        if DocPath.op(doc, "geometry") != restore {
+            doc = DocPath.setOp(doc, "geometry", restore)
+            syncCurve()
+            docStamp += 1
+        }
+        docVersion += 1
+        epoch.bump()
+        if hadPending {
+            schedule.set(at: now())
+            ticker.run(true)
+        } else {
+            invalidate()
+        }
+        refreshFine()
     }
 
-    /// Enter or "Confirm crop": one commit with origin edit. A nudge still on its way settles first, so the rect
+    /// Return or "Done": one commit with origin edit. A nudge still on its way settles first, so the rect
     /// written is the one the frame shows after it.
     func confirmCrop() {
         guard cropping, crop.confirm() else { return }
@@ -1114,6 +1199,9 @@ final class EditModel {
 
     private func finishCrop() {
         cropping = false
+        straightening = false
+        cropEntryGeometry = nil
+        cropEntryPendingCommit = false
         crop.reset()
         // A frame over the whole picture is no crop: the key goes, as the core would prune it.
         let full = cropDraft == [0, 0, 1, 1]
@@ -1275,17 +1363,26 @@ final class EditModel {
         curveTarget = nil
     }
 
-    /// Ends every tool of the photo being left: crop, Level, the picker, the curve gesture and Rotate presses.
+    /// Ends every tool of the photo being left: crop & rotate, the picker, the curve gesture and Rotate presses.
     /// Replies still on their way find the epoch changed or their queue reset, and are dropped.
     private func resetTools() {
         endCurve()
         curveActive = nil
+        if cropping {
+            let restore = cropEntryGeometry
+            cropping = false
+            straightening = false
+            cropEntryGeometry = nil
+            cropEntryPendingCommit = false
+            if DocPath.op(doc, "geometry") != restore {
+                doc = DocPath.setOp(doc, "geometry", restore)
+            }
+        }
         crop.reset()
         rotates.reset()
         rotateCounted = false
         picking = false
-        cropping = false
-        levelling = false
+        straightening = false
         explainClose()
         epoch.bump()
     }
@@ -2047,8 +2144,50 @@ final class EditModel {
     }
 
     func goTo(_ id: String) {
+        if ["geometry.rotate", "geometry.crop", "geometry.straighten"].contains(id) {
+            if !cropping { toggleCropping() }
+            return
+        }
         panelTab = .fineTune
         reveal = id
+    }
+
+    // MARK: Focus peek: debounced sharpness grid overlay (`previewFocusMap`).
+
+    func toggleFocusPeek() {
+        pokeActionBar()
+        focusPeek.toggle()
+        if focusPeek {
+            focusMapSoon(immediate: true)
+        } else {
+            focusTimer?.cancel()
+            focusTimer = nil
+            focusMap = nil
+        }
+    }
+
+    /// Fetches `previewFocusMap` 300 ms after the last photo or edit change (or immediately when toggled on).
+    private func focusMapSoon(immediate: Bool = false) {
+        focusTimer?.cancel()
+        guard focusPeek else { return }
+        focusTimer = Task {
+            if !immediate { try? await Task.sleep(for: .milliseconds(300)) }
+            guard !Task.isCancelled else { return }
+            await fetchFocusMap()
+        }
+    }
+
+    private func fetchFocusMap() async {
+        guard focusPeek, let client, let session, let asked = hash else { return }
+        let text = doc.text()
+        do {
+            let map = try await client.previewFocusMap(PreviewHistogramReq(docJson: text, session: session))
+            guard focusPeek, self.hash == asked, self.session == session else { return }
+            focusMap = map
+        } catch ServeError.ipc(let err) where err.code == .ePreviewSession {
+        } catch {
+            failed(error)
+        }
     }
 
     // MARK: Close-ups: a 1:1 loupe under the pointer and a crop of each face the core finds (`preview_faces`).
@@ -2227,9 +2366,9 @@ final class EditModel {
     static let built: Set<String> = [
         "edit.undo", "edit.redo", "photo.prev", "photo.next", "view.before_hold", "view.split", "edit.reset_all",
         "edit.auto", "go.preset_search", "photo.rotate_left", "photo.rotate_right", "tool.wb_picker",
-        "tool.crop", "view.zoom_toggle", "view.zoom_in", "view.zoom_out", "edit.copy", "edit.paste",
-        "edit.paste_picker", "select.all", "select.none", "select.extend", "view.clipping",
-        "photo.pick", "photo.reject", "photo.unflag",
+        "tool.crop", KeyRouter.cropConfirm, KeyRouter.cropCancel, "view.zoom_toggle", "view.zoom_in", "view.zoom_out",
+        "edit.copy", "edit.paste", "edit.paste_picker", "select.all", "select.none", "select.extend",
+        "view.clipping", "photo.pick", "photo.reject", "photo.unflag",
     ]
 
     func perform(_ action: String) {
@@ -2255,6 +2394,8 @@ final class EditModel {
         case "photo.rotate_right": rotate(1)
         case "tool.wb_picker": togglePicking()
         case "tool.crop": toggleCropping()
+        case KeyRouter.cropConfirm: confirmCrop()
+        case KeyRouter.cropCancel: cancelCrop()
         case "view.zoom_toggle": zoomToggle()
         case "view.zoom_in": zoomIn()
         case "view.zoom_out": zoomOut()

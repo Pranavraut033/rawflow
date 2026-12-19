@@ -1,24 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The crop frame over the whole turned picture (Tauri `Crop.tsx`) and the Level grid (Tauri `Canvas.tsx`). Layout,
-// drawing and input only: the frame moves by `edit_crop_nudge`, so the core keeps it inside the picture and at its
-// minimum size; where the photo sits in the fitted frame is the core's `inscribed` (`CropLayout`).
+// The unified Crop & rotate overlay: crop frame with rule-of-thirds, top strip (ratio/lock/swap | rotate/flip),
+// right-side perspective sliders (vertical/horizontal), bottom straighten ruler (-45..+45), and Cancel/Done buttons.
+// Layout, drawing and input only: crop math is the core's (`edit_crop_*`), geometry values write by S01 path.
 import RawflowKit
 import enum RawflowProtocol.CropHandle
 import struct RawflowProtocol.CropFrame
 import SwiftUI
 
-/// Everything over the fitted frame (`size`) while Crop or Level is on: the area outside the kept frame faded, the
-/// Level grid on the kept frame, and the crop frame with its handles. `space` is the core's crop space of the frame shown.
+/// Everything over the fitted frame (`size`) while Crop & rotate is on: the area outside the kept frame faded, the
+/// rule-of-thirds grid on the kept frame, and the crop frame with its handles. `space` is the core's crop space.
 struct CropLayer: View {
     @Bindable var model: EditModel
     let space: CropFrame
     let size: CGSize
     let tokens: Tokens
-    private var straightening: Bool { model.levelling && !model.cropping }
 
     var body: some View {
         let photo = CropLayout.photo(inscribed: space.inscribed, in: size)
-        let kept = CropLayout.kept(crop: model.cropping ? model.cropDraft : model.storedCrop, in: photo)
+        let kept = CropLayout.kept(crop: model.cropDraft, in: photo)
         ZStack(alignment: .topLeading) {
             Path { p in
                 p.addRect(CGRect(origin: .zero, size: size))
@@ -27,16 +26,8 @@ struct CropLayer: View {
             .fill(tokens(.photoSurround).opacity(0.7), style: FillStyle(eoFill: true))
             .allowsHitTesting(false)
             .accessibilityHidden(true)
-            if straightening {
-                // What stays in the final picture has an edge; what is cut off is faded, as while cropping.
-                Rectangle().strokeBorder(Color(.sRGB, red: 1, green: 1, blue: 1), lineWidth: 1.5)
-                    .frame(width: kept.width, height: kept.height)
-                    .offset(x: kept.minX, y: kept.minY)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-            if model.levelling { LevelGrid(size: kept.size).offset(x: kept.minX, y: kept.minY) }
-            if model.cropping { CropOverlay(model: model, photo: photo, size: size, tokens: tokens) }
+            LevelGrid(size: kept.size, fine: model.straightening).offset(x: kept.minX, y: kept.minY)
+            CropOverlay(model: model, photo: photo, size: size, tokens: tokens)
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
     }
@@ -88,10 +79,7 @@ struct CropOverlay: View {
                 .focused($focus, equals: .frame)
                 .focusEffectDisabled()
                 .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow]) { key(.move, $0) }
-                .onKeyPress(keys: [.return]) { _ in
-                    model.confirmCrop()
-                    return .handled
-                }
+                .onKeyPress(keys: [.return, .escape]) { model.app.key($0, focus: .canvas) }
                 .gesture(drag(.move))
                 .accessibilityElement()
                 .accessibilityLabel(Text(verbatim: label))
@@ -135,10 +123,7 @@ struct CropOverlay: View {
         .focusable()
         .focused($focus, equals: .handle(h))
         .focusEffectDisabled()
-        // Enter on a handle is not Confirm (only the frame's own Enter is), so it stops here.
-        .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .return]) { press in
-            press.key == .return ? .handled : key(h, press)
-        }
+        .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow]) { key(h, $0) }
         .accessibilityElement()
         .accessibilityLabel(Text(verbatim: label))
         .position(x: hit.midX, y: hit.midY)
@@ -239,9 +224,8 @@ private struct CornerMark: Shape {
     }
 }
 
-/// The crop bar, bottom centre of the canvas where the action bar sits when no crop is on: the ratio menu, Lock and
-/// Swap in a glass capsule, then "Confirm crop" and "Cancel crop".
-struct CropBar: View {
+/// Top strip of the Crop & rotate tool: ratio/lock/swap on the left, rotate/flip on the right.
+struct CropTopStrip: View {
     @Bindable var model: EditModel
     let tokens: Tokens
     let policy: UIPolicy
@@ -270,7 +254,7 @@ struct CropBar: View {
                 } label: {
                     Text(verbatim: ratioLabel)
                         .font(.system(size: 12))
-                        .frame(minWidth: 40, minHeight: 26)
+                        .frame(minWidth: 44, minHeight: 26)
                         .contentShape(.rect)
                 }
                 .menuStyle(.borderlessButton)
@@ -278,7 +262,7 @@ struct CropBar: View {
                 .fixedSize()
                 .disabled(model.ratios.isEmpty)
                 .accessibilityLabel(Text(verbatim: "Aspect ratio"))
-                .help(Text(verbatim: "Aspect ratio of the frame"))
+                .help(Text(verbatim: "Aspect ratio"))
                 Button { model.toggleLock() } label: {
                     Image(systemName: model.locked ? "lock.fill" : "lock.open")
                         .frame(width: 26, height: 26)
@@ -287,9 +271,9 @@ struct CropBar: View {
                         .contentShape(.rect)
                 }
                 .ringButton(tokens, cornerRadius: 6)
-                .accessibilityLabel(Text(verbatim: "Lock ratio"))
+                .accessibilityLabel(Text(verbatim: "Lock aspect ratio"))
                 .accessibilityValue(Text(verbatim: model.locked ? "on" : "off"))
-                .help(Text(verbatim: "Lock the ratio while resizing"))
+                .help(Text(verbatim: "Lock aspect ratio"))
                 Button { model.swap() } label: {
                     Image(systemName: "arrow.left.arrow.right").frame(width: 26, height: 26).contentShape(.rect)
                 }
@@ -297,6 +281,12 @@ struct CropBar: View {
                 .disabled(!model.canSwap)
                 .accessibilityLabel(Text(verbatim: "Swap orientation"))
                 .help(Text(verbatim: "Swap orientation"))
+            }
+            .padding(3)
+            .padding(.horizontal, 4)
+            .glassBar(policy.backdrop(.actionBar), tokens: tokens)
+            Spacer()
+            HStack(spacing: 2) {
                 turn("rotate.left", "Rotate left", "photo.rotate_left", -1)
                 turn("rotate.right", "Rotate right", "photo.rotate_right", 1)
                 FlipButtons(model: model, tokens: tokens, glass: false)
@@ -304,16 +294,6 @@ struct CropBar: View {
             .padding(3)
             .padding(.horizontal, 4)
             .glassBar(policy.backdrop(.actionBar), tokens: tokens)
-            Button("Confirm crop") { model.confirmCrop() }
-                .buttonStyle(.borderedProminent)
-                .tint(tokens(.accent))
-                .help("Confirm crop (Enter)")
-            Button("Cancel crop") { model.cancelCrop() }
-                .help("Cancel crop (Esc)")
-        }
-        .onKeyPress(.escape) {
-            model.cancelCrop()
-            return .handled
         }
     }
 
@@ -327,15 +307,361 @@ struct CropBar: View {
     }
 }
 
-/// The alignment grid over the fitted photo while Level is open: thirds and twelfths, pointer events pass through.
-/// White in both themes, as Tauri draws it, since it lies on the photo and not on the chrome.
+/// Right-side perspective sliders inside the Crop & rotate tool: Vertical and Horizontal (-100..100).
+struct TransformSlidersPanel: View {
+    @Bindable var model: EditModel
+    let tokens: Tokens
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Transform")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(tokens(.muted))
+            PerspectiveSliderRow(
+                model: model, path: "geometry.vertical", label: "Vertical",
+                help: "Vertical perspective (-100 to 100) · double-click resets", tokens: tokens)
+            PerspectiveSliderRow(
+                model: model, path: "geometry.horizontal", label: "Horizontal",
+                help: "Horizontal perspective (-100 to 100) · double-click resets", tokens: tokens)
+        }
+        .padding(10)
+        .background(tokens(.surface), in: .rect(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(tokens(.line), lineWidth: 1))
+        .font(.system(size: PanelView.fontSize))
+        .frame(maxHeight: .infinity, alignment: .center)
+    }
+}
+
+private struct PerspectiveSliderRow: View {
+    @Bindable var model: EditModel
+    let path: String
+    let label: String
+    let help: String
+    let tokens: Tokens
+    @State private var live: Double?
+    @State private var gesturing = false
+    @State private var typing = false
+    @State private var typed = ""
+    @FocusState private var fieldFocused: Bool
+
+    private static let lo = -100.0
+    private static let hi = 100.0
+    private static let step = 1.0
+
+    var body: some View {
+        let value = model.geometryValue(path)
+        let text = EditModel.format(value, step: Self.step)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 4) {
+                Text(verbatim: label)
+                    .foregroundStyle(tokens(.muted))
+                    .contentShape(.rect)
+                    .onTapGesture(count: 2) { model.resetGeometry(path) }
+                    .help(Text(verbatim: help))
+                Spacer()
+                if typing {
+                    TextField(text: $typed) { Text(verbatim: label) }
+                        .labelsHidden()
+                        .textFieldStyle(.plain)
+                        .multilineTextAlignment(.trailing)
+                        .monospacedDigit()
+                        .focused($fieldFocused)
+                        .onAppear { fieldFocused = true }
+                        .onSubmit {
+                            model.typeGeometry(path, typed, lo: Self.lo, hi: Self.hi, step: Self.step)
+                            typing = false
+                        }
+                        .onExitCommand { typing = false }
+                        .onDisappear { model.fieldEditing = false }
+                        .onChange(of: fieldFocused) { _, now in
+                            if !now { typing = false }
+                        }
+                        .frame(width: 40)
+                } else {
+                    Button {
+                        typed = text
+                        typing = true
+                    } label: {
+                        Text(verbatim: text)
+                            .monospacedDigit()
+                            .frame(minWidth: 32, alignment: .trailing)
+                    }
+                    .ringButton(tokens)
+                    .accessibilityLabel(Text(verbatim: "Type \(label.lowercased()) perspective"))
+                    .help(Text(verbatim: "Type \(label.lowercased()) perspective"))
+                }
+                Button { model.resetGeometry(path) } label: {
+                    Image(systemName: "arrow.counterclockwise")
+                        .font(.system(size: 10))
+                        .foregroundStyle(tokens(.muted))
+                        .frame(width: 16, height: 16)
+                        .contentShape(.rect)
+                }
+                .ringButton(tokens, cornerRadius: 4)
+                .opacity(abs(value) >= 0.5 ? 1 : 0)
+                .disabled(abs(value) < 0.5)
+                .accessibilityLabel(Text(verbatim: "Reset \(label.lowercased()) perspective"))
+                .help(Text(verbatim: "Reset \(label.lowercased()) perspective"))
+            }
+            Ringed(tokens: tokens) {
+                Slider(
+                    value: Binding(
+                        get: { live ?? value },
+                        set: {
+                            if gesturing { live = $0 }
+                            model.setGeometry(path, to: $0, lo: Self.lo, hi: Self.hi, step: Self.step)
+                        }), in: Self.lo...Self.hi
+                ) {
+                    Text(verbatim: label)
+                } onEditingChanged: { editing in
+                    gesturing = editing
+                    if !editing { live = nil }
+                    model.gesture(editing)
+                }
+                .labelsHidden()
+                .accessibilityLabel(Text(verbatim: "\(label) perspective"))
+                .accessibilityValue(Text(verbatim: text))
+                .accessibilityAdjustableAction { dir in
+                    model.nudgeGeometry(path, steps: dir == .increment ? 1 : -1, lo: Self.lo, hi: Self.hi, step: Self.step)
+                }
+                .simultaneousGesture(TapGesture(count: 2).onEnded { model.resetGeometry(path) })
+                .onDisappear {
+                    if gesturing {
+                        gesturing = false
+                        live = nil
+                        model.gesture(false)
+                    }
+                }
+                .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .delete]) { press in
+                    let by = press.modifiers.contains(.shift) ? 10 : 1
+                    switch press.key {
+                    case .leftArrow, .downArrow:
+                        model.nudgeGeometry(path, steps: -by, lo: Self.lo, hi: Self.hi, step: Self.step)
+                    case .rightArrow, .upArrow:
+                        model.nudgeGeometry(path, steps: by, lo: Self.lo, hi: Self.hi, step: Self.step)
+                    default:
+                        model.resetGeometry(path)
+                    }
+                    return .handled
+                }
+                .help(Text(verbatim: help))
+            }
+        }
+        .onChange(of: typing) { _, now in model.fieldEditing = now }
+    }
+}
+
+/// Horizontal straighten ruler (-45° to +45°) replacing LevelJoystick: drag to change, tick marks, centre marker,
+/// double-click resets, and a clickable numeric readout.
+struct StraightenDial: View {
+    @Bindable var model: EditModel
+    let tokens: Tokens
+    @State private var dragStart: Double?
+    @GestureState private var dragging = false
+    @State private var typing = false
+    @State private var typed = ""
+    @FocusState private var fieldFocused: Bool
+    @FocusState private var rulerFocused: Bool
+
+    private static let path = "geometry.straighten"
+    private static let lo = -45.0
+    private static let hi = 45.0
+    private static let step = 0.1
+    private static let inset: CGFloat = 8
+
+    private static func formatAngle(_ v: Double) -> String {
+        let clean = abs(v) < 0.05 ? 0.0 : v
+        return clean == 0 ? "0.0°" : String(format: "%+.1f°", clean)
+    }
+
+    var body: some View {
+        let angle = model.geometryValue(Self.path)
+        let readout = Self.formatAngle(angle)
+        HStack(spacing: 8) {
+            Text("-45°")
+                .font(.system(size: 11))
+                .monospacedDigit()
+                .foregroundStyle(tokens(.muted))
+            GeometryReader { geo in ruler(width: geo.size.width, angle: angle) }
+                .frame(height: 30)
+                .focusable()
+                .focused($rulerFocused)
+                .focusEffectDisabled()
+                .overlay { FocusRingShape(on: rulerFocused, tokens: tokens, cornerRadius: 4) }
+                .onTapGesture(count: 2) { model.resetGeometry(Self.path) }
+                .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .delete]) { press in
+                    let by = press.modifiers.contains(.shift) ? 10 : 1
+                    switch press.key {
+                    case .leftArrow, .downArrow:
+                        model.nudgeGeometry(Self.path, steps: -by, lo: Self.lo, hi: Self.hi, step: Self.step)
+                    case .rightArrow, .upArrow:
+                        model.nudgeGeometry(Self.path, steps: by, lo: Self.lo, hi: Self.hi, step: Self.step)
+                    default:
+                        model.resetGeometry(Self.path)
+                    }
+                    return .handled
+                }
+                .onDisappear { endDrag() }
+                .accessibilityElement()
+                .accessibilityLabel("Straighten")
+                .accessibilityValue(Text(verbatim: readout))
+                .accessibilityAdjustableAction { dir in
+                    model.nudgeGeometry(
+                        Self.path, steps: dir == .increment ? 1 : -1, lo: Self.lo, hi: Self.hi, step: Self.step)
+                }
+                .help("Straighten (-45° to +45°) · drag to adjust · arrows 0.1°, ⇧ 1° · double-click resets")
+            Text("+45°")
+                .font(.system(size: 11))
+                .monospacedDigit()
+                .foregroundStyle(tokens(.muted))
+            if typing {
+                TextField(text: $typed) { Text("Straighten") }
+                    .labelsHidden()
+                    .textFieldStyle(.plain)
+                    .multilineTextAlignment(.trailing)
+                    .monospacedDigit()
+                    .font(.system(size: 12))
+                    .focused($fieldFocused)
+                    .onAppear { fieldFocused = true }
+                    .onSubmit {
+                        model.typeGeometry(Self.path, typed, lo: Self.lo, hi: Self.hi, step: Self.step)
+                        typing = false
+                    }
+                    .onExitCommand { typing = false }
+                    .onDisappear { model.fieldEditing = false }
+                    .onChange(of: fieldFocused) { _, now in
+                        if !now { typing = false }
+                    }
+                    .frame(width: 48)
+            } else {
+                Button {
+                    typed = String(format: "%.1f", abs(angle) < 0.05 ? 0.0 : angle)
+                    typing = true
+                } label: {
+                    Text(verbatim: readout)
+                        .font(.system(size: 12))
+                        .monospacedDigit()
+                        .frame(width: 48, alignment: .trailing)
+                }
+                .ringButton(tokens)
+                .accessibilityLabel("Type straighten angle")
+                .help("Type straighten angle")
+            }
+            Button { model.resetGeometry(Self.path) } label: {
+                Image(systemName: "arrow.counterclockwise")
+                    .font(.system(size: 11))
+                    .frame(width: 22, height: 22)
+                    .contentShape(.rect)
+            }
+            .ringButton(tokens, cornerRadius: 5)
+            .disabled(abs(angle) < 0.05)
+            .accessibilityLabel("Reset straighten")
+            .help("Reset straighten")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .background(tokens(.surface), in: .rect(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(tokens(.line), lineWidth: 1))
+        .onChange(of: typing) { _, now in model.fieldEditing = now }
+    }
+
+    private func ruler(width: CGFloat, angle: Double) -> some View {
+        let usable = max(width - 2 * Self.inset, 1)
+        return Canvas { ctx, size in
+            let baseline = size.height - 9
+            let activeLo = min(0, angle)
+            let activeHi = max(0, angle)
+            for deg in -45...45 {
+                let frac = CGFloat(deg + 45) / 90.0
+                let x = Self.inset + frac * usable
+                let isZero = deg == 0
+                let isMajor = deg % 5 == 0
+                let h: CGFloat = isZero ? 14 : (isMajor ? 10 : 6)
+                let inActive = abs(angle) >= 0.05 && Double(deg) >= activeLo && Double(deg) <= activeHi
+                let color: Color =
+                    if inActive {
+                        tokens(.accent)
+                    } else if isZero {
+                        tokens(.text)
+                    } else if isMajor {
+                        tokens(.muted)
+                    } else {
+                        tokens(.muted).opacity(0.45)
+                    }
+                var tick = Path()
+                tick.move(to: CGPoint(x: x, y: baseline - h))
+                tick.addLine(to: CGPoint(x: x, y: baseline))
+                ctx.stroke(tick, with: .color(color), lineWidth: isZero ? 1.5 : 1)
+            }
+            // Pointer triangle `▲` at the current angle (centred at 0° when unstraightened).
+            let clamped = min(Self.hi, max(Self.lo, angle))
+            let px = Self.inset + CGFloat((clamped + 45.0) / 90.0) * usable
+            var pointer = Path()
+            pointer.move(to: CGPoint(x: px, y: baseline + 1))
+            pointer.addLine(to: CGPoint(x: px - 4.5, y: baseline + 7.5))
+            pointer.addLine(to: CGPoint(x: px + 4.5, y: baseline + 7.5))
+            pointer.closeSubpath()
+            ctx.fill(pointer, with: .color(abs(angle) >= 0.05 || dragStart != nil ? tokens(.accent) : tokens(.text)))
+        }
+        .frame(width: width, height: 30)
+        .contentShape(.rect)
+        .gesture(
+            DragGesture(minimumDistance: 3, coordinateSpace: .local)
+                .onChanged { drag in
+                    if dragStart == nil {
+                        dragStart = model.geometryValue(Self.path)
+                        rulerFocused = true
+                        model.straightening = true
+                        model.gesture(true)
+                    }
+                    let delta = (Double(drag.translation.width) / Double(usable)) * 90.0
+                    model.setGeometry(
+                        Self.path, to: (dragStart ?? 0) + delta, lo: Self.lo, hi: Self.hi, step: Self.step)
+                }
+                .updating($dragging) { _, state, _ in state = true }
+                .onEnded { _ in endDrag() }
+        )
+        .onChange(of: dragging) { _, now in
+            if !now { endDrag() }
+        }
+    }
+
+    private func endDrag() {
+        guard dragStart != nil else { return }
+        dragStart = nil
+        model.straightening = false
+        model.gesture(false)
+    }
+}
+
+/// Bottom Cancel / Done buttons of the Crop & rotate tool.
+struct CropBottomButtons: View {
+    @Bindable var model: EditModel
+    let tokens: Tokens
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button("Cancel") { model.cancelCrop() }
+                .help("Cancel (Esc)")
+            Button("Done") { model.confirmCrop() }
+                .buttonStyle(.borderedProminent)
+                .tint(tokens(.accent))
+                .help("Done (Return)")
+        }
+    }
+}
+
+/// The rule-of-thirds grid over the kept crop frame; shows finer twelfths while dragging the straighten dial.
+/// White in both themes, since it lies on the photo and not on the chrome.
 struct LevelGrid: View {
     let size: CGSize
+    var fine = false
     private let white = Color(.sRGB, red: 1, green: 1, blue: 1)
 
     var body: some View {
         Canvas { ctx, size in
-            for (parts, opacity) in [(12, 0.18), (3, 0.55)] {
+            let layers: [(Int, Double)] = fine ? [(12, 0.18), (3, 0.55)] : [(3, 0.55)]
+            for (parts, opacity) in layers {
                 var path = Path()
                 for k in 1..<parts {
                     let (x, y) = (size.width * Double(k) / Double(parts), size.height * Double(k) / Double(parts))
