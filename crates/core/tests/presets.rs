@@ -2022,7 +2022,7 @@ fn bundled() -> PathBuf {
 fn s06_a47_the_catalogue_counts_validates_and_has_goldens() {
     let dir = bundled();
     let problems = presets::validate(std::slice::from_ref(&dir));
-    assert_eq!(problems.len(), 58, "{:?}", problems.keys());
+    assert_eq!(problems.len(), 72, "{:?}", problems.keys());
     for (f, errs) in &problems {
         assert!(errs.is_empty(), "{f}: {errs:?}");
     }
@@ -2035,11 +2035,11 @@ fn s06_a47_the_catalogue_counts_validates_and_has_goldens() {
         assert!(png.is_file(), "no golden for {}", p.id);
     }
     let want = [
-        ("film-colour", 10),
-        ("black-and-white", 8),
+        ("film-colour", 13),
+        ("black-and-white", 10),
         ("portrait", 6),
-        ("landscape", 6),
-        ("cinematic", 5),
+        ("landscape", 7),
+        ("cinematic", 13),
         ("vintage", 5),
         ("travel-street", 5),
         ("food-lifestyle", 3),
@@ -2086,5 +2086,5 @@ fn s06_a48_new_presets_have_no_lut_are_cc0_and_share_as_a_code() {
         );
         rawflow_core::share::to_code(&p).unwrap_or_else(|e| panic!("{}: {e:?}", p.id));
     }
-    assert_eq!(n, 39);
+    assert_eq!(n, 53);
 }
