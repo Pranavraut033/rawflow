@@ -26,13 +26,11 @@ jobs:
             target: aarch64-apple-darwin
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      # No CLIP: the ONNX Runtime download is not portable across these runners. Auto look still works from EXIF rules.
+      # No Windows: `rawflow serve` (crates/api) is Unix-only. No CLIP: the ONNX Runtime download is not portable across these runners. Auto look still works from EXIF rules.
       - run: cargo build --release --locked -p rawflow-cli --no-default-features
       - name: Package
         shell: bash
@@ -60,8 +58,8 @@ jobs:
           path: dist/*
 
   mac-app:
-    # macos-15 ships Xcode 16 (Swift 6) and the macOS 15 SDK the app targets.
-    runs-on: macos-15
+    # The app uses macOS 26 SDK APIs behind #available (GlassEffectContainer), so it needs Xcode 26.
+    runs-on: macos-26
     env:
       HAVE_SIGNING: ${{ secrets.MACOS_CERT_P12 != '' && secrets.ASC_KEY_P8 != '' }}
     steps:

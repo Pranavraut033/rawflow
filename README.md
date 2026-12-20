@@ -10,7 +10,7 @@ finished JPEGs in one place: import, cull, back up, edit, export, then free the 
 It is a native macOS app and a command-line tool on one Rust core. Your RAW files are never modified: an edit is a
 small document kept in a local library.
 
-**Status: pre-release.** Builds of the macOS app and the `rawflow` command (macOS, Linux, Windows) are attached to
+**Status: pre-release.** Builds of the macOS app and the `rawflow` command (macOS, Linux) are attached to
 each [release](https://github.com/Pranavraut033/rawflow/releases); until the first one, build from source. The macOS app is the main front end.
 A Tauri app for Windows and Linux is kept in the repository and catches up later.
 

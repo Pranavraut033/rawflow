@@ -1,7 +1,7 @@
 # Releasing
 
-Pushing a `vX.Y.Z` tag runs `.github/workflows/release.yml`: it builds the `rawflow` command for macOS arm64,
-Linux x86_64 and Windows x86_64 (no CLIP), builds `Rawflow.app`, signs and notarises it when the secrets below
+Pushing a `vX.Y.Z` tag runs `.github/workflows/release.yml`: it builds the `rawflow` command for macOS arm64
+and Linux x86_64 (no CLIP; Windows waits on a non-Unix `serve`), builds `Rawflow.app`, signs and notarises it when the secrets below
 exist, and publishes a GitHub Release. Tags `v0.*` are marked pre-release.
 
 ## One-time: signing secrets
