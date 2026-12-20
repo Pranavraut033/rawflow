@@ -17,10 +17,6 @@ gh secret set MACOS_CERT_PASSWORD
 ```
 
 ```bash
-gh secret set APPLE_TEAM_ID
-```
-
-```bash
 gh secret set ASC_KEY_ID
 ```
 
@@ -47,3 +43,5 @@ git tag -a vX.Y.Z -m vX.Y.Z && git push origin main vX.Y.Z
 ```
 
 If the run fails, fix it, delete the release and tag (`gh release delete vX.Y.Z --cleanup-tag`), and tag again.
+
+A manual run (`gh workflow run release`) builds every artifact without publishing, to check the builds before tagging.
