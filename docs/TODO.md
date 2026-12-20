@@ -40,3 +40,17 @@ Small leftovers and known issues. Owner tasks (manual checks, real-window review
 
 - `.claude/launch.json` is untracked and nobody owns it: commit it or delete it.
 - The old Svelte desktop shell is kept as tag `archive/desktop-shell` (its native menu and window-state ideas).
+
+## Waiting on the owner (coordination, logged 2026-12-20)
+
+- native-parity [`local_9d797ccb-d09c-41de-9b89-5f99fcef91c4`]: crop steps 1 (crop core) and 2 (whole turned photo
+  shown faded outside the frame) are uncommitted. Commit only after the owner says yes. Its `/clock-out` was held,
+  because clock-out's git-commit step would commit without asking.
+- native-parity step 3 (wiring crop into the app) is in progress. Step 4 (visible crop controls) needs the owner to
+  check it in the running app; the owner judges visuals.
+- core-denoise [`local_27f917d6-f580-4a4b-8b8d-da9ce27ad249`]: clocked out. Its commit `022e4ee` is on
+  `claude/core-denoise-8fde4f`, one ahead of main, not pushed. Its archive was blocked by the auto-mode classifier
+  and still needs doing.
+- Archive pending for the coordinator session and native-parity, after their work is committed or parked.
+- Main checkout has modified `docs/agents/core-card-backup.md`, `core-edit-model.md` and `tauri-app.md` from other
+  sessions. Not committed by the coordinator; their owner session should commit or drop them.
