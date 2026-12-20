@@ -19,6 +19,8 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$(swift build -c release --arch arm64 --package-path "$mac" --show-bin-path)/Rawflow" "$app/Contents/MacOS/RawflowApp"
 cp "$target/release/rawflow" "$app/Contents/MacOS/rawflow"
 cp "$repo/design/themes.json" "$repo/app/src/keys.json" "$app/Contents/Resources/"
+# The bundled rawflow finds these through presets_dir() (Contents/MacOS/../Resources/presets).
+cp -R "$repo/presets" "$app/Contents/Resources/presets"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -28,7 +30,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleIdentifier</key><string>org.rawflow.Rawflow</string>
   <key>CFBundleName</key><string>rawflow</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.0.0</string>
+  <key>CFBundleShortVersionString</key><string>${RAWFLOW_VERSION:-0.0.0}</string>
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict>

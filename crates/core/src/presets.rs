@@ -18,12 +18,19 @@ pub const NON_PRESET_FILES: [&str; 3] = ["rules.json", "scenes.json", "scene-emb
 #[cfg(test)]
 pub(crate) static PRESETS_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// Bundled presets folder. Override with RAWFLOW_PRESETS_DIR.
-/// ponytail: points at the source tree until P6 packaging installs presets next to the binary.
+/// Bundled presets folder: RAWFLOW_PRESETS_DIR, else `presets/` beside the binary (release archive) or in
+/// `Contents/Resources/` (Rawflow.app), else the source tree this binary was built from.
 pub fn presets_dir() -> PathBuf {
-    std::env::var_os("RAWFLOW_PRESETS_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../presets"))
+    if let Some(d) = std::env::var_os("RAWFLOW_PRESETS_DIR") {
+        return PathBuf::from(d);
+    }
+    let beside_exe = std::env::current_exe().ok().and_then(|exe| {
+        let bin = exe.parent()?.to_path_buf();
+        [bin.join("presets"), bin.join("../Resources/presets")]
+            .into_iter()
+            .find(|d| d.is_dir())
+    });
+    beside_exe.unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../presets"))
 }
 
 /// All `*.json` preset files under `dir` (recursive; `cc-by-sa/` included).
