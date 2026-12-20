@@ -14,6 +14,6 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo clippy --all-targets --no-default-features -- -D warnings
-      - run: cargo test
+      - run: cargo test --no-fail-fast
       # P2 exit criterion: invalid presets (verified:false, missing licence, trademarks…) fail CI.
       - run: cargo run -q -p rawflow-cli -- presets validate presets
