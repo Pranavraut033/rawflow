@@ -33,6 +33,18 @@ Small leftovers and known issues. Owner tasks (manual checks, real-window review
   the Mac app does.
 - Close-ups share the main preview lane (gated). A separate view lane in serve would stop a superseded render.
 - No unit tests for the crop lock in `mac/`.
+- Photo notes (merged 94df3a3), review leftovers:
+  - The `photo_check` job can't be cancelled mid-measure. Check `job.cancel` before `cull::measure`, and cancel the
+    stale check when the user opens another photo.
+  - An offline original gives `E_FILE_UNREADABLE` ("the original is not on disk"), not an offline code.
+  - `photo_checks` rows are never purged when a photo leaves the library, and `card_cull` stores hashes that may
+    not be in the library.
+  - `photo_notes` reads EXIF from the RAW on every call (`notes_meta` in `crates/api/src/commands.rs`). Read
+    `photo_meta` from the library first.
+  - `measure_photo` has not been run on a real ARW: add a `RAWFLOW_SAMPLES` test.
+  - `notes.eyes_soft` fires only with two or more faces, because `FaceNote.soft` is relative to the sharpest face.
+    A solo portrait gets `subject_soft` instead. An absolute eye-band threshold would fix it.
+  - Tauri still computes its tips in TS (`app/src/views/edit/panel/tips.ts`). Switch it to `photo_notes`.
 - The core frees the card without asking. The CLI and the Tauri app each ask first, so every new front end
   (`rawflow serve` clients, the Mac app) must add its own confirmation.
 
