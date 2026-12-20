@@ -1494,7 +1494,8 @@ fn s01_a30_unreadable_database_is_a_library_io_error() {
     assert_eq!(std::fs::read(dir.join("library.db")).unwrap(), junk);
 }
 
-/// The second process of `s01_a30_busy_library`: holds the write lock for 6 s.
+/// The second process of the S01-A30 tests: holds the write lock until the test writes `release` (at most 60 s).
+/// A fixed hold raced SQLite's busy wait, which counts nominal sleeps and overran 6 s on a loaded CI runner.
 #[test]
 fn s01_a30_lock_holder() {
     let Some(dir) = std::env::var_os("RAWFLOW_LOCK_HOLDER").map(PathBuf::from) else {
@@ -1503,7 +1504,10 @@ fn s01_a30_lock_holder() {
     let db = rusqlite::Connection::open(dir.join("library.db")).unwrap();
     db.execute_batch("BEGIN IMMEDIATE").unwrap();
     std::fs::write(dir.join("locked"), b"1").unwrap();
-    std::thread::sleep(std::time::Duration::from_secs(6));
+    let start = std::time::Instant::now();
+    while !dir.join("release").exists() && start.elapsed().as_secs() < 60 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
     db.execute_batch("COMMIT").unwrap();
 }
 
@@ -1530,10 +1534,12 @@ fn s01_a30_busy_library() {
     let t = std::time::Instant::now();
     let e = Library::open_in(&dir, &root.join("cache")).err().unwrap();
     let waited = t.elapsed();
+    std::fs::write(dir.join("release"), b"1").unwrap();
     assert_eq!(e.code(), "E_LIBRARY_BUSY");
+    // The holder keeps the lock until `release`, so the upper bound only allows for a loaded machine.
     assert!(
-        waited >= std::time::Duration::from_secs(4) && waited < std::time::Duration::from_secs(6),
-        "gave up after the 5 s timeout, not at once or after the holder: {waited:?}"
+        waited >= std::time::Duration::from_secs(4) && waited < std::time::Duration::from_secs(30),
+        "gave up after the 5 s timeout, not at once: {waited:?}"
     );
     assert!(child.wait().unwrap().success());
     // once the lock is gone the library opens
@@ -1561,7 +1567,9 @@ fn s01_a30_a_no_op_write_while_another_process_holds_the_lock_is_busy() {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     // the rating is already 0: nothing would be written, yet the lock is asked for first
-    assert_eq!(err_code(r.lib.set_rating(&h, 0)), "E_LIBRARY_BUSY");
+    let code = err_code(r.lib.set_rating(&h, 0));
+    std::fs::write(dir.join("release"), b"1").unwrap();
+    assert_eq!(code, "E_LIBRARY_BUSY");
     assert!(child.wait().unwrap().success());
     assert_eq!(r.revs(&h), (0, 0, 0));
     assert_eq!(r.lib.state(&h).unwrap().rating, 0);
