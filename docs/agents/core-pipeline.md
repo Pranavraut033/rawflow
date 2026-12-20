@@ -31,6 +31,10 @@ Edit documents and presets that feed `Params` are in [core-edit-model.md](core-e
   decode (`Decoded::nr_sigma`, like auto EV) and passed in `Params::nr_sigma`, so a preview rectangle and the export
   shrink by the same amount. It reaches `render::nr_reach(s)` pixels (62 at `s = 1`), which the preview margin always
   includes. On the GPU it is `fs_nr_in` plus one `fs_nr_level` pipeline per level (override constant `LEVEL`).
+- **`detail.dehaze` uses one haze map per photo** (S02 §3.4a): `render::haze_map` is a fast guided filter on a decode
+  shrunk to about 768 px. The preview caches it in `Decoded::haze`, and export builds it inside `develop`. Each pixel
+  samples the map bilinearly, so dehaze needs no preview margin and no extra GPU pass (binding 8). Never use a
+  plain box-blurred dark channel: it leaves halos at tree tops against the sky (`docs/spikes.md`, dehaze candidates).
 - `RAWFLOW_NO_GPU=1` forces the CPU preview backend. It is process-wide, so tests that set it hold a lock.
 
 ## Files

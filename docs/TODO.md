@@ -12,8 +12,10 @@ Small leftovers and known issues. Owner tasks (manual checks, real-window review
 
 ## Tests
 
-- `crates/core/tests/share.rs` `s06_a68_other_formats_big_images_and_the_ninth_code_are_not_found` (4,000 px QR
-  read) fails in full `cargo test` runs and passes when run alone. Likely a timeout or memory limit under load.
+- `crates/core/tests/share.rs` `s06_a68_other_formats_big_images_and_the_ninth_code_are_not_found` and cli
+  `s06_a50` (16 MP QR reads) fail with `E_QR_NOT_FOUND` when the machine is loaded. The cause is the 5 s wall-clock
+  `QR_DEADLINE` (`share.rs`): a 16 MP read in a debug build runs past it. Running the test alone doesn't always help;
+  on 2026-12-14 s06_a68 failed 4 of 4 times alone while other sessions were building. The fix is parked by the owner.
 
 ## Code
 
