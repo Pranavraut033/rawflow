@@ -104,3 +104,5 @@ cargo test -p rawflow-core --test workflow
 `crates/core/tests/bad-presets/` holds presets that must fail validation; `crates/core/tests/fixtures/`
 holds sample edit and preset documents. Any change to a preset's look shows up in the goldens
 ([core-pipeline.md](core-pipeline.md)).
+Adding a bundled preset also changes the catalogue counts in `crates/core/tests/presets.rs` (grep
+`assert_eq!(n,` and `problems.len()`) and needs a `RAWFLOW_BLESS=1` golden run for the new preset.

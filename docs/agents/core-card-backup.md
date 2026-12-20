@@ -19,6 +19,8 @@ Plans and measured traps: `docs/p4-plan.md`, `docs/p4-exit-check.md`.
 - On the CLI only `free-card` has `--plan`/`--apply`. `backup::plan` exists as a core function (the app
   shows it before a backup), but backup only copies (`rclone copy`) and never deletes, and
   `card restore` only adds. Keep them additive.
+- `backup::rclone()` looks for `RAWFLOW_RCLONE`, then `rclone` on `PATH`, then `/opt/homebrew/bin` and
+  `/usr/local/bin`. An app opened from Finder gets a PATH without Homebrew, so never rely on `PATH` alone.
 - Never run backup tests against a real remote; tests back up to a local temp folder and point
   `RCLONE_CONFIG` at an empty file.
 
