@@ -428,6 +428,37 @@ const BUILT: &[&str] = &[
     "edit_fine_tune",
     "preset_shelf_query",
     "library_apply_preset",
+    // Native-first commands (macOS app); S09 §3.1 lists them when the Tauri app catches up (docs/TODO.md).
+    "card_trips_merge",
+    "card_trips_rows",
+    "clipboard_add",
+    "clipboard_list",
+    "clipboard_pin",
+    "clipboard_remove",
+    "clipboard_unpin",
+    "edit_auto_light",
+    "edit_auto_noise",
+    "edit_panel_suggested",
+    "library_set_flags",
+    "preview_focus_map",
+    "subject_model_available",
+];
+
+/// The native-first tail of `BUILT`, not yet in S09 §3.1.
+const NATIVE_FIRST: &[&str] = &[
+    "card_trips_merge",
+    "card_trips_rows",
+    "clipboard_add",
+    "clipboard_list",
+    "clipboard_pin",
+    "clipboard_remove",
+    "clipboard_unpin",
+    "edit_auto_light",
+    "edit_auto_noise",
+    "edit_panel_suggested",
+    "library_set_flags",
+    "preview_focus_map",
+    "subject_model_available",
 ];
 
 /// Every §3.1 command name the sheet lists for the built phases, read from the sheet itself, must be
@@ -449,6 +480,7 @@ fn s09_a1_registry_equals_built_list() {
         "library_hash_pending",
         "library_ensure_hashed",
         "library_migrate_v1",
+        "library_set_flags",
         "export_run",
         "workflow_paste_batch",
         "workflow_apply_preset_batch",
@@ -469,7 +501,10 @@ fn s09_a1_registry_equals_built_list() {
     let table = spec.split("### 3.1").nth(1).unwrap();
     let table = table.split("### 3.2").next().unwrap();
     // `workflow_auto` is the orchestrator's decision for Phase 3 (the sheet's table does not list it yet).
-    for name in BUILT.iter().filter(|n| **n != "workflow_auto") {
+    for name in BUILT
+        .iter()
+        .filter(|n| **n != "workflow_auto" && !NATIVE_FIRST.contains(n))
+    {
         assert!(
             table.contains(&format!("`{name}`")),
             "{name} is not in §3.1"
@@ -1085,8 +1120,8 @@ fn s09_a3_error_code_holds_every_section_3_4_code() {
     assert_eq!(ours, spec_codes());
     assert_eq!(
         JobKind::ALL.len(),
-        15,
-        "the Phase 4 job kinds, S13's two and photo_check"
+        16,
+        "the Phase 4 job kinds, S13's two, photo_check and set_flags"
     );
     for k in [
         "card_import",
@@ -2491,7 +2526,7 @@ fn s09_a1_preset_list() {
     assert_eq!(got, rawflow_core::preset::list(&f.lib()));
     // one row per bundled preset file, and no user row yet
     let files = rawflow_core::presets::preset_files(&rawflow_core::presets::presets_dir()).len();
-    assert_eq!(files, 58);
+    assert_eq!(files, 72);
     assert_eq!(got.iter().filter(|e| e.builtin).count(), files);
     assert!(got.iter().all(|e| e.builtin));
     // an installed user preset appears
