@@ -6,6 +6,9 @@ text). App rules: `docs/ENGINEERING.md` §3. UI tokens and accessibility: `desig
 
 On macOS the native SwiftUI app is the primary front end (native first, see [native-mac.md](native-mac.md));
 Tauri stays for Windows and Linux and catches up from `git log native-parity..main`.
+**Windows does not build today:** `crates/api` (serve's shared-memory ring) uses `std::os::unix` and
+`DirBuilder::mode`, so `rawflow-api`, and with it the CLI and this app, fail to compile on
+`x86_64-pc-windows-msvc` (release dry run 2026-12-20). Gate that code on `cfg(unix)` before claiming Windows.
 
 ## Never do
 

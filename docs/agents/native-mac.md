@@ -55,6 +55,9 @@ What N1 left out is listed in `docs/v2/N1-skipped.md`.
   edits. `EditModel.history` runs `flush()` first; new whole-edit commands must too.
 - **Check the photo again after an `await`.** The owner may have moved on: compare `self.hash` with the hash you started
   with before applying a reply.
+- **The app needs the macOS 26 SDK (Xcode 26) to build**, though it runs on macOS 15: `Chrome.swift` uses
+  `GlassEffectContainer` behind `#available(macOS 26, *)`, and Xcode 16 fails with "cannot find in scope". In CI
+  that means the `macos-26` runner (`release.yml`).
 - **Never pipe `bundle.sh` (`| tail`) before `run-temp.sh`.** The pipe hides a failed build and the old app opens as if it
   were new. Chain them with `&&`.
 

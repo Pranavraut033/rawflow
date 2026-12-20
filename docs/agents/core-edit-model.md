@@ -86,7 +86,9 @@ S06 (presets) in `docs/v2/specs/`. Preset schema 2 is defined in `docs/v2/specs/
 | `docs/preset-schema.md` | Preset JSON schema 1 for authors |
 | `docs/v2/preset-catalogue.md` | Catalogue of bundled looks |
 
-`RAWFLOW_PRESETS_DIR` overrides the bundled presets folder (tests).
+`presets::presets_dir()` looks in order: `RAWFLOW_PRESETS_DIR`, `presets/` beside the binary (release
+archives), `../Resources/presets` (inside `Rawflow.app`, copied by `mac/scripts/bundle.sh`), then the source
+tree the binary was built from. Without the middle two, a downloaded build finds no presets.
 
 ## Commands and tests
 

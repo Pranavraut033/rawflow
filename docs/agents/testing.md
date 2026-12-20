@@ -76,13 +76,22 @@ cargo test -p rawflow-core --test cases -- --ignored --nocapture
 ## Known flaky tests
 
 Listed in `docs/TODO.md` § Tests. A test that waits for a background thread must wait for a signal the
-thread sends, never a fixed sleep (see `held()` in `app/src-tauri/tests/commands.rs`).
+thread sends, never a fixed sleep (see `held()` in `app/src-tauri/tests/commands.rs`). The same holds for a
+second process that holds a lock: it holds until the test signals release (`s01_a30_lock_holder` in
+`crates/core/tests/edit_model.rs`). SQLite's busy timeout counts nominal sleeps, so on a loaded runner a
+5 s wait outlasted a fixed 6 s hold and the "busy" case passed as Ok.
 
 ## CI
 
-`.github/workflows/ci.yml` on `macos-14`: `brew install rclone`, `cargo fmt --all --check`, both clippy
-builds (default and `--no-default-features`), `cargo test`, `presets validate`. No sample photos, no
-npm steps. Toolchain pinned in `rust-toolchain.toml`.
+`.github/workflows/ci.yml` on `macos-15` (GitHub retired `macos-14`; a job on it is cancelled in 1 s with
+"configuration not supported"): `brew install rclone`, `cargo fmt --all --check`, both clippy builds (default
+and `--no-default-features`), `cargo test --no-fail-fast`, `presets validate`. No sample photos, no npm steps.
+Toolchain pinned in `rust-toolchain.toml`. A run takes about 25 min, mostly the GPU parity tests on the
+runner's virtual GPU, whose memory limits are smaller than a real Mac's (`docs/TODO.md` § Tests).
+Without `--no-fail-fast`, cargo stops at the first failing test binary and hides the later ones.
+
+`.github/workflows/release.yml` runs on a `vX.Y.Z` tag (or by hand as a dry run that publishes nothing);
+see `docs/RELEASING.md`.
 
 ## Where builds go
 

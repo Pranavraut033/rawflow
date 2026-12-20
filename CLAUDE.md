@@ -8,7 +8,8 @@ rawflow is an open-source (GPL-3.0-or-later) RAW photo editor in Rust. v1 (phase
 CLI that takes a shoot from SD card to finished JPEGs: import → cull → back up → edit → export →
 free the card. **v2 (partly built) turns it into a desktop photo editor** on the same core, with
 filmstrip editing, shareable presets and two-way sync: a native SwiftUI app on macOS over `rawflow serve`
-(Phase N1, S14), and the Tauri 2 app kept buildable for Windows and Linux.
+(Phase N1, S14), and the Tauri 2 app kept buildable for Linux (Windows fails to compile `crates/api` today; see
+`docs/agents/tauri-app.md`).
 
 Authority order when documents disagree:
 1. `docs/v2/BLUEPRINT.md` and the spec sheets in `docs/v2/specs/` (v2 supersedes v1 where listed in blueprint §2).
