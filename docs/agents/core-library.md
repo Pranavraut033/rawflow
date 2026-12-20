@@ -37,7 +37,8 @@ S13 (trips) in `docs/v2/specs/`. File locations for users: the "Where files live
   context that one frame lacks. Bump `library::checks::CHECK_VERSION` when `cull::Suggestion`, `cull::Tuning` or the
   detectors change; rows of another version read as unchecked.
 - `notes.rs` is pure: notes come from the histogram, EXIF numbers and the stored check. `notes::worst` over stored checks
-  (the Library tile mark) never measures.
+  (the Library tile mark) never measures. `FaceNote.soft` is relative to the sharpest face in the photo, so `notes.eyes_soft` needs two or more faces;
+  a blurry solo portrait shows `subject_soft`.
 - A new local setting must be added to `LOCAL_KEYS` **and** `check_local` in `library/settings.rs`; an unlisted key is
   rejected.
 - `details.rs` shows serial numbers because it is local display only; export still strips them.

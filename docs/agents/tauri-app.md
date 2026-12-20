@@ -39,6 +39,12 @@ Tauri stays for Windows and Linux and catches up from `git log native-parity..ma
    A new field on an existing request, even `#[serde(default)]`, still breaks Rust struct literals in
    `app/src-tauri/tests/` and the TS literals in `app/src/**/*.test.tsx`; grep for the type name and fix them.
 5. Call the generated wrapper from the view through `app/src/ipc/client.ts`.
+6. Tests that list every command or job fail until you add the new one:
+   - `crates/api/tests/fixtures/registry.json`, in the same order as the table (S14-A15);
+   - `BUILT` in `app/src-tauri/tests/commands.rs`, and `want_jobs` for a job;
+   - for a new `JobKind`, the `JobKind::ALL.len()` count in `s09_a3_…`;
+   - a row in the S09 §3.1 table, which a test reads;
+   - the imports of any new return type in both `registry.rs` files.
 
 Core types that cross IPC derive `ts_rs::TS` behind `#[cfg_attr(feature = "ts", ...)]`; the app turns `ts`
 on, the CLI never does.

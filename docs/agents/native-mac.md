@@ -71,7 +71,7 @@ cargo test -p rawflow-cli --test serve                  # serve end to end
 cargo test -p rawflow-api --features serve,failpoints --test fp_serve -- --test-threads=1
 ```
 
-`gen.sh` runs quicktype with `--no-install`, so run `npm install --prefix mac/tools` once first.
+`gen.sh` runs quicktype with `--no-install`, so run `npm install --prefix mac/tools` once first. A sibling worktree (`../rawflow-*`) has no `mac/tools/node_modules`: install it there, or symlink the main checkout's, and delete it before removing the worktree.
 
 ## Spikes
 
