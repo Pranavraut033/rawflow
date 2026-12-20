@@ -1,0 +1,139 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Tag-triggered release: pushing vX.Y.Z builds the CLI for three OSes and Rawflow.app, then publishes a GitHub Release.
+# Rules kept from the git-release template (each one is a failure that has shipped): contents: write, fail-fast: false,
+# one command per step, fail when no artifact exists, RELEASE_NOTES.md committed before the tag.
+name: release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+# Without this the release step cannot create the release and the tag push looks like it succeeded.
+permissions:
+  contents: write
+
+jobs:
+  cli:
+    strategy:
+      # The default (true) cancels the other OSes when one fails and loses their logs.
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            target: aarch64-apple-darwin
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      # No CLIP: the ONNX Runtime download is not portable across these runners. Auto look still works from EXIF rules.
+      - run: cargo build --release --locked -p rawflow-cli --no-default-features
+      - name: Package
+        shell: bash
+        run: |
+          name="rawflow-${GITHUB_REF_NAME}-${{ matrix.target }}"
+          mkdir -p "dist/$name"
+          exe=target/release/rawflow
+          [ "$RUNNER_OS" = Windows ] && exe=target/release/rawflow.exe
+          cp "$exe" LICENSE README.md "dist/$name/"
+          # presets_dir() finds presets/ beside the binary.
+          cp -R presets "dist/$name/presets"
+          cd dist
+          if [ "$RUNNER_OS" = Windows ]; then 7z a "$name.zip" "$name" >/dev/null; else tar czf "$name.tar.gz" "$name"; fi
+          rm -rf "$name"
+      - name: Verify artifacts exist
+        shell: bash
+        run: |
+          shopt -s nullglob
+          files=(dist/*)
+          [ ${#files[@]} -gt 0 ] || { echo "no artifacts in dist/"; exit 1; }
+          ls -la dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-${{ matrix.target }}
+          path: dist/*
+
+  mac-app:
+    # macos-15 ships Xcode 16 (Swift 6) and the macOS 15 SDK the app targets.
+    runs-on: macos-15
+    env:
+      HAVE_SIGNING: ${{ secrets.MACOS_CERT_P12 != '' && secrets.ASC_KEY_P8 != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build Rawflow.app
+        run: RAWFLOW_VERSION="${GITHUB_REF_NAME#v}" mac/scripts/bundle.sh
+      - name: Import signing certificate
+        if: env.HAVE_SIGNING == 'true'
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          kc="$RUNNER_TEMP/build.keychain-db"
+          kcpw="$(uuidgen)"
+          echo "$MACOS_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$kcpw" "$kc"
+          security set-keychain-settings -lut 3600 "$kc"
+          security unlock-keychain -p "$kcpw" "$kc"
+          security import "$RUNNER_TEMP/cert.p12" -k "$kc" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$kcpw" "$kc"
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/cert.p12"
+      - name: Sign (Developer ID, hardened runtime)
+        if: env.HAVE_SIGNING == 'true'
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          id="Developer ID Application"
+          app=mac/build/Rawflow.app
+          # Nested binary first, then the app; --deep is deprecated for signing.
+          codesign --force --options runtime --timestamp --sign "$id" "$app/Contents/MacOS/rawflow"
+          codesign --force --options runtime --timestamp --sign "$id" "$app"
+          codesign --verify --strict --verbose=2 "$app"
+      - name: Notarise and staple
+        if: env.HAVE_SIGNING == 'true'
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          key="$RUNNER_TEMP/AuthKey.p8"
+          echo "$ASC_KEY_P8" > "$key"
+          ditto -c -k --keepParent mac/build/Rawflow.app "$RUNNER_TEMP/notarise.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/notarise.zip" --key "$key" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --wait
+          xcrun stapler staple mac/build/Rawflow.app
+          rm "$key"
+      - name: Unsigned build warning
+        if: env.HAVE_SIGNING != 'true'
+        run: echo "::warning::Signing secrets missing; Rawflow.app ships ad-hoc signed (right-click > Open on first launch)."
+      - name: Package
+        run: |
+          mkdir -p dist
+          ditto -c -k --keepParent mac/build/Rawflow.app "dist/Rawflow-${GITHUB_REF_NAME}-macos-arm64.zip"
+          ls -la dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-app
+          path: dist/*
+
+  publish:
+    needs: [cli, mac-app]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          # Must be committed before the tag: the runner reads it from the tagged checkout. Case-sensitive on Linux.
+          body_path: RELEASE_NOTES.md
+          files: dist/*
+          draft: false
+          prerelease: ${{ startsWith(github.ref_name, 'v0.') }}
+          fail_on_unmatched_files: true
