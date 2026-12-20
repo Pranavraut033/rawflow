@@ -52,7 +52,7 @@ mac/scripts/bundle.sh
 open mac/build/Rawflow.app
 ```
 
-The app is unsigned, and it reads its presets from this checkout, so keep the folder where it is.
+This local build is unsigned. Its presets are copied into the app, so it runs from anywhere.
 
 ### Command line
 
@@ -64,7 +64,8 @@ cargo install --path crates/cli --locked
 rawflow --help
 ```
 
-The installed command also reads its presets from this checkout. If you move the folder, set `RAWFLOW_PRESETS_DIR`.
+The installed command reads its presets from this checkout. If you move the folder, set `RAWFLOW_PRESETS_DIR`.
+A downloaded release reads the `presets/` folder next to the binary.
 
 ## From card to JPEGs
 
@@ -115,7 +116,7 @@ Auto look works without any download. These models add to it, and rawflow asks b
 | `RAWFLOW_DATA_DIR` | Library, edits and logs | `~/Library/Application Support/rawflow` |
 | `RAWFLOW_CACHE_DIR` | Working copies and thumbnails | `~/Library/Caches/rawflow` |
 | `RAWFLOW_PHOTO_DIR` | Trip folders | `~/Pictures/rawflow` |
-| `RAWFLOW_PRESETS_DIR` | Bundled presets | `presets/` in this checkout |
+| `RAWFLOW_PRESETS_DIR` | Bundled presets | `presets/` next to the binary, else this checkout |
 | `RAWFLOW_NO_GPU=1` | Draws the preview on the CPU | Off |
 
 ## How it is built
