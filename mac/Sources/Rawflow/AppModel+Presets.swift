@@ -59,11 +59,16 @@ final class PresetsModel {
     var favs: [String] = []
     var hidden: [String] = []
     var info: [String: Info] = [:]
+    /// The credits of a list just read are on their way.
+    private(set) var readingInfo = false
     var usage: Int?
     /// The author name Save shows ("change in Settings").
     var author = "Me"
     /// Preset id → its card drawn on the photo; a card keeps its old image until the new one comes.
-    var thumbs: [String: CGImage] = [:]
+    var thumbs: [String: NSImage] = [:]
+    private(set) var thumbsFailed: Set<String> = []
+    /// There is a photo to draw the cards on; without one a card shows a plain symbol.
+    private(set) var drawable = false
     /// The photo the cards are drawn on, and what is known of it. `applyTitle` says why Use on photo is off.
     private(set) var photo: Item?
     private(set) var applying = false
@@ -76,7 +81,8 @@ final class PresetsModel {
     @ObservationIgnored private var photoGen = 0
     @ObservationIgnored private var lanes = LaneFilter()
     @ObservationIgnored private var thumbTask: Task<Void, Never>?
-    @ObservationIgnored private var thumbsFailed: Set<String> = []
+    /// The cards already drawn on this photo; the others may still show the last one.
+    @ObservationIgnored private var drawn: Set<String> = []
 
     init(app: AppModel) { self.app = app }
 
@@ -84,9 +90,14 @@ final class PresetsModel {
 
     /// Opens the view: the lists, the settings and the photo (the open one, else the focused one).
     func load() async {
+        pickPhoto()
         await read()
         await readLists()
         if let client = app.client, case .string(let name)? = try? await client.settingsGet()["author_name"] { author = name }
+        pickPhoto()  // the photo list may have come later than the view
+    }
+
+    private func pickPhoto() {
         if photo == nil { choose(app.edit.current ?? app.cursorItem ?? app.items.first, select: false) }
     }
 
@@ -100,9 +111,15 @@ final class PresetsModel {
         }
         session = nil
         lanes.activate(nil)
+        clearCards()
+        photo = nil
+    }
+
+    private func clearCards() {
+        drawable = false
         thumbs = [:]
         thumbsFailed = []
-        photo = nil
+        drawn = []
     }
 
     /// The list, then the text of every usable preset once per read (credit and tags).
@@ -114,6 +131,7 @@ final class PresetsModel {
         do {
             let found = try await client.presetList()
             list = found
+            readingInfo = true
             let usable = found.filter { !Self.isProblem($0) }.map(\.id)
             let got = await withTaskGroup(of: (String, Info)?.self) { group in
                 for id in usable { group.addTask { await Self.readInfo(client, id) } }
@@ -121,10 +139,14 @@ final class PresetsModel {
                 for await item in group { if let item { all[item.0] = item.1 } }
                 return all
             }
-            if n == reads { info = got }
+            if n == reads {
+                info = got
+                readingInfo = false
+            }
             await readUsage()
         } catch {
             failed = Self.errorText(error)
+            if n == reads { readingInfo = false }
         }
     }
 
@@ -225,19 +247,24 @@ final class PresetsModel {
 
     // MARK: Favourite, hide, delete
 
-    func toggleFavourite(_ p: PresetEntry) { toggle("favourite_presets", p) }
-    func toggleHidden(_ p: PresetEntry) { toggle("hidden_presets", p) }
+    func toggleFavourite(_ p: PresetEntry) { toggle("favourite_presets", \.favs, p) }
+    func toggleHidden(_ p: PresetEntry) { toggle("hidden_presets", \.hidden, p) }
 
-    private func toggle(_ key: String, _ p: PresetEntry) {
+    /// Shows at once and saves in the background; a failed save takes it back and says so.
+    private func toggle(_ key: String, _ ids: ReferenceWritableKeyPath<PresetsModel, [String]>, _ p: PresetEntry) {
         guard let client = app.client else { return }
         let b = Self.bareId(p.id)
-        let cur = key == "favourite_presets" ? favs : hidden
-        let next = cur.contains(b) ? cur.filter { $0 != b } : cur + [b]
+        func flip() {
+            let cur = self[keyPath: ids]
+            self[keyPath: ids] = cur.contains(b) ? cur.filter { $0 != b } : cur + [b]
+        }
+        flip()
+        let next = self[keyPath: ids]
         Task {
             do {
                 try await client.localSet(LocalSetReq(key: key, value: .array(next.map { .string($0) })))
-                if key == "favourite_presets" { favs = next } else { hidden = next }
             } catch {
+                flip()
                 app.toast = Self.errorText(error)
             }
         }
@@ -370,7 +397,7 @@ final class PresetsModel {
     static let lutText = texts[.eShareLut] ?? ""
 
     static func errorText(_ error: Error) -> String {
-        guard case ServeError.ipc(let err) = error else { return String(describing: error) }
+        guard case ServeError.ipc(let err) = error else { return "rawflow could not finish this. Try again." }
         if err.code == .ePresetIo, let why = err.detail?["why"]?.string {
             if why == "exists" { return "A file with this name already exists." }
             if why == "protected" { return "This file cannot be replaced." }
@@ -391,7 +418,7 @@ final class PresetsModel {
             return "The id \(bareId(p.id)) belongs to a built-in preset, so this file was not loaded."
         }
         if code == "E_PRESET_INVALID" { return "Not a valid preset: \(p.id)." }
-        return ErrorCode(rawValue: code).flatMap { texts[$0] } ?? "This preset could not be loaded (\(code))."
+        return ErrorCode(rawValue: code).flatMap { texts[$0] } ?? "This preset could not be loaded."
     }
 
     // MARK: The photo the cards are drawn on
@@ -414,11 +441,12 @@ final class PresetsModel {
         session = nil
         hash = nil
         doc = nil
-        thumbs = [:]
+        drawn = []
         thumbsFailed = []
         lanes.activate(nil)
         photo = item
-        guard let client = app.client, let item, let path = item.path else { return }
+        guard let client = app.client, let item, let path = item.path else { return clearCards() }
+        drawable = true
         Task {
             do {
                 var h = item.key.hash
@@ -439,7 +467,7 @@ final class PresetsModel {
                 lanes.activate(UInt64(opened))
                 drawCards()
             } catch {
-                // The cards stay plain tiles; Use on photo says why it is off.
+                if gen == photoGen { clearCards() }  // plain cards; Use on photo says why it is off
             }
         }
     }
@@ -453,24 +481,36 @@ final class PresetsModel {
             defer { if gen == photoGen { thumbTask = nil } }
             while !Task.isCancelled, gen == photoGen {
                 let batch = Array(
-                    rows.filter { $0.state == .ok && thumbs[$0.id] == nil && !thumbsFailed.contains($0.id) }.map(\.id)
+                    rows.filter { $0.state == .ok && !drawn.contains($0.id) && !thumbsFailed.contains($0.id) }.map(\.id)
                         .prefix(LookThumbs.batchSize))
                 guard !batch.isEmpty else { return }
                 do {
                     let result = try await client.previewLookThumbs { id in
                         PreviewLookThumbsReq(docJson: base, longEdge: 160, presetIds: batch, requestId: id, session: session)
                     }
-                    guard gen == photoGen, let copied = result.frames, let first = copied.frames.first,
+                    guard gen == photoGen else { return }
+                    guard let copied = result.frames, let first = copied.frames.first,
                         lanes.admit(session: first.session, kind: first.kind, requestId: first.requestId)
-                    else { thumbsFailed.formUnion(batch); continue }
+                    else { failCards(batch); continue }
                     for (id, f) in zip(batch, copied.frames) {
-                        if let image = Self.image(copied, f) { thumbs[id] = image } else { thumbsFailed.insert(id) }
+                        if let image = Self.image(copied, f) {
+                            thumbs[id] = NSImage(cgImage: image, size: .zero)
+                            drawn.insert(id)
+                        } else {
+                            failCards([id])
+                        }
                     }
                 } catch {
-                    thumbsFailed.formUnion(batch)  // superseded, the session closed or the preset is gone: a plain tile
+                    guard gen == photoGen else { return }
+                    failCards(batch)  // superseded or the preset is gone
                 }
             }
         }
+    }
+
+    private func failCards(_ ids: [String]) {
+        thumbsFailed.formUnion(ids)
+        for id in ids { thumbs[id] = nil }
     }
 
     /// Commits `p` over the photo's edit (one commit in the core); the answer shows as a toast.

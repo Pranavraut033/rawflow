@@ -28,9 +28,11 @@ final class ExportModel {
     enum RunState {
         case idle, running
         case done(ExportReport, names: [String: String])
+        /// The run never got going, or ended without a report: why.
+        case failed(String)
     }
 
-    /// A list shown in a sheet: "Export stopped", the photos skipped or not exported.
+    /// A list shown in a sheet: the photos skipped or not exported.
     struct Lines: Identifiable {
         let id = UUID()
         let title: String
@@ -49,17 +51,31 @@ final class ExportModel {
     /// nil: no folder chosen yet.
     var dest: String?
     var errors: [String: String] = [:]
+    /// Failed tries by field: the view shakes the field when its count goes up.
+    private(set) var tries: [String: Int] = [:]
+    /// The last plan stays while a newer one is read (`checking`); `start` waits for the newer one.
     var plan = PlanState.none
     var run = RunState.idle
     var jobId: JobId?
+    /// Cancel was asked, maybe before the job had its id.
+    private(set) var cancelling = false
+    /// The kept settings are being read for the first time.
+    private(set) var reading = true
+    /// The kept settings could not be read: why. The form is off until they are, or it would store its defaults.
+    private(set) var failed: String?
     var sheet: Lines?
     /// What the plan uses: the last form the core accepted.
     private var saved: ExportSettings?
     private var loaded = false
+    private var saving = 0
+    private var planning = false
     private var generation = 0
     let app: AppModel
 
     init(app: AppModel) { self.app = app }
+
+    /// A change is being saved or planned, so `plan` is older than the form.
+    var checking: Bool { saving > 0 || planning }
 
     static func base(_ path: String) -> String { URL(fileURLWithPath: path).lastPathComponent }
 
@@ -78,10 +94,20 @@ final class ExportModel {
     // MARK: Reading what was kept
 
     func load() async {
+        defer { reading = false }
         if loaded { return replan() }  // back in the view: the selection may have changed; a running job is untouched
         guard let client = app.client else { return }
-        if let stored = try? await client.settingsGet()["export_settings"],
-            let data = try? JSONEncoder().encode(stored),
+        failed = nil
+        let stored: JSON?
+        let folder: JSON
+        do {
+            stored = try await client.settingsGet()["export_settings"]
+            folder = try await client.localGet(LocalGetReq(key: "export_dest"))
+        } catch {
+            failed = PresetsModel.errorText(error)
+            return
+        }
+        if let stored, let data = try? JSONEncoder().encode(stored),
             let s = try? JSONDecoder().decode(ExportSettings.self, from: data)
         {
             format = s.format ?? format
@@ -96,32 +122,37 @@ final class ExportModel {
             jobs = s.jobs ?? jobs
         }
         saved = form(dest: nil)
-        if case .string(let d)? = try? await client.localGet(LocalGetReq(key: "export_dest")), !d.isEmpty { dest = d }
+        if case .string(let d) = folder, !d.isEmpty { dest = d }
         loaded = true
         replan()
     }
 
     // MARK: Changing the form
 
+    private func refuse(_ field: String, _ why: String) {
+        errors[field] = why
+        tries[field, default: 0] += 1
+    }
+
     /// A control changed: the core keeps the form or refuses it (the error shows by `field`, the old form stays).
     func commit(_ field: String) {
         errors[field] = nil
         errors["resize"] = nil
         guard let next = form(dest: nil) else {
-            errors["resize"] = "Enter a whole number of pixels."
+            refuse("resize", "Enter a whole number of pixels.")
             return
         }
         guard let client = app.client else { return }
+        saving += 1
         Task {
+            defer { saving -= 1 }
             do {
                 let data = try JSONEncoder().encode(next)
                 try await client.settingsSet(SettingsSetReq(key: "export_settings", value: try JSONDecoder().decode(JSON.self, from: data)))
                 saved = next
                 replan()
-            } catch ServeError.ipc(let err) {
-                errors[field] = err.message
             } catch {
-                errors[field] = String(describing: error)
+                refuse(field, PresetsModel.errorText(error))
             }
         }
     }
@@ -139,27 +170,28 @@ final class ExportModel {
                 try await client.localSet(LocalSetReq(key: "export_dest", value: .string(path)))
                 dest = path
                 replan()
-            } catch ServeError.ipc(let err) {
-                errors["dest"] = err.message
             } catch {
-                errors["dest"] = String(describing: error)
+                refuse("dest", PresetsModel.errorText(error))
             }
         }
     }
 
     // MARK: The plan
 
-    /// Asks the core what would be exported; an answer for an older form or selection is dropped.
-    func replan() {
+    /// Asks the core what would be exported; an answer for an older form or selection is dropped. `run` starts the
+    /// export once the plan is there.
+    func replan(run: Bool = false) {
         generation += 1
         let mine = generation
         guard loaded else { return }
         let keys = app.exportItems.map(\.key)
         guard !keys.isEmpty, let dest, let saved, let client = app.client else {
             plan = .none
+            planning = false
             return
         }
-        plan = .checking
+        planning = true
+        if case .ready = plan {} else { plan = .checking }
         let settings = ExportSettings(
             dest: dest, enlarge: saved.enlarge, format: saved.format, jobs: saved.jobs, metadata: saved.metadata,
             name: saved.name, quality: saved.quality, resize: saved.resize, scope: saved.scope)
@@ -167,23 +199,27 @@ final class ExportModel {
             do {
                 let p = try await client.exportPlan(ExportPlanReq(keys: keys, settings: settings))
                 guard mine == generation else { return }
+                planning = false
                 errors["dest"] = nil
                 plan = .ready(p)
+                if run { start() }
             } catch ServeError.ipc(let err) {
                 guard mine == generation else { return }
+                planning = false
                 switch err.code {
                 case .eExportDest:
-                    errors["dest"] = err.message
+                    refuse("dest", err.message)
                     plan = .none
                 case .eExportName:
-                    errors["name"] = err.message
+                    refuse("name", err.message)
                     plan = .none
                 default:
                     plan = .error(err.message)
                 }
             } catch {
                 guard mine == generation else { return }
-                plan = .error(String(describing: error))
+                planning = false
+                plan = .error(PresetsModel.errorText(error))
             }
         }
     }
@@ -191,36 +227,34 @@ final class ExportModel {
     // MARK: Running
 
     func start() {
-        guard case .ready(let ready) = plan, case .idle = run, let client = app.client else { return }
+        guard case .ready(let ready) = plan, !ready.items.isEmpty, !checking, case .idle = run, let client = app.client else { return }
         var names: [String: String] = [:]
         for i in ready.items { names[i.hash] = Self.base(i.sourcePath) }
         run = .running
+        cancelling = false
         Task {
             defer { jobId = nil }
             do {
                 let job = try await client.exportRun(ExportRunReq(plan: ready))
                 jobId = job
+                if cancelling { app.cancel(job) }
                 guard case .exportRun(let report)? = try await client.waitJob(job) else {
-                    run = .idle
-                    sheet = Lines(title: "Export stopped", lines: ["Unexpected job result."])
+                    run = .failed("rawflow did not say what was exported. Look in the folder, then try again.")
                     return
                 }
                 run = .done(report, names: names)
-            } catch ServeError.ipc(let err) {
+            } catch ServeError.ipc(let err) where err.code == .eExportDest {
                 run = .idle
-                if err.code == .eExportDest {
-                    errors["dest"] = err.message
-                } else {
-                    sheet = Lines(title: "Export stopped", lines: [err.message])
-                }
+                refuse("dest", err.message)
+                plan = .none
             } catch {
-                run = .idle
-                sheet = Lines(title: "Export stopped", lines: [String(describing: error)])
+                run = .failed(PresetsModel.errorText(error))
             }
         }
     }
 
     func cancel() {
+        cancelling = true
         if let jobId { app.cancel(jobId) }
     }
 
@@ -228,6 +262,36 @@ final class ExportModel {
     func again() {
         run = .idle
         replan()
+    }
+
+    /// "Try again": a new plan, then the run.
+    func retry() {
+        run = .idle
+        replan(run: true)
+    }
+
+    // MARK: Words
+
+    private static let reasons: [ErrorCode: String] = [
+        .eExportDest: "rawflow cannot write to this folder",
+        .eExportDiskFull: "the disk is full",
+        .eExportWouldOverwrite: "it would replace an original; choose another folder or name",
+        .eExportOffline: "the original is not on disk; reconnect it",
+        .eExportPlan: "it was edited after the export began",
+        .eFormatUnsupported: "this kind of file cannot be exported",
+        .eDecodeUnsupported: "this camera's files cannot be read",
+        .eDecodeCorrupt: "the file is damaged",
+        .eFileUnreadable: "the file cannot be read",
+        .eDocNewer: "its edit is from a newer version",
+        .eDocParse: "its edit cannot be read",
+        .eLutMissing: "its preset's LUT is missing",
+        .ePresetMissing: "its preset is missing",
+        .eRenderIo: "the file could not be written",
+    ]
+
+    /// The core reports a photo it could not export by code; this is the code in words.
+    static func reason(_ code: String) -> String {
+        ErrorCode(rawValue: code).flatMap { reasons[$0] } ?? "it could not be exported"
     }
 
     /// The name of the photo a plan line is about.

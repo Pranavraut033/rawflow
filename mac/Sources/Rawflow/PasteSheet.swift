@@ -25,7 +25,9 @@ struct PasteSheet: View {
     let onConfirm: ([Group], JSON?) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var ticked: Set<Group>
-    @State private var selectedIndex: Int = 0
+    /// The picked entry; the first one until a row is clicked, and when the picked one is removed.
+    @State private var picked: String?
+    @Environment(\.uiPolicy) private var policy
 
     private static let all: [(Group, String)] = [
         (.preset, "Preset and strength"), (.light, "Light and tone curve"), (.wb, "White balance"),
@@ -49,33 +51,49 @@ struct PasteSheet: View {
         self.onConfirm = onConfirm
     }
 
-    private var pickedDoc: JSON? {
-        guard !history.isEmpty else { return nil }
-        let idx = min(max(0, selectedIndex), history.count - 1)
-        return try? JSON(encoding: history[idx].doc)
+    private struct Row: Identifiable {
+        let id: String
+        let index: Int
+        let entry: ClipboardEntry
+    }
+
+    /// The history with an id that follows an entry when it is pinned or another goes, so rows glide to their place.
+    private var rows: [Row] {
+        var seen: [String: Int] = [:]
+        return history.enumerated().map { index, entry in
+            let key = "\(entry.time)|\(entry.label)"
+            let n = seen[key, default: 0]
+            seen[key] = n + 1
+            return Row(id: "\(key)|\(n)", index: index, entry: entry)
+        }
+    }
+
+    private var selected: Row? {
+        let rows = rows
+        return rows.first { $0.id == picked } ?? rows.first
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Choose what to paste").font(.headline)
+        VStack(alignment: .leading, spacing: Scale.Space.l) {
+            PageTitle("Choose what to paste", tokens)
             if !history.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Clipboard history").font(.subheadline).foregroundStyle(tokens(.muted))
+                VStack(alignment: .leading, spacing: Scale.Space.s) {
+                    SectionLabel("Clipboard history", tokens)
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 4) {
-                            ForEach(Array(history.enumerated()), id: \.offset) { index, entry in
-                                historyRow(index: index, entry: entry)
+                        VStack(alignment: .leading, spacing: Scale.Space.xs) {
+                            ForEach(rows) { row in
+                                historyRow(row, selected: row.id == selected?.id).transition(policy.fade)
                             }
                         }
+                        .motion(.move, value: rows.map(\.id))
                     }
                     .frame(maxHeight: 160)
-                    if let historyError {
-                        Text(verbatim: historyError).font(.caption).foregroundStyle(tokens(.danger))
-                    }
+                    if let historyError { NoticeLine(.error, historyError, tokens) }
                 }
-                Divider()
+                Divider().overlay(Rectangle().fill(tokens(.line)))
             }
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: Scale.Space.s) {
+                SectionLabel("Include", tokens)
                 ForEach(Self.all, id: \.0) { group, label in
                     Toggle(
                         isOn: Binding(
@@ -84,69 +102,56 @@ struct PasteSheet: View {
                     ) { Text(verbatim: label) }
                 }
             }
-            HStack {
+            HStack(spacing: Scale.Space.s) {
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Cancel") { dismiss() }.kitButton(.secondary, tokens).keyboardShortcut(.cancelAction)
                 Button {
-                    onConfirm(Self.all.map(\.0).filter(ticked.contains), pickedDoc)
+                    onConfirm(
+                        Self.all.map(\.0).filter(ticked.contains), selected.flatMap { try? JSON(encoding: $0.entry.doc) })
                 } label: { Text(verbatim: action) }
+                    .kitButton(.primary, tokens)
                     .keyboardShortcut(.defaultAction)
                     .disabled(ticked.isEmpty)
+                    .help(ticked.isEmpty ? "Tick at least one thing to paste" : "")
             }
         }
-        .padding(16)
-        .frame(width: history.isEmpty ? 320 : 380)
-        .foregroundStyle(tokens(.text))
-        .onChange(of: history.count) { _, count in
-            if count > 0, selectedIndex >= count { selectedIndex = count - 1 }
-        }
+        .sheetPage(tokens)
     }
 
-    private func historyRow(index: Int, entry: ClipboardEntry) -> some View {
-        let selected = index == min(max(0, selectedIndex), max(0, history.count - 1))
-        let pinned = entry.pinned == true
-        return HStack(spacing: 6) {
+    private func historyRow(_ row: Row, selected: Bool) -> some View {
+        let pinned = row.entry.pinned == true
+        return HStack(spacing: Scale.Space.xs) {
             Button {
-                selectedIndex = index
+                picked = row.id
             } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(selected ? tokens(.accent) : tokens(.muted))
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(verbatim: entry.label).lineLimit(1)
-                        Text(verbatim: entry.time).font(.caption2).foregroundStyle(tokens(.muted))
+                HStack(spacing: Scale.Space.s) {
+                    Image(systemName: selected ? "checkmark.circle.fill" : "circle").accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(verbatim: row.entry.label).lineLimit(1)
+                        Text(verbatim: row.entry.time).font(.scale(.caption))
+                            .foregroundStyle(tokens(selected ? .onAccent : .muted))
                     }
-                    Spacer(minLength: 4)
                 }
-                .contentShape(.rect)
+                .padding(.vertical, Scale.Space.xs)
             }
-            .buttonStyle(.plain)
+            .kitButton(.row(on: selected), tokens)
+            .accessibilityAddTraits(selected ? .isSelected : [])
             if let onTogglePin {
                 Button {
-                    onTogglePin(index)
+                    onTogglePin(row.index)
                 } label: {
                     Image(systemName: pinned ? "pin.fill" : "pin")
                         .foregroundStyle(pinned ? tokens(.accent) : tokens(.muted))
                 }
-                .buttonStyle(.borderless)
+                .kitButton(.icon(), tokens)
                 .help(pinned ? "Unpin" : "Pin")
                 .accessibilityLabel(pinned ? "Unpin clipboard entry" : "Pin clipboard entry")
             }
             if let onRemove {
-                Button {
-                    onRemove(index)
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.caption)
-                        .foregroundStyle(tokens(.muted))
-                }
-                .buttonStyle(.borderless)
-                .help("Remove")
-                .accessibilityLabel("Remove clipboard entry")
+                Button("Remove clipboard entry", systemImage: "xmark") { onRemove(row.index) }
+                    .kitButton(.icon(), tokens)
+                    .help("Remove")
             }
         }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 4)
-        .background(selected ? tokens(.surface) : Color.clear, in: .rect(cornerRadius: 6))
     }
 }
