@@ -11,6 +11,7 @@ struct PhotoNotesFold: View {
     let tokens: Tokens
     @State private var open = true
     /// The height of the notes last shown: held while the next photo's are read, so the panel moves once at most.
+    /// Not animated: a key can switch the photo.
     @State private var height: CGFloat?
     @Environment(\.uiPolicy) private var policy
 
@@ -48,7 +49,7 @@ struct PhotoNotesFold: View {
                             }
                         }
                         .fixedSize(horizontal: false, vertical: true)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { grow(to: $0) }
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if !waiting { height = $0 } }
                         .frame(height: height, alignment: .top)
                         .clipped()
                         .transition(policy.fade)
@@ -56,11 +57,6 @@ struct PhotoNotesFold: View {
             }
             .panelFold(tokens)
         }
-    }
-
-    private func grow(to next: CGFloat) {
-        guard !waiting, next != height else { return }
-        if height == nil { height = next } else { policy.withMotion(.standard) { height = next } }
     }
 
     private var list: some View {

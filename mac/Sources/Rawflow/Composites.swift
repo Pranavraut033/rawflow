@@ -20,7 +20,7 @@ struct HslRow: View {
         VStack(alignment: .leading, spacing: Scale.Space.s) {
             Text(verbatim: control.label).foregroundStyle(tokens(.muted))
             // The model keeps the tab: the "?" explains the open one.
-            SlidingTabs(items: tabs.map(\.id), selection: $model.hslTabId, look: .pill, tokens: tokens) { id in
+            SlidingTabs(items: tabs.map(\.id), selection: $model.hslTabId, look: .pill, tokens: tokens, help: { _ in "HSL channel" }) { id in
                 tabs.first { $0.id == id }?.label ?? id
             }
             .accessibilityLabel("HSL channel")

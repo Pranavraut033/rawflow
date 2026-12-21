@@ -101,9 +101,7 @@ struct EditView: View {
             railButton("slider.horizontal.3", "Adjust", on: true) {}.focused($focus, equals: .toolStrip)
             railButton("crop.rotate", "Crop & rotate", key: "tool.crop", on: model.cropping) { model.toggleCropping() }
                 .disabled(model.controlsOff)
-            railButton("eyedropper", "White balance picker", key: "tool.wb_picker", on: model.picking) {
-                policy.easeIfClicked(.standard) { model.togglePicking() }
-            }
+            railButton("eyedropper", "White balance picker", key: "tool.wb_picker", on: model.picking) { model.togglePicking() }
                 .disabled(model.controlsOff)
             Rectangle().fill(tokens(.line)).frame(width: 20, height: 1)
             railButton("scope", "Focus peek", on: model.focusPeek) { model.toggleFocusPeek() }
@@ -369,7 +367,6 @@ struct CanvasView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                     .padding(Scale.Space.s)
                     .allowsHitTesting(false)
-                    .transition(policy.fade)
             }
             if model.spaceHeld || (model.isZoomedIn && !model.cropping && !model.picking) {
                 Color.clear
@@ -1523,12 +1520,11 @@ struct HistogramBox: View {
 }
 
 /// Over the action bar: the running paste, apply or Auto batch with Cancel (Tauri `TopBar.tsx`), then the last batch's
-/// line with Undo and its skipped photos (Tauri `ActionBar.tsx`).
+/// line with Undo and its skipped photos (Tauri `ActionBar.tsx`). Not animated: a key can start a batch (⌘V).
 struct BatchLine: View {
     let app: AppModel
     let tokens: Tokens
     @State private var details = false
-    @Environment(\.uiPolicy) private var policy
 
     private func label(_ p: JobProgress) -> String? {
         switch p.kind {
@@ -1565,11 +1561,8 @@ struct BatchLine: View {
                 .background(tokens(.surface), in: .capsule)
                 .overlay { Capsule().strokeBorder(tokens(.line)).allowsHitTesting(false) }
                 .sheet(isPresented: $details) { SkippedSheet(report: app.editBatch?.report) }
-                .transition(policy.slide(from: .bottom))
             }
         }
-        .motion(.standard, value: running != nil)
-        .motion(.standard, value: app.editBatch?.text)
     }
 
     /// What the line says, as a symbol: skipped photos are a warning; a finished batch that changed some is a success.

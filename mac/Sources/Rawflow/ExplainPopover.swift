@@ -33,8 +33,8 @@ struct ExplainPopover: View {
     static let frameWidth: CGFloat = 220
     static let frameHeight: CGFloat = 147  // 3:2, the usual RAW frame
     private static let captionHeight: CGFloat = 20
-    /// Two lines of help.
-    private static let helpHeight: CGFloat = 34
+    /// Three lines of help, the longest text at this width.
+    private static let helpHeight: CGFloat = 48
 
     var body: some View {
         // Everything has its place from the start: a popover keeps the size it opened with, so nothing may grow later.
@@ -46,7 +46,7 @@ struct ExplainPopover: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, minHeight: Self.helpHeight, alignment: .topLeading)
                     .loading(explain.plan == nil && !failed, label: "Reading about this control…") {
-                        SkeletonText(tokens: tokens, lines: 2)
+                        SkeletonText(tokens: tokens, lines: 3)
                     }
                 Group {
                     if let failure = explain.failure {
