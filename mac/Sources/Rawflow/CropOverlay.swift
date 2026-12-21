@@ -688,8 +688,9 @@ struct CropPanel: View {
     @Bindable var model: EditModel
     let tokens: Tokens
     @State private var guide = false
-    /// Reset all is taking back the flips and turns, one core call after another.
-    @State private var resetting = false
+    /// While Reset all takes back the flips and the turn, one core call after another: what `turned` will be after the
+    /// call on its way.
+    @State private var resetting: [Double]?
     @FocusState private var focus: CropStop?
     @Environment(\.uiPolicy) private var policy
 
@@ -715,11 +716,16 @@ struct CropPanel: View {
         }
         .font(.scale(.label))
         .onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow]) { move($0) }
-        .onChange(of: turned) { before, now in
-            guard resetting else { return }
-            // A step takes one flip or the turn away. Any other change is a new edit, after a step failed: stop there.
-            resetting = now.count { $0 != 0 } < before.count { $0 != 0 }
-            if resetting { resetTurns() }
+        .onChange(of: turned) { _, now in
+            guard let step = resetting else { return }
+            if now == step { resetTurns() } else { resetting = nil }  // anything else is an edit from outside the panel
+        }
+        // A failed step shows on the banner, and a slider moved off 0 is a new edit: either one ends Reset all.
+        .onChange(of: model.banner) { _, now in
+            if now != nil { resetting = nil }
+        }
+        .onChange(of: Self.sliders.contains { $0.value(model) != 0 }) { _, moved in
+            if moved { resetting = nil }
         }
     }
 
@@ -840,7 +846,11 @@ struct CropPanel: View {
         @ViewBuilder label: () -> some View
     ) -> some View {
         let radius = if case .chip = kind { Scale.Radius.small } else { Scale.Radius.medium }
-        return Button(action: action, label: label)
+        let press = {
+            if stop != .reset { resetting = nil }  // another control ends a Reset all that still runs
+            action()
+        }
+        return Button(action: press, label: label)
             .kitButton(kind, tokens)
             .accessibilityLabel(Text(verbatim: name))
             .help(Text(verbatim: help ?? name))
@@ -849,7 +859,7 @@ struct CropPanel: View {
             .focusEffectDisabled()
             .overlay { FocusRingShape(on: focus == stop, tokens: tokens, cornerRadius: radius) }
             .onKeyPress(keys: [.space, .return]) { _ in
-                action()
+                press()
                 return .handled
             }
     }
@@ -912,28 +922,31 @@ struct CropPanel: View {
         ]
     }
 
+    private static let sliders = [GeometryControl.straighten, .vertical, .horizontal]
+
+    /// Ignored while it runs: a second flip would put the first one back, and a second turn would add to the first.
     private func resetAll() {
-        for control in [GeometryControl.straighten, .vertical, .horizontal] { model.resetGeometry(control.path) }
-        resetting = true
+        guard resetting == nil, model.disabled == nil else { return }
+        model.banner = nil  // so that a step that fails with the same words still shows as a change
+        for control in Self.sliders { model.resetGeometry(control.path) }
         resetTurns()
     }
 
     /// Undoes one flip or the turn. The frame goes last, because a turn or flip carries it along: Free, and both corners
     /// pushed out as far as the core lets them go.
     private func resetTurns() {
-        let turn = Int(turned[0]) / 90
-        if turned[1] != 0 {
-            model.flip(horizontal: true)
-        } else if turned[2] != 0 {
-            model.flip(horizontal: false)
-        } else if turn != 0 {
-            model.rotate(-turn)
-        } else {
-            resetting = false
+        var left = turned
+        guard let step = [1, 2, 0].first(where: { left[$0] != 0 }) else {
+            resetting = nil
             model.pickRatio("free")
             model.cropNudge(.topLeft, dx: -1, dy: -1)
             model.cropNudge(.bottomRight, dx: 1, dy: 1)
+            return
         }
+        let turn = Int(left[0]) / 90
+        left[step] = 0
+        resetting = left
+        if step == 0 { model.rotate(-turn) } else { model.flip(horizontal: step == 1) }
     }
 }
 
