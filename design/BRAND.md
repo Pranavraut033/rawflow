@@ -1,0 +1,150 @@
+# rawflow brand book (Mac app)
+
+How the native app looks, moves and speaks. Colours are in `themes.json`, colour and accessibility rules in
+[HANDOVER.md](HANDOVER.md). This file covers everything else, and the kit that carries it out. The owner judges the look.
+
+A view takes its sizes, motion, buttons, loaders and states from the kit. If the kit lacks something two views need, add
+it to the kit; do not type numbers in the view.
+
+## Principles
+
+1. **Motion has a job:** it shows where something came from, where it went, or that work is happening. Nothing is
+   decorative and nothing loops except loaders. Motion starts from its origin: a popover grows from its button, a sheet
+   from its edge. Ease-out to enter and leave, ease-in-out to move, springs only for things being dragged.
+2. **One clock for loading.** Nothing shifts at any step.
+
+   | Time | Shown |
+   |---|---|
+   | 0–200 ms | nothing |
+   | 200 ms–3 s | a skeleton in the real layout, with a 1.5 s shimmer |
+   | after 3 s | the shimmer stops; a small spinner and a label naming the step fade in over the dimmed skeleton |
+
+   Once shown, a loader stays at least 500 ms. Anything countable (import, export, batch) has an "n of N" bar with Cancel
+   from the start. Ratings, flags and ticks change at once and save in the background, with a retry notice on failure.
+3. **Motion has tiers.** See the table below. First-load tiles follow each other by 40 ms, 300 ms at most in all.
+4. **Everything clickable answers within 100 ms:** an 8 % hover fill, a 0.97 press scale with a dim, the hand cursor and a
+   focus ring. It fires on release and cancels if the pointer leaves. The target is at least 24 pt each way. It shows a
+   busy state while its request runs, and cannot fire twice.
+5. **Never animate** anything frequent or started from the keyboard (views, next and previous photo, cull keys, panel
+   tabs, command menus), the photo canvas, slider tracking, before/after (a hard cut), the histogram, zoom or pan.
+6. **Reduce Motion:** moves and scales stop; what enters or leaves fades in 150 ms. The shimmer becomes a still tint.
+7. **One scale** for type, space and corners, below. SF Symbols only, never text glyphs such as ⚠ or ★. One tinted
+   primary button per view. Quiet text uses the `muted` token.
+8. **States are designed and words are plain.** See "States" and "Wording".
+
+## Scale (`RawflowKit/Scale.swift`)
+
+| Font | Size | Use |
+|---|---|---|
+| `.caption` | 11 | tags, section labels, the footer; nothing is smaller |
+| `.label` | 12 | panel rows, chips, notices |
+| `.body` | 13 | running text, buttons |
+| `.heading` | 15 semibold | card titles |
+| `.title` | 17 semibold | page and sheet titles |
+
+| Space | pt | | Radius | pt | Use |
+|---|---|---|---|---|---|
+| `xs` | 4 | | `small` | 4 | chips, fields |
+| `s` | 8 | | `medium` | 8 | cards, buttons, tiles |
+| `m` | 12 | | `large` | 12 | sheets, bars |
+| `l` | 16 | | | | |
+| `xl` | 24 | | | | |
+
+```swift
+.font(.scale(.label)).padding(Scale.Space.m).clipShape(.rect(cornerRadius: Scale.Radius.medium))
+```
+
+## Motion (`UIPolicy.swift`, `Rawflow/Motion.swift`)
+
+| Tier | Time | Curve | Use |
+|---|---|---|---|
+| `.fast` | 150 ms | ease-out | hover, press |
+| `.standard` | 220 ms | ease-out | something enters: menu, toast, row, section |
+| `.exit` | 150 ms | ease-out | something leaves; image cross-fade |
+| `.move` | 220 ms | ease-in-out | something glides: tab indicator, resized grid |
+| `.large` | 350 ms | ease-out | sheets and panels opened by the pointer, the finished tick |
+
+Every animation goes through the policy, never through a bare `withAnimation` or `.animation`.
+
+```swift
+@Environment(\.uiPolicy) private var policy
+policy.withMotion(.standard) { open = true }         // animates all that depends on `open`
+.motion(open ? .standard : .exit, value: open)       // animates only this view
+.transition(policy.fade)                             // also policy.grow(from: .top), policy.slide(from: .bottom)
+```
+
+A transition needs an animated change: use it with one of the first two. Where a key can start the same change, choose by
+`startedByPointer`, and use `.transition(.identity)` for the key: under Reduce Motion a policy transition carries its own fade.
+
+## Kit
+
+### Buttons and rows (`KitButtons.swift`)
+
+| Piece | When | Example |
+|---|---|---|
+| `.primary` | the view's one main action | `Button("Export", action: go).kitButton(.primary, tokens, busy: running)` |
+| `.secondary` | every other action, Reject too | `Button("Choose…", action: pick).kitButton(.secondary, tokens)` |
+| `.destructive` | only what destroys files | `Button("Delete", action: free).kitButton(.destructive, tokens)` |
+| `.chip(on:)` | a small on/off choice | `Button("Picks") { … }.kitButton(.chip(on: picks), tokens)` |
+| `.link` | an action within text | `Button("Show details") { … }.kitButton(.link, tokens)` |
+| `.icon(on:)` | a symbol alone; add a `.help` | `Button("Close", systemImage: "xmark", action: close).kitButton(.icon(), tokens)` |
+| `.row(on:)` | a clickable list row | `Button { … } label: { … }.kitButton(.row(on: chosen), tokens)` |
+| `.tile` | a photo or card; outlined on hover, so the photo is never tinted | `Button { … } label: { … }.kitButton(.tile, tokens)` |
+| `hoverRow` | a row that is not itself a button | `HStack { … }.hoverRow(tokens)` |
+| `ringButton` | compact controls in the Edit view | `Button { … } label: { … }.ringButton(tokens)` |
+| `SlidingTabs` | tabs (`.underline`) or a segmented control (`.pill`) | `SlidingTabs(items: tabs, selection: $tab, tokens: tokens) { $0.title }` |
+
+### Loading (`KitLoading.swift`)
+
+| Piece | When | Example |
+|---|---|---|
+| `.loading` | a region's first load; a reload keeps the old content | `list.loading(rows == nil, label: "Reading the card…") { SkeletonRow(tokens: tokens) }` |
+| `Skeleton`, `SkeletonText`, `SkeletonRow`, `SkeletonTile`, `SkeletonCard` | the shapes inside it; copy the real layout | `SkeletonText(tokens: tokens, lines: 3)` |
+| `FadeImage` | every thumbnail, never the canvas | `FadeImage(image: thumb, failed: failed, tokens: tokens)` |
+| `.staggerIn` | tiles of a first load | `tile.staggerIn(index, active: firstLoad)` |
+
+### Text, states and messages (`Kit.swift`, `Motion.swift`)
+
+| Piece | When | Example |
+|---|---|---|
+| `PageTitle` | a page's or sheet's title | `PageTitle("Settings", tokens)` |
+| `SectionLabel` | over a group of controls | `SectionLabel("Format", tokens)` |
+| `HintChip` | a hint or tag on the photo's surround | `HintChip("Click a grey area", symbol: "eyedropper", tokens)` |
+| `NoticeLine` | one line of status inside a view | `NoticeLine(.warning, text, tokens)` |
+| `StateCard` | an empty or error state | see "States" |
+| `ToastStack` | messages over the window | `ToastStack(items: toasts, tokens: tokens, hover: pause, close: drop)` |
+| `SuccessMark` | an import, backup or export finished | `SuccessMark(tokens: tokens)` |
+| `.numberRoll` | counts; not slider values | `Text(verbatim: "\(n) selected").numberRoll(n)` |
+| `.shake` | an invalid field, with the reason as text | `field.shake(trigger: failedTries)` |
+
+## Interactions
+
+**Chosen:** press scale · sliding-pill segmented control · animated tab underline (pointer only) · progress button ·
+skeleton shimmer · blur-up image (thumbnail to full frame, grid and filmstrip only) · narrated steps · optimistic update
+with retry · item insert and remove · layout animation when the thumbnail size changes · checkmark draw when an import,
+backup or export finishes · number roll with fixed-width digits · shake on an invalid field · stacked toasts · delayed
+tooltips (the system's `.help`).
+
+**Rejected, as wrong for a photo editor:** confetti, tilt, magnetic and spotlight hovers, jelly toggles, parallax, screen
+shake.
+
+## States
+
+An empty or error state is a card with an icon, a title, one sentence and one action.
+
+```swift
+StateCard(
+    tokens: tokens, icon: "folder", title: "No photos here", message: "This folder has no RAW files.",
+    action: KitAction("Add folder…") { addFolder() })
+```
+
+An error passes `iconToken: .danger` and offers Retry when trying again can help. Never fail in silence.
+
+## Wording
+
+- Say what happened and what to do next, in one short sentence: "The card could not be read. Put it in again."
+- No error codes, CLI commands, phase numbers or plans for later versions.
+- Buttons start with a verb and name the thing: "Export 12 photos". End with "…" when more input follows.
+- Loading labels name the step: "Reading 24 photos…", not "Working…".
+- Sentence case. British spelling.
+- A switch's label does not change with its state.

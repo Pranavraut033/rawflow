@@ -17,11 +17,32 @@ public struct AccessibilitySettings: Equatable, Sendable {
 
 /// A timed animation, as the app would hand it to SwiftUI.
 public struct Motion: Equatable, Sendable {
-    public let seconds: Double
-
-    public init(seconds: Double) {
-        self.seconds = seconds
+    public enum Curve: Equatable, Sendable {
+        /// Entering, leaving and answering the pointer.
+        case easeOut
+        /// Moving from one place on screen to another.
+        case easeInOut
     }
+
+    public let seconds: Double
+    public let curve: Curve
+
+    public init(seconds: Double, curve: Curve = .easeOut) {
+        self.seconds = seconds
+        self.curve = curve
+    }
+
+    // The tiers of `design/BRAND.md` principle 3. Views use these, not their own numbers.
+    /// Hover and press.
+    public static let fast = Motion(seconds: 0.15)
+    /// Something enters: a menu, a toast, a row, a section.
+    public static let standard = Motion(seconds: 0.22)
+    /// Something leaves; also the fade that replaces every move under Reduce Motion.
+    public static let exit = Motion(seconds: 0.15)
+    /// Something on screen glides to a new place: the tab indicator, a resized grid.
+    public static let move = Motion(seconds: 0.22, curve: .easeInOut)
+    /// A sheet or panel opened by the pointer, a finished job's tick.
+    public static let large = Motion(seconds: 0.35)
 }
 
 /// The Edit view's regions that have a fill (S14 §2.13 items 2-3).

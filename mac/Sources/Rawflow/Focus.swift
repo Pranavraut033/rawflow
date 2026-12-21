@@ -9,7 +9,7 @@ import SwiftUI
 struct FocusRingShape: View {
     let on: Bool
     let tokens: Tokens
-    var cornerRadius: CGFloat = 4
+    var cornerRadius: CGFloat = Scale.Radius.small
     /// Drawn this far outside the view: the filmstrip tiles, whose selection is a 2 pt stroke on their edge.
     var outset: CGFloat = 0
 
@@ -23,12 +23,11 @@ struct FocusRingShape: View {
     }
 }
 
-
-/// A plain button with the ring: the rail, the section headers, history rows, value buttons, filmstrip tiles and
-/// the action bar. A plain button takes focus only with Full Keyboard Access on.
+/// A plain button with the ring, a hover fill and the press scale: the section headers, history rows, value buttons
+/// and the action bar. A plain button takes focus only with Full Keyboard Access on.
 struct RingButtonStyle: ButtonStyle {
     let tokens: Tokens
-    var cornerRadius: CGFloat = 4
+    var cornerRadius: CGFloat = Scale.Radius.small
     var outset: CGFloat = 0
 
     func makeBody(configuration: Configuration) -> some View {
@@ -42,10 +41,16 @@ struct RingButtonStyle: ButtonStyle {
         let outset: CGFloat
         @Environment(\.isFocused) private var focused
         @Environment(\.isEnabled) private var enabled
+        @State private var hovered = false
 
         var body: some View {
             configuration.label
-                .opacity(enabled ? (configuration.isPressed ? 0.6 : 1) : 0.4)
+                .feedbackFill(
+                    tokens(.text).opacity(!enabled ? 0 : configuration.isPressed ? 0.14 : hovered ? 0.08 : 0),
+                    cornerRadius: cornerRadius, hovered: hovered, pressed: configuration.isPressed)
+                .pressScale(configuration.isPressed)
+                .opacity(enabled ? 1 : 0.4)
+                .hovering($hovered)
                 .overlay { FocusRingShape(on: focused, tokens: tokens, cornerRadius: cornerRadius, outset: outset) }
         }
     }
@@ -53,7 +58,7 @@ struct RingButtonStyle: ButtonStyle {
 
 extension View {
     /// `RingButtonStyle` with the system ring off.
-    func ringButton(_ tokens: Tokens, cornerRadius: CGFloat = 4, outset: CGFloat = 0) -> some View {
+    func ringButton(_ tokens: Tokens, cornerRadius: CGFloat = Scale.Radius.small, outset: CGFloat = 0) -> some View {
         buttonStyle(RingButtonStyle(tokens: tokens, cornerRadius: cornerRadius, outset: outset)).focusEffectDisabled()
     }
 

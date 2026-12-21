@@ -43,14 +43,14 @@ struct GlassRail<Content: View>: View {
 
     var body: some View {
         if #available(macOS 26, *), glass {
-            GlassEffectContainer(spacing: 4) { column }
+            GlassEffectContainer(spacing: Scale.Space.xs) { column }
         } else {
             column
         }
     }
 
     private var column: some View {
-        VStack(spacing: 4) { content }.padding(.vertical, 8)
+        VStack(spacing: Scale.Space.xs) { content }.padding(.vertical, Scale.Space.s)
     }
 }
 
@@ -98,12 +98,14 @@ struct RailButtonStyle: ButtonStyle {
         var body: some View {
             configuration.label
                 .frame(width: 28, height: 28)
-                .background(background, in: .rect(cornerRadius: cornerRadius))
+                .feedbackFill(
+                    background, cornerRadius: cornerRadius, hovered: hovered, pressed: configuration.isPressed)
                 .foregroundStyle(foreground)
                 .contentShape(.rect)
-                .opacity(enabled ? (configuration.isPressed ? 0.8 : 1) : 0.38)
+                .pressScale(configuration.isPressed)
+                .opacity(enabled ? 1 : 0.38)
                 .overlay { FocusRingShape(on: focused, tokens: tokens, cornerRadius: cornerRadius) }
-                .onHover { hovered = $0 }
+                .hovering($hovered)
         }
     }
 }
@@ -129,17 +131,17 @@ struct RailButton: View {
                     .frame(width: 28, height: 28)
                     .contentShape(.rect)
             }
-            .buttonStyle(RailButtonStyle(on: false, glass: true, tokens: tokens, cornerRadius: 8))
+            .buttonStyle(RailButtonStyle(on: false, glass: true, tokens: tokens, cornerRadius: Scale.Radius.medium))
             .focusEffectDisabled()
             .help(help)
-            .glassEffect(.regular.interactive(enabled), in: .rect(cornerRadius: 8))
+            .glassEffect(.regular.interactive(enabled), in: .rect(cornerRadius: Scale.Radius.medium))
         } else {
             Button(action: action) {
                 Image(systemName: symbol)
                     .frame(width: 28, height: 28)
                     .contentShape(.rect)
             }
-            .buttonStyle(RailButtonStyle(on: on, glass: false, tokens: tokens, cornerRadius: 6))
+            .buttonStyle(RailButtonStyle(on: on, glass: false, tokens: tokens, cornerRadius: Scale.Radius.medium))
             .focusEffectDisabled()
             .help(help)
         }
