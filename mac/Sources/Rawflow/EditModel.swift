@@ -19,8 +19,6 @@ final class EditModel {
 
     /// §2.14 "empty": photos exist but none is open.
     static let chooseText = "Choose a photo in the filmstrip, or press G for the grid."
-    /// §2.14 "empty" with no photo in the library, until the Library slice (§7 Q6).
-    static let noPhotosText = "No photos yet. Add a folder in rawflow's Library view."
 
     var panel: Panel?
     var current: Item?
@@ -75,7 +73,7 @@ final class EditModel {
     /// drag reads the live document instead (`value`).
     private(set) var fine: [String: FineField] = [:]
     private(set) var fineMeta: FineTune?
-    private var fineBusy = false
+    private(set) var fineBusy = false
     /// Why Auto chose this look, when the look is Auto's (`PhotoState.reason`).
     var autoReason: String?
     /// The adaptive panel's front and More lists from the core's run (S10 §2.4).
@@ -172,8 +170,6 @@ final class EditModel {
     /// library's; a re-read must not put the older one back. The next commit that succeeds clears it.
     private var uncommitted = false
 
-    var emptyText: String { items.isEmpty && itemsError == nil ? Self.noPhotosText : Self.chooseText }
-
     /// Why the edit controls are off, or nil when they are on (Tauri `session.ts` disabled reasons).
     var disabled: String? {
         if current == nil { return Self.chooseText }
@@ -186,6 +182,19 @@ final class EditModel {
         case .ok: return opening ? "Loading this photo…" : nil
         }
     }
+
+    /// The loading clock's stage of the photo being opened, kept by the Edit view.
+    var openStage = LoadPhase.Stage.hidden
+    /// The controls look off. A photo that opens fast never shows it; until it does, the panel takes no input either
+    /// (`PanelView`), because `disabled` holds from the first moment.
+    var controlsOff: Bool { disabled != nil && (!opening || openStage != .hidden) }
+    /// A reason that waiting will not end; nil while a photo opens.
+    var offReason: String? { current == nil || opening ? nil : disabled }
+    /// Why the open photo could not be opened; the canvas shows it when it has no picture.
+    private(set) var openFailure: String?
+    /// The Auto button whose request is running.
+    private(set) var autoEditing: AutoEdit?
+    enum AutoEdit { case light, noise }
 
     /// The stored document, its status and Auto's reason from a photo state.
     private func take(_ state: PhotoState) {
@@ -406,10 +415,12 @@ final class EditModel {
         focusTimer = nil
         focusMap = nil
         notes = nil
+        notesFailed = false
         tried = nil
         resetCloseups()
         history = []
         banner = nil
+        openFailure = nil
         opening = true
         offline = item.offline
         baseThumb = thumbs[item.key]
@@ -417,6 +428,7 @@ final class EditModel {
         defer { opening = false }
         guard let path = item.path else {
             banner = "This photo's file is not available."
+            openFailure = banner
             return
         }
         Task {  // the zoom arithmetic needs the photo's size; Fit does not, so nothing waits for it
@@ -451,6 +463,10 @@ final class EditModel {
             closeupsSoon()
             focusMapSoon()
         } catch {
+            if current?.key == item.key {
+                openFailure = Self.message(error)
+                (notesFailed, facesFailed) = (true, true)  // neither is read without a session
+            }
             failed(error)
         }
     }
@@ -1764,20 +1780,22 @@ final class EditModel {
 
     /// Auto light (the Light section's Auto row): sets the Light sliders in one commit with origin auto.
     func autoLight() {
-        autoEdit(said: "Auto light applied") { try await $0.editAutoLight(HashReq(hash: $1)) }
+        autoEdit(.light, said: "Auto light applied") { try await $0.editAutoLight(HashReq(hash: $1)) }
     }
 
     /// Auto noise (the Detail section header's Auto button): sets the noise reduction sliders with origin auto.
     func autoNoise() {
-        autoEdit(said: "Auto noise applied") { try await $0.editAutoNoise(HashReq(hash: $1)) }
+        autoEdit(.noise, said: "Auto noise applied") { try await $0.editAutoNoise(HashReq(hash: $1)) }
     }
 
     private func autoEdit(
-        said: String,
+        _ which: AutoEdit, said: String,
         step: @escaping (ServeClient, String) async throws -> EditDoc
     ) {
-        guard let client, let hash, disabled == nil else { return }
+        guard let client, let hash, disabled == nil, autoEditing == nil else { return }
+        autoEditing = which
         Task {
+            defer { autoEditing = nil }
             await flush()
             do {
                 let next = try JSON(encoding: try await step(client, hash))
@@ -2141,6 +2159,8 @@ final class EditModel {
 
     /// The open photo's notes; `focus` is nil until the photo has been checked.
     private(set) var notes: PhotoNotes?
+    /// The last read of the notes failed.
+    private(set) var notesFailed = false
     /// The photo whose focus check is running.
     private var checking: String?
     var checkingFocus: Bool { checking != nil && checking == hash }
@@ -2167,11 +2187,13 @@ final class EditModel {
             let got = try await client.photoNotes(PhotoNotesReq(docJson: text.text(), hash: asked, session: session))
             guard asked == hash else { return }  // the latest photo wins
             notes = got
+            notesFailed = false
             if got.focus == nil, tried != asked {  // one check per opening, whatever it finds
                 tried = asked
                 await checkFocus(asked)
             }
         } catch {
+            if asked == hash { notesFailed = true }
             failed(error)
         }
     }
@@ -2286,6 +2308,7 @@ final class EditModel {
     private(set) var faces: [CloseFace] = []
     /// `previewFaces` has answered for this photo, so an empty list means no faces.
     private(set) var facesKnown = false
+    private(set) var facesFailed = false
     private var facesDoc: String?
     private var loupePoint: [Double]?
     private var loupeDirty = false
@@ -2297,6 +2320,7 @@ final class EditModel {
         loupe = nil
         faces = []
         facesKnown = false
+        facesFailed = false
         facesDoc = nil
         loupePoint = nil
         loupeDirty = false
@@ -2326,8 +2350,10 @@ final class EditModel {
                 }
                 facesDoc = text
                 facesKnown = true
+                facesFailed = false
             } catch ServeError.ipc(let err) where err.code == .ePreviewSession {
             } catch {
+                if asked == hash { facesFailed = true }
                 failed(error)
             }
         }

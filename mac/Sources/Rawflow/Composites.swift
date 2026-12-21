@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The panel's composite rows (Tauri `Composites.tsx`, `Row.tsx`): HSL, split toning, Rotate, Auto and the white balance
-// picker, and the Crop button. Their sliders, labels and tabs come from the core's panel; this only lays them out. The
-// tone curve is `CurveEditor.swift`.
+// picker, and the Crop button. Their sliders, labels and tabs come from the core's panel; this only lays them out, and the
+// panel around them turns them off. The tone curve is `CurveEditor.swift`.
 import RawflowKit
 // Named one by one: the generated `View` (`preview::View`) would hide SwiftUI's.
 import struct RawflowProtocol.PanelControl
@@ -17,17 +17,13 @@ struct HslRow: View {
     let tokens: Tokens
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(verbatim: control.label).foregroundStyle(.secondary)
-            Picker(selection: $model.hslTabId) {  // the model keeps the tab: the "?" explains the open one
-                ForEach(tabs, id: \.id) { Text(verbatim: $0.label).tag($0.id) }
-            } label: {
-                Text(verbatim: control.label)
+        VStack(alignment: .leading, spacing: Scale.Space.s) {
+            Text(verbatim: control.label).foregroundStyle(tokens(.muted))
+            // The model keeps the tab: the "?" explains the open one.
+            SlidingTabs(items: tabs.map(\.id), selection: $model.hslTabId, look: .pill, tokens: tokens) { id in
+                tabs.first { $0.id == id }?.label ?? id
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .help("HSL channel")
-            .disabled(model.disabled != nil)
+            .accessibilityLabel("HSL channel")
             ForEach(tabs.first { $0.id == model.hslTabId }?.controls ?? []) { child in
                 SliderRow(model: model, control: child, tokens: tokens, value: model.value(child), fine: model.fineRead(child))
                     .equatable()
@@ -44,8 +40,8 @@ struct SplitToneRow: View {
     let tokens: Tokens
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(verbatim: control.label).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: Scale.Space.s) {
+            Text(verbatim: control.label).foregroundStyle(tokens(.muted))
             ForEach(controls) { child in
                 SliderRow(model: model, control: child, tokens: tokens, value: model.value(child), fine: model.fineRead(child))
                     .equatable()
@@ -58,18 +54,19 @@ struct SplitToneRow: View {
 struct RotateRow: View {
     @Bindable var model: EditModel
     let control: PanelControl
+    let tokens: Tokens
 
     var body: some View {
         HStack {
             Text(verbatim: control.label)
             Spacer()
             Button("Rotate left") { model.rotate(-1, count: true) }
+                .kitButton(.secondary, tokens)
                 .help("Rotate left (⌘[)")
             Button("Rotate right") { model.rotate(1, count: true) }
+                .kitButton(.secondary, tokens)
                 .help("Rotate right (⌘])")
         }
-        .controlSize(.small)
-        .disabled(model.disabled != nil)
     }
 }
 
@@ -77,12 +74,12 @@ struct RotateRow: View {
 struct AutoRow: View {
     @Bindable var model: EditModel
     let control: PanelControl
+    let tokens: Tokens
 
     var body: some View {
         Button { model.autoLight() } label: { Text(verbatim: control.label) }
-            .controlSize(.small)
+            .kitButton(.secondary, tokens, busy: model.autoEditing == .light)
             .help("Auto light adjustments")
-            .disabled(model.disabled != nil)
     }
 }
 
@@ -90,23 +87,23 @@ struct AutoRow: View {
 struct CropRow: View {
     @Bindable var model: EditModel
     let control: PanelControl
+    let tokens: Tokens
 
     var body: some View {
         Button { model.toggleCropping() } label: { Text(verbatim: control.label) }
-            .controlSize(.small)
+            .kitButton(.secondary, tokens)
             .help("Crop (R)")
-            .disabled(model.disabled != nil)
     }
 }
 
 struct WbPickerRow: View {
     @Bindable var model: EditModel
     let control: PanelControl
+    let tokens: Tokens
 
     var body: some View {
         Button { model.togglePicking() } label: { Text(verbatim: control.label) }
-            .controlSize(.small)
+            .kitButton(.secondary, tokens)
             .help("White balance picker (W)")
-            .disabled(model.disabled != nil)
     }
 }

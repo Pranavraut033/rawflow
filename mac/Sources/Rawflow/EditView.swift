@@ -68,6 +68,7 @@ struct EditView: View {
                 onRemove: { model.app.removeClipboardEntry(at: $0) }
             ) { groups, doc in model.app.pasteInto(groups, doc: doc) }
         }
+        .loadStage(model.opening, $model.openStage)
         .onKeyPress(keys: [.return, .escape]) { press in
             guard model.cropping else { return .ignored }
             return model.app.key(press, focus: .other)
@@ -99,9 +100,11 @@ struct EditView: View {
         GlassRail(glass: policy.backdrop(.toolRail) == .glass) {
             railButton("slider.horizontal.3", "Adjust", on: true) {}.focused($focus, equals: .toolStrip)
             railButton("crop.rotate", "Crop & rotate", key: "tool.crop", on: model.cropping) { model.toggleCropping() }
-                .disabled(model.disabled != nil)
-            railButton("eyedropper", "White balance picker", key: "tool.wb_picker", on: model.picking) { model.togglePicking() }
-                .disabled(model.disabled != nil)
+                .disabled(model.controlsOff)
+            railButton("eyedropper", "White balance picker", key: "tool.wb_picker", on: model.picking) {
+                policy.easeIfClicked(.standard) { model.togglePicking() }
+            }
+                .disabled(model.controlsOff)
             Rectangle().fill(tokens(.line)).frame(width: 20, height: 1)
             railButton("scope", "Focus peek", on: model.focusPeek) { model.toggleFocusPeek() }
                 .disabled(model.current == nil)
@@ -153,14 +156,30 @@ struct FlipButtons: View {
         return RailButton(symbol: symbol, on: on, glass: glass, tokens: tokens, help: label) {
             model.flip(horizontal: horizontal)
         }
-            .accessibilityLabel(label)
-            .accessibilityAddTraits(on ? .isSelected : [])
-            .disabled(model.disabled != nil)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(on ? .isSelected : [])
+        .disabled(model.controlsOff)
+    }
+}
+
+extension UIPolicy {
+    /// A change that a click and a key can both start: the click eases it, the key makes it at once.
+    @MainActor func easeIfClicked(_ motion: Motion, _ change: () -> Void) {
+        if startedByPointer { withMotion(motion, change) } else { change() }
+    }
+}
+
+extension View {
+    /// One fold of the right panel: the inset every row shares, and a line under it.
+    func panelFold(_ tokens: Tokens) -> some View {
+        padding(.horizontal, PanelView.rowPadding)
+            .padding(.vertical, Scale.Space.xs)
+            .overlay(alignment: .bottom) { Rectangle().fill(tokens(.line)).frame(height: 1) }
     }
 }
 
 /// The photo on the solid `photo-surround` token: no shadow, gradient, material or glass on or around it (S14 §2.13
-/// item 2). Base thumbnail first, then each frame as it comes; a spinner after 200 ms. In split mode the before
+/// item 2). Base thumbnail first, then each frame as it comes, never animated. In split mode the before
 /// frame fills the photo left of a solid divider.
 struct CanvasView: View {
     @Bindable var model: EditModel
@@ -169,7 +188,6 @@ struct CanvasView: View {
     let focus: FocusState<FocusStop?>.Binding
     let tab: (KeyPress, FocusStop) -> KeyPress.Result
     @Environment(\.displayScale) private var scale
-    @State private var slow = false
     @State private var scroll = CanvasScroll()
     /// The pinch's last scale, so each change zooms by the step since the one before.
     @State private var pinched = 1.0
@@ -182,24 +200,20 @@ struct CanvasView: View {
 
     private enum HandCursor { case none, open, closed }
 
-    private func wakeActionBar() {
+    /// The pointer eases the bar in; a key shows it at once.
+    private func wakeActionBar(byPointer: Bool) {
         fadeTask?.cancel()
         fadeTask = nil
-        barVisible = true
+        if byPointer { policy.withMotion(.standard) { barVisible = true } } else { barVisible = true }
         if !hoveringCanvas { scheduleActionBarFade() }
     }
 
     private func scheduleActionBarFade() {
         fadeTask?.cancel()
-        let anim = policy.animation(Motion(seconds: 0.25))
         fadeTask = Task {
             try? await Task.sleep(for: .seconds(2))
             guard !Task.isCancelled else { return }
-            if let anim {
-                withAnimation(.easeOut(duration: anim.seconds)) { barVisible = false }
-            } else {
-                barVisible = false
-            }
+            policy.withMotion(.exit) { barVisible = false }
         }
     }
 
@@ -230,10 +244,10 @@ struct CanvasView: View {
             if model.cropping {
                 VStack(spacing: 0) {
                     CropTopStrip(model: model, tokens: tokens, policy: policy)
-                        .padding(.horizontal, 12)
-                        .padding(.top, 10)
-                        .padding(.bottom, 6)
-                    HStack(spacing: 8) {
+                        .padding(.horizontal, Scale.Space.m)
+                        .padding(.top, Scale.Space.m)
+                        .padding(.bottom, Scale.Space.s)
+                    HStack(spacing: Scale.Space.s) {
                         GeometryReader { geo in
                             photo(geo.size)
                                 .onChange(of: geo.size, initial: true) { _, size in
@@ -243,29 +257,29 @@ struct CanvasView: View {
                         TransformSlidersPanel(model: model, tokens: tokens)
                             .frame(width: 204)
                     }
-                    .padding(.horizontal, 12)
-                    VStack(spacing: 6) {
+                    .padding(.horizontal, Scale.Space.m)
+                    VStack(spacing: Scale.Space.s) {
                         StraightenDial(model: model, tokens: tokens)
                             .frame(maxWidth: 460)
                         CropBottomButtons(model: model, tokens: tokens)
                     }
                     .frame(minHeight: 64)
-                    .padding(.horizontal, 12)
-                    .padding(.top, 8)
-                    .padding(.bottom, 10)
+                    .padding(.horizontal, Scale.Space.m)
+                    .padding(.top, Scale.Space.s)
+                    .padding(.bottom, Scale.Space.m)
                 }
             } else {
                 GeometryReader { geo in
                     ZStack {
                         photo(geo.size)
-                        VStack {
+                        VStack(spacing: Scale.Space.s) {
                             Spacer()
                             BatchLine(app: model.app, tokens: tokens)
                             actionBar
                                 .opacity(barVisible ? 1 : 0)
                                 .allowsHitTesting(barVisible)
                         }
-                        .padding(12)
+                        .padding(Scale.Space.m)
                     }
                     .onChange(of: geo.size, initial: true) { _, size in model.setViewport(size, scale: scale) }
                 }
@@ -273,7 +287,7 @@ struct CanvasView: View {
         }
         .onHover { inside in
             hoveringCanvas = inside
-            if inside { wakeActionBar() } else { scheduleActionBarFade() }
+            if inside { wakeActionBar(byPointer: true) } else { scheduleActionBarFade() }
         }
         .onAppear { scroll.start(model) }
         .onDisappear {
@@ -285,19 +299,13 @@ struct CanvasView: View {
                 handCursor = .none
             }
         }
-        .onChange(of: model.barPoke) { _, _ in wakeActionBar() }
+        .onChange(of: model.barPoke) { _, _ in wakeActionBar(byPointer: false) }
         .onChange(of: model.spaceHeld) { _, _ in syncCursor() }
         .onChange(of: panning) { _, _ in syncCursor() }
         .onChange(of: hoveringCanvas) { _, _ in syncCursor() }
         .onChange(of: model.isZoomedIn) { _, _ in syncCursor() }
         .onChange(of: model.cropping) { _, _ in syncCursor() }
         .onChange(of: model.picking) { _, _ in syncCursor() }
-        .task(id: model.opening) {
-            slow = false
-            guard model.opening else { return }
-            try? await Task.sleep(for: .milliseconds(200))
-            slow = model.opening
-        }
     }
 
     /// The photo stop: the surround, the photo (or the split), the spinner; the canvas keys go here.
@@ -305,36 +313,48 @@ struct CanvasView: View {
         let move = model.standIn  // until the frame for the asked view arrives
         return ZStack {
             Rectangle().fill(tokens(.photoSurround))
-            if let frame = model.frame {
-                ZStack {
-                    if model.splitShown, let before = model.beforeFrame {
-                        SplitPhoto(
-                            after: frame, before: before, split: $model.splitGeometry, container: size, tokens: tokens)
-                    } else {
-                        Image(decorative: frame, scale: 1).resizable().scaledToFit()
+            Group {
+                if let frame = model.frame {
+                    ZStack {
+                        if model.splitShown, let before = model.beforeFrame {
+                            SplitPhoto(
+                                after: frame, before: before, split: $model.splitGeometry, container: size,
+                                tokens: tokens)
+                        } else {
+                            Image(decorative: frame, scale: 1).resizable().scaledToFit()
+                        }
+                        // A card's preview is rendered kept, so it does not fit the whole turned picture.
+                        if let hover = model.hoverFrame, model.shownCrop == nil, !model.splitShown {
+                            Image(decorative: hover, scale: 1).resizable().scaledToFit()
+                        }
+                        if model.focusPeek, !model.cropping, let focusMap = model.focusMap {
+                            FocusOverlay(
+                                map: focusMap,
+                                photoRect: SplitGeometry.fit(CGSize(width: frame.width, height: frame.height), in: size),
+                                containerSize: size
+                            )
+                        }
                     }
-                    // A card's preview is rendered kept, so it does not fit the whole turned picture.
-                    if let hover = model.hoverFrame, model.shownCrop == nil, !model.splitShown {
-                        Image(decorative: hover, scale: 1).resizable().scaledToFit()
-                    }
-                    if model.focusPeek, !model.cropping, let focusMap = model.focusMap {
-                        FocusOverlay(
-                            map: focusMap,
-                            photoRect: SplitGeometry.fit(CGSize(width: frame.width, height: frame.height), in: size),
-                            containerSize: size
-                        )
-                    }
+                    .scaleEffect(move?.scale ?? 1)
+                    .offset(x: move?.dx ?? 0, y: move?.dy ?? 0)
+                } else if let thumb = model.baseThumb {
+                    Image(nsImage: thumb).resizable().scaledToFit()
                 }
-                .scaleEffect(move?.scale ?? 1)
-                .offset(x: move?.dx ?? 0, y: move?.dy ?? 0)
-            } else if let thumb = model.baseThumb {
-                Image(nsImage: thumb).resizable().scaledToFit()
-            } else if model.current == nil {
-                Text(verbatim: model.emptyText)
-                    .padding(8)
-                    .background(tokens(.surface), in: .rect(cornerRadius: 6))
             }
-            if model.opening && slow { ProgressView() }
+            .transaction { $0.animation = nil }  // the photo never animates, whatever else changes with it
+            if model.frame == nil {
+                if model.baseThumb == nil {
+                    noPicture
+                } else if model.openStage == .spinner {
+                    HStack(spacing: Scale.Space.s) {
+                        ProgressView().controlSize(.small)
+                        Text(verbatim: loadingLabel).font(.scale(.label)).foregroundStyle(tokens(.text))
+                    }
+                    .padding(Scale.Space.s)
+                    .background(tokens(.surface), in: .rect(cornerRadius: Scale.Radius.medium))
+                    .transition(policy.fade)
+                }
+            }
             // The frame shows the whole turned picture (`shownCrop` is set with it): the kept frame and the fade sit on it.
             if model.cropping, let frame = model.frame, let space = model.shownCrop {
                 CropLayer(
@@ -345,15 +365,11 @@ struct CanvasView: View {
             if model.picking, let frame = model.frame {
                 let rect = SplitGeometry.fit(CGSize(width: frame.width, height: frame.height), in: size)
                 PickOverlay(size: rect.size) { model.pickWhite($0.x, $0.y) }
-                Text("Click a grey area, or press Enter for the centre")
-                    .font(.system(size: 11))
-                    .foregroundStyle(tokens(.text))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(tokens(.surface), in: .rect(cornerRadius: 4))
+                HintChip("Click a grey area, or press Enter for the centre", symbol: "eyedropper", tokens)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                    .padding(8)
+                    .padding(Scale.Space.s)
                     .allowsHitTesting(false)
+                    .transition(policy.fade)
             }
             if model.spaceHeld || (model.isZoomedIn && !model.cropping && !model.picking) {
                 Color.clear
@@ -412,6 +428,36 @@ struct CanvasView: View {
         .accessibilityLabel(Text(verbatim: photoLabel))
     }
 
+    private var loadingLabel: String { model.reading ? "Reading this photo…" : "Loading this photo…" }
+
+    /// The canvas without a picture: none open, one that did not open, or one still loading that has no thumbnail.
+    @ViewBuilder private var noPicture: some View {
+        let library = KitAction("Open Library") { model.app.go(.library) }
+        if let item = model.current {
+            if let failure = model.openFailure {
+                StateMessage(
+                    tokens: tokens, icon: "exclamationmark.triangle", iconToken: .danger,
+                    title: "This photo did not open", message: failure,
+                    action: KitAction("Try again") { Task { await model.open(item) } })
+            } else {
+                Color.clear
+                    .loading(model.opening, label: loadingLabel) {
+                        Skeleton(tokens: tokens).aspectRatio(3 / 2, contentMode: .fit)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    .padding(Scale.Space.xl)
+            }
+        } else if model.items.isEmpty && model.itemsError == nil {
+            StateMessage(
+                tokens: tokens, icon: "photo.on.rectangle", iconToken: .muted, title: "No photos yet",
+                message: "Add a folder in the Library view.", action: library)
+        } else {
+            StateMessage(
+                tokens: tokens, icon: "photo", iconToken: .muted, title: "No photo open", message: EditModel.chooseText,
+                action: library)
+        }
+    }
+
     private var photoLabel: String {
         guard let item = model.current else { return "No photo open" }
         return [
@@ -423,60 +469,58 @@ struct CanvasView: View {
 
     /// The floating action bar: a Liquid Glass capsule over the photo (owner, 2026-12-13; S14 §2.13 item 2).
     private var actionBar: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: Scale.Space.xs / 2) {
             flagChip
-            Divider().frame(height: 18)
+            barDivider
             barButton("Undo", "arrow.uturn.backward", key: "edit.undo") { model.undo() }.focused(focus, equals: .actionBar)
             barButton("Redo", "arrow.uturn.forward", key: "edit.redo") { model.redo() }
-            Button { model.resetAll() } label: {
-                Text("Reset").font(.system(size: 12)).padding(.horizontal, 6).frame(minHeight: 26).contentShape(.rect)
-            }
-            .ringButton(tokens, cornerRadius: 6)
-            .disabled(!model.canReset)
-            .accessibilityLabel(Text(verbatim: "Reset to original"))
-            .help(Text(verbatim: EditView.tip("Reset to original", "edit.reset_all", model.app.router) + " · Undo brings the edit back"))
-            Divider().frame(height: 18)
+            barText(Text("Reset")) { model.resetAll() }
+                .disabled(!model.canReset)
+                .accessibilityLabel(Text(verbatim: "Reset to original"))
+                .help(Text(verbatim: EditView.tip("Reset to original", "edit.reset_all", model.app.router) + " · Undo brings the edit back"))
+            barDivider
+            // Off only once the loading shows: these flicker on every photo otherwise. The model refuses them meanwhile.
             barButton("Zoom out", "minus.magnifyingglass", key: "view.zoom_out") { model.zoomOut() }
-                .disabled(!model.canZoomOut)
-            Button { model.zoomToggle() } label: {
-                Text(verbatim: model.zoomLabel).font(.system(size: 12).monospacedDigit())
-                    .frame(minWidth: 44, minHeight: 26).contentShape(.rect)
-            }
-            .ringButton(tokens, cornerRadius: 6)
-            .accessibilityLabel(Text(verbatim: "Zoom: \(model.zoomLabel)"))
-            .help(Text(verbatim: "Fit ↔ 100 % (Z) · ⌘-scroll or pinch to zoom, drag or scroll to pan"))
-            .disabled(!model.canZoom)
+                .disabled(zoomOff || (model.canZoom && !model.canZoomOut))
+            barText(Text(verbatim: model.zoomLabel).monospacedDigit(), minWidth: 44) { model.zoomToggle() }
+                .accessibilityLabel(Text(verbatim: "Zoom: \(model.zoomLabel)"))
+                .help(Text(verbatim: "Fit ↔ 100 % (Z) · ⌘-scroll or pinch to zoom, drag or scroll to pan"))
+                .disabled(zoomOff)
             barButton("Zoom in", "plus.magnifyingglass", key: "view.zoom_in") { model.zoomIn() }
-                .disabled(!model.canZoom)
+                .disabled(zoomOff)
             // No Before button: the rail's split shows before and after (owner 2026-12-14); `\` still holds Before.
-            Divider().frame(height: 18)
+            barDivider
             barButton("Copy edits", "doc.on.doc", key: "edit.copy") { model.copyEdits() }.disabled(model.hash == nil)
             barButton(
                 "Paste edits…", "doc.on.clipboard", key: "edit.paste_picker",
                 help: EditView.tip("Paste edits…", "edit.paste_picker", model.app.router) + " · ⌘V pastes last groups"
             ) { model.app.paste() }
-                .disabled(model.disabled != nil || model.app.batchRunning)
+                .disabled(model.controlsOff || model.app.batchRunning)
             let n = model.app.editTargets.count
             if n > 1 {
-                let off = model.disabled != nil || model.app.batchRunning
-                Button { model.app.applyPicker() } label: { Text(verbatim: "Apply to \(n) selected").font(.system(size: 12)) }
-                    .ringButton(tokens, cornerRadius: 6)
-                    .padding(.horizontal, 4)
-                    .disabled(off)
-                    .help(Text(verbatim: "Apply current edits to \(n) selected photos"))
-                Button { model.app.autoEdit() } label: { Text(verbatim: "Auto on \(n) selected").font(.system(size: 12)) }
-                    .ringButton(tokens, cornerRadius: 6)
-                    .padding(.horizontal, 4)
-                    .disabled(off)
-                    .help(Text(verbatim: "Auto look on \(n) selected photos (A)"))
+                let off = model.controlsOff || model.app.batchRunning
+                Group {
+                    barText(Text(verbatim: "Apply to \(n) selected")) { model.app.applyPicker() }
+                        .help(Text(verbatim: "Apply current edits to \(n) selected photos"))
+                    barText(Text(verbatim: "Auto on \(n) selected")) { model.app.autoEdit() }
+                        .help(Text(verbatim: "Auto look on \(n) selected photos (A)"))
+                }
+                .numberRoll(n)
+                .disabled(off)
+                .transition(policy.fade)
             }
         }
-        .padding(3)
-        .padding(.horizontal, 4)
+        .padding(.horizontal, Scale.Space.s)
+        .padding(.vertical, Scale.Space.xs)
         .glassBar(policy.backdrop(.actionBar), tokens: tokens)
-        .background(Color.black.opacity(0.45), in: .capsule)
+        // Keeps the glass readable over a bright photo.
+        .background(tokens(.surface).opacity(0.6), in: .capsule)
         .disabled(model.current == nil)
     }
+
+    private var zoomOff: Bool { model.controlsOff || model.cropping || model.picking }
+
+    private var barDivider: some View { Divider().frame(height: Scale.Space.l) }
 
     private var flagChip: some View {
         let current = model.currentFlag
@@ -491,17 +535,19 @@ struct CanvasView: View {
             Button("Reject (X)") { if let open = model.current { model.app.flag(.reject, targets: [open]) } }
             Button("Unflag (U)") { if let open = model.current { model.app.flag(.none, targets: [open]) } }
         } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: Scale.Space.xs) {
                 Image(systemName: symbol).foregroundStyle(tint)
-                Text(verbatim: text).font(.system(size: 11))
+                Text(verbatim: text).font(.scale(.label))
             }
-            .padding(.horizontal, 6)
-            .frame(minHeight: 26)
+            .padding(.horizontal, Scale.Space.s)
+            .frame(minHeight: UIPolicy.minimumTarget)
             .contentShape(.rect)
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
+        .hoverRow(tokens)
+        .pointerStyle(.link)
         .accessibilityLabel(Text(verbatim: "Flag: \(text)"))
         .help(Text(verbatim: "Flag: Pick (P) · Reject (X) · Unflag (U)"))
     }
@@ -509,12 +555,19 @@ struct CanvasView: View {
     private func barButton(
         _ label: String, _ symbol: String, key: String? = nil, help: String? = nil, _ action: @escaping () -> Void
     ) -> some View {
+        Button(label, systemImage: symbol, action: action)
+            .kitButton(.icon(), tokens)
+            .help(Text(verbatim: help ?? EditView.tip(label, key, model.app.router)))
+    }
+
+    private func barText(_ text: Text, minWidth: CGFloat? = nil, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).frame(width: 26, height: 26).contentShape(.rect)
+            text.font(.scale(.label)).foregroundStyle(tokens(.text))
+                .padding(.horizontal, Scale.Space.s)
+                .frame(minWidth: minWidth, minHeight: UIPolicy.minimumTarget)
+                .contentShape(.rect)
         }
-        .ringButton(tokens, cornerRadius: 6)
-        .accessibilityLabel(Text(verbatim: label))
-        .help(Text(verbatim: help ?? EditView.tip(label, key, model.app.router)))
+        .ringButton(tokens, cornerRadius: Scale.Radius.medium)
     }
 }
 
@@ -675,8 +728,16 @@ struct SplitPhoto: View {
             }
             .accessibilityHidden(true)
             if rect.width > 160 {
-                chip("Before").position(x: rect.minX + 34, y: rect.minY + 16)
-                chip("After").position(x: rect.maxX - 30, y: rect.minY + 16)
+                HStack {
+                    HintChip("Before", tokens)
+                    Spacer()
+                    HintChip("After", tokens)
+                }
+                .padding(Scale.Space.s)
+                .frame(width: rect.width, height: rect.height, alignment: .top)
+                .offset(x: rect.minX, y: rect.minY)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
             }
             handle(height: rect.height)
                 .position(x: x, y: rect.midY)
@@ -698,7 +759,7 @@ struct SplitPhoto: View {
                 .fill(tokens(.surface))
                 .overlay { Circle().strokeBorder(tokens(.text), lineWidth: 1) }
                 .overlay {
-                    Image(systemName: "arrow.left.and.right").font(.system(size: 10, weight: .semibold))
+                    Image(systemName: "arrow.left.and.right").font(.scale(.caption)).fontWeight(.semibold)
                         .foregroundStyle(tokens(.text))
                 }
                 .frame(width: 26, height: 26)
@@ -715,16 +776,6 @@ struct SplitPhoto: View {
             @unknown default: break
             }
         }
-    }
-
-    private func chip(_ text: String) -> some View {
-        Text(verbatim: text)
-            .font(.system(size: 11))
-            .foregroundStyle(tokens(.text))
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(tokens(.surface), in: .rect(cornerRadius: 4))
-            .accessibilityHidden(true)
     }
 }
 
@@ -748,100 +799,117 @@ struct PanelView: View {
     let focus: FocusState<FocusStop?>.Binding
 
     /// The rows' text size: the wireframe's 12 px body (design/wireframes/v2-edit-compact.html).
-    static let fontSize: CGFloat = 12
+    static let fontSize = Scale.Text.label.rawValue
     static let valueWidth: CGFloat = 46
-    static let rowPadding: CGFloat = 10
+    static let rowPadding = Scale.Space.m
     /// Tauri's 288 px column (`Edit.tsx`), with its 78 px label column; a long label is cut and shown on hover.
     static let width: CGFloat = 288
     static let labelWidth: CGFloat = 78
+    @Environment(\.uiPolicy) private var policy
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if let off = model.disabled, model.current != nil {
-                Text(verbatim: off).foregroundStyle(tokens(.muted)).padding(Self.rowPadding)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
             // Not off with the controls: the tab can be switched while a photo loads. It is the panel's entry stop.
             Ringed(tokens: tokens, entry: focus) {
                 PanelTabBar(selection: $model.panelTab, tokens: tokens)
             }
             .padding(.horizontal, Self.rowPadding)
-            .padding(.top, 6)
-            .padding(.bottom, 2)
+            .padding(.vertical, Scale.Space.xs)
+            if let off = model.offReason { offLine(off) }
             ScrollViewReader { scroller in
                 ScrollView {
-                    if model.panelTab != .details {
-                        if model.current != nil { CloseUpsFold(model: model, tokens: tokens) }
-                        PhotoNotesFold(model: model, tokens: tokens)
-                    }
-                    switch model.panelTab {
-                    case .look: LookPanel(model: model, tokens: tokens)
-                    case .fineTune: fineTune
-                    case .details: DetailsPanel(model: model, tokens: tokens)
+                    VStack(alignment: .leading, spacing: 0) {
+                        if model.current == nil && model.panelTab != .look {
+                            StateCard(
+                                tokens: tokens, icon: "photo", title: "No photo open",
+                                message: model.panelTab == .details
+                                    ? "Choose a photo to see its details." : "Choose a photo to adjust it.")
+                        } else {
+                            if model.panelTab != .details {
+                                if model.current != nil { CloseUpsFold(model: model, tokens: tokens) }
+                                PhotoNotesFold(model: model, tokens: tokens)
+                            }
+                            switch model.panelTab {
+                            case .look: LookPanel(model: model, tokens: tokens)
+                            case .fineTune: fineTune
+                            case .details: DetailsPanel(model: model, tokens: tokens)
+                            }
+                        }
                     }
                 }
                 .task(id: model.reveal) {  // "Go to": the sections open first (`SectionView`), then the row is brought in
                     guard let id = model.reveal else { return }
                     try? await Task.sleep(for: .milliseconds(150))
-                    withAnimation { scroller.scrollTo(id, anchor: .center) }
+                    policy.withMotion(.move) { scroller.scrollTo(id, anchor: .center) }
                     model.reveal = nil
                 }
             }
             .clipped()
         }
-        .font(.system(size: Self.fontSize))
+        .font(.scale(.label))
+    }
+
+    /// Why the controls stay off, with the way out when there is one.
+    private func offLine(_ reason: String) -> some View {
+        VStack(alignment: .leading, spacing: Scale.Space.s) {
+            NoticeLine(.warning, reason, tokens).fixedSize(horizontal: false, vertical: true)
+            if model.stored == .unreadable, model.canReset {
+                Button("Reset this photo") { model.resetAll() }.kitButton(.secondary, tokens)
+            }
+        }
+        .padding(.horizontal, Self.rowPadding)
+        .padding(.vertical, Scale.Space.s)
     }
 
     // MARK: Fine-tune tab: the info lines, histogram, the sections, history
 
     private var fineTune: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if let meta = model.fineMeta, let preset = meta.preset, !meta.presetMissing {
-                presetInfo(meta, preset)
-            }
+            PresetInfo(model: model, tokens: tokens)
             HistogramBox(model: model, tokens: tokens)
                 .frame(height: 72)
-                .padding(8)
+                .padding(.horizontal, Self.rowPadding)
+                .padding(.vertical, Scale.Space.s)
             InfoLines(model: model, tokens: tokens)
-            if let panel = model.panel, model.current != nil {
-                VStack(alignment: .leading, spacing: 0) {
-                    adjustments(panel)
-                    if let notice = model.panelNotice { noticeRow(notice) }
-                    let suggested = model.suggestedControls
-                    if !suggested.isEmpty {
-                        SuggestedSectionView(model: model, controls: suggested, tokens: tokens)
+            sections
+                .loading(model.panel == nil, label: "Reading the controls…") {
+                    VStack(spacing: Scale.Space.xs) {
+                        ForEach(0..<12, id: \.self) { _ in SkeletonRow(tokens: tokens) }
                     }
-                    ForEach(panel.sections.filter { SectionView.hasVisibleControls($0) }) { section in
-                        SectionView(model: model, section: section, tokens: tokens)
-                    }
+                    .padding(.horizontal, Self.rowPadding)
                 }
-                .disabled(model.disabled != nil)
-            }
+                // A photo that opens fast does not grey the panel. Until it is open the rows take no click here, and
+                // `PanelControlRow` and `SliderRow` refuse the keys.
+                .allowsHitTesting(!model.opening)
+                .disabled(model.controlsOff)
             HistoryList(model: model, tokens: tokens)
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, Scale.Space.s)
+        .motion(model.panelNotice == nil ? .exit : .standard, value: model.panelNotice)
+        .motion(.standard, value: model.suggestedControls.isEmpty)
     }
 
-    /// The preset the values sit over, and its read-only parts (S10 §2.2a info lines).
-    private func presetInfo(_ meta: FineTune, _ preset: String) -> some View {
-        let name = model.shelves?.shown.first { $0.id == preset }?.name ?? String(preset.split(separator: "@").first ?? "")
-        return VStack(alignment: .leading, spacing: 2) {
-            Text(verbatim: "Preset: \(name) at \(Int((meta.strength * 100).rounded()))%")
-            if let lut = meta.lut { Text(verbatim: "Colour table, \(Int((lut * 100).rounded()))%") }
-            Text(verbatim: "Exposure target, \(String(format: "%+.1f", meta.targetEv)) EV")
-            Text(verbatim: "Auto white balance, \(meta.autoWb.rawValue)")
+    private var sections: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let panel = model.panel {
+                adjustments(panel)
+                if let notice = model.panelNotice { noticeRow(notice).transition(policy.fade) }
+                let suggested = model.suggestedControls
+                if !suggested.isEmpty {
+                    SuggestedSectionView(model: model, controls: suggested, tokens: tokens).transition(policy.fade)
+                }
+                ForEach(panel.sections.filter { SectionView.hasVisibleControls($0) }) { section in
+                    SectionView(model: model, section: section, tokens: tokens)
+                }
+            }
         }
-        .font(.caption)
-        .foregroundStyle(tokens(.muted))
-        .padding(.horizontal, Self.rowPadding)
-        .padding(.vertical, 4)
     }
 
     // MARK: The adaptive panel's header (Tauri `Panel.tsx`): "Adjustments" and the panel menu
 
     private func adjustments(_ panel: Panel) -> some View {
         HStack {
-            Text("Adjustments").font(.headline)
+            Text("Adjustments").font(.scale(.body)).fontWeight(.semibold).accessibilityAddTraits(.isHeader)
             Spacer()
             Menu {
                 Toggle(
@@ -863,33 +931,70 @@ struct PanelView: View {
                     }
                 }
             } label: {
-                Image(systemName: "slider.horizontal.3")
+                Image(systemName: "ellipsis.circle")
+                    .frame(width: UIPolicy.minimumTarget, height: UIPolicy.minimumTarget)
+                    .contentShape(.rect)
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
+            .hoverRow(tokens)
+            .pointerStyle(.link)
             .help("Panel menu")
             .accessibilityLabel("Panel menu")
         }
         .padding(.horizontal, Self.rowPadding)
-        .padding(.vertical, 4)
+        .padding(.vertical, Scale.Space.xs)
     }
 
     /// The promotion or bulk-change notice, with Undo and Close (S10-A26, A28).
     private func noticeRow(_ notice: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(verbatim: notice).fixedSize(horizontal: false, vertical: true)
-            HStack {
-                Button("Undo") { model.panelChange(.undo) }
-                Button("Close") { model.panelNotice = nil }
-            }
-            .controlSize(.small)
+        HStack(alignment: .firstTextBaseline, spacing: Scale.Space.xs) {
+            NoticeLine(.info, notice, tokens).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Button("Undo") { model.panelChange(.undo) }.kitButton(.link, tokens)
+            Button("Close", systemImage: "xmark") { model.panelNotice = nil }.kitButton(.icon(), tokens).help("Close")
         }
-        .padding(8)
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(tokens(.line), lineWidth: 1))
+        .padding(.leading, Scale.Space.s)
+        .padding(.vertical, Scale.Space.xs)
+        .overlay { RoundedRectangle(cornerRadius: Scale.Radius.medium).strokeBorder(tokens(.line)).allowsHitTesting(false) }
         .padding(.horizontal, Self.rowPadding)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.updatesFrequently)
+    }
+}
+
+/// The preset the values sit over, and its read-only parts (S10 §2.2a info lines). Its own view: it reads the document.
+private struct PresetInfo: View {
+    let model: EditModel
+    let tokens: Tokens
+
+    var body: some View {
+        if DocPath.get(model.doc, "preset")?.string != nil {
+            Text(verbatim: text)
+                .font(.scale(.caption))
+                .foregroundStyle(tokens(.muted))
+                .lineLimit(4, reservesSpace: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .loading(model.fineMeta == nil && (model.opening || model.fineBusy), label: "Reading the preset…") {
+                    SkeletonText(tokens: tokens, lines: 3)
+                }
+                .padding(.horizontal, PanelView.rowPadding)
+                .padding(.vertical, Scale.Space.xs)
+        }
+    }
+
+    private var text: String {
+        guard let meta = model.fineMeta, let preset = meta.preset else { return "" }
+        if meta.presetMissing { return "This photo's preset is not installed." }
+        let name = model.shelves?.shown.first { $0.id == preset }?.name ?? String(preset.split(separator: "@").first ?? "")
+        var lines = [
+            "Preset: \(name) at \(Int((meta.strength * 100).rounded()))%",
+            "Exposure target, \(String(format: "%+.1f", meta.targetEv)) EV",
+            "Auto white balance, \(meta.autoWb.rawValue)",
+        ]
+        if let lut = meta.lut { lines.append("Colour table, \(Int((lut * 100).rounded()))%") }
+        return lines.joined(separator: "\n")
     }
 }
 
@@ -898,53 +1003,74 @@ struct HistoryList: View {
     @Bindable var model: EditModel
     let tokens: Tokens
     @State private var open = false
+    @Environment(\.uiPolicy) private var policy
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Disclosure(title: "History", open: $open, tokens: tokens).font(.headline)
+        VStack(alignment: .leading, spacing: 0) {
+            Disclosure(title: "History", open: $open, tokens: tokens)
             if open {
-                if let error = model.historyError {
-                    Text(verbatim: error).foregroundStyle(tokens(.muted))
-                }
-                ForEach(model.history, id: \.entry.seq) { row in
-                    Button {
-                        model.restore(row.entry.seq)
-                    } label: {
-                        HStack {
-                            Image(systemName: row.entry.isCursor ? "circle.fill" : "circle").font(.system(size: 6))
-                            Text(verbatim: row.label)
-                            Spacer()
-                        }
-                        .contentShape(.rect)
+                rows
+                    .loading(model.opening && model.history.isEmpty, label: "Reading the history…") {
+                        SkeletonRow(tokens: tokens)
                     }
-                    .ringButton(tokens)
-                    .frame(minHeight: 24)
-                    .accessibilityLabel(Text(verbatim: row.label + (row.entry.isCursor ? ", current" : "")))
-                }
+                    .transition(policy.fade)
             }
         }
-        .padding(.horizontal, PanelView.rowPadding)
+        .panelFold(tokens)
+    }
+
+    private var rows: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let error = model.historyError {
+                HStack {
+                    NoticeLine(.error, error, tokens)
+                    Button("Try again") { Task { await model.rereadPhoto() } }.kitButton(.link, tokens)
+                }
+            } else if model.history.isEmpty {
+                Text("No edits yet").foregroundStyle(tokens(.muted)).frame(minHeight: UIPolicy.minimumTarget)
+            }
+            ForEach(model.history, id: \.entry.seq) { row in
+                Button {
+                    model.restore(row.entry.seq)
+                } label: {
+                    HStack(spacing: Scale.Space.s) {
+                        Image(systemName: row.entry.isCursor ? "circle.fill" : "circle")
+                            .font(.scale(.caption)).imageScale(.small).foregroundStyle(tokens(.muted))
+                        Text(verbatim: row.label).lineLimit(1)
+                    }
+                }
+                .kitButton(.row(), tokens)
+                .help("Go back to this step")
+                .accessibilityLabel(Text(verbatim: row.label + (row.entry.isCursor ? ", current" : "")))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
-/// A heading that opens and closes what follows it.
+/// A heading that opens and closes what follows it. A click eases the change, a key makes it at once.
 struct Disclosure: View {
     let title: String
     @Binding var open: Bool
     let tokens: Tokens
+    /// The quiet look of "More" inside a section.
+    var quiet = false
+    @Environment(\.uiPolicy) private var policy
 
     var body: some View {
         Button {
-            open.toggle()
+            policy.easeIfClicked(open ? .exit : .standard) { open.toggle() }
         } label: {
-            HStack(spacing: 4) {
-                Image(systemName: open ? "chevron.down" : "chevron.right")
-                    .font(.system(size: 9, weight: .semibold))
-                    .frame(width: 12)
-                Text(verbatim: title)
+            HStack(spacing: Scale.Space.xs) {
+                Image(systemName: "chevron.right")
+                    .font(.scale(.caption)).fontWeight(.semibold)
+                    .rotationEffect(.degrees(open ? 90 : 0))
+                    .frame(width: Scale.Space.m)
+                Text(verbatim: title).font(.scale(quiet ? .label : .body)).fontWeight(quiet ? .regular : .semibold)
                 Spacer()
             }
-            .frame(minHeight: 24)
+            .foregroundStyle(tokens(quiet ? .muted : .text))
+            .frame(minHeight: UIPolicy.minimumTarget)
             .contentShape(.rect)
         }
         .ringButton(tokens)
@@ -959,19 +1085,22 @@ struct SuggestedSectionView: View {
     let controls: [PanelControl]
     let tokens: Tokens
     @State private var expanded = true
+    @Environment(\.uiPolicy) private var policy
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Disclosure(title: "Suggested", open: $expanded, tokens: tokens).font(.headline)
+            Disclosure(title: "Suggested", open: $expanded, tokens: tokens)
             if expanded {
-                ForEach(controls) { control in
-                    PanelControlRow(
-                        model: model, control: control, tokens: tokens, scrollId: "suggested.\(control.id)")
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(controls) { control in
+                        PanelControlRow(
+                            model: model, control: control, tokens: tokens, scrollId: "suggested.\(control.id)")
+                    }
                 }
+                .transition(policy.fade)
             }
         }
-        .padding(.horizontal, PanelView.rowPadding)
-        .padding(.vertical, 4)
+        .panelFold(tokens)
     }
 }
 
@@ -981,16 +1110,23 @@ struct PanelControlRow: View {
     let control: PanelControl
     let tokens: Tokens
     var scrollId: String? = nil
+    @Environment(\.uiPolicy) private var policy
+
+    /// Nothing is written while a photo opens: the document is still the last one's.
+    private func write(_ change: () -> Void) { if model.disabled == nil { change() } }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 4) {
+        HStack(alignment: .top, spacing: Scale.Space.xs) {
             rowBody.frame(maxWidth: .infinity, alignment: .leading)
             // Learning mode: "?" on top-level rows with fields (not Auto); HSL and split children have none.
-            if model.learningMode, !control.fields.isEmpty { ExplainButton(model: model, control: control, tokens: tokens) }
+            if model.learningMode, !control.fields.isEmpty {
+                ExplainButton(model: model, control: control, tokens: tokens).transition(policy.fade)
+            }
         }
+        .motion(model.learningMode ? .standard : .exit, value: model.learningMode)
         .id(scrollId ?? control.id)
         .contextMenu {
-            if !control.fields.isEmpty { Button("Reset") { model.reset(control) } }
+            if !control.fields.isEmpty { Button("Reset") { write { model.reset(control) } } }
             if model.isFront(control.id) {
                 Button("Unpin") { model.panelChange(.unpin, control.id) }
             } else {
@@ -1008,19 +1144,23 @@ struct PanelControlRow: View {
             let on = model.switchShown(control)
                 ?? DocPath.get(model.doc, control.id).flatMap { if case .bool(let b) = $0 { b } else { nil } } ?? d
             let locked = model.switchLocked(control)
-            VStack(alignment: .leading, spacing: 0) {
-                Ringed(tokens: tokens) {
-                    Toggle(isOn: Binding(get: { on }, set: { model.setToggle(control, $0) })) {
-                        Text(verbatim: control.label)
+            Ringed(tokens: tokens) {
+                Toggle(isOn: Binding(get: { on }, set: { next in write { model.setToggle(control, next) } })) {
+                    HStack(spacing: Scale.Space.xs) {
+                        Text(verbatim: control.label).foregroundStyle(tokens(.muted))
+                        if locked { PresetLock(tokens: tokens) }
                     }
-                    .disabled(locked)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                if locked { Text("From the preset").font(.caption).foregroundStyle(tokens(.muted)) }
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .disabled(locked)
             }
+            .frame(minHeight: UIPolicy.minimumTarget)
         case .choice(let d, let options):
             let chosen = DocPath.get(model.doc, control.id)?.string ?? d
             Ringed(tokens: tokens) {
-                Picker(selection: Binding(get: { chosen }, set: { model.setChoice(control, $0) })) {
+                Picker(selection: Binding(get: { chosen }, set: { next in write { model.setChoice(control, next) } })) {
                     ForEach(options, id: \.value) { Text(verbatim: $0.label).tag($0.value) }
                 } label: {
                     Text(verbatim: control.label)
@@ -1028,12 +1168,23 @@ struct PanelControlRow: View {
             }
         case .hsl(let tabs): HslRow(model: model, control: control, tabs: tabs, tokens: tokens)
         case .splitTone(let controls): SplitToneRow(model: model, control: control, controls: controls, tokens: tokens)
-        case .rotate: RotateRow(model: model, control: control)
-        case .auto: AutoRow(model: model, control: control)
-        case .wbPicker: WbPickerRow(model: model, control: control)
+        case .rotate: RotateRow(model: model, control: control, tokens: tokens)
+        case .auto: AutoRow(model: model, control: control, tokens: tokens)
+        case .wbPicker: WbPickerRow(model: model, control: control, tokens: tokens)
         case .curve: CurveRow(model: model, control: control, tokens: tokens)
-        case .crop: CropRow(model: model, control: control)
+        case .crop: CropRow(model: model, control: control, tokens: tokens)
         }
+    }
+}
+
+/// Marks a control whose value the preset holds; in the row, so the row keeps its height.
+private struct PresetLock: View {
+    let tokens: Tokens
+
+    var body: some View {
+        Image(systemName: "lock.fill").font(.scale(.caption)).foregroundStyle(tokens(.muted))
+            .help("From the preset")
+            .accessibilityLabel("From the preset")
     }
 }
 
@@ -1044,6 +1195,7 @@ struct SectionView: View {
     let section: PanelSection
     let tokens: Tokens
     @State private var expanded: Bool
+    @Environment(\.uiPolicy) private var policy
 
     /// Light and Colour start open (Tauri `Panel.tsx` OPEN).
     init(model: EditModel, section: PanelSection, tokens: Tokens) {
@@ -1055,36 +1207,42 @@ struct SectionView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Disclosure(title: section.label, open: $expanded, tokens: tokens).font(.headline)
+            HStack(spacing: Scale.Space.s) {
+                Disclosure(title: section.label, open: $expanded, tokens: tokens)
                 if expanded {
-                    if section.id == "detail" {
-                        Button("Auto") { model.autoNoise() }
-                            .buttonStyle(.borderless).font(.caption).foregroundStyle(tokens(.muted))
-                            .disabled(model.disabled != nil)
-                            .help("Auto noise reduction")
-                            .accessibilityLabel("Auto noise reduction")
+                    Group {
+                        if section.id == "detail" {
+                            Button("Auto") { model.autoNoise() }
+                                .kitButton(.link, tokens, busy: model.autoEditing == .noise)
+                                .help("Auto noise reduction")
+                                .accessibilityLabel("Auto noise reduction")
+                        }
+                        Button("Reset") { model.resetSection(section.id) }
+                            .kitButton(.link, tokens)
+                            .help(Text(verbatim: "Reset \(section.label)"))
+                            .accessibilityLabel(Text(verbatim: "Reset \(section.label)"))
                     }
-                    Button("Reset") { model.resetSection(section.id) }
-                        .buttonStyle(.borderless).font(.caption).foregroundStyle(tokens(.muted))
-                        .disabled(model.disabled != nil)
-                        .help(Text(verbatim: "Reset \(section.label)"))
-                        .accessibilityLabel(Text(verbatim: "Reset \(section.label)"))
+                    .font(.scale(.caption))
+                    .transition(policy.fade)
                 }
             }
             if expanded {
-                rows(controls(\.front))
-                if section.id == "light" { subjectLightRow }
-                // The core leaves "More" empty unless it hides two or more controls behind a front one (S10-A20).
-                let more = controls(\.more)
-                if !more.isEmpty {
-                    Disclosure(title: "More", open: moreBinding, tokens: tokens).foregroundStyle(tokens(.muted))
-                    if model.moreOpen.contains(section.id) { rows(more) }
+                VStack(alignment: .leading, spacing: 0) {
+                    rows(controls(\.front))
+                    if section.id == "light" { subjectLightRow }
+                    // The core leaves "More" empty unless it hides two or more controls behind a front one (S10-A20).
+                    let more = controls(\.more)
+                    if !more.isEmpty {
+                        Disclosure(title: "More", open: moreBinding, tokens: tokens, quiet: true)
+                        if model.moreOpen.contains(section.id) {
+                            VStack(alignment: .leading, spacing: 0) { rows(more) }.transition(policy.fade)
+                        }
+                    }
                 }
+                .transition(policy.fade)
             }
         }
-        .padding(.horizontal, PanelView.rowPadding)
-        .padding(.vertical, 4)
+        .panelFold(tokens)
         .task(id: model.reveal) {  // "Go to" a control of this section: open it and its "More"
             guard let id = model.reveal, section.controls.contains(where: { $0.id == id }) else { return }
             expanded = true
@@ -1092,19 +1250,19 @@ struct SectionView: View {
         }
     }
 
-    /// Subject light slider when the subject model is installed, else a one-line hint to fetch it.
+    /// Subject light slider when the subject model is installed, else a line that says why it is not there.
     @ViewBuilder private var subjectLightRow: some View {
         if model.subjectModelAvailable {
             let control = EditModel.subjectLightControl
             SliderRow(model: model, control: control, tokens: tokens, value: model.value(control))
                 .equatable()
-                .contextMenu { Button("Reset") { model.reset(control) } }
+                .contextMenu { Button("Reset") { if model.disabled == nil { model.reset(control) } } }
         } else {
-            Text("Subject light: run rawflow models fetch subject to install the subject model.")
-                .font(.caption)
+            Text("Subject light is not available: its subject model is not installed.")
+                .font(.scale(.caption))
                 .foregroundStyle(tokens(.muted))
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.vertical, 2)
+                .padding(.vertical, Scale.Space.xs)
         }
     }
 
@@ -1135,7 +1293,8 @@ struct SectionView: View {
     @ViewBuilder private func rows(_ list: [PanelControl]) -> some View {
         ForEach(Array(list.enumerated()), id: \.element.id) { i, control in
             if let group = control.group, i == 0 || list[i - 1].group != group {
-                Text(verbatim: group).font(.subheadline).foregroundStyle(tokens(.text)).padding(.top, 4)
+                Text(verbatim: group).font(.scale(.label)).fontWeight(.semibold).foregroundStyle(tokens(.text))
+                    .padding(.top, Scale.Space.xs)
                     .accessibilityAddTraits(.isHeader)
             }
             row(control)
@@ -1176,6 +1335,8 @@ struct SliderRow: View, Equatable {
     /// The knob's own position while it is dragged, so it glides while the document keeps the stepped value.
     @State private var live: Double?
     @State private var gesturing = false
+    /// Counts double-click resets: the knob glides back for those, and for nothing else.
+    @State private var resets = 0
     @FocusState private var fieldFocused: Bool
 
     nonisolated static func == (a: SliderRow, b: SliderRow) -> Bool {
@@ -1184,12 +1345,22 @@ struct SliderRow: View, Equatable {
             && a.tokens.variant == b.tokens.variant && (a.tokens.palette == nil) == (b.tokens.palette == nil)
     }
 
+    /// Nothing is written while a photo opens: the document is still the last one's.
+    private func write(_ change: () -> Void) { if model.disabled == nil { change() } }
+
+    private func glideBack() {
+        write {
+            resets += 1
+            model.reset(control)
+        }
+    }
+
     var body: some View {
         if case .slider(let d, let hi, let lo, let step) = control.kind {
             let text = fine?.text ?? (percent ? "\(Int((value * 100).rounded())) %" : EditModel.format(value, step: step))
             let differs = fine.map { $0.own.map { abs($0) > 1e-9 } ?? false } ?? (abs(value - (d ?? 0)) >= step / 2)
-            HStack(spacing: 6) {
-                HStack(spacing: 8) {
+            HStack(spacing: Scale.Space.xs) {
+                HStack(spacing: Scale.Space.s) {
                     // A long name ("Noise reduction, detail") wraps to a second line instead of being cut off.
                     Text(verbatim: control.short ?? control.label)
                         .lineLimit(2)
@@ -1198,29 +1369,28 @@ struct SliderRow: View, Equatable {
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(width: PanelView.labelWidth, alignment: .leading)
                         .contentShape(.rect)
-                        .onTapGesture(count: 2) { model.reset(control) }
-                        .help(Text(verbatim: control.label))
+                        .onTapGesture(count: 2) { glideBack() }
+                        .help(Text(verbatim: control.label + (control.fields.isEmpty ? "" : " · double-click to reset")))
                     Ringed(tokens: tokens, entry: entry) {
-                        // No `step:`: the model snaps the value, the knob follows the pointer.
-                        Slider(
-                            value: Binding(
-                                get: { live ?? value },
-                                set: {
-                                    if gesturing { live = $0 }
-                                    model.change(control, to: $0)
-                                }), in: lo...hi
-                        ) {
-                            Text(verbatim: control.label)
-                        } onEditingChanged: { editing in
-                            gesturing = editing
-                            if !editing { live = nil }
-                            model.gesture(editing)
-                        }
-                        .labelsHidden()
+                        Knob(
+                            shown: live ?? value, range: lo...hi, label: control.label,
+                            set: { next in
+                                write {
+                                    if gesturing { live = next }
+                                    model.change(control, to: next)
+                                }
+                            },
+                            editing: { editing in
+                                gesturing = editing
+                                if !editing { live = nil }
+                                model.gesture(editing)
+                            }
+                        )
+                        .motion(.move, value: resets)
                         .accessibilityValue(Text(verbatim: fine?.a11y ?? text))
                         // Without `step:` VoiceOver's own increment is not the panel step: adjust by one step.
                         .accessibilityAdjustableAction { dir in
-                            model.nudge(control, steps: dir == .increment ? 1 : -1)
+                            write { model.nudge(control, steps: dir == .increment ? 1 : -1) }
                         }
                         // A slider removed mid-drag (photo switch, fold closed) never sends the end of its gesture.
                         .onDisappear {
@@ -1232,10 +1402,12 @@ struct SliderRow: View, Equatable {
                         }
                         .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .delete]) { press in
                             let by = press.modifiers.contains(.shift) ? 10 : 1
-                            switch press.key {
-                            case .leftArrow, .downArrow: model.nudge(control, steps: -by)
-                            case .rightArrow, .upArrow: model.nudge(control, steps: by)
-                            default: model.reset(control)
+                            write {
+                                switch press.key {
+                                case .leftArrow, .downArrow: model.nudge(control, steps: -by)
+                                case .rightArrow, .upArrow: model.nudge(control, steps: by)
+                                default: model.reset(control)
+                                }
                             }
                             return .handled
                         }
@@ -1259,7 +1431,7 @@ struct SliderRow: View, Equatable {
                         .onSubmit {
                             // A percent field is typed in percent ("100"), the control's unit is 0–1.5.
                             let number = Double(typed.replacingOccurrences(of: "%", with: "").trimmingCharacters(in: .whitespaces))
-                            model.type(control, percent ? number.map { String($0 / 100) } ?? typed : typed)
+                            write { model.type(control, percent ? number.map { String($0 / 100) } ?? typed : typed) }
                             typing = false
                         }
                         .onExitCommand { typing = false }
@@ -1267,42 +1439,61 @@ struct SliderRow: View, Equatable {
                         .onChange(of: fieldFocused) { _, focused in
                             if !focused { typing = false }
                         }
-                        .frame(width: PanelView.valueWidth)
+                        .frame(width: PanelView.valueWidth, height: UIPolicy.minimumTarget)
+                        .background(tokens(.bg), in: .rect(cornerRadius: Scale.Radius.small))
                 } else {
                     Button {
                         typed = fine?.text ?? (percent ? "\(Int((value * 100).rounded()))" : EditModel.format(value, step: step))
                         typing = true
                     } label: {
-                        Text(verbatim: text).monospacedDigit().frame(width: PanelView.valueWidth, alignment: .trailing)
+                        Text(verbatim: text).monospacedDigit()
+                            .frame(width: PanelView.valueWidth, height: UIPolicy.minimumTarget, alignment: .trailing)
                     }
                     .ringButton(tokens)
                     .accessibilityLabel(Text(verbatim: "Type a value for \(control.label)"))
                 }
+                // Always there, so the row keeps its width and height.
                 Group {
-                    if fine != nil && differs {
-                        Button { model.reset(control) } label: {
-                            Image(systemName: "arrow.counterclockwise")
-                                .font(.system(size: 10))
-                                .foregroundStyle(tokens(.muted))
-                                .frame(width: 16, height: 16)
-                                .contentShape(.rect)
-                        }
-                        .ringButton(tokens, cornerRadius: 4)
-                        .accessibilityLabel(Text(verbatim: "Reset \(control.label)"))
-                        .help("Reset")
+                    if fine?.locked == true {
+                        PresetLock(tokens: tokens)
+                    } else if differs && !control.fields.isEmpty {
+                        Button("Reset", systemImage: "arrow.counterclockwise") { write { model.reset(control) } }
+                            .font(.scale(.caption))
+                            .kitButton(.icon(), tokens)
+                            .accessibilityLabel(Text(verbatim: "Reset \(control.label)"))
+                            .help("Reset")
                     }
                 }
-                .frame(width: 16, height: 16)
+                .frame(width: UIPolicy.minimumTarget, height: UIPolicy.minimumTarget)
             }
-            .padding(.vertical, 2)
             .disabled(fine?.locked == true)
-            .safeAreaInset(edge: .bottom, alignment: .leading, spacing: 0) {
-                if fine?.locked == true {
-                    Text("From the preset").font(.caption).foregroundStyle(tokens(.muted))
-                }
-            }
             .onChange(of: typing) { _, now in model.fieldEditing = now }
         }
+    }
+}
+
+/// The native slider at `shown`. `Animatable`, because AppKit's slider jumps to a new value: inside an animation SwiftUI
+/// hands it every step on the way. Without one (tracking, keys, another photo) it is simply at its value.
+private struct Knob: View, Animatable {
+    var shown: Double
+    let range: ClosedRange<Double>
+    let label: String
+    let set: (Double) -> Void
+    let editing: (Bool) -> Void
+
+    nonisolated var animatableData: Double {
+        get { shown }
+        set { shown = newValue }
+    }
+
+    var body: some View {
+        // No `step:`: the model snaps the value, the knob follows the pointer.
+        Slider(value: Binding(get: { shown }, set: { set($0) }), in: range) {
+            Text(verbatim: label)
+        } onEditingChanged: {
+            editing($0)
+        }
+        .labelsHidden()
     }
 }
 
@@ -1337,6 +1528,7 @@ struct BatchLine: View {
     let app: AppModel
     let tokens: Tokens
     @State private var details = false
+    @Environment(\.uiPolicy) private var policy
 
     private func label(_ p: JobProgress) -> String? {
         switch p.kind {
@@ -1349,27 +1541,42 @@ struct BatchLine: View {
 
     var body: some View {
         let running = app.jobs.values.sorted { $0.job < $1.job }.first { label($0) != nil }
-        if running != nil || app.editBatch != nil {
-            Group {
-                if let running, let text = label(running) {
-                    JobChip(label: text, progress: running, tokens: tokens) { app.cancel(running.job) }
-                } else if let note = app.editBatch {
-                    HStack(spacing: 8) {
-                        Text(verbatim: note.text)
-                        if let r = note.report, !r.skipped.isEmpty { Button("Show details") { details = true } }
-                        if let r = note.report, !r.changed.isEmpty, !note.undone { Button("Undo") { app.undoBatch(inEdit: true) } }
+        VStack(spacing: 0) {
+            if running != nil || app.editBatch != nil {
+                Group {
+                    if let running, let text = label(running) {
+                        JobChip(label: text, progress: running, tokens: tokens) { app.cancel(running.job) }
+                    } else if let note = app.editBatch {
+                        HStack(spacing: Scale.Space.s) {
+                            NoticeLine(kind(note), note.text, tokens)
+                            if let r = note.report, !r.skipped.isEmpty {
+                                Button("Show details") { details = true }.kitButton(.link, tokens)
+                            }
+                            if let r = note.report, !r.changed.isEmpty, !note.undone {
+                                Button("Undo") { app.undoBatch(inEdit: true) }.kitButton(.link, tokens)
+                            }
+                        }
+                        .font(.scale(.label))
+                        .accessibilityElement(children: .contain)
                     }
-                    .font(.system(size: 12))
-                    .controlSize(.small)
-                    .accessibilityElement(children: .contain)
                 }
+                .padding(.horizontal, Scale.Space.m)
+                .padding(.vertical, Scale.Space.xs)
+                .background(tokens(.surface), in: .capsule)
+                .overlay { Capsule().strokeBorder(tokens(.line)).allowsHitTesting(false) }
+                .sheet(isPresented: $details) { SkippedSheet(report: app.editBatch?.report) }
+                .transition(policy.slide(from: .bottom))
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .background(tokens(.surface), in: .capsule)
-            .overlay(Capsule().stroke(tokens(.line), lineWidth: 1))
-            .sheet(isPresented: $details) { SkippedSheet(report: app.editBatch?.report) }
         }
+        .motion(.standard, value: running != nil)
+        .motion(.standard, value: app.editBatch?.text)
+    }
+
+    /// What the line says, as a symbol: skipped photos are a warning; a finished batch that changed some is a success.
+    private func kind(_ note: BatchNote) -> NoticeKind {
+        guard let report = note.report else { return .info }
+        if !report.skipped.isEmpty { return .warning }
+        return report.changed.isEmpty ? .info : .success
     }
 }
 
@@ -1379,16 +1586,16 @@ struct InfoLines: View {
     let tokens: Tokens
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: Scale.Space.xs) {
+            HStack(spacing: Scale.Space.m) {
+                Text("Clipping").accessibilityHidden(true)
+                Spacer(minLength: 0)
                 Toggle("Highlights", isOn: $model.clipHighlights)
                     .accessibilityLabel("Highlight clipping")
                     .help("Highlight clipping (J)")
                 Toggle("Shadows", isOn: $model.clipShadows)
                     .accessibilityLabel("Shadow clipping")
                     .help("Shadow clipping (J)")
-                Spacer()
-                Text("clipping").accessibilityHidden(true)
             }
             .toggleStyle(.switch)
             .controlSize(.mini)
@@ -1398,10 +1605,10 @@ struct InfoLines: View {
                 .help(Self.exif(model.meta))
                 .accessibilityLabel("Camera settings")
         }
-        .font(.caption)
+        .font(.scale(.caption))
         .foregroundStyle(tokens(.muted))
         .padding(.horizontal, PanelView.rowPadding)
-        .padding(.bottom, 4)
+        .padding(.bottom, Scale.Space.s)
     }
 
     /// "ILCE-6100 · 35 mm · f/1.8 · 1/250 s · ISO 100": only what the file has (Tauri `exifLine`). Display only.
@@ -1438,7 +1645,7 @@ struct HistogramView: View {
                 ctx.fill(path, with: .color(tokens(token).opacity(0.35)))
             }
         }
-        .background(tokens(.bg), in: .rect(cornerRadius: 4))
+        .background(tokens(.bg), in: .rect(cornerRadius: Scale.Radius.small))
         .accessibilityLabel("Histogram")
     }
 }
@@ -1448,31 +1655,32 @@ struct FilmstripView: View {
     let tokens: Tokens
     let focus: FocusState<FocusStop?>.Binding
     let tab: (KeyPress, FocusStop) -> KeyPress.Result
+    @Environment(\.uiPolicy) private var policy
 
     var body: some View {
-        ScrollView(.horizontal) {
-            LazyHStack(spacing: 4) {
-                if let error = model.itemsError {
-                    Text(verbatim: error).foregroundStyle(tokens(.muted))
+        HStack(spacing: 0) {
+            // Beside the photos, not among them, so no tile moves.
+            if let error = model.itemsError {
+                HStack(spacing: Scale.Space.s) {
+                    NoticeLine(.error, error, tokens).lineLimit(3)
+                    Button("Try again") { Task { await model.app.loadItems() } }.kitButton(.secondary, tokens)
                 }
-                ForEach(model.items) { item in
-                    Button {
-                        pick(item)
-                    } label: {
-                        tile(item)
-                    }
-                    // No ring per tile: the strip takes focus as a whole (arrow keys move the photo), and a focused
-                    // parent marks every tile focused. The current photo's stroke shows where you are.
-                    .buttonStyle(.plain)
-                    .focusEffectDisabled()
-                    .accessibilityLabel(Text(verbatim: item.name + (item.offline ? ", offline" : "")))
-                    .accessibilityAddTraits(model.app.selection.contains(item.key) ? .isSelected : [])
-                    // Asks again when an edit drops the thumbnail, so the tile shows the edited look.
-                    .task(id: model.thumbs[item.key] == nil) { await model.thumbnail(item) }
-                }
+                .padding(.horizontal, Scale.Space.m)
+                .frame(maxWidth: model.items.isEmpty ? .infinity : 360)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+            ScrollViewReader { scroller in
+                ScrollView(.horizontal) {
+                    LazyHStack(spacing: Scale.Space.xs) {
+                        ForEach(model.items) { item in
+                            FilmTile(model: model, item: item, tokens: tokens) { pick(item) }
+                        }
+                    }
+                    .padding(.horizontal, Scale.Space.s)
+                    .padding(.vertical, Scale.Space.s)
+                }
+                // The open photo stays in sight, at once: the arrow keys change it.
+                .onChange(of: model.current?.id, initial: true) { _, id in if let id { scroller.scrollTo(id) } }
+            }
         }
         .focusable()
         .focused(focus, equals: .filmstrip)
@@ -1489,37 +1697,68 @@ struct FilmstripView: View {
         // ⌘ and ⇧ leave the focus on the open photo, so leaving Edit and coming back keeps it open.
         if let open = model.current, mods.contains(.command) || mods.contains(.shift) {
             if app.selection.cursor != open.itemId { app.selection.focus(open.itemId) }
-            if mods.contains(.command) {
-                if item.key != open.key { app.selection.toggle(item.itemId, in: app.items) }
-            } else {
-                app.selection.selectRange(to: item.itemId, in: app.items)
+            policy.easeIfClicked(.standard) {
+                if mods.contains(.command) {
+                    if item.key != open.key { app.selection.toggle(item.itemId, in: app.items) }
+                } else {
+                    app.selection.selectRange(to: item.itemId, in: app.items)
+                }
             }
         } else {
             model.pick(item)
         }
     }
+}
 
-    private func tile(_ item: Item) -> some View {
-        ZStack(alignment: .bottomTrailing) {
-            Rectangle().fill(tokens(.bg))
-            if let image = model.thumbs[item.key] {
-                Image(nsImage: image).resizable().scaledToFill()
-            } else {
-                Image(systemName: "photo").foregroundStyle(tokens(.muted))
+/// One photo of the filmstrip. No focus ring: the strip takes the focus as a whole (arrow keys move the photo), and the
+/// current photo's stroke shows where you are.
+private struct FilmTile: View {
+    let model: EditModel
+    let item: Item
+    let tokens: Tokens
+    let pick: () -> Void
+    /// The last picture, kept while an edit's new one is drawn.
+    @State private var last: NSImage?
+    @State private var failed = false
+
+    var body: some View {
+        let image = model.thumbs[item.key]
+        let current = model.current?.key == item.key
+        let selected = model.app.selection.contains(item.key)
+        Button(action: pick) {
+            FadeImage(
+                image: image ?? last, failed: failed, contentMode: .fill, cornerRadius: Scale.Radius.medium, tokens: tokens
+            )
+            .frame(width: 96, height: 64)
+            .overlay(alignment: .topTrailing) {
+                if selected && !current {
+                    Image(systemName: "checkmark.circle.fill").font(.scale(.body))
+                        .foregroundStyle(tokens(.onAccent), tokens(.accent)).padding(Scale.Space.xs)
+                }
             }
-            if item.offline {
-                Label("Offline", systemImage: "externaldrive.badge.xmark")
-                    .font(.system(size: 9)).padding(2).background(tokens(.surface))
+            .overlay(alignment: .bottomTrailing) {
+                if item.offline {
+                    HintChip("Offline", symbol: "externaldrive.badge.xmark", tokens).padding(Scale.Space.xs / 2)
+                }
+            }
+            .overlay {
+                if current || selected {
+                    RoundedRectangle(cornerRadius: Scale.Radius.medium)
+                        .strokeBorder(tokens(.info), lineWidth: current ? 2 : 1)
+                }
             }
         }
-        .frame(width: 96, height: 64)
-        .clipShape(.rect(cornerRadius: 3))
-        .overlay {
-            if model.current?.key == item.key {
-                RoundedRectangle(cornerRadius: 3).stroke(tokens(.info), lineWidth: 2)
-            } else if model.app.selection.contains(item.key) {
-                RoundedRectangle(cornerRadius: 3).stroke(tokens(.info), lineWidth: 1)
-            }
+        .kitButton(.tile, tokens)
+        .help(Text(verbatim: item.name))
+        .accessibilityLabel(Text(verbatim: item.name + (item.offline ? ", offline" : "")))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .onChange(of: image, initial: true) { _, now in if let now { last = now } }
+        // Asks again when an edit drops the thumbnail, so the tile shows the edited look.
+        .task(id: image == nil) {
+            guard image == nil else { return }
+            failed = false
+            await model.thumbnail(item)
+            if !Task.isCancelled { failed = model.thumbs[item.key] == nil && last == nil }
         }
     }
 }
