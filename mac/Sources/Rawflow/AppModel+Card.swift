@@ -45,6 +45,16 @@ enum CardRun<T> {
     var running: Bool { if case .running = self { true } else { false } }
     var idle: Bool { if case .idle = self { true } else { false } }
     var error: String? { if case .failed(let t) = self { t } else { nil } }
+
+    /// Which of the four it is, for the view's transitions.
+    var phase: Int {
+        switch self {
+        case .idle: 0
+        case .running: 1
+        case .done: 2
+        case .failed: 3
+        }
+    }
 }
 
 /// A read-only plan on its way.
@@ -55,6 +65,8 @@ enum CardPlan<T> {
     case failed(String)
 
     var value: T? { if case .ready(let v) = self { v } else { nil } }
+    var none: Bool { if case .none = self { true } else { false } }
+    var checking: Bool { if case .checking = self { true } else { false } }
 }
 
 /// A planned trip as the person edits it (the core's `TripRow`): `include` is its checkbox.
@@ -133,6 +145,7 @@ struct FreeKey: Hashable {
 }
 
 private struct CardFailure: Error { let text: String }
+private let noResult = "The job ended without a result. Try again."
 
 @MainActor
 @Observable
@@ -167,6 +180,8 @@ final class CardModel {
     @ObservationIgnored private var runOwned = false
     @ObservationIgnored private var runLoaded = false
     @ObservationIgnored private var runLoading = false
+    /// True until the first look for a saved run has ended, well or not.
+    private(set) var restoring = true
     /// Saves and clears go through one chain, so the last call is the last write. A failed write leaves things as they are.
     @ObservationIgnored private var runWrite: Task<Void, Never>?
 
@@ -193,9 +208,13 @@ final class CardModel {
     /// Once, when Card is first shown: continue the card of the last launch, unless a card was already chosen.
     /// Only saved trips that are still in the library (same folder and name) come back.
     func loadRun() async {
-        guard !runLoaded, !runLoading, let client = app.client else { return }
+        guard !runLoaded, !runLoading else { return }
+        guard let client = app.client else { restoring = false; return }
         runLoading = true
-        defer { runLoading = false }
+        defer {
+            runLoading = false
+            restoring = false
+        }
         guard let saved = try? await client.localGet(LocalGetReq(key: "card_run")), !Task.isCancelled else { return }
         guard case .object(let o) = saved else { runLoaded = true; return }
         guard let library = try? await client.libraryTrips(), !Task.isCancelled else { return }
@@ -271,6 +290,10 @@ final class CardModel {
     var importRun = CardRun<TripsImportResult>.idle
     @ObservationIgnored private var reads = 0
     @ObservationIgnored private var rowReads = 0
+    /// The row whose merge is on its way.
+    private(set) var merging: EditableTrip.ID?
+    /// From the click on "Import N trips" to the end of its copy.
+    private(set) var importing = false
 
     func chooseCard() {
         if let path = pickFolder(prompt: "Choose", start: "/Volumes") { Task { await read(path) } }
@@ -345,17 +368,18 @@ final class CardModel {
     }
 
     /// Row `i` and the next become one (the core's `card_trips_merge`). An answer for rows that have been
-    /// edited since is dropped.
-    func mergeNext(_ i: Int) async {
-        guard let client = app.client else { return }
+    /// edited since is dropped. `apply` wraps the change, so the view can animate it.
+    func mergeNext(_ i: Int, apply: (() -> Void) -> Void) async {
+        guard merging == nil, rows.indices.contains(i), let client = app.client else { return }
+        merging = rows[i].id
+        defer { merging = nil }
         rowReads += 1
         let at = rowReads
         let sent = rows
         do {
             let merged = try await client.cardTripsMerge(CardTripsMergeReq(index: i, rows: sent.map(\.wire)))
             guard at == rowReads, sent == rows else { return }
-            rowsError = nil
-            show(merged)
+            apply { show(merged) }
         } catch {
             if at == rowReads { rowsError = Self.message(error) }
         }
@@ -380,7 +404,9 @@ final class CardModel {
 
     /// "Import N trips": the core checks the rows as they are now, then their selection is what is copied.
     func importSelected() async {
-        guard let client = app.client, let src else { return }
+        guard !importing, let client = app.client, let src else { return }
+        importing = true
+        defer { importing = false }
         do {
             let r = try await client.cardTripsRows(CardTripsRowsReq(rows: rows.map(\.wire)))
             rowsError = nil
@@ -399,10 +425,12 @@ final class CardModel {
     var cullRun = CardRun<CullReport>.idle
     var unticked: Set<String> = []
     var confirmed: (n: Int, bad: [String])?
-    var note: (text: String, alert: Bool)?
+    /// What P, X or U did last; `retry` is set when it could not be saved.
+    var note: (text: String, retry: (photo: Suggested, flag: Flag)?)?
     var busy = false
     var details: [String]?
     var thumbs: [String: NSImage] = [:]
+    var thumbsFailed: Set<String> = []
 
     var report: CullReport? { cullRun.value }
     var list: [Suggested] { (report?.suggested ?? []).map(Suggested.init) }
@@ -410,6 +438,7 @@ final class CardModel {
     var reviewing: Bool { !list.isEmpty && confirmed == nil }
 
     func suggest() async {
+        guard !cullRun.running else { return }
         unticked = []
         confirmed = nil
         note = nil
@@ -424,12 +453,17 @@ final class CardModel {
         if unticked.contains(hash) { unticked.remove(hash) } else { unticked.insert(hash) }
     }
 
-    /// The tile's thumbnail; a just-imported photo may not be in the library yet, then the tile stays text only.
+    /// The tile's thumbnail. A just-imported photo may not be in the library yet: then the tile shows a symbol, and
+    /// the thumbnail is asked for again when the tile next appears.
     func thumb(_ hash: String) async {
-        guard thumbs[hash] == nil, let client = app.client,
-            let path = try? await client.libraryThumbnail(ThumbnailReq(key: .hash(hash), kind: .base)),
+        guard thumbs[hash] == nil, let client = app.client else { return }
+        guard let path = try? await client.libraryThumbnail(ThumbnailReq(key: .hash(hash), kind: .base)),
             let image = NSImage(contentsOfFile: path)
-        else { return }
+        else {
+            if !Task.isCancelled { thumbsFailed.insert(hash) }
+            return
+        }
+        thumbsFailed.remove(hash)
         thumbs[hash] = image
     }
 
@@ -437,14 +471,16 @@ final class CardModel {
     private func setFlags(_ photos: [Suggested], _ f: Flag, _ client: ServeClient) async throws -> SetFlagsResult {
         let job = try await client.librarySetFlags(
             SetFlagsReq(flag: f, photos: photos.map { FlagPhoto(hash: $0.hash, path: $0.path) }))
-        guard case .setFlags(let r)? = try await client.waitJob(job) else { throw CardFailure(text: "unexpected job result") }
+        guard case .setFlags(let r)? = try await client.waitJob(job) else { throw CardFailure(text: noResult) }
         return r
     }
 
-    /// P keep, X reject, U clear on one tile.
+    /// P keep, X reject, U clear on one tile. The note and the tick change at once and the flag is saved after. A keep
+    /// that could not be saved stays unticked, so Confirm still leaves that photo alone.
     func flag(_ s: Suggested, _ f: Flag) async {
         guard let client = app.client else { return }
         if f == .pick { unticked.insert(s.hash) }  // a kept photo must not be rejected by Confirm
+        note = ("\(s.name): \(f == .pick ? "kept" : f == .reject ? "rejected" : "cleared")", nil)
         do {
             do {
                 try await client.librarySetFlag(SetFlagReq(flag: f, hash: s.hash))
@@ -452,15 +488,14 @@ final class CardModel {
                 // Just imported, not in the library yet: the core hashes it from its path first.
                 if let bad = try await setFlags([s], f, client).failed.first { throw CardFailure(text: bad.error) }
             }
-            note = ("\(s.name): \(f == .pick ? "kept" : f == .reject ? "rejected" : "cleared")", false)
             await app.loadItems()
         } catch {
-            note = (Self.message(error), true)
+            note = ("\(s.name) could not be saved: \(Self.message(error))", (s, f))
         }
     }
 
     func confirmRejects() async {
-        guard let client = app.client else { return }
+        guard !busy, let client = app.client else { return }
         busy = true
         do {
             let r = try await setFlags(ticked, .reject, client)
@@ -480,10 +515,12 @@ final class CardModel {
     var dest = Dest.local
     var folder: String?
     var remote = ""
-    @ObservationIgnored private var destLoaded = false
+    private(set) var destLoaded = false
     var rejects = false
     var videos = false
     var backupPlan = CardPlan<BackupPlan>.none
+    /// The plan is being read again; the last one stays in `backupPlan` meanwhile and is not to be acted on.
+    private(set) var backupChecking = false
     var backupRun = CardRun<BackupReport>.idle
     var backupAgain = 0
 
@@ -527,15 +564,17 @@ final class CardModel {
     /// The plan is read whenever the choice changes (and when the step is shown or a run ended); it writes nothing.
     func readBackupPlan() async {
         await loadBackupDest()
+        guard !Task.isCancelled else { return }  // a newer read has the plan and `backupChecking` now
+        backupChecking = false
         guard !backupRun.running, let client = app.client else { return }
         guard let req = backupReq else { backupPlan = .none; return }
-        backupPlan = .checking
-        do {
-            let p = try await client.cardBackupPlan(req)
-            if !Task.isCancelled { backupPlan = .ready(p) }
-        } catch {
-            if !Task.isCancelled { backupPlan = .failed(Self.message(error)) }
-        }
+        backupChecking = true
+        if backupPlan.none { backupPlan = .checking }
+        let read: CardPlan<BackupPlan>
+        do { read = .ready(try await client.cardBackupPlan(req)) } catch { read = .failed(Self.message(error)) }
+        guard !Task.isCancelled else { return }
+        backupPlan = read
+        backupChecking = false
     }
 
     func backup() async {
@@ -556,6 +595,10 @@ final class CardModel {
 
     var freeRejects = false
     var freePlan = CardPlan<CardFreePlan>.none
+    /// The plan is being read again, as `backupChecking`.
+    private(set) var freeChecking = false
+    /// "Free card…" is fetching the plan its dialog will show.
+    private(set) var opening = false
     var freeRun = CardRun<FreeResult>.idle
     var freeAgain = 0
     var why = false
@@ -569,19 +612,22 @@ final class CardModel {
     }
 
     func readFreePlan() async {
+        freeChecking = false
         guard freeRun.idle, let client = app.client else { return }
-        freePlan = .checking
-        do {
-            let p = try await client.cardFreePlan(freeReq)
-            if !Task.isCancelled { freePlan = .ready(p) }
-        } catch {
-            if !Task.isCancelled { freePlan = .failed(Self.message(error)) }
-        }
+        freeChecking = true
+        if freePlan.none { freePlan = .checking }
+        let read: CardPlan<CardFreePlan>
+        do { read = .ready(try await client.cardFreePlan(freeReq)) } catch { read = .failed(Self.message(error)) }
+        guard !Task.isCancelled else { return }
+        freePlan = read
+        freeChecking = false
     }
 
     /// The dialog shows a plan fetched now, not the one on screen: the card may have changed since.
     func openConfirm() async {
-        guard let client = app.client else { return }
+        guard !opening, let client = app.client else { return }
+        opening = true
+        defer { opening = false }
         freeError = ""
         do {
             let fresh = try await client.cardFreePlan(freeReq)
@@ -608,6 +654,7 @@ final class CardModel {
 
     func newFreePlan() {
         freeRun = .idle
+        freePlan = .none  // the old one lists files that are gone
         freeAgain += 1
     }
 
@@ -626,7 +673,7 @@ final class CardModel {
         do {
             let job = try await begin(client)
             self[keyPath: run] = .running(job)
-            guard let value = pick(try await client.waitJob(job)) else { throw CardFailure(text: "unexpected job result") }
+            guard let value = pick(try await client.waitJob(job)) else { throw CardFailure(text: noResult) }
             self[keyPath: run] = .done(value)
             return value
         } catch {
@@ -647,7 +694,8 @@ final class CardModel {
     nonisolated static func message(_ error: Error) -> String {
         if case ServeError.ipc(let err) = error { return err.message }
         if let f = error as? CardFailure { return f.text }
-        return String(describing: error)
+        if case ServeError.stopped = error { return "The rawflow engine stopped before it answered. Try again." }
+        return "The rawflow engine could not answer. Try again."
     }
 
     /// A row the core keeps as JSON (a failed photo, a failed file): text as it is, a pair joined, else its JSON.
