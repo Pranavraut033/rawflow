@@ -11,7 +11,14 @@ import RawflowProtocol
 struct BatchNote: Equatable {
     let text: String
     let report: BatchReport?
+    var kind = NoticeKind.info
     var undone = false
+}
+
+/// A rating or flag the owner just set.
+enum Mark {
+    case rating(Int)
+    case flag(Flag)
 }
 
 extension AppModel {
@@ -51,15 +58,17 @@ extension AppModel {
         edit.noteMarks = hashes.isEmpty ? [:] : ((try? await client.libraryNotesSummary(LibraryNotesSummaryReq(hashes: hashes))) ?? [:])
     }
 
-    var reading: Bool { jobs.values.contains { $0.kind == .scan || $0.kind == .hashPending } }
+    var reading: Bool { !scanning.isEmpty || jobs.values.contains { $0.kind == .scan || $0.kind == .hashPending } }
 
     func setOptions(_ next: GridOptions) {
         options = next
+        gridByPointer = startedByPointer
         Task { await loadItems() }
     }
 
     func choose(folder id: Int?) {
         folder = id
+        gridByPointer = startedByPointer
         Task { await loadItems() }
     }
 
@@ -71,8 +80,16 @@ extension AppModel {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.prompt = "Add"
-        guard panel.runModal() == .OK, let url = panel.url, let client else { return }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        addFolder(url)
+    }
+
+    /// A folder from the chooser or dropped on the window.
+    func addFolder(_ url: URL) {
+        guard let client else { return }
+        addingFolder = true
         Task {
+            defer { addingFolder = false }
             do {
                 let id = try await client.libraryAddFolder(AddFolderReq(path: url.path))
                 try await client.localSet(LocalSetReq(key: "last_folder", value: .int(Int64(id))))
@@ -80,26 +97,25 @@ extension AppModel {
                 scan(id)
             } catch ServeError.ipc(let err) {
                 let refused: Set<ErrorCode> = [.eFolderMissing, .eFolderDenied, .eFolderNested, .eLibraryBusy]
-                if refused.contains(err.code) {
-                    folderError = err.message
-                } else {
-                    notice = Notice(text: err.message, alert: true)
-                }
-            } catch {}
+                if refused.contains(err.code) { folderError = err.message } else { report(ServeError.ipc(err)) }
+            } catch {
+                report(error)
+            }
         }
     }
 
     func scan(_ id: Int) {
-        guard let client else { return }
+        guard let client, scanning.insert(id).inserted else { return }
         Task {
+            defer { scanning.remove(id) }
             do {
                 // The Settings toggle (S10 Settings › Photos), read as stored.
                 var paired = false
                 if case .bool(let on)? = (try? await client.settingsGet())?["show_paired_jpegs"] { paired = on }
                 try await client.waitJob(try await client.libraryScan(ScanReq(folder: id, showPairedJpegs: paired)))
-            } catch ServeError.ipc(let err) where !err.silent {
-                notice = Notice(text: err.message, alert: true)
-            } catch {}
+            } catch {
+                report(error)
+            }
         }
     }
 
@@ -111,10 +127,8 @@ extension AppModel {
             if folder == id { folder = nil }
             await loadItems()
             return nil
-        } catch ServeError.ipc(let err) {
-            return err.message
         } catch {
-            return String(describing: error)
+            return Self.errorText(error)
         }
     }
 
@@ -134,7 +148,9 @@ extension AppModel {
                 try await client.waitJob(try await client.libraryHashPending(HashPendingReq(maxFiles: 1_000_000, visible: [])))
             } catch ServeError.ipc(let err) where err.code == .eJobBusy {
                 pumpAgain = true
-            } catch {}
+            } catch {
+                report(error)
+            }
             hashing = false
         }
     }
@@ -146,6 +162,7 @@ extension AppModel {
             notice = Notice(
                 text: "\(r.cancelled ? "Stopped" : "Done"): \(r.pending) new photos to read, \(r.unreadable) unreadable.",
                 alert: false)
+            if items.isEmpty { answered = nil }  // no "No photos here" before the new photos are read
             Task {
                 await loadItems()
                 pump()
@@ -213,18 +230,43 @@ extension AppModel {
 
     // MARK: Ratings and flags
 
-    func rate(_ n: Int) { each { try await $0.librarySetRating(SetRatingReq(hash: $1, rating: n)) } }
-    func flag(_ f: Flag, targets override: [Item]? = nil) {
-        each(targets: override) { try await $0.librarySetFlag(SetFlagReq(flag: f, hash: $1)) }
+    func rate(_ n: Int) { save(.rating(n), on: targets) }
+    func flag(_ f: Flag, targets override: [Item]? = nil) { save(.flag(f), on: override ?? targets) }
+
+    /// The item with its unsaved rating and flag.
+    func marked(_ item: Item) -> Item {
+        guard let marks = unsaved[item.itemId] else { return item }
+        var (rating, flag) = (item.rating, item.flag)
+        for (_, mark) in marks {
+            switch mark {
+            case .rating(let n): rating = n
+            case .flag(let f): flag = f
+            }
+        }
+        return Item(
+            capturedAt: item.capturedAt, edited: item.edited, exportState: item.exportState, flag: flag, key: item.key,
+            kind: item.kind, name: item.name, offline: item.offline, path: item.path, rating: rating)
     }
 
-    /// One action on each target in turn; a pending photo is hashed first. ponytail: no per-photo queue or 200 ms
-    /// spinner (Tauri `photoOp`); actions on one photo run in the order they were pressed only within one press.
-    private func each(targets override: [Item]? = nil, _ act: @escaping (ServeClient, String) async throws -> Void) {
-        guard let client else { return }
-        let targets = override ?? self.targets
-        Task {
-            var unreadable = 0
+    /// Shows the mark at once, then saves it on each target in turn (a pending photo is hashed first), after the
+    /// marks pressed before it. What failed goes back to its saved state, with Retry.
+    private func save(_ mark: Mark, on targets: [Item]) {
+        guard let client, !targets.isEmpty else { return }
+        saves += 1
+        let id = saves
+        for item in targets { unsaved[item.itemId, default: []].append((id, mark)) }
+        items = items.map(marked)
+        func forget(_ done: [Item]) {
+            for item in done {
+                unsaved[item.itemId]?.removeAll { $0.id == id }
+                if unsaved[item.itemId]?.isEmpty == true { unsaved[item.itemId] = nil }
+            }
+        }
+        let before = saving
+        saving = Task {
+            await before?.value
+            var failed: [Item] = []
+            var reason = ""
             for item in targets {
                 do {
                     var hash = item.key.hash
@@ -234,15 +276,28 @@ extension AppModel {
                     {
                         hash = h
                     }
-                    if let hash { try await act(client, hash) }
-                } catch ServeError.ipc(let err) where err.code == .eFileUnreadable {
-                    unreadable += 1
-                } catch ServeError.ipc(let err) where !err.silent {
-                    notice = Notice(text: err.message, alert: true)
-                } catch {}
+                    guard let hash else {
+                        failed.append(item)
+                        reason = "The photo could not be read."
+                        continue
+                    }
+                    switch mark {
+                    case .rating(let n): try await client.librarySetRating(SetRatingReq(hash: hash, rating: n))
+                    case .flag(let f): try await client.librarySetFlag(SetFlagReq(flag: f, hash: hash))
+                    }
+                } catch {
+                    failed.append(item)
+                    reason = Self.errorText(error)
+                }
             }
-            if unreadable > 0 { toast = "Could not read \(Self.photos(unreadable)); the changes were dropped." }
+            if !failed.isEmpty {
+                forget(failed)
+                say(
+                    .error, "\(Self.photos(failed.count)) not saved. \(reason)",
+                    action: KitAction("Retry") { [failed] in self.save(mark, on: failed) })
+            }
             await loadItems()
+            forget(targets)  // only now: a read from before the save would have shown the old value again
         }
     }
 
@@ -250,12 +305,12 @@ extension AppModel {
 
     func applyPreset(_ id: String) {
         let keys = targets.map(\.key)
-        runBatch(lead: "Applied to") { try await $0.workflowApplyPresetBatch(ApplyPresetBatchReq(presetId: id, targets: keys)) }
+        runBatch("Applying the preset…", lead: "Applied to") { try await $0.workflowApplyPresetBatch(ApplyPresetBatchReq(presetId: id, targets: keys)) }
     }
 
     func autoLook() {
         let keys = targets.map(\.key)
-        runBatch(lead: "Auto applied to") { try await $0.workflowAutoBatch(AutoBatchReq(targets: keys)) }
+        runBatch("Setting the auto look…", lead: "Auto applied to") { try await $0.workflowAutoBatch(AutoBatchReq(targets: keys)) }
     }
 
     private static let nothingCopied = "Nothing copied yet. Copy edits in Edit first."
@@ -280,10 +335,8 @@ extension AppModel {
             do {
                 let req = ClipboardIndexReq(index: index)
                 clipboard = isPinned ? try await client.clipboardUnpin(req) : try await client.clipboardPin(req)
-            } catch ServeError.ipc(let err) {
-                clipboardError = err.message
             } catch {
-                clipboardError = String(describing: error)
+                clipboardError = Self.errorText(error)
             }
         }
     }
@@ -300,10 +353,8 @@ extension AppModel {
                 } else if let top = clipboard.first, copied == nil {
                     copied = try? JSON(encoding: top.doc)
                 }
-            } catch ServeError.ipc(let err) {
-                clipboardError = err.message
             } catch {
-                clipboardError = String(describing: error)
+                clipboardError = Self.errorText(error)
             }
         }
     }
@@ -313,10 +364,12 @@ extension AppModel {
     func paste() {
         pasteMode = .paste
         clipboardError = nil
+        pasteOpening = true
         Task {
+            defer { pasteOpening = false }
             await copying?.value
             await loadClipboard()
-            guard copied != nil || !clipboard.isEmpty else { return toast = Self.nothingCopied }
+            guard copied != nil || !clipboard.isEmpty else { return say(.info, Self.nothingCopied) }
             await readPasteGroups()
             pasting = true
         }
@@ -338,7 +391,7 @@ extension AppModel {
         Task {
             await copying?.value
             if copied == nil { await loadClipboard() }
-            guard copied != nil else { return toast = Self.nothingCopied }
+            guard copied != nil else { return say(.info, Self.nothingCopied) }
             await readPasteGroups()
             pasteInto(pasteGroups)
         }
@@ -357,12 +410,12 @@ extension AppModel {
         pasting = false
         pasteGroups = groups
         let (mode, inEdit) = (pasteMode, view == .edit)
-        runBatch(lead: "Pasted to") { client in
+        runBatch("Pasting edits…", lead: "Pasted to") { client in
             do {
                 try await client.settingsSet(
                     SettingsSetReq(key: "paste_groups", value: .array(groups.map { .string($0.rawValue) })))
             } catch ServeError.ipc(let err) {
-                self.toast = err.message
+                self.say(.error, err.message)
             }
             await self.edit.flush()
             let (doc, keys): (JSON?, [ItemKey])
@@ -374,7 +427,7 @@ extension AppModel {
                 (doc, keys) = (chosen, inEdit ? self.edit.current.map { [$0.key] } ?? [] : self.targets.map(\.key))
             }
             guard let doc else {
-                self.toast = Self.nothingCopied
+                self.say(.info, Self.nothingCopied)
                 return nil
             }
             return try await client.workflowPasteBatch(PasteBatchReq(docJson: doc.text(), groups: groups, targets: keys))
@@ -391,18 +444,19 @@ extension AppModel {
     /// "Auto on N selected" in Edit.
     func autoEdit() {
         let keys = editTargets
-        runBatch(lead: "Auto applied to") { try await $0.workflowAutoBatch(AutoBatchReq(targets: keys)) }
+        runBatch("Setting the auto look…", lead: "Auto applied to") { try await $0.workflowAutoBatch(AutoBatchReq(targets: keys)) }
     }
 
     /// One batch job on the selection: awaited to its report (the note under the photos: Edit's own `editBatch`
-    /// when Edit is open, else Library's `batch`), cancellable by its job id (`cancel`). A pending commit in Edit
-    /// goes first, and only one batch runs at a time. `start` returns nil when there is nothing to run.
-    private func runBatch(lead: String, _ start: @escaping (ServeClient) async throws -> JobId?) {
+    /// when Edit is open, else Library's `batch`), cancellable by its job id (`cancel`). `doing` names it while it
+    /// runs. A pending commit in Edit goes first, and only one batch runs at a time. `start` returns nil when there is nothing to run.
+    private func runBatch(_ doing: String, lead: String, _ start: @escaping (ServeClient) async throws -> JobId?) {
         guard let client, !batchRunning else { return }
         batchRunning = true
+        batchDoing = doing
         let inEdit = view == .edit
         func show(_ note: BatchNote?) { if inEdit { editBatch = note } else { batch = note } }
-        show(BatchNote(text: "Working…", report: nil))
+        show(BatchNote(text: doing, report: nil))
         Task {
             defer { batchRunning = false }
             await edit.flush()
@@ -415,14 +469,12 @@ extension AppModel {
                         ? "Cancelled. No photo was changed."
                         : "\(lead) \(Self.photos(r.changed.count + r.unchanged.count))."
                             + (r.skipped.isEmpty ? "" : " \(r.skipped.count) skipped")
-                    show(BatchNote(text: text, report: r))
+                    show(BatchNote(text: text, report: r, kind: r.cancelled ? .info : r.skipped.isEmpty ? .success : .warning))
                 default:
                     show(nil)
                 }
-            } catch ServeError.ipc(let err) {
-                show(BatchNote(text: err.message, report: nil))
             } catch {
-                show(nil)
+                show(BatchNote(text: Self.errorText(error), report: nil, kind: .error))
             }
         }
     }
@@ -431,14 +483,15 @@ extension AppModel {
     func undoBatch(inEdit: Bool = false) {
         guard let client, let note = inEdit ? editBatch : batch, let report = note.report, !note.undone else { return }
         func show(_ note: BatchNote) { if inEdit { editBatch = note } else { batch = note } }
-        show(BatchNote(text: note.text, report: report, undone: true))
+        show(BatchNote(text: "Undoing…", report: report, undone: true))
         Task {
             do {
                 _ = try await client.libraryUndoBatch(UndoBatchReq(done: report.changed))
-                show(BatchNote(text: "Undone.", report: nil, undone: true))
-            } catch ServeError.ipc(let err) {
-                notice = Notice(text: err.message, alert: true)
-            } catch {}
+                show(BatchNote(text: "Undone.", report: nil, kind: .success, undone: true))
+            } catch {
+                show(note)  // Undo is there again
+                self.report(error)
+            }
         }
     }
 
@@ -451,10 +504,8 @@ extension AppModel {
             await loadItems()
             trips = (try? await client.libraryTrips()) ?? trips
             return nil
-        } catch ServeError.ipc(let err) {
-            return err.message
         } catch {
-            return String(describing: error)
+            return Self.errorText(error)
         }
     }
 
@@ -465,7 +516,7 @@ extension AppModel {
         } catch ServeError.ipc(let err) {
             return .failure(err)
         } catch {
-            return .failure(IPCError(code: .eInternal, detail: nil, message: String(describing: error)))
+            return .failure(IPCError(code: .eInternal, detail: nil, message: Self.errorText(error)))
         }
     }
 
@@ -477,15 +528,13 @@ extension AppModel {
             {
                 var text = "Merged \(r.from) into \(r.into): \(r.moved) files moved"
                 if !r.leftBehind.isEmpty { text += "; \(r.leftBehind.count) left behind" }
-                toast = text
+                say(r.leftBehind.isEmpty ? .success : .warning, text)
             }
             await loadItems()
             trips = (try? await client.libraryTrips()) ?? trips
             return nil
-        } catch ServeError.ipc(let err) {
-            return err.message
         } catch {
-            return String(describing: error)
+            return Self.errorText(error)
         }
     }
 
@@ -506,14 +555,14 @@ extension AppModel {
 
     func setLearningMode(_ on: Bool) async -> String? {
         guard let client else { return nil }
+        let before = learningMode
+        learningMode = on
         do {
             try await client.settingsSet(SettingsSetReq(key: "learning_mode", value: .bool(on)))
-            learningMode = on
             return nil
-        } catch ServeError.ipc(let err) {
-            return err.message
         } catch {
-            return String(describing: error)
+            learningMode = before
+            return Self.errorText(error)
         }
     }
 }

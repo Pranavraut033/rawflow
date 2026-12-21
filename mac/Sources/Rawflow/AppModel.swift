@@ -15,7 +15,8 @@ final class AppModel {
     /// The S14 §2.14 states the window shows instead of a view.
     enum Phase: Equatable {
         case loading(String)
-        case failed(String, retry: Bool)
+        /// What happened in plain words, and the raw reason for "Show details".
+        case failed(String, detail: String? = nil, retry: Bool)
         case engine(EngineCard)
         /// The v1 migration brought something in: say what (Tauri `Start.tsx` "Done"), then Continue.
         case migrated(MigrationReport)
@@ -35,7 +36,31 @@ final class AppModel {
     private(set) var nav = Navigation(view: .library)
     var items: [Item] = []
     var itemsError: String?
+    /// The folder and filters a grid query is for.
+    struct ItemsView: Equatable {
+        let folder: Int?
+        let options: GridOptions
+    }
+    /// What `items` answers; nil makes the empty grid wait for the next answer. Not "a query runs": every window
+    /// focus reads the grid again, and an empty folder's card must stay put then.
+    var answered: ItemsView?
+    var itemsLoading: Bool { answered != ItemsView(folder: folder, options: options) }
+    /// Queries overlap: an answer older than the one shown is dropped.
+    @ObservationIgnored private var itemsAsked = 0
+    @ObservationIgnored private var itemsShown = 0
+    /// Goes up when a click on a filter, folder or sort changed the photos: the grid then animates to them.
+    private(set) var gridMoves = 0
+    @ObservationIgnored var gridByPointer = false
+    /// The first tiles have come in one after another; they do so once.
+    var gridSeen = false
+    /// Ratings and flags shown but not saved yet, by photo and in the order pressed.
+    @ObservationIgnored var unsaved: [String: [(id: Int, mark: Mark)]] = [:]
+    @ObservationIgnored var saving: Task<Void, Never>?
+    @ObservationIgnored var saves = 0
     var thumbs: [ItemKey: NSImage] = [:]
+    /// The image before an edit's new thumbnail, shown until that arrives.
+    var lastThumbs: [ItemKey: NSImage] = [:]
+    var failedThumbs: Set<ItemKey> = []
     /// Library's view of the photos: chips, smart list and sort, and the folder (nil: all folders).
     var options = GridOptions.all
     var folder: Int?
@@ -48,6 +73,9 @@ final class AppModel {
     var folderError: String?
     /// The last batch on the selection and its report, with Undo once (Tauri `SelectionPanel.tsx`).
     var batch: BatchNote?
+    /// Folders asked to scan, from the click on; `addingFolder` covers the call before that.
+    var scanning: Set<Int> = []
+    var addingFolder = false
     /// The hash job runs (S04 item 13); `pumpAgain` starts it once the job that refused it ends.
     var hashing = false
     @ObservationIgnored var pumpAgain = false
@@ -56,8 +84,14 @@ final class AppModel {
     @ObservationIgnored var thumbQueue: [CheckedContinuation<Void, Never>] = []
     /// Running jobs by id, from `job_progress`; a job leaves at its end.
     var jobs: [JobId: JobProgress] = [:]
-    var toast: String? { didSet { if toast != nil { toastStamp += 1 } } }
-    private(set) var toastStamp = 0
+    /// The messages over the window, newest last; the shell times them.
+    var toasts: [ToastItem] = []
+    @ObservationIgnored private var toastId = 0
+    /// A plain message; `say` gives it a kind and an action.
+    var toast: String? {
+        get { toasts.last?.text }
+        set { if let newValue { say(.info, newValue) } else { toasts = [] } }
+    }
     /// The edit document copied in Edit (⌘C), for Paste there and in Library (Tauri `clipboard`).
     var copied: JSON?
     /// Persisted local clipboard history (pinned first, then most recent first).
@@ -68,10 +102,14 @@ final class AppModel {
     @ObservationIgnored var copying: Task<Void, Never>?
     /// A batch (paste, apply, Auto) is running; another does not start meanwhile and its buttons are off.
     var batchRunning = false
+    /// What the running batch does, in words.
+    var batchDoing = ""
     /// Edit's own last batch line, apart from Library's `batch` (Tauri keeps it in `Edit.tsx`).
     var editBatch: BatchNote?
     /// The paste picker (`PasteSheet`) is open; `pasteGroups` is what it starts with (setting `paste_groups`).
     var pasting = false
+    /// Paste was clicked and the picker's contents are being read.
+    var pasteOpening = false
     /// What the picker confirms: Paste into the open photo (Edit) or the copy onto the selection ("Apply to N").
     var pasteMode = PasteMode.paste
     enum PasteMode { case paste, apply }
@@ -93,14 +131,32 @@ final class AppModel {
     @ObservationIgnored private(set) lazy var export = ExportModel(app: self)
 
     var view: AppView { nav.view }
+    /// A click opened this view, not a key: only then does it fade in.
+    private(set) var viewByPointer = false
+
+    /// Shows a toast. The same words again replace the old toast, and at most three show.
+    func say(_ kind: NoticeKind, _ text: String, action: KitAction? = nil) {
+        toastId += 1
+        toasts = toasts.filter { $0.text != text }.suffix(2) + [ToastItem(id: toastId, kind: kind, text: text, action: action)]
+    }
+
+    /// An error in words: the core's own message, or a plain sentence when the call itself broke.
+    static func errorText(_ error: Error) -> String {
+        if case ServeError.ipc(let err) = error { err.message } else { "rawflow did not answer. Try again." }
+    }
+
+    /// Shows a failed call in the footer; the core's silent errors stay quiet.
+    func report(_ error: Error) {
+        if case ServeError.ipc(let err) = error, err.silent { return }
+        notice = Notice(text: Self.errorText(error), alert: true)
+    }
 
     // MARK: Start-up (S14 §2.9 item 1)
 
     func start() async {
-        palette = try? ThemePalette.loadFromBundle()
+        palette = Self.bundledPalette
         router = try? KeyRouter.loadFromBundle()
         #if DEBUG
-            if palette == nil { palette = try? ThemePalette.load(Data(contentsOf: Self.repo("design/themes.json"))) }
             if router == nil { router = try? KeyRouter(Data(contentsOf: Self.repo("app/src/keys.json"))) }
         #endif
         phase = .loading("Starting rawflow…")
@@ -142,9 +198,18 @@ final class AppModel {
             // Busy library and a failed migration offer Retry; a newer library only Quit (S10 §4).
             phase = .failed(err.message, retry: err.code != .eLibraryNewer)
         } catch {
-            phase = .failed(String(describing: error), retry: true)
+            phase = .failed("Your library could not be opened.", detail: String(describing: error), retry: true)
         }
     }
+
+    static let bundledPalette: ThemePalette? = {
+        if let palette = try? ThemePalette.loadFromBundle() { return palette }
+        #if DEBUG
+            return try? ThemePalette.load(Data(contentsOf: repo("design/themes.json")))
+        #else
+            return nil
+        #endif
+    }()
 
     #if DEBUG
         static func repo(_ path: String) -> URL {
@@ -181,7 +246,6 @@ final class AppModel {
         switch event {
         case .serve(.jobProgress(let p)):
             jobs[p.job] = p
-            if case .loading = phase { phase = .loading("Bringing in your edits from rawflow 1… \(p.done) of \(p.total)") }
         case .serve(.jobDone(let d)):
             jobs[d.job] = nil  // the waiting call gets the job's result
             jobEnded(d)
@@ -198,9 +262,14 @@ final class AppModel {
         case .serve(.photoHashed(let p)):
             selection.swap(path: p.path, hash: p.hash)
             if let image = thumbs.removeValue(forKey: .pending(p.path)) { thumbs[.hash(p.hash)] = image }
+            failedThumbs.remove(.pending(p.path))
             reloadSoon()
         case .serve(.libraryChanged(let c)):
-            for h in c.hashes { thumbs[.hash(h)] = nil }  // the tile asks for its edited thumbnail again
+            for key in c.hashes.map(ItemKey.hash) {
+                failedThumbs.remove(key)
+                // The tile asks for its edited thumbnail again and shows the old one meanwhile.
+                if let old = thumbs.removeValue(forKey: key) { lastThumbs[key] = old }
+            }
             reloadSoon()
             edit.libraryChanged(c)
         case .serve(.settingsChanged(let changed)):
@@ -224,23 +293,32 @@ final class AppModel {
     /// Reads the photos of this view and the folders (Tauri `refresh`); the selection keeps the photos still here.
     func loadItems() async {
         guard let client else { return }
+        let asked = ItemsView(folder: folder, options: options)
+        itemsAsked += 1
+        let query = itemsAsked
         do {
             let (items, folders) = (
                 try await client.libraryGridQuery(GridQueryReq(folder: folder, options: options)),
                 try await client.libraryFolders()
             )
-            self.items = items
+            guard query > itemsShown else { return }
+            itemsShown = query
+            answered = asked
+            if gridByPointer { gridMoves += 1 }
+            gridByPointer = false
+            self.items = unsaved.isEmpty ? items : items.map(marked)
             selection.settle(items)
             if folders.map(\.path) != self.folders.map(\.path) {
                 trips = (try? await client.libraryTrips()) ?? []
             }
             self.folders = folders
             itemsError = nil
-        } catch let ServeError.ipc(err) {
-            itemsError = err.message
-            if err.code == .eLibraryBusy { edit.busySeen = true }
         } catch {
-            itemsError = String(describing: error)
+            guard query > itemsShown else { return }
+            itemsShown = query
+            answered = asked
+            itemsError = Self.errorText(error)
+            if case ServeError.ipc(let err) = error, err.code == .eLibraryBusy { edit.busySeen = true }
         }
     }
 
@@ -256,7 +334,13 @@ final class AppModel {
         var path: String?
         if item.edited { path = try? await client.libraryThumbnail(ThumbnailReq(key: item.key, kind: .edited)) }
         if path == nil { path = try? await client.libraryThumbnail(ThumbnailReq(key: item.key, kind: .base)) }
-        if let path, let image = NSImage(contentsOfFile: path) { thumbs[item.key] = image }
+        if let path, let image = NSImage(contentsOfFile: path) {
+            thumbs[item.key] = image
+            lastThumbs[item.key] = nil
+            failedThumbs.remove(item.key)
+        } else if !Task.isCancelled {
+            failedThumbs.insert(item.key)
+        }
     }
 
     /// Reads the open view again: on window focus, and after a busy command later succeeds (S14 §2.12 item 3).
@@ -269,10 +353,14 @@ final class AppModel {
     // MARK: Views and jobs
 
     func go(_ next: AppView) {
+        viewByPointer = startedByPointer
         nav.go(next)
         if next == .edit { openCursor() }
     }
-    func back() { nav.back() }
+    func back() {
+        viewByPointer = startedByPointer
+        nav.back()
+    }
 
     func cancel(_ job: JobId) {
         guard let client else { return }
@@ -324,7 +412,7 @@ final class AppModel {
         case "go.export": go(.export)
         case "go.settings": go(.settings)
         case "go.presets": go(.presets)
-        case "go.sync": toast = "Coming in a later version."
+        case "go.sync": toast = "rawflow cannot sync yet."
         case "help.shortcuts": shortcuts = true
         // The key holds Before (menu click toggles, as Tauri's `useAction` with no key); repeats set it again.
         case "go.preset_search" where view == .presets: presetShelf.searchFocus = true

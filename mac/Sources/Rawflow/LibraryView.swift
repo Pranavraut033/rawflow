@@ -13,38 +13,68 @@ import struct RawflowProtocol.Item
 import struct RawflowProtocol.MergePlan
 import struct RawflowProtocol.Meta
 import struct RawflowProtocol.Trip
+import enum RawflowProtocol.Flag
+import enum RawflowProtocol.JobKind
 import enum RawflowProtocol.Smart
 import enum RawflowProtocol.Sort
 import SwiftUI
 
+/// The side columns' widths and a tile's first width, shared with the skeleton.
+private enum Column {
+    static let sidebar: CGFloat = 220
+    static let panel: CGFloat = 260
+    static let tile: CGFloat = 160
+}
+
 struct LibraryView: View {
     @Bindable var app: AppModel
     let tokens: Tokens
-    @State private var size: CGFloat = 160
+    @State private var size = Column.tile
+    @State private var dropping = false
+    @Environment(\.uiPolicy) private var policy
 
     var body: some View {
         Group {
             if app.items.isEmpty && !app.reading && app.itemsError != nil {
-                StateCard(tokens: tokens) {
-                    Text("The library could not be read. The reason is in the message below.")
-                }
+                StateCard(
+                    tokens: tokens, icon: "exclamationmark.triangle", iconToken: .danger,
+                    title: "The library could not be read", message: app.itemsError ?? "",
+                    action: KitAction("Retry", run: retry))
             } else if app.items.isEmpty && !app.reading && app.folders.isEmpty && !app.options.narrowed {
                 WelcomeView(app: app, tokens: tokens)
             } else {
                 HStack(spacing: 0) {
-                    SidebarView(app: app, tokens: tokens).frame(width: 220).background(tokens(.surface))
+                    SidebarView(app: app, tokens: tokens).frame(width: Column.sidebar).background(tokens(.surface))
                     Divider().overlay(Rectangle().fill(tokens(.line)))
                     VStack(spacing: 0) {
                         FilterBar(app: app, tokens: tokens, size: $size)
                         Divider().overlay(Rectangle().fill(tokens(.line)))
-                        if app.items.isEmpty { empty } else { PhotoGrid(app: app, tokens: tokens, size: size) }
+                        ZStack {
+                            if app.items.isEmpty { empty } else { PhotoGrid(app: app, tokens: tokens, size: size) }
+                        }
+                        // Only an empty grid waits; with photos on screen the old ones stay until the new arrive.
+                        .loading(waiting, label: "Looking for photos…") {
+                            SkeletonGrid(tokens: tokens, size: size)
+                        }
+                        .overlay(alignment: .top) { readError }
                     }
                     .frame(minWidth: 0)
                     .background(tokens(.bg))
                     Divider().overlay(Rectangle().fill(tokens(.line)))
-                    SelectionPanel(app: app, tokens: tokens).frame(width: 260).background(tokens(.surface))
+                    SelectionPanel(app: app, tokens: tokens).frame(width: Column.panel).background(tokens(.surface))
                 }
             }
+        }
+        .dropDestination(for: URL.self) { urls, _ in
+            guard let folder = urls.first(where: \.hasDirectoryPath) else { return false }
+            app.addFolder(folder)
+            return true
+        } isTargeted: {
+            dropping = $0
+        }
+        .overlay {
+            Rectangle().strokeBorder(tokens(.accent), lineWidth: 2).opacity(dropping ? 1 : 0)
+                .motion(.fast, value: dropping).allowsHitTesting(false)
         }
         .alert(
             "Cannot use this folder", isPresented: Binding(get: { app.folderError != nil }, set: { _ in app.folderError = nil })
@@ -55,18 +85,94 @@ struct LibraryView: View {
         }
     }
 
+    /// With a filter on, an empty answer is an answer, though photos are still being read: "Show all" must stay in reach.
+    private var waiting: Bool {
+        app.items.isEmpty && (app.itemsLoading || (app.reading && !app.options.narrowed))
+    }
+
+    private func retry() { Task { await app.loadItems() } }
+
     @ViewBuilder private var empty: some View {
-        VStack(spacing: 10) {
-            if app.options.narrowed {
-                Text("No photo matches")
-                Button("Show all") { app.setOptions(app.options.cleared) }.buttonStyle(.borderedProminent)
-            } else if app.reading {
-                Text("Looking for photos…")
-            } else {
-                Text("No photos here. Choose another folder.")
+        if app.options.narrowed {
+            StateCard(
+                tokens: tokens, icon: "line.3.horizontal.decrease.circle", title: "No photo matches",
+                message: "The filters hide every photo in this folder.",
+                action: KitAction("Show all") { app.setOptions(app.options.cleared) })
+        } else {
+            StateCard(
+                tokens: tokens, icon: "photo.on.rectangle.angled", title: "No photos here",
+                message: "This folder has no photos rawflow can read.",
+                action: KitAction("Add folder…") { app.addFolder() })
+        }
+    }
+
+    /// A failed read while photos are on screen: it lies over the grid, so nothing shifts.
+    private var readError: some View {
+        ZStack {
+            if let error = app.itemsError, !app.items.isEmpty {
+                HStack(spacing: Scale.Space.m) {
+                    NoticeLine(.error, error, tokens).lineLimit(2)
+                    Spacer()
+                    Button("Retry", action: retry).kitButton(.secondary, tokens)
+                }
+                .padding(.horizontal, Scale.Space.m)
+                .padding(.vertical, Scale.Space.xs)
+                .background(tokens(.surface))
+                .overlay(alignment: .bottom) { Rectangle().fill(tokens(.line)).frame(height: 1) }
+                .transition(policy.slide(from: .top))
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .motion(.standard, value: app.itemsError)
+        .clipped()
+    }
+}
+
+/// The library's shape while rawflow starts.
+struct LibrarySkeleton: View {
+    let tokens: Tokens
+
+    var body: some View {
+        HStack(spacing: 0) {
+            VStack(spacing: Scale.Space.xs) { ForEach(0..<6, id: \.self) { _ in SkeletonRow(tokens: tokens) } }
+                .padding(Scale.Space.m)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .frame(width: Column.sidebar)
+                .background(tokens(.surface))
+            SkeletonGrid(tokens: tokens, size: Column.tile).padding(.top, FilterBar.height)
+            VStack(spacing: Scale.Space.l) { ForEach(0..<3, id: \.self) { _ in SkeletonCard(tokens: tokens) } }
+                .padding(Scale.Space.m)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .frame(width: Column.panel)
+                .background(tokens(.surface))
+        }
+    }
+}
+
+/// The grid's columns, for the photos and their skeleton.
+private func gridColumns(_ width: CGFloat, size: CGFloat) -> Int {
+    max(1, Int((width - 2 * Scale.Space.s + Scale.Space.xs) / (size + Scale.Space.xs)))
+}
+
+private func gridItems(_ count: Int) -> [GridItem] {
+    Array(repeating: GridItem(.flexible(), spacing: Scale.Space.xs), count: count)
+}
+
+private struct SkeletonGrid: View {
+    let tokens: Tokens
+    let size: CGFloat
+
+    var body: some View {
+        GeometryReader { geo in
+            let cols = gridColumns(geo.size.width, size: size)
+            let rows = Int(geo.size.height / (size * 2 / 3 + Scale.Space.xl)) + 1
+            LazyVGrid(columns: gridItems(cols), spacing: Scale.Space.xs) {
+                ForEach(0..<max(1, cols * rows), id: \.self) { _ in
+                    SkeletonTile(tokens: tokens).padding(Scale.Space.xs)
+                }
+            }
+            .padding(Scale.Space.s)
+        }
+        .clipped()
     }
 }
 
@@ -77,13 +183,15 @@ struct WelcomeView: View {
     @State private var error: String?
 
     var body: some View {
-        VStack(spacing: 16) {
-            Text("Bring in a shoot").font(.system(size: 18, weight: .semibold))
-            HStack(spacing: 12) {
+        VStack(spacing: Scale.Space.l) {
+            PageTitle("Bring in a shoot", tokens)
+            HStack(spacing: Scale.Space.m) {
                 choice("sdcard", "From an SD card", "Import, pick, back up, free the card") { app.go(.card) }
                 choice("folder.badge.plus", "From a folder", "Photos already on this Mac") { app.addFolder() }
+                    .kitButton(.tile, tokens, busy: app.addingFolder)
                     .keyboardShortcut(.defaultAction)
             }
+            .kitButton(.tile, tokens)
             Toggle(
                 "Explain things as I go (learning mode)",
                 isOn: Binding(
@@ -91,13 +199,15 @@ struct WelcomeView: View {
                     set: { on in Task { error = await app.setLearningMode(on) } })
             )
             .toggleStyle(.switch)
-            if let error {
-                Label { Text(verbatim: error) } icon: { Image(systemName: "exclamationmark.triangle") }
-                    .foregroundStyle(tokens(.danger))
-            }
+            .font(.scale(.body))
+            // Always there, so the card keeps its height when a save fails.
+            NoticeLine(.error, error ?? " ", tokens).lineLimit(1).opacity(error == nil ? 0 : 1)
+                .accessibilityHidden(error == nil)
+                .motion(.standard, value: error)
         }
-        .padding(24)
-        .background(tokens(.bg), in: .rect(cornerRadius: 12))
+        .padding(Scale.Space.xl)
+        .background(tokens(.bg), in: .rect(cornerRadius: Scale.Radius.large))
+        .overlay { RoundedRectangle(cornerRadius: Scale.Radius.large).strokeBorder(tokens(.line)) }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(tokens(.photoSurround))
     }
@@ -106,15 +216,17 @@ struct WelcomeView: View {
         -> some View
     {
         Button(action: action) {
-            VStack(spacing: 6) {
-                Image(systemName: symbol).font(.system(size: 22))
-                Text(verbatim: title).font(.headline)
-                Text(verbatim: line).font(.caption).foregroundStyle(tokens(.muted)).multilineTextAlignment(.center)
+            VStack(spacing: Scale.Space.s) {
+                Image(systemName: symbol).font(.title).foregroundStyle(tokens(.accent)).accessibilityHidden(true)
+                Text(verbatim: title).font(.scale(.heading))
+                Text(verbatim: line).font(.scale(.label)).foregroundStyle(tokens(.muted))
+                    .multilineTextAlignment(.center)
             }
-            .frame(width: 180, height: 110)
-            .contentShape(.rect)
+            .padding(Scale.Space.m)
+            .frame(width: 200, height: 128)
+            .background(tokens(.surface), in: .rect(cornerRadius: Scale.Radius.medium))
+            .overlay { RoundedRectangle(cornerRadius: Scale.Radius.medium).strokeBorder(tokens(.line)) }
         }
-        .buttonStyle(.bordered)
     }
 }
 
@@ -130,33 +242,37 @@ struct SidebarView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 0) {
                 HStack {
-                    head(Text("Folders"))
+                    SectionLabel("Folders", tokens)
                     Spacer()
                     Button("Add folder…", systemImage: "folder.badge.plus") { app.addFolder() }
-                        .labelStyle(.iconOnly).buttonStyle(.borderless).help("Add folder…  ⌘O")
+                        .kitButton(.icon(), tokens, busy: app.addingFolder).help("Add folder… (⌘O)")
                 }
-                row(Text("All folders"), on: app.folder == nil) { app.choose(folder: nil) }
-                ForEach(app.folders, id: \.id) { folder in folderRow(folder) }
-                head(Text("Smart lists")).padding(.top, 10)
-                smart(.unedited, Text("Not yet edited"))
-                smart(.unexported, Text("Edited, not exported"))
+                .padding(.leading, Scale.Space.s)
+                row("square.grid.2x2", "All folders", on: app.folder == nil) { app.choose(folder: nil) }
+                ForEach(app.folders, id: \.id) { folder in
+                    let trip = app.trips.first { $0.folder == folder.id }
+                    FolderRow(
+                        app: app, tokens: tokens, folder: folder, trip: trip, rename: { renaming = trip },
+                        merge: { merging = trip }, remove: { removing = folder })
+                }
+                SectionLabel("Smart lists", tokens)
+                    .padding(.top, Scale.Space.l).padding(.bottom, Scale.Space.xs).padding(.leading, Scale.Space.s)
+                smart(.unedited, "circle.dashed", "Not yet edited")
+                smart(.unexported, "square.and.arrow.up", "Edited, not exported")
                 // ponytail: "Suggested rejects" comes with Card's Cull, whose results it lists.
             }
-            .padding(8)
+            .padding(Scale.Space.s)
         }
         .alert(
-            Text(verbatim: "Remove \(removing?.path ?? "") from the library?"),
-            isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })
-        ) {
+            "Remove this folder from the library?",
+            isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing
+        ) { folder in
             Button("Cancel", role: .cancel) {}
-            Button("Remove", role: .destructive) {
-                guard let folder = removing else { return }
-                Task { removeError = await app.removeFolder(folder.id) }
-            }
-        } message: {
-            Text("The photos stay in the folder and their edits are kept; adding the folder again brings them back.")
+            Button("Remove", role: .destructive) { Task { removeError = await app.removeFolder(folder.id) } }
+        } message: { folder in
+            Text(verbatim: "\(folder.path)\n\nThe photos stay in the folder and their edits are kept; adding the folder again brings them back.")
         }
         .alert(
             "Could not remove the folder",
@@ -166,60 +282,105 @@ struct SidebarView: View {
         } message: {
             Text(verbatim: removeError ?? "")
         }
-        .sheet(item: $renaming) { trip in RenameTripSheet(app: app, trip: trip) }
-        .sheet(item: $merging) { trip in MergeTripSheet(app: app, trip: trip) }
+        .sheet(item: $renaming) { trip in RenameTripSheet(app: app, tokens: tokens, trip: trip) }
+        .sheet(item: $merging) { trip in MergeTripSheet(app: app, tokens: tokens, trip: trip) }
     }
 
-    private func head(_ text: Text) -> some View {
-        text.font(.system(size: 11, weight: .semibold)).foregroundStyle(tokens(.muted)).padding(.vertical, 4)
-    }
-
-    private func row(_ label: Text, on: Bool, _ action: @escaping () -> Void) -> some View {
+    private func row(_ symbol: String, _ label: String, on: Bool, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            label.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 6)
-                .frame(minHeight: 24)
-                .background(on ? tokens(.accent) : .clear, in: .rect(cornerRadius: 5))
-                .foregroundStyle(on ? tokens(.onAccent) : tokens(.text))
-                .contentShape(.rect)
+            HStack(spacing: Scale.Space.s) {
+                Image(systemName: symbol).frame(width: Scale.Space.l).accessibilityHidden(true)
+                Text(verbatim: label).lineLimit(1)
+            }
+            .font(.scale(.label))
         }
-        .buttonStyle(.plain)
+        .kitButton(.row(on: on), tokens)
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    private func folderRow(_ folder: Folder) -> some View {
-        let trip = app.trips.first { $0.folder == folder.id }
-        return HStack(spacing: 2) {
-            row(
-                Text(verbatim: "\(folder.offline ? "⚠ " : "")\(trip?.name ?? folder.path)\(folder.offline ? " (offline)" : "")  \(folder.photos)"),
-                on: app.folder == folder.id
-            ) { app.choose(folder: folder.id) }
-            .help(Text(verbatim: folder.path))
-            if let trip {
-                Menu {
-                    Button("Rename…") { renaming = trip }
-                    Button("Merge into…") { merging = trip }
-                } label: {
-                    Image(systemName: "ellipsis")
-                }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .accessibilityLabel(Text(verbatim: "Trip actions for \(trip.name)"))
-            }
-            Button("Scan", systemImage: "arrow.clockwise") { app.scan(folder.id) }
-                .labelStyle(.iconOnly).buttonStyle(.borderless).help("Scan")
-            Button("Remove", systemImage: "xmark") { removing = folder }
-                .labelStyle(.iconOnly).buttonStyle(.borderless).help("Remove")
+    private func smart(_ list: Smart, _ symbol: String, _ label: String) -> some View {
+        row(symbol, label, on: app.options.smart == list) {
+            app.setOptions(app.options.with(smart: .some(app.options.smart == list ? nil : list)))
         }
-        .contextMenu {
-            if let trip {
-                Button("Rename…") { renaming = trip }
-                Button("Merge into…") { merging = trip }
+    }
+}
+
+/// A folder: its trip's name (or its own), the number of photos, and under the pointer its actions over that number.
+private struct FolderRow: View {
+    @Bindable var app: AppModel
+    let tokens: Tokens
+    let folder: Folder
+    let trip: Trip?
+    let rename: () -> Void
+    let merge: () -> Void
+    let remove: () -> Void
+    @State private var hovered = false
+    @State private var stage = LoadPhase.Stage.hidden
+
+    private var name: String { trip?.name ?? URL(fileURLWithPath: folder.path).lastPathComponent }
+    private var scanning: Bool { app.scanning.contains(folder.id) }
+
+    var body: some View {
+        let on = app.folder == folder.id
+        Button {
+            app.choose(folder: folder.id)
+        } label: {
+            HStack(spacing: Scale.Space.s) {
+                Image(systemName: folder.offline ? "externaldrive.badge.xmark" : "folder").frame(width: Scale.Space.l)
+                    .accessibilityHidden(true)
+                Text(verbatim: name).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 0)
+                ZStack(alignment: .trailing) {
+                    if stage == .hidden {
+                        Text(verbatim: "\(folder.photos)").monospacedDigit()
+                    } else {
+                        ProgressView().controlSize(.mini)
+                    }
+                }
+                .opacity(hovered ? 0 : 1)
             }
+            .font(.scale(.label))
+        }
+        .kitButton(.row(on: on), tokens)
+        .help(Text(verbatim: folder.offline ? "\(folder.path) (offline)" : folder.path))
+        .accessibilityLabel(
+            Text(verbatim: "\(name), \(AppModel.photos(folder.photos))\(folder.offline ? ", offline" : "")\(scanning ? ", scanning" : "")"))
+        .accessibilityAddTraits(on ? .isSelected : [])
+        .overlay(alignment: .trailing) {
+            HStack(spacing: 0) {
+                if let trip {
+                    Menu {
+                        tripActions
+                    } label: {
+                        Label("Trip actions for \(trip.name)", systemImage: "ellipsis")
+                    }
+                    .menuStyle(.button).menuIndicator(.hidden).kitButton(.icon(), tokens).fixedSize()
+                    .help("Rename or merge")
+                }
+                Button("Scan", systemImage: "arrow.clockwise") { app.scan(folder.id) }
+                    .kitButton(.icon(), tokens, busy: scanning).help("Scan for new photos")
+                Button("Remove", systemImage: "xmark", action: remove)
+                    .kitButton(.icon(), tokens).help("Remove from the library")
+            }
+            .background(tokens(.surface), in: .rect(cornerRadius: Scale.Radius.medium))
+            .opacity(hovered ? 1 : 0)
+            .allowsHitTesting(hovered)
+            .accessibilityHidden(!hovered)
+        }
+        .motion(.fast, value: hovered)
+        .onHover { hovered = $0 }
+        .loadStage(scanning, $stage)
+        .contextMenu {
+            tripActions
+            Button("Scan for new photos") { app.scan(folder.id) }.disabled(scanning)
+            Button("Remove from the library…", action: remove)
         }
     }
 
-    private func smart(_ list: Smart, _ label: Text) -> some View {
-        row(label, on: app.options.smart == list) {
-            app.setOptions(app.options.with(smart: .some(app.options.smart == list ? nil : list)))
+    @ViewBuilder private var tripActions: some View {
+        if trip != nil {
+            Button("Rename…", action: rename)
+            Button("Merge into…", action: merge)
         }
     }
 }
@@ -231,42 +392,58 @@ extension Trip: Identifiable {
 /// Rename a trip: Enter saves, Esc cancels; an error keeps the field open (Tauri `RenameTrip`).
 struct RenameTripSheet: View {
     @Bindable var app: AppModel
+    let tokens: Tokens
     let trip: Trip
     @State private var name = ""
     @State private var error: String?
+    @State private var busy = false
+    @State private var failedTries = 0
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(verbatim: "Rename \(trip.name)").font(.headline)
-            TextField("Name", text: $name).onSubmit(save)
-            if let error {
-                Label { Text(verbatim: error) } icon: { Image(systemName: "exclamationmark.triangle") }
-            }
-            HStack {
+        VStack(alignment: .leading, spacing: Scale.Space.m) {
+            PageTitle("Rename \(trip.name)", tokens)
+            TextField("Name", text: $name).textFieldStyle(.roundedBorder).font(.scale(.body)).onSubmit(save)
+                .shake(trigger: failedTries)
+            NoticeLine(.error, error ?? " ", tokens).lineLimit(2, reservesSpace: true).opacity(error == nil ? 0 : 1)
+                .accessibilityHidden(error == nil)
+            HStack(spacing: Scale.Space.s) {
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Rename", action: save).keyboardShortcut(.defaultAction)
+                Button("Cancel") { dismiss() }.kitButton(.secondary, tokens).keyboardShortcut(.cancelAction)
+                Button("Rename", action: save).kitButton(.primary, tokens, busy: busy)
+                    .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(20)
-        .frame(width: 380)
+        .padding(Scale.Space.xl)
+        .frame(width: 420)
+        .background(tokens(.bg))
+        .foregroundStyle(tokens(.text))
         .onAppear { name = trip.name }
     }
 
     private func save() {
         let to = name.trimmingCharacters(in: .whitespaces)
-        guard !to.isEmpty, to != trip.name else { return dismiss() }
+        guard !busy else { return }  // Enter in the field passes by the disabled button
+        guard to != trip.name else { return dismiss() }
+        guard !to.isEmpty else { return fail("Type a name.") }
+        busy = true
         Task {
-            error = await app.renameTrip(trip.name, to: to)
-            if error == nil { dismiss() }
+            let problem = await app.renameTrip(trip.name, to: to)
+            busy = false
+            if let problem { fail(problem) } else { dismiss() }
         }
+    }
+
+    private func fail(_ reason: String) {
+        error = reason
+        failedTries += 1
     }
 }
 
 /// Merge a trip into another: the core's plan first, then Merge (Tauri `MergeTrip`).
 struct MergeTripSheet: View {
     @Bindable var app: AppModel
+    let tokens: Tokens
     let trip: Trip
     @State private var into = ""
     @State private var plan: Result<MergePlan, IPCError>?
@@ -277,32 +454,27 @@ struct MergeTripSheet: View {
     private var others: [Trip] { app.trips.filter { $0.name != trip.name } }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(verbatim: "Merge \(trip.name)").font(.headline)
+        VStack(alignment: .leading, spacing: Scale.Space.m) {
+            PageTitle("Merge \(trip.name)", tokens)
             if others.isEmpty {
-                Text("There is no other trip to merge into.")
+                NoticeLine(.info, "There is no other trip to merge into.", tokens)
             } else {
                 Picker("Into", selection: $into) {
                     ForEach(others) { t in Text(verbatim: t.name).tag(t.name) }
                 }
-                switch plan {
-                case nil: Text("Checking…")
-                case .success(let p):
-                    Text(verbatim:
-                            "\(AppModel.photos(p.photos)) (\(p.files.count) files, \(ByteCountFormatter.string(fromByteCount: Int64(p.bytes), countStyle: .file))) move from \(p.from) into \(p.into)."
-                            + (p.resume ? " An earlier merge stopped part-way; this finishes it." : ""))
-                case .failure(let e):
-                    Label { Text(verbatim: collision(e) ?? e.message) } icon: {
-                        Image(systemName: "exclamationmark.triangle")
-                    }
-                }
-                Text("Edits, ratings and flags go with them. Nothing is overwritten.").foregroundStyle(.secondary)
-                if busy { Text("Merging…") }
-                if let error { Text(verbatim: error) }
+                .disabled(busy)
+                // Its height is held, so the answer does not move the buttons.
+                planText.frame(maxWidth: .infinity, minHeight: 56, alignment: .topLeading)
+                    .loading(plan == nil, label: "Comparing the files…") { SkeletonText(tokens: tokens, lines: 3) }
+                Text("Edits, ratings and flags go with them. Nothing is overwritten.")
+                    .font(.scale(.label)).foregroundStyle(tokens(.muted))
+                NoticeLine(.error, error ?? " ", tokens).lineLimit(2, reservesSpace: true)
+                    .opacity(error == nil ? 0 : 1).accessibilityHidden(error == nil)
             }
-            HStack {
+            HStack(spacing: Scale.Space.s) {
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).disabled(busy)
+                Button("Cancel") { dismiss() }.kitButton(.secondary, tokens).keyboardShortcut(.cancelAction)
+                    .disabled(busy)
                 Button("Merge") {
                     busy = true
                     Task {
@@ -311,16 +483,33 @@ struct MergeTripSheet: View {
                         if error == nil { dismiss() }
                     }
                 }
-                .disabled(busy || (try? plan?.get()) == nil)
+                .kitButton(.primary, tokens, busy: busy)
+                .keyboardShortcut(.defaultAction)
+                .disabled((try? plan?.get()) == nil)
             }
         }
-        .padding(20)
+        .padding(Scale.Space.xl)
         .frame(width: 420)
+        .background(tokens(.bg))
+        .foregroundStyle(tokens(.text))
         .onAppear { into = others.first?.name ?? "" }
         .task(id: into) {
             plan = nil
             guard !into.isEmpty else { return }
-            plan = await app.mergePlan(trip.name, into: into)
+            let answer = await app.mergePlan(trip.name, into: into)
+            if !Task.isCancelled { plan = answer }
+        }
+    }
+
+    @ViewBuilder private var planText: some View {
+        switch plan {
+        case nil: Color.clear
+        case .success(let p):
+            Text(verbatim:
+                    "\(AppModel.photos(p.photos)) (\(p.files.count) files, \(ByteCountFormatter.string(fromByteCount: Int64(p.bytes), countStyle: .file))) move from \(p.from) into \(p.into)."
+                    + (p.resume ? " An earlier merge stopped part-way; this finishes it." : ""))
+                .font(.scale(.body))
+        case .failure(let e): NoticeLine(.error, collision(e) ?? e.message, tokens)
         }
     }
 
@@ -337,61 +526,70 @@ struct MergeTripSheet: View {
 // MARK: Filter bar (Tauri `library/FilterBar.tsx`)
 
 struct FilterBar: View {
+    static let height: CGFloat = 40
     @Bindable var app: AppModel
     let tokens: Tokens
     @Binding var size: CGFloat
-    @State private var stars = 3
 
     var body: some View {
         let o = app.options
-        HStack(spacing: 6) {
-            chip("Kept", "checkmark.circle", o.kept) { o.with(kept: $0) }
-            chip("Rejected", "xmark.circle", o.rejected) { o.with(rejected: $0) }
-            chip("Edited", "pencil", o.edited) { o.with(edited: $0) }.disabled(o.smart != nil)
-            chip("Exported", "square.and.arrow.up", o.exported) { o.with(exported: $0) }
-                .disabled(o.smart == .unexported)
-            Toggle(isOn: Binding(get: { o.minRating > 0 }, set: { app.setOptions(o.with(minRating: $0 ? stars : 0)) })) {
-                Text(verbatim: "★ ≥ \(stars)")
+        HStack(spacing: Scale.Space.xs) {
+            chip("Kept", o.kept) { o.with(kept: $0) }
+            chip("Rejected", o.rejected) { o.with(rejected: $0) }
+            chip("Edited", o.edited) { o.with(edited: $0) }.disabled(o.smart != nil)
+            chip("Exported", o.exported) { o.with(exported: $0) }.disabled(o.smart == .unexported)
+            Menu {
+                Picker("Minimum rating", selection: Binding(get: { o.minRating }, set: { app.setOptions(o.with(minRating: $0)) })) {
+                    Text("Any rating").tag(0)
+                    ForEach(1...5, id: \.self) { n in Text(verbatim: n == 5 ? "5 stars" : "\(n) stars or more").tag(n) }
+                }
+                .pickerStyle(.inline).labelsHidden()
+            } label: {
+                HStack(spacing: Scale.Space.xs) {
+                    Image(systemName: o.minRating > 0 ? "star.fill" : "star")
+                    Text(verbatim: o.minRating > 0 ? "\(o.minRating)+" : "Any")
+                }
             }
-            .toggleStyle(.button)
-            .fixedSize()
-            Picker("Minimum rating", selection: Binding(get: { stars }, set: { n in
-                stars = n
-                if o.minRating > 0 { app.setOptions(o.with(minRating: n)) }
-            })) {
-                ForEach(1...5, id: \.self) { n in Text(verbatim: "\(n)").tag(n) }
+            .menuStyle(.button).menuIndicator(.hidden).kitButton(.chip(on: o.minRating > 0), tokens).fixedSize()
+            .help("Show photos with at least this rating")
+            .accessibilityLabel(Text(verbatim: o.minRating > 0 ? "Minimum rating \(o.minRating)" : "Any rating"))
+            Spacer(minLength: Scale.Space.xs)
+            Menu {
+                Picker("Sort by", selection: Binding(get: { o.sort }, set: { app.setOptions(o.with(sort: $0)) })) {
+                    Text("Capture time").tag(Sort.captureTime)
+                    Text("Name").tag(Sort.name)
+                    Text("Rating").tag(Sort.rating)
+                }
+                .pickerStyle(.inline).labelsHidden()
+            } label: {
+                Text(verbatim: Self.sorts[o.sort] ?? "")
             }
-            .labelsHidden().fixedSize()
-            Text(verbatim: AppModel.photos(app.items.count)).foregroundStyle(tokens(.muted)).padding(.leading, 6)
-            Spacer()
-            Picker("Sort by", selection: Binding(get: { o.sort }, set: { app.setOptions(o.with(sort: $0)) })) {
-                Text("Capture time").tag(Sort.captureTime)
-                Text("Name").tag(Sort.name)
-                Text("Rating").tag(Sort.rating)
+            .menuStyle(.button).menuIndicator(.hidden).kitButton(.chip(on: false), tokens).fixedSize()
+            .help("Sort by")
+            .accessibilityLabel(Text(verbatim: "Sort by \(Self.sorts[o.sort] ?? "")"))
+            Button(o.descending ? "Descending" : "Ascending", systemImage: o.descending ? "arrow.down" : "arrow.up") {
+                app.setOptions(o.with(descending: !o.descending))
             }
-            .labelsHidden().fixedSize()
-            Picker("Sort order", selection: Binding(get: { o.descending }, set: { app.setOptions(o.with(descending: $0)) })) {
-                Text("Ascending").tag(false)
-                Text("Descending").tag(true)
+            .kitButton(.icon(), tokens)
+            .help(o.descending ? "Descending. Click for ascending." : "Ascending. Click for descending.")
+            HStack(spacing: Scale.Space.xs) {
+                Image(systemName: "photo").font(.scale(.caption)).accessibilityHidden(true)
+                Slider(value: $size, in: 96...320, step: 8) { Text("Size") }.labelsHidden().controlSize(.small)
+                    .frame(minWidth: 50, maxWidth: 100).accessibilityLabel("Thumbnail size")
+                Image(systemName: "photo").font(.scale(.heading)).accessibilityHidden(true)
             }
-            .labelsHidden().fixedSize()
-            Slider(value: $size, in: 96...320, step: 8) { Text("Size") }.frame(minWidth: 50, maxWidth: 100).labelsHidden()
-                .accessibilityLabel("Thumbnail size")
+            .foregroundStyle(tokens(.muted))
+            .help("Thumbnail size")
         }
-        .font(.system(size: 12))
-        .controlSize(.small)
-        .padding(.horizontal, 8)
-        .frame(height: 36)
+        .padding(.horizontal, Scale.Space.s)
+        .frame(height: Self.height)
     }
 
-    private func chip(
-        _ label: LocalizedStringKey, _ symbol: String, _ on: Bool, _ next: @escaping (Bool) -> GridOptions
-    ) -> some View {
-        Toggle(isOn: Binding(get: { on }, set: { app.setOptions(next($0)) })) {
-            Label(label, systemImage: symbol).labelStyle(.titleOnly)
-        }
-        .toggleStyle(.button)
-        .fixedSize()
+    private static let sorts: [Sort: String] = [.captureTime: "Capture time", .name: "Name", .rating: "Rating"]
+
+    private func chip(_ label: String, _ on: Bool, _ next: @escaping (Bool) -> GridOptions) -> some View {
+        Button(label) { app.setOptions(next(!on)) }.kitButton(.chip(on: on), tokens).fixedSize()
+            .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
@@ -405,15 +603,24 @@ struct PhotoGrid: View {
 
     var body: some View {
         GeometryReader { geo in
-            let cols = max(1, Int((geo.size.width - 8) / (size + 8)))
+            let cols = gridColumns(geo.size.width, size: size)
+            // The first screen's tiles come in one after another, once.
+            let first = app.gridSeen ? [:] : Dictionary(
+                app.items.prefix(100).enumerated().map { ($1.itemId, $0) }, uniquingKeysWith: { a, _ in a })
             ScrollViewReader { scroller in
                 ScrollView {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: cols), spacing: 8) {
+                    LazyVGrid(columns: gridItems(cols), spacing: Scale.Space.xs) {
                         ForEach(app.items) { item in
-                            tile(item).id(item.itemId)
+                            PhotoTile(app: app, tokens: tokens, item: item, focused: focused) { click(item) }
+                                .staggerIn(first[item.itemId] ?? 0, active: !app.gridSeen)
+                                .id(item.itemId)
                         }
                     }
-                    .padding(8)
+                    .padding(Scale.Space.s)
+                    // Tiles glide for the size slider and for a clicked filter, folder or sort. Not for keys, new
+                    // photos being read or a resized window.
+                    .motion(.move, value: size)
+                    .motion(.move, value: app.gridMoves)
                 }
                 .focusable()
                 .focused($focused)
@@ -427,6 +634,10 @@ struct PhotoGrid: View {
         }
         .accessibilityLabel("Photo grid")
         .onAppear { focused = true }
+        .task {
+            try? await Task.sleep(for: .seconds(1))
+            app.gridSeen = true
+        }
     }
 
     /// ↑ ↓ move by a row and Space toggles here; every other key goes through the key router (`keys.json`).
@@ -445,54 +656,6 @@ struct PhotoGrid: View {
         }
     }
 
-    private func tile(_ item: Item) -> some View {
-        let selected = app.selection.contains(item.key)
-        let cursor = focused && app.selection.cursor == item.itemId
-        let states = item.states
-        return VStack(alignment: .leading, spacing: 4) {
-            ZStack {
-                Rectangle().fill(tokens(.photoSurround))
-                if let image = app.thumbs[item.key] {
-                    Image(nsImage: image).resizable().scaledToFit().opacity(item.flag == .reject ? 0.45 : 1)
-                }
-                VStack {
-                    HStack(spacing: 3) {
-                        if selected { pill("☑ Selected") }
-                        ForEach(states.cull, id: \.self) { pill($0) }
-                        Spacer()
-                        if let mark = item.key.hash.flatMap({ app.edit.noteMarks[$0] }) {
-                            Image(systemName: "exclamationmark.circle.fill")
-                                .foregroundStyle(mark == .warn ? tokens(.warning) : tokens(.muted))
-                                .help("This photo has notes. Open it in Edit to read them.")
-                        }
-                    }
-                    Spacer()
-                    HStack(spacing: 3) {
-                        ForEach(states.pipeline, id: \.self) { pill($0) }
-                        Spacer()
-                    }
-                }
-                .padding(4)
-            }
-            .aspectRatio(3 / 2, contentMode: .fit)
-            .clipShape(.rect(cornerRadius: 4))
-            .overlay(
-                RoundedRectangle(cornerRadius: 4).stroke(
-                    selected ? tokens(.accent) : cursor ? tokens(.text) : .clear, lineWidth: 2))
-            Text(verbatim: item.name).font(.system(size: 11)).lineLimit(1).truncationMode(.middle)
-                .foregroundStyle(tokens(.muted))
-        }
-        .contentShape(.rect)
-        .onTapGesture(count: 2) { app.openEdit(item) }
-        .onTapGesture { click(item) }
-        .task(id: app.thumbs[item.key] == nil) { await app.thumbnail(item) }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(verbatim: ([item.name] + (selected ? ["selected"] : []) + states.cull + states.pipeline).joined(separator: ", ")))
-        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-        .accessibilityAction { click(item) }
-        .accessibilityAction(named: "Open in Edit") { app.openEdit(item) }
-    }
-
     /// Click selects one, ⌘-click adds or removes, ⇧-click selects the range from the focused photo.
     private func click(_ item: Item) {
         focused = true
@@ -506,9 +669,145 @@ struct PhotoGrid: View {
         }
     }
 
-    private func pill(_ text: String) -> some View {
-        Text(verbatim: text).font(.system(size: 10)).padding(.horizontal, 4).padding(.vertical, 1)
-            .background(tokens(.bg), in: .capsule).foregroundStyle(tokens(.text))
+}
+
+/// One photo: click selects at once, a double click opens it in Edit.
+private struct PhotoTile: View {
+    @Bindable var app: AppModel
+    let tokens: Tokens
+    let item: Item
+    /// The grid has the keyboard; without it the focused photo's ring goes quiet.
+    let focused: Bool
+    let click: () -> Void
+
+    /// A state as a symbol, with its words for the tooltip and VoiceOver. The symbols differ in shape, not only colour.
+    private struct Badge {
+        let symbol: String
+        let words: String
+        var token = Token.text
+        var count: String?
+    }
+
+    private var cull: [Badge] {
+        var out: [Badge] = []
+        if item.rating > 0 {
+            out.append(Badge(symbol: "star.fill", words: "\(item.rating) stars", count: "\(item.rating)"))
+        }
+        if item.flag == .pick { out.append(Badge(symbol: "checkmark.circle.fill", words: "Kept", token: .success)) }
+        if item.flag == .reject { out.append(Badge(symbol: "xmark.circle.fill", words: "Rejected", token: .danger)) }
+        if item.offline { out.append(Badge(symbol: "externaldrive.badge.xmark", words: "Offline", token: .warning)) }
+        return out
+    }
+
+    private var pipeline: [Badge] {
+        var out: [Badge] = []
+        if item.key.hash == nil { out.append(Badge(symbol: "clock", words: "Not read yet")) }
+        if item.edited { out.append(Badge(symbol: "pencil", words: "Edited")) }
+        if item.exportState == .exported { out.append(Badge(symbol: "square.and.arrow.up", words: "Exported")) }
+        if item.exportState == .changed {
+            out.append(Badge(symbol: "arrow.triangle.2.circlepath", words: "Changed since export"))
+        }
+        return out
+    }
+
+    var body: some View {
+        let selected = app.selection.contains(item.key)
+        let cursor = app.selection.cursor == item.itemId
+        let failed = app.failedThumbs.contains(item.key)
+        let image = app.thumbs[item.key] ?? app.lastThumbs[item.key]
+        Button(action: press) {
+            VStack(alignment: .leading, spacing: Scale.Space.xs) {
+                FadeImage(image: image, failed: failed, cornerRadius: Scale.Radius.medium, tokens: tokens)
+                    .opacity(item.flag == .reject ? 0.45 : 1)
+                    .overlay { marks(selected: selected) }
+                    .overlay {
+                        RoundedRectangle(cornerRadius: Scale.Radius.medium).strokeBorder(
+                            selected ? tokens(.accent) : cursor ? tokens(focused ? .text : .muted) : .clear,
+                            lineWidth: 2)
+                    }
+                Text(verbatim: item.name).font(.scale(.caption)).lineLimit(1).truncationMode(.middle)
+                    .foregroundStyle(tokens(selected ? .text : .muted))
+            }
+            .padding(Scale.Space.xs)
+            .background(
+                tokens(.accent).opacity(selected ? 0.18 : 0), in: .rect(cornerRadius: Scale.Radius.medium))
+        }
+        .kitButton(.tile, tokens)
+        .focusable(false)  // the grid takes the keyboard as a whole
+        .accessibilityLabel(
+            Text(verbatim: ([item.name] + (selected ? ["selected"] : []) + (cull + pipeline).map(\.words)).joined(separator: ", ")))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityAction(named: "Open in Edit") { app.openEdit(item) }
+        .overlay(alignment: .bottomTrailing) {
+            if failed && image == nil {
+                Button("Retry", systemImage: "arrow.clockwise") { app.failedThumbs.remove(item.key) }
+                    .kitButton(.icon(), tokens)
+                    .background(tokens(.surface), in: .rect(cornerRadius: Scale.Radius.medium))
+                    .help("Read the thumbnail again")
+                    .padding(.trailing, Scale.Space.s)
+                    .padding(.bottom, Scale.Space.xl)
+            }
+        }
+        .contextMenu {
+            Button("Open in Edit") { app.openEdit(item) }
+            Divider()
+            Button("Keep") { app.flag(.pick, targets: acted) }
+            Button("Reject") { app.flag(.reject, targets: acted) }
+            Button("Unflag") { app.flag(.none, targets: acted) }
+        }
+        // Asks again when the key changes (the photo was read), an edit dropped the image, or Retry was clicked.
+        .task(id: app.thumbs[item.key] == nil && !failed ? item.key : nil) { await app.thumbnail(item) }
+    }
+
+    /// The menu acts on the selection when this photo is in it, else on this photo alone.
+    private var acted: [Item] { app.selection.contains(item.key) ? app.targets : [item] }
+
+    private func press() {
+        // `clickCount` may be read from a mouse event only.
+        if startedByPointer, NSApp.currentEvent?.clickCount == 2, NSEvent.modifierFlags.isDisjoint(with: [.command, .shift]) {
+            app.openEdit(item)
+        } else {
+            click()
+        }
+    }
+
+    private func marks(selected: Bool) -> some View {
+        let note = item.key.hash.flatMap { app.edit.noteMarks[$0] }
+        return VStack {
+            HStack(spacing: Scale.Space.xs) {
+                if selected { badge(Badge(symbol: "checkmark.square.fill", words: "Selected", token: .accent)) }
+                ForEach(cull, id: \.symbol) { badge($0) }
+                Spacer(minLength: 0)
+                ZStack {
+                    if let note {
+                        badge(
+                            Badge(
+                                symbol: note == .warn ? NoticeKind.warning.symbol : NoticeKind.info.symbol,
+                                words: "This photo has notes. Open it in Edit to read them.",
+                                token: note == .warn ? .warning : .muted))
+                    }
+                }
+                .motion(.standard, value: note != nil)
+            }
+            Spacer(minLength: 0)
+            HStack(spacing: Scale.Space.xs) {
+                ForEach(pipeline, id: \.symbol) { badge($0) }
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(Scale.Space.xs)
+    }
+
+    private func badge(_ badge: Badge) -> some View {
+        HStack(spacing: Scale.Space.xs) {
+            Image(systemName: badge.symbol).foregroundStyle(tokens(badge.token))
+            if let count = badge.count { Text(verbatim: count).monospacedDigit().foregroundStyle(tokens(.text)) }
+        }
+        .font(.scale(.caption))
+        .padding(.horizontal, Scale.Space.xs)
+        .frame(minWidth: 20, minHeight: 18)
+        .background(tokens(.bg), in: .capsule)
+        .help(Text(verbatim: badge.words))
     }
 }
 
@@ -521,51 +820,67 @@ struct SelectionPanel: View {
 
     var body: some View {
         let n = app.selection.keys.count
-        let none = app.targets.isEmpty
+        let targets = app.targets
+        let none = targets.isEmpty
+        // The value every photo shares, else none.
+        let rating = Set(targets.map(\.rating)).count == 1 ? targets[0].rating : nil
+        let flag = Set(targets.map(\.flag)).count == 1 ? targets[0].flag : nil
         ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(verbatim: n == 0 ? "No photo selected" : "\(n) selected").font(.headline)
-                HStack(spacing: 2) {
-                    ForEach(1...5, id: \.self) { r in
-                        Button("Rate \(r)", systemImage: "star") { app.rate(r) }.labelStyle(.iconOnly)
-                            .help(Text(verbatim: "\(r) stars  \(r)"))
+            VStack(alignment: .leading, spacing: Scale.Space.m) {
+                Text(verbatim: n > 0 ? "\(n) selected" : none ? "No photo selected" : "Focused photo")
+                    .font(.scale(.heading))
+                    .transaction { if !startedByPointer { $0.animation = nil } }  // ⇧ arrows and ⌘A do not roll it
+                    .numberRoll(n)
+                VStack(alignment: .leading, spacing: Scale.Space.xs) {
+                    SectionLabel("Rating and flag", tokens)
+                    HStack(spacing: 0) {
+                        ForEach(1...5, id: \.self) { r in
+                            Button("Rate \(r)", systemImage: r <= rating ?? 0 ? "star.fill" : "star") { app.rate(r) }
+                                .kitButton(.icon(), tokens).help(Text(verbatim: "\(r) stars (\(r))"))
+                                .accessibilityAddTraits(r == rating ? .isSelected : [])
+                        }
+                        Spacer()
+                        Button("No stars", systemImage: "star.slash") { app.rate(0) }
+                            .kitButton(.icon(), tokens).help("No stars (0)")
                     }
-                    Button("Rate 0", systemImage: "star.slash") { app.rate(0) }.labelStyle(.iconOnly).help("No stars  0")
-                }
-                .disabled(none)
-                HStack {
-                    Button("Keep") { app.flag(.pick) }.help("Keep  P")
-                    Button("Reject") { app.flag(.reject) }.help("Reject  X")
-                    Button("Unflag") { app.flag(.none) }.help("Unflag  U")
+                    HStack(spacing: Scale.Space.xs) {
+                        flagChip("Keep", "checkmark.circle", .pick, on: flag == .pick, "Keep (P)")
+                        flagChip("Reject", "xmark.circle", .reject, on: flag == .reject, "Reject (X)")
+                        flagChip("Unflag", "flag.slash", .none, on: false, "Unflag (U)")
+                    }
                 }
                 .disabled(none)
                 Divider()
-                Text("Apply to the selection").font(.system(size: 11, weight: .semibold)).foregroundStyle(tokens(.muted))
-                Menu("Apply preset") {
-                    ForEach(app.presets) { p in Button(p.name) { app.applyPreset(p.id) } }
-                }
-                .disabled(none || app.presets.isEmpty || app.batchRunning)
-                HStack {
-                    Button("Paste edits…") { app.paste() }
-                    Button("Auto look") { app.autoLook() }
-                }
-                .disabled(none || app.batchRunning)
-                if let note = app.batch {
-                    Text(verbatim: note.text)
-                    HStack {
-                        if let r = note.report, !r.skipped.isEmpty { Button("Show details") { details = true } }
-                        if let r = note.report, !r.changed.isEmpty, !note.undone { Button("Undo") { app.undoBatch() } }
+                VStack(alignment: .leading, spacing: Scale.Space.s) {
+                    SectionLabel("Apply to the selection", tokens)
+                    Menu {
+                        ForEach(app.presets) { p in Button(p.name) { app.applyPreset(p.id) } }
+                    } label: {
+                        wide("Apply preset")
                     }
+                    .menuStyle(.button).menuIndicator(.hidden).kitButton(.secondary, tokens)
+                    .disabled(none || app.presets.isEmpty || app.batchRunning)
+                    HStack(spacing: Scale.Space.s) {
+                        Button { app.paste() } label: { wide("Paste edits…") }
+                            .kitButton(.secondary, tokens, busy: app.pasteOpening)
+                        Button { app.autoLook() } label: { wide("Auto look") }.kitButton(.secondary, tokens)
+                    }
+                    .disabled(none || app.batchRunning)
+                    // Held open, so what is below stays put when a batch starts and ends.
+                    batchState.frame(maxWidth: .infinity, minHeight: 56, alignment: .topLeading)
                 }
                 Divider()
-                Button("Open in Edit") { if let item = app.cursorItem { app.openEdit(item) } }
-                    .buttonStyle(.borderedProminent).disabled(app.cursorItem == nil).help("Open in Edit  Enter")
-                Button("Export…") { app.go(.export) }.disabled(app.items.isEmpty)
+                VStack(spacing: Scale.Space.s) {
+                    Button { if let item = app.cursorItem { app.openEdit(item) } } label: { wide("Open in Edit") }
+                        .kitButton(.primary, tokens).disabled(app.cursorItem == nil).help("Open in Edit (Enter)")
+                    Button { app.go(.export) } label: { wide("Export…") }
+                        .kitButton(.secondary, tokens).disabled(app.items.isEmpty).help("Export (⌘E)")
+                }
                 Divider()
                 InfoCard(app: app, tokens: tokens, item: app.cursorItem)
             }
-            .font(.system(size: 12))
-            .padding(10)
+            .font(.scale(.label))
+            .padding(Scale.Space.m)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .sheet(isPresented: $details) { SkippedSheet(report: app.batch?.report) }
@@ -579,35 +894,81 @@ struct SelectionPanel: View {
             ) { groups, doc in app.pasteInto(groups, doc: doc) }
         }
     }
+
+    private func wide(_ text: String) -> some View { Text(verbatim: text).frame(maxWidth: .infinity) }
+
+    private func flagChip(_ label: String, _ symbol: String, _ flag: Flag, on: Bool, _ help: String) -> some View {
+        Button { app.flag(flag) } label: {
+            Label(label, systemImage: symbol).labelStyle(.titleAndIcon).frame(maxWidth: .infinity)
+        }
+        .kitButton(.chip(on: on), tokens).help(Text(verbatim: help))
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    /// The running batch's count with Cancel, then what came of it. Until the first count there is only its name.
+    @ViewBuilder private var batchState: some View {
+        let kinds: Set<JobKind> = [.pasteBatch, .applyPresetBatch, .autoBatch]
+        let job = app.batchRunning ? app.jobs.values.first { kinds.contains($0.kind) } : nil
+        VStack(alignment: .leading, spacing: Scale.Space.xs) {
+            if let job {
+                HStack {
+                    Text(verbatim: app.batchDoing).lineLimit(1)
+                    Spacer()
+                    Text(verbatim: "\(job.done) of \(job.total)").monospacedDigit().foregroundStyle(tokens(.muted))
+                    Button("Cancel", systemImage: "xmark") { app.cancel(job.job) }
+                        .kitButton(.icon(), tokens).help("Cancel")
+                }
+                ProgressView(value: Double(job.done), total: Double(max(job.total, 1)))
+                    .motion(.standard, value: job.done)
+            } else if let note = app.batch, !app.batchRunning {
+                NoticeLine(note.kind, note.text, tokens)
+                HStack(spacing: Scale.Space.s) {
+                    if let r = note.report, !r.changed.isEmpty, !note.undone {
+                        Button("Undo") { app.undoBatch() }.kitButton(.secondary, tokens)
+                    }
+                    if let r = note.report, !r.skipped.isEmpty {
+                        Button("Show details") { details = true }.kitButton(.link, tokens)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .loading(app.batchRunning && job == nil, label: app.batchDoing) { SkeletonText(tokens: tokens, lines: 2) }
+        .motion(.standard, value: app.batch)
+    }
 }
 
 /// Why photos were skipped in a batch (S10 §4).
 struct SkippedSheet: View {
     let report: BatchReport?
+    @Environment(\.windowTokens) private var tokens
     @Environment(\.dismiss) private var dismiss
 
     static let reasons = [
         "E_DOC_NEWER": "its edit is from a newer version",
         "E_DOC_PARSE": "its edit cannot be read",
-        "E_BATCH_STALE": "Changed since; not undone.",
+        "E_BATCH_STALE": "changed since, so not undone",
         "E_FILE_UNREADABLE": "the file cannot be read",
     ]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Skipped photos").font(.headline)
+        VStack(alignment: .leading, spacing: Scale.Space.m) {
+            PageTitle("Skipped photos", tokens)
             ScrollView {
-                VStack(alignment: .leading, spacing: 4) {
+                LazyVStack(alignment: .leading, spacing: Scale.Space.xs) {
                     ForEach(Array(lines.enumerated()), id: \.offset) { _, line in Text(verbatim: line) }
                 }
+                .font(.scale(.label)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
             }
             HStack {
                 Spacer()
-                Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Close") { dismiss() }.kitButton(.secondary, tokens).keyboardShortcut(.cancelAction)
             }
         }
-        .padding(20)
+        .padding(Scale.Space.xl)
         .frame(width: 420, height: 300)
+        .background(tokens(.bg))
+        .foregroundStyle(tokens(.text))
     }
 
     /// One line per skipped photo: its key and the reason.
@@ -628,33 +989,54 @@ struct InfoCard: View {
     @Bindable var app: AppModel
     let tokens: Tokens
     let item: Item?
-    @State private var meta: Meta?
-    @State private var look: String?
+    /// The photo shown, with what was read for it. It stays until the next one is read, so the arrow keys do not
+    /// blink the card.
+    @State private var shown: (item: Item, meta: Meta?, look: String?)?
+    @State private var stage = LoadPhase.Stage.hidden
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("Info").font(.headline).padding(.bottom, 2)
-            if let item {
-                Text(verbatim: [item.name, megapixels].compactMap { $0 }.joined(separator: " · ")).lineLimit(1)
-                Text(verbatim: meta?.capturedAt ?? item.capturedAt ?? "No capture time")
-                let shot = [meta?.iso.map { "ISO \($0)" }, meta?.focalMm.map { "\(Int($0)) mm" }].compactMap { $0 }
-                if !shot.isEmpty { Text(verbatim: shot.joined(separator: " · ")) }
-                Text(verbatim: item.edited ? "✎ Edit: \(look ?? "edited")" : "No edits")
-                Text(verbatim: "⇪ \(Self.exportText[item.exportState.rawValue] ?? "")")
-            } else {
-                Text("No photo focused.")
+        VStack(alignment: .leading, spacing: Scale.Space.s) {
+            SectionLabel("Info", tokens)
+            ZStack(alignment: .topLeading) {
+                if item == nil {
+                    Text("Click a photo to see its details.").foregroundStyle(tokens(.muted))
+                } else if stage != .hidden {
+                    SkeletonText(tokens: tokens, lines: 6)
+                } else if let shown {
+                    rows(shown.item, shown.meta, shown.look)
+                }
             }
+            .frame(maxWidth: .infinity, minHeight: 124, alignment: .topLeading)
         }
-        .foregroundStyle(tokens(.muted))
+        .loadStage(item != nil && shown?.item != item, $stage)
         .task(id: item) {
-            meta = nil
-            look = nil
-            guard let item else { return }
-            (meta, look) = await app.info(item)
+            guard let item else { return shown = nil }
+            let (meta, look) = await app.info(item)
+            if !Task.isCancelled { shown = (item, meta, look) }
         }
     }
 
-    private var megapixels: String? {
+    /// Always the same six rows, so the card keeps its height.
+    private func rows(_ item: Item, _ meta: Meta?, _ look: String?) -> some View {
+        let shot = [meta?.iso.map { "ISO \($0)" }, meta?.focalMm.map { "\(Int($0)) mm" }].compactMap { $0 }
+        return Grid(alignment: .leading, horizontalSpacing: Scale.Space.m, verticalSpacing: Scale.Space.xs) {
+            row("Photo", item.name)
+            row("Size", Self.megapixels(meta))
+            row("Taken", meta?.capturedAt ?? item.capturedAt)
+            row("Shot at", shot.isEmpty ? nil : shot.joined(separator: " · "))
+            row("Edit", item.edited ? look ?? "Edited" : "None")
+            row("Export", Self.exportText[item.exportState.rawValue])
+        }
+    }
+
+    private func row(_ label: String, _ value: String?) -> some View {
+        GridRow {
+            Text(verbatim: label).foregroundStyle(tokens(.muted))
+            Text(verbatim: value ?? "–").lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+        }
+    }
+
+    private static func megapixels(_ meta: Meta?) -> String? {
         guard let m = meta, m.width > 0, m.height > 0 else { return nil }
         return String(format: "%.1f MP", Double(m.width * m.height) / 1e6)
     }
