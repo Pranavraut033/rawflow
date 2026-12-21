@@ -10,6 +10,11 @@ struct SettingsView: View {
     let tokens: Tokens
     @State private var model: SettingsModel
     @FocusState private var authorFocus: Bool
+    @Environment(\.uiPolicy) private var policy
+
+    /// The bundle's version; a build run without a bundle has none.
+    private static let version =
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
 
     init(app: AppModel, tokens: Tokens) {
         self.app = app
@@ -19,99 +24,153 @@ struct SettingsView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                Text("Settings").font(.title3.weight(.semibold)).padding(.bottom, 8)
-                section("Appearance", error: model.errors["theme"]) {
-                    Picker("Theme", selection: Binding(get: { app.themeSetting }, set: { model.setTheme($0) })) {
-                        ForEach(SettingsModel.themes, id: \.0) { Text(verbatim: $0.1).tag($0.0) }
-                    }
-                    .labelsHidden().pickerStyle(.radioGroup).horizontalRadioGroupLayout()
-                }
-                section("Learning mode", error: model.errors["learning_mode"]) {
-                    Toggle(
-                        isOn: Binding(get: { app.learningMode }, set: { model.setLearning($0) })
-                    ) {
-                        Text(verbatim: (app.learningMode ? "On" : "Off") + " — explains each control in the help line, shows \"?\" and tips")
-                    }
-                    .toggleStyle(.switch)
-                }
-                section("Panel", error: nil) {
-                    HStack {
-                        Button("Show everything") { app.edit.panelChange(.showEverything) }
-                        Button("Reset layout") { app.edit.panelChange(.resetLayout) }
-                    }
-                    if let notice = app.edit.panelNotice {
-                        HStack {
-                            Text(verbatim: notice)
-                            Button("Undo") { app.edit.panelChange(.undo) }
-                            Button("Close") { app.edit.panelNotice = nil }
-                        }
-                        .foregroundStyle(tokens(.muted))
+            VStack(alignment: .leading, spacing: Scale.Space.m) {
+                PageTitle("Settings", tokens)
+                if let failed = model.failed {
+                    HStack(spacing: Scale.Space.s) {
+                        NoticeLine(.error, "Your settings could not be read. \(failed)", tokens)
+                        Button("Try again") { Task { await model.load() } }.kitButton(.link, tokens)
+                            .help("Read the settings again")
                     }
                 }
-                section("Photos", error: model.errors["show_paired_jpegs"]) {
-                    Toggle(
-                        isOn: Binding(get: { model.paired }, set: { model.setPaired($0) })
-                    ) {
-                        Text(verbatim: (model.paired ? "On" : "Off") + " — show camera JPEGs next to their RAW files")
+                sections.loading(model.reading, label: "Reading your settings…") {
+                    VStack(spacing: Scale.Space.m) {
+                        ForEach(0..<5, id: \.self) { _ in SkeletonCard(tokens: tokens, lines: 1) }
                     }
-                    .toggleStyle(.switch)
-                }
-                section("Credit", error: model.errors["author_name"]) {
-                    Text("Your name on presets you share")
-                    TextField("Your name on presets you share", text: $model.author)
-                        .labelsHidden()
-                        .focused($authorFocus)
-                        .onSubmit { model.saveAuthor() }
-                        .onChange(of: authorFocus) { if !authorFocus { model.saveAuthor() } }
-                }
-                section("Paths", error: nil) {
-                    path("Library", model.paths?.dataDir)
-                    path("Cache", model.paths?.cacheDir)
-                    path("Logs", model.paths?.logDir)
-                }
-                section("About and licences", error: nil) {
-                    Text("rawflow is free software, licensed GPL-3.0-or-later.")
-                    Text("It is built from open-source parts; each keeps its own licence, which comes with its source.")
-                        .foregroundStyle(tokens(.muted))
                 }
             }
-            .padding(.horizontal, 24).padding(.vertical, 16)
+            .padding(Scale.Space.l)
             .frame(maxWidth: 560, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .font(.scale(.body))
         .foregroundStyle(tokens(.text))
+        .tint(tokens(.accent))
         .background(tokens(.bg))
         .task { await model.load() }
     }
 
-    private func section<Content: View>(_ title: String, error: String?, @ViewBuilder _ content: () -> Content)
-        -> some View
-    {
-        VStack(alignment: .leading, spacing: 6) {
-            Divider().overlay(Rectangle().fill(tokens(.line)))
-            Text(verbatim: title).font(.caption.weight(.semibold)).foregroundStyle(tokens(.muted))
-            content()
-            if let error, !error.isEmpty {
-                Label { Text(verbatim: error) } icon: { Image(systemName: "exclamationmark.triangle") }
-                    .foregroundStyle(tokens(.danger))
+    private var sections: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            section("Appearance", "theme") {
+                SlidingTabs(
+                    items: SettingsModel.themes.map(\.0),
+                    selection: Binding(get: { app.themeSetting }, set: { model.setTheme($0) }), look: .pill, tokens: tokens,
+                    help: { $0 == "system" ? "Follow the Mac's light or dark setting" : "Always use this theme" },
+                    title: { id in SettingsModel.themes.first { $0.0 == id }?.1 ?? id }
+                )
+                .accessibilityLabel("Theme")
+            }
+            section("Learning mode", "learning_mode") {
+                toggle(
+                    "Explain each control", "Shows what a control does in the help line, with \"?\" buttons and tips.",
+                    Binding(get: { app.learningMode }, set: { model.setLearning($0) }))
+            }
+            section("Panel") {
+                HStack(spacing: Scale.Space.s) {
+                    Button("Show everything") { app.edit.panelChange(.showEverything) }.kitButton(.secondary, tokens)
+                        .help("Show every control of the Edit panel")
+                    Button("Reset layout") { app.edit.panelChange(.resetLayout) }.kitButton(.secondary, tokens)
+                        .help("Put the Edit panel back as it was at first")
+                }
+                panelNotice
+            }
+            section("Photos", "show_paired_jpegs") {
+                toggle(
+                    "Show camera JPEGs", "Lists the camera's own JPEGs next to their RAW files.",
+                    Binding(get: { model.paired }, set: { model.setPaired($0) }))
+            }
+            section("Credit", "author_name") {
+                Text("Your name on presets you share")
+                TextField("Your name on presets you share", text: $model.author)
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .focused($authorFocus)
+                    .onSubmit { model.saveAuthor() }
+                    .onChange(of: authorFocus) { if !authorFocus { model.saveAuthor() } }
+                    .shake(trigger: model.authorTries)
+                    .help("Others see this name when they import your presets")
+            }
+            section("Paths") {
+                path("Library", model.paths?.dataDir)
+                path("Cache", model.paths?.cacheDir)
+                path("Logs", model.paths?.logDir)
+            }
+            section("About and licences") {
+                Text(verbatim: "rawflow \(Self.version)").textSelection(.enabled)
+                Text("rawflow is free software, licensed GPL-3.0-or-later.")
+                Text("It is built from open-source parts; each keeps its own licence, which comes with its source.")
+                    .foregroundStyle(tokens(.muted))
             }
         }
-        .padding(.vertical, 12)
+        // The whole column, so the sections below an error glide with it.
+        .motion(.standard, value: model.errors)
+    }
+
+    /// The panel's last change with Undo. Its row is always there, so the sections below do not move.
+    private var panelNotice: some View {
+        HStack(spacing: Scale.Space.s) {
+            if let notice = app.edit.panelNotice {
+                HStack(spacing: Scale.Space.s) {
+                    NoticeLine(.info, notice, tokens).lineLimit(1).help(Text(verbatim: notice))
+                    Button("Undo") { app.edit.panelChange(.undo) }.kitButton(.link, tokens).help("Undo the panel change")
+                    Button("Close", systemImage: "xmark") { app.edit.panelNotice = nil }.kitButton(.icon(), tokens)
+                        .help("Close")
+                }
+                .transition(policy.fade)
+            }
+        }
+        .frame(minHeight: UIPolicy.minimumTarget)
+        .motion(app.edit.panelNotice == nil ? .exit : .standard, value: app.edit.panelNotice)
+    }
+
+    private func toggle(_ label: String, _ about: String, _ on: Binding<Bool>) -> some View {
+        Toggle(isOn: on) {
+            VStack(alignment: .leading, spacing: Scale.Space.xs) {
+                Text(verbatim: label)
+                Text(verbatim: about).font(.scale(.caption)).foregroundStyle(tokens(.muted))
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .toggleStyle(.switch)
+        .help(Text(verbatim: about))
+    }
+
+    /// A titled group; `key` names the setting it holds, whose "Saved" and error show here.
+    private func section<Content: View>(_ title: String, _ key: String? = nil, @ViewBuilder _ content: () -> Content)
+        -> some View
+    {
+        let error = key.flatMap { model.errors[$0] }.flatMap { $0.isEmpty ? nil : $0 }
+        let saved = key != nil && model.saved == key
+        return VStack(alignment: .leading, spacing: Scale.Space.s) {
+            Divider().overlay(Rectangle().fill(tokens(.line)))
+            HStack(spacing: Scale.Space.s) {
+                SectionLabel(title, tokens)
+                if saved {
+                    Label("Saved", systemImage: "checkmark").font(.scale(.caption)).foregroundStyle(tokens(.success))
+                        .transition(policy.fade)
+                }
+            }
+            .motion(saved ? .standard : .exit, value: saved)
+            content()
+            if let error { NoticeLine(.error, error, tokens).transition(policy.fade) }
+        }
+        .padding(.vertical, Scale.Space.s)
     }
 
     private func path(_ label: String, _ value: String?) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(verbatim: label)
-            HStack {
-                Text(verbatim: value ?? "…").foregroundStyle(tokens(.muted)).textSelection(.enabled)
-                if let value {
-                    Button("Reveal in Finder") {
-                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: value)])
-                    }
-                    .buttonStyle(.link)
-                }
+        HStack(spacing: Scale.Space.s) {
+            Text(verbatim: label).frame(width: 56, alignment: .leading)
+            Text(verbatim: value ?? "Not known").foregroundStyle(tokens(.muted)).textSelection(.enabled)
+                .lineLimit(1).truncationMode(.middle)
+                .help(Text(verbatim: value ?? ""))
+            Spacer(minLength: 0)
+            Button("Reveal in Finder") {
+                if let value { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: value)]) }
             }
+            .kitButton(.link, tokens)
+            .disabled(value == nil)
+            .help("Show this folder in Finder")
         }
     }
 }

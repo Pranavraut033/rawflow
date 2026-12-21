@@ -15,8 +15,31 @@ import enum RawflowProtocol.Group
 import struct RawflowProtocol.ImportedReply
 import struct RawflowProtocol.PresetEntry
 
-private func line(_ text: String, _ color: Color) -> some View {
-    Label { Text(verbatim: text) } icon: { Image(systemName: "exclamationmark.triangle") }.foregroundStyle(color)
+extension View {
+    /// The one size and look of the Export, Presets and Paste sheets.
+    func sheetPage(_ tokens: Tokens) -> some View {
+        padding(Scale.Space.xl)
+            .frame(width: 440, alignment: .leading)
+            .font(.scale(.body))
+            .foregroundStyle(tokens(.text))
+            .tint(tokens(.accent))
+            .background(tokens(.surface))
+    }
+}
+
+/// A place for one error line that keeps its height while empty, so the buttons under it stay still.
+private struct ErrorSlot: View {
+    let text: String?
+    let tokens: Tokens
+    @Environment(\.uiPolicy) private var policy
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            NoticeLine(.error, " ", tokens).hidden()
+            if let text { NoticeLine(.error, text, tokens).transition(policy.fade) }
+        }
+        .motion(text == nil ? .exit : .standard, value: text)
+    }
 }
 
 /// An unknown extension has no type: the panel then takes any file.
@@ -34,33 +57,42 @@ struct CreditCardView: View {
     @State private var failure: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Credit").bold()
+        VStack(alignment: .leading, spacing: Scale.Space.xs) {
+            SectionLabel("Credit", tokens)
             if let text = credit.description, !text.isEmpty { Text(verbatim: text) }
             if credit.authors.isEmpty { Text("No author is named.") }
             ForEach(Array(credit.authors.enumerated()), id: \.offset) { _, author in
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: Scale.Space.xs) {
                     Text(verbatim: "By \(author.name)" + (author.role.map { " (\($0))" } ?? ""))
                     ForEach(Array(author.links.enumerated()), id: \.offset) { _, link in
                         if link.clickable {
-                            Button { asked = link } label: { Text(verbatim: link.url) }.buttonStyle(.link)
+                            Button { asked = link } label: {
+                                Label { Text(verbatim: link.url) } icon: { Image(systemName: "arrow.up.right.square") }
+                                    .lineLimit(1).truncationMode(.middle)
+                            }
+                            .kitButton(.link, tokens)
+                            .help(Text(verbatim: "Open \(link.url)"))
                         } else {
-                            Text(verbatim: link.url).foregroundStyle(tokens(.muted))
+                            Text(verbatim: link.url).foregroundStyle(tokens(.muted)).lineLimit(1).truncationMode(.middle)
+                                .help(Text(verbatim: link.url))
                         }
                     }
                 }
             }
             Text(verbatim: "Licence: " + (credit.license ?? "none stated"))
-            Text(verbatim: (credit.verified == "Verified by rawflow" ? "✓ " : "⚠ ") + credit.verified)
+            NoticeLine(credit.verified == "Verified by rawflow" ? .success : .warning, credit.verified, tokens)
             if !credit.lineage.isEmpty {
                 Text("Based on:")
-                ForEach(Array(credit.lineage.enumerated()), id: \.offset) { _, l in Text(verbatim: "• " + l) }
+                ForEach(Array(credit.lineage.enumerated()), id: \.offset) { _, l in
+                    Text(verbatim: l).padding(.leading, Scale.Space.m)
+                }
             }
-            if let failure { line(failure, tokens(.danger)) }
+            if let failure { NoticeLine(.error, failure, tokens) }
         }
+        .font(.scale(.label))
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(8)
-        .overlay(RoundedRectangle(cornerRadius: 6).stroke(tokens(.line), lineWidth: 1))
+        .padding(Scale.Space.m)
+        .overlay { RoundedRectangle(cornerRadius: Scale.Radius.medium).strokeBorder(tokens(.line)) }
         .alert("Open link?", isPresented: Binding(get: { asked != nil }, set: { if !$0 { asked = nil } }), presenting: asked) {
             link in
             Button("Cancel", role: .cancel) {}.keyboardShortcut(.defaultAction)
@@ -85,6 +117,8 @@ struct SaveSheet: View {
     @State private var withPreset: Bool
     @State private var on: Set<Group> = [.light, .colour, .detail, .effects]
     @State private var error: String?
+    /// Failed tries for want of a name: the field shakes.
+    @State private var tries = 0
     @State private var busy = false
 
     private static let groups: [(Group, String)] = [
@@ -104,13 +138,18 @@ struct SaveSheet: View {
     private var trimmed: String { name.trimmingCharacters(in: .whitespaces) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Save as preset").font(.headline)
+        VStack(alignment: .leading, spacing: Scale.Space.l) {
+            PageTitle("Save as preset", tokens)
             TextField("Name", text: $name)
-                .onChange(of: name) { if name.count > 60 { name = String(name.prefix(60)) } }
+                .textFieldStyle(.roundedBorder)
+                .onChange(of: name) {
+                    if name.count > 60 { name = String(name.prefix(60)) }
+                    error = nil
+                }
                 .onSubmit(save)
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Include").foregroundStyle(tokens(.muted))
+                .shake(trigger: tries)
+            VStack(alignment: .leading, spacing: Scale.Space.s) {
+                SectionLabel("Include", tokens)
                 ForEach(Self.groups, id: \.0) { group, label in
                     Toggle(isOn: Binding(get: { on.contains(group) }, set: { if $0 { on.insert(group) } else { on.remove(group) } })) {
                         Text(verbatim: label)
@@ -119,20 +158,25 @@ struct SaveSheet: View {
                 Toggle("Current preset and its strength", isOn: $withPreset).disabled(activeId == nil)
             }
             Text(verbatim: "White balance, crop, rotate and lens are never saved in a preset. Author: \(model.author) (change in Settings).")
-                .foregroundStyle(tokens(.muted))
-            if let error { line(error, tokens(.danger)) }
-            HStack {
+                .font(.scale(.label)).foregroundStyle(tokens(.muted))
+                .fixedSize(horizontal: false, vertical: true)
+            ErrorSlot(text: error, tokens: tokens)
+            HStack(spacing: Scale.Space.s) {
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Save", action: save).keyboardShortcut(.defaultAction).disabled(busy || trimmed.isEmpty)
+                Button("Cancel") { dismiss() }.kitButton(.secondary, tokens).keyboardShortcut(.cancelAction)
+                Button("Save", action: save).kitButton(.primary, tokens, busy: busy).keyboardShortcut(.defaultAction)
             }
         }
-        .padding(20)
-        .frame(width: 440)
+        .sheetPage(tokens)
     }
 
     private func save() {
-        guard !busy, !trimmed.isEmpty else { return }
+        guard !busy else { return }
+        guard !trimmed.isEmpty else {
+            error = "Give the preset a name."
+            tries += 1
+            return
+        }
         error = nil
         busy = true
         let picked = Self.groups.map(\.0).filter(on.contains)
@@ -157,57 +201,91 @@ struct ImportSheet: View {
     @State private var code = ""
     @State private var found: ImportedReply?
     @State private var error: String?
+    /// Codes that were refused: the field shakes.
+    @State private var tries = 0
     @State private var busy = false
+    @Environment(\.uiPolicy) private var policy
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if let found { confirm(found) } else { choose }
-            if let error { line(error, tokens(.danger)) }
-            HStack {
-                Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+        VStack(alignment: .leading, spacing: Scale.Space.l) {
+            ZStack(alignment: .topLeading) {
                 if let found {
-                    Button("Add preset") { add(found) }.keyboardShortcut(.defaultAction).disabled(busy)
-                } else if !fromFile {
-                    Button("Continue", action: fromCode).keyboardShortcut(.defaultAction)
-                        .disabled(busy || code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    confirm(found).transition(policy.fade)
+                } else {
+                    choose.transition(policy.fade)
+                }
+            }
+            .motion(.standard, value: found != nil)
+            ErrorSlot(text: error, tokens: tokens)
+            HStack(spacing: Scale.Space.s) {
+                Spacer()
+                Button("Cancel") { dismiss() }.kitButton(.secondary, tokens).keyboardShortcut(.cancelAction)
+                if let found {
+                    Button("Add preset") { add(found) }.kitButton(.primary, tokens, busy: busy)
+                        .keyboardShortcut(.defaultAction)
+                } else if fromFile {
+                    Button("Choose file…", action: pick).kitButton(.primary, tokens, busy: busy)
+                        .keyboardShortcut(.defaultAction)
+                } else {
+                    Button("Continue", action: fromCode).kitButton(.primary, tokens, busy: busy)
+                        .keyboardShortcut(.defaultAction)
                 }
             }
         }
-        .padding(20)
-        .frame(width: 460)
+        .sheetPage(tokens)
     }
 
-    @ViewBuilder private func confirm(_ found: ImportedReply) -> some View {
-        Text(verbatim: "Add \"\(found.credit.name)\"?").font(.headline)
-        CreditCardView(credit: found.credit, tokens: tokens, model: model)
-        Text("If its id is taken by a different preset, it is added under a new id; the name stays.")
-            .foregroundStyle(tokens(.muted))
-    }
-
-    @ViewBuilder private var choose: some View {
-        Text("Import a preset").font(.headline)
-        Picker("Import from", selection: Binding(get: { fromFile }, set: { fromFile = $0; error = nil })) {
-            Text("Paste code").tag(false)
-            Text("Choose file or QR image…").tag(true)
+    private func confirm(_ found: ImportedReply) -> some View {
+        VStack(alignment: .leading, spacing: Scale.Space.l) {
+            PageTitle("Add \"\(found.credit.name)\"?", tokens)
+            CreditCardView(credit: found.credit, tokens: tokens, model: model)
+            Text("If its id is taken by a different preset, it is added under a new id; the name stays.")
+                .font(.scale(.label)).foregroundStyle(tokens(.muted))
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .labelsHidden().pickerStyle(.segmented)
-        if fromFile {
-            Text("Choose a .rawflowpreset file, or a PNG or JPEG image with a preset QR code.")
-            HStack { Button("Choose file…", action: pick).disabled(busy) }
-        } else {
-            Text("Paste an RF1. code here")
-            TextEditor(text: $code)
-                .font(.system(.body, design: .monospaced))
-                .frame(height: 90)
-                .scrollContentBackground(.hidden)
-                .padding(4)
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(tokens(.line), lineWidth: 1))
+    }
+
+    private var choose: some View {
+        VStack(alignment: .leading, spacing: Scale.Space.l) {
+            PageTitle("Import a preset", tokens)
+            SlidingTabs(
+                items: [false, true], selection: Binding(get: { fromFile }, set: { fromFile = $0; error = nil }),
+                look: .pill, tokens: tokens
+            ) { $0 ? "File or QR image" : "Paste code" }
+            .accessibilityLabel("Import from")
+            VStack(alignment: .leading, spacing: Scale.Space.s) {
+                if fromFile {
+                    Text("Choose a .rawflowpreset file, or a PNG or JPEG image with a preset QR code.")
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("Paste a preset code. It begins with RF1.")
+                    TextEditor(text: $code)
+                        .font(.scale(.body)).monospaced()
+                        .scrollContentBackground(.hidden)
+                        .padding(Scale.Space.xs)
+                        .background(tokens(.bg), in: .rect(cornerRadius: Scale.Radius.small))
+                        .overlay { RoundedRectangle(cornerRadius: Scale.Radius.small).strokeBorder(tokens(.line)) }
+                        .accessibilityLabel("Preset code")
+                        .shake(trigger: tries)
+                }
+            }
+            // One height for both, so the sheet does not jump.
+            .frame(maxWidth: .infinity, minHeight: 120, maxHeight: 120, alignment: .topLeading)
         }
     }
 
     private func fromCode() {
-        run { found = try await model.found(code: code) }
+        guard !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            error = "Paste a code first."
+            tries += 1
+            return
+        }
+        run {
+            do { found = try await model.found(code: code) } catch {
+                tries += 1
+                throw error
+            }
+        }
     }
 
     private func pick() {
@@ -258,101 +336,150 @@ struct ShareSheet: View {
     @State private var saved: String?
     @State private var replace: (path: String, kind: ExportKind)?
     @State private var copied = false
+    @State private var copies = 0
     @State private var busy = false
+    @Environment(\.uiPolicy) private var policy
 
     private static let qrPx = 768
     private var stem: String { PresetsModel.fileStem(preset.name) }
+    private var makingCode: Bool { !preset.hasLut && code == nil && codeError == nil }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(verbatim: "Share \"\(preset.name)\"").font(.headline)
-            Picker("Share as", selection: Binding(get: { tab }, set: { go($0) })) {
-                Text("Code").tag(Tab.code)
-                Text("QR code").tag(Tab.qr)
-                Text("File").tag(Tab.file)
-            }
-            .labelsHidden().pickerStyle(.segmented)
-            switch tab {
-            case .code: codeTab
-            case .qr: qrTab
-            case .file: fileTab
-            }
-            if let replace {
-                VStack(alignment: .leading, spacing: 6) {
-                    line("A file with this name already exists.", tokens(.warning))
-                    HStack {
-                        Button("Cancel") { self.replace = nil }
-                        Button("Replace") { write(replace.path, replace.kind, overwrite: true) }.disabled(busy)
-                    }
+        VStack(alignment: .leading, spacing: Scale.Space.l) {
+            PageTitle("Share \"\(preset.name)\"", tokens)
+            SlidingTabs(
+                items: [Tab.code, .qr, .file], selection: Binding(get: { tab }, set: { go($0) }), look: .pill, tokens: tokens
+            ) {
+                switch $0 {
+                case .code: "Code"
+                case .qr: "QR code"
+                case .file: "File"
                 }
             }
-            if let error { line(error, tokens(.danger)) }
-            if let saved { Label { Text(verbatim: "Saved \(saved)") } icon: { Image(systemName: "checkmark") } }
+            .accessibilityLabel("Share as")
+            VStack(alignment: .leading, spacing: Scale.Space.m) {
+                switch tab {
+                case .code: codeTab
+                case .qr: qrTab
+                case .file: fileTab
+                }
+            }
+            // One height for the three, so the sheet does not jump.
+            .frame(maxWidth: .infinity, minHeight: 250, maxHeight: 250, alignment: .topLeading)
+            outcome.frame(minHeight: 32, alignment: .leading)
             HStack {
                 Spacer()
-                Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Close") { dismiss() }.kitButton(.secondary, tokens).keyboardShortcut(.cancelAction)
             }
         }
-        .padding(20)
-        .frame(width: 440)
-        .task {
-            // The code is the preset's text through the core; a preset with a LUT has none (file only).
-            guard !preset.hasLut else { return }
-            do {
-                let text = try await model.code(of: preset.id)
-                code = text
-                qr = Self.qr(text)
-            } catch {
-                codeError = PresetsModel.errorText(error)
+        .sheetPage(tokens)
+        .task { await makeCode() }
+        .task(id: copies) {
+            guard copied else { return }
+            try? await Task.sleep(for: .seconds(2))
+            if !Task.isCancelled { copied = false }
+        }
+    }
+
+    /// What the last save did, or its question. One place, always there.
+    @ViewBuilder private var outcome: some View {
+        if let replace {
+            HStack(spacing: Scale.Space.s) {
+                NoticeLine(.warning, "This file already exists.", tokens)
+                Spacer(minLength: 0)
+                Button("Cancel") { self.replace = nil }.kitButton(.secondary, tokens)
+                Button("Replace") { write(replace.path, replace.kind, overwrite: true) }
+                    .kitButton(.destructive, tokens, busy: busy)
+                    .help(Text(verbatim: "Replace \(replace.path)"))
+            }
+        } else if let error {
+            NoticeLine(.error, error, tokens)
+        } else if let saved {
+            NoticeLine(.success, "Saved \(ExportModel.base(saved))", tokens).help(Text(verbatim: saved))
+        } else {
+            Color.clear.frame(height: 0)
+        }
+    }
+
+    /// The code is the preset's text through the core; a preset with a LUT has none (file only).
+    private func makeCode() async {
+        guard !preset.hasLut else { return }
+        codeError = nil
+        do {
+            let text = try await model.code(of: preset.id)
+            code = text
+            qr = Self.qr(text)
+        } catch {
+            codeError = PresetsModel.errorText(error)
+        }
+    }
+
+    @ViewBuilder private var codeFailed: some View {
+        if let codeError {
+            HStack(spacing: Scale.Space.s) {
+                NoticeLine(.error, codeError, tokens)
+                Button("Try again") { Task { await makeCode() } }.kitButton(.link, tokens).help("Make the code again")
             }
         }
     }
 
     @ViewBuilder private var codeTab: some View {
         if preset.hasLut {
-            Text(verbatim: PresetsModel.lutText)
+            NoticeLine(.info, PresetsModel.lutText, tokens)
         } else {
-            Text("Anyone with rawflow can paste this code with Import… → Paste code.")
-            if let codeError {
-                line(codeError, tokens(.danger))
-            } else if let code {
-                Text(verbatim: code).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
-                    .lineLimit(6)
-                    .padding(8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(tokens(.line), lineWidth: 1))
-            } else {
-                HStack { ProgressView().controlSize(.small); Text("Making the code…") }
+            Text("Anyone with rawflow can paste this code in Presets, with Import….")
+            codeFailed
+            if codeError == nil {
+                ScrollView {
+                    Text(verbatim: code ?? " ").font(.scale(.label)).monospaced().textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(Scale.Space.s)
+                }
+                .background(tokens(.bg), in: .rect(cornerRadius: Scale.Radius.small))
+                .overlay { RoundedRectangle(cornerRadius: Scale.Radius.small).strokeBorder(tokens(.line)) }
+                .loading(makingCode, label: "Making the code…") { Skeleton(tokens: tokens) }
             }
-            HStack {
-                Button("Copy code", action: copy).disabled(code == nil)
-                if copied { Label("Copied", systemImage: "checkmark").foregroundStyle(tokens(.success)) }
+            HStack(spacing: Scale.Space.s) {
+                Button("Copy code", action: copy).kitButton(.primary, tokens).disabled(code == nil)
+                if copied {
+                    Label("Copied", systemImage: "checkmark").foregroundStyle(tokens(.success)).transition(policy.fade)
+                }
             }
+            .motion(copied ? .standard : .exit, value: copied)
         }
     }
 
     @ViewBuilder private var qrTab: some View {
         if preset.hasLut {
-            Text(verbatim: PresetsModel.lutText)
+            NoticeLine(.info, PresetsModel.lutText, tokens)
         } else {
-            Text("Scan or drop this image into rawflow's Import… to add the preset.")
-            if let qr {
-                Image(decorative: qr, scale: 1).interpolation(.none).resizable().frame(width: 160, height: 160)
-                    .accessibilityLabel(Text(verbatim: "QR code for \(preset.name)"))
-            } else if code != nil {
+            Text("Save this image and send it. Import… reads the preset from it.")
+            if codeError != nil {
+                codeFailed
+            } else if code != nil && qr == nil {
                 // ponytail: drawn here from the core's code with CoreImage; serve has no `share_qr_png`
                 // (NOT_IN_SERVE). The alternative is a serve form of it and showing the PNG it returns.
-                line("This preset is too detailed for a QR code. Share the code or the file.", tokens(.warning))
-            } else if codeError == nil {
-                HStack { ProgressView().controlSize(.small); Text("Making the code…") }
+                NoticeLine(.warning, "This preset is too detailed for a QR code. Share the code or the file.", tokens)
+            } else {
+                ZStack {
+                    if let qr {
+                        Image(decorative: qr, scale: 1).interpolation(.none).resizable()
+                            .accessibilityLabel(Text(verbatim: "QR code for \(preset.name)"))
+                    }
+                }
+                .frame(width: 160, height: 160)
+                .loading(makingCode, label: "Making the code…") {
+                    Skeleton(tokens: tokens).frame(width: 160, height: 160)
+                }
             }
-            HStack { Button("Save image…") { choose(.qrPng(px: Self.qrPx)) }.disabled(busy) }
+            Button("Save image…") { choose(.qrPng(px: Self.qrPx)) }
+                .kitButton(.primary, tokens, busy: busy && replace == nil)
         }
     }
 
     @ViewBuilder private var fileTab: some View {
         Text(verbatim: "Saves \(stem).rawflowpreset" + (preset.hasLut ? " (with its LUT inside)." : "."))
-        HStack { Button("Save file…") { choose(.file) }.disabled(busy) }
+        Button("Save file…") { choose(.file) }.kitButton(.primary, tokens, busy: busy && replace == nil)
     }
 
     private func go(_ next: Tab) {
@@ -366,6 +493,7 @@ struct ShareSheet: View {
         guard let code else { return }
         NSPasteboard.general.clearContents()
         copied = NSPasteboard.general.setString(code, forType: .string)
+        copies += 1
         if !copied { error = "The code could not be copied. Select it and copy it by hand." }
     }
 
