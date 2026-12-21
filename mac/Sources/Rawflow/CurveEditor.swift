@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The tone curve editor (Tauri `Composites.tsx` Curve): channel chips, Reset, the graph, the readout and Add point.
+// The tone curve editor (Tauri `Composites.tsx` Curve): Reset, the channels, the graph, the readout and Add point.
 // Layout, drawing and input only. Every point rule (order, spacing, the 16-point limit, the drawn line) is the core's
 // `edit_curve`, asked through `EditModel`; a drag previews like a slider and commits once on release.
 import RawflowKit
@@ -15,6 +15,11 @@ struct CurveRow: View {
     let tokens: Tokens
     /// The point with the keyboard focus.
     @FocusState private var focused: Int?
+    @Environment(\.panelFocus) private var panel
+    @Environment(\.panelSection) private var section
+    @Namespace private var space
+    /// Counts channel changes made by a click: only those slide the pill.
+    @State private var clicks = 0
     /// A press is on the graph; `removing` when it was the second press on a point, which removed it.
     @State private var pressed = false
     @State private var removing = false
@@ -47,30 +52,27 @@ struct CurveRow: View {
         return !(x0 == 0 && y0 == 0 && x1 == 1 && y1 == 1)
     }
 
+    private var canReset: Bool {
+        !model.controlsOff && Self.canResetCurve(model.curveDoc, channel: current.channel)
+    }
+
     var body: some View {
         let ch = current
         let points = model.curvePoints
         let shown = model.curveActive.flatMap { points.indices.contains($0) ? points[$0] : nil }
         VStack(alignment: .leading, spacing: Scale.Space.s) {
-            Text(verbatim: control.label).foregroundStyle(tokens(.muted))
-            HStack(spacing: Scale.Space.xs) {
-                HStack(spacing: Scale.Space.xs) {
-                    ForEach(Self.channels, id: \.name) { c in chip(c.channel, c.name) }
-                }
-                .accessibilityElement(children: .contain)
-                .accessibilityLabel("Curve channel")
-                .accessibilityAddTraits(.isTabBar)
-                Spacer()
+            PanelSubheader(title: control.label, tokens: tokens) {
                 Button("Reset") { model.curveOp(.reset) }
                     .kitButton(.chip(on: false), tokens)
-                    .disabled(model.controlsOff || !Self.canResetCurve(model.curveDoc, channel: ch.channel))
+                    .disabled(!canReset)
                     .accessibilityLabel(Text(verbatim: "Reset \(ch.name) curve"))
                     .help(Text(verbatim: "Reset \(ch.name) curve"))
             }
+            channels
             graph(ch, points)
             HStack {
                 Text(verbatim: shown.map { "Input \(Self.to255($0[0])) · Output \(Self.to255($0[1]))" }
-                    ?? "Click to add a point, drag to shape")
+                    ?? "Click to add, drag to shape")
                     .font(.scale(.caption))
                     .foregroundStyle(tokens(.muted))
                     .monospacedDigit()
@@ -91,12 +93,56 @@ struct CurveRow: View {
         .onChange(of: model.curveActive) { _, now in if let now, focused != now { focused = now } }
     }
 
-    private func chip(_ channel: CurveChannel, _ name: String) -> some View {
-        let selected = model.curveChannel == channel
-        return Button(name) { model.setCurveChannel(channel) }
-            .kitButton(.chip(on: selected), tokens)
-            .help(Text(verbatim: "\(name) curve channel"))
-            .accessibilityAddTraits(selected ? .isSelected : [])
+    /// The channels as a segmented control as wide as the panel, each a dot of its colour and one letter. It looks as the
+    /// kit's `SlidingTabs` pill, which can neither fill a width nor hold a dot. ← and → change the channel, Return goes to
+    /// the curve's points.
+    private var channels: some View {
+        HStack(spacing: 0) {
+            ForEach(Self.channels, id: \.name) { c in
+                let on = model.curveChannel == c.channel
+                Button {
+                    if startedByPointer { clicks += 1 }
+                    model.setCurveChannel(c.channel)
+                } label: {
+                    HStack(spacing: Scale.Space.xs) {
+                        Circle().fill(tokens(c.token))
+                            .overlay { Circle().strokeBorder(tokens(on ? .onAccent : .line)) }
+                            .frame(width: Scale.Space.s, height: Scale.Space.s)
+                        Text(verbatim: String(c.name.prefix(1))).foregroundStyle(tokens(on ? .onAccent : .muted))
+                    }
+                    .frame(maxWidth: .infinity, minHeight: UIPolicy.minimumTarget)
+                    .background {
+                        if on {
+                            RoundedRectangle(cornerRadius: Scale.Radius.small).fill(tokens(.accent))
+                                .matchedGeometryEffect(id: "channel", in: space)
+                        }
+                    }
+                    .contentShape(.rect)
+                }
+                .ringButton(tokens)
+                .help(Text(verbatim: "\(c.name) curve channel"))
+                .accessibilityLabel(Text(verbatim: c.name))
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .fontWeight(.medium)
+        .background { RoundedRectangle(cornerRadius: Scale.Radius.small).strokeBorder(tokens(.line)) }
+        .motion(.move, value: clicks)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Curve channel")
+        .accessibilityAddTraits(.isTabBar)
+        .panelStop(control.id, ring: tokens)
+        .onPanelKey { key in
+            switch key {
+            case .step(let by) where abs(by) == 1:
+                let next = (Self.channels.firstIndex { $0.channel == model.curveChannel } ?? 0) + Int(by)
+                if Self.channels.indices.contains(next) { model.setCurveChannel(Self.channels[next].channel) }
+            case .enter: focused = 0
+            case .reset: if canReset { model.curveOp(.reset) }
+            default: return false
+            }
+            return true
+        }
     }
 
     // MARK: The graph
@@ -137,6 +183,15 @@ struct CurveRow: View {
                         .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .delete, .deleteForward]) {
                             key($0, i)
                         }
+                        // Tab goes round the points; Esc goes back to the channels.
+                        .onPanelKey { key in
+                            switch key {
+                            case .region(let back): focused = (i + (back ? points.count - 1 : 1)) % points.count
+                            case .leave: panel?.wrappedValue = PanelStop(section: section, control: control.id)
+                            default: return false
+                            }
+                            return true
+                        }
                         .position(x: points[i][0] * size.width, y: (1 - points[i][1]) * size.height)
                         .allowsHitTesting(false)
                         .accessibilityElement()
@@ -159,7 +214,7 @@ struct CurveRow: View {
             .gesture(drag(in: size, points: points))
         }
         .aspectRatio(1, contentMode: .fit)
-        .help("Click to add a point, drag to shape · double-click removes · arrow keys nudge the focused point (⇧ larger step), Delete removes it")
+        .help("Click to add a point, drag to shape · double-click removes · Return on the channels goes to the points: arrow keys nudge one (⇧ larger step), Tab goes to the next, Delete removes it, Esc goes back")
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(verbatim: "\(ch.name) curve"))
     }

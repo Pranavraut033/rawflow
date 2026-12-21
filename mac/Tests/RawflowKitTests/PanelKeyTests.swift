@@ -1,0 +1,166 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The right panel's keyboard model (`design/BRAND.md`, "Keyboard"): what a key means, where the arrows go, and what a
+// slider's text and value become.
+import Foundation
+import RawflowProtocol
+import Testing
+
+@testable import Rawflow
+@testable import RawflowKit
+
+@Test
+func panel_keys_as_the_table_says() throws {
+    func key(_ name: String) -> PanelKey? { PanelKey(KeyCombo(parsing: name)) }
+    let table: [(String, PanelKey)] = [
+        ("ArrowUp", .control(-1)), ("ArrowDown", .control(1)), ("ArrowLeft", .step(-1)), ("ArrowRight", .step(1)),
+        ("Shift+ArrowLeft", .step(-10)), ("Shift+ArrowRight", .step(10)), ("Cmd+ArrowLeft", .step(-0.1)),
+        ("Cmd+ArrowRight", .step(0.1)), ("Alt+ArrowUp", .section(-1)), ("Alt+ArrowDown", .section(1)),
+        ("Enter", .enter), ("Backspace", .reset), ("0", .reset), ("Escape", .leave), ("Tab", .region(backward: false)),
+        ("Shift+Tab", .region(backward: true)), ("1", .tab(0)), ("3", .tab(2)),
+    ]
+    for (name, means) in table { #expect(key(name) == means, "\(name)") }
+    // Menu keys, and combinations the table does not have, stay with whoever owns them.
+    for name in ["Cmd+Z", "Cmd+0", "4", "Alt+ArrowLeft", "Cmd+ArrowUp", "Shift+Cmd+ArrowLeft", "Shift+Enter", "Z"] {
+        #expect(key(name) == nil, "\(name)")
+    }
+}
+
+@Test
+func panel_rows_are_listed_and_never_routed() throws {
+    struct File: Decodable { let keys: [KeyRow], panel: [KeyRow] }
+    let data = try repoFile("app/src/keys.json")
+    let file = try JSONDecoder().decode(File.self, from: data)
+    var router = try KeyRouter(data)
+    let routed = Set(file.keys.flatMap(\.keys))
+    #expect(file.panel.count >= 11)
+    #expect(Set(router.rows.map(\.action)).count == router.rows.count)
+    for row in file.panel {
+        #expect(router.menuItems.first { $0.action == row.action }?.keyEquivalent == nil, "\(row.action)")
+        for name in row.keys {
+            #expect(PanelKey(KeyCombo(parsing: name)) != nil, "\(name)")
+            // With a panel control focused the router stays out of it, so one press does one thing.
+            #expect(router.route(KeyCombo(parsing: name), focus: .other, modalOpen: false, at: .now) == nil, "\(name)")
+            // A ⌘ key would reach the menu before the panel.
+            if name.contains("Cmd") { #expect(!routed.contains(name), "\(name)") }
+        }
+    }
+}
+
+@Test
+func panel_arrows_cross_sections() {
+    let all = [
+        PanelStops(id: "light", controls: ["exposure", "contrast"]), PanelStops(id: "detail", controls: ["contrast"]),
+        PanelStops(id: "history", controls: []),
+    ]
+    func at(_ section: String, _ control: String? = nil) -> PanelStop { PanelStop(section: section, control: control) }
+    func go(_ from: PanelStop?, _ by: Int) -> PanelStop? { PanelStops.control(from: from, by: by, in: all) }
+    #expect(go(nil, 1) == at("light", "exposure"))
+    #expect(go(nil, -1) == nil)
+    #expect(go(at("light", "exposure"), -1) == nil)
+    #expect(go(at("light", "contrast"), 1) == at("detail", "contrast"))
+    #expect(go(at("detail", "contrast"), -1) == at("light", "contrast"))
+    // From a header: into its own section, or back into the one before.
+    #expect(go(at("detail"), 1) == at("detail", "contrast"))
+    #expect(go(at("detail"), -1) == at("light", "contrast"))
+    // A section with nothing to stand on is met at its header.
+    #expect(go(at("detail", "contrast"), 1) == at("history"))
+    #expect(go(at("history"), 1) == nil)
+    #expect(go(at("history"), -1) == at("detail", "contrast"))
+    #expect(go(at("gone", "x"), 1) == at("light", "exposure"))
+
+    func header(_ from: PanelStop?, _ by: Int) -> PanelStop? { PanelStops.header(from: from, by: by, in: all) }
+    #expect(header(at("detail", "contrast"), -1) == at("detail"))
+    #expect(header(at("detail"), -1) == at("light"))
+    #expect(header(at("light", "exposure"), 1) == at("detail"))
+    #expect(header(at("light"), -1) == nil)
+    #expect(header(at("history"), 1) == nil)
+    #expect(header(nil, 1) == at("light"))
+}
+
+@Test
+func slider_text_shows_a_decimal_more_off_the_grid() {
+    #expect(SliderText.format(12, step: 1) == "12")
+    #expect(SliderText.format(12.3, step: 1) == "12.3")
+    #expect(SliderText.format(-0.4, step: 1) == "-0.4")
+    #expect(SliderText.format(-0.0, step: 1) == "0")
+    #expect(SliderText.format(0.15, step: 0.05) == "0.15")
+    #expect(SliderText.format(1, step: 0.05) == "1.00")
+    #expect(SliderText.format(0.155, step: 0.05) == "0.155")
+    #expect(SliderText.format(1.2, step: 0.1) == "1.2")
+    #expect(SliderText.format(1.25, step: 0.1) == "1.25")
+    // One more decimal at most in the panel; the field starts with all of them.
+    #expect(SliderText.format(12.3456, step: 1) == "12.3")
+    #expect(SliderText.full(12.3456, step: 1) == "12.3456")
+    #expect(SliderText.full(12, step: 1) == "12")
+
+    #expect(SliderText.number(" 12,5 ") == 12.5)
+    #expect(SliderText.number("+1.25°") == 1.25)
+    #expect(SliderText.number("80 %") == 80)
+    #expect(SliderText.number("nan") == nil)
+    #expect(SliderText.number("") == nil)
+}
+
+/// The apps behind `panelModel`, kept to the end of the run: an Edit model does not own its app, and its timers ask for it
+/// after the test.
+@MainActor private var apps: [AppModel] = []
+
+/// An Edit model with the core's panel and an open photo, and no serve behind it.
+@MainActor
+private func panelModel() throws -> EditModel {
+    let app = AppModel()
+    apps.append(app)
+    app.edit.panel = try JSONDecoder().decode(Panel.self, from: repoFile("mac/Tests/Fixtures/panel.json"))
+    app.edit.current = Item(
+        capturedAt: nil, edited: false, exportState: .changed, flag: .none, key: ItemKey.hash("h"), kind: .raw,
+        name: "a.arw", offline: false, path: nil, rating: 0)
+    app.edit.hash = "h"
+    app.edit.panelTab = .fineTune
+    return app.edit
+}
+
+@Test @MainActor
+func slider_steps_and_typed_values_keep_their_decimals() throws {
+    let model = try panelModel()
+    let contrast = try #require(model.panel?.sections[0].controls.first { $0.id == "basic.contrast" })
+    model.nudge(contrast, steps: 1)
+    model.nudge(contrast, steps: 0.1)
+    #expect(model.value(contrast) == 1.1)
+    model.nudge(contrast, steps: 10)
+    #expect(model.value(contrast) == 11.1)
+    model.enter(contrast, 12.345)
+    #expect(model.value(contrast) == 12.345)
+    model.nudge(contrast, steps: -1)
+    #expect(model.value(contrast) == 11.345)
+    model.enter(contrast, 5000)
+    #expect(model.value(contrast) == 100)
+    // A drag keeps to the steps, an Option-drag to tenths.
+    model.change(contrast, to: 20.26)
+    #expect(model.value(contrast) == 20)
+    model.change(contrast, to: 20.26, fine: true)
+    #expect(model.value(contrast) == 20.3)
+
+    model.nudgeGeometry("geometry.straighten", steps: 0.1, lo: -45, hi: 45, step: 0.1)
+    #expect(model.geometryValue("geometry.straighten") == 0.01)
+    model.typeGeometry("geometry.straighten", "1,257°", lo: -45, hi: 45, step: 0.1)
+    #expect(model.geometryValue("geometry.straighten") == 1.257)
+}
+
+@Test @MainActor
+func panel_stops_follow_what_the_panel_shows() throws {
+    let model = try panelModel()
+    let light = try #require(model.panelStops.first)
+    #expect(light.id == "light")
+    #expect(!light.controls.contains("auto"), "Auto is a button of the header")
+    #expect(light.controls.last == SectionView.more)
+    model.moreOpen.insert("light")
+    #expect(model.panelStops[0].controls.last == "curve")
+    // Only the open HSL tab's sliders are stops, after its tabs.
+    model.moreOpen.insert("colour")
+    let colour = try #require(model.panelStops.first { $0.id == "colour" }).controls
+    let hsl = try #require(colour.firstIndex(of: "basic.hsl"))
+    #expect(colour[hsl + 1] == "basic.hsl.red.h")
+    #expect(!colour.contains("basic.hsl.red.s"))
+    #expect(model.panelStops.last == PanelStops(id: "history", controls: []))
+    model.panelTab = .details
+    #expect(model.panelStops.isEmpty)
+}

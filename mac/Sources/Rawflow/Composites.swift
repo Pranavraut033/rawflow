@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The panel's composite rows (Tauri `Composites.tsx`, `Row.tsx`): HSL, split toning, Rotate, Auto and the white balance
-// picker, and the Crop button. Their sliders, labels and tabs come from the core's panel; this only lays them out, and the
+// The panel's composite rows (Tauri `Composites.tsx`, `Row.tsx`): HSL, split toning and the white balance
+// picker. Their sliders, labels and tabs come from the core's panel; this only lays them out, and the
 // panel around them turns them off. The tone curve is `CurveEditor.swift`.
 import RawflowKit
 // Named one by one: the generated `View` (`preview::View`) would hide SwiftUI's.
@@ -16,17 +16,39 @@ struct HslRow: View {
     let tabs: [PanelSection]
     let tokens: Tokens
 
+    /// The colour alone ("Red"): the open tab above already says "hue", and the full label stays in the tooltip.
+    private func short(_ child: PanelControl, in tab: PanelSection) -> PanelControl {
+        let tail = " " + tab.label.lowercased()
+        guard child.label.hasSuffix(tail) else { return child }
+        return PanelControl(
+            fields: child.fields, front: child.front, group: child.group, id: child.id, kind: child.kind,
+            label: child.label, short: String(child.label.dropLast(tail.count)))
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: Scale.Space.s) {
-            Text(verbatim: control.label).foregroundStyle(tokens(.muted))
+        VStack(alignment: .leading, spacing: 0) {
+            PanelSubheader(title: control.label, tokens: tokens)
             // The model keeps the tab: the "?" explains the open one.
             SlidingTabs(items: tabs.map(\.id), selection: $model.hslTabId, look: .pill, tokens: tokens, help: { _ in "HSL channel" }) { id in
                 tabs.first { $0.id == id }?.label ?? id
             }
             .accessibilityLabel("HSL channel")
-            ForEach(tabs.first { $0.id == model.hslTabId }?.controls ?? []) { child in
-                SliderRow(model: model, control: child, tokens: tokens, value: model.value(child), fine: model.fineRead(child))
+            .panelStop(control.id, ring: tokens)
+            .onPanelKey { key in
+                guard case .step(let by) = key, abs(by) == 1 else { return false }
+                let next = (tabs.firstIndex { $0.id == model.hslTabId } ?? 0) + Int(by)
+                if tabs.indices.contains(next) { model.hslTabId = tabs[next].id }
+                return true
+            }
+            .padding(.bottom, Scale.Space.xs)
+            if let tab = tabs.first(where: { $0.id == model.hslTabId }) {
+                ForEach(tab.controls) { child in
+                    SliderRow(
+                        model: model, control: short(child, in: tab), tokens: tokens, value: model.value(child),
+                        fine: model.fineRead(child)
+                    )
                     .equatable()
+                }
             }
         }
     }
@@ -40,59 +62,13 @@ struct SplitToneRow: View {
     let tokens: Tokens
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Scale.Space.s) {
-            Text(verbatim: control.label).foregroundStyle(tokens(.muted))
+        VStack(alignment: .leading, spacing: 0) {
+            PanelSubheader(title: control.label, tokens: tokens)
             ForEach(controls) { child in
                 SliderRow(model: model, control: child, tokens: tokens, value: model.value(child), fine: model.fineRead(child))
                     .equatable()
             }
         }
-    }
-}
-
-/// "Rotate" with its two buttons; the panel row counts as a use of the control, the rail does not.
-struct RotateRow: View {
-    @Bindable var model: EditModel
-    let control: PanelControl
-    let tokens: Tokens
-
-    var body: some View {
-        HStack {
-            Text(verbatim: control.label)
-            Spacer()
-            Button("Rotate left") { model.rotate(-1, count: true) }
-                .kitButton(.secondary, tokens)
-                .help("Rotate left (⌘[)")
-            Button("Rotate right") { model.rotate(1, count: true) }
-                .kitButton(.secondary, tokens)
-                .help("Rotate right (⌘])")
-        }
-    }
-}
-
-/// The Light section's Auto button: sets the Light sliders from the rendered histogram (`edit_auto_light`).
-struct AutoRow: View {
-    @Bindable var model: EditModel
-    let control: PanelControl
-    let tokens: Tokens
-
-    var body: some View {
-        Button { model.autoLight() } label: { Text(verbatim: control.label) }
-            .kitButton(.secondary, tokens, busy: model.autoEditing == .light)
-            .help("Auto light adjustments")
-    }
-}
-
-/// The panel's Crop button, labelled by the core; it does what the rail button and key R do.
-struct CropRow: View {
-    @Bindable var model: EditModel
-    let control: PanelControl
-    let tokens: Tokens
-
-    var body: some View {
-        Button { model.toggleCropping() } label: { Text(verbatim: control.label) }
-            .kitButton(.secondary, tokens)
-            .help("Crop (R)")
     }
 }
 
@@ -102,8 +78,16 @@ struct WbPickerRow: View {
     let tokens: Tokens
 
     var body: some View {
-        Button { model.togglePicking() } label: { Text(verbatim: control.label) }
-            .kitButton(.secondary, tokens)
-            .help("White balance picker (W)")
+        Button { model.togglePicking() } label: {
+            Label { Text(verbatim: control.label) } icon: { Image(systemName: "eyedropper") }
+        }
+        .kitButton(.chip(on: model.picking), tokens)
+        .help("White balance picker (W)")
+        .panelStop(control.id, ring: tokens)
+        .onPanelKey {
+            if $0 == .enter { model.togglePicking() }
+            return $0 == .enter
+        }
+        .frame(height: PanelGrid.rowHeight)
     }
 }

@@ -23,6 +23,8 @@ struct EditView: View {
     let tokens: Tokens
     let policy: UIPolicy
     @FocusState private var focus: FocusStop?
+    /// The rail button the keyboard is on, by its label.
+    @FocusState private var railAt: String?
 
     /// The stops this view has now (S10 §2.7.3): no presets panel yet; the top bar is the window toolbar. The
     /// action bar is disabled and the panel empty with no photo open.
@@ -37,17 +39,18 @@ struct EditView: View {
     }
 
     var body: some View {
-        // Regions are declared in `UIPolicy.focusOrder`, each a focus section; Tab on the custom stops (photo,
-        // filmstrip, help line) moves by that order (`tab`), and native controls follow it from their region.
+        // Regions are declared in `UIPolicy.focusOrder`, each a focus section; Tab moves between them by that order
+        // (`tab`), and arrows move inside one.
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 rail.frame(width: 44).background(Backdrop(region: .toolRail, policy: policy, tokens: tokens))
+                    .onKeyPress(keys: [.tab, Self.backTab]) { tab($0, from: .toolStrip) }
                     .focusSection()
                 divider
                 CanvasView(model: model, tokens: tokens, policy: policy, focus: $focus, tab: tab)
                     .focusSection()
                 divider
-                PanelView(model: model, tokens: tokens, focus: $focus)
+                rightPanel
                     .frame(width: PanelView.width)
                     .background(Backdrop(region: .rightPanel, policy: policy, tokens: tokens))
                     .focusSection()
@@ -69,16 +72,29 @@ struct EditView: View {
             ) { groups, doc in model.app.pasteInto(groups, doc: doc) }
         }
         .loadStage(model.opening, $model.openStage)
+        // The crop frame takes the focus when it shows; the photo takes it back.
+        .onChange(of: model.cropping) { _, on in if !on { focus = .photo } }
+        // This runs before the focused view's own keys: Return on a slider of the crop panel types a value.
         .onKeyPress(keys: [.return, .escape]) { press in
-            guard model.cropping else { return .ignored }
+            guard model.cropping, press.key == .escape || focus != .rightPanel else { return .ignored }
             return model.app.key(press, focus: .other)
         }
     }
 
-    /// Tab or ⇧Tab on a custom stop: the next stop of `UIPolicy.focusOrder` that can take focus now.
-    /// ponytail: only the custom stops (photo, filmstrip, help line) take Tab here. Inside the rail, the action bar and
-    /// the right panel, and when leaving them, Tab is AppKit's key-view loop, so S14-A38 checks that order by hand.
-    /// The filmstrip's handler also catches Tab from a focused tile, so the filmstrip is one stop; tiles take ← →.
+    /// The crop tool's controls while cropping, else the tabs.
+    @ViewBuilder private var rightPanel: some View {
+        if model.cropping {
+            CropPanel(model: model, tokens: tokens)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .focused($focus, equals: .rightPanel)
+                .onKeyPress(keys: [.tab, Self.backTab]) { tab($0, from: .rightPanel) }
+        } else {
+            PanelView(model: model, tokens: tokens, focus: $focus, tab: tab)
+        }
+    }
+
+    /// Tab or ⇧Tab in a region: the next stop of `UIPolicy.focusOrder` that can take focus now. Each region is one stop;
+    /// what is inside takes the arrows. Only the action bar's buttons keep AppKit's key-view loop.
     private func tab(_ press: KeyPress, from stop: FocusStop) -> KeyPress.Result {
         let backward = press.modifiers.contains(.shift) || press.key == Self.backTab
         guard
@@ -91,40 +107,76 @@ struct EditView: View {
     }
 
     /// AppKit's ⇧Tab character (`NSBackTabCharacter`).
-    static let backTab = KeyEquivalent("\u{19}")
+    nonisolated static let backTab = KeyEquivalent("\u{19}")
 
     // A shape, not a bare Color: a Color overlay spreads into the safe area and ran up through the toolbar.
     private var divider: some View { Divider().overlay(Rectangle().fill(tokens(.line))) }
 
     private var rail: some View {
         GlassRail(glass: policy.backdrop(.toolRail) == .glass) {
-            railButton("slider.horizontal.3", "Adjust", on: true) {}.focused($focus, equals: .toolStrip)
-            railButton("crop.rotate", "Crop & rotate", key: "tool.crop", on: model.cropping) { model.toggleCropping() }
-                .disabled(model.controlsOff)
-            railButton("eyedropper", "White balance picker", key: "tool.wb_picker", on: model.picking) { model.togglePicking() }
-                .disabled(model.controlsOff)
-            Rectangle().fill(tokens(.line)).frame(width: 20, height: 1)
-            railButton("scope", "Focus peek", on: model.focusPeek) { model.toggleFocusPeek() }
-                .disabled(model.current == nil)
-            railButton(
-                "square.split.2x1", "Before and after split", key: "view.split", on: model.split,
-                help: EditView.tip("Before and after split", "view.split", model.app.router) + " · hold \\ for before"
-            ) { model.toggleSplit() }
-                .disabled(model.current == nil)
+            ForEach(railItems, id: \.label) { item in
+                if item.label == "Focus peek" { Rectangle().fill(tokens(.line)).frame(width: 20, height: 1) }
+                railButton(item)
+            }
             Spacer()
         }
     }
 
-    private func railButton(
-        _ symbol: String, _ label: String, key: String? = nil, on: Bool, help: String? = nil,
-        _ action: @escaping () -> Void
-    ) -> some View {
-        RailButton(
-            symbol: symbol, on: on, glass: policy.backdrop(.toolRail) == .glass, tokens: tokens,
-            help: help ?? Self.tip(label, key, model.app.router), action: action
+    private struct RailItem {
+        let symbol: String
+        let label: String
+        var key: String?
+        let on: Bool
+        var off = false
+        var tip = ""
+        var action: () -> Void = {}
+    }
+
+    private var railItems: [RailItem] {
+        [
+            RailItem(symbol: "slider.horizontal.3", label: "Adjust", on: true),
+            RailItem(
+                symbol: "crop.rotate", label: "Crop & rotate", key: "tool.crop", on: model.cropping, off: model.controlsOff
+            ) { model.toggleCropping() },
+            RailItem(
+                symbol: "eyedropper", label: "White balance picker", key: "tool.wb_picker", on: model.picking,
+                off: model.controlsOff
+            ) { model.togglePicking() },
+            RailItem(symbol: "scope", label: "Focus peek", on: model.focusPeek, off: model.current == nil) {
+                model.toggleFocusPeek()
+            },
+            RailItem(
+                symbol: "square.split.2x1", label: "Before and after split", key: "view.split", on: model.split,
+                off: model.current == nil, tip: " · hold \\ for before"
+            ) { model.toggleSplit() },
+        ]
+    }
+
+    /// The rail is one stop: ↑ and ↓ move along its buttons, Return presses.
+    @ViewBuilder private func railButton(_ item: RailItem) -> some View {
+        let button = RailButton(
+            symbol: item.symbol, on: item.on, glass: policy.backdrop(.toolRail) == .glass, tokens: tokens,
+            help: Self.tip(item.label, item.key, model.app.router) + item.tip, action: item.action
         )
-        .accessibilityLabel(label)
-        .accessibilityAddTraits(on ? .isSelected : [])
+        .accessibilityLabel(Text(verbatim: item.label))
+        .accessibilityAddTraits(item.on ? .isSelected : [])
+        .focusable()
+        .focused($railAt, equals: item.label)
+        .focusEffectDisabled()
+        .overlay { FocusRingShape(on: railAt == item.label, tokens: tokens, cornerRadius: Scale.Radius.medium) }
+        .onPanelKey { key in
+            switch key {
+            case .control(let by):
+                let free = railItems.filter { !$0.off }.map(\.label)
+                if let at = free.firstIndex(of: item.label), free.indices.contains(at + by) { railAt = free[at + by] }
+            case .enter: item.action()
+            case .leave where !model.cropping: focus = .photo
+            default: return false
+            }
+            return true
+        }
+        .disabled(item.off)
+        if item.label == "Adjust" { button.focused($focus, equals: .toolStrip) } else { button }
     }
 
     /// "Crop (R)": the label and the action's first key from `keys.json`, when it has one.
@@ -161,11 +213,113 @@ struct FlipButtons: View {
 }
 
 extension View {
-    /// One fold of the right panel: the inset every row shares, and a line under it.
-    func panelFold(_ tokens: Tokens) -> some View {
-        padding(.horizontal, PanelView.rowPadding)
-            .padding(.vertical, Scale.Space.xs)
-            .overlay(alignment: .bottom) { Rectangle().fill(tokens(.line)).frame(height: 1) }
+    /// One fold of the right panel: the inset every row shares. Its header draws the line.
+    func panelFold(_ tokens: Tokens) -> some View { padding(.horizontal, PanelView.rowPadding) }
+}
+
+// MARK: The keyboard in the right panel (`PanelKey`, `PanelStops`)
+
+extension KeyCombo {
+    /// A press as `keys.json` writes it.
+    init(_ press: KeyPress) {
+        let key =
+            switch press.key {
+            case .leftArrow: "ArrowLeft"
+            case .rightArrow: "ArrowRight"
+            case .upArrow: "ArrowUp"
+            case .downArrow: "ArrowDown"
+            case .return: "Enter"
+            case .escape: "Escape"
+            case .delete: "Backspace"
+            case .tab, EditView.backTab: "Tab"
+            default: press.characters
+            }
+        self.init(
+            key: key, command: press.modifiers.contains(.command),
+            shift: press.modifiers.contains(.shift) || press.key == EditView.backTab,
+            option: press.modifiers.contains(.option), control: press.modifiers.contains(.control))
+    }
+}
+
+private struct PanelFocusKey: EnvironmentKey {
+    static var defaultValue: FocusState<PanelStop?>.Binding? { nil }
+}
+
+private struct PanelSectionKey: EnvironmentKey {
+    static let defaultValue = "look"
+}
+
+extension EnvironmentValues {
+    /// Where the keyboard stands in the panel, for the rows that can take it.
+    var panelFocus: FocusState<PanelStop?>.Binding? {
+        get { self[PanelFocusKey.self] }
+        set { self[PanelFocusKey.self] = newValue }
+    }
+    /// The panel section a row is in.
+    var panelSection: String {
+        get { self[PanelSectionKey.self] }
+        set { self[PanelSectionKey.self] = newValue }
+    }
+}
+
+private struct PanelStopModifier: ViewModifier {
+    let control: String?
+    let ring: Tokens?
+    @Environment(\.panelFocus) private var focus
+    @Environment(\.panelSection) private var section
+
+    func body(content: Content) -> some View {
+        let stop = PanelStop(section: section, control: control)
+        Group {
+            if let focus {
+                if let ring { content.rowFocus(focus, equals: stop, tokens: ring) } else { content.focused(focus, equals: stop) }
+            } else {
+                content
+            }
+        }
+        .id(stop)
+    }
+}
+
+extension View {
+    /// A place of `EditModel.panelStops` (nil: the section's header). `ring` makes the view itself take the focus and draw
+    /// the ring; leave it out for what does both already (`KitSlider`, `PanelSectionHeader`).
+    func panelStop(_ control: String?, ring: Tokens? = nil) -> some View {
+        modifier(PanelStopModifier(control: control, ring: ring))
+    }
+
+    /// Takes the focus for a row of native controls, which take it only with Full Keyboard Access on, and draws the ring
+    /// round the row. The focus sits behind the row, so its buttons do not each draw their own.
+    func rowFocus<Stop: Hashable>(
+        _ focus: FocusState<Stop?>.Binding, equals stop: Stop, tokens: Tokens
+    ) -> some View {
+        background { Color.clear.focusable().focused(focus, equals: stop).focusEffectDisabled().accessibilityHidden(true) }
+            .overlay { FocusRingShape(on: focus.wrappedValue == stop, tokens: tokens).padding(.horizontal, -Scale.Space.xs) }
+    }
+
+    /// Runs `act` for a panel key; false passes the press on. The panel has had it first (`PanelView.key`).
+    func onPanelKey(_ act: @escaping (PanelKey) -> Bool) -> some View {
+        onKeyPress { press in PanelKey(KeyCombo(press)).map(act) == true ? .handled : .ignored }
+    }
+
+    /// The keys of a header: ← closes, → opens, Return does the other. A key never animates it.
+    fileprivate func foldKeys(_ open: Binding<Bool>) -> some View {
+        onPanelKey { key in
+            switch key {
+            case .step(let by) where abs(by) == 1: open.wrappedValue = by > 0
+            case .enter: open.wrappedValue.toggle()
+            default: return false
+            }
+            return true
+        }
+    }
+}
+
+extension EditModel {
+    fileprivate func open(_ section: String) -> Binding<Bool> {
+        Binding(
+            get: { self.openSections.contains(section) },
+            set: { if $0 { self.openSections.insert(section) } else { self.openSections.remove(section) } })
     }
 }
 
@@ -234,31 +388,15 @@ struct CanvasView: View {
             Rectangle().fill(tokens(.photoSurround))
             if model.cropping {
                 VStack(spacing: 0) {
-                    CropTopStrip(model: model, tokens: tokens, policy: policy)
-                        .padding(.horizontal, Scale.Space.m)
-                        .padding(.top, Scale.Space.m)
-                        .padding(.bottom, Scale.Space.s)
-                    HStack(spacing: Scale.Space.s) {
-                        GeometryReader { geo in
-                            photo(geo.size)
-                                .onChange(of: geo.size, initial: true) { _, size in
-                                    model.setViewport(size, scale: scale)
-                                }
-                        }
-                        TransformSlidersPanel(model: model, tokens: tokens)
-                            .frame(width: 204)
+                    GeometryReader { geo in
+                        photo(geo.size)
+                            .onChange(of: geo.size, initial: true) { _, size in model.setViewport(size, scale: scale) }
                     }
-                    .padding(.horizontal, Scale.Space.m)
-                    VStack(spacing: Scale.Space.s) {
-                        StraightenDial(model: model, tokens: tokens)
-                            .frame(maxWidth: 460)
-                        CropBottomButtons(model: model, tokens: tokens)
-                    }
-                    .frame(minHeight: 64)
-                    .padding(.horizontal, Scale.Space.m)
-                    .padding(.top, Scale.Space.s)
-                    .padding(.bottom, Scale.Space.m)
+                    StraightenDial(model: model, tokens: tokens)
+                        .frame(maxWidth: 460)
+                        .padding(.top, Scale.Space.s)
                 }
+                .padding(Scale.Space.m)
             } else {
                 GeometryReader { geo in
                     ZStack {
@@ -785,58 +923,111 @@ struct StrengthRow: View {
 struct PanelView: View {
     @Bindable var model: EditModel
     let tokens: Tokens
-    /// The Edit view's focus: the Look | Fine-tune control is the right panel's entry stop.
+    /// The Edit view's focus: the tabs are the right panel's entry stop.
     let focus: FocusState<FocusStop?>.Binding
+    let tab: (KeyPress, FocusStop) -> KeyPress.Result
+    @FocusState private var at: PanelStop?
+    /// Where the focus goes once its section, just opened, is on screen.
+    @State private var landing: PanelStop?
 
     /// The rows' text size: the wireframe's 12 px body (design/wireframes/v2-edit-compact.html).
     static let fontSize = Scale.Text.label.rawValue
-    static let valueWidth: CGFloat = 46
+    static let valueWidth = PanelGrid.value
     static let rowPadding = Scale.Space.m
-    /// Tauri's 288 px column (`Edit.tsx`), with its 78 px label column; a long label is cut and shown on hover.
+    /// Tauri's 288 px column (`Edit.tsx`).
     static let width: CGFloat = 288
-    static let labelWidth: CGFloat = 78
     @Environment(\.uiPolicy) private var policy
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // Not off with the controls: the tab can be switched while a photo loads. It is the panel's entry stop.
-            Ringed(tokens: tokens, entry: focus) {
-                PanelTabBar(selection: $model.panelTab, tokens: tokens)
-            }
-            .padding(.horizontal, Self.rowPadding)
-            .padding(.vertical, Scale.Space.xs)
-            if let off = model.offReason { offLine(off) }
-            ScrollViewReader { scroller in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        if model.current == nil && model.panelTab != .look {
-                            StateCard(
-                                tokens: tokens, icon: "photo", title: "No photo open",
-                                message: model.panelTab == .details
-                                    ? "Choose a photo to see its details." : "Choose a photo to adjust it.")
-                        } else {
-                            if model.panelTab != .details {
-                                if model.current != nil { CloseUpsFold(model: model, tokens: tokens) }
-                                PhotoNotesFold(model: model, tokens: tokens)
-                            }
-                            switch model.panelTab {
-                            case .look: LookPanel(model: model, tokens: tokens)
-                            case .fineTune: fineTune
-                            case .details: DetailsPanel(model: model, tokens: tokens)
-                            }
-                        }
+        ScrollViewReader { scroller in
+            VStack(alignment: .leading, spacing: 0) {
+                // Not off with the controls: the tab can be switched while a photo loads. It is the panel's entry stop.
+                PanelTabBar(selection: $model.panelTab, tokens: tokens, focus: focus)
+                    .padding(.horizontal, Self.rowPadding)
+                    .padding(.vertical, Scale.Space.xs)
+                if let off = model.offReason { offLine(off) }
+                ScrollView { content }
+                    .task(id: model.reveal) {  // "Go to": the sections open first (`SectionView`), then the row is brought in
+                        guard let id = model.reveal else { return }
+                        try? await Task.sleep(for: .milliseconds(150))
+                        policy.withMotion(.move) { scroller.scrollTo(id, anchor: .center) }
+                        model.reveal = nil
                     }
-                }
-                .task(id: model.reveal) {  // "Go to": the sections open first (`SectionView`), then the row is brought in
-                    guard let id = model.reveal else { return }
-                    try? await Task.sleep(for: .milliseconds(150))
-                    policy.withMotion(.move) { scroller.scrollTo(id, anchor: .center) }
-                    model.reveal = nil
-                }
+                    .clipped()
             }
-            .clipped()
+            .environment(\.panelFocus, $at)
+            .onKeyPress { key($0, scroller) }
+            .onChange(of: model.openSections) {
+                guard let stop = landing else { return }
+                landing = nil
+                stand(on: stop, scroller)
+            }
         }
         .font(.scale(.label))
+    }
+
+    @ViewBuilder private var content: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if model.current == nil && model.panelTab != .look {
+                StateCard(
+                    tokens: tokens, icon: "photo", title: "No photo open",
+                    message: model.panelTab == .details
+                        ? "Choose a photo to see its details." : "Choose a photo to adjust it.")
+            } else {
+                if model.panelTab != .details {
+                    if model.current != nil { CloseUpsFold(model: model, tokens: tokens) }
+                    PhotoNotesFold(model: model, tokens: tokens)
+                }
+                switch model.panelTab {
+                case .look: LookPanel(model: model, tokens: tokens)
+                case .fineTune: fineTune
+                case .details: DetailsPanel(model: model, tokens: tokens)
+                }
+            }
+        }
+    }
+
+    // MARK: Keys
+
+    /// The keys that move the focus or the tab. SwiftUI asks an ancestor before the focused view, so what a control does
+    /// itself is left to it here.
+    private func key(_ press: KeyPress, _ scroller: ScrollViewProxy) -> KeyPress.Result {
+        // A text field in the panel (a value, the preset search, the details filter) keeps every key.
+        if model.fieldEditing || NSApp.keyWindow?.firstResponder is NSText { return .ignored }
+        // A point of the tone curve moves with every arrow, and has its own Tab and Esc.
+        let onPoint = at == nil && model.curveActive != nil
+        switch PanelKey(KeyCombo(press)) {
+        case .control where onPoint, .region where onPoint, .leave where onPoint: return .ignored
+        case .control(let by):
+            if let next = PanelStops.control(from: at, by: by, in: model.panelStops) {
+                stand(on: next, scroller)
+            } else if by < 0 {
+                focus.wrappedValue = .rightPanel
+            }
+        case .section(let by):
+            if let next = PanelStops.header(from: at, by: by, in: model.panelStops) { stand(on: next, scroller) }
+        case .leave: focus.wrappedValue = .photo
+        case .tab(let i):
+            model.panelTab = PanelTab.allCases[i]
+            focus.wrappedValue = .rightPanel
+        case .region:
+            // Look and Details have cards and fields that only AppKit's own loop reaches.
+            if model.panelTab != .fineTune, NSApp.isFullKeyboardAccessEnabled { return .ignored }
+            return tab(press, .rightPanel)
+        case .step, .enter, .reset, nil: return .ignored
+        }
+        return .handled
+    }
+
+    /// Focuses a stop and brings it in sight, at once; a control in a closed section after the section has opened.
+    private func stand(on stop: PanelStop, _ scroller: ScrollViewProxy) {
+        if stop.control != nil, !model.openSections.contains(stop.section) {
+            landing = stop
+            model.openSections.insert(stop.section)
+        } else {
+            at = stop
+            scroller.scrollTo(stop)
+        }
     }
 
     /// Why the controls stay off, with the way out when there is one.
@@ -899,7 +1090,7 @@ struct PanelView: View {
 
     private func adjustments(_ panel: Panel) -> some View {
         HStack {
-            Text("Adjustments").font(.scale(.body)).fontWeight(.semibold).accessibilityAddTraits(.isHeader)
+            Text("Adjustments").font(.scale(.heading)).foregroundStyle(tokens(.text)).accessibilityAddTraits(.isHeader)
             Spacer()
             Menu {
                 Toggle(
@@ -992,13 +1183,12 @@ private struct PresetInfo: View {
 struct HistoryList: View {
     @Bindable var model: EditModel
     let tokens: Tokens
-    @State private var open = false
     @Environment(\.uiPolicy) private var policy
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Disclosure(title: "History", open: $open, tokens: tokens)
-            if open {
+            Disclosure(title: "History", open: model.open("history"), tokens: tokens).panelStop(nil)
+            if model.openSections.contains("history") {
                 rows
                     .loading(model.opening && model.history.isEmpty, label: "Reading the history…") {
                         SkeletonRow(tokens: tokens)
@@ -1007,6 +1197,7 @@ struct HistoryList: View {
             }
         }
         .panelFold(tokens)
+        .environment(\.panelSection, "history")
     }
 
     private var rows: some View {
@@ -1032,40 +1223,24 @@ struct HistoryList: View {
                 .kitButton(.row(), tokens)
                 .help("Go back to this step")
                 .accessibilityLabel(Text(verbatim: row.label + (row.entry.isCursor ? ", current" : "")))
+                .panelStop(String(row.entry.seq), ring: tokens)
+                .onPanelKey {
+                    if $0 == .enter { model.restore(row.entry.seq) }
+                    return $0 == .enter
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
-/// A heading that opens and closes what follows it. A click eases the change, a key makes it at once.
+/// A fold's heading, with the keys of one. A click eases the change, a key makes it at once.
 struct Disclosure: View {
     let title: String
     @Binding var open: Bool
     let tokens: Tokens
-    /// The quiet look of "More" inside a section.
-    var quiet = false
-    @Environment(\.uiPolicy) private var policy
 
-    var body: some View {
-        Button {
-            policy.easeIfClicked(open ? .exit : .standard) { open.toggle() }
-        } label: {
-            HStack(spacing: Scale.Space.xs) {
-                Image(systemName: "chevron.right")
-                    .font(.scale(.caption)).fontWeight(.semibold)
-                    .rotationEffect(.degrees(open ? 90 : 0))
-                    .frame(width: Scale.Space.m)
-                Text(verbatim: title).font(.scale(quiet ? .label : .body)).fontWeight(quiet ? .regular : .semibold)
-                Spacer()
-            }
-            .foregroundStyle(tokens(quiet ? .muted : .text))
-            .frame(minHeight: UIPolicy.minimumTarget)
-            .contentShape(.rect)
-        }
-        .ringButton(tokens)
-        .accessibilityValue(open ? "expanded" : "collapsed")
-    }
+    var body: some View { PanelSectionHeader(title: title, open: $open, tokens: tokens).foldKeys($open) }
 }
 
 /// Top-of-Fine-tune "Suggested" group: the 4 controls most used on this trip (or device-wide fallback),
@@ -1074,23 +1249,24 @@ struct SuggestedSectionView: View {
     @Bindable var model: EditModel
     let controls: [PanelControl]
     let tokens: Tokens
-    @State private var expanded = true
     @Environment(\.uiPolicy) private var policy
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Disclosure(title: "Suggested", open: $expanded, tokens: tokens)
-            if expanded {
+            Disclosure(title: "Suggested", open: model.open("suggested"), tokens: tokens).panelStop(nil)
+            if model.openSections.contains("suggested") {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(controls) { control in
                         PanelControlRow(
                             model: model, control: control, tokens: tokens, scrollId: "suggested.\(control.id)")
                     }
                 }
+                .padding(.bottom, Scale.Space.s)
                 .transition(policy.fade)
             }
         }
         .panelFold(tokens)
+        .environment(\.panelSection, "suggested")
     }
 }
 
@@ -1100,29 +1276,22 @@ struct PanelControlRow: View {
     let control: PanelControl
     let tokens: Tokens
     var scrollId: String? = nil
-    @Environment(\.uiPolicy) private var policy
 
     /// Nothing is written while a photo opens: the document is still the last one's.
     private func write(_ change: () -> Void) { if model.disabled == nil { change() } }
 
     var body: some View {
-        HStack(alignment: .top, spacing: Scale.Space.xs) {
-            rowBody.frame(maxWidth: .infinity, alignment: .leading)
-            // Learning mode: "?" on top-level rows with fields (not Auto); HSL and split children have none.
-            if model.learningMode, !control.fields.isEmpty {
-                ExplainButton(model: model, control: control, tokens: tokens).transition(policy.fade)
+        // "?" on top-level rows with fields; HSL and split children have none.
+        HelpColumn(model: model, control: control.fields.isEmpty ? nil : control, tokens: tokens) { rowBody }
+            .id(scrollId ?? control.id)
+            .contextMenu {
+                if !control.fields.isEmpty { Button("Reset") { write { model.reset(control) } } }
+                if model.isFront(control.id) {
+                    Button("Unpin") { model.panelChange(.unpin, control.id) }
+                } else {
+                    Button("Pin") { model.panelChange(.pin, control.id) }
+                }
             }
-        }
-        .motion(model.learningMode ? .standard : .exit, value: model.learningMode)
-        .id(scrollId ?? control.id)
-        .contextMenu {
-            if !control.fields.isEmpty { Button("Reset") { write { model.reset(control) } } }
-            if model.isFront(control.id) {
-                Button("Unpin") { model.panelChange(.unpin, control.id) }
-            } else {
-                Button("Pin") { model.panelChange(.pin, control.id) }
-            }
-        }
     }
 
     @ViewBuilder private var rowBody: some View {
@@ -1131,50 +1300,135 @@ struct PanelControlRow: View {
             SliderRow(model: model, control: control, tokens: tokens, value: model.value(control), fine: model.fineRead(control))
                 .equatable()
         case .switch(let d):
-            let on = model.switchShown(control)
-                ?? DocPath.get(model.doc, control.id).flatMap { if case .bool(let b) = $0 { b } else { nil } } ?? d
+            let own = DocPath.get(model.doc, control.id).flatMap { if case .bool(let b) = $0 { b } else { nil } }
+            let on = model.switchShown(control) ?? own ?? d
             let locked = model.switchLocked(control)
-            Ringed(tokens: tokens) {
+            PanelRow(
+                control: control, tokens: tokens, wide: true, locked: locked, changed: (own ?? d) != d,
+                reset: { write { model.reset(control) } }
+            ) {
                 Toggle(isOn: Binding(get: { on }, set: { next in write { model.setToggle(control, next) } })) {
-                    HStack(spacing: Scale.Space.xs) {
-                        Text(verbatim: control.label).foregroundStyle(tokens(.muted))
-                        if locked { PresetLock(tokens: tokens) }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Text(verbatim: control.label)
                 }
+                .labelsHidden()
                 .toggleStyle(.switch)
                 .controlSize(.mini)
-                .disabled(locked)
+                .frame(width: PanelGrid.value, alignment: .trailing)
             }
-            .frame(minHeight: UIPolicy.minimumTarget)
+            .disabled(locked)
+            .panelStop(control.id, ring: tokens)
+            .onPanelKey { key in
+                switch key {
+                case .step(let by) where abs(by) == 1: write { if on != (by > 0) { model.setToggle(control, by > 0) } }
+                case .enter: write { model.setToggle(control, !on) }
+                case .reset: write { model.reset(control) }
+                default: return false
+                }
+                return true
+            }
         case .choice(let d, let options):
             let chosen = DocPath.get(model.doc, control.id)?.string ?? d
-            Ringed(tokens: tokens) {
+            PanelRow(
+                control: control, tokens: tokens, changed: chosen != d, reset: { write { model.reset(control) } }
+            ) {
                 Picker(selection: Binding(get: { chosen }, set: { next in write { model.setChoice(control, next) } })) {
                     ForEach(options, id: \.value) { Text(verbatim: $0.label).tag($0.value) }
                 } label: {
                     Text(verbatim: control.label)
                 }
+                .labelsHidden()
+                .controlSize(.small)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .panelStop(control.id, ring: tokens)
+            .onPanelKey { key in
+                switch key {
+                case .step(let by) where abs(by) == 1:
+                    let next = (options.firstIndex { $0.value == chosen } ?? 0) + Int(by)
+                    if options.indices.contains(next) { write { model.setChoice(control, options[next].value) } }
+                case .reset: write { model.reset(control) }
+                default: return false
+                }
+                return true
             }
         case .hsl(let tabs): HslRow(model: model, control: control, tabs: tabs, tokens: tokens)
         case .splitTone(let controls): SplitToneRow(model: model, control: control, controls: controls, tokens: tokens)
-        case .rotate: RotateRow(model: model, control: control, tokens: tokens)
-        case .auto: AutoRow(model: model, control: control, tokens: tokens)
         case .wbPicker: WbPickerRow(model: model, control: control, tokens: tokens)
         case .curve: CurveRow(model: model, control: control, tokens: tokens)
-        case .crop: CropRow(model: model, control: control, tokens: tokens)
+        // Auto is in the section's header, Rotate and Crop in the crop tool (`SectionView.isHiddenInPanel`).
+        case .auto, .rotate, .crop: EmptyView()
         }
     }
 }
 
-/// Marks a control whose value the preset holds; in the row, so the row keeps its height.
-private struct PresetLock: View {
+/// A row beside the panel's last column. In learning mode the column is kept on every row, with or without a "?", so the
+/// sliders line up.
+private struct HelpColumn<Row: View>: View {
+    let model: EditModel
+    let control: PanelControl?
     let tokens: Tokens
+    @ViewBuilder let row: Row
+    @Environment(\.uiPolicy) private var policy
 
     var body: some View {
-        Image(systemName: "lock.fill").font(.scale(.caption)).foregroundStyle(tokens(.muted))
-            .help("From the preset")
-            .accessibilityLabel("From the preset")
+        HStack(alignment: .top, spacing: Scale.Space.xs) {
+            row.frame(maxWidth: .infinity, alignment: .leading)
+            if model.learningMode {
+                ZStack {
+                    Color.clear
+                    if let control { ExplainButton(model: model, control: control, tokens: tokens) }
+                }
+                .frame(width: PanelGrid.help, height: PanelGrid.rowHeight)
+                .transition(policy.fade)
+            }
+        }
+        .motion(model.learningMode ? .standard : .exit, value: model.learningMode)
+    }
+}
+
+/// The grid of a row (`PanelGrid`): label, what the control draws up to the end of the value column, reset. The reset
+/// column is always there: a reset button once the photo has its own value, a lock while the preset holds the control.
+private struct PanelRow<Content: View>: View {
+    let control: PanelControl
+    let tokens: Tokens
+    /// The label takes the space of a slider too: a switch has none.
+    var wide = false
+    var locked = false
+    let changed: Bool
+    let reset: () -> Void
+    /// A double-click on the label; nil is `reset`.
+    var glide: (() -> Void)?
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        HStack(spacing: Scale.Space.xs) {
+            Text(verbatim: control.short ?? control.label)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .foregroundStyle(tokens(.muted))
+                .frame(maxWidth: wide ? .infinity : PanelGrid.label, alignment: .leading)
+                .frame(width: wide ? nil : PanelGrid.label)
+                .contentShape(.rect)
+                .onTapGesture(count: 2) { (glide ?? reset)() }
+                .help(Text(verbatim: control.label + (control.fields.isEmpty ? "" : " · double-click to reset")))
+            content
+            ZStack {
+                Color.clear
+                if locked {
+                    Image(systemName: "lock.fill").font(.scale(.caption)).foregroundStyle(tokens(.muted))
+                        .help("From the preset")
+                        .accessibilityLabel("From the preset")
+                } else if changed, !control.fields.isEmpty {
+                    Button("Reset", systemImage: "arrow.counterclockwise", action: reset)
+                        .font(.scale(.caption))
+                        .kitButton(.icon(), tokens)
+                        .accessibilityLabel(Text(verbatim: "Reset \(control.label)"))
+                        .help("Reset")
+                }
+            }
+            .frame(width: PanelGrid.reset)
+        }
+        .frame(height: PanelGrid.rowHeight)
     }
 }
 
@@ -1184,69 +1438,96 @@ struct SectionView: View {
     @Bindable var model: EditModel
     let section: PanelSection
     let tokens: Tokens
-    @State private var expanded: Bool
     @Environment(\.uiPolicy) private var policy
 
-    /// Light and Colour start open (Tauri `Panel.tsx` OPEN).
-    init(model: EditModel, section: PanelSection, tokens: Tokens) {
-        self.model = model
-        self.section = section
-        self.tokens = tokens
-        _expanded = State(initialValue: ["light", "colour"].contains(section.id))
-    }
+    /// The stop of a section's "More".
+    static let more = "more"
+
+    private var expanded: Bool { model.openSections.contains(section.id) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: Scale.Space.s) {
-                Disclosure(title: section.label, open: $expanded, tokens: tokens)
-                if expanded {
-                    Group {
-                        if section.id == "detail" {
-                            Button("Auto") { model.autoNoise() }
-                                .kitButton(.link, tokens, busy: model.autoEditing == .noise)
-                                .help("Auto noise reduction")
-                                .accessibilityLabel("Auto noise reduction")
-                        }
-                        Button("Reset") { model.resetSection(section.id) }
-                            .kitButton(.link, tokens)
-                            .help(Text(verbatim: "Reset \(section.label)"))
-                            .accessibilityLabel(Text(verbatim: "Reset \(section.label)"))
-                    }
-                    .font(.scale(.caption))
-                    .transition(policy.fade)
-                }
+            PanelSectionHeader(title: section.label, open: model.open(section.id), tokens: tokens) {
+                if expanded { buttons.transition(policy.fade) }
             }
+            .foldKeys(model.open(section.id))
+            .panelStop(nil)
             if expanded {
                 VStack(alignment: .leading, spacing: 0) {
-                    rows(controls(\.front))
+                    rows(model.controls(section, \.front))
                     if section.id == "light" { subjectLightRow }
                     // The core leaves "More" empty unless it hides two or more controls behind a front one (S10-A20).
-                    let more = controls(\.more)
+                    let more = model.controls(section, \.more)
                     if !more.isEmpty {
-                        Disclosure(title: "More", open: moreBinding, tokens: tokens, quiet: true)
+                        moreButton
                         if model.moreOpen.contains(section.id) {
                             VStack(alignment: .leading, spacing: 0) { rows(more) }.transition(policy.fade)
                         }
                     }
                 }
+                .padding(.bottom, Scale.Space.s)
                 .transition(policy.fade)
             }
         }
         .panelFold(tokens)
+        .environment(\.panelSection, section.id)
         .task(id: model.reveal) {  // "Go to" a control of this section: open it and its "More"
             guard let id = model.reveal, section.controls.contains(where: { $0.id == id }) else { return }
-            expanded = true
-            if controls(\.more).contains(where: { $0.id == id }) { model.moreOpen.insert(section.id) }
+            model.openSections.insert(section.id)
+            if model.controls(section, \.more).contains(where: { $0.id == id }) { model.moreOpen.insert(section.id) }
         }
+    }
+
+    /// The header's small buttons: Auto where the section has one, then Reset.
+    @ViewBuilder private var buttons: some View {
+        if let auto = section.controls.first(where: { $0.kind == .auto }) {
+            Button { model.autoLight() } label: { Text(verbatim: auto.label) }
+                .kitButton(.chip(on: false), tokens, busy: model.autoEditing == .light)
+                .help("Auto light adjustments")
+        }
+        if section.id == "detail" {
+            Button("Auto") { model.autoNoise() }
+                .kitButton(.chip(on: false), tokens, busy: model.autoEditing == .noise)
+                .help("Auto noise reduction")
+                .accessibilityLabel("Auto noise reduction")
+        }
+        Button("Reset") { model.resetSection(section.id) }
+            .kitButton(.chip(on: false), tokens)
+            .help(Text(verbatim: "Reset \(section.label)"))
+            .accessibilityLabel(Text(verbatim: "Reset \(section.label)"))
+    }
+
+    private var moreButton: some View {
+        let open = Binding(
+            get: { model.moreOpen.contains(section.id) },
+            set: { if $0 { model.moreOpen.insert(section.id) } else { model.moreOpen.remove(section.id) } })
+        return Button {
+            policy.easeIfClicked(open.wrappedValue ? .exit : .standard) { open.wrappedValue.toggle() }
+        } label: {
+            HStack(spacing: Scale.Space.xs) {
+                Text("More")
+                Image(systemName: "chevron.right").font(.scale(.caption)).fontWeight(.semibold)
+                    .rotationEffect(.degrees(open.wrappedValue ? 90 : 0))
+                Spacer()
+            }
+            .foregroundStyle(tokens(.muted))
+            .frame(height: PanelGrid.rowHeight)
+            .contentShape(.rect)
+        }
+        .ringButton(tokens)
+        .accessibilityValue(open.wrappedValue ? "expanded" : "collapsed")
+        .panelStop(Self.more, ring: tokens)
+        .foldKeys(open)
     }
 
     /// Subject light slider when the subject model is installed, else a line that says why it is not there.
     @ViewBuilder private var subjectLightRow: some View {
         if model.subjectModelAvailable {
             let control = EditModel.subjectLightControl
-            SliderRow(model: model, control: control, tokens: tokens, value: model.value(control))
-                .equatable()
-                .contextMenu { Button("Reset") { if model.disabled == nil { model.reset(control) } } }
+            HelpColumn(model: model, control: nil, tokens: tokens) {
+                SliderRow(model: model, control: control, tokens: tokens, value: model.value(control)).equatable()
+            }
+            .contextMenu { Button("Reset") { if model.disabled == nil { model.reset(control) } } }
         } else {
             Text("Subject light is not available: its subject model is not installed.")
                 .font(.scale(.caption))
@@ -1256,10 +1537,11 @@ struct SectionView: View {
         }
     }
 
-    /// Rotate, Crop and Straighten live in the Crop & rotate tool rather than the Fine-tune panel.
+    /// Rotate, Crop and Straighten live in the Crop & rotate tool rather than the Fine-tune panel; Auto is a button in its
+    /// section's header.
     static func isHiddenInPanel(_ control: PanelControl) -> Bool {
         switch control.kind {
-        case .rotate, .crop: true
+        case .rotate, .crop, .auto: true
         default: control.id == "geometry.straighten"
         }
     }
@@ -1268,66 +1550,37 @@ struct SectionView: View {
         section.controls.contains { !isHiddenInPanel($0) }
     }
 
-    /// The section's controls in the core's layout order; unknown ids and geometry tool controls are skipped.
-    private func controls(_ list: KeyPath<SectionLayout, [String]>) -> [PanelControl] {
-        let items: [PanelControl]
-        if let layout = model.layout?.sections.first(where: { $0.id == section.id }) {
-            items = layout[keyPath: list].compactMap { id in section.controls.first { $0.id == id } }
-        } else {
-            items = section.controls.filter { list == \.front ? $0.front : !$0.front }
-        }
-        return items.filter { !Self.isHiddenInPanel($0) }
-    }
-
     /// The rows, with a control's `group` heading ("Sharpening") above the first of a run that shares it.
     @ViewBuilder private func rows(_ list: [PanelControl]) -> some View {
         ForEach(Array(list.enumerated()), id: \.element.id) { i, control in
             if let group = control.group, i == 0 || list[i - 1].group != group {
-                Text(verbatim: group).font(.scale(.label)).fontWeight(.semibold).foregroundStyle(tokens(.text))
-                    .padding(.top, Scale.Space.xs)
-                    .accessibilityAddTraits(.isHeader)
+                PanelSubheader(title: group, tokens: tokens)
             }
-            row(control)
+            PanelControlRow(model: model, control: control, tokens: tokens)
         }
-    }
-
-    private var moreBinding: Binding<Bool> {
-        Binding(
-            get: { model.moreOpen.contains(section.id) },
-            set: { open in
-                if open { model.moreOpen.insert(section.id) } else { model.moreOpen.remove(section.id) }
-            })
-    }
-
-    private func row(_ control: PanelControl) -> some View {
-        PanelControlRow(model: model, control: control, tokens: tokens)
     }
 }
 
-/// A native slider with label, value text and accessibility value (S14 §2.13 item 6, S10 §2.2):
-/// - arrows move by the panel step and ⇧-arrows by 10 steps, committing 600 ms after the last nudge;
-/// - Backspace or a double-click resets;
-/// - clicking the value opens a field that commits on Enter and reverts on Esc or when focus leaves.
+/// A slider in the panel's grid, with its value as text (S14 §2.13 item 6, S10 §2.2). Its keys are `PanelKey`'s: arrows
+/// step, committing 600 ms after the last; Return types a value; Backspace, 0 or a double-click resets. The value is also
+/// a button that opens the field, which commits on Return and reverts on Esc or when focus leaves.
 struct SliderRow: View, Equatable {
     @Bindable var model: EditModel
     let control: PanelControl
     let tokens: Tokens
     /// The document's value, read by the parent, so this row does not depend on the whole document.
     let value: Double
-    /// The Edit view's focus, on the panel's first slider only (its entry stop).
-    var entry: FocusState<FocusStop?>.Binding? = nil
     /// The value is shown as a percent of 1 ("100 %"), for Strength.
     var percent = false
     /// A fine-tune field's total text, tick, spoken value and lock, read by the parent; nil for any other slider.
     var fine: EditModel.FineRead? = nil
     @State private var typing = false
     @State private var typed = ""
-    /// The knob's own position while it is dragged, so it glides while the document keeps the stepped value.
-    @State private var live: Double?
-    @State private var gesturing = false
     /// Counts double-click resets: the knob glides back for those, and for nothing else.
     @State private var resets = 0
     @FocusState private var fieldFocused: Bool
+    @Environment(\.panelFocus) private var focus
+    @Environment(\.panelSection) private var section
 
     nonisolated static func == (a: SliderRow, b: SliderRow) -> Bool {
         // The theme too: a switch of theme, or the palette arriving at start-up, must redraw the row.
@@ -1345,162 +1598,90 @@ struct SliderRow: View, Equatable {
         }
     }
 
+    private func type(_ text: String) {
+        typed = text
+        typing = true
+    }
+
+    /// Return and Esc give the focus back to the slider.
+    private func stopTyping() {
+        typing = false
+        focus?.wrappedValue = PanelStop(section: section, control: control.id)
+    }
+
     var body: some View {
         if case .slider(let d, let hi, let lo, let step) = control.kind {
-            let text = fine?.text ?? (percent ? "\(Int((value * 100).rounded())) %" : EditModel.format(value, step: step))
-            let differs = fine.map { $0.own.map { abs($0) > 1e-9 } ?? false } ?? (abs(value - (d ?? 0)) >= step / 2)
-            HStack(spacing: Scale.Space.xs) {
-                HStack(spacing: Scale.Space.s) {
-                    // A long name ("Noise reduction, detail") wraps to a second line instead of being cut off.
-                    Text(verbatim: control.short ?? control.label)
-                        .lineLimit(2)
-                        .foregroundStyle(tokens(.muted))
-                        .truncationMode(.tail)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(width: PanelView.labelWidth, alignment: .leading)
-                        .contentShape(.rect)
-                        .onTapGesture(count: 2) { glideBack() }
-                        .help(Text(verbatim: control.label + (control.fields.isEmpty ? "" : " · double-click to reset")))
-                    Ringed(tokens: tokens, entry: entry) {
-                        Knob(
-                            shown: live ?? value, range: lo...hi, label: control.label,
-                            set: { next in
-                                write {
-                                    if gesturing { live = next }
-                                    model.change(control, to: next)
-                                }
-                            },
-                            editing: { editing in
-                                gesturing = editing
-                                if !editing { live = nil }
-                                model.gesture(editing)
-                            }
-                        )
-                        .motion(.move, value: resets)
-                        .accessibilityValue(Text(verbatim: fine?.a11y ?? text))
-                        // Without `step:` VoiceOver's own increment is not the panel step: adjust by one step.
-                        .accessibilityAdjustableAction { dir in
-                            write { model.nudge(control, steps: dir == .increment ? 1 : -1) }
-                        }
-                        // A slider removed mid-drag (photo switch, fold closed) never sends the end of its gesture.
-                        .onDisappear {
-                            if gesturing {
-                                gesturing = false
-                                live = nil
-                                model.gesture(false)
-                            }
-                        }
-                        .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .delete]) { press in
-                            let by = press.modifiers.contains(.shift) ? 10 : 1
-                            write {
-                                switch press.key {
-                                case .leftArrow, .downArrow: model.nudge(control, steps: -by)
-                                case .rightArrow, .upArrow: model.nudge(control, steps: by)
-                                default: model.reset(control)
-                                }
-                            }
-                            return .handled
-                        }
-                    }
-                    // The tick sits in its own strip under the track, never on the knob; it is hidden while the knob is on it.
-                    .padding(.bottom, fine == nil ? 0 : 5)
-                    .overlay(alignment: .bottom) {
-                        if let tick = fine?.tick, hi > lo, abs((live ?? value) - tick) >= step / 2 {
-                            SliderTick(fraction: (tick - lo) / (hi - lo), tokens: tokens)
-                        }
-                    }
+            // Strength is 0 to 1.5 in the document, and read and typed in percent.
+            let (total, shownStep) = percent ? (value * 100, 1) : (fine?.total ?? value, step)
+            let text = SliderText.format(total, step: shownStep) + (percent ? " %" : "")
+            let full = SliderText.full(total, step: shownStep)
+            let locked = fine?.locked == true
+            let differs = fine.map { $0.own.map { abs($0) > 1e-9 } ?? false } ?? (abs(value - (d ?? 0)) > 1e-9)
+            PanelRow(
+                control: control, tokens: tokens, locked: locked, changed: differs,
+                reset: { write { model.reset(control) } }, glide: glideBack
+            ) {
+                KitSlider(
+                    value: value, range: lo...hi, label: control.label, origin: lo < 0 ? d : nil, tick: fine?.tick,
+                    tokens: tokens,
+                    set: { next in
+                        write { model.change(control, to: next, fine: NSEvent.modifierFlags.contains(.option)) }
+                    },
+                    onEditingChanged: model.gesture
+                )
+                .motion(.move, value: resets)
+                .accessibilityValue(Text(verbatim: fine?.a11y ?? text))
+                // VoiceOver's own increment is not the panel step: adjust by one step.
+                .accessibilityAdjustableAction { dir in
+                    write { model.nudge(control, steps: dir == .increment ? 1 : -1) }
                 }
-                if typing {
-                    TextField(text: $typed) { Text(verbatim: control.label) }
-                        .labelsHidden()
-                        .textFieldStyle(.plain)
-                        .multilineTextAlignment(.trailing)
-                        .monospacedDigit()
-                        .focused($fieldFocused)
-                        .onAppear { fieldFocused = true }
-                        .onSubmit {
-                            // A percent field is typed in percent ("100"), the control's unit is 0–1.5.
-                            let number = Double(typed.replacingOccurrences(of: "%", with: "").trimmingCharacters(in: .whitespaces))
-                            write { model.type(control, percent ? number.map { String($0 / 100) } ?? typed : typed) }
-                            typing = false
-                        }
-                        .onExitCommand { typing = false }
-                        .onDisappear { model.fieldEditing = false }
-                        .onChange(of: fieldFocused) { _, focused in
-                            if !focused { typing = false }
-                        }
-                        .frame(width: PanelView.valueWidth, height: UIPolicy.minimumTarget)
-                        .background(tokens(.bg), in: .rect(cornerRadius: Scale.Radius.small))
-                } else {
-                    Button {
-                        typed = fine?.text ?? (percent ? "\(Int((value * 100).rounded()))" : EditModel.format(value, step: step))
-                        typing = true
-                    } label: {
-                        Text(verbatim: text).monospacedDigit()
-                            .frame(width: PanelView.valueWidth, height: UIPolicy.minimumTarget, alignment: .trailing)
+                .simultaneousGesture(TapGesture(count: 2).onEnded { glideBack() })
+                .panelStop(control.id)
+                .onPanelKey { key in
+                    switch key {
+                    case .step(let steps): write { model.nudge(control, steps: steps) }
+                    case .enter: type(full)
+                    case .reset: write { model.reset(control) }
+                    default: return false
                     }
-                    .ringButton(tokens)
-                    .accessibilityLabel(Text(verbatim: "Type a value for \(control.label)"))
+                    return true
                 }
-                // Always there, so the row keeps its width and height.
                 Group {
-                    if fine?.locked == true {
-                        PresetLock(tokens: tokens)
-                    } else if differs && !control.fields.isEmpty {
-                        Button("Reset", systemImage: "arrow.counterclockwise") { write { model.reset(control) } }
-                            .font(.scale(.caption))
-                            .kitButton(.icon(), tokens)
-                            .accessibilityLabel(Text(verbatim: "Reset \(control.label)"))
-                            .help("Reset")
+                    if typing {
+                        TextField(text: $typed) { Text(verbatim: control.label) }
+                            .labelsHidden()
+                            .textFieldStyle(.plain)
+                            .multilineTextAlignment(.trailing)
+                            .focused($fieldFocused)
+                            .onAppear { fieldFocused = true }
+                            .onSubmit {
+                                if let number = SliderText.number(typed) {
+                                    write { model.enter(control, percent ? number / 100 : number) }
+                                }
+                                stopTyping()
+                            }
+                            .onExitCommand { stopTyping() }
+                            .onDisappear { model.fieldEditing = false }
+                            .onChange(of: fieldFocused) { _, focused in
+                                if !focused { typing = false }
+                            }
+                            .frame(width: PanelGrid.value, height: UIPolicy.minimumTarget)
+                            .background(tokens(.bg), in: .rect(cornerRadius: Scale.Radius.small))
+                    } else {
+                        Button { type(full) } label: {
+                            Text(verbatim: text).lineLimit(1)
+                                .foregroundStyle(tokens(differs ? .text : .muted))
+                                .frame(width: PanelGrid.value, height: UIPolicy.minimumTarget, alignment: .trailing)
+                        }
+                        .ringButton(tokens)
+                        .accessibilityLabel(Text(verbatim: "Type a value for \(control.label)"))
                     }
                 }
-                .frame(width: UIPolicy.minimumTarget, height: UIPolicy.minimumTarget)
+                .monospacedDigit()
             }
-            .disabled(fine?.locked == true)
+            .disabled(locked)
             .onChange(of: typing) { _, now in model.fieldEditing = now }
         }
-    }
-}
-
-/// The native slider at `shown`. `Animatable`, because AppKit's slider jumps to a new value: inside an animation SwiftUI
-/// hands it every step on the way. Without one (tracking, keys, another photo) it is simply at its value.
-private struct Knob: View, Animatable {
-    var shown: Double
-    let range: ClosedRange<Double>
-    let label: String
-    let set: (Double) -> Void
-    let editing: (Bool) -> Void
-
-    nonisolated var animatableData: Double {
-        get { shown }
-        set { shown = newValue }
-    }
-
-    var body: some View {
-        // No `step:`: the model snaps the value, the knob follows the pointer.
-        Slider(value: Binding(get: { shown }, set: { set($0) }), in: range) {
-            Text(verbatim: label)
-        } onEditingChanged: {
-            editing($0)
-        }
-        .labelsHidden()
-    }
-}
-
-/// The preset's value on a fine-tune slider: a short mark under the track.
-private struct SliderTick: View {
-    let fraction: Double
-    let tokens: Tokens
-    /// About half the knob: the knob's centre stops this far from each end of the track.
-    private let inset = 10.0
-
-    var body: some View {
-        GeometryReader { geo in
-            Rectangle().fill(tokens(.muted)).frame(width: 1.5, height: 5)
-                .position(x: inset + fraction * (geo.size.width - 2 * inset), y: geo.size.height - 2.5)
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 }
 
@@ -1573,8 +1754,8 @@ struct InfoLines: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Scale.Space.xs) {
-            HStack(spacing: Scale.Space.m) {
-                Text("Clipping").accessibilityHidden(true)
+            HStack(spacing: Scale.Space.s) {
+                Text("Clipping").fixedSize().accessibilityHidden(true)
                 Spacer(minLength: 0)
                 Toggle("Highlights", isOn: $model.clipHighlights)
                     .fixedSize()

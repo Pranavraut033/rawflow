@@ -90,6 +90,9 @@ final class EditModel {
         kind: .slider(default: 0, hi: 1.5, lo: -1, step: 0.05), label: "Subject light", short: nil)
     /// Sections whose "More" is open: kept for the app run, never stored (S10-A21).
     var moreOpen: Set<String> = []
+    /// The open sections, kept for the app run. Light and Colour start open (Tauri `Panel.tsx` OPEN); "look" is the Look
+    /// tab's Strength, which has no header to close.
+    var openSections: Set<String> = ["look", "suggested", "light", "colour"]
     /// The white balance picker is on: a click on the photo picks (S10 §2.5).
     var picking = false {
         didSet { if picking != oldValue, viewPos != .fit { invalidate() } }  // Fit while it is on, the view after
@@ -98,8 +101,14 @@ final class EditModel {
     private(set) var cropping = false
     /// The frame being drawn, as fractions of the whole picture (x, y, w, h).
     private(set) var cropDraft: [Double] = [0, 0, 1, 1]
-    /// True while dragging the straighten dial so the finer alignment grid shows over the crop frame.
-    var straightening = false
+    /// True while a straighten or transform control is moved (its `onEditingChanged` sets it): the finer alignment grid
+    /// shows over the crop frame.
+    var geometryMoving = false
+    /// The same flag, by the name the crop overlay reads.
+    var straightening: Bool {
+        get { geometryMoving }
+        set { geometryMoving = newValue }
+    }
     /// The photo's `geometry` op on entering Crop & rotate, restored on Cancel (Esc).
     private var cropEntryGeometry: JSON?
     /// True if a pre-crop edit was pending commit on entry and must still commit if Crop & rotate is cancelled.
@@ -264,6 +273,51 @@ final class EditModel {
         guard let all = panel?.sections.flatMap(\.controls) else { return [] }
         return suggestedIds.compactMap { id in
             all.first { $0.id == id && !SectionView.isHiddenInPanel($0) }
+        }
+    }
+
+    /// A section's controls in the core's layout order; unknown ids and the controls shown elsewhere are left out.
+    func controls(_ section: PanelSection, _ list: KeyPath<SectionLayout, [String]>) -> [PanelControl] {
+        let items: [PanelControl]
+        if let layout = layout?.sections.first(where: { $0.id == section.id }) {
+            items = layout[keyPath: list].compactMap { id in section.controls.first { $0.id == id } }
+        } else {
+            items = section.controls.filter { list == \.front ? $0.front : !$0.front }
+        }
+        return items.filter { !SectionView.isHiddenInPanel($0) }
+    }
+
+    /// Where ↑ and ↓ can go in the open tab, in the order `PanelView` draws it. Asked at the press, so it is never stale.
+    var panelStops: [PanelStops] {
+        guard let panel, !controlsOff else { return [] }
+        switch panelTab {
+        case .details: return []
+        case .look:
+            let off = DocPath.get(doc, "preset") == nil
+            return [PanelStops(id: "look", controls: off ? [] : [panel.strength.id])]
+        case .fineTune: break
+        }
+        var all = panel.sections.filter { SectionView.hasVisibleControls($0) }.map { section in
+            var ids = controls(section, \.front).flatMap(stops)
+            if section.id == "light", subjectModelAvailable { ids.append(Self.subjectLightControl.id) }
+            let more = controls(section, \.more)
+            if !more.isEmpty { ids.append(SectionView.more) }
+            if moreOpen.contains(section.id) { ids += more.flatMap(stops) }
+            return PanelStops(id: section.id, controls: ids)
+        }
+        let suggested = suggestedControls
+        if !suggested.isEmpty { all.insert(PanelStops(id: "suggested", controls: suggested.flatMap(stops)), at: 0) }
+        let steps = openSections.contains("history") ? history.map { String($0.entry.seq) } : []
+        return all + [PanelStops(id: "history", controls: steps)]
+    }
+
+    /// A row's stops: its own, and its sliders'. A control the preset holds takes no focus.
+    private func stops(_ control: PanelControl) -> [String] {
+        func free(_ sliders: [PanelControl]) -> [String] { sliders.filter { !locked($0) }.map(\.id) }
+        return switch control.kind {
+        case .hsl(let tabs): [control.id] + free(tabs.first { $0.id == hslTabId }?.controls ?? [])
+        case .splitTone(let sliders): free(sliders)
+        default: free([control])
         }
     }
 
@@ -854,10 +908,7 @@ final class EditModel {
         return 0
     }
 
-    /// The value text of a slider: two decimals below a step of 1.
-    static func format(_ v: Double, step: Double) -> String {
-        step < 1 ? String(format: "%.2f", v) : String(format: "%.0f", v)
-    }
+    static func format(_ v: Double, step: Double) -> String { SliderText.format(v, step: step) }
 
     /// What a fine-tune slider shows besides its knob: the true total (it may pass the track), the tick, the
     /// spoken value and whether the preset holds it. Nil for a control without a field.
@@ -868,6 +919,7 @@ final class EditModel {
     }
 
     struct FineRead: Equatable {
+        let total: Double
         let text: String
         let tick: Double?
         let a11y: String
@@ -880,11 +932,12 @@ final class EditModel {
     func fineRead(_ control: PanelControl) -> FineRead? {
         guard let f = fine[control.id], case .slider(_, let hi, let lo, let step) = control.kind else { return nil }
         let own = currentOwn(f)
-        let total = Self.format(f.shown(own: own, lo: lo), step: step)
+        let shown = f.shown(own: own, lo: lo)
+        let total = Self.format(shown, step: step)
         let tick = hasPreset ? f.tick(lo: lo, hi: hi) : nil
         let signed: String? = own.flatMap { $0 == 0 ? nil : (($0 < 0 ? "-" : "+") + Self.format(abs($0), step: step)) }
         return FineRead(
-            text: total, tick: tick,
+            total: shown, text: total, tick: tick,
             a11y: tick == nil ? total : f.a11y(total: total, tick: Self.format(f.base, step: step), own: signed),
             locked: !f.live, own: own)
     }
@@ -935,22 +988,21 @@ final class EditModel {
         ticker.run(true)
     }
 
-    /// A slider value from the native control: `dragging: true` while the gesture runs, false 150 ms after the
-    /// last change or at release. A change outside a gesture (VoiceOver increment) counts as a nudge.
-    func change(_ control: PanelControl, to value: Double) {
-        if let f = fine[control.id], case .slider(_, let hi, let lo, let step) = control.kind {
+    /// A slider value from its control: `dragging: true` while the gesture runs, false 150 ms after the last change or at
+    /// release. A change outside a gesture (VoiceOver increment) counts as a nudge. The knob glides, the document keeps
+    /// stepped values: tenths of a step with `fine` (an Option-drag).
+    func change(_ control: PanelControl, to value: Double, fine isFine: Bool = false) {
+        guard case .slider(_, let hi, let lo, let full) = control.kind else { return }
+        let step = isFine ? full / 10 : full
+        if let f = fine[control.id] {
             let own = f.own(forPosition: value, lo: lo, hi: hi, step: step)
             guard own != currentOwn(f) else { return }  // a move inside one step: nothing changed
             putOwn(control, f, own)
-            schedule.change(at: now())
-            ticker.run(true)
-            return
+        } else {
+            let v = Self.snap(value, lo: lo, hi: hi, step: step)
+            guard v != self.value(control) else { return }
+            put(control, .number(v))
         }
-        // The slider has no `step:`, so the knob glides; the document keeps stepped values.
-        var v = value
-        if case .slider(_, let hi, let lo, let step) = control.kind { v = Self.snap(value, lo: lo, hi: hi, step: step) }
-        guard v != self.value(control) else { return }  // a move inside one step: nothing changed
-        put(control, .number(v))
         schedule.change(at: now())
         ticker.run(true)
     }
@@ -960,28 +1012,27 @@ final class EditModel {
         put(control, f.writes(own: own).map { (path: $0.path, value: JSON?.some(.number($0.value))) })
     }
 
-    /// Arrow keys on a focused slider: one panel step, ten with ⇧ (S10 §2.2); commits after 600 ms of quiet.
-    func nudge(_ control: PanelControl, steps: Int) {
+    /// Arrow keys on a focused slider: `steps` panel steps, a tenth with ⌘ (`PanelKey.step`). Added to the value as it is,
+    /// so what was typed between two steps stays; commits after 600 ms of quiet.
+    func nudge(_ control: PanelControl, steps: Double) {
         guard case .slider(_, let hi, let lo, let step) = control.kind else { return }
         if let f = fine[control.id] {
-            putOwn(control, f, f.nudged(own: currentOwn(f), steps: steps, step: step))
+            putOwn(control, f, f.nudged(own: currentOwn(f), steps: 1, step: steps * step))
         } else {
-            put(control, .number(Self.snap(value(control) + Double(steps) * step, lo: lo, hi: hi, step: step)))
+            put(control, .number(Self.snap(value(control) + steps * step, lo: lo, hi: hi, step: 0)))
         }
         schedule.nudge(at: now())
         ticker.run(true)
     }
 
-    /// A typed value (Enter in the value field): clamped to the panel range and snapped to its step, then
-    /// committed at once. Text that is not a number changes nothing.
-    func type(_ control: PanelControl, _ text: String) {
-        guard case .slider(_, let hi, let lo, let step) = control.kind,
-            let typed = Double(text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: "."))
-        else { return }
+    /// A typed value (Return in the value field), a fine-tune field's total: kept as typed within the range, and committed
+    /// at once.
+    func enter(_ control: PanelControl, _ typed: Double) {
+        guard case .slider(_, let hi, let lo, _) = control.kind else { return }
         if let f = fine[control.id] {
-            putOwn(control, f, f.own(forPosition: typed, lo: lo, hi: hi, step: step))  // typed text is a total
+            putOwn(control, f, f.own(forPosition: typed, lo: lo, hi: hi, step: 0))
         } else {
-            put(control, .number(Self.snap(typed, lo: lo, hi: hi, step: step)))
+            put(control, .number(Self.snap(typed, lo: lo, hi: hi, step: 0)))
         }
         schedule.set(at: now())
         ticker.run(true)
@@ -1029,20 +1080,23 @@ final class EditModel {
         ticker.run(true)
     }
 
-    func nudgeGeometry(_ path: String, steps: Int, lo: Double, hi: Double, step: Double) {
-        let v = Self.snap(geometryValue(path) + Double(steps) * step, lo: lo, hi: hi, step: step)
+    /// Arrow keys on a geometry control, as `nudge`.
+    func nudgeGeometry(_ path: String, steps: Double, lo: Double, hi: Double, step: Double) {
+        let v = Self.snap(geometryValue(path) + steps * step, lo: lo, hi: hi, step: 0)
         guard v != geometryValue(path) else { return }
         putGeometry(path, abs(v) < 1e-9 ? nil : .number(v))
         schedule.nudge(at: now())
         ticker.run(true)
     }
 
+    func nudgeGeometry(_ path: String, steps: Int, lo: Double, hi: Double, step: Double) {
+        nudgeGeometry(path, steps: Double(steps), lo: lo, hi: hi, step: step)
+    }
+
+    /// A typed geometry value, as `enter`: `step` does not round it.
     func typeGeometry(_ path: String, _ text: String, lo: Double, hi: Double, step: Double) {
-        let cleaned = text.replacingOccurrences(of: "°", with: "")
-            .trimmingCharacters(in: .whitespaces)
-            .replacingOccurrences(of: ",", with: ".")
-        guard let typed = Double(cleaned) else { return }
-        let v = Self.snap(typed, lo: lo, hi: hi, step: step)
+        guard let typed = SliderText.number(text) else { return }
+        let v = Self.snap(typed, lo: lo, hi: hi, step: 0)
         putGeometry(path, abs(v) < 1e-9 ? nil : .number(v))
         schedule.set(at: now())
         ticker.run(true)
@@ -1230,7 +1284,7 @@ final class EditModel {
         let restore = cropEntryGeometry
         let hadPending = cropEntryPendingCommit
         cropping = false
-        straightening = false
+        geometryMoving = false
         cropEntryGeometry = nil
         cropEntryPendingCommit = false
         crop.reset()
@@ -1261,7 +1315,7 @@ final class EditModel {
 
     private func finishCrop() {
         cropping = false
-        straightening = false
+        geometryMoving = false
         cropEntryGeometry = nil
         cropEntryPendingCommit = false
         crop.reset()
@@ -1433,7 +1487,7 @@ final class EditModel {
         if cropping {
             let restore = cropEntryGeometry
             cropping = false
-            straightening = false
+            geometryMoving = false
             cropEntryGeometry = nil
             cropEntryPendingCommit = false
             if DocPath.op(doc, "geometry") != restore {
@@ -1444,7 +1498,7 @@ final class EditModel {
         rotates.reset()
         rotateCounted = false
         picking = false
-        straightening = false
+        geometryMoving = false
         explainClose()
         epoch.bump()
     }

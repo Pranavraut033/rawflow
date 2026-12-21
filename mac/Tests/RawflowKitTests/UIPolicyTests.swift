@@ -75,12 +75,14 @@ func s14_a36_focus_order_steps() {
     #expect(walk(from: .toolStrip, backward: true, fka: true) == [
         .helpLine, .filmstrip, .rightPanel, .actionBar, .photo, .toolStrip,
     ])
-    // Without it, native stops cannot take focus and are skipped, in the same order.
-    #expect(walk(from: .photo, backward: false, fka: false).prefix(3) == [.filmstrip, .helpLine, .photo])
-    #expect(UIPolicy.nextStop(from: .photo, backward: true, present: present, fullKeyboardAccess: false) == .helpLine)
+    // Without it, native stops (here the action bar) cannot take focus and are skipped, in the same order.
+    #expect(walk(from: .toolStrip, backward: false, fka: false).prefix(5) == [
+        .photo, .rightPanel, .filmstrip, .helpLine, .toolStrip,
+    ])
+    #expect(UIPolicy.nextStop(from: .photo, backward: true, present: present, fullKeyboardAccess: false) == .toolStrip)
     // Nothing focused yet: the first stop. One stop alone has nowhere to go.
     #expect(UIPolicy.nextStop(from: nil, backward: false, present: present, fullKeyboardAccess: true) == .toolStrip)
-    #expect(UIPolicy.nextStop(from: nil, backward: false, present: present, fullKeyboardAccess: false) == .photo)
+    #expect(UIPolicy.nextStop(from: nil, backward: false, present: present, fullKeyboardAccess: false) == .toolStrip)
     #expect(UIPolicy.nextStop(from: .photo, backward: false, present: [.photo], fullKeyboardAccess: true) == nil)
     // Absent stops (presets, top bar) are never chosen.
     for fka in [true, false] {

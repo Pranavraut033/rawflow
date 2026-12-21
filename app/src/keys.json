@@ -1,5 +1,5 @@
 {
- "_note": "S10 §2.5 as data (Phase 3, STATE entry 66). 'accelerator' true = registered as a native menu accelerator; false = shown as text in the menu item, handled by the web layer. Tab, Shift+Tab, Space and Esc are the platform's focus, press and close keys, not menu items.",
+ "_note": "S10 §2.5 as data (Phase 3, STATE entry 66). 'accelerator' true = registered as a native menu accelerator; false = shown as text in the menu item, handled by the web layer. Tab, Shift+Tab, Space and Esc are the platform's focus, press and close keys, not menu items. 'panel' lists the keys the Mac app's right panel handles while it has the focus: the same rows, but they reuse keys of 'keys', so nothing routes them; the Tauri app reads only 'keys'.",
  "keys": [
   {
    "action": "view.library",
@@ -370,6 +370,117 @@
    "label": "Sync",
    "menu": "Window",
    "accelerator": true
+  }
+ ],
+ "panel": [
+  {
+   "action": "panel.control",
+   "keys": [
+    "ArrowUp",
+    "ArrowDown"
+   ],
+   "label": "Panel: previous / next control",
+   "menu": "Edit",
+   "accelerator": false
+  },
+  {
+   "action": "panel.step",
+   "keys": [
+    "ArrowLeft",
+    "ArrowRight"
+   ],
+   "label": "Panel: change by one step",
+   "menu": "Edit",
+   "accelerator": false
+  },
+  {
+   "action": "panel.step_ten",
+   "keys": [
+    "Shift+ArrowLeft",
+    "Shift+ArrowRight"
+   ],
+   "label": "Panel: change by ten steps",
+   "menu": "Edit",
+   "accelerator": false
+  },
+  {
+   "action": "panel.step_fine",
+   "keys": [
+    "Cmd+ArrowLeft",
+    "Cmd+ArrowRight"
+   ],
+   "label": "Panel: change by a tenth of a step",
+   "menu": "Edit",
+   "accelerator": false
+  },
+  {
+   "action": "panel.type",
+   "keys": [
+    "Enter"
+   ],
+   "label": "Panel: type a value",
+   "menu": "Edit",
+   "accelerator": false
+  },
+  {
+   "action": "panel.reset",
+   "keys": [
+    "Backspace",
+    "0"
+   ],
+   "label": "Panel: reset the control",
+   "menu": "Edit",
+   "accelerator": false
+  },
+  {
+   "action": "panel.section",
+   "keys": [
+    "Alt+ArrowUp",
+    "Alt+ArrowDown"
+   ],
+   "label": "Panel: previous / next section",
+   "menu": "Edit",
+   "accelerator": false
+  },
+  {
+   "action": "panel.fold",
+   "keys": [
+    "ArrowLeft",
+    "ArrowRight"
+   ],
+   "label": "Panel: close / open the section of a header",
+   "menu": "Edit",
+   "accelerator": false
+  },
+  {
+   "action": "panel.tab",
+   "keys": [
+    "1",
+    "2",
+    "3"
+   ],
+   "label": "Panel: Look, Fine-tune or Details",
+   "menu": "Edit",
+   "accelerator": false
+  },
+  {
+   "action": "panel.region",
+   "keys": [
+    "Tab",
+    "Shift+Tab"
+   ],
+   "label": "Next / previous region",
+   "menu": "Edit",
+   "accelerator": false
+  },
+  {
+   "action": "panel.leave",
+   "keys": [
+    "Escape"
+   ],
+   "label": "Panel: back to the photo",
+   "menu": "Edit",
+   "accelerator": false
   }
  ]
 }

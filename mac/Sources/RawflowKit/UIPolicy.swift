@@ -4,6 +4,8 @@
 // policy for every animation and region fill, and posts live messages through an `Announcer`
 // (`AccessibilityNotification.Announcement` in the app).
 
+import Foundation
+
 /// The system accessibility switches the policy depends on.
 public struct AccessibilitySettings: Equatable, Sendable {
     public var reduceMotion: Bool
@@ -94,6 +96,80 @@ public enum PanelTab: String, CaseIterable, Sendable {
     }
 }
 
+/// A place the keyboard can stand in the right panel. A control may show in two sections (Suggested), so the section is
+/// part of it; no control is the section's header.
+public struct PanelStop: Hashable, Sendable {
+    public let section: String
+    public let control: String?
+
+    public init(section: String, control: String? = nil) {
+        self.section = section
+        self.control = control
+    }
+}
+
+/// A panel section's controls in the order shown, also while the section is closed.
+public struct PanelStops: Equatable, Sendable {
+    let id: String
+    let controls: [String]
+
+    public init(id: String, controls: [String]) {
+        self.id = id
+        self.controls = controls
+    }
+
+    /// ↑ (`by` -1) and ↓ (1): the control before or after `stop`, across sections. A section with no controls is met at
+    /// its header. From nowhere in `all`, ↓ gives the first control. Nil at either end.
+    public static func control(from stop: PanelStop?, by: Int, in all: [PanelStops]) -> PanelStop? {
+        let order = all.flatMap { s in
+            [PanelStop(section: s.id)] + s.controls.map { PanelStop(section: s.id, control: $0) }
+        }
+        let headers = Set(all.filter { !$0.controls.isEmpty }.map { PanelStop(section: $0.id) })
+        let at = stop.flatMap(order.firstIndex) ?? -1
+        return by < 0 ? order.prefix(max(at, 0)).last { !headers.contains($0) }
+            : order.dropFirst(at + 1).first { !headers.contains($0) }
+    }
+
+    /// ⌥↑ and ⌥↓: the header before or after `stop`; ⌥↑ on a control gives its own section's.
+    public static func header(from stop: PanelStop?, by: Int, in all: [PanelStops]) -> PanelStop? {
+        guard let stop, let at = all.firstIndex(where: { $0.id == stop.section }) else {
+            return by > 0 ? all.first.map { PanelStop(section: $0.id) } : nil
+        }
+        let next = by < 0 && stop.control != nil ? at : at + by
+        return all.indices.contains(next) ? PanelStop(section: all[next].id) : nil
+    }
+}
+
+/// A slider's value as text, and typed text as a value.
+public enum SliderText {
+    /// The fewest decimals from `least` to `most` that write `v` in full.
+    private static func decimals(_ v: Double, _ least: Int, _ most: Int) -> Int {
+        (least..<most).first {
+            let scaled = v * pow(10, Double($0))
+            return abs(scaled - scaled.rounded()) < 1e-4
+        } ?? most
+    }
+
+    private static func write(_ v: Double, _ decimals: Int) -> String {
+        String(format: "%.\(decimals)f", v == 0 ? 0 : v)  // never "-0"
+    }
+
+    /// The decimals of `step`, and one more for a value they cannot write (12.3 on a step of 1).
+    public static func format(_ v: Double, step: Double) -> String {
+        let base = decimals(step, 0, 3)
+        return write(v, decimals(v, base, base + 1))
+    }
+
+    /// The value with every decimal it has: what the field starts with, so Return alone changes nothing.
+    public static func full(_ v: Double, step: Double) -> String { write(v, decimals(v, decimals(step, 0, 3), 6)) }
+
+    /// A typed number, with `,` or `.` and an optional unit; nil when it is not one.
+    public static func number(_ text: String) -> Double? {
+        let digits = text.trimmingCharacters(in: CharacterSet(charactersIn: "%°").union(.whitespaces))
+        return Double(digits.replacingOccurrences(of: ",", with: ".")).flatMap { $0.isFinite ? $0 : nil }
+    }
+}
+
 /// Posts a live message to assistive technology.
 public protocol Announcer {
     func announce(_ text: String)
@@ -110,10 +186,10 @@ public struct UIPolicy {
         .topBar, .presets, .toolStrip, .photo, .actionBar, .rightPanel, .filmstrip, .helpLine,
     ]
 
-    /// Stops made of native AppKit controls (toolbar items, buttons, sliders). macOS gives them keyboard focus only
-    /// with Full Keyboard Access ("Keyboard navigation") on; the photo, the filmstrip and the help line are custom
+    /// Stops made of native AppKit controls (toolbar items, buttons). macOS gives them keyboard focus only with Full
+    /// Keyboard Access ("Keyboard navigation") on; the others (rail, photo, panel, filmstrip, help line) are custom
     /// focusable views and always take it.
-    public static let nativeStops: Set<FocusStop> = [.topBar, .toolStrip, .actionBar, .rightPanel]
+    public static let nativeStops: Set<FocusStop> = [.topBar, .actionBar]
 
     /// The stop Tab (or ⇧Tab, `backward`) moves to from `stop`: the next of `present` in `focusOrder` that can take
     /// focus, wrapping round. Native stops are skipped without Full Keyboard Access. Nil when no other stop can.

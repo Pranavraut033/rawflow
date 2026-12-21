@@ -80,8 +80,49 @@ public enum KeyFocus: Sendable {
     case filmstrip
     /// Library's photo grid.
     case grid
-    /// Any other control: a slider (which keeps its own arrows and Backspace), a button, a switch.
+    /// Any other control: a slider, a button, a switch. The right panel's own keys are `PanelKey`.
     case other
+}
+
+/// What a key does while the right panel has the focus: one model for every control (`design/BRAND.md`, "Keyboard").
+/// The router never routes these, so a press runs once: the panel takes what moves the focus, the control the rest.
+public enum PanelKey: Equatable, Sendable {
+    /// ↑ ↓: the control before (-1) or after (1) this one.
+    case control(Int)
+    /// ← →: steps to change by; ten with ⇧, a tenth with ⌘. A header closes (below 0) or opens.
+    case step(Double)
+    /// ⌥↑ ⌥↓: the section header before or after.
+    case section(Int)
+    /// Return: type a value, or press.
+    case enter
+    /// Backspace or 0.
+    case reset
+    /// Esc: back to the photo.
+    case leave
+    /// Tab, ⇧Tab: the next or previous region.
+    case region(backward: Bool)
+    /// 1 to 3: a panel tab, counted from 0.
+    case tab(Int)
+
+    public init?(_ press: KeyCombo) {
+        if press.control { return nil }
+        let bare = !press.command && !press.option && !press.shift
+        switch press.key {
+        case "ArrowLeft", "ArrowRight":
+            guard !press.option, !(press.command && press.shift) else { return nil }
+            self = .step((press.key == "ArrowLeft" ? -1 : 1) * (press.shift ? 10 : press.command ? 0.1 : 1))
+        case "ArrowUp", "ArrowDown":
+            guard !press.command, !press.shift else { return nil }
+            let by = press.key == "ArrowUp" ? -1 : 1
+            self = press.option ? .section(by) : .control(by)
+        case "Tab" where !press.command && !press.option: self = .region(backward: press.shift)
+        case "Enter" where bare: self = .enter
+        case "Escape" where bare: self = .leave
+        case "Backspace" where bare, "0" where bare: self = .reset
+        case "1" where bare, "2" where bare, "3" where bare: self = .tab(Int(press.key)! - 1)
+        default: return nil
+        }
+    }
 }
 
 /// One row of `keys.json`.
@@ -93,7 +134,7 @@ public struct KeyRow: Decodable, Equatable, Sendable {
     public let accelerator: Bool
 }
 
-/// A menu item for a key row. `keyEquivalent` is set only for ⌘ combinations; a bare key is menu text only, never a
+/// A menu item for a key row. `keyEquivalent` is set only for the ⌘ combinations of `keys`; a bare or panel key is menu text only, never a
 /// key equivalent, because a key equivalent would take it from text fields (S14 §2.13 item 5).
 public struct KeyMenuItem: Equatable, Sendable {
     public let action: String
@@ -122,18 +163,22 @@ public struct KeyRouter: Sendable {
     public static let cropConfirm = "crop.confirm"
     public static let cropCancel = "crop.cancel"
 
+    /// Every row, for the menus and the shortcut sheet: the routed `keys`, then the right panel's own (`PanelKey`), which
+    /// reuse keys of the photo and are never routed.
     public let rows: [KeyRow]
     private let combos: [(hit: KeyHit, combo: KeyCombo)]
     private var last: (action: String, viaMenu: Bool, at: ContinuousClock.Instant)?
 
     public init(_ data: Data) throws(KeyRouterError) {
-        struct File: Decodable { let keys: [KeyRow] }
+        struct File: Decodable { let keys: [KeyRow], panel: [KeyRow] }
+        let file: File
         do {
-            rows = try JSONDecoder().decode(File.self, from: data).keys
+            file = try JSONDecoder().decode(File.self, from: data)
         } catch {
             throw .unreadable(String(describing: error))
         }
-        combos = rows.flatMap { row in
+        rows = file.keys + file.panel
+        combos = file.keys.flatMap { row in
             row.keys.map { (KeyHit(action: row.action, key: $0), KeyCombo(parsing: $0)) }
         }
     }
@@ -154,7 +199,7 @@ public struct KeyRouter: Sendable {
             let first = row.keys.first.map { KeyCombo(parsing: $0) }
             return KeyMenuItem(
                 action: row.action, label: row.label, menu: row.menu, shown: row.keys,
-                keyEquivalent: first?.command == true ? first : nil)
+                keyEquivalent: row.accelerator ? first : nil)
         }
     }
 
@@ -164,7 +209,7 @@ public struct KeyRouter: Sendable {
     /// - while `cropping` is true, bare Esc cancels (`cropCancel`) and bare Enter confirms (`cropConfirm`) from any
     ///   non-text-field focus;
     /// - every other key without ⌘ acts only on the canvas, the filmstrip or Library's grid, where the app handles
-    ///   it with `.onKeyPress` (S14 §2.13 item 5). So a focused slider keeps its arrows and Backspace (S14 §2.13
+    ///   it with `.onKeyPress` (S14 §2.13 item 5). So a focused slider keeps its keys (`PanelKey`; S14 §2.13
     ///   item 6);
     /// - a key and its menu item within `samePress` run once.
     public mutating func route(
