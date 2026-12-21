@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The unified Crop & rotate overlay: crop frame with rule-of-thirds, top strip (ratio/lock/swap | rotate/flip),
-// right-side perspective sliders (vertical/horizontal), bottom straighten ruler (-45..+45), and Cancel/Done buttons.
+// The Crop & rotate tool: the crop frame with its grid and handles over the photo, the straighten ruler, and the right
+// panel's controls while cropping (`CropPanel`: aspect, rotate, transform, the guide, Reset all / Cancel / Done).
 // Layout, drawing and input only: crop math is the core's (`edit_crop_*`), geometry values write by S01 path.
+import AppKit
 import RawflowKit
 import enum RawflowProtocol.CropHandle
 import struct RawflowProtocol.CropFrame
+import struct RawflowProtocol.CropRatio
 import SwiftUI
 
 /// Everything over the fitted frame (`size`) while Crop & rotate is on: the area outside the kept frame faded, the
@@ -306,12 +308,8 @@ struct TransformSlidersPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Scale.Space.m) {
             SectionLabel("Transform", tokens)
-            PerspectiveSliderRow(
-                model: model, path: "geometry.vertical", label: "Vertical",
-                help: "Vertical perspective (-100 to 100) · double-click resets", tokens: tokens)
-            PerspectiveSliderRow(
-                model: model, path: "geometry.horizontal", label: "Horizontal",
-                help: "Horizontal perspective (-100 to 100) · double-click resets", tokens: tokens)
+            PerspectiveSliderRow(model: model, control: .vertical, tokens: tokens)
+            PerspectiveSliderRow(model: model, control: .horizontal, tokens: tokens)
         }
         .font(.scale(.label))
         .padding(Scale.Space.m)
@@ -323,157 +321,224 @@ struct TransformSlidersPanel: View {
 
 private struct PerspectiveSliderRow: View {
     @Bindable var model: EditModel
-    let path: String
-    let label: String
-    let help: String
+    let control: GeometryControl
     let tokens: Tokens
-    @State private var live: Double?
-    @State private var gesturing = false
-
-    private static let lo = -100.0
-    private static let hi = 100.0
-    private static let step = 1.0
+    @State private var typing = false
 
     var body: some View {
-        let value = model.geometryValue(path)
-        let text = EditModel.format(value, step: Self.step)
         VStack(alignment: .leading, spacing: Scale.Space.xs) {
             HStack(spacing: Scale.Space.xs) {
-                Text(verbatim: label)
-                    .foregroundStyle(tokens(.muted))
-                    .padding(.horizontal, Scale.Space.xs)
-                    .hoverRow(tokens, cornerRadius: Scale.Radius.small)
-                    .pointerStyle(.link)
-                    .onTapGesture(count: 2) { model.resetGeometry(path) }
-                    .help(Text(verbatim: help))
-                    .padding(.leading, -Scale.Space.xs)  // the text stays in line with the slider
+                Text(verbatim: control.label).foregroundStyle(tokens(.muted))
                 Spacer()
-                ValueField(
-                    model: model, path: path, name: "\(label.lowercased()) perspective", readout: text, seed: text,
-                    range: Self.lo...Self.hi, step: Self.step, tokens: tokens)
-                ResetButton(
-                    model: model, path: path, name: "\(label.lowercased()) perspective",
-                    changed: abs(value) >= Self.step / 2, tokens: tokens)
+                ValueField(model: model, control: control, typing: $typing, tokens: tokens)
+                ResetButton(model: model, control: control, tokens: tokens)
             }
-            Ringed(tokens: tokens) {
-                Slider(
-                    value: Binding(
-                        get: { live ?? value },
-                        set: {
-                            if gesturing { live = $0 }
-                            model.setGeometry(path, to: $0, lo: Self.lo, hi: Self.hi, step: Self.step)
-                        }), in: Self.lo...Self.hi
-                ) {
-                    Text(verbatim: label)
-                } onEditingChanged: { editing in
-                    gesturing = editing
-                    if !editing { live = nil }
-                    model.gesture(editing)
-                }
-                .labelsHidden()
-                .accessibilityLabel(Text(verbatim: "\(label) perspective"))
-                .accessibilityValue(Text(verbatim: text))
-                .accessibilityAdjustableAction { dir in
-                    model.nudgeGeometry(path, steps: dir == .increment ? 1 : -1, lo: Self.lo, hi: Self.hi, step: Self.step)
-                }
-                .simultaneousGesture(TapGesture(count: 2).onEnded { model.resetGeometry(path) })
-                .onDisappear {
-                    if gesturing {
-                        gesturing = false
-                        live = nil
-                        model.gesture(false)
-                    }
-                }
-                .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .delete]) { press in
-                    let by = press.modifiers.contains(.shift) ? 10 : 1
-                    switch press.key {
-                    case .leftArrow, .downArrow:
-                        model.nudgeGeometry(path, steps: -by, lo: Self.lo, hi: Self.hi, step: Self.step)
-                    case .rightArrow, .upArrow:
-                        model.nudgeGeometry(path, steps: by, lo: Self.lo, hi: Self.hi, step: Self.step)
-                    default:
-                        model.resetGeometry(path)
-                    }
-                    return .handled
-                }
-                .help(Text(verbatim: help))
-            }
+            GeometrySlider(model: model, control: control, typing: $typing, tokens: tokens)
         }
     }
 }
 
-/// A geometry value as a button; a click turns it into a field of the same size that commits on Enter and reverts on
-/// Esc or when focus leaves.
-private struct ValueField: View {
-    let model: EditModel
+/// One numeric `geometry` field: its range, its step, and how its value reads.
+@MainActor
+private struct GeometryControl {
     let path: String
+    let label: String
+    /// The full name, for VoiceOver and the tooltips of its value and Reset.
     let name: String
-    let readout: String
-    /// The text the field starts with.
-    let seed: String
     let range: ClosedRange<Double>
     let step: Double
+    /// With a unit the value also shows its sign.
+    var unit = ""
+    let help: String
+    /// The guide's sentence, and where a move to the right takes the corners of `CropGuide.before`.
+    let sentence: String
+    let after: [CGPoint]
+
+    static let straighten = GeometryControl(
+        path: "geometry.straighten", label: "Straighten", name: "straighten angle", range: -45...45, step: 0.1,
+        unit: "°",
+        help: "Straighten (-45° to +45°) · arrows 0.1°, ⇧ 1°, ⌘ 0.01° · Return types a value · double-click resets",
+        sentence: "Levels a tilted horizon; right turns the photo anticlockwise.",
+        after: [
+            CGPoint(x: 8.2, y: 11.3), CGPoint(x: 43.6, y: 5.1), CGPoint(x: 47.8, y: 28.7), CGPoint(x: 12.4, y: 34.9),
+        ])
+    static let vertical = GeometryControl(
+        path: "geometry.vertical", label: "Vertical", name: "vertical perspective", range: -100...100, step: 1,
+        help: "Vertical perspective (-100 to 100) · arrows 1, ⇧ 10, ⌘ 0.1 · Return types a value · double-click resets",
+        sentence: "Stands up a building that leans back; right widens the top of the photo.",
+        after: [CGPoint(x: 4, y: 8), CGPoint(x: 52, y: 8), CGPoint(x: 40, y: 32), CGPoint(x: 16, y: 32)])
+    static let horizontal = GeometryControl(
+        path: "geometry.horizontal", label: "Horizontal", name: "horizontal perspective", range: -100...100, step: 1,
+        help: "Horizontal perspective (-100 to 100) · arrows 1, ⇧ 10, ⌘ 0.1 · Return types a value · double-click resets",
+        sentence: "Evens out a wall shot from the side; right makes the left edge taller.",
+        after: [CGPoint(x: 10, y: 3), CGPoint(x: 46, y: 13), CGPoint(x: 46, y: 27), CGPoint(x: 10, y: 37)])
+
+    /// A tenth of a step: ⌘ arrows, an Option-drag and typed values.
+    var fineStep: Double { step / 10 }
+
+    func value(_ model: EditModel) -> Double { model.geometryValue(path) }
+
+    /// The number alone, with one more decimal when it is off the step's grid: what the value field starts with.
+    func number(_ value: Double) -> String { String(format: "%.\(places(value))f", value) }
+
+    func text(_ value: Double) -> String {
+        (unit.isEmpty || value == 0 ? number(value) : String(format: "%+.\(places(value))f", value)) + unit
+    }
+
+    private func places(_ value: Double) -> Int {
+        let steps = value / step
+        return (step < 1 ? 1 : 0) + (abs(steps - steps.rounded()) > 1e-3 ? 1 : 0)
+    }
+
+    func set(_ model: EditModel, to value: Double, step: Double) {
+        model.setGeometry(path, to: value, lo: range.lowerBound, hi: range.upperBound, step: step)
+    }
+
+    func nudge(_ model: EditModel, steps: Int, step: Double) {
+        model.nudgeGeometry(path, steps: steps, lo: range.lowerBound, hi: range.upperBound, step: step)
+    }
+
+    func type(_ model: EditModel, _ text: String) {
+        model.typeGeometry(path, text, lo: range.lowerBound, hi: range.upperBound, step: fineStep)
+    }
+
+    static let keys: Set<KeyEquivalent> = [.leftArrow, .rightArrow, .delete, "0"]
+
+    /// The slider keys of `design/BRAND.md`: ← → one step, ⇧ ten, ⌘ a tenth; Backspace or 0 resets.
+    func key(_ model: EditModel, _ press: KeyPress) -> KeyPress.Result {
+        let fine = press.modifiers.contains(.command)
+        guard !press.modifiers.contains(.option) else { return .ignored }
+        switch press.key {
+        case .leftArrow, .rightArrow:
+            let by = !fine && press.modifiers.contains(.shift) ? 10 : 1
+            nudge(model, steps: press.key == .leftArrow ? -by : by, step: fine ? fineStep : step)
+        default:
+            if fine { return .ignored }
+            model.resetGeometry(path)
+        }
+        return .handled
+    }
+}
+
+/// The kit slider on a geometry field, with the slider keys; Return opens the row's value field (`typing`).
+private struct GeometrySlider: View {
+    let model: EditModel
+    let control: GeometryControl
+    @Binding var typing: Bool
     let tokens: Tokens
-    @State private var typing = false
+    /// Counts double-click resets: the knob glides back for those, and for nothing else.
+    @State private var resets = 0
+
+    var body: some View {
+        let value = control.value(model)
+        KitSlider(
+            value: value, range: control.range, label: control.name, origin: 0, tokens: tokens,
+            set: { next in
+                let fine = NSEvent.modifierFlags.contains(.option)
+                control.set(model, to: next, step: fine ? control.fineStep : control.step)
+            },
+            onEditingChanged: { editing in
+                moving(editing)
+                model.gesture(editing)
+            }
+        )
+        .motion(.move, value: resets)
+        .accessibilityValue(Text(verbatim: control.text(value)))
+        .accessibilityAdjustableAction { control.nudge(model, steps: $0 == .increment ? 1 : -1, step: control.step) }
+        .simultaneousGesture(
+            TapGesture(count: 2).onEnded {
+                resets += 1
+                model.resetGeometry(control.path)
+            }
+        )
+        .onKeyPress(keys: GeometryControl.keys) { control.key(model, $0) }
+        .onKeyPress(.return) {
+            typing = true
+            return .handled
+        }
+        .help(Text(verbatim: control.help))
+    }
+
+    private func moving(_ on: Bool) {}
+}
+
+/// A geometry value as a button; a click (or Return on its slider) turns it into a field of the same size that commits
+/// on Enter and reverts on Esc or when focus leaves.
+private struct ValueField: View {
+    let model: EditModel
+    let control: GeometryControl
+    @Binding var typing: Bool
+    let tokens: Tokens
+    /// Enter or Esc ended the typing: the caller may take the focus back.
+    var leave: () -> Void = {}
     @State private var typed = ""
     @FocusState private var focused: Bool
 
     var body: some View {
+        let value = control.value(model)
         Group {
             if typing {
-                TextField(text: $typed) { Text(verbatim: name) }
+                TextField(text: $typed) { Text(verbatim: control.name) }
                     .labelsHidden()
                     .textFieldStyle(.plain)
                     .multilineTextAlignment(.trailing)
                     .focused($focused)
-                    .onAppear { focused = true }
-                    .onSubmit {
-                        model.typeGeometry(path, typed, lo: range.lowerBound, hi: range.upperBound, step: step)
-                        typing = false
+                    .onAppear {
+                        typed = control.number(value)
+                        focused = true
                     }
-                    .onExitCommand { typing = false }
+                    .onSubmit {
+                        control.type(model, typed)
+                        end()
+                    }
+                    .onExitCommand { end() }
                     .onDisappear { model.fieldEditing = false }
                     .onChange(of: focused) { _, now in
                         if !now { typing = false }
                     }
+                    .background(tokens(.bg), in: .rect(cornerRadius: Scale.Radius.small))
             } else {
-                Button {
-                    typed = seed
-                    typing = true
-                } label: {
-                    Text(verbatim: readout)
+                Button { typing = true } label: {
+                    Text(verbatim: control.text(value))
+                        .lineLimit(1)
+                        .foregroundStyle(tokens(value == 0 ? .muted : .text))
                         .frame(maxWidth: .infinity, minHeight: UIPolicy.minimumTarget, alignment: .trailing)
                         .contentShape(.rect)
                 }
                 .ringButton(tokens)
-                .accessibilityLabel(Text(verbatim: "Type \(name)"))
-                .help(Text(verbatim: "Type \(name)"))
+                .accessibilityLabel(Text(verbatim: "Type \(control.name)"))
+                .help(Text(verbatim: "Type \(control.name)"))
             }
         }
         .font(.scale(.label))
         .monospacedDigit()
-        .frame(width: PanelView.valueWidth, height: UIPolicy.minimumTarget)
+        .frame(width: PanelGrid.value, height: UIPolicy.minimumTarget)
         .onChange(of: typing) { _, now in model.fieldEditing = now }
+    }
+
+    private func end() {
+        typing = false
+        leave()
     }
 }
 
 /// Resets a geometry value. Its place is kept while there is nothing to reset.
 private struct ResetButton: View {
     let model: EditModel
-    let path: String
-    let name: String
-    let changed: Bool
+    let control: GeometryControl
     let tokens: Tokens
 
     var body: some View {
-        Button { model.resetGeometry(path) } label: {
+        let changed = control.value(model) != 0
+        Button { model.resetGeometry(control.path) } label: {
             Image(systemName: "arrow.counterclockwise").font(.scale(.caption))
         }
         .kitButton(.icon(), tokens)
         .opacity(changed ? 1 : 0)
         .disabled(!changed)
-        .accessibilityLabel(Text(verbatim: "Reset \(name)"))
-        .help(Text(verbatim: "Reset \(name)"))
+        .accessibilityLabel(Text(verbatim: "Reset \(control.name)"))
+        .help(Text(verbatim: "Reset \(control.name)"))
+        .frame(width: PanelGrid.reset)
     }
 }
 
@@ -486,20 +551,13 @@ struct StraightenDial: View {
     @GestureState private var dragging = false
     @FocusState private var rulerFocused: Bool
 
-    private static let path = "geometry.straighten"
-    private static let lo = -45.0
-    private static let hi = 45.0
-    private static let step = 0.1
+    @State private var typing = false
+
+    private let control = GeometryControl.straighten
     private static let inset: CGFloat = 8
 
-    private static func formatAngle(_ v: Double) -> String {
-        let clean = abs(v) < 0.05 ? 0.0 : v
-        return clean == 0 ? "0.0°" : String(format: "%+.1f°", clean)
-    }
-
     var body: some View {
-        let angle = model.geometryValue(Self.path)
-        let readout = Self.formatAngle(angle)
+        let angle = control.value(model)
         HStack(spacing: Scale.Space.s) {
             Text("-45°")
                 .font(.scale(.caption))
@@ -511,38 +569,22 @@ struct StraightenDial: View {
                 .focused($rulerFocused)
                 .focusEffectDisabled()
                 .overlay { FocusRingShape(on: rulerFocused, tokens: tokens) }
-                .onTapGesture(count: 2) { model.resetGeometry(Self.path) }
-                .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .delete]) { press in
-                    let by = press.modifiers.contains(.shift) ? 10 : 1
-                    switch press.key {
-                    case .leftArrow, .downArrow:
-                        model.nudgeGeometry(Self.path, steps: -by, lo: Self.lo, hi: Self.hi, step: Self.step)
-                    case .rightArrow, .upArrow:
-                        model.nudgeGeometry(Self.path, steps: by, lo: Self.lo, hi: Self.hi, step: Self.step)
-                    default:
-                        model.resetGeometry(Self.path)
-                    }
-                    return .handled
-                }
+                .onTapGesture(count: 2) { model.resetGeometry(control.path) }
+                .onKeyPress(keys: GeometryControl.keys) { control.key(model, $0) }
                 .onDisappear { endDrag() }
                 .accessibilityElement()
                 .accessibilityLabel("Straighten")
-                .accessibilityValue(Text(verbatim: readout))
-                .accessibilityAdjustableAction { dir in
-                    model.nudgeGeometry(
-                        Self.path, steps: dir == .increment ? 1 : -1, lo: Self.lo, hi: Self.hi, step: Self.step)
+                .accessibilityValue(Text(verbatim: control.text(angle)))
+                .accessibilityAdjustableAction {
+                    control.nudge(model, steps: $0 == .increment ? 1 : -1, step: control.step)
                 }
-                .help("Straighten (-45° to +45°) · drag to adjust · arrows 0.1°, ⇧ 1° · double-click resets")
+                .help("Straighten (-45° to +45°) · drag to adjust · arrows 0.1°, ⇧ 1°, ⌘ 0.01° · double-click resets")
             Text("+45°")
                 .font(.scale(.caption))
                 .monospacedDigit()
                 .foregroundStyle(tokens(.muted))
-            ValueField(
-                model: model, path: Self.path, name: "straighten angle", readout: readout,
-                seed: String(format: "%.1f", abs(angle) < 0.05 ? 0.0 : angle), range: Self.lo...Self.hi,
-                step: Self.step, tokens: tokens)
-            ResetButton(
-                model: model, path: Self.path, name: "straighten", changed: abs(angle) >= 0.05, tokens: tokens)
+            ValueField(model: model, control: control, typing: $typing, tokens: tokens)
+            ResetButton(model: model, control: control, tokens: tokens)
         }
         .padding(.leading, Scale.Space.m)
         .padding(.trailing, Scale.Space.xs)
@@ -580,7 +622,7 @@ struct StraightenDial: View {
                 ctx.stroke(tick, with: .color(color), lineWidth: isZero ? 1.5 : 1)
             }
             // Pointer triangle `▲` at the current angle (centred at 0° when unstraightened).
-            let clamped = min(Self.hi, max(Self.lo, angle))
+            let clamped = min(control.range.upperBound, max(control.range.lowerBound, angle))
             let px = Self.inset + CGFloat((clamped + 45.0) / 90.0) * usable
             var pointer = Path()
             pointer.move(to: CGPoint(x: px, y: baseline + 1))
@@ -596,14 +638,13 @@ struct StraightenDial: View {
             DragGesture(minimumDistance: 3, coordinateSpace: .local)
                 .onChanged { drag in
                     if dragStart == nil {
-                        dragStart = model.geometryValue(Self.path)
+                        dragStart = control.value(model)
                         rulerFocused = true
                         model.straightening = true
                         model.gesture(true)
                     }
                     let delta = (Double(drag.translation.width) / Double(usable)) * 90.0
-                    model.setGeometry(
-                        Self.path, to: (dragStart ?? 0) + delta, lo: Self.lo, hi: Self.hi, step: Self.step)
+                    control.set(model, to: (dragStart ?? 0) + delta, step: control.step)
                 }
                 .updating($dragging) { _, state, _ in state = true }
                 .onEnded { _ in endDrag() }
@@ -641,12 +682,338 @@ struct CropBottomButtons: View {
     }
 }
 
-/// The crop tool's controls, in the right panel while cropping.
+/// The crop tool's controls, in the right panel while cropping. It scrolls by itself, over a footer that stays in place.
+/// ↑ ↓ move the focus from row to row and ← → along a row of buttons; on a slider ← → change its value.
 struct CropPanel: View {
     @Bindable var model: EditModel
     let tokens: Tokens
+    @State private var guide = false
+    /// Reset all is taking back the flips and turns, one core call after another.
+    @State private var resetting = false
+    @FocusState private var focus: CropStop?
+    @Environment(\.uiPolicy) private var policy
 
-    var body: some View { EmptyView() }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Crop & rotate")
+                .font(.scale(.body)).fontWeight(.semibold).foregroundStyle(tokens(.text))
+                .accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, Scale.Space.m)
+                .padding(.top, Scale.Space.m)
+            ScrollView {
+                VStack(alignment: .leading, spacing: Scale.Space.m) {
+                    aspect
+                    rotate
+                    transform
+                    guideFold
+                }
+                .padding(Scale.Space.m)
+                .disabled(model.controlsOff)
+            }
+            .clipped()
+            footer
+        }
+        .font(.scale(.label))
+        .onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow]) { move($0) }
+        .onChange(of: turned) { before, now in
+            guard resetting else { return }
+            // A step takes one flip or the turn away. Any other change is a new edit, after a step failed: stop there.
+            resetting = now.count { $0 != 0 } < before.count { $0 != 0 }
+            if resetting { resetTurns() }
+        }
+    }
+
+    // MARK: Groups
+
+    private var aspect: some View {
+        VStack(alignment: .leading, spacing: Scale.Space.xs) {
+            PanelSubheader(title: "Aspect", tokens: tokens) {
+                button(.lock, .icon(on: model.locked), "Lock aspect ratio", model.toggleLock) {
+                    Image(systemName: model.locked ? "lock.fill" : "lock.open")
+                }
+                .accessibilityValue(Text(verbatim: model.locked ? "on" : "off"))
+                button(.swap, .icon(), "Swap orientation", model.swap) { Image(systemName: "arrow.left.arrow.right") }
+                    .disabled(!model.canSwap)
+            }
+            LazyVGrid(columns: columns, spacing: Scale.Space.xs) {
+                ForEach(ratios, id: \.id) { ratio in
+                    let on = ratio.id == ratioId
+                    button(.ratio(ratio.id), .chip(on: on), "Aspect ratio \(ratio.label)", { model.pickRatio(ratio.id) }) {
+                        Text(verbatim: ratio.label).frame(maxWidth: .infinity)
+                    }
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+            // The ratios come with the first frame: their two lines are kept until then.
+            .frame(minHeight: UIPolicy.minimumTarget * 2 + Scale.Space.xs, alignment: .top)
+        }
+    }
+
+    private var rotate: some View {
+        VStack(alignment: .leading, spacing: Scale.Space.xs) {
+            PanelSubheader(title: "Rotate", tokens: tokens)
+            row(.straighten)
+            LazyVGrid(columns: columns, spacing: Scale.Space.xs) {
+                turn(-1, "rotate.left", "Rotate left", "photo.rotate_left")
+                turn(1, "rotate.right", "Rotate right", "photo.rotate_right")
+                flip(true, "arrow.left.and.right", "Flip horizontal")
+                flip(false, "arrow.up.and.down", "Flip vertical")
+            }
+        }
+    }
+
+    private var transform: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            PanelSubheader(title: "Transform", tokens: tokens)
+            row(.vertical)
+            row(.horizontal)
+        }
+    }
+
+    private var guideFold: some View {
+        VStack(alignment: .leading, spacing: Scale.Space.s) {
+            PanelSectionHeader(title: "What do these do?", open: $guide, tokens: tokens)
+                .focused($focus, equals: .guide)
+                .onKeyPress(keys: [.leftArrow, .rightArrow, .space, .return]) { press in
+                    switch press.key {
+                    case .leftArrow: guide = false
+                    case .rightArrow: guide = true
+                    default: guide.toggle()
+                    }
+                    return .handled
+                }
+            if guide { CropGuide(tokens: tokens).transition(policy.fade) }
+        }
+    }
+
+    private var footer: some View {
+        HStack(spacing: Scale.Space.s) {
+            button(.reset, .secondary, "Reset all", help: "Reset the frame, rotation and transform", resetAll) {
+                Text("Reset all")
+            }
+            .disabled(model.controlsOff)
+            Spacer(minLength: 0)
+            button(.cancel, .secondary, "Cancel", help: "Cancel (Esc)", model.cancelCrop) { Text("Cancel") }
+            button(.done, .primary, "Done", help: "Done (Return)", model.confirmCrop) { Text("Done") }
+        }
+        .padding(Scale.Space.m)
+        .overlay(alignment: .top) { Rectangle().fill(tokens(.line)).frame(height: 1).accessibilityHidden(true) }
+    }
+
+    // MARK: Pieces
+
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: Scale.Space.xs), count: 4)
+
+    private func row(_ control: GeometryControl) -> some View {
+        GeometryRow(model: model, control: control, tokens: tokens, focus: $focus)
+    }
+
+    private func turn(_ quarterTurns: Int, _ symbol: String, _ name: String, _ key: String) -> some View {
+        button(
+            .turn(quarterTurns), .chip(on: false), name, help: EditView.tip(name, key, model.app.router),
+            { model.rotate(quarterTurns) }
+        ) {
+            HStack(spacing: Scale.Space.xs) {
+                Image(systemName: symbol)
+                Text("90°")
+            }
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    private func flip(_ horizontal: Bool, _ symbol: String, _ name: String) -> some View {
+        let on = model.flipped(horizontal ? "geometry.flip_h" : "geometry.flip_v")
+        return button(.flip(horizontal), .chip(on: on), name, { model.flip(horizontal: horizontal) }) {
+            HStack(spacing: Scale.Space.xs) {
+                Image(systemName: symbol)
+                Text("Flip")
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    /// A kit button as a stop of the panel. A button takes the focus only with Full Keyboard Access on, so it is made
+    /// focusable here, with Space and Return to press it.
+    private func button(
+        _ stop: CropStop, _ kind: KitButton, _ name: String, help: String? = nil, _ action: @escaping () -> Void,
+        @ViewBuilder label: () -> some View
+    ) -> some View {
+        let radius = if case .chip = kind { Scale.Radius.small } else { Scale.Radius.medium }
+        return Button(action: action, label: label)
+            .kitButton(kind, tokens)
+            .accessibilityLabel(Text(verbatim: name))
+            .help(Text(verbatim: help ?? name))
+            .focusable()
+            .focused($focus, equals: stop)
+            .focusEffectDisabled()
+            .overlay { FocusRingShape(on: focus == stop, tokens: tokens, cornerRadius: radius) }
+            .onKeyPress(keys: [.space, .return]) { _ in
+                action()
+                return .handled
+            }
+    }
+
+    // MARK: Ratios
+
+    /// Locked: the picked ratio. Free: the menu ratio the frame happens to have, else Free.
+    private var ratioId: String { model.locked ? model.ratioId : model.matchedRatio ?? "free" }
+
+    /// The core's menu with one chip for each shape: of "3:2" and "2:3" the one in use, else the one that lies as the
+    /// photo does. Swap gives the other.
+    private var ratios: [CropRatio] {
+        let wide = (model.shownCrop?.aspect ?? 1) >= 1
+        return model.ratios.filter { ratio in
+            let sides = ratio.id.split(separator: ":").compactMap { Int($0) }
+            guard sides.count == 2, sides[0] != sides[1] else { return true }
+            if ratio.id == ratioId { return true }
+            return "\(sides[1]):\(sides[0])" != ratioId && (sides[0] > sides[1]) == wide
+        }
+    }
+
+    // MARK: Focus
+
+    /// The stops, a line for each row of the panel.
+    private var stops: [[CropStop]] {
+        [
+            model.canSwap ? [.lock, .swap] : [.lock], ratios.map { .ratio($0.id) },
+            [.slider(GeometryControl.straighten.path)], [.turn(-1), .turn(1), .flip(true), .flip(false)],
+            [.slider(GeometryControl.vertical.path)], [.slider(GeometryControl.horizontal.path)], [.guide],
+            [.reset, .cancel, .done],
+        ].filter { !$0.isEmpty }
+    }
+
+    private func move(_ press: KeyPress) -> KeyPress.Result {
+        let stops = stops
+        guard press.modifiers.isDisjoint(with: [.command, .option, .shift]), let focus,
+            let row = stops.firstIndex(where: { $0.contains(focus) }), let at = stops[row].firstIndex(of: focus)
+        else { return .ignored }
+        let by = press.key == .downArrow || press.key == .rightArrow ? 1 : -1
+        if press.key == .upArrow || press.key == .downArrow {
+            guard stops.indices.contains(row + by) else { return .handled }
+            // A row is entered at the ratio in use or at Done, else at its first control.
+            let next = stops[row + by]
+            self.focus = next.first { $0 == .ratio(ratioId) || $0 == .done } ?? next.first
+        } else if stops[row].count == 1 {
+            return .ignored  // a slider or the fold has its own ← →
+        } else if stops[row].indices.contains(at + by) {
+            self.focus = stops[row][at + by]
+        }
+        return .handled
+    }
+
+    // MARK: Reset all
+
+    /// The turn and the flips in the document: each step of Reset all waits for the last one to show here.
+    private var turned: [Double] {
+        [
+            model.geometryValue("geometry.rotate"), model.flipped("geometry.flip_h") ? 1 : 0,
+            model.flipped("geometry.flip_v") ? 1 : 0,
+        ]
+    }
+
+    private func resetAll() {
+        for control in [GeometryControl.straighten, .vertical, .horizontal] { model.resetGeometry(control.path) }
+        resetting = true
+        resetTurns()
+    }
+
+    /// Undoes one flip or the turn. The frame goes last, because a turn or flip carries it along: Free, and both corners
+    /// pushed out as far as the core lets them go.
+    private func resetTurns() {
+        let turn = Int(turned[0]) / 90
+        if turned[1] != 0 {
+            model.flip(horizontal: true)
+        } else if turned[2] != 0 {
+            model.flip(horizontal: false)
+        } else if turn != 0 {
+            model.rotate(-turn)
+        } else {
+            resetting = false
+            model.pickRatio("free")
+            model.cropNudge(.topLeft, dx: -1, dy: -1)
+            model.cropNudge(.bottomRight, dx: 1, dy: 1)
+        }
+    }
+}
+
+/// What can have the focus in `CropPanel`.
+private enum CropStop: Hashable {
+    case lock, swap, ratio(String), slider(String), turn(Int), flip(Bool), guide, reset, cancel, done
+}
+
+/// A slider row of the crop panel on the panel's grid: label, slider, value, reset, and "?" in learning mode.
+private struct GeometryRow: View {
+    let model: EditModel
+    let control: GeometryControl
+    let tokens: Tokens
+    let focus: FocusState<CropStop?>.Binding
+    @State private var typing = false
+
+    var body: some View {
+        HStack(spacing: Scale.Space.xs) {
+            Text(verbatim: control.label)
+                .lineLimit(1)
+                .foregroundStyle(tokens(.muted))
+                .frame(width: PanelGrid.label, alignment: .leading)
+                .contentShape(.rect)
+                .onTapGesture(count: 2) { model.resetGeometry(control.path) }
+                .help(Text(verbatim: control.help))
+            GeometrySlider(model: model, control: control, typing: $typing, tokens: tokens)
+                .focused(focus, equals: .slider(control.path))
+            ValueField(model: model, control: control, typing: $typing, tokens: tokens) {
+                focus.wrappedValue = .slider(control.path)
+            }
+            ResetButton(model: model, control: control, tokens: tokens)
+            if model.learningMode {
+                Group {
+                    // The core explains only the controls of its own panel, so the perspective sliders have no "?".
+                    if let explained = model.panel?.sections.flatMap(\.controls).first(where: { $0.id == control.path }) {
+                        ExplainButton(model: model, control: explained, tokens: tokens)
+                    } else {
+                        Color.clear
+                    }
+                }
+                .frame(width: PanelGrid.help)
+            }
+        }
+        .frame(height: PanelGrid.rowHeight)
+    }
+}
+
+/// "What do these do?": for each slider the photo's outline before (dashed) and after a move to the right, and a sentence.
+private struct CropGuide: View {
+    let tokens: Tokens
+    private static let size = CGSize(width: 56, height: 40)
+    static let before = [CGPoint(x: 10, y: 8), CGPoint(x: 46, y: 8), CGPoint(x: 46, y: 32), CGPoint(x: 10, y: 32)]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Scale.Space.m) {
+            ForEach([GeometryControl.straighten, .vertical, .horizontal], id: \.path) { control in
+                HStack(spacing: Scale.Space.m) {
+                    ZStack {
+                        outline(Self.before).stroke(tokens(.muted), style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+                        outline(control.after).stroke(tokens(.accent), style: StrokeStyle(lineWidth: 2, lineJoin: .round))
+                    }
+                    .frame(width: Self.size.width, height: Self.size.height)
+                    .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(verbatim: control.label).fontWeight(.semibold).foregroundStyle(tokens(.text))
+                        Text(verbatim: control.sentence).foregroundStyle(tokens(.muted))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+
+    private func outline(_ corners: [CGPoint]) -> Path {
+        Path {
+            $0.addLines(corners)
+            $0.closeSubpath()
+        }
+    }
 }
 
 /// The rule-of-thirds grid over the kept crop frame; shows finer twelfths while dragging the straighten dial.
