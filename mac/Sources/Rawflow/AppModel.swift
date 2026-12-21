@@ -134,10 +134,12 @@ final class AppModel {
     /// A click opened this view, not a key: only then does it fade in.
     private(set) var viewByPointer = false
 
-    /// Shows a toast. The same words again replace the old toast, and at most three show.
+    /// Shows a toast, at most three. The same words again replace the old toast, unless one of the two has an action:
+    /// each Retry is for its own photos.
     func say(_ kind: NoticeKind, _ text: String, action: KitAction? = nil) {
         toastId += 1
-        toasts = toasts.filter { $0.text != text }.suffix(2) + [ToastItem(id: toastId, kind: kind, text: text, action: action)]
+        toasts = toasts.filter { $0.text != text || $0.action != nil || action != nil }.suffix(2)
+            + [ToastItem(id: toastId, kind: kind, text: text, action: action)]
     }
 
     /// An error in words: the core's own message, or a plain sentence when the call itself broke.
@@ -317,6 +319,7 @@ final class AppModel {
             guard query > itemsShown else { return }
             itemsShown = query
             answered = asked
+            gridByPointer = false
             itemsError = Self.errorText(error)
             if case ServeError.ipc(let err) = error, err.code == .eLibraryBusy { edit.busySeen = true }
         }

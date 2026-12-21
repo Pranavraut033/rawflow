@@ -186,12 +186,16 @@ struct WelcomeView: View {
         VStack(spacing: Scale.Space.l) {
             PageTitle("Bring in a shoot", tokens)
             HStack(spacing: Scale.Space.m) {
-                choice("sdcard", "From an SD card", "Import, pick, back up, free the card") { app.go(.card) }
-                choice("folder.badge.plus", "From a folder", "Photos already on this Mac") { app.addFolder() }
-                    .kitButton(.tile, tokens, busy: app.addingFolder)
-                    .keyboardShortcut(.defaultAction)
+                WelcomeCard(
+                    tokens: tokens, symbol: "sdcard", title: "From an SD card",
+                    line: "Import, pick, back up, free the card"
+                ) { app.go(.card) }
+                WelcomeCard(
+                    tokens: tokens, symbol: "folder.badge.plus", title: "From a folder",
+                    line: "Photos already on this Mac", busy: app.addingFolder
+                ) { app.addFolder() }
+                .keyboardShortcut(.defaultAction)
             }
-            .kitButton(.tile, tokens)
             Toggle(
                 "Explain things as I go (learning mode)",
                 isOn: Binding(
@@ -211,13 +215,25 @@ struct WelcomeView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(tokens(.photoSurround))
     }
+}
 
-    private func choice(_ symbol: String, _ title: String, _ line: String, _ action: @escaping () -> Void)
-        -> some View
-    {
+/// A way to start, as a card. Not the kit's `.tile`: that has no focus ring, and Tab stops on these.
+private struct WelcomeCard: View {
+    let tokens: Tokens
+    let symbol: String
+    let title: String
+    let line: String
+    var busy = false
+    let action: () -> Void
+    @State private var hovered = false
+    @State private var stage = LoadPhase.Stage.hidden
+
+    var body: some View {
         Button(action: action) {
             VStack(spacing: Scale.Space.s) {
                 Image(systemName: symbol).font(.title).foregroundStyle(tokens(.accent)).accessibilityHidden(true)
+                    .opacity(stage == .hidden ? 1 : 0)
+                    .overlay { if stage != .hidden { ProgressView().controlSize(.small) } }
                 Text(verbatim: title).font(.scale(.heading))
                 Text(verbatim: line).font(.scale(.label)).foregroundStyle(tokens(.muted))
                     .multilineTextAlignment(.center)
@@ -225,8 +241,17 @@ struct WelcomeView: View {
             .padding(Scale.Space.m)
             .frame(width: 200, height: 128)
             .background(tokens(.surface), in: .rect(cornerRadius: Scale.Radius.medium))
-            .overlay { RoundedRectangle(cornerRadius: Scale.Radius.medium).strokeBorder(tokens(.line)) }
+            .overlay {
+                RoundedRectangle(cornerRadius: Scale.Radius.medium)
+                    .strokeBorder(tokens(hovered && !busy ? .muted : .line))
+                    .motion(.fast, value: hovered)
+            }
+            .contentShape(.rect)
         }
+        .ringButton(tokens, cornerRadius: Scale.Radius.medium)
+        .disabled(busy)
+        .onHover { hovered = $0 }
+        .loadStage(busy, $stage)
     }
 }
 
@@ -305,7 +330,8 @@ struct SidebarView: View {
     }
 }
 
-/// A folder: its trip's name (or its own), the number of photos, and under the pointer its actions over that number.
+/// A folder: its trip's name (or its own), the number of photos, and its actions over that number while the pointer is on
+/// the row or one of them has the focus.
 private struct FolderRow: View {
     @Bindable var app: AppModel
     let tokens: Tokens
@@ -315,6 +341,7 @@ private struct FolderRow: View {
     let merge: () -> Void
     let remove: () -> Void
     @State private var hovered = false
+    @FocusState private var actionFocused: Bool
     @State private var stage = LoadPhase.Stage.hidden
 
     private var name: String { trip?.name ?? URL(fileURLWithPath: folder.path).lastPathComponent }
@@ -322,6 +349,7 @@ private struct FolderRow: View {
 
     var body: some View {
         let on = app.folder == folder.id
+        let showActions = hovered || actionFocused
         Button {
             app.choose(folder: folder.id)
         } label: {
@@ -337,7 +365,7 @@ private struct FolderRow: View {
                         ProgressView().controlSize(.mini)
                     }
                 }
-                .opacity(hovered ? 0 : 1)
+                .opacity(showActions ? 0 : 1)
             }
             .font(.scale(.label))
         }
@@ -346,6 +374,8 @@ private struct FolderRow: View {
         .accessibilityLabel(
             Text(verbatim: "\(name), \(AppModel.photos(folder.photos))\(folder.offline ? ", offline" : "")\(scanning ? ", scanning" : "")"))
         .accessibilityAddTraits(on ? .isSelected : [])
+        // VoiceOver may skip the buttons below while they are transparent.
+        .accessibilityActions { actions }
         .overlay(alignment: .trailing) {
             HStack(spacing: 0) {
                 if let trip {
@@ -363,18 +393,20 @@ private struct FolderRow: View {
                     .kitButton(.icon(), tokens).help("Remove from the library")
             }
             .background(tokens(.surface), in: .rect(cornerRadius: Scale.Radius.medium))
-            .opacity(hovered ? 1 : 0)
-            .allowsHitTesting(hovered)
-            .accessibilityHidden(!hovered)
+            .focused($actionFocused)
+            .opacity(showActions ? 1 : 0)
+            .allowsHitTesting(showActions)
         }
         .motion(.fast, value: hovered)
         .onHover { hovered = $0 }
         .loadStage(scanning, $stage)
-        .contextMenu {
-            tripActions
-            Button("Scan for new photos") { app.scan(folder.id) }.disabled(scanning)
-            Button("Remove from the library…", action: remove)
-        }
+        .contextMenu { actions }
+    }
+
+    @ViewBuilder private var actions: some View {
+        tripActions
+        Button("Scan for new photos") { app.scan(folder.id) }.disabled(scanning)
+        Button("Remove from the library…", action: remove)
     }
 
     @ViewBuilder private var tripActions: some View {
@@ -701,6 +733,13 @@ private struct PhotoTile: View {
 
     private var pipeline: [Badge] {
         var out: [Badge] = []
+        // Only over an older image: without one `FadeImage` shows the failure itself.
+        if app.failedThumbs.contains(item.key), app.lastThumbs[item.key] != nil {
+            out.append(
+                Badge(
+                    symbol: "photo.badge.exclamationmark", words: "The new thumbnail could not be read; this is the old one",
+                    token: .warning))
+        }
         if item.key.hash == nil { out.append(Badge(symbol: "clock", words: "Not read yet")) }
         if item.edited { out.append(Badge(symbol: "pencil", words: "Edited")) }
         if item.exportState == .exported { out.append(Badge(symbol: "square.and.arrow.up", words: "Exported")) }
@@ -739,7 +778,7 @@ private struct PhotoTile: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityAction(named: "Open in Edit") { app.openEdit(item) }
         .overlay(alignment: .bottomTrailing) {
-            if failed && image == nil {
+            if failed {
                 Button("Retry", systemImage: "arrow.clockwise") { app.failedThumbs.remove(item.key) }
                     .kitButton(.icon(), tokens)
                     .background(tokens(.surface), in: .rect(cornerRadius: Scale.Radius.medium))

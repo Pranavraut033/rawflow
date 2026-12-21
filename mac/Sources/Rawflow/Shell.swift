@@ -271,7 +271,9 @@ struct ShellView: View {
             Button("Back", systemImage: "chevron.left") { app.back() }
                 .kitButton(.icon(), tokens).help("Back (Esc)")
                 .disabled(!app.nav.canGoBack)
-                .keyboardShortcut(app.nav.canGoBack ? .cancelAction : nil)
+                // While cropping, Esc cancels the crop.
+                .keyboardShortcut(
+                    app.nav.canGoBack && !(app.view == .edit && app.edit.cropping) ? .cancelAction : nil)
         }
         // Centred, away from the window title.
         ToolbarItem(placement: .principal) {
