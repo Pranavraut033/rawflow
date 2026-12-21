@@ -7,7 +7,7 @@
 use rawflow_core::edit::implicit;
 use rawflow_core::export::{ExportSettings, MetadataMode, Resize, Scope};
 use rawflow_core::index::Index;
-use rawflow_core::library::{ItemKey, Library, Query, StateDoc};
+use rawflow_core::library::{ItemKey, Library, PhotoInfo, Query, StateDoc};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -510,6 +510,43 @@ fn s04_a58_photo_exif() {
     );
     let want = rawflow_core::exif::read(&f).unwrap();
     assert_eq!(v["meta"], serde_json::to_value(want).unwrap());
+}
+
+#[test]
+fn s04_a66_info_get_and_set() {
+    let e = Env::new("a66-info");
+    let dir = originals(&e);
+    e.ok(&["library", "add", dir.to_str().unwrap()]);
+    let f = dir.join("A.ARW");
+    let h = e.lib().ensure_hashed(&f).unwrap();
+    let f = f.to_str().unwrap();
+    let empty = serde_json::to_value(PhotoInfo::default()).unwrap();
+    assert_eq!(e.ok(&["info", "get", f])["info"], empty);
+    let v = e.ok(&[
+        "info",
+        "set",
+        f,
+        "--title",
+        "T",
+        "--keyword",
+        "a",
+        "--keyword",
+        "b",
+    ]);
+    assert_eq!((&v["command"], &v["hash"]), (&json!("info set"), &json!(h)));
+    // by hash; a field left out keeps its value, "" empties it
+    e.ok(&["info", "set", &h, "--title", "", "--creator", "Me"]);
+    let v = e.ok(&["info", "get", &h]);
+    let want = PhotoInfo {
+        keywords: vec!["a".into(), "b".into()],
+        creator: "Me".into(),
+        ..PhotoInfo::default()
+    };
+    assert_eq!(v["info"], serde_json::to_value(&want).unwrap());
+    assert_eq!(e.lib().info_get(&h).unwrap(), want);
+    e.fails(&["info", "set", &h, "--title", &"x".repeat(201)], "E_ARG");
+    let v = e.ok(&["info", "set", &h, "--keyword", "", "--creator", ""]);
+    assert_eq!(v["info"], empty);
 }
 
 // ---------- S08 ----------

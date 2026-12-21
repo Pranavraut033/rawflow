@@ -771,6 +771,9 @@ CREATE TABLE IF NOT EXISTS photo_meta(
   height INTEGER NOT NULL DEFAULT 0, orientation INTEGER NOT NULL DEFAULT 1, camera TEXT, lens TEXT, iso INTEGER,
   shutter_s REAL, aperture REAL, focal_mm REAL);
 CREATE TABLE IF NOT EXISTS photo_checks(hash TEXT PRIMARY KEY, v INTEGER NOT NULL, suggestion TEXT NOT NULL, measured_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS photo_info(
+  hash TEXT PRIMARY KEY REFERENCES photos(hash), title TEXT NOT NULL, caption TEXT NOT NULL, keywords TEXT NOT NULL,
+  creator TEXT NOT NULL, copyright TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS preset_revs(
   id TEXT PRIMARY KEY, rev INTEGER NOT NULL DEFAULT 0, device TEXT NOT NULL DEFAULT '', vv TEXT NOT NULL DEFAULT '{}');
 CREATE TABLE IF NOT EXISTS tombstones(
@@ -854,9 +857,11 @@ fn export_state_of(
 
 mod checks;
 mod clipboard;
+mod info;
 mod panel;
 mod settings;
 pub use clipboard::*;
+pub use info::PhotoInfo;
 pub use panel::*;
 pub use settings::{PanelLayout, Setting, Theme};
 

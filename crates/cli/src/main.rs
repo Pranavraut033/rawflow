@@ -15,7 +15,7 @@ use rawflow_core::export::{
     self, ExportError, ExportFormat, ExportSettings, MetadataMode, Resize, Scope,
 };
 use rawflow_core::library::{
-    ExportState, FileKind, Flag, ItemKey, Library, Origin, Query, Sort, ThumbKind,
+    ExportState, FileKind, Flag, ItemKey, Library, Origin, PhotoInfo, Query, Sort, ThumbKind,
 };
 use rawflow_core::look::EditDoc;
 use rawflow_core::lut::Lut;
@@ -74,6 +74,11 @@ enum Cmd {
     Photo {
         #[command(subcommand)]
         cmd: PhotoCmd,
+    },
+    /// What you wrote about a photo: title, caption, keywords, creator, copyright (exported JPEGs carry it).
+    Info {
+        #[command(subcommand)]
+        cmd: InfoCmd,
     },
     /// Folders of originals: add, scan, hash, query.
     Library {
@@ -373,6 +378,27 @@ enum PhotoCmd {
     Exif { path: PathBuf },
     /// What the Edit view's Details tab shows for an original: the main facts, then every other EXIF field.
     Details { path: PathBuf },
+}
+
+#[derive(Subcommand)]
+enum InfoCmd {
+    /// Print it (empty fields when nothing was written).
+    Get { photo: String },
+    /// Change it. A field you leave out keeps its value; "" empties it.
+    Set {
+        photo: String,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long)]
+        caption: Option<String>,
+        /// Repeat for each keyword; together they replace the old list.
+        #[arg(long = "keyword")]
+        keywords: Option<Vec<String>>,
+        #[arg(long)]
+        creator: Option<String>,
+        #[arg(long)]
+        copyright: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -687,6 +713,12 @@ fn command_name(c: &Cmd) -> &'static str {
             PhotoCmd::Exif { .. } => "photo exif",
             PhotoCmd::Details { .. } => "photo details",
         },
+        Cmd::Info {
+            cmd: InfoCmd::Get { .. },
+        } => "info get",
+        Cmd::Info {
+            cmd: InfoCmd::Set { .. },
+        } => "info set",
         Cmd::Library { cmd } => match cmd {
             LibraryCmd::Add { .. } => "library add",
             LibraryCmd::Remove { .. } => "library remove",
@@ -804,6 +836,7 @@ fn run(cli: &Cli) -> Result<(u8, Value), Fail> {
         }
         Cmd::Edit { cmd } => finish(edit_cmd(cli, cmd).map(|v| (0, v))),
         Cmd::Photo { cmd } => finish(photo_cmd(cli, cmd).map(|v| (0, v))),
+        Cmd::Info { cmd } => finish(info_cmd(cli, cmd).map(|v| (0, v))),
         Cmd::Library { cmd } => finish(library_cmd(cmd).map(|v| (0, v))),
         Cmd::Render {
             id,
@@ -1510,6 +1543,33 @@ fn photo_cmd(cli: &Cli, cmd: &PhotoCmd) -> Result<Value, Coded> {
         }
         PhotoCmd::Exif { .. } | PhotoCmd::Details { .. } => Ok(Value::Null),
     }
+}
+
+/// `info get|set`: `set` starts from the stored record, so only the named fields change.
+fn info_cmd(cli: &Cli, cmd: &InfoCmd) -> Result<Value, Coded> {
+    let lib = open_lib()?;
+    let (InfoCmd::Get { photo } | InfoCmd::Set { photo, .. }) = cmd;
+    let hash = lib.resolve_photo(photo, cli.shoot.as_deref())?;
+    if let InfoCmd::Set {
+        photo: _,
+        title,
+        caption,
+        keywords,
+        creator,
+        copyright,
+    } = cmd
+    {
+        let old = lib.info_get(&hash)?;
+        let new = PhotoInfo {
+            title: title.clone().unwrap_or(old.title),
+            caption: caption.clone().unwrap_or(old.caption),
+            keywords: keywords.clone().unwrap_or(old.keywords),
+            creator: creator.clone().unwrap_or(old.creator),
+            copyright: copyright.clone().unwrap_or(old.copyright),
+        };
+        lib.info_set(&hash, &new)?;
+    }
+    Ok(json!({ "hash": hash, "info": lib.info_get(&hash)? }))
 }
 
 /// `library add|folders|scan|hash|query`: one library call each.

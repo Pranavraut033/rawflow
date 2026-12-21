@@ -495,6 +495,24 @@
         "type": "array"
       }
     },
+    "library_info_get": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/HashReq"
+      },
+      "res": {
+        "$ref": "#/definitions/PhotoInfo"
+      }
+    },
+    "library_info_set": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/InfoSetReq"
+      },
+      "res": {
+        "type": "null"
+      }
+    },
     "library_metadata": {
       "kind": "quick",
       "req": {
@@ -3055,11 +3073,19 @@
             "$ref": "#/definitions/Detail2"
           },
           "type": "array"
+        },
+        "missing": {
+          "description": "Labels of the standard `important` rows the file does not record, in their order. Only rows rawflow looks for in this kind of file: Flash and the like are read from a RAW only, so a JPEG never lists them.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
         "all",
-        "important"
+        "important",
+        "missing"
       ],
       "type": "object"
     },
@@ -4812,6 +4838,23 @@
       ],
       "type": "object"
     },
+    "InfoSetReq": {
+      "additionalProperties": false,
+      "description": "Replaces the whole record (S04 item 32).",
+      "properties": {
+        "hash": {
+          "type": "string"
+        },
+        "info": {
+          "$ref": "#/definitions/PhotoInfo"
+        }
+      },
+      "required": [
+        "hash",
+        "info"
+      ],
+      "type": "object"
+    },
     "InstallOutcome": {
       "oneOf": [
         {
@@ -6258,6 +6301,38 @@
       "required": [
         "hash",
         "path"
+      ],
+      "type": "object"
+    },
+    "PhotoInfo": {
+      "additionalProperties": false,
+      "description": "Empty text or an empty list means \"not given\". Every field is required on the wire: a record replaces the stored one whole, so a field left out by mistake must not erase it.",
+      "properties": {
+        "caption": {
+          "type": "string"
+        },
+        "copyright": {
+          "type": "string"
+        },
+        "creator": {
+          "type": "string"
+        },
+        "keywords": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "caption",
+        "copyright",
+        "creator",
+        "keywords",
+        "title"
       ],
       "type": "object"
     },

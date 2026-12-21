@@ -38,6 +38,20 @@ fn details_of_a_png() {
     assert!(all.contains(&"Orientation") && all.contains(&"File Modified"));
     assert!(all.iter().all(|l| !labels.contains(l)));
     assert!(d.all.iter().all(|r| !r.value.is_empty()));
+    // S04-A65: what the file does not record, in order; the RAW-only rows are not claimed for a PNG.
+    assert_eq!(
+        d.missing,
+        [
+            "Captured",
+            "Camera",
+            "Lens",
+            "Focal length",
+            "Aperture",
+            "Shutter",
+            "ISO",
+            "GPS"
+        ]
+    );
     // No hash given: no Hash row.
     assert!(details(&p, None)
         .unwrap()

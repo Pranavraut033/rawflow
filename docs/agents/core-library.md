@@ -41,6 +41,9 @@ S13 (trips) in `docs/v2/specs/`. File locations for users: the "Where files live
   a blurry solo portrait shows `subject_soft`.
 - A new local setting must be added to `LOCAL_KEYS` **and** `check_local` in `library/settings.rs`; an unlisted key is
   rejected.
+- `library/info.rs` holds what the person wrote (title, caption, keywords, creator, copyright; S04 items 31-33). `info_set`
+  replaces the whole record and sets `exports.edit_hash` to NULL on the JPEG exports that carry metadata, because the edit hash
+  does not cover it: without that a new caption would never reach an already exported file.
 - `details.rs` shows serial numbers because it is local display only; export still strips them.
 - Trip grouping (`trips::group`) is a pure function over `(file, day)` pairs; test it without disk.
 - Tests redirect everything with `RAWFLOW_DATA_DIR`, `RAWFLOW_CACHE_DIR` and `RAWFLOW_PHOTO_DIR`; never
@@ -53,6 +56,7 @@ S13 (trips) in `docs/v2/specs/`. File locations for users: the "Where files live
 | `crates/core/src/library.rs` | v2 `Library`: folders, scan, hashing, query, thumbnails, state, history, exports |
 | `crates/core/src/library/settings.rs` | UI (synced) and local (never synced) settings |
 | `crates/core/src/library/checks.rs` | Focus checks cached per photo hash (`photo_checks`) |
+| `crates/core/src/library/info.rs` | Title, caption, keywords, creator, copyright per photo hash (`photo_info`) |
 | `crates/core/src/library/panel.rs` | Adaptive edit panel (S10 §2.4): what shows before "More", pins, promotion of often-used controls |
 | `crates/core/src/notes.rs` | Photo notes: "too dark", "eyes out of focus" and the like |
 | `crates/core/src/details.rs` | The Details tab's label/value rows for one original |
@@ -74,6 +78,7 @@ cargo test -p rawflow-core --test trips
 cargo test -p rawflow-core --test settings
 cargo test -p rawflow-core --test photo_checks
 cargo test -p rawflow-core --test details
+cargo test -p rawflow-core --test photo_info
 cargo test -p rawflow-core --test migrate
 cargo test -p rawflow-core --features failpoints --test fp_library -- --test-threads=1
 ```

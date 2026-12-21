@@ -6,7 +6,7 @@
 
 use crate::edit::EditError;
 use crate::export::MetadataMode;
-use crate::library::{kind_of, FileKind, Gps, Meta, Ratio};
+use crate::library::{kind_of, FileKind, Gps, Meta, PhotoInfo, Ratio};
 use crate::tiff::Tiff;
 use std::path::Path;
 
@@ -451,6 +451,26 @@ fn gps_entries(g: &Gps) -> Vec<Entry> {
 /// GPS IFD; every mode writes Orientation = 1 and ColorSpace = sRGB. A field the original lacks is left
 /// out. There is no IFD1.
 pub fn app1(meta: &Meta, mode: MetadataMode) -> Vec<u8> {
+    app1_with(meta, &PhotoInfo::default(), mode)
+}
+
+/// Windows' `XP…` tags: UTF-16LE bytes with a closing NUL.
+fn xp(tag: u16, s: &str) -> Option<Entry> {
+    (!s.is_empty()).then(|| Entry {
+        tag,
+        val: Val::Byte(
+            s.encode_utf16()
+                .chain([0])
+                .flat_map(u16::to_le_bytes)
+                .collect(),
+        ),
+    })
+}
+
+/// `app1` plus what the person wrote about the photo (S04 item 33): title as ImageDescription, caption as
+/// XPComment, keywords as XPKeywords (joined by `;`); creator and copyright replace the original's Artist and
+/// Copyright. Mode `None` writes none of them.
+pub fn app1_with(meta: &Meta, info: &PhotoInfo, mode: MetadataMode) -> Vec<u8> {
     let mut ifd0 = vec![Entry {
         tag: 0x0112,
         val: Val::Short(1),
@@ -463,8 +483,18 @@ pub fn app1(meta: &Meta, mode: MetadataMode) -> Vec<u8> {
     if mode != MetadataMode::None {
         ifd0.extend(text(0x010F, &meta.make));
         ifd0.extend(text(0x0110, &meta.model));
-        ifd0.extend(text(0x013B, &meta.artist));
-        ifd0.extend(text(0x8298, &meta.copyright));
+        let own = |s: &String| (!s.is_empty()).then(|| s.clone());
+        ifd0.extend(text(0x010E, &own(&info.title)));
+        ifd0.extend(text(
+            0x013B,
+            &own(&info.creator).or_else(|| meta.artist.clone()),
+        ));
+        ifd0.extend(text(
+            0x8298,
+            &own(&info.copyright).or_else(|| meta.copyright.clone()),
+        ));
+        ifd0.extend(xp(0x9C9C, &info.caption));
+        ifd0.extend(xp(0x9C9E, &info.keywords.join(";")));
         exif.extend(rational(0x829A, meta.exposure_time));
         exif.extend(rational(0x829D, meta.fnumber));
         exif.extend(meta.iso.filter(|i| *i > 0).map(|i| Entry {

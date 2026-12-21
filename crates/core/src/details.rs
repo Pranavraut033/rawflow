@@ -28,6 +28,9 @@ pub struct Detail {
 pub struct Details {
     pub important: Vec<Detail>,
     pub all: Vec<Detail>,
+    /// Labels of the standard `important` rows the file does not record, in their order. Only rows rawflow looks
+    /// for in this kind of file: Flash and the like are read from a RAW only, so a JPEG never lists them.
+    pub missing: Vec<String>,
 }
 
 fn row(label: &str, value: impl Into<String>) -> Detail {
@@ -269,6 +272,30 @@ const FROM_EXIF: [(&str, &[&str]); 5] = [
     ("White balance", &["white_balance"]),
 ];
 
+/// The other standard rows a file may lack, in their `important` order: `FROM_EXIF` comes after them, "GPS" last.
+const FROM_META: [&str; 8] = [
+    "Dimensions",
+    "Captured",
+    "Camera",
+    "Lens",
+    "Focal length",
+    "Aperture",
+    "Shutter",
+    "ISO",
+];
+
+/// The standard labels without a row in `important`; `raw_read` = rawler's `Exif` was read.
+fn missing(important: &[Detail], raw_read: bool) -> Vec<String> {
+    let from_exif = FROM_EXIF.iter().map(|(l, _)| *l).filter(|_| raw_read);
+    FROM_META
+        .into_iter()
+        .chain(from_exif)
+        .chain(["GPS"])
+        .filter(|l| important.iter().all(|d| d.label != *l))
+        .map(str::to_string)
+        .collect()
+}
+
 /// rawler's `Exif` of the RAW at `path` as JSON; None when it cannot be read.
 fn raw_exif(path: &Path) -> Option<Value> {
     std::panic::catch_unwind(|| {
@@ -430,12 +457,32 @@ pub fn details(path: &Path, hash: Option<&str>) -> Result<Details, EditError> {
     });
     all.sort_by(|a, b| a.label.cmp(&b.label));
     all.dedup_by(|a, b| a.label == b.label);
-    Ok(Details { important, all })
+    Ok(Details {
+        missing: missing(&important, exif.is_object()),
+        important,
+        all,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn s04_a65_missing_lists_what_was_looked_for() {
+        let have = [
+            row("Camera", "X"),
+            row("Flash", "Fired"),
+            row("GPS", "1, 2"),
+        ];
+        let raw = missing(&have, true);
+        assert_eq!(raw.first().map(String::as_str), Some("Dimensions"));
+        assert!(raw.iter().any(|l| l == "Metering"));
+        assert!(["Camera", "Flash", "GPS"]
+            .iter()
+            .all(|l| !raw.iter().any(|m| m == l)));
+        assert!(!missing(&have, false).iter().any(|l| l == "Metering"));
+    }
 
     #[test]
     fn rational_strings_become_decimals() {

@@ -152,6 +152,25 @@ Pixel maths is S02; edit storage is S01; sync is S07; grid layout and keys are S
     but not decoded (a 0-byte RAW is listed, hashes, fails to decode) gets a `photo_meta` row with `kind` from its extension,
     `width` = `height` = 0, `orientation` 1, the rest NULL, and the "cannot open" tile. (`S04-A35`)
 
+**What the person writes about a photo** (`PhotoInfo`; 2026-12-21)
+31. Five fields per photo, keyed by its hash: title, creator and copyright (0–200 characters each), caption (0–2000),
+    keywords (an ordered list of 0–50, each 1–64). Text is trimmed; empty and repeated keywords are dropped. A control
+    character (a line break too), a semicolon in a keyword (it separates them in the exported file) or a value over its
+    limit is `E_ARG` with the field's name, and nothing is written. Empty text means "not given". (`S04-A60`)
+32. `info_get` gives empty fields when nothing was written; `info_set` replaces the whole record, and an empty record
+    deletes the row. An unknown hash is `E_PHOTO_UNKNOWN`. The original is never written. The row is kept as long as
+    `photos`, `state` and `history` are: `remove_folder` keeps them all (item 9), and nothing deletes a photo's rows
+    today. (`S04-A61`, `S04-A62`, `S04-A63`, `S04-A66`)
+33. Export adds the record to S08 §2 item 4, for a JPEG whose metadata mode is `all` or `no_gps`: title → ImageDescription,
+    caption → XPComment, keywords → XPKeywords (joined by `;`), creator → Artist, copyright → Copyright. Creator and
+    copyright, when given, win over the original's own. Mode `none`, TIFF and PNG carry none of it. No XMP or IPTC is written.
+    A real change of the record makes the photo's JPEG exports with metadata read as changed (`edit_hash` NULL), `writing`
+    rows too, so the next export rewrites the same files; a change during a render does the same, also for an old row that
+    is put back. S08 item 11's repair keeps a cleared hash cleared. (`S04-A64`, `S04-A67`)
+34. `details` lists in `missing` the standard labels the file does not record, in panel order: Dimensions, Captured, Camera,
+    Lens, Focal length, Aperture, Shutter, ISO, then for a RAW whose EXIF was read Exposure bias, Flash, Metering, Exposure
+    program, White balance, then GPS. (`S04-A65`)
+
 **Targets** (recorded as measured in Phase 4, not asserted): a 300-photo folder lists all names within 1 s of `scan` starting;
 1,000 files on an external drive are listed without any file hashed (`S04-A4` asserts only the no-hash part); scrolling frame time.
 
@@ -182,6 +201,10 @@ Pixel maths is S02; edit storage is S01; sync is S07; grid layout and keys are S
 | `photo_meta.camera`, `.lens` | TEXT NULL | any | NULL |
 | `photo_meta.iso` | INTEGER NULL | ≥ 1 | NULL |
 | `photo_meta.shutter_s`, `.aperture`, `.focal_mm` | REAL NULL | > 0 | NULL |
+| `photo_info.hash` | TEXT PK → `photos` | 64 lower-case hex; no row = nothing written (item 32) | — |
+| `photo_info.title`, `.creator`, `.copyright` | TEXT | 0–200 characters, no control characters | required |
+| `photo_info.caption` | TEXT | 0–2000 characters, no control characters | required |
+| `photo_info.keywords` | TEXT | JSON list of 0–50 strings of 1–64 characters, no `;` | required |
 | `paths.size` (added) | INTEGER NULL | ≥ 0 bytes | NULL until a scan sees the file |
 | `paths.mtime_ns` (added) | INTEGER NULL | ns since Unix epoch | NULL until a scan sees the file |
 | `paths.folder_id` (added) | INTEGER NULL → `folders.id` | existing id | NULL until a scan sees the file |
@@ -200,6 +223,7 @@ Pixel maths is S02; edit storage is S01; sync is S07; grid layout and keys are S
 | `thumbnail(key, kind) -> Result<PathBuf, EditError>` | path of a thumbnail file; `kind` = `base` \| `edited`; regenerates a missing or corrupt one |
 | `folders() -> Result<Vec<Folder>, EditError>` | every added folder, in path order: `Folder { id: FolderId, path: PathBuf, offline: bool, photos: u64, pending: u64 }`; `offline` = the path does not exist now; added for S09 (`library_folders`) |
 | `export_state(hash) -> Result<ExportState, EditError>` | `ExportState { Left, Changed, Exported }`, same meaning as S01 `export_counts`; unknown hash → `E_PHOTO_UNKNOWN` |
+| `info_get(hash) -> Result<PhotoInfo, EditError>`; `info_set(hash, &PhotoInfo) -> Result<(), EditError>` | items 31–32; `PhotoInfo { title, caption, keywords: Vec<String>, creator, copyright }`, every field required in JSON |
 
 Types: `Hash` = 64 lower-case hex string; `FolderId` = i64; `Flag` = `None | Pick | Reject` (S01 `flag` column `''`, `pick`,
 `reject`); `Meta` = the fields of `photo_meta` plus `make`, `model`, `offset_time_original`, `artist`, `copyright` (Option<String>)
@@ -233,7 +257,8 @@ capture_time|name|rating] [--desc] [--min-rating n] [--flag pick,reject,none] [-
 left,changed,exported] [--kind raw,jpeg,png,tiff] [--offline true|false] [--paired-jpegs]` → `query` (`--paired-jpegs`
 sets `Query.show_paired_jpegs`; `--flag none` = `Flag::None`); `photo export-state <photo>` →
 `export_state`; `photo thumbnail <photo> [--edited]` → `thumbnail` (prints the path); `photo exif <path>` →
-`exif::read`. (`S04-A58`)
+`exif::read`. (`S04-A58`) `info get <photo>` → `info_get`; `info set <photo> [--title t] [--caption t] [--keyword k]…
+[--creator t] [--copyright t]` → `info_get`, the named fields replaced, `info_set`; both print the stored record. (`S04-A66`)
 
 ## 4. Failure modes
 
@@ -246,7 +271,7 @@ New `EditError` variants; S01 §4 codes (`E_LIBRARY_IO`, `E_ARG`, `E_PHOTO_UNKNO
 | `E_FOLDER_NESTED` (path, parent) | `add_folder` of a folder inside an added folder | "This folder is already in the library, inside `<parent name>`." | nothing written |
 | `E_FILE_UNREADABLE` (path, cause) | a listed file cannot be read or decoded (hashing, `thumbnail`), or `exif::read` on a path that is missing or cannot be read | tile "cannot open" with "`<name>` could not be opened: `<cause>`." | `pending_files` or `paths` row stays; the tile stays in the grid; no thumbnail written |
 | `E_FORMAT_UNSUPPORTED` (path) | `ensure_hashed`, `thumbnail` or `exif::read` on a path whose extension is not in item 1 | "`<name>` is not a supported photo format." | nothing written |
-| `E_ARG` (name, why) | filter rating above 5; `remove_folder` with an unknown id; `hash_pending` with `max_files` 0; `ensure_hashed` on a missing path or one outside every added folder | "`<name>`: `<why>`." | nothing written |
+| `E_ARG` (name, why) | filter rating above 5; `remove_folder` with an unknown id; `hash_pending` with `max_files` 0; `ensure_hashed` on a missing path or one outside every added folder; `info_set` with a field outside item 31 | "`<name>`: `<why>`." | nothing written |
 | `E_PHOTO_UNKNOWN` (hash) | `thumbnail` with a `Hash` key not in `photos` | "No such photo." | none |
 | `E_LIBRARY_IO` (cause) | a database migration (item 28) fails, or the database cannot be read | "The library could not be read: `<cause>`. Your photos are not affected." | old database file in place, no partial write |
 
@@ -303,10 +328,18 @@ New `EditError` variants; S01 §4 codes (`E_LIBRARY_IO`, `E_ARG`, `E_PHOTO_UNKNO
 | S04-A57 | With `/p` added: `add_folder("/pp")` succeeds; `add_folder("/p/")` returns the id of `/p`; `add_folder("/p/sub")` returns `E_FOLDER_NESTED`; a symlink to `/p` canonicalises to `/p`. |
 | S04-A58 | `library add <dir>`, `library scan <id>`, `library hash --max 2` and `library query --min-rating 3` each print the envelope with the values the core call returns on an identical fresh copy of the library, and leave the library as that call does; `library scan <id> --paired-jpegs` then `library query --paired-jpegs --kind jpeg` lists the paired JPEG; `library query --min-rating 6` and `library hash --max 0` give `E_ARG`; `library add /no/such/dir` gives `E_FOLDER_MISSING` and writes nothing; `photo exif /no/such.ARW` gives `E_FILE_UNREADABLE`; `photo exif` on a minimal TIFF built in the test with `DateTimeOriginal` set prints that capture time. |
 | S04-A59 | 16 threads asking for the `base` thumbnails of 8 photos at once over a gate of 3 decode permits (2 background): every thumbnail is made, one per photo, and at most 2 permits are held at once. |
+| S04-A60 | Property: any typed record either checks to one inside every limit of item 31 that checks to itself, or is `E_ARG`; each limit is accepted exactly and refused one over; `[" b ", "", "a", "b"]` becomes `["b", "a"]`. |
+| S04-A61 | `info_get` of an untouched photo is empty; `info_set` replaces the whole record; a refused record changes nothing; an empty record deletes the row; an unknown hash gives `E_PHOTO_UNKNOWN`; the original's bytes are unchanged. |
+| S04-A62 | A `library.db` written before `photo_info` existed (`fixtures/library-before-photo-info.sql`) opens with its rating and history, and takes a record that is there after reopening. |
+| S04-A63 | `remove_folder` keeps the record. |
+| S04-A64 | Export of a photo with a record, then reading the file back: every field is there, creator and copyright instead of the original's. Setting the same record leaves nothing to export; a real change makes the photo `Changed` and the next export rewrites the same file. `none` and `Png16` exports hold none of it and stay current. |
+| S04-A65 | `details` of a PNG without EXIF: `missing` = Captured, Camera, Lens, Focal length, Aperture, Shutter, ISO, GPS. |
+| S04-A66 | `info set <path> --title T --keyword a --keyword b`, then `info set <hash> --title "" --creator Me`: `info get` prints the core's record (title empty, both keywords, creator `Me`); a 201-character title gives `E_ARG`. |
+| S04-A67 | A `writing` row over a whole file, then `info_set`, then the next exports: the same file holds the new text. `info_set` during a render whose old file is kept: the old file's restored row has no edit hash if it is a JPEG with metadata (also when the new output has none), and keeps its hash if not. |
 
 ## 6. Non-goals
 
-- Albums, collections, keywords, face search, timelines, colour labels (tier N), HEIC.
+- Albums, collections, searching or filtering by keyword, face search, timelines, colour labels (tier N), HEIC.
 - Moving or renaming files; deleting files (deletion is only the v1 free-card flow).
 - The grid's layout and keyboard map (S10); merge rules (S07); pixel maths of `edited` thumbnails (S02).
 

@@ -57,6 +57,7 @@ import type { HashReq } from "./HashReq";
 import type { Histogram } from "./Histogram";
 import type { HistoryEntry } from "./HistoryEntry";
 import type { ImportedReply } from "./ImportedReply";
+import type { InfoSetReq } from "./InfoSetReq";
 import type { InstallOutcome } from "./InstallOutcome";
 import type { Item } from "./Item";
 import type { JobCancelReq } from "./JobCancelReq";
@@ -82,6 +83,7 @@ import type { PanelUsedReq } from "./PanelUsedReq";
 import type { PasteBatchReq } from "./PasteBatchReq";
 import type { PhotoCheckReq } from "./PhotoCheckReq";
 import type { PhotoHashed } from "./PhotoHashed";
+import type { PhotoInfo } from "./PhotoInfo";
 import type { PhotoNotes } from "./PhotoNotes";
 import type { PhotoNotesReq } from "./PhotoNotesReq";
 import type { PhotoState } from "./PhotoState";
@@ -222,6 +224,16 @@ export function libraryMetadata(req: MetadataReq): Promise<Meta> {
 /** `library_details` (quick) */
 export function libraryDetails(req: DetailsReq): Promise<Details> {
   return invoke<Details>("library_details", { req });
+}
+
+/** `library_info_get` (quick) */
+export function libraryInfoGet(req: HashReq): Promise<PhotoInfo> {
+  return invoke<PhotoInfo>("library_info_get", { req });
+}
+
+/** `library_info_set` (quick) */
+export function libraryInfoSet(req: InfoSetReq): Promise<null> {
+  return invoke<null>("library_info_set", { req });
 }
 
 /** `library_set_rating` (quick) */
@@ -704,6 +716,8 @@ export interface Commands {
   libraryMigrateV1(req: MigrateReq): Promise<JobId>;
   libraryMetadata(req: MetadataReq): Promise<Meta>;
   libraryDetails(req: DetailsReq): Promise<Details>;
+  libraryInfoGet(req: HashReq): Promise<PhotoInfo>;
+  libraryInfoSet(req: InfoSetReq): Promise<null>;
   librarySetRating(req: SetRatingReq): Promise<null>;
   librarySetFlag(req: SetFlagReq): Promise<null>;
   librarySetFlags(req: SetFlagsReq): Promise<JobId>;
@@ -821,6 +835,8 @@ export const commands: Commands = {
   libraryMigrateV1,
   libraryMetadata,
   libraryDetails,
+  libraryInfoGet,
+  libraryInfoSet,
   librarySetRating,
   librarySetFlag,
   librarySetFlags,
