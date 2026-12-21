@@ -252,10 +252,13 @@ struct ExportView: View {
         case .done(let report, let names):
             pane { done(report, names) }.transition(policy.fade)
         case .failed(let why):
-            StateCard(
-                tokens: tokens, icon: "xmark.octagon", iconToken: .danger, title: "The export stopped", message: why,
-                action: KitAction("Try again") { model.retry() }
-            )
+            StateCard(tokens: tokens) {
+                StateMessage(
+                    tokens: tokens, icon: "xmark.octagon", iconToken: .danger, title: "The export stopped", message: why,
+                    action: KitAction("Try again") { model.retry() })
+                Button("Back to the plan") { model.again() }.kitButton(.secondary, tokens)
+                    .help("Check the photos again without exporting")
+            }
             .transition(policy.fade)
         }
     }

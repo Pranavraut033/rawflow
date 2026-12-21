@@ -474,12 +474,15 @@ struct ShareSheet: View {
             }
             Button("Save image…") { choose(.qrPng(px: Self.qrPx)) }
                 .kitButton(.primary, tokens, busy: busy && replace == nil)
+                .disabled(busy)
         }
     }
 
     @ViewBuilder private var fileTab: some View {
         Text(verbatim: "Saves \(stem).rawflowpreset" + (preset.hasLut ? " (with its LUT inside)." : "."))
-        Button("Save file…") { choose(.file) }.kitButton(.primary, tokens, busy: busy && replace == nil)
+        Button("Save file…") { choose(.file) }
+            .kitButton(.primary, tokens, busy: busy && replace == nil)
+            .disabled(busy)
     }
 
     private func go(_ next: Tab) {

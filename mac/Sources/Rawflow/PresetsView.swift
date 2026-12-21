@@ -185,30 +185,35 @@ struct PresetsView: View {
             } else {
                 Color.clear
             }
-        } else if model.rows.isEmpty {
-            empty
         } else {
-            ScrollView {
-                VStack(alignment: .leading, spacing: Scale.Space.s) {
-                    if let failed = model.failed {
-                        HStack(spacing: Scale.Space.s) {
-                            NoticeLine(.error, "This list may be out of date. \(failed)", tokens)
-                            Button("Try again") { Task { await model.read() } }.kitButton(.link, tokens)
-                                .help("Read the presets again")
-                        }
+            VStack(alignment: .leading, spacing: 0) {
+                if let failed = model.failed {
+                    HStack(spacing: Scale.Space.s) {
+                        NoticeLine(.error, "This list may be out of date. \(failed)", tokens)
+                        Button("Try again") { Task { await model.read() } }.kitButton(.link, tokens)
+                            .help("Read the presets again")
                     }
-                    SectionLabel(model.listTitle, tokens)
-                    LazyVGrid(columns: columns, spacing: Scale.Space.s) {
-                        ForEach(model.rows, id: \.id) {
-                            // Typing in the search changes the cards at once.
-                            card($0).transition(model.searching ? .identity : policy.fade)
-                        }
-                    }
-                    // A preset added or deleted.
-                    .motion(.move, value: model.list?.count)
+                    .padding([.horizontal, .top], Scale.Space.l)
                 }
-                .padding(Scale.Space.l)
+                if model.rows.isEmpty { empty } else { grid }
             }
+        }
+    }
+
+    private var grid: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Scale.Space.s) {
+                SectionLabel(model.listTitle, tokens)
+                LazyVGrid(columns: columns, spacing: Scale.Space.s) {
+                    ForEach(model.rows, id: \.id) {
+                        // Typing in the search changes the cards at once.
+                        card($0).transition(model.searching ? .identity : policy.fade)
+                    }
+                }
+                // A preset added or deleted.
+                .motion(.move, value: model.list?.count)
+            }
+            .padding(Scale.Space.l)
         }
     }
 
@@ -279,6 +284,7 @@ struct PresetsView: View {
                 .contentShape(.rect)
             }
             .kitButton(.tile, tokens)
+            .modifier(TileRing(cornerRadius: Scale.Radius.medium, tokens: tokens))
             .help(Text(verbatim: p.name))
             .accessibilityAddTraits(on ? .isSelected : [])
             Button { animated { model.toggleFavourite(p) } } label: { star(fav) }
@@ -408,6 +414,19 @@ private struct Picked: ViewModifier {
     }
 }
 
+/// The focus ring of a card or photo, which `.tile` leaves to its grid: here each one takes the focus itself. Drawn
+/// outside, so the picked outline stays visible.
+private struct TileRing: ViewModifier {
+    let cornerRadius: CGFloat
+    let tokens: Tokens
+    @FocusState private var focused: Bool
+
+    func body(content: Content) -> some View {
+        content.focused($focused)
+            .overlay { FocusRingShape(on: focused, tokens: tokens, cornerRadius: cornerRadius, outset: 2) }
+    }
+}
+
 /// One photo of the strip. It reads its own thumbnail, again when the app drops it after an edit.
 private struct StripTile: View {
     let app: AppModel
@@ -425,6 +444,7 @@ private struct StripTile: View {
                 .modifier(Picked(on: on, cornerRadius: Scale.Radius.small, tokens: tokens))
         }
         .kitButton(.tile, tokens)
+        .modifier(TileRing(cornerRadius: Scale.Radius.small, tokens: tokens))
         .help(Text(verbatim: item.name))
         .accessibilityLabel(Text(verbatim: item.name))
         .accessibilityAddTraits(on ? .isSelected : [])
