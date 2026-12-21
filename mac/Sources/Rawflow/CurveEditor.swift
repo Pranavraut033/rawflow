@@ -51,18 +51,18 @@ struct CurveRow: View {
         let ch = current
         let points = model.curvePoints
         let shown = model.curveActive.flatMap { points.indices.contains($0) ? points[$0] : nil }
-        VStack(alignment: .leading, spacing: 8) {
-            Text(verbatim: control.label).foregroundStyle(.secondary)
-            HStack(spacing: 4) {
-                HStack(spacing: 4) {
+        VStack(alignment: .leading, spacing: Scale.Space.s) {
+            Text(verbatim: control.label).foregroundStyle(tokens(.muted))
+            HStack(spacing: Scale.Space.xs) {
+                HStack(spacing: Scale.Space.xs) {
                     ForEach(Self.channels, id: \.name) { c in chip(c.channel, c.name) }
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Curve channel")
                 .accessibilityAddTraits(.isTabBar)
                 Spacer()
-                Button { model.curveOp(.reset) } label: { chipLabel(Text("Reset"), selected: false) }
-                    .ringButton(tokens)
+                Button("Reset") { model.curveOp(.reset) }
+                    .kitButton(.chip(on: false), tokens)
                     .disabled(model.disabled != nil || !Self.canResetCurve(model.curveDoc, channel: ch.channel))
                     .accessibilityLabel(Text(verbatim: "Reset \(ch.name) curve"))
                     .help(Text(verbatim: "Reset \(ch.name) curve"))
@@ -71,11 +71,13 @@ struct CurveRow: View {
             HStack {
                 Text(verbatim: shown.map { "Input \(Self.to255($0[0])) · Output \(Self.to255($0[1]))" }
                     ?? "Click to add a point, drag to shape")
+                    .font(.scale(.caption))
                     .foregroundStyle(tokens(.muted))
                     .monospacedDigit()
+                    .lineLimit(1)
                 Spacer()
-                Button { model.curveOp(.add) } label: { chipLabel(Text("Add point"), selected: false) }
-                    .ringButton(tokens)
+                Button("Add point") { model.curveOp(.add) }
+                    .kitButton(.chip(on: false), tokens)
                     .disabled(model.disabled != nil || !model.curveCanAdd)
                     .help(Text(verbatim: "Add point to \(ch.name) curve"))
             }
@@ -89,18 +91,10 @@ struct CurveRow: View {
         .onChange(of: model.curveActive) { _, now in if let now, focused != now { focused = now } }
     }
 
-    private func chipLabel(_ text: Text, selected: Bool) -> some View {
-        text.font(.system(size: 11))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 2)
-            .overlay(RoundedRectangle(cornerRadius: 4).stroke(selected ? tokens(.accent) : tokens(.line), lineWidth: 1))
-            .contentShape(.rect)
-    }
-
     private func chip(_ channel: CurveChannel, _ name: String) -> some View {
         let selected = model.curveChannel == channel
-        return Button { model.setCurveChannel(channel) } label: { chipLabel(Text(verbatim: name), selected: selected) }
-            .ringButton(tokens)
+        return Button(name) { model.setCurveChannel(channel) }
+            .kitButton(.chip(on: selected), tokens)
             .help(Text(verbatim: "\(name) curve channel"))
             .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -161,6 +155,7 @@ struct CurveRow: View {
             }
             .frame(width: size.width, height: size.height)
             .contentShape(.rect)
+            .pointerStyle(pressed ? .grabActive : .rectSelection)
             .gesture(drag(in: size, points: points))
         }
         .aspectRatio(1, contentMode: .fit)
@@ -174,7 +169,7 @@ struct CurveRow: View {
         preset: [Double]?, bins: [Int]?, active: Int?
     ) {
         let k = size.width / Self.side
-        let box = Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 8)
+        let box = Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: Scale.Radius.medium)
         ctx.fill(box, with: .color(tokens(.bg)))
         ctx.clip(to: box)
         if let bins, bins.count > 1 {
