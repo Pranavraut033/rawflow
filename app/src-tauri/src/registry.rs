@@ -20,7 +20,7 @@ use rawflow_core::edit::{CropNudge, CropSwap, CurveEdit, EditDoc, ExplainPlan, F
 use rawflow_core::export::ExportPlan;
 use rawflow_core::library::{
     BatchReport, Counts, ExportState, Folder, FolderId, HistoryEntry, Item, Meta, PanelState,
-    PhotoState, Query,
+    PhotoInfo, PhotoState, Query,
 };
 use rawflow_core::notes::Severity;
 use rawflow_core::preset::InstallOutcome;

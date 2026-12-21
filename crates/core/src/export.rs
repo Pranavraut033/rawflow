@@ -8,7 +8,7 @@ use crate::failpoint;
 use crate::geometry;
 use crate::library::{
     iso_utc, kind_of, ExportMeta, ExportRow, ExportRowState, FileKind, ItemKey, Library, Meta,
-    Progress, StateDoc,
+    PhotoInfo, Progress, StateDoc,
 };
 use crate::render::{self, Frame32, Look, RenderError};
 use crate::{exif, shoot};
@@ -1317,6 +1317,7 @@ fn produce(
     look: &Look,
     doc: &EditDoc,
     s: &ExportSettings,
+    info: &PhotoInfo,
     seed: u64,
 ) -> Result<(Vec<u8>, u32, u32), Fail> {
     // Held through the encode, which keeps its own copies of the frame (S08 item 18): at most
@@ -1335,7 +1336,7 @@ fn produce(
             MetadataMode::None => Meta::default(),
             _ => exif::read(source).unwrap_or_default(),
         };
-        exif::app1(&meta, s.metadata)
+        exif::app1_with(&meta, info, s.metadata)
     });
     // ponytail: "encode" here is quantise + encode + EXIF (v1's also held write and rename).
     let t = render::timing::start();
@@ -1430,12 +1431,24 @@ fn run_one(
             .to_string(),
         ));
     }
+    // what the person wrote about the photo, for a file that carries metadata (S04 item 33)
+    let info = (s.format == ExportFormat::Jpeg && s.metadata != MetadataMode::None)
+        .then(|| lib.info_get(&item.hash))
+        .transpose()
+        .map_err(lib_fail)?;
     let seed = u64::from_str_radix(item.hash.get(..16).unwrap_or("0"), 16).unwrap_or(0);
     failpoint!("export.before_render");
     let rendered = match render {
         Some(f) => f(&item.source_path, &tmp).map_err(code_fail),
         None => {
-            let (bytes, w, h) = produce(&item.source_path, &look, &doc, s, seed)?;
+            let (bytes, w, h) = produce(
+                &item.source_path,
+                &look,
+                &doc,
+                s,
+                info.as_ref().unwrap_or(&PhotoInfo::default()),
+                seed,
+            )?;
             std::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
@@ -1614,9 +1627,14 @@ fn run_one(
         );
         meta.state = ExportRowState::Done;
         meta.tmp = None;
+        // Info changed during the render: the file holds the old text, so it is recorded as changed ("").
+        let current = info
+            .as_ref()
+            .is_none_or(|i| lib.info_get(&item.hash).is_ok_and(|now| now == *i));
+        let done_hash = if current { edit_hash.as_str() } else { "" };
         // A failure here leaves the `writing` row and the file in place; the next run repairs the row.
         return lib
-            .record_export(&item.hash, &target, &edit_hash, meta)
+            .record_export(&item.hash, &target, done_hash, meta)
             .map(|()| true)
             .map_err(|e| {
                 if is_library_failure(&e) {

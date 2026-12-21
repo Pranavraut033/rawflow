@@ -350,6 +350,8 @@ const BUILT: &[&str] = &[
     "library_migrate_v1",
     "library_metadata",
     "library_details",
+    "library_info_get",
+    "library_info_set",
     "library_set_rating",
     "library_set_flag",
     "library_export_counts",
@@ -1734,6 +1736,39 @@ fn s09_a1_library_details() {
     };
     let e = library_details(&f.state, &*f.ev, req).unwrap_err();
     assert_eq!(e.code, ErrorCode::E_FILE_UNREADABLE);
+}
+
+#[test]
+fn s09_a1_library_info_get_set() {
+    let f = Fx::new("a1-info");
+    let h = f.photo("p");
+    let info = PhotoInfo {
+        title: "T".into(),
+        keywords: vec!["a".into()],
+        ..PhotoInfo::default()
+    };
+    let before = f.rec.events().len();
+    let req = InfoSetReq {
+        hash: h.clone(),
+        info: info.clone(),
+    };
+    library_info_set(&f.state, &*f.ev, req).unwrap();
+    let want = Event::LibraryChanged(LibraryChanged {
+        hashes: vec![h.clone()],
+        folders: false,
+    });
+    assert_eq!(f.rec.events()[before..], [want]);
+    let got = library_info_get(&f.state, &*f.ev, hash_req(&h)).unwrap();
+    assert_eq!(got, info);
+    let req = InfoSetReq {
+        hash: h,
+        info: PhotoInfo {
+            title: "x".repeat(201),
+            ..info
+        },
+    };
+    let e = library_info_set(&f.state, &*f.ev, req).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_ARG);
 }
 
 #[test]

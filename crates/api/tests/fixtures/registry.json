@@ -76,6 +76,14 @@
     "kind": "quick"
   },
   {
+    "name": "library_info_get",
+    "kind": "quick"
+  },
+  {
+    "name": "library_info_set",
+    "kind": "quick"
+  },
+  {
     "name": "library_set_rating",
     "kind": "quick"
   },

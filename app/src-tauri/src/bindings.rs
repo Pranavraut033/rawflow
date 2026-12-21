@@ -69,6 +69,8 @@ fn export_types(dir: &Path) -> Result<(), String> {
     export::<ThumbnailReq>(dir)?;
     export::<HashReq>(dir)?;
     export::<CommitReq>(dir)?;
+    export::<InfoSetReq>(dir)?;
+    export::<PhotoInfo>(dir)?;
     export::<SetRatingReq>(dir)?;
     export::<SetFlagReq>(dir)?;
     export::<SetFlagsReq>(dir)?;

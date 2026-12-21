@@ -117,6 +117,8 @@ export const COMMAND_NAMES = [
   "library_migrate_v1",
   "library_metadata",
   "library_details",
+  "library_info_get",
+  "library_info_set",
   "library_set_rating",
   "library_set_flag",
   "library_set_flags",

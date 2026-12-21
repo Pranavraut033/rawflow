@@ -22,8 +22,8 @@ use rawflow_core::exif;
 use rawflow_core::export::{self, ExportPlan, ExportSettings};
 use rawflow_core::library::{
     BatchReport, Counts, ExportState, Flag, Folder, FolderId, GridOptions, Hash, HistoryEntry,
-    Item, ItemKey, Library, Meta, Origin, PanelChange, PanelRun, PanelState, PhotoState, Progress,
-    Query, Setting, ThumbKind,
+    Item, ItemKey, Library, Meta, Origin, PanelChange, PanelRun, PanelState, PhotoInfo, PhotoState,
+    Progress, Query, Setting, ThumbKind,
 };
 use rawflow_core::preset::{self, InstallOutcome};
 use rawflow_core::presets::{self, PresetEntry, PresetShelves};
@@ -216,6 +216,16 @@ pub struct CommitReq {
 pub struct SetRatingReq {
     pub hash: Hash,
     pub rating: u8,
+}
+
+/// Replaces the whole record (S04 item 32).
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct InfoSetReq {
+    pub hash: Hash,
+    pub info: PhotoInfo,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -873,6 +883,24 @@ pub fn library_details(
     req: DetailsReq,
 ) -> Result<Details, IpcError> {
     Ok(details::details(&req.path, req.hash.as_deref())?)
+}
+
+pub fn library_info_get(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: HashReq,
+) -> Result<PhotoInfo, IpcError> {
+    Ok(state.library()?.info_get(&req.hash)?)
+}
+
+pub fn library_info_set(
+    state: &AppState,
+    events: &dyn Emit,
+    req: InfoSetReq,
+) -> Result<(), IpcError> {
+    state.library()?.info_set(&req.hash, &req.info)?;
+    changed(events, vec![req.hash], false);
+    Ok(())
 }
 
 pub fn library_set_rating(
