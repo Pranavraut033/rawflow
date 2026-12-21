@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // S14-A37: a source lint over the app and RawflowKit (read through #filePath). Text from data is drawn verbatim,
-// the app makes no network request and writes no file, colours come from tokens, and glass lives in Chrome.swift.
+// the app makes no network request and writes no file, colours come from tokens, and glass lives in Chrome.swift. In the
+// app's views, sizes, corners and motion come from the kit (`design/BRAND.md`).
 import Foundation
 import Testing
 
@@ -9,7 +10,14 @@ private struct Rule {
     let name: String
     let pattern: String
     var allowedIn: Set<String> = []
+    /// Checked in `Sources/Rawflow` only.
+    var appOnly = false
 }
+
+/// The files that make up the kit: they hold the sizes and the animations the views ask for.
+private let kit: Set<String> = [
+    "Kit.swift", "KitButtons.swift", "KitLoading.swift", "Motion.swift", "Chrome.swift", "Focus.swift",
+]
 
 private let rules: [Rule] = [
     // `Text(` whose first argument is not a string literal or `verbatim:`.
@@ -18,13 +26,17 @@ private let rules: [Rule] = [
     Rule(name: "file write", pattern: #"\.write\(to:|FileManager\.default\.createFile|createDirectory"#),
     Rule(name: "colour literal", pattern: #"Color\(red:|#colorLiteral"#),
     Rule(name: "glass outside Chrome.swift", pattern: #"\.glassEffect\(|Material"#, allowedIn: ["Chrome.swift"]),
+    Rule(name: "literal font size", pattern: #"\.system\(size:\s*\d"#, allowedIn: kit, appOnly: true),
+    Rule(name: "literal corner radius", pattern: #"cornerRadius:\s*\d"#, allowedIn: kit, appOnly: true),
+    Rule(name: "bare withAnimation", pattern: #"\bwithAnimation\s*[({]"#, allowedIn: kit, appOnly: true),
+    Rule(name: "bare .animation(", pattern: #"\.animation\("#, allowedIn: kit, appOnly: true),
 ]
 
 /// `file:line: rule` for every match. Line comments are skipped: the rules are about code.
 /// ponytail: the comment cut is the first `//` on the line, so code after a string holding `//` is not checked.
-private func violations(in source: String, file: String) throws -> [String] {
+private func violations(in source: String, file: String, app: Bool = true) throws -> [String] {
     var found: [String] = []
-    for rule in rules where !rule.allowedIn.contains(file) {
+    for rule in rules where !rule.allowedIn.contains(file) && (app || !rule.appOnly) {
         let regex = try NSRegularExpression(pattern: rule.pattern)
         for (number, line) in source.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
             let code = String(line.split(separator: "//", maxSplits: 1, omittingEmptySubsequences: false).first ?? "")
@@ -52,6 +64,11 @@ func s14_a37_source_rules() throws {
         ("Bad.swift", "let c = #colorLiteral(red: 1, green: 0, blue: 0, alpha: 1)"),
         ("Bad.swift", "view.glassEffect(.regular)"),
         ("Bad.swift", "view.background(.regularMaterial)"),
+        ("Bad.swift", "text.font(.system(size: 13))"),
+        ("Bad.swift", "RoundedRectangle(cornerRadius: 6)"),
+        ("Bad.swift", "withAnimation(.easeOut) { open = true }"),
+        ("Bad.swift", "withAnimation { open = true }"),
+        ("Bad.swift", "view.animation(.easeOut, value: open)"),
     ]
     let temp = FileManager.default.temporaryDirectory.appendingPathComponent("rawflow-lint-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
@@ -72,6 +89,9 @@ func s14_a37_source_rules() throws {
         // Text(name) in a comment is not code
         """
     #expect(try violations(in: fine, file: "Fine.swift").isEmpty)
+    let motion = "withAnimation(a) {}\nview.animation(a, value: v)\ncornerRadius: 0"
+    #expect(try violations(in: motion, file: "Motion.swift").isEmpty)
+    #expect(try violations(in: motion, file: "Other.swift", app: false).isEmpty)
     #expect(try violations(in: "view.glassEffect(.regular)\n.regularMaterial", file: "Chrome.swift").isEmpty)
 
     // The real sources pass.
@@ -83,7 +103,9 @@ func s14_a37_source_rules() throws {
         let dir = root.appendingPathComponent(folder)
         let files = try #require(FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil))
         for case let url as URL in files where url.pathExtension == "swift" {
-            found += try violations(in: String(contentsOf: url, encoding: .utf8), file: url.lastPathComponent)
+            found += try violations(
+                in: String(contentsOf: url, encoding: .utf8), file: url.lastPathComponent,
+                app: folder == "Sources/Rawflow")
             checked += 1
         }
     }
