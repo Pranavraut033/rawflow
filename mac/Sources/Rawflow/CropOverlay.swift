@@ -459,7 +459,7 @@ private struct GeometrySlider: View {
         .help(Text(verbatim: control.help))
     }
 
-    private func moving(_ on: Bool) {}
+    private func moving(_ on: Bool) { model.geometryMoving = on }
 }
 
 /// A geometry value as a button; a click (or Return on its slider) turns it into a field of the same size that commits
