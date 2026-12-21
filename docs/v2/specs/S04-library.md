@@ -164,8 +164,9 @@ Pixel maths is S02; edit storage is S01; sync is S07; grid layout and keys are S
 33. Export adds the record to S08 §2 item 4, for a JPEG whose metadata mode is `all` or `no_gps`: title → ImageDescription,
     caption → XPComment, keywords → XPKeywords (joined by `;`), creator → Artist, copyright → Copyright. Creator and
     copyright, when given, win over the original's own. Mode `none`, TIFF and PNG carry none of it. No XMP or IPTC is written.
-    A real change of the record makes the photo's `done` JPEG exports with metadata read as changed (`edit_hash` NULL),
-    so the next export rewrites the same files; a change during a render does the same. (`S04-A64`)
+    A real change of the record makes the photo's JPEG exports with metadata read as changed (`edit_hash` NULL), `writing`
+    rows too, so the next export rewrites the same files; a change during a render does the same, also for an old row that
+    is put back. S08 item 11's repair keeps a cleared hash cleared. (`S04-A64`, `S04-A67`)
 34. `details` lists in `missing` the standard labels the file does not record, in panel order: Dimensions, Captured, Camera,
     Lens, Focal length, Aperture, Shutter, ISO, then for a RAW whose EXIF was read Exposure bias, Flash, Metering, Exposure
     program, White balance, then GPS. (`S04-A65`)
@@ -334,6 +335,7 @@ New `EditError` variants; S01 §4 codes (`E_LIBRARY_IO`, `E_ARG`, `E_PHOTO_UNKNO
 | S04-A64 | Export of a photo with a record, then reading the file back: every field is there, creator and copyright instead of the original's. Setting the same record leaves nothing to export; a real change makes the photo `Changed` and the next export rewrites the same file. `none` and `Png16` exports hold none of it and stay current. |
 | S04-A65 | `details` of a PNG without EXIF: `missing` = Captured, Camera, Lens, Focal length, Aperture, Shutter, ISO, GPS. |
 | S04-A66 | `info set <path> --title T --keyword a --keyword b`, then `info set <hash> --title "" --creator Me`: `info get` prints the core's record (title empty, both keywords, creator `Me`); a 201-character title gives `E_ARG`. |
+| S04-A67 | A `writing` row over a whole file, then `info_set`, then the next exports: the same file holds the new text. `info_set` during a render whose old file is kept: the old file's restored row has no edit hash if it is a JPEG with metadata (also when the new output has none), and keeps its hash if not. |
 
 ## 6. Non-goals
 

@@ -2,7 +2,9 @@
 //! What the person wrote about a photo (S04 items 31-33): stored per hash, written into exported JPEGs.
 
 use rawflow_core::exif;
-use rawflow_core::export::{plan, run, ExportFormat, ExportSettings, MetadataMode, Scope};
+use rawflow_core::export::{
+    plan, run, run_with, ExportFormat, ExportSettings, MetadataMode, Scope,
+};
 use rawflow_core::library::*;
 use rawflow_core::tiff::Tiff;
 use std::path::{Path, PathBuf};
@@ -206,4 +208,84 @@ fn s04_a64_export_writes_the_info_and_a_change_makes_it_pending_again() {
     assert_eq!(export(&png), 1);
     lib.info_set(&h, &PhotoInfo::default()).unwrap();
     assert_eq!((export(&bare), export(&png)), (0, 0));
+}
+
+/// S04-A67: a run that died after the rename left a `writing` row; the info changes before the next run repairs it.
+#[test]
+fn s04_a67_a_change_before_repair_is_exported() {
+    let root = tmp("a67-repair");
+    let (lib, h) = one_photo(&root);
+    let keys = [ItemKey::Hash(h.clone())];
+    let s = ExportSettings {
+        dest: root.join("dest"),
+        ..ExportSettings::default()
+    };
+    let export = || {
+        let p = plan(&lib, &keys, &s).unwrap();
+        run(&lib, &p, &|_| {}, &AtomicBool::new(false)).unwrap();
+    };
+    export();
+    let row = lib.export_rows().unwrap().remove(0);
+    let writing = ExportMeta {
+        state: ExportRowState::Writing,
+        tmp: Some(format!("{}.1a2b3c4d.rawflow-tmp", row.path.display())),
+        ..row.meta
+    };
+    lib.record_export(&h, &row.path, &row.edit_hash.unwrap(), writing)
+        .unwrap();
+    lib.info_set(&h, &info()).unwrap();
+    // the plan still sees the `writing` row, so this run may only repair it; the next one writes the file
+    export();
+    export();
+    let out = root.join("dest/a.jpg");
+    assert_eq!(tag(&out, 0x010E).unwrap(), "Fjord, früh\0".as_bytes());
+    assert!(!root.join("dest/a-2.jpg").exists());
+    assert_eq!(lib.export_state(&h).unwrap(), ExportState::Exported);
+}
+
+/// S04-A67: the info changes while the photo renders and the old file cannot be replaced: its restored row reads
+/// as changed, also when this run's own output carries no metadata. A row without metadata keeps its hash.
+#[test]
+fn s04_a67_a_restored_row_does_not_undo_a_change() {
+    for (before, now) in [
+        (MetadataMode::All, MetadataMode::All),
+        (MetadataMode::All, MetadataMode::None),
+        (MetadataMode::None, MetadataMode::All),
+    ] {
+        let root = tmp("a67-restore");
+        let (lib, h) = one_photo(&root);
+        let keys = [ItemKey::Hash(h.clone())];
+        let s = ExportSettings {
+            dest: root.join("dest"),
+            metadata: before,
+            ..ExportSettings::default()
+        };
+        let p = plan(&lib, &keys, &s).unwrap();
+        run(&lib, &p, &|_| {}, &AtomicBool::new(false)).unwrap();
+        let out = root.join("dest/a.jpg");
+
+        let s = ExportSettings {
+            quality: 80,
+            metadata: now,
+            ..s
+        };
+        let p = plan(&lib, &keys, &s).unwrap();
+        // during the render: the info changes, and the user saves over the old export so it is kept
+        let render = |_: &Path, t: &Path| {
+            lib.info_set(&h, &info()).unwrap();
+            std::fs::write(&out, b"edited elsewhere").unwrap();
+            std::fs::write(t, b"new").unwrap();
+            Ok((32, 24))
+        };
+        let r = run_with(&lib, &p, &|_| {}, &AtomicBool::new(false), &render).unwrap();
+        assert_eq!(r.written.len(), 1, "{r:?}");
+        let current = |name: &str| {
+            let rows = lib.export_rows().unwrap();
+            let row = rows.iter().find(|r| r.path.ends_with(name)).unwrap();
+            assert_eq!(row.meta.state, ExportRowState::Done);
+            row.edit_hash.is_some()
+        };
+        assert_eq!(current("a.jpg"), before == MetadataMode::None);
+        assert_eq!(current("a-2.jpg"), now == MetadataMode::None);
+    }
 }

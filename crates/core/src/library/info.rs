@@ -102,6 +102,7 @@ impl Library {
 
     /// Replaces the whole record; an empty one deletes the row. A real change makes the photo's exported JPEGs
     /// that carry metadata read as changed (edit hash NULL, as S08 `repair` does), so the next export rewrites them.
+    /// `writing` rows too: `repair` may later mark one done.
     pub fn info_set(&self, hash: &str, info: &PhotoInfo) -> Result<(), EditError> {
         let info = info.checked()?;
         let keywords = serde_json::to_string(&info.keywords).map_err(io_err)?;
@@ -123,7 +124,7 @@ impl Library {
                 )?;
             }
             tx.execute(
-                "UPDATE exports SET edit_hash = NULL WHERE hash = ?1 AND state = 'done'
+                "UPDATE exports SET edit_hash = NULL WHERE hash = ?1
                    AND COALESCE(format, 'jpeg') = 'jpeg' AND COALESCE(metadata, 'all') != 'none'",
                 [hash],
             )?;

@@ -1012,7 +1012,8 @@ impl Drop for DestLock {
 
 /// Rows left in `writing` under `dest` (S08 §2 item 11). A complete target becomes `done`; an old file
 /// recorded as `prev` is given back its `done` row (edit hash NULL: it shows as changed); anything else
-/// loses its row. Only recorded temp names that match the run pattern are removed.
+/// loses its row. A row whose edit hash `info_set` cleared becomes `done` without one. Only recorded temp names
+/// that match the run pattern are removed.
 fn repair(lib: &Library, dest: &Path) -> Result<(), ExportError> {
     for r in lib.export_rows()? {
         if r.meta.state != ExportRowState::Writing || r.path.parent() != Some(dest) {
@@ -1031,12 +1032,13 @@ fn repair(lib: &Library, dest: &Path) -> Result<(), ExportError> {
             .then(|| shoot::hash_file(&r.path).ok())
             .flatten();
         let whole = !r.meta.file_hash.is_empty() && now_hash.as_deref() == Some(&r.meta.file_hash);
-        if let (Some(eh), true) = (&r.edit_hash, whole) {
+        if whole {
             let meta = ExportMeta {
                 state: ExportRowState::Done,
                 tmp: None,
                 ..r.meta.clone()
             };
+            let eh = r.edit_hash.as_deref().unwrap_or_default();
             lib.record_export(&r.hash, &r.path, eh, meta)?;
         } else if let Some(old) = prev.filter(|p| now_hash.as_deref() == Some(p.as_str())) {
             let meta = ExportMeta {
@@ -1228,14 +1230,35 @@ fn done_row<'a>(rows: &'a [ExportRow], hash: &str, path: &Path) -> Option<&'a Ex
     })
 }
 
-/// Gives `path` the row it had before this photo's `writing` row replaced it, or none.
-fn restore_row(lib: &Library, hash: &str, path: &Path, prev: Option<&ExportRow>) {
+/// `record_export` for a file made while the photo's info was `info`: when the info has changed since and the
+/// file carries it, the row is recorded as changed (""). Checked after the write, so an `info_set` at any moment
+/// either clears the row itself or is seen here.
+fn record_with_info(
+    lib: &Library,
+    hash: &str,
+    path: &Path,
+    edit_hash: &str,
+    meta: ExportMeta,
+    info: &PhotoInfo,
+) -> Result<(), EditError> {
+    let carries = meta.format == ExportFormat::Jpeg && meta.metadata != MetadataMode::None;
+    lib.record_export(hash, path, edit_hash, meta.clone())?;
+    if carries && !lib.info_get(hash).is_ok_and(|now| now == *info) {
+        lib.record_export(hash, path, "", meta)?;
+    }
+    Ok(())
+}
+
+/// Gives `path` the row it had before this photo's `writing` row replaced it, or none. `info` was read before `prev`.
+fn restore_row(lib: &Library, hash: &str, path: &Path, prev: Option<&ExportRow>, info: &PhotoInfo) {
     let _ = match prev {
-        Some(p) => lib.record_export(
+        Some(p) => record_with_info(
+            lib,
             &p.hash,
             &p.path,
             p.edit_hash.as_deref().unwrap_or_default(),
             p.meta.clone(),
+            info,
         ),
         None => lib.delete_export(hash, path),
     };
@@ -1398,6 +1421,9 @@ fn run_one(
     if *source != item.source_path {
         return Err(plan_fail());
     }
+    // What the person wrote about the photo (S04 item 33). Read before the rows: a change in between is then seen
+    // as one by `record_with_info`.
+    let info = lib.info_get(&item.hash).map_err(lib_fail)?;
     let rows = lib.export_rows_for(&item.hash).map_err(lib_fail)?;
     let mut target = item.target_path.clone();
     if let Some(p) = done_row(&rows, &item.hash, &target) {
@@ -1431,24 +1457,12 @@ fn run_one(
             .to_string(),
         ));
     }
-    // what the person wrote about the photo, for a file that carries metadata (S04 item 33)
-    let info = (s.format == ExportFormat::Jpeg && s.metadata != MetadataMode::None)
-        .then(|| lib.info_get(&item.hash))
-        .transpose()
-        .map_err(lib_fail)?;
     let seed = u64::from_str_radix(item.hash.get(..16).unwrap_or("0"), 16).unwrap_or(0);
     failpoint!("export.before_render");
     let rendered = match render {
         Some(f) => f(&item.source_path, &tmp).map_err(code_fail),
         None => {
-            let (bytes, w, h) = produce(
-                &item.source_path,
-                &look,
-                &doc,
-                s,
-                info.as_ref().unwrap_or(&PhotoInfo::default()),
-                seed,
-            )?;
+            let (bytes, w, h) = produce(&item.source_path, &look, &doc, s, &info, seed)?;
             std::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
@@ -1495,7 +1509,7 @@ fn run_one(
         &tmp,
         prev.as_ref().map(|p| p.meta.file_hash.as_str()),
     ));
-    if let Err(e) = lib.record_export(&item.hash, &target, &edit_hash, meta.clone()) {
+    if let Err(e) = record_with_info(lib, &item.hash, &target, &edit_hash, meta.clone(), &info) {
         remove_tmp(&tmp);
         return Err(rec_fail(e));
     }
@@ -1512,7 +1526,7 @@ fn run_one(
         .unwrap_or_default();
     let refuse = |lib: &Library, target: &Path, prev: Option<&ExportRow>, code: Fail| {
         remove_tmp(&tmp);
-        restore_row(lib, &item.hash, target, prev);
+        restore_row(lib, &item.hash, target, prev, &info);
         Err(code)
     };
     for _ in 0..50 {
@@ -1567,12 +1581,13 @@ fn run_one(
                 &tmp,
                 new_prev.as_ref().map(|p| p.meta.file_hash.as_str()),
             ));
-            if let Err(e) = lib.record_export(&item.hash, &new, &edit_hash, meta.clone()) {
-                restore_row(lib, &item.hash, &target, prev.as_ref());
+            if let Err(e) = record_with_info(lib, &item.hash, &new, &edit_hash, meta.clone(), &info)
+            {
+                restore_row(lib, &item.hash, &target, prev.as_ref(), &info);
                 remove_tmp(&tmp);
                 return Err(rec_fail(e));
             }
-            restore_row(lib, &item.hash, &target, prev.as_ref());
+            restore_row(lib, &item.hash, &target, prev.as_ref(), &info);
             target = new;
             prev = new_prev;
             continue;
@@ -1615,7 +1630,7 @@ fn run_one(
         };
         if let Err(e) = placed {
             remove_tmp(&tmp);
-            restore_row(lib, &item.hash, &target, prev.as_ref());
+            restore_row(lib, &item.hash, &target, prev.as_ref(), &info);
             return Err(io_fail(&e, "E_EXPORT_DEST"));
         }
         // `File::sync_all` already uses F_FULLFSYNC on macOS, so the file itself is durable; this fsync of the
@@ -1627,14 +1642,8 @@ fn run_one(
         );
         meta.state = ExportRowState::Done;
         meta.tmp = None;
-        // Info changed during the render: the file holds the old text, so it is recorded as changed ("").
-        let current = info
-            .as_ref()
-            .is_none_or(|i| lib.info_get(&item.hash).is_ok_and(|now| now == *i));
-        let done_hash = if current { edit_hash.as_str() } else { "" };
         // A failure here leaves the `writing` row and the file in place; the next run repairs the row.
-        return lib
-            .record_export(&item.hash, &target, done_hash, meta)
+        return record_with_info(lib, &item.hash, &target, &edit_hash, meta, &info)
             .map(|()| true)
             .map_err(|e| {
                 if is_library_failure(&e) {
@@ -1645,7 +1654,7 @@ fn run_one(
             });
     }
     remove_tmp(&tmp);
-    restore_row(lib, &item.hash, &target, prev.as_ref());
+    restore_row(lib, &item.hash, &target, prev.as_ref(), &info);
     Err(Fail::Photo(
         ExportError::Dest {
             dest: String::new(),
