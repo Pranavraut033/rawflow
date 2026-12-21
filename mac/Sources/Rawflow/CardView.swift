@@ -27,7 +27,6 @@ struct CardView: View {
             header(m)
             Divider().overlay(Rectangle().fill(tokens(.line)))
             VStack(spacing: 0) {
-                if m.restored, let src = m.src { banner(m, src) }
                 ScrollView {
                     pane(m)
                         .frame(maxWidth: m.step == .cull ? .infinity : 760, alignment: .leading)
@@ -49,16 +48,20 @@ struct CardView: View {
         .task { await m.loadRun() }
     }
 
-    private func banner(_ m: CardModel, _ src: String) -> some View {
-        let text = "Continuing the card from \(src): \(m.shoots.joined(separator: ", "))."
-        return HStack(spacing: Scale.Space.m) {
-            NoticeLine(.info, text, tokens).lineLimit(1).truncationMode(.middle).help(Text(verbatim: text))
-            Button("Start a new card") { policy.byPointer(.standard) { m.startNew() } }.kitButton(.secondary, tokens)
-            Spacer()
+    /// Which trips the steps act on. It sits in the header's row, so when a continued card's line goes, nothing moves.
+    @ViewBuilder private func trips(_ m: CardModel) -> some View {
+        if m.restored, let src = m.src {
+            let text = "Continuing the card from \(src): \(m.shoots.joined(separator: ", "))."
+            HStack(spacing: Scale.Space.m) {
+                NoticeLine(.info, text, tokens).lineLimit(1).truncationMode(.middle).help(Text(verbatim: text))
+                Button("Start a new card") { policy.byPointer(.standard) { m.startNew() } }.kitButton(.secondary, tokens)
+            }
+            .transition(.identity)
+        } else {
+            Text(verbatim: m.tripsLine).muted(tokens).lineLimit(1).truncationMode(.tail)
+                .help(Text(verbatim: m.tripsLine))
+                .transition(.identity)
         }
-        .padding(.horizontal, Scale.Space.l)
-        .padding(.vertical, Scale.Space.s)
-        .transition(.identity)
     }
 
     // MARK: Header and stepper
@@ -67,15 +70,14 @@ struct CardView: View {
         VStack(alignment: .leading, spacing: Scale.Space.s) {
             HStack(spacing: Scale.Space.m) {
                 PageTitle("Card", tokens)
-                Text(verbatim: m.tripsLine).muted(tokens).lineLimit(1).truncationMode(.tail)
-                    .help(Text(verbatim: m.tripsLine))
+                trips(m)
                 Spacer()
                 if let next = m.next {
                     Button { policy.byPointer(.standard) { m.step = next } } label: { NextLabel("Next: \(next.label)") }
                         .kitButton(.secondary, tokens)
                 }
             }
-            .frame(minHeight: 28)  // the button's height, so the header keeps its own when there is no next step
+            .frame(minHeight: 28)  // the button's height, so the header keeps its own when it has none
             HStack(spacing: Scale.Space.xs) {
                 ForEach(CardStep.allCases, id: \.self) { s in
                     stepButton(m, s)
@@ -155,6 +157,11 @@ private extension View {
 
     func muted(_ tokens: Tokens) -> some View { foregroundStyle(tokens(.muted)) }
 
+    /// Sets `ran` once the pane has shown its job at work. A pane is made anew on each visit, so an old result has it false.
+    func notes(_ running: Bool, _ ran: Binding<Bool>) -> some View {
+        onChange(of: running, initial: true) { if running { ran.wrappedValue = true } }
+    }
+
     /// Fades in where parts of a pane take turns. What leaves goes at once, so the two never overlap.
     func entering(_ policy: UIPolicy, animated: Bool = true) -> some View {
         transition(.asymmetric(insertion: animated ? policy.fade : .identity, removal: .identity))
@@ -218,14 +225,17 @@ private struct AlertLine: View {
     }
 }
 
-/// The step's good news, with the tick that draws itself.
+/// The step's good news. The tick draws itself when the job ended in this pane (`draws`); a result that is only looked
+/// at again has it there at once.
 private struct SuccessLine: View {
     let tokens: Tokens
     let text: String
+    let draws: Bool
 
     var body: some View {
         HStack(spacing: Scale.Space.s) {
             SuccessMark(tokens: tokens, size: Scale.Space.xl)
+                .transaction { if !draws { $0.animation = nil } }
             Text(verbatim: text)
         }
     }
@@ -324,6 +334,7 @@ private struct ImportPane: View {
     @Bindable var m: CardModel
     let app: AppModel
     let tokens: Tokens
+    @State private var ran = false
     @Environment(\.uiPolicy) private var policy
 
     var body: some View {
@@ -342,7 +353,7 @@ private struct ImportPane: View {
                 }
                 .entering(policy, animated: startedByPointer)
             case .done(let res):
-                ImportResult(m: m, res: res, tokens: tokens).entering(policy)
+                ImportResult(m: m, res: res, draws: ran, tokens: tokens).entering(policy)
             case .failed(let text):
                 VStack(spacing: Scale.Space.m) {
                     StateCard(
@@ -360,6 +371,7 @@ private struct ImportPane: View {
             }
         }
         .motion(.standard, value: m.importRun.phase)
+        .notes(m.importRun.running, $ran)
     }
 
     /// By id, not by place: a merged row is still drawn while it fades out, when its place may be past the end.
@@ -536,6 +548,7 @@ private struct TripRowView: View {
 private struct ImportResult: View {
     let m: CardModel
     let res: TripsImportResult
+    let draws: Bool
     let tokens: Tokens
     @Environment(\.uiPolicy) private var policy
 
@@ -548,7 +561,7 @@ private struct ImportResult: View {
             } else if nothingNew {
                 NoticeLine(.info, "Nothing new to import from this card.", tokens)
             } else {
-                SuccessLine(tokens: tokens, text: "Imported \(CardModel.plural(rep.trips.count, "trip")).")
+                SuccessLine(tokens: tokens, text: "Imported \(CardModel.plural(rep.trips.count, "trip")).", draws: draws)
             }
             if let a = res.auto {
                 Text(verbatim: "Auto look: \(CardModel.plural(a.decided, "photo"))" + (a.failed > 0 ? ", \(a.failed) failed" : ""))
@@ -607,6 +620,7 @@ private struct CullPane: View {
     @Bindable var m: CardModel
     let app: AppModel
     let tokens: Tokens
+    @State private var ran = false
     @Environment(\.uiPolicy) private var policy
 
     var body: some View {
@@ -635,6 +649,7 @@ private struct CullPane: View {
         }
         .motion(.standard, value: m.cullRun.phase)
         .motion(.standard, value: m.confirmed == nil)
+        .notes(m.cullRun.running || m.busy, $ran)
         .sheet(isPresented: Binding(get: { m.details != nil }, set: { if !$0 { m.details = nil } })) { details }
     }
 
@@ -670,7 +685,7 @@ private struct CullPane: View {
             }
         }
         if m.list.isEmpty && rep.failed.isEmpty {
-            SuccessLine(tokens: tokens, text: "No photo looks soft or blurry. Every photo is kept.")
+            SuccessLine(tokens: tokens, text: "No photo looks soft or blurry. Every photo is kept.", draws: ran)
             nextStep
         }
     }
@@ -678,7 +693,8 @@ private struct CullPane: View {
     @ViewBuilder private func confirmed(_ c: (n: Int, bad: [String])) -> some View {
         if c.n > 0 || c.bad.isEmpty {
             SuccessLine(
-                tokens: tokens, text: "\(CardModel.plural(c.n, "photo")) marked Rejected. Rejects only hide photos.")
+                tokens: tokens, text: "\(CardModel.plural(c.n, "photo")) marked Rejected. Rejects only hide photos.",
+                draws: ran)
         }
         if !c.bad.isEmpty {
             AlertLine(
@@ -783,6 +799,7 @@ private struct BackupPane: View {
     @Bindable var m: CardModel
     let app: AppModel
     let tokens: Tokens
+    @State private var ran = false
     @Environment(\.uiPolicy) private var policy
 
     var body: some View {
@@ -797,12 +814,16 @@ private struct BackupPane: View {
             }
             if let rep = m.backupRun.value { result(rep).entering(policy) }
             if let text = m.backupRun.error {
-                AlertLine(tokens: tokens, text: text, action: KitAction("Try again") { Task { await m.backup() } })
-                    .entering(policy)
+                HStack(spacing: Scale.Space.s) {
+                    AlertLine(tokens: tokens, text: text, action: KitAction("Try again") { Task { await m.backup() } })
+                    Button("Choose another destination") { m.backupRun = .idle }.kitButton(.secondary, tokens)
+                }
+                .entering(policy)
             }
             if !m.backupRun.running { choices.entering(policy) }
         }
         .motion(.standard, value: m.backupRun.phase)
+        .notes(m.backupRun.running, $ran)
         .task(id: m.backupKey) { await m.readBackupPlan() }
     }
 
@@ -816,7 +837,7 @@ private struct BackupPane: View {
         VStack(alignment: .leading, spacing: Scale.Space.m) {
             if rep.cancelled { NoticeLine(.info, "Stopped; starting again does only the rest.", tokens) }
             if rep.verified > 0 || rep.failed.isEmpty {
-                SuccessLine(tokens: tokens, text: "\(CardModel.plural(rep.verified, "photo")) copied and checked.")
+                SuccessLine(tokens: tokens, text: "\(CardModel.plural(rep.verified, "photo")) copied and checked.", draws: ran)
             }
             if !rep.failed.isEmpty {
                 AlertLine(
@@ -906,6 +927,7 @@ private struct FreePane: View {
     let app: AppModel
     let tokens: Tokens
     @FocusState private var cancelFocus: Bool
+    @State private var ran = false
     @Environment(\.uiPolicy) private var policy
 
     var body: some View {
@@ -925,6 +947,7 @@ private struct FreePane: View {
             }
         }
         .motion(.standard, value: m.freeRun.phase)
+        .notes(m.freeRun.running, $ran)
         .task(id: m.freeKey) { await m.readFreePlan() }
         .sheet(isPresented: Binding(get: { m.confirm != nil }, set: { if !$0 { m.confirm = nil } })) {
             if let p = m.confirm { confirmSheet(p) }
@@ -941,7 +964,8 @@ private struct FreePane: View {
             if !res.deleted.isEmpty || res.errors.isEmpty {
                 SuccessLine(
                     tokens: tokens,
-                    text: "Freed \(CardModel.bytes(res.bytes)): \(CardModel.plural(res.deleted.count, "file")) deleted.")
+                    text: "Freed \(CardModel.bytes(res.bytes)): \(CardModel.plural(res.deleted.count, "file")) deleted.",
+                    draws: ran)
             }
             if !res.errors.isEmpty {
                 NoticeLine(.error, "\(CardModel.plural(res.errors.count, "file")) could not be deleted:", tokens)
@@ -952,8 +976,9 @@ private struct FreePane: View {
     }
 
     @ViewBuilder private var planView: some View {
+        // Three lines hold the tallest summary: "Back up first" and, under it, "Show why".
         PlanBox(
-            plan: m.freePlan, checking: m.freeChecking, label: "Checking what is backed up…", empty: "", lines: 2,
+            plan: m.freePlan, checking: m.freeChecking, label: "Checking what is backed up…", empty: "", lines: 3,
             tokens: tokens, retry: { m.freeAgain += 1 }, content: summary)
         Toggle("Also delete rejects that have no backup", isOn: $m.freeRejects).tint(tokens(.accent))
         Button("Free card…") { Task { await m.openConfirm() } }
