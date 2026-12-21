@@ -87,11 +87,15 @@ struct CurveRow: View {
         // Only the curve part of the document matters here; a slider frame elsewhere asks nothing. A channel change
         // reads from `setCurveChannel`.
         .onChange(of: model.curveDoc, initial: true) { model.curveRead() }
+        .onDisappear { focusLeft() }
         .onChange(of: focused) { _, now in
+            if now != nil { model.curveFocus = section } else { focusLeft() }
             if let now { model.curveActive = now } else if !model.curveDragging { model.curveActive = nil }
         }
         .onChange(of: model.curveActive) { _, now in if let now, focused != now { focused = now } }
     }
+
+    private func focusLeft() { if model.curveFocus == section { model.curveFocus = nil } }
 
     /// The channels as a segmented control as wide as the panel, each a dot of its colour and one letter. It looks as the
     /// kit's `SlidingTabs` pill, which can neither fill a width nor hold a dot. ← and → change the channel, Return goes to

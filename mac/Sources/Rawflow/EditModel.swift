@@ -1440,6 +1440,9 @@ final class EditModel {
     private(set) var curveCanAdd = true
     /// The point the readout shows: the one pressed, dragged or focused.
     var curveActive: Int?
+    /// The panel section whose curve has a point with the keyboard focus (Suggested may show a second curve). `curveActive`
+    /// can outlive that focus.
+    var curveFocus: String?
     var curveDragging: Bool { curveDrag != nil }
 
     private struct CurveDrag {

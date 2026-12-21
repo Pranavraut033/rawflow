@@ -94,7 +94,8 @@ struct EditView: View {
     }
 
     /// Tab or ⇧Tab in a region: the next stop of `UIPolicy.focusOrder` that can take focus now. Each region is one stop;
-    /// what is inside takes the arrows. Only the action bar's buttons keep AppKit's key-view loop.
+    /// what is inside takes the arrows. The action bar's buttons keep AppKit's key-view loop, and so does the inside of the
+    /// right panel with Full Keyboard Access (`PanelView.key`).
     private func tab(_ press: KeyPress, from stop: FocusStop) -> KeyPress.Result {
         let backward = press.modifiers.contains(.shift) || press.key == Self.backTab
         guard
@@ -995,7 +996,7 @@ struct PanelView: View {
         // A text field in the panel (a value, the preset search, the details filter) keeps every key.
         if model.fieldEditing || NSApp.keyWindow?.firstResponder is NSText { return .ignored }
         // A point of the tone curve moves with every arrow, and has its own Tab and Esc.
-        let onPoint = at == nil && model.curveActive != nil
+        let onPoint = at == nil && model.curveFocus != nil
         switch PanelKey(KeyCombo(press)) {
         case .control where onPoint, .region where onPoint, .leave where onPoint: return .ignored
         case .control(let by):
@@ -1011,8 +1012,11 @@ struct PanelView: View {
             model.panelTab = PanelTab.allCases[i]
             focus.wrappedValue = .rightPanel
         case .region:
-            // Look and Details have cards and fields that only AppKit's own loop reaches.
-            if model.panelTab != .fineTune, NSApp.isFullKeyboardAccessEnabled { return .ignored }
+            // With Full Keyboard Access, AppKit's own loop reaches what the arrows do not: cards and fields in Look and
+            // Details, and in Fine-tune the buttons, menu and folds. There the tab bar still goes to the next region.
+            if NSApp.isFullKeyboardAccessEnabled, model.panelTab != .fineTune || focus.wrappedValue != .rightPanel {
+                return .ignored
+            }
             return tab(press, .rightPanel)
         case .step, .enter, .reset, nil: return .ignored
         }
