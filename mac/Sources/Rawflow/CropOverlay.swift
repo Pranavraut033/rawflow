@@ -71,7 +71,7 @@ struct CropOverlay: View {
         ZStack(alignment: .topLeading) {
             Rectangle().fill(tokens(.accent).opacity(0.1))
                 .overlay { Rectangle().strokeBorder(tokens(.accent), lineWidth: 2) }
-                .overlay { FocusRingShape(on: focus == .frame, tokens: tokens, cornerRadius: 0) }
+                .overlay { FocusRingShape(on: focus == .frame, tokens: tokens, cornerRadius: .zero) }
                 .frame(width: kept.width, height: kept.height)
                 .contentShape(.rect)
                 .pointerStyle(from == nil ? .grabIdle : .grabActive)
@@ -91,13 +91,8 @@ struct CropOverlay: View {
             if from != nil, !model.locked, let id = model.matchedRatio,
                 let ratio = model.ratios.first(where: { $0.id == id })
             {
-                Text(verbatim: "≈ \(ratio.label)")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(tokens(.text))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(tokens(.surface).opacity(0.85), in: .rect(cornerRadius: 4))
-                    .position(x: kept.midX, y: kept.minY + 16)
+                HintChip("≈ \(ratio.label)", tokens)
+                    .position(x: kept.midX, y: kept.minY + Scale.Space.l)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
@@ -114,7 +109,7 @@ struct CropOverlay: View {
         return ZStack(alignment: align) {
             Color.clear
             mark(h).padding(inset, Self.outside + 1)
-                .overlay { FocusRingShape(on: focus == .handle(h), tokens: tokens, cornerRadius: 0) }
+                .overlay { FocusRingShape(on: focus == .handle(h), tokens: tokens, cornerRadius: .zero) }
         }
         .frame(width: hit.width, height: hit.height)
         .contentShape(.rect)
@@ -237,8 +232,8 @@ struct CropTopStrip: View {
     }
 
     var body: some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 2) {
+        HStack(spacing: Scale.Space.s) {
+            HStack(spacing: Scale.Space.xs) {
                 Menu {
                     ForEach(model.ratios, id: \.id) { ratio in
                         Button {
@@ -253,46 +248,42 @@ struct CropTopStrip: View {
                     }
                 } label: {
                     Text(verbatim: ratioLabel)
-                        .font(.system(size: 12))
-                        .frame(minWidth: 44, minHeight: 26)
+                        .font(.scale(.label))
+                        .frame(minWidth: 44, minHeight: 28)
                         .contentShape(.rect)
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.visible)
                 .fixedSize()
+                .padding(.horizontal, Scale.Space.xs)
+                .hoverRow(tokens)
+                .pointerStyle(.link)
                 .disabled(model.ratios.isEmpty)
                 .accessibilityLabel(Text(verbatim: "Aspect ratio"))
                 .help(Text(verbatim: "Aspect ratio"))
-                Button { model.toggleLock() } label: {
-                    Image(systemName: model.locked ? "lock.fill" : "lock.open")
-                        .frame(width: 26, height: 26)
-                        .background(model.locked ? tokens(.accent) : .clear, in: .rect(cornerRadius: 6))
-                        .foregroundStyle(model.locked ? tokens(.onAccent) : tokens(.text))
-                        .contentShape(.rect)
-                }
-                .ringButton(tokens, cornerRadius: 6)
+                RailButton(
+                    symbol: model.locked ? "lock.fill" : "lock.open", on: model.locked, glass: false, tokens: tokens,
+                    help: "Lock aspect ratio"
+                ) { model.toggleLock() }
                 .accessibilityLabel(Text(verbatim: "Lock aspect ratio"))
                 .accessibilityValue(Text(verbatim: model.locked ? "on" : "off"))
-                .help(Text(verbatim: "Lock aspect ratio"))
-                Button { model.swap() } label: {
-                    Image(systemName: "arrow.left.arrow.right").frame(width: 26, height: 26).contentShape(.rect)
-                }
-                .ringButton(tokens, cornerRadius: 6)
+                RailButton(
+                    symbol: "arrow.left.arrow.right", on: false, glass: false, tokens: tokens, help: "Swap orientation"
+                ) { model.swap() }
                 .disabled(!model.canSwap)
                 .accessibilityLabel(Text(verbatim: "Swap orientation"))
-                .help(Text(verbatim: "Swap orientation"))
             }
-            .padding(3)
-            .padding(.horizontal, 4)
+            .padding(.horizontal, Scale.Space.s)
+            .padding(.vertical, Scale.Space.xs)
             .glassBar(policy.backdrop(.actionBar), tokens: tokens)
             Spacer()
-            HStack(spacing: 2) {
+            HStack(spacing: Scale.Space.xs) {
                 turn("rotate.left", "Rotate left", "photo.rotate_left", -1)
                 turn("rotate.right", "Rotate right", "photo.rotate_right", 1)
                 FlipButtons(model: model, tokens: tokens, glass: false)
             }
-            .padding(3)
-            .padding(.horizontal, 4)
+            .padding(.horizontal, Scale.Space.s)
+            .padding(.vertical, Scale.Space.xs)
             .glassBar(policy.backdrop(.actionBar), tokens: tokens)
         }
     }
@@ -313,10 +304,8 @@ struct TransformSlidersPanel: View {
     let tokens: Tokens
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Transform")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(tokens(.muted))
+        VStack(alignment: .leading, spacing: Scale.Space.m) {
+            SectionLabel("Transform", tokens)
             PerspectiveSliderRow(
                 model: model, path: "geometry.vertical", label: "Vertical",
                 help: "Vertical perspective (-100 to 100) · double-click resets", tokens: tokens)
@@ -324,10 +313,10 @@ struct TransformSlidersPanel: View {
                 model: model, path: "geometry.horizontal", label: "Horizontal",
                 help: "Horizontal perspective (-100 to 100) · double-click resets", tokens: tokens)
         }
-        .padding(10)
-        .background(tokens(.surface), in: .rect(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(tokens(.line), lineWidth: 1))
-        .font(.system(size: PanelView.fontSize))
+        .font(.scale(.label))
+        .padding(Scale.Space.m)
+        .background(tokens(.surface), in: .rect(cornerRadius: Scale.Radius.medium))
+        .overlay { RoundedRectangle(cornerRadius: Scale.Radius.medium).strokeBorder(tokens(.line)) }
         .frame(maxHeight: .infinity, alignment: .center)
     }
 }
@@ -340,9 +329,6 @@ private struct PerspectiveSliderRow: View {
     let tokens: Tokens
     @State private var live: Double?
     @State private var gesturing = false
-    @State private var typing = false
-    @State private var typed = ""
-    @FocusState private var fieldFocused: Bool
 
     private static let lo = -100.0
     private static let hi = 100.0
@@ -351,57 +337,23 @@ private struct PerspectiveSliderRow: View {
     var body: some View {
         let value = model.geometryValue(path)
         let text = EditModel.format(value, step: Self.step)
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 4) {
+        VStack(alignment: .leading, spacing: Scale.Space.xs) {
+            HStack(spacing: Scale.Space.xs) {
                 Text(verbatim: label)
                     .foregroundStyle(tokens(.muted))
-                    .contentShape(.rect)
+                    .padding(.horizontal, Scale.Space.xs)
+                    .hoverRow(tokens, cornerRadius: Scale.Radius.small)
+                    .pointerStyle(.link)
                     .onTapGesture(count: 2) { model.resetGeometry(path) }
                     .help(Text(verbatim: help))
+                    .padding(.leading, -Scale.Space.xs)  // the text stays in line with the slider
                 Spacer()
-                if typing {
-                    TextField(text: $typed) { Text(verbatim: label) }
-                        .labelsHidden()
-                        .textFieldStyle(.plain)
-                        .multilineTextAlignment(.trailing)
-                        .monospacedDigit()
-                        .focused($fieldFocused)
-                        .onAppear { fieldFocused = true }
-                        .onSubmit {
-                            model.typeGeometry(path, typed, lo: Self.lo, hi: Self.hi, step: Self.step)
-                            typing = false
-                        }
-                        .onExitCommand { typing = false }
-                        .onDisappear { model.fieldEditing = false }
-                        .onChange(of: fieldFocused) { _, now in
-                            if !now { typing = false }
-                        }
-                        .frame(width: 40)
-                } else {
-                    Button {
-                        typed = text
-                        typing = true
-                    } label: {
-                        Text(verbatim: text)
-                            .monospacedDigit()
-                            .frame(minWidth: 32, alignment: .trailing)
-                    }
-                    .ringButton(tokens)
-                    .accessibilityLabel(Text(verbatim: "Type \(label.lowercased()) perspective"))
-                    .help(Text(verbatim: "Type \(label.lowercased()) perspective"))
-                }
-                Button { model.resetGeometry(path) } label: {
-                    Image(systemName: "arrow.counterclockwise")
-                        .font(.system(size: 10))
-                        .foregroundStyle(tokens(.muted))
-                        .frame(width: 16, height: 16)
-                        .contentShape(.rect)
-                }
-                .ringButton(tokens, cornerRadius: 4)
-                .opacity(abs(value) >= 0.5 ? 1 : 0)
-                .disabled(abs(value) < 0.5)
-                .accessibilityLabel(Text(verbatim: "Reset \(label.lowercased()) perspective"))
-                .help(Text(verbatim: "Reset \(label.lowercased()) perspective"))
+                ValueField(
+                    model: model, path: path, name: "\(label.lowercased()) perspective", readout: text, seed: text,
+                    range: Self.lo...Self.hi, step: Self.step, tokens: tokens)
+                ResetButton(
+                    model: model, path: path, name: "\(label.lowercased()) perspective",
+                    changed: abs(value) >= Self.step / 2, tokens: tokens)
             }
             Ringed(tokens: tokens) {
                 Slider(
@@ -447,7 +399,81 @@ private struct PerspectiveSliderRow: View {
                 .help(Text(verbatim: help))
             }
         }
+    }
+}
+
+/// A geometry value as a button; a click turns it into a field of the same size that commits on Enter and reverts on
+/// Esc or when focus leaves.
+private struct ValueField: View {
+    let model: EditModel
+    let path: String
+    let name: String
+    let readout: String
+    /// The text the field starts with.
+    let seed: String
+    let range: ClosedRange<Double>
+    let step: Double
+    let tokens: Tokens
+    @State private var typing = false
+    @State private var typed = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        Group {
+            if typing {
+                TextField(text: $typed) { Text(verbatim: name) }
+                    .labelsHidden()
+                    .textFieldStyle(.plain)
+                    .multilineTextAlignment(.trailing)
+                    .focused($focused)
+                    .onAppear { focused = true }
+                    .onSubmit {
+                        model.typeGeometry(path, typed, lo: range.lowerBound, hi: range.upperBound, step: step)
+                        typing = false
+                    }
+                    .onExitCommand { typing = false }
+                    .onDisappear { model.fieldEditing = false }
+                    .onChange(of: focused) { _, now in
+                        if !now { typing = false }
+                    }
+            } else {
+                Button {
+                    typed = seed
+                    typing = true
+                } label: {
+                    Text(verbatim: readout)
+                        .frame(maxWidth: .infinity, minHeight: UIPolicy.minimumTarget, alignment: .trailing)
+                        .contentShape(.rect)
+                }
+                .ringButton(tokens)
+                .accessibilityLabel(Text(verbatim: "Type \(name)"))
+                .help(Text(verbatim: "Type \(name)"))
+            }
+        }
+        .font(.scale(.label))
+        .monospacedDigit()
+        .frame(width: PanelView.valueWidth, height: UIPolicy.minimumTarget)
         .onChange(of: typing) { _, now in model.fieldEditing = now }
+    }
+}
+
+/// Resets a geometry value. Its place is kept while there is nothing to reset.
+private struct ResetButton: View {
+    let model: EditModel
+    let path: String
+    let name: String
+    let changed: Bool
+    let tokens: Tokens
+
+    var body: some View {
+        Button { model.resetGeometry(path) } label: {
+            Image(systemName: "arrow.counterclockwise").font(.scale(.caption))
+        }
+        .kitButton(.icon(), tokens)
+        .opacity(changed ? 1 : 0)
+        .disabled(!changed)
+        .accessibilityLabel(Text(verbatim: "Reset \(name)"))
+        .help(Text(verbatim: "Reset \(name)"))
     }
 }
 
@@ -458,9 +484,6 @@ struct StraightenDial: View {
     let tokens: Tokens
     @State private var dragStart: Double?
     @GestureState private var dragging = false
-    @State private var typing = false
-    @State private var typed = ""
-    @FocusState private var fieldFocused: Bool
     @FocusState private var rulerFocused: Bool
 
     private static let path = "geometry.straighten"
@@ -477,9 +500,9 @@ struct StraightenDial: View {
     var body: some View {
         let angle = model.geometryValue(Self.path)
         let readout = Self.formatAngle(angle)
-        HStack(spacing: 8) {
+        HStack(spacing: Scale.Space.s) {
             Text("-45°")
-                .font(.system(size: 11))
+                .font(.scale(.caption))
                 .monospacedDigit()
                 .foregroundStyle(tokens(.muted))
             GeometryReader { geo in ruler(width: geo.size.width, angle: angle) }
@@ -487,7 +510,7 @@ struct StraightenDial: View {
                 .focusable()
                 .focused($rulerFocused)
                 .focusEffectDisabled()
-                .overlay { FocusRingShape(on: rulerFocused, tokens: tokens, cornerRadius: 4) }
+                .overlay { FocusRingShape(on: rulerFocused, tokens: tokens) }
                 .onTapGesture(count: 2) { model.resetGeometry(Self.path) }
                 .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .delete]) { press in
                     let by = press.modifiers.contains(.shift) ? 10 : 1
@@ -511,58 +534,21 @@ struct StraightenDial: View {
                 }
                 .help("Straighten (-45° to +45°) · drag to adjust · arrows 0.1°, ⇧ 1° · double-click resets")
             Text("+45°")
-                .font(.system(size: 11))
+                .font(.scale(.caption))
                 .monospacedDigit()
                 .foregroundStyle(tokens(.muted))
-            if typing {
-                TextField(text: $typed) { Text("Straighten") }
-                    .labelsHidden()
-                    .textFieldStyle(.plain)
-                    .multilineTextAlignment(.trailing)
-                    .monospacedDigit()
-                    .font(.system(size: 12))
-                    .focused($fieldFocused)
-                    .onAppear { fieldFocused = true }
-                    .onSubmit {
-                        model.typeGeometry(Self.path, typed, lo: Self.lo, hi: Self.hi, step: Self.step)
-                        typing = false
-                    }
-                    .onExitCommand { typing = false }
-                    .onDisappear { model.fieldEditing = false }
-                    .onChange(of: fieldFocused) { _, now in
-                        if !now { typing = false }
-                    }
-                    .frame(width: 48)
-            } else {
-                Button {
-                    typed = String(format: "%.1f", abs(angle) < 0.05 ? 0.0 : angle)
-                    typing = true
-                } label: {
-                    Text(verbatim: readout)
-                        .font(.system(size: 12))
-                        .monospacedDigit()
-                        .frame(width: 48, alignment: .trailing)
-                }
-                .ringButton(tokens)
-                .accessibilityLabel("Type straighten angle")
-                .help("Type straighten angle")
-            }
-            Button { model.resetGeometry(Self.path) } label: {
-                Image(systemName: "arrow.counterclockwise")
-                    .font(.system(size: 11))
-                    .frame(width: 22, height: 22)
-                    .contentShape(.rect)
-            }
-            .ringButton(tokens, cornerRadius: 5)
-            .disabled(abs(angle) < 0.05)
-            .accessibilityLabel("Reset straighten")
-            .help("Reset straighten")
+            ValueField(
+                model: model, path: Self.path, name: "straighten angle", readout: readout,
+                seed: String(format: "%.1f", abs(angle) < 0.05 ? 0.0 : angle), range: Self.lo...Self.hi,
+                step: Self.step, tokens: tokens)
+            ResetButton(
+                model: model, path: Self.path, name: "straighten", changed: abs(angle) >= 0.05, tokens: tokens)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 4)
-        .background(tokens(.surface), in: .rect(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(tokens(.line), lineWidth: 1))
-        .onChange(of: typing) { _, now in model.fieldEditing = now }
+        .padding(.leading, Scale.Space.m)
+        .padding(.trailing, Scale.Space.xs)
+        .padding(.vertical, Scale.Space.xs)
+        .background(tokens(.surface), in: .rect(cornerRadius: Scale.Radius.large))
+        .overlay { RoundedRectangle(cornerRadius: Scale.Radius.large).strokeBorder(tokens(.line)) }
     }
 
     private func ruler(width: CGFloat, angle: Double) -> some View {
@@ -605,6 +591,7 @@ struct StraightenDial: View {
         }
         .frame(width: width, height: 30)
         .contentShape(.rect)
+        .pointerStyle(dragging ? .grabActive : .grabIdle)
         .gesture(
             DragGesture(minimumDistance: 3, coordinateSpace: .local)
                 .onChanged { drag in
@@ -640,14 +627,17 @@ struct CropBottomButtons: View {
     let tokens: Tokens
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Scale.Space.s) {
             Button("Cancel") { model.cancelCrop() }
+                .kitButton(.secondary, tokens)
                 .help("Cancel (Esc)")
             Button("Done") { model.confirmCrop() }
-                .buttonStyle(.borderedProminent)
-                .tint(tokens(.accent))
+                .kitButton(.primary, tokens)
                 .help("Done (Return)")
         }
+        .padding(Scale.Space.xs)
+        .background(tokens(.surface), in: .rect(cornerRadius: Scale.Radius.large))
+        .overlay { RoundedRectangle(cornerRadius: Scale.Radius.large).strokeBorder(tokens(.line)) }
     }
 }
 
