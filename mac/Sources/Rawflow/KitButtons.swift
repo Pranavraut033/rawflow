@@ -123,8 +123,8 @@ struct KitButtonStyle: ButtonStyle {
     }
 }
 
-/// The spinner inside a button: a symbol, so it takes the button's own colour. Still under Reduce Motion.
-private struct BusyMark: View {
+/// The spinner inside a button or a card: a symbol, so it takes the button's own colour. Still under Reduce Motion.
+struct BusyMark: View {
     @Environment(\.uiPolicy) private var policy
 
     var body: some View {
@@ -132,6 +132,49 @@ private struct BusyMark: View {
             .symbolEffect(
                 .variableColor.iterative, options: .repeat(.continuous), isActive: !policy.settings.reduceMotion)
             .accessibilityLabel("Working")
+    }
+}
+
+private struct TileRing: ViewModifier {
+    let tokens: Tokens
+    let cornerRadius: CGFloat
+    let outset: CGFloat
+    @FocusState private var focused: Bool
+
+    func body(content: Content) -> some View {
+        content.focused($focused)
+            .overlay { FocusRingShape(on: focused, tokens: tokens, cornerRadius: cornerRadius, outset: outset) }
+    }
+}
+
+private struct Picked: ViewModifier {
+    let on: Bool
+    let tokens: Tokens
+    let cornerRadius: CGFloat
+    let corner: Alignment
+    let tick: Scale.Text
+    let inset: CGFloat
+    let grows: Bool
+    @Environment(\.uiPolicy) private var policy
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                RoundedRectangle(cornerRadius: cornerRadius)
+                    .strokeBorder(tokens(on ? .accent : .line), lineWidth: on ? 2 : 1)
+            }
+            .overlay(alignment: corner) {
+                if on {
+                    Image(systemName: "checkmark.circle.fill")
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(tokens(.onAccent), tokens(.accent))
+                        .font(.scale(tick))
+                        .padding(inset)
+                        .transition(grows ? policy.grow(from: .center) : .identity)
+                        .accessibilityHidden(true)
+                }
+            }
+            .motion(.standard, value: on && grows)
     }
 }
 
@@ -159,6 +202,23 @@ extension View {
     /// button with `.kitButton(.row(on:))`.
     func hoverRow(_ tokens: Tokens, cornerRadius: CGFloat = Scale.Radius.medium) -> some View {
         modifier(HoverRow(tokens: tokens, cornerRadius: cornerRadius))
+    }
+
+    /// The focus ring of a `.tile` that takes the focus itself, not through its grid. Outside its edge by default, so a
+    /// picked outline stays visible.
+    func tileRing(_ tokens: Tokens, cornerRadius: CGFloat = Scale.Radius.medium, outset: CGFloat = 2) -> some View {
+        modifier(TileRing(tokens: tokens, cornerRadius: cornerRadius, outset: outset))
+    }
+
+    /// The outline of a card, and the accent outline and tick once it is the picked one. The tick eases in only while
+    /// `grows`: after a click, never for a key.
+    func picked(
+        _ on: Bool, _ tokens: Tokens, cornerRadius: CGFloat = Scale.Radius.medium, corner: Alignment = .topLeading,
+        tick: Scale.Text = .body, inset: CGFloat = Scale.Space.xs, grows: Bool = false
+    ) -> some View {
+        modifier(
+            Picked(
+                on: on, tokens: tokens, cornerRadius: cornerRadius, corner: corner, tick: tick, inset: inset, grows: grows))
     }
 }
 

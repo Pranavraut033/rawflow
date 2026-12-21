@@ -48,15 +48,14 @@ struct RootView: View {
 
     var body: some View {
         // The next state fades in over the background; the last one goes at once.
-        let fadeIn = AnyTransition.asymmetric(insertion: policy.fade, removal: .identity)
         ZStack {
             switch app.phase {
             case .ready:
                 ShellView(app: app, tokens: tokens, policy: policy)
                     // Never a fade over the photo canvas.
-                    .transition(app.view == .edit ? .identity : fadeIn)
+                    .transition(app.view == .edit ? .identity : policy.fadeIn)
             case .loading(let text):
-                loading(text).transition(fadeIn)
+                loading(text).transition(policy.fadeIn)
             case .migrated(let report):
                 StartCard(
                     tokens: tokens, icon: nil, title: "Your edits are here",
@@ -67,16 +66,16 @@ struct RootView: View {
                     Button("Continue") { app.phase = .ready }.kitButton(.primary, tokens)
                         .keyboardShortcut(.defaultAction)
                 }
-                .transition(fadeIn)
-            case .failed(let message, let detail, let retry):
+                .transition(policy.fadeIn)
+            case .failed(let message, let retry):
                 StartCard(
                     tokens: tokens, icon: "exclamationmark.triangle", title: "rawflow could not start",
-                    message: message, details: detail.map { [$0] } ?? []
+                    message: message, details: []
                 ) {
                     Button("Quit") { app.quit() }.kitButton(.secondary, tokens)
                     if retry { restart("Retry") }
                 }
-                .transition(fadeIn)
+                .transition(policy.fadeIn)
             case .engine(let card):
                 StartCard(
                     tokens: tokens, icon: "xmark.octagon", title: "Editing has stopped", message: card.text,
@@ -85,7 +84,7 @@ struct RootView: View {
                     if card.actions.contains(.quit) { Button("Quit") { app.quit() }.kitButton(.secondary, tokens) }
                     if card.actions.contains(.restart) { restart("Restart") }
                 }
-                .transition(fadeIn)
+                .transition(policy.fadeIn)
             }
         }
         .motion(.standard, value: stage)
@@ -208,7 +207,7 @@ struct ShellView: View {
 
     /// A click fades the new view in and drops the old one; a key cuts. Edit always cuts: its canvas never fades.
     private var viewChange: AnyTransition {
-        app.viewByPointer && app.view != .edit ? .asymmetric(insertion: policy.fade, removal: .identity) : .identity
+        app.viewByPointer && app.view != .edit ? policy.fadeIn : .identity
     }
 
     var body: some View {

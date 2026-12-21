@@ -15,33 +15,6 @@ import enum RawflowProtocol.Group
 import struct RawflowProtocol.ImportedReply
 import struct RawflowProtocol.PresetEntry
 
-extension View {
-    /// The one size and look of the Export, Presets and Paste sheets.
-    func sheetPage(_ tokens: Tokens) -> some View {
-        padding(Scale.Space.xl)
-            .frame(width: 440, alignment: .leading)
-            .font(.scale(.body))
-            .foregroundStyle(tokens(.text))
-            .tint(tokens(.accent))
-            .background(tokens(.surface))
-    }
-}
-
-/// A place for one error line that keeps its height while empty, so the buttons under it stay still.
-private struct ErrorSlot: View {
-    let text: String?
-    let tokens: Tokens
-    @Environment(\.uiPolicy) private var policy
-
-    var body: some View {
-        ZStack(alignment: .leading) {
-            NoticeLine(.error, " ", tokens).hidden()
-            if let text { NoticeLine(.error, text, tokens).transition(policy.fade) }
-        }
-        .motion(text == nil ? .exit : .standard, value: text)
-    }
-}
-
 /// An unknown extension has no type: the panel then takes any file.
 private func fileType(_ ext: String) -> UTType? { UTType(filenameExtension: ext) }
 
@@ -442,7 +415,7 @@ struct ShareSheet: View {
             HStack(spacing: Scale.Space.s) {
                 Button("Copy code", action: copy).kitButton(.primary, tokens).disabled(code == nil)
                 if copied {
-                    Label("Copied", systemImage: "checkmark").foregroundStyle(tokens(.success)).transition(policy.fade)
+                    DoneLabel("Copied", tokens)
                 }
             }
             .motion(copied ? .standard : .exit, value: copied)

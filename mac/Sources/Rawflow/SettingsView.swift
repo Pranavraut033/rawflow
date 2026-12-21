@@ -147,8 +147,7 @@ struct SettingsView: View {
             HStack(spacing: Scale.Space.s) {
                 SectionLabel(title, tokens)
                 if saved {
-                    Label("Saved", systemImage: "checkmark").font(.scale(.caption)).foregroundStyle(tokens(.success))
-                        .transition(policy.fade)
+                    DoneLabel("Saved", tokens).font(.scale(.caption))
                 }
             }
             .motion(saved ? .standard : .exit, value: saved)

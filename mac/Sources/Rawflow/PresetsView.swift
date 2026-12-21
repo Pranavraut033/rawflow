@@ -13,7 +13,6 @@ struct PresetsView: View {
     @Bindable var app: AppModel
     @Bindable var model: PresetsModel
     let tokens: Tokens
-    @FocusState private var searching: Bool
     @Environment(\.uiPolicy) private var policy
 
     private let columns = [GridItem(.adaptive(minimum: 140), spacing: Scale.Space.s)]
@@ -61,11 +60,6 @@ struct PresetsView: View {
         "by \(info.credit.authors.first?.name ?? "unknown") · \(info.credit.license ?? "no licence")"
     }
 
-    /// A click animates the change; a key does not.
-    private func animated(_ change: () -> Void) {
-        if startedByPointer { policy.withMotion(.standard, change) } else { change() }
-    }
-
     // MARK: Header and controls
 
     private var header: some View {
@@ -94,24 +88,11 @@ struct PresetsView: View {
 
     private var controls: some View {
         VStack(alignment: .leading, spacing: Scale.Space.m) {
-            HStack(spacing: Scale.Space.xs) {
-                Image(systemName: "magnifyingglass").foregroundStyle(tokens(.muted)).accessibilityHidden(true)
-                TextField("Find a preset", text: $model.query).textFieldStyle(.plain)
-                    .focused($searching)
-                    .onChange(of: searching) { _, on in model.searchFocus = on }
-                    .onChange(of: model.searchFocus) { _, on in if on { searching = true } }
-                    .onDisappear { model.searchFocus = false }
-                Button("Clear search", systemImage: "xmark.circle.fill") { model.query = "" }
-                    .kitButton(.icon(), tokens)
-                    .help("Clear search")
-                    .opacity(model.query.isEmpty ? 0 : 1)
-                    .disabled(model.query.isEmpty)
-                    .accessibilityHidden(model.query.isEmpty)
-            }
-            .padding(.leading, Scale.Space.s)
+            KitField(
+                placeholder: "Find a preset", text: $model.query, symbol: "magnifyingglass", focus: $model.searchFocus,
+                tokens: tokens
+            )
             .frame(maxWidth: 260)
-            .overlay { RoundedRectangle(cornerRadius: Scale.Radius.small).strokeBorder(tokens(.line)) }
-            .overlay { FocusRingShape(on: searching, tokens: tokens) }
             LazyVGrid(columns: chipColumns, alignment: .leading, spacing: Scale.Space.xs) {
                 chip("All", .all)
                 chip("Yours (\(model.mine.count))", .mine)
@@ -128,7 +109,7 @@ struct PresetsView: View {
 
     private func chip(_ label: String, _ shelf: PresetsModel.Shelf) -> some View {
         let on = !model.searching && model.shelf == shelf
-        return Button { animated { model.show(shelf) } } label: {
+        return Button { policy.easeIfClicked(.standard) { model.show(shelf) } } label: {
             Text(verbatim: label).frame(maxWidth: .infinity)
         }
         .kitButton(.chip(on: on), tokens)
@@ -218,7 +199,7 @@ struct PresetsView: View {
     }
 
     @ViewBuilder private var empty: some View {
-        let all = KitAction("Show all presets") { animated { model.show(.all) } }
+        let all = KitAction("Show all presets") { policy.easeIfClicked(.standard) { model.show(.all) } }
         if model.searching {
             StateCard(
                 tokens: tokens, icon: "magnifyingglass", title: "No preset found",
@@ -280,14 +261,14 @@ struct PresetsView: View {
                 }
                 .padding(Scale.Space.xs)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .modifier(Picked(on: on, cornerRadius: Scale.Radius.medium, tokens: tokens))
+                .picked(on, tokens)
                 .contentShape(.rect)
             }
             .kitButton(.tile, tokens)
-            .modifier(TileRing(cornerRadius: Scale.Radius.medium, tokens: tokens))
+            .tileRing(tokens)
             .help(Text(verbatim: p.name))
             .accessibilityAddTraits(on ? .isSelected : [])
-            Button { animated { model.toggleFavourite(p) } } label: { star(fav) }
+            Button { policy.easeIfClicked(.standard) { model.toggleFavourite(p) } } label: { star(fav) }
                 .kitButton(.icon(), tokens)
                 .background(tokens(.surface), in: .rect(cornerRadius: Scale.Radius.medium))
                 .padding(Scale.Space.s)
@@ -340,14 +321,14 @@ struct PresetsView: View {
         HStack(spacing: Scale.Space.xs) {
             Button("Share…") { model.sheet = .share(p) }.kitButton(.secondary, tokens).disabled(p.state != .ok)
                 .help("Share as a code, a QR image or a file")
-            Button(model.isHidden(p) ? "Unhide" : "Hide") { animated { model.toggleHidden(p) } }
+            Button(model.isHidden(p) ? "Unhide" : "Hide") { policy.easeIfClicked(.standard) { model.toggleHidden(p) } }
                 .kitButton(.secondary, tokens)
                 .help(model.isHidden(p) ? "Show this preset on its shelves again" : "Move this preset to the Hidden shelf")
             if !p.builtin {
                 Button("Delete…") { model.deleting = true }.kitButton(.secondary, tokens).help("Delete this preset")
             }
             Spacer(minLength: 0)
-            Button { animated { model.toggleFavourite(p) } } label: { star(fav) }
+            Button { policy.easeIfClicked(.standard) { model.toggleFavourite(p) } } label: { star(fav) }
                 .kitButton(.icon(), tokens)
                 .help(fav ? "Remove from favourites" : "Add to favourites")
                 .accessibilityLabel("Favourite")
@@ -390,43 +371,6 @@ struct PresetsView: View {
     }
 }
 
-/// The accent outline and tick of the picked card or photo.
-private struct Picked: ViewModifier {
-    let on: Bool
-    let cornerRadius: CGFloat
-    let tokens: Tokens
-
-    func body(content: Content) -> some View {
-        content
-            .overlay {
-                RoundedRectangle(cornerRadius: cornerRadius)
-                    .strokeBorder(tokens(on ? .accent : .line), lineWidth: on ? 2 : 1)
-            }
-            .overlay(alignment: .topLeading) {
-                if on {
-                    Image(systemName: "checkmark.circle.fill")
-                        .symbolRenderingMode(.palette)
-                        .foregroundStyle(tokens(.onAccent), tokens(.accent))
-                        .padding(Scale.Space.xs)
-                        .accessibilityHidden(true)
-                }
-            }
-    }
-}
-
-/// The focus ring of a card or photo, which `.tile` leaves to its grid: here each one takes the focus itself. Drawn
-/// outside, so the picked outline stays visible.
-private struct TileRing: ViewModifier {
-    let cornerRadius: CGFloat
-    let tokens: Tokens
-    @FocusState private var focused: Bool
-
-    func body(content: Content) -> some View {
-        content.focused($focused)
-            .overlay { FocusRingShape(on: focused, tokens: tokens, cornerRadius: cornerRadius, outset: 2) }
-    }
-}
-
 /// One photo of the strip. It reads its own thumbnail, again when the app drops it after an edit.
 private struct StripTile: View {
     let app: AppModel
@@ -441,10 +385,10 @@ private struct StripTile: View {
         Button(action: choose) {
             FadeImage(image: image, failed: failed, aspect: 4 / 3, contentMode: .fill, tokens: tokens)
                 .frame(width: 56, height: 42)
-                .modifier(Picked(on: on, cornerRadius: Scale.Radius.small, tokens: tokens))
+                .picked(on, tokens, cornerRadius: Scale.Radius.small)
         }
         .kitButton(.tile, tokens)
-        .modifier(TileRing(cornerRadius: Scale.Radius.small, tokens: tokens))
+        .tileRing(tokens, cornerRadius: Scale.Radius.small)
         .help(Text(verbatim: item.name))
         .accessibilityLabel(Text(verbatim: item.name))
         .accessibilityAddTraits(on ? .isSelected : [])

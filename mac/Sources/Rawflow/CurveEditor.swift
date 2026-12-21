@@ -63,7 +63,7 @@ struct CurveRow: View {
                 Spacer()
                 Button("Reset") { model.curveOp(.reset) }
                     .kitButton(.chip(on: false), tokens)
-                    .disabled(model.disabled != nil || !Self.canResetCurve(model.curveDoc, channel: ch.channel))
+                    .disabled(model.controlsOff || !Self.canResetCurve(model.curveDoc, channel: ch.channel))
                     .accessibilityLabel(Text(verbatim: "Reset \(ch.name) curve"))
                     .help(Text(verbatim: "Reset \(ch.name) curve"))
             }
@@ -78,7 +78,7 @@ struct CurveRow: View {
                 Spacer()
                 Button("Add point") { model.curveOp(.add) }
                     .kitButton(.chip(on: false), tokens)
-                    .disabled(model.disabled != nil || !model.curveCanAdd)
+                    .disabled(model.controlsOff || !model.curveCanAdd)
                     .help(Text(verbatim: "Add point to \(ch.name) curve"))
             }
         }

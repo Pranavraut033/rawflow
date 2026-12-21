@@ -10,7 +10,6 @@ import SwiftUI
 struct LookPresetsView: View {
     @Bindable var model: EditModel
     let tokens: Tokens
-    @FocusState private var searching: Bool
     /// The last change of what is shown was a click on a shelf: only then the cards fade. Typing never animates.
     @State private var shelfClicked = false
     @Environment(\.uiPolicy) private var policy
@@ -23,43 +22,26 @@ struct LookPresetsView: View {
         VStack(alignment: .leading, spacing: Scale.Space.s) {
             search
             VStack(alignment: .leading, spacing: Scale.Space.s) {
+                if model.shelvesFailed { failure }
                 shelfChips
                 if model.shelves?.shown.isEmpty == true { empty }
                 grid
             }
-            .loading(model.shelves == nil, label: "Reading the presets…") { skeleton }
+            .loading(model.shelves == nil && !model.shelvesFailed, label: "Reading the presets…") { skeleton }
         }
         .onChange(of: model.shelf) { model.requeryPresets() }
     }
 
     private var search: some View {
-        HStack(spacing: Scale.Space.xs) {
-            Image(systemName: "magnifyingglass").foregroundStyle(tokens(.muted)).accessibilityHidden(true)
-            TextField("Find a preset", text: $model.query)
-                .textFieldStyle(.plain)
-                .help("Find a preset (⌘F)")
-                .focused($searching)
-                .onChange(of: searching) { _, on in model.searchFocus = on }
-                .onChange(of: model.searchFocus) { _, on in if on { searching = true } }
-                .onDisappear { model.searchFocus = false }
-                .onChange(of: model.query) {
-                    shelfClicked = false
-                    model.requeryPresets()
-                }
-            if !model.query.isEmpty {
-                Button("Clear search", systemImage: "xmark.circle.fill") {
-                    model.query = ""
-                    searching = true
-                }
-                .kitButton(.icon(), tokens)
-                .help("Clear search")
-            }
+        KitField(
+            placeholder: "Find a preset", text: $model.query, symbol: "magnifyingglass", focus: $model.searchFocus,
+            tokens: tokens
+        )
+        .help("Find a preset (⌘F)")
+        .onChange(of: model.query) {
+            shelfClicked = false
+            model.requeryPresets()
         }
-        .padding(.leading, Scale.Space.s)
-        .padding(.trailing, Scale.Space.xs)
-        .frame(height: 28)
-        .background { RoundedRectangle(cornerRadius: Scale.Radius.small).strokeBorder(tokens(.line)) }
-        .overlay { FocusRingShape(on: searching, tokens: tokens) }
     }
 
     private var shelfChips: some View {
@@ -93,6 +75,20 @@ struct LookPresetsView: View {
         .clickLapses($shelfClicked, photo: model.current?.key)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Presets")
+    }
+
+    /// The list could not be read: a card when there is none, a line over the one still shown.
+    @ViewBuilder private var failure: some View {
+        if model.shelves == nil {
+            StateCard(
+                tokens: tokens, icon: "exclamationmark.triangle", iconToken: .danger, title: "No presets",
+                message: "The presets could not be read.", action: KitAction("Retry") { model.requeryPresets() })
+        } else {
+            HStack(spacing: Scale.Space.s) {
+                NoticeLine(.error, "The presets could not be read.", tokens)
+                Button("Retry") { model.requeryPresets() }.kitButton(.link, tokens)
+            }
+        }
     }
 
     @ViewBuilder private var empty: some View {
@@ -139,7 +135,6 @@ private struct PresetCard: View {
     /// A picture was here before: its replacement (the next photo, an edit) cuts in, only a first picture fades.
     @State private var quiet = false
     @State private var clicked = false
-    @FocusState private var focused: Bool
 
     static let aspect: CGFloat = 4 / 3
 
@@ -154,13 +149,17 @@ private struct PresetCard: View {
     var body: some View {
         let ok = entry.state == .ok
         let on = model.shelves?.active == entry.id
+        let failed = model.lookThumbFailed(entry.id)
         Button {
             clicked = startedByPointer && !on
             model.applyPreset(entry)
         } label: {
             VStack(alignment: .leading, spacing: Scale.Space.xs) {
                 if ok, model.current?.path != nil {
-                    FadeImage(image: picture, aspect: Self.aspect, contentMode: .fill, tokens: tokens)
+                    // After a failure `picture` may be the last photo's.
+                    FadeImage(
+                        image: failed ? nil : picture, failed: failed, aspect: Self.aspect, contentMode: .fill,
+                        tokens: tokens)
                         .transaction {
                             guard quiet else { return }
                             $0.animation = nil
@@ -181,9 +180,7 @@ private struct PresetCard: View {
             .modifier(InUse(on: on, clicked: $clicked, tokens: tokens))
         }
         .kitButton(.tile, tokens)
-        .focused($focused)
-        // The tile style draws no ring. Outside the card: the look in use has an accent stroke on its edge.
-        .overlay { FocusRingShape(on: focused, tokens: tokens, cornerRadius: Scale.Radius.medium, outset: 3) }
+        .tileRing(tokens, outset: 3)
         .disabled(!ok)
         .help(ok ? entry.name : "This preset cannot be used.")
         .onHover { model.hover(ok && $0 ? entry.id : nil) }
@@ -205,26 +202,10 @@ private struct InUse: ViewModifier {
     let on: Bool
     @Binding var clicked: Bool
     let tokens: Tokens
-    @Environment(\.uiPolicy) private var policy
 
     func body(content: Content) -> some View {
         content
-            .overlay {
-                RoundedRectangle(cornerRadius: Scale.Radius.medium)
-                    .strokeBorder(tokens(on ? .accent : .line), lineWidth: on ? 2 : 1)
-            }
-            .overlay(alignment: .topTrailing) {
-                if on {
-                    Image(systemName: "checkmark.circle.fill")
-                        .symbolRenderingMode(.palette)
-                        .foregroundStyle(tokens(.onAccent), tokens(.accent))
-                        .font(.scale(.heading))
-                        .padding(Scale.Space.s)
-                        .transition(clicked ? policy.grow(from: .center) : .identity)
-                        .accessibilityHidden(true)
-                }
-            }
-            .motion(.standard, value: on && clicked)
+            .picked(on, tokens, corner: .topTrailing, tick: .heading, inset: Scale.Space.s, grows: clicked)
             .onChange(of: on) { clicked = false }
     }
 }
@@ -249,8 +230,7 @@ struct LookPanel: View {
     /// Save as preset… is getting the photo's look ready.
     @State private var preparing = false
     @State private var autoClicked = false
-    /// The controls look off. It follows `model.disabled` after 200 ms, so a photo that opens fast does not flicker.
-    @State private var dimmed = false
+    @State private var autoStage = LoadPhase.Stage.hidden
 
     private enum Sheet: Identifiable {
         case save(docJson: String, activeId: String?)
@@ -274,21 +254,18 @@ struct LookPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Scale.Space.m) {
-            auto
-            LookPresetsView(model: model, tokens: tokens)
+            auto.disabled(model.controlsOff)
+            // Retry must work without a photo too.
+            LookPresetsView(model: model, tokens: tokens).disabled(model.controlsOff && !model.shelvesFailed)
             if let panel = model.panel {
-                // Off at once: its keys would change the document of a photo that is still opening.
-                StrengthRow(model: model, control: panel.strength, tokens: tokens).disabled(model.disabled != nil)
+                StrengthRow(model: model, control: panel.strength, tokens: tokens).disabled(model.controlsOff)
             }
-            actions
+            actions.disabled(model.controlsOff)
         }
-        .allowsHitTesting(model.disabled == nil)
-        .disabled(dimmed)
+        // As the Fine-tune tab: a photo that opens fast does not grey the panel. Until it is open nothing takes a click
+        // here, and the model and `SliderRow` refuse the keys.
+        .allowsHitTesting(!model.opening)
         .padding(PanelView.rowPadding)
-        .task(id: model.disabled != nil) {
-            if model.disabled != nil { try? await Task.sleep(for: .seconds(LoadPhase.showAfter)) }
-            if !Task.isCancelled { dimmed = model.disabled != nil }
-        }
         .sheet(item: $sheet, onDismiss: { model.requeryPresets() }) { sheet in
             switch sheet {
             case .save(let docJson, let activeId):
@@ -299,17 +276,23 @@ struct LookPanel: View {
         }
     }
 
+    private var autoText: String {
+        if autoStage != .hidden { return "Picking a look…" }
+        return model.autoReason ?? "Pick a look for this photo and say why."
+    }
+
     private var auto: some View {
         Button {
             autoClicked = startedByPointer && model.autoReason == nil
             model.auto()
         } label: {
             HStack(alignment: .top, spacing: Scale.Space.s) {
-                Image(systemName: "sparkles")
+                Image(systemName: "sparkles").opacity(autoStage == .hidden ? 1 : 0)
+                    .overlay { if autoStage != .hidden { BusyMark() } }
                 VStack(alignment: .leading, spacing: Scale.Space.xs) {
                     Text("Auto").bold()
                     // The core's own sentence: the preset, why, then the lens and ISO.
-                    Text(verbatim: model.autoReason ?? "Pick a look for this photo and say why.")
+                    Text(verbatim: autoText)
                         .font(.scale(.caption)).foregroundStyle(tokens(.muted))
                         .lineLimit(2, reservesSpace: true)
                 }
@@ -320,6 +303,7 @@ struct LookPanel: View {
             .contentShape(.rect)
         }
         .ringButton(tokens, cornerRadius: Scale.Radius.medium)
+        .loadStage(model.autoBusy, $autoStage)
         .clickLapses($autoClicked, photo: model.current?.key)
         .help(Text(verbatim: model.autoReason.map { "Auto (A): \($0)" } ?? "Auto (A)"))
     }

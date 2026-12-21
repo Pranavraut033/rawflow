@@ -7,6 +7,7 @@ mac="$(cd "$(dirname "$0")/.." && pwd)"
 repo="$(cd "$mac/.." && pwd)"
 # cargo reads .cargo/config.toml from the working directory, so run from the repo and ask it where output goes.
 cd "$repo"
+version="${RAWFLOW_VERSION:-$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)}"
 target="$(cargo metadata --format-version 1 --no-deps | plutil -extract target_directory raw -o - -)"
 
 cargo build --release -p rawflow-cli --manifest-path "$repo/Cargo.toml"
@@ -30,7 +31,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleIdentifier</key><string>org.rawflow.Rawflow</string>
   <key>CFBundleName</key><string>rawflow</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>${RAWFLOW_VERSION:-0.0.0}</string>
+  <key>CFBundleShortVersionString</key><string>$version</string>
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict>

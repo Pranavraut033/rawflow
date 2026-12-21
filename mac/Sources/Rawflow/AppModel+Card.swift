@@ -182,7 +182,7 @@ final class CardModel {
     @ObservationIgnored private var runLoading = false
     /// True until the first look for a saved run has ended, well or not.
     private(set) var restoring = true
-    /// Saves and clears go through one chain, so the last call is the last write. A failed write leaves things as they are.
+    /// Saves and clears go through one chain, so the last call is the last write. A failed write says so.
     @ObservationIgnored private var runWrite: Task<Void, Never>?
 
     private func writeRun(_ value: JSON) {
@@ -190,8 +190,18 @@ final class CardModel {
         let before = runWrite
         runWrite = Task {
             await before?.value
-            _ = try? await client.localSet(LocalSetReq(key: "card_run", value: value))
+            do {
+                try await client.localSet(LocalSetReq(key: "card_run", value: value))
+            } catch {
+                notKept("The card's progress could not be saved, so it may be wrong after a restart.", error)
+            }
         }
+    }
+
+    /// Something Card remembers could not be saved or read.
+    private func notKept(_ text: String, _ error: Error) {
+        if case ServeError.ipc(let err) = error, err.silent { return }
+        app.say(.error, text)
     }
 
     private func saveRun() {
@@ -215,9 +225,17 @@ final class CardModel {
             runLoading = false
             restoring = false
         }
-        guard let saved = try? await client.localGet(LocalGetReq(key: "card_run")), !Task.isCancelled else { return }
-        guard case .object(let o) = saved else { runLoaded = true; return }
-        guard let library = try? await client.libraryTrips(), !Task.isCancelled else { return }
+        let (saved, library): (JSON, [Trip])
+        do {
+            saved = try await client.localGet(LocalGetReq(key: "card_run"))
+            guard !Task.isCancelled else { return }
+            guard case .object = saved else { runLoaded = true; return }
+            library = try await client.libraryTrips()
+        } catch {
+            if !Task.isCancelled { notKept("The last card could not be read. Open Card again to retry.", error) }
+            return
+        }
+        guard !Task.isCancelled, case .object(let o) = saved else { return }
         runLoaded = true
         guard src == nil, case .string(let from)? = o["src"], case .array(let trips)? = o["trips"],
             case .array(let steps)? = o["finished"]
@@ -543,21 +561,32 @@ final class CardModel {
         Task { await saveBackupDest() }
     }
 
-    /// The last destination, kept per device; a failed save or read leaves things as they are.
+    /// The last destination, kept per device; a failed save or read leaves things as they are and says so.
     private func saveBackupDest() async {
         guard let client = app.client, let req = backupReq else { return }
         let (kind, value) = switch req.dest {
         case .local(let v): ("local", v)
         case .remote(let v): ("remote", v)
         }
-        _ = try? await client.localSet(LocalSetReq(key: "backup_dest", value: .object(["kind": .string(kind), "value": .string(value)])))
+        do {
+            try await client.localSet(
+                LocalSetReq(key: "backup_dest", value: .object(["kind": .string(kind), "value": .string(value)])))
+        } catch {
+            notKept("The backup destination could not be saved. Choose it again next time.", error)
+        }
     }
 
     private func loadBackupDest() async {
         guard !destLoaded, let client = app.client else { return }
-        let saved = try? await client.localGet(LocalGetReq(key: "backup_dest"))
-        destLoaded = true
-        guard case .object(let o)? = saved, case .string(let kind)? = o["kind"], case .string(let v)? = o["value"] else { return }
+        defer { destLoaded = true }
+        let saved: JSON
+        do {
+            saved = try await client.localGet(LocalGetReq(key: "backup_dest"))
+        } catch {
+            if !Task.isCancelled { notKept("The last backup destination could not be read. Choose it again.", error) }
+            return
+        }
+        guard case .object(let o) = saved, case .string(let kind)? = o["kind"], case .string(let v)? = o["value"] else { return }
         if kind == "local" { dest = .local; folder = v } else if kind == "remote" { dest = .remote; remote = v }
     }
 

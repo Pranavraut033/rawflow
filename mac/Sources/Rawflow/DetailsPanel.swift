@@ -11,7 +11,6 @@ struct DetailsPanel: View {
     @Bindable var model: EditModel
     let tokens: Tokens
     @State private var filter = ""
-    @FocusState private var filtering: Bool
 
     /// Width of the label column, the same on every row so the values line up.
     private static let labelWidth: CGFloat = 110
@@ -67,7 +66,9 @@ struct DetailsPanel: View {
             }
             VStack(alignment: .leading, spacing: Scale.Space.s) {
                 SectionLabel("All (A–Z)", tokens)
-                filterField
+                KitField(
+                    placeholder: "Filter", text: $filter, symbol: "line.3.horizontal.decrease", clear: "Clear filter",
+                    tokens: tokens)
                 if shown.isEmpty {
                     HStack {
                         Text(verbatim: "No detail matches “\(filter)”.").foregroundStyle(tokens(.muted))
@@ -81,25 +82,6 @@ struct DetailsPanel: View {
         .padding(.horizontal, PanelView.rowPadding)
         .padding(.vertical, Scale.Space.s)
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var filterField: some View {
-        HStack(spacing: Scale.Space.xs) {
-            Image(systemName: "line.3.horizontal.decrease").foregroundStyle(tokens(.muted)).accessibilityHidden(true)
-            TextField("Filter", text: $filter).textFieldStyle(.plain).focused($filtering)
-            // The slot stays, so the field keeps its height.
-            Button("Clear filter", systemImage: "xmark.circle.fill") { filter = "" }
-                .kitButton(.icon(), tokens).help("Clear filter")
-                .opacity(filter.isEmpty ? 0 : 1)
-                .disabled(filter.isEmpty)
-                .accessibilityHidden(filter.isEmpty)
-        }
-        .padding(.leading, Scale.Space.s)
-        .overlay {
-            RoundedRectangle(cornerRadius: Scale.Radius.small)
-                .strokeBorder(tokens(filtering ? .accent : .line), lineWidth: filtering ? 2 : 1)
-                .allowsHitTesting(false)
-        }
     }
 
     private func rows(_ rows: [Detail2]) -> some View {

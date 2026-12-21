@@ -294,7 +294,7 @@ struct CropTopStrip: View {
             help: EditView.tip(label, key, model.app.router)
         ) { model.rotate(quarterTurns) }
         .accessibilityLabel(label)
-        .disabled(model.disabled != nil)
+        .disabled(model.controlsOff)
     }
 }
 

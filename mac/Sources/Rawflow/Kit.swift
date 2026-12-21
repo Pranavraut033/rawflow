@@ -112,6 +112,96 @@ struct NoticeLine: View {
     }
 }
 
+/// A place for one error that keeps its height (`lines`) while empty, so the buttons under it stay still.
+struct ErrorSlot: View {
+    let text: String?
+    var lines = 1
+    let tokens: Tokens
+    @Environment(\.uiPolicy) private var policy
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            NoticeLine(.error, " ", tokens).lineLimit(lines, reservesSpace: true).hidden()
+            if let text { NoticeLine(.error, text, tokens).transition(policy.fade) }
+        }
+        .motion(text == nil ? .exit : .standard, value: text)
+    }
+}
+
+/// "Saved" or "Copied" beside the control that did it; it fades in and out, so the caller animates its flag.
+struct DoneLabel: View {
+    let text: String
+    let tokens: Tokens
+    @Environment(\.uiPolicy) private var policy
+
+    init(_ text: String, _ tokens: Tokens) {
+        self.text = text
+        self.tokens = tokens
+    }
+
+    var body: some View {
+        Label { Text(verbatim: text) } icon: { Image(systemName: "checkmark") }
+            .foregroundStyle(tokens(.success)).transition(policy.fade)
+    }
+}
+
+/// A text field in the theme's colours, with the focus ring. With a `symbol` it is a search or filter field and gets a
+/// clear button named `clear`. `focus` lets the owner give it the keyboard and know when it has it.
+struct KitField: View {
+    let placeholder: String
+    @Binding var text: String
+    var symbol: String?
+    var clear = "Clear search"
+    var focus: Binding<Bool>?
+    /// What VoiceOver says, when the placeholder is not enough.
+    var spoken: String?
+    let tokens: Tokens
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: Scale.Space.xs) {
+            if let symbol { Image(systemName: symbol).foregroundStyle(tokens(.muted)).accessibilityHidden(true) }
+            TextField(text: $text) { Text(verbatim: placeholder) }
+                .textFieldStyle(.plain)
+                .focused($focused)
+                .accessibilityLabel(Text(verbatim: spoken ?? placeholder))
+            if symbol != nil {
+                // The slot stays, so the field keeps its height.
+                Button(clear, systemImage: "xmark.circle.fill") {
+                    text = ""
+                    focused = true
+                }
+                .kitButton(.icon(), tokens)
+                .help(Text(verbatim: clear))
+                .opacity(text.isEmpty ? 0 : 1)
+                .disabled(text.isEmpty)
+                .accessibilityHidden(text.isEmpty)
+            }
+        }
+        .padding(.leading, Scale.Space.s)
+        .padding(.trailing, symbol == nil ? Scale.Space.s : 0)
+        .frame(minHeight: UIPolicy.minimumTarget)
+        .background(tokens(.surface), in: .rect(cornerRadius: Scale.Radius.small))
+        .overlay { RoundedRectangle(cornerRadius: Scale.Radius.small).strokeBorder(tokens(.line)).allowsHitTesting(false) }
+        .overlay { FocusRingShape(on: focused, tokens: tokens) }
+        .onChange(of: focused) { _, on in focus?.wrappedValue = on }
+        .onChange(of: focus?.wrappedValue) { _, on in if on == true { focused = true } }
+        .onDisappear { focus?.wrappedValue = false }
+    }
+}
+
+extension View {
+    /// The one look of a sheet, and its size unless its content needs another.
+    func sheetPage(_ tokens: Tokens, width: CGFloat = 440, height: CGFloat? = nil) -> some View {
+        padding(Scale.Space.xl)
+            .frame(width: width, height: height, alignment: .leading)
+            .font(.scale(.body))
+            .foregroundStyle(tokens(.text))
+            .tint(tokens(.accent))
+            .background(tokens(.surface))
+    }
+}
+
 /// A button's words and what it does, for the pieces that hold one.
 struct KitAction {
     let label: String
@@ -201,7 +291,7 @@ struct ToastItem: Identifiable {
     var action: KitAction?
 }
 
-/// The toasts, newest at the bottom. The caller holds the list and the timers (`ToastTimer`); `hover` lets it pause them.
+/// The toasts, newest at the bottom. The caller holds the list and the countdown (`ToastTimer.duration`); `hover` lets it pause them.
 struct ToastStack: View {
     let items: [ToastItem]
     let tokens: Tokens

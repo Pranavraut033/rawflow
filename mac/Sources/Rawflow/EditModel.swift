@@ -195,6 +195,9 @@ final class EditModel {
     /// The Auto button whose request is running.
     private(set) var autoEditing: AutoEdit?
     enum AutoEdit { case light, noise }
+    /// The photo Auto is picking a look for; the next photo's Auto may start meanwhile.
+    private var autoHash: String?
+    var autoBusy: Bool { autoHash != nil && autoHash == hash }
 
     /// The stored document, its status and Auto's reason from a photo state.
     private func take(_ state: PhotoState) {
@@ -360,8 +363,6 @@ final class EditModel {
 
     private func loadItems() async { await app.loadItems() }
 
-    func thumbnail(_ item: Item) async { await app.thumbnail(item) }
-
     /// Reads the open view again: on window focus, after a busy command later succeeds, and when another front
     /// end changed this photo (S14 §2.12 item 3). An edit not yet committed keeps its document.
     func reread() async {
@@ -464,7 +465,7 @@ final class EditModel {
             focusMapSoon()
         } catch {
             if current?.key == item.key {
-                openFailure = Self.message(error)
+                openFailure = AppModel.errorText(error)
                 (notesFailed, facesFailed) = (true, true)  // neither is read without a session
             }
             failed(error)
@@ -483,6 +484,7 @@ final class EditModel {
         closeLanes.activate(session)
         thumbPlan = LookThumbs()
         lookThumbs = [:]
+        lookThumbsFailed = []
         hoverFrame = nil
         hovering = nil
     }
@@ -1695,12 +1697,15 @@ final class EditModel {
     /// Reset is also the way out of an edit that cannot be read; one from a newer version is never written over.
     var canReset: Bool { hash != nil && stored != .newer }
     /// Back to the original photo; one history step, so Undo brings the edit back.
-    func resetAll() { history(step: { try await $0.libraryReset(HashReq(hash: $1)) }, said: "Reset") }
+    func resetAll() { history(step: { try await $0.libraryReset(HashReq(hash: $1)) }, said: "Reset to the original.", toast: true) }
     func restore(_ seq: Int) {
         history(step: { try await $0.libraryRestore(RestoreReq(hash: $1, seq: seq)) }, said: "Restored")
     }
 
-    private func history(step: @escaping (ServeClient, String) async throws -> Bool, said: String) {
+    /// `toast` shows what was done as well; the toast reads itself out.
+    private func history(
+        step: @escaping (ServeClient, String) async throws -> Bool, said: String, toast: Bool = false
+    ) {
         guard let client, let hash else { return }
         Task {
             await flush()  // a change still waiting to be saved is part of what is undone or reset
@@ -1712,7 +1717,7 @@ final class EditModel {
                     docVersion += 1
                     epoch.bump()
                     uncommitted = false
-                    announce(said)
+                    if toast { app.say(.success, said) } else { announce(said) }
                     invalidate()
                     await loadHistory()
                 }
@@ -1739,19 +1744,22 @@ final class EditModel {
                     {
                         app.clipboard = updated
                     }
+                    app.say(.success, "Edits copied.")
                 } else {
-                    app.toast = "This photo's edit cannot be copied."
+                    app.say(.error, "This photo's edit cannot be copied.")
                 }
             } catch {
-                app.toast = "This photo's edit cannot be copied."
+                app.say(.error, "This photo's edit cannot be copied.")
             }
         }
     }
 
     /// Auto picks a look for this photo and says why (key A, the Auto card); one commit with origin auto.
     func auto() {
-        guard let client, let hash, disabled == nil else { return }
+        guard let client, let hash, disabled == nil, autoHash != hash else { return }
+        autoHash = hash
         Task {
+            defer { if autoHash == hash { autoHash = nil } }
             if schedule.flushCommit() { await commit(.edit) }
             do {
                 let a = try await client.workflowAuto(HashReq(hash: hash))
@@ -1767,8 +1775,7 @@ final class EditModel {
                 uncommitted = false
                 autoReason = a.reason
                 refreshFine()
-                app.notice = AppModel.Notice(text: a.reason, alert: false)
-                announce(a.reason)
+                app.say(.success, a.reason)
                 invalidate()
                 await loadHistory()
                 succeeded()
@@ -1911,10 +1918,17 @@ final class EditModel {
     // MARK: Look panel (Tauri `LookPanel.tsx`): the shelves, search and which presets are shown are the core's.
 
     var shelves: PresetShelves?
+    /// The last read of the shelves failed; `shelves` then holds the answer before it, if any.
+    private(set) var shelvesFailed = false
     var shelf = "All"
     var query = ""
     /// Preset id → its card drawn on this photo; a card keeps its old image until the new one comes.
     var lookThumbs: [String: CGImage] = [:]
+    private var lookThumbsFailed: Set<String> = []
+    /// No picture of this preset is coming: it could not be drawn, or the photo could not be opened.
+    func lookThumbFailed(_ id: String) -> Bool {
+        lookThumbs[id] == nil && (openFailure != nil || lookThumbsFailed.contains(id))
+    }
     /// The hovered preset on the whole photo, drawn over the main frame while the pointer is on its card.
     var hoverFrame: CGImage?
     /// The "Find a preset" field takes focus (key `go.preset_search`).
@@ -1929,24 +1943,29 @@ final class EditModel {
     /// The shown presets for the current shelf and search; also after a photo state, a favourite or hidden change.
     func requeryPresets() {
         guard let client else { return }
+        shelvesFailed = false
         let req = ShelfQueryReq(docPreset: DocPath.get(doc, "preset")?.string, query: query, shelf: shelf)
         Task {
             do {
                 let found = try await client.presetShelfQuery(req)
                 guard req.query == query, req.shelf == shelf else { return }  // a newer query is on its way
                 shelves = found
+                shelvesFailed = false
                 pumpThumbs()
             } catch {
+                if req.query == query, req.shelf == shelf { shelvesFailed = true }
                 failed(error)
             }
         }
     }
 
+    /// The core ignores preset and strength in the thumbs document, so they are not part of the key either.
+    private var thumbKey: String { DocPath.set(DocPath.set(doc, "preset", nil), "strength", nil).text() }
+
     /// Asks for the next batch of card thumbs when `LookThumbs` allows; while it settles, looks again afterwards.
     private func pumpThumbs() {
         guard let client, let session, let shown = shelves?.shown else { return }
-        // The core ignores preset and strength in the thumbs document, so they are not part of the key either.
-        let key = DocPath.set(DocPath.set(doc, "preset", nil), "strength", nil).text()
+        let key = thumbKey
         let ids = shown.filter { $0.state == .ok }.map(\.id)
         let batch = thumbPlan.next(key: key, ids: ids, now: now())
         guard !batch.isEmpty else {
@@ -1959,6 +1978,7 @@ final class EditModel {
             }
             return
         }
+        lookThumbsFailed.subtract(batch)
         let text = doc.text()
         Task {
             do {
@@ -1978,6 +1998,8 @@ final class EditModel {
             }
             guard self.session == session else { return }  // a new session started its own plan
             thumbPlan.done(batch, key: key)
+            // `LookThumbs` asks again only for another document: until then a card without a picture has failed.
+            if key == thumbKey { lookThumbsFailed.formUnion(batch.filter { lookThumbs[$0] == nil }) }
             pumpThumbs()
         }
     }
@@ -2086,7 +2108,7 @@ final class EditModel {
             } catch {
                 guard explainAsk.isCurrent(token) else { return }
                 explainAsk.close()
-                explain?.failure = Self.message(error)
+                explain?.failure = AppModel.errorText(error)
                 explain?.busy = false
             }
         }
@@ -2104,11 +2126,6 @@ final class EditModel {
     func explainDocChanged() {
         explainAsk.changed(at: now())
         explainPump()
-    }
-
-    private static func message(_ error: any Error) -> String {
-        if case ServeError.ipc(let err) = error { return err.message }
-        return String(describing: error)
     }
 
     private func explainPump() {
@@ -2149,7 +2166,7 @@ final class EditModel {
             } catch ServeError.ipc(let err) where err.code == .ePreviewSuperseded {
                 _ = explainAsk.superseded(token, at: now())  // still updating: asked again after the quiet
             } catch {
-                if explainAsk.done(token) { explain?.failure = Self.message(error) }
+                if explainAsk.done(token) { explain?.failure = AppModel.errorText(error) }
             }
             explainPump()
         }

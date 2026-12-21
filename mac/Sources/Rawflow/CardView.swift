@@ -34,7 +34,7 @@ struct CardView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .id(m.step)
-                .entering(policy, animated: startedByPointer)
+                .transition(startedByPointer ? policy.fadeIn : .identity)
             }
             // The saved card is looked for before a step is shown, so the view does not jump from Import to a later one.
             .loading(m.restoring, label: "Looking for the last card…") {
@@ -54,7 +54,7 @@ struct CardView: View {
             let text = "Continuing the card from \(src): \(m.shoots.joined(separator: ", "))."
             HStack(spacing: Scale.Space.m) {
                 NoticeLine(.info, text, tokens).lineLimit(1).truncationMode(.middle).help(Text(verbatim: text))
-                Button("Start a new card") { policy.byPointer(.standard) { m.startNew() } }.kitButton(.secondary, tokens)
+                Button("Start a new card") { policy.easeIfClicked(.standard) { m.startNew() } }.kitButton(.secondary, tokens)
             }
             .transition(.identity)
         } else {
@@ -73,7 +73,7 @@ struct CardView: View {
                 trips(m)
                 Spacer()
                 if let next = m.next {
-                    Button { policy.byPointer(.standard) { m.step = next } } label: { NextLabel("Next: \(next.label)") }
+                    Button { policy.easeIfClicked(.standard) { m.step = next } } label: { NextLabel("Next: \(next.label)") }
                         .kitButton(.secondary, tokens)
                 }
             }
@@ -101,7 +101,7 @@ struct CardView: View {
         let current = m.step == s
         let done = m.finished.contains(s)
         let ring: Token = current ? .accent : done ? .success : .line
-        return Button { policy.byPointer(.standard) { m.step = s } } label: {
+        return Button { policy.easeIfClicked(.standard) { m.step = s } } label: {
             HStack(spacing: Scale.Space.s) {
                 ZStack {
                     Circle().fill(current || done ? tokens(ring) : .clear)
@@ -141,13 +141,6 @@ struct CardView: View {
 
 // MARK: - Shared parts (Tauri `card/parts.tsx`)
 
-private extension UIPolicy {
-    /// Makes the change with a tier's motion for a click, and at once for a key. Call it straight from the action.
-    @MainActor func byPointer(_ motion: Motion, _ change: () -> Void) {
-        if startedByPointer { withMotion(motion, change) } else { change() }
-    }
-}
-
 private extension View {
     func boxed(_ tokens: Tokens) -> some View {
         padding(Scale.Space.m)
@@ -160,11 +153,6 @@ private extension View {
     /// Sets `ran` once the pane has shown its job at work. A pane is made anew on each visit, so an old result has it false.
     func notes(_ running: Bool, _ ran: Binding<Bool>) -> some View {
         onChange(of: running, initial: true) { if running { ran.wrappedValue = true } }
-    }
-
-    /// Fades in where parts of a pane take turns. What leaves goes at once, so the two never overlap.
-    func entering(_ policy: UIPolicy, animated: Bool = true) -> some View {
-        transition(.asymmetric(insertion: animated ? policy.fade : .identity, removal: .identity))
     }
 }
 
@@ -309,25 +297,6 @@ private struct PlanLine: View {
     }
 }
 
-/// A text field in the theme's colours, with the focus ring.
-private struct Field: View {
-    let placeholder: LocalizedStringKey
-    @Binding var text: String
-    let tokens: Tokens
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        TextField(placeholder, text: $text)
-            .textFieldStyle(.plain)
-            .focused($focused)
-            .padding(.horizontal, Scale.Space.s)
-            .frame(minHeight: UIPolicy.minimumTarget)
-            .background(tokens(.surface), in: .rect(cornerRadius: Scale.Radius.small))
-            .overlay { RoundedRectangle(cornerRadius: Scale.Radius.small).strokeBorder(tokens(.line)) }
-            .overlay { FocusRingShape(on: focused, tokens: tokens) }
-    }
-}
-
 // MARK: - 1 Import (Tauri `card/Import.tsx`, `card/Trips.tsx`)
 
 private struct ImportPane: View {
@@ -351,9 +320,9 @@ private struct ImportPane: View {
                     ) { m.cancel(job) }
                     Text("Cancel keeps what is copied; importing again copies only the rest.").muted(tokens)
                 }
-                .entering(policy, animated: startedByPointer)
+                .transition(startedByPointer ? policy.fadeIn : .identity)
             case .done(let res):
-                ImportResult(m: m, res: res, draws: ran, tokens: tokens).entering(policy)
+                ImportResult(m: m, res: res, draws: ran, tokens: tokens).transition(policy.fadeIn)
             case .failed(let text):
                 VStack(spacing: Scale.Space.m) {
                     StateCard(
@@ -367,7 +336,7 @@ private struct ImportPane: View {
                         chooseAnother
                     }
                 }
-                .entering(policy)
+                .transition(policy.fadeIn)
             }
         }
         .motion(.standard, value: m.importRun.phase)
@@ -503,8 +472,8 @@ private struct TripRowView: View {
                 .frame(minWidth: UIPolicy.minimumTarget, minHeight: UIPolicy.minimumTarget)
                 .accessibilityLabel(Text(verbatim: "Import the trip of \(row.when)"))
             VStack(alignment: .leading, spacing: Scale.Space.xs) {
-                Field(placeholder: "Trip name", text: $row.name, tokens: tokens)
-                    .accessibilityLabel(Text(verbatim: "Name of the trip of \(row.when)"))
+                KitField(
+                    placeholder: "Trip name", text: $row.name, spoken: "Name of the trip of \(row.when)", tokens: tokens)
                 HStack(spacing: Scale.Space.s) {
                     Text(verbatim: row.when).frame(width: 160, alignment: .leading)
                     Text(verbatim: counts).frame(minWidth: 140, alignment: .leading)
@@ -573,7 +542,7 @@ private struct ImportResult: View {
             } else if nothingNew {
                 Button("Choose another folder…") { m.chooseCard() }.kitButton(.primary, tokens)
             } else {
-                Button { policy.byPointer(.standard) { m.step = .cull } } label: { NextLabel("Next: Cull") }
+                Button { policy.easeIfClicked(.standard) { m.step = .cull } } label: { NextLabel("Next: Cull") }
                     .kitButton(.primary, tokens)
             }
         }
@@ -634,17 +603,17 @@ private struct CullPane: View {
             if case .running(let job) = m.cullRun {
                 RunningLine(app: app, tokens: tokens, label: "Looking at photos…", job: job) { m.cancel(job) }
                     .frame(maxWidth: 760)
-                    .entering(policy, animated: startedByPointer)
+                    .transition(startedByPointer ? policy.fadeIn : .identity)
             }
-            if let rep = m.report { report(rep).entering(policy) }
-            if m.reviewing { review.entering(policy) }
-            if let c = m.confirmed { confirmed(c).entering(policy) }
+            if let rep = m.report { report(rep).transition(policy.fadeIn) }
+            if m.reviewing { review.transition(policy.fadeIn) }
+            if let c = m.confirmed { confirmed(c).transition(policy.fadeIn) }
             if let text = m.cullRun.error {
                 StateCard(
                     tokens: tokens, icon: "exclamationmark.triangle", iconToken: .danger,
                     title: "The photos could not be looked at", message: text,
                     action: KitAction("Try again") { Task { await m.suggest() } })
-                .entering(policy)
+                .transition(policy.fadeIn)
             }
         }
         .motion(.standard, value: m.cullRun.phase)
@@ -670,7 +639,7 @@ private struct CullPane: View {
     }
 
     private var nextStep: some View {
-        Button { policy.byPointer(.standard) { m.step = .backup } } label: { NextLabel("Next: Back up") }
+        Button { policy.easeIfClicked(.standard) { m.step = .backup } } label: { NextLabel("Next: Back up") }
             .kitButton(.primary, tokens)
     }
 
@@ -735,13 +704,12 @@ private struct CullTile: View {
     let m: CardModel
     let s: Suggested
     let tokens: Tokens
-    @FocusState private var focused: Bool
     @Environment(\.uiPolicy) private var policy
 
     var body: some View {
         let on = !m.unticked.contains(s.hash)
         let shape = RoundedRectangle(cornerRadius: Scale.Radius.medium)
-        Button { policy.byPointer(.fast) { m.toggle(s.hash) } } label: {
+        Button { policy.easeIfClicked(.fast) { m.toggle(s.hash) } } label: {
             VStack(alignment: .leading, spacing: Scale.Space.xs) {
                 FadeImage(
                     image: m.thumbs[s.hash], failed: m.thumbsFailed.contains(s.hash), cornerRadius: .zero, tokens: tokens)
@@ -768,8 +736,7 @@ private struct CullTile: View {
         }
         .kitButton(.tile, tokens)
         // The kit's tile has no ring, but P, X and U act on the focused one.
-        .focused($focused)
-        .overlay { FocusRingShape(on: focused, tokens: tokens, cornerRadius: Scale.Radius.medium) }
+        .tileRing(tokens, outset: 0)
         .accessibilityLabel(Text(verbatim: "\(s.name): \(s.reason)"))
         .accessibilityValue(Text(verbatim: on ? "ticked" : "unticked"))
         .help(Text(verbatim: "\(s.name): \(s.reason)"))
@@ -810,17 +777,17 @@ private struct BackupPane: View {
                     Text("You can go to Edit; the backup keeps running and shows in the top bar. Cancel keeps what is checked; starting again does only the rest.")
                         .muted(tokens)
                 }
-                .entering(policy, animated: startedByPointer)
+                .transition(startedByPointer ? policy.fadeIn : .identity)
             }
-            if let rep = m.backupRun.value { result(rep).entering(policy) }
+            if let rep = m.backupRun.value { result(rep).transition(policy.fadeIn) }
             if let text = m.backupRun.error {
                 HStack(spacing: Scale.Space.s) {
                     AlertLine(tokens: tokens, text: text, action: KitAction("Try again") { Task { await m.backup() } })
                     Button("Choose another destination") { m.backupRun = .idle }.kitButton(.secondary, tokens)
                 }
-                .entering(policy)
+                .transition(policy.fadeIn)
             }
-            if !m.backupRun.running { choices.entering(policy) }
+            if !m.backupRun.running { choices.transition(policy.fadeIn) }
         }
         .motion(.standard, value: m.backupRun.phase)
         .notes(m.backupRun.running, $ran)
@@ -846,7 +813,7 @@ private struct BackupPane: View {
                 FileList(tokens: tokens, lines: rep.failed.map(CardModel.rowText))
             }
             if finished {
-                Button { policy.byPointer(.standard) { m.step = .free } } label: { NextLabel("Next: Free card") }
+                Button { policy.easeIfClicked(.standard) { m.step = .free } } label: { NextLabel("Next: Free card") }
                     .kitButton(.primary, tokens)
                 ForEach(m.importedTrips, id: \.folder) { t in
                     if let id = t.folder {
@@ -878,7 +845,7 @@ private struct BackupPane: View {
                     Text(verbatim: m.folder ?? (m.destLoaded ? "No folder chosen" : "")).muted(tokens)
                         .lineLimit(1).truncationMode(.middle).help(Text(verbatim: m.folder ?? ""))
                 case .remote:
-                    Field(placeholder: "name:", text: $m.remote, tokens: tokens)
+                    KitField(placeholder: "name:", text: $m.remote, tokens: tokens)
                         .frame(width: 240)
                         .accessibilityLabel(Text("rclone remote name"))
                 }
@@ -933,17 +900,17 @@ private struct FreePane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Scale.Space.m) {
             switch m.freeRun {
-            case .idle: planView.entering(policy, animated: startedByPointer)
+            case .idle: planView.transition(startedByPointer ? policy.fadeIn : .identity)
             case .running(let job):
                 RunningLine(app: app, tokens: tokens, label: "Deleting…", job: job) { m.cancel(job) }
-                    .entering(policy, animated: startedByPointer)
-            case .done(let res): result(res).entering(policy)
+                    .transition(startedByPointer ? policy.fadeIn : .identity)
+            case .done(let res): result(res).transition(policy.fadeIn)
             case .failed(let text):
                 StateCard(
                     tokens: tokens, icon: "exclamationmark.triangle", iconToken: .danger,
                     title: "The card was not freed", message: text,
                     action: KitAction("Make a new plan") { m.newFreePlan() })
-                .entering(policy)
+                .transition(policy.fadeIn)
             }
         }
         .motion(.standard, value: m.freeRun.phase)
@@ -996,7 +963,7 @@ private struct FreePane: View {
         if p.files.isEmpty {
             HStack(spacing: Scale.Space.m) {
                 NoticeLine(.info, "No file on the card is backed up and checked yet.", tokens)
-                Button { policy.byPointer(.standard) { m.step = .backup } } label: { Text("Back up first") }
+                Button { policy.easeIfClicked(.standard) { m.step = .backup } } label: { Text("Back up first") }
                     .kitButton(.secondary, tokens)
             }
         } else {
@@ -1005,12 +972,12 @@ private struct FreePane: View {
         if !p.skipped.isEmpty {
             HStack(spacing: Scale.Space.s) {
                 Text(verbatim: "\(CardModel.plural(p.skipped.count, "file")) \(p.skipped.count == 1 ? "is" : "are") not, and \(p.skipped.count == 1 ? "stays" : "stay") on the card.")
-                Button(m.why ? "Hide why" : "Show why") { policy.byPointer(m.why ? .exit : .standard) { m.why.toggle() } }
+                Button(m.why ? "Hide why" : "Show why") { policy.easeIfClicked(m.why ? .exit : .standard) { m.why.toggle() } }
                     .kitButton(.link, tokens)
             }
             if m.why {
                 FileList(tokens: tokens, lines: p.skipped.map { "\($0.cardPath): \($0.why)" })
-                    .entering(policy, animated: startedByPointer)
+                    .transition(startedByPointer ? policy.fadeIn : .identity)
             }
         }
     }
@@ -1040,11 +1007,7 @@ private struct FreePane: View {
                 .kitButton(.destructive, tokens)
             }
         }
-        .padding(Scale.Space.xl)
-        .frame(width: 520)
-        .font(.scale(.body))
-        .foregroundStyle(tokens(.text))
-        .background(tokens(.bg))
+        .sheetPage(tokens, width: 520)
         .onAppear { cancelFocus = true }
     }
 }

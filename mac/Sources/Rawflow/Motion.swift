@@ -36,12 +36,21 @@ extension UIPolicy {
         if let animation = swiftUI(motion) { withAnimation(animation.delay(delay), body) } else { body() }
     }
 
+    /// A change that a click and a key can both start: the click eases it, the key makes it at once. Call it straight
+    /// from the action.
+    @MainActor func easeIfClicked(_ motion: Motion, _ change: () -> Void) {
+        if startedByPointer { withMotion(motion, change) } else { change() }
+    }
+
     // Transitions run only when the change is animated (`withMotion` or `.motion`). Under Reduce Motion each is a
     // 150 ms fade that carries its own animation, because `withMotion` and `.motion` then give none.
 
     var fade: AnyTransition {
         settings.reduceMotion ? .opacity.animation(Motion.exit.swiftUI) : .opacity
     }
+
+    /// Fades in where parts take turns. What leaves goes at once, so the two never overlap.
+    var fadeIn: AnyTransition { .asymmetric(insertion: fade, removal: .identity) }
 
     /// Grows out of the control that opened it.
     func grow(from anchor: UnitPoint) -> AnyTransition {

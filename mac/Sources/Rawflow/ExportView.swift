@@ -149,7 +149,7 @@ struct ExportView: View {
                 }
             }
             Button {
-                if startedByPointer { policy.withMotion(more ? .exit : .standard) { more.toggle() } } else { more.toggle() }
+                policy.easeIfClicked(more ? .exit : .standard) { more.toggle() }
             } label: {
                 HStack(spacing: Scale.Space.xs) {
                     Image(systemName: "chevron.right").rotationEffect(.degrees(more || hiddenError ? 90 : 0)).accessibilityHidden(true)

@@ -265,7 +265,7 @@ final class PresetsModel {
                 try await client.localSet(LocalSetReq(key: key, value: .array(next.map { .string($0) })))
             } catch {
                 flip()
-                app.toast = Self.errorText(error)
+                app.say(.error, Self.errorText(error))
             }
         }
     }
@@ -276,10 +276,10 @@ final class PresetsModel {
         Task {
             do {
                 try await client.presetDelete(PresetIdReq(id: p.id))
-                app.toast = "Deleted \"\(p.name)\"."
+                app.say(.success, "Deleted \"\(p.name)\".")
                 select(nil)
             } catch {
-                app.toast = Self.errorText(error)
+                app.say(.error, Self.errorText(error))
             }
             await read()
         }
@@ -308,7 +308,7 @@ final class PresetsModel {
             let json = try await client.presetFromEdit(
                 PresetFromEditReq(docJson: docJson, groups: sourceJson == nil ? groups : [.preset] + groups, name: name, sourcePresetJson: sourceJson))
             _ = try await client.presetInstall(PresetInstallReq(lut: nil, presetJson: json))
-            app.toast = "Saved \"\(name)\" in My presets."
+            app.say(.success, "Saved \"\(name)\" in My presets.")
             await read()
             return nil
         } catch {
@@ -334,9 +334,9 @@ final class PresetsModel {
         do {
             let out = try await client.presetInstall(PresetInstallReq(lut: found.lut, presetJson: found.presetJson))
             if case .alreadyInstalled = out {
-                app.toast = "\"\(found.credit.name)\" is already installed."
+                app.say(.info, "\"\(found.credit.name)\" is already installed.")
             } else {
-                app.toast = "Added \"\(found.credit.name)\"."
+                app.say(.success, "Added \"\(found.credit.name)\".")
             }
             await read()
             return nil
@@ -522,9 +522,9 @@ final class PresetsModel {
             do {
                 let state = try await client.libraryApplyPreset(ApplyPresetReq(hash: hash, presetId: p.id))
                 doc = state.document.doc ?? doc
-                app.toast = "Used \"\(p.name)\" on \(photo.name)."
+                app.say(.success, "Used \"\(p.name)\" on \(photo.name).")
             } catch {
-                app.toast = Self.errorText(error)
+                app.say(.error, Self.errorText(error))
             }
         }
     }

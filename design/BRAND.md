@@ -71,6 +71,8 @@ Every animation goes through the policy, never through a bare `withAnimation` or
 policy.withMotion(.standard) { open = true }         // animates all that depends on `open`
 .motion(open ? .standard : .exit, value: open)       // animates only this view
 .transition(policy.fade)                             // also policy.grow(from: .top), policy.slide(from: .bottom)
+policy.easeIfClicked(.standard) { open.toggle() }    // a click eases it, a key makes it at once
+.transition(policy.fadeIn)                           // fades in; what leaves goes at once
 ```
 
 A transition needs an animated change: use it with one of the first two. Where a key can start the same change, choose by
@@ -91,6 +93,8 @@ A transition needs an animated change: use it with one of the first two. Where a
 | `.row(on:)` | a clickable list row | `Button { … } label: { … }.kitButton(.row(on: chosen), tokens)` |
 | `.tile` | a photo or card; outlined on hover, so the photo is never tinted | `Button { … } label: { … }.kitButton(.tile, tokens)` |
 | `hoverRow` | a row that is not itself a button | `HStack { … }.hoverRow(tokens)` |
+| `.picked` | a card's outline, accent with a tick once picked | `card.picked(on, tokens)` |
+| `.tileRing` | the focus ring of a `.tile` that takes the focus itself | `Button { … }.kitButton(.tile, tokens).tileRing(tokens)` |
 | `ringButton` | compact controls in the Edit view | `Button { … } label: { … }.ringButton(tokens)` |
 | `SlidingTabs` | tabs (`.underline`) or a segmented control (`.pill`) | `SlidingTabs(items: tabs, selection: $tab, tokens: tokens) { $0.title }` |
 
@@ -112,6 +116,10 @@ A transition needs an animated change: use it with one of the first two. Where a
 | `HintChip` | a hint or tag on the photo's surround | `HintChip("Click a grey area", symbol: "eyedropper", tokens)` |
 | `NoticeLine` | one line of status inside a view | `NoticeLine(.warning, text, tokens)` |
 | `StateCard` | an empty or error state | see "States" |
+| `ErrorSlot` | a sheet's error; it keeps its height while empty | `ErrorSlot(text: error, tokens: tokens)` |
+| `DoneLabel` | "Saved" or "Copied" beside its control | `if copied { DoneLabel("Copied", tokens) }` |
+| `KitField` | a text field; with a `symbol`, a search or filter field | `KitField(placeholder: "Find a preset", text: $query, symbol: "magnifyingglass", tokens: tokens)` |
+| `.sheetPage` | the padding, width and colours of a sheet | `VStack { … }.sheetPage(tokens)` |
 | `ToastStack` | messages over the window | `ToastStack(items: toasts, tokens: tokens, hover: pause, close: drop)` |
 | `SuccessMark` | an import, backup or export finished | `SuccessMark(tokens: tokens)` |
 | `.numberRoll` | counts; not slider values | `Text(verbatim: "\(n) selected").numberRoll(n)` |

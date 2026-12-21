@@ -160,13 +160,6 @@ struct FlipButtons: View {
     }
 }
 
-extension UIPolicy {
-    /// A change that a click and a key can both start: the click eases it, the key makes it at once.
-    @MainActor func easeIfClicked(_ motion: Motion, _ change: () -> Void) {
-        if startedByPointer { withMotion(motion, change) } else { change() }
-    }
-}
-
 extension View {
     /// One fold of the right panel: the inset every row shares, and a line under it.
     func panelFold(_ tokens: Tokens) -> some View {
@@ -1710,17 +1703,17 @@ private struct FilmTile: View {
     let item: Item
     let tokens: Tokens
     let pick: () -> Void
-    /// The last picture, kept while an edit's new one is drawn.
-    @State private var last: NSImage?
-    @State private var failed = false
 
     var body: some View {
-        let image = model.thumbs[item.key]
+        let app = model.app
+        let image = app.thumbs[item.key]
+        let failed = app.failedThumbs.contains(item.key)
         let current = model.current?.key == item.key
-        let selected = model.app.selection.contains(item.key)
+        let selected = app.selection.contains(item.key)
         Button(action: pick) {
             FadeImage(
-                image: image ?? last, failed: failed, contentMode: .fill, cornerRadius: Scale.Radius.medium, tokens: tokens
+                image: image ?? app.lastThumbs[item.key], failed: failed,
+                contentMode: .fill, cornerRadius: Scale.Radius.medium, tokens: tokens
             )
             .frame(width: 96, height: 64)
             .overlay(alignment: .topTrailing) {
@@ -1745,13 +1738,7 @@ private struct FilmTile: View {
         .help(Text(verbatim: item.name))
         .accessibilityLabel(Text(verbatim: item.name + (item.offline ? ", offline" : "")))
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .onChange(of: image, initial: true) { _, now in if let now { last = now } }
-        // Asks again when an edit drops the thumbnail, so the tile shows the edited look.
-        .task(id: image == nil) {
-            guard image == nil else { return }
-            failed = false
-            await model.thumbnail(item)
-            if !Task.isCancelled { failed = model.thumbs[item.key] == nil && last == nil }
-        }
+        // Asks again when the key changes (the photo was read), an edit dropped the image, or a failure was cleared.
+        .task(id: image == nil && !failed ? item.key : nil) { await app.thumbnail(item) }
     }
 }

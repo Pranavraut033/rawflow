@@ -437,8 +437,7 @@ struct RenameTripSheet: View {
             PageTitle("Rename \(trip.name)", tokens)
             TextField("Name", text: $name).textFieldStyle(.roundedBorder).font(.scale(.body)).onSubmit(save)
                 .shake(trigger: failedTries)
-            NoticeLine(.error, error ?? " ", tokens).lineLimit(2, reservesSpace: true).opacity(error == nil ? 0 : 1)
-                .accessibilityHidden(error == nil)
+            ErrorSlot(text: error, lines: 2, tokens: tokens)
             HStack(spacing: Scale.Space.s) {
                 Spacer()
                 Button("Cancel") { dismiss() }.kitButton(.secondary, tokens).keyboardShortcut(.cancelAction)
@@ -446,10 +445,7 @@ struct RenameTripSheet: View {
                     .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(Scale.Space.xl)
-        .frame(width: 420)
-        .background(tokens(.bg))
-        .foregroundStyle(tokens(.text))
+        .sheetPage(tokens)
         .onAppear { name = trip.name }
     }
 
@@ -500,8 +496,7 @@ struct MergeTripSheet: View {
                     .loading(plan == nil, label: "Comparing the files…") { SkeletonText(tokens: tokens, lines: 3) }
                 Text("Edits, ratings and flags go with them. Nothing is overwritten.")
                     .font(.scale(.label)).foregroundStyle(tokens(.muted))
-                NoticeLine(.error, error ?? " ", tokens).lineLimit(2, reservesSpace: true)
-                    .opacity(error == nil ? 0 : 1).accessibilityHidden(error == nil)
+                ErrorSlot(text: error, lines: 2, tokens: tokens)
             }
             HStack(spacing: Scale.Space.s) {
                 Spacer()
@@ -520,10 +515,7 @@ struct MergeTripSheet: View {
                 .disabled((try? plan?.get()) == nil)
             }
         }
-        .padding(Scale.Space.xl)
-        .frame(width: 420)
-        .background(tokens(.bg))
-        .foregroundStyle(tokens(.text))
+        .sheetPage(tokens)
         .onAppear { into = others.first?.name ?? "" }
         .task(id: into) {
             plan = nil
@@ -1004,10 +996,7 @@ struct SkippedSheet: View {
                 Button("Close") { dismiss() }.kitButton(.secondary, tokens).keyboardShortcut(.cancelAction)
             }
         }
-        .padding(Scale.Space.xl)
-        .frame(width: 420, height: 300)
-        .background(tokens(.bg))
-        .foregroundStyle(tokens(.text))
+        .sheetPage(tokens, height: 300)
     }
 
     /// One line per skipped photo: its key and the reason.

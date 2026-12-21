@@ -5,6 +5,7 @@
 import AppKit
 import Foundation
 import Observation
+import OSLog
 import RawflowKit
 import RawflowProtocol
 import SwiftUI
@@ -15,8 +16,8 @@ final class AppModel {
     /// The S14 §2.14 states the window shows instead of a view.
     enum Phase: Equatable {
         case loading(String)
-        /// What happened in plain words, and the raw reason for "Show details".
-        case failed(String, detail: String? = nil, retry: Bool)
+        /// What happened in plain words.
+        case failed(String, retry: Bool)
         case engine(EngineCard)
         /// The v1 migration brought something in: say what (Tauri `Start.tsx` "Done"), then Continue.
         case migrated(MigrationReport)
@@ -87,11 +88,7 @@ final class AppModel {
     /// The messages over the window, newest last; the shell times them.
     var toasts: [ToastItem] = []
     @ObservationIgnored private var toastId = 0
-    /// A plain message; `say` gives it a kind and an action.
-    var toast: String? {
-        get { toasts.last?.text }
-        set { if let newValue { say(.info, newValue) } else { toasts = [] } }
-    }
+    private static let log = Logger(subsystem: "rawflow", category: "app")
     /// The edit document copied in Edit (⌘C), for Paste there and in Library (Tauri `clipboard`).
     var copied: JSON?
     /// Persisted local clipboard history (pinned first, then most recent first).
@@ -174,7 +171,8 @@ final class AppModel {
             phase = .engine(.mismatch)
             return
         } catch {
-            phase = .engine(.stopped(lastStderr: String(describing: error)))
+            Self.log.error("serve did not start: \(String(describing: error), privacy: .public)")
+            phase = .engine(.stopped(lastStderr: "The rawflow engine could not be started."))
             return
         }
         self.client = client
@@ -200,7 +198,8 @@ final class AppModel {
             // Busy library and a failed migration offer Retry; a newer library only Quit (S10 §4).
             phase = .failed(err.message, retry: err.code != .eLibraryNewer)
         } catch {
-            phase = .failed("Your library could not be opened.", detail: String(describing: error), retry: true)
+            Self.log.error("library did not open: \(String(describing: error), privacy: .public)")
+            phase = .failed("Your library could not be opened.", retry: true)
         }
     }
 
@@ -415,7 +414,7 @@ final class AppModel {
         case "go.export": go(.export)
         case "go.settings": go(.settings)
         case "go.presets": go(.presets)
-        case "go.sync": toast = "rawflow cannot sync yet."
+        case "go.sync": say(.info, "rawflow cannot sync yet.")
         case "help.shortcuts": shortcuts = true
         // The key holds Before (menu click toggles, as Tauri's `useAction` with no key); repeats set it again.
         case "go.preset_search" where view == .presets: presetShelf.searchFocus = true
