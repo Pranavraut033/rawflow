@@ -1577,9 +1577,11 @@ struct InfoLines: View {
                 Text("Clipping").accessibilityHidden(true)
                 Spacer(minLength: 0)
                 Toggle("Highlights", isOn: $model.clipHighlights)
+                    .fixedSize()
                     .accessibilityLabel("Highlight clipping")
                     .help("Highlight clipping (J)")
                 Toggle("Shadows", isOn: $model.clipShadows)
+                    .fixedSize()
                     .accessibilityLabel("Shadow clipping")
                     .help("Shadow clipping (J)")
             }
