@@ -341,9 +341,12 @@ private struct PerspectiveSliderRow: View {
             HStack(spacing: Scale.Space.xs) {
                 Text(verbatim: label)
                     .foregroundStyle(tokens(.muted))
-                    .contentShape(.rect)
+                    .padding(.horizontal, Scale.Space.xs)
+                    .hoverRow(tokens, cornerRadius: Scale.Radius.small)
+                    .pointerStyle(.link)
                     .onTapGesture(count: 2) { model.resetGeometry(path) }
                     .help(Text(verbatim: help))
+                    .padding(.leading, -Scale.Space.xs)  // the text stays in line with the slider
                 Spacer()
                 ValueField(
                     model: model, path: path, name: "\(label.lowercased()) perspective", readout: text, seed: text,

@@ -90,6 +90,7 @@ struct LookPresetsView: View {
             }
         }
         .motion(.standard, value: shelfClicked ? shown.map(\.id) : [])
+        .clickLapses($shelfClicked, photo: model.current?.key)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Presets")
     }
@@ -135,7 +136,10 @@ private struct PresetCard: View {
     let tokens: Tokens
     /// `image` for `FadeImage`, which tells images apart by object: made once per image, not on every redraw.
     @State private var picture: NSImage?
+    /// A picture was here before: its replacement (the next photo, an edit) cuts in, only a first picture fades.
+    @State private var quiet = false
     @State private var clicked = false
+    @FocusState private var focused: Bool
 
     static let aspect: CGFloat = 4 / 3
 
@@ -157,6 +161,11 @@ private struct PresetCard: View {
             VStack(alignment: .leading, spacing: Scale.Space.xs) {
                 if ok, model.current?.path != nil {
                     FadeImage(image: picture, aspect: Self.aspect, contentMode: .fill, tokens: tokens)
+                        .transaction {
+                            guard quiet else { return }
+                            $0.animation = nil
+                            $0.disablesAnimations = true
+                        }
                 } else {
                     // No picture is coming, so nothing loads: the preset cannot be used, or no photo file is open.
                     RoundedRectangle(cornerRadius: Scale.Radius.small).fill(tokens(.photoSurround))
@@ -172,10 +181,19 @@ private struct PresetCard: View {
             .modifier(InUse(on: on, clicked: $clicked, tokens: tokens))
         }
         .kitButton(.tile, tokens)
+        .focused($focused)
+        // The tile style draws no ring. Outside the card: the look in use has an accent stroke on its edge.
+        .overlay { FocusRingShape(on: focused, tokens: tokens, cornerRadius: Scale.Radius.medium, outset: 3) }
         .disabled(!ok)
         .help(ok ? entry.name : "This preset cannot be used.")
         .onHover { model.hover(ok && $0 ? entry.id : nil) }
-        .onChange(of: image) { _, new in picture = new.map { NSImage(cgImage: $0, size: .zero) } }
+        .onChange(of: image) { _, new in
+            // The model drops the images on every photo switch: the old one stays until the new one is drawn.
+            guard let new else { return }
+            quiet = picture != nil
+            picture = NSImage(cgImage: new, size: .zero)
+        }
+        .clickLapses($clicked, photo: model.current?.key)
         .accessibilityLabel(Text(verbatim: entry.name))
         .accessibilityAddTraits(on ? .isSelected : [])
     }
@@ -208,6 +226,18 @@ private struct InUse: ViewModifier {
             }
             .motion(.standard, value: on && clicked)
             .onChange(of: on) { clicked = false }
+    }
+}
+
+extension View {
+    /// Forgets a click that nothing came of (it failed, or changed nothing), so a later key does not animate for it.
+    fileprivate func clickLapses(_ clicked: Binding<Bool>, photo: some Equatable) -> some View {
+        onChange(of: photo) { clicked.wrappedValue = false }
+            .task(id: clicked.wrappedValue) {
+                guard clicked.wrappedValue else { return }
+                try? await Task.sleep(for: .seconds(2))
+                if !Task.isCancelled { clicked.wrappedValue = false }
+            }
     }
 }
 
@@ -290,6 +320,7 @@ struct LookPanel: View {
             .contentShape(.rect)
         }
         .ringButton(tokens, cornerRadius: Scale.Radius.medium)
+        .clickLapses($autoClicked, photo: model.current?.key)
         .help(Text(verbatim: model.autoReason.map { "Auto (A): \($0)" } ?? "Auto (A)"))
     }
 
