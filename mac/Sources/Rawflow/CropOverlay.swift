@@ -641,6 +641,14 @@ struct CropBottomButtons: View {
     }
 }
 
+/// The crop tool's controls, in the right panel while cropping.
+struct CropPanel: View {
+    @Bindable var model: EditModel
+    let tokens: Tokens
+
+    var body: some View { EmptyView() }
+}
+
 /// The rule-of-thirds grid over the kept crop frame; shows finer twelfths while dragging the straighten dial.
 /// White in both themes, since it lies on the photo and not on the chrome.
 struct LevelGrid: View {

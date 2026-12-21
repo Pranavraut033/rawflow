@@ -50,10 +50,6 @@ struct RawflowApp: App {
                 }
             }
         }
-        Window("Keyboard shortcuts", id: ShortcutsSheet.windowId) {
-            ShortcutsSheet(items: app.router?.menuItems ?? [])
-        }
-        .windowResizability(.contentSize)
     }
 
     @ViewBuilder

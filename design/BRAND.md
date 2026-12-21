@@ -98,6 +98,33 @@ A transition needs an animated change: use it with one of the first two. Where a
 | `ringButton` | compact controls in the Edit view | `Button { … } label: { … }.ringButton(tokens)` |
 | `SlidingTabs` | tabs (`.underline`) or a segmented control (`.pill`) | `SlidingTabs(items: tabs, selection: $tab, tokens: tokens) { $0.title }` |
 
+### Panel and slider (`KitSlider.swift`, `KitPanel.swift`)
+
+| Piece | When | Example |
+|---|---|---|
+| `KitSlider` | every slider | `KitSlider(value: v, range: -100...100, label: "Exposure", origin: 0, tick: preset, tokens: tokens, set: write, onEditingChanged: gesture)` |
+| `PanelGrid` | the columns of a panel row | `.frame(width: PanelGrid.label, alignment: .leading)` |
+| `PanelSectionHeader` | a section that opens and closes; small buttons at its right | `PanelSectionHeader(title: "Light", open: $open, tokens: tokens) { Button("Reset") { … } }` |
+| `PanelSubheader` | a heading inside a section | `PanelSubheader(title: "Tone curve", tokens: tokens) { Button("Reset") { … } }` |
+| `KeyCap` | a key or combination | `KeyCap(KeyMenuItem.symbols("Shift+Cmd+Z"), tokens)` |
+
+**The slider:** a 4 pt track, the accent from the control's `origin` (its default: the centre on a ± slider, the low end
+on others), the preset's `tick` inside the track, a 14 pt knob with a halo on hover and press. A drag is never animated;
+with Option held it moves a tenth as far. The slider takes the focus when pressed, draws its own ring (no `Ringed`) and
+handles no keys: the row does.
+
+**The row grid**, the same in every row, so the sliders line up:
+
+| Label | Slider | Value | Reset | "?" | Row height |
+|---|---|---|---|---|---|
+| 84 pt, one line, the full name in the tooltip | fills | 48 pt, right-aligned, fixed-width digits | 20 pt | 20 pt, in learning mode | 26 pt |
+
+Keep the reset column while it is empty with `Color.clear`: an empty `Group` takes no space, whatever its frame. A changed
+value is in `text`, an unchanged one in `muted`.
+
+**Hierarchy:** section header 13 pt semibold in `text`, 12 pt above and 6 pt below, a hairline between sections;
+sub-header 12 pt semibold in `text`; control label 12 pt in `muted`.
+
 ### Loading (`KitLoading.swift`)
 
 | Piece | When | Example |
@@ -124,6 +151,32 @@ A transition needs an animated change: use it with one of the first two. Where a
 | `SuccessMark` | an import, backup or export finished | `SuccessMark(tokens: tokens)` |
 | `.numberRoll` | counts; not slider values | `Text(verbatim: "\(n) selected").numberRoll(n)` |
 | `.shake` | an invalid field, with the reason as text | `field.shake(trigger: failedTries)` |
+
+## Header and shortcut sheet
+
+- **Toolbar buttons are native:** no `kitButton` in a `.toolbar`. A kit style there takes clicks only on its own 24 pt, not
+  on the whole round button, and upsets the pill's spacing. The open view's button has an accent symbol and the selected trait.
+- **Back** works wherever there is somewhere to go back to: to the last workspace, and from Edit to the Library. Esc does
+  the same, except in Edit, where it belongs to the crop and the panel.
+- **The shortcut sheet** opens with `?`, from the Help menu and from the keyboard button at the right of the footer. It has
+  a search field and lists the keys by view, the open view's first, as key caps. Its rows come from `app/src/keys.json`.
+
+## Keyboard
+
+One model for every slider, crop included. The row or the panel handles these keys, not `KitSlider`.
+
+| Key | Does |
+|---|---|
+| ↑ / ↓ | focus the previous / next control in the panel (crosses sections, opens a closed one) |
+| ← / → | one step |
+| ⇧ ← / → | ten steps |
+| ⌘ ← / → | a tenth of a step (the value shows the extra decimal) |
+| Return | type a value (decimals with `,` or `.`); Esc leaves the field |
+| Backspace or 0 | reset the control |
+| Tab / ⇧Tab | next / previous region (rail, photo, panel, filmstrip) |
+| Esc | from the panel back to the photo |
+| ⌥↑ / ⌥↓ | previous / next section header; ← → on a header closes / opens it |
+| 1–3 (panel focused) | the Look, Fine-tune or Details tab |
 
 ## Interactions
 

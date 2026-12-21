@@ -194,7 +194,6 @@ private struct StartCard<Actions: View>: View {
 /// The ready window: the open view over the footer, the toolbar as the header.
 struct ShellView: View {
     @Bindable var app: AppModel
-    @Environment(\.openWindow) private var openWindow
     let tokens: Tokens
     let policy: UIPolicy
     @State private var toastHovered = false
@@ -232,7 +231,14 @@ struct ShellView: View {
                 .padding(.bottom, Scale.Space.l)
             }
             Divider().overlay(Rectangle().fill(tokens(.line)))
-            footer.frame(height: 22).background(Backdrop(region: .footer, policy: policy, tokens: tokens))
+            HStack(spacing: Scale.Space.xs) {
+                footer
+                Button("Keyboard shortcuts", systemImage: "keyboard") { app.shortcuts = true }
+                    .kitButton(.icon(), tokens).help("Keyboard shortcuts (?)")
+                    .padding(.trailing, Scale.Space.xs)
+            }
+            .font(.scale(.caption))
+            .frame(height: UIPolicy.minimumTarget).background(Backdrop(region: .footer, policy: policy, tokens: tokens))
         }
         // The oldest toast goes after 4 s, one that failed or offers an action after 8; the pointer pauses the count.
         .task(id: ToastClock(oldest: app.toasts.first?.id, paused: toastHovered)) {
@@ -253,26 +259,25 @@ struct ShellView: View {
         .navigationTitle("rawflow")
         .navigationSubtitle(Text(verbatim: app.view == .edit ? app.edit.current?.name ?? "" : ""))
         .toolbar { toolbar }
-        // A window of its own, not a sheet: AppKit will not quit while a sheet is attached.
-        .onChange(of: app.shortcuts) { _, open in
-            if open {
-                openWindow(id: ShortcutsSheet.windowId)
-                app.shortcuts = false
-            }
+        .sheet(isPresented: $app.shortcuts) {
+            ShortcutsSheet(items: app.router?.menuItems ?? [], view: app.view, tokens: tokens)
         }
     }
 
     // MARK: Toolbar (Tauri `App.tsx` top bar)
 
-    /// Every button keeps its place in every view; the open view's is lit.
+    /// Native toolbar buttons, so the system gives them their hit area, spacing and glass: a kit button style in here
+    /// takes clicks only on its own 24 pt, not on the whole round button. Every button keeps its place in every view;
+    /// the open view's is lit.
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
-            Button("Back", systemImage: "chevron.left") { app.back() }
-                .kitButton(.icon(), tokens).help("Back (Esc)")
-                .disabled(!app.nav.canGoBack)
-                // While cropping, Esc cancels the crop.
-                .keyboardShortcut(
-                    app.nav.canGoBack && !(app.view == .edit && app.edit.cropping) ? .cancelAction : nil)
+            // Edit is a workspace, so `nav` has no way back from it; Back leads to the Library it is opened from. Esc does
+            // not: in Edit it belongs to the crop and the panel.
+            let inEdit = app.view == .edit
+            Button("Back", systemImage: "chevron.left") { if inEdit { app.go(.library) } else { app.back() } }
+                .help(inEdit ? "Back to Library (G)" : "Back (Esc)")
+                .disabled(!app.nav.canGoBack && !inEdit)
+                .keyboardShortcut(app.nav.canGoBack ? .cancelAction : nil)
         }
         // Centred, away from the window title.
         ToolbarItem(placement: .principal) {
@@ -298,8 +303,12 @@ struct ShellView: View {
 
     private func viewButton(_ label: String, _ symbol: String, _ view: AppView) -> some View {
         let on = app.view == view
-        return Button(label, systemImage: symbol) { app.go(view) }.kitButton(.icon(on: on), tokens).help(label)
-            .accessibilityAddTraits(on ? .isSelected : [])
+        return Button { app.go(view) } label: {
+            Label(label, systemImage: symbol)
+                .foregroundStyle(on ? AnyShapeStyle(tokens(.accent)) : AnyShapeStyle(.primary))
+        }
+        .help(label)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     // MARK: Footer
@@ -381,54 +390,97 @@ struct JobChip: View {
     }
 }
 
-/// Every `keys.json` row (S10-A36, Tauri `ShortcutOverlay.tsx`), by menu, in a window of its own; Esc or Close shuts it.
+/// Every `keys.json` row (S10-A36, Tauri `ShortcutOverlay.tsx`), by the view it works in, the open view's first.
+/// Esc or Done closes it.
 struct ShortcutsSheet: View {
-    static let windowId = "shortcuts"
     let items: [KeyMenuItem]
+    let view: AppView
+    let tokens: Tokens
+    @State private var query = ""
+    @State private var searching = false
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorScheme) private var scheme
 
-    /// Its own window, outside `RootView`: it follows the system's light or dark, not the theme setting.
-    private var tokens: Tokens { Tokens(palette: AppModel.bundledPalette, variant: scheme == .dark ? .dark : .light) }
+    private struct Group {
+        let title: String
+        /// Nil: works in every view.
+        let view: AppView?
+        let items: [KeyMenuItem]
+    }
 
-    /// The menus in the order `keys.json` names them.
-    private var menus: [String] {
-        items.map(\.menu).reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
+    /// A key that works in two views is listed in both. Every row is listed, so one that no set names (Reset control, which
+    /// the sliders handle themselves) goes under Edit.
+    private var groups: [Group] {
+        let words = query.trimmingCharacters(in: .whitespaces)
+        let found = items.filter { item in
+            words.isEmpty || item.label.localizedStandardContains(words)
+                || item.shown.contains {
+                    $0.localizedStandardContains(words) || KeyMenuItem.symbols($0).localizedStandardContains(words)
+                }
+        }
+        func rows(_ actions: Set<String>) -> [KeyMenuItem] { found.filter { actions.contains($0.action) } }
+        let everywhere = AppModel.shellActions
+        let library = AppModel.libraryActions
+        let all = [
+            Group(
+                title: "Edit", view: .edit,
+                items: found.filter {
+                    EditModel.built.contains($0.action) || !everywhere.union(library).contains($0.action)
+                }),
+            Group(title: "Library", view: .library, items: rows(library)),
+            Group(title: "Presets", view: .presets, items: rows(["go.preset_search"])),
+            Group(title: "Everywhere", view: nil, items: rows(everywhere)),
+        ]
+        .filter { !$0.items.isEmpty }
+        return all.filter { $0.view == view } + all.filter { $0.view != view }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Scale.Space.l) {
+            PageTitle("Keyboard shortcuts", tokens)
+            KitField(
+                placeholder: "Find a shortcut", text: $query, symbol: "magnifyingglass", focus: $searching, tokens: tokens)
             ScrollView {
-                LazyVGrid(
-                    columns: [GridItem(.flexible(), spacing: Scale.Space.xl), GridItem(.flexible())],
-                    alignment: .leading, spacing: Scale.Space.xs
-                ) {
-                    ForEach(menus, id: \.self) { menu in
-                        Section {
-                            ForEach(items.filter { $0.menu == menu }, id: \.action) { row($0) }
-                        } header: {
-                            SectionLabel(menu, tokens).padding(.top, Scale.Space.m)
+                VStack(alignment: .leading, spacing: Scale.Space.l) {
+                    ForEach(groups, id: \.title) { group in
+                        VStack(alignment: .leading, spacing: 0) {
+                            SectionLabel(group.title, tokens).padding(.bottom, Scale.Space.xs)
+                            ForEach(group.items, id: \.action) { row($0) }
                         }
                     }
+                    if groups.isEmpty {
+                        Text("No shortcut matches. Try another word.").foregroundStyle(tokens(.muted))
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.trailing, Scale.Space.m)
             }
             HStack {
                 Spacer()
-                Button("Close") { dismiss() }.kitButton(.secondary, tokens).keyboardShortcut(.cancelAction)
+                Button("Done") { dismiss() }.kitButton(.primary, tokens).keyboardShortcut(.cancelAction)
             }
         }
-        .padding(Scale.Space.xl)
-        .frame(width: 680, height: 600)
-        .foregroundStyle(tokens(.text))
-        .background(tokens(.bg))
+        .sheetPage(tokens, width: 480, height: 560)
+        .background(QuitThroughSheet())
+        .onAppear { searching = true }
     }
 
     private func row(_ item: KeyMenuItem) -> some View {
-        HStack(spacing: Scale.Space.xs) {
-            Text(verbatim: item.label).font(.scale(.body)).lineLimit(1)
+        HStack(spacing: Scale.Space.s) {
+            Text(verbatim: item.label).lineLimit(1)
             Spacer()
-            ForEach(item.shown, id: \.self) { key in HintChip(KeyMenuItem.symbols(key), tokens) }
+            ForEach(item.shown, id: \.self) { KeyCap(KeyMenuItem.symbols($0), tokens) }
         }
-        .frame(minHeight: UIPolicy.minimumTarget)
+        .frame(minHeight: PanelGrid.rowHeight)
+        .accessibilityElement(children: .combine)
     }
+}
+
+/// Lets ⌘Q quit while the sheet this sits in is open: AppKit refuses by default, and this sheet holds no work to lose.
+private struct QuitThroughSheet: NSViewRepresentable {
+    private final class Probe: NSView {
+        override func viewDidMoveToWindow() { window?.preventsApplicationTerminationWhenModal = false }
+    }
+
+    func makeNSView(context: Context) -> NSView { Probe() }
+    func updateNSView(_ view: NSView, context: Context) {}
 }
