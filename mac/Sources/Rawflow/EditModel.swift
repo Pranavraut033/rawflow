@@ -91,8 +91,10 @@ final class EditModel {
     /// Sections whose "More" is open: kept for the app run, never stored (S10-A21).
     var moreOpen: Set<String> = []
     /// The open sections, kept for the app run. Light and Colour start open (Tauri `Panel.tsx` OPEN); "look" is the Look
-    /// tab's Strength, which has no header to close.
-    var openSections: Set<String> = ["look", "suggested", "light", "colour"]
+    /// tab's Strength, and the Details groups are always open: neither has a header to close.
+    var openSections: Set<String> = [
+        "look", "suggested", "light", "colour", DetailsPanel.description, DetailsPanel.important, DetailsPanel.all,
+    ]
     /// The white balance picker is on: a click on the photo picks (S10 §2.5).
     var picking = false {
         didSet { if picking != oldValue, viewPos != .fit { invalidate() } }  // Fit while it is on, the view after
@@ -246,6 +248,66 @@ final class EditModel {
         }
     }
 
+    /// The Details filter's text; here because the arrows skip the rows it hides.
+    var detailsFilter = ""
+    /// The "All" rows the filter leaves.
+    var detailsShown: [Detail2] {
+        (details?.all ?? []).filter {
+            detailsFilter.isEmpty || $0.label.localizedCaseInsensitiveContains(detailsFilter)
+                || $0.value.localizedCaseInsensitiveContains(detailsFilter)
+        }
+    }
+
+    /// The open photo's description as the core last gave it, and the fields still being saved, oldest first.
+    private var storedInfo: PhotoInfo?
+    private var unsavedInfo: [(id: Int, field: InfoField, text: String)] = []
+    private var infoSaves = 0
+    private var infoSaving: Task<String?, Never>?
+    /// Why the description could not be read.
+    private(set) var infoError: String?
+    /// The description shown, with what is not saved yet; nil until read, and nothing can be edited before that.
+    var info: PhotoInfo? { storedInfo.map { unsavedInfo.reduce($0) { $1.field.set($1.text, in: $0) } } }
+
+    /// Reads the open photo's description; an answer for another photo is dropped, as in `loadDetails`.
+    func loadInfo() async {
+        guard let client, let asked = hash else { return }
+        infoError = nil
+        do {
+            let read = try await client.libraryInfoGet(HashReq(hash: asked))
+            if !Task.isCancelled, hash == asked { storedInfo = read }
+        } catch {
+            if !Task.isCancelled, hash == asked { infoError = AppModel.errorText(error) }
+        }
+    }
+
+    /// Shows one field of the photo `asked` at once and saves it after the saves before it, on a record read just then:
+    /// the core replaces the whole record. Returns why it failed; for a photo no longer open that is a toast instead.
+    func saveInfo(_ field: InfoField, _ text: String, of asked: String) async -> String? {
+        guard let client else { return "rawflow is not running. Restart it and try again." }
+        infoSaves += 1
+        let id = infoSaves
+        if hash == asked { unsavedInfo.append((id, field, text)) }
+        let before = infoSaving
+        let save = Task { () -> String? in
+            _ = await before?.value
+            defer { unsavedInfo.removeAll { $0.id == id } }
+            do {
+                let next = field.set(text, in: try await client.libraryInfoGet(HashReq(hash: asked)))
+                try await client.libraryInfoSet(InfoSetReq(hash: asked, info: next))
+                let read = (try? await client.libraryInfoGet(HashReq(hash: asked))) ?? next  // the core tidies the text
+                if hash == asked { storedInfo = read }
+                return nil
+            } catch {
+                let reason = AppModel.errorText(error)
+                if hash == asked { return reason }
+                app.say(.error, "The \(field.label.lowercased()) of the photo before was not saved. \(reason)")
+                return nil
+            }
+        }
+        infoSaving = save
+        return await save.value
+    }
+
     /// Asks the core for the fine-tune values of the document shown. One request at a time; a reply is applied
     /// only to the document it was asked of, else the document is asked again, except mid-drag (the commit at the
     /// release asks). Only while the Fine-tune tab is open, and never from a drag tick.
@@ -289,6 +351,7 @@ final class EditModel {
 
     /// Where ↑ and ↓ can go in the open tab, in the order `PanelView` draws it. Asked at the press, so it is never stale.
     var panelStops: [PanelStops] {
+        if panelTab == .details { return detailsStops }
         guard let panel, !controlsOff else { return [] }
         switch panelTab {
         case .details: return []
@@ -309,6 +372,20 @@ final class EditModel {
         if !suggested.isEmpty { all.insert(PanelStops(id: "suggested", controls: suggested.flatMap(stops)), at: 0) }
         let steps = openSections.contains("history") ? history.map { String($0.entry.seq) } : []
         return all + [PanelStops(id: "history", controls: steps)]
+    }
+
+    /// The Details rows; reading and copying work also while the controls are off.
+    private var detailsStops: [PanelStops] {
+        guard current != nil else { return [] }
+        let fields = info == nil ? [] : InfoField.allCases.map(\.rawValue)
+        let about = PanelStops(
+            id: DetailsPanel.description, controls: fields + [DetailsPanel.rating, DetailsPanel.flag])
+        guard let details else { return [about] }
+        return [
+            about,
+            PanelStops(id: DetailsPanel.important, controls: [DetailsPanel.copyAll] + details.important.map(\.label)),
+            PanelStops(id: DetailsPanel.all, controls: detailsShown.map(\.label)),
+        ]
     }
 
     /// A row's stops: its own, and its sliders'. A control the preset holds takes no focus.
@@ -395,7 +472,9 @@ final class EditModel {
 
     /// Another front end, or a batch, changed photos; the open one is read again.
     func libraryChanged(_ c: LibraryChanged) {
-        if let hash, c.hashes.contains(hash) { Task { await rereadPhoto() } }
+        guard let hash, c.hashes.contains(hash) else { return }
+        Task { await rereadPhoto() }
+        if storedInfo != nil { Task { await loadInfo() } }
     }
 
     /// A core error from a library command: its message on the banner unless it is silent; `E_LIBRARY_BUSY` marks
@@ -464,6 +543,9 @@ final class EditModel {
         meta = nil
         details = nil
         detailsFailed = false
+        storedInfo = nil
+        unsavedInfo = []
+        infoError = nil
         frame = nil
         histogram = nil
         focusTimer?.cancel()
@@ -918,6 +1000,11 @@ final class EditModel {
     var currentFlag: Flag {
         guard let current else { return .none }
         return app.items.first { $0.key == current.key }?.flag ?? current.flag
+    }
+    /// Its stars, likewise.
+    var currentRating: Int {
+        guard let current else { return 0 }
+        return app.items.first { $0.key == current.key }?.rating ?? current.rating
     }
 
     struct FineRead: Equatable {

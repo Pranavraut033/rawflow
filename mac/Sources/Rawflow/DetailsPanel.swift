@@ -1,21 +1,144 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The Edit column's Details tab (new, not in Tauri): the photo's file and camera facts as the core lists them
-// (`library_details`), "Important" first, then "All (A–Z)" under a filter field. Layout and input only: the rows,
-// their order and their text are the core's; the filter only hides rows on screen.
+// The Edit column's Details tab (new, not in Tauri): the photo's description (title, caption, keywords, creator,
+// copyright, stars, flag), edited in place, then its file and camera facts as the core lists them (`library_details`):
+// "Important", what the file does not record, and "All (A–Z)" under a filter field. A click on a fact copies it. Layout
+// and input only: the rows, their order, their text and every limit are the core's; the filter only hides rows on screen.
 import RawflowKit
 import struct RawflowProtocol.Detail2
 import struct RawflowProtocol.Details
+import enum RawflowProtocol.Flag
+import struct RawflowProtocol.PhotoInfo
 import SwiftUI
+
+/// The text fields of a photo's description, in the order shown.
+enum InfoField: String, CaseIterable {
+    case title, caption, keywords, creator, copyright
+
+    var label: String { rawValue.capitalized }
+
+    var placeholder: String {
+        switch self {
+        case .title: "Add a title"
+        case .caption: "Add a caption"
+        case .keywords: "Add keywords, with commas"
+        case .creator: "Add a creator"
+        case .copyright: "Add a copyright"
+        }
+    }
+
+    func text(_ info: PhotoInfo) -> String {
+        switch self {
+        case .title: info.title
+        case .caption: info.caption
+        case .keywords: info.keywords.joined(separator: ", ")
+        case .creator: info.creator
+        case .copyright: info.copyright
+        }
+    }
+
+    /// `info` with this field typed as `text`; the core trims it and drops empty and repeated keywords.
+    func set(_ text: String, in info: PhotoInfo) -> PhotoInfo {
+        PhotoInfo(
+            caption: self == .caption ? text : info.caption, copyright: self == .copyright ? text : info.copyright,
+            creator: self == .creator ? text : info.creator,
+            keywords: self == .keywords ? text.split(separator: ",").map(String.init) : info.keywords,
+            title: self == .title ? text : info.title)
+    }
+}
 
 struct DetailsPanel: View {
     @Bindable var model: EditModel
     let tokens: Tokens
-    @State private var filter = ""
+    /// The row (or Copy all) that says "Copied" just now, and how often something was copied.
+    @State private var copied: PanelStop?
+    @State private var copies = 0
+    @Environment(\.uiPolicy) private var policy
+
+    // The groups and the rows that are not facts, as `EditModel.panelStops` names them.
+    static let description = "details.description"
+    static let important = "details.important"
+    static let all = "details.all"
+    static let rating = "rating"
+    static let flag = "flag"
+    static let copyAll = "copy_all"
 
     /// Width of the label column, the same on every row so the values line up.
-    private static let labelWidth: CGFloat = 110
+    fileprivate static let labelWidth: CGFloat = 110
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            describe
+                .padding(.horizontal, PanelView.rowPadding)
+                .padding(.vertical, Scale.Space.s)
+                .environment(\.panelSection, Self.description)
+            facts
+        }
+        .task(id: copies) {
+            guard copied != nil, (try? await Task.sleep(for: .seconds(1.5))) != nil else { return }
+            policy.withMotion(.exit) { copied = nil }
+        }
+    }
+
+    // MARK: Description
+
+    private var describe: some View {
+        VStack(alignment: .leading, spacing: Scale.Space.s) {
+            heading("Description")
+            // The rows stay in the tree while the next photo's are read, so that a field being typed in can save itself.
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(InfoField.allCases, id: \.self) { InfoRow(model: model, field: $0, tokens: tokens) }
+            }
+            .disabled(model.info == nil)
+            .loading(infoLoading, label: "Reading the description…") { skeletonRows(InfoField.allCases.count) }
+            .task(id: model.hash) { await model.loadInfo() }
+            if model.hash == nil, !model.opening {
+                NoticeLine(.info, "You can describe this photo once rawflow has read its file.", tokens)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if let error = model.infoError, model.info == nil {
+                NoticeLine(.error, error, tokens).fixedSize(horizontal: false, vertical: true)
+                Button("Try again") { Task { await model.loadInfo() } }.kitButton(.link, tokens)
+            }
+            RatingStars(rating: model.currentRating, keys: false, tokens: tokens, rate: rate)
+                .panelStop(Self.rating, ring: tokens)
+                .onPanelKey { key in
+                    switch key {
+                    case .step(let by) where abs(by) == 1: rate(min(5, max(0, model.currentRating + Int(by))))
+                    case .reset: rate(0)
+                    default: return false
+                    }
+                    return true
+                }
+            FlagChips(flag: model.currentFlag, tokens: tokens, set: flag)
+                .panelStop(Self.flag, ring: tokens)
+                .onPanelKey { key in
+                    switch key {
+                    case .step(let by) where abs(by) == 1:
+                        let order: [Flag] = [.pick, .reject, .none]  // as the chips stand
+                        let next = (order.firstIndex(of: model.currentFlag) ?? 0) + Int(by)
+                        if order.indices.contains(next) { flag(order[next]) }
+                    case .reset: flag(.none)
+                    default: return false
+                    }
+                    return true
+                }
+        }
+    }
+
+    private var infoLoading: Bool {
+        model.info == nil && model.infoError == nil && (model.hash != nil || model.opening)
+    }
+
+    private func rate(_ n: Int) {
+        if let open = model.current, n != model.currentRating { model.app.rate(n, targets: [open]) }
+    }
+
+    private func flag(_ f: Flag) {
+        if let open = model.current { model.app.flag(f, targets: [open]) }
+    }
+
+    // MARK: Facts
+
+    private var facts: some View {
         Group {
             if let details = model.details {
                 content(details)
@@ -42,62 +165,263 @@ struct DetailsPanel: View {
     private var skeleton: some View {
         VStack(alignment: .leading, spacing: Scale.Space.s) {
             Skeleton(tokens: tokens).frame(width: Self.labelWidth, height: Scale.Text.body.rawValue)
-            ForEach(0..<12, id: \.self) { _ in
-                HStack(spacing: Scale.Space.s) {
-                    SkeletonText(tokens: tokens).frame(width: Self.labelWidth)
-                    SkeletonText(tokens: tokens)
-                }
-                .padding(.vertical, Scale.Space.xs / 2)
-            }
+            skeletonRows(12)
         }
         .padding(.horizontal, PanelView.rowPadding)
         .padding(.vertical, Scale.Space.s)
     }
 
-    private func content(_ details: Details) -> some View {
-        let shown = details.all.filter {
-            filter.isEmpty || $0.label.localizedCaseInsensitiveContains(filter)
-                || $0.value.localizedCaseInsensitiveContains(filter)
+    private func skeletonRows(_ count: Int) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(0..<count, id: \.self) { _ in
+                HStack(spacing: Scale.Space.s) {
+                    SkeletonText(tokens: tokens).frame(width: Self.labelWidth)
+                    SkeletonText(tokens: tokens)
+                }
+                .frame(minHeight: UIPolicy.minimumTarget)
+            }
         }
+    }
+
+    private func content(_ details: Details) -> some View {
+        let shown = model.detailsShown
         return VStack(alignment: .leading, spacing: Scale.Space.l) {
             VStack(alignment: .leading, spacing: Scale.Space.s) {
-                SectionLabel("Important", tokens)
-                rows(details.important)
-            }
-            VStack(alignment: .leading, spacing: Scale.Space.s) {
-                SectionLabel("All (A–Z)", tokens)
-                KitField(
-                    placeholder: "Filter", text: $filter, symbol: "line.3.horizontal.decrease", clear: "Clear filter",
-                    tokens: tokens)
-                if shown.isEmpty {
-                    HStack {
-                        Text(verbatim: "No detail matches “\(filter)”.").foregroundStyle(tokens(.muted))
-                        Button("Clear filter") { filter = "" }.kitButton(.link, tokens)
+                HStack(spacing: Scale.Space.s) {
+                    heading("Important")
+                    if copied?.control == Self.copyAll { DoneLabel("Copied", tokens) }
+                    Button("Copy all") { copyAll(details) }
+                        .kitButton(.link, tokens)
+                        .help("Copy the description and every detail as text")
+                        .panelStop(Self.copyAll, ring: tokens)
+                        .onPanelKey {
+                            if $0 == .enter { copyAll(details) }
+                            return $0 == .enter
+                        }
+                }
+                VStack(spacing: 0) {
+                    rows(details.important, Self.important)
+                    ForEach(details.missing, id: \.self) { label in
+                        DetailLine(label: label, tokens: tokens) {
+                            Text("not recorded").foregroundStyle(tokens(.muted))
+                        }
+                        .frame(minHeight: UIPolicy.minimumTarget)
+                        .accessibilityElement(children: .combine)
                     }
-                } else {
-                    rows(shown)
                 }
             }
+            .environment(\.panelSection, Self.important)
+            VStack(alignment: .leading, spacing: Scale.Space.s) {
+                heading("All (A–Z)")
+                KitField(
+                    placeholder: "Filter", text: $model.detailsFilter, symbol: "line.3.horizontal.decrease",
+                    clear: "Clear filter", tokens: tokens)
+                if shown.isEmpty {
+                    HStack {
+                        Text(verbatim: "No detail matches “\(model.detailsFilter)”.").foregroundStyle(tokens(.muted))
+                        Button("Clear filter") { model.detailsFilter = "" }.kitButton(.link, tokens)
+                    }
+                } else {
+                    VStack(spacing: 0) { rows(shown, Self.all) }
+                }
+            }
+            .environment(\.panelSection, Self.all)
         }
         .padding(.horizontal, PanelView.rowPadding)
         .padding(.vertical, Scale.Space.s)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func rows(_ rows: [Detail2]) -> some View {
-        VStack(spacing: 0) {
-            ForEach(rows, id: \.label) { row in
-                HStack(alignment: .firstTextBaseline, spacing: Scale.Space.s) {
-                    Text(verbatim: row.label)
-                        .foregroundStyle(tokens(.muted))
-                        .frame(width: Self.labelWidth, alignment: .leading)
-                    Text(verbatim: row.value)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+    /// A group's heading; ⌥↑ and ⌥↓ stop at it.
+    private func heading(_ title: String) -> some View {
+        SectionLabel(title, tokens).frame(maxWidth: .infinity, alignment: .leading).panelStop(nil, ring: tokens)
+    }
+
+    private func rows(_ rows: [Detail2], _ section: String) -> some View {
+        ForEach(rows, id: \.label) { row in
+            let stop = PanelStop(section: section, control: row.label)
+            let done = copied == stop
+            let act = { copy(row.value, saying: row.label, at: stop) }
+            Button(action: act) {
+                DetailLine(label: row.label, tokens: tokens) {
+                    // The tick takes the value's place, so nothing moves.
+                    Text(verbatim: row.value).fixedSize(horizontal: false, vertical: true)
+                        .opacity(done ? 0 : 1)
+                        .overlay(alignment: .topLeading) { if done { DoneLabel("Copied", tokens).fixedSize() } }
                 }
                 .padding(.vertical, Scale.Space.xs)
-                .hoverRow(tokens, cornerRadius: Scale.Radius.small)
+            }
+            .kitButton(.row(), tokens)
+            .help("Click to copy")
+            .accessibilityLabel(Text(verbatim: "\(row.label), \(row.value)"))
+            .accessibilityHint("Copies the value")
+            .panelStop(row.label, ring: tokens)
+            .onPanelKey {
+                if $0 == .enter { act() }
+                return $0 == .enter
+            }
+            .padding(.horizontal, -Scale.Space.s)  // the button's own inset, so the text lines up with the headings
+        }
+    }
+
+    // MARK: Copying
+
+    private func copyAll(_ details: Details) {
+        let described = model.info.map { info in
+            InfoField.allCases.map { Detail2(label: $0.label, value: $0.text(info)) }.filter { !$0.value.isEmpty }
+        }
+        let lines = ((described ?? []) + details.important + details.all).map { "\($0.label): \($0.value)" }
+        copy(
+            lines.joined(separator: "\n"), saying: "All details",
+            at: PanelStop(section: Self.important, control: Self.copyAll))
+    }
+
+    private func copy(_ text: String, saying name: String, at stop: PanelStop) {
+        NSPasteboard.general.clearContents()
+        guard NSPasteboard.general.setString(text, forType: .string) else {
+            model.app.say(.error, "\(name) could not be copied. Try again.")
+            return
+        }
+        copies += 1
+        policy.easeIfClicked(.standard) { copied = stop }
+        policy.announce("\(name) copied")
+    }
+}
+
+/// A label in the panel's label column and what stands beside it.
+private struct DetailLine<Value: View>: View {
+    let label: String
+    let tokens: Tokens
+    @ViewBuilder let value: Value
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Scale.Space.s) {
+            Text(verbatim: label).foregroundStyle(tokens(.muted))
+                .frame(width: DetailsPanel.labelWidth, alignment: .leading)
+            value.multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+/// One field of the description: a row that turns into a text field on a click or Return. Return saves, and so does
+/// leaving the field or the photo; Esc cancels.
+private struct InfoRow: View {
+    let model: EditModel
+    let field: InfoField
+    let tokens: Tokens
+    /// The text being typed; nil when not editing.
+    @State private var draft: String?
+    /// What the field held, and the photo it is of, when the typing began: the photo may change before the save.
+    @State private var original = ""
+    @State private var photo = ""
+    @State private var focused = false
+    /// The core's reason for refusing the last save, and the text it refused: the next edit starts with it.
+    @State private var error: String?
+    @State private var refused: String?
+    @State private var tries = 0
+    @State private var saved = false
+    @State private var saves = 0
+    @Environment(\.panelFocus) private var focus
+    @Environment(\.panelSection) private var section
+    @Environment(\.uiPolicy) private var policy
+
+    private var shown: String { model.info.map(field.text) ?? "" }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Group {
+                if draft != nil { editor } else { row }
+            }
+            .panelStop(field.rawValue, ring: tokens)
+            .onPanelKey { key in
+                guard key == .enter, draft == nil else { return false }
+                begin()
+                return true
+            }
+            .shake(trigger: tries)
+            if let error { ErrorSlot(text: error, lines: 2, tokens: tokens) }
+        }
+        .onChange(of: model.hash) {
+            commit()
+            (error, refused, saved) = (nil, nil, false)
+        }
+        .onDisappear { commit() }
+        .task(id: saves) {
+            guard saved, (try? await Task.sleep(for: .seconds(1.5))) != nil else { return }
+            policy.withMotion(.exit) { saved = false }
+        }
+    }
+
+    private var row: some View {
+        Button(action: begin) {
+            DetailLine(label: field.label, tokens: tokens) {
+                Text(verbatim: shown.isEmpty ? field.placeholder : shown)
+                    .foregroundStyle(tokens(shown.isEmpty ? .muted : .text))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .overlay(alignment: .topLeading) {
+                // At the end of the label's column, so the new value stays in sight.
+                if saved {
+                    DoneLabel("Saved", tokens).font(.scale(.caption)).fixedSize()
+                        .frame(width: DetailsPanel.labelWidth, alignment: .trailing)
+                }
+            }
+            .padding(.vertical, Scale.Space.xs)
+        }
+        .kitButton(.row(), tokens)
+        .help(Text(verbatim: "Click to edit the \(field.rawValue)"))
+        .accessibilityLabel(Text(verbatim: "\(field.label), \(shown.isEmpty ? "empty" : shown)"))
+        .accessibilityHint("Edits the \(field.rawValue)")
+        .padding(.horizontal, -Scale.Space.s)
+    }
+
+    private var editor: some View {
+        DetailLine(label: field.label, tokens: tokens) {
+            KitField(
+                placeholder: field.placeholder, text: Binding(get: { draft ?? "" }, set: { if draft != nil { draft = $0 } }),
+                focus: $focused, spoken: field.label, tokens: tokens
+            )
+            .onAppear { focused = true }
+            .onChange(of: focused) { _, on in if !on { commit() } }
+            .onSubmit {
+                commit()
+                standOnRow()
+            }
+            .onExitCommand {
+                draft = nil
+                (error, refused) = (nil, nil)
+                standOnRow()
+            }
+        }
+    }
+
+    private func standOnRow() { focus?.wrappedValue = PanelStop(section: section, control: field.rawValue) }
+
+    private func begin() {
+        guard let hash = model.hash, model.info != nil else { return }
+        (photo, original, saved) = (hash, shown, false)
+        draft = refused ?? shown
+    }
+
+    /// Closes the field and saves what was typed, for the photo it was typed for. Once per edit: the second call of a
+    /// Return that also takes the focus away finds no draft.
+    private func commit() {
+        guard let text = draft else { return }
+        draft = nil
+        (error, refused) = (nil, nil)
+        guard text != original else { return }
+        let photo = photo
+        Task {
+            let reason = await model.saveInfo(field, text, of: photo)
+            guard model.hash == photo else { return }
+            if let reason {
+                (error, refused) = (reason, text)
+                tries += 1
+                policy.announce(reason)
+            } else {
+                saves += 1
+                policy.withMotion(.standard) { saved = true }
+                policy.announce("\(field.label) saved")
             }
         }
     }

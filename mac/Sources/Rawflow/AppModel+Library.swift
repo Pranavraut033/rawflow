@@ -230,7 +230,7 @@ extension AppModel {
 
     // MARK: Ratings and flags
 
-    func rate(_ n: Int) { save(.rating(n), on: targets) }
+    func rate(_ n: Int, targets override: [Item]? = nil) { save(.rating(n), on: override ?? targets) }
     func flag(_ f: Flag, targets override: [Item]? = nil) { save(.flag(f), on: override ?? targets) }
 
     /// The item with its unsaved rating and flag.

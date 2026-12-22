@@ -159,6 +159,11 @@ in the tooltips. `SlidingTabs` can neither fill a width nor hold a dot. Reset si
 these do?" fold scroll; the footer stays in place with Reset all at the left, Cancel and Done (the one primary) at the right.
 The photo keeps the frame, the grid and the straighten dial.
 
+**Details:** a click or Return on a description row turns it into a field in place. Return or leaving the field saves, Esc
+cancels; "Saved" shows at the label, a refusal under the row, and the next edit starts with the refused text. A click or
+Return on a fact copies it, and "Copied" stands in for the value a moment. What the file lacks is listed as "not recorded"
+in `muted`. ↑ and ↓ go through the rows, ← and → change the stars and the flag, Backspace clears them.
+
 ## Header and shortcut sheet
 
 - **Toolbar buttons are native:** no `kitButton` in a `.toolbar`. A kit style there takes clicks only on its own 24 pt, not

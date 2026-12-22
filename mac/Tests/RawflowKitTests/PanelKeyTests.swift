@@ -161,6 +161,7 @@ func panel_stops_follow_what_the_panel_shows() throws {
     #expect(colour[hsl + 1] == "basic.hsl.red.h")
     #expect(!colour.contains("basic.hsl.red.s"))
     #expect(model.panelStops.last == PanelStops(id: "history", controls: []))
+    // Before its description and facts are read, Details has only the stars and the flag to stand on.
     model.panelTab = .details
-    #expect(model.panelStops.isEmpty)
+    #expect(model.panelStops == [PanelStops(id: DetailsPanel.description, controls: ["rating", "flag"])])
 }

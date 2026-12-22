@@ -842,6 +842,54 @@ private struct PhotoTile: View {
     }
 }
 
+// MARK: Rating and flag, shared by the selection panel and the Edit view's Details
+
+struct RatingStars: View {
+    /// Nil when the photos differ.
+    let rating: Int?
+    /// The digits rate in the Library only; elsewhere the tooltips do not name them.
+    let keys: Bool
+    let tokens: Tokens
+    let rate: (Int) -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(1...5, id: \.self) { r in
+                Button("Rate \(r)", systemImage: r <= rating ?? 0 ? "star.fill" : "star") { rate(r) }
+                    .kitButton(.icon(), tokens)
+                    .help(Text(verbatim: (r == 1 ? "1 star" : "\(r) stars") + (keys ? " (\(r))" : "")))
+                    .accessibilityAddTraits(r == rating ? .isSelected : [])
+            }
+            Spacer()
+            Button("No stars", systemImage: "star.slash") { rate(0) }
+                .kitButton(.icon(), tokens).help(Text(verbatim: keys ? "No stars (0)" : "No stars"))
+        }
+    }
+}
+
+struct FlagChips: View {
+    /// Nil when the photos differ.
+    let flag: Flag?
+    let tokens: Tokens
+    let set: (Flag) -> Void
+
+    var body: some View {
+        HStack(spacing: Scale.Space.xs) {
+            chip("Keep", "checkmark.circle", .pick, on: flag == .pick, "Keep (P)")
+            chip("Reject", "xmark.circle", .reject, on: flag == .reject, "Reject (X)")
+            chip("Unflag", "flag.slash", .none, on: false, "Unflag (U)")
+        }
+    }
+
+    private func chip(_ label: String, _ symbol: String, _ flag: Flag, on: Bool, _ help: String) -> some View {
+        Button { set(flag) } label: {
+            Label(label, systemImage: symbol).labelStyle(.titleAndIcon).frame(maxWidth: .infinity)
+        }
+        .kitButton(.chip(on: on), tokens).help(Text(verbatim: help))
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
 // MARK: Selection panel and info card (Tauri `library/SelectionPanel.tsx`, `InfoCard.tsx`)
 
 struct SelectionPanel: View {
@@ -864,21 +912,8 @@ struct SelectionPanel: View {
                     .numberRoll(n)
                 VStack(alignment: .leading, spacing: Scale.Space.xs) {
                     SectionLabel("Rating and flag", tokens)
-                    HStack(spacing: 0) {
-                        ForEach(1...5, id: \.self) { r in
-                            Button("Rate \(r)", systemImage: r <= rating ?? 0 ? "star.fill" : "star") { app.rate(r) }
-                                .kitButton(.icon(), tokens).help(Text(verbatim: "\(r) stars (\(r))"))
-                                .accessibilityAddTraits(r == rating ? .isSelected : [])
-                        }
-                        Spacer()
-                        Button("No stars", systemImage: "star.slash") { app.rate(0) }
-                            .kitButton(.icon(), tokens).help("No stars (0)")
-                    }
-                    HStack(spacing: Scale.Space.xs) {
-                        flagChip("Keep", "checkmark.circle", .pick, on: flag == .pick, "Keep (P)")
-                        flagChip("Reject", "xmark.circle", .reject, on: flag == .reject, "Reject (X)")
-                        flagChip("Unflag", "flag.slash", .none, on: false, "Unflag (U)")
-                    }
+                    RatingStars(rating: rating, keys: true, tokens: tokens) { app.rate($0) }
+                    FlagChips(flag: flag, tokens: tokens) { app.flag($0) }
                 }
                 .disabled(none)
                 Divider()
@@ -927,14 +962,6 @@ struct SelectionPanel: View {
     }
 
     private func wide(_ text: String) -> some View { Text(verbatim: text).frame(maxWidth: .infinity) }
-
-    private func flagChip(_ label: String, _ symbol: String, _ flag: Flag, on: Bool, _ help: String) -> some View {
-        Button { app.flag(flag) } label: {
-            Label(label, systemImage: symbol).labelStyle(.titleAndIcon).frame(maxWidth: .infinity)
-        }
-        .kitButton(.chip(on: on), tokens).help(Text(verbatim: help))
-        .accessibilityAddTraits(on ? .isSelected : [])
-    }
 
     /// The running batch's count with Cancel, then what came of it. Until the first count there is only its name.
     @ViewBuilder private var batchState: some View {
