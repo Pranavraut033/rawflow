@@ -90,7 +90,7 @@ struct DetailsPanel: View {
             }
             .disabled(model.info == nil)
             .loading(infoLoading, label: "Reading the description…") { skeletonRows(InfoField.allCases.count) }
-            .task(id: model.hash) { await model.loadInfo() }
+            .task(id: model.detailsKey) { await model.loadInfo() }
             if model.hash == nil, !model.opening {
                 NoticeLine(.info, "You can describe this photo once rawflow has read its file.", tokens)
                     .fixedSize(horizontal: false, vertical: true)
@@ -156,8 +156,8 @@ struct DetailsPanel: View {
             }
         }
         .loading(loading, label: "Reading the details…") { skeleton }
-        // Each photo (and its hash, once known) reads its own rows; the tab is only in the tree while it is open.
-        .task(id: model.hash ?? model.current?.path) { await model.loadDetails() }
+        // Each photo opened (and its hash, once known) reads its own rows; the tab is only in the tree while it is open.
+        .task(id: model.detailsKey) { await model.loadDetails() }
     }
 
     private var loading: Bool { model.details == nil && !model.detailsFailed && model.current?.path != nil }
@@ -315,9 +315,6 @@ private struct InfoRow: View {
     @State private var original = ""
     @State private var photo = ""
     @State private var focused = false
-    /// The core's reason for refusing the last save, and the text it refused: the next edit starts with it.
-    @State private var error: String?
-    @State private var refused: String?
     @State private var tries = 0
     @State private var saved = false
     @State private var saves = 0
@@ -339,11 +336,11 @@ private struct InfoRow: View {
                 return true
             }
             .shake(trigger: tries)
-            if let error { ErrorSlot(text: error, lines: 2, tokens: tokens) }
+            if let refused = model.refusedInfo[field] { ErrorSlot(text: refused.reason, lines: 2, tokens: tokens) }
         }
         .onChange(of: model.hash) {
             commit()
-            (error, refused, saved) = (nil, nil, false)
+            saved = false
         }
         .onDisappear { commit() }
         .task(id: saves) {
@@ -389,7 +386,7 @@ private struct InfoRow: View {
             }
             .onExitCommand {
                 draft = nil
-                (error, refused) = (nil, nil)
+                model.dropRefused(field)
                 standOnRow()
             }
         }
@@ -400,7 +397,7 @@ private struct InfoRow: View {
     private func begin() {
         guard let hash = model.hash, model.info != nil else { return }
         (photo, original, saved) = (hash, shown, false)
-        draft = refused ?? shown
+        draft = model.refusedInfo[field]?.text ?? shown
     }
 
     /// Closes the field and saves what was typed, for the photo it was typed for. Once per edit: the second call of a
@@ -408,14 +405,13 @@ private struct InfoRow: View {
     private func commit() {
         guard let text = draft else { return }
         draft = nil
-        (error, refused) = (nil, nil)
+        model.dropRefused(field)
         guard text != original else { return }
         let photo = photo
         Task {
             let reason = await model.saveInfo(field, text, of: photo)
-            guard model.hash == photo else { return }
+            guard model.hash == photo, model.infoShown else { return }  // else the model has said it
             if let reason {
-                (error, refused) = (reason, text)
                 tries += 1
                 policy.announce(reason)
             } else {

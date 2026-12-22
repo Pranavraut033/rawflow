@@ -633,7 +633,7 @@ struct CropPanel: View {
                     switch press.key {
                     case .leftArrow: guide = false
                     case .rightArrow: guide = true
-                    default: guide.toggle()
+                    default: if press.phase == .down { guide.toggle() }  // a key held down presses once
                     }
                     return .handled
                 }

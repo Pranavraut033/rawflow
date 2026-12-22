@@ -55,7 +55,7 @@ final class AppModel {
     /// The first tiles have come in one after another; they do so once.
     var gridSeen = false
     /// Ratings and flags shown but not saved yet, by photo and in the order pressed.
-    @ObservationIgnored var unsaved: [String: [(id: Int, mark: Mark)]] = [:]
+    var unsaved: [String: [(id: Int, mark: Mark)]] = [:]
     @ObservationIgnored var saving: Task<Void, Never>?
     @ObservationIgnored var saves = 0
     var thumbs: [ItemKey: NSImage] = [:]

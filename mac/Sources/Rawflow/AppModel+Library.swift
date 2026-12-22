@@ -19,6 +19,18 @@ struct BatchNote: Equatable {
 enum Mark {
     case rating(Int)
     case flag(Flag)
+
+    /// `item` with this mark, all else the same.
+    func set(on item: Item) -> Item {
+        var (rating, flag) = (item.rating, item.flag)
+        switch self {
+        case .rating(let n): rating = n
+        case .flag(let f): flag = f
+        }
+        return Item(
+            capturedAt: item.capturedAt, edited: item.edited, exportState: item.exportState, flag: flag, key: item.key,
+            kind: item.kind, name: item.name, offline: item.offline, path: item.path, rating: rating)
+    }
 }
 
 extension AppModel {
@@ -235,17 +247,7 @@ extension AppModel {
 
     /// The item with its unsaved rating and flag.
     func marked(_ item: Item) -> Item {
-        guard let marks = unsaved[item.itemId] else { return item }
-        var (rating, flag) = (item.rating, item.flag)
-        for (_, mark) in marks {
-            switch mark {
-            case .rating(let n): rating = n
-            case .flag(let f): flag = f
-            }
-        }
-        return Item(
-            capturedAt: item.capturedAt, edited: item.edited, exportState: item.exportState, flag: flag, key: item.key,
-            kind: item.kind, name: item.name, offline: item.offline, path: item.path, rating: rating)
+        (unsaved[item.itemId] ?? []).reduce(item) { $1.mark.set(on: $0) }
     }
 
     /// Shows the mark at once, then saves it on each target in turn (a pending photo is hashed first), after the
@@ -285,6 +287,8 @@ extension AppModel {
                     case .rating(let n): try await client.librarySetRating(SetRatingReq(hash: hash, rating: n))
                     case .flag(let f): try await client.librarySetFlag(SetFlagReq(flag: f, hash: hash))
                     }
+                    // The open photo keeps its mark when the grid's filter drops it.
+                    if let open = edit.current, open.itemId == item.itemId { edit.current = mark.set(on: open) }
                 } catch {
                     failed.append(item)
                     reason = Self.errorText(error)

@@ -265,6 +265,15 @@ final class EditModel {
     private var infoSaving: Task<String?, Never>?
     /// Why the description could not be read.
     private(set) var infoError: String?
+    /// Fields of the open photo the core refused to save: its reason, and the text, which the next edit starts with.
+    /// Kept here because a row goes away with its tab.
+    private(set) var refusedInfo: [InfoField: (reason: String, text: String)] = [:]
+    /// The description's rows are on screen, so a refusal shows there.
+    var infoShown: Bool { app.view == .edit && panelTab == .details && !cropping }
+    func dropRefused(_ field: InfoField) { refusedInfo[field] = nil }
+    /// Goes up with every `open`: the Details tab reads again even when the same photo was opened again.
+    private var openings = 0
+    var detailsKey: String { "\(openings) \(hash ?? current?.path ?? "")" }
     /// The description shown, with what is not saved yet; nil until read, and nothing can be edited before that.
     var info: PhotoInfo? { storedInfo.map { unsavedInfo.reduce($0) { $1.field.set($1.text, in: $0) } } }
 
@@ -281,9 +290,10 @@ final class EditModel {
     }
 
     /// Shows one field of the photo `asked` at once and saves it after the saves before it, on a record read just then:
-    /// the core replaces the whole record. Returns why it failed; for a photo no longer open that is a toast instead.
+    /// the core replaces the whole record. Returns why it failed; that is a toast too when its row is not on screen, and
+    /// only a toast for a photo no longer open.
     func saveInfo(_ field: InfoField, _ text: String, of asked: String) async -> String? {
-        guard let client else { return "rawflow is not running. Restart it and try again." }
+        guard let client else { return refuse(field, text, of: asked, "rawflow is not running. Restart it and try again.") }
         infoSaves += 1
         let id = infoSaves
         if hash == asked { unsavedInfo.append((id, field, text)) }
@@ -295,17 +305,24 @@ final class EditModel {
                 let next = field.set(text, in: try await client.libraryInfoGet(HashReq(hash: asked)))
                 try await client.libraryInfoSet(InfoSetReq(hash: asked, info: next))
                 let read = (try? await client.libraryInfoGet(HashReq(hash: asked))) ?? next  // the core tidies the text
-                if hash == asked { storedInfo = read }
+                if hash == asked { (storedInfo, refusedInfo[field]) = (read, nil) }
                 return nil
             } catch {
-                let reason = AppModel.errorText(error)
-                if hash == asked { return reason }
-                app.say(.error, "The \(field.label.lowercased()) of the photo before was not saved. \(reason)")
-                return nil
+                return refuse(field, text, of: asked, AppModel.errorText(error))
             }
         }
         infoSaving = save
         return await save.value
+    }
+
+    private func refuse(_ field: InfoField, _ text: String, of asked: String, _ reason: String) -> String? {
+        guard hash == asked else {
+            app.say(.error, "The \(field.label.lowercased()) of the photo before was not saved. \(reason)")
+            return nil
+        }
+        refusedInfo[field] = (reason, text)
+        if !infoShown { app.say(.error, "The \(field.label.lowercased()) was not saved. \(reason)") }
+        return reason
     }
 
     /// Asks the core for the fine-tune values of the document shown. One request at a time; a reply is applied
@@ -545,7 +562,9 @@ final class EditModel {
         detailsFailed = false
         storedInfo = nil
         unsavedInfo = []
+        refusedInfo = [:]
         infoError = nil
+        openings += 1
         frame = nil
         histogram = nil
         focusTimer?.cancel()
@@ -996,16 +1015,17 @@ final class EditModel {
 
     /// What a fine-tune slider shows besides its knob: the true total (it may pass the track), the tick, the
     /// spoken value and whether the preset holds it. Nil for a control without a field.
+    /// The open photo as the library list has it, or with its own marks when a filter left it out. Found by its id: the
+    /// key of a photo opened before it was hashed is out of date.
+    private var listed: Item? {
+        current.map { open in
+            app.items.first { $0.itemId == open.itemId || $0.key == open.key } ?? app.marked(open)
+        }
+    }
     /// The open photo's current cull flag, kept in sync with the library list.
-    var currentFlag: Flag {
-        guard let current else { return .none }
-        return app.items.first { $0.key == current.key }?.flag ?? current.flag
-    }
+    var currentFlag: Flag { listed?.flag ?? .none }
     /// Its stars, likewise.
-    var currentRating: Int {
-        guard let current else { return 0 }
-        return app.items.first { $0.key == current.key }?.rating ?? current.rating
-    }
+    var currentRating: Int { listed?.rating ?? 0 }
 
     struct FineRead: Equatable {
         let total: Double
