@@ -608,6 +608,12 @@ struct CanvasView: View {
                 help: EditView.tip("Paste edits…", "edit.paste_picker", model.app.router) + " · ⌘V pastes last groups"
             ) { model.app.paste() }
                 .disabled(model.controlsOff || model.app.batchRunning)
+            barButton(
+                "Apply previous photo's edits", "arrow.uturn.forward.square", key: "edit.apply_previous",
+                help: EditView.tip("Apply previous photo's edits", "edit.apply_previous", model.app.router)
+                    + " · leaves what you copied alone"
+            ) { model.app.applyPrevious() }
+                .disabled(model.controlsOff || model.app.batchRunning || model.app.previousPhoto == nil)
             let n = model.app.editTargets.count
             if n > 1 {
                 let off = model.controlsOff || model.app.batchRunning

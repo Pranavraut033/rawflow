@@ -2654,7 +2654,7 @@ final class EditModel {
         "edit.undo", "edit.redo", "photo.prev", "photo.next", "view.before_hold", "view.split", "edit.reset_all",
         "edit.auto", "go.preset_search", "photo.rotate_left", "photo.rotate_right", "tool.wb_picker",
         "tool.crop", KeyRouter.cropConfirm, KeyRouter.cropCancel, "view.zoom_toggle", "view.zoom_in", "view.zoom_out",
-        "edit.copy", "edit.paste", "edit.paste_picker", "select.all", "select.none", "select.extend",
+        "edit.copy", "edit.paste", "edit.paste_picker", "edit.apply_previous", "select.all", "select.none", "select.extend",
         "view.clipping", "photo.pick", "photo.reject", "photo.unflag",
     ]
 
@@ -2671,6 +2671,7 @@ final class EditModel {
         case "edit.copy": copyEdits()
         case "edit.paste": if disabled == nil { app.pasteNow() }
         case "edit.paste_picker": if disabled == nil { app.paste() }
+        case "edit.apply_previous": if disabled == nil { app.applyPrevious() }
         case "view.clipping":
             let on = !(clipHighlights || clipShadows)
             (clipHighlights, clipShadows) = (on, on)

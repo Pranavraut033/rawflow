@@ -401,6 +401,27 @@ extension AppModel {
         }
     }
 
+    /// The photo before the open one in the filmstrip: the source of "Apply previous".
+    var previousPhoto: Item? {
+        guard let open = edit.current?.key, let i = items.firstIndex(where: { $0.key == open }), i > 0 else { return nil }
+        return items[i - 1]
+    }
+
+    /// "Apply previous" (⌥⌘V) in Edit: the previous photo's stored edit goes into the open photo with the groups
+    /// last chosen, as ⌘V does, without touching what was copied or the clipboard history.
+    func applyPrevious() {
+        guard let client, let previous = previousPhoto else { return say(.info, "There is no photo before this one.") }
+        guard let hash = previous.key.hash else { return say(.info, "The previous photo has no edit yet.") }
+        pasteMode = .paste
+        Task {
+            guard let doc = try? await client.libraryState(HashReq(hash: hash)).document.doc else {
+                return say(.info, "The previous photo has no edit yet.")
+            }
+            await readPasteGroups()
+            pasteInto(pasteGroups, doc: doc)
+        }
+    }
+
     private func readPasteGroups() async {
         if case .array(let stored)? = try? await client?.settingsGet()["paste_groups"] {
             pasteGroups = stored.compactMap { $0.string.flatMap(RawflowProtocol.Group.init(rawValue:)) }

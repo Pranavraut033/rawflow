@@ -124,6 +124,15 @@
    "accelerator": true
   },
   {
+   "action": "edit.apply_previous",
+   "keys": [
+    "Alt+Cmd+V"
+   ],
+   "label": "Apply previous photo's edits",
+   "menu": "Edit",
+   "accelerator": true
+  },
+  {
    "action": "view.before_hold",
    "keys": [
     "\\"
