@@ -45,6 +45,7 @@ Pixel maths is S02; the edit and `exports` table are S01; item selection and `Ex
    LensModel, ExposureTime, FNumber, ISOSpeedRatings, FocalLength, DateTimeOriginal, OffsetTimeOriginal, the GPS IFD,
    Artist, Copyright, Orientation = 1, ColorSpace = sRGB. `NoGps` writes the same without the GPS IFD. `None` writes
    only Orientation = 1 and ColorSpace = sRGB. A field the original lacks is left out. (`S08-A13`–`S08-A15`)
+   The title, caption, keywords, creator and copyright written about the photo are added as S04 item 33 says.
 5. **Name.** The target file name is the `name` template with its tokens filled (§3.1) plus the extension. A bad token
    or a result that is not one valid file name, or is over 200 bytes before the extension, makes the plan fail with
    `E_EXPORT_NAME`; nothing starts. The extension is `.jpg`, `.tif` or `.png` by `format`; the 200-byte limit is

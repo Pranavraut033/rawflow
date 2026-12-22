@@ -152,6 +152,13 @@ sub-header 12 pt semibold in `text`; control label 12 pt in `muted`.
 | `.numberRoll` | counts; not slider values | `Text(verbatim: "\(n) selected").numberRoll(n)` |
 | `.shake` | an invalid field, with the reason as text | `field.shake(trigger: failedTries)` |
 
+**Tone curve:** the channels are the curve's own full-width pill, a coloured dot and one letter each (L R G B), full names
+in the tooltips. `SlidingTabs` can neither fill a width nor hold a dot. Reset sits in the sub-header.
+
+**Crop panel:** it takes the place of the tabs while cropping. A title, then Aspect, Rotate, Transform and the "What do
+these do?" fold scroll; the footer stays in place with Reset all at the left, Cancel and Done (the one primary) at the right.
+The photo keeps the frame, the grid and the straighten dial.
+
 ## Header and shortcut sheet
 
 - **Toolbar buttons are native:** no `kitButton` in a `.toolbar`. A kit style there takes clicks only on its own 24 pt, not
@@ -159,7 +166,8 @@ sub-header 12 pt semibold in `text`; control label 12 pt in `muted`.
 - **Back** works wherever there is somewhere to go back to: to the last workspace, and from Edit to the Library. Esc does
   the same, except in Edit, where it belongs to the crop and the panel.
 - **The shortcut sheet** opens with `?`, from the Help menu and from the keyboard button at the right of the footer. It has
-  a search field and lists the keys by view, the open view's first, as key caps. Its rows come from `app/src/keys.json`.
+  a search field and lists the keys by view, the open view's first, as key caps. Its rows come from `app/src/keys.json`; the
+  right panel's keys are the `panel` list there.
 
 ## Keyboard
 
@@ -177,6 +185,11 @@ One model for every slider, crop included. The row or the panel handles these ke
 | Esc | from the panel back to the photo |
 | ⌥↑ / ⌥↓ | previous / next section header; ← → on a header closes / opens it |
 | 1–3 (panel focused) | the Look, Fine-tune or Details tab |
+
+- **Headers in Edit** open and close with Return, not Space: Space is the hand tool there.
+- **The crop panel is the exception:** with the focus in it, Return and Space press the focused button, and Return on a
+  slider types a value. Return anywhere else confirms the crop; Esc cancels it.
+- **With Full Keyboard Access on,** Tab walks the controls inside Fine-tune; without it, Tab goes to the next region.
 
 ## Interactions
 

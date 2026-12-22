@@ -316,6 +316,8 @@ These work on the v2 library, not on a shoot's index. `<photo>` is a hash, a pat
 | `rawflow photo export-state <photo>` | `left`, `changed` or `exported` |
 | `rawflow photo exif <path>` | Metadata read from an original on disk |
 | `rawflow photo details <path>` | The main facts, then every other EXIF field (serial numbers included) |
+| `rawflow info get <photo>` | Title, caption, keywords, creator and copyright written about a photo; prints `{hash, info}` |
+| `rawflow info set <photo> [--title t] [--caption t] [--keyword k]... [--creator t] [--copyright t]` | Change them; omitted fields are kept, `""` empties a field; prints `{hash, info}` |
 
 ## Serve (S14)
 
