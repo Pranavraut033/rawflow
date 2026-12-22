@@ -99,6 +99,9 @@ final class EditModel {
     var picking = false {
         didSet { if picking != oldValue, viewPos != .fit { invalidate() } }  // Fit while it is on, the view after
     }
+    /// How much the picker's loupe enlarges the photo under the pointer; scroll changes it.
+    var pickZoom = 6.0
+    func pickZoom(by factor: Double) { pickZoom = min(16, max(2, pickZoom * factor)) }
     /// The crop & rotate tool is on (rail, key R): the photo shows whole under it and `cropDraft` is the frame.
     private(set) var cropping = false
     /// The frame being drawn, as fractions of the whole picture (x, y, w, h).

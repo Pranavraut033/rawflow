@@ -475,8 +475,10 @@ struct CanvasView: View {
             }
             if model.picking, let frame = model.frame {
                 let rect = SplitGeometry.fit(CGSize(width: frame.width, height: frame.height), in: size)
-                PickOverlay(size: rect.size) { model.pickWhite($0.x, $0.y) }
-                HintChip("Click a grey area, or press Enter for the centre", symbol: "eyedropper", tokens)
+                PickOverlay(size: rect.size, frame: frame, zoom: model.pickZoom, tokens: tokens) {
+                    model.pickWhite($0.x, $0.y)
+                }
+                HintChip("Click a grey area · scroll zooms the loupe · Enter picks the centre", symbol: "eyedropper", tokens)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                     .padding(Scale.Space.s)
                     .allowsHitTesting(false)
@@ -745,7 +747,12 @@ final class CanvasScroll {
                 event.modifierFlags.contains(.shift), event.hasPreciseScrollingDeltas
             )
             let used = MainActor.assumeIsolated {
-                guard let self, let model, let at = self.pointer, model.canZoom else { return false }
+                guard let self, let model, let at = self.pointer else { return false }
+                if model.picking {
+                    model.pickZoom(by: exp(dy * (precise ? 0.01 : 0.1)))
+                    return true
+                }
+                guard model.canZoom else { return false }
                 let k = precise ? 1.0 : 10.0  // a wheel's lines are not trackpad points
                 if command {
                     model.zoomAt(factor: min(2, max(0.5, exp(dy * 0.01))), px: at.x, py: at.y)
@@ -796,8 +803,12 @@ struct FocusOverlay: View {
 /// spot as fractions (u, v) of the photo.
 struct PickOverlay: View {
     let size: CGSize
+    let frame: CGImage
+    let zoom: Double
+    let tokens: Tokens
     let pick: (CGPoint) -> Void
     @State private var inside = false
+    @State private var at: CGPoint?
 
     var body: some View {
         Rectangle().fill(.clear)
@@ -808,9 +819,64 @@ struct PickOverlay: View {
                 if hovering, !inside { NSCursor.crosshair.push() } else if !hovering, inside { NSCursor.pop() }
                 inside = hovering
             }
+            .onContinuousHover { phase in
+                if case .active(let p) = phase { at = p } else { at = nil }
+            }
             .onDisappear { if inside { NSCursor.pop() } }
             .onTapGesture { pick(unitPoint($0, in: CGRect(origin: .zero, size: size))) }
+            .overlay(alignment: .topLeading) {
+                if let at {
+                    PickLoupe(frame: frame, photo: size, at: at, zoom: zoom, tokens: tokens)
+                        .offset(PickLoupe.corner(for: at, in: size))
+                        .allowsHitTesting(false)
+                }
+            }
             .accessibilityHidden(true)
+    }
+}
+
+/// The picker's magnifier: the shown frame around the pointer, enlarged, with the exact pixel marked. It follows the
+/// pointer without easing, and sits up and to the right of it unless the photo's edge is in the way.
+private struct PickLoupe: View {
+    let frame: CGImage
+    let photo: CGSize
+    let at: CGPoint
+    let zoom: Double
+    let tokens: Tokens
+    static let side: CGFloat = 132
+    private static let gap: CGFloat = Scale.Space.l
+
+    /// Where the loupe's top-left corner goes for a pointer at `at`.
+    static func corner(for at: CGPoint, in photo: CGSize) -> CGSize {
+        let right = at.x + gap + side <= photo.width
+        let up = at.y - gap - side >= 0
+        return CGSize(width: right ? at.x + gap : at.x - gap - side, height: up ? at.y - gap - side : at.y + gap)
+    }
+
+    var body: some View {
+        Canvas { ctx, box in
+            let centre = CGPoint(x: box.width / 2, y: box.height / 2)
+            // The whole photo, enlarged, placed so the pointer's spot is at the loupe's centre.
+            let rect = CGRect(
+                x: centre.x - at.x * zoom, y: centre.y - at.y * zoom, width: photo.width * zoom, height: photo.height * zoom)
+            ctx.draw(Image(decorative: frame, scale: 1).interpolation(.none), in: rect)
+            // The mark: a small open square, dark inside light so it shows on any photo.
+            let mark = CGRect(x: centre.x - 4, y: centre.y - 4, width: 8, height: 8)
+            ctx.stroke(Path(mark.insetBy(dx: -1, dy: -1)), with: .color(tokens(.bg)), lineWidth: 1)
+            ctx.stroke(Path(mark), with: .color(tokens(.text)), lineWidth: 1)
+        }
+        .frame(width: Self.side, height: Self.side)
+        .background(tokens(.photoSurround))
+        .clipShape(.circle)
+        .overlay { Circle().strokeBorder(tokens(.text), lineWidth: 2) }
+        .overlay { Circle().strokeBorder(tokens(.bg), lineWidth: 1).padding(-1) }
+        .overlay(alignment: .bottom) {
+            Text(verbatim: "\(Int(zoom.rounded()))×").font(.scale(.caption)).monospacedDigit()
+                .foregroundStyle(tokens(.text))
+                .padding(.horizontal, Scale.Space.xs)
+                .background(tokens(.surface), in: .capsule)
+                .offset(y: Scale.Space.l)
+        }
     }
 }
 

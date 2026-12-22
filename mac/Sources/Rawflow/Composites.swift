@@ -78,15 +78,23 @@ struct WbPickerRow: View {
     let tokens: Tokens
 
     var body: some View {
-        Button { model.togglePicking() } label: {
-            Label { Text(verbatim: control.label) } icon: { Image(systemName: "eyedropper") }
-        }
-        .kitButton(.chip(on: model.picking), tokens)
-        .help("White balance picker (W)")
-        .panelStop(control.id, ring: tokens)
-        .onPanelKey {
-            if $0 == .enter { model.togglePicking() }
-            return $0 == .enter
+        // On the panel grid like every other row: the name in the label column, the button over the slider column.
+        HStack(spacing: Scale.Space.s) {
+            Text("Picker").font(.scale(.label)).foregroundStyle(tokens(.muted))
+                .frame(width: PanelGrid.label, alignment: .leading)
+            Button { model.togglePicking() } label: {
+                Label(model.picking ? "Click the photo…" : "Pick from photo", systemImage: "eyedropper")
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity)
+            }
+            .kitButton(.chip(on: model.picking), tokens)
+            .accessibilityLabel(Text(verbatim: control.label))
+            .help("White balance picker (W): click something that should be grey or white")
+            .panelStop(control.id, ring: tokens)
+            .onPanelKey {
+                if $0 == .enter { model.togglePicking() }
+                return $0 == .enter
+            }
         }
         .frame(height: PanelGrid.rowHeight)
     }
