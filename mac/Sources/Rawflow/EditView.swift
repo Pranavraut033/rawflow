@@ -32,8 +32,8 @@ struct EditView: View {
         // ponytail: help line is not a stop until the accessibility pass (owner, 2026-12-13).
         var stops: Set<FocusStop> = [.toolStrip, .photo, .filmstrip]
         if model.current != nil {
-            stops.insert(.actionBar)
-            if model.panel != nil { stops.insert(.rightPanel) }
+            if !model.cropping { stops.insert(.actionBar) }  // not drawn under the crop frame
+            if model.cropping || model.panel != nil { stops.insert(.rightPanel) }
         }
         return stops
     }
@@ -74,6 +74,8 @@ struct EditView: View {
         .loadStage(model.opening, $model.openStage)
         // The crop frame takes the focus when it shows; the photo takes it back.
         .onChange(of: model.cropping) { _, on in if !on { focus = .photo } }
+        // Space presses the crop panel's buttons; anywhere else it is the hand tool (`CanvasScroll`).
+        .onChange(of: model.cropping && focus == .rightPanel, initial: true) { _, on in model.cropPanelFocused = on }
         // This runs before the focused view's own keys: Return on a slider of the crop panel types a value.
         .onKeyPress(keys: [.return, .escape]) { press in
             guard model.cropping, press.key == .escape || focus != .rightPanel else { return .ignored }
@@ -84,6 +86,7 @@ struct EditView: View {
     /// The crop tool's controls while cropping, else the tabs.
     @ViewBuilder private var rightPanel: some View {
         if model.cropping {
+            // The binding covers all that is inside: Tab lands on the first control, and it stays set on any other.
             CropPanel(model: model, tokens: tokens)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .focused($focus, equals: .rightPanel)
@@ -189,28 +192,6 @@ struct EditView: View {
         return "\(label) (\(KeyMenuItem.symbols(key)))"
     }
 
-}
-
-/// The rail's two flip buttons: their own view, so the document read stays out of the Edit view's body.
-struct FlipButtons: View {
-    let model: EditModel
-    let tokens: Tokens
-    let glass: Bool
-
-    var body: some View {
-        flip("arrow.left.and.right.righttriangle.left.righttriangle.right", "Flip horizontal", "geometry.flip_h", true)
-        flip("arrow.up.and.down.righttriangle.up.righttriangle.down", "Flip vertical", "geometry.flip_v", false)
-    }
-
-    private func flip(_ symbol: String, _ label: String, _ path: String, _ horizontal: Bool) -> some View {
-        let on = model.flipped(path)
-        return RailButton(symbol: symbol, on: on, glass: glass, tokens: tokens, help: label) {
-            model.flip(horizontal: horizontal)
-        }
-        .accessibilityLabel(label)
-        .accessibilityAddTraits(on ? .isSelected : [])
-        .disabled(model.controlsOff)
-    }
 }
 
 extension View {
@@ -728,7 +709,7 @@ final class CanvasScroll {
                     let typing = model.fieldEditing || NSApp.keyWindow?.firstResponder is NSText
                     let modal = NSApp.keyWindow?.sheetParent != nil || NSApp.modalWindow != nil
                     let bareSpace = code == 49 && mods.intersection([.command, .control, .option]).isEmpty
-                    if bareSpace && model.app.view == .edit && !typing && !modal {
+                    if bareSpace && model.app.view == .edit && !typing && !modal && !model.cropPanelFocused {
                         self.spaceCode = code
                         model.spaceHeld = true
                         return true

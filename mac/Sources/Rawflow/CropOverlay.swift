@@ -36,7 +36,7 @@ struct CropLayer: View {
 }
 
 /// The frame over the fitted photo (`photo`, in the fitted frame of `size`): an accent border and 10 % fill, four edge
-/// bars and four corner marks, and Confirm / Cancel in `CropBar`. A pointer drag on the frame moves it, on an edge or a
+/// bars and four corner marks. A pointer drag on the frame moves it, on an edge or a
 /// corner resizes it; arrow keys on the frame move it (⇧ for larger steps) and on a handle resize it; Enter confirms
 /// and Esc cancels.
 struct CropOverlay: View {
@@ -218,123 +218,6 @@ private struct CornerMark: Shape {
         p.addLine(to: CGPoint(x: x, y: y))
         p.addLine(to: CGPoint(x: x, y: bottom ? y - r.height : y + r.height))
         return p
-    }
-}
-
-/// Top strip of the Crop & rotate tool: ratio/lock/swap on the left, rotate/flip on the right.
-struct CropTopStrip: View {
-    @Bindable var model: EditModel
-    let tokens: Tokens
-    let policy: UIPolicy
-
-    /// Locked: the picked ratio. Free: the menu ratio the frame happens to have (`matchedRatio`), else "Free".
-    private var ratioLabel: String {
-        let id = model.locked ? model.ratioId : model.matchedRatio ?? "free"
-        return model.ratios.first { $0.id == id }?.label ?? "Free"
-    }
-
-    var body: some View {
-        HStack(spacing: Scale.Space.s) {
-            HStack(spacing: Scale.Space.xs) {
-                Menu {
-                    ForEach(model.ratios, id: \.id) { ratio in
-                        Button {
-                            model.pickRatio(ratio.id)
-                        } label: {
-                            if ratio.id == model.ratioId {
-                                Label { Text(verbatim: ratio.label) } icon: { Image(systemName: "checkmark") }
-                            } else {
-                                Text(verbatim: ratio.label)
-                            }
-                        }
-                    }
-                } label: {
-                    Text(verbatim: ratioLabel)
-                        .font(.scale(.label))
-                        .frame(minWidth: 44, minHeight: 28)
-                        .contentShape(.rect)
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.visible)
-                .fixedSize()
-                .padding(.horizontal, Scale.Space.xs)
-                .hoverRow(tokens)
-                .pointerStyle(.link)
-                .disabled(model.ratios.isEmpty)
-                .accessibilityLabel(Text(verbatim: "Aspect ratio"))
-                .help(Text(verbatim: "Aspect ratio"))
-                RailButton(
-                    symbol: model.locked ? "lock.fill" : "lock.open", on: model.locked, glass: false, tokens: tokens,
-                    help: "Lock aspect ratio"
-                ) { model.toggleLock() }
-                .accessibilityLabel(Text(verbatim: "Lock aspect ratio"))
-                .accessibilityValue(Text(verbatim: model.locked ? "on" : "off"))
-                RailButton(
-                    symbol: "arrow.left.arrow.right", on: false, glass: false, tokens: tokens, help: "Swap orientation"
-                ) { model.swap() }
-                .disabled(!model.canSwap)
-                .accessibilityLabel(Text(verbatim: "Swap orientation"))
-            }
-            .padding(.horizontal, Scale.Space.s)
-            .padding(.vertical, Scale.Space.xs)
-            .glassBar(policy.backdrop(.actionBar), tokens: tokens)
-            Spacer()
-            HStack(spacing: Scale.Space.xs) {
-                turn("rotate.left", "Rotate left", "photo.rotate_left", -1)
-                turn("rotate.right", "Rotate right", "photo.rotate_right", 1)
-                FlipButtons(model: model, tokens: tokens, glass: false)
-            }
-            .padding(.horizontal, Scale.Space.s)
-            .padding(.vertical, Scale.Space.xs)
-            .glassBar(policy.backdrop(.actionBar), tokens: tokens)
-        }
-    }
-
-    private func turn(_ symbol: String, _ label: String, _ key: String, _ quarterTurns: Int) -> some View {
-        RailButton(
-            symbol: symbol, on: false, glass: false, tokens: tokens,
-            help: EditView.tip(label, key, model.app.router)
-        ) { model.rotate(quarterTurns) }
-        .accessibilityLabel(label)
-        .disabled(model.controlsOff)
-    }
-}
-
-/// Right-side perspective sliders inside the Crop & rotate tool: Vertical and Horizontal (-100..100).
-struct TransformSlidersPanel: View {
-    @Bindable var model: EditModel
-    let tokens: Tokens
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Scale.Space.m) {
-            SectionLabel("Transform", tokens)
-            PerspectiveSliderRow(model: model, control: .vertical, tokens: tokens)
-            PerspectiveSliderRow(model: model, control: .horizontal, tokens: tokens)
-        }
-        .font(.scale(.label))
-        .padding(Scale.Space.m)
-        .background(tokens(.surface), in: .rect(cornerRadius: Scale.Radius.medium))
-        .overlay { RoundedRectangle(cornerRadius: Scale.Radius.medium).strokeBorder(tokens(.line)) }
-        .frame(maxHeight: .infinity, alignment: .center)
-    }
-}
-
-private struct PerspectiveSliderRow: View {
-    @Bindable var model: EditModel
-    let control: GeometryControl
-    let tokens: Tokens
-    @State private var typing = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Scale.Space.xs) {
-            HStack(spacing: Scale.Space.xs) {
-                Text(verbatim: control.label).foregroundStyle(tokens(.muted))
-                Spacer()
-                ValueField(model: model, control: control, typing: $typing, tokens: tokens)
-                ResetButton(model: model, control: control, tokens: tokens)
-            }
-            GeometrySlider(model: model, control: control, typing: $typing, tokens: tokens)
-        }
     }
 }
 
@@ -662,35 +545,12 @@ struct StraightenDial: View {
     }
 }
 
-/// Bottom Cancel / Done buttons of the Crop & rotate tool.
-struct CropBottomButtons: View {
-    @Bindable var model: EditModel
-    let tokens: Tokens
-
-    var body: some View {
-        HStack(spacing: Scale.Space.s) {
-            Button("Cancel") { model.cancelCrop() }
-                .kitButton(.secondary, tokens)
-                .help("Cancel (Esc)")
-            Button("Done") { model.confirmCrop() }
-                .kitButton(.primary, tokens)
-                .help("Done (Return)")
-        }
-        .padding(Scale.Space.xs)
-        .background(tokens(.surface), in: .rect(cornerRadius: Scale.Radius.large))
-        .overlay { RoundedRectangle(cornerRadius: Scale.Radius.large).strokeBorder(tokens(.line)) }
-    }
-}
-
 /// The crop tool's controls, in the right panel while cropping. It scrolls by itself, over a footer that stays in place.
 /// ↑ ↓ move the focus from row to row and ← → along a row of buttons; on a slider ← → change its value.
 struct CropPanel: View {
     @Bindable var model: EditModel
     let tokens: Tokens
     @State private var guide = false
-    /// While Reset all takes back the flips and the turn, one core call after another: what `turned` will be after the
-    /// call on its way.
-    @State private var resetting: [Double]?
     @FocusState private var focus: CropStop?
     @Environment(\.uiPolicy) private var policy
 
@@ -716,17 +576,6 @@ struct CropPanel: View {
         }
         .font(.scale(.label))
         .onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow]) { move($0) }
-        .onChange(of: turned) { _, now in
-            guard let step = resetting else { return }
-            if now == step { resetTurns() } else { resetting = nil }  // anything else is an edit from outside the panel
-        }
-        // A failed step shows on the banner, and a slider moved off 0 is a new edit: either one ends Reset all.
-        .onChange(of: model.banner) { _, now in
-            if now != nil { resetting = nil }
-        }
-        .onChange(of: Self.sliders.contains { $0.value(model) != 0 }) { _, moved in
-            if moved { resetting = nil }
-        }
     }
 
     // MARK: Groups
@@ -794,7 +643,7 @@ struct CropPanel: View {
 
     private var footer: some View {
         HStack(spacing: Scale.Space.s) {
-            button(.reset, .secondary, "Reset all", help: "Reset the frame, rotation and transform", resetAll) {
+            button(.reset, .secondary, "Reset all", help: "Reset the frame, rotation and transform", model.resetGeometryTool) {
                 Text("Reset all")
             }
             .disabled(model.controlsOff)
@@ -846,11 +695,7 @@ struct CropPanel: View {
         @ViewBuilder label: () -> some View
     ) -> some View {
         let radius = if case .chip = kind { Scale.Radius.small } else { Scale.Radius.medium }
-        let press = {
-            if stop != .reset { resetting = nil }  // another control ends a Reset all that still runs
-            action()
-        }
-        return Button(action: press, label: label)
+        return Button(action: action, label: label)
             .kitButton(kind, tokens)
             .accessibilityLabel(Text(verbatim: name))
             .help(Text(verbatim: help ?? name))
@@ -858,8 +703,8 @@ struct CropPanel: View {
             .focused($focus, equals: stop)
             .focusEffectDisabled()
             .overlay { FocusRingShape(on: focus == stop, tokens: tokens, cornerRadius: radius) }
-            .onKeyPress(keys: [.space, .return]) { _ in
-                press()
+            .onKeyPress(keys: [.space, .return]) { press in
+                if press.phase == .down { action() }  // a key held down presses once
                 return .handled
             }
     }
@@ -910,43 +755,6 @@ struct CropPanel: View {
             self.focus = stops[row][at + by]
         }
         return .handled
-    }
-
-    // MARK: Reset all
-
-    /// The turn and the flips in the document: each step of Reset all waits for the last one to show here.
-    private var turned: [Double] {
-        [
-            model.geometryValue("geometry.rotate"), model.flipped("geometry.flip_h") ? 1 : 0,
-            model.flipped("geometry.flip_v") ? 1 : 0,
-        ]
-    }
-
-    private static let sliders = [GeometryControl.straighten, .vertical, .horizontal]
-
-    /// Ignored while it runs: a second flip would put the first one back, and a second turn would add to the first.
-    private func resetAll() {
-        guard resetting == nil, model.disabled == nil else { return }
-        model.banner = nil  // so that a step that fails with the same words still shows as a change
-        for control in Self.sliders { model.resetGeometry(control.path) }
-        resetTurns()
-    }
-
-    /// Undoes one flip or the turn. The frame goes last, because a turn or flip carries it along: Free, and both corners
-    /// pushed out as far as the core lets them go.
-    private func resetTurns() {
-        var left = turned
-        guard let step = [1, 2, 0].first(where: { left[$0] != 0 }) else {
-            resetting = nil
-            model.pickRatio("free")
-            model.cropNudge(.topLeft, dx: -1, dy: -1)
-            model.cropNudge(.bottomRight, dx: 1, dy: 1)
-            return
-        }
-        let turn = Int(left[0]) / 90
-        left[step] = 0
-        resetting = left
-        if step == 0 { model.rotate(-turn) } else { model.flip(horizontal: step == 1) }
     }
 }
 

@@ -588,6 +588,8 @@ final class EditModel {
     func pokeActionBar() { barPoke += 1 }
     /// Space is held on the canvas: shows the hand tool and drags pan even when another tool is active.
     var spaceHeld = false
+    /// The keyboard is in the crop panel, where Space presses the focused button.
+    @ObservationIgnored var cropPanelFocused = false
     /// Zoom and pan are free: a photo is open and no tool is using the whole picture.
     var canZoom: Bool { disabled == nil && !cropping && !picking }
     /// Whether zooming out further is allowed (down to 0.25× Fit).
@@ -1173,17 +1175,39 @@ final class EditModel {
     /// A section header's Reset: the core's `edit_reset_group` drops that group's fields (Colour takes white balance
     /// with it); the pending edit commits first, and a reply for a document that changed meanwhile is dropped.
     func resetSection(_ id: String) {
-        guard disabled == nil, let client, let hash, let group = Group(rawValue: id) else { return }
+        guard disabled == nil, let group = Group(rawValue: id) else { return }
         if cropping { cancelCrop() }
         Task {
             if schedule.flushCommit() { await commit(.edit) }
-            let (text, version) = (doc.text(), docVersion)
-            do {
-                let next = try JSON(encoding: try await client.editResetGroup(ResetGroupReq(docJson: text, group: group)))
-                if hash == self.hash, version == docVersion { replaced(next) }
-            } catch {
-                failed(error)
-            }
+            _ = await resetGroup(group)
+        }
+    }
+
+    /// The crop panel's Reset all: every geometry field and the frame, with the tool left open (Cancel still brings back
+    /// what was there on entry).
+    func resetGeometryTool() {
+        guard cropping, disabled == nil else { return }
+        rotates.reset()  // a turn on its way would turn the reset photo
+        rotateCounted = false
+        Task {
+            guard await resetGroup(.geometry) else { return }
+            followCrop(nil, nil)
+            (ratioId, locked, lockFrac) = ("free", false, nil)
+        }
+    }
+
+    /// False when it failed or the document changed meanwhile.
+    private func resetGroup(_ group: RawflowProtocol.Group) async -> Bool {
+        guard let client, let hash else { return false }
+        let (text, version) = (doc.text(), docVersion)
+        do {
+            let next = try JSON(encoding: try await client.editResetGroup(ResetGroupReq(docJson: text, group: group)))
+            guard hash == self.hash, version == docVersion else { return false }
+            replaced(next)
+            return true
+        } catch {
+            failed(error)
+            return false
         }
     }
 
