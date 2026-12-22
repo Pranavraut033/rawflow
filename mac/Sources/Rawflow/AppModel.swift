@@ -93,6 +93,8 @@ final class AppModel {
     var copied: JSON?
     /// Persisted local clipboard history (pinned first, then most recent first).
     var clipboard: [ClipboardEntry] = []
+    /// The history's thumbnails by photo hash (`clipboardThumbnail`).
+    @ObservationIgnored var clipboardThumbs: [String: NSImage] = [:]
     /// Last clipboard action error (such as exceeding the 5-pin cap), shown in `PasteSheet`.
     var clipboardError: String?
     /// The copy in progress (Edit's ⌘C); Paste waits for it before it reads `copied`.
@@ -343,6 +345,17 @@ final class AppModel {
         } else if !Task.isCancelled {
             failedThumbs.insert(item.key)
         }
+    }
+
+    /// The thumbnail of the photo a clipboard entry was copied from, nil when the photo is gone.
+    func clipboardThumbnail(_ hash: String) async -> NSImage? {
+        if let image = clipboardThumbs[hash] { return image }
+        guard let client else { return nil }
+        var path = try? await client.libraryThumbnail(ThumbnailReq(key: .hash(hash), kind: .edited))
+        if path == nil { path = try? await client.libraryThumbnail(ThumbnailReq(key: .hash(hash), kind: .base)) }
+        guard let path, let image = NSImage(contentsOfFile: path) else { return nil }
+        clipboardThumbs[hash] = image
+        return image
     }
 
     /// Reads the open view again: on window focus, and after a busy command later succeeds (S14 §2.12 item 3).

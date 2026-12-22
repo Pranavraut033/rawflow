@@ -1983,6 +1983,13 @@
             "string",
             "null"
           ]
+        },
+        "source_hash": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -2003,6 +2010,12 @@
         "pinned": {
           "default": false,
           "type": "boolean"
+        },
+        "source": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "time": {
           "type": "string"

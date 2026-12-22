@@ -1930,8 +1930,9 @@ final class EditModel {
             do {
                 if let stored = try await client.libraryState(HashReq(hash: hash)).document.doc {
                     app.copied = stored
+                    app.clipboardThumbs[hash] = nil  // the photo may have been edited since its last copy
                     if let updated = try? await client.clipboardAdd(
-                        ClipboardAddReq(docJson: stored.text(), label: nil, photoName: photoName))
+                        ClipboardAddReq(docJson: stored.text(), label: nil, photoName: photoName, sourceHash: hash))
                     {
                         app.clipboard = updated
                     }

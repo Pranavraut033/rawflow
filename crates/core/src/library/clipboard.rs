@@ -13,6 +13,8 @@ use serde_json::json;
 pub const CLIPBOARD_MAX: usize = 10;
 /// Maximum number of pinned entries in the local clipboard history.
 pub const CLIPBOARD_MAX_PINNED: usize = 5;
+/// Longest accepted `source`, so a hand-edited setting cannot store junk (a BLAKE3 hash is 64 characters).
+const SOURCE_MAX_CHARS: usize = 128;
 
 /// One entry in the local clipboard history (`clipboard` local setting).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -25,13 +27,22 @@ pub struct ClipboardEntry {
     pub doc: EditDoc,
     #[serde(default)]
     pub pinned: bool,
+    // BLAKE3 hash of the photo the edit was copied from; absent in entries stored before it was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub source: Option<String>,
 }
 
 /// Validates a full clipboard list (used by `check_local` for the `"clipboard"` local key).
 pub(crate) fn validate_entries(entries: &[ClipboardEntry]) -> bool {
     entries.len() <= CLIPBOARD_MAX
         && entries.iter().filter(|e| e.pinned).count() <= CLIPBOARD_MAX_PINNED
-        && entries.iter().all(|e| e.doc.validate().is_ok())
+        && entries.iter().all(|e| {
+            e.doc.validate().is_ok()
+                && e.source
+                    .as_ref()
+                    .is_none_or(|s| s.chars().count() <= SOURCE_MAX_CHARS)
+        })
 }
 
 /// Canonical order: pinned first, then unpinned, each group most recent first.
@@ -95,11 +106,13 @@ impl Library {
 
     /// Adds an edit document to the clipboard history, de-duping identical documents by moving
     /// them to the top (preserving pinned status) and capping the list at `CLIPBOARD_MAX`.
-    /// When `label` is `None` or blank, derives one via [`clipboard_label`].
+    /// When `label` is `None` or blank, derives one via [`clipboard_label`]. `source` is the hash of the
+    /// photo copied from; it replaces the one of an identical document.
     pub fn clipboard_add(
         &self,
         label: Option<&str>,
         photo_name: Option<&str>,
+        source: Option<&str>,
         doc: &EditDoc,
     ) -> Result<Vec<ClipboardEntry>, EditError> {
         doc.validate()?;
@@ -124,6 +137,7 @@ impl Library {
                 time: now(),
                 doc: canon_doc,
                 pinned,
+                source: source.map(str::to_string),
             },
         );
         sort_entries(&mut entries);
@@ -213,7 +227,7 @@ mod tests {
         // Add 12 distinct entries -> capped at 10, newest first.
         for i in 0..12 {
             let ev = (i as f64 - 5.0) * 0.2;
-            lib.clipboard_add(Some(&format!("E{i}")), None, &doc_ev(ev))
+            lib.clipboard_add(Some(&format!("E{i}")), None, None, &doc_ev(ev))
                 .unwrap();
         }
         let list = lib.clipboard_list().unwrap();
@@ -223,7 +237,9 @@ mod tests {
 
         // Re-adding an identical doc de-dups and moves it to the top.
         let dup = doc_ev((4.0 - 5.0) * 0.2); // E4
-        let list = lib.clipboard_add(Some("E4 again"), None, &dup).unwrap();
+        let list = lib
+            .clipboard_add(Some("E4 again"), None, None, &dup)
+            .unwrap();
         assert_eq!(list.len(), CLIPBOARD_MAX);
         assert_eq!(list[0].label, "E4 again");
         assert_eq!(
@@ -242,7 +258,7 @@ mod tests {
 
         // Adding another new entry keeps pinned entry first and drops oldest unpinned, never pinned.
         let list = lib
-            .clipboard_add(Some("E_new"), None, &doc_ev(2.5))
+            .clipboard_add(Some("E_new"), None, None, &doc_ev(2.5))
             .unwrap();
         assert_eq!(list.len(), CLIPBOARD_MAX);
         assert!(list[0].pinned);
@@ -268,7 +284,7 @@ mod tests {
     fn pin_cap_five_rejects_sixth_with_clear_error() {
         let (lib, root) = temp_lib("pin-cap");
         for i in 0..7 {
-            lib.clipboard_add(Some(&format!("P{i}")), None, &doc_ev(i as f64 * 0.3))
+            lib.clipboard_add(Some(&format!("P{i}")), None, None, &doc_ev(i as f64 * 0.3))
                 .unwrap();
         }
         // Pin 5 entries (each pin moves the entry into the pinned prefix, so index 5 is always unpinned).
@@ -290,6 +306,39 @@ mod tests {
             err.to_string().contains("5"),
             "error should clearly state the 5-pin cap: {err}"
         );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn source_is_stored_replaced_and_optional() {
+        let (lib, root) = temp_lib("source");
+        let list = lib
+            .clipboard_add(None, Some("A.ARW"), Some("aaaa"), &doc_ev(1.0))
+            .unwrap();
+        assert_eq!(list[0].source.as_deref(), Some("aaaa"));
+
+        // The same document copied from another photo: one entry, the new source.
+        let list = lib
+            .clipboard_add(None, Some("B.ARW"), Some("bbbb"), &doc_ev(1.0))
+            .unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].source.as_deref(), Some("bbbb"));
+        assert_eq!(lib.clipboard_list().unwrap(), list);
+
+        // A list stored before `source` existed still loads, and is written back without the key.
+        let old = json!([{ "label": "Old", "time": "2026-01-01T00:00:00Z", "doc": doc_ev(1.0), "pinned": true }]);
+        lib.set_local_setting("clipboard", &old).unwrap();
+        let list = lib.clipboard_list().unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].source, None);
+        assert_eq!(json!(list), old);
+
+        let mut long = list;
+        long[0].source = Some("a".repeat(SOURCE_MAX_CHARS));
+        assert!(validate_entries(&long));
+        long[0].source = Some("a".repeat(SOURCE_MAX_CHARS + 1));
+        assert!(!validate_entries(&long));
 
         let _ = std::fs::remove_dir_all(&root);
     }

@@ -1098,6 +1098,10 @@ pub struct ClipboardAddReq {
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub photo_name: Option<String>,
+    // Hash of the photo the edit was copied from.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub source_hash: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -1551,9 +1555,12 @@ pub fn clipboard_add(
     req: ClipboardAddReq,
 ) -> Result<Vec<ClipboardEntry>, IpcError> {
     let doc = parse_doc(&req.doc_json)?;
-    Ok(state
-        .library()?
-        .clipboard_add(req.label.as_deref(), req.photo_name.as_deref(), &doc)?)
+    Ok(state.library()?.clipboard_add(
+        req.label.as_deref(),
+        req.photo_name.as_deref(),
+        req.source_hash.as_deref(),
+        &doc,
+    )?)
 }
 
 pub fn clipboard_pin(

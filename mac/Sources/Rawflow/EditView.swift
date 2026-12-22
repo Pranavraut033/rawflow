@@ -68,7 +68,8 @@ struct EditView: View {
                 history: model.app.pasteMode == .paste ? model.app.clipboard : [],
                 historyError: model.app.clipboardError,
                 onTogglePin: { model.app.toggleClipboardPin(at: $0) },
-                onRemove: { model.app.removeClipboardEntry(at: $0) }
+                onRemove: { model.app.removeClipboardEntry(at: $0) },
+                thumbnail: { await model.app.clipboardThumbnail($0) }
             ) { groups, doc in model.app.pasteInto(groups, doc: doc) }
         }
         .loadStage(model.opening, $model.openStage)

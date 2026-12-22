@@ -164,6 +164,7 @@ function that the CLI and the app call; the UI holds view state only (engineerin
 | View state | `divider` | f64 | 0..1 | 0.5 |
 | View state | `last_batch` | `Vec<(Hash, u64)>` | session only | empty |
 | App clipboard | `doc` | `Option<EditDoc>` | memory only | `None` |
+| `ClipboardEntry` (local clipboard history) | `source` | `Option<String>` | BLAKE3 hash of the photo the edit was copied from, ≤ 128 chars; the picker shows that photo's thumbnail beside the entry. Copying the same document from another photo replaces it | `None` (entries stored before the field existed) |
 | UI setting | `paste_groups` | `Vec<Group>` | any subset of `Group` | the six "yes" groups |
 
 Every hash in `items`, and every key in the targets of a `workflow` batch, appears in exactly one of `changed`, `unchanged`, `skipped`. An unknown hash is `skipped` with

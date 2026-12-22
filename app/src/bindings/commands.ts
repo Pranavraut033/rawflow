@@ -671,28 +671,28 @@ folder: number | null, }): Promise<Array<string>> {
 }
 
 /** `clipboard_list` (quick) */
-export function clipboardList(): Promise<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, }>> {
-  return invoke<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, }>>("clipboard_list", { req: null });
+export function clipboardList(): Promise<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, source?: string, }>> {
+  return invoke<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, source?: string, }>>("clipboard_list", { req: null });
 }
 
 /** `clipboard_add` (quick) */
-export function clipboardAdd(req: { doc_json: string, label?: string, photo_name?: string, }): Promise<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, }>> {
-  return invoke<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, }>>("clipboard_add", { req });
+export function clipboardAdd(req: { doc_json: string, label?: string, photo_name?: string, source_hash?: string, }): Promise<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, source?: string, }>> {
+  return invoke<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, source?: string, }>>("clipboard_add", { req });
 }
 
 /** `clipboard_pin` (quick) */
-export function clipboardPin(req: { index: number, }): Promise<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, }>> {
-  return invoke<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, }>>("clipboard_pin", { req });
+export function clipboardPin(req: { index: number, }): Promise<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, source?: string, }>> {
+  return invoke<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, source?: string, }>>("clipboard_pin", { req });
 }
 
 /** `clipboard_unpin` (quick) */
-export function clipboardUnpin(req: { index: number, }): Promise<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, }>> {
-  return invoke<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, }>>("clipboard_unpin", { req });
+export function clipboardUnpin(req: { index: number, }): Promise<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, source?: string, }>> {
+  return invoke<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, source?: string, }>>("clipboard_unpin", { req });
 }
 
 /** `clipboard_remove` (quick) */
-export function clipboardRemove(req: { index: number, }): Promise<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, }>> {
-  return invoke<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, }>>("clipboard_remove", { req });
+export function clipboardRemove(req: { index: number, }): Promise<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, source?: string, }>> {
+  return invoke<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, source?: string, }>>("clipboard_remove", { req });
 }
 
 /** All commands as one object, so tests can swap it (`src/ipc/mock.ts`). */
@@ -808,11 +808,11 @@ export interface Commands {
  * Trip folder id, or `None` to fall back directly to device-wide control usage.
  */
 folder: number | null, }): Promise<Array<string>>;
-  clipboardList(): Promise<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, }>>;
-  clipboardAdd(req: { doc_json: string, label?: string, photo_name?: string, }): Promise<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, }>>;
-  clipboardPin(req: { index: number, }): Promise<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, }>>;
-  clipboardUnpin(req: { index: number, }): Promise<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, }>>;
-  clipboardRemove(req: { index: number, }): Promise<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, }>>;
+  clipboardList(): Promise<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, source?: string, }>>;
+  clipboardAdd(req: { doc_json: string, label?: string, photo_name?: string, source_hash?: string, }): Promise<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, source?: string, }>>;
+  clipboardPin(req: { index: number, }): Promise<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, source?: string, }>>;
+  clipboardUnpin(req: { index: number, }): Promise<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, source?: string, }>>;
+  clipboardRemove(req: { index: number, }): Promise<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, source?: string, }>>;
 }
 
 export const commands: Commands = {

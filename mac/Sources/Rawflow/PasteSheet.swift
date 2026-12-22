@@ -22,6 +22,8 @@ struct PasteSheet: View {
     let historyError: String?
     let onTogglePin: ((Int) -> Void)?
     let onRemove: ((Int) -> Void)?
+    /// The thumbnail of the photo with this hash; nil when there is none.
+    let thumbnail: @MainActor (String) async -> NSImage?
     let onConfirm: ([Group], JSON?) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var ticked: Set<Group>
@@ -39,6 +41,7 @@ struct PasteSheet: View {
         initial: [Group], tokens: Tokens, action: String,
         history: [ClipboardEntry] = [], historyError: String? = nil,
         onTogglePin: ((Int) -> Void)? = nil, onRemove: ((Int) -> Void)? = nil,
+        thumbnail: @escaping @MainActor (String) async -> NSImage? = { _ in nil },
         onConfirm: @escaping ([Group], JSON?) -> Void
     ) {
         _ticked = State(initialValue: Set(initial))
@@ -48,6 +51,7 @@ struct PasteSheet: View {
         self.historyError = historyError
         self.onTogglePin = onTogglePin
         self.onRemove = onRemove
+        self.thumbnail = thumbnail
         self.onConfirm = onConfirm
     }
 
@@ -125,6 +129,7 @@ struct PasteSheet: View {
                 picked = row.id
             } label: {
                 HStack(spacing: Scale.Space.s) {
+                    SourceThumb(source: row.entry.source, tokens: tokens, load: thumbnail)
                     Image(systemName: selected ? "checkmark.circle.fill" : "circle").accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 0) {
                         Text(verbatim: row.entry.label).lineLimit(1)
@@ -153,5 +158,33 @@ struct PasteSheet: View {
                     .help("Remove")
             }
         }
+    }
+}
+
+/// The photo a history entry was copied from, or a placeholder of the same size. Decorative: the label names the photo.
+private struct SourceThumb: View {
+    let source: String?
+    let tokens: Tokens
+    let load: @MainActor (String) async -> NSImage?
+    @State private var image: NSImage?
+
+    var body: some View {
+        Rectangle().fill(tokens(.surface))
+            .overlay {
+                if let image {
+                    Image(nsImage: image).resizable().scaledToFill()
+                } else {
+                    Image(systemName: "photo").foregroundStyle(tokens(.muted))
+                }
+            }
+            .frame(width: 40, height: 40)
+            .clipShape(.rect(cornerRadius: Scale.Radius.small))
+            .accessibilityHidden(true)
+            .task(id: source) {
+                image = nil
+                guard let source else { return }
+                let loaded = await load(source)
+                if !Task.isCancelled { image = loaded }
+            }
     }
 }
