@@ -5,16 +5,15 @@ import CoreGraphics
 import struct RawflowProtocol.FocusMap
 
 public enum FocusMapLayout {
-    /// Sharpness threshold at or above which a grid cell is marked as sharp.
-    public static let defaultThreshold = 2.0
-
     /// Returns the rects (in `photoRect`'s coordinate space) for every row-major cell in `map`
     /// whose sharpness score is `>= threshold`. Empty when dimensions or `photoRect` are non-positive.
     public static func sharpRects(
         in map: FocusMap,
         photoRect: CGRect,
-        threshold: Double = defaultThreshold
+        threshold: Double? = nil
     ) -> [CGRect] {
+        // The core says which tiles are this photo's in-focus ones (`FocusMap.sharp`).
+        let threshold = threshold ?? map.sharp ?? 1.5  // an older core sends none: its floor
         guard map.cols > 0, map.rows > 0, photoRect.width > 0, photoRect.height > 0 else { return [] }
         let cellW = photoRect.width / CGFloat(map.cols)
         let cellH = photoRect.height / CGFloat(map.rows)

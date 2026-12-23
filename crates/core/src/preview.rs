@@ -1402,8 +1402,8 @@ impl Engine {
         res
     }
 
-    /// Tile-by-tile sharpness grid (`16 × 12`, row-major) of the whole output, computed with
-    /// [`crate::cull::focus_map`] on the luma of a 1024 px render.
+    /// Tile-by-tile sharpness grid (square 20 px tiles, row-major) of the whole output, computed with
+    /// [`crate::cull::focus_map_fine`] on the luma of a 1024 px render.
     pub fn focus_map(
         &self,
         session: SessionId,
@@ -1423,11 +1423,7 @@ impl Engine {
             h: img.h,
             px,
         };
-        Ok(crate::cull::focus_map(
-            &grey,
-            crate::cull::FOCUS_MAP_COLS,
-            crate::cull::FOCUS_MAP_ROWS,
-        ))
+        Ok(crate::cull::focus_map_fine(&grey))
     }
 
     /// `focus_map` of a document.
@@ -2113,17 +2109,25 @@ mod explain_tests {
         let map = eng.focus_map_doc(sess, &EditDoc::default());
         assert!(map.is_ok(), "{map:?}");
         let Ok(map) = map else { return };
-        assert_eq!((map.cols, map.rows), (16, 12));
-        assert_eq!(map.scores.len(), 192);
+        // 512 × 384 in 20 px tiles.
+        assert_eq!((map.cols, map.rows), (25, 19));
+        let (cols, rows) = (map.cols as usize, map.rows as usize);
+        assert_eq!(map.scores.len(), cols * rows);
         let (mut left_sum, mut left_n, mut right_sum, mut right_n) =
             (0.0f32, 0usize, 0.0f32, 0usize);
-        for r in 0..12 {
-            for c in 0..16 {
-                let s = map.scores.get(r * 16 + c).copied().unwrap_or(0.0);
-                if c < 7 {
+        for r in 1..rows - 1 {
+            for c in 1..cols - 1 {
+                let s = map.scores.get(r * cols + c).copied().unwrap_or(0.0);
+                // The sharp half is what the overlay marks; the blurred half is not.
+                if c < cols / 2 - 1 {
+                    assert!(s >= map.sharp, "sharp tile {c},{r}: {s} < {}", map.sharp);
+                } else if c > cols / 2 + 1 {
+                    assert!(s < map.sharp, "blurred tile {c},{r}: {s} >= {}", map.sharp);
+                }
+                if c < cols / 2 - 1 {
                     left_sum += s;
                     left_n += 1;
-                } else if c > 8 {
+                } else if c > cols / 2 + 1 {
                     right_sum += s;
                     right_n += 1;
                 }

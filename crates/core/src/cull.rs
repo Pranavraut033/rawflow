@@ -259,6 +259,10 @@ pub fn global_sharpness(g: &Grey) -> Option<f32> {
 /// Default grid dimensions for [`focus_map`].
 pub const FOCUS_MAP_COLS: usize = 16;
 pub const FOCUS_MAP_ROWS: usize = 12;
+/// Side of a tile of [`focus_map_fine`] in pixels; `sharpness` needs 12 and loses 3 at each image border.
+pub const FOCUS_TILE_PX: usize = 20;
+/// Below this no tile counts as in focus: a crisp edge scores about 2.5, a soft one 1.
+pub const FOCUS_FLOOR: f32 = 1.5;
 
 /// Tile-by-tile sharpness grid over a photo (row-major, `cols * rows` entries; `0.0` where a tile
 /// is too small or edgeless).
@@ -269,6 +273,19 @@ pub struct FocusMap {
     pub cols: u32,
     pub rows: u32,
     pub scores: Vec<f32>,
+    /// Tiles scoring at or above this are the photo's in-focus ones: 85 % of its 95th-percentile tile, never
+    /// under [`FOCUS_FLOOR`], so a soft photo marks nothing and a sharp one marks its sharpest parts.
+    #[serde(default = "focus_floor")]
+    pub sharp: f32,
+}
+
+fn focus_floor() -> f32 {
+    FOCUS_FLOOR
+}
+
+/// [`focus_map`] with square tiles of [`FOCUS_TILE_PX`], whatever the photo's shape.
+pub fn focus_map_fine(g: &Grey) -> FocusMap {
+    focus_map(g, g.w / FOCUS_TILE_PX, g.h / FOCUS_TILE_PX)
 }
 
 /// Sharpness score for each tile of a `cols × rows` grid over `g`, row-major.
@@ -286,10 +303,17 @@ pub fn focus_map(g: &Grey, cols: usize, rows: usize) -> FocusMap {
             scores.push(sharpness(g, x0, y0, x1, y1).unwrap_or(0.0));
         }
     }
+    let mut ranked: Vec<f32> = scores.iter().copied().filter(|&s| s > 0.0).collect();
+    ranked.sort_unstable_by(f32::total_cmp);
+    let top = ranked
+        .get((ranked.len() * 95 / 100).min(ranked.len().saturating_sub(1)))
+        .copied()
+        .unwrap_or(0.0);
     FocusMap {
         cols: cols as u32,
         rows: rows as u32,
         scores,
+        sharp: (top * 0.85).max(FOCUS_FLOOR),
     }
 }
 
