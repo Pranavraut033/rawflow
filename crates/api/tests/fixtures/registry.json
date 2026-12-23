@@ -84,6 +84,34 @@
     "kind": "quick"
   },
   {
+    "name": "library_versions",
+    "kind": "quick"
+  },
+  {
+    "name": "library_version_add",
+    "kind": "quick"
+  },
+  {
+    "name": "library_version_switch",
+    "kind": "quick"
+  },
+  {
+    "name": "library_version_rename",
+    "kind": "quick"
+  },
+  {
+    "name": "library_version_duplicate",
+    "kind": "quick"
+  },
+  {
+    "name": "library_version_copy_from",
+    "kind": "quick"
+  },
+  {
+    "name": "library_version_delete",
+    "kind": "quick"
+  },
+  {
     "name": "library_set_rating",
     "kind": "quick"
   },

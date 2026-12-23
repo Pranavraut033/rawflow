@@ -307,6 +307,12 @@ final class AppModel {
             guard query > itemsShown else { return }
             itemsShown = query
             answered = asked
+            // `library_changed` had the tile ask for its thumbnail before this row said whether the photo is edited (a switch
+            // between an edited and an untouched version), so it may have got the wrong one.
+            let old = Dictionary(self.items.map { ($0.key, $0.edited) }, uniquingKeysWith: { first, _ in first })
+            for row in items where old[row.key] == !row.edited {
+                if let image = thumbs.removeValue(forKey: row.key) { lastThumbs[row.key] = image }
+            }
             if gridByPointer { gridMoves += 1 }
             gridByPointer = false
             self.items = unsaved.isEmpty ? items : items.map(marked)
@@ -340,9 +346,13 @@ final class AppModel {
             if let next = thumbQueue.popLast() { next.resume() } else { thumbSlots += 1 }
         }
         guard !Task.isCancelled, thumbs[item.key] == nil else { return }
-        var path: String?
-        if item.edited { path = try? await client.libraryThumbnail(ThumbnailReq(key: item.key, kind: .edited)) }
-        if path == nil { path = try? await client.libraryThumbnail(ThumbnailReq(key: item.key, kind: .base)) }
+        var (path, edited): (String?, Bool)
+        repeat {
+            edited = isEdited(item)
+            path = nil
+            if edited { path = try? await client.libraryThumbnail(ThumbnailReq(key: item.key, kind: .edited)) }
+            if path == nil { path = try? await client.libraryThumbnail(ThumbnailReq(key: item.key, kind: .base)) }
+        } while edited != isEdited(item)  // another version was opened meanwhile
         if let path, let image = NSImage(contentsOfFile: path) {
             thumbs[item.key] = image
             lastThumbs[item.key] = nil
@@ -351,6 +361,8 @@ final class AppModel {
             failedThumbs.insert(item.key)
         }
     }
+
+    private func isEdited(_ item: Item) -> Bool { (items.first { $0.key == item.key } ?? item).edited }
 
     /// The thumbnail of the photo a clipboard entry was copied from, nil when the photo is gone.
     func clipboardThumbnail(_ hash: String) async -> NSImage? {
@@ -479,7 +491,8 @@ final class AppModel {
             case .return: "Enter"
             case .escape: "Escape"
             case .delete, .deleteForward: "Backspace"
-            default: press.characters.uppercased()
+            // ⌃ changes the characters of some digits, not the key's own.
+            default: (press.modifiers.contains(.control) ? String(press.key.character) : press.characters).uppercased()
             }
         let combo = KeyCombo(
             key: name, command: press.modifiers.contains(.command), shift: press.modifiers.contains(.shift),

@@ -194,7 +194,7 @@ final class EditModel {
         case .newer: return "This photo's edits are from a newer version, so the controls are off."
         case .unreadable:
             return "This photo's edits cannot be read, so the controls are off. Reset starts again from the original."
-        case .ok: return opening ? "Loading this photo…" : nil
+        case .ok: return opening ? "Loading this photo…" : versionSteps > 0 ? "Opening this version…" : nil
         }
     }
 
@@ -202,9 +202,11 @@ final class EditModel {
     var openStage = LoadPhase.Stage.hidden
     /// The controls look off. A photo that opens fast never shows it; until it does, the panel takes no input either
     /// (`PanelView`), because `disabled` holds from the first moment.
-    var controlsOff: Bool { disabled != nil && (!opening || openStage != .hidden) }
+    var controlsOff: Bool { disabled != nil && (!waiting || openStage != .hidden) }
+    /// A photo or a version is being opened.
+    var waiting: Bool { opening || versionSteps > 0 }
     /// A reason that waiting will not end; nil while a photo opens.
-    var offReason: String? { current == nil || opening ? nil : disabled }
+    var offReason: String? { current == nil || waiting ? nil : disabled }
     /// Why the open photo could not be opened; the canvas shows it when it has no picture.
     private(set) var openFailure: String?
     /// The Auto button whose request is running.
@@ -531,10 +533,11 @@ final class EditModel {
         let version = docVersion
         do {
             let state = try await client.libraryState(HashReq(hash: hash))
+            let list = await readVersions()
             // The user may have started an edit, or undone one, while the state was on its way.
             guard !schedule.editing, !uncommitted, !cropping, hash == self.hash, version == docVersion else { return }
             let before = doc
-            take(state)
+            take(state, list)
             if doc != before { invalidate() }
             await loadHistory()
         } catch {
@@ -547,6 +550,7 @@ final class EditModel {
     func open(_ item: Item) async {
         guard let client else { return }
         let retouched = retouching
+        endRename(save: true)
         resetTools()  // first, so a gesture ends (and its commit goes) while the old photo is still the open one
         if retouched { commitLeaving() }
         if let session { try? await client.previewClose(PreviewCloseReq(session: session)) }
@@ -581,6 +585,8 @@ final class EditModel {
         tried = nil
         resetCloseups()
         history = []
+        versions = nil
+        deletingVersion = nil
         banner = nil
         openFailure = nil
         opening = true
@@ -611,6 +617,7 @@ final class EditModel {
             }
             if let hash {
                 take(try await client.libraryState(HashReq(hash: hash)))
+                if let list = await readVersions(), hash == self.hash { versions = list }
                 await loadHistory()
             }
             let opened = try await client.previewOpen(PreviewOpenReq(path: path, wb: .asShot))
@@ -1333,6 +1340,7 @@ final class EditModel {
     /// edit commits first, and a reply for a document that changed meanwhile is asked again of the current one.
     func flip(horizontal: Bool) {
         guard disabled == nil, let client, let hash else { return }
+        let slot = openVersion?.slot
         Task {
             if !cropping, schedule.flushCommit() { await commit(.edit) }
             let (text, version) = (doc.text(), docVersion)
@@ -1345,7 +1353,7 @@ final class EditModel {
                         encoding: try await client.editFlip(FlipReq(docJson: framed.text, horizontal: horizontal)))
                     turned = Self.cropOf(reply)
                 }
-                guard hash == self.hash, framed == nil || cropping else { return }
+                guard hash == self.hash, slot == openVersion?.slot, framed == nil || cropping else { return }
                 if version == docVersion {
                     replaced(next)
                     followCrop(framed?.draft, turned)
@@ -1817,11 +1825,11 @@ final class EditModel {
     func pickWhite(_ u: Double, _ v: Double) {
         picking = false
         guard let client, let session, disabled == nil else { return }
-        let (text, version) = (doc.text(), docVersion)
+        let (text, version, slot) = (doc.text(), docVersion, openVersion?.slot)
         Task {
             do {
                 let xy = try await client.previewPickWhite(PickWhiteReq(docJson: text, session: session, u: u, v: v))
-                guard self.session == session else { return }
+                guard self.session == session, slot == openVersion?.slot else { return }
                 guard version == docVersion else { return pickWhite(u, v) }  // the document changed: pick on the new one
                 replaced(DocPath.set(doc, "basic.wb_pick", .array(xy.map(JSON.number))))
             } catch {
@@ -2248,14 +2256,17 @@ final class EditModel {
     private func history(
         step: @escaping (ServeClient, String) async throws -> Bool, said: String, toast: Bool = false
     ) {
-        guard let client, let hash else { return }
+        guard let client, let hash, versionSteps == 0 else { return }
+        wholeEdits += 1
         Task {
+            defer { wholeEdits -= 1 }
             await flush()  // a change still waiting to be saved is part of what is undone or reset
             do {
                 if try await step(client, hash) {
                     let state = try await client.libraryState(HashReq(hash: hash))
+                    let list = await readVersions()
                     guard self.hash == hash else { return }  // another photo came meanwhile
-                    take(state)
+                    take(state, list)
                     docVersion += 1
                     epoch.bump()
                     uncommitted = false
@@ -2376,6 +2387,7 @@ final class EditModel {
                 let req = OriginLabelReq(deviceName: nil, label: e.label, origin: e.origin, presetName: nil)
                 rows.append((e, (try? await client.editOriginLabel(req)) ?? e.origin))
             }
+            guard hash == self.hash else { return }
             history = rows.map { (entry: $0.0, label: $0.1) }
             historyError = nil
         } catch let ServeError.ipc(err) {
@@ -2456,6 +2468,151 @@ final class EditModel {
         touched = touchedBefore
         schedule.change(at: now())
         gesture(false)
+    }
+
+    // MARK: Versions (S05 item 18): up to five named edits of the photo; every rule is the core's `library_version_*`.
+
+    /// The photo's versions in tab order and the open one's slot; nil until read.
+    var versions: PhotoVersions?
+    /// Commands on the way that may put another edit in the document; the controls are off meanwhile.
+    private var versionSteps = 0
+    @ObservationIgnored private var versionTask: Task<Void, Never>?
+    /// Undo, reset and preset steps on the way: a version command among them could show the wrong edit.
+    @ObservationIgnored private var wholeEdits = 0
+    /// The version whose chip is a text field, and what is typed there.
+    private(set) var renamingVersion: Int?
+    var versionDraft = ""
+    /// The version the delete dialog asks about.
+    var deletingVersion: PhotoVersion?
+
+    var openVersion: PhotoVersion? { versions.flatMap { v in v.versions.first { $0.slot == v.photoVersionsOpen } } }
+
+    /// The strip shows but takes nothing: a tool is open, a batch runs, or the photo cannot be edited.
+    var versionsOff: Bool {
+        versions == nil || controlsOff || cropping || retouching || picking || app.batchRunning
+    }
+
+    private func readVersions() async -> PhotoVersions? {
+        guard let client, let hash else { return nil }
+        do { return try await client.libraryVersions(HashReq(hash: hash)) } catch {
+            failed(error)
+            return nil
+        }
+    }
+
+    /// The photo read again. Undo and redo open the version their step belongs to: a tool still open then holds the
+    /// other version's frame or spots, so it closes without writing them.
+    private func take(_ state: PhotoState, _ list: PhotoVersions?) {
+        if list?.photoVersionsOpen != versions?.photoVersionsOpen { resetTools() }
+        if let list { versions = list }
+        take(state)
+    }
+
+    /// Opens a version; what was changed on the one open until now is saved to it first.
+    func openVersion(_ slot: Int) {
+        endRename(save: true)
+        guard versionSteps > 0 || slot != versions?.photoVersionsOpen else { return }
+        versionStep { try await $0.libraryVersionSwitch(VersionReq(hash: $1, slot: slot)) } then: { [self] _ in
+            if let name = openVersion?.name { announce("\(name) opened") }
+        }
+    }
+
+    /// "+": a copy of the open edit, opened, with its name ready to be typed over.
+    func addVersion() {
+        guard versionSteps == 0 else { return }  // a second click before the answer
+        endRename(save: true)
+        versionStep { try await $0.libraryVersionAdd(VersionAddReq(hash: $1, name: nil)) } then: { [self] _ in
+            if let openVersion { beginRename(openVersion) }
+        }
+    }
+
+    func duplicateVersion(_ slot: Int) {
+        guard versionSteps == 0 else { return }
+        versionStep { try await $0.libraryVersionDuplicate(VersionReq(hash: $1, slot: slot)) } then: { [self] _ in
+            if let name = openVersion?.name { announce("\(name) opened") }
+        }
+    }
+
+    /// The open version takes the edit of `slot`, as one step.
+    func copyVersion(from slot: Int) {
+        versionStep { try await $0.libraryVersionCopyFrom(VersionReq(hash: $1, slot: slot)) } then: { [self] reply in
+            app.say(
+                reply.state == nil ? .info : .success,
+                reply.state == nil ? "The two versions already have the same edits." : "Edits copied to this version.")
+        }
+    }
+
+    func deleteVersion(_ slot: Int) {
+        versionStep { try await $0.libraryVersionDelete(VersionReq(hash: $1, slot: slot)) } then: { [self] _ in
+            announce("Version deleted")
+        }
+    }
+
+    func beginRename(_ version: PhotoVersion) {
+        endRename(save: true)
+        versionDraft = version.name
+        renamingVersion = version.slot
+    }
+
+    /// Closes the name field. A name the core refuses is said in a toast and the old one stays.
+    func endRename(save: Bool) {
+        guard let slot = renamingVersion else { return }
+        renamingVersion = nil
+        let name = versionDraft
+        guard save, name != versions?.versions.first(where: { $0.slot == slot })?.name else { return }
+        versionStep(edit: false) { try await $0.libraryVersionRename(VersionRenameReq(hash: $1, name: name, slot: slot)) }
+    }
+
+    /// One version command at a time, in the order asked. With `edit` it may change the document: `library_commit` writes
+    /// into whichever version is open, so nothing of the old one may still be on its way when the command goes.
+    private func versionStep(
+        edit: Bool = true, _ step: @escaping (ServeClient, String) async throws -> VersionsReply,
+        then: @escaping (VersionsReply) -> Void = { _ in }
+    ) {
+        guard let client, let hash else { return }
+        if edit {
+            guard !versionsOff, stored == .ok, !opening, !autoBusy, autoEditing == nil, wholeEdits == 0, !schedule.inGesture
+            else { return }
+            versionSteps += 1
+            resetTools()
+            hover(nil)
+        }
+        let (visit, before) = (openings, versionTask)
+        versionTask = Task {
+            defer { if edit { versionSteps -= 1 } }
+            await before?.value
+            if edit {
+                await app.copying?.value  // it reads the version being left
+                while visit == openings, schedule.saving {
+                    await flush()
+                    // A commit that another command sent.
+                    if schedule.saving { try? await Task.sleep(for: .milliseconds(5)) }
+                }
+                if uncommitted, visit == openings { await commit(.edit) }
+                guard visit == openings else { return }
+                guard !uncommitted else {
+                    return app.say(.error, "Your last change could not be saved, so this version stays open. Try again.")
+                }
+                docVersion += 1  // an answer still on its way (a turn, a flip) is of the version being left
+            }
+            do {
+                let reply = try await step(client, hash)
+                guard visit == openings else { return }
+                versions = reply.list
+                if let state = reply.state {
+                    take(state)
+                    docVersion += 1
+                    epoch.bump()
+                    invalidate()
+                }
+                if edit { Task { await loadHistory() } }  // also after deleting a closed version: its steps are gone
+                then(reply)
+                succeeded()
+            } catch {
+                if case ServeError.ipc(let err) = error, err.code == .eLibraryBusy { busySeen = true }
+                app.say(.error, AppModel.errorText(error))
+            }
+        }
     }
 
     // MARK: Look panel (Tauri `LookPanel.tsx`): the shelves, search and which presets are shown are the core's.
@@ -2579,7 +2736,9 @@ final class EditModel {
         guard let client, let hash, disabled == nil, entry.state == .ok else { return }
         hovering = nil
         hoverFrame = nil
+        wholeEdits += 1
         Task {
+            defer { wholeEdits -= 1 }
             if schedule.flushCommit() { await commit(.edit) }
             do {
                 let state = try await client.libraryApplyPreset(ApplyPresetReq(hash: hash, presetId: entry.id))
@@ -3002,14 +3161,14 @@ final class EditModel {
     // MARK: Keys and menus (S14 §2.13 item 5)
 
     /// The actions this slice runs; every other `keys.json` row keeps its menu item, disabled.
-    static let built: Set<String> = [
+    static let built = Set(VersionTabs.actions).union([
         "edit.undo", "edit.redo", "photo.prev", "photo.next", "view.before_hold", "view.split", "edit.reset_all",
         "edit.auto", "go.preset_search", "photo.rotate_left", "photo.rotate_right", "tool.wb_picker",
         "tool.crop", KeyRouter.cropConfirm, KeyRouter.cropCancel, "view.zoom_toggle", "view.zoom_in", "view.zoom_out",
         "edit.copy", "edit.paste", "edit.paste_picker", "edit.apply_previous", "select.all", "select.none", "select.extend",
         "tool.retouch", "retouch.size_down", "retouch.size_up", "retouch.show_spots", KeyRouter.retouchDone,
         KeyRouter.retouchCancel, KeyRouter.retouchRemove, "view.clipping", "photo.pick", "photo.reject", "photo.unflag",
-    ]
+    ])
 
     func perform(_ action: String) {
         switch action {
@@ -3049,7 +3208,8 @@ final class EditModel {
         case "view.zoom_toggle": zoomToggle()
         case "view.zoom_in": zoomIn()
         case "view.zoom_out": zoomOut()
-        default: break
+        default:
+            if let slot = VersionTabs.slot(action, in: versions?.versions.map(\.slot) ?? []) { openVersion(slot) }
         }
     }
 

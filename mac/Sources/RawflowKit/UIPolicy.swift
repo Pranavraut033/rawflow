@@ -74,6 +74,8 @@ public enum FocusStop: CaseIterable, Sendable {
     case topBar
     case presets
     case toolStrip
+    /// The versions strip over the photo.
+    case versions
     case photo
     case actionBar
     case rightPanel
@@ -185,7 +187,7 @@ public struct UIPolicy {
     public static let minimumTarget: Double = 24
     /// Tab order of the Edit view (S10 §2.7.3).
     public static let focusOrder: [FocusStop] = [
-        .topBar, .presets, .toolStrip, .photo, .actionBar, .rightPanel, .filmstrip, .helpLine,
+        .topBar, .presets, .toolStrip, .versions, .photo, .actionBar, .rightPanel, .filmstrip, .helpLine,
     ]
 
     /// Stops made of native AppKit controls (toolbar items, buttons). macOS gives them keyboard focus only with Full

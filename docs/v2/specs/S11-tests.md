@@ -81,6 +81,9 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S05-A1–A5, S05-A7–A8, S05-A27, S05-A33, S05-A45–A46 | `app/src/**/*.test.tsx` | 3 | UI clauses of A20, A25, A30, A41 too |
 | S05-A22, S05-A59 | `fp_workflow.rs` | 3 | kill/failpoint |
 | S05-A36 | `crates/cli/tests/cli.rs` | 3 | |
+| S05-A60–A67, A70 | `versions.rs` | 3 | versions of one photo |
+| S05-A68 | `app/src-tauri/tests/commands.rs` | 3 | |
+| S05-A69 | `crates/cli/tests/cli.rs` | 3 | |
 | S06-A1–A4, S06-A6–A13, S06-A15–A23, S06-A25, S06-A45, S06-A48, S06-A51–A57, S06-A59–A60, S06-A63, S06-A66, S06-A69, S06-A76–A79, S06-A81 | `presets.rs` | 5 | A81 two threads |
 | S06-A14, S06-A58 | `fp_presets.rs` | 5 | kill/resume |
 | S06-A27–A43, S06-A61–A62, S06-A67–A68, S06-A70–A75 | `share.rs` | 5 | A27, A32 property |
@@ -97,6 +100,7 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S08-A46–A50, S08-A52–A53 | `export.rs` | 2 | 16-bit and ICC land with the float-geometry change (§7 item 4) |
 | S08-A54 | `export.rs` | 7 | Enlarge hook (§7 item 4) |
 | S08-A55 | `fp_export.rs` | 2 | memory bounds; `mem.decode_held` Count |
+| S08-A56–A58 | `versions.rs` | 2 | export of every version |
 | S09-A1–A3, S09-A8, S09-A17, S09-A34 | `app/src-tauri/tests/commands.rs` | 1 | A3 is a lint step; A1 and A3 check the commands and job kinds built up to `exited_phase` (card at 4, upscale at 7); the full set is checked at Phase 7 |
 | S09-A4–A5, S09-A7, S09-A9–A14, S09-A23–A24, S09-A26, S09-A32–A33, S09-A36, S09-A38, S09-A40, S09-A43–A46 | `app/src-tauri/tests/commands.rs` | 3 | A7 covers six enums at Phase 3; `UpscaleError` joins its test in Phase 7; A43 paste-batch clause; its `sync_setup` clause is §5a and Phase 6. Clauses that need a module not yet built join their case's test in that module's phase (Phase 3 run, STATE entry 62): A10 `sync_download_original` and A12 `sync_run`, A24 "uploaded `settings/ui.json`" at 6; A12 `upscale_run` at 7 |
 | S09-A41 | `app/src-tauri/tests/commands.rs` | 4 | `library_remove_folder` needs S04's `remove_folder` (Phase 4) (STATE entry 72) |

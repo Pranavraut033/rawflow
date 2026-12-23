@@ -8,7 +8,7 @@ use crate::failpoint;
 use crate::geometry;
 use crate::library::{
     iso_utc, kind_of, ExportMeta, ExportRow, ExportRowState, FileKind, ItemKey, Library, Meta,
-    PhotoInfo, Progress, StateDoc,
+    PhotoInfo, PhotoVersion, Progress, StateDoc,
 };
 use crate::render::{self, Frame32, Look, RenderError};
 use crate::{exif, shoot};
@@ -138,6 +138,8 @@ pub struct ExportSettings {
     pub metadata: MetadataMode,
     pub scope: Scope,
     pub jobs: u8,
+    /// Also write a file for each version of a photo that is not the open one (§2 item 21).
+    pub every_version: bool,
 }
 
 /// `min(4, max(1, cores / 2))` (S08 §2 item 18).
@@ -159,6 +161,7 @@ impl Default for ExportSettings {
             metadata: MetadataMode::All,
             scope: Scope::Pending,
             jobs: default_jobs(cores),
+            every_version: false,
         }
     }
 }
@@ -180,6 +183,10 @@ pub struct PlanItem {
     pub target_path: PathBuf,
     pub action: Action,
     pub edit_hash: String,
+    /// The slot of the version to render; absent = the open one, the photo's own export.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub version: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -478,7 +485,8 @@ fn pick_target(
 enum Outcome {
     Item(Box<PlanItem>),
     Skip(String),
-    Drop,
+    /// Already exported, to this file.
+    Drop(PathBuf),
 }
 
 fn is_library_failure(e: &EditError) -> bool {
@@ -622,6 +630,7 @@ fn plan_inner(
     let existing = lower_names(&dest_canon);
     let mut used = HashSet::new();
     let mut seen = HashSet::new();
+    let mut seq = 1;
     let mut out = ExportPlan {
         settings: s.clone(),
         items: Vec::new(),
@@ -649,17 +658,42 @@ fn plan_inner(
             fps: &fps,
             originals: &originals,
             existing: &existing,
-            used: &used,
             dest_canon: &dest_canon,
-            seq: out.items.len() + 1,
+            seq,
         };
-        match plan_one(&ctx, &hash)? {
+        let own = match plan_one(&ctx, &used, &hash)? {
             Outcome::Item(item) => {
                 used.insert(lower_file_name(&item.target_path));
+                let target = item.target_path.clone();
                 out.items.push(*item);
+                seq += 1;
+                target
             }
-            Outcome::Skip(code) => out.skipped.push((key.clone(), code)),
-            Outcome::Drop => {}
+            Outcome::Skip(code) => {
+                out.skipped.push((key.clone(), code));
+                continue;
+            }
+            Outcome::Drop(target) => target,
+        };
+        if !s.every_version {
+            continue;
+        }
+        // First the files that stay as they are, so no other version is given one of them.
+        let versions = lib.other_versions(&hash)?;
+        for (v, doc) in &versions {
+            if let Outcome::Drop(kept) = plan_version(&ctx, &used, &hash, &own, v, doc.clone())? {
+                used.insert(lower_file_name(&kept));
+            }
+        }
+        for (v, doc) in versions {
+            match plan_version(&ctx, &used, &hash, &own, &v, doc)? {
+                Outcome::Item(item) => {
+                    used.insert(lower_file_name(&item.target_path));
+                    out.items.push(*item);
+                }
+                Outcome::Skip(code) => out.skipped.push((key.clone(), code)),
+                Outcome::Drop(_) => {}
+            }
         }
     }
     Ok(out)
@@ -675,7 +709,6 @@ struct Ctx<'a> {
     fps: &'a HashMap<String, String>,
     originals: &'a Originals,
     existing: &'a HashSet<String>,
-    used: &'a HashSet<String>,
     dest_canon: &'a Path,
     seq: usize,
 }
@@ -703,7 +736,8 @@ fn date_of(lib: &Library, hash: &str, source: &Path) -> Result<String, EditError
         .unwrap_or_default())
 }
 
-fn plan_one(c: &Ctx, hash: &str) -> Result<Outcome, ExportError> {
+/// The photo's own file: its open version.
+fn plan_one(c: &Ctx, used: &HashSet<String>, hash: &str) -> Result<Outcome, ExportError> {
     let (lib, s) = (c.lib, c.s);
     let st = match lib.state(hash) {
         Ok(st) => st,
@@ -722,7 +756,9 @@ fn plan_one(c: &Ctx, hash: &str) -> Result<Outcome, ExportError> {
     let rows: &[ExportRow] = c.by_hash.get(hash).map_or(&[], Vec::as_slice);
     // S08 §2 item 8: pending is per destination.
     let here = |r: &&ExportRow| {
-        r.meta.state == ExportRowState::Done && r.path.parent() == Some(c.dest_canon)
+        r.meta.state == ExportRowState::Done
+            && r.path.parent() == Some(c.dest_canon)
+            && r.meta.slot.is_none()
     };
     let raw = st
         .paths
@@ -733,9 +769,9 @@ fn plan_one(c: &Ctx, hash: &str) -> Result<Outcome, ExportError> {
         let current = rows
             .iter()
             .filter(here)
-            .any(|r| same_output(r, &edit_hash, s) && size_ok(lib, hash, &doc, s, r, raw));
-        if current {
-            return Ok(Outcome::Drop);
+            .find(|r| same_output(r, &edit_hash, s) && size_ok(lib, hash, &doc, s, r, raw));
+        if let Some(r) = current {
+            return Ok(Outcome::Drop(r.path.clone()));
         }
     }
     let Some(source) = st.paths.iter().find(|p| p.exists()) else {
@@ -757,7 +793,7 @@ fn plan_one(c: &Ctx, hash: &str) -> Result<Outcome, ExportError> {
             return skip("E_EXPORT_WOULD_OVERWRITE");
         }
         let there = r.path.exists();
-        let free = !c.used.contains(&file)
+        let free = !used.contains(&file)
             && if there {
                 is_ours(&r.path, rows, false)
             } else {
@@ -775,6 +811,7 @@ fn plan_one(c: &Ctx, hash: &str) -> Result<Outcome, ExportError> {
                 target_path: r.path.clone(),
                 action,
                 edit_hash,
+                version: None,
             })));
         }
     }
@@ -804,7 +841,7 @@ fn plan_one(c: &Ctx, hash: &str) -> Result<Outcome, ExportError> {
         rows,
         false,
         c.existing,
-        c.used,
+        used,
     ) {
         Ok((target_path, action)) => Ok(Outcome::Item(Box::new(PlanItem {
             hash: hash.to_string(),
@@ -812,6 +849,97 @@ fn plan_one(c: &Ctx, hash: &str) -> Result<Outcome, ExportError> {
             target_path,
             action,
             edit_hash,
+            version: None,
+        }))),
+        Err(ExportError::Library(e)) => Err(e.into()),
+        Err(e) => skip(e.code()),
+    }
+}
+
+/// `<stem of the photo's own file> <version name>`, with the characters a file system refuses replaced.
+fn version_base(own: &Path, name: &str) -> String {
+    let stem = own
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let name = name.replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "-");
+    format!("{stem} {name}")
+}
+
+/// The file of a version that is not open (§2 item 21), named after the photo's own file `own`.
+fn plan_version(
+    c: &Ctx,
+    used: &HashSet<String>,
+    hash: &str,
+    own: &Path,
+    v: &PhotoVersion,
+    doc: StateDoc,
+) -> Result<Outcome, ExportError> {
+    let (lib, s) = (c.lib, c.s);
+    let skip = |code: &str| Ok(Outcome::Skip(code.to_string()));
+    let doc = match doc {
+        StateDoc::Current(d) => d,
+        StateDoc::Newer { .. } => return skip("E_DOC_NEWER"),
+        StateDoc::Unreadable { .. } => return skip("E_DOC_PARSE"),
+    };
+    let Some(edit_hash) = crate::library::hash_doc(&doc, c.fps) else {
+        return skip("E_PRESET_MISSING");
+    };
+    let base = version_base(own, &v.name);
+    if base.len() > 200 {
+        return skip("E_EXPORT_NAME");
+    }
+    let rows: &[ExportRow] = c.by_hash.get(hash).map_or(&[], Vec::as_slice);
+    let paths = lib.state(hash)?.paths;
+    let source = paths.iter().find(|p| p.exists());
+    let raw = source.is_some_and(|p| kind_of(p) == Some(FileKind::Raw));
+    // `<base>` or `<base>-<n>`, as `pick_target` names files
+    let named = |p: &Path| {
+        p.file_stem()
+            .and_then(|f| f.to_str())
+            .and_then(|f| f.strip_prefix(base.as_str()))
+            .is_some_and(|rest| {
+                rest.is_empty()
+                    || rest
+                        .strip_prefix('-')
+                        .is_some_and(|n| n.parse::<u32>().is_ok())
+            })
+    };
+    if s.scope == Scope::Pending {
+        let current = rows.iter().find(|r| {
+            r.meta.slot == Some(v.slot)
+                && r.path.parent() == Some(c.dest_canon)
+                && named(&r.path)
+                && same_output(r, &edit_hash, s)
+                && size_ok(lib, hash, &doc, s, r, raw)
+        });
+        if let Some(r) = current {
+            return Ok(Outcome::Drop(r.path.clone()));
+        }
+    }
+    let Some(source) = source else {
+        return skip("E_EXPORT_OFFLINE");
+    };
+    if kind_of(source).is_none() {
+        return skip("E_FORMAT_UNSUPPORTED");
+    }
+    match pick_target(
+        &|f| Ok(c.originals.has(c.dest_canon, f)),
+        c.dest_canon,
+        &base,
+        s.format.ext(),
+        rows,
+        false,
+        c.existing,
+        used,
+    ) {
+        Ok((target_path, action)) => Ok(Outcome::Item(Box::new(PlanItem {
+            hash: hash.to_string(),
+            source_path: source.clone(),
+            target_path,
+            action,
+            edit_hash,
+            version: Some(v.slot),
         }))),
         Err(ExportError::Library(e)) => Err(e.into()),
         Err(e) => skip(e.code()),
@@ -1389,7 +1517,18 @@ fn run_one(
         return Err(plan_fail());
     }
     let st = lib.state(&item.hash).map_err(lib_fail)?;
-    let doc = match st.document {
+    let document = match item.version {
+        None => st.document,
+        // deleted, or opened since the plan: this file is no longer the one to write
+        Some(slot) => lib
+            .other_versions(&item.hash)
+            .map_err(lib_fail)?
+            .into_iter()
+            .find(|(v, _)| v.slot == slot)
+            .map(|(_, d)| d)
+            .ok_or_else(plan_fail)?,
+    };
+    let doc = match document {
         StateDoc::Current(d) => d,
         StateDoc::Newer { .. } => return Err(Fail::Photo("E_DOC_NEWER".to_string())),
         StateDoc::Unreadable { .. } => return Err(Fail::Photo("E_DOC_PARSE".to_string())),
@@ -1428,7 +1567,8 @@ fn run_one(
     let mut target = item.target_path.clone();
     if let Some(p) = done_row(&rows, &item.hash, &target) {
         let m = &p.meta;
-        let same = same_output(p, &edit_hash, s)
+        let same = m.slot == item.version
+            && same_output(p, &edit_hash, s)
             && (render.is_some()
                 || size_ok(
                     lib,
@@ -1502,6 +1642,7 @@ fn run_one(
         file_hash,
         state: ExportRowState::Writing,
         tmp: None,
+        slot: item.version,
     };
     let prev_of = |t: &Path| done_row(&rows, &item.hash, t).cloned();
     let mut prev = prev_of(&target);

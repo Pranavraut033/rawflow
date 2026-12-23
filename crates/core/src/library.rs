@@ -268,6 +268,10 @@ pub struct Item {
     pub edited: bool,
     pub export_state: ExportState,
     pub offline: bool,
+    /// How many versions the photo has (S05 §2.18); absent when it was never versioned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub versions: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -336,6 +340,8 @@ pub enum Origin {
     Restore,
     Migrate,
     Sync,
+    // Another version of the photo was opened (S05 §2.18). Not a doc comment: that would make the schema a oneOf.
+    Version,
 }
 
 impl Origin {
@@ -350,6 +356,7 @@ impl Origin {
             Self::Restore => "restore",
             Self::Migrate => "migrate",
             Self::Sync => "sync",
+            Self::Version => "version",
         }
     }
 }
@@ -485,6 +492,9 @@ pub struct ExportMeta {
     pub file_hash: String,
     pub state: ExportRowState,
     pub tmp: Option<String>,
+    /// The version whose file this is, when it was not the open one (S08 §2 item 21): never counts as the photo's own export.
+    #[serde(default)]
+    pub slot: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -774,12 +784,38 @@ CREATE TABLE IF NOT EXISTS photo_checks(hash TEXT PRIMARY KEY, v INTEGER NOT NUL
 CREATE TABLE IF NOT EXISTS photo_info(
   hash TEXT PRIMARY KEY REFERENCES photos(hash), title TEXT NOT NULL, caption TEXT NOT NULL, keywords TEXT NOT NULL,
   creator TEXT NOT NULL, copyright TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS versions(
+  hash TEXT NOT NULL REFERENCES photos(hash), slot INTEGER NOT NULL, name TEXT NOT NULL, doc_json TEXT,
+  open INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(hash, slot));
 CREATE TABLE IF NOT EXISTS preset_revs(
   id TEXT PRIMARY KEY, rev INTEGER NOT NULL DEFAULT 0, device TEXT NOT NULL DEFAULT '', vv TEXT NOT NULL DEFAULT '{}');
 CREATE TABLE IF NOT EXISTS tombstones(
   kind TEXT NOT NULL, key TEXT NOT NULL, deleted INTEGER NOT NULL, rev INTEGER NOT NULL, device TEXT NOT NULL,
   device_name TEXT NOT NULL, PRIMARY KEY(kind, key));
 ";
+
+/// Columns added to tables that existed before them. An older rawflow still opens the library, but its undo does not
+/// move `versions.open` (S01 §3.4: accepted, nothing has shipped).
+fn add_columns(c: &mut Connection) -> Result<(), EditError> {
+    let tx = write_tx(c)?;
+    for (table, column, kind) in [
+        // the version that was open when the entry was written; NULL = never versioned then
+        ("history", "slot", "INTEGER"),
+        // the version that was rendered; NULL = the photo's own file
+        ("exports", "slot", "INTEGER"),
+    ] {
+        let has: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
+            [table, column],
+            |r| r.get(0),
+        )?;
+        if !has {
+            tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}"))?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
 
 // ---------- file metadata ----------
 
@@ -860,10 +896,12 @@ mod clipboard;
 mod info;
 mod panel;
 mod settings;
+mod versions;
 pub use clipboard::*;
 pub use info::PhotoInfo;
 pub use panel::*;
 pub use settings::{PanelLayout, Setting, Theme};
+pub use versions::{PhotoVersion, PhotoVersions};
 
 pub struct Library {
     conn: Mutex<Connection>,
@@ -955,8 +993,8 @@ fn append_edit(
     let t = now();
     let insert = |seq: i64, text: &str, origin: Origin| {
         tx.execute(
-            "INSERT INTO history(hash, seq, doc_json, origin, label, device, rev, doc_hash, pinned, created_at)
-             VALUES(?1, ?2, ?3, ?4, NULL, ?5, NULL, NULL, 0, ?6)",
+            "INSERT INTO history(hash, seq, doc_json, origin, label, device, rev, doc_hash, pinned, created_at, slot)
+             VALUES(?1, ?2, ?3, ?4, NULL, ?5, NULL, NULL, 0, ?6, (SELECT slot FROM versions WHERE hash = ?1 AND open))",
             params![hash, seq, text, origin.as_str(), device, t],
         )
     };
@@ -965,12 +1003,15 @@ fn append_edit(
         insert(seq, prior, Origin::Initial)?;
         seq += 1;
     }
-    // the unpinned entries above the cursor (a redo tail) go first
+    // the unpinned entries above the cursor (a redo tail) go first; steps of other versions stay, and then the open
+    // version is opened again after them, so undoing this edit gives the document it was made on
     if let Some(c) = st.cursor {
-        tx.execute(
-            "DELETE FROM history WHERE hash = ?1 AND pinned = 0 AND seq > ?2",
-            params![hash, c],
-        )?;
+        if versions::drop_undone(tx, hash, c)? {
+            let now_doc = st.doc_json.clone().unwrap_or_else(implicit_text);
+            insert(seq, &now_doc, Origin::Version)?;
+            versions::label_opened(tx, hash, seq)?;
+            seq += 1;
+        }
     }
     insert(seq, a.canon, a.origin)?;
     let unpinned: i64 = tx.query_row(
@@ -1008,7 +1049,8 @@ fn append_edit(
     Ok(seq)
 }
 
-/// Undo and redo: the cursor moves, nothing is appended.
+/// Undo and redo: the cursor moves, nothing is appended. The version the entry was made in becomes the open one
+/// (S05 §2.18).
 fn move_cursor(
     tx: &Transaction,
     hash: &str,
@@ -1022,6 +1064,18 @@ fn move_cursor(
            vv_edit = json_set(vv_edit, '$.\"' || ?5 || '\"', ?4) WHERE hash = ?1",
         params![hash, text, seq, st.rev_edit + 1, device],
     )?;
+    let slot: Option<u32> = tx
+        .query_row(
+            "SELECT v.slot FROM history h JOIN versions v ON v.hash = h.hash AND v.slot = h.slot
+             WHERE h.hash = ?1 AND h.seq = ?2 AND NOT v.open",
+            params![hash, seq],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(slot) = slot {
+        let newest = versions::newest_open(tx, hash)?;
+        versions::set_open(tx, hash, slot, &newest.or_else(|| st.doc_json.clone()))?;
+    }
     Ok(())
 }
 
@@ -1657,6 +1711,7 @@ impl Library {
         conn.query_row("PRAGMA journal_mode=WAL", [], |r| r.get::<_, String>(0))?;
         conn.pragma_update(None, "synchronous", "FULL")?;
         conn.execute_batch(SCHEMA)?;
+        add_columns(&mut conn)?;
         settings::ensure(&conn)?;
         if !known {
             conn.execute(
@@ -2289,6 +2344,7 @@ impl Library {
                 edited: is_edited(&ph.doc_json),
                 export_state: export_state_of(exp, hash_stored(&ph.doc_json, &fps)),
                 offline: !all.iter().any(|r| exists(Path::new(&r.path))),
+                versions: ph.versions,
             };
             let time = capture_sort_key(ph.captured_at.as_deref(), pick.mtime_ns);
             rows.push(Row {
@@ -2316,6 +2372,7 @@ impl Library {
                     edited: false,
                     export_state: ExportState::Left,
                     offline: !exists(&path),
+                    versions: None,
                     path: Some(path),
                 },
                 // S04 item 22: a pending photo sorts by its file mtime until it is hashed
@@ -2345,6 +2402,7 @@ impl Library {
                     edited: false,
                     export_state: ExportState::Left,
                     offline: false,
+                    versions: None,
                     path: Some(path),
                 },
                 time: mtime_key(Some(mtime_ns(&m))),
@@ -3097,7 +3155,9 @@ impl Library {
         let (raw, rows) = self.with(|c| {
             let st = state_row(c, hash)?;
             let rows = c
-                .prepare("SELECT edit_hash, state = 'done' FROM exports WHERE hash = ?1")?
+                .prepare(
+                    "SELECT edit_hash, state = 'done' FROM exports WHERE hash = ?1 AND slot IS NULL",
+                )?
                 .query_map([hash], |r| Ok((r.get(0)?, r.get(1)?)))?
                 .collect::<Result<Vec<(Option<String>, bool)>, _>>()?;
             Ok((st.doc_json, rows))
@@ -3153,7 +3213,7 @@ impl Library {
                 "INSERT INTO exports(hash, path, edit_hash, exported_at, state) VALUES(?1, ?2, ?3, ?4, 'done')
                  ON CONFLICT(hash, path) DO UPDATE SET edit_hash = excluded.edit_hash, exported_at = excluded.exported_at,
                    format = NULL, width = NULL, height = NULL, quality = NULL, bytes = NULL, metadata = NULL,
-                   enlarge = NULL, format_v = NULL, file_hash = NULL, state = 'done', tmp = NULL",
+                   enlarge = NULL, format_v = NULL, file_hash = NULL, state = 'done', tmp = NULL, slot = NULL",
                 params![hash, path.to_string_lossy(), edit_hash, now()],
             )?;
             tx.commit()?;
@@ -3181,12 +3241,13 @@ impl Library {
             state_row(&tx, hash)?;
             tx.execute(
                 "INSERT INTO exports(hash, path, edit_hash, exported_at, format, width, height, quality, bytes, metadata,
-                   enlarge, format_v, file_hash, state, tmp)
-                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+                   enlarge, format_v, file_hash, state, tmp, slot)
+                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
                  ON CONFLICT(hash, path) DO UPDATE SET edit_hash = excluded.edit_hash, exported_at = excluded.exported_at,
                    format = excluded.format, width = excluded.width, height = excluded.height, quality = excluded.quality,
                    bytes = excluded.bytes, metadata = excluded.metadata, enlarge = excluded.enlarge,
-                   format_v = excluded.format_v, file_hash = excluded.file_hash, state = excluded.state, tmp = excluded.tmp",
+                   format_v = excluded.format_v, file_hash = excluded.file_hash, state = excluded.state, tmp = excluded.tmp,
+                   slot = excluded.slot",
                 params![
                     hash,
                     path.to_string_lossy(),
@@ -3206,7 +3267,8 @@ impl Library {
                         ExportRowState::Writing => "writing",
                         ExportRowState::Done => "done",
                     },
-                    meta.tmp
+                    meta.tmp,
+                    meta.slot
                 ],
             )?;
             tx.commit()?;
@@ -3237,7 +3299,7 @@ impl Library {
         self.with(|c| {
             Ok(c.prepare(
                 "SELECT hash, path, edit_hash, exported_at, format, width, height, quality, bytes, metadata, enlarge,
-                   format_v, file_hash, state, tmp FROM exports WHERE ?1 IS NULL OR hash = ?1 ORDER BY hash, path",
+                   format_v, file_hash, state, tmp, slot FROM exports WHERE ?1 IS NULL OR hash = ?1 ORDER BY hash, path",
             )?
             .query_map([only], |r| {
                 let format: Option<String> = r.get(4)?;
@@ -3264,6 +3326,7 @@ impl Library {
                             ExportRowState::Done
                         },
                         tmp: r.get(14)?,
+                        slot: r.get(15)?,
                     },
                 })
             })?
@@ -3358,6 +3421,7 @@ struct PhotoRow {
     flag: Flag,
     kind: Option<String>,
     captured_at: Option<String>,
+    versions: Option<u32>,
 }
 
 struct PRow {
@@ -3385,7 +3449,8 @@ struct QueryData {
 fn load_query_data(c: &Connection) -> Result<QueryData, EditError> {
     let photos = c
         .prepare(
-            "SELECT p.hash, s.doc_json, s.rating, s.flag, m.kind, m.captured_at
+            "SELECT p.hash, s.doc_json, s.rating, s.flag, m.kind, m.captured_at,
+               NULLIF((SELECT COUNT(*) FROM versions v WHERE v.hash = p.hash), 0)
              FROM photos p JOIN state s ON s.hash = p.hash LEFT JOIN photo_meta m ON m.hash = p.hash ORDER BY p.hash",
         )?
         .query_map([], |r| {
@@ -3396,6 +3461,7 @@ fn load_query_data(c: &Connection) -> Result<QueryData, EditError> {
                 flag: Flag::from_db(&r.get::<_, String>(3)?),
                 kind: r.get(4)?,
                 captured_at: r.get(5)?,
+                versions: r.get(6)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -3430,7 +3496,8 @@ fn load_query_data(c: &Connection) -> Result<QueryData, EditError> {
         })?
         .collect::<Result<HashMap<_, _>, _>>()?;
     let mut exports: HashMap<String, Vec<(Option<String>, bool)>> = HashMap::new();
-    let mut st = c.prepare("SELECT hash, edit_hash, state = 'done' FROM exports")?;
+    let mut st =
+        c.prepare("SELECT hash, edit_hash, state = 'done' FROM exports WHERE slot IS NULL")?;
     let rows = st.query_map([], |r| {
         Ok((
             r.get::<_, String>(0)?,

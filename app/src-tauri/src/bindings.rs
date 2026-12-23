@@ -74,6 +74,10 @@ fn export_types(dir: &Path) -> Result<(), String> {
     export::<CommitReq>(dir)?;
     export::<InfoSetReq>(dir)?;
     export::<PhotoInfo>(dir)?;
+    export::<PhotoVersions>(dir)?;
+    export::<VersionAddReq>(dir)?;
+    export::<VersionRenameReq>(dir)?;
+    export::<VersionReq>(dir)?;
     export::<SetRatingReq>(dir)?;
     export::<SetFlagReq>(dir)?;
     export::<SetFlagsReq>(dir)?;
@@ -148,6 +152,8 @@ fn export_types(dir: &Path) -> Result<(), String> {
     export::<MergePlan>(dir)?;
     export::<MergeReport>(dir)?;
     export::<HistoryEntry>(dir)?;
+    // pulls in `EditDoc`, so it stays below `Details` and `PickWhiteReq`: of two types with one name the first wins
+    export::<VersionsReply>(dir)?;
     export::<BatchReport>(dir)?;
     export::<MigrationReport>(dir)?;
     export::<AutoDoc>(dir)?;

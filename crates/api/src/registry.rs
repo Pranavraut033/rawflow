@@ -20,7 +20,7 @@ use rawflow_core::edit::{CropNudge, CropSwap, CurveEdit, EditDoc, ExplainPlan, F
 use rawflow_core::export::ExportPlan;
 use rawflow_core::library::{
     BatchReport, Counts, ExportState, Folder, FolderId, HistoryEntry, Item, Meta, PanelState,
-    PhotoInfo, PhotoState, Query,
+    PhotoInfo, PhotoState, PhotoVersions, Query,
 };
 use rawflow_core::notes::Severity;
 use rawflow_core::preset::InstallOutcome;
@@ -67,6 +67,13 @@ macro_rules! for_each_command {
             library_details (DetailsReq => Details) Quick;
             library_info_get (HashReq => PhotoInfo) Quick;
             library_info_set (InfoSetReq => ()) Quick;
+            library_versions (HashReq => PhotoVersions) Quick;
+            library_version_add (VersionAddReq => VersionsReply) Quick;
+            library_version_switch (VersionReq => VersionsReply) Quick;
+            library_version_rename (VersionRenameReq => VersionsReply) Quick;
+            library_version_duplicate (VersionReq => VersionsReply) Quick;
+            library_version_copy_from (VersionReq => VersionsReply) Quick;
+            library_version_delete (VersionReq => VersionsReply) Quick;
             library_set_rating (SetRatingReq => ()) Quick;
             library_set_flag (SetFlagReq => ()) Quick;
             library_set_flags (SetFlagsReq => JobId) Job;

@@ -5,4 +5,8 @@ import type { FileKind } from "./FileKind";
 import type { Flag } from "./Flag";
 import type { ItemKey } from "./ItemKey";
 
-export type Item = { key: ItemKey, path: string | null, name: string, kind: FileKind, captured_at: string | null, rating: number, flag: Flag, edited: boolean, export_state: ExportState, offline: boolean, };
+export type Item = { key: ItemKey, path: string | null, name: string, kind: FileKind, captured_at: string | null, rating: number, flag: Flag, edited: boolean, export_state: ExportState, offline: boolean, 
+/**
+ * How many versions the photo has (S05 §2.18); absent when it was never versioned.
+ */
+versions?: number, };

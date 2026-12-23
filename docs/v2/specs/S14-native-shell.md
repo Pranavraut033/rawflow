@@ -495,7 +495,7 @@ cases need (`library_scan`).
 4. **Focus, motion and VoiceOver.**
    - A visible 2 px focus ring in the `text` colour, at least 3:1 (`HANDOVER.md:123`).
    - When `accessibilityReduceMotion` is on, nothing animates: every animation `UIPolicy` hands out is `nil`.
-   - Focus order: top bar, presets, tool strip, photo, action bar, right panel top to bottom, filmstrip, help line
+   - Focus order: top bar, presets, tool strip, versions strip, photo, action bar, right panel top to bottom, filmstrip, help line
      (S10 §2.7.3, `S10-views.md:207`). S10-A39 is the Tauri test; S14-A36 checks the native order as data and
      S14-A38 in the real window.
    - Click targets are at least 24 × 24 points.

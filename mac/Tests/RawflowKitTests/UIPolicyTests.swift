@@ -40,7 +40,7 @@ func s14_a36_accessibility_policy() {
     #expect(UIPolicy.minimumTarget == 24)
     #expect(
         UIPolicy.focusOrder == [
-            .topBar, .presets, .toolStrip, .photo, .actionBar, .rightPanel, .filmstrip, .helpLine,
+            .topBar, .presets, .toolStrip, .versions, .photo, .actionBar, .rightPanel, .filmstrip, .helpLine,
         ])
 
     // A commit, an undo and an error each post one announcement; an empty core message posts none.

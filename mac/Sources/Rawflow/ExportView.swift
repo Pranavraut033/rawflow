@@ -97,6 +97,12 @@ struct ExportView: View {
                     $0 == .all ? "Export every photo again" : "Skip photos already exported with these settings"
                 }
             }
+            field("Versions", "every_version") {
+                Toggle("Export every version", isOn: bind(\.everyVersion, "every_version"))
+                    .toggleStyle(.switch).controlSize(.mini)
+                    .help("Also export the versions of a photo that are not open")
+                if app.learningMode { caption("Each other version is its own file, with the version's name after the photo's.") }
+            }
             field("Format", "format") {
                 tabs("Format", [ExportFormat.jpeg, .tiff16, .png16], bind(\.format, "format")) {
                     switch $0 {
@@ -279,8 +285,9 @@ struct ExportView: View {
             guard pair.count == 2, case .string(let why) = pair[1] else { return "" }
             return "\(model.nameOf(pair[0])): \(ExportModel.reason(why))"
         }
-        let n = p.items.count
-        return (p.items.map { ExportModel.base($0.targetPath) }, skipped, max(0, app.exportItems.count - n - p.skipped.count))
+        return (
+            p.items.map { ExportModel.base($0.targetPath) }, skipped, ExportModel.unchanged(p, of: app.exportItems.count)
+        )
     }
 
     private var count: Int { readyPlan?.items.count ?? 0 }
@@ -325,7 +332,7 @@ struct ExportView: View {
     private func planCard(_ items: [String], _ skipped: [String], _ unchanged: Int) -> some View {
         VStack(alignment: .leading, spacing: Scale.Space.l) {
             card {
-                Text(verbatim: "\(AppModel.photos(items.count)) will be exported").font(.scale(.heading))
+                Text(verbatim: "\(ExportModel.counted(items.count, files: model.inFiles)) will be exported").font(.scale(.heading))
                     .numberRoll(items.count)
                 if !items.isEmpty {
                     Text(verbatim: items.prefix(3).joined(separator: ", ") + (items.count > 3 ? ", …" : ""))
@@ -335,14 +342,14 @@ struct ExportView: View {
                 if unchanged > 0 { NoticeLine(.info, "\(unchanged) already exported and unchanged, so skipped", tokens) }
                 if !skipped.isEmpty {
                     detailsLine(
-                        .warning, "\(AppModel.photos(skipped.count)) cannot be exported",
+                        .warning, "\(ExportModel.counted(skipped.count, files: model.inFiles)) cannot be exported",
                         title: "Photos that will be skipped", lines: skipped)
                 }
             }
             // An older plan stays, dimmed, while a slow new one is read.
             .opacity(stale == .hidden ? 1 : 0.5)
             .loadStage(model.checking, $stale)
-            Button { model.start() } label: { Text(verbatim: "Export \(AppModel.photos(items.count))") }
+            Button { model.start() } label: { Text(verbatim: "Export \(ExportModel.counted(items.count, files: model.inFiles))") }
                 .kitButton(.primary, tokens, busy: model.checking)
                 .disabled(!canRun)
                 .help(canRun ? "Write the photos to the folder" : items.isEmpty ? "None of these photos can be exported" : "Fix the marked setting first")
@@ -362,8 +369,8 @@ struct ExportView: View {
         let broken = report.stopped != nil || !report.failed.isEmpty
         let title =
             report.cancelled
-            ? "Export cancelled after \(AppModel.photos(written))"
-            : written > 0 ? "\(AppModel.photos(written)) exported" : broken ? "No photos were exported" : "Nothing needed exporting"
+            ? "Export cancelled after \(ExportModel.counted(written, files: model.ranFiles))"
+            : written > 0 ? "\(ExportModel.counted(written, files: model.ranFiles)) exported" : broken ? "No photos were exported" : "Nothing needed exporting"
         return VStack(alignment: .leading, spacing: Scale.Space.l) {
             card {
                 HStack(spacing: Scale.Space.m) {
@@ -381,7 +388,7 @@ struct ExportView: View {
                 }
                 if !report.failed.isEmpty {
                     detailsLine(
-                        .error, "\(AppModel.photos(report.failed.count)) not exported",
+                        .error, "\(ExportModel.counted(report.failed.count, files: model.ranFiles)) not exported",
                         title: "Photos that were not exported",
                         lines: report.failed.map { pair in
                             "\(names[pair.first ?? ""] ?? pair.first ?? ""): \(ExportModel.reason(pair.last ?? ""))"

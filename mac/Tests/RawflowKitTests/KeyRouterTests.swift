@@ -65,8 +65,15 @@ func s14_a18_keys_ignored_in_text_fields() throws {
     let f = later()
     #expect(menu("edit.undo", focus: .textField, at: f) == .toField(.undo))
     #expect(router.route(cmdZ, focus: .canvas, modalOpen: false, at: f + .milliseconds(10))?.action == "edit.undo")
-    // ⌃ combinations are never the app's.
+    // ⌃ combinations are the app's only when the table has them: ⌃1 to ⌃5, from anywhere but a text field.
     #expect(route(KeyCombo(key: "z", command: true, control: true), .canvas) == nil)
+    #expect(route(KeyCombo(key: "z", control: true), .canvas) == nil)
+    #expect(route(KeyCombo(key: "2", command: true, control: true), .canvas) == nil)
+    for focus in [KeyFocus.canvas, .filmstrip, .other] {
+        #expect(route(KeyCombo(key: "2", control: true), focus) == "version.open_2")
+    }
+    #expect(route(KeyCombo(key: "2", control: true), .textField) == nil)
+    #expect(route(KeyCombo(key: "2", control: true), .canvas, modal: true) == nil)
 
     // Nothing fires while a modal is open, by key or by menu.
     #expect(route(z, .canvas, modal: true) == nil)

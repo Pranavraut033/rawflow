@@ -112,7 +112,7 @@ private func panelModel() throws -> EditModel {
     app.edit.panel = try JSONDecoder().decode(Panel.self, from: repoFile("mac/Tests/Fixtures/panel.json"))
     app.edit.current = Item(
         capturedAt: nil, edited: false, exportState: .changed, flag: .none, key: ItemKey.hash("h"), kind: .raw,
-        name: "a.arw", offline: false, path: nil, rating: 0)
+        name: "a.arw", offline: false, path: nil, rating: 0, versions: nil)
     app.edit.hash = "h"
     app.edit.panelTab = .fineTune
     return app.edit

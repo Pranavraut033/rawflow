@@ -29,7 +29,8 @@ enum Mark {
         }
         return Item(
             capturedAt: item.capturedAt, edited: item.edited, exportState: item.exportState, flag: flag, key: item.key,
-            kind: item.kind, name: item.name, offline: item.offline, path: item.path, rating: rating)
+            kind: item.kind, name: item.name, offline: item.offline, path: item.path, rating: rating,
+            versions: item.versions)
     }
 }
 

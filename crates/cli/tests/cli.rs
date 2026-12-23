@@ -513,6 +513,39 @@ fn s04_a58_photo_exif() {
 }
 
 #[test]
+fn s05_a69_versions() {
+    let e = Env::new("a69-versions");
+    let dir = originals(&e);
+    e.ok(&["library", "add", dir.to_str().unwrap()]);
+    let f = dir.join("A.ARW");
+    let a = f.to_str().unwrap();
+    let v = e.ok(&["versions", "list", a]);
+    assert_eq!(v["command"], json!("versions list"));
+    assert_eq!(v["open"], json!(1));
+    assert_eq!(v["versions"], json!([{ "slot": 1, "name": "Version 1" }]));
+    let v = e.ok(&["versions", "add", a, "--name", "B&W"]);
+    assert_eq!((&v["open"], &v["changed"]), (&json!(2), &json!(true)));
+    e.ok(&["edit", "set", a, "contrast=20"]);
+    let v = e.ok(&["versions", "switch", a, "1"]);
+    assert_eq!((&v["open"], &v["changed"]), (&json!(1), &json!(true)));
+    let v = e.ok(&["versions", "rename", a, "1", "Colour"]);
+    assert_eq!(v["versions"][0]["name"], json!("Colour"));
+    let v = e.ok(&["versions", "copy-from", a, "2"]);
+    assert_eq!(v["changed"], json!(true));
+    let v = e.ok(&["versions", "duplicate", a, "2"]);
+    assert_eq!(v["open"], json!(3));
+    let d = e.root.join("d");
+    std::fs::create_dir_all(&d).unwrap();
+    let d = d.to_str().unwrap();
+    let v = e.ok(&["export", a, "--dest", d, "--plan", "--every-version"]);
+    assert_eq!(v["plan"]["items"].as_array().unwrap().len(), 3, "{v}");
+    e.ok(&["versions", "delete", a, "3"]);
+    e.ok(&["versions", "delete", a, "2"]);
+    e.fails(&["versions", "delete", a, "1"], "E_VERSION_LAST");
+    e.fails(&["versions", "switch", a, "9"], "E_ARG");
+}
+
+#[test]
 fn s04_a66_info_get_and_set() {
     let e = Env::new("a66-info");
     let dir = originals(&e);

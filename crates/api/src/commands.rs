@@ -23,7 +23,7 @@ use rawflow_core::export::{self, ExportPlan, ExportSettings};
 use rawflow_core::library::{
     BatchReport, Counts, ExportState, Flag, Folder, FolderId, GridOptions, Hash, HistoryEntry,
     Item, ItemKey, Library, Meta, Origin, PanelChange, PanelRun, PanelState, PhotoInfo, PhotoState,
-    Progress, Query, Setting, ThumbKind,
+    PhotoVersions, Progress, Query, Setting, ThumbKind,
 };
 use rawflow_core::preset::{self, InstallOutcome};
 use rawflow_core::presets::{self, PresetEntry, PresetShelves};
@@ -226,6 +226,46 @@ pub struct SetRatingReq {
 pub struct InfoSetReq {
     pub hash: Hash,
     pub info: PhotoInfo,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct VersionAddReq {
+    pub hash: Hash,
+    /// Left out: "Version N".
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct VersionRenameReq {
+    pub hash: Hash,
+    pub slot: u32,
+    pub name: String,
+}
+
+/// One version of a photo by its slot (`library_versions`).
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct VersionReq {
+    pub hash: Hash,
+    pub slot: u32,
+}
+
+/// What a version command answers: the list as it is now, and the photo's state when its edit changed or another
+/// version was opened (`None`: the open edit is as it was).
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct VersionsReply {
+    pub list: PhotoVersions,
+    pub state: Option<PhotoState>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -941,6 +981,90 @@ pub fn library_info_set(
     state.library()?.info_set(&req.hash, &req.info)?;
     changed(events, vec![req.hash], false);
     Ok(())
+}
+
+pub fn library_versions(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: HashReq,
+) -> Result<PhotoVersions, IpcError> {
+    Ok(state.library()?.versions(&req.hash)?)
+}
+
+fn versions_reply(
+    lib: &Library,
+    events: &dyn Emit,
+    hash: Hash,
+    edit: bool,
+) -> Result<VersionsReply, IpcError> {
+    changed(events, vec![hash.clone()], false);
+    Ok(VersionsReply {
+        list: lib.versions(&hash)?,
+        state: edit.then(|| lib.state(&hash)).transpose()?,
+    })
+}
+
+pub fn library_version_add(
+    state: &AppState,
+    events: &dyn Emit,
+    req: VersionAddReq,
+) -> Result<VersionsReply, IpcError> {
+    let lib = state.library()?;
+    lib.version_add(&req.hash, req.name.as_deref())?;
+    let edit = true;
+    versions_reply(&lib, events, req.hash, edit)
+}
+
+pub fn library_version_switch(
+    state: &AppState,
+    events: &dyn Emit,
+    req: VersionReq,
+) -> Result<VersionsReply, IpcError> {
+    let lib = state.library()?;
+    let edit = lib.version_switch(&req.hash, req.slot)?;
+    versions_reply(&lib, events, req.hash, edit)
+}
+
+pub fn library_version_rename(
+    state: &AppState,
+    events: &dyn Emit,
+    req: VersionRenameReq,
+) -> Result<VersionsReply, IpcError> {
+    let lib = state.library()?;
+    lib.version_rename(&req.hash, req.slot, &req.name)?;
+    let edit = false;
+    versions_reply(&lib, events, req.hash, edit)
+}
+
+pub fn library_version_duplicate(
+    state: &AppState,
+    events: &dyn Emit,
+    req: VersionReq,
+) -> Result<VersionsReply, IpcError> {
+    let lib = state.library()?;
+    lib.version_duplicate(&req.hash, req.slot)?;
+    let edit = true;
+    versions_reply(&lib, events, req.hash, edit)
+}
+
+pub fn library_version_copy_from(
+    state: &AppState,
+    events: &dyn Emit,
+    req: VersionReq,
+) -> Result<VersionsReply, IpcError> {
+    let lib = state.library()?;
+    let edit = lib.version_copy_from(&req.hash, req.slot)?;
+    versions_reply(&lib, events, req.hash, edit)
+}
+
+pub fn library_version_delete(
+    state: &AppState,
+    events: &dyn Emit,
+    req: VersionReq,
+) -> Result<VersionsReply, IpcError> {
+    let lib = state.library()?;
+    let edit = lib.version_delete(&req.hash, req.slot)?;
+    versions_reply(&lib, events, req.hash, edit)
 }
 
 pub fn library_set_rating(

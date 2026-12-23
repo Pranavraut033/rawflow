@@ -311,6 +311,7 @@ fn p1_scope_overwrite_and_skip_codes() {
         file_hash: blake3::hash(b"jpeg bytes").to_hex().to_string(),
         state: ExportRowState::Done,
         tmp: None,
+        slot: None,
     };
     lib.record_export(ha, &out, &eh, meta).unwrap();
     let keys = [a.clone(), b.clone()];
@@ -481,6 +482,7 @@ fn p1_run_repairs_writing_rows() {
         file_hash,
         state: ExportRowState::Writing,
         tmp: Some(tmp.to_string_lossy().into_owned()),
+        slot: None,
     };
     // A: renamed, killed before `done`: the target is whole -> becomes done
     let ta = dest.join("A.jpg");

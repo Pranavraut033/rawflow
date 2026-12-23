@@ -4,4 +4,4 @@
 /**
  * S01 §3.4 origins. Only the unpinned ones; the pinned ones belong to Phase 2.
  */
-export type Origin = "initial" | "edit" | "preset" | "paste" | "auto" | "reset" | "restore" | "migrate" | "sync";
+export type Origin = "initial" | "edit" | "preset" | "paste" | "auto" | "reset" | "restore" | "migrate" | "sync" | "version";

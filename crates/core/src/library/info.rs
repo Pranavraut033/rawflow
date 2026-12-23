@@ -27,7 +27,7 @@ pub struct PhotoInfo {
 }
 
 /// `v` trimmed; `E_ARG` naming the field when it is too long or holds a control character.
-fn line(name: &str, v: &str, max: usize) -> Result<String, EditError> {
+pub(super) fn line(name: &str, v: &str, max: usize) -> Result<String, EditError> {
     let v = v.trim();
     if v.chars().count() > max {
         return Err(arg(name, &format!("use at most {max} characters")));

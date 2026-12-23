@@ -584,6 +584,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             metadata: "all",
             scope: "all",
             jobs: 2,
+            every_version: false,
           },
         });
         if (plan.items.length === 0) {

@@ -164,6 +164,10 @@ The photo keeps the frame, the grid and the straighten dial.
 the footer. Heal rings are `accent`, red-eye rings `info`, the selected spot's are thicker; each ring lies on a wider line of
 `bg`, so it shows on any photo. Backspace removes the selected spot there, also on a slider, and Return on a slider is Done.
 
+**Versions strip:** one row of `.chip`s over the photo, always the same height, so the photo never moves. A lone version shows
+only "+". A chip turns into a `KitField` to be renamed; a refused name is a toast and the old one stays. Off under a tool or
+in a batch, never hidden. A click gives the focus back to the photo.
+
 **Details:** a click or Return on a description row turns it into a field in place. Return or leaving the field saves, Esc
 cancels; "Saved" shows at the label, a refusal under the row, and the next edit starts with the refused text. A click or
 Return on a fact copies it, and "Copied" stands in for the value a moment. What the file lacks is listed as "not recorded"

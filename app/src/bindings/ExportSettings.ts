@@ -6,4 +6,8 @@ import type { MetadataMode } from "./MetadataMode";
 import type { Resize } from "./Resize";
 import type { Scope } from "./Scope";
 
-export type ExportSettings = { dest: string, format: ExportFormat, quality: number, resize: Resize, enlarge: Enlarge, name: string, metadata: MetadataMode, scope: Scope, jobs: number, };
+export type ExportSettings = { dest: string, format: ExportFormat, quality: number, resize: Resize, enlarge: Enlarge, name: string, metadata: MetadataMode, scope: Scope, jobs: number, 
+/**
+ * Also write a file for each version of a photo that is not the open one (§2 item 21).
+ */
+every_version: boolean, };

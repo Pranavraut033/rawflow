@@ -44,6 +44,12 @@ S13 (trips) in `docs/v2/specs/`. File locations for users: the "Where files live
 - `library/info.rs` holds what the person wrote (title, caption, keywords, creator, copyright; S04 items 31-33). `info_set`
   replaces the whole record and sets `exports.edit_hash` to NULL on the JPEG exports that carry metadata, because the edit hash
   does not cover it: without that a new caption would never reach an already exported file.
+- `library/versions.rs` (S05 item 18): the open version's document is `state.doc_json`; its `versions` row holds only the name.
+  Every unpinned `history` row carries the open `slot`, and `move_cursor` is the one place where undo/redo re-point `open`. New code
+  that writes an edit needs nothing (`append_edit` keeps other versions' undone steps, `drop_undone`); new code that inserts unpinned `history` rows must set `slot`.
+- A column added to an existing table goes in `add_columns` (checked on every open), not only in `SCHEMA`: `CREATE TABLE IF NOT EXISTS`
+  does not change an old library.
+- `exports.slot` marks files of versions that were not open (NULL = the photo's own file); export state and an export's own target ignore them.
 - `details.rs` shows serial numbers because it is local display only; export still strips them.
 - Trip grouping (`trips::group`) is a pure function over `(file, day)` pairs; test it without disk.
 - Tests redirect everything with `RAWFLOW_DATA_DIR`, `RAWFLOW_CACHE_DIR` and `RAWFLOW_PHOTO_DIR`; never
@@ -57,6 +63,7 @@ S13 (trips) in `docs/v2/specs/`. File locations for users: the "Where files live
 | `crates/core/src/library/settings.rs` | UI (synced) and local (never synced) settings |
 | `crates/core/src/library/checks.rs` | Focus checks cached per photo hash (`photo_checks`) |
 | `crates/core/src/library/info.rs` | Title, caption, keywords, creator, copyright per photo hash (`photo_info`) |
+| `crates/core/src/library/versions.rs` | Up to five named edits per photo hash (`versions`) |
 | `crates/core/src/library/panel.rs` | Adaptive edit panel (S10 §2.4): what shows before "More", pins, promotion of often-used controls |
 | `crates/core/src/notes.rs` | Photo notes: "too dark", "eyes out of focus" and the like |
 | `crates/core/src/details.rs` | The Details tab's label/value rows for one original |
@@ -79,6 +86,7 @@ cargo test -p rawflow-core --test settings
 cargo test -p rawflow-core --test photo_checks
 cargo test -p rawflow-core --test details
 cargo test -p rawflow-core --test photo_info
+cargo test -p rawflow-core --test versions
 cargo test -p rawflow-core --test migrate
 cargo test -p rawflow-core --features failpoints --test fp_library -- --test-threads=1
 ```

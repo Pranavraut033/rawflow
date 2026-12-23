@@ -73,7 +73,7 @@ func description_saves_one_field_and_rolls_back() async throws {
 private func photo(_ key: ItemKey, rating: Int) -> Item {
     Item(
         capturedAt: nil, edited: false, exportState: .exportStateLeft, flag: .none, key: key, kind: .raw, name: "a", offline: false,
-        path: "/a", rating: rating)
+        path: "/a", rating: rating, versions: nil)
 }
 
 @Test @MainActor

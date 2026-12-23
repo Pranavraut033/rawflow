@@ -147,6 +147,8 @@ S10 §2.2a shows these per field in the Fine-tune tab (core `edit::fine_tune`).
 
 `<data_dir>` is `shoot::data_dir()` (honours `RAWFLOW_DATA_DIR`). `meta.schema_version` = 1 is the database schema,
 separate from the document's `v`. S04 may add tables and columns, not change these.
+Accepted (2026-12-23): `versions` did not raise it, as nothing has shipped. A build from before versions that undoes or redoes
+across a version step leaves `versions.open` behind, so do not edit a versioned library with one.
 
 | Table | Columns (type, default) |
 |---|---|
@@ -154,12 +156,13 @@ separate from the document's `v`. S04 may add tables and columns, not change the
 | `photos` | `hash` TEXT PK, `size` INTEGER, `added_at` TEXT (UTC ISO 8601) |
 | `paths` | `path` TEXT PK (absolute), `hash` TEXT → photos, `present` INTEGER 0/1, `seen_at` TEXT |
 | `state` | `hash` TEXT PK → photos, `doc_json` TEXT NULL (NULL = implicit document), `cursor` INTEGER NULL, `next_seq` INTEGER (1), `rating` INTEGER 0..5 (0), `flag` TEXT `''` \| `pick` \| `reject` (`''`), `look_source` TEXT `default` \| `auto` \| `manual` (`default`), `reason` TEXT NULL, `rev_edit`, `rev_rating`, `rev_flag` INTEGER ≥ 0 (0), `dev_edit`, `dev_rating`, `dev_flag` TEXT (last writer's device id; this device), `vv_edit`, `vv_rating`, `vv_flag` TEXT (JSON version vector, S07 §3.2; `{}`; a local change sets this device's entry to the new `rev`) |
-| `history` | `hash` TEXT, `seq` INTEGER (taken from `next_seq`, never reused), `doc_json` TEXT, `origin` TEXT, `label` TEXT NULL, `device` TEXT, `rev` INTEGER NULL (the `edit` revision the document had; set for `sync` and `sync_loser`), `doc_hash` TEXT NULL (BLAKE3 of the document; set for `sync_loser`, unique with `hash`, `rev`, `device`), `pinned` INTEGER 0/1, `created_at` TEXT; PK (`hash`, `seq`) |
+| `history` | `hash` TEXT, `seq` INTEGER (taken from `next_seq`, never reused), `doc_json` TEXT, `origin` TEXT, `label` TEXT NULL, `device` TEXT, `rev` INTEGER NULL (the `edit` revision the document had; set for `sync` and `sync_loser`), `doc_hash` TEXT NULL (BLAKE3 of the document; set for `sync_loser`, unique with `hash`, `rev`, `device`), `pinned` INTEGER 0/1, `created_at` TEXT; PK (`hash`, `seq`); `slot` INTEGER NULL (the version open when the entry was written, S05 item 18; added to older libraries on open) |
 | `exports` | `hash` TEXT, `path` TEXT, `edit_hash` TEXT NULL (NULL = shown as changed), `exported_at` TEXT; PK (`hash`, `path`) (S08 extends) |
+| `versions` | `hash` TEXT → photos, `slot` INTEGER (tab order), `name` TEXT, `doc_json` TEXT NULL (NULL in the open row: its document is `state.doc_json`; else NULL = implicit document), `open` INTEGER 0/1 (exactly one per photo with rows); PK (`hash`, `slot`). No rows = never versioned (S05 item 18). Local, not synced |
 | `migrations` | `source` TEXT (v1 index file name), `row_id` TEXT (v1 `photos.id`), `hash` TEXT NULL, `status` `ok` \| `skipped`, `why` TEXT NULL; PK (`source`, `row_id`) |
 | `migration_sources` | `source` TEXT PK, `size` INTEGER, `mtime_ns` INTEGER, `wal_size` INTEGER (0 = no `-wal`), `wal_mtime_ns` INTEGER: what the v1 index looked like at its last complete migration |
 
-`origin`, unpinned: `initial`, `edit`, `preset`, `paste`, `auto`, `reset`, `restore`, `migrate`, `sync` (S07). Pinned: `snapshot`,
+`origin`, unpinned: `initial`, `edit`, `preset`, `paste`, `auto`, `reset`, `restore`, `migrate`, `sync` (S07), `version` (S05 item 18). Pinned: `snapshot`,
 `sync_loser`, `migrate_other`, `unreadable` (its `doc_json` holds text that did not parse). Retention of `sync_loser`
 is S07's. `edit_hash` = BLAKE3 of canonical document ‖ 0 ‖ preset content fingerprint ‖ 0 ‖ `PIPELINE_VERSION` (v1
 rule; the preset is read from the document; the fingerprint is the empty string when the document has no preset;

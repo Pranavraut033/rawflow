@@ -81,6 +81,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: InfoCmd,
     },
+    /// Up to five named edits of one photo. The open one is the photo's edit; slots are the numbers `list` prints.
+    Versions {
+        #[command(subcommand)]
+        cmd: VersionsCmd,
+    },
     /// Folders of originals: add, scan, hash, query.
     Library {
         #[command(subcommand)]
@@ -445,6 +450,32 @@ enum InfoCmd {
 }
 
 #[derive(Subcommand)]
+enum VersionsCmd {
+    /// The photo's versions and which one is open.
+    List { photo: String },
+    /// Copy the open edit into a new version and open it.
+    Add {
+        photo: String,
+        /// 1 to 40 characters; left out: "Version N".
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Open a version: its edit becomes the photo's edit (one undo step).
+    Switch { photo: String, slot: u32 },
+    Rename {
+        photo: String,
+        slot: u32,
+        name: String,
+    },
+    /// Copy a version into a new one and open it.
+    Duplicate { photo: String, slot: u32 },
+    /// Replace the open version's edit with another version's (one undo step).
+    CopyFrom { photo: String, slot: u32 },
+    /// Delete a version and its undo steps; the last one cannot be deleted.
+    Delete { photo: String, slot: u32 },
+}
+
+#[derive(Subcommand)]
 enum LibraryCmd {
     /// Add a folder of originals.
     Add { dir: PathBuf },
@@ -532,6 +563,9 @@ struct ExportArgs {
     /// Export every photo again, not only the pending ones.
     #[arg(long)]
     all: bool,
+    /// Also write a file for each other version of a photo: `<file> <version name>`.
+    #[arg(long)]
+    every_version: bool,
     /// Photos rendered at once, 1 to 8.
     #[arg(long, allow_negative_numbers = true)]
     jobs: Option<String>,
@@ -765,6 +799,15 @@ fn command_name(c: &Cmd) -> &'static str {
         Cmd::Info {
             cmd: InfoCmd::Set { .. },
         } => "info set",
+        Cmd::Versions { cmd } => match cmd {
+            VersionsCmd::List { .. } => "versions list",
+            VersionsCmd::Add { .. } => "versions add",
+            VersionsCmd::Switch { .. } => "versions switch",
+            VersionsCmd::Rename { .. } => "versions rename",
+            VersionsCmd::Duplicate { .. } => "versions duplicate",
+            VersionsCmd::CopyFrom { .. } => "versions copy-from",
+            VersionsCmd::Delete { .. } => "versions delete",
+        },
         Cmd::Library { cmd } => match cmd {
             LibraryCmd::Add { .. } => "library add",
             LibraryCmd::Remove { .. } => "library remove",
@@ -883,6 +926,7 @@ fn run(cli: &Cli) -> Result<(u8, Value), Fail> {
         Cmd::Edit { cmd } => finish(edit_cmd(cli, cmd).map(|v| (0, v))),
         Cmd::Photo { cmd } => finish(photo_cmd(cli, cmd).map(|v| (0, v))),
         Cmd::Info { cmd } => finish(info_cmd(cli, cmd).map(|v| (0, v))),
+        Cmd::Versions { cmd } => finish(versions_cmd(cli, cmd).map(|v| (0, v))),
         Cmd::Library { cmd } => finish(library_cmd(cmd).map(|v| (0, v))),
         Cmd::Render {
             id,
@@ -1339,6 +1383,7 @@ fn export_cmd(cli: &Cli, a: &ExportArgs) -> Done {
     if a.all {
         s.scope = Scope::All;
     }
+    s.every_version = a.every_version;
     if let Some(j) = &a.jobs {
         s.jobs = num("jobs", j)?;
     }
@@ -1692,6 +1737,31 @@ fn info_cmd(cli: &Cli, cmd: &InfoCmd) -> Result<Value, Coded> {
         lib.info_set(&hash, &new)?;
     }
     Ok(json!({ "hash": hash, "info": lib.info_get(&hash)? }))
+}
+
+/// `versions …`: one library call, then the list as it is now. `changed` = the photo's edit went through history.
+fn versions_cmd(cli: &Cli, cmd: &VersionsCmd) -> Result<Value, Coded> {
+    use VersionsCmd::*;
+    let lib = open_lib()?;
+    let (List { photo }
+    | Add { photo, .. }
+    | Switch { photo, .. }
+    | Rename { photo, .. }
+    | Duplicate { photo, .. }
+    | CopyFrom { photo, .. }
+    | Delete { photo, .. }) = cmd;
+    let hash = lib.resolve_photo(photo, cli.shoot.as_deref())?;
+    let changed = match cmd {
+        List { .. } => false,
+        Add { name, .. } => lib.version_add(&hash, name.as_deref()).map(|()| true)?,
+        Switch { slot, .. } => lib.version_switch(&hash, *slot)?,
+        Rename { slot, name, .. } => lib.version_rename(&hash, *slot, name).map(|()| false)?,
+        Duplicate { slot, .. } => lib.version_duplicate(&hash, *slot).map(|()| true)?,
+        CopyFrom { slot, .. } => lib.version_copy_from(&hash, *slot)?,
+        Delete { slot, .. } => lib.version_delete(&hash, *slot)?,
+    };
+    let v = lib.versions(&hash)?;
+    Ok(json!({ "hash": hash, "changed": changed, "open": v.open, "versions": v.versions }))
 }
 
 /// `library add|folders|scan|hash|query`: one library call each.

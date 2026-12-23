@@ -10,7 +10,7 @@ private func item(_ n: Int, hashed: Bool = true) -> Item {
     return Item(
         capturedAt: nil, edited: false, exportState: .exportStateLeft, flag: .none,
         key: hashed ? .hash("h\(n)") : .pending(path), kind: .raw, name: "\(n).ARW", offline: false, path: path,
-        rating: 0)
+        rating: 0, versions: nil)
 }
 
 @Test
@@ -82,7 +82,7 @@ func grid_options_show_all_keeps_the_sort() {
 func tile_states_as_icon_and_text() {
     let i = Item(
         capturedAt: nil, edited: true, exportState: .changed, flag: .reject, key: .hash("h"), kind: .raw, name: "a",
-        offline: true, path: "/a", rating: 4)
+        offline: true, path: "/a", rating: 4, versions: nil)
     #expect(i.states.cull == ["★ 4", "✗ Rejected", "⚠ Offline"])
     #expect(i.states.pipeline == ["✎ Edited", "↻ Changed since export"])
 }

@@ -113,6 +113,16 @@ Pixel maths is S02; the edit and `exports` table are S01; item selection and `Ex
     on the edit hash, never on them. (`S08-A31`)
 20. **CLI.** `rawflow export` maps its flags to `ExportSettings` and prints the plan (`--plan`) or the report as JSON.
     (`S08-A32`)
+21. **Every version** (`every_version`, off by default). For a photo with versions (S05 item 18), one more file per version
+    that is not open. The open version keeps the photo's own file name (items 5 to 8); each other one is
+    `<that file's stem> <version name>` plus the extension, with `/ \ : * ? " < > |` in the name written as `-`. The extra
+    files take no `{seq}`, never replace a foreign file (item 6), and are pending by the same rule as item 8, each against its
+    own file. A photo whose open version is skipped exports none of its versions.
+    Their rows carry the version's `slot`; a version's file is current only by its own row, and a file that stays is never
+    given to another version (names such as "A/B" and "A-B" give the same file name; `S08-A58`). These rows **never count for the photo's export state**: "exported" and "changed" are about the open
+    version's own file, so after a switch the photo reads as changed until it is exported again. Whether an extra file is
+    out of date is not shown anywhere; the next run with the option on rewrites it. Renaming, deleting or opening a version leaves its
+    old ` <name>` file on disk. `written` and `failed` hold the photo's hash once per file. (`S08-A56`–`S08-A58`)
 
 **Speed (blueprint §3.6c).** Within one photo, resize and quantise run in parallel over rows, and stage 5 (S02) is
 parallel over rows, so the serial tail after the render uses all cores; `jobs` photos run at once on top. Changes
@@ -135,6 +145,7 @@ only behind the "Faster processing" setting, off by default. A faster JPEG encod
 | `metadata` | `All` \| `NoGps` \| `None` | — | `All` |
 | `scope` | `Pending` \| `All` | — | `Pending` |
 | `jobs` | u8 | 1..=8 | `min(4, max(1, cores / 2))` |
+| `every_version` | bool | — | false |
 
 | Token | Value |
 |---|---|
@@ -184,13 +195,14 @@ set): `E_UPSCALE_TOO_LARGE` and `E_ARG` from `output_size` (`LongEdge` over 4× 
 | `file_hash` | TEXT NULL | 64 lower-case hex, BLAKE3 of the written file (JPEG, TIFF or PNG) | NULL |
 | `state` | TEXT | `writing` \| `done` | `done` |
 | `tmp` | TEXT NULL | path of the temp file while `writing` | NULL |
+| `slot` | INTEGER | NULL = the photo's own file; else the version, not open then, that was rendered (item 21) | NULL |
 
 A row without `file_hash` (made by `mark_exported`) never matches a file, so its file counts as foreign. A photo
 exported as JPEG and then as TIFF to one folder has two rows (different paths) and two files.
 
 ### 3.5 CLI
 
-`rawflow export [ids…] --dest <dir> [--format jpeg|tiff16|png16] [--quality n] [--long-edge px] [--name tpl] [--metadata all|no-gps|none] [--all]
+`rawflow export [ids…] --dest <dir> [--format jpeg|tiff16|png16] [--quality n] [--long-edge px] [--name tpl] [--metadata all|no-gps|none] [--all] [--every-version]
 [--jobs n] [--plan]`. `--all` = `scope All`; `--long-edge px` = `LongEdge(px)`; absent flags take the stored setting,
 then the default (`--format` default `jpeg`; an unknown value → `E_EXPORT_SETTING`). `--plan` prints the plan as JSON and writes nothing; otherwise the report is printed. Output uses
 the existing envelope `{"schema":1,"command":"export","ok":…}` with the plan or report inside it. No `--dest` and no remembered `dest` → `E_EXPORT_DEST`. The v1 flags keep
@@ -288,6 +300,9 @@ RAW itself, all `Left`, in a read-write folder `/p`; `dest` is an empty folder `
 | S08-A53 | A `Jpeg`, a `Tiff16` and a `Png16` export each read back with an ICC profile whose bytes equal the bundled sRGB profile, with `metadata` `All` and with `None`; the decoded JPEG pixels equal those of the same export made without the profile. |
 | S08-A54 | With `enlarge = None` the export bytes are unchanged by the hook. With `enlarge = Factor(2), method = standard`, a 1000×800 export becomes a separate file `A-up2.jpg` of 2000×1600 beside `A.jpg`, and its `exports` row records `enlarge` = `standard`. |
 | S08-A55 | `jobs` 8 over a gate of 2 decode permits (1 background): every photo's render takes a permit and at most 2 renders hold one at once. |
+| S08-A56 | Three versions, the third open, name `a`: `every_version` writes `a.jpg`, `a Version 1.jpg`, `a B&W- 1-2.jpg` (from "B&W: 1/2"); a second run writes nothing; after a switch the state is `changed` and `a.jpg` is still the open version's target; a changed version is written over its own file; with `{seq}` the next photo is 0002. |
+| S08-A57 | A plan with versions, then a switch: both items fail with `E_EXPORT_PLAN`, nothing is written. |
+| S08-A58 | Versions "A/B" and "A-B" export to `a A-B.jpg` and `a A-B-2.jpg`; after an edit of the second only `a A-B-2.jpg` is written. "B-2" exported, then an equal version "B" added: `a B.jpg` is written. |
 
 ## 6. Non-goals
 

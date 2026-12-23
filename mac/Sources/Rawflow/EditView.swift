@@ -32,6 +32,7 @@ struct EditView: View {
         // ponytail: help line is not a stop until the accessibility pass (owner, 2026-12-13).
         var stops: Set<FocusStop> = [.toolStrip, .photo, .filmstrip]
         if model.current != nil {
+            if !model.versionsOff { stops.insert(.versions) }
             if !model.cropping { stops.insert(.actionBar) }  // not drawn under the crop frame
             if model.cropping || model.retouching || model.panel != nil { stops.insert(.rightPanel) }
         }
@@ -47,8 +48,14 @@ struct EditView: View {
                     .onKeyPress(keys: [.tab, Self.backTab]) { tab($0, from: .toolStrip) }
                     .focusSection()
                 divider
-                CanvasView(model: model, tokens: tokens, policy: policy, focus: $focus, tab: tab)
-                    .focusSection()
+                VStack(spacing: 0) {
+                    VersionStrip(model: model, tokens: tokens, focus: $focus, tab: tab)
+                        .background(Backdrop(region: .toolbar, policy: policy, tokens: tokens))
+                        .focusSection()
+                    divider
+                    CanvasView(model: model, tokens: tokens, policy: policy, focus: $focus, tab: tab)
+                        .focusSection()
+                }
                 divider
                 rightPanel
                     .frame(width: PanelView.width)
@@ -72,7 +79,7 @@ struct EditView: View {
                 thumbnail: { await model.app.clipboardThumbnail($0) }
             ) { groups, doc in model.app.pasteInto(groups, doc: doc) }
         }
-        .loadStage(model.opening, $model.openStage)
+        .loadStage(model.waiting, $model.openStage)
         // The crop frame takes the focus when it shows; the photo takes it back.
         .onChange(of: model.cropping) { _, on in if !on { focus = .photo } }
         .onChange(of: model.retouching) { if !model.cropping { focus = .photo } }
@@ -84,6 +91,10 @@ struct EditView: View {
         .onKeyPress(keys: [.return, .escape]) { press in
             guard model.cropping || model.retouching, press.key == .escape || focus != .rightPanel else { return .ignored }
             return model.app.key(press, focus: .other)
+        }
+        // ⌃1 to ⌃5 work wherever the focus is, except in a text field.
+        .onKeyPress(keys: ["1", "2", "3", "4", "5"], phases: .down) { press in
+            press.modifiers.contains(.control) ? model.app.key(press, focus: .other) : .ignored
         }
     }
 
@@ -2037,6 +2048,7 @@ private struct FilmTile: View {
         let failed = app.failedThumbs.contains(item.key)
         let current = model.current?.key == item.key
         let selected = app.selection.contains(item.key)
+        let versions = VersionTabs.badge(item.versions)
         Button(action: pick) {
             FadeImage(
                 image: image ?? app.lastThumbs[item.key], failed: failed,
@@ -2054,6 +2066,11 @@ private struct FilmTile: View {
                     HintChip("Offline", symbol: "externaldrive.badge.xmark", tokens).padding(Scale.Space.xs / 2)
                 }
             }
+            .overlay(alignment: .bottomLeading) {
+                if let versions {
+                    HintChip("\(versions)", symbol: "square.on.square", tokens).padding(Scale.Space.xs / 2)
+                }
+            }
             .overlay {
                 if current || selected {
                     RoundedRectangle(cornerRadius: Scale.Radius.medium)
@@ -2063,7 +2080,7 @@ private struct FilmTile: View {
         }
         .kitButton(.tile, tokens)
         .help(Text(verbatim: item.name))
-        .accessibilityLabel(Text(verbatim: item.name + (item.offline ? ", offline" : "")))
+        .accessibilityLabel(Text(verbatim: item.name + (versions.map { ", \($0) versions" } ?? "") + (item.offline ? ", offline" : "")))
         .accessibilityAddTraits(selected ? .isSelected : [])
         // Asks again when the key changes (the photo was read), an edit dropped the image, or a failure was cleared.
         .task(id: image == nil && !failed ? item.key : nil) { await app.thumbnail(item) }

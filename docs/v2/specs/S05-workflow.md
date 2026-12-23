@@ -99,6 +99,30 @@ function that the CLI and the app call; the UI holds view state only (engineerin
 17. **CLI** (thin wrappers, JSON out, one core call each): `edit paste --from <id> --groups a,b <ids…>`, `edit undo <id>`,
     `edit redo <id>`, `edit history <id>`, `edit restore <id> <seq>`. `edit set`, `edit reset`, `look set`, `look auto`
     keep their arguments. A group name outside §3.2 gives `E_ARG`. (`S05-A36`)
+18. **Versions** (owner-approved wireframe, 2026-12-23). A photo holds up to 5 named versions of its edit. Exactly one is
+    open: it is the photo's edit as in S01 (`state.doc_json`), the one the thumbnail, export, copy, paste, batch, auto,
+    reset and sync use. The others are stored beside it in `versions` (S01 §3.4), in slot order, which is the tab order.
+    A photo that was never versioned has no rows and lists one implicit open "Version 1".
+    - `version_add` copies the open edit into a new version and opens it; `version_duplicate` does the same with any
+      version's edit. `version_switch` opens another one. Each is one history step (origin `version`, label = the
+      version's name), written also when the two edits are equal. `version_copy_from` replaces the open edit with another
+      version's in one step, origin `paste`. `version_rename` writes no history.
+    - **Undo rule.** Every unpinned history entry carries the slot that was open when it was written. Undo, redo and
+      `undo_batch` open the slot of the entry they land on. They change only the version they stop in: a version that is
+      not open always holds its newest step, also when undo went back through it.
+      A new step after an undo removes the open version's undone steps only. When edits of other versions are among the
+      undone steps, those stay in the history, followed by a `version` entry that opens the current version again, then
+      the new step; so no version loses work, and undoing the new step gives the document it was made on. (`S05-A70`)
+      Undoing an add or a duplicate leaves the new version in place. `restore` copies an old edit into the **open** version,
+      as any edit does, and never opens another one, so undoing it is exact.
+    - `version_delete` also removes the version's unpinned history entries, so undo never lands on the edit of a version
+      that is gone: **a delete cannot be undone**. Pinned entries stay. Deleting the open version first opens the next tab
+      (the previous one when it was the last). The last version is refused.
+    - Names are trimmed, 1 to 40 characters without control characters, unique per photo ignoring case; the default is
+      "Version N" with the lowest free N.
+    - `look_source` and `reason` (S01) stay per photo, not per version. `preset_usage` counts the open edit only.
+    - **Versions other than the open one are local**: they are not synced (S07) in this build.
+    (`S05-A60`–`S05-A70`; export of every version: S08 item 21)
 
 ## 3. Data and API contract
 
@@ -138,6 +162,9 @@ function that the CLI and the app call; the UI holds view state only (engineerin
 |---|---|
 | `workflow::paste(target: &EditDoc, source: &EditDoc, groups: &[Group]) -> EditDoc` | pure; no I/O; the result passes `EditDoc::validate` when both inputs do; `groups` empty → `target` unchanged |
 | `Library::commit_batch(items: &[BatchItem], origin) -> Result<BatchReport, EditError>` | one transaction; 1..5000 items, each hash once; `origin` and each item's `reason` act as in `Library::commit` (S01 §3.5) |
+| `Library::versions(hash) -> Result<PhotoVersions, EditError>` | `PhotoVersions { open: u32, versions: Vec<PhotoVersion { slot: u32, name: String }> }`, in tab order |
+| `Library::version_add(hash, name: Option<&str>)`, `version_duplicate(hash, slot)`, `version_rename(hash, slot, name)` `-> Result<(), EditError>` | item 18; one transaction each |
+| `Library::version_switch(hash, slot)`, `version_copy_from(hash, slot)`, `version_delete(hash, slot)` `-> Result<bool, EditError>` | item 18; `true` = a history step was written, so the photo's edit must be read again |
 | `Library::undo_batch(done: &[(Hash, u64)]) -> Result<BatchReport, EditError>` | one transaction; 1..5000 pairs; `changed` = (hash, the `seq` now at the cursor); `unchanged` always empty; `skipped` codes `E_BATCH_STALE`, `E_DOC_NEWER`, `E_DOC_PARSE` |
 | `workflow::paste_batch(source: &EditDoc, groups: &[Group], targets: &[ItemKey], progress, cancel)`, `workflow::apply_preset_batch(preset_id: &str, targets: &[ItemKey], progress, cancel)`, `workflow::auto_batch(targets: &[ItemKey], progress, cancel)` | each `-> Result<BatchReport, EditError>`; resolve keys, read targets, build items, call `commit_batch`; cancel is checked only until `commit_batch` starts; a cancel before it returns with no photo changed; §2.9, §2.12, §2.13 |
 | `workflow::resolve_keys(&[ItemKey], progress, cancel) -> (Vec<Hash>, Vec<(ItemKey, code)>)` | removes duplicates (keeps the first; a `Pending` key that hashes to a hash already in the list collapses onto it); hashes pending keys through `Library::ensure_hashed` (S04) before the transaction, reporting one step per pending key hashed; the second list holds `E_FILE_UNREADABLE` skips; any other hashing error ends the batch |
@@ -182,6 +209,7 @@ Every hash in `items`, and every key in the targets of a `workflow` batch, appea
 | | | `sync_loser` | "From <device>" |
 | `auto` | "Auto" | `unreadable` | "Unreadable edit" |
 | `reset` | "Reset" | `restore` | "Restored" |
+| `version` | "Version: <name>" (the name at that time, in `label`) | | |
 
 ## 4. Failure modes
 
@@ -193,6 +221,9 @@ Codes are S01 §4 unless marked new or S04. "Help line" is the one-line status a
 | `E_DOC_NEWER` | commit, undo, redo, reset, restore on, or copy from, a newer photo; in a batch | S01's badge text; copy: help line "This photo's edit cannot be copied."; batch: "K skipped — show details" | document bytes kept; clipboard unchanged; others in the batch committed |
 | `E_DOC_PARSE` | commit, undo, redo, copy on an unreadable photo; `restore` of an `unreadable` entry; in a batch | S01 §4 text; copy: as above; restore: the tooltip of §2.15 | stored bytes untouched until "Reset"; clipboard unchanged; others committed |
 | `E_BATCH_STALE` (new) | `undo_batch`: the photo's cursor is no longer the `seq` the batch wrote; `commit_batch`: cursor differs from `expect_cursor` | "Changed since; not undone." (in "show details") | that photo untouched; others processed |
+| `E_VERSION_LIMIT` (new) | `version_add` or `version_duplicate` on a photo with 5 versions | "A photo can have 5 versions. Delete one to add another." | nothing written |
+| `E_VERSION_LAST` (new) | `version_delete` of a photo's only version | "This is the photo's only version; it cannot be deleted." | nothing written |
+| `E_ARG` (`slot`, `name`) | a slot the photo does not have; an empty, too long or taken version name | "`<name>`: `<why>`." | nothing written |
 | `E_FILE_UNREADABLE` (S04) | a pending file cannot be hashed: in a batch; on a single commit or paste | in a batch "show details"; single: S04's text | batch: item skipped, others committed; single: nothing written |
 | `E_DECODE_UNSUPPORTED`, `E_DECODE_CORRUPT`, `E_RENDER_IO` (S02) | `auto_batch` cannot decode a photo for its auto-look | in "show details" with S02's text | that photo `skipped` with the code; others committed |
 | `E_DOC_INVALID`, `E_DOC_RANGE` | an item of `commit_batch` fails `validate` | S01 §4 text | whole batch fails; nothing written |
@@ -266,6 +297,17 @@ Codes are S01 §4 unless marked new or S04. "Help line" is the one-line status a
 | S05-A57 | Paste (one target) onto a photo whose document is `{"v":3,"ops":[]}` returns `E_DOC_NEWER`; its bytes are unchanged. |
 | S05-A58 | `origin_label(sync, None, None, Some("Studio Mac"))` is "Synced from Studio Mac"; `origin_label(snapshot, None, None, None)` is "Snapshot"; `snapshot` with label "Pre-crop" is "Pre-crop". |
 | S05-A59 | An `undo_batch` of 50 photos killed at failpoint `undo_batch.mid` (S11) leaves every photo's cursor and `rev_edit` as before. |
+| S05-A60 | A never-versioned photo lists one open "Version 1", its `Item.versions` is absent and no `versions` row exists, also after a switch to slot 1 (false) or to slot 2 (`E_ARG`). |
+| S05-A61 | `version_add("  B&W ")` on contrast 10 opens slot 2 "B&W" with contrast 10; after contrast 20, switching to 1 gives 10 in one history entry "Version: Version 1", switching to 2 gives 20. |
+| S05-A62 | Edits and switches across two versions: every undo and redo gives the document **and** the open slot of its entry, on a photo without earlier history too; an edit after undoing a switch belongs to the version undo opened; `restore` changes the open version only; `undo_batch` of an `add` entry moves the marker. |
+| S05-A63 | Empty, 41-character, multi-line and taken names (any case) give `E_ARG`; a version may keep its own name in another case; the default is the lowest free number. |
+| S05-A64 | A sixth version gives `E_VERSION_LIMIT`; deleting the last gives `E_VERSION_LAST` and writes nothing; deleting the open one opens its neighbour; after deletes, undo and redo stay in versions that exist. |
+| S05-A65 | `version_copy_from` writes one entry, origin `paste`, undo returns the old edit; from an equal version or itself it returns false. |
+| S05-A66 | A library written before `versions`, `history.slot` and `exports.slot` opens with its history and exports, takes a version, and opens again. |
+| S05-A67 | `remove_folder` keeps the versions, as it keeps the edit (S04-A18). |
+| S05-A68 | The `library_version_*` commands answer the new list, and the photo's state only when its edit changed or another version opened; each sends `library_changed`. |
+| S05-A69 | `rawflow versions list\|add\|switch\|rename\|duplicate\|copy-from\|delete` print the list; `export --every-version --plan` has an item per version. |
+| S05-A70 | v1 at 10 then 11, v2 added and edited to 20 and 21, back on v1, undo to v1's 10. Then an edit of v1, or a switch at once: v2 opens with 21, undo gives v1 as it was, and further undos walk v2's 21 and 20. |
 
 ## 6. Non-goals
 

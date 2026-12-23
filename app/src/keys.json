@@ -415,6 +415,51 @@
    "label": "Retouch: show or hide spots",
    "menu": "View",
    "accelerator": false
+  },
+  {
+   "action": "version.open_1",
+   "keys": [
+    "Ctrl+1"
+   ],
+   "label": "Open version 1",
+   "menu": "Photo",
+   "accelerator": false
+  },
+  {
+   "action": "version.open_2",
+   "keys": [
+    "Ctrl+2"
+   ],
+   "label": "Open version 2",
+   "menu": "Photo",
+   "accelerator": false
+  },
+  {
+   "action": "version.open_3",
+   "keys": [
+    "Ctrl+3"
+   ],
+   "label": "Open version 3",
+   "menu": "Photo",
+   "accelerator": false
+  },
+  {
+   "action": "version.open_4",
+   "keys": [
+    "Ctrl+4"
+   ],
+   "label": "Open version 4",
+   "menu": "Photo",
+   "accelerator": false
+  },
+  {
+   "action": "version.open_5",
+   "keys": [
+    "Ctrl+5"
+   ],
+   "label": "Open version 5",
+   "menu": "Photo",
+   "accelerator": false
   }
  ],
  "panel": [

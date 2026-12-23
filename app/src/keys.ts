@@ -35,7 +35,10 @@ export function parseCombo(s: string): Combo {
   return { cmd: mods.includes("Cmd"), shift: mods.includes("Shift"), alt: mods.includes("Alt"), key };
 }
 
-const COMBOS = KEY_ROWS.flatMap((row) => row.keys.map((k) => ({ row, k, c: parseCombo(k) })));
+// Ctrl keys (the Mac app's versions) are listed but not routed here: `parseCombo` would read Ctrl+1 as 1.
+const COMBOS = KEY_ROWS.flatMap((row) =>
+  row.keys.filter((k) => !k.startsWith("Ctrl+")).map((k) => ({ row, k, c: parseCombo(k) })),
+);
 
 /** macOS changes `key` while Alt is held, so letters and digits come from the physical key then. */
 function eventKey(e: KeyboardEvent): string {

@@ -89,10 +89,18 @@ fn preview_focus_map_dispatches() {
     let Reply::Json(val) = reply else {
         panic!("expected Json reply, got {reply:?}");
     };
-    assert_eq!(val["cols"], 16);
-    assert_eq!(val["rows"], 12);
+    // 320 × 240 in 2 px cells: edges are marked in the patterned left half, none in the flat right half.
+    assert_eq!(val["cols"], 160);
+    assert_eq!(val["rows"], 120);
     let scores = val["scores"].as_array().unwrap();
-    assert_eq!(scores.len(), 192);
-    assert!(scores[0].as_f64().unwrap() > 1.0);
-    assert_eq!(scores[15].as_f64().unwrap(), 0.0);
+    assert_eq!(scores.len(), 160 * 120);
+    let marked = |from: usize, to: usize| {
+        scores
+            .iter()
+            .enumerate()
+            .filter(|(i, s)| (from..to).contains(&(i % 160)) && s.as_f64().unwrap() >= 1.0)
+            .count()
+    };
+    assert!(marked(0, 76) > 0);
+    assert_eq!(marked(84, 160), 0);
 }

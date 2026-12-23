@@ -21,6 +21,7 @@ every command) is `docs/cli.md`; read that, this file does not repeat it.
   front door ([native-mac.md](native-mac.md)). Feature `schema` adds `serve --schema <path>`.
 - `edit retouch <id> add|remove|clear|list` edits the spot list; `edit set` does not take it. `add --kind heal` without a source
   decodes the photo to pick one (`Engine::retouch_source_path`), so it needs the file on disk.
+- `versions …` takes slots (the numbers `versions list` prints), not names; each command is one `Library::version_*` call.
 
 ## Files
 
@@ -33,7 +34,7 @@ every command) is `docs/cli.md`; read that, this file does not repeat it.
 | `crates/cli/tests/serve.rs`, `schema.rs`, `deps.rs` | Serve end to end, schema drift, no generator pulled into a default build |
 | `docs/cli.md` | User reference |
 
-Top-level commands (from `Cmd` in `main.rs`): `import`, `status`, `edit`, `render`, `export`, `photo`,
+Top-level commands (from `Cmd` in `main.rs`): `import`, `status`, `edit`, `render`, `export`, `photo`, `info`, `versions`,
 `library`, `look`, `presets`, `review`, `cull`, `backup`, `free-card`, `card`, `config`, `models`, `trips`,
 `serve`.
 

@@ -37,9 +37,9 @@ What N1 left out is listed in `docs/v2/N1-skipped.md`.
 | `mac/Sources/RawflowKit/FrameRing.swift` | Reads frames from the shared ring (atomics in `RawflowAtomic`) |
 | `mac/Sources/Rawflow/AppModel.swift`, `Shell.swift` | State above every view (serve client, its one event loop, start-up, job tray) and the window around them |
 | `mac/Sources/Rawflow/AppModel+<View>.swift`, `<View>View.swift` | One pair per view: state and serve calls, then layout (Library, Card, Export, Presets, Settings) |
-| `mac/Sources/Rawflow/EditModel.swift`, `EditView.swift` | The Edit view; its panels are their own files (`LookPanel`, `Composites`, `CurveEditor`, `CropOverlay`, `RetouchTool`, `LevelJoystick`, `CloseUps`, `PhotoNotes`, `DetailsPanel`, `PasteSheet`) |
+| `mac/Sources/Rawflow/EditModel.swift`, `EditView.swift` | The Edit view; its panels are their own files (`LookPanel`, `Composites`, `CurveEditor`, `CropOverlay`, `RetouchTool`, `LevelJoystick`, `CloseUps`, `PhotoNotes`, `DetailsPanel`, `PasteSheet`, `VersionStrip`) |
 | `mac/Sources/Rawflow/Chrome.swift` | The one file where glass and material appear (S14 §2.12) |
-| `mac/Sources/RawflowKit/` | View-free state machines and input maths, so tests run them without a window: `KeyRouter`, `Selection`, `Schedule`, `NudgeQueue`, `EditEpoch`, `FineInput`, `ViewMath`, `CropLayout`, `RetouchLayout` |
+| `mac/Sources/RawflowKit/` | View-free state machines and input maths, so tests run them without a window: `KeyRouter`, `Selection`, `Schedule`, `NudgeQueue`, `EditEpoch`, `FineInput`, `ViewMath`, `CropLayout`, `RetouchLayout`, `VersionTabs` |
 | `mac/schema/rawflow.schema.json` | Generated schema, committed |
 | `mac/tools/gen.sh` | Schema → Swift types (runs `rawflow serve --schema`, then quicktype via `mac/tools/`) |
 | `mac/scripts/bundle.sh` | Builds `Rawflow.app` with the serve binary inside |
@@ -73,6 +73,19 @@ What N1 left out is listed in `docs/v2/N1-skipped.md`.
 - **A drag asks `preview_retouch_point` for each place** (one request at a time, the newest waits), because a move on
   screen is not the same move in the file once the photo is turned. The rings move at once.
 - **Below Fit the canvas draws the photo at Fit size** (`scaledToFit` on a smaller frame), so `RetouchMap` does too.
+
+## Versions strip
+
+`VersionStrip.swift` draws it, `EditModel` ("MARK: Versions") holds the state and calls, `VersionTabs.swift` the words and the
+place of ⌃1 to ⌃5. Behaviour: S10 §2.7.3; rules: S05 item 18.
+
+- **`library_commit` writes into whichever version is open.** So `versionStep` ends every gesture, flushes, and stops if the
+  save failed (`uncommitted`) before the command goes; edits are off meanwhile (`waiting`). A new command that changes the
+  whole document outside a batch counts itself in `wholeEdits`, so no version command runs among it.
+- **A slot is not a place.** Slots have gaps after a delete: requests carry the slot; keys, counter and speech use the index.
+- **Undo and redo can open another version**, so state and list are taken together (`take(_:_:)`), which closes an open tool
+  without writing when the version changed. An answer asked of one version must check `openVersion?.slot` before it writes.
+- **⌃ keys** are routed only when `keys.json` has them, from any focus but a text field. The Tauri app skips them.
 
 ## Commands
 

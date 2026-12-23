@@ -34,7 +34,7 @@ func a_cancelled_export_run_ends_not_running() async throws {
     app.items = [
         Item(
             capturedAt: nil, edited: false, exportState: .changed, flag: .none, key: .hash("h1"), kind: .raw,
-            name: "a.nef", offline: false, path: nil, rating: 0)
+            name: "a.nef", offline: false, path: nil, rating: 0, versions: nil)
     ]
     let model = app.export
 

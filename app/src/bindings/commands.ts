@@ -87,6 +87,7 @@ import type { PhotoInfo } from "./PhotoInfo";
 import type { PhotoNotes } from "./PhotoNotes";
 import type { PhotoNotesReq } from "./PhotoNotesReq";
 import type { PhotoState } from "./PhotoState";
+import type { PhotoVersions } from "./PhotoVersions";
 import type { PickWhiteReq } from "./PickWhiteReq";
 import type { PresetEntry } from "./PresetEntry";
 import type { PresetFromEditReq } from "./PresetFromEditReq";
@@ -135,6 +136,10 @@ import type { TripMergeReq } from "./TripMergeReq";
 import type { TripPlan } from "./TripPlan";
 import type { TripRenameReq } from "./TripRenameReq";
 import type { UndoBatchReq } from "./UndoBatchReq";
+import type { VersionAddReq } from "./VersionAddReq";
+import type { VersionRenameReq } from "./VersionRenameReq";
+import type { VersionReq } from "./VersionReq";
+import type { VersionsReply } from "./VersionsReply";
 import type { JsonValue } from "./serde_json/JsonValue";
 
 /** `library_add_folder` (quick) */
@@ -240,6 +245,41 @@ export function libraryInfoGet(req: HashReq): Promise<PhotoInfo> {
 /** `library_info_set` (quick) */
 export function libraryInfoSet(req: InfoSetReq): Promise<null> {
   return invoke<null>("library_info_set", { req });
+}
+
+/** `library_versions` (quick) */
+export function libraryVersions(req: HashReq): Promise<PhotoVersions> {
+  return invoke<PhotoVersions>("library_versions", { req });
+}
+
+/** `library_version_add` (quick) */
+export function libraryVersionAdd(req: VersionAddReq): Promise<VersionsReply> {
+  return invoke<VersionsReply>("library_version_add", { req });
+}
+
+/** `library_version_switch` (quick) */
+export function libraryVersionSwitch(req: VersionReq): Promise<VersionsReply> {
+  return invoke<VersionsReply>("library_version_switch", { req });
+}
+
+/** `library_version_rename` (quick) */
+export function libraryVersionRename(req: VersionRenameReq): Promise<VersionsReply> {
+  return invoke<VersionsReply>("library_version_rename", { req });
+}
+
+/** `library_version_duplicate` (quick) */
+export function libraryVersionDuplicate(req: VersionReq): Promise<VersionsReply> {
+  return invoke<VersionsReply>("library_version_duplicate", { req });
+}
+
+/** `library_version_copy_from` (quick) */
+export function libraryVersionCopyFrom(req: VersionReq): Promise<VersionsReply> {
+  return invoke<VersionsReply>("library_version_copy_from", { req });
+}
+
+/** `library_version_delete` (quick) */
+export function libraryVersionDelete(req: VersionReq): Promise<VersionsReply> {
+  return invoke<VersionsReply>("library_version_delete", { req });
 }
 
 /** `library_set_rating` (quick) */
@@ -749,6 +789,13 @@ export interface Commands {
   libraryDetails(req: DetailsReq): Promise<Details>;
   libraryInfoGet(req: HashReq): Promise<PhotoInfo>;
   libraryInfoSet(req: InfoSetReq): Promise<null>;
+  libraryVersions(req: HashReq): Promise<PhotoVersions>;
+  libraryVersionAdd(req: VersionAddReq): Promise<VersionsReply>;
+  libraryVersionSwitch(req: VersionReq): Promise<VersionsReply>;
+  libraryVersionRename(req: VersionRenameReq): Promise<VersionsReply>;
+  libraryVersionDuplicate(req: VersionReq): Promise<VersionsReply>;
+  libraryVersionCopyFrom(req: VersionReq): Promise<VersionsReply>;
+  libraryVersionDelete(req: VersionReq): Promise<VersionsReply>;
   librarySetRating(req: SetRatingReq): Promise<null>;
   librarySetFlag(req: SetFlagReq): Promise<null>;
   librarySetFlags(req: SetFlagsReq): Promise<JobId>;
@@ -876,6 +923,13 @@ export const commands: Commands = {
   libraryDetails,
   libraryInfoGet,
   libraryInfoSet,
+  libraryVersions,
+  libraryVersionAdd,
+  libraryVersionSwitch,
+  libraryVersionRename,
+  libraryVersionDuplicate,
+  libraryVersionCopyFrom,
+  libraryVersionDelete,
   librarySetRating,
   librarySetFlag,
   librarySetFlags,

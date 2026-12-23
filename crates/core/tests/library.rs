@@ -2308,6 +2308,7 @@ fn p1_export_counts_and_state() {
         file_hash: "ab".repeat(32),
         state: ExportRowState::Writing,
         tmp: Some("/out/b.jpg.rawflow-tmp".to_string()),
+        slot: None,
     };
     let new_eh = lib.edit_hash(&ha).unwrap().unwrap();
     lib.record_export(&ha, Path::new("/out/b.jpg"), &new_eh, meta.clone())

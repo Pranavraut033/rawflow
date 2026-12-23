@@ -25,6 +25,7 @@ const DEFAULTS: Form = {
   metadata: "all",
   scope: "pending",
   jobs: 2,
+  every_version: false,
 };
 
 const FORMATS: [ExportFormat, string][] = [

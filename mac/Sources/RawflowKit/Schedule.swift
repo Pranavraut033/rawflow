@@ -49,6 +49,9 @@ public struct RenderSchedule: Sendable {
     /// replace the document then (S14 §2.12 item 3), since the library may still hold the older one.
     public var editing: Bool { gesture || dragging || commitDue != nil || committing > 0 }
 
+    /// A commit is due or on its way.
+    public var saving: Bool { commitDue != nil || committing > 0 }
+
     /// A slider gesture is on (begun, not released): per-change side work waits for its end.
     public var inGesture: Bool { gesture }
 

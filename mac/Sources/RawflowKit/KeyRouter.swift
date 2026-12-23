@@ -21,14 +21,14 @@ public struct KeyCombo: Hashable, Sendable {
         self.control = control
     }
 
-    /// `keys.json` form: `Shift+Cmd+Z`, `Alt+ArrowLeft`, `Cmd+Plus` (`+`), `?`.
+    /// `keys.json` form: `Shift+Cmd+Z`, `Alt+ArrowLeft`, `Ctrl+1`, `Cmd+Plus` (`+`), `?`.
     init(parsing text: String) {
         let parts = text.split(separator: "+", omittingEmptySubsequences: false).map(String.init)
         let mods = parts.dropLast()
         let raw = parts.last ?? ""
         self.init(
             key: raw == "Plus" ? "+" : raw, command: mods.contains("Cmd"), shift: mods.contains("Shift"),
-            option: mods.contains("Alt"))
+            option: mods.contains("Alt"), control: mods.contains("Ctrl"))
     }
 
     /// ⌘Z, ⌘A, ⌘C, ⌘V and ⌘X, with or without ⇧: keys a focused text field keeps (S10-A32).
@@ -208,7 +208,8 @@ public struct KeyRouter: Sendable {
     }
 
     /// The action a key press runs, with its `keys.json` key, or nil when the key is not the app's here:
-    /// - nothing fires while a modal is open (S10-A48), and ⌃ combinations are never the app's;
+    /// - nothing fires while a modal is open (S10-A48);
+    /// - a ⌃ combination is the app's only when `keys.json` has it (⌃1 to ⌃5), and then from any focus but a text field;
     /// - in a text field bare keys type, and ⌘Z, ⇧⌘Z, ⌘A, ⌘C, ⌘V and ⌘X stay with the field (S10-A32);
     /// - while `cropping` is true, bare Esc cancels (`cropCancel`) and bare Enter confirms (`cropConfirm`) from any
     ///   non-text-field focus; while `retouching`, those two end that tool and bare Backspace removes a spot;
@@ -220,8 +221,12 @@ public struct KeyRouter: Sendable {
         _ press: KeyCombo, focus: KeyFocus, modalOpen: Bool, cropping: Bool = false, retouching: Bool = false,
         at now: ContinuousClock.Instant
     ) -> KeyHit? {
-        if modalOpen || press.control { return nil }
+        if modalOpen { return nil }
         if focus == .textField && (!press.command || press.fieldOwns) { return nil }
+        if press.control {
+            guard let hit = match(press) else { return nil }
+            return fresh(hit.action, viaMenu: false, at: now) ? hit : nil
+        }
         if cropping, !press.command, !press.option, !press.shift {
             if press.key == "Escape" {
                 return fresh(Self.cropCancel, viaMenu: false, at: now)
@@ -264,7 +269,7 @@ public struct KeyRouter: Sendable {
     private func match(_ press: KeyCombo) -> KeyHit? {
         combos.first { _, combo in
             combo.key == press.key && combo.command == press.command && combo.option == press.option
-                && (combo.isSymbol || combo.shift == press.shift)
+                && combo.control == press.control && (combo.isSymbol || combo.shift == press.shift)
         }?.hit
     }
 
@@ -279,7 +284,7 @@ public struct KeyRouter: Sendable {
 extension KeyMenuItem {
     /// A `keys.json` key as people read it: "Shift+Cmd+Z" as "⇧⌘Z", "ArrowLeft" as "←" (Tauri `showKey`).
     public static func symbols(_ key: String) -> String {
-        [("Shift+", "⇧"), ("Alt+", "⌥"), ("Cmd+", "⌘"), ("Plus", "+"), ("Arrow", ""), ("Left", "←"),
+        [("Ctrl+", "⌃"), ("Shift+", "⇧"), ("Alt+", "⌥"), ("Cmd+", "⌘"), ("Plus", "+"), ("Arrow", ""), ("Left", "←"),
          ("Right", "→"), ("Up", "↑"), ("Down", "↓")]
             .reduce(key) { $0.replacingOccurrences(of: $1.0, with: $1.1) }
     }

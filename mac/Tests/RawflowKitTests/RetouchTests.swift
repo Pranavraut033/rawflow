@@ -141,7 +141,7 @@ private func retouchModel() throws -> EditModel {
     apps.append(app)
     app.edit.current = Item(
         capturedAt: nil, edited: false, exportState: .changed, flag: .none, key: ItemKey.hash("h"), kind: .raw,
-        name: "a.arw", offline: false, path: nil, rating: 0)
+        name: "a.arw", offline: false, path: nil, rating: 0, versions: nil)
     app.edit.hash = "h"
     let spots = [
         Spot(feather: 0.5, kind: .heal, r: 0.02, sx: 0.6, sy: 0.5, x: 0.5, y: 0.5),

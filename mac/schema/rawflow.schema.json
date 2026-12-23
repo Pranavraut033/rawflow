@@ -721,6 +721,69 @@
         "$ref": "#/definitions/BatchReport"
       }
     },
+    "library_version_add": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/VersionAddReq"
+      },
+      "res": {
+        "$ref": "#/definitions/VersionsReply"
+      }
+    },
+    "library_version_copy_from": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/VersionReq"
+      },
+      "res": {
+        "$ref": "#/definitions/VersionsReply"
+      }
+    },
+    "library_version_delete": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/VersionReq"
+      },
+      "res": {
+        "$ref": "#/definitions/VersionsReply"
+      }
+    },
+    "library_version_duplicate": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/VersionReq"
+      },
+      "res": {
+        "$ref": "#/definitions/VersionsReply"
+      }
+    },
+    "library_version_rename": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/VersionRenameReq"
+      },
+      "res": {
+        "$ref": "#/definitions/VersionsReply"
+      }
+    },
+    "library_version_switch": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/VersionReq"
+      },
+      "res": {
+        "$ref": "#/definitions/VersionsReply"
+      }
+    },
+    "library_versions": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/HashReq"
+      },
+      "res": {
+        "$ref": "#/definitions/PhotoVersions"
+      }
+    },
     "local_get": {
       "kind": "quick",
       "req": {
@@ -3343,6 +3406,8 @@
         "E_FILE_UNREADABLE",
         "E_FORMAT_UNSUPPORTED",
         "E_BATCH_STALE",
+        "E_VERSION_LIMIT",
+        "E_VERSION_LAST",
         "E_PRESET_INVALID",
         "E_PRESET_NEWER",
         "E_SHARE_CORRUPT",
@@ -3691,6 +3756,11 @@
         "enlarge": {
           "$ref": "#/definitions/Enlarge",
           "default": "None"
+        },
+        "every_version": {
+          "default": false,
+          "description": "Also write a file for each version of a photo that is not the open one (§2 item 21).",
+          "type": "boolean"
         },
         "format": {
           "$ref": "#/definitions/ExportFormat",
@@ -5016,6 +5086,15 @@
           "format": "uint8",
           "minimum": 0.0,
           "type": "integer"
+        },
+        "versions": {
+          "description": "How many versions the photo has (S05 §2.18); absent when it was never versioned.",
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [
@@ -6075,7 +6154,8 @@
         "reset",
         "restore",
         "migrate",
-        "sync"
+        "sync",
+        "version"
       ],
       "type": "string"
     },
@@ -6518,6 +6598,44 @@
       ],
       "type": "object"
     },
+    "PhotoVersion": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "slot": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "slot"
+      ],
+      "type": "object"
+    },
+    "PhotoVersions": {
+      "description": "The versions of a photo in tab order; `open` is the slot whose edit is the photo's edit.",
+      "properties": {
+        "open": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "versions": {
+          "items": {
+            "$ref": "#/definitions/PhotoVersion"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "open",
+        "versions"
+      ],
+      "type": "object"
+    },
     "PickWhiteReq": {
       "additionalProperties": false,
       "properties": {
@@ -6560,6 +6678,15 @@
         },
         "target_path": {
           "type": "string"
+        },
+        "version": {
+          "description": "The slot of the version to render; absent = the open one, the photo's own export.",
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [
@@ -8617,6 +8744,88 @@
       },
       "required": [
         "done"
+      ],
+      "type": "object"
+    },
+    "VersionAddReq": {
+      "additionalProperties": false,
+      "properties": {
+        "hash": {
+          "type": "string"
+        },
+        "name": {
+          "description": "Left out: \"Version N\".",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "hash"
+      ],
+      "type": "object"
+    },
+    "VersionRenameReq": {
+      "additionalProperties": false,
+      "properties": {
+        "hash": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "slot": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "hash",
+        "name",
+        "slot"
+      ],
+      "type": "object"
+    },
+    "VersionReq": {
+      "additionalProperties": false,
+      "description": "One version of a photo by its slot (`library_versions`).",
+      "properties": {
+        "hash": {
+          "type": "string"
+        },
+        "slot": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "hash",
+        "slot"
+      ],
+      "type": "object"
+    },
+    "VersionsReply": {
+      "description": "What a version command answers: the list as it is now, and the photo's state when its edit changed or another version was opened (`None`: the open edit is as it was).",
+      "properties": {
+        "list": {
+          "$ref": "#/definitions/PhotoVersions"
+        },
+        "state": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/PhotoState"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "list"
       ],
       "type": "object"
     },

@@ -144,6 +144,8 @@ Request fields are the core function's arguments by name, with the owning sheet'
 | S04 | `library_metadata` | `exif::read` (S04 item 30) | `path` | `Meta` | Q |
 | S04 | `library_details` | `details::details` (the Edit view's Details tab: `important` rows in a fixed order, `all` = the rest of rawler's EXIF fields for a RAW, sorted by label, `missing` = the standard labels the file does not record, S04 item 34) | `path`, `hash: Option<String>` | `Details { important: Vec<Detail>, all: Vec<Detail>, missing: Vec<String> }`, `Detail { label, value }` | Q |
 | S04 | `library_info_get`; `library_info_set` | `Library::info_get`; `info_set` (S04 items 31–32; set replaces the whole record and sends `library_changed`) | `hash`; `hash`, `info: PhotoInfo` | `PhotoInfo { title, caption, keywords, creator, copyright }`; `()` | Q |
+| S05 | `library_versions` | `Library::versions` (S05 item 18) | `hash` | `PhotoVersions { open, versions: [{ slot, name }] }` | Q |
+| S05 | `library_version_add`; `library_version_rename`; `library_version_switch`, `library_version_duplicate`, `library_version_copy_from`, `library_version_delete` | the `Library::version_*` function of the same name; each sends `library_changed` | `hash`, `name: Option<String>`; `hash`, `slot`, `name`; `hash`, `slot` | `VersionsReply { list: PhotoVersions, state: Option<PhotoState> }`; `state` is null when the open edit is as it was | Q |
 | S06 | `share_qr_png` | `share::to_qr_png` | `code: String`, `px` | raw response: PNG bytes (no header) | Q |
 | S09 | `app_paths` | `shoot::data_dir`, `cache_dir` | — | `{ data_dir, cache_dir, log_dir }` (shown in Settings, opened only through the dialog plugin) | Q |
 | v1 (Phase 4) | `card_import`; `card_cull`; `card_backup_plan`, `card_backup_apply`; `card_free_plan`, `card_free_apply` | `shoot::import_with` then `add_folder` + `scan` of the shoot's working copy (the enclosing added folder on `E_FOLDER_NESTED`; a cancelled import adds nothing); `cull::suggest`; `backup::plan` / `backup::run` (`Dest` = local folder or rclone remote); `freecard::plan` + `only_copy`; `freecard::apply_with` (precheck inside; problems → `refused`, nothing deleted) | every request carries `shoot: Option<String>` (None = newest shoot; a name is one path component, else `E_IPC_ARG`); `card_free_apply` takes `plan_id` | v1's reports; errors → `E_V1` | J (the two `_plan` commands: Q) |
@@ -207,6 +209,7 @@ data (`E_PREVIEW_MEMORY` has `context: open | level`, with S03's two texts). A c
 | S04 (`EditError`) | `E_FOLDER_MISSING`, `E_FOLDER_DENIED`, `E_FOLDER_NESTED` | dialog |
 | S04 | `E_FILE_UNREADABLE`; `E_FORMAT_UNSUPPORTED` | grid: S04's "cannot open" tile, Edit: banner on the photo, batch: "show details" dialog; toast |
 | S05 (`EditError`) | `E_BATCH_STALE` | "show details" dialog (S05) |
+| S05 (`EditError`) | `E_VERSION_LIMIT`, `E_VERSION_LAST` | help line |
 | S06 (`PresetError`) | `E_PRESET_INVALID`, `E_PRESET_NEWER`, `E_SHARE_CORRUPT`, `E_SHARE_NEWER`, `E_SHARE_TOO_LARGE`, `E_SHARE_ARCHIVE`, `E_QR_NOT_FOUND` | import dialog |
 | S06 | `E_SHARE_QR_TOO_LONG`, `E_SHARE_LUT`; `E_PRESET_RESERVED_ID` | share dialog (S06-A41); "Presets with problems" list (S06) in a dialog |
 | S06 | `E_PRESET_BUILTIN`, `E_PRESET_UNKNOWN`, `E_PRESET_IO` | toast (`E_PRESET_IO` with `why: "exists"`: the UI asks to replace, §3.8) |

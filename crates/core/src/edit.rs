@@ -651,7 +651,7 @@ pub fn flip_by(doc: &EditDoc, horizontal: bool) -> EditDoc {
 
 /// The history label of an entry (S05 §3.4). `origin` is the history row's text, which has more
 /// values than `library::Origin` (`snapshot`, `sync_loser`, `unreadable`, `migrate_other`).
-/// `label` is the shoot, device or snapshot name; the device name falls back to `device_name`.
+/// `label` is the shoot, device, snapshot or version name; the device name falls back to `device_name`.
 /// SPEC-GAP: S05 §3.4 gives no text for a missing name; "Preset", "another shoot" and "another
 /// device" stand in.
 pub fn origin_label(
@@ -675,6 +675,7 @@ pub fn origin_label(
         "sync_loser" => format!("From {device}"),
         "unreadable" => "Unreadable edit".to_string(),
         "restore" => "Restored".to_string(),
+        "version" => label.map_or_else(|| "Version".to_string(), |n| format!("Version: {n}")),
         other => other.to_string(),
     }
 }
@@ -1001,6 +1002,10 @@ pub enum EditError {
         path: String,
     },
     BatchStale,
+    /// A photo has at most five versions (S05 §2.18).
+    VersionLimit,
+    /// The only version of a photo cannot be deleted.
+    VersionLast,
 }
 
 fn name_of(p: &str) -> String {
@@ -1031,6 +1036,8 @@ impl EditError {
             Self::FileUnreadable { .. } => "E_FILE_UNREADABLE",
             Self::FormatUnsupported { .. } => "E_FORMAT_UNSUPPORTED",
             Self::BatchStale => "E_BATCH_STALE",
+            Self::VersionLimit => "E_VERSION_LIMIT",
+            Self::VersionLast => "E_VERSION_LAST",
         }
     }
 
@@ -1059,7 +1066,11 @@ impl EditError {
             | Self::FormatUnsupported { path } => json!({ "path": path }),
             Self::FolderNested { path, parent } => json!({ "path": path, "parent": parent }),
             Self::FileUnreadable { path, cause } => json!({ "path": path, "cause": cause }),
-            Self::LibraryBusy | Self::DocParse | Self::BatchStale => json!({}),
+            Self::LibraryBusy
+            | Self::DocParse
+            | Self::BatchStale
+            | Self::VersionLimit
+            | Self::VersionLast => json!({}),
         }
     }
 }
@@ -1118,6 +1129,11 @@ impl std::fmt::Display for EditError {
                 write!(f, "{} is not a supported photo format.", name_of(path))
             }
             Self::BatchStale => write!(f, "Changed since; not undone."),
+            Self::VersionLimit => write!(
+                f,
+                "A photo can have 5 versions. Delete one to add another."
+            ),
+            Self::VersionLast => write!(f, "This is the photo's only version; it cannot be deleted."),
         }
     }
 }

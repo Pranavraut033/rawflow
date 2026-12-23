@@ -47,6 +47,7 @@ final class ExportModel {
     var name = "{name}"
     var metadata = MetadataMode.all
     var scope = Scope.pending
+    var everyVersion = false
     var jobs = 2
     /// nil: no folder chosen yet.
     var dest: String?
@@ -87,8 +88,8 @@ final class ExportModel {
             resize = .longEdge(edge)
         }
         return ExportSettings(
-            dest: dest, enlarge: Enlarge.none, format: format, jobs: jobs, metadata: metadata, name: name,
-            quality: quality, resize: resize, scope: scope)
+            dest: dest, enlarge: Enlarge.none, everyVersion: everyVersion, format: format, jobs: jobs, metadata: metadata,
+            name: name, quality: quality, resize: resize, scope: scope)
     }
 
     // MARK: Reading what was kept
@@ -119,6 +120,7 @@ final class ExportModel {
             name = s.name ?? name
             metadata = s.metadata ?? metadata
             scope = s.scope ?? scope
+            everyVersion = s.everyVersion ?? everyVersion
             jobs = s.jobs ?? jobs
         }
         saved = form(dest: nil)
@@ -193,8 +195,8 @@ final class ExportModel {
         planning = true
         if case .ready = plan {} else { plan = .checking }
         let settings = ExportSettings(
-            dest: dest, enlarge: saved.enlarge, format: saved.format, jobs: saved.jobs, metadata: saved.metadata,
-            name: saved.name, quality: saved.quality, resize: saved.resize, scope: saved.scope)
+            dest: dest, enlarge: saved.enlarge, everyVersion: saved.everyVersion, format: saved.format,
+            jobs: saved.jobs, metadata: saved.metadata, name: saved.name, quality: saved.quality, resize: saved.resize, scope: saved.scope)
         Task {
             do {
                 let p = try await client.exportPlan(ExportPlanReq(keys: keys, settings: settings))
@@ -231,6 +233,7 @@ final class ExportModel {
         var names: [String: String] = [:]
         for i in ready.items { names[i.hash] = Self.base(i.sourcePath) }
         run = .running
+        ranFiles = inFiles
         cancelling = false
         Task {
             defer { jobId = nil }
@@ -271,6 +274,29 @@ final class ExportModel {
     }
 
     // MARK: Words
+
+    /// The plan is about files, not photos: it exports every version, and a photo has more than one.
+    var inFiles: Bool {
+        guard case .ready(let p) = plan else { return false }
+        return p.settings.everyVersion == true && app.exportItems.contains { $0.versions ?? 0 > 1 }
+    }
+    /// `inFiles` of the run whose result is shown; the plan may have been read again since.
+    private(set) var ranFiles = false
+
+    /// "3 photos" or "3 files".
+    static func counted(_ n: Int, files: Bool) -> String { files ? "\(n) file\(n == 1 ? "" : "s")" : AppModel.photos(n) }
+
+    /// How many of `n` photos the plan leaves alone: those with no file to write and none refused.
+    static func unchanged(_ p: ExportPlan, of n: Int) -> Int {
+        var touched = Set(p.items.map(\.hash))
+        for pair in p.skipped {
+            guard case .itemKey(let key)? = pair.first else { continue }
+            switch key {
+            case .hash(let id), .pending(let id): touched.insert(id)
+            }
+        }
+        return max(0, n - touched.count)
+    }
 
     private static let reasons: [ErrorCode: String] = [
         .eExportDest: "rawflow cannot write to this folder",

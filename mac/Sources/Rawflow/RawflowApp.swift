@@ -41,7 +41,11 @@ struct RawflowApp: App {
             CommandGroup(after: .windowList) { items("Window") }
             CommandGroup(after: .appSettings) { items("rawflow") }
             CommandGroup(after: .help) { items("Help") }
-            CommandMenu("Photo") { items("Photo") }
+            CommandMenu("Photo") {
+                items("Photo")
+                Divider()
+                VersionsMenu(model: app.edit)
+            }
             if app.perf != nil {
                 // `--perf` only (S14 §4): Exposure at 120 changes a second for 3 s, through the drag path.
                 CommandMenu("Perf") {

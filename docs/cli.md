@@ -10,24 +10,52 @@ Every app operation is a CLI command. Logs and progress go to stderr.
 {"schema": 1, "command": "export", "ok": true, "...": "command fields"}
 ```
 
-On failure the object holds `"ok": false` and `"error": "<message>"`. Fields are only ever added within `schema: 1`; renaming or removing one bumps `schema`.
+On failure the object holds `"ok": false` and `"error": "<message>"`. Commands that work on the library also give a stable
+`code` and its data in `detail`, for example:
+
+```json
+{"schema": 1, "command": "edit set", "ok": false, "code": "E_DOC_RANGE", "error": "basic.contrast must be between -100 and 100.",
+ "detail": {"path": "basic.contrast", "value": 500.0, "lo": -100.0, "hi": 100.0}}
+```
+
+A usage error (exit 2 from the argument parser) has `"command": null`. Without `--json`, a command prints the same fields as
+indented JSON, or the error as one line on stderr.
+
+Fields are only ever added within `schema: 1`; renaming or removing one bumps `schema`.
 
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
 | 0 | OK |
-| 1 | Error, nothing or little done (I/O, decode, database) |
-| 2 | Bad usage: unknown flag or key, out-of-range value, unknown photo or shoot |
-| 3 | Partial failure: some items failed or conflicted, the rest were done (see `failed` / `conflicts`) |
-| 4 | Refused as unsafe: `export` won't overwrite a file it didn't export itself (listed in `refused`); `free-card --apply` refuses when it cannot verify or confirm |
+| 1 | Error. Also every bad value or unknown photo that the library reports with a `code`: `edit set` with an unknown key (`E_ARG`) or an out-of-range value (`E_DOC_RANGE`), an unknown photo (`E_ARG`, `E_PHOTO_UNKNOWN`), a bad export setting (`E_EXPORT_SETTING`) |
+| 2 | Bad usage: unknown command or flag, missing argument. Also, without a `code`: an unknown shoot in `status`, `review`, `backup`, `cull suggest` and `free-card`; an unknown photo in `cull suggest`; an unknown preset in `presets show`; an unknown plan id or setting; `import` of something that is not a folder; an unreadable source or bad `--size` in `presets import-lut`; `card restore` that needs `--remote`; `models fetch` without consent |
+| 3 | Partial failure: some items failed or conflicted, the rest were done (see `failed`, `conflicts` or `errors`; for `export`, `report.failed` and `report.stopped`) |
+| 4 | Refused as unsafe: `free-card --apply` when it cannot verify or confirm; `config set free_card.allow_noninteractive true` without a person typing `allow` |
 
 `free-card --apply` is the only command that deletes photos. It deletes card files whose backup it has verified by hash, plus unbacked rejects if the plan was made with `--rejects-without-backup`, and it asks a person first unless `free_card.allow_noninteractive` is on. `trips merge --apply` moves files and removes the emptied trip.
 
 ## Global options
 
 - `--json`: machine output, as above.
-- `--shoot NAME`: which shoot to use. The default is the most recently used shoot. For `import`, the default is `YYYY-MM-DD` taken from the oldest ARW's date.
+- `--shoot NAME`: which shoot to use. The default is the shoot whose index changed last. For `import`, the default is `YYYY-MM-DD` taken from the oldest ARW's date.
+- `--help` on any command lists its flags; `rawflow --version` prints the version.
+
+## Naming a photo
+
+`edit`, `render`, `export`, `look`, `cull set`, `photo` (except `exif` and `details`), `info` and `versions` take a `<photo>`, which is one of:
+
+| Form | Example | Looked up in |
+|---|---|---|
+| Hash | 64 lower-case hex digits | the library |
+| `<shoot>/<id>` | `2026-09-01/DSC01408` | that shoot |
+| `<id>`, the file name without its extension | `DSC01408` | **only** the shoot given by `--shoot`, or else the shoot whose index changed last |
+| Path | `./DSC01408.ARW`, `~/Pictures/a.png` | the added folders (`library add`), and files the library already knows |
+
+A bare name is not searched for in other shoots: it fails with `E_ARG` ("no such photo in that shoot"). Once any shoot has been
+imported, a bare file name is read as an `<id>` too, so write `./a.png`, not `a.png`.
+
+`cull suggest` takes bare ids only.
 
 ## Where files live
 
@@ -36,7 +64,8 @@ On failure the object holds `"ok": false` and `"error": "<message>"`. Fields are
 | Index (SQLite, one per shoot) | `~/Library/Application Support/rawflow/<shoot>.sqlite` | `RAWFLOW_DATA_DIR` |
 | Working copy (ARW + paired JPG) | `~/Library/Caches/rawflow/<shoot>/` (shoots imported before trips) | `RAWFLOW_CACHE_DIR` |
 | Trip folders (ARW + paired JPG) | `~/Pictures/rawflow/<trip>/` (the index's `meta dir`) | `trips import --root DIR`; `RAWFLOW_PHOTO_DIR` |
-| Exported JPEGs | `~/Pictures/rawflow/Exports/<shoot>/` | `export --out DIR` |
+| Library (edits, ratings, flags, history) | `~/Library/Application Support/rawflow/library/library.db` | `RAWFLOW_DATA_DIR` |
+| Exports | `--dest`; with `--shoot` and no folder, `~/Pictures/rawflow/Exports/<shoot>/` | `export --dest DIR`; `RAWFLOW_PHOTO_DIR` |
 
 ## Commands
 
@@ -55,7 +84,7 @@ The source is only opened for reading.
 - **Idempotent:** a photo already in the index with the same size is skipped. If the cache copy was purged, the photo is re-hashed and the cache refilled.
 - **Conflicts:** a file with the same name but different content (for example after a Sony counter reset) goes into `conflicts` and is not imported; the exit code is then 3. Content is compared by hash whenever the source path differs from the indexed one, because ARW sizes often repeat.
 
-JSON fields: `shoot`, `cache_dir`, `photos_found`, `imported`, `already_imported`, `jpeg_pairs`, `videos`, `video_bytes`, `bytes_copied`, `conflicts[]`, `seconds`.
+JSON fields: `shoot`, `cache_dir`, `photos_found`, `imported`, `already_imported`, `jpeg_pairs`, `videos`, `video_bytes`, `bytes_copied`, `conflicts[]`, `cancelled`, `seconds`.
 
 ### `rawflow status`
 
@@ -67,50 +96,87 @@ Counts the photos in each state:
 | changed | exported, but the edit, preset or pipeline version changed since |
 | exported | the export is up to date |
 
-With `--json` it adds `photos[]` (`id`, `state`, `preset`, `edit`, `export_path`).
+With `--json` it adds `photos[]` (`id`, `state`, `preset`, `reason`, `look_source`, `cull`, `suggestion`, `edit`, `export_path`).
 
-### `rawflow edit set <id> key=value…` and `rawflow edit reset <id>`
+**`status` reads the shoot's own index, not the library.** Edits, looks, flags and exports made with `edit`, `look`, `cull set` or
+`export` are stored in the library, so they do not show here. Use `photo show`, `photo export-state` or `library query` for the
+current state. The `suggestion` from `cull suggest` is stored in the index and is current.
 
-`<id>` is the file's basename, for example `DSC01408`. P1 keys:
+### `rawflow edit set <photo> key=value…`
 
-| Key | Range |
-|---|---|
-| `exposure_ev` | −3..3 |
-| `contrast` | −100..100 |
-| `saturation` | −100..100 |
+Changes one or more settings in one undo step. If any key or value is wrong, nothing changes.
 
-An unknown key or out-of-range value exits with code 2 and changes nothing. Edits are stored as canonical JSON, so `0.3` and `0.30` are the same edit. `reset` clears all tweaks.
-
-### `rawflow render <id> --out x.jpg [--size N]`
-
-Renders one photo with the current preset and edit, so you or an agent can inspect the result. `--size` sets the longest edge in pixels.
-
-### `rawflow export --only-left [--out DIR] [--size N] [--jobs 3]`
-
-Exports every photo that is left or changed as `<id>.jpg`: sRGB, quality 90, full size by default.
-
-- `--jobs` sets how many photos render at once. Measured: 3 jobs peak at about 2.2 GB of RAM in total (≈0.7 GB per photo).
-- Each photo is recorded as exported the moment its JPEG is on disk. A JPEG is written as `.tmp` and then renamed, so an interrupted export resumes where it stopped.
-- `--only-left` is accepted for forward compatibility. In P1 it is the only mode.
-
-JSON fields: `shoot`, `out`, `jobs`, `pending`, `exported`, `failed[]` (`id`, `error`), `seconds`, `counts`.
-
-## P2 additions
-
-### `rawflow edit set <id> key=value…` (all sliders)
-
-Any slider path from `docs/preset-schema.md` works, for example `exposure_ev=0.3`, `hsl.orange.s=-20`, `split_tone.shadow_hue=200`, `grain.amount=15` or `monochrome=true`. Geometry and strength have their own keys:
+```bash
+rawflow edit set DSC01408 exposure_ev=0.3 contrast=10 hsl.orange.s=-20
+```
 
 | Key | Values |
 |---|---|
+| `exposure_ev` | −3..3 |
+| `temp`, `tint`, `contrast`, `skew`, `highlights`, `shadows`, `whites`, `blacks`, `saturation`, `vibrance` | −100..100 |
+| `hsl.<hue>.h`, `.s`, `.l` | −100..100; hue is `red orange yellow green aqua blue purple magenta` |
+| `split_tone.shadow_hue`, `split_tone.highlight_hue` | 0..360 |
+| `split_tone.shadow_sat`, `split_tone.highlight_sat`, `split_tone.balance` | −100..100 |
+| `monochrome` | `true`, `false` |
+| `basic.wb_preset` | `as_shot daylight cloudy shade tungsten fluorescent flash` |
+| `basic.wb_pick` | `r,b` gains, each 0.25..4 |
+| `curve.luma`, `curve.r`, `curve.g`, `curve.b` | `x,y;x,y;…`: 2 to 16 points in 0..1, first x 0, last x 1 (quote it: `;` ends a shell command) |
+| `clarity`, `vignette` | −100..100 |
+| `dehaze`, `fade`, `grain.amount`, `detail.sharpen.amount`, `detail.nr.luma`, `detail.nr.color` | −100..100; below 0 lowers what the preset adds |
+| `detail.sharpen.radius` | 0.5..3 |
+| `detail.sharpen.masking`, `detail.nr.detail` | 0..100 |
+| `grain.size` | 0.5..4 |
+| `optics.distortion` | `true`, `false` (lens distortion correction, on by default) |
 | `rotate` | 0, 90, 180 or 270 |
 | `straighten` | −45..45 degrees |
-| `crop` | `x,y,w,h` as fractions |
+| `crop` | `x,y,w,h` as fractions; `w` and `h` at least 0.05 |
+| `geometry.flip_h`, `geometry.flip_v` | `true`, `false` |
+| `geometry.vertical`, `geometry.horizontal` | −100..100 |
+| `preset` | `id@version` (`look set` takes a plain id) |
 | `strength` | 0..1.5 |
+| `normalize.exposure_target_ev` | −2..2 |
+| `auto_wb` | `off`, `assist`, `full` |
+| `subject_lift` | EV −1..1.5 on people; `look auto` sets it, 0 turns it off |
 
-An unknown key or out-of-range value exits 2. Edits are stored as a versioned op list: `{"v":1,"strength":…,"ops":[{"basic":{…}},{"geometry":{…}}]}`.
+Every key also has a full path (`basic.contrast`, `detail.clarity`, `effects.fade`, `geometry.crop`, `normalize.auto_wb`), which is what
+errors and the stored edit use. Keys shown above with a leading `basic.`, `curve.`, `detail.`,
+`optics.`, `geometry.` or `normalize.` work only in that form. The full list is in `docs/v2/specs/S01-edit-model.md` §3.1–3.2.
 
-### `rawflow edit retouch <id> add | remove <index> | clear | list`
+A bad edit exits **1** with a `code`: `E_ARG` for an unknown key or a value that cannot be read, `E_DOC_RANGE` for a number out of
+range, `E_DOC_INVALID` for a value that is not allowed (`rotate=45`). Exit 2 only means the command itself was malformed, for example no
+`key=value` at all.
+
+JSON fields: `hash`, `changed` (`false` when the edit was already the same), `edit` (the whole edit, for example
+`{"v":2,"preset":"true-natural@1.0.0","ops":[{"basic":{"contrast":10.0}}]}`), `counts`.
+
+### `rawflow edit reset | undo | redo | snapshot | history | restore`
+
+| Command | What it does |
+|---|---|
+| `rawflow edit reset <photo>` | Clears the whole edit, preset and strength included |
+| `rawflow edit undo <photo>` | Steps back one edit |
+| `rawflow edit redo <photo>` | Steps forward one edit |
+| `rawflow edit snapshot <photo> --label <text>` | Keeps the current edit in History under a name of 1 to 80 characters; undo and redo skip it |
+| `rawflow edit history <photo>` | Prints `history[]`, newest first; each entry has a `seq`, `origin`, `label`, `created_at`, `is_cursor` (where undo is now), `pinned` and its `document` |
+| `rawflow edit restore <photo> <seq>` | Makes that History entry the current edit, as a new step; an unknown `seq` is `E_HISTORY_UNKNOWN` |
+
+`reset`, `undo`, `redo` and `restore` print `changed`. It is `false`, with exit 0, when there was nothing to do.
+
+### `rawflow edit paste --from <photo> --groups <list> <photo>…`
+
+Copies groups of settings from one photo onto others, all in one go:
+
+```bash
+rawflow edit paste --from DSC01408 --groups light,wb DSC01409 DSC01410
+```
+
+`--groups` is a comma list without spaces: `preset`, `light`, `wb`, `colour`, `detail`, `effects`, `geometry`, `optics`, `normalize`, `retouch`.
+A group replaces the target's values, so settings the source leaves at default are cleared. An unknown group or photo changes nothing (`E_ARG`).
+
+JSON fields: `changed[]` (`[hash, seq]`), `unchanged[]`, `skipped[]` (`[photo, code]`), `cancelled`. With several targets, a photo that cannot be edited is skipped and the exit code stays 0; a single
+one that cannot be edited is an error.
+
+### `rawflow edit retouch <photo> add | remove <index> | clear | list`
 
 Removes small spots (`heal`) and red eyes (`red-eye`), at most 64 per photo:
 
@@ -124,74 +190,102 @@ radius as a fraction of its width, 0.001 to 0.25. `--feather` is the soft share 
 `--sx --sy`; leave both out and rawflow picks a place, which needs the original on disk
 (`E_FILE_UNREADABLE` without it). `remove` takes the index shown by `list`, from 0.
 
-### `rawflow look set <id>… <preset> [--strength s]`
+### `rawflow render <photo> --out x.jpg [--size N] [--preset ID]`
 
-Sets the preset for one or more photos (the last argument is the preset id). Photos already exported become "changed".
+Renders one photo with its current preset and edit, so you or an agent can inspect the result. `--size` sets the longest edge in pixels.
+`--preset` tries another preset without saving anything.
 
-### `rawflow render <id> --out x.jpg [--size N] [--preset ID]`
+### `rawflow export [photo…] [--dest DIR]`
 
-`--preset` previews a different preset without saving anything. The app's hover preview uses this.
+```bash
+rawflow export DSC01408 --dest ~/Desktop/out --long-edge 2048 --quality 85
+rawflow --shoot 2026-09-01 export --plan
+```
+
+With no photo named it takes the photos of `--shoot`, or else of the shoot whose index changed last; if nothing was ever imported,
+every photo in the added folders. Rejects are left out, unless you name them.
+
+| Flag | Meaning |
+|---|---|
+| `--dest DIR` | Folder to write to; created if missing. Required (`E_EXPORT_DEST`) unless `--shoot` is given, which defaults to `~/Pictures/rawflow/Exports/<shoot>/` |
+| `--format` | `jpeg` (default), `tiff16` or `png16` |
+| `--quality` | 1 to 100, JPEG only (90) |
+| `--long-edge` | Longest edge in pixels, 256 to 20000 (default: full size; never enlarges) |
+| `--name` | File name template without extension (default `{name}`): `{name}`, `{seq}` (`0001`…), `{date}` (`YYYY-MM-DD`), `{preset}`. Quote it |
+| `--metadata` | `all` (default), `no-gps` or `none`; JPEG only, 16-bit files carry none |
+| `--all` | Also take photos already exported to this folder. A file that is still there and would come out the same is not written again |
+| `--every-version` | Also write each other version of a photo, as `<file> <version name>` |
+| `--jobs` | Photos rendered at once, 1 to 8 (default: half the CPU cores, at most 4) |
+| `--plan` | Print what would be written, and write nothing |
+| `--out DIR`, `--size N`, `--only-left` | v1 names: `--out` is `--dest`, `--size` is `--long-edge`, `--only-left` is the default and does nothing |
+
+- **What is exported:** by default only photos that are pending for this folder: never exported there, or the edit, format, size, quality or metadata changed since. A file you deleted by hand still counts as exported; `--all` writes it again.
+- **Nothing is overwritten** except rawflow's own unchanged earlier export. If another file has the name, the new one gets `-2`, `-3` and so on. A photo whose target is an original is skipped (`E_EXPORT_WOULD_OVERWRITE`).
+- **Interrupted exports resume:** each photo is recorded as it is finished, so running the same command again does only what is left.
+- **Colour and metadata:** sRGB with an embedded profile. A JPEG carries the camera, lens, exposure, date and GPS fields read from the original, plus what `info set` stored. Orientation is 1, because rawflow rotates the pixels itself.
+- Grain is seeded from the photo's hash, so a re-export is identical.
+- **Memory:** measured in v1, 3 jobs peaked at about 2.2 GB of RAM in total.
+
+JSON fields:
+
+- a run: `dest`, `planned`, `skipped[]` (`[photo, code]`), `report` (`written[]` hashes, `failed[]` as `[hash, code]`, `stopped`, `cancelled`), `counts`, `seconds`. Exit 3 when `failed` is not empty or `stopped` is set. Skipped photos alone still exit 0, so check `skipped`.
+- `--plan`: `dest`, `will_create`, `plan` (`settings`, `items[]` with `source_path`, `target_path` and `action`, `skipped[]`).
+
+A bad flag value exits 1: `E_EXPORT_SETTING`, `E_EXPORT_NAME`, or `E_ARG` for something that is not a number.
+
+### `rawflow look set <photo>… <preset> [--strength s]`
+
+Sets the preset for one or more photos (the last argument is the preset id). `--strength` is 0 to 1.5; left out, it stays as it was. Photos already exported become "changed".
 
 ### `rawflow presets list | show <id> | validate <path…> | export <id> (--file <path> | --code | --qr <png>) | import <path-or-code> [--yes] | import-lut <src> <out.cube> [--size 33] [--title T]`
 
 - `validate` reads schema 1 and schema 2 files. It exits 0 when every preset file is valid. Otherwise it exits 1 and lists the problems per file under `files`, each naming the field (for example `look.ops[0].basic.contrast`). The rules are in `docs/preset-schema.md`.
 - `list` prints `presets`: an array of `{ id, name, version, category, builtin, has_lut }`, built-in presets first, then installed ones. `id` has no `@version`.
+- `show <id>` prints the whole preset as `preset`. An unknown id exits 2.
 - `export <id>` takes exactly one of `--file <path>`, `--code` or `--qr <png>`. `--code` prints the share code as `share_code`. `--file` and `--qr` never replace an existing file (`E_PRESET_IO`). An unknown id is `E_PRESET_UNKNOWN`.
 - `import <arg>` reads a file when one exists at `<arg>` (a preset file or a QR image), else a share code that starts with `RF`, else it fails with `E_PRESET_IO` ("No such file."). It prints `credit` and `installed`. Without `--yes` it installs nothing and `installed` is `false`; with `--yes` it installs and `installed` is `{"Installed":{"id":…}}` or `{"AlreadyInstalled":{"id":…}}`.
-- Failures print the core's `code`, `error` and `detail`, and exit 1.
-- `import-lut` converts a HaldCLUT (`.png`/`.tif`) or a large `.cube` into a compact `.cube` (33³ by default), for your own looks.
+- `list`, `export` and `import` failures print the core's `code`, `error` and `detail`, and exit 1.
+- `import-lut` converts a HaldCLUT (`.png`/`.tif`) or a large `.cube` into a compact `.cube` (33³ by default; `--size` 2 to 65), for your own looks. `--title` sets the title inside the file.
 
-### Export changes
+### `rawflow look auto [photo…] [--no-clip] [--force]`
 
-- Exports carry the camera JPG's EXIF (and GPS) when the photo has a RAW+JPG pair. Orientation is set to 1, because rawflow rotates the pixels itself. RAW-only photos get no EXIF yet.
-- Grain is seeded from the photo's hash, so a re-export is identical.
-- `PIPELINE_VERSION` is now 2, so P1 exports show as "changed".
-
-## P3 additions
-
-### `rawflow look auto [id…] [--no-clip] [--force]`
-
-Chooses a preset, a strength and normalisation per photo from:
+Chooses a preset, a strength and normalisation per photo (default: every photo of the shoot) from:
 - EXIF: ISO, shutter, aperture, focal length, flash, hour
 - the CLIP scene from the embedded preview
 
 It then applies `presets/rules.json` and stores a **reason**, for example *"Muted Slide 70% — crowd (90%), people in shadow lifted ~+0.8 EV · 35 mm, ISO 100"*.
 - Photos set with `look set` (manual) are skipped unless you pass `--force`.
 - `--no-clip`, or a missing model, means rules only; the reason says so.
-- Scene scores are cached in the index, so re-runs are fast.
+- It also stores the exposure target, `auto_wb` and `subject_lift` per photo (see `edit set`).
+- Exit 3 if any photo failed (`failed[]`). `skipped_manual` counts the photos it left alone.
 
-### `rawflow models status` and `rawflow models fetch clip|subject [--yes]`
+### `rawflow models status` and `rawflow models fetch clip|subject|animals [--yes]`
 
-These download optional models after asking; `--yes` is for scripts. Each file is checked against a pinned size and BLAKE3 hash.
+`status` lists each model and whether it is `present`. `fetch` downloads one after asking; scripts, and any run with `--json`, need `--yes` (exit 2 without it). Each file is checked against a pinned size and BLAKE3 hash.
 
 | Name | Model | Size | Licence | Used for |
 |---|---|---|---|---|
 | `clip` | Xenova/clip-vit-base-patch32, quantized vision tower | 89 MB | MIT | scene detection |
 | `subject` | U-2-Net human segmentation | 176 MB | Apache-2.0 | lifting dark people |
+| `animals` | YOLOX-S int8 (opencv_zoo) | 9.1 MB | Apache-2.0 | animal sharpness in `cull suggest` |
 
-Models are stored in `<data dir>/models/`.
+Models are stored in `<data dir>/models/`. The face and eye models are compiled into the binary (0.2 MB + 4.9 MB). See
+`crates/core/models/NOTICE.md`.
 
 ### `rawflow review --out page.html [--size 1024] [--jobs 3]`
 
-Writes a local, offline page with every photo's current look, its reason and a ✓/✗ toggle. It shows a live "% accepted" counter, and "Copy result" copies the rejected ids. The images go to `page_files/`.
+Writes a local, offline page with every photo's current look, its reason and a ✓/✗ toggle. It shows a live "% accepted" counter, and "Copy result" copies the rejected ids. The images go to `page_files/`. `--size` is the longest edge of each image.
 
-### New edit keys
+Like `status`, it reads the shoot's own index, so looks and edits made since with `look` or `edit` do not show.
 
-| Key | Values |
-|---|---|
-| `subject_lift` | EV 0–1.5 added to people. look auto sets it; 0 turns it off. |
+### `rawflow cull set <photo>… keep|reject|clear`
 
-`look auto` also stores the exposure target and `auto_wb` (`off`/`assist`/`full`) per photo.
-
-## P4 additions
-
-### `rawflow cull set <id>… keep|reject|clear`
-
-Sets the keep/reject flag; only you set it. `export` skips rejects (it reports `skipped_rejects`), and `status --json` shows `cull` and `suggestion` per photo.
+Sets the keep/reject flag in the library (`keep` is the flag `pick`); only you set it. An unknown photo changes nothing. `export` leaves rejects
+out unless you name them, and `backup` leaves them out unless you pass `--rejects`. `photo show` prints the flag.
 
 ### `rawflow cull suggest [id…] [--jobs 4]`
 
-Stores a suggestion per photo. It never changes a flag. Each suggestion has a `tag`, a `reason` and the faces it counted:
+Stores a suggestion per photo (`--jobs` is how many are measured at once); `status --json` shows it. It never changes a flag. Each suggestion has a `tag`, a `reason` and the faces it counted:
 
 | Tag | Meaning |
 |---|---|
@@ -229,7 +323,7 @@ A review page of the camera previews at full preview size, with ✓ Keep / ✗ R
   - `rclone check` when the remote has a hash type in common with the files;
   - `rclone cryptcheck` when it has none, e.g. crypt;
   - a whole batch fails if rclone says any hash "could not be checked".
-- **`--local`:** copies, then re-hashes with BLAKE3.
+- **`--local`:** copies to `<DIR>/<shoot>/`, then re-hashes with BLAKE3.
 - **Re-runs:** do only what's left.
 - **Exit codes:** 3 if any file failed.
 - **rclone:** `rclone` on PATH, or `RAWFLOW_RCLONE`.
@@ -255,7 +349,7 @@ The prototype was `scripts/restore-card.sh`.
 
 ### `rawflow free-card --plan [--rejects-without-backup]` / `--apply <plan-id>`
 
-**`--plan`** lists the card files that have a verified copy and still match import. It writes `<data dir>/plans/<id>.json`.
+**`--plan`** lists the card files that have a verified copy and still match import. It prints the `plan_id` and writes `<data dir>/plans/<id>.json`.
 - A RAW+JPG pair is listed both or neither.
 - Rejects are listed only if they were backed up, unless you pass `--rejects-without-backup`.
 
@@ -263,22 +357,14 @@ The prototype was `scripts/restore-card.sh`.
 1. Re-hashes every card file with BLAKE3.
 2. Re-verifies every copy against the card file.
 3. Refuses with exit 4 on any change; nothing is deleted.
-4. Asks you to type `yes`. Without a terminal it exits 4.
-5. Deletes exactly the plan's files and logs them to `plans/<id>.result.json`.
+4. Asks you to type `yes`. Without a terminal it exits 4, unless `free_card.allow_noninteractive` is on.
+5. Deletes exactly the plan's files and logs them to `plans/<id>.result.json`. Exit 3 if a file could not be deleted (`errors`).
 
 It warns once per remote when that remote would be the only copy. There is no force option.
 
 ### `rawflow config get|set free_card.allow_noninteractive true|false`
 
-The only setting so far. Turning it on lets scripts apply a plan without a prompt, so it needs a person at a terminal to type `allow`. Turning it off always works.
-
-### `rawflow models fetch animals`
-
-| Name | Model | Size | Licence | Used for |
-|---|---|---|---|---|
-| `animals` | YOLOX-S int8 (opencv_zoo) | 9.1 MB | Apache-2.0 | animal sharpness in `cull suggest` |
-
-The face and eye models are compiled into the binary (0.2 MB + 4.9 MB). See `crates/core/models/NOTICE.md`.
+`get` prints `value`, `null` when it was never set. This is the only setting so far. Turning it on lets scripts apply a plan without a prompt, so it needs a person at a terminal to type `allow` (exit 4 otherwise). Turning it off always works.
 
 ## Trips (S13)
 
@@ -313,25 +399,44 @@ folder. Nothing is ever overwritten; stopped part-way, `--apply` again finishes 
 
 ## Photo and library (v2)
 
-These work on the v2 library, not on a shoot's index. `<photo>` is a hash, a path or `<shoot>/<id>`.
+These work on the v2 library, not on a shoot's index. For `<photo>` see [Naming a photo](#naming-a-photo); `<path>` is a file on disk, and
+`<folder>` is the number `library folders` prints.
 
 | Command | What it does |
 |---|---|
-| `rawflow library add <dir>` | Add a folder of originals |
-| `rawflow library remove` | Remove an added folder from the library; files and edits stay |
+| `rawflow library add <dir>` | Add a folder of originals; prints its number as `folder` |
+| `rawflow library remove <folder>` | Remove an added folder from the library; files and edits stay |
 | `rawflow library folders` | The added folders |
-| `rawflow library scan <folder> [--paired-jpegs]` | List a folder's files |
-| `rawflow library hash [--max 1000]` | Hash the files a scan listed |
-| `rawflow library query` | List photos; `--folder`, `--sort`, `--desc`, `--min-rating`, `--flag`, `--edited`, `--export`, `--kind`, `--offline`, `--paired-jpegs` |
+| `rawflow library scan <folder> [--paired-jpegs]` | List a folder's files; `--paired-jpegs` also lists JPEGs paired with a RAW |
+| `rawflow library hash [--max 1000]` | Hash the files a scan listed, at most `--max` in this run |
+| `rawflow library query` | List photos; flags below |
 | `rawflow photo show <photo>` | Edit, rating, flag, look and paths |
 | `rawflow photo rate <photo> <0..5>` | Set the rating |
 | `rawflow photo flag <photo> none\|pick\|reject` | Set the flag |
-| `rawflow photo thumbnail <photo> [--edited]` | Print the thumbnail's path |
+| `rawflow photo thumbnail <photo> [--edited]` | Print the thumbnail's path; `--edited` shows the edit |
 | `rawflow photo export-state <photo>` | `left`, `changed` or `exported` |
 | `rawflow photo exif <path>` | Metadata read from an original on disk |
 | `rawflow photo details <path>` | The main facts, then every other EXIF field (serial numbers included) |
 | `rawflow info get <photo>` | Title, caption, keywords, creator and copyright written about a photo; prints `{hash, info}` |
-| `rawflow info set <photo> [--title t] [--caption t] [--keyword k]... [--creator t] [--copyright t]` | Change them; omitted fields are kept, `""` empties a field; prints `{hash, info}` |
+| `rawflow info set <photo> [--title t] [--caption t] [--keyword k]... [--creator t] [--copyright t]` | Change them; omitted fields are kept, `""` empties a field, the `--keyword`s given replace the old list; prints `{hash, info}` |
+| `rawflow versions list <photo>` | The photo's versions (up to five edits of one photo, S05 item 18); every `versions` command prints `{hash, open, versions: [{slot, name}], changed}`, where `changed` means the photo's edit or its open version changed |
+| `rawflow versions add <photo> [--name t]` | Copy the open edit into a new version and open it |
+| `rawflow versions switch\|duplicate\|copy-from\|delete <photo> <slot>` | Open a version; copy it into a new one; put its edit into the open one; delete it (not undoable; the last one is refused) |
+| `rawflow versions rename <photo> <slot> <name>` | 1 to 40 characters, unique for the photo |
+| `rawflow export … --every-version` | Also write each other version of a photo, as `<file> <version name>.jpg` |
+
+`rawflow library query` flags:
+
+| Flag | Values |
+|---|---|
+| `--folder` | a folder's number |
+| `--sort`, `--desc` | `capture_time` (default), `name` or `rating`; `--desc` reverses it |
+| `--min-rating` | 0 to 5 |
+| `--flag` | comma list of `pick`, `reject`, `none` |
+| `--edited`, `--offline` | `true` or `false` |
+| `--export` | comma list of `left`, `changed`, `exported` |
+| `--kind` | comma list of `raw`, `jpeg`, `png`, `tiff` |
+| `--paired-jpegs` | also show JPEGs paired with a RAW |
 
 ## Serve (S14)
 

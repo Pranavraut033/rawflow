@@ -103,3 +103,13 @@ schema test + swift build/test pass, app rebundled, each cluster committed (neve
 - Retouch tool is untried in the running app: ring placement when zoomed or after rotate/crop/perspective, drag latency, key focus, `[`/`]` on keyboards that need Option.
 - Goldens and the GPU preview path with spots were not run.
 - Possible older bug, unchecked: a slider change still waiting to be saved may be lost when switching photo outside the retouch tool.
+
+## 2026-12-23 — Versions: up to 5 edits per photo
+
+Goal: tabs above the photo, each a named edit; one is open and is the photo's edit as before. Done means core + CLI + API + Mac strip, light checks green, committed.
+
+- Own `versions` table, not named snapshots — snapshots cannot be renamed, overwritten or deleted (reversible: yes)
+- Closed versions are local, not synced (reversible: yes)
+- History stays one line per photo; Undo crosses a switch and re-opens that step's version; a closed version always keeps its newest edit (reversible: yes)
+- Deleting a version also drops its history steps, so it cannot be undone; the app asks first (reversible: yes)
+- New columns `history.slot` and `exports.slot` are added on open without raising `schema_version`, so an older build still opens the library but can leave the open marker wrong — nothing has shipped; owner to confirm (reversible: yes)

@@ -352,6 +352,13 @@ const BUILT: &[&str] = &[
     "library_details",
     "library_info_get",
     "library_info_set",
+    "library_versions",
+    "library_version_add",
+    "library_version_switch",
+    "library_version_rename",
+    "library_version_duplicate",
+    "library_version_copy_from",
+    "library_version_delete",
     "library_set_rating",
     "library_set_flag",
     "library_export_counts",
@@ -1739,6 +1746,57 @@ fn s09_a1_library_details() {
     };
     let e = library_details(&f.state, &*f.ev, req).unwrap_err();
     assert_eq!(e.code, ErrorCode::E_FILE_UNREADABLE);
+}
+
+#[test]
+fn s05_a68_version_commands() {
+    let f = Fx::new("a68-versions");
+    let h = f.photo("p");
+    let one = |slot| VersionReq {
+        hash: h.clone(),
+        slot,
+    };
+    let before = f.rec.events().len();
+    let r = library_version_add(
+        &f.state,
+        &*f.ev,
+        VersionAddReq {
+            hash: h.clone(),
+            name: Some("B&W".into()),
+        },
+    )
+    .unwrap();
+    let want = Event::LibraryChanged(LibraryChanged {
+        hashes: vec![h.clone()],
+        folders: false,
+    });
+    assert_eq!(f.rec.events()[before..], [want]);
+    assert_eq!((r.list.open, r.list.versions.len()), (2, 2));
+    let now = library_state(&f.state, &*f.ev, hash_req(&h)).unwrap();
+    assert_eq!(r.state, Some(now));
+    let req = VersionRenameReq {
+        hash: h.clone(),
+        slot: 1,
+        name: "Colour".into(),
+    };
+    let r = library_version_rename(&f.state, &*f.ev, req).unwrap();
+    assert_eq!(
+        (r.list.versions[0].name.as_str(), r.state),
+        ("Colour", None)
+    );
+    let r = library_version_switch(&f.state, &*f.ev, one(1)).unwrap();
+    assert!(r.list.open == 1 && r.state.is_some());
+    let r = library_version_copy_from(&f.state, &*f.ev, one(2)).unwrap();
+    assert_eq!(r.state, None, "equal already");
+    let r = library_version_duplicate(&f.state, &*f.ev, one(2)).unwrap();
+    assert!(r.list.open == 3 && r.state.is_some());
+    let r = library_version_delete(&f.state, &*f.ev, one(2)).unwrap();
+    assert!(r.list.versions.len() == 2 && r.state.is_none());
+    library_version_delete(&f.state, &*f.ev, one(1)).unwrap();
+    let e = library_version_delete(&f.state, &*f.ev, one(3)).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_VERSION_LAST);
+    let list = library_versions(&f.state, &*f.ev, hash_req(&h)).unwrap();
+    assert_eq!((list.open, list.versions.len()), (3, 1));
 }
 
 #[test]
