@@ -148,7 +148,7 @@ sub-header 12 pt semibold in `text`; control label 12 pt in `muted`.
 | `DoneLabel` | "Saved" or "Copied" beside its control | `if copied { DoneLabel("Copied", tokens) }` |
 | `KitField` | a text field; with a `symbol`, a search or filter field | `KitField(placeholder: "Find a preset", text: $query, symbol: "magnifyingglass", tokens: tokens)` |
 | `.sheetPage` | the padding, width and colours of a sheet | `VStack { … }.sheetPage(tokens)` |
-| `ToastStack` | messages over the window | `ToastStack(items: toasts, tokens: tokens, hover: pause, close: drop)` |
+| `ToastStack` | messages stacked at the window's top left, with Clear all from two up | `ToastStack(items: toasts, tokens: tokens, hover: pause, close: drop, clear: dropAll)` |
 | `SuccessMark` | an import, backup or export finished | `SuccessMark(tokens: tokens)` |
 | `.numberRoll` | counts; not slider values | `Text(verbatim: "\(n) selected").numberRoll(n)` |
 | `.shake` | an invalid field, with the reason as text | `field.shake(trigger: failedTries)` |

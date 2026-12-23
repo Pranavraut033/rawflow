@@ -224,11 +224,12 @@ struct ShellView: View {
             }
             .motion(.standard, value: app.view)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .overlay(alignment: .bottom) {
-                ToastStack(items: app.toasts, tokens: tokens, hover: { toastHovered = $0 }) { id in
-                    app.toasts.removeAll { $0.id == id }
-                }
-                .padding(.bottom, Scale.Space.l)
+            .overlay(alignment: .topLeading) {
+                ToastStack(
+                    items: app.toasts, tokens: tokens, hover: { toastHovered = $0 },
+                    close: { id in app.toasts.removeAll { $0.id == id } }, clear: { app.toasts.removeAll() }
+                )
+                .padding(Scale.Space.l)
             }
             Divider().overlay(Rectangle().fill(tokens(.line)))
             HStack(spacing: Scale.Space.xs) {

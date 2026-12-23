@@ -291,19 +291,24 @@ struct ToastItem: Identifiable {
     var action: KitAction?
 }
 
-/// The toasts, newest at the bottom. The caller holds the list and the countdown (`ToastTimer.duration`); `hover` lets it pause them.
+/// The toasts, stacked at the window's top left, newest at the bottom, with "Clear all" once there are two. The caller
+/// holds the list and the countdown (`ToastTimer.duration`); `hover` lets it pause them.
 struct ToastStack: View {
     let items: [ToastItem]
     let tokens: Tokens
     let hover: (Bool) -> Void
     let close: (ToastItem.ID) -> Void
+    let clear: () -> Void
     @Environment(\.uiPolicy) private var policy
 
     var body: some View {
-        VStack(spacing: Scale.Space.s) {
+        VStack(alignment: .leading, spacing: Scale.Space.s) {
             ForEach(items) { item in
                 ToastCard(item: item, tokens: tokens) { close(item.id) }
-                    .transition(policy.slide(from: .bottom))
+                    .transition(policy.slide(from: .leading))
+            }
+            if items.count > 1 {
+                Button("Clear all", action: clear).kitButton(.secondary, tokens).transition(policy.fade)
             }
         }
         .onHover(perform: hover)

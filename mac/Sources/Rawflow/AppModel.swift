@@ -133,11 +133,11 @@ final class AppModel {
     /// A click opened this view, not a key: only then does it fade in.
     private(set) var viewByPointer = false
 
-    /// Shows a toast, at most three. The same words again replace the old toast, unless one of the two has an action:
+    /// Shows a toast, at most five. The same words again replace the old toast, unless one of the two has an action:
     /// each Retry is for its own photos.
     func say(_ kind: NoticeKind, _ text: String, action: KitAction? = nil) {
         toastId += 1
-        toasts = toasts.filter { $0.text != text || $0.action != nil || action != nil }.suffix(2)
+        toasts = toasts.filter { $0.text != text || $0.action != nil || action != nil }.suffix(4)
             + [ToastItem(id: toastId, kind: kind, text: text, action: action)]
     }
 
