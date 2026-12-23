@@ -311,6 +311,11 @@ final class AppModel {
             gridByPointer = false
             self.items = unsaved.isEmpty ? items : items.map(marked)
             selection.settle(items)
+            // The open photo follows its row: once it is hashed its key changes (`Pending` to `Hash`), and the
+            // filmstrip, the arrow keys and "Apply previous" all find it by that key.
+            if let open = edit.current, let row = self.items.first(where: { $0.itemId == open.itemId }), row != open {
+                edit.current = row
+            }
             if folders.map(\.path) != self.folders.map(\.path) {
                 trips = (try? await client.libraryTrips()) ?? []
             }

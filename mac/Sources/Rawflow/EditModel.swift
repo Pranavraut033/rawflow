@@ -245,9 +245,9 @@ final class EditModel {
         let asked = hash
         do {
             let read = try await client.libraryDetails(DetailsReq(hash: asked, path: path))
-            if !Task.isCancelled, current?.key == item.key, hash == asked { details = read }
+            if !Task.isCancelled, current?.itemId == item.itemId, hash == asked { details = read }
         } catch {
-            if !Task.isCancelled, current?.key == item.key, hash == asked { detailsFailed = true }
+            if !Task.isCancelled, current?.itemId == item.itemId, hash == asked { detailsFailed = true }
         }
     }
 
@@ -592,7 +592,7 @@ final class EditModel {
         }
         Task {  // the zoom arithmetic needs the photo's size; Fit does not, so nothing waits for it
             let m = try? await client.libraryMetadata(MetadataReq(path: path))
-            if current?.key == item.key { meta = m }
+            if current?.itemId == item.itemId { meta = m }
         }
         do {
             // A pending photo is read first, so its edits have a key (Tauri `ensureHashed`).
@@ -602,7 +602,7 @@ final class EditModel {
                 if case .ensureHashed(let h)? = try await client.waitJob(
                     try await client.libraryEnsureHashed(EnsureHashedReq(path: path)))
                 {
-                    guard current?.key == item.key else { return }
+                    guard current?.itemId == item.itemId else { return }
                     hash = h
                 }
             }
@@ -611,7 +611,7 @@ final class EditModel {
                 await loadHistory()
             }
             let opened = try await client.previewOpen(PreviewOpenReq(path: path, wb: .asShot))
-            guard current?.key == item.key else {  // another photo was chosen meanwhile
+            guard current?.itemId == item.itemId else {  // another photo was chosen meanwhile
                 try? await client.previewClose(PreviewCloseReq(session: opened))
                 return
             }
@@ -622,7 +622,7 @@ final class EditModel {
             closeupsSoon()
             focusMapSoon()
         } catch {
-            if current?.key == item.key {
+            if current?.itemId == item.itemId {
                 openFailure = AppModel.errorText(error)
                 (notesFailed, facesFailed) = (true, true)  // neither is read without a session
             }
