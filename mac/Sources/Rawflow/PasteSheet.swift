@@ -162,9 +162,11 @@ struct PasteSheet: View {
 }
 
 /// The photo a history entry was copied from, or a placeholder of the same size. Decorative: the label names the photo.
-private struct SourceThumb: View {
+struct SourceThumb: View {
     let source: String?
     let tokens: Tokens
+    var width: CGFloat = 40
+    var height: CGFloat = 40
     let load: @MainActor (String) async -> NSImage?
     @State private var image: NSImage?
 
@@ -177,7 +179,7 @@ private struct SourceThumb: View {
                     Image(systemName: "photo").foregroundStyle(tokens(.muted))
                 }
             }
-            .frame(width: 40, height: 40)
+            .frame(width: width, height: height)
             .clipShape(.rect(cornerRadius: Scale.Radius.small))
             .accessibilityHidden(true)
             .task(id: source) {

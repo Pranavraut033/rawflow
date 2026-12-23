@@ -4,6 +4,7 @@
 import AppKit
 import RawflowKit
 // Named one by one: the generated `View` (`preview::View`) would hide SwiftUI's.
+import struct RawflowProtocol.ClipboardEntry
 import struct RawflowProtocol.PresetEntry
 import SwiftUI
 
@@ -255,6 +256,7 @@ struct LookPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Scale.Space.m) {
             auto.disabled(model.controlsOff)
+            CopiedEdits(model: model, tokens: tokens)
             // Retry must work without a photo too.
             LookPresetsView(model: model, tokens: tokens).disabled(model.controlsOff && !model.shelvesFailed)
             if let panel = model.panel {
@@ -344,6 +346,73 @@ struct LookPanel: View {
                 model.app.presetShelf.author = name
             }
             sheet = .save(docJson: docJson, activeId: activeId)
+        }
+    }
+}
+
+/// "Copied edits": the clipboard history in sight (pinned first, then the most recent), each with the photo it came
+/// from. A click pastes that entry into the open photo with the groups last chosen, as ⌘V does; the menu pins and
+/// removes. "Paste edits…" still chooses the groups.
+private struct CopiedEdits: View {
+    let model: EditModel
+    let tokens: Tokens
+
+    private static let width: CGFloat = 72
+
+    var body: some View {
+        let app = model.app
+        VStack(alignment: .leading, spacing: Scale.Space.xs) {
+            PanelSubheader(title: "Copied edits", tokens: tokens)
+            if app.clipboard.isEmpty {
+                Text("Copy a photo's edits (⌘C) and they stay here, one click from the next photo.")
+                    .font(.scale(.caption)).foregroundStyle(tokens(.muted))
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: Scale.Space.xs) {
+                        ForEach(Array(app.clipboard.enumerated()), id: \.offset) { index, entry in
+                            tile(entry, at: index)
+                        }
+                    }
+                }
+                .disabled(model.controlsOff || app.batchRunning)
+                if let error = app.clipboardError { NoticeLine(.error, error, tokens) }
+            }
+        }
+    }
+
+    private func tile(_ entry: ClipboardEntry, at index: Int) -> some View {
+        let app = model.app
+        let pinned = entry.pinned == true
+        return Button {
+            app.pasteEntry(entry)
+        } label: {
+            VStack(alignment: .leading, spacing: Scale.Space.xs) {
+                SourceThumb(
+                    source: entry.source, tokens: tokens, width: Self.width, height: Self.width * 3 / 4,
+                    load: { await app.clipboardThumbnail($0) }
+                )
+                .overlay(alignment: .topTrailing) {
+                    if pinned {
+                        Image(systemName: "pin.fill").font(.scale(.caption)).foregroundStyle(tokens(.onAccent))
+                            .padding(Scale.Space.xs).background(tokens(.accent), in: .circle)
+                            .padding(Scale.Space.xs).accessibilityHidden(true)
+                    }
+                }
+                Text(verbatim: entry.label).font(.scale(.caption)).lineLimit(1).truncationMode(.tail)
+                    .frame(width: Self.width, alignment: .leading)
+            }
+            .padding(Scale.Space.xs)
+        }
+        .kitButton(.tile, tokens)
+        .tileRing(tokens, outset: 3)
+        .help(Text(verbatim: "Paste into this photo: \(entry.label) · right-click to pin or remove"))
+        .accessibilityLabel(Text(verbatim: "Paste \(entry.label)\(pinned ? ", pinned" : "")"))
+        .contextMenu {
+            Button("Paste into this photo") { app.pasteEntry(entry) }
+            Button(pinned ? "Unpin" : "Pin") { app.toggleClipboardPin(at: index) }
+            Divider()
+            Button("Remove", role: .destructive) { app.removeClipboardEntry(at: index) }
         }
     }
 }

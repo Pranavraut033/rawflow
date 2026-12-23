@@ -422,6 +422,16 @@ extension AppModel {
         }
     }
 
+    /// A click on a "Copied edits" tile in Edit: that entry goes into the open photo with the groups last chosen.
+    func pasteEntry(_ entry: ClipboardEntry) {
+        guard let doc = try? JSON(encoding: entry.doc) else { return }
+        pasteMode = .paste
+        Task {
+            await readPasteGroups()
+            pasteInto(pasteGroups, doc: doc)
+        }
+    }
+
     private func readPasteGroups() async {
         if case .array(let stored)? = try? await client?.settingsGet()["paste_groups"] {
             pasteGroups = stored.compactMap { $0.string.flatMap(RawflowProtocol.Group.init(rawValue:)) }

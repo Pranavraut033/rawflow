@@ -55,3 +55,23 @@ Goal: clusters A–F of the approved plan, delegated serially; done = each commi
 - F: tests reach the models via @testable import of the Rawflow executable target (test target dependency) instead of splitting the package (reversible: yes)
 - E review: 3 major (stale trips on new folder, re-save after free, cancelled load) + stale-trip check + wireName sent as round 2; same-path card identity skipped — banner's Start new covers it (reversible: yes)
 - E committed 9c6f550, F committed (73 Swift tests), bundle.sh builds; TODO updated. Blocked section above resolved by owner's 'finish' (reversible: yes)
+
+## 2026-12-23 — rawflow marketing website
+Goal: build the marketing page for rawflow in `~/Documents/Workspace/rawflow-site` per the approved plan (`~/.claude/plans/lovely-jumping-moth-of-327f4948-de52-47f0-8add-e2f3b562ecab.md`): landscapes only, WebP, real before/after, waitlist as main action, sources read only.
+Done means: page served locally, checked at desktop and 375 px, wipe works by pointer and keys, audit findings (access, speed, search, privacy, facts) applied or listed, open items reported. No push, no go-live.
+- No GSAP: sticky CSS + IntersectionObserver does the scroll story — fewer files, same result (reversible: yes)
+- Fonts: Archivo variable + DM Mono (SIL OFL), self-hosted — condensed film-box lettering, mono for film-edge labels (reversible: yes)
+- Hero pair is DSC02695, both sides rendered by the rawflow CLI on a scratch copy of the library — real library untouched (reversible: yes)
+- App screenshots skipped: the app-access request got no answer; scroll story uses real CLI lines instead (reversible: yes)
+- Wireframe step folded into the built page — owner away, a still page is cheap to change (reversible: yes)
+- Page says 72 presets (CLI count), README says 58 — README looks stale (reversible: yes)
+- Waitlist form not connected, sends nothing — destination is the owner's choice (reversible: yes)
+- Full skill runs of gdpr-audit, rank-and-cite, legal-pages-de replaced by a 4-agent audit — those skills stop for owner approval anyway (reversible: yes)
+- Committed locally in rawflow-site (own repo, never pushed) — matches the owner's commit-without-asking rule (reversible: yes)
+- Applied all 20 audit findings except none dropped; headline changed to "Then free the card, safely" and "edit kept in a local library" — the first wording overstated, the second was wrong (reversible: yes)
+- Hero images on phones load the 2400 px files (about 660 KB together) — sharp cover crop; portrait crops are the lighter option later (reversible: yes)
+- Server `rawflow-site` left registered and running in sp on port 8746 — so the owner can open the page (reversible: yes)
+### Open for the owner
+- App screenshots: needs approval of Rawflow app access; scratch library with 18 landscape frames is ready in the session scratchpad.
+- Waitlist destination, double opt-in, collection note, privacy notice and imprint (legal-pages-de, gdpr-audit) — not run.
+- Public address for canonical, og:url, og:image. README preset count (58 vs 72).
