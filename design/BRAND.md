@@ -148,10 +148,18 @@ sub-header 12 pt semibold in `text`; control label 12 pt in `muted`.
 | `DoneLabel` | "Saved" or "Copied" beside its control | `if copied { DoneLabel("Copied", tokens) }` |
 | `KitField` | a text field; with a `symbol`, a search or filter field | `KitField(placeholder: "Find a preset", text: $query, symbol: "magnifyingglass", tokens: tokens)` |
 | `.sheetPage` | the padding, width and colours of a sheet | `VStack { … }.sheetPage(tokens)` |
-| `ToastStack` | messages stacked at the window's top left, with Clear all from two up | `ToastStack(items: toasts, tokens: tokens, hover: pause, close: drop, clear: dropAll)` |
+| `ToastStack` | messages in a pile at the window's top left; laid over the whole window once, by the shell | `ToastStack(items: toasts, tokens: tokens, open: $open, close: drop, clear: dropAll)` |
 | `SuccessMark` | an import, backup or export finished | `SuccessMark(tokens: tokens)` |
 | `.numberRoll` | counts; not slider values | `Text(verbatim: "\(n) selected").numberRoll(n)` |
 | `.shake` | an invalid field, with the reason as text | `field.shake(trigger: failedTries)` |
+
+**Toasts:** a pile as in iOS notifications (`ToastPile`), past Edit's tool rail and under its versions strip, in the same
+place in every view. All cards are 380 pt wide, five at most, on `.regularMaterial` under a 60 % wash of `surface` with a
+`line` hairline; solid under Reduce Transparency. Folded, the newest is in front, two older ones show 10 pt each below it,
+5 % smaller and dimmer without text, and a chip says "2 more". The pointer, the keyboard or a click spreads the pile into a
+list 8 pt apart, stops the countdown, dims the window below the toolbar and shows "Clear all" above the cards, which stay
+where they are. Leaving, Esc or a click beside it folds it. It restacks with `.large`. While it is open Tab steps into it;
+neither a new toast nor a click on one takes the focus.
 
 **Tone curve:** the channels are the curve's own full-width pill, a coloured dot and one letter each (L R G B), full names
 in the tooltips. `SlidingTabs` can neither fill a width nor hold a dot. Reset sits in the sub-header.

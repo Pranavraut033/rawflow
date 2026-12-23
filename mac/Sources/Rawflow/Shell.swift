@@ -196,7 +196,8 @@ struct ShellView: View {
     @Bindable var app: AppModel
     let tokens: Tokens
     let policy: UIPolicy
-    @State private var toastHovered = false
+    /// The pointer or the keyboard is on the toasts.
+    @State private var toastsOpen = false
 
     /// What the toast countdown depends on: the oldest toast leaves first, then the next gets its own time.
     private struct ToastClock: Equatable {
@@ -224,13 +225,6 @@ struct ShellView: View {
             }
             .motion(.standard, value: app.view)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .overlay(alignment: .topLeading) {
-                ToastStack(
-                    items: app.toasts, tokens: tokens, hover: { toastHovered = $0 },
-                    close: { id in app.toasts.removeAll { $0.id == id } }, clear: { app.toasts.removeAll() }
-                )
-                .padding(Scale.Space.l)
-            }
             Divider().overlay(Rectangle().fill(tokens(.line)))
             HStack(spacing: Scale.Space.xs) {
                 footer
@@ -241,15 +235,19 @@ struct ShellView: View {
             .font(.scale(.caption))
             .frame(height: UIPolicy.minimumTarget).background(Backdrop(region: .footer, policy: policy, tokens: tokens))
         }
-        // The oldest toast goes after 4 s, one that failed or offers an action after 8; the pointer pauses the count.
-        .task(id: ToastClock(oldest: app.toasts.first?.id, paused: toastHovered)) {
-            guard let toast = app.toasts.first, !toastHovered else { return }
+        // Over the footer too: the open pile dims all of the window below the toolbar.
+        .overlay {
+            ToastStack(
+                items: app.toasts, tokens: tokens, open: $toastsOpen,
+                close: { id in app.toasts.removeAll { $0.id == id } }, clear: { app.toasts.removeAll() })
+        }
+        // The oldest toast goes after 4 s, one that failed or offers an action after 8; the open pile pauses the count.
+        .task(id: ToastClock(oldest: app.toasts.first?.id, paused: toastsOpen)) {
+            guard let toast = app.toasts.first, !toastsOpen else { return }
             let long = toast.kind == .error || toast.action != nil
             try? await Task.sleep(for: .seconds(ToastTimer.duration * (long ? 2 : 1)))
             if !Task.isCancelled { app.toasts.removeAll { $0.id == toast.id } }
         }
-        // The last toast went from under the pointer, which reports no leave.
-        .onChange(of: app.toasts.isEmpty) { _, empty in if empty { toastHovered = false } }
         // A notice gives the footer back to the help line.
         .task(id: app.notice) {
             guard let notice = app.notice else { return }

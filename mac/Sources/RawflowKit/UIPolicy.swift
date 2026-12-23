@@ -222,7 +222,9 @@ public struct UIPolicy {
     }
 
     /// A region's fill. Only the tool rail gets glass, and not with Reduce transparency on; the photo surround is
-    /// the solid `photo-surround` token, and every region with text is solid, so no text sits on glass.
+    /// the solid `photo-surround` token, and every region with text is solid. What floats over the photo
+    /// (the action bar, and the toasts, which follow its rule) has a wash of `surface` on its glass, so its text stays
+    /// readable.
     public func backdrop(_ region: ChromeRegion) -> Backdrop {
         switch region {
         case .toolRail, .actionBar: settings.reduceTransparency ? .solid(.surface) : .glass

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The one file where glass and material appear (S14 §2.12, §2.13 item 3). macOS 26 gets Liquid Glass: the window
 // toolbar (system), the tool rail's buttons and the state-card buttons. macOS 15 gets the rail on `.regularMaterial`
-// and bordered buttons. Reduce transparency turns all of it solid. Never on or around the photo.
+// and bordered buttons. Toasts are `.regularMaterial` on both. Reduce transparency turns all of it solid. Apart from
+// what floats over it (the action bar, the toasts), never on or around the photo.
 import RawflowKit
 import SwiftUI
 
@@ -162,6 +163,22 @@ extension View {
                 background(.regularMaterial, in: .capsule)
             }
         }
+    }
+
+    /// A toast's surface: system material under a wash of `surface`, so text stays readable over any photo; solid under
+    /// reduce transparency. Not Liquid Glass, because the cards lie on each other.
+    func toastGlass(_ policy: UIPolicy, _ tokens: Tokens) -> some View {
+        let glass = policy.backdrop(.actionBar) == .glass
+        let shape = RoundedRectangle(cornerRadius: Scale.Radius.medium)
+        return background { if glass { shape.fill(tokens(.surface).opacity(0.6)) } }
+            .background {
+                // The shadow is this layer's own: on the card it would also fall from the text onto the glass.
+                shape.fill(glass ? AnyShapeStyle(.regularMaterial) : AnyShapeStyle(tokens(.surface)))
+                    .shadow(radius: Scale.Space.s, y: Scale.Space.xs)
+                    // In the app's own theme, which may not be the system's.
+                    .environment(\.colorScheme, tokens.variant == .light ? .light : .dark)
+            }
+            .overlay { shape.strokeBorder(tokens(.line)).allowsHitTesting(false) }
     }
 
     /// `.glass` / `.glassProminent` on macOS 26, `.bordered` / `.borderedProminent` before.
