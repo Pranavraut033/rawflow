@@ -787,7 +787,7 @@ final class CanvasScroll {
     }
 }
 
-/// Semi-transparent red tint over the sharp grid cells (`score >= 2.0`) of the displayed photo.
+/// Semi-transparent red tint over the in-focus grid cells (`score >= map.sharp`) of the displayed photo.
 struct FocusOverlay: View {
     let map: FocusMap
     let photoRect: CGRect
@@ -1451,6 +1451,8 @@ private struct PanelRow<Content: View>: View {
     let tokens: Tokens
     /// The label takes the space of a slider too: a switch has none.
     var wide = false
+    /// Two lines: the label and reset, then the content across the row (sliders).
+    var stacked = false
     var locked = false
     let changed: Bool
     let reset: () -> Void
@@ -1459,34 +1461,57 @@ private struct PanelRow<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
-        HStack(spacing: Scale.Space.xs) {
-            Text(verbatim: control.short ?? control.label)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .foregroundStyle(tokens(.muted))
-                .frame(maxWidth: wide ? .infinity : PanelGrid.label, alignment: .leading)
-                .frame(width: wide ? nil : PanelGrid.label)
-                .contentShape(.rect)
-                .onTapGesture(count: 2) { (glide ?? reset)() }
-                .help(Text(verbatim: control.label + (control.fields.isEmpty ? "" : " · double-click to reset")))
-            content
-            ZStack {
-                Color.clear
-                if locked {
-                    Image(systemName: "lock.fill").font(.scale(.caption)).foregroundStyle(tokens(.muted))
-                        .help("From the preset")
-                        .accessibilityLabel("From the preset")
-                } else if changed, !control.fields.isEmpty {
-                    Button("Reset", systemImage: "arrow.counterclockwise", action: reset)
-                        .font(.scale(.caption))
-                        .kitButton(.icon(), tokens)
-                        .accessibilityLabel(Text(verbatim: "Reset \(control.label)"))
-                        .help("Reset")
+        if stacked {
+            // A slider: its name with the reset on one line, then the slider across the whole row, so a small move of
+            // the knob is a small change.
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: Scale.Space.xs) {
+                    label(control.label).frame(maxWidth: .infinity, alignment: .leading)
+                    resetSlot
                 }
+                .frame(height: Self.titleHeight)
+                HStack(spacing: Scale.Space.xs) { content }.frame(height: PanelGrid.rowHeight)
             }
-            .frame(width: PanelGrid.reset)
+        } else {
+            HStack(spacing: Scale.Space.xs) {
+                label(control.short ?? control.label)
+                    .frame(maxWidth: wide ? .infinity : PanelGrid.label, alignment: .leading)
+                    .frame(width: wide ? nil : PanelGrid.label)
+                content
+                resetSlot
+            }
+            .frame(height: PanelGrid.rowHeight)
         }
-        .frame(height: PanelGrid.rowHeight)
+    }
+
+    private static var titleHeight: CGFloat { PanelGrid.rowHeight - Scale.Space.xs }
+
+    private func label(_ text: String) -> some View {
+        Text(verbatim: text)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .foregroundStyle(tokens(.muted))
+            .contentShape(.rect)
+            .onTapGesture(count: 2) { (glide ?? reset)() }
+            .help(Text(verbatim: control.label + (control.fields.isEmpty ? "" : " · double-click to reset")))
+    }
+
+    private var resetSlot: some View {
+        ZStack {
+            Color.clear
+            if locked {
+                Image(systemName: "lock.fill").font(.scale(.caption)).foregroundStyle(tokens(.muted))
+                    .help("From the preset")
+                    .accessibilityLabel("From the preset")
+            } else if changed, !control.fields.isEmpty {
+                Button("Reset", systemImage: "arrow.counterclockwise", action: reset)
+                    .font(.scale(.caption))
+                    .kitButton(.icon(), tokens)
+                    .accessibilityLabel(Text(verbatim: "Reset \(control.label)"))
+                    .help("Reset")
+            }
+        }
+        .frame(width: PanelGrid.reset)
     }
 }
 
@@ -1661,6 +1686,25 @@ struct SliderRow: View, Equatable {
         typing = true
     }
 
+    /// One of the two small arrows beside the value: one step a click (⇧ ten, ⌥ a tenth), repeating while held. The
+    /// slider itself is what VoiceOver adjusts, so the arrows are hidden from it.
+    private func stepArrow(_ symbol: String, _ direction: Double) -> some View {
+        Button {
+            let keys = NSEvent.modifierFlags
+            let size = keys.contains(.shift) ? 10 : keys.contains(.option) ? 0.1 : 1
+            write { model.nudge(control, steps: direction * size) }
+        } label: {
+            Image(systemName: symbol).font(.scale(.caption)).imageScale(.small).fontWeight(.semibold)
+                .foregroundStyle(tokens(.muted))
+                .frame(width: PanelGrid.reset, height: PanelGrid.rowHeight / 2)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .buttonRepeatBehavior(.enabled)
+        .help(Text(verbatim: "One step \(direction > 0 ? "up" : "down") · ⇧ ten steps · ⌥ a tenth"))
+        .accessibilityHidden(true)
+    }
+
     /// Return and Esc give the focus back to the slider.
     private func stopTyping() {
         typing = false
@@ -1676,7 +1720,7 @@ struct SliderRow: View, Equatable {
             let locked = fine?.locked == true
             let differs = fine.map { $0.own.map { abs($0) > 1e-9 } ?? false } ?? (abs(value - (d ?? 0)) > 1e-9)
             PanelRow(
-                control: control, tokens: tokens, locked: locked, changed: differs,
+                control: control, tokens: tokens, stacked: true, locked: locked, changed: differs,
                 reset: { write { model.reset(control) } }, glide: glideBack
             ) {
                 KitSlider(
@@ -1736,6 +1780,10 @@ struct SliderRow: View, Equatable {
                     }
                 }
                 .monospacedDigit()
+                VStack(spacing: 0) {
+                    stepArrow("chevron.up", 1)
+                    stepArrow("chevron.down", -1)
+                }
             }
             .disabled(locked)
             .onChange(of: typing) { _, now in model.fieldEditing = now }
