@@ -1,5 +1,5 @@
 {
- "_note": "S10 §2.5 as data (Phase 3, STATE entry 66). 'accelerator' true = registered as a native menu accelerator; false = shown as text in the menu item, handled by the web layer. Tab, Shift+Tab, Space and Esc are the platform's focus, press and close keys, not menu items. 'panel' lists the keys the Mac app's right panel handles while it has the focus: the same rows, but they reuse keys of 'keys', so nothing routes them; the Tauri app reads only 'keys'.",
+ "_note": "S10 §2.5 as data (Phase 3, STATE entry 66). 'accelerator' true = registered as a native menu accelerator; false = shown as text in the menu item, handled by the web layer. Tab, Shift+Tab, Space and Esc are the platform's focus, press and close keys, not menu items. 'panel' lists the keys the Mac app's right panel handles while it has the focus: the same rows, but they reuse keys of 'keys', so nothing routes them; the Tauri app reads only 'keys'. 'retouch.remove' is there because Backspace is also 'edit.reset_control'; the router gives it to the retouch tool while that is open.",
  "keys": [
   {
    "action": "view.library",
@@ -379,6 +379,42 @@
    "label": "Sync",
    "menu": "Window",
    "accelerator": true
+  },
+  {
+   "action": "tool.retouch",
+   "keys": [
+    "B"
+   ],
+   "label": "Retouch",
+   "menu": "Photo",
+   "accelerator": false
+  },
+  {
+   "action": "retouch.size_down",
+   "keys": [
+    "["
+   ],
+   "label": "Retouch: smaller brush",
+   "menu": "Photo",
+   "accelerator": false
+  },
+  {
+   "action": "retouch.size_up",
+   "keys": [
+    "]"
+   ],
+   "label": "Retouch: larger brush",
+   "menu": "Photo",
+   "accelerator": false
+  },
+  {
+   "action": "retouch.show_spots",
+   "keys": [
+    "H"
+   ],
+   "label": "Retouch: show or hide spots",
+   "menu": "View",
+   "accelerator": false
   }
  ],
  "panel": [
@@ -490,6 +526,15 @@
    ],
    "label": "Panel: back to the photo",
    "menu": "Edit",
+   "accelerator": false
+  },
+  {
+   "action": "retouch.remove",
+   "keys": [
+    "Backspace"
+   ],
+   "label": "Retouch: remove the selected spot",
+   "menu": "Photo",
    "accelerator": false
   }
  ]

@@ -62,6 +62,22 @@ extension View {
         buttonStyle(RingButtonStyle(tokens: tokens, cornerRadius: cornerRadius, outset: outset)).focusEffectDisabled()
     }
 
+    /// Makes a button a stop of its tool's panel: it takes the focus also without Full Keyboard Access, and Space or
+    /// Return presses it (`press` is the button's own action).
+    func pressStop<Stop: Hashable>(
+        _ focus: FocusState<Stop?>.Binding, equals stop: Stop, tokens: Tokens,
+        cornerRadius: CGFloat = Scale.Radius.medium, press: @escaping () -> Void
+    ) -> some View {
+        focusable()
+            .focused(focus, equals: stop)
+            .focusEffectDisabled()
+            .overlay { FocusRingShape(on: focus.wrappedValue == stop, tokens: tokens, cornerRadius: cornerRadius) }
+            .onKeyPress(keys: [.space, .return]) { key in
+                if key.phase == .down { press() }  // a key held down presses once
+                return .handled
+            }
+    }
+
     /// Binds a region's first control to the Edit view's focus stop, so Tab from another region lands on it.
     @ViewBuilder func focusEntry(_ focus: FocusState<FocusStop?>.Binding?, _ stop: FocusStop) -> some View {
         if let focus { focused(focus, equals: stop) } else { self }

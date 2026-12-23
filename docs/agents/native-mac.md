@@ -37,9 +37,9 @@ What N1 left out is listed in `docs/v2/N1-skipped.md`.
 | `mac/Sources/RawflowKit/FrameRing.swift` | Reads frames from the shared ring (atomics in `RawflowAtomic`) |
 | `mac/Sources/Rawflow/AppModel.swift`, `Shell.swift` | State above every view (serve client, its one event loop, start-up, job tray) and the window around them |
 | `mac/Sources/Rawflow/AppModel+<View>.swift`, `<View>View.swift` | One pair per view: state and serve calls, then layout (Library, Card, Export, Presets, Settings) |
-| `mac/Sources/Rawflow/EditModel.swift`, `EditView.swift` | The Edit view; its panels are their own files (`LookPanel`, `Composites`, `CurveEditor`, `CropOverlay`, `LevelJoystick`, `CloseUps`, `PhotoNotes`, `DetailsPanel`, `PasteSheet`) |
+| `mac/Sources/Rawflow/EditModel.swift`, `EditView.swift` | The Edit view; its panels are their own files (`LookPanel`, `Composites`, `CurveEditor`, `CropOverlay`, `RetouchTool`, `LevelJoystick`, `CloseUps`, `PhotoNotes`, `DetailsPanel`, `PasteSheet`) |
 | `mac/Sources/Rawflow/Chrome.swift` | The one file where glass and material appear (S14 §2.12) |
-| `mac/Sources/RawflowKit/` | View-free state machines and input maths, so tests run them without a window: `KeyRouter`, `Selection`, `Schedule`, `NudgeQueue`, `EditEpoch`, `FineInput`, `ViewMath`, `CropLayout` |
+| `mac/Sources/RawflowKit/` | View-free state machines and input maths, so tests run them without a window: `KeyRouter`, `Selection`, `Schedule`, `NudgeQueue`, `EditEpoch`, `FineInput`, `ViewMath`, `CropLayout`, `RetouchLayout` |
 | `mac/schema/rawflow.schema.json` | Generated schema, committed |
 | `mac/tools/gen.sh` | Schema → Swift types (runs `rawflow serve --schema`, then quicktype via `mac/tools/`) |
 | `mac/scripts/bundle.sh` | Builds `Rawflow.app` with the serve binary inside |
@@ -60,6 +60,19 @@ What N1 left out is listed in `docs/v2/N1-skipped.md`.
   that means the `macos-26` runner (`release.yml`).
 - **Never pipe `bundle.sh` (`| tail`) before `run-temp.sh`.** The pipe hides a failed build and the old app opens as if it
   were new. Chain them with `&&`.
+
+## Retouch tool
+
+`RetouchTool.swift` draws the rings and the panel, `EditModel` ("MARK: Retouch") holds the state and serve calls, and
+`RetouchLayout.swift` has the maths. Behaviour: S10 §2.7.3.
+
+- **It commits as it goes, Crop does not.** `run(.commit)` skips commits only while cropping. So Cancel writes the `retouch`
+  op from when the tool opened as one more step, and Undo after Cancel brings the spots back.
+- **Two widths.** `Spot.r` is a fraction of the decoded width, `RetouchMark.r` of the shown one. `fetchMarks` adds a probe
+  spot to its request to learn the ratio, which sizes the brush.
+- **A drag asks `preview_retouch_point` for each place** (one request at a time, the newest waits), because a move on
+  screen is not the same move in the file once the photo is turned. The rings move at once.
+- **Below Fit the canvas draws the photo at Fit size** (`scaledToFit` on a smaller frame), so `RetouchMap` does too.
 
 ## Commands
 

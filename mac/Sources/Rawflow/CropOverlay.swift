@@ -688,8 +688,7 @@ struct CropPanel: View {
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    /// A kit button as a stop of the panel. A button takes the focus only with Full Keyboard Access on, so it is made
-    /// focusable here, with Space and Return to press it.
+    /// A kit button as a stop of the panel.
     private func button(
         _ stop: CropStop, _ kind: KitButton, _ name: String, help: String? = nil, _ action: @escaping () -> Void,
         @ViewBuilder label: () -> some View
@@ -699,14 +698,7 @@ struct CropPanel: View {
             .kitButton(kind, tokens)
             .accessibilityLabel(Text(verbatim: name))
             .help(Text(verbatim: help ?? name))
-            .focusable()
-            .focused($focus, equals: stop)
-            .focusEffectDisabled()
-            .overlay { FocusRingShape(on: focus == stop, tokens: tokens, cornerRadius: radius) }
-            .onKeyPress(keys: [.space, .return]) { press in
-                if press.phase == .down { action() }  // a key held down presses once
-                return .handled
-            }
+            .pressStop($focus, equals: stop, tokens: tokens, cornerRadius: radius, press: action)
     }
 
     // MARK: Ratios

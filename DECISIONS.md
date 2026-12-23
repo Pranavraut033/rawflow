@@ -95,3 +95,5 @@ schema test + swift build/test pass, app rebundled, each cluster committed (neve
 - New paste group `retouch`, off by default; presets reject the op; "before" drops it — wireframe choice 3 (reversible: yes)
 - Retouch works when zoomed in, not only at Fit — dust and blemishes need zoom (reversible: yes)
 - Red-eye ships: US7155058B2 is shown as "Expired - Lifetime, expires 2024-08-25" on Google Patents (its own page says that status is an assumption, not a legal conclusion; claim 1 not read) and our method is a plain colour-ratio desaturation with no detection — low risk for own use (reversible: yes)
+- Size 1–100 maps to r = size/1000; pressing B again, or opening Crop or the picker, means Done; Cancel restores only the retouch op as one history step — builder's choices, consistent with crop (reversible: yes)
+- Red-eye ratio is taken on gamma-encoded values so skin is not greyed — reviewer finding (reversible: yes)

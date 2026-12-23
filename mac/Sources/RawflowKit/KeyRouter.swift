@@ -162,6 +162,10 @@ public struct KeyRouter: Sendable {
     /// Crop & rotate tool modal actions routed from bare Return and Esc.
     public static let cropConfirm = "crop.confirm"
     public static let cropCancel = "crop.cancel"
+    /// The retouch tool's, from bare Return, Esc and Backspace.
+    public static let retouchDone = "retouch.done"
+    public static let retouchCancel = "retouch.cancel"
+    public static let retouchRemove = "retouch.remove"
 
     /// Every row, for the menus and the shortcut sheet: the routed `keys`, then the right panel's own (`PanelKey`), which
     /// reuse keys of the photo and are never routed.
@@ -207,13 +211,14 @@ public struct KeyRouter: Sendable {
     /// - nothing fires while a modal is open (S10-A48), and ⌃ combinations are never the app's;
     /// - in a text field bare keys type, and ⌘Z, ⇧⌘Z, ⌘A, ⌘C, ⌘V and ⌘X stay with the field (S10-A32);
     /// - while `cropping` is true, bare Esc cancels (`cropCancel`) and bare Enter confirms (`cropConfirm`) from any
-    ///   non-text-field focus;
+    ///   non-text-field focus; while `retouching`, those two end that tool and bare Backspace removes a spot;
     /// - every other key without ⌘ acts only on the canvas, the filmstrip or Library's grid, where the app handles
     ///   it with `.onKeyPress` (S14 §2.13 item 5). So a focused slider keeps its keys (`PanelKey`; S14 §2.13
     ///   item 6);
     /// - a key and its menu item within `samePress` run once.
     public mutating func route(
-        _ press: KeyCombo, focus: KeyFocus, modalOpen: Bool, cropping: Bool = false, at now: ContinuousClock.Instant
+        _ press: KeyCombo, focus: KeyFocus, modalOpen: Bool, cropping: Bool = false, retouching: Bool = false,
+        at now: ContinuousClock.Instant
     ) -> KeyHit? {
         if modalOpen || press.control { return nil }
         if focus == .textField && (!press.command || press.fieldOwns) { return nil }
@@ -225,6 +230,12 @@ public struct KeyRouter: Sendable {
             if press.key == "Enter" {
                 return fresh(Self.cropConfirm, viaMenu: false, at: now)
                     ? KeyHit(action: Self.cropConfirm, key: "Enter") : nil
+            }
+        }
+        if retouching, !press.command, !press.option, !press.shift {
+            let own = ["Escape": Self.retouchCancel, "Enter": Self.retouchDone, "Backspace": Self.retouchRemove]
+            if let action = own[press.key] {
+                return fresh(action, viaMenu: false, at: now) ? KeyHit(action: action, key: press.key) : nil
             }
         }
         if !press.command && focus != .canvas && focus != .filmstrip && focus != .grid { return nil }

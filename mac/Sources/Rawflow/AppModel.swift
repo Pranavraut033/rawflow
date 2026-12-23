@@ -478,7 +478,7 @@ final class AppModel {
             case .downArrow: "ArrowDown"
             case .return: "Enter"
             case .escape: "Escape"
-            case .delete: "Backspace"
+            case .delete, .deleteForward: "Backspace"
             default: press.characters.uppercased()
             }
         let combo = KeyCombo(
@@ -489,7 +489,8 @@ final class AppModel {
         let modal = NSApp.keyWindow?.sheetParent != nil || NSApp.modalWindow != nil
         let hit = router.route(
             combo, focus: effectiveFocus, modalOpen: modal,
-            cropping: view == .edit && edit.cropping, at: .now)
+            cropping: view == .edit && edit.cropping,
+            retouching: view == .edit && edit.retouching, at: .now)
         self.router = router
         guard let hit, enabled(hit.action) else { return .ignored }
         perform(hit.action, key: hit.key)

@@ -96,6 +96,7 @@ A transition needs an animated change: use it with one of the first two. Where a
 | `.picked` | a card's outline, accent with a tick once picked | `card.picked(on, tokens)` |
 | `.tileRing` | the focus ring of a `.tile` that takes the focus itself | `Button { … }.kitButton(.tile, tokens).tileRing(tokens)` |
 | `ringButton` | compact controls in the Edit view | `Button { … } label: { … }.ringButton(tokens)` |
+| `.pressStop` | a button in a tool's panel that the arrows reach; Space and Return press it | `Button("Done", action: go).kitButton(.primary, tokens).pressStop($focus, equals: .done, tokens: tokens, press: go)` |
 | `SlidingTabs` | tabs (`.underline`) or a segmented control (`.pill`) | `SlidingTabs(items: tabs, selection: $tab, tokens: tokens) { $0.title }` |
 
 ### Panel and slider (`KitSlider.swift`, `KitPanel.swift`)
@@ -158,6 +159,10 @@ in the tooltips. `SlidingTabs` can neither fill a width nor hold a dot. Reset si
 **Crop panel:** it takes the place of the tabs while cropping. A title, then Aspect, Rotate, Transform and the "What do
 these do?" fold scroll; the footer stays in place with Reset all at the left, Cancel and Done (the one primary) at the right.
 The photo keeps the frame, the grid and the straighten dial.
+
+**Retouch panel:** it takes the place of the tabs, as Crop's does. Reset all sits in the title line; Cancel and Done stay in
+the footer. Heal rings are `accent`, red-eye rings `info`, the selected spot's are thicker; each ring lies on a wider line of
+`bg`, so it shows on any photo. Backspace removes the selected spot there, also on a slider, and Return on a slider is Done.
 
 **Details:** a click or Return on a description row turns it into a field in place. Return or leaving the field saves, Esc
 cancels; "Saved" shows at the label, a refusal under the row, and the next edit starts with the refused text. A click or

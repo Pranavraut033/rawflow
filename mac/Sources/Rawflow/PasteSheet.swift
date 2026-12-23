@@ -34,7 +34,7 @@ struct PasteSheet: View {
     private static let all: [(Group, String)] = [
         (.preset, "Preset and strength"), (.light, "Light and tone curve"), (.wb, "White balance"),
         (.colour, "Colour"), (.detail, "Detail"), (.effects, "Effects"), (.geometry, "Geometry"),
-        (.optics, "Optics"), (.normalize, "Auto normalisation"),
+        (.optics, "Optics"), (.normalize, "Auto normalisation"), (.retouch, "Retouch"),
     ]
 
     init(

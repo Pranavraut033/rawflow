@@ -33,7 +33,7 @@ struct EditView: View {
         var stops: Set<FocusStop> = [.toolStrip, .photo, .filmstrip]
         if model.current != nil {
             if !model.cropping { stops.insert(.actionBar) }  // not drawn under the crop frame
-            if model.cropping || model.panel != nil { stops.insert(.rightPanel) }
+            if model.cropping || model.retouching || model.panel != nil { stops.insert(.rightPanel) }
         }
         return stops
     }
@@ -75,20 +75,28 @@ struct EditView: View {
         .loadStage(model.opening, $model.openStage)
         // The crop frame takes the focus when it shows; the photo takes it back.
         .onChange(of: model.cropping) { _, on in if !on { focus = .photo } }
-        // Space presses the crop panel's buttons; anywhere else it is the hand tool (`CanvasScroll`).
-        .onChange(of: model.cropping && focus == .rightPanel, initial: true) { _, on in model.cropPanelFocused = on }
-        // This runs before the focused view's own keys: Return on a slider of the crop panel types a value.
+        .onChange(of: model.retouching) { if !model.cropping { focus = .photo } }
+        // Space presses the crop and retouch panels' buttons; anywhere else it is the hand tool (`CanvasScroll`).
+        .onChange(of: (model.cropping || model.retouching) && focus == .rightPanel, initial: true) { _, on in
+            model.toolPanelFocused = on
+        }
+        // This runs before the focused view's own keys: Return in a tool's panel is that panel's.
         .onKeyPress(keys: [.return, .escape]) { press in
-            guard model.cropping, press.key == .escape || focus != .rightPanel else { return .ignored }
+            guard model.cropping || model.retouching, press.key == .escape || focus != .rightPanel else { return .ignored }
             return model.app.key(press, focus: .other)
         }
     }
 
-    /// The crop tool's controls while cropping, else the tabs.
+    /// The controls of the crop or the retouch tool while it is on, else the tabs.
     @ViewBuilder private var rightPanel: some View {
         if model.cropping {
             // The binding covers all that is inside: Tab lands on the first control, and it stays set on any other.
             CropPanel(model: model, tokens: tokens)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .focused($focus, equals: .rightPanel)
+                .onKeyPress(keys: [.tab, Self.backTab]) { tab($0, from: .rightPanel) }
+        } else if model.retouching {
+            RetouchPanel(model: model, tokens: tokens)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .focused($focus, equals: .rightPanel)
                 .onKeyPress(keys: [.tab, Self.backTab]) { tab($0, from: .rightPanel) }
@@ -144,6 +152,9 @@ struct EditView: View {
                 symbol: "crop.rotate", label: "Crop & rotate", key: "tool.crop", on: model.cropping, off: model.controlsOff
             ) { model.toggleCropping() },
             RailItem(
+                symbol: "bandage", label: "Retouch", key: "tool.retouch", on: model.retouching, off: model.controlsOff
+            ) { model.toggleRetouching() },
+            RailItem(
                 symbol: "eyedropper", label: "White balance picker", key: "tool.wb_picker", on: model.picking,
                 off: model.controlsOff
             ) { model.togglePicking() },
@@ -175,7 +186,7 @@ struct EditView: View {
                 let free = railItems.filter { !$0.off }.map(\.label)
                 if let at = free.firstIndex(of: item.label), free.indices.contains(at + by) { railAt = free[at + by] }
             case .enter: item.action()
-            case .leave where !model.cropping: focus = .photo
+            case .leave where !model.cropping && !model.retouching: focus = .photo
             default: return false
             }
             return true
@@ -348,7 +359,7 @@ struct CanvasView: View {
     private var desiredHandCursor: HandCursor {
         guard hoveringCanvas else { return .none }
         if model.spaceHeld { return panning ? .closed : .open }
-        if model.isZoomedIn && !model.cropping && !model.picking {
+        if model.isZoomedIn && !model.cropping && !model.picking && !model.retouchOnCanvas {
             return panning ? .closed : .open
         }
         return .none
@@ -418,6 +429,7 @@ struct CanvasView: View {
         .onChange(of: model.isZoomedIn) { _, _ in syncCursor() }
         .onChange(of: model.cropping) { _, _ in syncCursor() }
         .onChange(of: model.picking) { _, _ in syncCursor() }
+        .onChange(of: model.retouchOnCanvas) { _, _ in syncCursor() }
     }
 
     /// The photo stop: the surround, the photo (or the split), the spinner; the canvas keys go here.
@@ -484,7 +496,10 @@ struct CanvasView: View {
                     .padding(Scale.Space.s)
                     .allowsHitTesting(false)
             }
-            if model.spaceHeld || (model.isZoomedIn && !model.cropping && !model.picking) {
+            if model.retouchOnCanvas, model.frame != nil {
+                RetouchOverlay(model: model, tokens: tokens) { focus.wrappedValue = .photo }
+            }
+            if model.spaceHeld || (model.isZoomedIn && !model.cropping && !model.picking && !model.retouchOnCanvas) {
                 Color.clear
                     .contentShape(.rect)
                     .gesture(
@@ -718,7 +733,7 @@ final class CanvasScroll {
                     let typing = model.fieldEditing || NSApp.keyWindow?.firstResponder is NSText
                     let modal = NSApp.keyWindow?.sheetParent != nil || NSApp.modalWindow != nil
                     let bareSpace = code == 49 && mods.intersection([.command, .control, .option]).isEmpty
-                    if bareSpace && model.app.view == .edit && !typing && !modal && !model.cropPanelFocused {
+                    if bareSpace && model.app.view == .edit && !typing && !modal && !model.toolPanelFocused {
                         self.spaceCode = code
                         model.spaceHeld = true
                         return true
@@ -1417,7 +1432,7 @@ struct PanelControlRow: View {
         case .splitTone(let controls): SplitToneRow(model: model, control: control, controls: controls, tokens: tokens)
         case .wbPicker: WbPickerRow(model: model, control: control, tokens: tokens)
         case .curve: CurveRow(model: model, control: control, tokens: tokens)
-        // Auto is in the section's header, Rotate and Crop in the crop tool (`SectionView.isHiddenInPanel`).
+        // Auto is in the section's header, Rotate and Crop in the crop tool, Retouch in its own (`SectionView.isHiddenInPanel`).
         case .auto, .rotate, .crop, .retouch: EmptyView()
         }
     }
@@ -1636,7 +1651,7 @@ struct SectionView: View {
     /// section's header.
     static func isHiddenInPanel(_ control: PanelControl) -> Bool {
         switch control.kind {
-        case .rotate, .crop, .auto: true
+        case .rotate, .crop, .auto, .retouch: true
         default: control.id == "geometry.straighten"
         }
     }
