@@ -119,7 +119,7 @@ public enum PanelKey: Equatable, Sendable {
         case "Enter" where bare: self = .enter
         case "Escape" where bare: self = .leave
         case "Backspace" where bare, "0" where bare: self = .reset
-        case "1" where bare, "2" where bare, "3" where bare: self = .tab(Int(press.key)! - 1)
+        case "1" where bare, "2" where bare, "3" where bare, "4" where bare: self = .tab(Int(press.key)! - 1)
         default: return nil
         }
     }

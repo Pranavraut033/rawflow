@@ -31,6 +31,7 @@ struct PanelTabBar: View {
         case .look: "Look presets and strength"
         case .fineTune: "Fine-tune adjustments and curve"
         case .details: "File and camera details"
+        case .history: "Every step of this photo's edit; click one to go back to it"
         }
     }
 }

@@ -86,12 +86,14 @@ public enum PanelTab: String, CaseIterable, Sendable {
     case look
     case fineTune
     case details
+    case history
 
     public var title: String {
         switch self {
         case .look: "Look"
         case .fineTune: "Fine-tune"
         case .details: "Details"
+        case .history: "History"
         }
     }
 }

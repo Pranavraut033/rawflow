@@ -16,11 +16,11 @@ func panel_keys_as_the_table_says() throws {
         ("Shift+ArrowLeft", .step(-10)), ("Shift+ArrowRight", .step(10)), ("Cmd+ArrowLeft", .step(-0.1)),
         ("Cmd+ArrowRight", .step(0.1)), ("Alt+ArrowUp", .section(-1)), ("Alt+ArrowDown", .section(1)),
         ("Enter", .enter), ("Backspace", .reset), ("0", .reset), ("Escape", .leave), ("Tab", .region(backward: false)),
-        ("Shift+Tab", .region(backward: true)), ("1", .tab(0)), ("3", .tab(2)),
+        ("Shift+Tab", .region(backward: true)), ("1", .tab(0)), ("3", .tab(2)), ("4", .tab(3)),
     ]
     for (name, means) in table { #expect(key(name) == means, "\(name)") }
     // Menu keys, and combinations the table does not have, stay with whoever owns them.
-    for name in ["Cmd+Z", "Cmd+0", "4", "Alt+ArrowLeft", "Cmd+ArrowUp", "Shift+Cmd+ArrowLeft", "Shift+Enter", "Z"] {
+    for name in ["Cmd+Z", "Cmd+0", "5", "Alt+ArrowLeft", "Cmd+ArrowUp", "Shift+Cmd+ArrowLeft", "Shift+Enter", "Z"] {
         #expect(key(name) == nil, "\(name)")
     }
 }
@@ -160,7 +160,9 @@ func panel_stops_follow_what_the_panel_shows() throws {
     let hsl = try #require(colour.firstIndex(of: "basic.hsl"))
     #expect(colour[hsl + 1] == "basic.hsl.red.h")
     #expect(!colour.contains("basic.hsl.red.s"))
-    #expect(model.panelStops.last == PanelStops(id: "history", controls: []))
+    // History is its own tab: its steps are the only stops there.
+    model.panelTab = .history
+    #expect(model.panelStops == [PanelStops(id: "history", controls: [])])
     // Before its description and facts are read, Details has only the stars and the flag to stand on.
     model.panelTab = .details
     #expect(model.panelStops == [PanelStops(id: DetailsPanel.description, controls: ["rating", "flag"])])

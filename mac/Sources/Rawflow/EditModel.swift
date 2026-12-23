@@ -375,6 +375,7 @@ final class EditModel {
         guard let panel, !controlsOff else { return [] }
         switch panelTab {
         case .details: return []
+        case .history: return [PanelStops(id: "history", controls: history.map { String($0.entry.seq) })]
         case .look:
             let off = DocPath.get(doc, "preset") == nil
             return [PanelStops(id: "look", controls: off ? [] : [panel.strength.id])]
@@ -390,8 +391,7 @@ final class EditModel {
         }
         let suggested = suggestedControls
         if !suggested.isEmpty { all.insert(PanelStops(id: "suggested", controls: suggested.flatMap(stops)), at: 0) }
-        let steps = openSections.contains("history") ? history.map { String($0.entry.seq) } : []
-        return all + [PanelStops(id: "history", controls: steps)]
+        return all
     }
 
     /// The Details rows; reading and copying work also while the controls are off.

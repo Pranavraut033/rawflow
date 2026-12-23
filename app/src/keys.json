@@ -466,9 +466,10 @@
    "keys": [
     "1",
     "2",
-    "3"
+    "3",
+    "4"
    ],
-   "label": "Panel: Look, Fine-tune or Details",
+   "label": "Panel: Look, Fine-tune, Details or History",
    "menu": "Edit",
    "accelerator": false
   },

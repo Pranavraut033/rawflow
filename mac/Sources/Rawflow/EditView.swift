@@ -1027,9 +1027,10 @@ struct PanelView: View {
                 StateCard(
                     tokens: tokens, icon: "photo", title: "No photo open",
                     message: model.panelTab == .details
-                        ? "Choose a photo to see its details." : "Choose a photo to adjust it.")
+                        ? "Choose a photo to see its details."
+                        : model.panelTab == .history ? "Choose a photo to see its steps." : "Choose a photo to adjust it.")
             } else {
-                if model.panelTab != .details {
+                if model.panelTab == .look || model.panelTab == .fineTune {
                     if model.current != nil { CloseUpsFold(model: model, tokens: tokens) }
                     PhotoNotesFold(model: model, tokens: tokens)
                 }
@@ -1037,6 +1038,7 @@ struct PanelView: View {
                 case .look: LookPanel(model: model, tokens: tokens)
                 case .fineTune: fineTune
                 case .details: DetailsPanel(model: model, tokens: tokens)
+                case .history: HistoryList(model: model, tokens: tokens).disabled(model.controlsOff)
                 }
             }
         }
@@ -1100,7 +1102,7 @@ struct PanelView: View {
         .padding(.vertical, Scale.Space.s)
     }
 
-    // MARK: Fine-tune tab: the info lines, histogram, the sections, history
+    // MARK: Fine-tune tab: the info lines, histogram, the sections
 
     private var fineTune: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -1121,7 +1123,6 @@ struct PanelView: View {
                 // `PanelControlRow` and `SliderRow` refuse the keys.
                 .allowsHitTesting(!model.opening)
                 .disabled(model.controlsOff)
-            HistoryList(model: model, tokens: tokens)
         }
         .padding(.vertical, Scale.Space.s)
         .motion(model.panelNotice == nil ? .exit : .standard, value: model.panelNotice)
@@ -1237,7 +1238,7 @@ private struct PresetInfo: View {
     }
 }
 
-/// The history, newest first as the core lists it, folded closed at first (Tauri `History.tsx`).
+/// The History tab: every step of the open photo's edit, newest first as the core lists it. A click goes back to one.
 struct HistoryList: View {
     @Bindable var model: EditModel
     let tokens: Tokens
@@ -1245,16 +1246,13 @@ struct HistoryList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Disclosure(title: "History", open: model.open("history"), tokens: tokens).panelStop(nil)
-            if model.openSections.contains("history") {
-                rows
-                    .loading(model.opening && model.history.isEmpty, label: "Reading the history…") {
-                        SkeletonRow(tokens: tokens)
-                    }
-                    .transition(policy.fade)
-            }
+            PanelSubheader(title: "Steps, newest first", tokens: tokens)
+            rows
+                .loading(model.opening && model.history.isEmpty, label: "Reading the history…") {
+                    SkeletonRow(tokens: tokens)
+                }
         }
-        .panelFold(tokens)
+        .padding(PanelView.rowPadding)
         .environment(\.panelSection, "history")
     }
 
@@ -1266,7 +1264,9 @@ struct HistoryList: View {
                     Button("Try again") { Task { await model.rereadPhoto() } }.kitButton(.link, tokens)
                 }
             } else if model.history.isEmpty {
-                Text("No edits yet").foregroundStyle(tokens(.muted)).frame(minHeight: UIPolicy.minimumTarget)
+                Text("No edits yet. Each change you make is listed here, and a click goes back to it.")
+                    .foregroundStyle(tokens(.muted)).fixedSize(horizontal: false, vertical: true)
+                    .frame(minHeight: UIPolicy.minimumTarget)
             }
             ForEach(model.history, id: \.entry.seq) { row in
                 Button {
