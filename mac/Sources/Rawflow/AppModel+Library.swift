@@ -504,7 +504,14 @@ extension AppModel {
                         ? "Cancelled. No photo was changed."
                         : "\(lead) \(Self.photos(r.changed.count + r.unchanged.count))."
                             + (r.skipped.isEmpty ? "" : " \(r.skipped.count) skipped")
-                    show(BatchNote(text: text, report: r, kind: r.cancelled ? .info : r.skipped.isEmpty ? .success : .warning))
+                    let note = BatchNote(text: text, report: r, kind: r.cancelled ? .info : r.skipped.isEmpty ? .success : .warning)
+                    show(note)
+                    // In Edit a batch with nothing skipped is said as a toast like every other result, with its Undo;
+                    // `BatchLine` keeps only what needs "Show details".
+                    if inEdit, r.skipped.isEmpty {
+                        let undo = r.changed.isEmpty ? nil : KitAction("Undo") { self.undoBatch(inEdit: true) }
+                        say(note.kind, text, action: undo)
+                    }
                 default:
                     show(nil)
                 }
@@ -523,6 +530,7 @@ extension AppModel {
             do {
                 _ = try await client.libraryUndoBatch(UndoBatchReq(done: report.changed))
                 show(BatchNote(text: "Undone.", report: nil, kind: .success, undone: true))
+                if inEdit { say(.success, "Undone.") }
             } catch {
                 show(note)  // Undo is there again
                 self.report(error)

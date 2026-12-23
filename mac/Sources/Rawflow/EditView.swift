@@ -1770,11 +1770,14 @@ struct BatchLine: View {
     var body: some View {
         let running = app.jobs.values.sorted { $0.job < $1.job }.first { label($0) != nil }
         VStack(spacing: 0) {
-            if running != nil || app.editBatch != nil {
+            // A finished batch with nothing skipped is a toast (`runBatch`); the line stays for one that is running,
+            // failed, or has skipped photos to show.
+            let note = app.editBatch.flatMap { $0.report.map { !$0.skipped.isEmpty } ?? ($0.kind == .error) ? $0 : nil }
+            if running != nil || note != nil {
                 Group {
                     if let running, let text = label(running) {
                         JobChip(label: text, progress: running, tokens: tokens) { app.cancel(running.job) }
-                    } else if let note = app.editBatch {
+                    } else if let note {
                         HStack(spacing: Scale.Space.s) {
                             NoticeLine(kind(note), note.text, tokens)
                             if let r = note.report, !r.skipped.isEmpty {
