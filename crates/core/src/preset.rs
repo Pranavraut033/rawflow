@@ -828,7 +828,9 @@ pub fn validate(p: &Preset) -> Result<(), PresetError> {
         }
         edit::validate_preset_ops(std::slice::from_ref(op)).map_err(|e| match e {
             // An excluded op is named by its position; an excluded field by its path inside it.
-            EditError::DocInvalid { path, why } if path == "geometry" || path == "optics" => {
+            EditError::DocInvalid { path, why }
+                if matches!(path.as_str(), "geometry" | "optics" | "retouch") =>
+            {
                 invalid(&at, &why)
             }
             e => from_edit_err(e, &at),

@@ -65,6 +65,7 @@ private func kindName(_ k: ControlKind) -> String {
     case .rotate: "rotate"
     case .wbPicker: "wb_picker"
     case .auto: "auto"
+    case .retouch: "retouch"
     }
 }
 
@@ -76,7 +77,10 @@ private let checks: [String: @Sendable (Data, String) throws -> Void] = [
         let controls = panel.sections.flatMap(\.controls) + [panel.strength]
         #expect(
             Set(controls.map { kindName($0.kind) })
-                == ["slider", "switch", "choice", "curve", "hsl", "split_tone", "crop", "rotate", "wb_picker", "auto"])
+                == [
+                    "slider", "switch", "choice", "curve", "hsl", "split_tone", "crop", "rotate", "wb_picker", "auto",
+                    "retouch",
+                ])
         for control in controls {
             switch control.kind {
             case .slider(let d, let hi, let lo, let step):
@@ -107,7 +111,7 @@ private let checks: [String: @Sendable (Data, String) throws -> Void] = [
         let doc = try roundTrip(EditDoc.self, data, name)
         let held = try #require(StateDoc.current(doc).doc)
         #expect(canonical(held) == canonical(try JSONDecoder().decode(JSON.self, from: data)))
-        #expect(doc.ops?.count == 6)
+        #expect(doc.ops?.count == 7)
     },
     "history.json": { data, name in
         let entries = try roundTrip([HistoryEntry].self, data, name)

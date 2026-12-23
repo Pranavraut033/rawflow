@@ -8,7 +8,7 @@ mod common;
 
 use rawflow_core::edit::{
     self, AutoWb, Basic, Curve, Detail, EditDoc, EditError, Effects, Geometry, Grain, Group, Hsl,
-    HslAdj, Normalize, Nr, Op, Optics, Sharpen, SplitTone, WbPreset,
+    HslAdj, Normalize, Nr, Op, Optics, Retouch, Sharpen, SplitTone, Spot, SpotKind, WbPreset,
 };
 use rawflow_core::library::{
     BatchItem, BatchReport, HistoryEntry, ItemKey, Library, Origin, Progress, StateDoc,
@@ -256,11 +256,22 @@ fn full(k: u32) -> EditDoc {
                 vertical: None,
                 horizontal: None,
             }),
+            Op::Retouch(Retouch {
+                spots: vec![Spot {
+                    kind: SpotKind::RedEye,
+                    x: 0.2 * f,
+                    y: 0.3,
+                    r: 0.01 * f,
+                    feather: 0.5,
+                    sx: None,
+                    sy: None,
+                }],
+            }),
         ],
     }
 }
 
-const ALL: [Group; 9] = [
+const ALL: [Group; 10] = [
     Group::Preset,
     Group::Light,
     Group::Wb,
@@ -270,6 +281,7 @@ const ALL: [Group; 9] = [
     Group::Geometry,
     Group::Optics,
     Group::Normalize,
+    Group::Retouch,
 ];
 
 /// The values of the fields of group `g`, from the S05 §3.2 table written out again here
@@ -322,6 +334,7 @@ fn view(doc: &EditDoc, g: Group) -> Value {
         Group::Geometry => op("geometry"),
         Group::Optics => op("optics"),
         Group::Normalize => pick(&norm, &["exposure_target_ev", "subject_lift"]),
+        Group::Retouch => op("retouch"),
     }
 }
 
@@ -345,6 +358,7 @@ fn kinds(doc: &EditDoc) -> Vec<&'static str> {
             Op::Effects(_) => "effects",
             Op::Optics(_) => "optics",
             Op::Geometry(_) => "geometry",
+            Op::Retouch(_) => "retouch",
         })
         .collect()
 }
@@ -514,7 +528,12 @@ fn s05_a13_first_paste_takes_the_default_groups() {
     for g in Group::PASTE_DEFAULT {
         assert_eq!(view(&out, g), view(&a, g), "{g:?}");
     }
-    for g in [Group::Geometry, Group::Optics, Group::Normalize] {
+    for g in [
+        Group::Geometry,
+        Group::Optics,
+        Group::Normalize,
+        Group::Retouch,
+    ] {
         assert_eq!(view(&out, g), view(&b, g), "{g:?}");
     }
     let (n, bn) = (out.normalize.unwrap(), b.normalize.unwrap());

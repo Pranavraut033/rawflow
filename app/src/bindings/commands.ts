@@ -109,6 +109,12 @@ import type { Query } from "./Query";
 import type { ReasonPartsReq } from "./ReasonPartsReq";
 import type { ResetGroupReq } from "./ResetGroupReq";
 import type { RestoreReq } from "./RestoreReq";
+import type { RetouchMarks } from "./RetouchMarks";
+import type { RetouchMarksReq } from "./RetouchMarksReq";
+import type { RetouchPoint } from "./RetouchPoint";
+import type { RetouchPointReq } from "./RetouchPointReq";
+import type { RetouchSource } from "./RetouchSource";
+import type { RetouchSourceReq } from "./RetouchSourceReq";
 import type { RotateReq } from "./RotateReq";
 import type { ScanReq } from "./ScanReq";
 import type { SessionId } from "./SessionId";
@@ -426,14 +432,39 @@ export function previewCropFrame(req: PreviewHistogramReq): Promise<CropFrame> {
   return invoke<CropFrame>("preview_crop_frame", { req });
 }
 
+/** `preview_retouch_point` (quick) */
+export function previewRetouchPoint(req: RetouchPointReq): Promise<RetouchPoint> {
+  return invoke<RetouchPoint>("preview_retouch_point", { req });
+}
+
+/** `preview_retouch_source` (quick) */
+export function previewRetouchSource(req: RetouchSourceReq): Promise<RetouchSource> {
+  return invoke<RetouchSource>("preview_retouch_source", { req });
+}
+
+/** `preview_retouch_marks` (quick) */
+export function previewRetouchMarks(req: RetouchMarksReq): Promise<RetouchMarks> {
+  return invoke<RetouchMarks>("preview_retouch_marks", { req });
+}
+
 /** `preview_faces` (quick) */
 export function previewFaces(req: PreviewHistogramReq): Promise<Array<[number, number, number, number]>> {
   return invoke<Array<[number, number, number, number]>>("preview_faces", { req });
 }
 
 /** `preview_focus_map` (quick) */
-export function previewFocusMap(req: PreviewHistogramReq): Promise<{ cols: number, rows: number, scores: Array<number>, }> {
-  return invoke<{ cols: number, rows: number, scores: Array<number>, }>("preview_focus_map", { req });
+export function previewFocusMap(req: PreviewHistogramReq): Promise<{ cols: number, rows: number, scores: Array<number>, 
+/**
+ * Tiles scoring at or above this are the photo's in-focus ones: 85 % of its 95th-percentile tile, never
+ * under [`FOCUS_FLOOR`], so a soft photo marks nothing and a sharp one marks its sharpest parts.
+ */
+sharp: number, }> {
+  return invoke<{ cols: number, rows: number, scores: Array<number>, 
+/**
+ * Tiles scoring at or above this are the photo's in-focus ones: 85 % of its 95th-percentile tile, never
+ * under [`FOCUS_FLOOR`], so a soft photo marks nothing and a sharp one marks its sharpest parts.
+ */
+sharp: number, }>("preview_focus_map", { req });
 }
 
 /** `auto_reason_parts` (quick) */
@@ -756,8 +787,16 @@ export interface Commands {
   previewExplainPair(req: PreviewExplainPairReq): Promise<ArrayBuffer>;
   previewPickWhite(req: PickWhiteReq): Promise<[number, number]>;
   previewCropFrame(req: PreviewHistogramReq): Promise<CropFrame>;
+  previewRetouchPoint(req: RetouchPointReq): Promise<RetouchPoint>;
+  previewRetouchSource(req: RetouchSourceReq): Promise<RetouchSource>;
+  previewRetouchMarks(req: RetouchMarksReq): Promise<RetouchMarks>;
   previewFaces(req: PreviewHistogramReq): Promise<Array<[number, number, number, number]>>;
-  previewFocusMap(req: PreviewHistogramReq): Promise<{ cols: number, rows: number, scores: Array<number>, }>;
+  previewFocusMap(req: PreviewHistogramReq): Promise<{ cols: number, rows: number, scores: Array<number>, 
+/**
+ * Tiles scoring at or above this are the photo's in-focus ones: 85 % of its 95th-percentile tile, never
+ * under [`FOCUS_FLOOR`], so a soft photo marks nothing and a sharp one marks its sharpest parts.
+ */
+sharp: number, }>;
   autoReasonParts(req: ReasonPartsReq): Promise<Array<[string, Array<string>]>>;
   presetList(): Promise<Array<PresetEntry>>;
   presetShelfQuery(req: ShelfQueryReq): Promise<PresetShelves>;
@@ -875,6 +914,9 @@ export const commands: Commands = {
   previewExplainPair,
   previewPickWhite,
   previewCropFrame,
+  previewRetouchPoint,
+  previewRetouchSource,
+  previewRetouchMarks,
   previewFaces,
   previewFocusMap,
   autoReasonParts,

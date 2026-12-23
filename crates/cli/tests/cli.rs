@@ -1256,3 +1256,81 @@ fn s13_trips_commands_print_the_core_results() {
     assert!(!root.join("B").exists() && root.join("Lisbon/DSC00002.ARW").exists());
     e.fails(&["trips", "merge", "B", "Lisbon"], "E_TRIP_UNKNOWN");
 }
+
+#[test]
+fn s01_a40_edit_retouch_wrappers() {
+    let e = Env::new("retouch");
+    e.shoot(1, None);
+    let h = e.hash("s/DSC00001");
+    let retouch = |args: &[&str]| -> Vec<String> {
+        ["edit", "retouch", &h]
+            .iter()
+            .chain(args)
+            .map(|a| a.to_string())
+            .collect()
+    };
+    let ok = |args: &[&str]| {
+        let v = retouch(args);
+        e.ok(&v.iter().map(String::as_str).collect::<Vec<_>>())
+    };
+    let heal = [
+        "add", "--kind", "heal", "--x", "0.4", "--y", "0.3", "--r", "0.01", "--sx", "0.5", "--sy",
+        "0.3",
+    ];
+    let v = ok(&heal);
+    assert_eq!(v["command"], json!("edit retouch"));
+    assert_eq!(v["changed"], json!(true));
+    let eye = [
+        "add", "--kind", "red-eye", "--x", "0.6", "--y", "0.3", "--r", "0.02",
+    ];
+    ok(&eye);
+    let v = ok(&["list"]);
+    assert_eq!(
+        v["spots"],
+        json!([
+            { "kind": "heal", "x": 0.4, "y": 0.3, "r": 0.01, "feather": 0.5, "sx": 0.5, "sy": 0.3 },
+            { "kind": "red_eye", "x": 0.6, "y": 0.3, "r": 0.02, "feather": 0.5 },
+        ])
+    );
+    let StateDoc::Current(doc) = e.lib().state(&h).unwrap().document else {
+        panic!("not a current document");
+    };
+    assert_eq!(serde_json::to_value(doc.spots()).unwrap(), v["spots"]);
+    e.fails(&["edit", "retouch", &h, "remove", "2"], "E_ARG");
+    let bad = e.fails(
+        &[
+            "edit", "retouch", &h, "add", "--kind", "red-eye", "--x", "2", "--y", "0", "--r", "0.1",
+        ],
+        "E_DOC_INVALID",
+    );
+    assert_eq!(bad["detail"]["path"], json!("retouch.spots[2].x"));
+    assert_eq!(ok(&["remove", "0"])["spots"][0]["kind"], json!("red_eye"));
+    assert_eq!(ok(&["clear"])["spots"], json!([]));
+    assert_eq!(ok(&["clear"])["changed"], json!(false));
+
+    // A heal without a source reads the photo (a PNG in an added folder) and picks one.
+    let dir = e.root.join("pngs");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("grey.png");
+    image::RgbImage::from_pixel(120, 80, image::Rgb([120, 120, 120]))
+        .save(&file)
+        .unwrap();
+    let folder = e.ok(&["library", "add", dir.to_str().unwrap()])["folder"].to_string();
+    e.ok(&["library", "scan", &folder]);
+    e.ok(&["library", "hash"]);
+    let photo = e.hash(file.to_str().unwrap());
+    let pick = |x| {
+        [
+            "edit", "retouch", &photo, "add", "--kind", "heal", "--x", x, "--y", "0.5", "--r",
+            "0.05",
+        ]
+    };
+    let v = e.ok(&pick("0.5"));
+    let s = &v["spots"][0];
+    assert!(s["sx"].is_f64() && s["sy"].is_f64(), "{v}");
+    // The error names the new spot, not the one already there; without the file it has a code.
+    let bad = e.fails(&pick("2"), "E_DOC_INVALID");
+    assert_eq!(bad["detail"]["path"], json!("retouch.spots[1].x"));
+    std::fs::remove_file(&file).unwrap();
+    e.fails(&pick("0.6"), "E_FILE_UNREADABLE");
+}

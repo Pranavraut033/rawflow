@@ -75,3 +75,23 @@ Done means: page served locally, checked at desktop and 375 px, wipe works by po
 - App screenshots: needs approval of Rawflow app access; scratch library with 18 landscape frames is ready in the session scratchpad.
 - Waitlist destination, double opt-in, collection note, privacy notice and imprint (legal-pages-de, gdpr-audit) — not run.
 - Public address for canonical, og:url, og:image. README preset count (58 vs 72).
+
+## 2026-12-23 — Retouch tool: spot heal and red-eye (Mac app)
+
+Goal: build the retouch tool from the approved wireframe: a new `retouch` edit op (list of click-placed spots), heal and
+red-eye pixels in the core, CLI + API + generated types, and the Mac rail tool with panel and canvas marks.
+Done means: core op validated and rendered in preview and export alike, targeted core tests pass, fmt + both clippy runs +
+schema test + swift build/test pass, app rebundled, each cluster committed (never pushed). The owner judges the look.
+
+- Lift the v2 healing ban for retouch spots only; `mask` stays invalid, presets still reject retouch — owner approved the wireframe ("looks good") after I recommended this (reversible: yes)
+- Commit each gated cluster without asking, never push — owner's standing rule in memory overrides autopilot's no-commit default (reversible: yes)
+- Subagents on Sonnet/Opus only — owner's rule (reversible: yes)
+- Own small relaxation solve for the heal blend, not a port of darktable heal.c — fewer notices, ~40 lines (reversible: yes)
+- Op is named `retouch` (`{"retouch":{"spots":[...]}}`), one op holding a capped spot list; `heal`/`mask` stay unknown so their rejection tests are untouched — narrowest spec change (reversible: no, once documents carry it)
+- Spots are fractions of the decoded frame (sensor orientation, before lens and geometry); radius is a fraction of decoded width — survives crop/rotate/lens changes (reversible: no)
+- Core maps clicks (output→decoded via `Mapper::map`, lens included) and marks (decoded→output, new radial lens inverse); Swift only draws — core owns logic (reversible: yes)
+- Preview patches a full-resolution copy cached on `Decoded`, keyed by a spot-list hash; export patches in `stages()` after the auto measurements — preview and export see the same pixels (reversible: yes)
+- Heal source is picked by the core at click time and stored in the spot; the owner can drag it — as in the wireframe (reversible: yes)
+- New paste group `retouch`, off by default; presets reject the op; "before" drops it — wireframe choice 3 (reversible: yes)
+- Retouch works when zoomed in, not only at Fit — dust and blemishes need zoom (reversible: yes)
+- Red-eye ships: US7155058B2 is shown as "Expired - Lifetime, expires 2024-08-25" on Google Patents (its own page says that status is an assumption, not a legal conclusion; claim 1 not read) and our method is a plain colour-ratio desaturation with no detection — low risk for own use (reversible: yes)

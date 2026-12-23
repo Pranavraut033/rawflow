@@ -18,6 +18,7 @@ const ALL: Array<[Group, string]> = [
   ["geometry", "Geometry"],
   ["optics", "Optics"],
   ["normalize", "Auto normalisation"],
+  ["retouch", "Retouch spots"],
 ];
 
 export function PastePicker({

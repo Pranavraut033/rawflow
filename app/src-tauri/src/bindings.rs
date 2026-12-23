@@ -17,7 +17,10 @@ use rawflow_core::migrate::MigrationReport;
 use rawflow_core::notes::{Note, Severity};
 use rawflow_core::preset::InstallOutcome;
 use rawflow_core::presets::{PresetEntry, PresetShelves};
-use rawflow_core::preview::{Backend, CropFrame, Histogram, SessionId};
+use rawflow_core::preview::{
+    Backend, CropFrame, Histogram, RetouchMark, RetouchMarks, RetouchPoint, RetouchSource,
+    SessionId,
+};
 use rawflow_core::share::Credit;
 use rawflow_core::trips::{
     MergePlan, MergeReport, PlannedTrip, Problem, RowTag, Trip, TripPlan, TripRow, TripSel,
@@ -100,6 +103,9 @@ fn export_types(dir: &Path) -> Result<(), String> {
     export::<OriginLabelReq>(dir)?;
     export::<PreviewExplainReq>(dir)?;
     export::<PickWhiteReq>(dir)?;
+    export::<RetouchPointReq>(dir)?;
+    export::<RetouchSourceReq>(dir)?;
+    export::<RetouchMarksReq>(dir)?;
     export::<ReasonPartsReq>(dir)?;
     export::<SettingsSetReq>(dir)?;
     export::<LocalGetReq>(dir)?;
@@ -166,6 +172,10 @@ fn export_types(dir: &Path) -> Result<(), String> {
     export::<CropSwap>(dir)?;
     export::<CropRatio>(dir)?;
     export::<CropFrame>(dir)?;
+    export::<RetouchPoint>(dir)?;
+    export::<RetouchSource>(dir)?;
+    export::<RetouchMarks>(dir)?;
+    export::<RetouchMark>(dir)?;
     export::<CurveReq>(dir)?;
     export::<CropHandle>(dir)?;
     export::<CurveChannel>(dir)?;

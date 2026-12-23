@@ -45,7 +45,7 @@ user go in, and v1 "never" rules give way):
 |---|---|
 | §2a "Not a gallery… never a browsing UI" | v2 has a Library view (folders, filmstrip, grid, ratings, filters). Still out: albums-as-social, sharing feeds, face search, timelines. |
 | §2a feature test "only if it shortens card → done" | Replaced by: useful to a beginner-to-intermediate editor, and inside the tiers of §3.1. |
-| §4 "advanced mode (curves…) out of scope" | Tone curve is must-have. Masks, healing and brush stay later, but the edit model reserves them. |
+| §4 "advanced mode (curves…) out of scope" | Tone curve is must-have. Spot heal and red-eye are in v2 (owner, 2026-12-23). Masks and brush stay later. |
 | §4 "GPU acceleration out" | **GPU preview** (`wgpu`; Metal on macOS). The CPU pipeline stays the reference for export, CLI, goldens and CI (§3.6). (Owner, 2026-12-07.) |
 | §3 "one-way backup" | Two-way sync (§3.4). One-way backup stays as a mode. |
 | §3 "Working copy" in a purgeable cache, one SQLite index per shoot | v2 edits photos **in place** in folders the user opens (referenced, never moved or copied by the editor) and keeps **one library database** in app data; v1 per-shoot indexes are migrated. Importing from a card copies to a folder the user chooses, not to a purgeable cache. (Owner, 2026-12-07.) |
@@ -56,7 +56,7 @@ user go in, and v1 "never" rules give way):
 
 **Non-goals for v2:** mobile; Windows and Linux builds (keep the code portable, do not ship; the
 Tauri app is kept buildable and its tests pass, but it is not shipped, owner 2026-12-12);
-hosted community gallery (placeholder only); masks, brush, healing, AI masks, AI denoise; HEIC;
+hosted community gallery (placeholder only); masks, brush, AI masks, AI denoise; HEIC;
 display colour management beyond sRGB; plugins or scripting; tethering, HDR, panorama, stacking;
 video.
 
@@ -75,7 +75,7 @@ allows, in this order. L = later; the design must not block it.**
 | Detail | **sharpening, noise reduction** (luma, colour), clarity (have) | texture, dehaze | AI denoise |
 | Effects | vignette, grain, fade, LUT (have) | glow | borders |
 | Optics | Sony distortion (have) | Lensfun profiles | defringe |
-| Retouch / local | — | — | spot heal, gradients, brush, AI masks |
+| Retouch / local | **spot heal, red-eye** (owner, 2026-12-23) | — | gradients, brush, AI masks |
 | Viewing | zoom/pan/1:1, before/after (hold + split), **histogram, clipping warnings**, EXIF panel | — | soft proof |
 | Editing workflow | **undo/redo + history**, reset per slider/all, **copy/paste edits with a picker**, apply to selected | named snapshots, match exposure/WB to a reference, match look | — |
 | Library | open folder, filmstrip, grid, ratings 0–5, pick/reject, sort, filter, **JPEG/PNG/TIFF input** | colour labels | HEIC |
@@ -136,9 +136,9 @@ Today: `EditDoc { v, strength, normalize, ops: [Basic | Geometry] }`, `deny_unkn
 (`crates/core/src/look.rs`). v2 keeps the shape and extends it. Rules to be fixed in spec sheet S01:
 
 1. **One versioned document per photo**, keyed by the original's BLAKE3 hash, never by path.
-2. **Ops are typed and independent** (`basic`, `curve`, `detail`, `geometry`, `optics`, `effects`;
+2. **Ops are typed and independent** (`basic`, `curve`, `detail`, `geometry`, `optics`, `effects`, `retouch`;
    reserved names for `heal`, `mask`). Pipeline order is fixed by the core, not by list order,
-   except for ops that are order-dependent by nature (future local ops).
+   except inside `retouch`, whose spots apply in list order (and future local ops).
 3. **Version rule:** a document carries the schema version it needs. The app reads every older
    version (migration + fixture test per version). A newer document than the app understands is
    shown read-only with "update rawflow", never silently truncated. Same rule for presets and

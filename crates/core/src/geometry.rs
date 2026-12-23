@@ -347,7 +347,7 @@ impl Plan {
         (x, y)
     }
 
-    /// Forward inverse of `unlensed`: decoded-buffer position `(x, y)` (after lens) → stage-5 output position.
+    /// Forward inverse of `unlensed`: position `(x, y)` on the lens-corrected picture → stage-5 output position.
     fn forward(&self, x: f32, y: f32) -> (f32, f32) {
         let (mut x, mut y) = turn_pos(self.turn_o, x, y, (self.full.0 as f32, self.full.1 as f32));
         (x, y) = turn_pos(
@@ -434,9 +434,19 @@ impl<'a> Mapper<'a> {
         self.plan.source(x, y, self.lens.as_ref())
     }
 
-    /// Forward inverse of the unlensed geometry chain: source position `(x, y)` in the decoded buffer
-    /// → pixel position in the stage-5 output.
+    /// The geometry chain alone, forward: position `(x, y)` on the lens-corrected picture (the decoded buffer's size
+    /// and orientation) → pixel position in the stage-5 output. For a decoded position use `unmap`.
     pub fn map_forward(&self, x: f32, y: f32) -> (f32, f32) {
+        self.plan.forward(x, y)
+    }
+
+    /// The inverse of `map`, lens included: position in the decoded buffer → pixel position in the stage-5 output
+    /// (outside it when the crop cuts it off; NaN past the horizon of a strong perspective).
+    pub fn unmap(&self, x: f32, y: f32) -> (f32, f32) {
+        let (x, y) = match self.lens.as_ref() {
+            Some(l) => l.unmap(x, y),
+            None => (x, y),
+        };
         self.plan.forward(x, y)
     }
 
@@ -634,4 +644,53 @@ pub fn resize(f: Frame32, max: u32) -> Frame32 {
             }
         });
     Frame32 { px, w: nw, h: nh }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+mod tests {
+    use super::*;
+
+    /// Output → decoded → output, lens included, comes back within half a pixel.
+    #[test]
+    fn retouch_unmap_round_trips_through_lens_and_geometry() {
+        let full = (6000, 4000);
+        let barrel = [1.0, 0.99, 0.965, 0.93, 0.9];
+        let pincushion = [1.0, 1.01, 1.03, 1.06];
+        let turned = Geometry {
+            rotate: 90,
+            straighten: 7.5,
+            flip_h: true,
+            crop: [0.1, 0.2, 0.6, 0.5],
+            vertical: 20.0,
+            ..Default::default()
+        };
+        let uncropped = Geometry {
+            uncropped: true,
+            ..turned
+        };
+        for g in [Geometry::default(), turned, uncropped] {
+            for knots in [None, Some(&barrel[..]), Some(&pincushion[..])] {
+                for orientation in [1, 6] {
+                    let m = Mapper::new(&g, orientation, knots, full);
+                    let (ow, oh) = output_size(&g, orientation, full);
+                    for i in 0..=8 {
+                        for j in 0..=8 {
+                            let (x, y) = (
+                                i as f32 / 8.0 * (ow - 1) as f32,
+                                j as f32 / 8.0 * (oh - 1) as f32,
+                            );
+                            let ((sx, sy), inside) = m.map_inside(x, y);
+                            if !inside {
+                                continue;
+                            }
+                            let (bx, by) = m.unmap(sx, sy);
+                            let off = (bx - x).hypot(by - y);
+                            assert!(off < 0.5, "{g:?} {orientation}: {x},{y} off by {off}");
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

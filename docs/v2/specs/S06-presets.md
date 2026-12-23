@@ -18,7 +18,7 @@ safe to open (data, never code), must show who made it before anything is instal
    code). No string in a preset may hold a control character (U+0000–U+001F, U+007F) or a bidirectional override or isolate
    (U+202A–U+202E, U+2066–U+2069); string lengths are in §3.1 and §3.3. (`S06-A1`, `S06-A2`, `S06-A66`, `S06-A76`)
 2. **The look is a partial S01 document.** `look.ops` holds only `basic`, `curve`, `detail`, `effects`, with S01 §3.2's field
-   tables and S01 §2.8's exclusions: no `geometry`, `optics`, `heal`, `mask`, `basic.wb_preset`, `basic.wb_pick`, document
+   tables and S01 §2.8's exclusions: no `geometry`, `optics`, `retouch`, `heal`, `mask`, `basic.wb_preset`, `basic.wb_pick`, document
    `strength` or `normalize.subject_lift`. At most one op of each kind. (`S06-A3`, `S06-A4`)
 3. **Version rule** is S01 §2.7 applied to `schema`: 1 → read by migration (§3.2); 2 → parse; above 2 → `E_PRESET_NEWER`, never
    partly read; absent or anything else → `E_PRESET_INVALID` (path `schema`). (`S06-A5`–`S06-A7`)
@@ -234,7 +234,7 @@ Every error leaves nothing installed and nothing changed (no file half written, 
 |---|---|
 | S06-A1 | A schema-2 preset with `id` of 64 bytes, `name` of 60 characters, `description` of 280, 8 tags of 24 characters and 8 `derived_from` entries parses; each of those one over its limit gives `E_PRESET_INVALID` naming `id`, `name`, `description`, `tags`, `tags[0]`, `attribution.derived_from`. |
 | S06-A2 | Each gives `E_PRESET_INVALID`: `normalize.exposure_target_ev` 2.5; `lut.strength` 1.6; `normalize.auto_wb` `"max"`; `category` `"films"`; `lut.input_space` `"linear"`; `version` `"1.0"`; `name` holding U+0007; unknown top-level field `"extra":1`; `id` `"My_Look"`. |
-| S06-A3 | A `look.ops` entry `{"geometry":{"rotate":90}}`, `{"optics":{"distortion":false}}`, `{"heal":{}}` or `{"mask":{}}` gives `E_PRESET_INVALID` at `look.ops[0]`. **S06-A4:** Each gives `E_PRESET_INVALID` naming the path: `basic.wb_preset` `"daylight"`; `basic.wb_pick` `[1,1]`; top-level `"strength":1`; `normalize.subject_lift` 0.5; two `basic` ops; a `curve.luma` of 1 point; `basic.exposure_ev` 3.5. |
+| S06-A3 | A `look.ops` entry `{"geometry":{"rotate":90}}`, `{"optics":{"distortion":false}}`, `{"retouch":{"spots":[]}}`, `{"heal":{}}` or `{"mask":{}}` gives `E_PRESET_INVALID` at `look.ops[0]`. **S06-A4:** Each gives `E_PRESET_INVALID` naming the path: `basic.wb_preset` `"daylight"`; `basic.wb_pick` `[1,1]`; top-level `"strength":1`; `normalize.subject_lift` 0.5; two `basic` ops; a `curve.luma` of 1 point; `basic.exposure_ev` 3.5. |
 | S06-A5 | A schema-1 fixture with every v1 `adjust` field set and a LUT parses to schema 2 (`clarity` in `detail`, `fade`, `vignette`, `grain` in `effects`, the rest in `basic`) and its CPU render equals the v1 render byte for byte; so does each of the 19 existing built-in presets against its v1 golden. |
 | S06-A6 | `{"schema":3,"future":1}` gives `E_PRESET_NEWER` (3) and no preset is returned. **S06-A7:** `schema` of `0`, `-1`, `2.5`, `"2"`, `null`, and a file with no `schema`, each give `E_PRESET_INVALID` naming `schema`. |
 | S06-A8 | A built-in and a user preset are both listed; `preset::delete("true-natural")` gives `E_PRESET_BUILTIN` and the file's BLAKE3 is the same afterwards. **S06-A9:** A photo with `preset` `"true-natural@0.9.0"` renders with the installed `true-natural` and gives no `E_PRESET_MISSING`. |

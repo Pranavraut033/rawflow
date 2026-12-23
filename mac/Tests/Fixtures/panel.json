@@ -1037,6 +1037,17 @@
             "step": 0.1
           },
           "label": "Straighten"
+        },
+        {
+          "fields": [
+            "retouch.spots"
+          ],
+          "front": true,
+          "id": "retouch.spots",
+          "kind": {
+            "kind": "retouch"
+          },
+          "label": "Retouch"
         }
       ],
       "id": "geometry",

@@ -165,6 +165,21 @@
         "rotate": 90,
         "straighten": 2.5
       }
+    },
+    {
+      "retouch": {
+        "spots": [
+          {
+            "feather": 0.5,
+            "kind": "heal",
+            "r": 0.01,
+            "sx": 0.6,
+            "sy": 0.4,
+            "x": 0.5,
+            "y": 0.4
+          }
+        ]
+      }
     }
   ],
   "preset": "golden-hour@1.0.0",

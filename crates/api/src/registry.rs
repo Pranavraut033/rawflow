@@ -25,7 +25,9 @@ use rawflow_core::library::{
 use rawflow_core::notes::Severity;
 use rawflow_core::preset::InstallOutcome;
 use rawflow_core::presets::{PresetEntry, PresetShelves};
-use rawflow_core::preview::{Backend, CropFrame, Histogram, SessionId};
+use rawflow_core::preview::{
+    Backend, CropFrame, Histogram, RetouchMarks, RetouchPoint, RetouchSource, SessionId,
+};
 use rawflow_core::share::Credit;
 use rawflow_core::trips::{MergePlan, Trip, TripPlan};
 use rawflow_core::workflow::AutoDoc;
@@ -103,6 +105,9 @@ macro_rules! for_each_command {
             preview_explain_pair (PreviewExplainPairReq => Vec<u8>) Raw;
             preview_pick_white (PickWhiteReq => [f32; 2]) Quick;
             preview_crop_frame (PreviewHistogramReq => CropFrame) Quick;
+            preview_retouch_point (RetouchPointReq => RetouchPoint) Quick;
+            preview_retouch_source (RetouchSourceReq => RetouchSource) Quick;
+            preview_retouch_marks (RetouchMarksReq => RetouchMarks) Quick;
             preview_faces (PreviewHistogramReq => Vec<[f64; 4]>) Quick;
             preview_focus_map (PreviewHistogramReq => FocusMap) Quick;
             auto_reason_parts (ReasonPartsReq => Vec<(String, Vec<String>)>) Quick;

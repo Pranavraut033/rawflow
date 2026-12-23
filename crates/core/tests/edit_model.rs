@@ -2804,3 +2804,116 @@ fn geometry_perspective_round_trip_and_validation() {
         assert_eq!(code(bad), "E_DOC_RANGE", "{bad}");
     }
 }
+
+// ---------- S01-A40: retouch spots ----------
+
+fn heal(x: f64) -> edit::Spot {
+    edit::Spot {
+        kind: edit::SpotKind::Heal,
+        x,
+        y: 0.4,
+        r: 0.02,
+        feather: 0.5,
+        sx: Some(0.6),
+        sy: Some(0.7),
+    }
+}
+
+#[test]
+fn s01_a40_retouch_round_trips_and_an_empty_list_is_no_edit() {
+    let text = r#"{"v":2,"ops":[{"retouch":{"spots":[
+{"kind":"heal","x":0.5,"y":0.4,"r":0.02,"sx":0.6,"sy":0.7},
+{"kind":"red_eye","x":0.1,"y":0.2,"r":0.001,"feather":1}]}},{"geometry":{"rotate":90}}]}"#;
+    let d = cur(text);
+    assert_eq!(d.spots()[0], heal(0.5), "feather defaults to 0.5");
+    let s = d.to_canonical_json();
+    assert_eq!(cur(&s), {
+        let mut d = d.clone();
+        d.ops.rotate_left(1); // geometry, then retouch
+        d
+    });
+    assert_eq!(cur(&s).to_canonical_json(), s);
+
+    let mut empty = cur(r#"{"v":2,"ops":[{"retouch":{"spots":[]}}]}"#);
+    assert_eq!(
+        empty.to_canonical_json(),
+        EditDoc::default().to_canonical_json()
+    );
+    empty.add_spot(heal(0.5)).unwrap();
+    empty.add_spot(heal(0.3)).unwrap();
+    assert_eq!(empty.remove_spot(0).unwrap(), heal(0.5));
+    assert_eq!(empty.remove_spot(1).unwrap_err().code(), "E_ARG");
+    assert_eq!(empty.remove_spot(0).unwrap(), heal(0.3));
+    assert_eq!(empty, EditDoc::default());
+    // The photo's spots reach the render as stored, at any strength; "before" has none.
+    let mut d = d;
+    d.strength = Some(0.5);
+    let preset = presets::find("true-natural").unwrap().preset;
+    assert_eq!(edit::resolve(&preset, &d).retouch, d.spots());
+    assert!(edit::before_doc(&d).spots().is_empty());
+}
+
+#[test]
+fn s01_a40_retouch_errors_name_the_spot() {
+    let bad = |f: &dyn Fn(&mut edit::Spot)| {
+        let mut d = EditDoc::default();
+        for x in [0.1, 0.2, 0.3] {
+            d.add_spot(heal(x)).unwrap();
+        }
+        let before = d.clone();
+        let mut s = heal(0.5);
+        f(&mut s);
+        let e = d.add_spot(s).unwrap_err();
+        assert_eq!(d, before, "nothing added");
+        assert_eq!(e.code(), "E_DOC_INVALID");
+        e.detail()["path"].as_str().unwrap().to_string()
+    };
+    assert_eq!(bad(&|s| s.x = -0.1), "retouch.spots[3].x");
+    assert_eq!(bad(&|s| s.y = 1.1), "retouch.spots[3].y");
+    assert_eq!(bad(&|s| s.r = 0.0009), "retouch.spots[3].r");
+    assert_eq!(bad(&|s| s.r = 0.26), "retouch.spots[3].r");
+    assert_eq!(bad(&|s| s.feather = 1.5), "retouch.spots[3].feather");
+    assert_eq!(bad(&|s| s.sx = Some(2.0)), "retouch.spots[3].sx");
+    assert_eq!(bad(&|s| s.x = f64::NAN), "retouch.spots[3].x");
+    assert_eq!(bad(&|s| s.r = f64::INFINITY), "retouch.spots[3].r");
+    assert_eq!(bad(&|s| s.sx = None), "retouch.spots[3].sx");
+    assert_eq!(bad(&|s| s.sy = None), "retouch.spots[3].sy");
+    assert_eq!(
+        bad(&|s| s.kind = edit::SpotKind::RedEye),
+        "retouch.spots[3].sx"
+    );
+    let mut d = EditDoc::default();
+    for _ in 0..edit::MAX_SPOTS {
+        d.add_spot(heal(0.5)).unwrap();
+    }
+    let e = d.add_spot(heal(0.5)).unwrap_err();
+    assert_eq!(e.detail()["path"], "retouch.spots");
+    // What serde refuses names the list.
+    for spot in [
+        r#"{"kind":"clone","x":0.5,"y":0.5,"r":0.01}"#,
+        r#"{"kind":"red_eye","x":0.5,"y":0.5}"#,
+        r#"{"kind":"red_eye","x":0.5,"y":0.5,"r":0.01,"angle":3}"#,
+    ] {
+        let text = format!(r#"{{"v":2,"ops":[{{"retouch":{{"spots":[{spot}]}}}}]}}"#);
+        let e = EditDoc::parse(&text).unwrap_err();
+        assert_eq!(
+            (e.code(), e.detail()["path"].as_str()),
+            ("E_DOC_INVALID", Some("ops.retouch.spots"))
+        );
+    }
+}
+
+#[test]
+fn s01_a40_retouch_is_pasted_only_when_asked_and_never_in_a_preset() {
+    use edit::Group;
+    let mut src = EditDoc::default();
+    src.add_spot(heal(0.5)).unwrap();
+    let to = EditDoc::default();
+    let paste = rawflow_core::workflow::paste;
+    assert!(paste(&to, &src, &Group::PASTE_DEFAULT).spots().is_empty());
+    let only = [Group::parse("retouch").unwrap()];
+    assert_eq!(paste(&to, &src, &only).spots(), src.spots());
+    assert_eq!(edit::reset_group(&src, Group::Retouch), to);
+    let e = edit::validate_preset_ops(&src.ops).unwrap_err();
+    assert_eq!(e.detail()["path"], "retouch");
+}

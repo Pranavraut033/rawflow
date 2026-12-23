@@ -118,6 +118,19 @@ impl<'a> Undistort<'a> {
         (self.cx + dx * f, self.cy + dy * f)
     }
 
+    /// Output position for the source position `(x, y)`: the inverse of `map`. The mapping is radial, so only the
+    /// radius `t` with `t · factor(t) = s` is searched; real knots stay near 1, where the iteration closes in fast.
+    pub(crate) fn unmap(&self, x: f32, y: f32) -> (f32, f32) {
+        let (dx, dy) = (x - self.cx, y - self.cy);
+        let s = (dx * dx + dy * dy).sqrt() / self.rmax;
+        let mut f = factor(self.k, s);
+        for _ in 0..30 {
+            f = factor(self.k, s / f);
+        }
+        let k = f * self.zoom;
+        (self.cx + dx / k, self.cy + dy / k)
+    }
+
     /// Largest `|map(p) − p|` over the image. The mapping is radial, so the displacement at
     /// radius `r` is `r·|zoom·f − 1|`; `f` is linear between knots, which makes it a quadratic
     /// per knot segment: its extremes are at the segment ends or at the vertex.

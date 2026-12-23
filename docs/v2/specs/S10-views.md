@@ -76,6 +76,10 @@ control (one editor over several fields) has the path prefix; two controls are n
 | `optics.distortion` | Distortion correction | Optics | More |
 | `strength` (S01's document strength) | Strength | outside the groups | never hidden |
 
+`retouch.spots` (`ControlKind::Retouch`) is in the core's `edit::panel()` table so that a control owns the field, but it
+is not a panel control: the retouch tool edits it, and `library::panel` leaves it out of the layout, "Show everything",
+usage counts and suggestions.
+
 Detail, Effects and Optics have no front control: each shows its header and "More". `strength` sits with the presets
 panel. `normalize.*` fields have no control: Auto and the WB "Auto" choice set them (S01 §3.2, S05). "More" opens in
 place, one click, and stays open for that group until the app quits.

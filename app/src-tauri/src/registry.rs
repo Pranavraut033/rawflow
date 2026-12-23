@@ -25,7 +25,9 @@ use rawflow_core::library::{
 use rawflow_core::notes::Severity;
 use rawflow_core::preset::InstallOutcome;
 use rawflow_core::presets::{PresetEntry, PresetShelves};
-use rawflow_core::preview::{Backend, CropFrame, Histogram, SessionId};
+use rawflow_core::preview::{
+    Backend, CropFrame, Histogram, RetouchMarks, RetouchPoint, RetouchSource, SessionId,
+};
 use rawflow_core::share::Credit;
 use rawflow_core::trips::{MergePlan, Trip, TripPlan};
 use rawflow_core::workflow::AutoDoc;

@@ -26,6 +26,7 @@ pub mod preset;
 pub mod presets;
 pub mod preview;
 pub mod render;
+pub mod retouch;
 pub mod scene;
 pub mod share;
 pub mod shoot;

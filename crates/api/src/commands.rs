@@ -28,8 +28,8 @@ use rawflow_core::library::{
 use rawflow_core::preset::{self, InstallOutcome};
 use rawflow_core::presets::{self, PresetEntry, PresetShelves};
 use rawflow_core::preview::{
-    Backend, CropFrame, DocRequest, Engine, ExplainView, Frame, FrameKind, Histogram, SessionId,
-    View, FRAME_HEADER,
+    Backend, CropFrame, DocRequest, Engine, ExplainView, Frame, FrameKind, Histogram, RetouchMarks,
+    RetouchPoint, RetouchSource, SessionId, View, FRAME_HEADER,
 };
 use rawflow_core::render::WbPreset;
 use rawflow_core::share::{self, Credit, ExportKind};
@@ -571,6 +571,46 @@ pub struct PickWhiteReq {
     pub doc_json: String,
     pub u: f32,
     pub v: f32,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct RetouchPointReq {
+    pub session: SessionId,
+    pub doc_json: String,
+    /// 0..1 of the shown frame.
+    pub u: f64,
+    pub v: f64,
+    /// As `PreviewRenderReq.uncropped` of the frame that was clicked.
+    #[serde(default)]
+    pub uncropped: bool,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct RetouchSourceReq {
+    pub session: SessionId,
+    pub doc_json: String,
+    /// The heal spot's centre and radius, as `Spot` stores them.
+    pub x: f64,
+    pub y: f64,
+    pub r: f64,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct RetouchMarksReq {
+    pub session: SessionId,
+    pub doc_json: String,
+    /// As `PreviewRenderReq.uncropped` of the frame the marks are drawn on.
+    #[serde(default)]
+    pub uncropped: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -2045,6 +2085,42 @@ pub fn preview_crop_frame(
 ) -> Result<CropFrame, IpcError> {
     let doc = parse_doc(&req.doc_json)?;
     Ok(state.engine.crop_frame(req.session, &doc)?)
+}
+
+/// The place on the decoded frame (what a `Spot` stores) under a click on the shown frame.
+pub fn preview_retouch_point(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: RetouchPointReq,
+) -> Result<RetouchPoint, IpcError> {
+    let doc = parse_doc(&req.doc_json)?;
+    Ok(state
+        .engine
+        .retouch_point(req.session, &doc, req.u, req.v, req.uncropped)?)
+}
+
+/// Where a new heal spot should copy from.
+pub fn preview_retouch_source(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: RetouchSourceReq,
+) -> Result<RetouchSource, IpcError> {
+    let doc = parse_doc(&req.doc_json)?;
+    Ok(state
+        .engine
+        .retouch_source(req.session, &doc, req.x, req.y, req.r)?)
+}
+
+/// Where the document's spots lie on the shown frame.
+pub fn preview_retouch_marks(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: RetouchMarksReq,
+) -> Result<RetouchMarks, IpcError> {
+    let doc = parse_doc(&req.doc_json)?;
+    Ok(state
+        .engine
+        .retouch_marks(req.session, &doc, req.uncropped)?)
 }
 
 /// Face boxes of the photo as `doc` renders it, largest first, at most 12; empty without the

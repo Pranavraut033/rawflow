@@ -674,6 +674,7 @@ fn s02_a3_neutral_params_change_nothing() {
         },
         distortion: true,
         wb_preset: rawflow_core::render::WbPreset::AsShot,
+        retouch: Vec::new(),
     };
     let base = dev(&Params::default(), detail_chart(), 1.0);
     assert_eq!(dev(&explicit, detail_chart(), 1.0).as_raw(), base.as_raw());

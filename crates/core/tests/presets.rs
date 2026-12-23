@@ -155,6 +155,8 @@ fn s06_a3_excluded_ops_are_refused_at_their_position() {
     for op in [
         json!({ "geometry": { "rotate": 90 } }),
         json!({ "optics": { "distortion": false } }),
+        json!({ "retouch": { "spots": [{ "kind": "red_eye", "x": 0.5, "y": 0.5, "r": 0.01 }] } }),
+        json!({ "retouch": { "spots": [] } }),
         json!({ "heal": {} }),
         json!({ "mask": {} }),
     ] {

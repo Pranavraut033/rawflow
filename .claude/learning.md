@@ -17,6 +17,7 @@ internals, the RAW pipeline, and Tauri. Teach as you build; don't slow the build
 | Scene-linear vs display-referred pixels, sigmoid tone curve, sRGB encode | `render.rs` pipeline order, `develop()` |
 | RAW decode (Bayer, demosaic, white balance) | `render.rs` via `rawler` |
 | Edit as data: versioned `EditDoc` of ordered `Op`s, preset `id@version`, `resolve()` | `look.rs`, `edit.rs`, `docs/preset-schema.md` |
+| Retouch spots as a list op; Laplace blend (a smooth correction solved from a circle's edge) | `edit.rs` (`Op::Retouch`), `retouch.rs` |
 | Non-destructive editing (RAWs never modified) | `index.rs`, `library.rs` |
 | Serde `deny_unknown_fields` = schema changes are explicit | all edit/preset types |
 | Golden tests and blessing (`RAWFLOW_BLESS`) | `crates/core/tests/golden.rs` |

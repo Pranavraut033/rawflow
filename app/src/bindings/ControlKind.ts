@@ -7,4 +7,4 @@ import type { PanelSection } from "./PanelSection";
 /**
  * What a control is. HSL and split toning carry their child sliders; the other composites carry no data.
  */
-export type ControlKind = { "kind": "slider", lo: number, hi: number, step: number, default: number | null, } | { "kind": "switch", default: boolean, } | { "kind": "choice", default: string, options: Array<ChoiceOption>, } | { "kind": "curve" } | { "kind": "hsl", tabs: Array<PanelSection>, } | { "kind": "split_tone", controls: Array<PanelControl>, } | { "kind": "crop" } | { "kind": "rotate" } | { "kind": "wb_picker" } | { "kind": "auto" };
+export type ControlKind = { "kind": "slider", lo: number, hi: number, step: number, default: number | null, } | { "kind": "switch", default: boolean, } | { "kind": "choice", default: string, options: Array<ChoiceOption>, } | { "kind": "curve" } | { "kind": "hsl", tabs: Array<PanelSection>, } | { "kind": "split_tone", controls: Array<PanelControl>, } | { "kind": "crop" } | { "kind": "rotate" } | { "kind": "wb_picker" } | { "kind": "auto" } | { "kind": "retouch" };

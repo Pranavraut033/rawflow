@@ -28,6 +28,9 @@ S06 (presets) in `docs/v2/specs/`. Preset schema 2 is defined in `docs/v2/specs/
   stored beside the document in the per-shoot index. A photo with no stored v2 document uses
   `edit::IMPLICIT_PRESET` (`true-natural@1.0.0`).
 - `edit::before_doc` keeps only geometry and optics ops so "before" and "after" line up.
+- `Op::Retouch` is a list of spots in fractions of the **decoded** frame (sensor orientation, before lens and geometry), so
+  crop and rotate never move them. Photo-only: presets refuse it, strength skips it, `to_v1` and `before_doc` drop it, paste
+  leaves it out unless picked. Write with `EditDoc::add_spot` and `remove_spot`; map clicks with `Engine::retouch_point`.
 - Edit documents are capped at `edit::MAX_BYTES` (64 KiB).
 - Paste and reset move whole `edit::Group`s; every field is in exactly one group (S05 §3.2).
 - `edit::curve_edit(doc, channel, op)` (`edit/curve.rs`) is every tone-curve point rule (move, insert, add, remove,
@@ -72,6 +75,7 @@ S06 (presets) in `docs/v2/specs/`. Preset schema 2 is defined in `docs/v2/specs/
 | `crates/core/src/edit.rs` | v2 `EditDoc`, `Op`, `Group`, validation, canonical JSON, `resolve`, `to_v1`, `EditError` |
 | `crates/core/src/edit/curve.rs` | `curve_edit`: every tone-curve point rule |
 | `crates/core/src/edit/fine.rs` | `fine_tune`, `fine_tune_ops`, `FineTune`, `FineField`, `Blend`, `blend_of`, `PHOTO_ONLY` |
+| `crates/core/src/retouch.rs` | Retouch pixels: heal, red-eye, `suggest_source` |
 | `crates/core/src/text.rs` | Guidance text read from `app/src/text/en.json` |
 | `crates/core/src/look.rs` | v1 editor model and preset JSON v1; `Params` (render input) |
 | `crates/core/src/preset.rs` | Preset schema 2: `parse`, `validate`, `fingerprint`, `slug`, `PresetError` |

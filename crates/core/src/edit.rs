@@ -60,6 +60,7 @@ pub enum Group {
     Geometry,
     Optics,
     Normalize,
+    Retouch,
 }
 
 impl Group {
@@ -77,7 +78,7 @@ impl Group {
     pub fn parse(name: &str) -> Result<Group, EditError> {
         serde_json::from_value(Value::String(name.to_string())).map_err(|_| EditError::Arg {
             name: name.to_string(),
-            why: "not a group; use preset, light, wb, colour, detail, effects, geometry, optics or normalize".to_string(),
+            why: "not a group; use preset, light, wb, colour, detail, effects, geometry, optics, normalize or retouch".to_string(),
         })
     }
 }
@@ -110,6 +111,7 @@ op_of!(detail_of, put_detail, Detail, Detail);
 op_of!(effects_of, put_effects, Effects, Effects);
 op_of!(optics_of, put_optics, Optics, Optics);
 op_of!(geometry_of, put_geometry, Geometry, Geometry);
+op_of!(retouch_of, put_retouch, Retouch, Retouch);
 
 /// For every field of group `g`, `dst` takes `src`'s value; a field absent in `src` becomes absent
 /// in `dst` (S05 §2.8). The one field-to-group table: paste and reset both use it.
@@ -155,6 +157,7 @@ pub(crate) fn copy_group(dst: &mut EditDoc, src: &EditDoc, g: Group) {
         Group::Effects => put_effects(dst, effects_of(src)),
         Group::Geometry => put_geometry(dst, geometry_of(src)),
         Group::Optics => put_optics(dst, optics_of(src)),
+        Group::Retouch => put_retouch(dst, retouch_of(src)),
         Group::Normalize => {
             let mut n = dst.normalize.take().unwrap_or_default();
             let s = src.normalize.clone().unwrap_or_default();
@@ -807,6 +810,59 @@ opt_struct!(
         horizontal: f32,
     }
 );
+
+/// What a retouch spot does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SpotKind {
+    /// Copies the source circle, blended so that no edge shows.
+    Heal,
+    /// Takes the red out of a pupil.
+    RedEye,
+}
+
+fn feather_default() -> f64 {
+    0.5
+}
+
+/// One round retouch spot. Positions are fractions 0..1 of the decoded frame: sensor orientation, before the lens
+/// correction and the geometry, so a crop or a turn never moves a spot off its place on the picture.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct Spot {
+    pub kind: SpotKind,
+    pub x: f64,
+    pub y: f64,
+    /// Radius as a fraction of the decoded width, 0.001..=0.25.
+    pub r: f64,
+    /// The share of the radius that is soft edge, 0..=1.
+    #[serde(default = "feather_default")]
+    pub feather: f64,
+    /// Centre of the circle `heal` copies from; `red_eye` has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub sx: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub sy: Option<f64>,
+}
+
+/// Retouch spots, applied in list order (at most `MAX_SPOTS`).
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct Retouch {
+    pub spots: Vec<Spot>,
+}
+
+/// Most spots one document holds.
+pub const MAX_SPOTS: usize = 64;
+
 opt_struct!(Normalize {
     exposure_target_ev: f64,
     auto_wb: AutoWb,
@@ -817,7 +873,7 @@ opt_struct!(Normalize {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
-#[allow(clippy::large_enum_variant)] // ponytail: at most six ops per photo; size is irrelevant
+#[allow(clippy::large_enum_variant)] // ponytail: at most seven ops per photo; size is irrelevant
 pub enum Op {
     Basic(Basic),
     Curve(Curve),
@@ -825,6 +881,7 @@ pub enum Op {
     Effects(Effects),
     Optics(Optics),
     Geometry(Geometry),
+    Retouch(Retouch),
 }
 
 impl Op {
@@ -837,6 +894,7 @@ impl Op {
             Op::Effects(_) => 3,
             Op::Optics(_) => 4,
             Op::Geometry(_) => 5,
+            Op::Retouch(_) => 6,
         }
     }
 }
@@ -1108,6 +1166,10 @@ enum Seg {
 fn bad_doc(val: &Value, msg: &str) -> EditError {
     let (mut path, mut cur) = (Vec::<Seg>::new(), val);
     loop {
+        // A spot has required fields, so one of them alone never reads: stop at the list.
+        if matches!(path.last(), Some(Seg::Key(k)) if k == "spots") {
+            break;
+        }
         let kids: Vec<(Seg, &Value)> = match cur {
             Value::Object(m) => m.iter().map(|(k, v)| (Seg::Key(k.clone()), v)).collect(),
             Value::Array(a) => a.iter().map(|v| (Seg::Elem, v)).collect(),
@@ -1329,7 +1391,8 @@ impl EditDoc {
                         n(&mut o, "effects.grain.size", g.size);
                     }
                 }
-                Op::Optics(_) => {}
+                // Spots are checked by `check_spots`, which names the spot.
+                Op::Optics(_) | Op::Retouch(_) => {}
                 Op::Geometry(g) => {
                     n(&mut o, "geometry.straighten", g.straighten);
                     n(&mut o, "geometry.vertical", g.vertical.map(f64::from));
@@ -1376,6 +1439,7 @@ impl EditDoc {
         for op in &self.ops {
             match op {
                 Op::Curve(c) => check_curves(c)?,
+                Op::Retouch(x) => check_spots(&x.spots)?,
                 Op::Geometry(g) => {
                     if g.rotate.is_some_and(|r| ![0, 90, 180, 270].contains(&r)) {
                         return Err(invalid("geometry.rotate", "must be 0, 90, 180 or 270"));
@@ -1543,6 +1607,42 @@ impl EditDoc {
         }
         Some(cur.clone())
     }
+
+    /// The retouch spots, in the order they are applied.
+    pub fn spots(&self) -> &[Spot] {
+        self.ops
+            .iter()
+            .find_map(|o| match o {
+                Op::Retouch(x) => Some(x.spots.as_slice()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+
+    /// Adds `spot` at the end of the list; the document changes only when the result validates.
+    pub fn add_spot(&mut self, spot: Spot) -> Result<(), EditError> {
+        let mut new = self.clone();
+        let mut x = retouch_of(&new);
+        x.spots.push(spot);
+        put_retouch(&mut new, x);
+        new.validate()?;
+        *self = new;
+        Ok(())
+    }
+
+    /// Takes out the spot at `index` (from 0); `E_ARG` when there is none.
+    pub fn remove_spot(&mut self, index: usize) -> Result<Spot, EditError> {
+        let mut x = retouch_of(self);
+        if index >= x.spots.len() {
+            return Err(EditError::Arg {
+                name: "index".to_string(),
+                why: format!("no spot {index}; the photo has {}", x.spots.len()),
+            });
+        }
+        let gone = x.spots.remove(index);
+        put_retouch(self, x);
+        Ok(gone)
+    }
 }
 
 /// Rounded to 4 decimals (the 1e-4 grid of crop and curve edits and preset blending).
@@ -1572,6 +1672,39 @@ fn check_curves(c: &Curve) -> Result<(), EditError> {
     Ok(())
 }
 
+fn check_spots(spots: &[Spot]) -> Result<(), EditError> {
+    if spots.len() > MAX_SPOTS {
+        return Err(invalid("retouch.spots", "at most 64 spots"));
+    }
+    for (i, s) in spots.iter().enumerate() {
+        let at = |field: &str, why: &str| invalid(&format!("retouch.spots[{i}].{field}"), why);
+        let unit = 0.0..=1.0;
+        for (field, v) in [
+            ("x", Some(s.x)),
+            ("y", Some(s.y)),
+            ("feather", Some(s.feather)),
+            ("sx", s.sx),
+            ("sy", s.sy),
+        ] {
+            // A NaN is in no range.
+            if v.is_some_and(|v| !unit.contains(&v)) {
+                return Err(at(field, "must be between 0 and 1"));
+            }
+        }
+        if !(0.001..=0.25).contains(&s.r) {
+            return Err(at("r", "must be between 0.001 and 0.25"));
+        }
+        for (field, v) in [("sx", s.sx), ("sy", s.sy)] {
+            match (s.kind, v) {
+                (SpotKind::Heal, None) => return Err(at(field, "heal needs a source")),
+                (SpotKind::RedEye, Some(_)) => return Err(at(field, "red_eye has no source")),
+                _ => {}
+            }
+        }
+    }
+    Ok(())
+}
+
 /// True when the value (or whole object, after pruning) is at its default and can be left out.
 fn prune(v: &mut Value, path: &str) -> bool {
     if let Value::Object(m) = v {
@@ -1595,6 +1728,7 @@ fn prune(v: &mut Value, path: &str) -> bool {
         "geometry.crop" => is(&[0.0, 0.0, 1.0, 1.0]),
         "basic.wb_pick" => is(&[1.0, 1.0]),
         "basic.wb_preset" => *v == "as_shot",
+        "retouch.spots" => v.as_array().is_some_and(Vec::is_empty),
         _ if path.starts_with("curve.") => v.as_array().is_some_and(|a| {
             a.len() == 2
                 && a.iter().zip([[0.0, 0.0], [1.0, 1.0]]).all(|(p, w)| {
@@ -1806,7 +1940,7 @@ pub fn to_v1(doc: &EditDoc) -> Result<(Look, v1::EditDoc), EditError> {
             Op::Detail(x) => d = x.clone(),
             Op::Effects(x) => e = x.clone(),
             Op::Geometry(x) => g = x.clone(),
-            Op::Curve(_) | Op::Optics(_) => {}
+            Op::Curve(_) | Op::Optics(_) | Op::Retouch(_) => {}
         }
     }
     let mut bm = obj(&b);
@@ -1876,7 +2010,7 @@ impl Flat {
                 Op::Basic(x) => b = x.clone(),
                 Op::Detail(x) => d = x.clone(),
                 Op::Effects(x) => e = x.clone(),
-                Op::Curve(_) | Op::Optics(_) | Op::Geometry(_) => {}
+                Op::Curve(_) | Op::Optics(_) | Op::Geometry(_) | Op::Retouch(_) => {}
             }
         }
         let mut p = Params {
@@ -2100,6 +2234,8 @@ fn resolve_unclamped(
                 _ => None,
             })
             .unwrap_or(true),
+        // The photo's own, never a preset's, so never scaled by strength.
+        retouch: doc.spots().to_vec(),
         ..Default::default()
     };
     for ((out, x), y) in p.hsl.iter_mut().zip(&a.hsl).zip(&b.hsl) {
@@ -2117,13 +2253,14 @@ fn resolve_unclamped(
     p
 }
 
-/// A preset's op list holds no `geometry`, `optics`, `basic.wb_preset` or `basic.wb_pick` (S01 §2.8).
+/// A preset's op list holds no `geometry`, `optics`, `retouch`, `basic.wb_preset` or `basic.wb_pick` (S01 §2.8).
 pub fn validate_preset_ops(ops: &[Op]) -> Result<(), EditError> {
     const WHY: &str = "not allowed in a preset";
     for op in ops {
         match op {
             Op::Geometry(_) => return Err(invalid("geometry", WHY)),
             Op::Optics(_) => return Err(invalid("optics", WHY)),
+            Op::Retouch(_) => return Err(invalid("retouch", WHY)),
             Op::Basic(b) if b.wb_preset.is_some() => {
                 return Err(invalid("basic.wb_preset", WHY));
             }
@@ -2284,6 +2421,8 @@ pub enum ControlKind {
     Rotate,
     WbPicker,
     Auto,
+    /// The retouch tool owns the spots; the panel list does not show it.
+    Retouch,
 }
 
 /// The edit panel (S14 §2.11): ranges from `range`, steps from S10 §2.2, defaults from S01 §3.2.
@@ -2506,6 +2645,9 @@ pub fn panel() -> Panel {
                     switch("geometry.flip_h", "Flip horizontal", false),
                     switch("geometry.flip_v", "Flip vertical", false),
                     slider("geometry.straighten", "Straighten", false, 0.1, zero),
+                    // Owned by its own tool and reset by `Group::Retouch`, not with this section;
+                    // `library::panel` leaves it out of the layout.
+                    own("retouch.spots", "Retouch", true, ControlKind::Retouch),
                 ],
             ),
             section(
@@ -2866,7 +3008,7 @@ mod explain_tests {
             .sections
             .iter()
             .flat_map(|s| &s.controls)
-            .filter(|c| c.kind != ControlKind::Auto)
+            .filter(|c| !matches!(c.kind, ControlKind::Auto | ControlKind::Retouch))
             .chain([&p.strength])
             .map(|c| c.id.as_str());
         for id in ids {
@@ -3053,7 +3195,8 @@ mod panel_tests {
 {"detail":{"clarity":12,"dehaze":30,"nr":{"luma":20,"color":25,"detail":60},"sharpen":{"amount":40,"radius":1.2,"masking":30}}},
 {"effects":{"fade":10,"vignette":-20,"grain":{"amount":15,"size":1.5}}},
 {"optics":{"distortion":false}},
-{"geometry":{"crop":[0.1,0.1,0.8,0.8],"flip_h":true,"flip_v":false,"rotate":90,"straighten":2.5}}
+{"geometry":{"crop":[0.1,0.1,0.8,0.8],"flip_h":true,"flip_v":false,"rotate":90,"straighten":2.5}},
+{"retouch":{"spots":[{"kind":"heal","x":0.5,"y":0.4,"r":0.01,"feather":0.5,"sx":0.6,"sy":0.4}]}}
 ]}"#;
 
     fn leaves(prefix: &str, v: &Value, out: &mut std::collections::BTreeSet<String>) {
@@ -3090,6 +3233,12 @@ mod panel_tests {
             let reset = reset_group(&full, g);
             for f in s.controls.iter().flat_map(|c| &c.fields) {
                 assert!(full.get_value(f).is_some(), "{f}: absent in the full doc");
+                if f == "retouch.spots" {
+                    // The spots have their own tool and group: a section reset keeps them.
+                    assert!(reset.get_value(f).is_some(), "{f}: gone by {section}");
+                    assert!(reset_group(&full, Group::Retouch).get_value(f).is_none());
+                    continue;
+                }
                 assert!(
                     reset.get_value(f).is_none(),
                     "{f}: kept by reset of {section}"

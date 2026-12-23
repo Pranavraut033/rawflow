@@ -30,7 +30,7 @@ Claims not checked are marked *unverified*.
 | 7 | **3-way colour grading** | 2-way split tone with balance (`render.rs:1198`) | A midtones wheel plus a global wheel. Presets would use it a lot. | S | Medium | N |
 | 8 | **Perspective (keystone) + auto-level** | Rotate, flips, straighten, crop in one `Mapper` (`geometry.rs:12`, `:199`, `:212`) | A homography in `Mapper` (CPU and GPU already share positions, so one place); auto-level from detected lines is a second step | M | Medium (buildings on trips) | N |
 | 9 | **Virtual copies** (two edits of one photo, e.g. colour and B&W) | Named snapshots (`library.rs:2535`), history (`library.rs:2558`) | A second `EditDoc` per photo hash, which the filmstrip, export and sync each see as an item | M | Medium | not listed → N |
-| 10 | **Spot removal / healing** | None | A patch op (source and target circles), clone or heal blend, CPU and GPU, plus a canvas tool. For dust on an interchangeable-lens sensor, and blemishes. | L | Medium | L, healing is a **v2 non-goal** |
+| 10 | **Spot removal / healing** | In the core, CLI and API since 2026-12-23 (`retouch.rs`); no canvas tool yet | A patch op (source and target circles), clone or heal blend, CPU and GPU, plus a canvas tool. For dust on an interchangeable-lens sensor, and blemishes. | L | Medium | In v2 by owner decision, 2026-12-23 |
 | 11 | **Camera profiles (DCP)** | rawler's D65 `ColorMatrix` only (`render.rs:238`), no dual-illuminant blend, no look table | Read DCP (HueSatMap, LookTable, interpolation between two illuminants). Better colour than one matrix, especially under tungsten. | L | Medium | not listed → L |
 | 12 | **Wide-gamut export (Display P3) and soft proofing** | sRGB only, ICC embedded (`export.rs:23`, `export.rs:1285`) | P3 output with its ICC (Macs and iPhones show it). Soft proof for print comes after that. | M | Low–medium | L; display colour management beyond sRGB is a **v2 non-goal** |
 | 13 | **B&W channel mixer** | `monochrome` with fixed weights 0.35/0.5/0.15 (`render.rs:791`); HSL lightness can act as a mix (`render.rs:1142`) | Six-colour mix sliders when mono is on | S | Low–medium | N |
@@ -44,7 +44,7 @@ Claims not checked are marked *unverified*.
 | 17 | **Lens profiles for other makers (Lensfun)** | Sony embedded data only | Parse the Lensfun XML database. Licences *unverified*: read them at the primary source before use. Only matters for non-Sony lenses or cameras. | M–L | Low for the owner | N → L |
 | 18 | **Hot pixels** | None | Remove a pixel brighter than k× its neighbours (`docs/v2/denoise-plan.md`). No long exposures in the samples to check against. | S | Low until seen | not listed |
 | 19 | **HDR merge (bracketed RAWs)** | None | Align, then a weighted merge in linear, then one document over a merged DNG/TIFF | L | Low–medium | **v2 non-goal** (HDR) |
-| 20 | **Red-eye** | Face detector exists for cull (`faces.rs`) | Pupil detection plus desaturation | S–M | Low | L |
+| 20 | **Red-eye** | Click-placed spots in the core, CLI and API since 2026-12-23; no canvas tool yet. Face detector exists for cull (`faces.rs`) | Pupil detection plus desaturation | S–M | Low | L |
 | 21 | **Panorama stitch** | None | Feature matching, projection, seams | XL | Low | **v2 non-goal** |
 | 22 | **AI denoise / AI masks** | ONNX pool exists (`mem.rs` pools, `subject.rs`) | Models, licences, speed | L–XL | Medium, later | L; a **v2 non-goal** |
 

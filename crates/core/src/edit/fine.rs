@@ -100,7 +100,7 @@ pub struct FineTune {
 }
 
 /// Paths a preset can never set (S01 §2.8); the panel shows the document's value.
-pub const PHOTO_ONLY: [&str; 8] = [
+pub const PHOTO_ONLY: [&str; 9] = [
     "basic.wb_preset",
     "basic.wb_pick",
     "geometry.crop",
@@ -109,6 +109,7 @@ pub const PHOTO_ONLY: [&str; 8] = [
     "geometry.flip_v",
     "geometry.straighten",
     "optics.distortion",
+    "retouch.spots",
 ];
 
 /// The blend of a panel field path; None for photo-only, `curve.*`, `strength` and unknown paths.

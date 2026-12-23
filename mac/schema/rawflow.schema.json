@@ -958,6 +958,33 @@
         "$ref": "#/definitions/FrameRef"
       }
     },
+    "preview_retouch_marks": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/RetouchMarksReq"
+      },
+      "res": {
+        "$ref": "#/definitions/RetouchMarks"
+      }
+    },
+    "preview_retouch_point": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/RetouchPointReq"
+      },
+      "res": {
+        "$ref": "#/definitions/RetouchPoint"
+      }
+    },
+    "preview_retouch_source": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/RetouchSourceReq"
+      },
+      "res": {
+        "$ref": "#/definitions/RetouchSource"
+      }
+    },
     "settings_get": {
       "kind": "quick",
       "req": null,
@@ -2256,6 +2283,21 @@
             "kind": {
               "enum": [
                 "auto"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The retouch tool owns the spots; the panel list does not show it.",
+          "properties": {
+            "kind": {
+              "enum": [
+                "retouch"
               ],
               "type": "string"
             }
@@ -4467,7 +4509,8 @@
         "effects",
         "geometry",
         "optics",
-        "normalize"
+        "normalize",
+        "retouch"
       ],
       "type": "string"
     },
@@ -5970,6 +6013,18 @@
             "geometry"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "retouch": {
+              "$ref": "#/definitions/Retouch"
+            }
+          },
+          "required": [
+            "retouch"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -7246,6 +7301,210 @@
       ],
       "type": "object"
     },
+    "Retouch": {
+      "additionalProperties": false,
+      "description": "Retouch spots, applied in list order (at most `MAX_SPOTS`).",
+      "properties": {
+        "spots": {
+          "items": {
+            "$ref": "#/definitions/Spot"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "spots"
+      ],
+      "type": "object"
+    },
+    "RetouchMark": {
+      "description": "Where a spot lies on the shown frame: fractions of its width (`u`) and height (`v`), outside 0..1 when cut off.",
+      "properties": {
+        "r": {
+          "description": "Radius as a fraction of the shown frame's width.",
+          "format": "double",
+          "type": "number"
+        },
+        "su": {
+          "description": "The source circle's centre; only `heal` has one. Its radius is `r`.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "sv": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "u": {
+          "format": "double",
+          "type": "number"
+        },
+        "v": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "r",
+        "u",
+        "v"
+      ],
+      "type": "object"
+    },
+    "RetouchMarks": {
+      "description": "The marks of a document's spots, in list order, and the full-size output they are fractions of.",
+      "properties": {
+        "marks": {
+          "items": {
+            "$ref": "#/definitions/RetouchMark"
+          },
+          "type": "array"
+        },
+        "oh": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "ow": {
+          "description": "Output size in pixels.",
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "marks",
+        "oh",
+        "ow"
+      ],
+      "type": "object"
+    },
+    "RetouchMarksReq": {
+      "additionalProperties": false,
+      "properties": {
+        "doc_json": {
+          "type": "string"
+        },
+        "session": {
+          "$ref": "#/definitions/SessionId"
+        },
+        "uncropped": {
+          "default": false,
+          "description": "As `PreviewRenderReq.uncropped` of the frame the marks are drawn on.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "doc_json",
+        "session"
+      ],
+      "type": "object"
+    },
+    "RetouchPoint": {
+      "description": "A place on the decoded frame, in the fractions a `Spot` stores (S03 §3.1 `retouch_point`).",
+      "properties": {
+        "x": {
+          "format": "double",
+          "type": "number"
+        },
+        "y": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y"
+      ],
+      "type": "object"
+    },
+    "RetouchPointReq": {
+      "additionalProperties": false,
+      "properties": {
+        "doc_json": {
+          "type": "string"
+        },
+        "session": {
+          "$ref": "#/definitions/SessionId"
+        },
+        "u": {
+          "description": "0..1 of the shown frame.",
+          "format": "double",
+          "type": "number"
+        },
+        "uncropped": {
+          "default": false,
+          "description": "As `PreviewRenderReq.uncropped` of the frame that was clicked.",
+          "type": "boolean"
+        },
+        "v": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "doc_json",
+        "session",
+        "u",
+        "v"
+      ],
+      "type": "object"
+    },
+    "RetouchSource": {
+      "description": "The source the core proposes for a heal spot, in the fractions a `Spot` stores (S03 §3.1 `retouch_source`).",
+      "properties": {
+        "sx": {
+          "format": "double",
+          "type": "number"
+        },
+        "sy": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "sx",
+        "sy"
+      ],
+      "type": "object"
+    },
+    "RetouchSourceReq": {
+      "additionalProperties": false,
+      "properties": {
+        "doc_json": {
+          "type": "string"
+        },
+        "r": {
+          "format": "double",
+          "type": "number"
+        },
+        "session": {
+          "$ref": "#/definitions/SessionId"
+        },
+        "x": {
+          "description": "The heal spot's centre and radius, as `Spot` stores them.",
+          "format": "double",
+          "type": "number"
+        },
+        "y": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "doc_json",
+        "r",
+        "session",
+        "x",
+        "y"
+      ],
+      "type": "object"
+    },
     "RotateReq": {
       "additionalProperties": false,
       "properties": {
@@ -7915,6 +8174,75 @@
         }
       },
       "type": "object"
+    },
+    "Spot": {
+      "additionalProperties": false,
+      "description": "One round retouch spot. Positions are fractions 0..1 of the decoded frame: sensor orientation, before the lens correction and the geometry, so a crop or a turn never moves a spot off its place on the picture.",
+      "properties": {
+        "feather": {
+          "default": 0.5,
+          "description": "The share of the radius that is soft edge, 0..=1.",
+          "format": "double",
+          "type": "number"
+        },
+        "kind": {
+          "$ref": "#/definitions/SpotKind"
+        },
+        "r": {
+          "description": "Radius as a fraction of the decoded width, 0.001..=0.25.",
+          "format": "double",
+          "type": "number"
+        },
+        "sx": {
+          "description": "Centre of the circle `heal` copies from; `red_eye` has none.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "sy": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "x": {
+          "format": "double",
+          "type": "number"
+        },
+        "y": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "kind",
+        "r",
+        "x",
+        "y"
+      ],
+      "type": "object"
+    },
+    "SpotKind": {
+      "description": "What a retouch spot does.",
+      "oneOf": [
+        {
+          "description": "Copies the source circle, blended so that no edge shows.",
+          "enum": [
+            "heal"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Takes the red out of a pupil.",
+          "enum": [
+            "red_eye"
+          ],
+          "type": "string"
+        }
+      ]
     },
     "StateDoc": {
       "description": "The stored document as `state` reports it.",

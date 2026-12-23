@@ -25,8 +25,8 @@ const MAPS: usize = 3;
 /// Device lost, or a shader, pipeline or validation failure (S03 §2.4).
 pub(super) struct GpuLost;
 
-/// Upload identity: decode generation, level size and the rectangle.
-pub(super) type Key = (u64, [usize; 6]);
+/// Upload identity: decode generation, retouch spots, level size and the rectangle.
+pub(super) type Key = (u64, u64, [usize; 6]);
 
 /// Uniforms of `preview.wgsl` (`struct U`), same order.
 #[repr(C)]

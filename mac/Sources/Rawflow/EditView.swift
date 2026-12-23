@@ -1418,7 +1418,7 @@ struct PanelControlRow: View {
         case .wbPicker: WbPickerRow(model: model, control: control, tokens: tokens)
         case .curve: CurveRow(model: model, control: control, tokens: tokens)
         // Auto is in the section's header, Rotate and Crop in the crop tool (`SectionView.isHiddenInPanel`).
-        case .auto, .rotate, .crop: EmptyView()
+        case .auto, .rotate, .crop, .retouch: EmptyView()
         }
     }
 }

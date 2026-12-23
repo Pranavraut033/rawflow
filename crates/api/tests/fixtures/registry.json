@@ -236,6 +236,18 @@
     "kind": "quick"
   },
   {
+    "name": "preview_retouch_point",
+    "kind": "quick"
+  },
+  {
+    "name": "preview_retouch_source",
+    "kind": "quick"
+  },
+  {
+    "name": "preview_retouch_marks",
+    "kind": "quick"
+  },
+  {
     "name": "preview_faces",
     "kind": "quick"
   },

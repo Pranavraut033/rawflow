@@ -67,7 +67,7 @@ fn job_done(kind: JobKind, job: u64, result: JobResult) -> String {
 }
 
 /// A document that sets every field the schema has: every panel control, the composites (curve,
-/// HSL, split tone, crop, rotate, white-balance pick) and `normalize`. The app keeps the document
+/// HSL, split tone, crop, rotate, white-balance pick, retouch spots) and `normalize`. The app keeps the document
 /// it gets through the generated `EditDoc`, so a field that type dropped would be lost at the next
 /// commit; the Swift half re-encodes this one strictly.
 const FULL_DOC: &str = r#"{"v":2,"preset":"golden-hour@1.0.0","strength":0.8,
@@ -83,7 +83,8 @@ const FULL_DOC: &str = r#"{"v":2,"preset":"golden-hour@1.0.0","strength":0.8,
 {"detail":{"clarity":12,"nr":{"luma":20,"color":25},"sharpen":{"amount":40,"radius":1.2,"masking":30}}},
 {"effects":{"fade":10,"vignette":-20,"grain":{"amount":15,"size":1.5}}},
 {"optics":{"distortion":false}},
-{"geometry":{"crop":[0.1,0.1,0.8,0.8],"flip_h":true,"flip_v":false,"rotate":90,"straighten":2.5}}
+{"geometry":{"crop":[0.1,0.1,0.8,0.8],"flip_h":true,"flip_v":false,"rotate":90,"straighten":2.5}},
+{"retouch":{"spots":[{"kind":"heal","x":0.5,"y":0.4,"r":0.01,"feather":0.5,"sx":0.6,"sy":0.4}]}}
 ]}"#;
 
 /// Every fixture: file name and contents.

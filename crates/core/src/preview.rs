@@ -16,14 +16,16 @@
 mod gpu;
 
 pub use crate::cull::FocusMap;
-use crate::edit::{self, EditDoc, EditError, HslTab};
+use crate::edit::{self, EditDoc, EditError, HslTab, Spot, SpotKind};
 use crate::geometry::{self, Mapper};
 use crate::look::{AutoWb, Params};
 use crate::lut::Lut;
 use crate::render::{self, Frame32, Linear, Look, RenderError, WbPreset};
+use crate::retouch::{to_frac, to_px};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, RwLock, RwLockWriteGuard};
@@ -122,6 +124,53 @@ pub struct CropFrame {
     /// w/h of the kept picture in pixels.
     pub aspect: f64,
     pub ratios: Vec<edit::CropRatio>,
+}
+
+/// A place on the decoded frame, in the fractions a `Spot` stores (S03 §3.1 `retouch_point`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct RetouchPoint {
+    pub x: f64,
+    pub y: f64,
+}
+
+/// The source the core proposes for a heal spot, in the fractions a `Spot` stores (S03 §3.1 `retouch_source`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct RetouchSource {
+    pub sx: f64,
+    pub sy: f64,
+}
+
+/// Where a spot lies on the shown frame: fractions of its width (`u`) and height (`v`), outside 0..1 when cut off.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct RetouchMark {
+    pub u: f64,
+    pub v: f64,
+    /// Radius as a fraction of the shown frame's width.
+    pub r: f64,
+    /// The source circle's centre; only `heal` has one. Its radius is `r`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub su: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub sv: Option<f64>,
+}
+
+/// The marks of a document's spots, in list order, and the full-size output they are fractions of.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct RetouchMarks {
+    pub marks: Vec<RetouchMark>,
+    /// Output size in pixels.
+    pub ow: u32,
+    pub oh: u32,
 }
 
 /// Two explain renders differing by at most this in every colour channel (of 255) show `help.no_change` (S12-A16).
@@ -390,7 +439,23 @@ struct Level {
     w: usize,
     h: usize,
     fit: bool,
+    /// `spots_key` of the retouch it was made with.
+    spots: u64,
     px: Arc<Vec<[f32; 3]>>,
+}
+
+/// The identity of a spot list for the caches; 0 for none.
+fn spots_key(spots: &[Spot]) -> u64 {
+    if spots.is_empty() {
+        return 0;
+    }
+    let mut h = DefaultHasher::new();
+    for s in spots {
+        s.kind.hash(&mut h);
+        [s.x, s.y, s.r, s.feather].map(f64::to_bits).hash(&mut h);
+        [s.sx, s.sy].map(|v| v.map(f64::to_bits)).hash(&mut h);
+    }
+    h.finish()
 }
 
 /// A held decode and what was measured on it at decode time (S03 §2.5).
@@ -410,13 +475,47 @@ struct Decoded {
     /// Pixels in `levels`, set under its lock whenever it changes, so `bytes` (called under
     /// `held`) never waits for a render that holds `levels`.
     level_px: AtomicU64,
+    /// The full-resolution decode with the retouch spots applied, and their `spots_key`; none without spots.
+    patched: Mutex<Option<(u64, Pixels)>>,
+    /// Pixels in `patched`, kept as `level_px` is.
+    patched_px: AtomicU64,
 }
 
+type Pixels = Arc<Vec<[f32; 3]>>;
+
 impl Decoded {
-    /// The decode and its kept levels; its GPU uploads are counted apart (`Engine::gpu_bytes`).
+    /// The decode, its retouched copy and its kept levels; its GPU uploads are counted apart (`Engine::gpu_bytes`).
     fn bytes(&self) -> u64 {
-        let px = (self.lin.px.len() as u64).saturating_add(self.level_px.load(Ordering::SeqCst));
+        let px = (self.lin.px.len() as u64)
+            .saturating_add(self.level_px.load(Ordering::SeqCst))
+            .saturating_add(self.patched_px.load(Ordering::SeqCst));
         px.saturating_mul(std::mem::size_of::<[f32; 3]>() as u64)
+    }
+
+    /// The pixels a render reads for `spots`: a patched copy, made when the list changes and dropped when it is
+    /// empty. `None` means the decode itself. Measurements always read the decode.
+    fn retouched(&self, spots: &[Spot]) -> Result<Option<Pixels>, PreviewError> {
+        let mut slot = lock(&self.patched);
+        let key = spots_key(spots);
+        if let Some((k, px)) = slot.as_ref() {
+            if *k == key {
+                return Ok(Some(px.clone()));
+            }
+        }
+        // The old copy goes first, so at most one is held.
+        *slot = None;
+        self.patched_px.store(0, Ordering::SeqCst);
+        if spots.is_empty() {
+            return Ok(None);
+        }
+        let mut px = Vec::new();
+        reserve(&mut px, self.lin.px.len(), "level")?;
+        px.extend_from_slice(&self.lin.px);
+        crate::retouch::apply(&mut px, self.lin.w, self.lin.h, spots);
+        let px = Arc::new(px);
+        self.patched_px.store(px.len() as u64, Ordering::SeqCst);
+        *slot = Some((key, px.clone()));
+        Ok(Some(px))
     }
 
     /// Keep only the levels `keep` accepts, then add `add`; updates `level_px`.
@@ -766,26 +865,25 @@ fn box_rect(
     Ok(out)
 }
 
-/// Pixels of `r` at the plan's level: from a kept level when it is at most 4096 on its long
-/// edge, else downscaled straight from the decode (S03 §2.10).
-fn region(
-    dec: &Decoded,
-    level: (usize, usize),
-    r: Rect,
-    fit: bool,
-    keep: bool,
-) -> Result<Vec<[f32; 3]>, PreviewError> {
+/// Pixels of the plan's `grow` at its level: from a kept level when it is at most 4096 on its long
+/// edge, else downscaled straight from the decode (S03 §2.10), retouched when the job has spots.
+fn region(dec: &Decoded, j: &Job) -> Result<Vec<[f32; 3]>, PreviewError> {
+    let (level, r, fit, keep) = (j.pl.level, j.pl.grow, j.fit, j.keep);
+    let base = j.patched.as_deref().unwrap_or(&dec.lin.px);
     let full = (dec.lin.w, dec.lin.h);
     if level == full || level.0.max(level.1) > LEVEL_MAX {
-        return box_rect(&dec.lin.px, full, level, r);
+        return box_rect(base, full, level, r);
     }
     let px = {
         let mut levels = lock(&dec.levels);
-        match levels.iter().find(|l| (l.w, l.h) == level) {
+        match levels
+            .iter()
+            .find(|l| (l.w, l.h) == level && l.spots == j.spots)
+        {
             Some(l) => l.px.clone(),
             // Not retained (explain, whole-output renders; S03 §2.10, §3.1): computed from the
             // decode, the levels untouched.
-            None if !keep => return box_rect(&dec.lin.px, full, level, r),
+            None if !keep => return box_rect(base, full, level, r),
             None => {
                 let whole = Rect {
                     x: 0,
@@ -793,12 +891,13 @@ fn region(
                     w: level.0,
                     h: level.1,
                 };
-                let px = Arc::new(box_rect(&dec.lin.px, full, level, whole)?);
+                let px = Arc::new(box_rect(base, full, level, whole)?);
                 // At most two per session: the Fit level and the current zoom level.
                 let new = Level {
                     w: level.0,
                     h: level.1,
                     fit,
+                    spots: j.spots,
                     px: px.clone(),
                 };
                 dec.set_levels(&mut levels, |l| l.fit != fit, Some(new));
@@ -837,6 +936,9 @@ struct Job<'a> {
     /// The LUT and its identity (preset key and LUT file), the GPU's bake cache key.
     lut: Option<(String, &'a Lut)>,
     subject: Option<(&'a [f32], f32)>,
+    /// `spots_key` of the photo's spots and the decode with them applied (`None` without spots).
+    spots: u64,
+    patched: Option<Pixels>,
     pl: Plan,
     fit: bool,
     /// An explain frame (S03 §3.1): always the CPU.
@@ -1177,6 +1279,8 @@ impl Engine {
             haze: OnceLock::new(),
             levels: Mutex::default(),
             level_px: AtomicU64::new(0),
+            patched: Mutex::default(),
+            patched_px: AtomicU64::new(0),
             lin,
         });
         let room = self.room();
@@ -1295,7 +1399,14 @@ impl Engine {
             view: req.view,
             dragging: req.dragging,
         };
-        let (img, backend) = self.draw(&sess, &req.params, req.look.as_ref(), target, false)?;
+        let (img, backend) = self.draw(
+            &sess,
+            &req.params,
+            req.look.as_ref(),
+            target,
+            false,
+            req.before,
+        )?;
         let mut f = frame(img, backend);
         overlay(&mut f.rgba, req.clip_highlights, req.clip_shadows);
         Ok(f.done(req.request_id, session, FrameKind::Main, t0))
@@ -1318,7 +1429,7 @@ impl Engine {
             view,
             dragging: false,
         });
-        let (img, backend) = self.draw(&sess, p, look, target, false)?;
+        let (img, backend) = self.draw(&sess, p, look, target, false, false)?;
         Ok(frame(img, backend).done(request_id, session, FrameKind::Hover, t0))
     }
 
@@ -1330,7 +1441,7 @@ impl Engine {
         look: Option<&Look>,
     ) -> Result<Histogram, PreviewError> {
         let sess = self.session(session)?;
-        let (img, _) = self.draw(&sess, p, look, Target::Whole(512.0), false)?;
+        let (img, _) = self.draw(&sess, p, look, Target::Whole(512.0), false, false)?;
         let mut h = Histogram {
             r: vec![0; 256],
             g: vec![0; 256],
@@ -1411,7 +1522,7 @@ impl Engine {
         look: Option<&Look>,
     ) -> Result<FocusMap, PreviewError> {
         let sess = self.session(session)?;
-        let (img, _) = self.draw(&sess, p, look, Target::Whole(1024.0), false)?;
+        let (img, _) = self.draw(&sess, p, look, Target::Whole(1024.0), false, false)?;
         let mut px = Vec::with_capacity(img.w * img.h);
         for p in img.px.chunks_exact(4) {
             let &[r, g, b, _] = p else { continue };
@@ -1504,6 +1615,7 @@ impl Engine {
                 Some(&look),
                 Target::Whole(long_edge as f32),
                 false,
+                false,
             )?;
             frames.push(frame(img, backend).done(request_id, session, FrameKind::Look, t0));
         }
@@ -1574,7 +1686,7 @@ impl Engine {
             },
             ExplainView::Crop1to1 { w, h } => Target::Crop(w, h),
         };
-        let (img, backend) = self.draw(sess, params, Some(look), target, true)?;
+        let (img, backend) = self.draw(sess, params, Some(look), target, true, false)?;
         Ok(frame(img, backend).done(request_id, session, FrameKind::Explain, t0))
     }
 
@@ -1612,6 +1724,128 @@ impl Engine {
             aspect,
             ratios: edit::crop_ratios(aspect),
         })
+    }
+
+    /// The place on the decoded frame under `(u, v)`, 0..1 of the shown frame, lens correction included (a click of the
+    /// retouch tool). `uncropped` as in `DocRequest`. A click off the picture gives the nearest place on its edge.
+    pub fn retouch_point(
+        &self,
+        session: SessionId,
+        doc: &EditDoc,
+        u: f64,
+        v: f64,
+        uncropped: bool,
+    ) -> Result<RetouchPoint, PreviewError> {
+        self.mapped(session, doc, uncropped, |m, lin, (ow, oh)| {
+            let (x, y) = m.map(to_px(u, ow), to_px(v, oh));
+            // Past a perspective's horizon there is no place: the corner, not a NaN.
+            let unit = |v: f64| if v.is_nan() { 0.0 } else { v.clamp(0.0, 1.0) };
+            RetouchPoint {
+                x: unit(to_frac(x, lin.w)),
+                y: unit(to_frac(y, lin.h)),
+            }
+        })
+    }
+
+    /// Where a heal spot at (`x`, `y`) with radius `r` should copy from: `retouch::suggest_source` on the decode,
+    /// without the photo's other spots.
+    pub fn retouch_source(
+        &self,
+        session: SessionId,
+        doc: &EditDoc,
+        x: f64,
+        y: f64,
+        r: f64,
+    ) -> Result<RetouchSource, PreviewError> {
+        // The rules of a stored spot, before anything is read (`x`, `y` stand in for the source).
+        EditDoc::default().add_spot(Spot {
+            kind: SpotKind::Heal,
+            x,
+            y,
+            r,
+            feather: 0.0,
+            sx: Some(x),
+            sy: Some(y),
+        })?;
+        self.mapped(session, doc, false, |_, lin, _| {
+            let (sx, sy) = crate::retouch::suggest_source(&lin.px, lin.w, lin.h, x, y, r);
+            RetouchSource { sx, sy }
+        })
+    }
+
+    /// `retouch_source` for the file at `path`, decoded in a temporary session that is closed on return.
+    pub fn retouch_source_path(
+        &self,
+        path: &Path,
+        doc: &EditDoc,
+        x: f64,
+        y: f64,
+        r: f64,
+    ) -> Result<RetouchSource, PreviewError> {
+        let id = self.open(path, resolve_doc(doc)?.1.wb_preset)?;
+        let res = self.retouch_source(id, doc, x, y, r);
+        self.close(id);
+        res
+    }
+
+    /// Where `doc`'s spots lie on the shown frame, in list order (`uncropped` as in `DocRequest`).
+    pub fn retouch_marks(
+        &self,
+        session: SessionId,
+        doc: &EditDoc,
+        uncropped: bool,
+    ) -> Result<RetouchMarks, PreviewError> {
+        self.mapped(session, doc, uncropped, |m, lin, (ow, oh)| {
+            // Past a strong perspective's horizon there is no place: well off the frame instead of a NaN.
+            let place = |x: f32, y: f32| {
+                let (px, py) = m.unmap(x, y);
+                if px.is_finite() && py.is_finite() {
+                    (px, py)
+                } else {
+                    (-(ow as f32), -(oh as f32))
+                }
+            };
+            let marks = doc.spots().iter().map(|s| {
+                let (x, y) = (to_px(s.x, lin.w), to_px(s.y, lin.h));
+                let (cx, cy) = place(x, y);
+                let (ex, ey) = place(x + (s.r * lin.w as f64) as f32, y);
+                let source =
+                    s.sx.zip(s.sy)
+                        .map(|(sx, sy)| place(to_px(sx, lin.w), to_px(sy, lin.h)));
+                RetouchMark {
+                    u: to_frac(cx, ow),
+                    v: to_frac(cy, oh),
+                    r: f64::from((ex - cx).hypot(ey - cy)) / ow as f64,
+                    su: source.map(|(x, _)| to_frac(x, ow)),
+                    sv: source.map(|(_, y)| to_frac(y, oh)),
+                }
+            });
+            RetouchMarks {
+                marks: marks.collect(),
+                ow: ow as u32,
+                oh: oh as u32,
+            }
+        })
+    }
+
+    /// Runs `f` with the stage-5 mapper of `doc` at full size, the session's decode and the output size.
+    fn mapped<T>(
+        &self,
+        session: SessionId,
+        doc: &EditDoc,
+        uncropped: bool,
+        f: impl FnOnce(&Mapper, &Linear, (usize, usize)) -> T,
+    ) -> Result<T, PreviewError> {
+        let (_, mut p) = resolve_doc(doc)?;
+        p.geometry.uncropped = uncropped;
+        let sess = self.session(session)?;
+        let _work = lock(&sess.work);
+        let dec = self.decoded(&sess, p.wb_preset)?;
+        let lin = &dec.lin;
+        let full = (lin.w, lin.h);
+        let mapper = Mapper::new(&p.geometry, lin.orientation, lens_knots(lin, &p), full);
+        let out = geometry::output_size(&p.geometry, lin.orientation, full);
+        Ok(f(&mapper, lin, out))
     }
 
     /// Face boxes `[x0, y0, x1, y1]` in 0..1 of the photo as `doc` renders it (the space of a
@@ -1707,6 +1941,7 @@ impl Engine {
         look: Option<&Look>,
         target: Target,
         explain: bool,
+        before: bool,
     ) -> Result<(Rgba, Backend), PreviewError> {
         if let Some(l) = look {
             if l.preset.lut.is_some() && l.lut.is_none() {
@@ -1765,7 +2000,9 @@ impl Engine {
                 dragging: false,
             }
         );
-        let keep = !cpu_only && !matches!(target, Target::Whole(_));
+        // A "before" frame has no spots, but the photo still does: its retouched copy and levels stay for the next one.
+        let hold = before && p.retouch.is_empty() && lock(&dec.patched).is_some();
+        let keep = !cpu_only && !matches!(target, Target::Whole(_)) && !hold;
         let job = Job {
             pl: plan(&dec.lin, &p, target, !gpu_on),
             subject: mask.map(|m| (m, p.subject_lift)),
@@ -1777,6 +2014,12 @@ impl Engine {
             }),
             auto_ev,
             seed: sess.seed,
+            spots: spots_key(&p.retouch),
+            patched: if hold {
+                None
+            } else {
+                dec.retouched(&p.retouch)?
+            },
             fit,
             cpu_only,
             keep,
@@ -1796,7 +2039,7 @@ impl Engine {
             return Ok(out);
         }
         let (g, (lw, lh)) = (j.pl.grow, j.pl.level);
-        let px = region(dec, j.pl.level, g, j.fit, j.keep)?;
+        let px = region(dec, j)?;
         let f = render::develop_owned(
             px,
             g.w,
@@ -1857,9 +2100,9 @@ impl Engine {
             );
             return Ok(None);
         }
-        let key = (dec.gen, [lw, lh, r.x, r.y, r.w, r.h]);
+        let key = (dec.gen, j.spots, [lw, lh, r.x, r.y, r.w, r.h]);
         if !g.has(&key) {
-            let px = region(dec, j.pl.level, r, j.fit, j.keep)?;
+            let px = region(dec, j)?;
             g.upload(key, &px, r.w, r.h);
             self.uploads.fetch_add(1, Ordering::SeqCst);
         }
@@ -2139,5 +2382,244 @@ mod explain_tests {
             left_mean > right_mean + 0.3,
             "left_mean={left_mean} right_mean={right_mean}"
         );
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+mod retouch_tests {
+    use super::*;
+
+    const W: usize = 1200;
+    const H: usize = 800;
+
+    fn session(e: &Engine, orientation: u16, knots: Option<Vec<f32>>) -> SessionId {
+        let px = (0..W * H)
+            .map(|i| {
+                let (x, y) = (i % W, i / W);
+                let v = 0.1 + 0.4 * x as f32 / W as f32;
+                if (590..610).contains(&x) && (390..410).contains(&y) {
+                    [0.9, 0.0, 0.0]
+                } else {
+                    [v, v, v]
+                }
+            })
+            .collect();
+        e.open_linear(Linear {
+            px,
+            w: W,
+            h: H,
+            orientation,
+            raw: true,
+            knots,
+            has_matrix: true,
+        })
+        .unwrap()
+    }
+
+    /// The plain look, so a frame shows the retouch and nothing else.
+    fn doc(spots: &[Spot]) -> EditDoc {
+        let mut d = EditDoc::default();
+        for s in spots {
+            d.add_spot(s.clone()).unwrap();
+        }
+        d
+    }
+
+    fn spot() -> Spot {
+        Spot {
+            kind: SpotKind::Heal,
+            x: 0.5,
+            y: 0.5,
+            r: 0.03,
+            feather: 0.3,
+            sx: Some(0.5),
+            sy: Some(0.7),
+        }
+    }
+
+    fn render(e: &Engine, s: SessionId, id: u64, doc: &EditDoc, zoom: Zoom) -> Frame {
+        let view = View {
+            zoom,
+            center: (0.5, 0.5),
+            viewport: (600, 400),
+        };
+        e.render_doc(
+            s,
+            &DocRequest {
+                request_id: id,
+                doc: doc.clone(),
+                view,
+                before: false,
+                clip_highlights: false,
+                clip_shadows: false,
+                dragging: false,
+                uncropped: false,
+            },
+        )
+        .unwrap()
+    }
+
+    /// A spot changes the frame at its place only, in every path of `region`; without it the frame is a fresh one.
+    #[test]
+    fn preview_retouch_spot_shows_and_its_level_is_not_reused() {
+        let (plain, healed) = (doc(&[]), doc(&[spot()]));
+        for zoom in [Zoom::Fit, Zoom::Ratio(0.8), Zoom::Ratio(1.0)] {
+            let e = Engine::new(false);
+            let s = session(&e, 1, None);
+            let held = || lock(&e.held)[0].1.bytes();
+            let with = render(&e, s, 1, &healed, zoom);
+            assert_eq!(e.levels(s).is_empty(), zoom == Zoom::Ratio(1.0));
+            let bytes = held();
+            let without = render(&e, s, 2, &plain, zoom);
+            assert_eq!(bytes - held(), (W * H * 12) as u64, "the copy is dropped");
+            let fresh = Engine::new(false);
+            let fs = session(&fresh, 1, None);
+            assert_eq!(render(&fresh, fs, 1, &plain, zoom).rgba, without.rgba);
+
+            let (w, h) = (with.width as usize, with.height as usize);
+            // The spot's radius on the frame; its centre is the frame's.
+            let r = 0.03
+                * match zoom {
+                    Zoom::Ratio(z) => W as f32 * z,
+                    _ => w as f32,
+                };
+            let mut inside = 0;
+            for (i, (a, b)) in with
+                .rgba
+                .chunks_exact(4)
+                .zip(without.rgba.chunks_exact(4))
+                .enumerate()
+            {
+                let d = ((i % w) as f32 + 0.5 - w as f32 / 2.0)
+                    .hypot((i / w) as f32 + 0.5 - h as f32 / 2.0);
+                if a != b {
+                    assert!(
+                        d < r + 2.0,
+                        "{zoom:?}: pixel {i} changed, {d} from the spot"
+                    );
+                    inside += 1;
+                }
+            }
+            assert!(inside > 50, "{zoom:?}: {inside}");
+            // The red square is gone.
+            let mid = (h / 2 * w + w / 2) * 4;
+            let red = |f: &Frame| i32::from(f.rgba[mid]) - i32::from(f.rgba[mid + 1]);
+            assert!(
+                red(&without) > 20 && red(&with).abs() <= 3,
+                "{zoom:?}: {:?} {:?}",
+                &without.rgba[mid..mid + 4],
+                &with.rgba[mid..mid + 4]
+            );
+            // An edited spot is not served the old level either.
+            let mut moved = spot();
+            moved.x = 0.45;
+            assert_ne!(render(&e, s, 3, &doc(&[moved]), zoom).rgba, with.rgba);
+        }
+    }
+
+    /// Hold-before shows the photo without its spots and keeps the retouched copy and levels for the release.
+    #[test]
+    fn preview_retouch_survives_hold_before() {
+        let e = Engine::new(false);
+        let s = session(&e, 1, None);
+        let healed = doc(&[spot()]);
+        let with = render(&e, s, 1, &healed, Zoom::Fit);
+        let copy = || {
+            let slot = lock(&lock(&e.held)[0].1.patched).clone();
+            slot.map(|(_, px)| px)
+        };
+        let level = || lock(&lock(&e.held)[0].1.levels)[0].px.clone();
+        let (copy0, level0) = (copy().unwrap(), level());
+        let view = View {
+            zoom: Zoom::Fit,
+            center: (0.5, 0.5),
+            viewport: (600, 400),
+        };
+        let before = e
+            .render_doc(
+                s,
+                &DocRequest {
+                    request_id: 2,
+                    doc: healed.clone(),
+                    view,
+                    before: true,
+                    clip_highlights: false,
+                    clip_shadows: false,
+                    dragging: false,
+                    uncropped: false,
+                },
+            )
+            .unwrap();
+        assert!(Arc::ptr_eq(&copy0, &copy().unwrap()) && Arc::ptr_eq(&level0, &level()));
+        let fresh = Engine::new(false);
+        let fs = session(&fresh, 1, None);
+        let plain = render(&fresh, fs, 1, &edit::before_doc(&healed), Zoom::Fit);
+        assert_eq!(before.rgba, plain.rgba);
+        assert_eq!(render(&e, s, 3, &healed, Zoom::Fit).rgba, with.rgba);
+    }
+
+    /// Noise and haze are measured on the unpatched pixels in both paths, so preview and export agree.
+    #[test]
+    fn preview_retouch_equals_export() {
+        let mut d = doc(&[spot()]);
+        d.set("detail.nr.luma", "40").unwrap();
+        d.set("detail.dehaze", "30").unwrap();
+        d.set("optics.distortion", "false").unwrap();
+        let e = Engine::new(false);
+        let s = session(&e, 1, None);
+        let shown = e
+            .explain_doc(s, 1, &d, ExplainView::Crop1to1 { w: 1200, h: 800 })
+            .unwrap();
+        let lin = lock(&e.held)[0].1.lin.clone();
+        let (look, _) = edit::to_v1(&d).unwrap();
+        let (f, _) = render::frame_from_linear(lin, &look, &d, SEED);
+        let img = rgba8(&f);
+        assert_eq!(
+            (img.w, img.h),
+            (shown.width as usize, shown.height as usize)
+        );
+        assert!(max_channel_diff(&img.px, &shown.rgba).unwrap() <= 1);
+    }
+
+    /// A click maps to the decoded frame and its mark maps back to the click, lens, turn and crop included.
+    #[test]
+    fn preview_retouch_point_and_marks_are_inverse() {
+        let e = Engine::new(false);
+        let s = session(&e, 6, Some(vec![1.0, 0.98, 0.93]));
+        let mut d = doc(&[]);
+        for (k, v) in [
+            ("geometry.straighten", "4"),
+            ("geometry.rotate", "90"),
+            ("geometry.crop", "0.1,0.2,0.7,0.6"),
+        ] {
+            d.set(k, v).unwrap();
+        }
+        for uncropped in [false, true] {
+            let p = e.retouch_point(s, &d, 0.4, 0.3, uncropped).unwrap();
+            let src = e.retouch_source(s, &d, p.x, p.y, 0.02).unwrap();
+            let mut with = d.clone();
+            with.add_spot(Spot {
+                x: p.x,
+                y: p.y,
+                r: 0.02,
+                sx: Some(src.sx),
+                sy: Some(src.sy),
+                ..spot()
+            })
+            .unwrap();
+            let m = e.retouch_marks(s, &with, uncropped).unwrap();
+            let mark = m.marks[0];
+            assert!((mark.u - 0.4).abs() * f64::from(m.ow) < 0.5, "{mark:?}");
+            assert!((mark.v - 0.3).abs() * f64::from(m.oh) < 0.5, "{mark:?}");
+            // The lens stretches the circle a little.
+            let r = mark.r * f64::from(m.ow);
+            assert!((r / (0.02 * W as f64) - 1.0).abs() < 0.15, "{r}");
+            assert!(mark.su.is_some() && mark.sv.is_some());
+        }
+        // Off the picture: the nearest place on it, never a NaN.
+        let p = e.retouch_point(s, &d, 0.0, 0.0, true).unwrap();
+        assert!((0.0..=1.0).contains(&p.x) && (0.0..=1.0).contains(&p.y));
+        assert!(e.retouch_source(s, &d, 0.5, 0.5, 0.5).is_err());
     }
 }

@@ -19,6 +19,8 @@ every command) is `docs/cli.md`; read that, this file does not repeat it.
 - **`rawflow serve` is the exception to the JSON rule**: it owns stdin/stdout for the S14 protocol and
   runs before the normal dispatch. All its rules live in `crates/api/src/serve/`; `serve.rs` is only the
   front door ([native-mac.md](native-mac.md)). Feature `schema` adds `serve --schema <path>`.
+- `edit retouch <id> add|remove|clear|list` edits the spot list; `edit set` does not take it. `add --kind heal` without a source
+  decodes the photo to pick one (`Engine::retouch_source_path`), so it needs the file on disk.
 
 ## Files
 

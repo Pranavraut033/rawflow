@@ -10,7 +10,7 @@
 mod serve;
 
 use clap::{Args, Parser, Subcommand};
-use rawflow_core::edit::{self, EditError};
+use rawflow_core::edit::{self, EditError, Spot, SpotKind};
 use rawflow_core::export::{
     self, ExportError, ExportFormat, ExportSettings, MetadataMode, Resize, Scope,
 };
@@ -21,6 +21,7 @@ use rawflow_core::look::EditDoc;
 use rawflow_core::lut::Lut;
 use rawflow_core::preset::{self, PresetError};
 use rawflow_core::presets::{self, PresetState};
+use rawflow_core::preview::{Engine, PreviewError};
 use rawflow_core::render;
 use rawflow_core::share::{self, ExportKind};
 use rawflow_core::shoot;
@@ -334,7 +335,7 @@ enum EditCmd {
         /// The photo the edit is taken from.
         #[arg(long)]
         from: String,
-        /// Comma-separated: preset, light, wb, colour, detail, effects, geometry, optics, normalize.
+        /// Comma-separated: preset, light, wb, colour, detail, effects, geometry, optics, normalize, retouch.
         #[arg(long)]
         groups: String,
         #[arg(required = true)]
@@ -352,6 +353,48 @@ enum EditCmd {
         #[arg(allow_negative_numbers = true)]
         seq: String,
     },
+    /// Retouch spots: `rawflow edit retouch DSC01408 add --kind heal --x 0.4 --y 0.3 --r 0.01`
+    Retouch {
+        photo: String,
+        #[command(subcommand)]
+        cmd: RetouchCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum RetouchCmd {
+    /// Add a spot. Positions are fractions of the decoded frame (sensor orientation, before lens and crop).
+    Add {
+        #[arg(long)]
+        kind: SpotArg,
+        #[arg(long)]
+        x: f64,
+        #[arg(long)]
+        y: f64,
+        /// Radius as a fraction of the frame's width, 0.001 to 0.25.
+        #[arg(long)]
+        r: f64,
+        /// Where heal copies from; left out, rawflow picks a place.
+        #[arg(long, requires = "sy")]
+        sx: Option<f64>,
+        #[arg(long, requires = "sx")]
+        sy: Option<f64>,
+        /// Share of the radius that is soft edge, 0 to 1.
+        #[arg(long, default_value_t = 0.5)]
+        feather: f64,
+    },
+    /// Remove one spot by its index in `list`, from 0.
+    Remove { index: usize },
+    /// Remove every spot.
+    Clear,
+    /// The photo's spots, in the order they are applied.
+    List,
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum SpotArg {
+    Heal,
+    RedEye,
 }
 
 #[derive(Subcommand)]
@@ -704,6 +747,9 @@ fn command_name(c: &Cmd) -> &'static str {
         Cmd::Edit {
             cmd: EditCmd::Restore { .. },
         } => "edit restore",
+        Cmd::Edit {
+            cmd: EditCmd::Retouch { .. },
+        } => "edit retouch",
         Cmd::Photo { cmd } => match cmd {
             PhotoCmd::Show { .. } => "photo show",
             PhotoCmd::Rate { .. } => "photo rate",
@@ -1417,6 +1463,87 @@ fn edit_cmd(cli: &Cli, cmd: &EditCmd) -> Result<Value, Coded> {
             let hash = lib.resolve_photo(photo, shoot_arg)?;
             Ok(json!({ "hash": hash, "seq": n, "changed": lib.restore(&hash, n)? }))
         }
+        EditCmd::Retouch { photo, cmd } => {
+            let hash = lib.resolve_photo(photo, shoot_arg)?;
+            let mut doc = current_doc(&lib, &hash)?;
+            match cmd {
+                RetouchCmd::List => {
+                    return Ok(json!({ "hash": hash, "spots": doc.spots() }));
+                }
+                RetouchCmd::Add {
+                    kind,
+                    x,
+                    y,
+                    r,
+                    sx,
+                    sy,
+                    feather,
+                } => {
+                    let kind = match kind {
+                        SpotArg::Heal => SpotKind::Heal,
+                        SpotArg::RedEye => SpotKind::RedEye,
+                    };
+                    let (mut sx, mut sy) = (*sx, *sy);
+                    if kind == SpotKind::Heal && sx.is_none() {
+                        // Refused with the spot's own index, before the photo is read (`x`, `y` stand in for the source).
+                        doc.clone().add_spot(Spot {
+                            kind,
+                            x: *x,
+                            y: *y,
+                            r: *r,
+                            feather: *feather,
+                            sx: Some(*x),
+                            sy: Some(*y),
+                        })?;
+                        let file = on_disk(&lib, &hash)?;
+                        let s = Engine::new(false)
+                            .retouch_source_path(&file, &doc, *x, *y, *r)
+                            .map_err(|e| Coded {
+                                code: Some(e.code()),
+                                msg: e.to_string(),
+                                detail: match &e {
+                                    PreviewError::Edit(e) => e.detail(),
+                                    _ => json!({}),
+                                },
+                            })?;
+                        (sx, sy) = (Some(s.sx), Some(s.sy));
+                    }
+                    doc.add_spot(Spot {
+                        kind,
+                        x: *x,
+                        y: *y,
+                        r: *r,
+                        feather: *feather,
+                        sx,
+                        sy,
+                    })?;
+                }
+                RetouchCmd::Remove { index } => {
+                    doc.remove_spot(*index)?;
+                }
+                RetouchCmd::Clear => doc = edit::reset_group(&doc, edit::Group::Retouch),
+            }
+            let changed = lib.commit(&hash, &doc, Origin::Edit, None)?;
+            Ok(json!({
+                "hash": hash, "changed": changed, "spots": doc.spots(),
+                "counts": lib.export_counts()?,
+            }))
+        }
+    }
+}
+
+/// The first of the photo's originals that is on disk; `E_FILE_UNREADABLE` when none is.
+fn on_disk(lib: &Library, hash: &str) -> Result<PathBuf, Coded> {
+    let paths = lib.state(hash)?.paths;
+    match paths.iter().find(|p| p.exists()) {
+        Some(p) => Ok(p.clone()),
+        None => Err(EditError::FileUnreadable {
+            path: paths
+                .first()
+                .map_or_else(|| hash.to_string(), |p| p.to_string_lossy().into_owned()),
+            cause: "the original is not on disk".to_string(),
+        }
+        .into()),
     }
 }
 
@@ -1475,13 +1602,8 @@ fn render_cmd(
 ) -> Result<Value, Coded> {
     let lib = open_lib()?;
     let hash = lib.resolve_photo(id, cli.shoot.as_deref())?;
-    let st = lib.state(&hash)?;
     let doc = current_doc(&lib, &hash)?;
-    let file = st
-        .paths
-        .iter()
-        .find(|p| p.exists())
-        .ok_or_else(|| "the original is not on disk".to_string())?;
+    let file = on_disk(&lib, &hash)?;
     let look = match (preset, &doc.preset) {
         (Some(x), _) => presets::find(x)?,
         (None, Some(p)) => presets::find(p)?,
@@ -1489,7 +1611,7 @@ fn render_cmd(
     };
     let t = Instant::now();
     let info =
-        render::render(file, &look, &doc, out, size, seed(&hash)).map_err(|e| e.to_string())?;
+        render::render(&file, &look, &doc, out, size, seed(&hash)).map_err(|e| e.to_string())?;
     Ok(
         json!({ "id": id, "hash": hash, "out": out, "info": info, "seconds": round2(t.elapsed().as_secs_f64()) }),
     )

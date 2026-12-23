@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! RAW → JPEG pipeline, SPEC §3a order:
 //! rawler linear develop (demosaic, as-shot WB, cam→linear sRGB)
+//! → retouch spots (`retouch.rs`), only when the photo has any
 //! → **scene-linear**: highlight fade, exposure (auto + preset + edit), WB shift, tone regions,
 //!   saturation/vibrance, HSL, monochrome
 //! → sigmoid tone curve (contrast, skew, partial hue preservation) → sRGB encode
@@ -502,7 +503,7 @@ fn stages(
     seed: u64,
 ) -> Staged {
     let Linear {
-        px,
+        mut px,
         w,
         h,
         orientation,
@@ -523,6 +524,17 @@ fn stages(
     let subject = subject_mask(&px, w, h, (auto_ev + p.exposure_ev).exp2(), p.subject_lift);
     let subject_ev = subject.as_ref().map_or(0.0, |s| s.1);
     timing::add("scene_linear", t); // auto EV, auto WB and subject mask are measured in stage 2
+    if !p.retouch.is_empty() {
+        // Everything is measured on the unpatched pixels, as the preview does (`Engine::draw`); without this the
+        // noise and the haze would be measured in `develop_into`, after the patch.
+        if p.nr_luma > 0.0 || p.nr_color > 0.0 {
+            p.nr_sigma = Some(nr_sigma(&px, w, h));
+        }
+        if p.dehaze > 0.0 {
+            p.haze = haze_map(&px, w, h).map(std::sync::Arc::new);
+        }
+        crate::retouch::apply(&mut px, w, h, &p.retouch);
+    }
     let mut ignored = Vec::new();
     if !raw || !has_matrix || wb_unusable {
         ignored.push("basic.wb_preset");

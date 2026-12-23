@@ -1039,6 +1039,17 @@
           "fields": [
             "geometry.straighten"
           ]
+        },
+        {
+          "id": "retouch.spots",
+          "label": "Retouch",
+          "front": true,
+          "kind": {
+            "kind": "retouch"
+          },
+          "fields": [
+            "retouch.spots"
+          ]
         }
       ]
     },

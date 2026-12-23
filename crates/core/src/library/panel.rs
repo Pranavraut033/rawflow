@@ -3,7 +3,9 @@
 //! of often-used controls, and one app run's state. Ids this version does not know are kept.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 use super::{FolderId, Library, PanelLayout, Setting};
-use crate::edit::{implicit, panel, EditDoc, EditError, Loaded, PanelSection};
+use crate::edit::{
+    implicit, panel, ControlKind, EditDoc, EditError, Loaded, PanelControl, PanelSection,
+};
 use crate::export::ExportError;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -19,24 +21,31 @@ pub const SUGGESTED_MIN_EDITED: usize = 5;
 /// Per-control use counts, one per device (local key `control_usage`).
 pub type UsageCounts = BTreeMap<String, u64>;
 
+/// False for the retouch spots: their own tool edits them, so the panel never shows, pins, counts or suggests them.
+fn in_panel(c: &PanelControl) -> bool {
+    !matches!(c.kind, ControlKind::Retouch)
+}
+
 /// Every group control (not `strength`) in table order, with its label and default `front`.
 fn table() -> Vec<(String, String, bool)> {
     panel()
         .sections
         .into_iter()
         .flat_map(|s| s.controls)
+        .filter(in_panel)
         .map(|c| (c.id, c.label, c.front))
         .collect()
 }
 
 /// The top-level control that owns `id`: the control itself, or the one whose `fields` list it
-/// (`basic.hsl.red.h` → `basic.hsl`, `basic.wb_pick` → `wb_picker`). `strength` and unknown ids have none.
+/// (`basic.hsl.red.h` → `basic.hsl`, `basic.wb_pick` → `wb_picker`). `strength`, the retouch
+/// spots and unknown ids have none.
 fn owner(id: &str) -> Option<String> {
     panel()
         .sections
         .into_iter()
         .flat_map(|s| s.controls)
-        .find(|c| c.id == id || c.fields.iter().any(|f| f == id))
+        .find(|c| in_panel(c) && (c.id == id || c.fields.iter().any(|f| f == id)))
         .map(|c| c.id)
 }
 
@@ -61,7 +70,7 @@ pub fn front_ids(section: &PanelSection, l: &PanelLayout) -> Vec<String> {
     let mut out: Vec<String> = section
         .controls
         .iter()
-        .filter(|c| c.front && !l.hidden.contains(&c.id))
+        .filter(|c| in_panel(c) && c.front && !l.hidden.contains(&c.id))
         .map(|c| c.id.clone())
         .collect();
     for id in &l.pinned {
@@ -79,6 +88,7 @@ pub fn more_ids(section: &PanelSection, l: &PanelLayout) -> Vec<String> {
     section
         .controls
         .iter()
+        .filter(|c| in_panel(c))
         .map(|c| c.id.clone())
         .filter(|id| !front.contains(id))
         .collect()
@@ -573,7 +583,8 @@ mod tests {
             assert!(lay.more.is_empty() || !lay.front.is_empty(), "{}", sec.id);
             let mut all = lay.front.clone();
             all.extend(lay.more.clone());
-            assert_eq!(all.len(), sec.controls.len(), "{}", sec.id);
+            let shown = sec.controls.iter().filter(|c| in_panel(c)).count();
+            assert_eq!(all.len(), shown, "{}", sec.id);
         }
         let mut one = section("light");
         one.controls.retain(|c| c.front || c.id == "curve");
@@ -583,6 +594,32 @@ mod tests {
         let lay = section_layout(&section("detail"), &l);
         assert!(lay.more.is_empty());
         assert_eq!(lay.front.len(), section("detail").controls.len());
+    }
+
+    /// S10 §2.2: the retouch tool owns the spots, so no layout, pin, count or suggestion holds them.
+    #[test]
+    fn s10_a20_retouch_is_not_a_panel_control() {
+        let id = "retouch.spots";
+        let l = PanelLayout::default();
+        assert_eq!(
+            front_ids(&section("geometry"), &l),
+            s(&["geometry.crop", "geometry.rotate"])
+        );
+        assert!(!more_ids(&section("geometry"), &l).contains(&id.to_string()));
+        assert!(!show_everything(&l).pinned.contains(&id.to_string()));
+        assert!(rank_suggested(&[(id.to_string(), 9)].into()).is_empty());
+        let mut d = EditDoc::default();
+        d.add_spot(crate::edit::Spot {
+            kind: crate::edit::SpotKind::RedEye,
+            x: 0.5,
+            y: 0.5,
+            r: 0.01,
+            feather: 0.5,
+            sx: None,
+            sy: None,
+        })
+        .unwrap();
+        assert!(doc_controls(&d).is_empty());
     }
 
     /// S10-A23..A26: count >= 3, at most two, highest first then table order; undo hides them.

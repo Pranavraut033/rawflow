@@ -110,6 +110,20 @@ Any slider path from `docs/preset-schema.md` works, for example `exposure_ev=0.3
 
 An unknown key or out-of-range value exits 2. Edits are stored as a versioned op list: `{"v":1,"strength":…,"ops":[{"basic":{…}},{"geometry":{…}}]}`.
 
+### `rawflow edit retouch <id> add | remove <index> | clear | list`
+
+Removes small spots (`heal`) and red eyes (`red-eye`), at most 64 per photo:
+
+```bash
+rawflow edit retouch DSC01408 add --kind heal --x 0.4 --y 0.3 --r 0.01
+rawflow edit retouch DSC01408 add --kind red-eye --x 0.52 --y 0.41 --r 0.004
+```
+
+`--x` and `--y` are fractions of the decoded frame (sensor orientation, before lens correction and crop). `--r` is the
+radius as a fraction of its width, 0.001 to 0.25. `--feather` is the soft share of the radius, 0 to 1 (0.5). `heal` copies from
+`--sx --sy`; leave both out and rawflow picks a place, which needs the original on disk
+(`E_FILE_UNREADABLE` without it). `remove` takes the index shown by `list`, from 0.
+
 ### `rawflow look set <id>… <preset> [--strength s]`
 
 Sets the preset for one or more photos (the last argument is the preset id). Photos already exported become "changed".

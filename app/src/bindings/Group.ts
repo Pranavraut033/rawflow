@@ -4,4 +4,4 @@
 /**
  * A set of fields that paste and reset move together. Every field of S01 §3.1–3.2 is in exactly one.
  */
-export type Group = "preset" | "light" | "wb" | "colour" | "detail" | "effects" | "geometry" | "optics" | "normalize";
+export type Group = "preset" | "light" | "wb" | "colour" | "detail" | "effects" | "geometry" | "optics" | "normalize" | "retouch";

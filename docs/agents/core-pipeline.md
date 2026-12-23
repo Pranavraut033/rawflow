@@ -44,6 +44,10 @@ Edit documents and presets that feed `Params` are in [core-edit-model.md](core-e
 - **`detail.dehaze` is also measured once per decode** (`render::haze_map`, kept beside the decode, passed in
   `Params::haze`), so a preview rectangle and the export remove the same haze. The airlight is **neutral on purpose**:
   a coloured one shifts hue (a blue sky turned mint). Do not "restore" its colour (S02 §3.4a).
+- **Retouch spots (`retouch.rs`) patch the decoded linear pixels, after every measurement.** Auto EV, auto WB, subject,
+  noise σ and haze read the unpatched pixels in preview and export alike; a new measurement must too. The preview keeps
+  one patched copy on `Decoded`, and the spot hash is in the level lookup and the GPU upload `Key`. No spots: no copy, no pass.
+  A `before` render keeps the copy and its levels, so hold-before and the split view do not patch again each time.
 - `Engine::hover_doc` renders at the main view when the request carries one (`PreviewHoverReq.view`), so a zoomed hover
   lines up with the photo; without it, the whole picture at long edge 320.
 - `Engine::faces` finds faces on a render of the document, so its boxes are already in output space: never map them

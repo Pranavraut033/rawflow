@@ -127,9 +127,10 @@ function that the CLI and the app call; the UI holds view state only (engineerin
 | `effects` | all of `effects` | yes |
 | `geometry` | all of `geometry` | no |
 | `optics` | all of `optics` | no |
+| `retouch` | all of `retouch` | no |
 | `normalize` | `normalize.exposure_target_ev`, `normalize.subject_lift` | no |
 
-`Group` is an enum of these nine ids. Every field of S01 §3.1–3.2 is in exactly one group.
+`Group` is an enum of these ten ids. Every field of S01 §3.1–3.2 is in exactly one group.
 
 ### 3.3 Functions
 
@@ -216,8 +217,8 @@ Codes are S01 §4 unless marked new or S04. "Help line" is the one-line status a
 | S05-A8 | Double-click on `basic.contrast` (25): the field is absent after one commit, origin `edit`; a second double-click commits nothing. |
 | S05-A9 | Photo with `exposure_ev` 1, `contrast` 20, a 3-point `curve.luma` and `detail.clarity` 10: "Reset" on Light leaves only `detail.clarity`, in one history entry. |
 | S05-A10 | "Reset all" on an edited photo gives the implicit document, origin `reset`; on an unedited photo it returns false and writes nothing. |
-| S05-A11 | For each of the nine groups: source has every field of the group at a non-default value, target has other values; `paste(target, source, [g])` gives the target all of the source's values for `g`. |
-| S05-A12 | For each of the nine groups: `paste(target, source, [every other group])` leaves every field of that group exactly as in the target. |
+| S05-A11 | For each of the ten groups: source has every field of the group at a non-default value, target has other values; `paste(target, source, [g])` gives the target all of the source's values for `g`. |
+| S05-A12 | For each of the ten groups: `paste(target, source, [every other group])` leaves every field of that group exactly as in the target. |
 | S05-A13 | The first Cmd+V pastes `preset, light, wb, colour, detail, effects`; target `geometry`, `optics`, `normalize.exposure_target_ev` and `normalize.subject_lift` are unchanged; `normalize.auto_wb` takes the source's value (`wb` group). |
 | S05-A14 | Source has no `basic.contrast`, target has 30: `paste(target, source, [light])` removes `basic.contrast` from the target; a source with no `geometry` and groups `[geometry]` removes the target's crop. |
 | S05-A15 | The picker with only `light` ticked, then Cmd+V on another photo pastes `light` only; after the app restarts Cmd+V still pastes `light` only. |
