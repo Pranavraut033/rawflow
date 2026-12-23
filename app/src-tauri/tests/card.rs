@@ -136,6 +136,9 @@ impl Fx {
             dest: CardDest::Local(dest.to_path_buf()),
             rejects,
             videos,
+            folder: None,
+            parts: None,
+            exports_dest: None,
         }
     }
 
@@ -691,6 +694,9 @@ fn s09_a1_card_requests_with_a_bad_shoot_or_remote_are_ipc_arg() {
             dest: dest.clone(),
             rejects: false,
             videos: false,
+            folder: None,
+            parts: None,
+            exports_dest: None,
         };
         let import = CardImportReq {
             src: f.e.root.join("card"),
@@ -722,6 +728,9 @@ fn s09_a1_card_requests_with_a_bad_shoot_or_remote_are_ipc_arg() {
             dest: CardDest::Remote(bad.into()),
             rejects: false,
             videos: false,
+            folder: None,
+            parts: None,
+            exports_dest: None,
         };
         ipc(card_backup_plan(&f.state, &*f.ev, req.clone()).unwrap_err());
         ipc(card_backup_apply(&f.state, &f.ev, req).unwrap_err());
@@ -795,6 +804,10 @@ fn s09_a1_card_mirrors_keep_every_key_of_the_core_reports() {
             size: 9,
             sub: "rejects".into(),
         }],
+        edits: 6,
+        exports: 7,
+        exports_bytes: 8,
+        exports_dest: Some("x".into()),
     });
     keeps::<BackupReport>(&backup::Report {
         dest: "d".into(),
@@ -806,6 +819,9 @@ fn s09_a1_card_mirrors_keep_every_key_of_the_core_reports() {
         failed: vec![serde_json::json!({"a": 1})],
         layout: Some(rawflow_core::card::LayoutReport::default()),
         cancelled: true,
+        edits: 5,
+        exports: 6,
+        runs: vec![7],
     });
     keeps::<TripsReport>(&rawflow_core::trips::TripsReport {
         trips: vec![rawflow_core::trips::TripImport {
@@ -1389,6 +1405,9 @@ fn s13_card_steps_over_two_trips() {
         dest: CardDest::Local(dest.clone()),
         rejects: false,
         videos: false,
+        folder: None,
+        parts: None,
+        exports_dest: None,
     };
     let p = card_backup_plan(&f.state, &*f.ev, req.clone()).unwrap();
     assert_eq!(p.selected, 5, "{p:?}"); // 4 ARW + 1 JPEG
@@ -1457,4 +1476,72 @@ fn s13_shoots_defaults_to_empty() {
     }))
     .unwrap();
     assert_eq!(r.shoots, ["a", "b"]);
+}
+
+// ---------- status, parts, the run log and restore (S13 §3.8-3.11) ----------
+
+#[test]
+fn s13_a16_the_flow_commands_answer_with_the_core_results() {
+    use rawflow_core::backup::{BackupParts, RunState};
+    use rawflow_core::trips::TripStep;
+    let f = Fx::new("flow");
+    let card = fake_card(&f.e.root);
+    f.import(&card, Some("t"));
+    let status = || {
+        let req = TripStatusReq {
+            trip: Some("t".into()),
+            folder: None,
+        };
+        library_trip_status(&f.state, &*f.ev, req).unwrap()
+    };
+    assert_eq!((status().next, status().photos), (TripStep::Cull, 3));
+    let list = library_trips(&f.state, &*f.ev, ()).unwrap();
+    assert_eq!(list[0].status, Some(status()));
+
+    let mut req = f.backup_req(&f.e.root.join("dest"), false, true);
+    req.parts = Some(BackupParts {
+        raws: true,
+        edits: true,
+        exports: true,
+    });
+    let job = card_backup_apply(&f.state, &f.ev, req).unwrap();
+    let JobResult::CardBackup(b) = f.rec.done(job) else {
+        panic!("not a backup result")
+    };
+    assert_eq!((b.verified, b.runs.len()), (5, 1));
+    let runs = backup_runs(&f.state, &*f.ev, ()).unwrap();
+    assert_eq!((runs[0].id, runs[0].raws), (b.runs[0], 4));
+    let job = backup_check(&f.state, &f.ev, BackupCheckReq { runs: vec![] }).unwrap();
+    let JobResult::BackupCheck(c) = f.rec.done(job) else {
+        panic!("not a check result")
+    };
+    assert_eq!(c[0].state, RunState::Verified);
+
+    let req = BackupRestorePlanReq {
+        run: b.runs[0],
+        target: f.e.root.join("back"),
+    };
+    let plan = backup_restore_plan(&f.state, &*f.ev, req).unwrap();
+    let req = BackupRestoreApplyReq { plan_id: plan.id };
+    let job = backup_restore_apply(&f.state, &f.ev, req).unwrap();
+    let JobResult::BackupRestore(r) = f.rec.done(job) else {
+        panic!("not a restore result")
+    };
+    assert_eq!((r.copied, r.failed.len()), (5, 0));
+    assert!(r.folder.is_some());
+
+    let free = || {
+        let req = CardFreePlanReq {
+            shoot: Some("t".into()),
+            shoots: vec![],
+            rejects_without_backup: false,
+        };
+        card_free_plan(&f.state, &*f.ev, req).unwrap()
+    };
+    let p = free();
+    assert!(!p.freed && p.files.len() == 5);
+    let req = CardFreeApplyReq { plan_id: p.plan_id };
+    f.rec.done(card_free_apply(&f.state, &f.ev, req).unwrap());
+    let p = free();
+    assert!(p.freed && p.files.is_empty());
 }

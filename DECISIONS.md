@@ -113,3 +113,27 @@ Goal: tabs above the photo, each a named edit; one is open and is the photo's ed
 - History stays one line per photo; Undo crosses a switch and re-opens that step's version; a closed version always keeps its newest edit (reversible: yes)
 - Deleting a version also drops its history steps, so it cannot be undone; the app asks first (reversible: yes)
 - New columns `history.slot` and `exports.slot` are added on open without raising `schema_version`, so an older build still opens the library but can leave the open marker wrong — nothing has shipped; owner to confirm (reversible: yes)
+
+## 2026-12-24 — One flow from card to freed card, backups, toast pile
+
+Goal: the approved plan (toast pile; trip status, backup of RAWs + edits + exports, run log, restore; Mac flow UI; Library and header polish). Done = each cluster passes the light checks, is reviewed and committed; the owner judges the look.
+
+- Toast pile: fixed inset 60 pt left / 44 pt top, 380 pt cards, backdrop black 35 % only while spread — `bg` washes out in the light theme (reversible: yes)
+- "N more" counts every toast behind the front card and shows from 2 toasts (reversible: yes)
+- Status → next is an ordered list, first match wins (S13 §3.8); "Continue editing" is `next: export` with `exported > 0`, not its own step — the plan's rows overlapped (reversible: yes)
+- A trip backed up right after import says `free_card` first; a freed card with unexported photos still says `export` (reversible: yes)
+- Edits backup skips photos with no edit, rating, flag or info — nothing to restore (reversible: yes)
+- `edited` counts auto looks; only edits by hand move the step (reversible: yes)
+- Cards freed before this change read `freed: false` — nothing recorded it (reversible: no)
+- `backup check` marks damaged RAWs unverified in the trip index, so they cannot be freed (reversible: yes)
+- Restored photos land in an "Add folder" folder, not a card trip; an existing edit is always kept (reversible: yes)
+- Layout file in a folder destination: the first saved version stays, changed ones go beside it (reversible: yes)
+- An original that sits in the destination folder is not a backup (reversible: yes)
+- `edits_no_photo` is a count, not a restore failure (reversible: yes)
+- `backup_runs` added to `library.db` without a schema_version bump, like `versions` (reversible: yes)
+- The front end writes `backup_dest_exports`; the core only validates it (reversible: yes)
+
+### Open
+- Remote: a failed `rclone cat` of the manifest still reads as "no manifest"; a destination emptied behind the app stays "saved" until `backup check` (free card re-verifies, so it refuses).
+- `library_trips` computes full status per trip; may get slow with many runs.
+- `cases_all_homed` (core `--test cases`) fails on S01/S04/S05 rows; not checked on a clean checkout.

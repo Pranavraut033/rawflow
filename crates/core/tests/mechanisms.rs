@@ -44,6 +44,7 @@ const FAILPOINTS: &[&str] = &[
     "trips.merge.mid",
     "trips.rename.after_move",
     "trips.rename.after_index",
+    "backup.restore.mid",
 ];
 
 fn root() -> PathBuf {

@@ -76,7 +76,7 @@ func free_card_apply_sends_nothing_without_a_confirmed_plan() async throws {
     defer { withExtendedLifetime(ring) {} }
     let model = app.card
     let plan = CardFreePlan(
-        bytes: 1, files: [], onlyCopy: [], planId: "never-confirmed", remotes: [], shoot: "Lisbon", skipped: [])
+        bytes: 1, files: [], freed: nil, onlyCopy: [], planId: "never-confirmed", remotes: [], shoot: "Lisbon", skipped: [])
     await model.free(plan)
     #expect(model.confirm == nil && pipe.sentCount == 0)
 }

@@ -549,7 +549,9 @@ final class CardModel {
         case .local: guard let folder, !folder.isEmpty else { return nil }; to = .local(value: folder)
         case .remote: guard !trimmed.isEmpty else { return nil }; to = .remote(value: trimmed)
         }
-        return CardBackupReq(dest: to, rejects: rejects, shoot: nil, shoots: shoots, videos: videos)
+        return CardBackupReq(
+            dest: to, exportsDest: nil, folder: nil, parts: nil, rejects: rejects, shoot: nil, shoots: shoots,
+            videos: videos)
     }
 
     var backupKey: BackupKey { BackupKey(req: backupReq, again: backupAgain, running: backupRun.running) }

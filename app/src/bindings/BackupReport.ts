@@ -5,4 +5,12 @@ import type { JsonValue } from "./serde_json/JsonValue";
 /**
  * `backup::Report`; `method` is `check` or `cryptcheck`, `layout` v1's `LayoutReport` as JSON.
  */
-export type BackupReport = { dest: string, method: string | null, selected: number, bytes: number, verified: number, already_verified: number, failed: Array<JsonValue>, layout: JsonValue | null, cancelled: boolean, };
+export type BackupReport = { dest: string, method: string | null, selected: number, bytes: number, verified: number, already_verified: number, failed: Array<JsonValue>, layout: JsonValue | null, cancelled: boolean, 
+/**
+ * Edit files and exported files now in the backup, checked.
+ */
+edits?: number, exports?: number, 
+/**
+ * The ids this backup has in `backup_runs`, one per trip.
+ */
+runs?: Array<number>, };

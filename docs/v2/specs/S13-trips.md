@@ -93,7 +93,7 @@ once per card, not per trip, and counts as tracked the card files of **every** s
 | C | `library_trip_rename {from, to}` | `trips::rename` |
 | Q | `library_trip_merge_plan {from, into}` | `trips::merge_plan` |
 | J | `library_trip_merge_apply {from, into}` | `trips::merge_apply` |
-| Q | `library_trips` → `[{name, dir, folder: Option<FolderId>}]` (which library folders are trips) | `trips::list` |
+| Q | `library_trips` → `[{name, dir, folder: Option<FolderId>, status}]` (which library folders are trips) | `trips::list_status` |
 
 CLI: `rawflow trips plan <src>`, `rawflow trips import <src> --root <dir> --trip "<start>..<end>=<name>"…`,
 `rawflow trips rename <old> <new>`, `rawflow trips merge <from> <into>` (plan; `--apply` to do it). All print JSON.
@@ -109,6 +109,94 @@ CLI: `rawflow trips plan <src>`, `rawflow trips import <src> --root <dir> --trip
    ratings and flags go with them. Nothing is overwritten.", Cancel / Merge; a collision shows the names and disables
    Merge).
 
+### 3.8 Status: one flow from card to freed card (owner, 2026-12-23)
+Import → Cull → Edit → Export → Back up → Free card. `trips::status(lib, trip, folder)` says where a trip stands and
+its next step; `trips::list_status` does it for every trip. The front ends only show it, never work it out.
+
+`TripStatus`: `photos`, `rejects`, then over the photos that are not rejects ("kept") `edited`, `exported`, `changed`
+(edited after the export) and `never_exported`; `culled` (a photo has a flag, or suggestions were made); `backup` with
+`files` and `saved` of RAWs (camera JPEGs included), videos, edits and exports, `raw_dests` (destinations holding every
+kept RAW) and `last_run`; `exports_dirs`, the folders its exported
+files are in now, latest export first; `card` with `present`, `on_card`, `freeable`, `freeable_bytes`, `freed`. A file is `saved` when
+a backup holds a verified copy of it as it is now. "The export just finished" is not stored: the counts say it.
+
+`next` and `also`, the first row that fits:
+
+| # | State | `next` | `also` |
+|---|---|---|---|
+| 1 | no kept photo: videos not saved / files can be freed / else | `back_up` / `free_card` / `done` | — |
+| 2 | every kept photo exported and unchanged, and RAWs not saved, or exports not saved and no backup started since the newest export with the exports left out | `back_up` | — |
+| 3 | RAWs saved, files can be freed from the card | `free_card` | — |
+| 4 | every kept photo exported (card freed or not connected) | `done` | `open_exports` |
+| 5 | some photo exported, or edited by the person | `export` | `back_up` |
+| 6 | nothing culled, edited or exported | `cull` | `edit` |
+| 7 | culled, nothing edited by the person yet | `edit` | `back_up` |
+
+`back_up` as `also` shows only while a RAW or an export is not saved; `open_exports` only when exported files exist. An
+auto look, one migrated from v1 too, counts in `edited` but not as "edited by the person". A failed, cancelled or damaged exports
+backup is not "left out". After an export, `next: export` with `exported > 0` is
+the "Continue editing" case: the counts tell the two apart.
+
+**A folder added with "Add folder…"** has no card index: `trip` and `card` are null, it is never at `cull` or
+`free_card` (rows 6 and 7 give `edit`), and only its exports can be backed up (`E_IPC_ARG` for the other parts). A
+library folder that is a trip's folder is that trip. Files that wait to be hashed count in `photos` and `never_exported`
+(not one that failed three times).
+
+`freecard::apply` notes each deleted card file in the trip's index (`meta freed:<card path>`). `trips::freed` is true when
+every file of the kept photos was deleted that way, so an empty free-card plan reads "done" and not "nothing can be
+freed". Cards freed before this note existed read as not freed.
+
+### 3.9 Backup of RAWs, edits and exports
+`trips::backup_trips_plan` / `backup_trips` take `BackupRequest { shoots | folder, dest, exports_dest, parts, opts }`:
+1. **raws**: `backup_all` as in §3.5. The card layout is written to folder destinations too, and
+   only when a file of the trip is still on the mounted card with its import hash: another card can have the same path. In a folder
+   a layout file that changed goes beside the first one, which `card restore` uses. An original is never its own backup: when the destination
+   path is the source file, that file fails.
+2. **edits**: one JSON per photo that has an edit, a rating, a flag or info, in `<dest>/<trip>/edits/<name>-<12 hex of
+   its BLAKE3>.json`: `{ schema: 1, photo, name, rating, flag, info, doc, versions }`, documents as the library stores them.
+3. **exports**: the exported files that are still there, in `<exports dest>/<trip>/exports/`. `exports_dest` None = `dest`.
+   The local setting `backup_dest_exports` keeps the last choice for the front end to preselect.
+
+Every copy is checked by hash (BLAKE3 to a folder, `rclone check` / `cryptcheck` to a remote). Nothing in a backup is
+deleted, and no edit or export in it is overwritten: when a name holds other content, the file goes beside it as `<name>-<8 hex>.<ext>`. An
+exports destination that fails does not undo the RAWs.
+
+### 3.10 The run log
+One row per trip and backup in `library.db` `backup_runs` (also after a cancel, unless nothing got there): time, trip, destinations, parts,
+the verified files with their hashes, counts, bytes, `failed`, `damaged`, `verified_at`, `state`. `at` is the start. A file that failed
+in this run is not listed even when an earlier run had verified it. `verified_at` is the oldest check among the files: a remote's
+verified RAWs are skipped, not read again. `connected` (not stored) says whether the destination folders are there now; null for
+remotes only. Rename and merge carry
+the rows over. `backup::runs` lists them, newest first. `backup::check(runs)` reads every copy again:
+
+| `state` | Meaning |
+|---|---|
+| `verified` | every file is there with its hash |
+| `incomplete` | what is there is fine; some files never got there |
+| `damaged` | `damaged` files are missing or changed; `verified_at` stays |
+| `unreachable` | the drive or remote did not answer; `verified_at` stays. A `damaged` run stays `damaged` |
+
+A damaged copy makes every other run that lists it `damaged` too.
+
+A RAW found damaged goes back to unverified in the trip's index, so it cannot be freed on that copy's account and the
+next backup copies it again (to a folder; on a remote rclone replaces a file whose size or time differs).
+
+### 3.11 Restore to this computer (two steps)
+`backup::restore_plan(run, target)` lists and saves the plan (`plans/<id>.restore.json`); it refuses a target inside the
+backup and a backup folder that is not there. `restore_apply(plan_id)` copies RAWs to `<target>/<trip>/` (videos in
+`videos/`, edits in `edits/`) and exports to `<target>/Exports/<trip>/`, checks each by BLAKE3 before it gets its name,
+adds the folder to the library, then puts a backed-up edit (document, versions) on a photo that has no edit and no
+versions. A rating, flag or info goes only where the photo has none. An edit whose photo is neither in the backup nor in the
+library (a reject, by default) counts in `edits_no_photo` and is no failure. A plan or run log with a path that leaves its folder is refused. An existing file is never overwritten: the same content
+counts as `already_there`, other content is a failure. The backup is only read. Failures are per file; applying the same
+plan again does the rest and changes nothing that is done. The restored folder is an added folder, not a card trip.
+Putting a backup back on a **card** stays `rawflow card restore`.
+
+### 3.12 Commands
+`library_trip_status`, `backup_runs`, `backup_check` (job), `backup_restore_plan`, `backup_restore_apply` (job); `library_trips`
+carries `status`; `card_backup_*` gain `folder`, `parts`, `exports_dest`; `card_free_plan` gains `freed` (S09 §3.1). CLI: `rawflow trips
+status [trip | --folder <id>]`, `rawflow backup … [--folder <id>]`, `rawflow backup runs | check [run] | restore <run> --to <dir> | restore --apply <id>` (`docs/cli.md`).
+
 ## 4. Errors
 `E_TRIP_EXISTS` (rename or new trip onto a taken name), `E_TRIP_COLLISION` (merge with shared names; lists them),
 `E_TRIP_UNKNOWN` (no such trip), `E_IPC_ARG` (bad name). Copy failures inside import are per file, as `import_with`.
@@ -123,3 +211,12 @@ CLI: `rawflow trips plan <src>`, `rawflow trips import <src> --root <dir> --trip
 | S13-A5 | merge plan refuses shared names and changes nothing; apply moves every file, keeps backup rows, deletes the source index; a failpoint part-way then a re-run finishes with no file lost. |
 | S13-A6 | multi-shoot cull/backup/free over two trips equals the per-shoot results combined; layout backup counts both. |
 | S13-A7 | UI: the trips screen, Import N trips, merge-with-next, rename and merge from the rail (component tests). |
+| S13-A8 | every row of the §3.8 table; a trip followed from import to a freed card; an empty plan is `freed` only after a free, never for a pulled card; the runs follow a rename; a migrated auto look is not by hand. |
+| S13-A9 | an added folder: edit and export steps, exports backup only; a trip's folder resolves to the trip; unhashed files keep it from `done`. |
+| S13-A10 | a backup of all parts to folders: files, card manifest, run rows; changed edits and exports go beside the old ones; a third run copies nothing; one failing destination still logs the other and `next` stays `back_up`; another card at the same path, a changed card file and an unreadable manifest leave the layout as it was; a file is no backup of itself; a run logs only what it verified. |
+| S13-A11 | check: a missing drive is `unreachable` and keeps `verified_at`; a changed copy is `damaged` in every run that lists it, stays so while the drive is away, and is no longer saved or freeable. |
+| S13-A12 | restore into an empty library: same hashes, same edits, versions, rating and info; again = no change; stopped part-way (failpoint) then again finishes; the backup is unchanged. |
+| S13-A13 | restore keeps an existing edit and an existing file; a damaged copy is not restored; bad targets and an edited plan file are refused. |
+| S13-A14 | backup, check and restore through rclone; nothing on the remote is overwritten. |
+| S13-A15 | a `library.db` from before `backup_runs` opens unchanged and logs a backup. |
+| S13-A16 | the app commands give the core's results. |

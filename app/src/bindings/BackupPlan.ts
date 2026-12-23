@@ -5,4 +5,12 @@ import type { BackupPlanEntry } from "./BackupPlanEntry";
 /**
  * `backup::BackupPlan`.
  */
-export type BackupPlan = { dest: string, selected: number, bytes: number, rejects_left_out: number, videos_left_out: number, already_verified: number, files: Array<BackupPlanEntry>, };
+export type BackupPlan = { dest: string, selected: number, bytes: number, rejects_left_out: number, videos_left_out: number, already_verified: number, files: Array<BackupPlanEntry>, 
+/**
+ * Photos whose edit would be backed up.
+ */
+edits?: number, 
+/**
+ * Exported files, their bytes and where they would go.
+ */
+exports?: number, exports_bytes?: number, exports_dest?: string | null, };

@@ -10,6 +10,7 @@
 mod serve;
 
 use clap::{Args, Parser, Subcommand};
+use rawflow_core::backup::{BackupParts, Dest};
 use rawflow_core::edit::{self, EditError, Spot, SpotKind};
 use rawflow_core::export::{
     self, ExportError, ExportFormat, ExportSettings, MetadataMode, Resize, Scope,
@@ -122,7 +123,11 @@ enum Cmd {
         cmd: CullCmd,
     },
     /// Copy to an rclone remote (or a local folder) and verify every file by hash. Resumable.
+    /// `backup runs`, `check` and `restore` work on past backups.
+    #[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
     Backup {
+        #[command(subcommand)]
+        cmd: Option<BackupCmd>,
         /// Any existing rclone remote, e.g. `hetzner-crypt:Photos` (layout: <remote>/<shoot>/…).
         #[arg(long, conflicts_with = "local", required_unless_present = "local")]
         remote: Option<String>,
@@ -135,6 +140,24 @@ enum Cmd {
         /// Also back up the card's videos, into `videos/` (read straight from the card).
         #[arg(long)]
         videos: bool,
+        /// Also back up edits, versions, ratings, flags and info, one JSON per photo, into `edits/`.
+        #[arg(long)]
+        edits: bool,
+        /// Also back up the exported files, into `exports/`.
+        #[arg(long)]
+        exports: bool,
+        /// A folder for the exports (default: beside the RAWs).
+        #[arg(long, requires = "exports", conflicts_with = "exports_remote")]
+        exports_local: Option<PathBuf>,
+        /// An rclone remote for the exports.
+        #[arg(long, requires = "exports")]
+        exports_remote: Option<String>,
+        /// Leave the RAWs out; needs --edits or --exports.
+        #[arg(long)]
+        no_raws: bool,
+        /// A library folder's id instead of --shoot; one added without a card backs up its exports only.
+        #[arg(long)]
+        folder: Option<i64>,
     },
     /// Delete from the card only what is backed up and verified: `--plan`, then `--apply <id>`.
     FreeCard {
@@ -173,7 +196,36 @@ enum Cmd {
 }
 
 #[derive(Subcommand)]
+enum BackupCmd {
+    /// Every past backup, newest first.
+    Runs,
+    /// Read a backup's files again and compare hashes (default: every backup).
+    Check { run: Option<i64> },
+    /// Copy a backup to a folder on this computer and add it to the library. Prints the plan; `--apply <id>` copies.
+    /// Never overwrites a file or an edit.
+    Restore {
+        #[arg(required_unless_present = "apply")]
+        run: Option<i64>,
+        #[arg(long, required_unless_present = "apply")]
+        to: Option<PathBuf>,
+        /// Print the plan and its id (the default).
+        #[arg(long, conflicts_with = "apply")]
+        plan: bool,
+        /// Carry out the plan with this id.
+        #[arg(long)]
+        apply: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
 enum TripsCmd {
+    /// Where a trip stands and its next step (default: every trip).
+    Status {
+        trip: Option<String>,
+        /// A library folder's id instead, also one added without a card.
+        #[arg(long, conflicts_with = "trip")]
+        folder: Option<i64>,
+    },
     /// The trips a card holds (read-only).
     Plan { src: PathBuf },
     /// Import the chosen trips: `--trip "2026-09-01..2026-09-03=Lisbon"` (repeat; a name used
@@ -831,7 +883,13 @@ fn command_name(c: &Cmd) -> &'static str {
             cmd: ModelsCmd::Status,
         } => "models status",
         Cmd::Review { .. } => "review",
-        Cmd::Backup { .. } => "backup",
+        Cmd::Backup { cmd, .. } => match cmd {
+            None => "backup",
+            Some(BackupCmd::Runs) => "backup runs",
+            Some(BackupCmd::Check { .. }) => "backup check",
+            Some(BackupCmd::Restore { apply: None, .. }) => "backup restore plan",
+            Some(BackupCmd::Restore { .. }) => "backup restore apply",
+        },
         Cmd::Card { .. } => "card restore",
         Cmd::FreeCard { plan: true, .. } => "free-card plan",
         Cmd::FreeCard { .. } => "free-card apply",
@@ -867,6 +925,7 @@ fn command_name(c: &Cmd) -> &'static str {
         } => "presets import-lut",
         Cmd::Serve(_) => "serve",
         Cmd::Trips { cmd } => match cmd {
+            TripsCmd::Status { .. } => "trips status",
             TripsCmd::Plan { .. } => "trips plan",
             TripsCmd::Import { .. } => "trips import",
             TripsCmd::Rename { .. } => "trips rename",
@@ -944,37 +1003,56 @@ fn run(cli: &Cli) -> Result<(u8, Value), Fail> {
                 },
         } => finish(look_auto(cli, ids, *no_clip, *force)),
         Cmd::Models { cmd } => models(cli, cmd),
+        Cmd::Backup { cmd: Some(cmd), .. } => finish(backup_cmd(cmd)),
         Cmd::Backup {
+            cmd: None,
             remote,
             local,
             rejects,
             videos,
+            edits,
+            exports,
+            exports_local,
+            exports_remote,
+            no_raws,
+            folder,
         } => {
-            let (name, ix) = shoot::open_shoot(cli.shoot.as_deref()).map_err(err(2))?;
-            let o = rawflow_core::backup::Opts {
-                rejects: *rejects,
-                videos: *videos,
+            // with a folder, a --shoot given too is the core's to refuse
+            let shoots = match folder {
+                Some(_) => cli.shoot.iter().cloned().collect(),
+                None => vec![shoot::open_shoot(cli.shoot.as_deref()).map_err(err(2))?.0],
             };
             let t = Instant::now();
-            let dest = match (remote, local) {
-                (Some(rm), _) => rawflow_core::backup::Dest::Remote(rm.clone()),
-                (None, Some(dir)) => rawflow_core::backup::Dest::Local(dir.clone()),
-                _ => unreachable!("clap requires one"),
+            let dest = |remote: &Option<String>, local: &Option<PathBuf>| match (remote, local) {
+                (Some(rm), _) => Ok(Some(Dest::Remote(rm.clone()))),
+                (_, Some(dir)) => std::path::absolute(dir).map(|d| Some(Dest::Local(d))),
+                _ => Ok(None),
             };
-            let r = rawflow_core::backup::run(
-                &ix,
-                &name,
-                &dest,
-                &o,
-                &|_| {},
-                &std::sync::atomic::AtomicBool::new(false),
-            )
-            .map_err(err(1))?;
-            let code = if r.failed.is_empty() { 0 } else { 3 };
-            let mut v = serde_json::to_value(&r).unwrap();
-            v["shoot"] = json!(name);
-            v["seconds"] = json!(round2(t.elapsed().as_secs_f64()));
-            Ok((code, v))
+            let req = trips::BackupRequest {
+                shoots: shoots.clone(),
+                folder: *folder,
+                dest: dest(remote, local)
+                    .map_err(err(2))?
+                    .ok_or((2, "pass --local or --remote".to_string()))?,
+                exports_dest: dest(exports_remote, exports_local).map_err(err(2))?,
+                parts: BackupParts {
+                    raws: !no_raws,
+                    edits: *edits,
+                    exports: *exports,
+                },
+                opts: rawflow_core::backup::Opts {
+                    rejects: *rejects,
+                    videos: *videos,
+                },
+            };
+            let done = || -> Done {
+                let r = trips::backup_trips(&open_lib()?, &req, &|_| {}, &AtomicBool::new(false))?;
+                let mut v = json!(r);
+                v["shoot"] = json!(shoots.first());
+                v["seconds"] = json!(round2(t.elapsed().as_secs_f64()));
+                Ok((if r.failed.is_empty() { 0 } else { 3 }, v))
+            };
+            finish(done())
         }
         Cmd::FreeCard {
             plan,
@@ -2088,8 +2166,49 @@ fn trip_sel(v: &str) -> Result<TripSel, Coded> {
     })
 }
 
+/// `backup runs|check|restore`: the core's reports as they are.
+fn backup_cmd(cmd: &BackupCmd) -> Done {
+    use rawflow_core::backup::{self, RunState};
+    let v1 = |e: backup::Error| Coded::from(e.to_string());
+    let lib = open_lib()?;
+    let never = AtomicBool::new(false);
+    match cmd {
+        BackupCmd::Runs => Ok((0, json!({ "runs": backup::runs(&lib).map_err(v1)? }))),
+        BackupCmd::Check { run } => {
+            let ids: Vec<i64> = run.iter().copied().collect();
+            let runs = backup::check(&lib, &ids, &|_| {}, &never).map_err(v1)?;
+            let good = runs.iter().all(|r| r.state == RunState::Verified);
+            Ok((if good { 0 } else { 3 }, json!({ "runs": runs })))
+        }
+        BackupCmd::Restore {
+            apply: Some(id), ..
+        } => {
+            let r = backup::restore_apply(&lib, id, &|_| {}, &never).map_err(v1)?;
+            Ok((if r.failed.is_empty() { 0 } else { 3 }, json!(r)))
+        }
+        BackupCmd::Restore { run, to, .. } => {
+            let (Some(run), Some(to)) = (run, to) else {
+                return Err(arg("to", "pass a backup's id and --to <folder>"));
+            };
+            let to = std::path::absolute(to).map_err(|e| arg("to", &e.to_string()))?;
+            let p = backup::restore_plan(&lib, *run, &to).map_err(v1)?;
+            let mut v = json!(p);
+            v["next"] = json!(format!("rawflow backup restore --apply {}", p.id));
+            Ok((0, v))
+        }
+    }
+}
+
 fn trips_cmd(cmd: &TripsCmd) -> Done {
     match cmd {
+        TripsCmd::Status {
+            trip: None,
+            folder: None,
+        } => Ok((0, json!({ "trips": trips::list_status(&open_lib()?)? }))),
+        TripsCmd::Status { trip, folder } => {
+            let s = trips::status(&open_lib()?, trip.as_deref(), *folder)?;
+            Ok((0, json!(s)))
+        }
         TripsCmd::Plan { src } => Ok((0, json!(trips::plan(src)?))),
         TripsCmd::Import {
             src,
@@ -2132,6 +2251,7 @@ fn free_card(
     if plan {
         let (name, ix) = shoot::open_shoot(cli.shoot.as_deref()).map_err(err(2))?;
         let p = freecard::plan(&ix, &name, rejects_without_backup).map_err(err(1))?;
+        let freed = trips::freed(std::slice::from_ref(&name), &p).map_err(err(1))?;
         let remotes: std::collections::BTreeSet<&str> = p
             .files
             .iter()
@@ -2140,7 +2260,7 @@ fn free_card(
         return Ok((
             0,
             json!({ "shoot": name, "plan_id": p.id, "files": p.files.len(), "bytes": p.bytes, "size": gb(p.bytes),
-                    "remotes": remotes, "skipped": p.skipped, "plan_file": freecard::plans_dir().join(format!("{}.json", p.id)),
+                    "remotes": remotes, "skipped": p.skipped, "freed": freed, "plan_file": freecard::plans_dir().join(format!("{}.json", p.id)),
                     "next": format!("rawflow free-card --apply {}", p.id) }),
         ));
     }

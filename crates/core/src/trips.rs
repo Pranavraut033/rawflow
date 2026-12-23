@@ -20,6 +20,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+mod flow;
+pub use flow::*;
+
 // ---------- errors ----------
 
 /// Why a trip operation failed (S13 §4). `code()` is the stable code.
@@ -406,7 +409,7 @@ fn folder_exactly(lib: &Library, dir: &Path) -> Result<Option<FolderId>, TripErr
 }
 
 /// Add `dir` to the library (or take the added folder that holds it) and scan it.
-fn add_and_scan(lib: &Library, dir: &Path) -> Result<FolderId, TripError> {
+pub(crate) fn add_and_scan(lib: &Library, dir: &Path) -> Result<FolderId, TripError> {
     let id = match lib.add_folder(dir) {
         Ok(id) => id,
         Err(EditError::FolderNested { parent, .. }) => {
@@ -968,6 +971,10 @@ pub struct Trip {
     pub name: String,
     pub dir: PathBuf,
     pub folder: Option<FolderId>,
+    /// Filled by `list_status`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub status: Option<TripStatus>,
 }
 
 /// Every trip (shoot), with its folder and the library folder that is exactly that folder.
@@ -981,7 +988,12 @@ pub fn list(lib: &Library) -> Result<Vec<Trip>, TripError> {
             .iter()
             .find(|f| Some(&f.path) == canon.as_ref())
             .map(|f| f.id);
-        out.push(Trip { name, dir, folder });
+        out.push(Trip {
+            name,
+            dir,
+            folder,
+            status: None,
+        });
     }
     Ok(out)
 }
@@ -1181,6 +1193,9 @@ fn finish_rename(lib: &Library, old: &str, new: &str, old_dir: &Path, new_dir: &
     if let Err(e) = freecard::delete_plans(old) {
         log::warn!("rename {old} → {new}: deleting saved free-card plans: {e}");
     }
+    if let Err(e) = lib.rename_runs(old, new) {
+        log::warn!("rename {old} → {new}: carrying the backup log over: {e}");
+    }
     match folder_at(lib, old_dir) {
         Ok(Some(id)) => {
             if let Err(e) = lib.remove_folder(id) {
@@ -1204,6 +1219,7 @@ fn finish_rename(lib: &Library, old: &str, new: &str, old_dir: &Path, new_dir: &
         name: new.into(),
         dir: new_dir.to_path_buf(),
         folder: folder.filter(|f| folder_exactly(lib, new_dir).ok().flatten() == Some(*f)),
+        status: None,
     }
 }
 
@@ -1449,6 +1465,9 @@ pub fn merge_apply(lib: &Library, from: &str, into: &str) -> Result<MergeReport,
     if let Err(e) = freecard::delete_plans(from) {
         log::warn!("merge {from} → {into}: deleting saved free-card plans: {e}");
     }
+    if let Err(e) = lib.rename_runs(from, into) {
+        log::warn!("merge {from} → {into}: carrying the backup log over: {e}");
+    }
     if let Some(id) = from_folder {
         if let Err(e) = lib.remove_folder(id) {
             log::warn!("merge {from} → {into}: removing the library folder: {e}");
@@ -1616,7 +1635,7 @@ pub fn backup_plan_all(shoots: &[String], dest: &Dest, o: &Opts) -> Result<Backu
 }
 
 /// `backup::run` per shoot (`<dest>/<trip>/…`), summed. The card layout backup runs once per
-/// card (the first shoot of each `card_root`), counting every trip's files as tracked.
+/// card (the first shoot of each `card_root` with a file still on it), counting every trip's files as tracked.
 pub fn backup_all(
     shoots: &[String],
     dest: &Dest,
@@ -1665,18 +1684,19 @@ pub fn backup_all(
         }
     }
     out.dest = dests.join(", ");
-    if let (Dest::Remote(rm), false, Some(m)) = (dest, out.cancelled, out.method) {
-        let mut cards: BTreeMap<String, usize> = BTreeMap::new();
-        for (i, ix) in ixs.iter().enumerate() {
+    if !out.cancelled {
+        let mut cards: BTreeMap<String, Vec<(&Index, &String)>> = BTreeMap::new();
+        for (ix, s) in ixs.iter().zip(&names) {
             let root = ix.meta("card_root")?.unwrap_or_default();
-            cards.entry(root).or_insert(i);
+            cards.entry(root).or_default().push((ix, s));
         }
         let mut layouts = Vec::new();
-        for i in cards.into_values() {
-            if let (Some(ix), Some(s)) = (ixs.get(i), names.get(i)) {
-                if let Some(l) = crate::card::backup_layout(ix, s, rm, m)? {
+        for shoots in cards.into_values() {
+            for (ix, s) in shoots {
+                if let Some(l) = crate::card::backup_layout(ix, s, dest, out.method)? {
                     out.failed.extend(l.failed.iter().cloned());
                     layouts.push(l);
+                    break;
                 }
             }
         }
@@ -1712,6 +1732,20 @@ pub fn free_plan_all(shoots: &[String], rejects_without_backup: bool) -> Result<
         a.skipped.extend(b.skipped);
         a
     }))
+}
+
+/// Nothing is left to free because every trip's card was freed, not because something is missing.
+pub fn freed(shoots: &[String], plan: &Plan) -> Result<bool, TripError> {
+    if !plan.files.is_empty() {
+        return Ok(false);
+    }
+    for s in resolve(shoots)? {
+        let ix = open(&s)?;
+        if !freecard::freed(&ix, &backup::card_files(&ix)?)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Apply the plan(s) of `free_plan_all`'s `id`: each shoot's plan with `freecard::apply_with`

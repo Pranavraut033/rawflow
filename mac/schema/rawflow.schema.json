@@ -33,6 +33,43 @@
         "type": "array"
       }
     },
+    "backup_check": {
+      "kind": "job",
+      "req": {
+        "$ref": "#/definitions/BackupCheckReq"
+      },
+      "res": {
+        "$ref": "#/definitions/JobId"
+      }
+    },
+    "backup_restore_apply": {
+      "kind": "job",
+      "req": {
+        "$ref": "#/definitions/BackupRestoreApplyReq"
+      },
+      "res": {
+        "$ref": "#/definitions/JobId"
+      }
+    },
+    "backup_restore_plan": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/BackupRestorePlanReq"
+      },
+      "res": {
+        "$ref": "#/definitions/RestorePlan"
+      }
+    },
+    "backup_runs": {
+      "kind": "quick",
+      "req": null,
+      "res": {
+        "items": {
+          "$ref": "#/definitions/BackupRun"
+        },
+        "type": "array"
+      }
+    },
     "card_backup_apply": {
       "kind": "job",
       "req": {
@@ -693,6 +730,15 @@
         "$ref": "#/definitions/Trip"
       }
     },
+    "library_trip_status": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/TripStatusReq"
+      },
+      "res": {
+        "$ref": "#/definitions/TripStatus"
+      }
+    },
     "library_trips": {
       "kind": "quick",
       "req": null,
@@ -1338,6 +1384,43 @@
         }
       ]
     },
+    "BackupCheckReq": {
+      "additionalProperties": false,
+      "description": "Request of `backup_check`: the runs to read again; empty = all.",
+      "properties": {
+        "runs": {
+          "items": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "runs"
+      ],
+      "type": "object"
+    },
+    "BackupParts": {
+      "description": "What a backup covers. Videos and rejects are options of the RAW part.",
+      "properties": {
+        "edits": {
+          "type": "boolean"
+        },
+        "exports": {
+          "type": "boolean"
+        },
+        "raws": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "edits",
+        "exports",
+        "raws"
+      ],
+      "type": "object"
+    },
     "BackupPlan": {
       "description": "`backup::BackupPlan`.",
       "properties": {
@@ -1353,6 +1436,33 @@
         },
         "dest": {
           "type": "string"
+        },
+        "edits": {
+          "default": 0,
+          "description": "Photos whose edit would be backed up.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "exports": {
+          "default": 0,
+          "description": "Exported files, their bytes and where they would go.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "exports_bytes": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "exports_dest": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "files": {
           "items": {
@@ -1428,6 +1538,19 @@
         "dest": {
           "type": "string"
         },
+        "edits": {
+          "default": 0,
+          "description": "Edit files and exported files now in the backup, checked.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "exports": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
         "failed": {
           "items": true,
           "type": "array"
@@ -1438,6 +1561,15 @@
             "string",
             "null"
           ]
+        },
+        "runs": {
+          "default": [],
+          "description": "The ids this backup has in `backup_runs`, one per trip.",
+          "items": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": "array"
         },
         "selected": {
           "format": "uint64",
@@ -1458,6 +1590,153 @@
         "failed",
         "selected",
         "verified"
+      ],
+      "type": "object"
+    },
+    "BackupRestoreApplyReq": {
+      "additionalProperties": false,
+      "description": "Request of `backup_restore_apply`: the `id` of a `RestorePlan`.",
+      "properties": {
+        "plan_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "plan_id"
+      ],
+      "type": "object"
+    },
+    "BackupRestorePlanReq": {
+      "additionalProperties": false,
+      "description": "Request of `backup_restore_plan`: a run of `backup_runs` and the folder to copy it into.",
+      "properties": {
+        "run": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "target": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "run",
+        "target"
+      ],
+      "type": "object"
+    },
+    "BackupRun": {
+      "description": "One backup of one trip, as the run log keeps it. Counts are files whose copy verified.",
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "connected": {
+          "description": "Whether the destination folders are there now; null when they are only remotes, which `check` asks.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "damaged": {
+          "description": "Files missing or changed at the last check.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "dest": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CardDest"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where RAWs, videos and edits are; null when the run holds none. `exports_dest` likewise."
+        },
+        "edits": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "exports": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "exports_dest": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CardDest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "failed": {
+          "description": "Files that did not get there (a run again does them).",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "folder": {
+          "description": "The library folder of a trip without a card (added with \"Add folder\"); null for an imported one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "parts": {
+          "$ref": "#/definitions/BackupParts"
+        },
+        "raws": {
+          "description": "RAW and camera JPEG files.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/definitions/RunState"
+        },
+        "trip": {
+          "type": "string"
+        },
+        "verified_at": {
+          "description": "When the copies were last read; the oldest time when a backup skipped files verified before.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "videos": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "at",
+        "bytes",
+        "damaged",
+        "edits",
+        "exports",
+        "failed",
+        "id",
+        "parts",
+        "raws",
+        "state",
+        "trip",
+        "videos"
       ],
       "type": "object"
     },
@@ -1702,6 +1981,39 @@
         "dest": {
           "$ref": "#/definitions/CardDest"
         },
+        "exports_dest": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CardDest"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Null: beside the RAW files."
+        },
+        "folder": {
+          "default": null,
+          "description": "A library folder instead of trips; one that is no trip's backs up its exports only.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "parts": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/BackupParts"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Null: the RAW files only."
+        },
         "rejects": {
           "type": "boolean"
         },
@@ -1750,7 +2062,7 @@
       "type": "object"
     },
     "CardDest": {
-      "description": "Where a backup goes (v1 `backup::Dest`): a local folder or an rclone remote.",
+      "description": "Where a backup goes: an rclone remote (or any path rclone accepts) or a local folder.",
       "oneOf": [
         {
           "properties": {
@@ -1815,6 +2127,11 @@
             "$ref": "#/definitions/FreeFile"
           },
           "type": "array"
+        },
+        "freed": {
+          "default": false,
+          "description": "`files` is empty because the card was freed already: done, not stuck.",
+          "type": "boolean"
         },
         "only_copy": {
           "items": {
@@ -5193,7 +5510,7 @@
       "type": "integer"
     },
     "JobKind": {
-      "description": "The job kinds built so far. S09 §3.2 lists 21; the other 7 come with their phases: SyncRun, SyncSetup, DownloadOriginal, RemoveFromCloud, EmptyTrash (Phase 5/6), UpscaleFetch, UpscaleRun (Phase 7). `CardImportTrips` and `TripMerge` are S13's.",
+      "description": "The job kinds built so far. S09 §3.2 lists 23; the other 7 come with their phases: SyncRun, SyncSetup, DownloadOriginal, RemoveFromCloud, EmptyTrash (Phase 5/6), UpscaleFetch, UpscaleRun (Phase 7). `CardImportTrips` and `TripMerge` are S13's.",
       "enum": [
         "scan",
         "hash_pending",
@@ -5210,7 +5527,9 @@
         "card_import_trips",
         "trip_merge",
         "photo_check",
-        "set_flags"
+        "set_flags",
+        "backup_check",
+        "backup_restore"
       ],
       "type": "string"
     },
@@ -5536,6 +5855,45 @@
             },
             "value": {
               "$ref": "#/definitions/SetFlagsResult"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "backup_check"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "items": {
+                "$ref": "#/definitions/BackupRun"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "backup_restore"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/definitions/RestoreReport"
             }
           },
           "required": [
@@ -7410,6 +7768,179 @@
         }
       ]
     },
+    "RestoreFailure": {
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "error",
+        "file"
+      ],
+      "type": "object"
+    },
+    "RestorePlan": {
+      "description": "What `restore_apply` would copy where. Nothing was copied to make it.",
+      "properties": {
+        "already_there": {
+          "description": "Files with this name and size are there already; `restore_apply` compares their content.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "dir": {
+          "type": "string"
+        },
+        "edits": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "edits_kept": {
+          "description": "Photos in the library with an edit of their own, which they keep.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "exports": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "exports_dir": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "raws": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "run": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "target": {
+          "description": "The chosen folder: photos go to `dir` in it, exports to `exports_dir`.",
+          "type": "string"
+        },
+        "trip": {
+          "type": "string"
+        },
+        "videos": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "already_there",
+        "bytes",
+        "dir",
+        "edits",
+        "edits_kept",
+        "exports",
+        "exports_dir",
+        "id",
+        "raws",
+        "run",
+        "target",
+        "trip",
+        "videos"
+      ],
+      "type": "object"
+    },
+    "RestoreReport": {
+      "description": "What a restore did. After a failure or a cancel, the same plan applied again does the rest.",
+      "properties": {
+        "already_there": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "cancelled": {
+          "type": "boolean"
+        },
+        "copied": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "dir": {
+          "type": "string"
+        },
+        "edits_applied": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "edits_kept": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "edits_no_photo": {
+          "description": "Edits of photos that are neither in this backup nor in the library, such as rejects: not used.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "exports_dir": {
+          "type": "string"
+        },
+        "failed": {
+          "items": {
+            "$ref": "#/definitions/RestoreFailure"
+          },
+          "type": "array"
+        },
+        "folder": {
+          "description": "The library folder that shows the restored photos.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "plan": {
+          "type": "string"
+        },
+        "trip": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "already_there",
+        "bytes",
+        "cancelled",
+        "copied",
+        "dir",
+        "edits_applied",
+        "edits_kept",
+        "edits_no_photo",
+        "exports_dir",
+        "failed",
+        "plan",
+        "trip"
+      ],
+      "type": "object"
+    },
     "RestoreReq": {
       "additionalProperties": false,
       "properties": {
@@ -7679,6 +8210,36 @@
         "new_trip"
       ],
       "type": "string"
+    },
+    "RunState": {
+      "description": "`unreachable`: the drive or remote did not answer at the last check, so nothing is known to be wrong.",
+      "enum": [
+        "verified",
+        "incomplete",
+        "damaged",
+        "unreachable"
+      ],
+      "type": "string"
+    },
+    "SavedCount": {
+      "description": "How many files there are and how many of them, as they are now, have a verified copy in a backup.",
+      "properties": {
+        "files": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "saved": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "files",
+        "saved"
+      ],
+      "type": "object"
     },
     "ScanReport": {
       "properties": {
@@ -8482,11 +9043,110 @@
         },
         "name": {
           "type": "string"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TripStatus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Filled by `list_status`."
         }
       },
       "required": [
         "dir",
         "name"
+      ],
+      "type": "object"
+    },
+    "TripAlso": {
+      "description": "The second choice beside it.",
+      "enum": [
+        "edit",
+        "back_up",
+        "open_exports"
+      ],
+      "type": "string"
+    },
+    "TripBackup": {
+      "properties": {
+        "edits": {
+          "$ref": "#/definitions/SavedCount",
+          "description": "Photos with an edit, a rating, a flag or info."
+        },
+        "exports": {
+          "$ref": "#/definitions/SavedCount"
+        },
+        "last_run": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TripLastRun"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "raw_dests": {
+          "description": "Destinations that hold every one of them.",
+          "items": {
+            "$ref": "#/definitions/CardDest"
+          },
+          "type": "array"
+        },
+        "raws": {
+          "$ref": "#/definitions/SavedCount",
+          "description": "RAWs and camera JPEGs of the photos that are not rejects."
+        },
+        "videos": {
+          "$ref": "#/definitions/SavedCount"
+        }
+      },
+      "required": [
+        "edits",
+        "exports",
+        "raw_dests",
+        "raws",
+        "videos"
+      ],
+      "type": "object"
+    },
+    "TripCard": {
+      "properties": {
+        "freeable": {
+          "description": "Of those, the ones a free-card plan would list now.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "freeable_bytes": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "freed": {
+          "description": "The card was freed of every photo that is not a reject.",
+          "type": "boolean"
+        },
+        "on_card": {
+          "description": "Files of this trip still on the card.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "present": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "freeable",
+        "freeable_bytes",
+        "freed",
+        "on_card",
+        "present"
       ],
       "type": "object"
     },
@@ -8530,6 +9190,26 @@
         "dir",
         "name",
         "report"
+      ],
+      "type": "object"
+    },
+    "TripLastRun": {
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "id": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/definitions/RunState"
+        }
+      },
+      "required": [
+        "at",
+        "id",
+        "state"
       ],
       "type": "object"
     },
@@ -8671,6 +9351,145 @@
         "start"
       ],
       "type": "object"
+    },
+    "TripStatus": {
+      "description": "Where a trip stands (S13 §3.8). The counts below `rejects` are over the photos that are not rejects.",
+      "properties": {
+        "also": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TripAlso"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "backup": {
+          "$ref": "#/definitions/TripBackup"
+        },
+        "card": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TripCard"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null for a folder added with \"Add folder\"."
+        },
+        "changed": {
+          "description": "Exported, then edited again.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "culled": {
+          "description": "A photo has a flag, or cull suggestions were made.",
+          "type": "boolean"
+        },
+        "edited": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "exported": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "exports_dirs": {
+          "description": "The folders its exported files are in now, the latest export's first.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "folder": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "never_exported": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "next": {
+          "$ref": "#/definitions/TripStep"
+        },
+        "photos": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "rejects": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "trip": {
+          "description": "The trip to pass to the card commands; null for a folder added with \"Add folder\".",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "backup",
+        "changed",
+        "culled",
+        "edited",
+        "exported",
+        "exports_dirs",
+        "name",
+        "never_exported",
+        "next",
+        "photos",
+        "rejects"
+      ],
+      "type": "object"
+    },
+    "TripStatusReq": {
+      "additionalProperties": false,
+      "description": "Request of `library_trip_status`: a trip, or a library folder (which is its trip when it has one); neither = the newest trip.",
+      "properties": {
+        "folder": {
+          "default": null,
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "trip": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "TripStep": {
+      "description": "The step a trip is at: the one primary button.",
+      "enum": [
+        "cull",
+        "edit",
+        "export",
+        "back_up",
+        "free_card",
+        "done"
+      ],
+      "type": "string"
     },
     "TripsImportResult": {
       "description": "Result of `card_import_trips`; `auto` is none when the request did not ask for it or nothing was scanned.",

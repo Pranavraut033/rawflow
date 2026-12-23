@@ -16,9 +16,9 @@ Plans and measured traps: `docs/p4-plan.md`, `docs/p4-exit-check.md`.
   `crates/cli/src/main.rs`, never true without a TTY); the app shows an alert dialog before
   `card_free_apply` (`crates/api/src/card.rs`). `rawflow serve` passes the call through, so the Mac app
   must show its own confirmation before calling it.
-- On the CLI only `free-card` has `--plan`/`--apply`. `backup::plan` exists as a core function (the app
-  shows it before a backup), but backup only copies (`rclone copy`) and never deletes, and
-  `card restore` only adds. Keep them additive.
+- `free-card` and `backup restore` have a plan and an apply step on the CLI; `backup` itself has none there (the app shows
+  `trips::backup_trips_plan` first). Backup only copies and never deletes or overwrites, `card restore` and
+  `backup restore` only add. Keep them additive, and keep a restore read-only towards the backup.
 - `backup::rclone()` looks for `RAWFLOW_RCLONE`, then `rclone` on `PATH`, then `/opt/homebrew/bin` and
   `/usr/local/bin`. An app opened from Finder gets a PATH without Homebrew, so never rely on `PATH` alone.
 - Never run backup tests against a real remote; tests back up to a local temp folder and point
@@ -34,8 +34,18 @@ Plans and measured traps: `docs/p4-plan.md`, `docs/p4-exit-check.md`.
 - **rclone crypt trap** (measured, rclone 1.73.1): plain `rclone check` against a crypt remote prints
   "N hashes could not be checked" and still exits 0. So remotes without a hash use `cryptcheck`, and any
   "could not be checked" count fails the whole batch. Keep that check.
-- Every backup also writes `<remote>/<shoot>/layout/` (`manifest.tsv` + `files/`) so `card restore` can
-  rebuild a card the camera can read.
+- Every backup of RAWs also writes `<dest>/<shoot>/layout/` (`manifest.tsv` + `files/`), to a folder too, so `card restore`
+  can rebuild a card the camera can read. A folder destination never needs rclone. `card_root` is only a path, and another card
+  can be mounted there: the layout is written only when a trip file on it has its import hash (`is_trips_card`), and in a folder a differing
+  layout file is kept. An unreadable manifest is a failure, never rewritten.
+- A destination that resolves to the source file is refused (`is_source`): the trip folder is in the photo folder, so backing up into the
+  photo folder would call the only copy a backup.
+- Edits and exports (S13 §3.9) go through `put_files`: a taken name with other content gets `-<8 hex>`, never an overwrite.
+- The run log (`backup_runs` in `library.db`) is history; what may be freed is decided only by the trip index's `backups` rows.
+  `backup::check` turns a damaged RAW's row back to unverified. It also marks every other run that lists the damaged copy, and never clears `damaged` while the destination is away. Unreachable is not damaged: `check` asks the destination again before
+  it calls anything damaged.
+- `freecard::apply` writes `meta freed:<card path>`; `freecard::freed` reads it. Never infer "freed" from a missing file: the
+  card may just be out.
 - A photo the v2 library knows is a reject when the library says so; otherwise the v1 `cull` column
   holds (`backup.rs` `is_reject`).
 
@@ -44,12 +54,14 @@ Plans and measured traps: `docs/p4-plan.md`, `docs/p4-exit-check.md`.
 | Path | Purpose |
 |---|---|
 | `crates/core/src/backup.rs` | `plan` and `run`: rclone backup, hash-verified per file |
-| `crates/core/src/freecard.rs` | Free the card: `plan`, `load`, `apply` |
+| `crates/core/src/backup/runs.rs` | `put_files`, `runs`, `check`, `restore_plan`, `restore_apply` |
+| `crates/core/src/trips/flow.rs` | `backup_trips` (RAWs, edits, exports, one run row per trip) and `status` |
+| `crates/core/src/freecard.rs` | Free the card: `plan`, `load`, `apply`, `freed` |
 | `crates/core/src/card.rs` | `restore`: rebuild a card's layout from a backup |
 | `crates/core/src/trips.rs` | Card import trip by trip ([core-library.md](core-library.md)) |
 | `crates/api/src/card.rs` | Card commands of both front ends; forwards to these functions |
 
-CLI: `rawflow backup`, `rawflow free-card`, `rawflow card restore`; flags and exit codes in `docs/cli.md`
+CLI: `rawflow backup [runs|check|restore]`, `rawflow free-card`, `rawflow card restore`; flags and exit codes in `docs/cli.md`
 (exit 4 = refused as unsafe).
 
 ## Tests
@@ -61,6 +73,7 @@ missing rclone panics.
 cargo test -p rawflow-core --test backup
 cargo test -p rawflow-core --test card
 cargo test -p rawflow-core --test card_flow
+cargo test -p rawflow-core --features failpoints --test trip_flow   # status, parts, run log, restore
 cargo test -p rawflow-app --test card     # app card commands, fake card in a temp folder
 ```
 

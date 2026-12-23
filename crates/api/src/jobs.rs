@@ -4,6 +4,7 @@
 use crate::card::{BackupReport, CardImportResult, CullReport, FreeResult, TripsImportResult};
 use crate::commands::{AppState, SetFlagsResult};
 use crate::error::{guard, ErrorCode, IpcError};
+use rawflow_core::backup::{BackupRun, RestoreReport};
 use rawflow_core::export::ExportReport;
 use rawflow_core::library::{BatchReport, FolderId, Hash, HashReport, Progress, ScanReport};
 use rawflow_core::migrate::MigrationReport;
@@ -20,7 +21,7 @@ use std::time::{Duration, Instant};
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct JobId(#[cfg_attr(feature = "ts", ts(type = "number"))] pub u64);
 
-/// The job kinds built so far. S09 §3.2 lists 21; the other 7 come with their phases:
+/// The job kinds built so far. S09 §3.2 lists 23; the other 7 come with their phases:
 /// SyncRun, SyncSetup, DownloadOriginal, RemoveFromCloud, EmptyTrash (Phase 5/6), UpscaleFetch,
 /// UpscaleRun (Phase 7). `CardImportTrips` and `TripMerge` are S13's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -44,6 +45,8 @@ pub enum JobKind {
     TripMerge,
     PhotoCheck,
     SetFlags,
+    BackupCheck,
+    BackupRestore,
 }
 
 impl JobKind {
@@ -64,6 +67,8 @@ impl JobKind {
         JobKind::TripMerge,
         JobKind::PhotoCheck,
         JobKind::SetFlags,
+        JobKind::BackupCheck,
+        JobKind::BackupRestore,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -84,6 +89,8 @@ impl JobKind {
             Self::TripMerge => "trip_merge",
             Self::PhotoCheck => "photo_check",
             Self::SetFlags => "set_flags",
+            Self::BackupCheck => "backup_check",
+            Self::BackupRestore => "backup_restore",
         }
     }
 
@@ -105,6 +112,8 @@ impl JobKind {
                 | Self::CardCull
                 | Self::CardBackup
                 | Self::CardFree
+                | Self::BackupCheck
+                | Self::BackupRestore
         )
     }
 }
@@ -131,6 +140,8 @@ pub enum JobResult {
     TripMerge(MergeReport),
     PhotoCheck(Option<Vec<rawflow_core::notes::Note>>),
     SetFlags(SetFlagsResult),
+    BackupCheck(Vec<BackupRun>),
+    BackupRestore(RestoreReport),
 }
 
 // ---------- event payloads (§3.5) ----------

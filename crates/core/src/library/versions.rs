@@ -7,6 +7,7 @@
 //! A closed version always holds its newest step, wherever the cursor is: undo changes only the version it stops in.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 use super::info::line;
+use super::runs::EditVersion;
 use super::{
     append_edit, arg, implicit_text, load_doc, readable, state_row, write_doc, write_tx, Append,
     Library, Origin, StateDoc,
@@ -122,6 +123,59 @@ fn parsed(raw: &Option<String>) -> Result<EditDoc, EditError> {
         StateDoc::Newer { v, .. } => Err(EditError::DocNewer { v }),
         StateDoc::Unreadable { .. } => Err(EditError::DocParse),
     }
+}
+
+/// The versions as a backup stores them; empty for a photo with only its unnamed first one.
+pub(super) fn backed_up(c: &Connection, hash: &str) -> Result<Vec<EditVersion>, EditError> {
+    let rows = rows(c, hash)?;
+    if matches!(rows.as_slice(), [one] if one.name == "Version 1") {
+        return Ok(Vec::new());
+    }
+    Ok(rows
+        .into_iter()
+        .map(|r| EditVersion {
+            slot: r.slot,
+            name: r.name,
+            open: r.open,
+            doc: r.doc_json.filter(|_| !r.open),
+        })
+        .collect())
+}
+
+/// Writes backed-up versions for a photo that has none of its own. The open one's edit is the photo's, written next.
+pub(super) fn put_back(
+    tx: &Transaction,
+    hash: &str,
+    list: &[EditVersion],
+) -> Result<(), EditError> {
+    let Some(open) = list.iter().find(|v| v.open) else {
+        return match list.is_empty() {
+            true => Ok(()),
+            false => Err(arg("versions", "none of the backed-up versions is open")),
+        };
+    };
+    if list.len() > MAX_VERSIONS || list.iter().filter(|v| v.open).count() > 1 {
+        return Err(arg("versions", "not the versions of one photo"));
+    }
+    tx.execute("DELETE FROM versions WHERE hash = ?1", [hash])?;
+    for v in list {
+        parsed(&v.doc)?;
+        tx.execute(
+            "INSERT INTO versions(hash, slot, name, doc_json, open) VALUES(?1, ?2, ?3, ?4, ?5)",
+            params![
+                hash,
+                v.slot,
+                line("name", &v.name, MAX_NAME)?,
+                v.doc,
+                v.open
+            ],
+        )?;
+    }
+    tx.execute(
+        "UPDATE history SET slot = ?2 WHERE hash = ?1",
+        params![hash, open.slot],
+    )?;
+    Ok(())
 }
 
 /// Moves the open marker to `slot`; `leaving` is the document the version open until now keeps in its row.

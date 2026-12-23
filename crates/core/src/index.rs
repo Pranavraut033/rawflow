@@ -379,7 +379,7 @@ impl Index {
 
     /// Copy every per-photo and per-card-file row of the index at `src` into this one, in one
     /// transaction (S13 §3.4 merge): photos (with `cache_path` prefix `old` rewritten to `new`),
-    /// scenes, videos and backups (unchanged). Rows already here are kept, so a re-run adds nothing.
+    /// scenes, videos, backups and the notes of freed card files (unchanged). Rows already here are kept, so a re-run adds nothing.
     pub fn copy_rows_from(&self, src: &Path, old: &str, new: &str) -> rusqlite::Result<()> {
         // Same schema on both sides: `src` was opened (and so brought up to date) by the caller.
         self.db
@@ -405,7 +405,9 @@ impl Index {
                  INSERT OR IGNORE INTO main.videos(src_path, size, blake3)
                    SELECT src_path, size, blake3 FROM src.videos;
                  INSERT OR IGNORE INTO main.backups(card_path, remote, remote_path, state, method, verified_at)
-                   SELECT card_path, remote, remote_path, state, method, verified_at FROM src.backups;",
+                   SELECT card_path, remote, remote_path, state, method, verified_at FROM src.backups;
+                 INSERT OR IGNORE INTO main.meta(key, value)
+                   SELECT key, value FROM src.meta WHERE substr(key, 1, 6) = 'freed:';",
             )?;
             tx.commit()
         })();

@@ -7,4 +7,8 @@ import type { FreeSkip } from "./FreeSkip";
  * Answer of `card_free_plan`. `remotes`: every remote or `local:` folder holding a verified copy;
  * `only_copy`: the remotes that would hold the only copy (`freecard::only_copy`).
  */
-export type CardFreePlan = { plan_id: string, shoot: string, files: Array<FreeFile>, bytes: number, remotes: Array<string>, only_copy: Array<string>, skipped: Array<FreeSkip>, };
+export type CardFreePlan = { plan_id: string, shoot: string, files: Array<FreeFile>, bytes: number, remotes: Array<string>, only_copy: Array<string>, skipped: Array<FreeSkip>, 
+/**
+ * `files` is empty because the card was freed already: done, not stuck.
+ */
+freed?: boolean, };

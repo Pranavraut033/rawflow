@@ -51,7 +51,7 @@ user go in, and v1 "never" rules give way):
 | §3 "Working copy" in a purgeable cache, one SQLite index per shoot | v2 edits photos **in place** in folders the user opens (referenced, never moved or copied by the editor) and keeps **one library database** in app data; v1 per-shoot indexes are migrated. Importing from a card copies to a folder the user chooses, not to a purgeable cache. (Owner, 2026-12-07.) |
 | §3 "ARW only in practice" | Any RAW that `rawler` decodes, plus JPEG, PNG, TIFF. |
 | §3 success bar (≥80 % no fix, ≤15 min) | Kept for the auto-look path only; not the measure of v2. |
-| P5–P7 roadmap | Replaced by §5 here. Card restore and trip features stay CLI-only in v2. |
+| P5–P7 roadmap | Replaced by §5 here. Card restore stays CLI-only in v2. Trips (S13), and restoring a backup to this computer, are in the app (owner, 2026-12-12 and 2026-12-23). |
 | §2 Architecture: Tauri 2 desktop app on the core (decisions log 2026-11-26 "Rust core + Tauri 2"), and this blueprint's Tauri-only app (2026-12-07) | On macOS the shipped app is native SwiftUI (`mac/`) over `rawflow serve`, which shares the Tauri command table through `crates/api` (S14). The Tauri app stays buildable and tested. (Owner, 2026-12-12.) |
 
 **Non-goals for v2:** mobile; Windows and Linux builds (keep the code portable, do not ship; the
@@ -84,7 +84,7 @@ allows, in this order. L = later; the design must not block it.**
 | Upscale | enlarge with Standard or a downloaded local model, with model cards (§3.6b) | — | AI denoise, face restoration |
 | Export | JPEG, quality, resize, naming, metadata/GPS strip, only-what-changed, **16-bit TIFF and 16-bit PNG** (§3.6a) | 8-bit TIFF/PNG/WebP, watermark, output sharpening, before/after image | — |
 | Guidance | explained auto (have), essentials-first panel with "More", adaptive panel with reset, learning mode (§3.2a), shortcut map | histogram coaching, colour-blind aids | — |
-| v1 workflow | import from card, cull suggestions, backup, free-card stay available as app screens over the existing core | — | card restore, trips in the app |
+| v1 workflow | import from card, cull suggestions, backup (RAWs, edits, exports), free-card stay available as app screens over the existing core; trips with one next step, past backups and restore to this computer (S13 §3.8–3.11; owner, 2026-12-23) | — | restore to a card in the app |
 
 ### 3.2 Layout (Lightroom-style; owner 2026-12-07)
 

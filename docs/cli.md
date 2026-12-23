@@ -314,7 +314,7 @@ The thresholds are in `cull::Tuning` and are listed in the JSON output.
 
 A review page of the camera previews at full preview size, with ✓ Keep / ✗ Reject toggles. It doesn't show the suggestions, so they don't sway you. Paste "Copy result" back to measure how well the suggestions match.
 
-### `rawflow backup (--remote R | --local DIR) [--rejects] [--videos]`
+### `rawflow backup (--remote R | --local DIR) [--rejects] [--videos] [--edits] [--exports] [--no-raws] [--folder ID]`
 
 - **Copies:** each photo's ARW and its camera JPG, from the cache.
 - **Layout:** `<R>/<shoot>/`, with `rejects/` and `videos/` folders. Videos are read straight from the card.
@@ -324,15 +324,41 @@ A review page of the camera previews at full preview size, with ✓ Keep / ✗ R
   - `rclone cryptcheck` when it has none, e.g. crypt;
   - a whole batch fails if rclone says any hash "could not be checked".
 - **`--local`:** copies to `<DIR>/<shoot>/`, then re-hashes with BLAKE3.
+- **`--edits`:** one JSON per photo with an edit, rating, flag or info, in `<dest>/<shoot>/edits/`.
+- **`--exports`:** the exported files that are still there, in `<dest>/<shoot>/exports/`, or under `--exports-local DIR` /
+  `--exports-remote R`. `--no-raws` leaves the RAWs out.
+- **`--folder ID`:** a library folder instead of `--shoot`. One added without a card backs up its exports only
+  (`--no-raws --exports`).
+- A destination that is the photo folder itself fails: the original is not its own backup.
+- Nothing in a backup is overwritten: a changed edit or export goes beside the older one.
+- **The log:** `runs` in the output lists the ids this backup has in `rawflow backup runs`.
 - **Re-runs:** do only what's left.
 - **Exit codes:** 3 if any file failed.
 - **rclone:** `rclone` on PATH, or `RAWFLOW_RCLONE`.
 
-**Card layout:** each `backup --remote` run also stores what `card restore` needs, when the card root recorded at import is mounted. It reads the card read-only and writes `<R>/<shoot>/layout/`:
+**Card layout:** each backup of the RAWs also stores what `card restore` needs, when the card root recorded at import is mounted. It reads the card read-only and writes `<dest>/<shoot>/layout/`:
 - **`manifest.tsv`:** `size<TAB>path` for every file on the card, with paths relative to the card root. It's merged with an earlier manifest, so photos freed from the card stay listed.
 - **`files/<path>`:** every card file that isn't backed up as a photo or video (XMP sidecars, `AVF_INFO/*`, `PRIVATE/M4ROOT/*.XML`, `PRIVATE/AVCHD/BDMV/*`, JPG-only shots), checked by hash like the photos.
 
-If the card isn't mounted, `layout` in the output is `null` and the photo backup still runs.
+If the card isn't mounted, or no file of the shoot is on it any more, `layout` in the output is `null` and the photo backup still runs.
+
+### `rawflow backup runs`
+
+Every past backup, newest first: `id`, `at`, `trip`, destinations, counts, `failed`, `damaged`, `verified_at` and `state`
+(`verified`, `incomplete`, `damaged`, `unreachable`), and `connected`: whether its folders are there now (null for remotes).
+
+### `rawflow backup check [run]`
+
+Reads the files of one backup (default: all) again and compares hashes. A drive that is not connected is `unreachable`, not
+an error. Files on a remote are compared with the local originals when those are unchanged, else downloaded to a temporary
+folder. Exit 3 unless every checked backup is `verified`.
+
+### `rawflow backup restore <run> --to DIR` / `--apply <plan-id>`
+
+The first form prints the plan (`id`, counts, `edits_kept`) and copies nothing. `--apply` copies RAWs, videos and edits to
+`<DIR>/<trip>/` and exports to `<DIR>/Exports/<trip>/`, checks each by BLAKE3, adds the folder to the library, and puts a
+backed-up edit only on a photo that has none. No file is overwritten and the backup is only read. Exit 3 if a file
+failed; `edits_no_photo` counts edits whose photo is not there, such as rejects left out of the backup. The same `--apply` again does the rest. This restores to a folder; for a card use `rawflow card restore`.
 
 ### `rawflow card restore <shoot> <card> [--remote R]`
 
@@ -343,7 +369,7 @@ Puts a backed-up shoot back on a card (e.g. after formatting it to lend the came
   - The output lists `restored`, `already_present`, `conflicts`, `missing` (e.g. videos backed up without `--videos`) and `wrong_size`.
   - Exit code 3 if any of the last three is non-empty.
   - On success it prints the hint to run *Recover Image DB* on the camera.
-- **`--remote`:** defaults to the remote recorded in the shoot's index. It's required when the index is gone or when there are several remotes.
+- **`--remote`:** (a folder path works too) defaults to the destination recorded in the shoot's index. It's required when the index is gone or when there are several remotes.
 
 The prototype was `scripts/restore-card.sh`.
 
@@ -352,6 +378,7 @@ The prototype was `scripts/restore-card.sh`.
 **`--plan`** lists the card files that have a verified copy and still match import. It prints the `plan_id` and writes `<data dir>/plans/<id>.json`.
 - A RAW+JPG pair is listed both or neither.
 - Rejects are listed only if they were backed up, unless you pass `--rejects-without-backup`.
+- `freed` is true when nothing is listed because the card was freed already.
 
 **`--apply`** works in this order:
 1. Re-hashes every card file with BLAKE3.
@@ -369,6 +396,11 @@ It warns once per remote when that remote would be the only copy. There is no fo
 ## Trips (S13)
 
 A trip is a shoot whose folder is `<root>/<trip>/`. See `docs/v2/specs/S13-trips.md`. Every command prints JSON.
+
+### `rawflow trips status [trip | --folder ID]`
+
+Where the trip stands: photo, edit and export counts, what is backed up, what is left on the card, and `next` (`cull`, `edit`,
+`export`, `back_up`, `free_card`, `done`) with an optional `also`. `exports_dirs` lists where its exports are. Without a name or folder: `trips`, each with its `status`.
 
 ### `rawflow trips plan <card>`
 

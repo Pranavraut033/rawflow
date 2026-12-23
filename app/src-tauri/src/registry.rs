@@ -15,6 +15,7 @@ use crate::commands::{AppState, *};
 use crate::error::IpcError;
 use crate::jobs::{Emit, Event, JobId};
 use api::registry::call;
+use rawflow_core::backup::{BackupRun, RestorePlan};
 use rawflow_core::details::Details;
 use rawflow_core::edit::{CropNudge, CropSwap, CurveEdit, EditDoc, ExplainPlan, FineTune, Panel};
 use rawflow_core::export::ExportPlan;
@@ -29,7 +30,7 @@ use rawflow_core::preview::{
     Backend, CropFrame, Histogram, RetouchMarks, RetouchPoint, RetouchSource, SessionId,
 };
 use rawflow_core::share::Credit;
-use rawflow_core::trips::{MergePlan, Trip, TripPlan};
+use rawflow_core::trips::{MergePlan, Trip, TripPlan, TripStatus};
 use rawflow_core::workflow::AutoDoc;
 use serde_json::Value;
 use std::collections::BTreeMap;

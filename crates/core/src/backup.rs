@@ -12,11 +12,14 @@
 use crate::edit::EditError;
 use crate::index::Index;
 use crate::library::{Flag, Library, Progress};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+mod runs;
+pub use runs::*;
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
@@ -96,9 +99,17 @@ pub fn card_files(ix: &Index) -> Result<Vec<CardFile>, Error> {
 }
 
 fn card_files_with(ix: &Index, lib: Option<&Library>) -> Result<Vec<CardFile>, Error> {
+    card_files_by(ix, |blake3, cull| is_reject(lib, blake3, cull))
+}
+
+/// `card_files`, with `reject` deciding from a photo's BLAKE3 and its v1 `cull`.
+pub(crate) fn card_files_by(
+    ix: &Index,
+    reject: impl Fn(&str, &str) -> Result<bool, Error>,
+) -> Result<Vec<CardFile>, Error> {
     let mut out = Vec::new();
     for p in ix.all()? {
-        let reject = is_reject(lib, &p.blake3, &p.cull)?;
+        let reject = reject(&p.blake3, &p.cull)?;
         let name = |s: &str| {
             Path::new(s)
                 .file_name()
@@ -252,7 +263,7 @@ pub fn verify(
         .collect())
 }
 
-fn tempfile_in_data(tag: &str) -> Result<PathBuf, Error> {
+pub(crate) fn tempfile_in_data(tag: &str) -> Result<PathBuf, Error> {
     let d = crate::shoot::data_dir().join("tmp");
     std::fs::create_dir_all(&d)?;
     let n = std::time::SystemTime::now()
@@ -275,18 +286,41 @@ pub struct Report {
     pub layout: Option<crate::card::LayoutReport>,
     /// Stopped early on request; a re-run does only the rest.
     pub cancelled: bool,
+    /// Edit files and exported files now at their destination, hash-checked (S13 §3.9).
+    pub edits: u64,
+    pub exports: u64,
+    /// The `backup_runs` rows this backup wrote, one per trip.
+    pub runs: Vec<i64>,
 }
 
+#[derive(Debug, Clone, Copy, Default)]
 pub struct Opts {
     pub rejects: bool,
     pub videos: bool,
 }
 
 /// Where a backup goes: an rclone remote (or any path rclone accepts) or a local folder.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "CardDest"))]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    schemars(rename = "CardDest")
+)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum Dest {
-    Remote(String),
     Local(PathBuf),
+    Remote(String),
+}
+
+impl Dest {
+    /// The destination's root in rclone syntax (a folder path is a valid one).
+    pub(crate) fn root(&self) -> String {
+        match self {
+            Dest::Remote(r) => r.clone(),
+            Dest::Local(d) => d.display().to_string(),
+        }
+    }
 }
 
 /// One file a backup would cover. `sub` is "", "rejects" or "videos".
@@ -309,10 +343,15 @@ pub struct BackupPlan {
     /// Of `selected`, already verified at this destination.
     pub already_verified: u64,
     pub files: Vec<PlanEntry>,
+    /// Photos whose edit would be backed up; exported files, their bytes and where they would go (S13 §3.9).
+    pub edits: u64,
+    pub exports: u64,
+    pub exports_bytes: u64,
+    pub exports_dest: Option<String>,
 }
 
 /// Card paths already verified on `remote` (the rclone done-set; local uses a key `local:<dir>`).
-fn verified_on(ix: &Index, remote: &str) -> Result<HashSet<String>, Error> {
+pub(crate) fn verified_on(ix: &Index, remote: &str) -> Result<HashSet<String>, Error> {
     Ok(ix
         .backups()?
         .into_iter()
@@ -321,13 +360,21 @@ fn verified_on(ix: &Index, remote: &str) -> Result<HashSet<String>, Error> {
         .collect())
 }
 
+/// `dst` (a path, or an rclone remote, which never matches) is the file `src` itself: no second copy.
+pub(crate) fn is_source(src: &Path, dst: &str) -> bool {
+    let real = |p: &Path| std::fs::canonicalize(p).ok();
+    real(Path::new(dst)).is_some_and(|d| real(src) == Some(d))
+}
+pub(crate) const IS_SOURCE: &str =
+    "this folder holds the original itself, not a copy; choose another folder";
+
 /// Local copy at `dst` exists and hashes to `want`.
 fn local_has(dst: &Path, want: &str) -> bool {
     dst.exists() && crate::shoot::hash_file(dst).ok().as_deref() == Some(want)
 }
 
 /// Key the index files a destination's verified rows under.
-fn dest_key(dest: &Dest) -> String {
+pub(crate) fn dest_key(dest: &Dest) -> String {
     match dest {
         Dest::Remote(r) => r.clone(),
         Dest::Local(d) => format!("local:{}", d.display()),
@@ -383,12 +430,21 @@ pub fn run(
 ) -> Result<Report, Error> {
     match dest {
         Dest::Remote(r) => backup_rclone_with(ix, shoot, r, o, progress, cancel),
-        Dest::Local(d) => backup_local_with(ix, shoot, d, o, progress, cancel),
+        Dest::Local(d) => {
+            let mut rep = backup_local_with(ix, shoot, d, o, progress, cancel)?;
+            if !rep.cancelled {
+                rep.layout = crate::card::backup_layout(ix, shoot, dest, None)?;
+                if let Some(l) = &rep.layout {
+                    rep.failed.extend(l.failed.iter().cloned());
+                }
+            }
+            Ok(rep)
+        }
     }
 }
 
 /// Which files go where: (sub-folder, file) for this run.
-fn selection<'a>(files: &'a [CardFile], o: &Opts) -> Vec<(&'static str, &'a CardFile)> {
+pub(crate) fn selection<'a>(files: &'a [CardFile], o: &Opts) -> Vec<(&'static str, &'a CardFile)> {
     files
         .iter()
         .filter_map(|f| match f.kind {
@@ -483,6 +539,14 @@ pub(crate) fn backup_rclone_files(
             tick(f);
             continue;
         }
+        let at = join(&join(&root, sub), &f.name);
+        if is_source(&f.local, &at) {
+            ix.set_backup(&f.card_path, remote, &at, "unverified", None)?;
+            rep.failed
+                .push(serde_json::json!({ "file": f.card_path, "error": IS_SOURCE }));
+            tick(f);
+            continue;
+        }
         let dir = f.local.parent().unwrap_or(Path::new("/")).to_path_buf();
         groups.entry((sub, dir)).or_default().push(f);
     }
@@ -556,7 +620,7 @@ pub(crate) fn backup_rclone_files(
     if !layout {
         return Ok(rep);
     }
-    rep.layout = crate::card::backup_layout(ix, shoot, remote, method)?;
+    rep.layout = crate::card::backup_layout(ix, shoot, &Dest::Remote(remote.into()), Some(method))?;
     if let Some(l) = &rep.layout {
         rep.failed.extend(l.failed.iter().cloned());
     }
@@ -612,6 +676,14 @@ pub fn backup_local_with(
         if let Err(e) = check_local(ix, f) {
             rep.failed
                 .push(serde_json::json!({ "file": f.card_path, "error": e }));
+            tick(f);
+            continue;
+        }
+        let at = dst.display().to_string();
+        if is_source(&f.local, &at) {
+            ix.set_backup(&f.card_path, &key, &at, "unverified", None)?;
+            rep.failed
+                .push(serde_json::json!({ "file": f.card_path, "error": IS_SOURCE }));
             tick(f);
             continue;
         }

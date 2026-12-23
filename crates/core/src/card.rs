@@ -5,7 +5,7 @@
 //! is not enough to rebuild a card the camera can read: it also needs the folder structure and
 //! the files that are neither photos nor videos (XMP sidecars, `AVF_INFO/*`,
 //! `PRIVATE/M4ROOT/*.XML`, `PRIVATE/AVCHD/BDMV/*`). So every backup also writes, under
-//! `<remote>/<shoot>/layout/`:
+//! `<dest>/<shoot>/layout/` (a remote or a folder):
 //! - `manifest.tsv`: `size<TAB>path` for every file on the card, path relative to the card root;
 //! - `files/<path>`: every card file rawflow does not back up as a photo or video.
 //!
@@ -15,7 +15,7 @@
 //! against the manifest. Ported from the prototype `scripts/restore-card.sh`.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use crate::backup::{self, join, rclone, Method};
+use crate::backup::{self, join, rclone, Dest, Method};
 use crate::index::Index;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -66,31 +66,67 @@ pub struct LayoutReport {
     pub failed: Vec<serde_json::Value>,
 }
 
+/// Whether the card mounted at `root` is the one this trip came from: another card can have the same path and the
+/// same file names, so one of the trip's files must still be there with its import hash (the three smallest are tried).
+fn is_trips_card(ix: &Index, root: &Path) -> Result<bool, Error> {
+    let mut here: Vec<_> = backup::card_files(ix)?
+        .into_iter()
+        .filter(|f| {
+            let m = std::fs::metadata(&f.card_path);
+            Path::new(&f.card_path).starts_with(root) && m.is_ok_and(|m| m.len() == f.size)
+        })
+        .filter_map(|f| Some((f.size, f.card_path, f.blake3?)))
+        .collect();
+    here.sort();
+    Ok(here
+        .iter()
+        .take(3)
+        .any(|(_, p, want)| crate::shoot::hash_file(Path::new(p)).is_ok_and(|h| h == *want)))
+}
+
 /// Back up the card's layout. Reads the card (read-only); returns None when the card root
-/// recorded at import is not mounted, so a backup from the cache alone still works.
+/// recorded at import is not mounted or holds no file of this trip (another card, or one freed of all of them), so a
+/// backup from the cache alone still works. A folder destination is
+/// written without rclone; `method` is only for a remote (None: ask rclone).
 pub fn backup_layout(
     ix: &Index,
     shoot: &str,
-    remote: &str,
-    method: Method,
+    dest: &Dest,
+    method: Option<Method>,
 ) -> Result<Option<LayoutReport>, Error> {
     let Some(root) = ix.meta("card_root")?.map(PathBuf::from) else {
         return Ok(None);
     };
-    if !root.is_dir() {
+    if !root.is_dir() || !is_trips_card(ix, &root)? {
         return Ok(None);
     }
-    let layout = join(&join(remote, shoot), "layout");
+    let layout = join(&join(&dest.root(), shoot), "layout");
     let mut files = Vec::new();
     crate::shoot::walk(&root, &mut files)?;
     let tracked = tracked_on_card(ix, &root)?;
     // Merge with the manifest already on the remote: after a free-card the photos are gone
     // from the card, but they must stay in the manifest to be restorable.
-    let mut entries = rclone_out(&["cat", &join(&layout, "manifest.tsv")])
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| parse_manifest(&String::from_utf8_lossy(&o.stdout)))
-        .unwrap_or_default();
+    let manifest = join(&layout, "manifest.tsv");
+    let mut entries = match dest {
+        Dest::Local(_) => match std::fs::read_to_string(&manifest) {
+            Ok(t) => Some(t),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            // written anew it would lose the freed photos
+            Err(e) => {
+                return Ok(Some(LayoutReport {
+                    card_root: root.display().to_string(),
+                    failed: vec![serde_json::json!({ "file": manifest, "error": e.to_string() })],
+                    ..Default::default()
+                }))
+            }
+        },
+        Dest::Remote(_) => rclone_out(&["cat", &manifest])
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned()),
+    }
+    .map(|t| parse_manifest(&t))
+    .unwrap_or_default();
     let mut extra = Vec::new();
     for f in &files {
         let Some(r) = rel(&root, f) else { continue };
@@ -105,15 +141,20 @@ pub fn backup_layout(
         extra_files: extra.len() as u64,
         ..Default::default()
     };
+    if let Dest::Local(_) = dest {
+        local_layout(&root, Path::new(&layout), &mut entries, &extra, &mut rep)?;
+        ix.set_meta(
+            &format!("layout:{}", dest.root()),
+            &entries.len().to_string(),
+        )?;
+        return Ok(Some(rep));
+    }
+    let method = method.map_or_else(|| backup::pick_method(&dest.root()), Ok)?;
     let tmp = crate::shoot::data_dir().join("tmp");
     std::fs::create_dir_all(&tmp)?;
     let mpath = tmp.join(format!("manifest-{}.tsv", std::process::id()));
     std::fs::write(&mpath, manifest_text(&entries))?;
-    let up = rclone_out(&[
-        "copyto",
-        &mpath.display().to_string(),
-        &join(&layout, "manifest.tsv"),
-    ])?;
+    let up = rclone_out(&["copyto", &mpath.display().to_string(), &manifest])?;
     let _ = std::fs::remove_file(&mpath);
     if !up.status.success() {
         return Err(format!(
@@ -148,8 +189,57 @@ pub fn backup_layout(
             }
         }
     }
-    ix.set_meta(&format!("layout:{remote}"), &entries.len().to_string())?;
+    ix.set_meta(
+        &format!("layout:{}", dest.root()),
+        &entries.len().to_string(),
+    )?;
     Ok(Some(rep))
+}
+
+/// The layout in a plain folder: the extras copied and checked by BLAKE3, then the manifest. An extra that changed on
+/// the card goes beside the one saved first, which stays the one `restore` puts back.
+fn local_layout(
+    card: &Path,
+    layout: &Path,
+    entries: &mut BTreeMap<String, u64>,
+    extra: &[String],
+    rep: &mut LayoutReport,
+) -> Result<(), Error> {
+    std::fs::create_dir_all(layout)?;
+    for r in extra {
+        let (src, first) = (card.join(r), layout.join("files").join(r));
+        let mut copied = || -> Result<(), Error> {
+            let mut dst = first.clone();
+            if first.exists() {
+                let want = crate::shoot::hash_file(&src)?;
+                if crate::shoot::hash_file(&first)? == want {
+                    return Ok(());
+                }
+                entries.insert(r.clone(), first.metadata()?.len());
+                dst = layout.join("files").join(backup::hashed_name(r, &want));
+                if dst.exists() {
+                    return match crate::shoot::hash_file(&dst)? == want {
+                        true => Ok(()),
+                        false => Err("another file has this name in the backup".into()),
+                    };
+                }
+            }
+            if let Some(parent) = dst.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            crate::shoot::copy_verified(&src, &dst).map(|_| ())
+        };
+        match copied() {
+            Ok(()) => rep.extra_verified += 1,
+            Err(e) => rep
+                .failed
+                .push(serde_json::json!({ "file": r, "error": e.to_string() })),
+        }
+    }
+    let tmp = layout.join("manifest.part");
+    std::fs::write(&tmp, manifest_text(entries))?;
+    std::fs::rename(&tmp, layout.join("manifest.tsv"))?;
+    Ok(())
 }
 
 /// Card paths of every shoot imported from the card at `root` (this one and its other trips,

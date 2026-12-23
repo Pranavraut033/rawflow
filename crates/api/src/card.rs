@@ -10,9 +10,11 @@
 use crate::commands::{batch_changed, batch_progress, AppState};
 use crate::error::IpcError;
 use crate::jobs::{spawn, spawn_trip, Emit, Event, JobId, JobKind, JobResult, LibraryChanged};
-use rawflow_core::backup::{self, Dest, Opts};
+use rawflow_core::backup::{self, BackupParts, BackupRun, Dest, Opts, RestorePlan};
 use rawflow_core::library::{FolderId, GridOptions, ItemKey, Library, Progress, Smart};
-use rawflow_core::trips::{self, MergePlan, Problem, RowTag, Trip, TripPlan, TripRow, TripSel};
+use rawflow_core::trips::{
+    self, BackupRequest, MergePlan, Problem, RowTag, Trip, TripPlan, TripRow, TripSel, TripStatus,
+};
 use rawflow_core::{cull, freecard, shoot, workflow};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -44,15 +46,8 @@ pub struct CardCullReq {
     pub shoots: Vec<String>,
 }
 
-/// Where a backup goes (v1 `backup::Dest`): a local folder or an rclone remote.
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
-pub enum CardDest {
-    Local(PathBuf),
-    Remote(String),
-}
+/// Where a backup goes: a local folder or an rclone remote.
+pub type CardDest = Dest;
 
 /// Request of `card_backup_plan` and `card_backup_apply`.
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -67,6 +62,18 @@ pub struct CardBackupReq {
     pub dest: CardDest,
     pub rejects: bool,
     pub videos: bool,
+    /// A library folder instead of trips; one that is no trip's backs up its exports only.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub folder: Option<FolderId>,
+    /// Null: the RAW files only.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub parts: Option<BackupParts>,
+    /// Null: beside the RAW files.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub exports_dest: Option<CardDest>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -141,6 +148,49 @@ pub struct CardImportTripsReq {
     /// Run auto look on the scanned photos that have no edit yet, in the same job.
     #[serde(default)]
     pub auto: bool,
+}
+
+/// Request of `library_trip_status`: a trip, or a library folder (which is its trip when it has one); neither =
+/// the newest trip.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct TripStatusReq {
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub trip: Option<String>,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub folder: Option<FolderId>,
+}
+
+/// Request of `backup_check`: the runs to read again; empty = all.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct BackupCheckReq {
+    pub runs: Vec<i64>,
+}
+
+/// Request of `backup_restore_plan`: a run of `backup_runs` and the folder to copy it into.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct BackupRestorePlanReq {
+    pub run: i64,
+    pub target: PathBuf,
+}
+
+/// Request of `backup_restore_apply`: the `id` of a `RestorePlan`.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct BackupRestoreApplyReq {
+    pub plan_id: String,
 }
 
 /// Request of `library_trip_rename`.
@@ -331,6 +381,20 @@ pub struct BackupPlan {
     pub videos_left_out: u64,
     pub already_verified: u64,
     pub files: Vec<BackupPlanEntry>,
+    /// Photos whose edit would be backed up.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub edits: u64,
+    /// Exported files, their bytes and where they would go.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub exports: u64,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub exports_bytes: u64,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub exports_dest: Option<String>,
 }
 
 /// `backup::Report`; `method` is `check` or `cryptcheck`, `layout` v1's `LayoutReport` as JSON.
@@ -347,6 +411,17 @@ pub struct BackupReport {
     pub failed: Vec<Value>,
     pub layout: Option<Value>,
     pub cancelled: bool,
+    /// Edit files and exported files now in the backup, checked.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub edits: u64,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub exports: u64,
+    /// The ids this backup has in `backup_runs`, one per trip.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub runs: Vec<i64>,
 }
 
 /// `freecard::Skip`: a card file and why it is left alone.
@@ -379,6 +454,10 @@ pub struct CardFreePlan {
     pub remotes: Vec<String>,
     pub only_copy: Vec<String>,
     pub skipped: Vec<FreeSkip>,
+    /// `files` is empty because the card was freed already: done, not stuck.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub freed: bool,
 }
 
 /// Result of `card_free_apply`. `refused` not empty: the precheck found problems and nothing was deleted.
@@ -405,20 +484,39 @@ fn mirror<T: DeserializeOwned>(core: &impl Serialize) -> Result<T, IpcError> {
     serde_json::from_value(v).map_err(|_| IpcError::internal())
 }
 
-impl From<CardDest> for Dest {
-    fn from(d: CardDest) -> Self {
-        match d {
-            CardDest::Local(p) => Dest::Local(p),
-            CardDest::Remote(r) => Dest::Remote(r),
-        }
+/// `shoots`, else `shoot`, else the newest one (v1's error when there is none).
+fn names(shoot: Option<String>, shoots: Vec<String>) -> Result<Vec<String>, IpcError> {
+    match shoots.is_empty() {
+        true => Ok(vec![v1(shoot::open_shoot(shoot.as_deref()))?.0]),
+        false => Ok(shoots),
     }
 }
 
-fn opts(req: &CardBackupReq) -> Opts {
-    Opts {
-        rejects: req.rejects,
-        videos: req.videos,
-    }
+fn check_backup(req: &CardBackupReq) -> Result<(), IpcError> {
+    check_shoots(req.shoot.as_deref(), &req.shoots)?;
+    check_dest(&req.dest)?;
+    req.exports_dest.as_ref().map_or(Ok(()), check_dest)
+}
+
+fn backup_request(req: CardBackupReq) -> Result<BackupRequest, IpcError> {
+    Ok(BackupRequest {
+        shoots: match req.folder {
+            Some(_) => req.shoots,
+            None => names(req.shoot, req.shoots)?,
+        },
+        folder: req.folder,
+        dest: req.dest,
+        exports_dest: req.exports_dest,
+        parts: req.parts.unwrap_or(BackupParts {
+            raws: true,
+            edits: false,
+            exports: false,
+        }),
+        opts: Opts {
+            rejects: req.rejects,
+            videos: req.videos,
+        },
+    })
 }
 
 fn skips(v: &[freecard::Skip]) -> Vec<FreeSkip> {
@@ -602,24 +700,13 @@ pub fn card_cull(
 
 /// What a back up would copy. Writes nothing.
 pub fn card_backup_plan(
-    _state: &AppState,
+    state: &AppState,
     _events: &dyn Emit,
     req: CardBackupReq,
 ) -> Result<BackupPlan, IpcError> {
-    check_shoots(req.shoot.as_deref(), &req.shoots)?;
-    check_dest(&req.dest)?;
-    if !req.shoots.is_empty() {
-        let plan = trips::backup_plan_all(&req.shoots, &req.dest.clone().into(), &opts(&req))?;
-        return mirror(&plan);
-    }
-    let (name, ix) = v1(shoot::open_shoot(req.shoot.as_deref()))?;
-    let plan = v1(backup::plan(
-        &ix,
-        &name,
-        &req.dest.clone().into(),
-        &opts(&req),
-    ))?;
-    mirror(&plan)
+    check_backup(&req)?;
+    let req = backup_request(req)?;
+    mirror(&trips::backup_trips_plan(&*state.library()?, &req)?)
 }
 
 pub fn card_backup_apply(
@@ -627,29 +714,74 @@ pub fn card_backup_apply(
     events: &Arc<dyn Emit>,
     req: CardBackupReq,
 ) -> Result<JobId, IpcError> {
-    check_shoots(req.shoot.as_deref(), &req.shoots)?;
-    check_dest(&req.dest)?;
+    check_backup(&req)?;
+    let lib = state.library()?;
     spawn(state, events, JobKind::CardBackup, None, move |job| {
-        if !req.shoots.is_empty() {
-            let rep = trips::backup_all(
-                &req.shoots,
-                &req.dest.clone().into(),
-                &opts(&req),
-                &|p| job.progress(p),
-                &job.cancel,
-            )?;
-            return Ok((JobResult::CardBackup(mirror(&rep)?), None));
-        }
-        let (name, ix) = v1(shoot::open_shoot(req.shoot.as_deref()))?;
-        let rep = v1(backup::run(
-            &ix,
-            &name,
-            &req.dest.clone().into(),
-            &opts(&req),
+        let req = backup_request(req)?;
+        let rep = trips::backup_trips(&lib, &req, &|p| job.progress(p), &job.cancel)?;
+        Ok((JobResult::CardBackup(mirror(&rep)?), None))
+    })
+}
+
+/// Every past backup, newest first.
+pub fn backup_runs(
+    state: &AppState,
+    _events: &dyn Emit,
+    _req: (),
+) -> Result<Vec<BackupRun>, IpcError> {
+    v1(backup::runs(&*state.library()?))
+}
+
+/// Reads the runs' copies again and compares hashes; a drive that is not there is a state, not an error.
+pub fn backup_check(
+    state: &Arc<AppState>,
+    events: &Arc<dyn Emit>,
+    req: BackupCheckReq,
+) -> Result<JobId, IpcError> {
+    let lib = state.library()?;
+    spawn(state, events, JobKind::BackupCheck, None, move |job| {
+        let runs = v1(backup::check(
+            &lib,
+            &req.runs,
             &|p| job.progress(p),
             &job.cancel,
         ))?;
-        Ok((JobResult::CardBackup(mirror(&rep)?), None))
+        Ok((JobResult::BackupCheck(runs), None))
+    })
+}
+
+/// What a restore would copy where; the plan is also written for `backup_restore_apply` to load.
+pub fn backup_restore_plan(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: BackupRestorePlanReq,
+) -> Result<RestorePlan, IpcError> {
+    v1(backup::restore_plan(
+        &*state.library()?,
+        req.run,
+        &req.target,
+    ))
+}
+
+pub fn backup_restore_apply(
+    state: &Arc<AppState>,
+    events: &Arc<dyn Emit>,
+    req: BackupRestoreApplyReq,
+) -> Result<JobId, IpcError> {
+    let lib = state.library()?;
+    spawn(state, events, JobKind::BackupRestore, None, move |job| {
+        let rep = v1(backup::restore_apply(
+            &lib,
+            &req.plan_id,
+            &|p| job.progress(p),
+            &job.cancel,
+        ))?;
+        crate::log::add_root(&rep.dir);
+        let ch = LibraryChanged {
+            hashes: vec![],
+            folders: true,
+        };
+        Ok((JobResult::BackupRestore(rep), Some(ch)))
     })
 }
 
@@ -660,13 +792,9 @@ pub fn card_free_plan(
     req: CardFreePlanReq,
 ) -> Result<CardFreePlan, IpcError> {
     check_shoots(req.shoot.as_deref(), &req.shoots)?;
-    let plan = if req.shoots.is_empty() {
-        let (name, ix) = v1(shoot::open_shoot(req.shoot.as_deref()))?;
-        v1(freecard::plan(&ix, &name, req.rejects_without_backup))?
-    } else {
-        // one saved plan per trip; `plan_id` lists them (S13 §3.5)
-        trips::free_plan_all(&req.shoots, req.rejects_without_backup)?
-    };
+    let shoots = names(req.shoot, req.shoots)?;
+    // one saved plan per trip; `plan_id` lists them (S13 §3.5)
+    let plan = trips::free_plan_all(&shoots, req.rejects_without_backup)?;
     let remotes: std::collections::BTreeSet<&str> = plan
         .files
         .iter()
@@ -687,6 +815,7 @@ pub fn card_free_plan(
         remotes: remotes.into_iter().map(str::to_string).collect(),
         only_copy: freecard::only_copy(&plan),
         skipped: skips(&plan.skipped),
+        freed: trips::freed(&shoots, &plan)?,
     })
 }
 
@@ -865,14 +994,25 @@ pub fn card_import_trips(
     })
 }
 
-/// Every trip, with the library folder that is exactly its folder.
+/// Every trip, with the library folder that is exactly its folder and its status.
 pub fn library_trips(
     state: &AppState,
     _events: &dyn Emit,
     _req: (),
 ) -> Result<Vec<Trip>, IpcError> {
     let lib = state.library()?;
-    Ok(trips::list(&lib)?)
+    Ok(trips::list_status(&lib)?)
+}
+
+/// Where a trip stands and its next step (S13 §3.8).
+pub fn library_trip_status(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: TripStatusReq,
+) -> Result<TripStatus, IpcError> {
+    check_shoot(req.trip.as_deref())?;
+    let lib = state.library()?;
+    Ok(trips::status(&lib, req.trip.as_deref(), req.folder)?)
 }
 
 /// `trips::rename`: refused (`E_JOB_BUSY`) while a card job, another trip operation or a scan of the

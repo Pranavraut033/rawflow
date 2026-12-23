@@ -15,6 +15,7 @@
 use crate::commands::*;
 use crate::error::{guard, IpcError};
 use crate::jobs::{Emit, JobId};
+use rawflow_core::backup::{BackupRun, RestorePlan};
 use rawflow_core::details::Details;
 use rawflow_core::edit::{CropNudge, CropSwap, CurveEdit, EditDoc, ExplainPlan, FineTune, Panel};
 use rawflow_core::export::ExportPlan;
@@ -29,7 +30,7 @@ use rawflow_core::preview::{
     Backend, CropFrame, Histogram, RetouchMarks, RetouchPoint, RetouchSource, SessionId,
 };
 use rawflow_core::share::Credit;
-use rawflow_core::trips::{MergePlan, Trip, TripPlan};
+use rawflow_core::trips::{MergePlan, Trip, TripPlan, TripStatus};
 use rawflow_core::workflow::AutoDoc;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -151,6 +152,11 @@ macro_rules! for_each_command {
             card_trips_merge (CardTripsMergeReq => CardTripsRows) Quick;
             card_import_trips (CardImportTripsReq => JobId) Job;
             library_trips (() => Vec<Trip>) Quick;
+            library_trip_status (TripStatusReq => TripStatus) Quick;
+            backup_runs (() => Vec<BackupRun>) Quick;
+            backup_check (BackupCheckReq => JobId) Job;
+            backup_restore_plan (BackupRestorePlanReq => RestorePlan) Quick;
+            backup_restore_apply (BackupRestoreApplyReq => JobId) Job;
             library_trip_rename (TripRenameReq => Trip) Quick;
             library_trip_merge_plan (TripMergeReq => MergePlan) Quick;
             library_trip_merge_apply (TripMergeReq => JobId) Job;

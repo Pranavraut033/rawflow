@@ -50,6 +50,9 @@ S13 (trips) in `docs/v2/specs/`. File locations for users: the "Where files live
 - A column added to an existing table goes in `add_columns` (checked on every open), not only in `SCHEMA`: `CREATE TABLE IF NOT EXISTS`
   does not change an old library.
 - `exports.slot` marks files of versions that were not open (NULL = the photo's own file); export state and an export's own target ignore them.
+- `library/runs.rs` holds the run log and the edit JSON of a backup. `restore_edit` is one transaction and leaves a photo with an edit
+  or versions alone. A new kind of per-photo data the person makes must be added to `EditBackup`, or backups lose it.
+- `trips/flow.rs` decides a trip's `next` step (`next_step`, table in S13 §3.8). Front ends show it; never repeat the rule in one.
 - `details.rs` shows serial numbers because it is local display only; export still strips them.
 - Trip grouping (`trips::group`) is a pure function over `(file, day)` pairs; test it without disk.
 - Tests redirect everything with `RAWFLOW_DATA_DIR`, `RAWFLOW_CACHE_DIR` and `RAWFLOW_PHOTO_DIR`; never
@@ -64,12 +67,14 @@ S13 (trips) in `docs/v2/specs/`. File locations for users: the "Where files live
 | `crates/core/src/library/checks.rs` | Focus checks cached per photo hash (`photo_checks`) |
 | `crates/core/src/library/info.rs` | Title, caption, keywords, creator, copyright per photo hash (`photo_info`) |
 | `crates/core/src/library/versions.rs` | Up to five named edits per photo hash (`versions`) |
+| `crates/core/src/library/runs.rs` | Backup run log (`backup_runs`), edits as backup JSON, per-photo facts for a trip's status |
 | `crates/core/src/library/panel.rs` | Adaptive edit panel (S10 §2.4): what shows before "More", pins, promotion of often-used controls |
 | `crates/core/src/notes.rs` | Photo notes: "too dark", "eyes out of focus" and the like |
 | `crates/core/src/details.rs` | The Details tab's label/value rows for one original |
 | `crates/core/src/index.rs` | v1 per-shoot SQLite index: photos, scenes, videos, backups, export state |
 | `crates/core/src/shoot.rs` | `data_dir`, `cache_dir`, `index_path`, `open_shoot`, `hash_file`, v1 `import` |
 | `crates/core/src/trips.rs` | S13: card split into trips (`plan`, `import`, `group`), rename, merge |
+| `crates/core/src/trips/flow.rs` | S13 §3.8-3.9: `status`, `list_status`, `backup_trips` |
 | `crates/core/src/cull.rs` | Cull suggestions: bursts, focus-point sharpness, blinks |
 | `crates/core/src/migrate.rs` | v1 → library migration (owned here) |
 | `crates/core/src/workflow.rs` | Batch edits; owned by [core-edit-model.md](core-edit-model.md) |
@@ -82,6 +87,7 @@ trips in `~/Pictures/rawflow/`. Check `shoot.rs` and `trips.rs` before stating a
 ```bash
 cargo test -p rawflow-core --test library
 cargo test -p rawflow-core --test trips
+cargo test -p rawflow-core --test trip_flow
 cargo test -p rawflow-core --test settings
 cargo test -p rawflow-core --test photo_checks
 cargo test -p rawflow-core --test details

@@ -787,6 +787,11 @@ CREATE TABLE IF NOT EXISTS photo_info(
 CREATE TABLE IF NOT EXISTS versions(
   hash TEXT NOT NULL REFERENCES photos(hash), slot INTEGER NOT NULL, name TEXT NOT NULL, doc_json TEXT,
   open INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(hash, slot));
+CREATE TABLE IF NOT EXISTS backup_runs(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, trip TEXT NOT NULL, folder TEXT, dest TEXT, exports_dest TEXT,
+  parts TEXT NOT NULL, files TEXT NOT NULL, raws INTEGER NOT NULL, videos INTEGER NOT NULL, edits INTEGER NOT NULL,
+  exports INTEGER NOT NULL, bytes INTEGER NOT NULL, failed INTEGER NOT NULL, damaged INTEGER NOT NULL DEFAULT 0,
+  verified_at TEXT, state TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS preset_revs(
   id TEXT PRIMARY KEY, rev INTEGER NOT NULL DEFAULT 0, device TEXT NOT NULL DEFAULT '', vv TEXT NOT NULL DEFAULT '{}');
 CREATE TABLE IF NOT EXISTS tombstones(
@@ -895,11 +900,14 @@ mod checks;
 mod clipboard;
 mod info;
 mod panel;
+mod runs;
 mod settings;
 mod versions;
 pub use clipboard::*;
 pub use info::PhotoInfo;
 pub use panel::*;
+pub use runs::{EditBackup, EditVersion};
+pub(crate) use runs::{ExportedFile, PhotoNow, Put};
 pub use settings::{PanelLayout, Setting, Theme};
 pub use versions::{PhotoVersion, PhotoVersions};
 
@@ -1120,6 +1128,30 @@ fn write_doc(
     };
     let seq = append_edit(tx, hash, st, device, &a)?;
     Ok(Some(seq.max(0) as u64))
+}
+
+fn write_rating(tx: &Transaction, device: &str, hash: &str, rating: u8) -> Result<(), EditError> {
+    let st = state_row(tx, hash)?;
+    if st.rating != rating {
+        tx.execute(
+            "UPDATE state SET rating = ?2, rev_rating = ?3, dev_rating = ?4,
+               vv_rating = json_set(vv_rating, '$.\"' || ?4 || '\"', ?3) WHERE hash = ?1",
+            params![hash, rating, st.rev_rating + 1, device],
+        )?;
+    }
+    Ok(())
+}
+
+fn write_flag(tx: &Transaction, device: &str, hash: &str, flag: Flag) -> Result<(), EditError> {
+    let st = state_row(tx, hash)?;
+    if st.flag != flag {
+        tx.execute(
+            "UPDATE state SET flag = ?2, rev_flag = ?3, dev_flag = ?4,
+               vv_flag = json_set(vv_flag, '$.\"' || ?4 || '\"', ?3) WHERE hash = ?1",
+            params![hash, flag.as_db(), st.rev_flag + 1, device],
+        )?;
+    }
+    Ok(())
 }
 
 /// S05 §2.10: 1 to 5,000 photos, each once; otherwise `E_ARG` and nothing is written.
@@ -2913,19 +2945,9 @@ impl Library {
         if rating > 5 {
             return Err(arg("rating", "must be 0 to 5"));
         }
-        let device = &self.device;
         self.with(|c| {
             let tx = write_tx(c)?;
-            let st = state_row(&tx, hash)?;
-            if st.rating == rating {
-                return Ok(());
-            }
-            let rev = st.rev_rating + 1;
-            tx.execute(
-                "UPDATE state SET rating = ?2, rev_rating = ?3, dev_rating = ?4,
-                   vv_rating = json_set(vv_rating, '$.\"' || ?4 || '\"', ?3) WHERE hash = ?1",
-                params![hash, rating, rev, device],
-            )?;
+            write_rating(&tx, &self.device, hash, rating)?;
             tx.commit()?;
             Ok(())
         })
@@ -2933,20 +2955,10 @@ impl Library {
 
     /// `set_flag` for several photos in one transaction: an unknown hash changes none of them.
     pub fn set_flags(&self, hashes: &[Hash], flag: Flag) -> Result<(), EditError> {
-        let device = &self.device;
         self.with(|c| {
             let tx = write_tx(c)?;
             for hash in hashes {
-                let st = state_row(&tx, hash)?;
-                if st.flag == flag {
-                    continue;
-                }
-                let rev = st.rev_flag + 1;
-                tx.execute(
-                    "UPDATE state SET flag = ?2, rev_flag = ?3, dev_flag = ?4,
-                       vv_flag = json_set(vv_flag, '$.\"' || ?4 || '\"', ?3) WHERE hash = ?1",
-                    params![hash, flag.as_db(), rev, device],
-                )?;
+                write_flag(&tx, &self.device, hash, flag)?;
             }
             tx.commit()?;
             Ok(())
@@ -2954,22 +2966,7 @@ impl Library {
     }
 
     pub fn set_flag(&self, hash: &str, flag: Flag) -> Result<(), EditError> {
-        let device = &self.device;
-        self.with(|c| {
-            let tx = write_tx(c)?;
-            let st = state_row(&tx, hash)?;
-            if st.flag == flag {
-                return Ok(());
-            }
-            let rev = st.rev_flag + 1;
-            tx.execute(
-                "UPDATE state SET flag = ?2, rev_flag = ?3, dev_flag = ?4,
-                   vv_flag = json_set(vv_flag, '$.\"' || ?4 || '\"', ?3) WHERE hash = ?1",
-                params![hash, flag.as_db(), rev, device],
-            )?;
-            tx.commit()?;
-            Ok(())
-        })
+        self.set_flags(&[hash.to_string()], flag)
     }
 
     // ----- v1 migration, photo arguments -----

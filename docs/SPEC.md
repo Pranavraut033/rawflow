@@ -157,6 +157,9 @@ cannot play clips. `rawflow card restore` puts every file back at its original p
 against the manifest, then tells the user to run *Recover Image DB* on the camera. A flattened
 photo backup alone cannot rebuild the card. Prototype: `scripts/restore-card.sh`.
 
+**Restore to this computer** (owner, 2026-12-23): the app and the CLI list past backups, check them again and copy one
+back to a folder, with its edits and exports (`docs/v2/specs/S13-trips.md` §3.10–3.11). It only reads the backup.
+
 ## 3d. Community preset library (growth engine)
 
 Goal: a fast-growing library of community presets without every addition needing a code
@@ -273,7 +276,7 @@ Defaults below are decided unless the owner overrides them; items marked **Owner
 |---|---|---|---|
 | 1 | Cache lifecycle | Default: keep a shoot's cache until it is exported **and** backup-verified, then auto-clear after 7 days or on `rawflow cache clear`; size cap 50 GB (configurable), evict completed shoots first. If purged mid-edit: refill from the card if inserted, else from the remote. Edits live in the index, so nothing is lost. | Builder |
 | 2 | Recognising photos across card → cache → remote | BLAKE3 content hash recorded at import; quick filename+size check first, hash on mismatch. | Builder |
-| 3 | Back up exported JPEGs? | Default off; toggle/flag `--backup-exports` → `<remote>/exports/<shoot>/`. Default export folder `~/Pictures/<name>/<shoot>/`, JPEG q90, sRGB, EXIF kept, GPS kept (toggle to strip). | Builder |
+| 3 | Back up exported JPEGs? | Amended 2026-12-23: a part of the backup with its own destination, asked each time (`--exports`, S13 §3.9). Default export folder `~/Pictures/<name>/<shoot>/`, JPEG q90, sRGB, EXIF kept, GPS kept (toggle to strip). | Builder |
 | 4 | Google Drive sign-in | Owner creates a Google Cloud project + OAuth "desktop" client with only the `drive.file` scope (non-sensitive, so no 100-user cap per Google's unverified-apps page; users see an "unverified app" screen until brand verification). Client ID ships in the app (desktop client IDs are public by design). Needed by P5 only; P4 uses existing rclone remotes. | **Owner** |
 | 5 | rclone | CLI: use `rclone` on PATH, else the bundled copy. App: bundle rclone as a Tauri sidecar. | Builder |
 | 6 | CLIP model download | Opt-in: first time "Auto look" needs scene detection, show the size and ask; without it, rules-only (level 1) still works. Pick a checkpoint whose model card licence is MIT (some LAION/DataComp ViT-B-32 cards are tagged MIT — verify the chosen one). | Builder (P0) |

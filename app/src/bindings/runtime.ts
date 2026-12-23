@@ -97,6 +97,8 @@ export const JOB_KINDS = [
   "trip_merge",
   "photo_check",
   "set_flags",
+  "backup_check",
+  "backup_restore",
 ] as const;
 
 export const COMMAND_NAMES = [
@@ -205,6 +207,11 @@ export const COMMAND_NAMES = [
   "card_trips_merge",
   "card_import_trips",
   "library_trips",
+  "library_trip_status",
+  "backup_runs",
+  "backup_check",
+  "backup_restore_plan",
+  "backup_restore_apply",
   "library_trip_rename",
   "library_trip_merge_plan",
   "library_trip_merge_apply",

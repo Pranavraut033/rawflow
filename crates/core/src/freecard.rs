@@ -76,6 +76,16 @@ fn plan_id(files: &[PlanFile]) -> Result<String, Error> {
 
 /// The plan the index gives right now (nothing written).
 fn derive(ix: &Index, shoot: &str, rejects_without_backup: bool) -> Result<Plan, Error> {
+    derive_from(ix, shoot, &backup::card_files(ix)?, rejects_without_backup)
+}
+
+/// `derive` with the trip's card files in hand.
+pub(crate) fn derive_from(
+    ix: &Index,
+    shoot: &str,
+    all: &[CardFile],
+    rejects_without_backup: bool,
+) -> Result<Plan, Error> {
     let mut copies: BTreeMap<String, Vec<Copy>> = BTreeMap::new();
     for b in ix.backups()? {
         if b.state == "verified" {
@@ -88,8 +98,7 @@ fn derive(ix: &Index, shoot: &str, rejects_without_backup: bool) -> Result<Plan,
     }
     let mut files = Vec::new();
     let mut skipped = Vec::new();
-    let all = backup::card_files(ix)?;
-    for f in &all {
+    for f in all {
         let why = eligible(f, copies.get(&f.card_path), rejects_without_backup);
         match why {
             Ok(()) => files.push(PlanFile {
@@ -157,6 +166,23 @@ fn eligible(
     } else {
         "no verified backup yet".into()
     })
+}
+
+/// Prefix of the index's `meta` keys that record a card file `apply` deleted.
+pub(crate) const FREED_KEY: &str = "freed:";
+
+/// The card was freed: every file of the kept photos was deleted by `apply` and is not on the card now.
+pub fn freed(ix: &Index, files: &[CardFile]) -> Result<bool, Error> {
+    let gone: BTreeSet<String> = ix.meta_keys(FREED_KEY)?.into_iter().collect();
+    let mut kept = files
+        .iter()
+        .filter(|f| f.kind != Kind::Video && !f.reject)
+        .peekable();
+    Ok(kept.peek().is_some()
+        && kept.all(|f| {
+            gone.contains(&format!("{FREED_KEY}{}", f.card_path))
+                && !Path::new(&f.card_path).exists()
+        }))
 }
 
 /// Delete every saved plan of `shoot` (its trip was renamed or merged away, S13 §3.3–3.4);
@@ -376,6 +402,11 @@ pub fn apply_with(
         }
         match std::fs::remove_file(&f.card_path) {
             Ok(()) => {
+                // the file is gone whatever happens here: a failed note only costs the "Card freed" line
+                let key = format!("{FREED_KEY}{}", f.card_path);
+                if let Err(e) = ix.set_meta(&key, &crate::library::now()) {
+                    log::warn!("noting a freed card file: {e}");
+                }
                 out.deleted.push(f.card_path.clone());
                 out.bytes += f.size;
                 progress(Progress {

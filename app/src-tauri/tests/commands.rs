@@ -47,6 +47,7 @@ fn first_sample_arw() -> Option<PathBuf> {
 }
 
 #[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)] // a short test log
 enum Entry {
     Returned,
     Ev(Event),
@@ -426,6 +427,11 @@ const BUILT: &[&str] = &[
     "card_trips_plan",
     "card_import_trips",
     "library_trips",
+    "library_trip_status",
+    "backup_runs",
+    "backup_check",
+    "backup_restore_plan",
+    "backup_restore_apply",
     "library_trip_rename",
     "library_trip_merge_plan",
     "library_trip_merge_apply",
@@ -502,6 +508,8 @@ fn s09_a1_registry_equals_built_list() {
         "card_backup_apply",
         "card_free_apply",
         "card_import_trips",
+        "backup_check",
+        "backup_restore_apply",
         "library_trip_merge_apply",
         "photo_check",
     ];
@@ -1132,8 +1140,8 @@ fn s09_a3_error_code_holds_every_section_3_4_code() {
     assert_eq!(ours, spec_codes());
     assert_eq!(
         JobKind::ALL.len(),
-        16,
-        "the Phase 4 job kinds, S13's two, photo_check and set_flags"
+        18,
+        "the Phase 4 job kinds, S13's four, photo_check and set_flags"
     );
     for k in [
         "card_import",

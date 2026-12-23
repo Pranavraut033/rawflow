@@ -163,6 +163,7 @@ The Mac tabs, ticks and locked switches are judged in the real window (S10-A64),
 | Explained auto | Edit | Auto button; its reason in the help line and "Why this look" |
 | Essentials-first panel, adaptive panel with reset, learning mode, shortcut map | Edit, Settings | §2.2 and §2.4; panel menu; Settings switch; `?` overlay |
 | Import from card, cull suggestions, backup, free card | Card | the four steps: `card_import`, `card_cull`, `card_backup_plan` / `_apply`, `card_free_plan` / `_apply` |
+| A trip's next step; past backups, check, restore | Library, Export, Card, Backups | `library_trip_status` (`next`, `also`; S13 §3.8); `backup_runs`, `backup_check`, `backup_restore_plan` / `_apply` (S13 §3.10–3.11) |
 
 ### 2.4 Adaptive panel (decided, blueprint §3.2a item 2)
 - `control_usage[id]` (local) counts **app runs** in which the user changed that control at least once (a committed
@@ -289,6 +290,8 @@ colours only from `design/themes.json` tokens; minimum window 1100 × 700 (S09).
 #### 2.7.8 Card
 - **Purpose, regions.** Run the v1 card flows as screens: Import, Cull, Back up, Free card. Step bar on top; one step per screen; each destructive step is plan → confirm → apply, never a skip.
 - **States, commands.** `card_import`, `card_cull`, `card_backup_plan`, `card_backup_apply`, `card_free_plan`, `card_free_apply`; `job_*` for progress; errors arrive as `E_V1` with v1's text (S09 §3.3). HANDOVER §Screens lists what each step must handle: no card, progress, failed files with retry, offline, "Keep a local copy instead".
+- **Any trip, one flow (owner, 2026-12-23).** Back up and Free card work on any trip of the Library, not only this session's import. Back up covers RAW files, edits and exports; the exports destination is asked each time, `backup_dest_exports` preselected. An empty free-card plan with `freed` means done, not "nothing can be freed". The step bar and the primary button show `TripStatus` and never work out a step themselves (S13 §3.8).
+- **Backups.** Past backups (`backup_runs`), newest first, with their state; `backup_check` for one or all (`unreachable` = the drive is not connected, not damage); restore is plan → confirm → apply and says how many photos keep their current edits.
 - **Keys, access.** P, X, U, Z, ← → in Cull as in §2.5; Esc back. Free-card confirm: `role="alertdialog"`, initial focus on Cancel, Enter never deletes, danger button at the far end (HANDOVER). **Brief:** draw the step bar, each step's empty, running and error state, and the confirm dialog; 1100 × 700.
 
 #### 2.7.9 Upscale…

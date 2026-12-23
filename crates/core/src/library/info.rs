@@ -4,7 +4,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 use super::{arg, io_err, state_row, write_tx, Library};
 use crate::edit::EditError;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
 
 const MAX_LINE: usize = 200;
@@ -64,7 +64,7 @@ impl PhotoInfo {
     }
 }
 
-fn stored(c: &Connection, hash: &str) -> Result<PhotoInfo, EditError> {
+pub(super) fn stored(c: &Connection, hash: &str) -> Result<PhotoInfo, EditError> {
     let row = c
         .query_row(
             "SELECT title, caption, keywords, creator, copyright FROM photo_info WHERE hash = ?1",
@@ -104,34 +104,47 @@ impl Library {
     /// that carry metadata read as changed (edit hash NULL, as S08 `repair` does), so the next export rewrites them.
     /// `writing` rows too: `repair` may later mark one done.
     pub fn info_set(&self, hash: &str, info: &PhotoInfo) -> Result<(), EditError> {
-        let info = info.checked()?;
-        let keywords = serde_json::to_string(&info.keywords).map_err(io_err)?;
         self.with(|c| {
             let tx = write_tx(c)?;
-            state_row(&tx, hash)?;
-            if stored(&tx, hash)? == info {
-                return Ok(());
-            }
-            if info == PhotoInfo::default() {
-                tx.execute("DELETE FROM photo_info WHERE hash = ?1", [hash])?;
-            } else {
-                tx.execute(
-                    "INSERT INTO photo_info(hash, title, caption, keywords, creator, copyright)
-                     VALUES(?1, ?2, ?3, ?4, ?5, ?6)
-                     ON CONFLICT(hash) DO UPDATE SET title = excluded.title, caption = excluded.caption,
-                       keywords = excluded.keywords, creator = excluded.creator, copyright = excluded.copyright",
-                    params![hash, info.title, info.caption, keywords, info.creator, info.copyright],
-                )?;
-            }
-            tx.execute(
-                "UPDATE exports SET edit_hash = NULL WHERE hash = ?1
-                   AND COALESCE(format, 'jpeg') = 'jpeg' AND COALESCE(metadata, 'all') != 'none'",
-                [hash],
-            )?;
+            write(&tx, hash, info)?;
             tx.commit()?;
             Ok(())
         })
     }
+}
+
+/// `info_set` inside a transaction.
+pub(super) fn write(tx: &Transaction, hash: &str, info: &PhotoInfo) -> Result<(), EditError> {
+    let info = info.checked()?;
+    let keywords = serde_json::to_string(&info.keywords).map_err(io_err)?;
+    state_row(tx, hash)?;
+    if stored(tx, hash)? == info {
+        return Ok(());
+    }
+    if info == PhotoInfo::default() {
+        tx.execute("DELETE FROM photo_info WHERE hash = ?1", [hash])?;
+    } else {
+        tx.execute(
+            "INSERT INTO photo_info(hash, title, caption, keywords, creator, copyright)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(hash) DO UPDATE SET title = excluded.title, caption = excluded.caption,
+               keywords = excluded.keywords, creator = excluded.creator, copyright = excluded.copyright",
+            params![
+                hash,
+                info.title,
+                info.caption,
+                keywords,
+                info.creator,
+                info.copyright
+            ],
+        )?;
+    }
+    tx.execute(
+        "UPDATE exports SET edit_hash = NULL WHERE hash = ?1
+           AND COALESCE(format, 'jpeg') = 'jpeg' AND COALESCE(metadata, 'all') != 'none'",
+        [hash],
+    )?;
+    Ok(())
 }
 
 #[cfg(test)]

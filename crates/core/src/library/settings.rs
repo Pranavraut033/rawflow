@@ -357,12 +357,13 @@ fn remote_inner(
     Ok(wins)
 }
 
-const LOCAL_KEYS: [&str; 11] = [
+const LOCAL_KEYS: [&str; 12] = [
     "control_usage",
     "control_usage_gen",
     "tips_dismissed",
     "export_dest",
     "backup_dest",
+    "backup_dest_exports",
     "card_run",
     "window",
     "last_folder",
@@ -384,7 +385,7 @@ fn check_local(key: &str, v: &Value) -> Result<(), EditError> {
         "export_dest" => v
             .as_str()
             .is_some_and(|s| std::path::Path::new(s).is_absolute()),
-        "backup_dest" => v.as_object().is_some_and(|o| {
+        "backup_dest" | "backup_dest_exports" => v.as_object().is_some_and(|o| {
             let value = o.get("value").and_then(Value::as_str).unwrap_or("");
             o.len() == 2
                 && !value.is_empty()
@@ -553,7 +554,11 @@ mod local_tests {
 
     #[test]
     fn backup_dest_validates() {
-        let ok = |v| check_local("backup_dest", &v).is_ok();
+        let ok = |v| {
+            let r = check_local("backup_dest", &v).is_ok();
+            assert_eq!(check_local("backup_dest_exports", &v).is_ok(), r);
+            r
+        };
         assert!(ok(json!({"kind": "local", "value": "/Volumes/Backup"})));
         assert!(ok(json!({"kind": "remote", "value": "nas:photos"})));
         assert!(!ok(json!({"kind": "local", "value": "Backup/rel"})));

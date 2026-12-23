@@ -1288,6 +1288,67 @@ fn s13_trips_commands_print_the_core_results() {
     assert_eq!(v["moved"], json!(1));
     assert!(!root.join("B").exists() && root.join("Lisbon/DSC00002.ARW").exists());
     e.fails(&["trips", "merge", "B", "Lisbon"], "E_TRIP_UNKNOWN");
+
+    // S13 §3.8-3.11: status, a backup in the log, a check and a restore
+    let v = e.ok(&["trips", "status", "Lisbon"]);
+    assert_eq!(
+        (v["photos"].clone(), v["next"].clone()),
+        (json!(2), json!("cull"))
+    );
+    let v = e.ok(&["trips", "status"]);
+    assert_eq!(v["trips"][0]["status"]["trip"], json!("Lisbon"));
+    let folder = v["trips"][0]["folder"].to_string();
+    let v = e.ok(&["trips", "status", "--folder", &folder]);
+    assert_eq!(v["trip"], json!("Lisbon"));
+    let scans = e.root.join("scans");
+    std::fs::create_dir_all(&scans).unwrap();
+    let id = e.lib().add_folder(&scans).unwrap().to_string();
+    let to = scans.join("out");
+    let args = ["backup", "--folder", &id, "--local", to.to_str().unwrap()];
+    e.fails(&args, "E_IPC_ARG");
+    e.ok(&[&args[..], &["--no-raws", "--exports"]].concat());
+    let (to, back) = (e.root.join("backup"), e.root.join("back"));
+    let (to, back) = (to.to_str().unwrap(), back.to_str().unwrap());
+    let v = e.ok(&[
+        "--shoot",
+        "Lisbon",
+        "backup",
+        "--local",
+        to,
+        "--edits",
+        "--exports",
+    ]);
+    assert_eq!(
+        (v["verified"].clone(), v["edits"].clone()),
+        (json!(2), json!(0))
+    );
+    let run = v["runs"][0].to_string();
+    let v = e.ok(&["backup", "runs"]);
+    assert_eq!(v["runs"][0]["id"].to_string(), run);
+    assert_eq!(
+        v["runs"][0]["dest"],
+        json!({ "kind": "local", "value": to })
+    );
+    let v = e.ok(&["backup", "check", &run]);
+    assert_eq!(v["runs"][0]["state"], json!("verified"));
+    let v = e.ok(&["backup", "restore", &run, "--to", back, "--plan"]);
+    assert_eq!(
+        (v["command"].clone(), v["raws"].clone()),
+        (json!("backup restore plan"), json!(2))
+    );
+    assert!(!Path::new(back).exists(), "the plan copies nothing");
+    let v = e.ok(&["backup", "restore", "--apply", v["id"].as_str().unwrap()]);
+    assert_eq!(
+        (v["copied"].clone(), v["failed"].clone()),
+        (json!(2), json!([]))
+    );
+    assert!(Path::new(back).join("Lisbon/DSC00001.ARW").exists());
+    std::fs::remove_dir_all(to).unwrap();
+    let (code, v) = e.rf(&["backup", "check"]);
+    assert_eq!(
+        (code, v["runs"][0]["state"].clone()),
+        (3, json!("unreachable"))
+    );
 }
 
 #[test]

@@ -11,7 +11,11 @@ import type { ApplyPresetReq } from "./ApplyPresetReq";
 import type { AutoBatchReq } from "./AutoBatchReq";
 import type { AutoDoc } from "./AutoDoc";
 import type { Backend } from "./Backend";
+import type { BackupCheckReq } from "./BackupCheckReq";
 import type { BackupPlan } from "./BackupPlan";
+import type { BackupRestoreApplyReq } from "./BackupRestoreApplyReq";
+import type { BackupRestorePlanReq } from "./BackupRestorePlanReq";
+import type { BackupRun } from "./BackupRun";
 import type { BatchReport } from "./BatchReport";
 import type { BeforeDocReq } from "./BeforeDocReq";
 import type { CardBackupReq } from "./CardBackupReq";
@@ -109,6 +113,7 @@ import type { QrPngReq } from "./QrPngReq";
 import type { Query } from "./Query";
 import type { ReasonPartsReq } from "./ReasonPartsReq";
 import type { ResetGroupReq } from "./ResetGroupReq";
+import type { RestorePlan } from "./RestorePlan";
 import type { RestoreReq } from "./RestoreReq";
 import type { RetouchMarks } from "./RetouchMarks";
 import type { RetouchMarksReq } from "./RetouchMarksReq";
@@ -135,6 +140,8 @@ import type { Trip } from "./Trip";
 import type { TripMergeReq } from "./TripMergeReq";
 import type { TripPlan } from "./TripPlan";
 import type { TripRenameReq } from "./TripRenameReq";
+import type { TripStatus } from "./TripStatus";
+import type { TripStatusReq } from "./TripStatusReq";
 import type { UndoBatchReq } from "./UndoBatchReq";
 import type { VersionAddReq } from "./VersionAddReq";
 import type { VersionRenameReq } from "./VersionRenameReq";
@@ -677,6 +684,31 @@ export function libraryTrips(): Promise<Array<Trip>> {
   return invoke<Array<Trip>>("library_trips", { req: null });
 }
 
+/** `library_trip_status` (quick) */
+export function libraryTripStatus(req: TripStatusReq): Promise<TripStatus> {
+  return invoke<TripStatus>("library_trip_status", { req });
+}
+
+/** `backup_runs` (quick) */
+export function backupRuns(): Promise<Array<BackupRun>> {
+  return invoke<Array<BackupRun>>("backup_runs", { req: null });
+}
+
+/** `backup_check` (job, answers a JobId; progress and result arrive as events) */
+export function backupCheck(req: BackupCheckReq): Promise<JobId> {
+  return invoke<JobId>("backup_check", { req });
+}
+
+/** `backup_restore_plan` (quick) */
+export function backupRestorePlan(req: BackupRestorePlanReq): Promise<RestorePlan> {
+  return invoke<RestorePlan>("backup_restore_plan", { req });
+}
+
+/** `backup_restore_apply` (job, answers a JobId; progress and result arrive as events) */
+export function backupRestoreApply(req: BackupRestoreApplyReq): Promise<JobId> {
+  return invoke<JobId>("backup_restore_apply", { req });
+}
+
 /** `library_trip_rename` (quick) */
 export function libraryTripRename(req: TripRenameReq): Promise<Trip> {
   return invoke<Trip>("library_trip_rename", { req });
@@ -878,6 +910,11 @@ sharp: number, }>;
   cardTripsMerge(req: CardTripsMergeReq): Promise<CardTripsRows>;
   cardImportTrips(req: CardImportTripsReq): Promise<JobId>;
   libraryTrips(): Promise<Array<Trip>>;
+  libraryTripStatus(req: TripStatusReq): Promise<TripStatus>;
+  backupRuns(): Promise<Array<BackupRun>>;
+  backupCheck(req: BackupCheckReq): Promise<JobId>;
+  backupRestorePlan(req: BackupRestorePlanReq): Promise<RestorePlan>;
+  backupRestoreApply(req: BackupRestoreApplyReq): Promise<JobId>;
   libraryTripRename(req: TripRenameReq): Promise<Trip>;
   libraryTripMergePlan(req: TripMergeReq): Promise<MergePlan>;
   libraryTripMergeApply(req: TripMergeReq): Promise<JobId>;
@@ -1007,6 +1044,11 @@ export const commands: Commands = {
   cardTripsMerge,
   cardImportTrips,
   libraryTrips,
+  libraryTripStatus,
+  backupRuns,
+  backupCheck,
+  backupRestorePlan,
+  backupRestoreApply,
   libraryTripRename,
   libraryTripMergePlan,
   libraryTripMergeApply,
