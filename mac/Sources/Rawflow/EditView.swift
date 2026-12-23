@@ -802,18 +802,18 @@ final class CanvasScroll {
     }
 }
 
-/// Semi-transparent red tint over the in-focus grid cells (`score >= map.sharp`) of the displayed photo.
+/// Focus peaking, as on a camera: the in-focus edges (`score >= map.sharp`) of the displayed photo, drawn in green.
 struct FocusOverlay: View {
     let map: FocusMap
     let photoRect: CGRect
     let containerSize: CGSize
-    private static let tint = Color(.sRGB, red: 1, green: 0.1, blue: 0.1).opacity(0.35)
+    private static let tint = Color(.sRGB, red: 0.1, green: 1, blue: 0.2)
 
     var body: some View {
         Canvas { ctx, _ in
-            for rect in FocusMapLayout.sharpRects(in: map, photoRect: photoRect) {
-                ctx.fill(Path(rect), with: .color(Self.tint))
-            }
+            var path = Path()
+            for rect in FocusMapLayout.sharpRects(in: map, photoRect: photoRect) { path.addRect(rect) }
+            ctx.fill(path, with: .color(Self.tint))
         }
         .frame(width: containerSize.width, height: containerSize.height)
         .allowsHitTesting(false)

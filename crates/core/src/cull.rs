@@ -259,8 +259,6 @@ pub fn global_sharpness(g: &Grey) -> Option<f32> {
 /// Default grid dimensions for [`focus_map`].
 pub const FOCUS_MAP_COLS: usize = 16;
 pub const FOCUS_MAP_ROWS: usize = 12;
-/// Side of a tile of [`focus_map_fine`] in pixels; `sharpness` needs 12 and loses 3 at each image border.
-pub const FOCUS_TILE_PX: usize = 20;
 /// Below this no tile counts as in focus: a crisp edge scores about 2.5, a soft one 1.
 pub const FOCUS_FLOOR: f32 = 1.5;
 
@@ -273,8 +271,8 @@ pub struct FocusMap {
     pub cols: u32,
     pub rows: u32,
     pub scores: Vec<f32>,
-    /// Tiles scoring at or above this are the photo's in-focus ones: 85 % of its 95th-percentile tile, never
-    /// under [`FOCUS_FLOOR`], so a soft photo marks nothing and a sharp one marks its sharpest parts.
+    /// Cells scoring at or above this are the in-focus ones. [`focus_map`]: 85 % of the 95th-percentile tile, never
+    /// under [`FOCUS_FLOOR`]. [`focus_peaks`]: 1, with every score 0 or 1.
     #[serde(default = "focus_floor")]
     pub sharp: f32,
 }
@@ -283,9 +281,90 @@ fn focus_floor() -> f32 {
     FOCUS_FLOOR
 }
 
-/// [`focus_map`] with square tiles of [`FOCUS_TILE_PX`], whatever the photo's shape.
-pub fn focus_map_fine(g: &Grey) -> FocusMap {
-    focus_map(g, g.w / FOCUS_TILE_PX, g.h / FOCUS_TILE_PX)
+/// Side of a cell of [`focus_peaks`] in pixels.
+pub const FOCUS_CELL_PX: usize = 2;
+
+/// Focus peaking, as on a camera: marks the in-focus edges themselves. A cell of [`FOCUS_CELL_PX`] scores 1 when it
+/// holds an edge pixel whose crispness (peak fine gradient ÷ gradient after a 5×5 box blur: about 2.5 for a crisp
+/// step, 1 for a soft one) is among the photo's crispest: at least 85 % of the 95th-percentile edge pixel, never under
+/// 2. Every other cell scores 0, and `sharp` is 1. A photo that is soft everywhere marks nothing.
+// ponytail: one f32 per cell in JSON (about 700 KiB for a 1024 px render); send runs if the payload ever matters.
+// proven: sat is (w+1)*(h+1) and box() reads x-2..=x+3, y-2..=y+3 with 3 <= x < w-3 (likewise y); fg is w*h and is
+// read at x-1..=x+1; ratio is w*h; scores is cols*rows with cols = ceil(w/2), so (x/2, y/2) is inside.
+#[allow(clippy::indexing_slicing)]
+pub fn focus_peaks(g: &Grey) -> FocusMap {
+    let (w, h) = (g.w, g.h);
+    let (cols, rows) = (
+        w.div_ceil(FOCUS_CELL_PX).max(1),
+        h.div_ceil(FOCUS_CELL_PX).max(1),
+    );
+    let mut scores = vec![0f32; cols * rows];
+    let map = |scores| FocusMap {
+        cols: cols as u32,
+        rows: rows as u32,
+        scores,
+        sharp: 1.0,
+    };
+    if w < 8 || h < 8 || g.px.len() < w * h {
+        return map(scores);
+    }
+    let mut sat = vec![0f64; (w + 1) * (h + 1)];
+    for y in 0..h {
+        let mut row = 0f64;
+        for x in 0..w {
+            row += f64::from(g.at(x, y));
+            sat[(y + 1) * (w + 1) + x + 1] = sat[y * (w + 1) + x + 1] + row;
+        }
+    }
+    let blur = |x: usize, y: usize| {
+        let (x0, y0, x1, y1) = (x - 2, y - 2, x + 3, y + 3);
+        let s = sat[y1 * (w + 1) + x1] - sat[y0 * (w + 1) + x1] - sat[y1 * (w + 1) + x0]
+            + sat[y0 * (w + 1) + x0];
+        (s / 25.0) as f32
+    };
+    let mut fg = vec![0f32; w * h];
+    for y in 1..h - 1 {
+        for x in 1..w - 1 {
+            fg[y * w + x] =
+                (g.at(x + 1, y) - g.at(x - 1, y)).hypot(g.at(x, y + 1) - g.at(x, y - 1));
+        }
+    }
+    // The crispness of every edge pixel; 0 where there is no edge (the blurred gradient is under the noise floor).
+    let mut ratio = vec![0f32; w * h];
+    let mut ranked = Vec::new();
+    for y in 3..h - 3 {
+        for x in 3..w - 3 {
+            let coarse = (blur(x + 1, y) - blur(x - 1, y)).hypot(blur(x, y + 1) - blur(x, y - 1));
+            if coarse <= 0.02 {
+                continue;
+            }
+            let mut fine = 0f32;
+            for yy in y - 1..=y + 1 {
+                for xx in x - 1..=x + 1 {
+                    fine = fine.max(fg[yy * w + xx]);
+                }
+            }
+            // Only the ridge of the edge is marked, so a line stays a line.
+            if fg[y * w + x] >= 0.5 * fine {
+                ratio[y * w + x] = fine / coarse;
+            }
+            ranked.push(fine / coarse);
+        }
+    }
+    if ranked.is_empty() {
+        return map(scores);
+    }
+    let k = (ranked.len() * 95 / 100).min(ranked.len() - 1);
+    let (_, top, _) = ranked.select_nth_unstable_by(k, f32::total_cmp);
+    let cut = (*top * 0.85).max(2.0);
+    for y in 3..h - 3 {
+        for x in 3..w - 3 {
+            if ratio[y * w + x] >= cut {
+                scores[(y / FOCUS_CELL_PX) * cols + x / FOCUS_CELL_PX] = 1.0;
+            }
+        }
+    }
+    map(scores)
 }
 
 /// Sharpness score for each tile of a `cols × rows` grid over `g`, row-major.

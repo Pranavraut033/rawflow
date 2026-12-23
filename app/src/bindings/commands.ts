@@ -455,14 +455,14 @@ export function previewFaces(req: PreviewHistogramReq): Promise<Array<[number, n
 /** `preview_focus_map` (quick) */
 export function previewFocusMap(req: PreviewHistogramReq): Promise<{ cols: number, rows: number, scores: Array<number>, 
 /**
- * Tiles scoring at or above this are the photo's in-focus ones: 85 % of its 95th-percentile tile, never
- * under [`FOCUS_FLOOR`], so a soft photo marks nothing and a sharp one marks its sharpest parts.
+ * Cells scoring at or above this are the in-focus ones. [`focus_map`]: 85 % of the 95th-percentile tile, never
+ * under [`FOCUS_FLOOR`]. [`focus_peaks`]: 1, with every score 0 or 1.
  */
 sharp: number, }> {
   return invoke<{ cols: number, rows: number, scores: Array<number>, 
 /**
- * Tiles scoring at or above this are the photo's in-focus ones: 85 % of its 95th-percentile tile, never
- * under [`FOCUS_FLOOR`], so a soft photo marks nothing and a sharp one marks its sharpest parts.
+ * Cells scoring at or above this are the in-focus ones. [`focus_map`]: 85 % of the 95th-percentile tile, never
+ * under [`FOCUS_FLOOR`]. [`focus_peaks`]: 1, with every score 0 or 1.
  */
 sharp: number, }>("preview_focus_map", { req });
 }
@@ -793,8 +793,8 @@ export interface Commands {
   previewFaces(req: PreviewHistogramReq): Promise<Array<[number, number, number, number]>>;
   previewFocusMap(req: PreviewHistogramReq): Promise<{ cols: number, rows: number, scores: Array<number>, 
 /**
- * Tiles scoring at or above this are the photo's in-focus ones: 85 % of its 95th-percentile tile, never
- * under [`FOCUS_FLOOR`], so a soft photo marks nothing and a sharp one marks its sharpest parts.
+ * Cells scoring at or above this are the in-focus ones. [`focus_map`]: 85 % of the 95th-percentile tile, never
+ * under [`FOCUS_FLOOR`]. [`focus_peaks`]: 1, with every score 0 or 1.
  */
 sharp: number, }>;
   autoReasonParts(req: ReasonPartsReq): Promise<Array<[string, Array<string>]>>;

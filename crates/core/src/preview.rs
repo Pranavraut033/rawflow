@@ -1513,8 +1513,8 @@ impl Engine {
         res
     }
 
-    /// Tile-by-tile sharpness grid (square 20 px tiles, row-major) of the whole output, computed with
-    /// [`crate::cull::focus_map_fine`] on the luma of a 1024 px render.
+    /// Focus peaking of the whole output: the in-focus edges, as [`crate::cull::focus_peaks`] marks them on the luma
+    /// of a 1024 px render.
     pub fn focus_map(
         &self,
         session: SessionId,
@@ -1534,7 +1534,7 @@ impl Engine {
             h: img.h,
             px,
         };
-        Ok(crate::cull::focus_map_fine(&grey))
+        Ok(crate::cull::focus_peaks(&grey))
     }
 
     /// `focus_map` of a document.
@@ -2352,36 +2352,22 @@ mod explain_tests {
         let map = eng.focus_map_doc(sess, &EditDoc::default());
         assert!(map.is_ok(), "{map:?}");
         let Ok(map) = map else { return };
-        // 512 × 384 in 20 px tiles.
-        assert_eq!((map.cols, map.rows), (25, 19));
-        let (cols, rows) = (map.cols as usize, map.rows as usize);
-        assert_eq!(map.scores.len(), cols * rows);
-        let (mut left_sum, mut left_n, mut right_sum, mut right_n) =
-            (0.0f32, 0usize, 0.0f32, 0usize);
-        for r in 1..rows - 1 {
-            for c in 1..cols - 1 {
-                let s = map.scores.get(r * cols + c).copied().unwrap_or(0.0);
-                // The sharp half is what the overlay marks; the blurred half is not.
-                if c < cols / 2 - 1 {
-                    assert!(s >= map.sharp, "sharp tile {c},{r}: {s} < {}", map.sharp);
-                } else if c > cols / 2 + 1 {
-                    assert!(s < map.sharp, "blurred tile {c},{r}: {s} >= {}", map.sharp);
-                }
-                if c < cols / 2 - 1 {
-                    left_sum += s;
-                    left_n += 1;
-                } else if c > cols / 2 + 1 {
-                    right_sum += s;
-                    right_n += 1;
-                }
-            }
-        }
-        let left_mean = left_sum / left_n as f32;
-        let right_mean = right_sum / right_n as f32;
+        // 512 × 384 in 2 px cells: edges are marked in the sharp half and nowhere in the blurred one.
+        assert_eq!((map.cols, map.rows), (256, 192));
+        let cols = map.cols as usize;
+        let marked = |from: usize, to: usize| {
+            map.scores
+                .iter()
+                .enumerate()
+                .filter(|(i, s)| (from..to).contains(&(i % cols)) && **s >= map.sharp)
+                .count()
+        };
         assert!(
-            left_mean > right_mean + 0.3,
-            "left_mean={left_mean} right_mean={right_mean}"
+            marked(0, cols / 2 - 8) > 500,
+            "sharp half: {}",
+            marked(0, cols / 2 - 8)
         );
+        assert_eq!(marked(cols / 2 + 8, cols), 0);
     }
 }
 

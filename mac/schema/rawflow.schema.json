@@ -4017,7 +4017,7 @@
         },
         "sharp": {
           "default": 1.5,
-          "description": "Tiles scoring at or above this are the photo's in-focus ones: 85 % of its 95th-percentile tile, never under [`FOCUS_FLOOR`], so a soft photo marks nothing and a sharp one marks its sharpest parts.",
+          "description": "Cells scoring at or above this are the in-focus ones. [`focus_map`]: 85 % of the 95th-percentile tile, never under [`FOCUS_FLOOR`]. [`focus_peaks`]: 1, with every score 0 or 1.",
           "format": "float",
           "type": "number"
         }
