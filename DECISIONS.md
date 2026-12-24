@@ -143,3 +143,4 @@ Goal: the approved plan (toast pile; trip status, backup of RAWs + edits + expor
 - Left for the owner: RAWs saved first, then a part export, offers only "Free card" (core rule order) while the plan's table says "Continue editing" + "Back up now"
 - Left: the step bar is outside Edit's Tab order (S14 §2.13 fixes that order; accessibility pass is last)
 - Swift still derives kept count and per-step "done" from status facts; the core should return them (open)
+- Owner (2026-12-24): follow the table — a part-exported trip keeps Export first even when RAWs are saved and the card can be freed; Free card stays reachable from the step bar (reversible: yes)

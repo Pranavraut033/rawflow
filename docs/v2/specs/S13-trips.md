@@ -125,8 +125,8 @@ a backup holds a verified copy of it as it is now. "The export just finished" is
 | # | State | `next` | `also` |
 |---|---|---|---|
 | 1 | no kept photo: videos not saved / files can be freed / else | `back_up` / `free_card` / `done` | — |
-| 2 | every kept photo exported and unchanged, and RAWs not saved, or exports not saved and no backup started since the newest export with the exports left out | `back_up` | — |
-| 3 | RAWs saved, files can be freed from the card | `free_card` | — |
+| 2 | every kept photo exported and unchanged, and RAWs or edits not saved, or exports not saved and no backup started since the newest export with the exports left out | `back_up` | — |
+| 3 | RAWs saved, files can be freed from the card, and every kept photo exported or none started | `free_card` | — |
 | 4 | every kept photo exported (card freed or not connected) | `done` | `open_exports` |
 | 5 | some photo exported, or edited by the person | `export` | `back_up` |
 | 6 | nothing culled, edited or exported | `cull` | `edit` |

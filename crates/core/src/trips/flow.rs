@@ -159,13 +159,14 @@ fn next_step(s: &TripStatus, seen: Seen) -> (TripStep, Option<TripAlso>) {
     {
         return (TripStep::BackUp, None);
     }
-    if b.raws.all() && freeable {
+    let started = seen.by_hand || s.exported + s.changed > 0;
+    // A trip being worked on keeps Export first (S13 §3.8); Free card stays reachable from the step bar.
+    if b.raws.all() && freeable && (all_exported || !started) {
         return (TripStep::FreeCard, None);
     }
     if all_exported {
         return done;
     }
-    let started = seen.by_hand || s.exported + s.changed > 0;
     let back_up = !(b.raws.all() && edits_saved && b.exports.all());
     let back_up = back_up.then_some(TripAlso::BackUp);
     match (started, s.culled, s.card.is_some()) {
@@ -887,6 +888,11 @@ mod tests {
         // backed up and verified, the card still holds the files
         save(&mut s);
         assert_eq!(next_step(&s, hand), (FreeCard, None));
+        // saved, card still full, but one photo edited again: Export stays first
+        (s.exported, s.changed) = (9, 1);
+        assert_eq!(next_step(&s, hand), (Export, None));
+        export(&mut s, 10);
+        save(&mut s);
         // card freed
         s.card = Some(TripCard {
             freed: true,
