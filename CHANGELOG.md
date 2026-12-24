@@ -8,5 +8,5 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 - `rawflow` command line: import, cull, back up, edit, export and free the card (v1, phases P0–P4).
 - Native macOS app (SwiftUI over `rawflow serve`) with filmstrip editing, presets, crop and perspective, focus peek.
-- 58 bundled presets, shareable as a file, a text code or a QR code.
+- 72 bundled presets, shareable as a file, a text code or a QR code.
 - Release builds find `presets/` beside the binary or in `Rawflow.app/Contents/Resources/`.

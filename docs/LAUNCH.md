@@ -10,7 +10,6 @@ rules on the day. Publishing, posting and account creation are owner-only. `[Bra
 - [ ] Decide the version number. The workflow marks every `v0.*` tag as a pre-release, and GitHub's
       `releases/latest` link skips pre-releases. For `v0.*`, link to `/releases` or to the exact tag.
 - [ ] rclone: the app needs it installed for cloud backups. Say so next to the download, or bundle it.
-- [ ] README: it says 58 presets, the validator counts 72. `CHANGELOG.md` says 58 too.
 - [ ] `https://rawflow.pranavraut.dev` is live (no answer on 2026-12-24). Main button becomes Download; "Is it out yet?" goes.
 - [ ] Send the one promised mail to the waitlist, on release day.
 - [ ] Set the GitHub homepage field and add topics: `raw-photo-editor`, `photography`, `photo-culling`, `cli`.

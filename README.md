@@ -22,7 +22,7 @@ A Tauri app for Windows and Linux is kept in the repository and catches up later
 - **Back up** to a local folder or any [rclone](https://rclone.org) remote, with every file verified.
 - **Edit** with light, colour, tone curve, HSL, noise reduction, dehaze, crop and straighten. The preview runs on
   the GPU and matches the export.
-- **58 bundled presets**, plus your own. Share one as a file, a text code or a QR code.
+- **72 bundled presets**, plus your own. Share one as a file, a text code or a QR code.
 - **Auto look** picks a preset for each photo and tells you why.
 - **Export** to JPEG, 16-bit TIFF or 16-bit PNG.
 - **Free the card** safely. rawflow lists what it would delete, checks every file again, and asks you before it deletes.
