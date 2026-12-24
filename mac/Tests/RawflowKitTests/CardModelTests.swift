@@ -49,7 +49,7 @@ private func freeDone(job: Int, deleted: String, refused: String) -> Data {
 @Test
 func free_card_applies_only_by_the_confirmed_plan_id() async throws {
     let (app, pipe, client, ring) = try await fakeApp()
-    defer { withExtendedLifetime(ring) {} }
+    defer { withExtendedLifetime((app, ring)) {} }
     let model = app.card
 
     async let opened: Void = model.openConfirm()
@@ -73,7 +73,7 @@ func free_card_applies_only_by_the_confirmed_plan_id() async throws {
 @Test
 func free_card_apply_sends_nothing_without_a_confirmed_plan() async throws {
     let (app, pipe, _, ring) = try await fakeApp()
-    defer { withExtendedLifetime(ring) {} }
+    defer { withExtendedLifetime((app, ring)) {} }
     let model = app.card
     let plan = CardFreePlan(
         bytes: 1, files: [], freed: nil, onlyCopy: [], planId: "never-confirmed", remotes: [], shoot: "Lisbon", skipped: [])
@@ -85,7 +85,7 @@ func free_card_apply_sends_nothing_without_a_confirmed_plan() async throws {
 @Test
 func a_refused_free_result_is_shown_not_treated_as_success() async throws {
     let (app, pipe, client, ring) = try await fakeApp()
-    defer { withExtendedLifetime(ring) {} }
+    defer { withExtendedLifetime((app, ring)) {} }
     let model = app.card
 
     async let opened: Void = model.openConfirm()
@@ -104,23 +104,175 @@ func a_refused_free_result_is_shown_not_treated_as_success() async throws {
     #expect(pipe.sentCount == 2)  // plan and apply; no `card_run` clear, as after a success
 }
 
+/// A trip's status as the core sends it.
+private func tripStatus(exports: Int, trip: String = #""Lisbon""#) -> String {
+    let card = trip == "null" ? "null" : #"{"freeable":0,"freeable_bytes":0,"freed":false,"on_card":3,"present":true}"#
+    return #"{"also":null,"backup":{"edits":{"files":1,"saved":0},"exports":{"files":\#(exports),"saved":0},"last_run":null,"raw_dests":[],"raws":{"files":3,"saved":0},"videos":{"files":0,"saved":0}},"card":\#(card),"changed":0,"culled":true,"edited":3,"exported":\#(exports),"exports_dirs":[],"folder":7,"name":"Lisbon","never_exported":\#(3 - exports),"next":"back_up","photos":3,"rejects":0,"trip":\#(trip)}"#
+}
+
+private let lisbon = TripStatusReq(folder: 7, trip: nil)
+
 @MainActor
 @Test
-func the_backup_destination_comes_back_from_the_saved_value() async throws {
+func a_backup_starts_with_the_last_places_chosen() async throws {
     let (app, pipe, client, ring) = try await fakeApp()
-    defer { withExtendedLifetime(ring) {} }
-    let model = app.card
+    defer { withExtendedLifetime((app, ring)) {} }
+    let model = app.backUp
+    model.open(lisbon)
+    async let status: Void = app.flow.read(lisbon)
+    try await answer(pipe, client, .libraryTripStatus, tripStatus(exports: 3))
+    await status
+    #expect(model.req == nil)  // no place yet
 
-    async let read: Void = model.readBackupPlan()
-    let get = try await answer(pipe, client, .localGet, #"{"kind":"remote","value":"b2:Photos"}"#)
-    guard case .object(let o) = get else { Issue.record("local_get request is not an object"); return }
-    #expect(o["key"] == .string("backup_dest"))
+    async let read: Void = model.readPlan()
+    let raws = try await answer(pipe, client, .localGet, #"{"kind":"local","value":"/Volumes/SSD/backup"}"#)
+    #expect(raws["key"] == .string("backup_dest"))
+    let exports = try await answer(pipe, client, .localGet, #"{"kind":"remote","value":"b2:Photos"}"#)
+    #expect(exports["key"] == .string("backup_dest_exports"))
     let sent = try #require(await pipe.nextSent())
     #expect(sent.cmd == Command.cardBackupPlan.rawValue)
+    #expect(sent.req["shoots"] == .array([.string("Lisbon")]))
+    #expect(sent.req["parts"] == .object(["raws": .bool(true), "edits": .bool(true), "exports": .bool(true)]))
     await client.receive(Serve.err(sent.id, "E_INTERNAL", "no plan in this test"))
     await read
-    #expect(model.dest == .remote)
-    #expect(model.remote == "b2:Photos")
+    #expect(model.dest(.raws) == .local(value: "/Volumes/SSD/backup"))
+    #expect(model.req?.exportsDest == .remote(value: "b2:Photos"))
+
+    model.withExports = false
+    #expect(model.req?.parts?.exports == false && model.req?.exportsDest == nil)
+}
+
+@MainActor
+@Test
+func an_added_folder_backs_up_its_exports_only() async throws {
+    let (app, pipe, client, ring) = try await fakeApp()
+    defer { withExtendedLifetime((app, ring)) {} }
+    let model = app.backUp
+    model.open(lisbon)
+    async let status: Void = app.flow.read(lisbon)
+    try await answer(pipe, client, .libraryTripStatus, tripStatus(exports: 2, trip: "null"))
+    await status
+    model.choose(.local(value: "/b"), for: .exports)
+    let kept = try await answer(pipe, client, .localSet, "null")
+    #expect(kept["key"] == .string("backup_dest_exports"))
+    #expect(kept["value"] == .object(["kind": .string("local"), "value": .string("/b")]))
+    await until("saved") { !model.saving }
+    #expect(model.req?.folder == 7 && model.req?.shoots == nil)
+    #expect(model.req?.parts == BackupParts(edits: false, exports: true, raws: false))
+}
+
+@MainActor
+@Test
+func a_status_is_not_fresh_after_a_change_and_is_never_asked_for_no_trip() async throws {
+    let (app, pipe, client, ring) = try await fakeApp()
+    defer { withExtendedLifetime((app, ring)) {} }
+    await app.flow.read(TripStatusReq(folder: nil, trip: nil))
+    #expect(pipe.sentCount == 0)
+
+    async let read: Void = app.flow.read(lisbon)
+    try await answer(pipe, client, .libraryTripStatus, tripStatus(exports: 0))
+    await read
+    #expect(app.flow.fresh(lisbon) != nil)
+    app.flow.changed()
+    #expect(app.flow.fresh(lisbon) == nil && app.flow.status(lisbon) != nil)
+
+    // A failed read keeps the last answer: a running backup is drawn from it.
+    async let failed: Void = app.flow.read(lisbon)
+    let sent = try #require(await pipe.nextSent())
+    await client.receive(Serve.err(sent.id, "E_INTERNAL", "busy"))
+    await failed
+    #expect(app.flow.fresh(lisbon) == nil && app.flow.status(lisbon) != nil && app.flow.errors[lisbon] == "busy")
+}
+
+@MainActor
+@Test
+func card_takes_any_trip_and_forgets_the_last_ones_results() async throws {
+    let (app, _, _, ring) = try await fakeApp()
+    defer { withExtendedLifetime((app, ring)) {} }
+    let model = app.card
+    #expect(model.choose(TripFolder(folder: 7, name: "Lisbon")))
+    model.freeRun = .done(FreeResult(bytes: 1, cancelled: false, deleted: ["/c/a.nef"], errors: [], refused: []))
+    #expect(model.choose(TripFolder(folder: 7, name: "Lisbon")) && !model.freeRun.idle)
+    model.freeRejects = true
+    model.restored = true
+    #expect(model.choose(TripFolder(folder: 8, name: "Rome")))
+    #expect(model.shoots == ["Rome"] && model.freeRun.idle && !model.freeRejects && !model.restored)
+    model.cullRun = .running(3)
+    #expect(!model.choose(TripFolder(folder: 7, name: "Lisbon")) && model.shoots == ["Rome"])
+}
+
+@MainActor
+@Test
+func a_free_plan_that_comes_after_a_trip_change_is_dropped() async throws {
+    let (app, pipe, client, ring) = try await fakeApp()
+    defer { withExtendedLifetime((app, ring)) {} }
+    let model = app.card
+    #expect(model.choose(TripFolder(folder: 7, name: "Lisbon")))
+    async let opened: Void = model.openConfirm()
+    let sent = try #require(await pipe.nextSent())
+    #expect(model.choose(TripFolder(folder: 8, name: "Rome")))
+    await client.receive(Serve.ok(sent.id, freePlan("plan-9")))
+    await opened
+    #expect(model.confirm == nil && model.freePlan.none && !model.opening)
+}
+
+@MainActor
+@Test
+func the_saved_run_keeps_a_trips_steps_with_that_trip() async throws {
+    let (app, pipe, client, ring) = try await fakeApp()
+    defer { withExtendedLifetime((app, ring)) {} }
+    let model = app.card
+    async let loaded: Void = model.loadRun()
+    try await answer(
+        pipe, client, .localGet,
+        #"{"src":"/c","trips":[{"name":"Lisbon","folder":7},{"name":"Rome","folder":8}],"finished":["import"]}"#)
+    try await answer(
+        pipe, client, .libraryTrips,
+        #"[{"dir":"/lib/Lisbon","folder":7,"name":"Lisbon"},{"dir":"/lib/Rome","folder":8,"name":"Rome"}]"#)
+    await loaded
+    #expect(model.choose(TripFolder(folder: 8, name: "Rome")))
+    model.finish(.cull)
+    let saved = try await answer(pipe, client, .localSet, "null")
+    // A relaunch opens the first trip, with these steps done.
+    #expect(saved["value"]?["finished"] == .array([.string("import"), .string("cull")]))
+    guard case .array(let trips)? = saved["value"]?["trips"] else { Issue.record("no trips"); return }
+    #expect(trips.map { $0["name"] } == [.string("Rome"), .string("Lisbon")])
+}
+
+@MainActor
+@Test
+func a_backup_that_fails_out_of_sight_is_told_and_kept() async throws {
+    let (app, pipe, client, ring) = try await fakeApp()
+    defer { withExtendedLifetime((app, ring)) {} }
+    let model = app.backUp
+    model.open(lisbon)
+    async let status: Void = app.flow.read(lisbon)
+    try await answer(pipe, client, .libraryTripStatus, tripStatus(exports: 3))
+    await status
+    model.choose(.local(value: "/b"), for: .raws)
+    try await answer(pipe, client, .localSet, "null")
+    await until("saved") { !model.saving }
+
+    async let ended: Void = model.start()
+    // The exports went with the RAW files: their place is kept too. The two requests come in either order.
+    var seen: [String] = []
+    for _ in 0..<2 {
+        let sent = try #require(await pipe.nextSent())
+        seen.append(sent.cmd)
+        if sent.cmd == Command.localSet.rawValue {
+            #expect(sent.req["key"] == .string("backup_dest_exports"))
+            await client.receive(Serve.ok(sent.id, "null"))
+        } else {
+            await client.receive(Serve.err(sent.id, "E_INTERNAL", "The drive is full."))
+        }
+    }
+    await ended
+    await until("saved") { !model.saving }
+    #expect(Set(seen) == [Command.localSet.rawValue, Command.cardBackupApply.rawValue])
+    #expect(app.toasts.last?.kind == .error && app.toasts.last?.action != nil)
+    model.withExports = false
+    model.open(lisbon)
+    #expect(model.run.error == "The drive is full." && !model.withExports)
 }
 
 private let savedRun = #"{"src":"/Volumes/CARD","trips":[{"name":"Lisbon","folder":7}],"finished":["import","cull"]}"#
@@ -129,7 +281,7 @@ private let savedRun = #"{"src":"/Volumes/CARD","trips":[{"name":"Lisbon","folde
 @Test
 func the_card_run_comes_back_when_its_trip_is_still_in_the_library() async throws {
     let (app, pipe, client, ring) = try await fakeApp()
-    defer { withExtendedLifetime(ring) {} }
+    defer { withExtendedLifetime((app, ring)) {} }
     let model = app.card
 
     async let loaded: Void = model.loadRun()
@@ -137,7 +289,7 @@ func the_card_run_comes_back_when_its_trip_is_still_in_the_library() async throw
     try await answer(pipe, client, .libraryTrips, #"[{"dir":"/lib/Lisbon","folder":7,"name":"Lisbon"}]"#)
     await loaded
     #expect(model.shoots == ["Lisbon"])
-    #expect(model.step == .backup)
+    #expect(model.step == .free)
     #expect(model.restored)
 }
 
@@ -145,7 +297,7 @@ func the_card_run_comes_back_when_its_trip_is_still_in_the_library() async throw
 @Test
 func the_card_run_is_dropped_when_its_trip_left_the_library() async throws {
     let (app, pipe, client, ring) = try await fakeApp()
-    defer { withExtendedLifetime(ring) {} }
+    defer { withExtendedLifetime((app, ring)) {} }
     let model = app.card
 
     async let loaded: Void = model.loadRun()

@@ -422,13 +422,9 @@ final class EditModel {
     }
 
     /// Trip folder id of the open photo: the active folder filter, or the library folder containing its path.
-    private var currentFolderId: Int? {
+    var currentFolderId: Int? {
         if let f = app.folder { return f }
-        guard let path = current?.path else { return nil }
-        return app.folders.first { folder in
-            let prefix = folder.path.hasSuffix("/") ? folder.path : folder.path + "/"
-            return path.hasPrefix(prefix)
-        }?.id
+        return current?.path.flatMap { app.folders.holding([$0]) }
     }
 
     /// Asks the core for the top 4 suggested controls for this trip folder (with device-wide fallback).

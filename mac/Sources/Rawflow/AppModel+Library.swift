@@ -546,7 +546,7 @@ extension AppModel {
         do {
             _ = try await client.libraryTripRename(TripRenameReq(from: from, to: to))
             await loadItems()
-            trips = (try? await client.libraryTrips()) ?? trips
+            await loadTrips()
             return nil
         } catch {
             return Self.errorText(error)
@@ -575,7 +575,7 @@ extension AppModel {
                 say(r.leftBehind.isEmpty ? .success : .warning, text)
             }
             await loadItems()
-            trips = (try? await client.libraryTrips()) ?? trips
+            await loadTrips()
             return nil
         } catch {
             return Self.errorText(error)

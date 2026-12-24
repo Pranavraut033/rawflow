@@ -45,6 +45,12 @@ public struct Motion: Equatable, Sendable {
     public static let move = Motion(seconds: 0.22, curve: .easeInOut)
     /// A sheet or panel opened by the pointer, a finished job's tick.
     public static let large = Motion(seconds: 0.35)
+
+    // The step bar's own two (`stepped-progress-bar`, `path-draw`): a line that is drawn needs longer than a fade.
+    /// The line to the next step fills.
+    public static let segment = Motion(seconds: 0.45)
+    /// A step's tick draws itself.
+    public static let tick = Motion(seconds: 0.32)
 }
 
 /// The Edit view's regions that have a fill (S14 §2.13 items 2-3).

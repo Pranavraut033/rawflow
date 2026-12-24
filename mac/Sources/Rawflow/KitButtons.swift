@@ -20,6 +20,9 @@ enum KitButton: Equatable {
     case row(on: Bool = false)
     /// A photo or card: an outline on hover, so nothing tints the photo. No ring: its grid takes the focus as a whole.
     case tile
+
+    /// A button's height, for a line that keeps its place while it has no button.
+    static let height: CGFloat = 28
 }
 
 struct KitButtonStyle: ButtonStyle {
@@ -86,7 +89,7 @@ struct KitButtonStyle: ButtonStyle {
             switch kind {
             case .primary, .secondary, .destructive:
                 configuration.label.font(.scale(.body)).fontWeight(.medium).lineLimit(1)
-                    .padding(.horizontal, Scale.Space.m).frame(minHeight: 28)
+                    .padding(.horizontal, Scale.Space.m).frame(minHeight: KitButton.height)
             case .chip:
                 configuration.label.font(.scale(.label)).lineLimit(1)
                     .padding(.horizontal, Scale.Space.s).frame(minHeight: UIPolicy.minimumTarget)

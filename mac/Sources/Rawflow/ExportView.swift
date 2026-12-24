@@ -7,16 +7,16 @@ import RawflowKit
 // Named one by one: the generated `View` (`preview::View`) would hide SwiftUI's.
 import struct RawflowProtocol.ExportReport
 import enum RawflowProtocol.ExportFormat
-import struct RawflowProtocol.JobProgress
 import enum RawflowProtocol.MetadataMode
 import enum RawflowProtocol.Scope
+import struct RawflowProtocol.TripStatusReq
 import SwiftUI
 
 struct ExportView: View {
     @Bindable var app: AppModel
     let tokens: Tokens
-    @FocusState private var nameFocus: Bool
-    @FocusState private var edgeFocus: Bool
+    @State private var nameFocus = false
+    @State private var edgeFocus = false
     @State private var more = false
     @State private var stale = LoadPhase.Stage.hidden
     @Environment(\.uiPolicy) private var policy
@@ -138,13 +138,12 @@ struct ExportView: View {
                     }
                     // Always in its place, so the form does not move.
                     HStack(spacing: Scale.Space.xs) {
-                        TextField("Pixels", text: Bindable(model).edgeDraft)
-                            .textFieldStyle(.roundedBorder)
-                            .focused($edgeFocus)
+                        KitField(
+                            placeholder: "Pixels", text: Bindable(model).edgeDraft, focus: $edgeFocus,
+                            spoken: "Long edge in pixels", tokens: tokens)
                             .frame(width: 64)
                             .onSubmit { model.commit("resize") }
                             .onChange(of: edgeFocus) { if !edgeFocus && model.useEdge { model.commit("resize") } }
-                            .accessibilityLabel("Long edge in pixels")
                             .help("The longer side, in pixels")
                         Text("px").foregroundStyle(tokens(.muted))
                     }
@@ -179,10 +178,7 @@ struct ExportView: View {
     private var moreFields: some View {
         VStack(alignment: .leading, spacing: Scale.Space.l) {
             field("File names", "name") {
-                TextField("File names", text: Bindable(model).name)
-                    .labelsHidden()
-                    .textFieldStyle(.roundedBorder)
-                    .focused($nameFocus)
+                KitField(placeholder: "File names", text: Bindable(model).name, focus: $nameFocus, tokens: tokens)
                     .onSubmit { model.commit("name") }
                     .onChange(of: nameFocus) { if !nameFocus { model.commit("name") } }
                     .help("The pattern each exported file is named by")
@@ -254,7 +250,11 @@ struct ExportView: View {
                 }
                 .transition(policy.fade)
         case .running:
-            pane { ExportProgress(app: app, planned: count, tokens: tokens) }.transition(policy.fade)
+            pane {
+                RunningLine(
+                    app: app, tokens: tokens, label: "Exporting…", unit: model.ranFiles ? " files" : " photos", file: true, job: model.jobId,
+                    stopping: model.cancelling, cancel: model.cancel)
+            }.transition(policy.fade)
         case .done(let report, let names):
             pane { done(report, names) }.transition(policy.fade)
         case .failed(let why):
@@ -331,7 +331,7 @@ struct ExportView: View {
 
     private func planCard(_ items: [String], _ skipped: [String], _ unchanged: Int) -> some View {
         VStack(alignment: .leading, spacing: Scale.Space.l) {
-            card {
+            VStack(alignment: .leading, spacing: Scale.Space.s) {
                 Text(verbatim: "\(ExportModel.counted(items.count, files: model.inFiles)) will be exported").font(.scale(.heading))
                     .numberRoll(items.count)
                 if !items.isEmpty {
@@ -346,6 +346,7 @@ struct ExportView: View {
                         title: "Photos that will be skipped", lines: skipped)
                 }
             }
+            .boxed(tokens)
             // An older plan stays, dimmed, while a slow new one is read.
             .opacity(stale == .hidden ? 1 : 0.5)
             .loadStage(model.checking, $stale)
@@ -356,14 +357,6 @@ struct ExportView: View {
         }
     }
 
-    private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: Scale.Space.s) { content() }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(Scale.Space.l)
-            .background(tokens(.surface), in: .rect(cornerRadius: Scale.Radius.medium))
-            .overlay { RoundedRectangle(cornerRadius: Scale.Radius.medium).strokeBorder(tokens(.line)) }
-    }
-
     private func done(_ report: ExportReport, _ names: [String: String]) -> some View {
         let written = report.written.count
         let broken = report.stopped != nil || !report.failed.isEmpty
@@ -371,8 +364,13 @@ struct ExportView: View {
             report.cancelled
             ? "Export cancelled after \(ExportModel.counted(written, files: model.ranFiles))"
             : written > 0 ? "\(ExportModel.counted(written, files: model.ranFiles)) exported" : broken ? "No photos were exported" : "Nothing needed exporting"
+        let good = written > 0 && !broken && !report.cancelled
+        let trip = model.ranFolder.map { TripStatusReq(folder: $0, trip: nil) }
+        let status = trip.flatMap(app.flow.fresh)
+        let to = good ? model.dest.map { " to \(BackupWords.place($0))" } ?? "" : ""
+        let left = status.map { $0.notExported > 0 ? " · \($0.notExported) not exported yet" : "" } ?? ""
         return VStack(alignment: .leading, spacing: Scale.Space.l) {
-            card {
+            VStack(alignment: .leading, spacing: Scale.Space.s) {
                 HStack(spacing: Scale.Space.m) {
                     if written > 0 && !report.cancelled && report.stopped == nil {
                         SuccessMark(tokens: tokens)
@@ -381,7 +379,8 @@ struct ExportView: View {
                         Image(systemName: kind.symbol).font(.largeTitle).foregroundStyle(tokens(kind.token))
                             .accessibilityHidden(true)
                     }
-                    Text(verbatim: title).font(.scale(.heading))
+                    Text(verbatim: title + to + left).font(.scale(.heading)).fixedSize(horizontal: false, vertical: true)
+                        .help(Text(verbatim: model.dest ?? ""))
                 }
                 if let stopped = report.stopped {
                     NoticeLine(.warning, "The export stopped early: \(ExportModel.reason(stopped)).", tokens)
@@ -395,19 +394,31 @@ struct ExportView: View {
                         })
                 }
             }
+            .boxed(tokens)
             HStack(spacing: Scale.Space.s) {
                 if written == 0 && broken {
                     Button("Try again") { model.retry() }.kitButton(.primary, tokens)
                         .help("Check the photos again and export them")
-                } else if let dest = model.dest {
+                } else if let status {
+                    FlowButtons(app: app, status: status, afterExport: true, tokens: tokens).transition(policy.fadeIn)
+                } else if let why = trip.flatMap({ app.flow.errors[$0] }) {
+                    AlertLine(tokens: tokens, text: why, action: KitAction("Try again") { app.flow.changed() })
+                }
+            }
+            // Its place is kept while the core is asked what is next.
+            .frame(minHeight: trip == nil ? 0 : KitButton.height)
+            HStack(spacing: Scale.Space.l) {
+                if let dest = model.dest {
                     Button("Open folder") { NSWorkspace.shared.open(URL(fileURLWithPath: dest)) }
-                        .kitButton(.primary, tokens)
+                        .kitButton(trip == nil && !broken ? .primary : .link, tokens)
                         .help(Text(verbatim: dest))
                 }
-                Button("Export more") { model.again() }.kitButton(.secondary, tokens)
+                Button("Export more") { model.again() }.kitButton(.link, tokens)
                     .help("Go back to the plan")
+                if trip == nil { Button("Go to Library") { app.go(.library) }.kitButton(.link, tokens) }
             }
         }
+        .readsTrip(app, trip)
     }
 
     private func detailsLine(_ kind: NoticeKind, _ text: String, title: String, lines: [String]) -> some View {
@@ -417,36 +428,6 @@ struct ExportView: View {
                 .kitButton(.link, tokens)
                 .help("List the photos and why")
         }
-    }
-}
-
-/// The running export: "n of N", the bar, the file being written, and Cancel.
-private struct ExportProgress: View {
-    let app: AppModel
-    /// How many photos the plan has, until the job reports its own total.
-    let planned: Int
-    let tokens: Tokens
-    /// The tray drops the job just before its report arrives; the bar stays where it was.
-    @State private var last: JobProgress?
-
-    var body: some View {
-        let live = app.export.jobId.flatMap { app.jobs[$0] }
-        let done = (live ?? last)?.done ?? 0
-        let total = max((live ?? last)?.total ?? planned, 1)
-        VStack(alignment: .leading, spacing: Scale.Space.s) {
-            Text(verbatim: "Exporting \(done) of \(total)").font(.scale(.heading)).numberRoll(done)
-            ProgressView(value: Double(min(done, total)), total: Double(total))
-                .tint(tokens(.accent))
-                .motion(.standard, value: done)
-                .accessibilityLabel("Export progress")
-            Text(verbatim: (live ?? last)?.current ?? "Starting…").font(.scale(.caption)).foregroundStyle(tokens(.muted))
-                .lineLimit(1).truncationMode(.middle)
-            Button("Cancel") { app.export.cancel() }
-                .kitButton(.secondary, tokens, busy: app.export.cancelling)
-                .help("Stop after the photos being written now")
-                .padding(.top, Scale.Space.s)
-        }
-        .onChange(of: live, initial: true) { if let live { last = live } }
     }
 }
 

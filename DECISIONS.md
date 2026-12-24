@@ -137,3 +137,9 @@ Goal: the approved plan (toast pile; trip status, backup of RAWs + edits + expor
 - Remote: a failed `rclone cat` of the manifest still reads as "no manifest"; a destination emptied behind the app stays "saved" until `backup check` (free card re-verifies, so it refuses).
 - `library_trips` computes full status per trip; may get slow with many runs.
 - `cases_all_homed` (core `--test cases`) fails on S01/S04/S05 rows; not checked on a clean checkout.
+- Mac: the step bar's current dot is the core's `next`, not "where you are"; "Add folder" trips show Edit, Export, Back up only (reversible: yes)
+- Mac: Free card stays a pane inside Card; Cull and Free act on one chosen trip (reversible: yes)
+- Core: unsaved edits now hold the step at Back up for card trips (review finding); added folders are exempt since they cannot back up edits (reversible: yes)
+- Left for the owner: RAWs saved first, then a part export, offers only "Free card" (core rule order) while the plan's table says "Continue editing" + "Back up now"
+- Left: the step bar is outside Edit's Tab order (S14 §2.13 fixes that order; accessibility pass is last)
+- Swift still derives kept count and per-step "done" from status facts; the core should return them (open)

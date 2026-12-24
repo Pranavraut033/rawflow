@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The Card view (S10 §2.7.8), the layout of the Tauri `views/Card.tsx` and `views/card/`: a stepper over the four
-// steps, Import → Cull → Back up → Free card, and the step's pane under it. The state is `CardModel`
+// The Card view (S10 §2.7.8): the chosen trip's step bar and, under it, Import, Cull or Free card. The bar leads to the
+// steps that have their own view (Edit, Export, Back up). The state is `CardModel`
 // (`AppModel+Card.swift`). Looks, motion and loaders come from the kit (`design/BRAND.md`). Text from data uses
 // `Text(verbatim:)`.
 import RawflowKit
 // Named one by one: the generated `View` (`preview::View`) would hide SwiftUI's.
-import struct RawflowProtocol.BackupPlan
-import struct RawflowProtocol.BackupReport
 import struct RawflowProtocol.CardFreePlan
 import struct RawflowProtocol.CullReport
 import enum RawflowProtocol.Flag
 import struct RawflowProtocol.FreeResult
 import enum RawflowProtocol.RowTag
+import struct RawflowProtocol.TripFolder
+import enum RawflowProtocol.TripStep
 import struct RawflowProtocol.TripsImportResult
 import struct RawflowProtocol.TripImport
 import SwiftUI
@@ -48,251 +48,72 @@ struct CardView: View {
         .task { await m.loadRun() }
     }
 
-    /// Which trips the steps act on. It sits in the header's row, so when a continued card's line goes, nothing moves.
-    @ViewBuilder private func trips(_ m: CardModel) -> some View {
-        if m.restored, let src = m.src {
-            let text = "Continuing the card from \(src): \(m.shoots.joined(separator: ", "))."
-            HStack(spacing: Scale.Space.m) {
-                NoticeLine(.info, text, tokens).lineLimit(1).truncationMode(.middle).help(Text(verbatim: text))
-                Button("Start a new card") { policy.easeIfClicked(.standard) { m.startNew() } }.kitButton(.secondary, tokens)
-            }
-            .transition(.identity)
-        } else {
-            Text(verbatim: m.tripsLine).muted(tokens).lineLimit(1).truncationMode(.tail)
-                .help(Text(verbatim: m.tripsLine))
-                .transition(.identity)
-        }
-    }
-
-    // MARK: Header and stepper
+    // MARK: Header
 
     private func header(_ m: CardModel) -> some View {
-        VStack(alignment: .leading, spacing: Scale.Space.s) {
+        VStack(spacing: 0) {
             HStack(spacing: Scale.Space.m) {
                 PageTitle("Card", tokens)
-                trips(m)
+                tripMenu(m)
                 Spacer()
-                if let next = m.next {
-                    Button { policy.easeIfClicked(.standard) { m.step = next } } label: { NextLabel("Next: \(next.label)") }
-                        .kitButton(.secondary, tokens)
+                if m.restored, let src = m.src {
+                    let text = "Continuing the card from \(src)"
+                    NoticeLine(.info, text, tokens).lineLimit(1).truncationMode(.middle).help(Text(verbatim: text))
+                    Button("Start a new card") { policy.easeIfClicked(.standard) { m.startNew() } }.kitButton(.secondary, tokens)
                 }
             }
-            .frame(minHeight: 28)  // the button's height, so the header keeps its own when it has none
-            HStack(spacing: Scale.Space.xs) {
-                ForEach(CardStep.allCases, id: \.self) { s in
-                    stepButton(m, s)
-                    if s != .free {
-                        Rectangle().fill(tokens(m.finished.contains(s) ? .success : .line)).frame(width: 32, height: 1)
-                    }
-                }
+            .padding(.horizontal, Scale.Space.l)
+            .frame(height: 44)
+            if let trip = m.tripRef {
+                Divider().overlay(Rectangle().fill(tokens(.line)))
+                TripBar(app: app, trip: trip, buttons: leadsOn(m), tokens: tokens)
             }
-            .motion(.standard, value: m.finished)
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel(Text("Card steps"))
         }
-        .padding(.horizontal, Scale.Space.l)
-        .padding(.vertical, Scale.Space.m)
         .background(tokens(.surface))
         .allowsHitTesting(!m.restoring)
     }
 
-    /// The current step is filled with the accent, a finished one carries a check, the next one says so.
-    private func stepButton(_ m: CardModel, _ s: CardStep) -> some View {
-        let current = m.step == s
-        let done = m.finished.contains(s)
-        let ring: Token = current ? .accent : done ? .success : .line
-        return Button { policy.easeIfClicked(.standard) { m.step = s } } label: {
-            HStack(spacing: Scale.Space.s) {
-                ZStack {
-                    Circle().fill(current || done ? tokens(ring) : .clear)
-                    Circle().stroke(tokens(ring), lineWidth: 1)
-                    if done {
-                        Image(systemName: "checkmark").fontWeight(.bold).foregroundStyle(tokens(.onAccent))
-                            .transition(policy.grow(from: .center))
-                    } else {
-                        Text(verbatim: "\(s.rawValue + 1)").fontWeight(.semibold)
-                            .foregroundStyle(tokens(current ? .onAccent : .muted))
+    /// Any trip, not only this card's.
+    @ViewBuilder private func tripMenu(_ m: CardModel) -> some View {
+        if !app.trips.isEmpty {
+            Menu {
+                ForEach(app.trips) { t in
+                    Button {
+                        guard m.choose(TripFolder(folder: t.folder, name: t.name)) else { return }
+                        m.restored = false
+                        // Import has nothing to show for a trip that is in already, unless it was just copied.
+                        if m.step == .import, m.importRun.idle { m.step = .cull }
+                    } label: {
+                        Text(verbatim: t.name)
                     }
                 }
-                .font(.scale(.caption))
-                .frame(width: 20, height: 20)
-                Text(verbatim: s.label).fontWeight(current ? .semibold : .regular)
-                if s == m.next { Text("next").font(.scale(.caption)).foregroundStyle(tokens(.accent)) }
+            } label: {
+                HStack(spacing: Scale.Space.xs) {
+                    Text(verbatim: m.shoots.first ?? "Choose a trip").lineLimit(1).truncationMode(.middle)
+                    Image(systemName: "chevron.up.chevron.down").accessibilityHidden(true)
+                }
             }
-            .padding(.horizontal, Scale.Space.s)
-            .padding(.vertical, Scale.Space.xs)
-            .background(current ? tokens(.bg) : .clear, in: .rect(cornerRadius: Scale.Radius.medium))
-            .contentShape(.rect)
+            .menuStyle(.button).menuIndicator(.hidden).kitButton(.secondary, tokens).fixedSize()
+            .help("The trip these steps are for")
         }
-        .ringButton(tokens, cornerRadius: Scale.Radius.medium)
-        .accessibilityLabel(Text(verbatim: done ? "\(s.label), finished" : s.label))
-        .accessibilityAddTraits(current ? .isSelected : [])
+    }
+
+    /// The bar has the main button once the pane has none: not while a card is being read or copied, nor for the step
+    /// that is open.
+    private func leadsOn(_ m: CardModel) -> Bool {
+        let next = m.tripRef.flatMap(app.flow.status)?.next
+        switch m.step {
+        case .import: return m.importRun.value.map { r in !r.report.cancelled && r.trips.contains { $0.folder != nil } } ?? false
+        case .cull: return next != .cull && !m.reviewing
+        case .free: return next != .freeCard
+        }
     }
 
     @ViewBuilder private func pane(_ m: CardModel) -> some View {
         switch m.step {
         case .import: ImportPane(m: m, app: app, tokens: tokens)
         case .cull: CullPane(m: m, app: app, tokens: tokens)
-        case .backup: BackupPane(m: m, app: app, tokens: tokens)
         case .free: FreePane(m: m, app: app, tokens: tokens)
-        }
-    }
-}
-
-// MARK: - Shared parts (Tauri `card/parts.tsx`)
-
-private extension View {
-    func boxed(_ tokens: Tokens) -> some View {
-        padding(Scale.Space.m)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .overlay { RoundedRectangle(cornerRadius: Scale.Radius.medium).strokeBorder(tokens(.line)) }
-    }
-
-    func muted(_ tokens: Tokens) -> some View { foregroundStyle(tokens(.muted)) }
-
-    /// Sets `ran` once the pane has shown its job at work. A pane is made anew on each visit, so an old result has it false.
-    func notes(_ running: Bool, _ ran: Binding<Bool>) -> some View {
-        onChange(of: running, initial: true) { if running { ran.wrappedValue = true } }
-    }
-}
-
-/// "Next: Cull" with an arrow.
-private struct NextLabel: View {
-    let text: String
-
-    init(_ text: String) { self.text = text }
-
-    var body: some View {
-        HStack(spacing: Scale.Space.xs) {
-            Text(verbatim: text)
-            Image(systemName: "arrow.right").accessibilityHidden(true)
-        }
-    }
-}
-
-/// "Copying…  84 of 212", a bar and Cancel; before the first progress event the bar is empty.
-private struct RunningLine: View {
-    let app: AppModel
-    let tokens: Tokens
-    let label: String
-    let job: Int?
-    let cancel: () -> Void
-
-    var body: some View {
-        let progress = job.flatMap { app.jobs[$0] }
-        VStack(alignment: .leading, spacing: Scale.Space.s) {
-            HStack(spacing: Scale.Space.m) {
-                Text(verbatim: label).lineLimit(1).truncationMode(.middle).help(Text(verbatim: label))
-                Spacer()
-                if let progress {
-                    Text(verbatim: "\(progress.done) of \(progress.total)").monospacedDigit().muted(tokens)
-                }
-                Button("Cancel", action: cancel).kitButton(.secondary, tokens, busy: job == nil)
-            }
-            ProgressView(value: Double(progress?.done ?? 0), total: Double(max(progress?.total ?? 1, 1)))
-                .tint(tokens(.info))
-                .motion(.standard, value: progress?.done)
-        }
-        .boxed(tokens)
-    }
-}
-
-/// A message with the one action that helps.
-private struct AlertLine: View {
-    let tokens: Tokens
-    var kind = NoticeKind.error
-    let text: String
-    var busy = false
-    var action: KitAction?
-
-    var body: some View {
-        HStack(spacing: Scale.Space.m) {
-            NoticeLine(kind, text, tokens).fixedSize(horizontal: false, vertical: true)
-            if let action { Button(action.label, action: action.run).kitButton(.secondary, tokens, busy: busy) }
-        }
-    }
-}
-
-/// The step's good news. The tick draws itself when the job ended in this pane (`draws`); a result that is only looked
-/// at again has it there at once.
-private struct SuccessLine: View {
-    let tokens: Tokens
-    let text: String
-    let draws: Bool
-
-    var body: some View {
-        HStack(spacing: Scale.Space.s) {
-            SuccessMark(tokens: tokens, size: Scale.Space.xl)
-                .transaction { if !draws { $0.animation = nil } }
-            Text(verbatim: text)
-        }
-    }
-}
-
-/// Files, one a line, in a box that scrolls once it is tall.
-private struct FileList: View {
-    let tokens: Tokens
-    let lines: [String]
-    var maxHeight: CGFloat = 160
-    private let row: CGFloat = 20
-
-    var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                    Text(verbatim: line).font(.scale(.label)).lineLimit(1).truncationMode(.middle)
-                        .help(Text(verbatim: line))
-                        .frame(maxWidth: .infinity, minHeight: row, maxHeight: row, alignment: .leading)
-                }
-            }
-            .padding(.horizontal, Scale.Space.m)
-            .padding(.vertical, Scale.Space.xs)
-        }
-        .frame(height: min(CGFloat(lines.count) * row + Scale.Space.s, maxHeight))
-        .overlay { RoundedRectangle(cornerRadius: Scale.Radius.medium).strokeBorder(tokens(.line)) }
-    }
-}
-
-/// A read-only plan in a box that keeps its height: `empty` before there is one, a skeleton while the first is read, and
-/// while a plan is read again the last one, dimmed after 200 ms so quick answers do not flicker.
-private struct PlanBox<Plan, Content: View>: View {
-    let plan: CardPlan<Plan>
-    let checking: Bool
-    let label: String
-    let empty: String
-    let lines: Int
-    let tokens: Tokens
-    let retry: () -> Void
-    @ViewBuilder let content: (Plan) -> Content
-    @State private var stage = LoadPhase.Stage.hidden
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Scale.Space.s) {
-            switch plan {
-            case .none: Text(verbatim: empty).muted(tokens)
-            case .checking: EmptyView()
-            case .failed(let text):
-                AlertLine(tokens: tokens, text: text, busy: checking, action: KitAction("Try again", run: retry))
-            case .ready(let plan): content(plan).opacity(stage == .hidden ? 1 : 0.5)
-            }
-        }
-        .frame(maxWidth: .infinity, minHeight: CGFloat(lines) * 20, alignment: .leading)
-        .loading(plan.checking, label: label) { SkeletonText(tokens: tokens, lines: lines) }
-        .boxed(tokens)
-        .loadStage(checking && plan.value != nil, $stage)
-    }
-}
-
-/// One fact of a plan: "To  /Volumes/Backup".
-private struct PlanLine: View {
-    let tokens: Tokens
-    let name: String
-    let value: String
-
-    var body: some View {
-        HStack(spacing: Scale.Space.s) {
-            Text(verbatim: name).muted(tokens).frame(width: 140, alignment: .leading)
-            Text(verbatim: value).monospacedDigit().lineLimit(1).truncationMode(.middle).help(Text(verbatim: value))
         }
     }
 }
@@ -434,7 +255,7 @@ private struct ImportPane: View {
                     tokens: tokens, text: text, action: KitAction("Try again") { Task { await m.refreshRows() } })
             }
         }
-        .frame(minHeight: 28, alignment: .leading)
+        .frame(minHeight: KitButton.height, alignment: .leading)
     }
 }
 
@@ -451,7 +272,7 @@ private struct TripsSkeleton: View {
                 }
             }
             .overlay { RoundedRectangle(cornerRadius: Scale.Radius.medium).strokeBorder(tokens(.line)) }
-            Skeleton(tokens: tokens).frame(width: 260, height: 28)
+            Skeleton(tokens: tokens).frame(width: 260, height: KitButton.height)
         }
     }
 }
@@ -519,7 +340,6 @@ private struct ImportResult: View {
     let res: TripsImportResult
     let draws: Bool
     let tokens: Tokens
-    @Environment(\.uiPolicy) private var policy
 
     var body: some View {
         let rep = res.report
@@ -541,9 +361,6 @@ private struct ImportResult: View {
                 Button("Import again") { Task { await m.copy(sent) } }.kitButton(.primary, tokens)
             } else if nothingNew {
                 Button("Choose another folder…") { m.chooseCard() }.kitButton(.primary, tokens)
-            } else {
-                Button { policy.easeIfClicked(.standard) { m.step = .cull } } label: { NextLabel("Next: Cull") }
-                    .kitButton(.primary, tokens)
             }
         }
     }
@@ -560,7 +377,7 @@ private struct ImportResult: View {
                         .accessibilityLabel(Text(verbatim: "Open \(t.name) in Library"))
                 }
             }
-            .frame(minHeight: 28)
+            .frame(minHeight: KitButton.height)
             if t.complete {
                 PlanLine(tokens: tokens, name: "Imported", value: "\(CardModel.plural(r.imported, "photo")) (\(CardModel.bytes(r.bytesCopied)))")
                 PlanLine(tokens: tokens, name: "Already imported", value: "\(r.alreadyImported)")
@@ -592,11 +409,14 @@ private struct CullPane: View {
     @State private var ran = false
     @Environment(\.uiPolicy) private var policy
 
+    /// Culling is the trip's next step; else the bar has the main button.
+    private var first: Bool { m.tripRef.flatMap(app.flow.status).map { $0.next == .cull } ?? true }
+
     var body: some View {
         VStack(alignment: .leading, spacing: Scale.Space.m) {
             HStack(spacing: Scale.Space.m) {
                 Button("Suggest rejects") { Task { await m.suggest() } }
-                    .kitButton(m.cullRun.idle || m.cullRun.running ? .primary : .secondary, tokens, busy: m.cullRun.running)
+                    .kitButton(first && (m.cullRun.idle || m.cullRun.running) ? .primary : .secondary, tokens, busy: m.cullRun.running)
                     .disabled(m.busy)
                 Text("Finds soft, blurry and eyes-closed shots, and the best of each burst.").muted(tokens)
             }
@@ -631,16 +451,7 @@ private struct CullPane: View {
                 Button("Close") { m.details = nil }.kitButton(.primary, tokens).keyboardShortcut(.defaultAction)
             }
         }
-        .padding(Scale.Space.xl)
-        .frame(width: 480)
-        .font(.scale(.body))
-        .foregroundStyle(tokens(.text))
-        .background(tokens(.bg))
-    }
-
-    private var nextStep: some View {
-        Button { policy.easeIfClicked(.standard) { m.step = .backup } } label: { NextLabel("Next: Back up") }
-            .kitButton(.primary, tokens)
+        .sheetPage(tokens, width: 480)
     }
 
     @ViewBuilder private func report(_ rep: CullReport) -> some View {
@@ -655,7 +466,6 @@ private struct CullPane: View {
         }
         if m.list.isEmpty && rep.failed.isEmpty {
             SuccessLine(tokens: tokens, text: "No photo looks soft or blurry. Every photo is kept.", draws: ran)
-            nextStep
         }
     }
 
@@ -671,7 +481,6 @@ private struct CullPane: View {
                 action: KitAction("Try again") { Task { await m.confirmRejects() } })
             FileList(tokens: tokens, lines: c.bad)
         }
-        nextStep
     }
 
     @ViewBuilder private var review: some View {
@@ -688,7 +497,7 @@ private struct CullPane: View {
                     action: note.retry.map { r in KitAction("Try again") { Task { await m.flag(r.photo, r.flag) } } })
             }
         }
-        .frame(minHeight: 28, alignment: .leading)
+        .frame(minHeight: KitButton.height, alignment: .leading)
         Button { Task { await m.confirmRejects() } } label: {
             // Rolls only inside an animated change: a clicked tick, never P.
             Text(verbatim: "Confirm \(CardModel.plural(m.ticked.count, "reject"))")
@@ -760,134 +569,7 @@ private struct CullTile: View {
     private func flag(_ f: Flag) { Task { await m.flag(s, f) } }
 }
 
-// MARK: - 3 Back up (Tauri `card/Backup.tsx`)
-
-private struct BackupPane: View {
-    @Bindable var m: CardModel
-    let app: AppModel
-    let tokens: Tokens
-    @State private var ran = false
-    @Environment(\.uiPolicy) private var policy
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Scale.Space.l) {
-            if case .running(let job) = m.backupRun {
-                VStack(alignment: .leading, spacing: Scale.Space.m) {
-                    RunningLine(app: app, tokens: tokens, label: "Copying and checking…", job: job) { m.cancel(job) }
-                    Text("You can go to Edit; the backup keeps running and shows in the top bar. Cancel keeps what is checked; starting again does only the rest.")
-                        .muted(tokens)
-                }
-                .transition(startedByPointer ? policy.fadeIn : .identity)
-            }
-            if let rep = m.backupRun.value { result(rep).transition(policy.fadeIn) }
-            if let text = m.backupRun.error {
-                HStack(spacing: Scale.Space.s) {
-                    AlertLine(tokens: tokens, text: text, action: KitAction("Try again") { Task { await m.backup() } })
-                    Button("Choose another destination") { m.backupRun = .idle }.kitButton(.secondary, tokens)
-                }
-                .transition(policy.fadeIn)
-            }
-            if !m.backupRun.running { choices.transition(policy.fadeIn) }
-        }
-        .motion(.standard, value: m.backupRun.phase)
-        .notes(m.backupRun.running, $ran)
-        .task(id: m.backupKey) { await m.readBackupPlan() }
-    }
-
-    /// The backup is finished: the way on is the main button, and backing up again is not.
-    private var finished: Bool {
-        guard let rep = m.backupRun.value else { return false }
-        return rep.failed.isEmpty && !rep.cancelled
-    }
-
-    private func result(_ rep: BackupReport) -> some View {
-        VStack(alignment: .leading, spacing: Scale.Space.m) {
-            if rep.cancelled { NoticeLine(.info, "Stopped; starting again does only the rest.", tokens) }
-            if rep.verified > 0 || rep.failed.isEmpty {
-                SuccessLine(tokens: tokens, text: "\(CardModel.plural(rep.verified, "photo")) copied and checked.", draws: ran)
-            }
-            if !rep.failed.isEmpty {
-                AlertLine(
-                    tokens: tokens, text: "\(rep.failed.count) failed:",
-                    action: KitAction("Retry failed") { Task { await m.backup() } })
-                FileList(tokens: tokens, lines: rep.failed.map(CardModel.rowText))
-            }
-            if finished {
-                Button { policy.easeIfClicked(.standard) { m.step = .free } } label: { NextLabel("Next: Free card") }
-                    .kitButton(.primary, tokens)
-                ForEach(m.importedTrips, id: \.folder) { t in
-                    if let id = t.folder {
-                        Button { m.exportTrip(id) } label: { NextLabel("Export \(t.name)") }.kitButton(.secondary, tokens)
-                    }
-                }
-            }
-        }
-        .boxed(tokens)
-    }
-
-    @ViewBuilder private var choices: some View {
-        VStack(alignment: .leading, spacing: Scale.Space.s) {
-            SectionLabel("Destination", tokens)
-            Picker("Destination", selection: $m.dest) {
-                Text("Folder on a drive").tag(CardModel.Dest.local)
-                Text("rclone remote").tag(CardModel.Dest.remote)
-            }
-            .pickerStyle(.radioGroup)
-            .horizontalRadioGroupLayout()
-            .labelsHidden()
-            .tint(tokens(.accent))
-            // One row high for either choice.
-            HStack(spacing: Scale.Space.s) {
-                switch m.dest {
-                case .local:
-                    Button("Choose…") { m.chooseBackupFolder() }.kitButton(.secondary, tokens)
-                    // Empty, not "No folder chosen", until the last destination has been looked up.
-                    Text(verbatim: m.folder ?? (m.destLoaded ? "No folder chosen" : "")).muted(tokens)
-                        .lineLimit(1).truncationMode(.middle).help(Text(verbatim: m.folder ?? ""))
-                case .remote:
-                    KitField(placeholder: "name:", text: $m.remote, tokens: tokens)
-                        .frame(width: 240)
-                        .accessibilityLabel(Text("rclone remote name"))
-                }
-            }
-            .frame(minHeight: 28)
-            Text("Sync is not built yet: a remote here is one you set up with rclone.")
-                .font(.scale(.label)).muted(tokens)
-        }
-        VStack(alignment: .leading, spacing: Scale.Space.s) {
-            SectionLabel("Include", tokens)
-            HStack(spacing: Scale.Space.l) {
-                Toggle("Rejects (into \"rejects/\")", isOn: $m.rejects)
-                Toggle("Videos (into \"videos/\")", isOn: $m.videos)
-            }
-            .tint(tokens(.accent))
-        }
-        PlanBox(
-            plan: m.backupPlan, checking: m.backupChecking, label: "Checking what is already backed up…",
-            empty: "Choose a destination to see what will be copied.", lines: 4, tokens: tokens,
-            retry: { m.backupAgain += 1 }, content: summary)
-        Button { Task { await m.backup() } } label: {
-            // The last plan's count while the next is read; the button cannot be pressed until then.
-            Text(verbatim: m.backupPlan.value.map { "Back up \(CardModel.plural($0.selected, "photo"))" } ?? "Back up")
-                .monospacedDigit()
-        }
-        .kitButton(finished ? .secondary : .primary, tokens, busy: m.backupChecking)
-        .disabled((m.backupPlan.value?.selected ?? 0) == 0)
-    }
-
-    private func summary(_ p: BackupPlan) -> some View {
-        VStack(alignment: .leading, spacing: Scale.Space.xs) {
-            PlanLine(tokens: tokens, name: "To copy", value: "\(CardModel.plural(p.selected, "photo")), \(CardModel.bytes(p.bytes))")
-            PlanLine(tokens: tokens, name: "To", value: p.dest)
-            PlanLine(
-                tokens: tokens, name: "Left out",
-                value: "\(CardModel.plural(p.rejectsLeftOut, "reject")), \(CardModel.plural(p.videosLeftOut, "video"))")
-            PlanLine(tokens: tokens, name: "Already backed up", value: "\(CardModel.plural(p.alreadyVerified, "photo")), checked")
-        }
-    }
-}
-
-// MARK: - 4 Free the card (Tauri `card/Free.tsx`)
+// MARK: - 3 Free card (Tauri `card/Free.tsx`)
 
 private struct FreePane: View {
     @Bindable var m: CardModel
@@ -902,7 +584,7 @@ private struct FreePane: View {
             switch m.freeRun {
             case .idle: planView.transition(startedByPointer ? policy.fadeIn : .identity)
             case .running(let job):
-                RunningLine(app: app, tokens: tokens, label: "Deleting…", job: job) { m.cancel(job) }
+                RunningLine(app: app, tokens: tokens, label: "Freeing the card…", job: job) { m.cancel(job) }
                     .transition(startedByPointer ? policy.fadeIn : .identity)
             case .done(let res): result(res).transition(policy.fadeIn)
             case .failed(let text):
@@ -938,7 +620,7 @@ private struct FreePane: View {
                 NoticeLine(.error, "\(CardModel.plural(res.errors.count, "file")) could not be deleted:", tokens)
                 FileList(tokens: tokens, lines: res.errors.map { "\($0.cardPath): \($0.why)" })
             }
-            Button("Done") { m.newFreePlan() }.kitButton(.primary, tokens)
+            Button("Done") { m.newFreePlan() }.kitButton(.secondary, tokens)
         }
     }
 
@@ -948,6 +630,7 @@ private struct FreePane: View {
             plan: m.freePlan, checking: m.freeChecking, label: "Checking what is backed up…", empty: "", lines: 3,
             tokens: tokens, retry: { m.freeAgain += 1 }, content: summary)
         Toggle("Also delete rejects that have no backup", isOn: $m.freeRejects).tint(tokens(.accent))
+            .help("Rejects are left out of a backup unless you ask for them")
         Button("Free card…") { Task { await m.openConfirm() } }
             .kitButton(.destructive, tokens, busy: m.opening || m.freeChecking)
             .disabled(m.freePlan.value?.files.isEmpty ?? true)
@@ -960,14 +643,21 @@ private struct FreePane: View {
     }
 
     @ViewBuilder private func summary(_ p: CardFreePlan) -> some View {
-        if p.files.isEmpty {
+        if p.freed == true {
+            NoticeLine(.success, "Already freed: this trip's photos are no longer on the card.", tokens)
+        } else if p.files.isEmpty {
             HStack(spacing: Scale.Space.m) {
                 NoticeLine(.info, "No file on the card is backed up and checked yet.", tokens)
-                Button { policy.easeIfClicked(.standard) { m.step = .backup } } label: { Text("Back up first") }
-                    .kitButton(.secondary, tokens)
+                if let status = m.tripRef.flatMap(app.flow.status), status.next != .backUp {
+                    Button("Back up first") { app.flow.open(.backUp, status) }.kitButton(.secondary, tokens)
+                }
             }
         } else {
-            Text(verbatim: "\(CardModel.plural(p.files.count, "file")) (\(CardModel.bytes(p.bytes))) \(p.files.count == 1 ? "is" : "are") backed up and checked on: \(p.remotes.joined(separator: ", ")).")
+            let files = "\(CardModel.plural(p.files.count, "file")) (\(CardModel.bytes(p.bytes)))"
+            // The plan does not say which of its files have no backup.
+            Text(verbatim: m.freeRejects
+                ? "\(files) can be deleted, including any rejects without a backup."
+                : "\(files) \(p.files.count == 1 ? "is" : "are") backed up and checked on: \(p.remotes.joined(separator: ", ")).")
         }
         if !p.skipped.isEmpty {
             HStack(spacing: Scale.Space.s) {
@@ -986,7 +676,12 @@ private struct FreePane: View {
     private func confirmSheet(_ p: CardFreePlan) -> some View {
         VStack(alignment: .leading, spacing: Scale.Space.m) {
             PageTitle("Delete \(CardModel.plural(p.files.count, "file")) (\(CardModel.bytes(p.bytes))) from the card?", tokens)
-            Text(verbatim: "They are verified on: \(p.remotes.joined(separator: ", ")). This cannot be undone on the card.")
+            if m.freeRejects {
+                NoticeLine(.warning, "Rejects that have no backup are deleted too. They cannot be got back.", tokens)
+            }
+            let places = p.remotes.joined(separator: ", ")
+            let verified = places.isEmpty ? "" : "\(m.freeRejects ? "The others" : "They") are verified on: \(places). "
+            Text(verbatim: verified + "This cannot be undone on the card.")
             if !p.onlyCopy.isEmpty {
                 NoticeLine(
                     .warning,

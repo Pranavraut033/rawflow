@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Card's calls to serve (Tauri `state/app.tsx` `CardStep`, `views/Card.tsx` and `views/card/`): the step and the
-// finished steps, and for each step its plan, its job and what came out. The state lives here, not in the view, so
+// Card's calls to serve (Tauri `state/app.tsx` `CardStep`, `views/Card.tsx` and `views/card/`): the trip and the open
+// step, and for each step its plan, its job and what came out. Which step is next is the core's word (`FlowModel`). The state lives here, not in the view, so
 // a job and its result survive leaving Card (Tauri keeps the screen mounted for the same reason). Core errors show
 // the core's message. Freeing the card goes only plan, then confirm, then apply with the plan's id.
 import AppKit
@@ -9,26 +9,16 @@ import Observation
 import RawflowKit
 import RawflowProtocol
 
-/// The four steps, in order, with the words people see.
+/// The steps Card shows; Edit, Export and Back up have their own views.
 enum CardStep: Int, CaseIterable {
-    case `import`, cull, backup, free
+    case `import`, cull, free
 
     /// The name kept in the saved run.
     var wireName: String {
         switch self {
         case .import: "import"
         case .cull: "cull"
-        case .backup: "backup"
         case .free: "free"
-        }
-    }
-
-    var label: String {
-        switch self {
-        case .import: "Import"
-        case .cull: "Cull"
-        case .backup: "Back up"
-        case .free: "Free card"
         }
     }
 }
@@ -132,20 +122,14 @@ struct Suggested: Identifiable, Equatable {
     }
 }
 
-struct BackupKey: Hashable {
-    let req: CardBackupReq?
-    let again: Int
-    let running: Bool
-}
-
 struct FreeKey: Hashable {
     let rejects: Bool
     let again: Int
     let idle: Bool
 }
 
-private struct CardFailure: Error { let text: String }
-private let noResult = "The job ended without a result. Try again."
+struct CardFailure: Error { let text: String }
+let noResult = "The job ended without a result. Try again."
 
 @MainActor
 @Observable
@@ -157,21 +141,37 @@ final class CardModel {
     // MARK: Steps
 
     var step = CardStep.import
+    /// Steps finished for `trip`, kept with the saved run.
     var finished: Set<CardStep> = []
-    /// The trips of the last import; before an import the steps act on the newest trip (empty list).
-    var shoots: [String] = []
-    /// The last import's trips that exist in the library (for "Export <name> →"); empty in newest-trip mode.
-    var importedTrips: [TripFolder] = []
+    /// The trip the steps act on; before an import or a choice they act on the newest one.
+    private(set) var trip: TripFolder?
+    /// The last import's trips that exist in the library.
+    private(set) var importedTrips: [TripFolder] = []
 
-    var tripsLine: String { "Trips: \(shoots.isEmpty ? "newest trip" : shoots.joined(separator: ", "))" }
+    /// By folder when it has one: that survives a rename.
+    var tripRef: TripStatusReq? {
+        trip.map { TripStatusReq(folder: $0.folder, trip: $0.folder == nil ? $0.name : nil) }
+    }
+    /// The trip under the name it has now.
+    var shoots: [String] { trip.map { t in [tripRef.flatMap(app.flow.status)?.trip ?? t.name] } ?? [] }
 
-    /// The first unfinished step after the current one.
-    var next: CardStep? { CardStep.allCases.first { $0.rawValue > step.rawValue && !finished.contains($0) } }
+    /// Makes `t` the trip the steps act on. False while a job still works on another.
+    func choose(_ t: TripFolder) -> Bool {
+        if let trip, t.folder == trip.folder, t.folder != nil || t.name == trip.name { return true }
+        guard !cullRun.running, !busy, !freeRun.running, !importRun.running else {
+            app.say(.info, "The card is still busy with \(trip?.name ?? "another trip"). Try again when it is done.")
+            return false
+        }
+        newTrip()
+        trip = t
+        if importedTrips.contains(t) { finished = [.import] }  // the other trip's steps are not this one's
+        return true
+    }
 
     func finish(_ s: CardStep) {
         finished.insert(s)
         restored = false
-        saveRun()
+        if let trip, importedTrips.contains(trip) { saveRun() }
     }
 
     /// The card run, kept per device so it survives a quit; `restored` is true until the person acts after a launch.
@@ -206,7 +206,9 @@ final class CardModel {
 
     private func saveRun() {
         guard runOwned, let src, !importedTrips.isEmpty else { return }
-        let trips = importedTrips.compactMap { t in
+        // `finished` is the open trip's, and a relaunch opens the first one.
+        let ordered = importedTrips.filter { $0 == trip } + importedTrips.filter { $0 != trip }
+        let trips = ordered.compactMap { t in
             t.folder.map { JSON.object(["name": .string(t.name), "folder": .int(Int64($0))]) }
         }
         let steps = CardStep.allCases.filter { finished.contains($0) }.map { JSON.string($0.wireName) }
@@ -253,10 +255,14 @@ final class CardModel {
         })
         src = from
         importedTrips = folders
-        shoots = folders.map(\.name)
+        runOwned = true
+        if let trip {  // Card was opened for a trip: that one stays
+            if folders.contains(trip) { finished.insert(.import) }
+            return
+        }
+        trip = folders.first
         finished = done
         step = CardStep.allCases.first { !done.contains($0) } ?? .free
-        runOwned = true
         restored = true
     }
 
@@ -274,22 +280,27 @@ final class CardModel {
     /// A new import: the other steps start from scratch, not from the last card's results.
     private func newCard() {
         runOwned = false
-        restored = false
         importedTrips = []
-        shoots = []
+        trip = nil
+        newTrip()
+    }
+
+    /// Another trip: nothing of the last one's steps stays.
+    private func newTrip() {
+        restored = false
         finished = []
         cullRun = .idle
         unticked = []
         confirmed = nil
         note = nil
         details = nil
-        backupRun = .idle
-        backupPlan = .none
         freeRun = .idle
+        freeRejects = false  // asked for each trip: it deletes files that have no backup
         freePlan = .none
         freeAgain += 1
         confirm = nil
         freeError = ""
+        why = false
     }
 
     // MARK: Import
@@ -355,11 +366,11 @@ final class CardModel {
         guard let res, !res.report.cancelled else { return }
         // The trips that are shoots now: a new name with nothing left to copy made no trip. None at all: the card's
         // trips stay as they were (an empty list would mean the newest, unrelated shoot).
-        let made = res.trips.filter { $0.folder != nil }.map(\.name)
+        let made = res.trips.filter { $0.folder != nil }
         guard !made.isEmpty else { return }
         newCard()
-        shoots = made
-        importedTrips = res.trips.filter { $0.folder != nil }
+        importedTrips = made
+        trip = made.first
         runOwned = true
         finish(.import)
     }
@@ -369,11 +380,6 @@ final class CardModel {
     func openInLibrary(_ folder: Int) {
         app.choose(folder: folder)
         app.go(.library)
-    }
-
-    func exportTrip(_ folder: Int) {
-        app.choose(folder: folder)
-        app.go(.export)
     }
 
     private func show(_ r: CardTripsRows) {
@@ -527,106 +533,11 @@ final class CardModel {
         await app.loadItems()
     }
 
-    // MARK: Back up
-
-    enum Dest { case local, remote }
-    var dest = Dest.local
-    var folder: String?
-    var remote = ""
-    private(set) var destLoaded = false
-    var rejects = false
-    var videos = false
-    var backupPlan = CardPlan<BackupPlan>.none
-    /// The plan is being read again; the last one stays in `backupPlan` meanwhile and is not to be acted on.
-    private(set) var backupChecking = false
-    var backupRun = CardRun<BackupReport>.idle
-    var backupAgain = 0
-
-    var backupReq: CardBackupReq? {
-        let trimmed = remote.trimmingCharacters(in: .whitespaces)
-        let to: CardDest
-        switch dest {
-        case .local: guard let folder, !folder.isEmpty else { return nil }; to = .local(value: folder)
-        case .remote: guard !trimmed.isEmpty else { return nil }; to = .remote(value: trimmed)
-        }
-        return CardBackupReq(
-            dest: to, exportsDest: nil, folder: nil, parts: nil, rejects: rejects, shoot: nil, shoots: shoots,
-            videos: videos)
-    }
-
-    var backupKey: BackupKey { BackupKey(req: backupReq, again: backupAgain, running: backupRun.running) }
-
-    func chooseBackupFolder() {
-        guard let path = pickFolder(prompt: "Choose") else { return }
-        dest = .local
-        folder = path
-        Task { await saveBackupDest() }
-    }
-
-    /// The last destination, kept per device; a failed save or read leaves things as they are and says so.
-    private func saveBackupDest() async {
-        guard let client = app.client, let req = backupReq else { return }
-        let (kind, value) = switch req.dest {
-        case .local(let v): ("local", v)
-        case .remote(let v): ("remote", v)
-        }
-        do {
-            try await client.localSet(
-                LocalSetReq(key: "backup_dest", value: .object(["kind": .string(kind), "value": .string(value)])))
-        } catch {
-            notKept("The backup destination could not be saved. Choose it again next time.", error)
-        }
-    }
-
-    private func loadBackupDest() async {
-        guard !destLoaded, let client = app.client else { return }
-        defer { destLoaded = true }
-        let saved: JSON
-        do {
-            saved = try await client.localGet(LocalGetReq(key: "backup_dest"))
-        } catch {
-            if !Task.isCancelled { notKept("The last backup destination could not be read. Choose it again.", error) }
-            return
-        }
-        guard case .object(let o) = saved, case .string(let kind)? = o["kind"], case .string(let v)? = o["value"] else { return }
-        if kind == "local" { dest = .local; folder = v } else if kind == "remote" { dest = .remote; remote = v }
-    }
-
-    /// The plan is read whenever the choice changes (and when the step is shown or a run ended); it writes nothing.
-    func readBackupPlan() async {
-        await loadBackupDest()
-        guard !Task.isCancelled else { return }  // a newer read has the plan and `backupChecking` now
-        backupChecking = false
-        guard !backupRun.running, let client = app.client else { return }
-        guard let req = backupReq else { backupPlan = .none; return }
-        backupChecking = true
-        if backupPlan.none { backupPlan = .checking }
-        let read: CardPlan<BackupPlan>
-        do { read = .ready(try await client.cardBackupPlan(req)) } catch { read = .failed(Self.message(error)) }
-        guard !Task.isCancelled else { return }
-        backupPlan = read
-        backupChecking = false
-    }
-
-    func backup() async {
-        guard !backupRun.running, let req = backupReq else { return }
-        let rep = await start(\.backupRun) { try await $0.cardBackupApply(req) } pick: {
-            if case .cardBackup(let v)? = $0 { v } else { nil }
-        }
-        if let rep {
-            backupAgain += 1
-            if !rep.cancelled && rep.failed.isEmpty {
-                finish(.backup)
-                await saveBackupDest()
-            }
-        }
-    }
-
     // MARK: Free the card
 
     var freeRejects = false
     var freePlan = CardPlan<CardFreePlan>.none
-    /// The plan is being read again, as `backupChecking`.
+    /// The plan is being read again, the last one stays in `freePlan` meanwhile.
     private(set) var freeChecking = false
     /// "Free card…" is fetching the plan its dialog will show.
     private(set) var opening = false
@@ -660,12 +571,14 @@ final class CardModel {
         opening = true
         defer { opening = false }
         freeError = ""
+        let asked = freeKey
         do {
             let fresh = try await client.cardFreePlan(freeReq)
+            guard asked == freeKey else { return }  // another trip or choice meanwhile: not the plan that was asked for
             freePlan = .ready(fresh)
             if !fresh.files.isEmpty { confirm = fresh }
         } catch {
-            freeError = Self.message(error)
+            if asked == freeKey { freeError = Self.message(error) }
         }
     }
 
@@ -677,9 +590,17 @@ final class CardModel {
             if case .cardFree(let v)? = $0 { v } else { nil }
         }
         if let res, res.refused.isEmpty, !res.deleted.isEmpty {
-            runOwned = false  // the card is done: the saved run goes, and no later `finish` saves it again
             finish(.free)
-            clearSavedRun()
+            // The card's other trips stay in the saved run; after the last one it goes, and no later `finish` saves it again.
+            guard trip == nil || importedTrips.contains(where: { $0 == trip }) else { return }
+            importedTrips.removeAll { $0 == trip }
+            if importedTrips.isEmpty {
+                runOwned = false
+                clearSavedRun()
+            } else {
+                finished = [.import]
+                saveRun()
+            }
         }
     }
 
@@ -693,24 +614,12 @@ final class CardModel {
 
     func cancel(_ job: JobId?) { if let job { app.cancel(job) } }
 
-    /// Starts a job and waits for its end; `pick` takes the step's result out of `JobResult`.
     private func start<T>(
         _ run: ReferenceWritableKeyPath<CardModel, CardRun<T>>,
         begin: (ServeClient) async throws -> JobId,
         pick: (JobResult?) -> T?
     ) async -> T? {
-        guard let client = app.client else { return nil }
-        self[keyPath: run] = .running(nil)
-        do {
-            let job = try await begin(client)
-            self[keyPath: run] = .running(job)
-            guard let value = pick(try await client.waitJob(job)) else { throw CardFailure(text: noResult) }
-            self[keyPath: run] = .done(value)
-            return value
-        } catch {
-            self[keyPath: run] = .failed(Self.message(error))
-            return nil
-        }
+        await app.runJob(self, run, begin: begin, pick: pick)
     }
 
     private func pickFolder(prompt: String, start: String? = nil) -> String? {

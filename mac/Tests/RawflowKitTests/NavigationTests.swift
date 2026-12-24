@@ -6,33 +6,61 @@ import Testing
 @testable import RawflowKit
 
 @Test
-func back_returns_to_the_last_workspace() {
+func back_follows_the_views_visited() {
     var nav = Navigation(view: .library)
     #expect(!nav.canGoBack)
     nav.back()
     #expect(nav.view == .library)
 
+    nav.go(.card)
+    nav.go(.export)
+    nav.go(.export)  // already here
+    #expect(nav.escGoesBack)
+    nav.back()
+    #expect(nav.view == .card)
+    nav.back()
+    #expect(nav.view == .library && !nav.canGoBack)
+
+    // Edit keeps Esc for itself, but Back works.
     nav.go(.edit)
+    #expect(nav.canGoBack && !nav.escGoesBack)
     nav.go(.settings)
-    nav.go(.card)  // a view opened over another keeps Edit as the way back
-    #expect(nav.canGoBack)
     nav.back()
     #expect(nav.view == .edit)
-
-    nav.go(.library)
-    nav.go(.export)
-    nav.back()
-    #expect(nav.view == .library)
 }
 
 @Test
-func tray_shows_reading_and_card_jobs_only() {
+func going_to_and_fro_does_not_pile_up() {
+    var nav = Navigation(view: .library)
+    for _ in 0..<5 {
+        nav.go(.edit)
+        nav.go(.library)
+    }
+    nav.go(.card)
+    var back: [AppView] = []
+    while nav.canGoBack {
+        nav.back()
+        back.append(nav.view)
+    }
+    #expect(back == [.library, .edit])
+}
+
+@Test
+func tray_shows_long_jobs_away_from_their_own_view() {
     func p(_ job: Int, _ kind: JobKind) -> JobProgress {
         JobProgress(current: nil, done: 1, job: job, kind: kind, total: 3)
     }
-    let jobs: [JobId: JobProgress] = [3: p(3, .cardImport), 1: p(1, .scan), 2: p(2, .exportRun), 4: p(4, .hashPending)]
-    #expect(Navigation.tray(jobs, view: .library).map(\.label) == ["Reading folder…", "Card…", "Reading folder…"])
-    #expect(Navigation.tray(jobs, view: .card).map(\.progress.job) == [1, 4])
+    let jobs: [JobId: JobProgress] = [
+        3: p(3, .cardImport), 1: p(1, .scan), 2: p(2, .exportRun), 4: p(4, .cardBackup), 5: p(5, .pasteBatch),
+        6: p(6, .backupCheck),
+    ]
+    #expect(
+        Navigation.tray(jobs, view: .library).map(\.label) == [
+            "Reading folder…", "Exporting…", "Importing…", "Backing up…", "Checking backups…",
+        ])
+    #expect(Navigation.tray(jobs, view: .card).map(\.progress.job) == [1, 2, 4, 6])
+    #expect(Navigation.tray(jobs, view: .export).map(\.progress.job) == [1, 3, 4, 6])
+    #expect(Navigation.tray(jobs, view: .backUp).map(\.progress.job) == [1, 2, 3, 6])
 }
 
 @Test

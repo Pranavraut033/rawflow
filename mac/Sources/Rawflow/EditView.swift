@@ -16,6 +16,7 @@ import struct RawflowProtocol.Panel
 import struct RawflowProtocol.PanelControl
 import struct RawflowProtocol.PanelSection
 import struct RawflowProtocol.SectionLayout
+import struct RawflowProtocol.TripStatusReq
 import SwiftUI
 
 struct EditView: View {
@@ -29,6 +30,7 @@ struct EditView: View {
     /// The stops this view has now (S10 §2.7.3): no presets panel yet; the top bar is the window toolbar. The
     /// action bar is disabled and the panel empty with no photo open.
     private var present: Set<FocusStop> {
+        // ponytail: the step bar is not a stop yet: S14 §2.13 item 4 does not name it.
         // ponytail: help line is not a stop until the accessibility pass (owner, 2026-12-13).
         var stops: Set<FocusStop> = [.toolStrip, .photo, .filmstrip]
         if model.current != nil {
@@ -43,6 +45,12 @@ struct EditView: View {
         // Regions are declared in `UIPolicy.focusOrder`, each a focus section; Tab moves between them by that order
         // (`tab`), and arrows move inside one.
         VStack(spacing: 0) {
+            // Always there, so the photo under it never moves.
+            TripBar(
+                app: model.app, trip: model.currentFolderId.map { TripStatusReq(folder: $0, trip: nil) }, tokens: tokens
+            )
+            .background(Backdrop(region: .header, policy: policy, tokens: tokens))
+            divider
             HStack(spacing: 0) {
                 rail.frame(width: 44).background(Backdrop(region: .toolRail, policy: policy, tokens: tokens))
                     .onKeyPress(keys: [.tab, Self.backTab]) { tab($0, from: .toolStrip) }

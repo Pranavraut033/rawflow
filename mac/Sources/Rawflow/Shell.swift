@@ -221,6 +221,8 @@ struct ShellView: View {
                 case .presets:
                     PresetsView(app: app, model: app.presetShelf, tokens: tokens).transition(viewChange)
                 case .settings: SettingsView(app: app, tokens: tokens).transition(viewChange)
+                case .backUp: BackUpView(app: app, m: app.backUp, tokens: tokens).transition(viewChange)
+                case .backups: BackupsView(app: app, model: app.backups, tokens: tokens).transition(viewChange)
                 }
             }
             .motion(.standard, value: app.view)
@@ -270,13 +272,10 @@ struct ShellView: View {
     /// the open view's is lit.
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
-            // Edit is a workspace, so `nav` has no way back from it; Back leads to the Library it is opened from. Esc does
-            // not: in Edit it belongs to the crop and the panel.
-            let inEdit = app.view == .edit
-            Button("Back", systemImage: "chevron.left") { if inEdit { app.go(.library) } else { app.back() } }
-                .help(inEdit ? "Back to Library (G)" : "Back (Esc)")
-                .disabled(!app.nav.canGoBack && !inEdit)
-                .keyboardShortcut(app.nav.canGoBack ? .cancelAction : nil)
+            Button("Back", systemImage: "chevron.left") { app.back() }
+                .help(app.nav.escGoesBack ? "Back (Esc)" : "Back")
+                .disabled(!app.nav.canGoBack)
+                .keyboardShortcut(app.nav.escGoesBack ? .cancelAction : nil)
         }
         // Centred, away from the window title.
         ToolbarItem(placement: .principal) {
@@ -293,17 +292,22 @@ struct ShellView: View {
                 JobChip(label: row.label, progress: row.progress, tokens: tokens) { app.cancel(row.progress.job) }
                     .staggerIn(0, active: true)
             }
+            // In the order of a trip's flow; Library and Edit are the switch in the middle.
             viewButton("Card", "sdcard", .card)
-            viewButton("Presets", "camera.filters", .presets)
             viewButton("Export", "square.and.arrow.up", .export)
+            viewButton("Backups", "externaldrive", .backups)
+            viewButton("Presets", "camera.filters", .presets)
             viewButton("Settings", "gearshape", .settings)
         }
     }
 
     private func viewButton(_ label: String, _ symbol: String, _ view: AppView) -> some View {
-        let on = app.view == view
+        // Back up has no button of its own; its results are under Backups.
+        let on = app.view == view || view == .backups && app.view == .backUp
         return Button { app.go(view) } label: {
+            // Filled as well as coloured, where the symbol has a filled form.
             Label(label, systemImage: symbol)
+                .symbolVariant(on ? .fill : .none)
                 .foregroundStyle(on ? AnyShapeStyle(tokens(.accent)) : AnyShapeStyle(.primary))
         }
         .help(label)

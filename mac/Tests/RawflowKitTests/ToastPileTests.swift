@@ -33,7 +33,8 @@ func toast_pile_more() {
 
 @Test
 func toast_pile_clears_the_edit_chrome() {
-    // The rail is 44 pt wide, the versions strip 32 pt high; "Clear all" fits between the window's top and the pile.
-    #expect(ToastPile.leading > 44 && ToastPile.top > 32)
+    // The rail is 44 pt wide, the versions strip 32 pt high under the step bar; "Clear all" fits between the window's top
+    // and the pile.
+    #expect(ToastPile.leading > 44 && ToastPile.top > ToastPile.stepBar + 32)
     #expect(ToastPile.clearHeight + ToastPile.gap <= ToastPile.top)
 }

@@ -9,10 +9,11 @@ import RawflowKit
 import RawflowProtocol
 
 extension AppModel {
-    /// PLAN entry 99: the selection when there is one, else the photos shown.
+    /// PLAN entry 99: the selection when there is one, else the photos shown. Rejects among them only when the Rejected
+    /// chip asks for them: a trip counts as exported without them (S13 §3.8).
     var exportItems: [Item] {
         let picked = items.filter { selection.contains($0.key) }
-        return picked.isEmpty ? items : picked
+        return picked.isEmpty ? items.filter { $0.flag != .reject || options.rejected } : picked
     }
 }
 
@@ -58,6 +59,8 @@ final class ExportModel {
     var plan = PlanState.none
     var run = RunState.idle
     var jobId: JobId?
+    /// The folder the last run's photos are in; nil when they are in several.
+    private(set) var ranFolder: Int?
     /// Cancel was asked, maybe before the job had its id.
     private(set) var cancelling = false
     /// The kept settings are being read for the first time.
@@ -234,6 +237,7 @@ final class ExportModel {
         for i in ready.items { names[i.hash] = Self.base(i.sourcePath) }
         run = .running
         ranFiles = inFiles
+        ranFolder = app.folder ?? app.folders.holding(ready.items.map(\.sourcePath))
         cancelling = false
         Task {
             defer { jobId = nil }
@@ -245,6 +249,7 @@ final class ExportModel {
                     run = .failed("rawflow did not say what was exported. Look in the folder, then try again.")
                     return
                 }
+                app.flow.changed()  // before the result shows: what it offers next is asked again
                 run = .done(report, names: names)
             } catch ServeError.ipc(let err) where err.code == .eExportDest {
                 run = .idle

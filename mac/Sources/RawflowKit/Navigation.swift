@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Which view the window shows, and where Back goes (S10 §2.7, Tauri `state/app.tsx` `setView`/`back`): Library and
-// Edit are the workspaces; Card, Export, Presets and Settings open over them and Back returns to the last workspace.
+// Which view the window shows, and where Back goes (S10 §2.7): to the view before, as in a browser.
 import RawflowProtocol
 
 public enum AppView: String, CaseIterable, Sendable {
     case library, edit, card, export, presets, settings
+    /// The past backups.
+    case backups
+    /// Backing up one trip.
+    case backUp
 
     /// The view's help line when nothing else is shown (Tauri `App.tsx` `HELP`).
     public var help: String {
@@ -15,37 +18,52 @@ public enum AppView: String, CaseIterable, Sendable {
         case .settings: "Changes apply at once · Esc goes back"
         case .card: "Esc goes back · ⌘O chooses the card folder · Cull: ← → move, Space tick, P keep, X reject, U clear"
         case .presets: "⌘F finds a preset · Esc goes back"
+        case .backups: "Check reads every copy again · Restore never changes the backup · Esc goes back"
+        case .backUp: "Copies are checked against the originals · Esc goes back"
         }
     }
 }
 
 public struct Navigation: Equatable, Sendable {
     public private(set) var view: AppView
-    /// The workspace Back returns to.
-    public private(set) var origin: AppView = .library
+    /// The views before this one, the last one at the end. Each is in it once, so going to and fro does not pile up.
+    private var history: [AppView] = []
 
     public init(view: AppView) { self.view = view }
 
     public mutating func go(_ next: AppView) {
-        if (view == .library || view == .edit) && next != view { origin = view }
+        guard next != view else { return }
+        history.removeAll { $0 == next }
+        history.append(view)
         view = next
     }
 
-    public var canGoBack: Bool { view != .library && view != .edit }
+    public var canGoBack: Bool { !history.isEmpty }
+
+    /// Esc goes back too, except in Library and Edit: there it belongs to the selection, the crop and the panel.
+    public var escGoesBack: Bool { canGoBack && view != .library && view != .edit }
 
     public mutating func back() {
-        if canGoBack { view = origin }
+        if let last = history.popLast() { view = last }
     }
 
-    /// The jobs the window's toolbar shows with Cancel (Tauri `App.tsx`): reading a folder, and a card job while the
-    /// Card view is not open (Card shows its own). Other jobs report in their own view.
+    /// The jobs the window's toolbar shows with Cancel: reading a folder, and any other long job while the view that shows
+    /// its progress is not open. Batches report in their own view.
     public static func tray(_ jobs: [JobId: JobProgress], view: AppView) -> [(label: String, progress: JobProgress)] {
         jobs.values.sorted { $0.job < $1.job }.compactMap { p in
-            switch p.kind {
-            case .scan, .hashPending: ("Reading folder…", p)
-            case .cardBackup, .cardCull, .cardFree, .cardImport, .cardImportTrips: view == .card ? nil : ("Card…", p)
-            default: nil
-            }
+            let (label, home): (String, AppView?) =
+                switch p.kind {
+                case .scan, .hashPending: ("Reading folder…", nil)
+                case .cardImport, .cardImportTrips: ("Importing…", .card)
+                case .cardCull: ("Looking at photos…", .card)
+                case .cardFree: ("Freeing the card…", .card)
+                case .cardBackup: ("Backing up…", .backUp)
+                case .backupCheck: ("Checking backups…", .backups)
+                case .backupRestore: ("Restoring…", .backups)
+                case .exportRun: ("Exporting…", .export)
+                default: ("", view)
+                }
+            return home == view ? nil : (label, p)
         }
     }
 }

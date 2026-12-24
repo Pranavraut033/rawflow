@@ -61,6 +61,20 @@ What N1 left out is listed in `docs/v2/N1-skipped.md`.
 - **Never pipe `bundle.sh` (`| tail`) before `run-temp.sh`.** The pipe hides a failed build and the old app opens as if it
   were new. Chain them with `&&`.
 
+## A trip's flow
+
+`FlowModel` (`AppModel+Flow.swift`) keeps the last `library_trip_status` per trip and opens a step; `TripFlow.swift` (kit) turns a
+status into marks and button words; `TripBar` (`KitFlow.swift`) shows it in Library, Edit, Card and Back up.
+
+- **A request with neither folder nor trip means the newest trip**, so with "All folders" open there is no bar.
+- **`flow.changed()` after anything that moves a trip on**, `changedSoon()` for bursts (a status reads the whole trip). Every
+  job's end does it already. `runJob` marks it stale before the result shows, so `flow.fresh` never offers the step just done.
+- **The chips in the folder list** come from `AppModel.trips` (`library_trips` with each status), the bar from `library_trip_status`. The
+  sidebar reads the list again when `flow.turn` moved on (`tripsTurn`); set it only through `loadTrips()`, which drops late answers.
+- **Backups reads its list on `flow.turn` too**, so it follows every job and window focus.
+- **`edited` counts auto looks**, so the bar shows no count on Edit until the core is past it.
+- **Card, Free card and Back up act on one trip** (`CardModel.trip`, `BackUpModel.trip`); neither changes it while a job runs. A change of trip clears every choice that deletes (`freeRejects`) and drops a free plan still on its way.
+
 ## Retouch tool
 
 `RetouchTool.swift` draws the rings and the panel, `EditModel` ("MARK: Retouch") holds the state and serve calls, and

@@ -265,22 +265,23 @@ struct SuccessMark: View {
     var body: some View {
         ZStack {
             Circle().fill(tokens(.success).opacity(0.15))
-            Tick().trim(from: 0, to: drawn ? 1 : 0)
+            TickShape().trim(from: 0, to: drawn ? 1 : 0)
                 .stroke(tokens(.success), style: StrokeStyle(lineWidth: size / 12, lineCap: .round, lineJoin: .round))
         }
         .frame(width: size, height: size)
         .onAppear { policy.withMotion(.large) { drawn = true } }
         .accessibilityHidden(true)
     }
+}
 
-    private struct Tick: Shape {
-        func path(in rect: CGRect) -> Path {
-            var path = Path()
-            path.move(to: CGPoint(x: rect.minX + rect.width * 0.28, y: rect.minY + rect.height * 0.52))
-            path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.44, y: rect.minY + rect.height * 0.67))
-            path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.73, y: rect.minY + rect.height * 0.35))
-            return path
-        }
+/// A tick inside a circle, for `trim` to draw.
+struct TickShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX + rect.width * 0.28, y: rect.minY + rect.height * 0.52))
+        path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.44, y: rect.minY + rect.height * 0.67))
+        path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.73, y: rect.minY + rect.height * 0.35))
+        return path
     }
 }
 

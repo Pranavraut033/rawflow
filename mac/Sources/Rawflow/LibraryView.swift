@@ -13,6 +13,7 @@ import struct RawflowProtocol.Item
 import struct RawflowProtocol.MergePlan
 import struct RawflowProtocol.Meta
 import struct RawflowProtocol.Trip
+import struct RawflowProtocol.TripStatusReq
 import enum RawflowProtocol.Flag
 import enum RawflowProtocol.JobKind
 import enum RawflowProtocol.Smart
@@ -39,7 +40,7 @@ struct LibraryView: View {
                 StateCard(
                     tokens: tokens, icon: "exclamationmark.triangle", iconToken: .danger,
                     title: "The library could not be read", message: app.itemsError ?? "",
-                    action: KitAction("Retry", run: retry))
+                    action: KitAction("Try again", run: retry))
             } else if app.items.isEmpty && !app.reading && app.folders.isEmpty && !app.options.narrowed {
                 WelcomeView(app: app, tokens: tokens)
             } else {
@@ -47,6 +48,11 @@ struct LibraryView: View {
                     SidebarView(app: app, tokens: tokens).frame(width: Column.sidebar).background(tokens(.surface))
                     Divider().overlay(Rectangle().fill(tokens(.line)))
                     VStack(spacing: 0) {
+                        if let folder = app.folder {
+                            TripBar(app: app, trip: TripStatusReq(folder: folder, trip: nil), tokens: tokens)
+                                .background(tokens(.surface))
+                            Divider().overlay(Rectangle().fill(tokens(.line)))
+                        }
                         FilterBar(app: app, tokens: tokens, size: $size)
                         Divider().overlay(Rectangle().fill(tokens(.line)))
                         ZStack {
@@ -113,7 +119,7 @@ struct LibraryView: View {
                 HStack(spacing: Scale.Space.m) {
                     NoticeLine(.error, error, tokens).lineLimit(2)
                     Spacer()
-                    Button("Retry", action: retry).kitButton(.secondary, tokens)
+                    Button("Try again", action: retry).kitButton(.secondary, tokens)
                 }
                 .padding(.horizontal, Scale.Space.m)
                 .padding(.vertical, Scale.Space.xs)
@@ -188,7 +194,7 @@ struct WelcomeView: View {
             HStack(spacing: Scale.Space.m) {
                 WelcomeCard(
                     tokens: tokens, symbol: "sdcard", title: "From an SD card",
-                    line: "Import, pick, back up, free the card"
+                    line: "Import, cull, edit, export, back\u{00A0}up, free card"
                 ) { app.go(.card) }
                 WelcomeCard(
                     tokens: tokens, symbol: "folder.badge.plus", title: "From a folder",
@@ -217,7 +223,7 @@ struct WelcomeView: View {
     }
 }
 
-/// A way to start, as a card. Not the kit's `.tile`: that has no focus ring, and Tab stops on these.
+/// A way to start, as a card.
 private struct WelcomeCard: View {
     let tokens: Tokens
     let symbol: String
@@ -225,7 +231,6 @@ private struct WelcomeCard: View {
     let line: String
     var busy = false
     let action: () -> Void
-    @State private var hovered = false
     @State private var stage = LoadPhase.Stage.hidden
 
     var body: some View {
@@ -241,16 +246,12 @@ private struct WelcomeCard: View {
             .padding(Scale.Space.m)
             .frame(width: 200, height: 128)
             .background(tokens(.surface), in: .rect(cornerRadius: Scale.Radius.medium))
-            .overlay {
-                RoundedRectangle(cornerRadius: Scale.Radius.medium)
-                    .strokeBorder(tokens(hovered && !busy ? .muted : .line))
-                    .motion(.fast, value: hovered)
-            }
-            .contentShape(.rect)
+            .overlay { RoundedRectangle(cornerRadius: Scale.Radius.medium).strokeBorder(tokens(.line)) }
         }
-        .ringButton(tokens, cornerRadius: Scale.Radius.medium)
+        // Not the kit's `busy`: that hides the whole label, here the card.
+        .kitButton(.tile, tokens)
+        .tileRing(tokens)
         .disabled(busy)
-        .onHover { hovered = $0 }
         .loadStage(busy, $stage)
     }
 }
@@ -290,6 +291,8 @@ struct SidebarView: View {
             }
             .padding(Scale.Space.s)
         }
+        // The chips follow the step bar: read again after whatever may have moved a trip on.
+        .task(id: app.flow.turn) { if app.tripsTurn != app.flow.turn { await app.loadTrips() } }
         .alert(
             "Remove this folder from the library?",
             isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing
@@ -330,7 +333,7 @@ struct SidebarView: View {
     }
 }
 
-/// A folder: its trip's name (or its own), the number of photos, and its actions over that number while the pointer is on
+/// A folder: its trip's name (or its own), the number of photos, under them where the trip stands, and its actions over that number while the pointer is on
 /// the row or one of them has the focus.
 private struct FolderRow: View {
     @Bindable var app: AppModel
@@ -345,6 +348,7 @@ private struct FolderRow: View {
     @State private var stage = LoadPhase.Stage.hidden
 
     private var name: String { trip?.name ?? URL(fileURLWithPath: folder.path).lastPathComponent }
+    private var chips: [TripChip] { trip?.status?.chips ?? [] }
     private var scanning: Bool { app.scanning.contains(folder.id) }
 
     var body: some View {
@@ -353,30 +357,39 @@ private struct FolderRow: View {
         Button {
             app.choose(folder: folder.id)
         } label: {
-            HStack(spacing: Scale.Space.s) {
-                Image(systemName: folder.offline ? "externaldrive.badge.xmark" : "folder").frame(width: Scale.Space.l)
-                    .accessibilityHidden(true)
-                Text(verbatim: name).lineLimit(1).truncationMode(.middle)
-                Spacer(minLength: 0)
-                ZStack(alignment: .trailing) {
-                    if stage == .hidden {
-                        Text(verbatim: "\(folder.photos)").monospacedDigit()
-                    } else {
-                        ProgressView().controlSize(.mini)
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: Scale.Space.s) {
+                    Image(systemName: folder.offline ? "externaldrive.badge.xmark" : "folder").frame(width: Scale.Space.l)
+                        .accessibilityHidden(true)
+                    Text(verbatim: name).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 0)
+                    ZStack(alignment: .trailing) {
+                        if stage == .hidden {
+                            Text(verbatim: "\(folder.photos)").monospacedDigit()
+                        } else {
+                            ProgressView().controlSize(.mini)
+                        }
                     }
+                    .opacity(showActions ? 0 : 1)
                 }
-                .opacity(showActions ? 0 : 1)
+                .font(.scale(.label))
+                .frame(minHeight: UIPolicy.minimumTarget)
+                // Always a line for a trip, so its row keeps its height.
+                if trip != nil {
+                    TripChips(chips: chips, on: on, tokens: tokens)
+                        .frame(height: Scale.Space.l, alignment: .leading)
+                        .padding(.bottom, Scale.Space.xs)
+                }
             }
-            .font(.scale(.label))
         }
         .kitButton(.row(on: on), tokens)
         .help(Text(verbatim: folder.offline ? "\(folder.path) (offline)" : folder.path))
         .accessibilityLabel(
-            Text(verbatim: "\(name), \(AppModel.photos(folder.photos))\(folder.offline ? ", offline" : "")\(scanning ? ", scanning" : "")"))
+            Text(verbatim: ([name, AppModel.photos(folder.photos)] + chips.map(\.label) + (folder.offline ? ["offline"] : []) + (scanning ? ["scanning"] : [])).joined(separator: ", ")))
         .accessibilityAddTraits(on ? .isSelected : [])
         // VoiceOver may skip the buttons below while they are transparent.
         .accessibilityActions { actions }
-        .overlay(alignment: .trailing) {
+        .overlay(alignment: .topTrailing) {
             HStack(spacing: 0) {
                 if let trip {
                     Menu {
@@ -435,7 +448,7 @@ struct RenameTripSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Scale.Space.m) {
             PageTitle("Rename \(trip.name)", tokens)
-            TextField("Name", text: $name).textFieldStyle(.roundedBorder).font(.scale(.body)).onSubmit(save)
+            KitField(placeholder: "Name", text: $name, tokens: tokens).onSubmit(save)
                 .shake(trigger: failedTries)
             ErrorSlot(text: error, lines: 2, tokens: tokens)
             HStack(spacing: Scale.Space.s) {
@@ -771,7 +784,7 @@ private struct PhotoTile: View {
         .accessibilityAction(named: "Open in Edit") { app.openEdit(item) }
         .overlay(alignment: .bottomTrailing) {
             if failed {
-                Button("Retry", systemImage: "arrow.clockwise") { app.failedThumbs.remove(item.key) }
+                Button("Try again", systemImage: "arrow.clockwise") { app.failedThumbs.remove(item.key) }
                     .kitButton(.icon(), tokens)
                     .background(tokens(.surface), in: .rect(cornerRadius: Scale.Radius.medium))
                     .help("Read the thumbnail again")
@@ -786,7 +799,7 @@ private struct PhotoTile: View {
             Button("Reject") { app.flag(.reject, targets: acted) }
             Button("Unflag") { app.flag(.none, targets: acted) }
         }
-        // Asks again when the key changes (the photo was read), an edit dropped the image, or Retry was clicked.
+        // Asks again when the key changes (the photo was read), an edit dropped the image, or "Try again" was clicked.
         .task(id: app.thumbs[item.key] == nil && !failed ? item.key : nil) { await app.thumbnail(item) }
     }
 
@@ -899,6 +912,8 @@ struct SelectionPanel: View {
 
     var body: some View {
         let n = app.selection.keys.count
+        // Over an open trip the step bar has the main button.
+        let first = app.folder.map { app.flow.status(TripStatusReq(folder: $0, trip: nil))?.next == .done } ?? true
         let targets = app.targets
         let none = targets.isEmpty
         // The value every photo shares, else none.
@@ -938,7 +953,7 @@ struct SelectionPanel: View {
                 Divider()
                 VStack(spacing: Scale.Space.s) {
                     Button { if let item = app.cursorItem { app.openEdit(item) } } label: { wide("Open in Edit") }
-                        .kitButton(.primary, tokens).disabled(app.cursorItem == nil).help("Open in Edit (Enter)")
+                        .kitButton(first ? .primary : .secondary, tokens).disabled(app.cursorItem == nil).help("Open in Edit (Enter)")
                     Button { app.go(.export) } label: { wide("Export…") }
                         .kitButton(.secondary, tokens).disabled(app.items.isEmpty).help("Export (⌘E)")
                 }

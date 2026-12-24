@@ -153,7 +153,34 @@ sub-header 12 pt semibold in `text`; control label 12 pt in `muted`.
 | `.numberRoll` | counts; not slider values | `Text(verbatim: "\(n) selected").numberRoll(n)` |
 | `.shake` | an invalid field, with the reason as text | `field.shake(trigger: failedTries)` |
 
-**Toasts:** a pile as in iOS notifications (`ToastPile`), past Edit's tool rail and under its versions strip, in the same
+### A trip's flow (`KitFlow.swift`)
+
+| Piece | When | Example |
+|---|---|---|
+| `TripBar` | a trip's steps, the next one's button and one link, in a line 40 pt high | `TripBar(app: app, trip: ref, tokens: tokens)`; `buttons: false` where the view below has the main button |
+| `StepBar` | the steps alone | `StepBar(marks: status.marks, tokens: tokens) { open($0) }` |
+| `FlowButtons` | the way on after a job | `FlowButtons(app: app, status: fresh, tokens: tokens)` |
+| `TripChips` | where a trip stands, under its name in Library's folder list | `TripChips(chips: status.chips, on: picked, tokens: tokens)` |
+| `PlanBox`, `PlanLine` | a read-only plan before a job | `PlanBox(plan: p, checking: c, label: "…", empty: "…", lines: 4, tokens: tokens, retry: again) { … }` |
+| `RunningLine` | a job's label, "n of N", bar and Cancel; `file: true` names the file at work | `RunningLine(app: app, tokens: tokens, label: "Copying…", job: job) { cancel() }` |
+| `SuccessLine`, `AlertLine`, `FileList` | what came of it | `AlertLine(tokens: tokens, text: why, action: KitAction("Try again") { … })` |
+
+**Step bar:** done is a ring with a drawn tick (`.tick`, 320 ms), the current step a filled dot, a later one hollow; the line
+to the next step fills (`.segment`, 450 ms) and counts roll. Another trip's bar is there at once, not drawn. In a narrow
+column it drops the trip's name, then the other steps' words, the link and their icons. The core says which step is
+next; the bar only shows it. After a job use `flow.fresh`, never the last known status, or the button offers the step just done.
+
+**Status chips:** a symbol and words in an 11 pt outlined chip, at most two a trip: the core's next step first ("To cull", "To edit",
+"91 to export", "To back up", "Card can be freed", "Done"), then one fact it does not say already ("Backed up", or what is left to
+export). Without room for both, the second is its symbol, with the words in the tooltip. They do not move. An added folder has none.
+
+**The steps' names** are Import, Cull, Edit, Export, Back up, Free card, the same words everywhere: bar, buttons, progress.
+"Backup" and "Backups" are only the noun.
+
+**A long job** ends where its progress was: `RunningLine`, then `SuccessLine`, whose tick draws itself. If the person is elsewhere by
+then, the tray had the progress; a restore also says it in a toast. Not a progress button here: these jobs run long and need a Cancel.
+
+**Toasts:** a pile as in iOS notifications (`ToastPile`), past Edit's tool rail and under its step bar and versions strip, in the same
 place in every view. All cards are 380 pt wide, five at most, on `.regularMaterial` under a 60 % wash of `surface` with a
 `line` hairline; solid under Reduce Transparency. Folded, the newest is in front, two older ones show 10 pt each below it,
 5 % smaller and dimmer without text, and a chip says "2 more". The pointer, the keyboard or a click spreads the pile into a
@@ -184,9 +211,11 @@ in `muted`. ↑ and ↓ go through the rows, ← and → change the stars and th
 ## Header and shortcut sheet
 
 - **Toolbar buttons are native:** no `kitButton` in a `.toolbar`. A kit style there takes clicks only on its own 24 pt, not
-  on the whole round button, and upsets the pill's spacing. The open view's button has an accent symbol and the selected trait.
-- **Back** works wherever there is somewhere to go back to: to the last workspace, and from Edit to the Library. Esc does
-  the same, except in Edit, where it belongs to the crop and the panel.
+  on the whole round button, and upsets the pill's spacing. They stand in the order of the flow:
+  Library and Edit as the switch in the middle, then Card, Export, Backups, Presets, Settings. The open view's symbol is filled, in the
+  accent, with the selected trait; Backups' also while a trip is being backed up.
+- **Back** goes to the view before, as in a browser: Card, Export, Back is Card again. Esc does the same, except in Library
+  and Edit, where it belongs to the selection, the crop and the panel.
 - **The shortcut sheet** opens with `?`, from the Help menu and from the keyboard button at the right of the footer. It has
   a search field and lists the keys by view, the open view's first, as key caps. Its rows come from `app/src/keys.json`; the
   right panel's keys are the `panel` list there.
@@ -234,7 +263,7 @@ StateCard(
     action: KitAction("Add folder…") { addFolder() })
 ```
 
-An error passes `iconToken: .danger` and offers Retry when trying again can help. Never fail in silence.
+An error passes `iconToken: .danger` and offers "Try again" when that can help. Never fail in silence.
 
 ## Wording
 

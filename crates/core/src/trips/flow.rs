@@ -141,6 +141,8 @@ fn next_step(s: &TripStatus, seen: Seen) -> (TripStep, Option<TripAlso>) {
     let kept = s.photos - s.rejects;
     let freeable = s.card.is_some_and(|c| c.freeable > 0);
     let all_exported = s.exported == kept;
+    // An added folder cannot back up edits, so they never hold its step back.
+    let edits_saved = s.card.is_none() || b.edits.all();
     let done = (
         TripStep::Done,
         (b.exports.files > 0).then_some(TripAlso::OpenExports),
@@ -152,7 +154,9 @@ fn next_step(s: &TripStatus, seen: Seen) -> (TripStep, Option<TripAlso>) {
             _ => done,
         };
     }
-    if all_exported && (!b.raws.all() || (!b.exports.all() && !seen.exports_left_out)) {
+    if all_exported
+        && (!b.raws.all() || !edits_saved || (!b.exports.all() && !seen.exports_left_out))
+    {
         return (TripStep::BackUp, None);
     }
     if b.raws.all() && freeable {
@@ -162,7 +166,7 @@ fn next_step(s: &TripStatus, seen: Seen) -> (TripStep, Option<TripAlso>) {
         return done;
     }
     let started = seen.by_hand || s.exported + s.changed > 0;
-    let back_up = !(b.raws.all() && b.exports.all());
+    let back_up = !(b.raws.all() && edits_saved && b.exports.all());
     let back_up = back_up.then_some(TripAlso::BackUp);
     match (started, s.culled, s.card.is_some()) {
         (true, ..) => (TripStep::Export, back_up),

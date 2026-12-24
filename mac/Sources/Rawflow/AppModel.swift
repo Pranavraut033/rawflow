@@ -66,7 +66,12 @@ final class AppModel {
     var options = GridOptions.all
     var folder: Int?
     var folders: [Folder] = []
-    var trips: [Trip] = []
+    /// Every trip with its status, as of `tripsTurn` (`FlowModel.turn`).
+    private(set) var trips: [Trip] = []
+    @ObservationIgnored private(set) var tripsTurn = -1
+    /// Reads overlap too: an older answer is dropped.
+    @ObservationIgnored private var tripsAsked = 0
+    @ObservationIgnored private var tripsShown = 0
     var selection = Selection()
     var presets: [PresetEntry] = []
     var learningMode = true
@@ -128,6 +133,9 @@ final class AppModel {
     /// The Presets view's state (`presets` above is the Edit panel's list).
     @ObservationIgnored private(set) lazy var presetShelf = PresetsModel(app: self)
     @ObservationIgnored private(set) lazy var export = ExportModel(app: self)
+    @ObservationIgnored private(set) lazy var flow = FlowModel(app: self)
+    @ObservationIgnored private(set) lazy var backUp = BackUpModel(app: self)
+    @ObservationIgnored private(set) lazy var backups = BackupsModel(app: self)
 
     var view: AppView { nav.view }
     /// A click opened this view, not a key: only then does it fade in.
@@ -179,6 +187,7 @@ final class AppModel {
         }
         self.client = client
         jobs = [:]
+        flow.changed()
         Task { [weak self] in
             for await event in client.events { self?.handle(event) }
         }
@@ -251,9 +260,11 @@ final class AppModel {
             jobs[p.job] = p
         case .serve(.jobDone(let d)):
             jobs[d.job] = nil  // the waiting call gets the job's result
+            flow.changed()
             jobEnded(d)
         case .serve(.jobFailed(let f)):
             jobs[f.job] = nil
+            flow.changed()  // it may have done a part
             // The other jobs report to whoever waits for them (Tauri `state/app.tsx`).
             if f.kind == .scan || f.kind == .hashPending, !f.error.silent {
                 notice = Notice(text: f.error.message, alert: true)
@@ -267,6 +278,7 @@ final class AppModel {
             if let image = thumbs.removeValue(forKey: .pending(p.path)) { thumbs[.hash(p.hash)] = image }
             failedThumbs.remove(.pending(p.path))
             reloadSoon()
+            flow.changedSoon()
         case .serve(.libraryChanged(let c)):
             for key in c.hashes.map(ItemKey.hash) {
                 failedThumbs.remove(key)
@@ -274,6 +286,7 @@ final class AppModel {
                 if let old = thumbs.removeValue(forKey: key) { lastThumbs[key] = old }
             }
             reloadSoon()
+            flow.changedSoon()
             edit.libraryChanged(c)
         case .serve(.settingsChanged(let changed)):
             if changed.keys.contains(where: ["favourite_presets", "hidden_presets"].contains) { edit.requeryPresets() }
@@ -323,7 +336,7 @@ final class AppModel {
                 edit.current = row
             }
             if folders.map(\.path) != self.folders.map(\.path) {
-                trips = (try? await client.libraryTrips()) ?? []
+                await loadTrips()
             }
             self.folders = folders
             itemsError = nil
@@ -335,6 +348,15 @@ final class AppModel {
             itemsError = Self.errorText(error)
             if case ServeError.ipc(let err) = error, err.code == .eLibraryBusy { edit.busySeen = true }
         }
+    }
+
+    /// The last list stays when it cannot be read.
+    func loadTrips() async {
+        guard let client else { return }
+        tripsAsked += 1
+        let (asked, turn) = (tripsAsked, flow.turn)
+        guard let read = try? await client.libraryTrips(), asked > tripsShown else { return }
+        (trips, tripsShown, tripsTurn) = (read, asked, turn)
     }
 
     /// The tile's thumbnail: the edited one for an edited photo, the base one otherwise or when that fails. Four
@@ -378,6 +400,7 @@ final class AppModel {
     /// Reads the open view again: on window focus, and after a busy command later succeeds (S14 §2.12 item 3).
     func reread() async {
         guard phase == .ready else { return }
+        flow.changed()  // a card or a drive may have come or gone
         await loadItems()
         if view == .edit { await edit.rereadPhoto() }
     }
@@ -392,6 +415,12 @@ final class AppModel {
     func back() {
         viewByPointer = startedByPointer
         nav.back()
+        guard view == .edit else { return }
+        // Library may show another folder now, and Edit goes with it.
+        Task {
+            if itemsLoading { await loadItems() }
+            if view == .edit { openCursor() }
+        }
     }
 
     func cancel(_ job: JobId) {
