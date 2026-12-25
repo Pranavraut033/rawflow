@@ -155,7 +155,10 @@ struct EditView: View {
 
     private var railItems: [RailItem] {
         [
-            RailItem(symbol: "slider.horizontal.3", label: "Adjust", on: true),
+            // No tool is on; pressed, it ends the one that is.
+            RailItem(
+                symbol: "slider.horizontal.3", label: "Adjust", on: !(model.cropping || model.retouching || model.picking)
+            ) { model.adjust() },
             RailItem(
                 symbol: "crop.rotate", label: "Crop & rotate", key: "tool.crop", on: model.cropping, off: model.controlsOff
             ) { model.toggleCropping() },
@@ -171,7 +174,7 @@ struct EditView: View {
             },
             RailItem(
                 symbol: "square.split.2x1", label: "Before and after split", key: "view.split", on: model.split,
-                off: model.current == nil, tip: " · hold \\ for before"
+                off: model.current == nil || model.retouching, tip: " · hold \\ for before"
             ) { model.toggleSplit() },
         ]
     }

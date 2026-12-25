@@ -28,6 +28,9 @@ public enum DocPath {
         return parts.dropFirst().reduce(Optional(op)) { $0?[$1] }
     }
 
+    /// A geometry field. Its controls are the crop tool's, never the Fine-tune panel's.
+    public static func isGeometry(_ path: String) -> Bool { path.hasPrefix("geometry.") }
+
     /// What the crop space depends on: every geometry field but the crop. It changes when the space must be asked again.
     public static func geometryKey(_ doc: JSON) -> String {
         ["rotate", "flip_h", "flip_v", "straighten", "vertical", "horizontal"]

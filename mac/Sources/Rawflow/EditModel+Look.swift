@@ -3,6 +3,7 @@
 import RawflowKit
 import enum RawflowProtocol.JSON
 import struct RawflowProtocol.ApplyPresetReq
+import struct RawflowProtocol.AutoDoc
 import struct RawflowProtocol.CommitReq
 import struct RawflowProtocol.EditDoc
 import struct RawflowProtocol.HashReq
@@ -20,14 +21,33 @@ extension EditModel {
         autoHash = hash
         Task {
             defer { if autoHash == hash { autoHash = nil } }
-            if schedule.flushCommit() { await commit(.edit) }
+            await flush()
+            /// The photo's edit as it is to be saved; nil once the photo was left.
+            @MainActor func current() -> JSON? { hash == self.hash ? savedDoc : nil }
             do {
-                let a = try await client.workflowAuto(HashReq(hash: hash))
-                let next = try JSON(encoding: a.doc)
-                _ = try await client.libraryCommit(
-                    CommitReq(docJson: next.text(), hash: hash, origin: .auto, reason: a.reason))
+                // Auto builds on the stored edit. When the photo was changed or left meanwhile (a crop, say), that is saved
+                // and Auto looks again, so neither overwrites the other.
+                var a: AutoDoc
+                var next: JSON
+                while true {
+                    while hash == self.hash, schedule.editing {
+                        await settle()
+                        if schedule.editing { try? await Task.sleep(for: .milliseconds(5)) }  // a slider is held
+                    }
+                    if hash == self.hash, uncommitted { await commit() }
+                    guard hash != self.hash || !uncommitted else { return }  // the banner says it was not saved
+                    let asked = current()
+                    a = try await client.workflowAuto(HashReq(hash: hash))
+                    next = try JSON(encoding: a.doc)
+                    if asked == current() {
+                        let req = CommitReq(docJson: next.text(), hash: hash, origin: .auto, reason: a.reason)
+                        try await inTurn { _ = try await client.libraryCommit(req) }
+                        if asked == current() { break }
+                    }
+                    await settle()
+                }
                 guard hash == self.hash else { return }
-                doc = next
+                adopt(next)
                 syncCurve()
                 docStamp += 1
                 docVersion += 1
@@ -67,7 +87,7 @@ extension EditModel {
             do {
                 let next = try JSON(encoding: try await step(client, hash))
                 guard hash == self.hash else { return }
-                doc = next
+                adopt(next)
                 syncCurve()
                 docStamp += 1
                 docVersion += 1
@@ -190,7 +210,7 @@ extension EditModel {
         wholeEdits += 1
         Task {
             defer { wholeEdits -= 1 }
-            if schedule.flushCommit() { await commit(.edit) }
+            await flush()
             do {
                 let state = try await client.libraryApplyPreset(ApplyPresetReq(hash: hash, presetId: entry.id))
                 guard hash == self.hash else { return }

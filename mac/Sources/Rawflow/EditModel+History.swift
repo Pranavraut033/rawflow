@@ -8,12 +8,22 @@ import struct RawflowProtocol.OriginLabelReq
 import struct RawflowProtocol.RestoreReq
 
 extension EditModel {
-    func undo() { history(step: { try await $0.libraryUndo(HashReq(hash: $1)) }, said: "Undone") }
-    func redo() { history(step: { try await $0.libraryRedo(HashReq(hash: $1)) }, said: "Redone") }
+    // In the crop tool all three act inside it (`undoCrop`): the photo's history has the whole session as one step.
+    func undo() {
+        if cropping { return undoCrop() }
+        history(step: { try await $0.libraryUndo(HashReq(hash: $1)) }, said: "Undone")
+    }
+    func redo() {
+        if cropping { return redoCrop() }
+        history(step: { try await $0.libraryRedo(HashReq(hash: $1)) }, said: "Redone")
+    }
     /// Reset is also the way out of an edit that cannot be read; one from a newer version is never written over.
-    var canReset: Bool { hash != nil && stored != .newer }
+    var canReset: Bool { hash != nil && stored != .newer && stored != .unread }
     /// Back to the original photo; one history step, so Undo brings the edit back.
-    func resetAll() { history(step: { try await $0.libraryReset(HashReq(hash: $1)) }, said: "Reset to the original.", toast: true) }
+    func resetAll() {
+        if cropping { return resetGeometryTool() }
+        history(step: { try await $0.libraryReset(HashReq(hash: $1)) }, said: "Reset to the original.", toast: true)
+    }
     func restore(_ seq: Int) {
         history(step: { try await $0.libraryRestore(RestoreReq(hash: $1, seq: seq)) }, said: "Restored")
     }
@@ -80,6 +90,7 @@ extension EditModel {
             let entries = try await client.libraryHistory(HashReq(hash: hash))
             var rows: [(HistoryEntry, String)] = []
             for e in entries {
+                guard hash == self.hash else { return }  // the next photo's opening may wait for this
                 let req = OriginLabelReq(deviceName: nil, label: e.label, origin: e.origin, presetName: nil)
                 rows.append((e, (try? await client.editOriginLabel(req)) ?? e.origin))
             }

@@ -9,6 +9,7 @@ import CoreGraphics
 public struct SplitGeometry: Equatable, Sendable {
     /// One arrow press or VoiceOver increment moves the divider by this much of the photo's width.
     public static let step = 0.05
+    public static let gripWidth: CGFloat = 28
 
     public private(set) var fraction: Double
 
@@ -35,6 +36,11 @@ public struct SplitGeometry: Equatable, Sendable {
     /// The divider's x in the container.
     public func dividerX(photo: CGRect) -> Double {
         photo.minX + fraction * photo.width
+    }
+
+    /// The strip along the divider that takes its drag, `gripWidth` wide.
+    public func grip(photo: CGRect) -> CGRect {
+        CGRect(x: dividerX(photo: photo) - Self.gripWidth / 2, y: photo.minY, width: Self.gripWidth, height: photo.height)
     }
 
     /// The part of the photo the before frame covers: from its left edge to the divider.

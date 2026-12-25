@@ -16,7 +16,7 @@ struct BatchNote: Equatable {
 }
 
 /// A rating or flag the owner just set.
-enum Mark {
+enum Mark: Equatable {
     case rating(Int)
     case flag(Flag)
 
@@ -32,12 +32,46 @@ enum Mark {
             kind: item.kind, name: item.name, offline: item.offline, path: item.path, rating: rating,
             versions: item.versions)
     }
+
+    /// What `item` has now of the kind this mark sets.
+    func same(of item: Item) -> Mark {
+        switch self {
+        case .rating: .rating(item.rating)
+        case .flag: .flag(item.flag)
+        }
+    }
+
+    /// "Rating" or "Flag".
+    var name: String {
+        switch self {
+        case .rating: "Rating"
+        case .flag: "Flag"
+        }
+    }
+
+    /// The toast after it was set on `photos` ("12 photos").
+    func done(_ photos: String) -> String {
+        switch self {
+        case .rating(0): "Rating removed from \(photos)."
+        case .rating(let n): "\(photos) rated \(n) star\(n == 1 ? "" : "s")."
+        case .flag(.pick): "\(photos) kept."
+        case .flag(.reject): "\(photos) rejected."
+        case .flag(.none): "\(photos) unflagged."
+        }
+    }
+}
+
+/// A mark set on one photo, and the one it had.
+struct MarkChange {
+    let item: Item
+    let old: Mark
+    let new: Mark
 }
 
 extension AppModel {
     static let libraryActions: Set<String> = [
         "file.add_folder", "photo.open", "select.all", "select.none", "photo.rate", "photo.pick", "photo.reject",
-        "photo.unflag", "photo.prev", "photo.next", "select.extend",
+        "photo.unflag", "photo.prev", "photo.next", "select.extend", "edit.undo", "edit.redo",
     ]
 
     /// Start-up (Tauri `openLibrary`): the last folder when it is still listed and online, else all folders; then
@@ -138,6 +172,7 @@ extension AppModel {
         do {
             try await client.libraryRemoveFolder(id)
             if folder == id { folder = nil }
+            forgetMarks()  // its photos are gone from All folders too
             await loadItems()
             return nil
         } catch {
@@ -227,6 +262,8 @@ extension AppModel {
         case "photo.pick": flag(.pick)
         case "photo.reject": flag(.reject)
         case "photo.unflag": flag(.none)
+        case "edit.undo": undoMarks()
+        case "edit.redo": redoMarks()
         case "photo.prev": moveCursor(-1)
         case "photo.next": moveCursor(1)
         case "select.extend": selection.extend(by: key.hasSuffix("Left") ? -1 : 1, in: items)
@@ -252,58 +289,148 @@ extension AppModel {
     }
 
     /// Shows the mark at once, then saves it on each target in turn (a pending photo is hashed first), after the
-    /// marks pressed before it. What failed goes back to its saved state, with Retry.
+    /// marks pressed before it. What failed goes back to its saved state, with Retry; what changed can be undone, and on
+    /// more than one photo a toast offers it.
     private func save(_ mark: Mark, on targets: [Item]) {
-        guard let client, !targets.isEmpty else { return }
-        saves += 1
-        let id = saves
-        for item in targets { unsaved[item.itemId, default: []].append((id, mark)) }
-        items = items.map(marked)
-        func forget(_ done: [Item]) {
-            for item in done {
-                unsaved[item.itemId]?.removeAll { $0.id == id }
-                if unsaved[item.itemId]?.isEmpty == true { unsaved[item.itemId] = nil }
-            }
+        guard client != nil, !targets.isEmpty else { return }
+        let folder = folder
+        dropMarksToast()
+        let id = show(targets.map { MarkChange(item: $0, old: mark, new: mark) })
+        afterSaves { [self] client in
+            // Only now is it known what each photo had: a mark before this one may have failed, or been undone.
+            let changes = targets.map { MarkChange(item: $0, old: mark.same(of: savedItems[$0.itemId] ?? $0), new: mark) }
+            let saved = await store(changes, id, client) { self.save(mark, on: $0.map(\.item)) }
+            let changed = saved.filter { $0.old != $0.new }
+            guard !changed.isEmpty, folder == self.folder else { return }
+            marks.add(changed)
+            dropMarksToast()  // the save before may have shown one, and its Undo would now undo this
+            guard changed.count > 1 else { return }
+            say(.success, mark.done(Self.photos(changed.count)), action: KitAction("Undo") { self.undoMarks() })
+            marksToast = toasts.last?.id
         }
+    }
+
+    /// ⌘Z and ⇧⌘Z in Library: the last rating or flag goes back on each of its photos, or comes again. A mark still being
+    /// saved is waited for: it is the last one.
+    func undoMarks() {
+        stepMarks(undo: true)
+    }
+    func redoMarks() { stepMarks(undo: false) }
+
+    /// A toast says what changed: the photos may be out of sight.
+    private func stepMarks(undo: Bool) {
+        afterSaves { [self] client in
+            guard var changes = undo ? marks.done.last : marks.undone.last else { return }
+            if undo { changes = changes.map { MarkChange(item: $0.item, old: $0.new, new: $0.old) } }
+            dropMarksToast()
+            let saved = await store(changes, show(changes), client, step: true) { _ in self.stepMarks(undo: undo) }
+            // One that was not saved everywhere stays the next to undo or redo: again, it sets every photo right.
+            guard saved.count == changes.count, let kind = changes.first?.new.name else { return }
+            _ = undo ? marks.undo() : marks.redo()
+            say(.info, "\(kind) \(undo ? "undone" : "redone") on \(Self.photos(changes.count)).")
+            marksToast = toasts.last?.id
+        }
+    }
+
+    /// Runs `work` once the marks pressed before are saved.
+    private func afterSaves(_ work: @escaping (ServeClient) async -> Void) {
+        guard let client else { return }
         let before = saving
         saving = Task {
             await before?.value
-            var failed: [Item] = []
-            var reason = ""
-            for item in targets {
-                do {
-                    var hash = item.key.hash
-                    if hash == nil, let path = item.path,
-                        case .ensureHashed(let h)? = try await client.waitJob(
-                            try await client.libraryEnsureHashed(EnsureHashedReq(path: path)))
-                    {
-                        hash = h
-                    }
-                    guard let hash else {
-                        failed.append(item)
-                        reason = "The photo could not be read."
-                        continue
-                    }
-                    switch mark {
-                    case .rating(let n): try await client.librarySetRating(SetRatingReq(hash: hash, rating: n))
-                    case .flag(let f): try await client.librarySetFlag(SetFlagReq(flag: f, hash: hash))
-                    }
-                    // The open photo keeps its mark when the grid's filter drops it.
-                    if let open = edit.current, open.itemId == item.itemId { edit.current = mark.set(on: open) }
-                } catch {
-                    failed.append(item)
-                    reason = Self.errorText(error)
-                }
-            }
-            if !failed.isEmpty {
-                forget(failed)
-                say(
-                    .error, "\(Self.photos(failed.count)) not saved. \(reason)",
-                    action: KitAction("Retry") { [failed] in self.save(mark, on: failed) })
-            }
-            await loadItems()
-            forget(targets)  // only now: a read from before the save would have shown the old value again
+            await work(client)
         }
+    }
+
+    /// The marks of photos no longer shown cannot be undone.
+    func forgetMarks() {
+        marks.clear()
+        dropMarksToast()
+    }
+
+    private func dropMarksToast() {
+        toasts.removeAll { $0.id == marksToast }
+        marksToast = nil
+    }
+
+    /// The marks show before they are saved; returns their number in `unsaved`.
+    private func show(_ changes: [MarkChange]) -> Int {
+        saves += 1
+        let rows = Dictionary(items.map { ($0.itemId, $0) }, uniquingKeysWith: { first, _ in first })
+        for c in changes {
+            let id = c.item.itemId
+            if unsaved[id] == nil { savedItems[id] = rows[id] ?? c.item }
+            unsaved[id, default: []].append((saves, c.new))
+        }
+        // A Retry that would now write over a newer mark, or step back over it, goes.
+        let old = retries.filter { $0.failed.map { hasNewer($0, than: 0) } ?? true }.map(\.toast)
+        toasts.removeAll { old.contains($0.id) }
+        retries.removeAll { r in !toasts.contains { $0.id == r.toast } }
+        items = items.map(marked)
+        return saves
+    }
+
+    /// Whether a mark of the same kind, set after `id`, is on its way for one of the photos.
+    private func hasNewer(_ changes: [MarkChange], than id: Int) -> Bool {
+        changes.contains { c in unsaved[c.item.itemId]?.contains { $0.id > id && $0.mark.name == c.new.name } == true }
+    }
+
+    /// Saves each new mark in turn, and returns those that were saved. The others get a toast with Retry, unless a newer mark
+    /// (for an undo or redo, a `step`: any mark) has made that outdated.
+    private func store(
+        _ changes: [MarkChange], _ id: Int, _ client: ServeClient, step: Bool = false,
+        retry: @escaping ([MarkChange]) -> Void
+    ) async -> [MarkChange] {
+        func forget(_ done: [MarkChange]) {
+            for c in done {
+                unsaved[c.item.itemId]?.removeAll { $0.id == id }
+                if unsaved[c.item.itemId]?.isEmpty == true { (unsaved[c.item.itemId], savedItems[c.item.itemId]) = (nil, nil) }
+            }
+        }
+        var (saved, failed): ([MarkChange], [MarkChange]) = ([], [])
+        var reason = ""
+        for change in changes {
+            let item = change.item
+            do {
+                var hash = item.key.hash
+                if hash == nil, let path = item.path,
+                    case .ensureHashed(let h)? = try await client.waitJob(
+                        try await client.libraryEnsureHashed(EnsureHashedReq(path: path)))
+                {
+                    hash = h
+                }
+                guard let hash else {
+                    failed.append(change)
+                    reason = "The photo could not be read."
+                    continue
+                }
+                switch change.new {
+                case .rating(let n): try await client.librarySetRating(SetRatingReq(hash: hash, rating: n))
+                case .flag(let f): try await client.librarySetFlag(SetFlagReq(flag: f, hash: hash))
+                }
+                saved.append(change)
+                savedItems[item.itemId] = savedItems[item.itemId].map(change.new.set)
+                // The open photo keeps its mark when the grid's filter drops it.
+                if let open = edit.current, open.itemId == item.itemId { edit.current = change.new.set(on: open) }
+            } catch {
+                failed.append(change)
+                reason = Self.errorText(error)
+            }
+        }
+        if !failed.isEmpty {
+            // Their rows show what the library has, also when it cannot be read just now.
+            let was = Dictionary(failed.compactMap { c in savedItems[c.item.itemId].map { (c.item.itemId, c.new.same(of: $0)) } }) { a, _ in a }
+            forget(failed)
+            items = items.map { row in was[row.itemId].map { marked($0.set(on: row)) } ?? row }
+            let outdated = step ? saves > id : hasNewer(failed, than: id)
+            say(
+                .error, "\(Self.photos(failed.count)) not saved. \(reason)",
+                action: outdated ? nil : KitAction("Retry") { [failed] in retry(failed) })
+            if !outdated, let toast = toasts.last?.id { retries.append((toast, step ? nil : failed)) }
+        }
+        await loadItems()
+        forget(changes)  // only now: a read from before the save would have shown the old value again
+        return saved
     }
 
     // MARK: Batches on the selection (Tauri `SelectionPanel.tsx`)

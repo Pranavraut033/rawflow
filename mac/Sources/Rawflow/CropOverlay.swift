@@ -47,6 +47,8 @@ struct CropOverlay: View {
     @FocusState private var focus: Part?
     /// The frame as it was when the drag began: every request carries the whole drag so far from it.
     @State private var from: [Double]?
+    /// Resets by itself when a drag is cancelled, which `onEnded` does not report.
+    @GestureState private var dragging = false
 
     enum Part: Hashable { case frame, handle(CropHandle) }
 
@@ -102,6 +104,10 @@ struct CropOverlay: View {
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         .coordinateSpace(.named("crop"))
         .onAppear { focus = .frame }
+        .onChange(of: dragging) { _, now in
+            if !now { endDrag() }
+        }
+        .onDisappear { endDrag() }
     }
 
     /// One handle: a hit area reaching a little outside the frame, with its mark inside the frame (so a full frame is
@@ -190,7 +196,14 @@ struct CropOverlay: View {
                     handle, dx: drag.translation.width / photo.width, dy: drag.translation.height / photo.height,
                     from: start)
             }
-            .onEnded { _ in from = nil }
+            .updating($dragging) { _, state, _ in state = true }
+            .onEnded { _ in endDrag() }
+    }
+
+    private func endDrag() {
+        guard from != nil else { return }
+        from = nil
+        model.endCropDrag()
     }
 
     private func key(_ handle: CropHandle, _ press: KeyPress) -> KeyPress.Result {

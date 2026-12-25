@@ -128,8 +128,10 @@ extension EditModel {
     /// The split is drawn unless `\` is held, which shows the before frame whole.
     var splitShown: Bool { split && !showBefore }
 
-    /// The split mode on or off. Turning it on renders a settled after frame, after which the before frame goes.
+    /// The split mode on or off. Turning it on renders a settled after frame, after which the before frame goes. Not while
+    /// retouching: the divider would take the clicks.
     func toggleSplit() {
+        guard !retouching else { return }
         pokeActionBar()
         split.toggle()
         if split { showBefore = false }

@@ -120,12 +120,12 @@ struct SectionView: View {
         }
     }
 
-    /// Rotate, Crop and Straighten live in the Crop & rotate tool rather than the Fine-tune panel; Auto is a button in its
-    /// section's header.
+    /// Every geometry control lives in the Crop & rotate tool and the spots in Retouch, not in the Fine-tune panel; Auto is
+    /// a button in its section's header.
     static func isHiddenInPanel(_ control: PanelControl) -> Bool {
         switch control.kind {
-        case .rotate, .crop, .auto, .retouch: true
-        default: control.id == "geometry.straighten"
+        case .auto, .retouch: true
+        default: DocPath.isGeometry(control.id)
         }
     }
 

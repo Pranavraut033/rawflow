@@ -58,8 +58,9 @@ extension EditModel {
         panel?.sections.lazy.flatMap(\.controls).first { $0.id == id }?.label
     }
 
+    /// Opens the control: a geometry one is in the crop tool, every other in the Fine-tune tab.
     func goTo(_ id: String) {
-        if ["geometry.rotate", "geometry.crop", "geometry.straighten"].contains(id) {
+        if DocPath.isGeometry(id) {
             if !cropping { toggleCropping() }
             return
         }

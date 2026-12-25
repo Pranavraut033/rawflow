@@ -120,6 +120,7 @@ extension EditModel {
     /// A slider gesture starts or ends (S14 §2.6 items 2 and 5).
     func gesture(_ active: Bool) {
         if active {
+            noteCropStep()  // in the crop tool: what was nudged before it is a step of its own
             schedule.begin()
         } else {
             schedule.release(at: now())
@@ -267,10 +268,10 @@ extension EditModel {
     /// A section header's Reset: the core's `edit_reset_group` drops that group's fields (Colour takes white balance
     /// with it); the pending edit commits first, and a reply for a document that changed meanwhile is dropped.
     func resetSection(_ id: String) {
-        guard disabled == nil, let group = Group(rawValue: id) else { return }
-        if cropping { cancelCrop() }
+        guard disabled == nil, let group = Group(rawValue: id), let hash else { return }
         Task {
-            if schedule.flushCommit() { await commit(.edit) }
+            await flush()
+            guard hash == self.hash, disabled == nil else { return }  // another photo came meanwhile
             _ = await resetGroup(group)
         }
     }
@@ -296,8 +297,8 @@ extension EditModel {
         if picking {
             picking = false
         } else if disabled == nil {
+            if cropping { return keepCrop { self.togglePicking() } }
             picking = true
-            if cropping { cancelCrop() }
             confirmRetouch()
         }
     }

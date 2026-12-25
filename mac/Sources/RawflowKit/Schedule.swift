@@ -96,6 +96,11 @@ public struct RenderSchedule: Sendable {
         commitDue = t
     }
 
+    /// A nudge that shows without a render (the crop frame's): only the quiet starts, with a commit at its end.
+    public mutating func quiet(at t: Double) {
+        commitDue = t + Self.nudgeQuiet
+    }
+
     /// Something else the frame depends on changed (viewport, before/after, a reopened session).
     public mutating func invalidate() {
         dirty = true

@@ -12,7 +12,8 @@ extension EditModel {
         "tool.crop", KeyRouter.cropConfirm, KeyRouter.cropCancel, "view.zoom_toggle", "view.zoom_in", "view.zoom_out",
         "edit.copy", "edit.paste", "edit.paste_picker", "edit.apply_previous", "select.all", "select.none", "select.extend",
         "tool.retouch", "retouch.size_down", "retouch.size_up", "retouch.show_spots", KeyRouter.retouchDone,
-        KeyRouter.retouchCancel, KeyRouter.retouchRemove, "view.clipping", "photo.pick", "photo.reject", "photo.unflag",
+        KeyRouter.retouchCancel, KeyRouter.retouchRemove, "view.clipping", "photo.rate", "photo.pick", "photo.reject",
+        "photo.unflag",
     ])
 
     func perform(_ action: String) {

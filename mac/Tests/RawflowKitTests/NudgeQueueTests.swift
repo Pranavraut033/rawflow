@@ -145,3 +145,23 @@ func rotate_reset_drops_the_reply_and_the_waiting_turns() {
     let sent = q.next()
     #expect(sent?.turns == 1)
 }
+
+@Test
+func confirm_waits_for_the_other_asks_too() {
+    var q = Crop()
+    let turn = q.hold()
+    let waits = q.confirm()
+    #expect(!waits && !q.settled)
+    q.add("move", dx: 0.01, dy: 0)
+    let nudge = q.next()!
+    q.forget()  // the turn replaced the frame: its nudge is stale, the wait goes on
+    let stale = q.done(nudge.token)
+    #expect(!stale && q.confirming && !q.settled)
+    let released = q.release(turn)
+    let go = q.takeConfirm()
+    #expect(released && go)
+    let old = q.hold()
+    q.reset()
+    let late = q.release(old)
+    #expect(!late && q.settled)
+}

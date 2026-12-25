@@ -58,7 +58,8 @@ final class EditModel {
     var fieldEditing = false
     /// The stored document is from a newer rawflow or cannot be read: the controls stay off until Reset.
     var stored: Stored = .ok
-    enum Stored { case ok, newer, unreadable }
+    /// `unread`: `doc` is not this photo's yet, so nothing may be changed or saved.
+    enum Stored { case ok, newer, unreadable, unread }
     /// A pending photo is being read (hashed) before it can be edited.
     var reading = false
     /// The right column's tab; kept across photos. Fine-tune shows each field's total over the preset.
@@ -105,10 +106,21 @@ final class EditModel {
     /// True while a straighten or transform control is moved (its `onEditingChanged` sets it): the finer alignment grid
     /// shows over the crop frame.
     var geometryMoving = false
-    /// The photo's `geometry` op on entering Crop & rotate, restored on Cancel (Esc).
-    var cropEntryGeometry: JSON?
-    /// True if a pre-crop edit was pending commit on entry and must still commit if Crop & rotate is cancelled.
-    var cropEntryPendingCommit = false
+    /// The document as the library has it while Crop & rotate is open. Cancel (Esc) restores its `geometry` op.
+    var cropEntry = JSON.null
+    /// Turns and flips asked before the tool opened and not answered yet: it opens after them, so they are no part of it.
+    @ObservationIgnored var turning = 0
+    @ObservationIgnored var cropWanted = false
+    /// What Undo and Redo step through while the tool is open; none of it is in the photo's history.
+    var cropSteps = UndoStack<CropStep>()
+    /// The tool's state as the newest step left it; what differs from it is not a step yet.
+    var cropBase = CropState()
+    /// The pointer holds the frame or a handle: the drag is one step, taken at its end.
+    @ObservationIgnored var cropDragging = false
+    /// An odd turn whose picture is not on screen yet; a locked ratio is fitted again with it.
+    @ObservationIgnored var cropTurned = false
+    /// What opens once the tool has closed with its crop kept.
+    @ObservationIgnored var afterCrop: (() -> Void)?
     /// Focus peek overlay toggle (rail `scope` button): off by default.
     var focusPeek = false
     /// Sharpness grid for the open photo while Focus peek is on; nil when off or before the reply arrives.
@@ -184,7 +196,8 @@ final class EditModel {
         case .newer: return "This photo's edits are from a newer version, so the controls are off."
         case .unreadable:
             return "This photo's edits cannot be read, so the controls are off. Reset starts again from the original."
-        case .ok: return opening ? "Loading this photo…" : versionSteps > 0 ? "Opening this version…" : nil
+        case .unread where !opening: return openFailure ?? "This photo's edits could not be read, so the controls are off."
+        case .ok, .unread: return opening ? "Loading this photo…" : versionSteps > 0 ? "Opening this version…" : nil
         }
     }
 
@@ -213,7 +226,7 @@ final class EditModel {
         case .unreadable: stored = .unreadable
         }
         let older = doc
-        doc = state.document.doc ?? .object(["v": .int(2)])
+        adopt(state.document.doc ?? .object(["v": .int(2)]))
         syncCurve()
         if doc != older {
             epoch.bump()
@@ -274,20 +287,30 @@ final class EditModel {
         return current
     }
 
-    /// A commit the tick started and that has not ended; `flush` waits for it.
+    /// The newest commit, which ends after all those before it; `flush` waits for it.
     @ObservationIgnored private var commitTask: Task<Void, Never>?
 
     /// What waits in a control is committed: the commit already under way ends first, then a pending one goes. The
-    /// render ticker keeps running, so an edit made meanwhile still draws.
+    /// render ticker keeps running, so an edit made meanwhile still draws. An open crop tool closes and keeps its crop:
+    /// whatever needs the photo saved (Copy, Paste, Auto, quit) takes it as it is shown.
     func flush() async {
+        confirmCrop()
+        for _ in 0..<40 where cropping { try? await Task.sleep(for: .milliseconds(5)) }  // an answer on its way
+        keepCropNow()
         await commitTask?.value
-        if schedule.flushCommit() { await commit(.edit) }
+        await settle()
+    }
+
+    /// What waits is saved, and every commit on its way has ended. An open crop tool stays open.
+    func settle() async {
+        commitNow()
+        await commitTask?.value
     }
 
     /// Before quit: the commit as `flush`, and the ticker stops.
     func shutdownFlush() async {
-        ticker.run(false)
         await flush()
+        ticker.run(false)
     }
 
     func stopped() {
@@ -330,13 +353,13 @@ final class EditModel {
 
     /// The open photo's document, offline state and history.
     func rereadPhoto() async {
-        guard phase == .ready, let client, let hash, !schedule.editing, !uncommitted, !cropping else { return }
+        guard phase == .ready, let client, let hash, !schedule.editing, !uncommitted else { return }
         let version = docVersion
         do {
             let state = try await client.libraryState(HashReq(hash: hash))
             let list = await readVersions()
             // The user may have started an edit, or undone one, while the state was on its way.
-            guard !schedule.editing, !uncommitted, !cropping, hash == self.hash, version == docVersion else { return }
+            guard !schedule.editing, !uncommitted, hash == self.hash, version == docVersion else { return }
             let before = doc
             take(state, list)
             if doc != before { invalidate() }
@@ -350,16 +373,30 @@ final class EditModel {
 
     func open(_ item: Item) async {
         guard let client else { return }
-        let retouched = retouching
         endRename(save: true)
-        resetTools()  // first, so a gesture ends (and its commit goes) while the old photo is still the open one
-        if retouched { commitLeaving() }
+        // First, so the crop is kept, a gesture ends and what waits is saved while the old photo is still the open one.
+        afterCrop = nil
+        keepCropNow()
+        if schedule.inGesture { gesture(false) }
+        resetTools()
+        commitNow()
+        opening = true  // from here on the controls are off: a change now would be the old photo's
+        docVersion += 1  // and so would an answer still on its way
+        defer {
+            if current?.itemId == item.itemId {  // else the photo chosen after it is loading
+                opening = false
+                if stored == .unread {  // it did not open: the old photo's values must not show as its own
+                    doc = .object(["v": .int(2)])
+                    syncCurve()
+                }
+            }
+        }
         if let session { try? await client.previewClose(PreviewCloseReq(session: session)) }
         current = item
         hash = item.key.hash
         showBefore = false  // a held `\` ends with the photo it was held on
         touched = []
-        stored = .ok
+        stored = .unread
         autoReason = nil
         uncommitted = false
         session = nil
@@ -390,11 +427,9 @@ final class EditModel {
         deletingVersion = nil
         banner = nil
         openFailure = nil
-        opening = true
         offline = item.offline
         baseThumb = thumbs[item.key]
         refreshSuggested()
-        defer { opening = false }
         guard let path = item.path else {
             banner = "This photo's file is not available."
             openFailure = banner
@@ -417,7 +452,11 @@ final class EditModel {
                 }
             }
             if let hash {
-                take(try await client.libraryState(HashReq(hash: hash)))
+                await commitTask?.value  // the photo may be the one just left, or the one before it
+                let state = try await client.libraryState(HashReq(hash: hash))
+                guard hash == self.hash else { return }  // another photo was chosen meanwhile
+                take(state)
+                uncommitted = false
                 if let list = await readVersions(), hash == self.hash { versions = list }
                 await loadHistory()
             }
@@ -528,12 +567,8 @@ final class EditModel {
         case .render(let dragging): sendRender(dragging: dragging)
         case .histogram: Task { await fetchHistogram() }
         case .commit:
-            if cropping {
-                schedule.commitDone()
-                return
-            }
-            pumpThumbs()
-            commitTask = Task { await commit(.edit) }
+            if !cropping { pumpThumbs() }
+            sendCommit()
         }
     }
 
@@ -598,12 +633,9 @@ final class EditModel {
             let image = Self.image(copied, f)
         else { return }
         frame = image
-        let turned = cropping && locked && space != nil && shownCrop != nil && space?.aspect != shownCrop?.aspect
+        let turned = cropping && cropTurned && space != nil && shownCrop != nil && space?.aspect != shownCrop?.aspect
         shownCrop = space
-        if turned {
-            // rotate or flip changed the picture's shape: refit a locked ratio; a locked Free shape keeps the turned frame's
-            if frac(ratioId) != nil { pickRatio(ratioId) } else { lockFrac = shape(cropDraft) }
-        }
+        if turned { refitTurned() }
         drawnPos = shown
         reopening = false
         if perf != nil {
@@ -730,19 +762,17 @@ final class EditModel {
     /// A read was asked for while a request was in flight; it goes when that one is done.
     var curveReadWanted = false
 
-    /// Ends every tool of the photo being left: crop & rotate, retouch, the picker, the curve gesture and Rotate presses.
-    /// Replies still on their way find the epoch changed or their queue reset, and are dropped.
+    /// Ends every tool of the photo or version being left: retouch, the picker, the curve gesture and Rotate presses, and
+    /// crop & rotate, whose crop is dropped here: who keeps it closes the tool first (`keepCrop`, `keepCropNow`). Replies
+    /// still on their way find the epoch changed or their queue reset, and are dropped.
     func resetTools() {
         endCurve()
         confirmRetouch()
         retouchVisit += 1  // a spot still on its way belongs to the photo being left
         curveActive = nil
         if cropping {
-            let restore = cropEntryGeometry
-            cropping = false
-            geometryMoving = false
-            cropEntryGeometry = nil
-            cropEntryPendingCommit = false
+            let restore = DocPath.op(cropEntry, "geometry")
+            leaveCrop()
             if DocPath.op(doc, "geometry") != restore {
                 doc = DocPath.setOp(doc, "geometry", restore)
             }
@@ -750,6 +780,7 @@ final class EditModel {
         crop.reset()
         rotates.reset()
         rotateCounted = false
+        cropWanted = false
         picking = false
         geometryMoving = false
         explainClose()
@@ -778,40 +809,72 @@ final class EditModel {
 
     var spotDrag: SpotDrag?
 
-    /// The commit waiting for the photo being left, sent with that photo's own document.
-    private func commitLeaving() {
-        guard schedule.flushCommit() else { return }
+    /// The commit still waiting goes now, with the photo and the document as they are at this moment: the photo is being
+    /// left, or a tool opens.
+    func commitNow() {
+        if schedule.flushCommit() { sendCommit() }
+    }
+
+    func commit() async {
+        sendCommit()
+        await commitTask?.value
+    }
+
+    /// A commit of the open photo's document as it is now, sent once the one before it has ended: the library keeps the
+    /// last one it gets. The crop tool's own work waits for the tool to close; what else changed under it is saved here.
+    private func sendCommit() {
+        let text = savedDoc
+        if cropping {
+            noteCropStep()  // a slider came to rest
+            guard !Self.sameEdit(text, cropEntry) else { return schedule.commitDone() }
+            cropEntry = text
+        }
+        docStamp += 1
+        // A newer or unreadable stored edit is never written over; Reset is the way out.
         guard let client, let hash, stored == .ok else { return schedule.commitDone() }
-        let req = CommitReq(docJson: doc.text(), hash: hash, origin: .edit, reason: nil)
-        Task {
-            defer { schedule.commitDone() }
-            do { _ = try await client.libraryCommit(req) } catch { failed(error) }
+        let (req, used) = (CommitReq(docJson: text.text(), hash: hash, origin: .edit, reason: nil), touched)
+        touched = []
+        let before = commitTask
+        commitTask = Task {
+            await before?.value
+            await send(req, used: used, client)
         }
     }
 
-    func commit(_ origin: Origin) async {
+    /// Another command's commit, in its turn among these.
+    func inTurn(_ step: @escaping () async throws -> Void) async throws {
+        let before = commitTask
+        let task = Task {
+            await before?.value
+            try await step()
+        }
+        commitTask = Task { _ = try? await task.value }
+        try await task.value
+    }
+
+    /// Sends one commit. Its photo may be left before the answer: then nothing of the open one follows from it.
+    private func send(_ req: CommitReq, used: Set<String>, _ client: ServeClient) async {
         defer { schedule.commitDone() }
-        docStamp += 1
-        // A newer or unreadable stored edit is never written over; Reset is the way out.
-        guard let client, let hash, stored == .ok else { return }
-        let used = touched
-        touched = []
         do {
-            if try await client.libraryCommit(CommitReq(docJson: doc.text(), hash: hash, origin: origin, reason: nil)) {
+            if try await client.libraryCommit(req) {
                 announce("Edit saved")
-                if origin == .edit, !used.isEmpty {
+                if req.origin == .edit, !used.isEmpty {
                     do { try await client.editPanelUsed(PanelUsedReq(ids: used.sorted())) } catch { failed(error) }
                 }
-                await loadHistory()
+                if req.hash == hash { await loadHistory() }
             }
-            uncommitted = false
+            if req.hash == hash { uncommitted = false }
             succeeded()
         } catch {
+            guard req.hash == hash else {
+                if case ServeError.ipc(let err) = error, err.code == .eLibraryBusy { busySeen = true }
+                return app.say(.error, "The last change to the photo before was not saved. \(AppModel.errorText(error))")
+            }
             touched.formUnion(used)
             uncommitted = true
             failed(error)
         }
-        if origin == .edit {
+        if req.origin == .edit, req.hash == hash {
             refreshFine()
             refreshSuggested()
         }

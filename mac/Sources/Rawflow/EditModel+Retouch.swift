@@ -65,12 +65,12 @@ extension EditModel {
     /// The brush's radius on screen, in points.
     var brushRadius: CGFloat { retouchMap?.radius(retouchBrush.r * brushUnit) ?? 0 }
 
-    /// Opens the tool; pressed again it closes and, unlike Crop, keeps the spots: each is already in the history.
+    /// Opens the tool; pressed again it closes and keeps the spots: each is already in the history.
     func toggleRetouching() {
         pokeActionBar()
         if retouching { return confirmRetouch() }
         guard disabled == nil else { return }
-        if cropping { cancelCrop() }
+        if cropping { return keepCrop { self.toggleRetouching() } }
         picking = false
         split = false
         if showBefore {  // it has no spots, so a new one would not show

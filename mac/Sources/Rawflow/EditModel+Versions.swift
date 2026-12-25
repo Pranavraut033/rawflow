@@ -15,9 +15,10 @@ extension EditModel {
 
     var openVersion: PhotoVersion? { versions.flatMap { v in v.versions.first { $0.slot == v.photoVersionsOpen } } }
 
-    /// The strip shows but takes nothing: a tool is open, a batch runs, or the photo cannot be edited.
+    /// The strip shows but takes nothing: Retouch or the picker is on, a batch runs, or the photo cannot be edited. Crop
+    /// closes and keeps its crop in the version being left.
     var versionsOff: Bool {
-        versions == nil || controlsOff || cropping || retouching || picking || app.batchRunning
+        versions == nil || controlsOff || retouching || picking || app.batchRunning
     }
 
     func readVersions() async -> PhotoVersions? {
@@ -29,10 +30,12 @@ extension EditModel {
     }
 
     /// The photo read again. Undo and redo open the version their step belongs to: a tool still open then holds the
-    /// other version's frame or spots, so it closes without writing them.
+    /// other version's frame or spots, so it closes without writing them. A list that could not be read says nothing of it.
     func take(_ state: PhotoState, _ list: PhotoVersions?) {
-        if list?.photoVersionsOpen != versions?.photoVersionsOpen { resetTools() }
-        if let list { versions = list }
+        if let list {
+            if let open = versions?.photoVersionsOpen, open != list.photoVersionsOpen { resetTools() }
+            versions = list
+        }
         take(state)
     }
 
@@ -101,6 +104,7 @@ extension EditModel {
         if edit {
             guard !versionsOff, stored == .ok, !opening, !autoBusy, autoEditing == nil, wholeEdits == 0, !schedule.inGesture
             else { return }
+            if cropping { return keepCrop { self.versionStep(step, then: then) } }
             versionSteps += 1
             resetTools()
             hover(nil)
@@ -116,7 +120,7 @@ extension EditModel {
                     // A commit that another command sent.
                     if schedule.saving { try? await Task.sleep(for: .milliseconds(5)) }
                 }
-                if uncommitted, visit == openings { await commit(.edit) }
+                if uncommitted, visit == openings { await commit() }
                 guard visit == openings else { return }
                 guard !uncommitted else {
                     return app.say(.error, "Your last change could not be saved, so this version stays open. Try again.")

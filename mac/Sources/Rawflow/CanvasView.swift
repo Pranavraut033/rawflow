@@ -191,7 +191,7 @@ struct CanvasView: View {
             }
             if model.spaceHeld || (model.isZoomedIn && !model.cropping && !model.picking && !model.retouchOnCanvas) {
                 Color.clear
-                    .contentShape(.rect)
+                    .contentShape(panArea(size), eoFill: true)
                     .gesture(
                         DragGesture(minimumDistance: 1)
                             .onChanged { drag in
@@ -244,6 +244,17 @@ struct CanvasView: View {
         .onKeyPress { model.app.key($0, focus: .canvas) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(verbatim: photoLabel))
+    }
+
+    /// Where a drag pans: the whole canvas but the split's divider, which has its own drag. Space held pans there too.
+    private func panArea(_ size: CGSize) -> Path {
+        var area = Path(CGRect(origin: .zero, size: size))
+        if model.splitShown, model.beforeFrame != nil, !model.spaceHeld, let frame = model.frame {
+            let photo = SplitGeometry.fit(CGSize(width: frame.width, height: frame.height), in: size)
+            // Cut to the canvas: what reaches past it would count as inside.
+            area.addRect(model.splitGeometry.grip(photo: photo).intersection(CGRect(origin: .zero, size: size)))
+        }
+        return area
     }
 
     private var loadingLabel: String { model.reading ? "Reading this photo…" : "Loading this photo…" }
@@ -637,12 +648,12 @@ struct SplitPhoto: View {
         .coordinateSpace(.named("split"))
     }
 
-    /// A 26 × 26 point grip on the divider; the whole 28 pt strip along the divider takes the drag.
+    /// A 26 × 26 point grip on the divider; the whole strip along the divider takes the drag.
     /// ponytail: the divider has no key of its own (the photo's arrows are photo.prev and photo.next); it moves by
     /// drag and by VoiceOver adjust.
     private func handle(height: CGFloat) -> some View {
         ZStack {
-            Rectangle().fill(.clear).frame(width: 28, height: height).contentShape(.rect)
+            Rectangle().fill(.clear).frame(width: SplitGeometry.gripWidth, height: height).contentShape(.rect)
             Circle()
                 .fill(tokens(.surface))
                 .overlay { Circle().strokeBorder(tokens(.text), lineWidth: 1) }
@@ -652,7 +663,7 @@ struct SplitPhoto: View {
                 }
                 .frame(width: 26, height: 26)
         }
-        .frame(width: 28, height: max(26, height))
+        .frame(width: SplitGeometry.gripWidth, height: max(26, height))
         .pointerStyle(.columnResize)
         .accessibilityElement()
         .accessibilityLabel("Before and after divider")

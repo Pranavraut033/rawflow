@@ -126,7 +126,11 @@ private struct NameField: View {
         .font(.scale(.label))
         .frame(width: 140)
         .onAppear { focused = true }
-        .onChange(of: focused) { _, on in if !on { model.endRename(save: true) } }
+        .onChange(of: focused) { _, on in
+            model.fieldEditing = on
+            if !on { model.endRename(save: true) }
+        }
+        .onDisappear { model.fieldEditing = false }
         .onSubmit {
             model.endRename(save: true)
             done()

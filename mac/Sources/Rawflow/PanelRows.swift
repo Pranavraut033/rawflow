@@ -135,7 +135,7 @@ struct PanelControlRow: View {
         case .splitTone(let controls): SplitToneRow(model: model, control: control, controls: controls, tokens: tokens)
         case .wbPicker: WbPickerRow(model: model, control: control, tokens: tokens)
         case .curve: CurveRow(model: model, control: control, tokens: tokens)
-        // Auto is in the section's header, Rotate and Crop in the crop tool, Retouch in its own (`SectionView.isHiddenInPanel`).
+        // Auto is in the section's header, geometry in the crop tool, Retouch in its own (`SectionView.isHiddenInPanel`).
         case .auto, .rotate, .crop, .retouch: EmptyView()
         }
     }
