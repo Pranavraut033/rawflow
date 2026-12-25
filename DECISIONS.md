@@ -144,3 +144,15 @@ Goal: the approved plan (toast pile; trip status, backup of RAWs + edits + expor
 - Left: the step bar is outside Edit's Tab order (S14 §2.13 fixes that order; accessibility pass is last)
 - Swift still derives kept count and per-step "done" from status facts; the core should return them (open)
 - Owner (2026-12-24): follow the table — a part-exported trip keeps Export first even when RAWs are saved and the card can be freed; Free card stays reachable from the step bar (reversible: yes)
+## 2026-12-26 — Build the approved plan "professional tools, friendly for amateurs"
+Goal: finish the approved plan (`~/.claude/plans/pasted-content-id-b60b-…d1.md`), Phases 1 to 6, on `feat/pro-tools`.
+Done means: each phase built, its checks passed in this worktree's own build folder, committed on `feat/pro-tools`; one critical review and at most one re-check per phase, open items listed. Not pushed, not merged into `main` (the owner's call). Items that need the owner (contact sheets, sky masks, sample RAWs, hosting) are left ready and logged under Blocked.
+- Commits on `feat/pro-tools` are allowed — the plan and the owner's standing rule ask for one per checked cluster (reversible: yes)
+- This worktree builds to `/Volumes/ExtSSD/rawflow/target-pro` — sharing the target folder ran stale code from another worktree (reversible: yes)
+- Version strip works while Crop is open; Copy, Paste, Auto and presets close Crop and keep it — follows the owner's rule that leaving Crop keeps the crop (reversible: yes)
+- The cloud-providers worktree stays until the owner answers; its session is still open in it (reversible: yes)
+- Phase 2 and the Phase 3 pixel lane run in a second worktree (`feat/pro-tools-pixels`) beside the end of Phase 1 — different files, saves hours (reversible: yes)
+- Texture is left out of the edit-format commit and is added with its renderer in Phase 5 — it is the first thing to drop, and v3 may grow until a release (reversible: yes)
+- X-Trans demosaic is skipped — no RAF sample on the SSD (reversible: yes)
+- Test temp folders and Swift builds go to the SSD (`TMPDIR=/Volumes/ExtSSD/rawflow/tmp/t`, `--scratch-path`) — the internal disk fell to 1 GB while two lanes built and swapped (reversible: yes)
+- From here only one heavy build at a time across both worktrees where I control it — 16 GB of memory, 6.6 GB of swap in use (reversible: yes)
