@@ -1,0 +1,209 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The Look tab: preset shelves, card thumbs, hover, applying a preset, and the Auto buttons.
+import RawflowKit
+import enum RawflowProtocol.JSON
+import struct RawflowProtocol.ApplyPresetReq
+import struct RawflowProtocol.CommitReq
+import struct RawflowProtocol.EditDoc
+import struct RawflowProtocol.HashReq
+import struct RawflowProtocol.PresetEntry
+import struct RawflowProtocol.PreviewHoverReq
+import struct RawflowProtocol.PreviewLookThumbsReq
+import struct RawflowProtocol.ShelfQueryReq
+
+extension EditModel {
+    var autoBusy: Bool { autoHash != nil && autoHash == hash }
+
+    /// Auto picks a look for this photo and says why (key A, the Auto card); one commit with origin auto.
+    func auto() {
+        guard let client, let hash, disabled == nil, autoHash != hash else { return }
+        autoHash = hash
+        Task {
+            defer { if autoHash == hash { autoHash = nil } }
+            if schedule.flushCommit() { await commit(.edit) }
+            do {
+                let a = try await client.workflowAuto(HashReq(hash: hash))
+                let next = try JSON(encoding: a.doc)
+                _ = try await client.libraryCommit(
+                    CommitReq(docJson: next.text(), hash: hash, origin: .auto, reason: a.reason))
+                guard hash == self.hash else { return }
+                doc = next
+                syncCurve()
+                docStamp += 1
+                docVersion += 1
+                epoch.bump()
+                uncommitted = false
+                autoReason = a.reason
+                refreshFine()
+                app.say(.success, a.reason)
+                invalidate()
+                await loadHistory()
+                succeeded()
+            } catch {
+                failed(error)
+            }
+        }
+    }
+
+    /// Auto light (the Light section's Auto row): sets the Light sliders in one commit with origin auto.
+    func autoLight() {
+        autoEdit(.light, said: "Auto light applied") { try await $0.editAutoLight(HashReq(hash: $1)) }
+    }
+
+    /// Auto noise (the Detail section header's Auto button): sets the noise reduction sliders with origin auto.
+    func autoNoise() {
+        autoEdit(.noise, said: "Auto noise applied") { try await $0.editAutoNoise(HashReq(hash: $1)) }
+    }
+
+    private func autoEdit(
+        _ which: AutoEdit, said: String,
+        step: @escaping (ServeClient, String) async throws -> EditDoc
+    ) {
+        guard let client, let hash, disabled == nil, autoEditing == nil else { return }
+        autoEditing = which
+        Task {
+            defer { autoEditing = nil }
+            await flush()
+            do {
+                let next = try JSON(encoding: try await step(client, hash))
+                guard hash == self.hash else { return }
+                doc = next
+                syncCurve()
+                docStamp += 1
+                docVersion += 1
+                epoch.bump()
+                uncommitted = false
+                refreshFine()
+                announce(said)
+                invalidate()
+                await loadHistory()
+                succeeded()
+            } catch {
+                failed(error)
+            }
+        }
+    }
+
+    // MARK: Look panel (Tauri `LookPanel.tsx`): the shelves, search and which presets are shown are the core's.
+
+    /// No picture of this preset is coming: it could not be drawn, or the photo could not be opened.
+    func lookThumbFailed(_ id: String) -> Bool {
+        lookThumbs[id] == nil && (openFailure != nil || lookThumbsFailed.contains(id))
+    }
+
+    /// The shown presets for the current shelf and search; also after a photo state, a favourite or hidden change.
+    func requeryPresets() {
+        guard let client else { return }
+        shelvesFailed = false
+        let req = ShelfQueryReq(docPreset: DocPath.get(doc, "preset")?.string, query: query, shelf: shelf)
+        Task {
+            do {
+                let found = try await client.presetShelfQuery(req)
+                guard req.query == query, req.shelf == shelf else { return }  // a newer query is on its way
+                shelves = found
+                shelvesFailed = false
+                pumpThumbs()
+            } catch {
+                if req.query == query, req.shelf == shelf { shelvesFailed = true }
+                failed(error)
+            }
+        }
+    }
+
+    /// The core ignores preset and strength in the thumbs document, so they are not part of the key either.
+    private var thumbKey: String { DocPath.set(DocPath.set(doc, "preset", nil), "strength", nil).text() }
+
+    /// Asks for the next batch of card thumbs when `LookThumbs` allows; while it settles, looks again afterwards.
+    func pumpThumbs() {
+        guard let client, let session, let shown = shelves?.shown else { return }
+        let key = thumbKey
+        let ids = shown.filter { $0.state == .ok }.map(\.id)
+        let batch = thumbPlan.next(key: key, ids: ids, now: now())
+        guard !batch.isEmpty else {
+            let wait = thumbPlan.remaining(at: now())
+            guard wait > 0 else { return }
+            thumbTimer?.cancel()
+            thumbTimer = Task {
+                try? await Task.sleep(for: .seconds(wait + 0.02))
+                if !Task.isCancelled { pumpThumbs() }
+            }
+            return
+        }
+        lookThumbsFailed.subtract(batch)
+        let text = doc.text()
+        Task {
+            do {
+                let result = try await client.previewLookThumbs { id in
+                    PreviewLookThumbsReq(docJson: text, longEdge: 160, presetIds: batch, requestId: id, session: session)
+                }
+                // One admit for the reply, on its first frame: the frames of a reply share a request id.
+                if self.session == session, let copied = result.frames, let first = copied.frames.first,
+                    lookLanes.admit(session: first.session, kind: first.kind, requestId: first.requestId)
+                {
+                    for (id, f) in zip(batch, copied.frames) {
+                        if let image = Self.image(copied, f) { lookThumbs[id] = image }
+                    }
+                }
+            } catch {
+                failed(error)
+            }
+            guard self.session == session else { return }  // a new session started its own plan
+            thumbPlan.done(batch, key: key)
+            // `LookThumbs` asks again only for another document: until then a card without a picture has failed.
+            if key == thumbKey { lookThumbsFailed.formUnion(batch.filter { lookThumbs[$0] == nil }) }
+            pumpThumbs()
+        }
+    }
+
+    /// The pointer is on a card (or left it): the preset on the whole photo, over the main frame.
+    func hover(_ id: String?) {
+        hovering = id
+        guard let id else {
+            hoverFrame = nil
+            return
+        }
+        guard let client, let session, disabled == nil else { return }
+        let text = doc.text()
+        let view = wire(shownPos)  // the main frame's view, so the hover lines up with it when zoomed
+        Task {
+            do {
+                let result = try await client.previewHover { rid in
+                    PreviewHoverReq(docJson: text, presetId: id, requestId: rid, session: session, view: view)
+                }
+                guard hovering == id, self.session == session, wire(shownPos) == view, let copied = result.frames,
+                    let f = copied.frames.first,
+                    hoverLanes.admit(session: f.session, kind: f.kind, requestId: f.requestId),
+                    let image = Self.image(copied, f)
+                else { return }
+                hoverFrame = image
+            } catch {
+                failed(error)
+            }
+        }
+    }
+
+    /// A card was clicked: the preset is applied (one commit in the core), the pending edit going first.
+    func applyPreset(_ entry: PresetEntry) {
+        guard let client, let hash, disabled == nil, entry.state == .ok else { return }
+        hovering = nil
+        hoverFrame = nil
+        wholeEdits += 1
+        Task {
+            defer { wholeEdits -= 1 }
+            if schedule.flushCommit() { await commit(.edit) }
+            do {
+                let state = try await client.libraryApplyPreset(ApplyPresetReq(hash: hash, presetId: entry.id))
+                guard hash == self.hash else { return }
+                take(state)  // also asks the shelves again: the active card moves
+                docVersion += 1
+                uncommitted = false
+                invalidate()
+                await loadHistory()
+                announce("\(entry.name) applied")
+                succeeded()
+            } catch {
+                failed(error)
+            }
+        }
+    }
+}
