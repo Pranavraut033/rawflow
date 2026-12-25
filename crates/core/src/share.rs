@@ -341,7 +341,8 @@ pub fn from_code(s: &str) -> Result<Preset, PresetError> {
     }
     // (g)
     let v: Value = serde_json::from_slice(&json).map_err(|_| corrupt())?;
-    if v.get("schema").and_then(Value::as_u64) != Some(2) || v.get("lut").is_some() {
+    // Schema 1 is never written to a code; above 3 is `parse`'s to name.
+    if !matches!(v.get("schema").and_then(Value::as_u64), Some(2..)) || v.get("lut").is_some() {
         return Err(corrupt());
     }
     let text = std::str::from_utf8(&json).map_err(|_| corrupt())?;

@@ -67,10 +67,10 @@ fn job_done(kind: JobKind, job: u64, result: JobResult) -> String {
 }
 
 /// A document that sets every field the schema has: every panel control, the composites (curve,
-/// HSL, split tone, crop, rotate, white-balance pick, retouch spots) and `normalize`. The app keeps the document
+/// HSL, split tone, crop, rotate, white-balance pick, retouch spots, masks) and `normalize`. The app keeps the document
 /// it gets through the generated `EditDoc`, so a field that type dropped would be lost at the next
 /// commit; the Swift half re-encodes this one strictly.
-const FULL_DOC: &str = r#"{"v":2,"preset":"golden-hour@1.0.0","strength":0.8,
+const FULL_DOC: &str = r#"{"v":3,"preset":"golden-hour@1.0.0","strength":0.8,
 "normalize":{"auto_wb":"assist","exposure_target_ev":0.3,"subject_lift":0.2},
 "ops":[
 {"basic":{"exposure_ev":0.5,"contrast":10,"highlights":-20,"shadows":15,"whites":5,"blacks":-5,"skew":3,
@@ -78,13 +78,23 @@ const FULL_DOC: &str = r#"{"v":2,"preset":"golden-hour@1.0.0","strength":0.8,
 "hsl":{"red":{"h":5,"s":-10,"l":2},"orange":{"h":-3,"s":4,"l":1},"yellow":{"h":1,"s":2,"l":3},
 "green":{"h":-8,"s":-20,"l":0},"aqua":{"h":2,"s":0,"l":-4},"blue":{"h":-5,"s":12,"l":-6},
 "purple":{"h":0,"s":3,"l":5},"magenta":{"h":4,"s":-2,"l":1}},
-"split_tone":{"balance":10,"highlight_hue":40,"highlight_sat":20,"shadow_hue":220,"shadow_sat":15}}},
+"split_tone":{"balance":10,"highlight_hue":40,"highlight_sat":20,"midtone_hue":120,"midtone_sat":5,"shadow_hue":220,"shadow_sat":15}}},
 {"curve":{"luma":[[0,0],[0.5,0.55],[1,1]],"r":[[0,0],[1,0.95]],"g":[[0,0.02],[1,1]],"b":[[0,0],[1,1]]}},
 {"detail":{"clarity":12,"nr":{"luma":20,"color":25},"sharpen":{"amount":40,"radius":1.2,"masking":30}}},
 {"effects":{"fade":10,"vignette":-20,"grain":{"amount":15,"size":1.5}}},
-{"optics":{"distortion":false}},
+{"optics":{"distortion":false,"distortion_amount":-12}},
 {"geometry":{"crop":[0.1,0.1,0.8,0.8],"flip_h":true,"flip_v":false,"rotate":90,"straighten":2.5}},
-{"retouch":{"spots":[{"kind":"heal","x":0.5,"y":0.4,"r":0.01,"feather":0.5,"sx":0.6,"sy":0.4}]}}
+{"retouch":{"spots":[{"kind":"heal","x":0.5,"y":0.4,"r":0.01,"feather":0.5,"sx":0.6,"sy":0.4},
+{"kind":"clone","x":0.2,"y":0.3,"r":0.02,"feather":0.25,"sx":0.4,"sy":0.3}]}},
+{"local":{"masks":[
+{"parts":[{"shape":{"linear":{"x0":0,"y0":-0.5,"x1":1,"y1":1.5}}},
+{"op":"subtract","invert":true,"shape":{"radial":{"x":0.5,"y":0.5,"rx":0.2,"ry":0.1,"angle":-30,"feather":0.5}}},
+{"shape":{"brush":{"strokes":[{"r":0.02,"soft":0.5,"pts":[0,0,4095,4095]},{"r":0.01,"soft":0,"erase":true,"pts":[7,8]}]}}}],
+"invert":true,"off":true,"amount":0.5,
+"range":{"luma":[0,0.25,0.75,1],"colour":{"hue":210,"width":30,"soft":15}},
+"adjust":{"exposure_ev":-1.5,"contrast":1,"highlights":2,"shadows":3,"whites":4,"blacks":5,"temp":6,"tint":7,"saturation":8}},
+{"parts":[{"shape":{"subject":{"model":"u2net-human-seg"}}}]},
+{"parts":[{"shape":{"sky":{"model":"sky"}}}]}]}}
 ]}"#;
 
 /// Every fixture: file name and contents.
@@ -128,8 +138,8 @@ fn fixtures() -> Vec<(&'static str, String)> {
             2,
             "sync",
             StateDoc::Newer {
-                v: 3,
-                raw: r#"{"v":3}"#.to_string(),
+                v: 4,
+                raw: r#"{"v":4}"#.to_string(),
             },
             false,
         ),

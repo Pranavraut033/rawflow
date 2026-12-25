@@ -1445,7 +1445,7 @@ fn s04_a49_newer_and_unreadable_documents_are_edited_and_export_as_changed_or_le
     jpeg(&b, 8, 8, 2);
     let (ha, hb) = (hash_of(&lib, &a), hash_of(&lib, &b));
     let db = db_of(&photos);
-    for (h, text) in [(&ha, r#"{"v":3,"ops":[{"future":{}}]}"#), (&hb, "not json")] {
+    for (h, text) in [(&ha, r#"{"v":4,"ops":[{"future":{}}]}"#), (&hb, "not json")] {
         db.execute("UPDATE state SET doc_json = ?2 WHERE hash = ?1", [h, text])
             .unwrap();
     }
@@ -1552,12 +1552,12 @@ fn p1_commit_refused_on_newer_and_unreadable_documents() {
     let db = rusqlite::Connection::open(photos.parent().unwrap().join("data/library.db")).unwrap();
     let mut doc = EditDoc::default();
     doc.set("exposure_ev", "0.3").unwrap();
-    let newer = r#"{"v":3,"ops":[{"future":{}}]}"#;
+    let newer = r#"{"v":4,"ops":[{"future":{}}]}"#;
     db.execute("UPDATE state SET doc_json=?2 WHERE hash=?1", [&h, newer])
         .unwrap();
     assert!(matches!(
         lib.state(&h).unwrap().document,
-        StateDoc::Newer { v: 3, .. }
+        StateDoc::Newer { v: 4, .. }
     ));
     assert_eq!(
         lib.commit(&h, &doc, Origin::Edit, None)

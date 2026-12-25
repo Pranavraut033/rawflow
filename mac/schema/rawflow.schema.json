@@ -5114,7 +5114,8 @@
         "geometry",
         "optics",
         "normalize",
-        "retouch"
+        "retouch",
+        "local"
       ],
       "type": "string"
     },
@@ -5407,6 +5408,30 @@
         "l"
       ],
       "type": "string"
+    },
+    "HueRange": {
+      "additionalProperties": false,
+      "description": "Colours round `hue` (0..=360): full up to `width` degrees to each side, then fading out over `soft` more (both 0..=180).",
+      "properties": {
+        "hue": {
+          "format": "double",
+          "type": "number"
+        },
+        "soft": {
+          "format": "double",
+          "type": "number"
+        },
+        "width": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "hue",
+        "soft",
+        "width"
+      ],
+      "type": "object"
     },
     "ImportReport": {
       "description": "`shoot::ImportReport`.",
@@ -6192,6 +6217,65 @@
       ],
       "type": "object"
     },
+    "Local": {
+      "additionalProperties": false,
+      "description": "The masks of a photo, in the order the list shows. Their effects add up, so the order changes no pixel.",
+      "properties": {
+        "masks": {
+          "items": {
+            "$ref": "#/definitions/LocalMask"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "masks"
+      ],
+      "type": "object"
+    },
+    "LocalAdjust": {
+      "additionalProperties": false,
+      "description": "What a mask does, on top of the photo's own values: `exposure_ev` −3..=3, the rest −100..=100. Absent = 0.",
+      "properties": {
+        "blacks": {
+          "format": "double",
+          "type": "number"
+        },
+        "contrast": {
+          "format": "double",
+          "type": "number"
+        },
+        "exposure_ev": {
+          "format": "double",
+          "type": "number"
+        },
+        "highlights": {
+          "format": "double",
+          "type": "number"
+        },
+        "saturation": {
+          "format": "double",
+          "type": "number"
+        },
+        "shadows": {
+          "format": "double",
+          "type": "number"
+        },
+        "temp": {
+          "format": "double",
+          "type": "number"
+        },
+        "tint": {
+          "format": "double",
+          "type": "number"
+        },
+        "whites": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
     "LocalGetReq": {
       "additionalProperties": false,
       "properties": {
@@ -6201,6 +6285,41 @@
       },
       "required": [
         "key"
+      ],
+      "type": "object"
+    },
+    "LocalMask": {
+      "additionalProperties": false,
+      "description": "One mask: `parts` in order, then `invert`, then × `range`, then × `amount`.",
+      "properties": {
+        "adjust": {
+          "$ref": "#/definitions/LocalAdjust"
+        },
+        "amount": {
+          "description": "0..=1; absent = 1.",
+          "format": "double",
+          "type": "number"
+        },
+        "invert": {
+          "type": "boolean"
+        },
+        "off": {
+          "description": "Kept in the list but without effect.",
+          "type": "boolean"
+        },
+        "parts": {
+          "description": "1 to 6; the first one adds.",
+          "items": {
+            "$ref": "#/definitions/MaskPart"
+          },
+          "type": "array"
+        },
+        "range": {
+          "$ref": "#/definitions/MaskRange"
+        }
+      },
+      "required": [
+        "parts"
       ],
       "type": "object"
     },
@@ -6215,6 +6334,248 @@
       "required": [
         "key",
         "value"
+      ],
+      "type": "object"
+    },
+    "MaskPart": {
+      "additionalProperties": false,
+      "properties": {
+        "invert": {
+          "description": "Turns this shape inside out before it joins.",
+          "type": "boolean"
+        },
+        "op": {
+          "$ref": "#/definitions/PartOp",
+          "description": "Absent = `add`."
+        },
+        "shape": {
+          "$ref": "#/definitions/MaskShape"
+        }
+      },
+      "required": [
+        "shape"
+      ],
+      "type": "object"
+    },
+    "MaskRange": {
+      "additionalProperties": false,
+      "description": "Keeps a mask to some of the pixels it covers. With both, a pixel must be in both.",
+      "properties": {
+        "colour": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/HueRange"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "luma": {
+          "description": "Brightness, four rising stops 0..=1: nothing up to the first, full from the second to the third, nothing from the fourth.",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "MaskShape": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Full at (x0, y0), nothing at (x1, y1), each −1..=2.",
+          "properties": {
+            "linear": {
+              "additionalProperties": false,
+              "properties": {
+                "x0": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "x1": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "y0": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "y1": {
+                  "format": "double",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "x0",
+                "x1",
+                "y0",
+                "y1"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "linear"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "An ellipse round (x, y), −1..=2: radii 0.001..=2 of the width, `angle` −180..=180 degrees clockwise, `feather` 0..=1 the share of the radius that is soft edge.",
+          "properties": {
+            "radial": {
+              "additionalProperties": false,
+              "properties": {
+                "angle": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "feather": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "rx": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "ry": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "x": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "y": {
+                  "format": "double",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "angle",
+                "feather",
+                "rx",
+                "ry",
+                "x",
+                "y"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "radial"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Strokes in order; each paints or erases.",
+          "properties": {
+            "brush": {
+              "additionalProperties": false,
+              "properties": {
+                "strokes": {
+                  "items": {
+                    "$ref": "#/definitions/MaskStroke"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "strokes"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "brush"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The people in the photo, as found by the model with this id.",
+          "properties": {
+            "subject": {
+              "additionalProperties": false,
+              "properties": {
+                "model": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "model"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "subject"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The sky, as found by the model with this id.",
+          "properties": {
+            "sky": {
+              "additionalProperties": false,
+              "properties": {
+                "model": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "model"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "sky"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "MaskStroke": {
+      "additionalProperties": false,
+      "properties": {
+        "erase": {
+          "type": "boolean"
+        },
+        "pts": {
+          "description": "x, y, x, y …: each 0..=4095, from one edge of the decoded frame to the other.",
+          "items": {
+            "format": "uint16",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "r": {
+          "description": "Brush radius as a fraction of the decoded width, 0.001..=0.25.",
+          "format": "double",
+          "type": "number"
+        },
+        "soft": {
+          "description": "The share of the radius that is soft edge, 0..=1.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "pts",
+        "r",
+        "soft"
       ],
       "type": "object"
     },
@@ -6717,6 +7078,18 @@
             "retouch"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "local": {
+              "$ref": "#/definitions/Local"
+            }
+          },
+          "required": [
+            "local"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -6746,10 +7119,18 @@
     },
     "Optics": {
       "additionalProperties": false,
+      "description": "`distortion` is the camera's own correction; `distortion_amount` one set by hand, on any lens.",
       "properties": {
         "distortion": {
           "type": [
             "boolean",
+            "null"
+          ]
+        },
+        "distortion_amount": {
+          "format": "double",
+          "type": [
+            "number",
             "null"
           ]
         }
@@ -7017,6 +7398,14 @@
         "ids"
       ],
       "type": "object"
+    },
+    "PartOp": {
+      "description": "How a part joins the ones before it: `add` is the larger weight, `subtract` takes its weight away.",
+      "enum": [
+        "add",
+        "subtract"
+      ],
+      "type": "string"
     },
     "PasteBatchReq": {
       "additionalProperties": false,
@@ -9101,6 +9490,20 @@
             "null"
           ]
         },
+        "midtone_hue": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "midtone_sat": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
         "shadow_hue": {
           "format": "double",
           "type": [
@@ -9137,7 +9540,7 @@
           "type": "number"
         },
         "sx": {
-          "description": "Centre of the circle `heal` copies from; `red_eye` has none.",
+          "description": "Centre of the circle `heal` and `clone` copy from; `red_eye` has none.",
           "format": "double",
           "type": [
             "number",
@@ -9182,6 +9585,13 @@
           "description": "Takes the red out of a pupil.",
           "enum": [
             "red_eye"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Copies the source circle as it is.",
+          "enum": [
+            "clone"
           ],
           "type": "string"
         }

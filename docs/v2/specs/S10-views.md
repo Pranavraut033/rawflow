@@ -102,7 +102,7 @@ document over its preset, each panel field's values, so no front end does preset
   when `own` is absent), `offset`, `own_lo`/`own_hi`, `live` and `seed`. A switch is 0/1. The front end writes only
   the photo's own value: `own = snap(position − offset)`, clamped to `own_lo...own_hi` (S01 §3.2, the range
   `EditDoc::validate` takes); the preset stays live. `shown` of a field is `own.map { offset + own } ?? unset`, except
-  that for the eight 0..100 add-fields (S01 §3.2 note) `shown` is that sum floored at 0, and `offset` is the sum before
+  that for the nine 0..100 add-fields (S01 §3.2 note) `shown` is that sum floored at 0, and `offset` is the sum before
   the floor.
 - **Fixed track, true total in the text.** The slider track stays the panel's range (`edit_panel` `lo..hi`, 0..100 for
   the eight fields) and `own` stays in its own range. A total past the track (strength above 1, or `base + own` past

@@ -16,11 +16,35 @@ mod fine;
 pub use fine::{
     blend_of, fine_tune, fine_tune_ops, Blend, FineField, FineTune, PresetCurve, Seed, PHOTO_ONLY,
 };
+pub mod local;
+pub use local::{
+    HueRange, Local, LocalAdjust, LocalMask, MaskPart, MaskRange, MaskShape, MaskStroke, PartOp,
+};
 
 /// The document of a photo that has none stored (S01 §2.4).
 pub const IMPLICIT_PRESET: &str = "true-natural@1.0.0";
-/// Largest document, in bytes (S01 §3.1).
+/// The newest document version this build reads and writes (S01 §2.7).
+pub const VERSION: u32 = 3;
+/// Largest version 2 document, in bytes (S01 §3.1).
 pub const MAX_BYTES: usize = 64 * 1024;
+/// Largest version 3 document, in bytes: one with every mask, stroke and point the limits of `local` allow fits.
+pub const MAX_BYTES_V3: usize = 160 * 1024;
+
+fn max_bytes(v: u32) -> usize {
+    if v < 3 {
+        MAX_BYTES
+    } else {
+        MAX_BYTES_V3
+    }
+}
+
+fn check_size(len: usize, v: u32) -> Result<(), EditError> {
+    let max = max_bytes(v);
+    if len > max {
+        return Err(invalid("$", &format!("over {} KiB", max / 1024)));
+    }
+    Ok(())
+}
 
 pub fn implicit() -> EditDoc {
     EditDoc {
@@ -61,6 +85,7 @@ pub enum Group {
     Optics,
     Normalize,
     Retouch,
+    Local,
 }
 
 impl Group {
@@ -78,7 +103,7 @@ impl Group {
     pub fn parse(name: &str) -> Result<Group, EditError> {
         serde_json::from_value(Value::String(name.to_string())).map_err(|_| EditError::Arg {
             name: name.to_string(),
-            why: "not a group; use preset, light, wb, colour, detail, effects, geometry, optics, normalize or retouch".to_string(),
+            why: "not a group; use preset, light, wb, colour, detail, effects, geometry, optics, normalize, retouch or local".to_string(),
         })
     }
 }
@@ -101,6 +126,7 @@ macro_rules! op_of {
             if v != <$ty>::default() {
                 d.ops.push(Op::$var(v));
             }
+            d.v = d.min_version();
         }
     };
 }
@@ -112,6 +138,7 @@ op_of!(effects_of, put_effects, Effects, Effects);
 op_of!(optics_of, put_optics, Optics, Optics);
 op_of!(geometry_of, put_geometry, Geometry, Geometry);
 op_of!(retouch_of, put_retouch, Retouch, Retouch);
+op_of!(local_of, put_local, Local, Local);
 
 /// For every field of group `g`, `dst` takes `src`'s value; a field absent in `src` becomes absent
 /// in `dst` (S05 §2.8). The one field-to-group table: paste and reset both use it.
@@ -158,6 +185,7 @@ pub(crate) fn copy_group(dst: &mut EditDoc, src: &EditDoc, g: Group) {
         Group::Geometry => put_geometry(dst, geometry_of(src)),
         Group::Optics => put_optics(dst, optics_of(src)),
         Group::Retouch => put_retouch(dst, retouch_of(src)),
+        Group::Local => put_local(dst, local_of(src)),
         Group::Normalize => {
             let mut n = dst.normalize.take().unwrap_or_default();
             let s = src.normalize.clone().unwrap_or_default();
@@ -762,6 +790,8 @@ opt_struct!(SplitTone {
     highlight_hue: f64,
     highlight_sat: f64,
     balance: f64,
+    midtone_hue: f64,
+    midtone_sat: f64,
 });
 opt_struct!(
     /// Points `[x, y]`, 2–16, x increasing, first x 0, last x 1.
@@ -798,7 +828,13 @@ opt_struct!(Grain {
     amount: f64,
     size: f64,
 });
-opt_struct!(Optics { distortion: bool });
+opt_struct!(
+    /// `distortion` is the camera's own correction; `distortion_amount` one set by hand, on any lens.
+    Optics {
+        distortion: bool,
+        distortion_amount: f64,
+    }
+);
 opt_struct!(
     /// `crop` = [x, y, w, h] as fractions of the straightened image (after rotate, flips and straighten).
     Geometry {
@@ -822,6 +858,8 @@ pub enum SpotKind {
     Heal,
     /// Takes the red out of a pupil.
     RedEye,
+    /// Copies the source circle as it is.
+    Clone,
 }
 
 fn feather_default() -> f64 {
@@ -843,7 +881,7 @@ pub struct Spot {
     /// The share of the radius that is soft edge, 0..=1.
     #[serde(default = "feather_default")]
     pub feather: f64,
-    /// Centre of the circle `heal` copies from; `red_eye` has none.
+    /// Centre of the circle `heal` and `clone` copy from; `red_eye` has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub sx: Option<f64>,
@@ -874,7 +912,7 @@ opt_struct!(Normalize {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
-#[allow(clippy::large_enum_variant)] // ponytail: at most seven ops per photo; size is irrelevant
+#[allow(clippy::large_enum_variant)] // ponytail: at most eight ops per photo; size is irrelevant
 pub enum Op {
     Basic(Basic),
     Curve(Curve),
@@ -883,6 +921,7 @@ pub enum Op {
     Optics(Optics),
     Geometry(Geometry),
     Retouch(Retouch),
+    Local(Local),
 }
 
 impl Op {
@@ -896,6 +935,7 @@ impl Op {
             Op::Optics(_) => 4,
             Op::Geometry(_) => 5,
             Op::Retouch(_) => 6,
+            Op::Local(_) => 7,
         }
     }
 }
@@ -1177,13 +1217,13 @@ enum Seg {
     Elem,
 }
 
-/// Why a v2 document value does not deserialise, with the full path of the offending field:
+/// Why a v2 or v3 document value does not deserialise, with the full path of the offending field:
 /// descend while a single child (alone, in its chain of parents) still fails.
 fn bad_doc(val: &Value, msg: &str) -> EditError {
     let (mut path, mut cur) = (Vec::<Seg>::new(), val);
     loop {
-        // A spot has required fields, so one of them alone never reads: stop at the list.
-        if matches!(path.last(), Some(Seg::Key(k)) if k == "spots") {
+        // A spot and a mask have required fields, so one of them alone never reads: stop at the list.
+        if matches!(path.last(), Some(Seg::Key(k)) if k == "spots" || k == "masks") {
             break;
         }
         let kids: Vec<(Seg, &Value)> = match cur {
@@ -1200,7 +1240,7 @@ fn bad_doc(val: &Value, msg: &str) -> EditError {
             });
             let mut root = alone;
             if let Value::Object(m) = &mut root {
-                m.insert("v".to_string(), json!(2));
+                m.insert("v".to_string(), json!(VERSION));
             }
             if serde_json::from_value::<EditDoc>(root).is_err() {
                 next = Some(v);
@@ -1237,8 +1277,11 @@ pub(crate) fn range(p: &str) -> (f64, f64) {
         "normalize.subject_lift" => (-1.0, 1.5),
         "normalize.exposure_target_ev" => (-2.0, 2.0),
         "basic.exposure_ev" => (-3.0, 3.0),
-        "basic.split_tone.shadow_hue" | "basic.split_tone.highlight_hue" => (0.0, 360.0),
+        "basic.split_tone.shadow_hue"
+        | "basic.split_tone.midtone_hue"
+        | "basic.split_tone.highlight_hue" => (0.0, 360.0),
         "basic.split_tone.shadow_sat"
+        | "basic.split_tone.midtone_sat"
         | "basic.split_tone.highlight_sat"
         | "detail.sharpen.amount"
         | "detail.sharpen.masking"
@@ -1261,8 +1304,9 @@ pub(crate) fn range(p: &str) -> (f64, f64) {
 
 /// The 0..100 add-fields: a photo's own value may go below zero, to lower a preset's value (owner 2026-12-14);
 /// presets keep `range`, and `resolve_ops` floors the total at 0 (the top stays as v1 summed it, so no render changes).
-const ADD_0_100: [&str; 8] = [
+const ADD_0_100: [&str; 9] = [
     "basic.split_tone.shadow_sat",
+    "basic.split_tone.midtone_sat",
     "basic.split_tone.highlight_sat",
     "detail.sharpen.amount",
     "detail.nr.luma",
@@ -1314,6 +1358,27 @@ fn check_ref(r: &str) -> Result<(), EditError> {
 }
 
 impl EditDoc {
+    /// The lowest version that can express the document (S01 §2.7): 3 when a field, op or enum value that came with
+    /// version 3 changes something, else 2.
+    pub(crate) fn min_version(&self) -> u32 {
+        let set = |v: Option<f64>| v.is_some_and(|v| v != 0.0);
+        let v3 = self.ops.iter().any(|op| match op {
+            Op::Basic(b) => b
+                .split_tone
+                .as_ref()
+                .is_some_and(|s| set(s.midtone_hue) || set(s.midtone_sat)),
+            Op::Optics(o) => set(o.distortion_amount),
+            Op::Retouch(r) => r.spots.iter().any(|s| s.kind == SpotKind::Clone),
+            Op::Local(l) => !l.masks.is_empty(),
+            Op::Curve(_) | Op::Detail(_) | Op::Effects(_) | Op::Geometry(_) => false,
+        });
+        if v3 {
+            VERSION
+        } else {
+            2
+        }
+    }
+
     /// Every numeric field present, with its full path.
     fn nums(&self) -> Nums {
         let mut o = Vec::new();
@@ -1366,6 +1431,8 @@ impl EditDoc {
                             ("highlight_hue", s.highlight_hue),
                             ("highlight_sat", s.highlight_sat),
                             ("balance", s.balance),
+                            ("midtone_hue", s.midtone_hue),
+                            ("midtone_sat", s.midtone_sat),
                         ];
                         for (k, v) in all {
                             n(&mut o, &format!("basic.split_tone.{k}"), v);
@@ -1407,8 +1474,9 @@ impl EditDoc {
                         n(&mut o, "effects.grain.size", g.size);
                     }
                 }
-                // Spots are checked by `check_spots`, which names the spot.
-                Op::Optics(_) | Op::Retouch(_) => {}
+                Op::Optics(x) => n(&mut o, "optics.distortion_amount", x.distortion_amount),
+                // `check_spots` and `Local::check` name the spot and the mask.
+                Op::Retouch(_) | Op::Local(_) => {}
                 Op::Geometry(g) => {
                     n(&mut o, "geometry.straighten", g.straighten);
                     n(&mut o, "geometry.vertical", g.vertical.map(f64::from));
@@ -1427,8 +1495,8 @@ impl EditDoc {
 
     /// Every rule of S01 §3.1–3.2. Runs on parse and `set`; callers run it on preset load, IPC and share code.
     pub fn validate(&self) -> Result<(), EditError> {
-        if self.v != 2 {
-            return Err(invalid("v", "must be 2"));
+        if !(2..=VERSION).contains(&self.v) {
+            return Err(invalid("v", "must be 2 or 3"));
         }
         if let Some(r) = &self.preset {
             check_ref(r)?;
@@ -1456,6 +1524,7 @@ impl EditDoc {
             match op {
                 Op::Curve(c) => check_curves(c)?,
                 Op::Retouch(x) => check_spots(&x.spots)?,
+                Op::Local(x) => x.check()?,
                 Op::Geometry(g) => {
                     if g.rotate.is_some_and(|r| ![0, 90, 180, 270].contains(&r)) {
                         return Err(invalid("geometry.rotate", "must be 0, 90, 180 or 270"));
@@ -1469,10 +1538,7 @@ impl EditDoc {
                 _ => {}
             }
         }
-        if self.to_canonical_json().len() > MAX_BYTES {
-            return Err(invalid("$", "over 64 KiB"));
-        }
-        Ok(())
+        check_size(self.to_canonical_json().len(), self.min_version())
     }
 
     /// Read a stored or supplied document (S01 §2.7); older versions are migrated (§3.6).
@@ -1485,29 +1551,29 @@ impl EditDoc {
             None => 1,
             Some(Value::Number(x)) => match x.as_u64() {
                 Some(x @ 1..) => x,
-                _ => return Err(invalid("v", "must be 1 or 2")),
+                _ => return Err(invalid("v", "must be 1, 2 or 3")),
             },
-            Some(_) => return Err(invalid("v", "must be 1 or 2")),
+            Some(_) => return Err(invalid("v", "must be 1, 2 or 3")),
         };
-        if ver > 2 {
+        let known = u32::try_from(ver).ok().filter(|v| *v <= VERSION);
+        let Some(known) = known else {
             return Ok(Loaded::Newer {
                 v: ver,
                 raw: s.to_string(),
             });
-        }
-        if s.len() > MAX_BYTES {
-            return Err(invalid("$", "over 64 KiB"));
-        }
-        let doc = if ver == 2 {
+        };
+        check_size(s.len(), known)?;
+        let mut doc: EditDoc = if known >= 2 {
             serde_json::from_value(val.clone()).map_err(|e| bad_doc(&val, &e.to_string()))?
         } else {
             from_v1(&v1::EditDoc::from_json(s).map_err(|e| bad(&e))?)?
         };
+        doc.v = doc.min_version();
         doc.validate()?;
         Ok(Loaded::Current(doc))
     }
 
-    /// Canonical JSON (S01 §3.1): ops in fixed order, defaults omitted, explicit `auto_wb`,
+    /// Canonical JSON (S01 §3.1): the lowest version that fits, ops in fixed order, defaults omitted, explicit `auto_wb`,
     /// `sharpen.radius`, `sharpen.masking`, `nr.detail` and `grain.size` kept. Equal edits give equal bytes.
     /// Callers validate first: a non-finite number has no JSON form (debug builds assert).
     pub fn to_canonical_json(&self) -> String {
@@ -1525,7 +1591,13 @@ impl EditDoc {
             "canonical form of a document with a non-finite number"
         );
         let mut d = self.clone();
+        d.v = d.min_version();
         d.ops.sort_by_key(Op::rank);
+        for op in &mut d.ops {
+            if let Op::Local(l) = op {
+                *l = l.rounded();
+            }
+        }
         // Cannot fail (derived `Serialize`, string keys); on a bug, return the document unpruned.
         let Ok(mut root) = serde_json::to_value(&d) else {
             debug_assert!(false, "document does not serialise");
@@ -1600,6 +1672,7 @@ impl EditDoc {
         }
         let mut new: EditDoc = serde_json::from_value(root).map_err(|e| arg(&e.to_string()))?;
         new.ops.sort_by_key(Op::rank);
+        new.v = new.min_version();
         new.validate()?;
         *self = new;
         Ok(())
@@ -1713,6 +1786,7 @@ fn check_spots(spots: &[Spot]) -> Result<(), EditError> {
         for (field, v) in [("sx", s.sx), ("sy", s.sy)] {
             match (s.kind, v) {
                 (SpotKind::Heal, None) => return Err(at(field, "heal needs a source")),
+                (SpotKind::Clone, None) => return Err(at(field, "clone needs a source")),
                 (SpotKind::RedEye, Some(_)) => return Err(at(field, "red_eye has no source")),
                 _ => {}
             }
@@ -1744,7 +1818,7 @@ fn prune(v: &mut Value, path: &str) -> bool {
         "geometry.crop" => is(&[0.0, 0.0, 1.0, 1.0]),
         "basic.wb_pick" => is(&[1.0, 1.0]),
         "basic.wb_preset" => *v == "as_shot",
-        "retouch.spots" => v.as_array().is_some_and(Vec::is_empty),
+        "retouch.spots" | "local.masks" => v.as_array().is_some_and(Vec::is_empty),
         _ if path.starts_with("curve.") => v.as_array().is_some_and(|a| {
             a.len() == 2
                 && a.iter().zip([[0.0, 0.0], [1.0, 1.0]]).all(|(p, w)| {
@@ -1937,7 +2011,7 @@ fn look_for(doc: &EditDoc) -> Result<Look, EditError> {
 
 /// The v1 inputs that render `doc`: the preset's `Look` (neutral with no preset) and the v1 document.
 // ponytail: v1 cannot render `curve`, `detail.sharpen`, `detail.nr`, `detail.dehaze`, `basic.wb_preset`, `basic.wb_pick`,
-// `geometry.flip_h`, `geometry.flip_v` and `optics.distortion = false`; they are dropped here and
+// the split-tone midtones, `geometry.flip_h`, `geometry.flip_v`, `optics` and `local`; they are dropped here and
 // rendered from Phase 2 (S02).
 pub fn to_v1(doc: &EditDoc) -> Result<(Look, v1::EditDoc), EditError> {
     doc.validate()?;
@@ -1956,9 +2030,13 @@ pub fn to_v1(doc: &EditDoc) -> Result<(Look, v1::EditDoc), EditError> {
             Op::Detail(x) => d = x.clone(),
             Op::Effects(x) => e = x.clone(),
             Op::Geometry(x) => g = x.clone(),
-            Op::Curve(_) | Op::Optics(_) | Op::Retouch(_) => {}
+            Op::Curve(_) | Op::Optics(_) | Op::Retouch(_) | Op::Local(_) => {}
         }
     }
+    if let Some(s) = &mut b.split_tone {
+        (s.midtone_hue, s.midtone_sat) = (None, None);
+    }
+    b.split_tone = b.split_tone.filter(|s| *s != SplitTone::default());
     let mut bm = obj(&b);
     bm.remove("wb_preset");
     bm.remove("wb_pick");
@@ -2026,7 +2104,7 @@ impl Flat {
                 Op::Basic(x) => b = x.clone(),
                 Op::Detail(x) => d = x.clone(),
                 Op::Effects(x) => e = x.clone(),
-                Op::Curve(_) | Op::Optics(_) | Op::Geometry(_) | Op::Retouch(_) => {}
+                Op::Curve(_) | Op::Optics(_) | Op::Geometry(_) | Op::Retouch(_) | Op::Local(_) => {}
             }
         }
         let mut p = Params {
@@ -2269,7 +2347,7 @@ fn resolve_unclamped(
     p
 }
 
-/// A preset's op list holds no `geometry`, `optics`, `retouch`, `basic.wb_preset` or `basic.wb_pick` (S01 §2.8).
+/// A preset's op list holds no `geometry`, `optics`, `retouch`, `local`, `basic.wb_preset` or `basic.wb_pick` (S01 §2.8).
 pub fn validate_preset_ops(ops: &[Op]) -> Result<(), EditError> {
     const WHY: &str = "not allowed in a preset";
     for op in ops {
@@ -2277,6 +2355,7 @@ pub fn validate_preset_ops(ops: &[Op]) -> Result<(), EditError> {
             Op::Geometry(_) => return Err(invalid("geometry", WHY)),
             Op::Optics(_) => return Err(invalid("optics", WHY)),
             Op::Retouch(_) => return Err(invalid("retouch", WHY)),
+            Op::Local(_) => return Err(invalid("local", WHY)),
             Op::Basic(b) if b.wb_preset.is_some() => {
                 return Err(invalid("basic.wb_preset", WHY));
             }

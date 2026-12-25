@@ -157,6 +157,8 @@ fn s06_a3_excluded_ops_are_refused_at_their_position() {
         json!({ "optics": { "distortion": false } }),
         json!({ "retouch": { "spots": [{ "kind": "red_eye", "x": 0.5, "y": 0.5, "r": 0.01 }] } }),
         json!({ "retouch": { "spots": [] } }),
+        json!({ "local": { "masks": [] } }),
+        json!({ "local": { "masks": [{ "parts": [{ "shape": { "subject": { "model": "m" } } }] }] } }),
         json!({ "heal": {} }),
         json!({ "mask": {} }),
     ] {
@@ -394,10 +396,10 @@ fn s06_a5_builtin_files_are_schema_2_with_their_category() {
 
 #[test]
 fn s06_a6_newer_schema_is_never_partly_read() {
-    let e = preset::parse(r#"{"schema":3,"future":1}"#).unwrap_err();
-    assert_eq!(e, PresetError::Newer { schema: 3 });
+    let e = preset::parse(r#"{"schema":4,"future":1}"#).unwrap_err();
+    assert_eq!(e, PresetError::Newer { schema: 4 });
     assert_eq!(e.code(), "E_PRESET_NEWER");
-    assert_eq!(e.detail()["schema"], 3);
+    assert_eq!(e.detail()["schema"], 4);
     assert_eq!(
         e.to_string(),
         "This preset was made by a newer rawflow. Update rawflow to use it."
@@ -1154,6 +1156,7 @@ fn s06_a16_from_edit_never_saves_wb_geometry_optics_or_subject_lift() {
             }),
             Op::Optics(edit::Optics {
                 distortion: Some(false),
+                ..Default::default()
             }),
             Op::Geometry(edit::Geometry {
                 rotate: Some(90),
@@ -1658,7 +1661,7 @@ fn s06_a59_a_newer_schema_file_is_listed_greyed_and_never_modified() {
     let env = Env::new("s06-a59");
     let lib = env.lib();
     std::fs::create_dir_all(env.user()).unwrap();
-    let future = br#"{"schema":3,"id":"future-a59","future":true}"#;
+    let future = br#"{"schema":4,"id":"future-a59","future":true}"#;
     std::fs::write(env.json("future-a59"), future).unwrap();
     presets::invalidate();
     let rows = preset::list(&lib);
@@ -1814,7 +1817,7 @@ fn s06_a80_list_states_and_update_with_another_id() {
     let env = Env::new("s06-a80");
     let lib = env.lib();
     preset::install(&lib, user_preset("a", 1.0), None).unwrap();
-    std::fs::write(env.json("future"), br#"{"schema":3}"#).unwrap();
+    std::fs::write(env.json("future"), br#"{"schema":4}"#).unwrap();
     std::fs::write(
         env.json("true-natural"),
         preset::to_canonical_json(&user_preset("true-natural", 5.0)),

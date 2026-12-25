@@ -115,7 +115,8 @@ pub fn apply(px: &mut [Px], w: usize, h: usize, spots: &[Spot]) {
                 );
                 heal(px, w, h, &c, off);
             }
-            (SpotKind::Heal, ..) => {}
+            // A clone spot is only stored so far; it is not drawn yet.
+            (SpotKind::Heal | SpotKind::Clone, ..) => {}
             (SpotKind::RedEye, ..) => red_eye(px, w, h, &c),
         }
     }

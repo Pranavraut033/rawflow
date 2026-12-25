@@ -1,0 +1,16 @@
+{"v":2,"preset":"golden-hour@1.0.0","strength":0.8,
+"normalize":{"auto_wb":"assist","exposure_target_ev":0.3,"subject_lift":0.2},
+"ops":[
+{"basic":{"exposure_ev":0.5,"contrast":10,"highlights":-20,"shadows":15,"whites":5,"blacks":-5,"skew":3,
+"temp":12,"tint":-4,"vibrance":8,"saturation":-6,"wb_preset":"cloudy","wb_pick":[0.4,0.6],"monochrome":true,
+"hsl":{"red":{"h":5,"s":-10,"l":2},"orange":{"h":-3,"s":4,"l":1},"yellow":{"h":1,"s":2,"l":3},
+"green":{"h":-8,"s":-20,"l":0},"aqua":{"h":2,"s":0,"l":-4},"blue":{"h":-5,"s":12,"l":-6},
+"purple":{"h":0,"s":3,"l":5},"magenta":{"h":4,"s":-2,"l":1}},
+"split_tone":{"balance":10,"highlight_hue":40,"highlight_sat":20,"shadow_hue":220,"shadow_sat":15}}},
+{"curve":{"luma":[[0,0],[0.5,0.55],[1,1]],"r":[[0,0],[1,0.95]],"g":[[0,0.02],[1,1]],"b":[[0,0],[1,1]]}},
+{"detail":{"clarity":12,"nr":{"luma":20,"color":25},"sharpen":{"amount":40,"radius":1.2,"masking":30}}},
+{"effects":{"fade":10,"vignette":-20,"grain":{"amount":15,"size":1.5}}},
+{"optics":{"distortion":false}},
+{"geometry":{"crop":[0.1,0.1,0.8,0.8],"flip_h":true,"flip_v":false,"rotate":90,"straighten":2.5}},
+{"retouch":{"spots":[{"kind":"heal","x":0.5,"y":0.4,"r":0.01,"feather":0.5,"sx":0.6,"sy":0.4}]}}
+]}

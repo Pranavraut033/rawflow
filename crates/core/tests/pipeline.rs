@@ -225,6 +225,7 @@ fn s01_a12_strength_per_field() {
             }),
             Op::Optics(Optics {
                 distortion: Some(false),
+                ..Default::default()
             }),
             Op::Geometry(Geometry {
                 flip_h: Some(true),

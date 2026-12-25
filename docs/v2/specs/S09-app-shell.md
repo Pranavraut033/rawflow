@@ -266,7 +266,7 @@ K2 (`docs/spikes.md`, 1600×1067 RGBA8 buffer, 6.8 MB, 100 frames): raw IPC resp
 
 | Store | Key (owner) | JSON type and limits | Default |
 |---|---|---|---|
-| synced | `paste_groups` (S05) | array of `Group` id strings, ≤ 9 | the six "yes" groups |
+| synced | `paste_groups` (S05) | array of `Group` id strings, ≤ 11 | the six "yes" groups |
 | synced | `show_paired_jpegs` (S04) | boolean | false |
 | synced | `favourite_presets`, `hidden_presets` (S06) | array of preset id strings, ≤ 300 each | `[]` |
 | synced | `author_name` (S06) | string, 1–80 characters, no control or bidirectional characters (S06 rules) | "Me" |
@@ -347,7 +347,7 @@ variant per §3.7 key with its typed value), `ErrorCode` (a string-literal union
 | S09-A20 | Another process holding the library lock gives the start screen with S01's `E_LIBRARY_BUSY` text, Retry and Quit; Retry after the lock is released opens the workspace. A `library.db` of random bytes gives S01's `E_LIBRARY_IO` text; nothing written in either case. |
 | S09-A21 | With one v1 index present, start runs `library_migrate_v1` as a job, shows the progress screen, then "Imported edits from N shoots (M photos). K skipped — show details." With a failpoint making `migrate_v1` fail with `E_LIBRARY_IO`, the start screen shows that text with Retry and Quit and no workspace opens. |
 | S09-A22 | With `last_folder` set to an added folder, start shows that folder; with it unset, the Library workspace's empty state; with its path unplugged, "All folders" with that folder shown offline; with it naming a removed folder, "All folders". |
-| S09-A23 | `settings_set` of an unknown key, `show_paired_jpegs` = `"yes"`, 301 `favourite_presets`, a value that would make `ui_settings.value` exceed 64 KiB, 10 `paste_groups`, `author_name` "" or 81 characters or holding U+202E, and `local_set("window", 5)` each return `E_ARG`; `export_settings` with `quality` 0 returns `E_EXPORT_SETTING`; none writes. `settings_set` of `author_name` "Ana" raises `rev` by 1, sets `device` to this device and sends `settings_changed { keys: ["author_name"] }`. |
+| S09-A23 | `settings_set` of an unknown key, `show_paired_jpegs` = `"yes"`, 301 `favourite_presets`, a value that would make `ui_settings.value` exceed 64 KiB, 12 `paste_groups`, `author_name` "" or 81 characters or holding U+202E, and `local_set("window", 5)` each return `E_ARG`; `export_settings` with `quality` 0 returns `E_EXPORT_SETTING`; none writes. `settings_set` of `author_name` "Ana" raises `rev` by 1, sets `device` to this device and sends `settings_changed { keys: ["author_name"] }`. |
 | S09-A24 | After `local_set` of `control_usage` and `window`, neither appears in `settings_get()` nor in the uploaded `settings/ui.json`. |
 | S09-A25 | A second launch focuses the first window; one process and one window remain; the window cannot be resized below 1100 × 700 logical pixels. |
 | S09-A26 | While the CLI holds the library lock, `library_commit` returns `E_LIBRARY_BUSY` and the UI shows S01's text; when the next command succeeds, the open view is read again. Focusing the window reads the open view again. |

@@ -5,7 +5,8 @@ import type { Curve } from "./Curve";
 import type { Detail } from "./Detail";
 import type { Effects } from "./Effects";
 import type { Geometry } from "./Geometry";
+import type { Local } from "./Local";
 import type { Optics } from "./Optics";
 import type { Retouch } from "./Retouch";
 
-export type Op = { "basic": Basic } | { "curve": Curve } | { "detail": Detail } | { "effects": Effects } | { "optics": Optics } | { "geometry": Geometry } | { "retouch": Retouch };
+export type Op = { "basic": Basic } | { "curve": Curve } | { "detail": Detail } | { "effects": Effects } | { "optics": Optics } | { "geometry": Geometry } | { "retouch": Retouch } | { "local": Local };

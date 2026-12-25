@@ -111,14 +111,14 @@ private let checks: [String: @Sendable (Data, String) throws -> Void] = [
         let doc = try roundTrip(EditDoc.self, data, name)
         let held = try #require(StateDoc.current(doc).doc)
         #expect(canonical(held) == canonical(try JSONDecoder().decode(JSON.self, from: data)))
-        #expect(doc.ops?.count == 7)
+        #expect(doc.ops?.count == 8)
     },
     "history.json": { data, name in
         let entries = try roundTrip([HistoryEntry].self, data, name)
         let cases = entries.map { e -> String in
             switch e.document {
             case .current: "current"
-            case .newer(let raw, let v): v == 3 && raw == #"{"v":3}"# ? "newer" : "newer?"
+            case .newer(let raw, let v): v == 4 && raw == #"{"v":4}"# ? "newer" : "newer?"
             case .unreadable(let text): text == "{" ? "unreadable" : "unreadable?"
             }
         }

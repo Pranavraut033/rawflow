@@ -31,7 +31,12 @@ S06 (presets) in `docs/v2/specs/`. Preset schema 2 is defined in `docs/v2/specs/
 - `Op::Retouch` is a list of spots in fractions of the **decoded** frame (sensor orientation, before lens and geometry), so
   crop and rotate never move them. Photo-only: presets refuse it, strength skips it, `to_v1` and `before_doc` drop it, paste
   leaves it out unless picked. Write with `EditDoc::add_spot` and `remove_spot`; map clicks with `Engine::retouch_point`.
-- Edit documents are capped at `edit::MAX_BYTES` (64 KiB).
+- `Op::Local` (`edit/local.rs`, S01 §3.2.1) is up to 8 masks, each a stack of shapes with its own sliders, photo-only like
+  `retouch`. No stage draws it yet, nor `split_tone.midtone_*`, `optics.distortion_amount` or `SpotKind::Clone`. Whoever draws
+  one must raise `PIPELINE_VERSION`, or exports made before count as current.
+- **Version:** `EditDoc::min_version` picks `v`: 3 only while something that came with version 3 is away from its default, else
+  2, with the bytes and hash v2 always gave. Add every new field, op or enum value there; `preset::schema_of` does the same for presets.
+- Edit documents are capped at `edit::MAX_BYTES` (64 KiB), or `MAX_BYTES_V3` (160 KiB) when the content needs `v` 3.
 - Paste and reset move whole `edit::Group`s; every field is in exactly one group (S05 §3.2).
 - `edit::curve_edit(doc, channel, op)` (`edit/curve.rs`) is every tone-curve point rule (move, insert, add, remove,
   reset) for one channel; its reply carries the doc, points, drawn `samples` (the renderer's own table) and `can_add`.
@@ -58,7 +63,7 @@ S06 (presets) in `docs/v2/specs/`. Preset schema 2 is defined in `docs/v2/specs/
   `resolve` uses), `unset`, `offset`, `live` and `seed`, plus the blended preset curve, LUT strength, `target_ev` and
   `auto_wb`. It reads everything from `resolve_ops` (never restate S01 §3.3 there) and never fails on a missing preset
   (`preset_missing`). `explain_plan` labels single `add` and `replace` controls with its `shown`.
-- A photo's own value of the eight 0..100 add-fields (`ADD_0_100` in `edit.rs`: split sats, sharpen amount, nr luma and
+- A photo's own value of the nine 0..100 add-fields (`ADD_0_100` in `edit.rs`: split sats, sharpen amount, nr luma and
   colour, dehaze, fade, grain amount) is −100..100 (`own_range`, used by `EditDoc::validate`); presets
   (`validate_preset_ops`) and the panel track keep `range` (0..100); `resolve_ops` floors those totals at 0 (the top is not clamped, as in v1, so no look changes).
 - `PanelControl.fields` lists the S01 paths a control owns: Reset clears each, and a use of any counts for the control
@@ -74,6 +79,7 @@ S06 (presets) in `docs/v2/specs/`. Preset schema 2 is defined in `docs/v2/specs/
 |---|---|
 | `crates/core/src/edit.rs` | v2 `EditDoc`, `Op`, `Group`, validation, canonical JSON, `resolve`, `to_v1`, `EditError` |
 | `crates/core/src/edit/curve.rs` | `curve_edit`: every tone-curve point rule |
+| `crates/core/src/edit/local.rs` | The `local` op: mask types, limits, `rounded`, `check` |
 | `crates/core/src/edit/fine.rs` | `fine_tune`, `fine_tune_ops`, `FineTune`, `FineField`, `Blend`, `blend_of`, `PHOTO_ONLY` |
 | `crates/core/src/retouch.rs` | Retouch pixels: heal, red-eye, `suggest_source` |
 | `crates/core/src/text.rs` | Guidance text read from `app/src/text/en.json` |

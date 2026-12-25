@@ -7,9 +7,15 @@ import enum RawflowProtocol.SpotKind
 import SwiftUI
 
 extension SpotKind {
-    fileprivate var symbol: String { self == .heal ? "bandage" : "eye" }
-    /// The ring's colour; the kinds differ in shape too, as only a heal spot has a second ring.
-    fileprivate var token: Token { self == .heal ? .accent : .info }
+    fileprivate var symbol: String {
+        switch self {
+        case .heal: "bandage"
+        case .redEye: "eye"
+        case .clone: "plus.square.on.square"
+        }
+    }
+    /// The ring's colour; the kinds differ in shape too, as a red-eye spot has no second ring.
+    fileprivate var token: Token { self == .redEye ? .info : .accent }
 }
 
 /// Over the whole canvas while the tool is on. A click on empty photo adds a spot and a click on a ring selects it; a drag
