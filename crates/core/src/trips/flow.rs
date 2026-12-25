@@ -110,7 +110,7 @@ pub struct TripStatus {
     pub folder: Option<FolderId>,
     pub photos: u64,
     pub rejects: u64,
-    /// A photo has a flag, or cull suggestions were made.
+    /// A photo has a flag, or cull suggestions were made, or the trip has no RAW for the cull to measure.
     pub culled: bool,
     pub edited: u64,
     pub exported: u64,
@@ -323,7 +323,8 @@ impl Facts {
         s.folder = super::folder_exactly(lib, &dir_of(name))?;
         s.culled |= photos
             .iter()
-            .any(|p| p.suggestion.is_some() || !p.cull.is_empty());
+            .any(|p| p.suggestion.is_some() || !p.cull.is_empty())
+            || !photos.iter().any(crate::cull::measurable);
         let files = backup::card_files_by(&ix, |h, cull| {
             Ok(self
                 .photos

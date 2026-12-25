@@ -307,6 +307,8 @@ final class CardModel {
 
     var src: String?
     var importPlan = CardPlan<Int>.none  // ready: files already imported
+    /// Files on the card the import cannot take, by extension.
+    var leftOut: [String: Int] = [:]
     var rows: [EditableTrip] = []
     /// From the core, one per row, for the rows as they were last sent (`refreshRows`).
     var tags: [RowTag] = []
@@ -351,6 +353,7 @@ final class CardModel {
             guard at == reads else { return }  // a later read (two folders chosen in a row) wins
             show(checked)
             root = p.defaultRoot
+            leftOut = p.leftOut
             importPlan = .ready(p.already)
         } catch {
             if at == reads { importPlan = .failed(Self.message(error)) }
@@ -652,6 +655,15 @@ final class CardModel {
         if n >= 1_000_000_000 { return String(format: "%.1f GB", Double(n) / 1e9) }
         if n >= 1_000_000 { return String(format: "%.1f MB", Double(n) / 1e6) }
         return "\(max(1, Int((Double(n) / 1e3).rounded()))) KB"
+    }
+
+    /// "3 files rawflow cannot import stay on the card: 2 HIF, 1 MXF."; nil when nothing was left out.
+    nonisolated static func leftOutText(_ files: [String: Int]) -> String? {
+        let n = files.values.reduce(0, +)
+        guard n > 0 else { return nil }
+        let kinds = files.sorted { ($1.value, $0.key) < ($0.value, $1.key) }
+            .map { "\($0.value) \($0.key == "no extension" ? "without an extension" : $0.key.uppercased())" }
+        return "\(plural(n, "file")) rawflow cannot import \(n == 1 ? "stays" : "stay") on the card: \(kinds.joined(separator: ", "))."
     }
 
     nonisolated static func plural(_ n: Int, _ one: String, _ many: String? = nil) -> String {

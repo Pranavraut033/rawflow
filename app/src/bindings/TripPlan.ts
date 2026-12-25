@@ -11,4 +11,8 @@ default_root: string, trips: Array<PlannedTrip>,
  * Files already imported (same estimate as `PlannedTrip::already`) whose day falls in no
  * trip above: they make no trip of their own.
  */
-already: number, };
+already: number, 
+/**
+ * Files on the card rawflow cannot import, by lower-case extension; they are never offered for deletion.
+ */
+left_out: Record<string, number>, };

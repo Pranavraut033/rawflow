@@ -683,6 +683,39 @@ fn s13_a5_merge_plan_refuses_shared_names_and_apply_moves_everything() {
         .is_none());
 }
 
+/// Videos have no id, so two clips from cards mounted at one path show only by their card path.
+#[test]
+fn s13_a5_merge_refuses_two_clips_with_one_card_path() {
+    let e = env("a5-clips");
+    let (c, root) = (e.root.join("card"), e.root.join("photos"));
+    for (trip, photo, clip, day) in [
+        ("X", "DSC1.ARW", "clip of x", "2026-09-01"),
+        ("Y", "DSC2.ARW", "the clip of y", "2026-10-01"),
+    ] {
+        put(&c.join("DCIM").join(photo), photo.as_bytes(), day);
+        put(&c.join("CLIP/C0001.MP4"), clip.as_bytes(), day);
+        import(&c, &root, &[sel(trip, day, day)]);
+        assert_eq!(ix(trip).videos().unwrap().len(), 1);
+    }
+    match trips::merge_plan("Y", "X") {
+        Err(TripError::Collision { names }) => assert_eq!(names, ["C0001.MP4"]),
+        other => panic!("expected a collision, got {other:?}"),
+    }
+}
+
+/// The cull measures RAWs only, so a trip without one is not held at that step.
+#[test]
+fn s13_a8_a_trip_without_raws_goes_on_to_edit() {
+    let e = env("a8-jpeg");
+    let (c, root) = (e.root.join("card"), e.root.join("photos"));
+    put(&c.join("DCIM/IMG_1.JPG"), b"lone", "2026-09-01");
+    import(&c, &root, &[sel("Phone", "2026-09-01", "2026-09-01")]);
+    let lib = Library::open_default().unwrap();
+    let s = trips::status(&lib, Some("Phone"), None).unwrap();
+    assert_eq!((s.photos, s.culled), (1, true));
+    assert_eq!(s.next, trips::TripStep::Edit);
+}
+
 #[cfg(feature = "failpoints")]
 #[test]
 fn s13_a5_merge_stopped_part_way_then_rerun_finishes_with_no_file_lost() {

@@ -14,7 +14,7 @@ export type TripStatus = { name: string,
  */
 trip: string | null, folder: number | null, photos: number, rejects: number, 
 /**
- * A photo has a flag, or cull suggestions were made.
+ * A photo has a flag, or cull suggestions were made, or the trip has no RAW for the cull to measure.
  */
 culled: boolean, edited: number, exported: number, 
 /**

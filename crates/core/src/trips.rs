@@ -13,7 +13,7 @@ use crate::failpoint;
 use crate::freecard::{self, Outcome, Plan, Skip};
 use crate::index::{self, Index};
 use crate::library::{FolderId, Library, Progress};
-use crate::shoot::{self, ImportReport};
+use crate::shoot::{self, CardItem, ImportReport};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -463,6 +463,9 @@ pub struct TripPlan {
     /// Files already imported (same estimate as `PlannedTrip::already`) whose day falls in no
     /// trip above: they make no trip of their own.
     pub already: u64,
+    /// Files on the card rawflow cannot import, by lower-case extension; they are never offered for deletion.
+    #[cfg_attr(feature = "ts", ts(type = "Record<string, number>"))]
+    pub left_out: BTreeMap<String, u64>,
 }
 
 /// One trip to import: the files whose capture day is in `start..=end` go to `name`.
@@ -589,6 +592,7 @@ struct Media {
     /// The file and its camera JPG.
     bytes: u64,
     size: u64,
+    jpg: Option<PathBuf>,
 }
 
 fn mtime_day(p: &Path) -> Option<i64> {
@@ -615,46 +619,31 @@ fn capture_day(p: &Path, video: bool) -> Option<i64> {
     exif.or_else(|| mtime_day(p))
 }
 
-/// The photos (ARW) and videos under `src` with their days. Read-only.
-fn media(src: &Path) -> Result<Vec<Media>, TripError> {
+/// The photos and videos under `src` with their days, and the files left out by extension. Read-only.
+fn media(src: &Path) -> Result<(Vec<Media>, BTreeMap<String, u64>), TripError> {
     if !src.is_dir() {
         return Err(TripError::Arg {
             why: format!("{} is not a folder (is the card mounted?)", src.display()),
         });
     }
-    let mut files = Vec::new();
-    shoot::walk(src, &mut files)?;
-    files.sort();
+    let (items, other) = shoot::list_card(src)?;
     let mut out = Vec::new();
-    for f in files {
-        let e = shoot::ext(&f);
-        let video = shoot::VIDEO_EXT.contains(&e.as_str());
-        if !video && e != "arw" {
-            continue;
-        }
-        let size = f.metadata()?.len();
-        let jpg = if video {
-            0
-        } else {
-            ["JPG", "jpg"]
-                .iter()
-                .map(|x| f.with_extension(x))
-                .find(|p| p.exists())
-                .and_then(|p| p.metadata().ok())
-                .map_or(0, |m| m.len())
-        };
-        let Some(day) = capture_day(&f, video) else {
+    for CardItem { path, video, jpg } in items {
+        let size = path.metadata()?.len();
+        let jpg_size = jpg.as_ref().and_then(|j| j.metadata().ok());
+        let Some(day) = capture_day(&path, video) else {
             continue; // no EXIF and no mtime: not a file we can place
         };
         out.push(Media {
-            path: f,
+            path,
             day,
             video,
-            bytes: size + jpg,
+            bytes: size + jpg_size.map_or(0, |m| m.len()),
             size,
+            jpg,
         });
     }
-    Ok(out)
+    Ok((out, shoot::by_extension(other.iter())))
 }
 
 /// Existing trips with a known last day.
@@ -676,7 +665,7 @@ fn existing_trips() -> Result<Vec<(String, i64)>, TripError> {
 /// whose days hold them (in `photos`/`videos`/`bytes` and `already`), else in the top-level
 /// `already`.
 pub fn plan(src: &Path) -> Result<TripPlan, TripError> {
-    let files = media(src)?;
+    let (files, left_out) = media(src)?;
     let seen = imported_except(None)?;
     let is_seen =
         |m: &Media| seen.contains_key(&(file_name(&m.path.display().to_string()), m.size));
@@ -725,6 +714,7 @@ pub fn plan(src: &Path) -> Result<TripPlan, TripError> {
         default_root: default_root(),
         trips,
         already,
+        left_out,
     })
 }
 
@@ -743,6 +733,8 @@ pub struct TripImport {
 pub struct TripsReport {
     pub trips: Vec<TripImport>,
     pub cancelled: bool,
+    /// Files on the whole card rawflow cannot import, by lower-case extension (each trip's own report has none).
+    pub left_out: BTreeMap<String, u64>,
 }
 
 /// `root` is absolute and is neither `src` nor inside it (trips are never written onto the card).
@@ -792,6 +784,7 @@ fn check_root(src: &Path, root: &Path) -> Result<(), TripError> {
 /// names' days both hold goes to the first. A file another shoot already holds is skipped: one
 /// with the same name and size is hashed and skipped only when its BLAKE3 matches (§3.1 item 5).
 /// Progress runs once over the files actually copied (or found in place), from 0 to the total.
+/// Fails before anything is written when a volume lacks the space for all of it.
 pub fn import(
     src: &Path,
     root: &Path,
@@ -837,7 +830,7 @@ pub fn import(
         };
         dirs.push(dir);
     }
-    let files = media(src)?;
+    let (files, left_out) = media(src)?;
     let in_trip = |name: &str, m: &Media| {
         ranges
             .get(name)
@@ -864,6 +857,15 @@ pub fn import(
         claimed.extend(mine.iter().map(|m| m.path.as_path()));
         work.push((mine, take));
     }
+    let mut needs = Vec::new();
+    for (dir, (mine, take)) in dirs.iter().zip(&work) {
+        let photos = mine
+            .iter()
+            .filter(|m| !m.video && take.contains(m.path.as_path()))
+            .map(|m| (m.path.as_path(), m.jpg.as_deref()));
+        needs.push((dir.clone(), shoot::bytes_to_copy(dir, photos)?));
+    }
+    shoot::check_space(&needs)?;
     let grand: u64 = work
         .iter()
         .map(|(mine, take)| {
@@ -876,6 +878,7 @@ pub fn import(
     let mut rep = TripsReport {
         trips: Vec::new(),
         cancelled: false,
+        left_out,
     };
     for ((name, dir), (mine, take)) in order.iter().zip(dirs).zip(work) {
         if rep.cancelled || cancel.load(Ordering::Relaxed) {
@@ -1316,6 +1319,22 @@ pub fn merge_plan(from: &str, into: &str) -> Result<MergePlan, TripError> {
             }
         }
     }
+    // Two cards mounted at the same path: videos and backups are kept by card path, so one file's would count for the
+    // other. On a resume `into` holds copies of `from`'s rows, where a backup since may have added a video's hash.
+    let into_files: HashMap<&String, (u64, &Option<String>)> = pi
+        .files
+        .iter()
+        .zip(&pi.hashes)
+        .map(|((src, size), h)| (src, (*size, h)))
+        .collect();
+    for ((src, size), h) in pf.files.iter().zip(&pf.hashes) {
+        let same = |(s, theirs): &(u64, &Option<String>)| {
+            s == size && (*theirs == h || (resume && h.is_none()))
+        };
+        if into_files.get(src).is_some_and(|t| !same(t)) {
+            names.insert(file_name(src));
+        }
+    }
     let there: HashMap<String, String> = rel_files(&into_dir)?
         .into_iter()
         .map(|r| (r.to_lowercase(), r))
@@ -1419,16 +1438,8 @@ pub fn merge_apply(lib: &Library, from: &str, into: &str) -> Result<MergeReport,
     let mut want: HashMap<String, String> = HashMap::new();
     for p in Index::open(&shoot::index_path(from))?.all()? {
         want.insert(file_name(&p.cache_path), p.blake3.clone());
-        if let Some(j) = p.jpg_blake3 {
-            want.insert(
-                file_name(
-                    &Path::new(&p.cache_path)
-                        .with_extension("JPG")
-                        .display()
-                        .to_string(),
-                ),
-                j,
-            );
+        if let Some(j) = &p.jpg_blake3 {
+            want.insert(file_name(&p.jpg_path().display().to_string()), j.clone());
         }
     }
     let mut moved = 0;
@@ -1562,7 +1573,12 @@ pub fn cull_all(
         .collect::<Result<_, _>>()?;
     let mut sizes = Vec::new();
     for ix in &ixs {
-        sizes.push(ix.all()?.len() as u64);
+        let n = ix
+            .all()?
+            .iter()
+            .filter(|p| crate::cull::measurable(p))
+            .count();
+        sizes.push(n as u64);
     }
     let grand: u64 = sizes.iter().sum();
     let mut out: Option<SuggestReport> = None;
@@ -1597,6 +1613,7 @@ fn sum_cull(acc: Option<SuggestReport>, r: SuggestReport) -> SuggestReport {
         None => r,
         Some(mut a) => {
             a.measured += r.measured;
+            a.skipped += r.skipped;
             a.failed.extend(r.failed);
             for (k, v) in r.tags {
                 *a.tags.entry(k).or_default() += v;
@@ -2008,6 +2025,7 @@ mod tests {
                 suggestion: Default::default(),
             }],
             cancelled,
+            skipped: 1,
         }
     }
 
@@ -2021,7 +2039,7 @@ mod tests {
         let c = sum_cull(Some(b), report("c", true));
         assert!(c.cancelled);
         assert!(c.photos.is_empty() && c.tags.is_empty());
-        assert_eq!((c.bursts, c.measured), (0, 3));
+        assert_eq!((c.bursts, c.measured, c.skipped), (0, 3, 3));
     }
 
     #[test]

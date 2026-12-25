@@ -4,4 +4,8 @@
 /**
  * `shoot::ImportReport`.
  */
-export type ImportReport = { shoot: string, cache_dir: string, photos_found: number, imported: number, already_imported: number, jpeg_pairs: number, videos: number, video_bytes: number, bytes_copied: number, conflicts: Array<string>, cancelled: boolean, };
+export type ImportReport = { shoot: string, cache_dir: string, photos_found: number, imported: number, already_imported: number, jpeg_pairs: number, videos: number, video_bytes: number, bytes_copied: number, conflicts: Array<string>, cancelled: boolean, 
+/**
+ * Files not imported because their format is not supported, by extension.
+ */
+left_out: Record<string, number>, };

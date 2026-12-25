@@ -302,5 +302,63 @@ fn backup_and_free_card_exit_criterion() {
         "kept photo with no backup survives"
     );
 
+    // 10. Other cameras: two photos with one name, a lone JPEG, and a file rawflow does not import.
+    let canon = root.join("canon");
+    let (a, b) = (canon.join("DCIM/100CANON"), canon.join("DCIM/101CANON"));
+    std::fs::create_dir_all(&a).unwrap();
+    std::fs::create_dir_all(&b).unwrap();
+    let (first, second) = (a.join("IMG_0001.CR3"), b.join("IMG_0001.CR3"));
+    let lone = a.join("IMG_0002.JPG");
+    write_rand(&first, 50_000, 71);
+    write_rand(&second, 50_000, 72);
+    write_rand(&lone, 50_000, 73);
+    write_rand(&a.join("IMG_0003.HIF"), 50_000, 74);
+    let rep = shoot::import(&canon, "mix").unwrap();
+    assert_eq!((rep.imported, rep.jpeg_pairs), (3, 0));
+    assert_eq!(rep.left_out, [("hif".to_string(), 1)].into());
+    let (_, ix) = shoot::open_shoot(Some("mix")).unwrap();
+    assert!(freecard::plan(&ix, "mix", false).unwrap().files.is_empty());
+    let r = backup::backup_rclone(&ix, "mix", &local_remote, &o).unwrap();
+    assert_eq!((r.verified, r.failed.len()), (3, 0), "{r:?}");
+    let name = format!("IMG_0001-{}.CR3", &shoot::hash_file(&second).unwrap()[..8]);
+    let (trip_copy, remote_copy) = (
+        root.join("cache/mix").join(&name),
+        root.join("remote-local/mix").join(&name),
+    );
+    assert_eq!(
+        shoot::hash_file(&remote_copy).unwrap(),
+        shoot::hash_file(&second).unwrap(),
+        "both photos are in the backup, each under its own name"
+    );
+    let p = freecard::plan(&ix, "mix", false).unwrap();
+    assert_eq!(p.files.len(), 3);
+    assert!(!p.files.iter().any(|f| f.card_path.ends_with(".HIF")));
+
+    // Each of these changes alone refuses the whole plan: the card's JPEG or CR3, the copy, and the trip's copy
+    // through which a renamed photo is compared.
+    for (changed, card_file, why) in [
+        (&lone, "IMG_0002.JPG", "hash"),
+        (&second, "101CANON/IMG_0001.CR3", "hash"),
+        (&remote_copy, "101CANON/IMG_0001.CR3", "no longer verifies"),
+        (&trip_copy, "101CANON/IMG_0001.CR3", "no unchanged copy"),
+    ] {
+        flip_byte(changed);
+        let refused = freecard::apply(&ix, &p).unwrap().unwrap_err();
+        assert!(
+            refused
+                .iter()
+                .any(|s| s.card_path.ends_with(card_file) && s.why.contains(why)),
+            "{why}: {refused:?}"
+        );
+        assert!([&first, &second, &lone].iter().all(|f| f.exists()));
+        flip_byte(changed);
+    }
+    let out = freecard::apply(&ix, &p).unwrap().unwrap();
+    assert_eq!(out.deleted.len(), 3);
+    assert!(
+        a.join("IMG_0003.HIF").exists(),
+        "never offered, never deleted"
+    );
+
     let _ = std::fs::remove_dir_all(&root); // our own temp dir
 }

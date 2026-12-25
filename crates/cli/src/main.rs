@@ -49,7 +49,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Copy every ARW under a card or folder into the cache and index it (never modifies the source).
+    /// Copy every photo (RAW, JPEG, PNG, TIFF) under a card or folder into the cache and index it (never modifies the source).
     Import { src: PathBuf },
     /// Counts (total / exported / left / changed); per-photo list with --json.
     Status,
@@ -2110,7 +2110,7 @@ fn cull_suggest(cli: &Cli, ids: &[String], jobs: usize) -> Result<(u8, Value), F
     })?;
     let code = if r.failed.is_empty() { 0 } else { 3 };
     let mut v = json!({
-        "shoot": name, "measured": r.measured, "failed": r.failed, "tags": r.tags,
+        "shoot": name, "measured": r.measured, "skipped": r.skipped, "failed": r.failed, "tags": r.tags,
         "bursts": r.bursts,
         "animals_model": r.animals_model, "tuning": r.tuning, "seconds": round2(start.elapsed().as_secs_f64()),
     });

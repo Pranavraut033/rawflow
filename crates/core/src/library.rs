@@ -1933,23 +1933,13 @@ impl Library {
             cancelled: listing.cancelled,
             ..ScanReport::default()
         };
-        // item 19: a JPEG with a same-stem RAW in the same directory is that RAW's camera JPEG
-        let mut raws: HashMap<(PathBuf, String), Vec<&Path>> = HashMap::new();
-        for f in listing
+        let found: Vec<(&Path, FileKind)> = listing
             .found
             .iter()
-            .filter(|f| f.kind == FileKind::Raw && f.path.exists())
-        {
-            raws.entry(stem_key(&f.path)).or_default().push(&f.path);
-        }
-        let mut pairs: HashMap<&Path, &Path> = HashMap::new();
-        for f in listing.found.iter().filter(|f| f.kind == FileKind::Jpeg) {
-            if let Some(list) = raws.get(&stem_key(&f.path)) {
-                if let Some(raw) = list.iter().min_by_key(|p| (raw_rank(p), **p)) {
-                    pairs.insert(&f.path, raw);
-                }
-            }
-        }
+            .filter(|f| f.kind != FileKind::Raw || f.path.exists())
+            .map(|f| (f.path.as_path(), f.kind))
+            .collect();
+        let pairs = camera_jpegs(&found);
         // ponytail: one commit per row with failpoints on (S11 scan.after_row), else batches of 500 (S04 item 13b).
         let batch = if cfg!(feature = "failpoints") { 1 } else { 500 };
         let total = listing.found.len() as u64;
@@ -3543,6 +3533,26 @@ fn stem_key(p: &Path) -> (PathBuf, String) {
             .map(|s| s.to_string_lossy().to_lowercase())
             .unwrap_or_default(),
     )
+}
+
+/// Item 19: a JPEG with a same-stem RAW in the same directory is that RAW's camera JPEG (JPEG → RAW). `scan` and the
+/// card import (`shoot::list_card`) share this rule.
+pub(crate) fn camera_jpegs<'a>(files: &[(&'a Path, FileKind)]) -> HashMap<&'a Path, &'a Path> {
+    let mut raws: HashMap<(PathBuf, String), Vec<&'a Path>> = HashMap::new();
+    for (p, _) in files.iter().filter(|(_, k)| *k == FileKind::Raw) {
+        raws.entry(stem_key(p)).or_default().push(*p);
+    }
+    files
+        .iter()
+        .filter(|(_, k)| *k == FileKind::Jpeg)
+        .filter_map(|(p, _)| {
+            let raw = raws
+                .get(&stem_key(p))?
+                .iter()
+                .min_by_key(|r| (raw_rank(r), **r))?;
+            Some((*p, *raw))
+        })
+        .collect()
 }
 
 #[cfg(test)]

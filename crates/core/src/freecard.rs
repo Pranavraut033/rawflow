@@ -277,9 +277,14 @@ pub fn precheck(ix: &Index, plan: &Plan) -> Result<Vec<Skip>, Error> {
     }
     // Remote copies, verified again against the card file: group by (remote, folder, card dir).
     type Key = (String, String, PathBuf); // (remote, remote folder, card folder)
+    let trip: BTreeMap<String, PathBuf> = backup::card_files(ix)?
+        .into_iter()
+        .map(|f| (f.card_path, f.local))
+        .collect();
     let mut groups: BTreeMap<Key, Vec<(&PlanFile, String)>> = BTreeMap::new();
-    for f in &plan.files {
-        for c in &f.copies {
+    let stage = backup::Staging::new()?;
+    for (i, f) in plan.files.iter().enumerate() {
+        for (j, c) in f.copies.iter().enumerate() {
             if c.remote.starts_with("local:") {
                 let ok =
                     crate::shoot::hash_file(Path::new(&c.remote_path)).is_ok_and(|h| h == f.blake3);
@@ -295,31 +300,46 @@ pub fn precheck(ix: &Index, plan: &Plan) -> Result<Vec<Skip>, Error> {
                 .remote_path
                 .rsplit_once('/')
                 .unwrap_or((c.remote_path.as_str(), ""));
-            let card_dir = Path::new(&f.card_path)
-                .parent()
-                .unwrap_or(Path::new("/"))
-                .to_path_buf();
-            let card_name = Path::new(&f.card_path)
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            if card_name != name {
-                problems.push(Skip {
-                    card_path: f.card_path.clone(),
-                    why: format!("remote name {name} differs from card name"),
-                });
+            let named = |p: &Path| p.file_name().is_some_and(|n| n.to_string_lossy() == name);
+            let card = Path::new(&f.card_path);
+            // `verify` compares files of one name. A photo imported under another name is compared through the
+            // trip's copy, once that has the hash the card file was just checked against; a video, which has no copy
+            // in the trip, through a link to the card file.
+            if f.kind == Kind::Video && !named(card) {
+                let dir = backup::linked(&stage.0.join(format!("{i}-{j}")), card, name)?;
+                groups
+                    .entry((c.remote.clone(), folder.to_string(), dir))
+                    .or_default()
+                    .push((f, name.to_string()));
                 continue;
             }
+            let same = if named(card) {
+                Some(card)
+            } else {
+                trip.get(&f.card_path)
+                    .map(PathBuf::as_path)
+                    .filter(|p| named(p) && crate::shoot::hash_file(p).is_ok_and(|h| h == f.blake3))
+            };
+            let Some(same) = same else {
+                problems.push(Skip {
+                    card_path: f.card_path.clone(),
+                    why: format!(
+                        "remote name {name} differs from card name, and the trip has no unchanged copy to compare it with"
+                    ),
+                });
+                continue;
+            };
+            let dir = same.parent().unwrap_or(Path::new("/")).to_path_buf();
             groups
-                .entry((c.remote.clone(), folder.to_string(), card_dir))
+                .entry((c.remote.clone(), folder.to_string(), dir))
                 .or_default()
-                .push((f, card_name));
+                .push((f, name.to_string()));
         }
     }
-    for ((remote, folder, card_dir), fs) in groups {
+    for ((remote, folder, dir), fs) in groups {
         let names: Vec<String> = fs.iter().map(|(_, n)| n.clone()).collect();
         let ok: BTreeSet<String> = match backup::pick_method(&remote)
-            .and_then(|m| backup::verify(&card_dir, &folder, &names, m))
+            .and_then(|m| backup::verify(&dir, &folder, &names, m))
         {
             Ok(v) => v.into_iter().collect(),
             Err(e) => {

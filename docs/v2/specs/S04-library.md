@@ -93,8 +93,9 @@ Pixel maths is S02; edit storage is S01; sync is S07; grid layout and keys are S
 20. `show_paired_jpegs` is a UI setting (key `show_paired_jpegs` in the settings object S07 syncs). `scan` takes it only to
     decide whether paired JPEGs get `pending_files` rows; `query` hides a JPEG that has a `pairs` row unless
     `Query.show_paired_jpegs` is true, so the setting acts at once. Turning it on makes the app run a scan. An unpaired JPEG
-    is always an ordinary photo. (`S04-A20`, `S04-A50`) The v1 card workflow (import, backup, free-card) keeps its own JPEG
-    handling in the v1 index, unchanged.
+    is always an ordinary photo. (`S04-A20`, `S04-A50`) The card import pairs by the rule of item 19 too
+    (`library::camera_jpegs`), but keeps one JPEG per RAW in the v1 index, for backup and free-card; any other JPEG is a
+    photo of its own there (S13 §3.2 item 4).
 
 **Ratings, flags, sort, filter**
 21. Rating and flag are set only through S01 `Library::set_rating` and `set_flag`. Colour labels are tier N, not specified.

@@ -13,7 +13,7 @@ use crate::edit::EditError;
 use crate::index::Index;
 use crate::library::{Flag, Library, Progress};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -48,7 +48,9 @@ fn find_rclone(path: Option<std::ffi::OsString>, fallbacks: &[&str]) -> Option<S
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
+    /// The photo's own file, whatever its format. Stored as `arw` in saved plans: never rename it.
     Arw,
+    /// A RAW's camera JPEG.
     Jpg,
     Video,
 }
@@ -57,7 +59,8 @@ pub enum Kind {
 #[derive(Debug, Clone, Serialize)]
 pub struct CardFile {
     pub card_path: String,
-    /// File name on the card and on the remote.
+    /// File name in a backup: the card's, or the trip's when the photo got another one because its name was taken.
+    /// A video whose name is taken in the backup is stored there as `hashed_name`; its row says where.
     pub name: String,
     /// Copy that gets uploaded: the cache copy for photos, the card file itself for videos.
     pub local: PathBuf,
@@ -110,14 +113,17 @@ pub(crate) fn card_files_by(
     let mut out = Vec::new();
     for p in ix.all()? {
         let reject = reject(&p.blake3, &p.cull)?;
-        let name = |s: &str| {
-            Path::new(s)
+        let name = |src: &str, local: &Path| {
+            let card = Path::new(src);
+            let same = card.file_stem() == local.file_stem();
+            let named = if same { card } else { local };
+            named
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default()
         };
         out.push(CardFile {
-            name: name(&p.src_path),
+            name: name(&p.src_path, Path::new(&p.cache_path)),
             card_path: p.src_path.clone(),
             local: PathBuf::from(&p.cache_path),
             size: p.size,
@@ -128,9 +134,9 @@ pub(crate) fn card_files_by(
         });
         if let (Some(src), Some(size)) = (&p.jpg_src, p.jpg_size) {
             out.push(CardFile {
-                name: name(src),
+                name: name(src, &p.jpg_path()),
                 card_path: src.clone(),
-                local: Path::new(&p.cache_path).with_extension("JPG"),
+                local: p.jpg_path(),
                 size,
                 blake3: p.jpg_blake3.clone(),
                 kind: Kind::Jpg,
@@ -383,6 +389,8 @@ pub(crate) fn is_source(src: &Path, dst: &str) -> bool {
 }
 pub(crate) const IS_SOURCE: &str =
     "this folder holds the original itself, not a copy; choose another folder";
+const TAKEN: &str =
+    "the backup has another file with this name, which was not replaced; choose another folder";
 
 /// Local copy at `dst` exists and hashes to `want`.
 fn local_has(dst: &Path, want: &str) -> bool {
@@ -471,23 +479,95 @@ pub(crate) fn selection<'a>(files: &'a [CardFile], o: &Opts) -> Vec<(&'static st
         .collect()
 }
 
-/// Make sure the copy we upload is the photo we imported (BLAKE3), and hash videos once.
-fn check_local(ix: &Index, f: &CardFile) -> Result<(), String> {
+/// Make sure the copy we upload is the photo we imported (BLAKE3), and note a video's hash once. Returns the hash.
+fn check_local(ix: &Index, f: &CardFile) -> Result<String, String> {
     let h = crate::shoot::hash_file(&f.local).map_err(|e| format!("{}: {e}", f.local.display()))?;
     match &f.blake3 {
-        Some(want) if *want == h => Ok(()),
+        Some(want) if *want == h => Ok(h),
         Some(_) => Err(
             "local copy differs from the import hash; re-import the card to refill the cache"
                 .into(),
         ),
         None if f.kind == Kind::Video => ix
             .set_video_hash(&f.card_path, &h)
+            .map(|()| h)
             .map_err(|e| e.to_string()),
         None => Err("no import hash (re-import the card to record it)".into()),
     }
 }
 
-/// Upload + verify to an rclone remote. Idempotent: re-runs do only what's left.
+/// Where the index says each card file's copy on `remote` is, verified or not. Only a copy that was put there has a
+/// row, so a file at that path with other content is this file's damaged copy and may be replaced.
+fn placed_on(ix: &Index, remote: &str) -> Result<HashMap<String, String>, Error> {
+    let rows = ix.backups()?.into_iter().filter(|b| b.remote == remote);
+    Ok(rows.map(|b| (b.card_path, b.remote_path)).collect())
+}
+
+/// A folder in `stage` with a link to `file` under `name`, as an rclone path that follows links only there: rclone
+/// copies and compares files of one name.
+pub(crate) fn linked(stage: &Path, file: &Path, name: &str) -> Result<PathBuf, Error> {
+    #[cfg(unix)]
+    use std::os::unix::fs::symlink;
+    #[cfg(windows)]
+    use std::os::windows::fs::symlink_file as symlink;
+    std::fs::create_dir_all(stage)?;
+    symlink(std::path::absolute(file)?, stage.join(name))?;
+    Ok(format!(":local,copy_links=true:{}", stage.display()).into())
+}
+
+/// Uploads videos from the card to `dst`, each under its own name or, when other content has that name there, as
+/// `hashed_name`. Nothing there is replaced. Returns each one's path in the backup, `None` when it did not verify.
+fn put_videos<'a>(
+    dst: &str,
+    videos: Vec<(&'a CardFile, String)>,
+    method: Method,
+    cancel: &AtomicBool,
+) -> Result<Vec<(&'a CardFile, Option<String>)>, Error> {
+    let mut out = Vec::new();
+    let mut left = videos;
+    for clash in [false, true] {
+        if left.is_empty() || cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        let stage = Staging::new()?;
+        let mut src = PathBuf::new();
+        let mut later = Vec::new();
+        // lower-case name → (name, hash); the same clip in two folders needs one copy
+        let mut names: BTreeMap<String, (String, String)> = BTreeMap::new();
+        let mut now = Vec::new();
+        for (f, hash) in left {
+            let name = match clash {
+                true => hashed_name(&f.name, &hash),
+                false => f.name.clone(),
+            };
+            match names.get(&name.to_lowercase()) {
+                Some((n, h)) if *h == hash => now.push((f, hash, n.clone())),
+                Some(_) => later.push((f, hash)),
+                None => {
+                    src = linked(&stage.0, &f.local, &name)?;
+                    names.insert(name.to_lowercase(), (name.clone(), hash.clone()));
+                    now.push((f, hash, name));
+                }
+            }
+        }
+        let names: Vec<String> = names.into_values().map(|(n, _)| n).collect();
+        // A failure shows below: only what verifies counts.
+        copy_listed(&src.to_string_lossy(), dst, &names, &["--ignore-existing"])?;
+        let ok: HashSet<String> = verify(&src, dst, &names, method)?.into_iter().collect();
+        for (f, hash, name) in now {
+            match ok.contains(&name) {
+                true => out.push((f, Some(join(dst, &name)))),
+                false => later.push((f, hash)),
+            }
+        }
+        left = later;
+    }
+    out.extend(left.into_iter().map(|(f, _)| (f, None)));
+    Ok(out)
+}
+
+/// Upload + verify to an rclone remote. Idempotent: re-runs do only what's left. A file there with other content is
+/// never replaced, except the damaged copy of the same photo.
 pub fn backup_rclone(ix: &Index, shoot: &str, remote: &str, o: &Opts) -> Result<Report, Error> {
     backup_rclone_with(ix, shoot, remote, o, &|_| {}, &AtomicBool::new(false))
 }
@@ -520,6 +600,7 @@ pub(crate) fn backup_rclone_files(
     let root = join(remote, shoot);
     let method = pick_method(remote)?;
     let done = verified_on(ix, remote)?;
+    let placed = placed_on(ix, remote)?;
     let files = card_files(ix)?;
     let mut rep = Report {
         dest: root.clone(),
@@ -543,24 +624,32 @@ pub(crate) fn backup_rclone_files(
     };
     // (sub, source dir) → names
     let mut groups: BTreeMap<(&str, PathBuf), Vec<&CardFile>> = BTreeMap::new();
+    let mut videos = Vec::new();
     for (sub, f) in sel {
         rep.selected += 1;
         if done.contains(&f.card_path) {
             rep.already_verified += 1;
             continue;
         }
-        if let Err(e) = check_local(ix, f) {
-            rep.failed
-                .push(serde_json::json!({ "file": f.card_path, "error": e }));
-            tick(f);
-            continue;
-        }
+        let hash = match check_local(ix, f) {
+            Ok(h) => h,
+            Err(e) => {
+                rep.failed
+                    .push(serde_json::json!({ "file": f.card_path, "error": e }));
+                tick(f);
+                continue;
+            }
+        };
         let at = join(&join(&root, sub), &f.name);
         if is_source(&f.local, &at) {
             ix.set_backup(&f.card_path, remote, &at, "unverified", None)?;
             rep.failed
                 .push(serde_json::json!({ "file": f.card_path, "error": IS_SOURCE }));
             tick(f);
+            continue;
+        }
+        if f.kind == Kind::Video {
+            videos.push((f, hash));
             continue;
         }
         let dir = f.local.parent().unwrap_or(Path::new("/")).to_path_buf();
@@ -586,20 +675,20 @@ pub(crate) fn backup_rclone_files(
                     .into_owned()
             })
             .collect();
-        let list = tempfile_in_data("copy")?.with_extension("list");
-        std::fs::write(&list, names.join("\n") + "\n")?;
         // Failures here are fine to resume from; verification below decides per file.
-        let copy = Command::new(rclone())
-            .arg("copy")
-            .arg(&dir)
-            .arg(&dst)
-            .args(["--files-from-raw"])
-            .arg(&list)
-            .args(["--no-traverse"])
-            .output()?;
-        let _ = std::fs::remove_file(&list);
-        let ok: std::collections::HashSet<String> =
-            verify(&dir, &dst, &names, method)?.into_iter().collect();
+        let from = dir.to_string_lossy();
+        let mut why = copy_listed(&from, &dst, &names, &["--ignore-existing"])?;
+        let mut ok: HashSet<String> = verify(&dir, &dst, &names, method)?.into_iter().collect();
+        let damaged: Vec<String> = fs
+            .iter()
+            .zip(&names)
+            .filter(|(f, n)| !ok.contains(*n) && placed.get(&f.card_path) == Some(&join(&dst, n)))
+            .map(|(_, n)| n.clone())
+            .collect();
+        if !damaged.is_empty() {
+            why = copy_listed(&from, &dst, &damaged, &[])?.or(why);
+            ok.extend(verify(&dir, &dst, &damaged, method)?);
+        }
         for (f, n) in fs.iter().zip(&names) {
             let remote_path = join(&dst, n);
             if ok.contains(n) {
@@ -614,23 +703,36 @@ pub(crate) fn backup_rclone_files(
                 rep.bytes += f.size;
                 tick(f);
             } else {
-                ix.set_backup(&f.card_path, remote, &remote_path, "unverified", None)?;
-                let why = if copy.status.success() {
-                    "uploaded but not verified by hash".to_string()
-                } else {
-                    format!(
-                        "upload incomplete: {}",
-                        String::from_utf8_lossy(&copy.stderr)
-                            .lines()
-                            .last()
-                            .unwrap_or("rclone failed")
-                    )
+                // no row: the file with this name there may be another one, which a later run must not replace
+                let why = match &why {
+                    Some(e) => format!("upload incomplete: {e}"),
+                    None => "not verified by hash; if the backup has another file with this name, it was not replaced"
+                        .to_string(),
                 };
                 rep.failed
                     .push(serde_json::json!({ "file": f.card_path, "error": why }));
                 tick(f);
             }
         }
+    }
+    for (f, at) in put_videos(&join(&root, "videos"), videos, method, cancel)? {
+        if let Some(at) = at {
+            let by = Some(method_name(method));
+            ix.set_backup(&f.card_path, remote, &at, "verified", by)?;
+            rep.verified += 1;
+            rep.bytes += f.size;
+        } else if cancel.load(Ordering::Relaxed) {
+            rep.cancelled = true;
+            continue;
+        } else {
+            let why = "the upload did not verify by hash";
+            rep.failed
+                .push(serde_json::json!({ "file": f.card_path, "error": why }));
+        }
+        tick(f);
+    }
+    if rep.cancelled {
+        return Ok(rep);
     }
     // The card's layout, so `card restore` can rebuild it (§3c). Needs the card mounted.
     if !layout {
@@ -655,7 +757,8 @@ pub fn backup_local(ix: &Index, shoot: &str, dir: &Path, o: &Opts) -> Result<Rep
     backup_local_with(ix, shoot, dir, o, &|_| {}, &AtomicBool::new(false))
 }
 
-/// `backup_local` with progress per verified file and a cancel flag checked between files.
+/// `backup_local` with progress per verified file and a cancel flag checked between files. As on a remote, a file with
+/// other content is never replaced, except the damaged copy of the same photo; a video goes beside it (`hashed_name`).
 pub fn backup_local_with(
     ix: &Index,
     shoot: &str,
@@ -667,6 +770,7 @@ pub fn backup_local_with(
     let key = format!("local:{}", dir.display());
     let root = dir.join(shoot);
     let files = card_files(ix)?;
+    let (placed, done) = (placed_on(ix, &key)?, verified_on(ix, &key)?);
     let sel = selection(&files, o);
     let total = sel.len() as u64;
     let mut seen = 0u64;
@@ -688,13 +792,27 @@ pub fn backup_local_with(
             break;
         }
         rep.selected += 1;
-        let dst = root.join(sub).join(&f.name);
-        if let Err(e) = check_local(ix, f) {
-            rep.failed
-                .push(serde_json::json!({ "file": f.card_path, "error": e }));
-            tick(f);
-            continue;
+        let mut dst = root.join(sub).join(&f.name);
+        let before = placed.get(&f.card_path).map(PathBuf::from);
+        // a video has no copy in the trip: with its card out, the verified one here is read instead
+        if let (Kind::Video, false, Some(want), Some(p)) =
+            (f.kind, f.local.exists(), &f.blake3, &before)
+        {
+            if done.contains(&f.card_path) && local_has(p, want) {
+                rep.already_verified += 1;
+                tick(f);
+                continue;
+            }
         }
+        let want = match check_local(ix, f) {
+            Ok(h) => h,
+            Err(e) => {
+                rep.failed
+                    .push(serde_json::json!({ "file": f.card_path, "error": e }));
+                tick(f);
+                continue;
+            }
+        };
         let at = dst.display().to_string();
         if is_source(&f.local, &at) {
             ix.set_backup(&f.card_path, &key, &at, "unverified", None)?;
@@ -703,12 +821,21 @@ pub fn backup_local_with(
             tick(f);
             continue;
         }
-        let want = match f.blake3.clone() {
-            Some(h) => h,
-            None => crate::shoot::hash_file(&f.local)?, // video hashed just now
-        };
         let have = |p: &Path| crate::shoot::hash_file(p).ok();
-        if local_has(&dst, &want) {
+        let mut there = local_has(&dst, &want);
+        if !there && dst.exists() {
+            if f.kind == Kind::Video {
+                dst = dst.with_file_name(hashed_name(&f.name, &want));
+                there = local_has(&dst, &want);
+            }
+            if !there && dst.exists() && before.as_ref() != Some(&dst) {
+                rep.failed
+                    .push(serde_json::json!({ "file": f.card_path, "error": TAKEN }));
+                tick(f);
+                continue;
+            }
+        }
+        if there {
             rep.already_verified += 1;
         } else {
             if let Some(parent) = dst.parent() {

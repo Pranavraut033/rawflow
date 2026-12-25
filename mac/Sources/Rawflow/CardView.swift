@@ -198,9 +198,10 @@ private struct ImportPane: View {
                 StateCard(
                     tokens: tokens, icon: already > 0 ? "checkmark.circle" : "photo.on.rectangle",
                     title: already > 0 ? "Nothing new on this card" : "No photos here",
-                    message: already > 0
-                        ? "Everything on it is already imported (\(CardModel.plural(already, "file")))."
-                        : "No photos or videos were found in \(m.src ?? "").",
+                    message: (already > 0
+                        ? "\(m.leftOut.isEmpty ? "Everything on it" : "Every photo and video rawflow can read") is already imported (\(CardModel.plural(already, "file")))."
+                        : "No photos or videos rawflow can read were found in \(m.src ?? "").")
+                        + (CardModel.leftOutText(m.leftOut).map { " \($0)" } ?? ""),
                     action: KitAction("Choose another folder…") { m.chooseCard() })
             } else {
                 trips(already)
@@ -217,6 +218,7 @@ private struct ImportPane: View {
                 Text(verbatim: "\(CardModel.plural(already, "file")) already imported").muted(tokens)
             }
         }
+        if let text = CardModel.leftOutText(m.leftOut) { AlertLine(tokens: tokens, kind: .warning, text: text) }
         VStack(spacing: 0) {
             ForEach(m.rows) { r in
                 VStack(spacing: 0) {
@@ -356,6 +358,7 @@ private struct ImportResult: View {
                 Text(verbatim: "Auto look: \(CardModel.plural(a.decided, "photo"))" + (a.failed > 0 ? ", \(a.failed) failed" : ""))
                     .muted(tokens)
             }
+            if let text = CardModel.leftOutText(rep.leftOut) { AlertLine(tokens: tokens, kind: .warning, text: text) }
             ForEach(rep.trips, id: \.name) { trip($0) }
             if rep.cancelled, let sent = m.sent {
                 Button("Import again") { Task { await m.copy(sent) } }.kitButton(.primary, tokens)
@@ -464,7 +467,11 @@ private struct CullPane: View {
                 Button("Try again") { Task { await m.suggest() } }.kitButton(.secondary, tokens)
             }
         }
-        if m.list.isEmpty && rep.failed.isEmpty {
+        if rep.skipped > 0 {
+            NoticeLine(
+                .info, "\(CardModel.plural(rep.skipped, "photo")) not looked at: only RAW photos can be checked for sharpness.", tokens)
+        }
+        if m.list.isEmpty && rep.failed.isEmpty && rep.measured > 0 {
             SuccessLine(tokens: tokens, text: "No photo looks soft or blurry. Every photo is kept.", draws: ran)
         }
     }

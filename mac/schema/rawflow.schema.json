@@ -3327,6 +3327,12 @@
           },
           "type": "array"
         },
+        "skipped": {
+          "description": "Photos that are not RAW, which the cull does not measure.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
         "suggested": {
           "default": [],
           "items": {
@@ -3351,6 +3357,7 @@
         "failed",
         "measured",
         "photos",
+        "skipped",
         "tags",
         "tuning"
       ],
@@ -5443,6 +5450,15 @@
           "minimum": 0.0,
           "type": "integer"
         },
+        "left_out": {
+          "additionalProperties": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "description": "Files not imported because their format is not supported, by extension.",
+          "type": "object"
+        },
         "photos_found": {
           "format": "uint64",
           "minimum": 0.0,
@@ -5470,6 +5486,7 @@
         "conflicts",
         "imported",
         "jpeg_pairs",
+        "left_out",
         "photos_found",
         "shoot",
         "video_bytes",
@@ -9497,6 +9514,15 @@
           "description": "Where new trips go unless the user picks another root.",
           "type": "string"
         },
+        "left_out": {
+          "additionalProperties": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "description": "Files on the card rawflow cannot import, by lower-case extension; they are never offered for deletion.",
+          "type": "object"
+        },
         "src": {
           "type": "string"
         },
@@ -9510,6 +9536,7 @@
       "required": [
         "already",
         "default_root",
+        "left_out",
         "src",
         "trips"
       ],
@@ -9641,7 +9668,7 @@
           "type": "integer"
         },
         "culled": {
-          "description": "A photo has a flag, or cull suggestions were made.",
+          "description": "A photo has a flag, or cull suggestions were made, or the trip has no RAW for the cull to measure.",
           "type": "boolean"
         },
         "edited": {
@@ -9781,6 +9808,15 @@
         "cancelled": {
           "type": "boolean"
         },
+        "left_out": {
+          "additionalProperties": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "description": "Files on the card not imported because their format is not supported, by extension.",
+          "type": "object"
+        },
         "trips": {
           "items": {
             "$ref": "#/definitions/TripImport"
@@ -9790,6 +9826,7 @@
       },
       "required": [
         "cancelled",
+        "left_out",
         "trips"
       ],
       "type": "object"

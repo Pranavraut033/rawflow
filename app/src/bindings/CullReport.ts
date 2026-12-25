@@ -8,4 +8,8 @@ import type { JsonValue } from "./serde_json/JsonValue";
  * `cull::SuggestReport`; `failed` rows and `tuning` stay JSON. `suggested` is added here: the
  * photos whose tag is not `ok` or `best_of_burst`.
  */
-export type CullReport = { measured: number, failed: Array<JsonValue>, tags: Record<string, number>, bursts: number, animals_model: boolean, tuning: JsonValue, photos: Array<CullPhoto>, cancelled: boolean, suggested: Array<CullSuggested>, };
+export type CullReport = { measured: number, failed: Array<JsonValue>, tags: Record<string, number>, bursts: number, animals_model: boolean, tuning: JsonValue, photos: Array<CullPhoto>, cancelled: boolean, 
+/**
+ * Photos that are not RAW, which the cull does not measure.
+ */
+skipped: number, suggested: Array<CullSuggested>, };

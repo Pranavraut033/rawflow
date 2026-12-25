@@ -9,7 +9,7 @@
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Bump when pipeline output changes, so every photo becomes "changed".
 pub const PIPELINE_VERSION: u32 = 5; // 5: wavelet `nr`; 4: float stage 5 (one resample), table sRGB/sigmoid; 3: lens distortion correction
@@ -41,10 +41,24 @@ pub struct Photo {
     pub jpg_src: Option<String>,
     pub jpg_size: Option<u64>,
     pub jpg_blake3: Option<String>,
+    /// File name of the camera JPG's copy beside `cache_path`; `None` in rows from before other cameras (`<id>.JPG`).
+    #[serde(skip)]
+    pub jpg_name: Option<String>,
     /// `keep`, `reject` or "" (unflagged). Only a human sets it.
     pub cull: String,
     /// `cull suggest` result as JSON (never changes `cull`).
     pub suggestion: Option<String>,
+}
+
+impl Photo {
+    /// The trip's copy of the camera JPG.
+    pub fn jpg_path(&self) -> PathBuf {
+        let raw = Path::new(&self.cache_path);
+        match &self.jpg_name {
+            Some(n) => raw.with_file_name(n),
+            None => raw.with_extension("JPG"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -118,6 +132,10 @@ impl Index {
                  ALTER TABLE photos ADD COLUMN cull TEXT NOT NULL DEFAULT '';
                  ALTER TABLE photos ADD COLUMN suggestion TEXT;",
             )?;
+        }
+        // The camera JPG keeps the extension it has on the card (`.jpg`, `.JPEG`).
+        if !cols.iter().any(|c| c == "jpg_name") {
+            db.execute_batch("ALTER TABLE photos ADD COLUMN jpg_name TEXT;")?;
         }
         db.execute_batch(
             "CREATE TABLE IF NOT EXISTS videos(
@@ -239,13 +257,36 @@ impl Index {
         Ok(())
     }
 
-    /// Record the camera JPG that pairs with a photo.
-    pub fn set_jpg(&self, id: &str, src: &str, size: u64, hash: &str) -> rusqlite::Result<()> {
+    /// Record the camera JPG that pairs with a photo; `name` is its copy's file name in the trip.
+    pub fn set_jpg(
+        &self,
+        id: &str,
+        src: &str,
+        size: u64,
+        hash: &str,
+        name: &str,
+    ) -> rusqlite::Result<()> {
         self.db.execute(
-            "UPDATE photos SET jpg_src=?2, jpg_size=?3, jpg_blake3=?4 WHERE id=?1",
-            params![id, src, size, hash],
+            "UPDATE photos SET jpg_src=?2, jpg_size=?3, jpg_blake3=?4, jpg_name=?5 WHERE id=?1",
+            params![id, src, size, hash, name],
         )?;
         Ok(())
+    }
+
+    /// The card file `from` is known as `to` from now on, with its backup rows and freed note, in one transaction.
+    /// Those are keyed by card path, so a path must never stand for two files.
+    pub(crate) fn move_card_path(&self, from: &str, to: &str) -> rusqlite::Result<()> {
+        let tx = self.db.unchecked_transaction()?;
+        for sql in [
+            "UPDATE photos SET src_path=?2 WHERE src_path=?1",
+            "UPDATE photos SET jpg_src=?2 WHERE jpg_src=?1",
+            "UPDATE OR REPLACE videos SET src_path=?2 WHERE src_path=?1",
+            "UPDATE OR REPLACE backups SET card_path=?2 WHERE card_path=?1",
+            "UPDATE OR REPLACE meta SET key='freed:'||?2 WHERE key='freed:'||?1",
+        ] {
+            tx.execute(sql, params![from, to])?;
+        }
+        tx.commit()
     }
 
     /// Set the human cull flag: `keep`, `reject` or "" (clear). False if no such photo.
@@ -264,12 +305,18 @@ impl Index {
         Ok(())
     }
 
-    /// Note a video seen on the card; keeps an existing hash.
+    /// Note a video seen on the card; keeps an existing hash. A backup hashes the video first, so without a hash a
+    /// verified row is of another file that had this path (indexes from before `move_card_path` covered videos).
     pub fn add_video(&self, src: &str, size: u64) -> rusqlite::Result<()> {
         self.db.execute(
             "INSERT INTO videos(src_path,size) VALUES(?1,?2)
              ON CONFLICT(src_path) DO UPDATE SET blake3=CASE WHEN size=excluded.size THEN blake3 END, size=excluded.size",
             params![src, size],
+        )?;
+        self.db.execute(
+            "UPDATE backups SET state='unverified', method=NULL, verified_at=NULL WHERE card_path=?1
+             AND state='verified' AND (SELECT blake3 FROM videos WHERE src_path=?1) IS NULL",
+            [src],
         )?;
         Ok(())
     }
@@ -461,7 +508,7 @@ impl Index {
 }
 
 /// Every column of `photos`, for copying rows between indexes.
-const PHOTO_COLS: &str = "id, src_path, cache_path, size, blake3, preset, edit_json, edit_hash, exported_hash, exported_at, export_path, reason, look_source, jpg_src, jpg_size, jpg_blake3, cull, suggestion";
+const PHOTO_COLS: &str = "id, src_path, cache_path, size, blake3, preset, edit_json, edit_hash, exported_hash, exported_at, export_path, reason, look_source, jpg_src, jpg_size, jpg_blake3, cull, suggestion, jpg_name";
 
 /// `path` percent-encoded for a `file:` URI (spaces in "Application Support", `?`, `#`, `%`).
 fn uri_path(path: &Path) -> String {
@@ -479,7 +526,7 @@ fn uri_path(path: &Path) -> String {
 /// What `peek` reads from an index without writing anything.
 #[derive(Debug, Default)]
 pub struct Peek {
-    /// `(card path, size)` of every photo and video row: the photos first, in `ids` order.
+    /// `(card path, size)` of every photo, video and camera JPG: the photos first, in `ids` order.
     pub files: Vec<(String, u64)>,
     /// The BLAKE3 of each `files` entry (a video's is `None` until a backup hashed it).
     pub hashes: Vec<Option<String>>,
@@ -532,10 +579,26 @@ pub fn peek(path: &Path) -> rusqlite::Result<Peek> {
             out.hashes.push(hash);
         }
     }
+    let has_jpgs: bool = db.query_row(
+        "SELECT COUNT(*) > 0 FROM pragma_table_info('photos') WHERE name='jpg_src'",
+        [],
+        |r| r.get(0),
+    )?;
+    if has_jpgs {
+        let mut st = db.prepare(
+            "SELECT jpg_src, jpg_size, jpg_blake3 FROM photos
+             WHERE jpg_src IS NOT NULL AND jpg_size IS NOT NULL",
+        )?;
+        for row in st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))? {
+            let (src, size, hash) = row?;
+            out.files.push((src, size));
+            out.hashes.push(hash);
+        }
+    }
     Ok(out)
 }
 
-const SELECT: &str = "SELECT id,src_path,cache_path,size,blake3,preset,edit_json,edit_hash,exported_hash,export_path,reason,look_source,jpg_src,jpg_size,jpg_blake3,cull,suggestion FROM photos";
+const SELECT: &str = "SELECT id,src_path,cache_path,size,blake3,preset,edit_json,edit_hash,exported_hash,export_path,reason,look_source,jpg_src,jpg_size,jpg_blake3,cull,suggestion,jpg_name FROM photos";
 
 fn row_to_photo(r: &rusqlite::Row) -> rusqlite::Result<Photo> {
     Ok(Photo {
@@ -556,6 +619,7 @@ fn row_to_photo(r: &rusqlite::Row) -> rusqlite::Result<Photo> {
         jpg_blake3: r.get(14)?,
         cull: r.get(15)?,
         suggestion: r.get(16)?,
+        jpg_name: r.get(17)?,
     })
 }
 

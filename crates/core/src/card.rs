@@ -7,7 +7,8 @@
 //! `PRIVATE/M4ROOT/*.XML`, `PRIVATE/AVCHD/BDMV/*`). So every backup also writes, under
 //! `<dest>/<shoot>/layout/` (a remote or a folder):
 //! - `manifest.tsv`: `size<TAB>path` for every file on the card, path relative to the card root;
-//! - `files/<path>`: every card file rawflow does not back up as a photo or video.
+//! - `files/<path>`: every card file rawflow does not back up as a photo or video, and every photo or video that is
+//!   in the backup under another name (its name was taken).
 //!
 //! `restore` puts each manifest entry back at its path, taking it from `layout/files/`, the
 //! flat folder, `rejects/` or `videos/`. It only adds: an existing file is never overwritten
@@ -15,10 +16,10 @@
 //! against the manifest. Ported from the prototype `scripts/restore-card.sh`.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use crate::backup::{self, join, rclone, Dest, Method};
+use crate::backup::{self, join, rclone, Dest, Kind, Method};
 use crate::index::Index;
 use serde::Serialize;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -55,12 +56,33 @@ fn rel(root: &Path, p: &Path) -> Option<String> {
     )
 }
 
+/// A file the camera writes for itself, by its path below the import's source: Sony's video thumbnails (JPEGs), sidecars
+/// and catalogue files, and database files in the camera's own folders. Not worth a line in an import report. Never a
+/// photo or video by its folder alone: those must be imported or counted.
+pub(crate) fn is_housekeeping(rel: &Path) -> bool {
+    const SIDECARS: [&str; 6] = ["xmp", "thm", "ctg", "dat", "dsc", "lrv"];
+    const DATABASE: [&str; 12] = [
+        "xml", "bin", "ind", "bnp", "inp", "int", "bdm", "cpi", "mpl", "tdt", "tid", "mrk",
+    ];
+    let ext = crate::shoot::ext(rel);
+    let dirs: Vec<String> = rel
+        .parent()
+        .into_iter()
+        .flat_map(Path::components)
+        .map(|c| c.as_os_str().to_string_lossy().to_uppercase())
+        .collect();
+    let own = |d: &String| ["PRIVATE", "AVF_INFO", "MISC"].contains(&d.as_str());
+    SIDECARS.contains(&ext.as_str())
+        || dirs.windows(2).any(|w| w == ["M4ROOT", "THMBNL"])
+        || (DATABASE.contains(&ext.as_str()) && dirs.iter().any(own))
+}
+
 #[derive(Debug, Default, Serialize)]
 pub struct LayoutReport {
     pub card_root: String,
     /// Files in the uploaded manifest (merged with an earlier one on the remote).
     pub manifest_files: u64,
-    /// Card files that are neither photos nor videos, uploaded at their original path.
+    /// Card files the flat backup does not hold under their own name, uploaded at their original path.
     pub extra_files: u64,
     pub extra_verified: u64,
     pub failed: Vec<serde_json::Value>,
@@ -103,7 +125,7 @@ pub fn backup_layout(
     let layout = join(&join(&dest.root(), shoot), "layout");
     let mut files = Vec::new();
     crate::shoot::walk(&root, &mut files)?;
-    let tracked = tracked_on_card(ix, &root)?;
+    let tracked = tracked_on_card(ix, &root, dest)?;
     // Merge with the manifest already on the remote: after a free-card the photos are gone
     // from the card, but they must stay in the manifest to be restorable.
     let manifest = join(&layout, "manifest.tsv");
@@ -243,19 +265,46 @@ fn local_layout(
 }
 
 /// Card paths of every shoot imported from the card at `root` (this one and its other trips,
-/// S13 §3.5), so another trip's photos are never uploaded as layout extras.
-fn tracked_on_card(ix: &Index, root: &Path) -> Result<HashSet<String>, Error> {
-    let mut tracked: HashSet<String> = backup::card_files(ix)?
+/// S13 §3.5), so another trip's photos are never uploaded as layout extras. `restore` finds a flat copy by the card
+/// file's name, so two kinds of file are left out here and saved as extras: this trip's whose copy has another name,
+/// and any other with the name of a copy of this trip (its path would get this trip's file).
+fn tracked_on_card(ix: &Index, root: &Path, dest: &Dest) -> Result<HashSet<String>, Error> {
+    let mine = backup::card_files(ix)?;
+    // where this trip's files are at `dest`, by the name they have there
+    let key = backup::dest_key(dest);
+    let copies: HashMap<String, String> = ix
+        .backups()?
         .into_iter()
-        .map(|f| f.card_path)
+        .filter(|b| b.remote == key && b.state == "verified")
+        .filter_map(|b| Some((b.card_path, b.remote_path.rsplit('/').next()?.to_string())))
         .collect();
+    let videos: HashSet<&String> = mine
+        .iter()
+        .filter(|f| f.kind == Kind::Video)
+        .filter_map(|f| copies.get(&f.card_path))
+        .collect();
+    let mut tracked: HashSet<String> = mine.iter().map(|f| f.card_path.clone()).collect();
+    let names: HashSet<&str> = mine
+        .iter()
+        .filter(|f| f.kind != Kind::Video)
+        .map(|f| f.name.as_str())
+        .collect();
+    let clashes = |f: &backup::CardFile| {
+        let name = Path::new(&f.card_path).file_name();
+        name.is_some_and(|n| match (f.kind, n.to_string_lossy().into_owned()) {
+            (Kind::Video, n) => copies
+                .get(&f.card_path)
+                .map_or(videos.contains(&n), |copy| *copy != n),
+            (_, n) => names.contains(n.as_str()),
+        })
+    };
     let want = root.display().to_string();
     let rd = match std::fs::read_dir(crate::shoot::data_dir()) {
-        Ok(rd) => rd,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(tracked),
+        Ok(rd) => Some(rd),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => return Err(e.into()),
     };
-    for e in rd {
+    for e in rd.into_iter().flatten() {
         let p = e?.path();
         if p.extension().is_none_or(|x| x != "sqlite") {
             continue;
@@ -265,7 +314,17 @@ fn tracked_on_card(ix: &Index, root: &Path) -> Result<HashSet<String>, Error> {
             .is_some_and(|pk| pk.meta.get("card_root") == Some(&want));
         if same_card {
             let other = Index::open(&p)?;
-            tracked.extend(backup::card_files(&other)?.into_iter().map(|f| f.card_path));
+            for f in backup::card_files(&other)? {
+                if !clashes(&f) {
+                    tracked.insert(f.card_path);
+                }
+            }
+        }
+    }
+    for f in &mine {
+        let renamed = !Path::new(&f.card_path).ends_with(&f.name);
+        if renamed || (f.kind == Kind::Video && clashes(f)) {
+            tracked.remove(&f.card_path);
         }
     }
     Ok(tracked)

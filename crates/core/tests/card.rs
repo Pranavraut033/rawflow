@@ -65,7 +65,8 @@ fn backup_then_restore_rebuilds_the_card() {
     put(&c.join("DCIM/100MSDCF/DSC00001.JPG"), 80_000, 2);
     put(&c.join("DCIM/100MSDCF/DSC00002.ARW"), 200_000, 3); // rejected below
     put(&c.join("DCIM/100MSDCF/DSC00002.JPG"), 80_000, 4);
-    put(&c.join("DCIM/100MSDCF/DSC00003.JPG"), 70_000, 5); // JPG-only: not a tracked photo
+    put(&c.join("DCIM/100MSDCF/DSC00003.JPG"), 70_000, 5); // a photo of its own
+    put(&c.join("DCIM/101MSDCF/DSC00001.ARW"), 200_000, 12); // the counter started again
     put(&c.join("DCIM/100MSDCF/DSC00001.XMP"), 900, 6);
     put(&c.join("PRIVATE/M4ROOT/CLIP/C0001.MP4"), 150_000, 7);
     put(&c.join("PRIVATE/M4ROOT/CLIP/C0001M01.XML"), 1_200, 8);
@@ -98,13 +99,18 @@ fn backup_then_restore_rebuilds_the_card() {
     let l = r.layout.expect("card mounted → layout backed up");
     assert_eq!(
         (l.manifest_files, l.extra_files, l.extra_verified),
-        (11, 6, 6)
+        (12, 6, 6)
     );
     let lay = root.join("remote/t/layout");
     assert!(lay.join("files/AVF_INFO/AVIN0001.BNP").exists());
+    assert!(root.join("remote/t/DSC00003.JPG").exists());
     assert!(
-        lay.join("files/DCIM/100MSDCF/DSC00003.JPG").exists(),
-        "untracked JPG kept"
+        !lay.join("files/DCIM/100MSDCF/DSC00003.JPG").exists(),
+        "a lone JPG is a photo"
+    );
+    assert!(
+        lay.join("files/DCIM/101MSDCF/DSC00001.ARW").exists(),
+        "its flat copy has another name, so restore needs this one"
     );
     assert!(
         !lay.join("files/DCIM/100MSDCF/DSC00001.ARW").exists(),
@@ -116,7 +122,7 @@ fn backup_then_restore_rebuilds_the_card() {
     std::fs::rename(&c, root.join("card-before")).unwrap();
     std::fs::create_dir_all(&c).unwrap();
     let rr = card::restore(&remote, "t", &c).unwrap();
-    assert_eq!((rr.restored, rr.already_present), (11, 0), "{rr:?}");
+    assert_eq!((rr.restored, rr.already_present), (12, 0), "{rr:?}");
     assert!(rr.conflicts.is_empty() && rr.missing.is_empty() && rr.wrong_size.is_empty());
     assert_eq!(
         tree(&c),
@@ -126,7 +132,7 @@ fn backup_then_restore_rebuilds_the_card() {
 
     // Running it again adds nothing.
     let again = card::restore(&remote, "t", &c).unwrap();
-    assert_eq!((again.restored, again.already_present), (0, 11));
+    assert_eq!((again.restored, again.already_present), (0, 12));
 
     // A different file already at a path is never overwritten.
     let c2 = root.join("card2");
@@ -134,7 +140,7 @@ fn backup_then_restore_rebuilds_the_card() {
     let keep = shoot::hash_file(&c2.join("DCIM/100MSDCF/DSC00001.ARW")).unwrap();
     let rc = card::restore(&remote, "t", &c2).unwrap();
     assert_eq!(rc.conflicts, vec!["DCIM/100MSDCF/DSC00001.ARW".to_string()]);
-    assert_eq!(rc.restored, 10);
+    assert_eq!(rc.restored, 11);
     assert_eq!(
         shoot::hash_file(&c2.join("DCIM/100MSDCF/DSC00001.ARW")).unwrap(),
         keep
@@ -145,7 +151,7 @@ fn backup_then_restore_rebuilds_the_card() {
     let r2 = backup::backup_rclone(&ix, "t", &remote, &o).unwrap();
     assert_eq!(
         r2.layout.unwrap().manifest_files,
-        11,
+        12,
         "freed file still listed"
     );
     let m = std::fs::read_to_string(lay.join("manifest.tsv")).unwrap();

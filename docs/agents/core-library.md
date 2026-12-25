@@ -57,6 +57,12 @@ S13 (trips) in `docs/v2/specs/`. File locations for users: the "Where files live
 - Trip grouping (`trips::group`) is a pure function over `(file, day)` pairs; test it without disk.
 - Tests redirect everything with `RAWFLOW_DATA_DIR`, `RAWFLOW_CACHE_DIR` and `RAWFLOW_PHOTO_DIR`; never
   let a test touch the real app data.
+- Card import takes every format of `kind_of` (`shoot::list_card`) and pairs JPEGs with `camera_jpegs`, the rule `scan` uses. A photo's v1
+  id is its file stem, or `<stem>-<8 hex>` when that is taken, so never rebuild a card file name from an id. The camera JPEG's copy is
+  `Photo::jpg_path()`: its name is in `photos.jpg_name` (null in older indexes, where it is `<id>.JPG`).
+- `shoot::check_space` asks `df` before an import writes anything.
+- `cull::suggest` skips photos that are not RAW and counts them.
+- `panel.rs` `in_panel` keeps the retouch and geometry controls out of the adaptive panel. `edit::panel()` still lists them for their tools.
 
 ## Files
 

@@ -791,6 +791,7 @@ fn s09_a1_card_mirrors_keep_every_key_of_the_core_reports() {
         bytes_copied: 7,
         conflicts: vec!["x".into()],
         cancelled: true,
+        left_out: [("hif".to_string(), 8)].into(),
     });
     keeps::<BackupPlan>(&backup::BackupPlan {
         dest: "d".into(),
@@ -835,6 +836,7 @@ fn s09_a1_card_mirrors_keep_every_key_of_the_core_reports() {
             complete: true,
         }],
         cancelled: true,
+        left_out: [("hif".to_string(), 8)].into(),
     });
     // `suggested` is filled by the api, not the core report: it is `[]` after the round trip.
     let mut cull_json = serde_json::to_value(cull::SuggestReport {
@@ -851,6 +853,7 @@ fn s09_a1_card_mirrors_keep_every_key_of_the_core_reports() {
             suggestion: cull::Suggestion::default(),
         }],
         cancelled: true,
+        skipped: 1,
     })
     .unwrap();
     cull_json["suggested"] = serde_json::json!([]);
