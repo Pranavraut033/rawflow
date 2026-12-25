@@ -454,6 +454,9 @@ const BUILT: &[&str] = &[
     "clipboard_pin",
     "clipboard_remove",
     "clipboard_unpin",
+    "cloud_album",
+    "cloud_connect",
+    "cloud_places",
     "edit_auto_light",
     "edit_auto_noise",
     "edit_panel_suggested",
@@ -471,6 +474,9 @@ const NATIVE_FIRST: &[&str] = &[
     "clipboard_pin",
     "clipboard_remove",
     "clipboard_unpin",
+    "cloud_album",
+    "cloud_connect",
+    "cloud_places",
     "edit_auto_light",
     "edit_auto_noise",
     "edit_panel_suggested",
@@ -512,6 +518,8 @@ fn s09_a1_registry_equals_built_list() {
         "backup_restore_apply",
         "library_trip_merge_apply",
         "photo_check",
+        "cloud_connect",
+        "cloud_album",
     ];
     assert_eq!(jobs, want_jobs);
     let spec = std::fs::read_to_string(
@@ -1140,8 +1148,8 @@ fn s09_a3_error_code_holds_every_section_3_4_code() {
     assert_eq!(ours, spec_codes());
     assert_eq!(
         JobKind::ALL.len(),
-        18,
-        "the Phase 4 job kinds, S13's four, photo_check and set_flags"
+        20,
+        "the Phase 4 job kinds, S13's four, photo_check, set_flags and the two cloud jobs"
     );
     for k in [
         "card_import",

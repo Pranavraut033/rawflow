@@ -134,6 +134,7 @@ final class AppModel {
     @ObservationIgnored private(set) lazy var presetShelf = PresetsModel(app: self)
     @ObservationIgnored private(set) lazy var export = ExportModel(app: self)
     @ObservationIgnored private(set) lazy var flow = FlowModel(app: self)
+    @ObservationIgnored private(set) lazy var cloud = CloudModel(app: self)
     @ObservationIgnored private(set) lazy var backUp = BackUpModel(app: self)
     @ObservationIgnored private(set) lazy var backups = BackupsModel(app: self)
 

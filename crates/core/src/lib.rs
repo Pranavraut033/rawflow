@@ -4,6 +4,7 @@
 pub mod auto;
 pub mod backup;
 pub mod card;
+pub mod cloud;
 pub mod cull;
 pub mod details;
 pub mod edit;

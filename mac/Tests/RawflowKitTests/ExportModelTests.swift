@@ -59,3 +59,45 @@ func a_cancelled_export_run_ends_not_running() async throws {
     #expect(report.cancelled)
     await until("job id cleared") { model.jobId == nil }
 }
+
+@MainActor
+@Test
+func a_finished_export_goes_to_the_album() async throws {
+    let (app, pipe, client, ring) = try await fakeApp()
+    defer { withExtendedLifetime(ring) {} }
+    app.items = [
+        Item(
+            capturedAt: nil, edited: false, exportState: .changed, flag: .none, key: .hash("h1"), kind: .raw,
+            name: "a.nef", offline: false, path: nil, rating: 0, versions: nil)
+    ]
+    async let places: Void = app.cloud.load()
+    try await answer(pipe, client, .localGet, #""gp""#)
+    try await answer(
+        pipe, client, .cloudPlaces,
+        #"{"accounts":[{"backup":null,"label":"Google Photos","name":"gp","provider":"google_photos"}],"error":null,"icloud":null}"#)
+    await places
+    #expect(app.cloud.album == "gp")
+
+    let model = app.export
+    async let loaded: Void = model.load()
+    try await answer(pipe, client, .settingsGet, "{}")
+    try await answer(pipe, client, .localGet, #""/out""#)
+    await loaded
+    try await answer(pipe, client, .exportPlan, plan)
+    await until("plan ready") { if case .ready = model.plan { true } else { false } }
+    model.album = "Rome"
+    model.start()
+    let run = try #require(await pipe.nextSent())
+    await client.receive(Serve.ok(run.id, "3"))
+    await client.receive(
+        Serve.event(
+            "job_done",
+            #"{"kind":"\#(JobKind.exportRun.rawValue)","job":3,"result":{"kind":"\#(JobKind.exportRun.rawValue)","value":{"cancelled":false,"failed":[],"stopped":null,"written":["h1"]}}}"#
+        ))
+    let sent = try await answer(pipe, client, .cloudAlbum, "4")
+    #expect(
+        sent
+            == .object([
+                "account": .string("gp"), "album": .string("Rome"), "folder": .string("/out"), "photos": .array([.string("h1")]),
+            ]))
+}

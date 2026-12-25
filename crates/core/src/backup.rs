@@ -177,6 +177,11 @@ pub enum Method {
 
 /// Hash types the remote supports (`rclone backend features`). A crypt remote reports none.
 pub fn remote_hashes(remote: &str) -> Result<Vec<String>, Error> {
+    Ok(features(remote)?.0)
+}
+
+/// The remote's hash types, and whether it is a crypt remote.
+fn features(remote: &str) -> Result<(Vec<String>, bool), Error> {
     let o = Command::new(rclone())
         .args(["backend", "features", remote])
         .output()?;
@@ -188,22 +193,33 @@ pub fn remote_hashes(remote: &str) -> Result<Vec<String>, Error> {
         .into());
     }
     let v: serde_json::Value = serde_json::from_slice(&o.stdout)?;
-    Ok(v.get("Hashes")
+    let hashes = v
+        .get("Hashes")
         .and_then(|h| h.as_array())
         .map(|a| {
             a.iter()
                 .filter_map(|h| h.as_str().map(String::from))
                 .collect()
         })
-        .unwrap_or_default())
+        .unwrap_or_default();
+    let crypt = v
+        .get("String")
+        .and_then(|s| s.as_str())
+        .is_some_and(|s| s.starts_with("Encrypted drive"));
+    Ok((hashes, crypt))
 }
 
+/// A remote that is neither (Google Photos, iCloud through rclone, Mega) cannot prove a copy: refused before
+/// anything is uploaded.
 pub fn pick_method(remote: &str) -> Result<Method, Error> {
-    Ok(if remote_hashes(remote)?.is_empty() {
-        Method::Cryptcheck
-    } else {
-        Method::Check
-    })
+    match features(remote)? {
+        (h, _) if !h.is_empty() => Ok(Method::Check),
+        (_, true) => Ok(Method::Cryptcheck),
+        _ => Err(format!(
+            "{remote} gives no hashes, so a copy there cannot be checked. Choose another place for backups."
+        )
+        .into()),
+    }
 }
 
 /// "N hashes could not be checked" from rclone's log; >0 means size-only happened.

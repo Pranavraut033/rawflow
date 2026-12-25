@@ -360,6 +360,25 @@ The first form prints the plan (`id`, counts, `edits_kept`) and copies nothing. 
 backed-up edit only on a photo that has none. No file is overwritten and the backup is only read. Exit 3 if a file
 failed; `edits_no_photo` counts edits whose photo is not there, such as rejects left out of the backup. The same `--apply` again does the rest. This restores to a folder; for a card use `rawflow card restore`.
 
+### `rawflow cloud list`
+
+`accounts`: every remote rclone knows (`name`, `label`, `provider`, `backup`: the destination a backup takes, null for
+Google Photos and for remotes you set up yourself). `error`: why the accounts could not be read. `icloud`: rawflow's folder in this Mac's iCloud Drive, for `backup --local`; null when iCloud Drive is off.
+macOS uploads that folder itself: rawflow checks the copy on the Mac, not the one in iCloud.
+
+### `rawflow cloud connect google-drive|onedrive|dropbox|box|pcloud|google-photos [--client-id ID]`
+
+Opens the sign-in page in the browser and waits up to 5 minutes. The account gets a new name (`rawflow-drive`,
+`rawflow-drive-2`), never an existing one, and rclone keeps its token. Google Drive is asked only for the files rawflow makes
+(`drive.file`). `--client-id` uses your own OAuth client, with its secret in `RAWFLOW_CLIENT_SECRET`. Google is retiring the
+client rclone shares, so Google Drive and Google Photos need their own. The secret is on rclone's command line during the sign-in.
+
+### `rawflow cloud album <account> <album> <file>…`
+
+Adds JPEGs to a Google Photos album and makes the album when it is new. Other files count in `left_out`. A picture is named
+`<name>-<8 hex>.jpg` after its content, so the same one is not sent twice and a changed one is added beside the old. Google lets
+an app add only to albums it made. Exit 3 if a file failed. This is not a backup: Google Photos gives no hash to check.
+
 ### `rawflow card restore <shoot> <card> [--remote R]`
 
 Puts a backed-up shoot back on a card (e.g. after formatting it to lend the camera) at the original paths, so the camera can play it again (SPEC §3c).

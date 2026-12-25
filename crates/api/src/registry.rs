@@ -16,6 +16,7 @@ use crate::commands::*;
 use crate::error::{guard, IpcError};
 use crate::jobs::{Emit, JobId};
 use rawflow_core::backup::{BackupRun, RestorePlan};
+use rawflow_core::cloud::CloudPlaces;
 use rawflow_core::details::Details;
 use rawflow_core::edit::{CropNudge, CropSwap, CurveEdit, EditDoc, ExplainPlan, FineTune, Panel};
 use rawflow_core::export::ExportPlan;
@@ -174,6 +175,9 @@ macro_rules! for_each_command {
             clipboard_pin (ClipboardIndexReq => Vec<ClipboardEntry>) Quick;
             clipboard_unpin (ClipboardIndexReq => Vec<ClipboardEntry>) Quick;
             clipboard_remove (ClipboardIndexReq => Vec<ClipboardEntry>) Quick;
+            cloud_places (() => CloudPlaces) Quick;
+            cloud_connect (CloudConnectReq => JobId) Job;
+            cloud_album (CloudAlbumReq => JobId) Job;
         }
     };
 }

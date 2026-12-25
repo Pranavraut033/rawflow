@@ -61,6 +61,8 @@ final class ExportModel {
     var jobId: JobId?
     /// The folder the last run's photos are in; nil when they are in several.
     private(set) var ranFolder: Int?
+    /// The album's name as typed, and the folder it was typed for.
+    private var typedAlbum: (folder: Int?, name: String)?
     /// Cancel was asked, maybe before the job had its id.
     private(set) var cancelling = false
     /// The kept settings are being read for the first time.
@@ -229,6 +231,37 @@ final class ExportModel {
         }
     }
 
+    // MARK: Google Photos
+
+    private var albumFolder: Int? {
+        if let open = app.folder { return open }
+        return app.folders.holding(app.exportItems.compactMap(\.path))
+    }
+
+    /// The album the JPEGs go to: the trip's folder name until another is typed for it.
+    var album: String {
+        get {
+            let folder = albumFolder
+            if let typed = typedAlbum, typed.folder == folder { return typed.name }
+            return app.folders.first { $0.id == folder }.map { Self.base($0.path) } ?? "rawflow"
+        }
+        set { typedAlbum = (albumFolder, newValue) }
+    }
+
+    /// Sends what is exported of the photos shown to the album; `ready` adds the plan's own, whose hashes are newer.
+    private func toAlbum(_ ready: ExportPlan? = nil) -> ((_ cancelled: Bool) -> Void)? {
+        guard format == .jpeg, let folder = ready?.settings.dest ?? dest else { return nil }
+        let shown = app.exportItems.compactMap { if case .hash(let h) = $0.key { h } else { nil } }
+        let photos = shown + (ready?.items.map(\.hash).filter { !shown.contains($0) } ?? [])
+        let name = album
+        return { cancelled in
+            Task { await self.app.cloud.follow(album: name, photos: photos, folder: folder, cancelled: cancelled) }
+        }
+    }
+
+    /// Nothing is left to export, but the album may miss some.
+    func addExisting() { toAlbum()?(false) }
+
     // MARK: Running
 
     func start() {
@@ -239,6 +272,7 @@ final class ExportModel {
         ranFiles = inFiles
         ranFolder = app.folder ?? app.folders.holding(ready.items.map(\.sourcePath))
         cancelling = false
+        let send = toAlbum(ready)
         Task {
             defer { jobId = nil }
             do {
@@ -251,6 +285,7 @@ final class ExportModel {
                 }
                 app.flow.changed()  // before the result shows: what it offers next is asked again
                 run = .done(report, names: names)
+                if report.stopped == nil || !report.written.isEmpty { send?(report.cancelled) }
             } catch ServeError.ipc(let err) where err.code == .eExportDest {
                 run = .idle
                 refuse("dest", err.message)

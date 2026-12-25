@@ -159,6 +159,11 @@ enum Cmd {
         #[arg(long)]
         folder: Option<i64>,
     },
+    /// Cloud accounts: list them, sign in to one, or add JPEGs to a Google Photos album.
+    Cloud {
+        #[command(subcommand)]
+        cmd: CloudCmd,
+    },
     /// Delete from the card only what is backed up and verified: `--plan`, then `--apply <id>`.
     FreeCard {
         /// List exactly what may be deleted now; prints a plan id.
@@ -214,6 +219,29 @@ enum BackupCmd {
         /// Carry out the plan with this id.
         #[arg(long)]
         apply: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum CloudCmd {
+    /// Every account rclone knows, with the `--remote` a backup takes, and iCloud Drive's folder.
+    List,
+    /// Sign in: opens the browser and waits up to 5 minutes. iCloud Drive needs none (`backup --local`).
+    Connect {
+        #[arg(value_parser = ["google-drive", "onedrive", "dropbox", "box", "pcloud", "google-photos"])]
+        provider: String,
+        /// Your own OAuth client; Google is retiring the one rclone shares. The secret is read from
+        /// RAWFLOW_CLIENT_SECRET.
+        #[arg(long)]
+        client_id: Option<String>,
+    },
+    /// Add JPEGs to an album of a connected Google Photos account; a new album is made. Not a backup.
+    Album {
+        /// The account's name from `cloud list`.
+        account: String,
+        album: String,
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
     },
 }
 
@@ -890,6 +918,11 @@ fn command_name(c: &Cmd) -> &'static str {
             Some(BackupCmd::Restore { apply: None, .. }) => "backup restore plan",
             Some(BackupCmd::Restore { .. }) => "backup restore apply",
         },
+        Cmd::Cloud { cmd } => match cmd {
+            CloudCmd::List => "cloud list",
+            CloudCmd::Connect { .. } => "cloud connect",
+            CloudCmd::Album { .. } => "cloud album",
+        },
         Cmd::Card { .. } => "card restore",
         Cmd::FreeCard { plan: true, .. } => "free-card plan",
         Cmd::FreeCard { .. } => "free-card apply",
@@ -1059,6 +1092,7 @@ fn run(cli: &Cli) -> Result<(u8, Value), Fail> {
             apply,
             rejects_without_backup,
         } => free_card(cli, *plan, apply.as_deref(), *rejects_without_backup),
+        Cmd::Cloud { cmd } => finish(cloud_cmd(cmd)),
         Cmd::Config { cmd } => config_cmd(cmd),
         Cmd::Trips { cmd } => finish(trips_cmd(cmd)),
         Cmd::Serve(_) => Err((2, "serve runs from main".to_string())),
@@ -2167,6 +2201,36 @@ fn trip_sel(v: &str) -> Result<TripSel, Coded> {
 }
 
 /// `backup runs|check|restore`: the core's reports as they are.
+fn cloud_cmd(cmd: &CloudCmd) -> Done {
+    use rawflow_core::cloud;
+    let v1 = |e: rawflow_core::backup::Error| Coded::from(e.to_string());
+    let never = AtomicBool::new(false);
+    match cmd {
+        CloudCmd::List => Ok((0, json!(cloud::places()))),
+        CloudCmd::Connect {
+            provider,
+            client_id,
+        } => {
+            let p = serde_json::from_value(json!(provider.replace('-', "_")))
+                .map_err(|e| arg("provider", &e.to_string()))?;
+            let secret = std::env::var("RAWFLOW_CLIENT_SECRET").ok();
+            if client_id.is_some() && secret.is_none() {
+                return Err(arg("client_id", "set RAWFLOW_CLIENT_SECRET too"));
+            }
+            let client = client_id.as_deref().zip(secret.as_deref());
+            Ok((0, json!(cloud::connect(p, client, &never).map_err(v1)?)))
+        }
+        CloudCmd::Album {
+            account,
+            album,
+            files,
+        } => {
+            let r = cloud::upload_album(account, album, files, &|_| {}, &never).map_err(v1)?;
+            Ok((if r.failed.is_empty() { 0 } else { 3 }, json!(r)))
+        }
+    }
+}
+
 fn backup_cmd(cmd: &BackupCmd) -> Done {
     use rawflow_core::backup::{self, RunState};
     let v1 = |e: backup::Error| Coded::from(e.to_string());

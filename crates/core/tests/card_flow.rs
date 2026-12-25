@@ -346,6 +346,10 @@ fn only_copy_names_remotes_unless_a_local_copy_exists() {
     let both = plan_of(vec![plan_file(vec![copy("gdrive:"), copy("local:/mnt/x")])]);
     assert!(freecard::only_copy(&both).is_empty());
     assert!(freecard::only_copy(&plan_of(Vec::new())).is_empty());
+    // macOS may keep an iCloud Drive file only in the cloud
+    let icloud = "local:/Users/x/Library/Mobile Documents/com~apple~CloudDocs/rawflow";
+    let one = plan_of(vec![plan_file(vec![copy(icloud)])]);
+    assert_eq!(freecard::only_copy(&one), ["iCloud Drive"]);
 }
 
 /// Import + local backup of the 3 photos (not the video), then a free-card plan.

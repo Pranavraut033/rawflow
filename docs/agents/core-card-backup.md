@@ -34,6 +34,12 @@ Plans and measured traps: `docs/p4-plan.md`, `docs/p4-exit-check.md`.
 - **rclone crypt trap** (measured, rclone 1.73.1): plain `rclone check` against a crypt remote prints
   "N hashes could not be checked" and still exits 0. So remotes without a hash use `cryptcheck`, and any
   "could not be checked" count fails the whole batch. Keep that check.
+- A remote with no hash that is not crypt (Google Photos, rclone's iCloud, Mega) is refused by `pick_method` before
+  anything is uploaded. iCloud Drive is its folder on the Mac (`Dest::Local`); macOS can move those files to the cloud only,
+  so `freecard::only_copy` counts it as a cloud copy.
+- `cloud.rs` signs in with `rclone config create` under a name that was free, and deletes only that name when it fails. Its stdout
+  holds the token: never log or return it, and list accounts with `listremotes`, never `config dump`.
+- `cloud::upload_album` (Google Photos) writes no `backups` or `backup_runs` row. An upload there is never a backup.
 - Every backup of RAWs also writes `<dest>/<shoot>/layout/` (`manifest.tsv` + `files/`), to a folder too, so `card restore`
   can rebuild a card the camera can read. A folder destination never needs rclone. `card_root` is only a path, and another card
   can be mounted there: the layout is written only when a trip file on it has its import hash (`is_trips_card`), and in a folder a differing
@@ -56,6 +62,7 @@ Plans and measured traps: `docs/p4-plan.md`, `docs/p4-exit-check.md`.
 | `crates/core/src/backup.rs` | `plan` and `run`: rclone backup, hash-verified per file |
 | `crates/core/src/backup/runs.rs` | `put_files`, `runs`, `check`, `restore_plan`, `restore_apply` |
 | `crates/core/src/trips/flow.rs` | `backup_trips` (RAWs, edits, exports, one run row per trip) and `status` |
+| `crates/core/src/cloud.rs` | Cloud accounts, sign-in, iCloud Drive's folder, Google Photos albums |
 | `crates/core/src/freecard.rs` | Free the card: `plan`, `load`, `apply`, `freed` |
 | `crates/core/src/card.rs` | `restore`: rebuild a card's layout from a backup |
 | `crates/core/src/trips.rs` | Card import trip by trip ([core-library.md](core-library.md)) |
@@ -72,6 +79,7 @@ missing rclone panics.
 ```bash
 cargo test -p rawflow-core --test backup
 cargo test -p rawflow-core --test card
+cargo test -p rawflow-core --test cloud    # a fake rclone, no network
 cargo test -p rawflow-core --test card_flow
 cargo test -p rawflow-core --features failpoints --test trip_flow   # status, parts, run log, restore
 cargo test -p rawflow-app --test card     # app card commands, fake card in a temp folder

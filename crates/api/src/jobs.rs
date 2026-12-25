@@ -5,6 +5,7 @@ use crate::card::{BackupReport, CardImportResult, CullReport, FreeResult, TripsI
 use crate::commands::{AppState, SetFlagsResult};
 use crate::error::{guard, ErrorCode, IpcError};
 use rawflow_core::backup::{BackupRun, RestoreReport};
+use rawflow_core::cloud::{Account, AlbumReport};
 use rawflow_core::export::ExportReport;
 use rawflow_core::library::{BatchReport, FolderId, Hash, HashReport, Progress, ScanReport};
 use rawflow_core::migrate::MigrationReport;
@@ -47,6 +48,8 @@ pub enum JobKind {
     SetFlags,
     BackupCheck,
     BackupRestore,
+    CloudConnect,
+    CloudAlbum,
 }
 
 impl JobKind {
@@ -69,6 +72,8 @@ impl JobKind {
         JobKind::SetFlags,
         JobKind::BackupCheck,
         JobKind::BackupRestore,
+        JobKind::CloudConnect,
+        JobKind::CloudAlbum,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -91,6 +96,8 @@ impl JobKind {
             Self::SetFlags => "set_flags",
             Self::BackupCheck => "backup_check",
             Self::BackupRestore => "backup_restore",
+            Self::CloudConnect => "cloud_connect",
+            Self::CloudAlbum => "cloud_album",
         }
     }
 
@@ -142,6 +149,8 @@ pub enum JobResult {
     SetFlags(SetFlagsResult),
     BackupCheck(Vec<BackupRun>),
     BackupRestore(RestoreReport),
+    CloudConnect(Account),
+    CloudAlbum(AlbumReport),
 }
 
 // ---------- event payloads (§3.5) ----------

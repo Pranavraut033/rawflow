@@ -357,13 +357,14 @@ fn remote_inner(
     Ok(wins)
 }
 
-const LOCAL_KEYS: [&str; 12] = [
+const LOCAL_KEYS: [&str; 13] = [
     "control_usage",
     "control_usage_gen",
     "tips_dismissed",
     "export_dest",
     "backup_dest",
     "backup_dest_exports",
+    "google_photos",
     "card_run",
     "window",
     "last_folder",
@@ -395,6 +396,8 @@ fn check_local(key: &str, v: &Value) -> Result<(), EditError> {
                     _ => false,
                 }
         }),
+        // The account exports are added to an album of; null: off.
+        "google_photos" => v.is_null() || v.as_str().is_some_and(|s| !s.is_empty()),
         // null: no run. Otherwise the card folder, its trips and the finished steps.
         "card_run" => {
             v.is_null()

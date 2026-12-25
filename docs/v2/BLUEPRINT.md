@@ -80,7 +80,7 @@ allows, in this order. L = later; the design must not block it.**
 | Editing workflow | **undo/redo + history**, reset per slider/all, **copy/paste edits with a picker**, apply to selected | named snapshots, match exposure/WB to a reference, match look | — |
 | Library | open folder, filmstrip, grid, ratings 0–5, pick/reject, sort, filter, **JPEG/PNG/TIFF input** | colour labels | HEIC |
 | Presets | 50+ built in, hover preview, strength, favourites, search, save own, **share by file / code / QR**, remix lineage and credit, "Community — coming soon" | recipe-card image | community gallery |
-| Sync | two-way sync of edits, ratings, presets and originals; Google Drive, OneDrive Personal; any existing rclone remote | — | OneDrive Business, more providers |
+| Sync | two-way sync of edits, ratings, presets and originals; Google Drive, OneDrive Personal; any existing rclone remote | — | OneDrive Business (sync) |
 | Upscale | enlarge with Standard or a downloaded local model, with model cards (§3.6b) | — | AI denoise, face restoration |
 | Export | JPEG, quality, resize, naming, metadata/GPS strip, only-what-changed, **16-bit TIFF and 16-bit PNG** (§3.6a) | 8-bit TIFF/PNG/WebP, watermark, output sharpening, before/after image | — |
 | Guidance | explained auto (have), essentials-first panel with "More", adaptive panel with reset, learning mode (§3.2a), shortcut map | histogram coaching, colour-blind aids | — |
@@ -531,6 +531,7 @@ workers commit nothing.
 | 2026-12-08 | Lean run (§6.1a): no planning layer, Sonnet phase sessions, reviewer only on core and risky clusters | Owner: Phases 0–2 used too much of the Max allowance |
 | 2026-12-08 | Owner: phase planning and briefs on Opus; building on Sonnet/Haiku workers (§6.1a; replaces "Sonnet phase sessions" above) | Owner: plans and briefs decide the quality of every cluster; the alternative was a Sonnet phase session that plans its own phase |
 | 2026-12-12 | Native macOS front end: SwiftUI (`mac/`) over `rawflow serve`, the Rust core stays the only logic; Tauri kept buildable for Windows/Linux, not shipped. A Tauri-free `crates/api` holds one command table that both Tauri and serve use. New phase N1 (§5) runs before Phase 6 (sync). N1 is built on branch `feat/serve` in the worktree `../rawflow-serve`, an exception to the 2026-12-07 "all work stays on `main`" rule, merged to `main` with the owner's OK. The approved compact Edit mockup covers the SwiftUI version, with glass on the chrome only, never on or around the photo. S14 needs the owner's sign-off before any code (the 2026-12-07 no-sign-off rule has lapsed) | Owner, after K7/K7b (`docs/spikes.md`): the shape works, and frames must leave the pipe |
+| 2026-12-25 | Backup signs in to Google Drive, OneDrive, Dropbox, Box and pCloud; iCloud Drive through its folder on the Mac; exports can go to a Google Photos album | Owner asked for the common providers. Only places that give a hash take backups, so Google Photos is for exports only. Two-way sync keeps its own scope |
 
 **Sign-off rule (owner, 2026-12-07; for the build run started that day only, not a standing rule —
 a later run asks the owner again): do not stop to ask for sign-off.** Spec sheets are accepted by

@@ -506,5 +506,17 @@
   {
     "name": "clipboard_remove",
     "kind": "quick"
+  },
+  {
+    "name": "cloud_places",
+    "kind": "quick"
+  },
+  {
+    "name": "cloud_connect",
+    "kind": "job"
+  },
+  {
+    "name": "cloud_album",
+    "kind": "job"
   }
 ]

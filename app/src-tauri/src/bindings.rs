@@ -7,6 +7,7 @@ use crate::error::{ErrorCode, IpcError};
 use crate::jobs::*;
 use crate::registry::{commands, Kind};
 use rawflow_core::backup::{BackupRun, RestorePlan};
+use rawflow_core::cloud::CloudPlaces;
 use rawflow_core::details::{Detail, Details};
 use rawflow_core::edit::{
     ChoiceOption, ControlKind, CropHandle, CropNudge, CropRatio, CropSwap, CurveChannel, CurveEdit,
@@ -139,6 +140,9 @@ fn export_types(dir: &Path) -> Result<(), String> {
     export::<BackupRestorePlanReq>(dir)?;
     export::<BackupRestoreApplyReq>(dir)?;
     export::<RestorePlan>(dir)?;
+    export::<CloudPlaces>(dir)?;
+    export::<CloudConnectReq>(dir)?;
+    export::<CloudAlbumReq>(dir)?;
     export::<TripRenameReq>(dir)?;
     export::<TripMergeReq>(dir)?;
     export::<GridQueryReq>(dir)?;

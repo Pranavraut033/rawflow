@@ -49,6 +49,7 @@ struct BackUpView: View {
         .background(tokens(.bg))
         .motion(.standard, value: m.run.phase)
         .notes(m.run.running, $ran)
+        .task { await app.cloud.load() }
         .task(id: m.key) { await m.readPlan() }
     }
 
@@ -106,6 +107,9 @@ struct BackUpView: View {
                 }
             }
         }
+        if [m.dest(.raws), m.withExports ? m.dest(.exports) : nil].contains(where: Self.inICloud) {
+            Text("iCloud Drive: macOS uploads the copies. rawflow checks the ones on this Mac.").muted(tokens)
+        }
         PlanBox(
             plan: m.plan, checking: m.checking, label: "Checking what is already backed up…",
             empty: s.trip == nil && s.backup.exports.files == 0
@@ -143,17 +147,24 @@ struct BackUpView: View {
         let known = s.backup.rawDests.filter { $0 != now }
         return Menu {
             ForEach(known, id: \.self) { dest in
-                Button { m.choose(dest, for: place) } label: { Text(verbatim: Self.words(dest)) }
+                Button { m.choose(dest, for: place) } label: { Text(verbatim: words(dest)) }
             }
             if !known.isEmpty { Divider() }
             Button("Choose a folder…") { m.chooseFolder(for: place) }
-            Button("Cloud storage (rclone)…") {
+            let clouds = app.cloud.backups.filter { cloud in !known.contains(cloud.dest) }
+            if !clouds.isEmpty { Divider() }
+            ForEach(clouds, id: \.dest) { cloud in
+                Button { m.choose(cloud.dest, for: place) } label: { Text(verbatim: cloud.words) }
+            }
+            Divider()
+            Button("Connect an account…") { app.go(.settings) }
+            Button("Other rclone remote…") {
                 if case .remote(let name)? = now { remote = name } else { remote = "" }
                 typing = place
             }
         } label: {
             HStack(spacing: Scale.Space.xs) {
-                Text(verbatim: now.map(Self.words) ?? (m.destsLoaded ? "Choose where…" : " "))
+                Text(verbatim: now.map(words) ?? (m.destsLoaded ? "Choose where…" : " "))
                     .lineLimit(1).truncationMode(.middle).frame(maxWidth: 320)
                 Image(systemName: "chevron.up.chevron.down").accessibilityHidden(true)
             }
@@ -162,11 +173,16 @@ struct BackUpView: View {
         .help(Text(verbatim: now.map(Self.full) ?? "Choose where the copies go"))
     }
 
-    private static func words(_ dest: CardDest) -> String {
-        switch dest {
+    private func words(_ dest: CardDest) -> String {
+        if let known = app.cloud.words(dest) { return known }
+        return switch dest {
         case .local(let path): BackupWords.place(path)
         case .remote(let name): name
         }
+    }
+
+    private static func inICloud(_ dest: CardDest?) -> Bool {
+        if case .local(let path)? = dest { BackupWords.inICloud(path) } else { false }
     }
 
     private static func full(_ dest: CardDest) -> String {

@@ -61,6 +61,7 @@ public struct Navigation: Equatable, Sendable {
                 case .backupCheck: ("Checking backups…", .backups)
                 case .backupRestore: ("Restoring…", .backups)
                 case .exportRun: ("Exporting…", .export)
+                case .cloudAlbum: ("Adding to Google Photos…", .export)
                 default: ("", view)
                 }
             return home == view ? nil : (label, p)

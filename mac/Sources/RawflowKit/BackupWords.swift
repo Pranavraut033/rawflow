@@ -70,8 +70,14 @@ public enum BackupWords {
         return places.joined(separator: " and ")
     }
 
-    /// A path as people know it: "ExtSSD/backup" on a drive, "~/Pictures" at home.
+    /// The folder is in iCloud Drive, as the core's `cloud_places` gives it.
+    public static func inICloud(_ path: String) -> Bool { path.contains("/Library/Mobile Documents/com~apple~CloudDocs") }
+
+    /// A path as people know it: "ExtSSD/backup" on a drive, "~/Pictures" at home, "iCloud Drive/rawflow".
     public static func place(_ path: String, home: String = NSHomeDirectory()) -> String {
+        if inICloud(path), let end = path.range(of: "com~apple~CloudDocs")?.upperBound {
+            return "iCloud Drive" + path[end...]
+        }
         if path.hasPrefix("/Volumes/") { return String(path.dropFirst("/Volumes/".count)) }
         if path == home || path.hasPrefix(home + "/") { return "~" + path.dropFirst(home.count) }
         return path

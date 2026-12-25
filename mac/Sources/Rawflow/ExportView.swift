@@ -38,6 +38,7 @@ struct ExportView: View {
         .foregroundStyle(tokens(.text))
         .tint(tokens(.accent))
         .task { await model.load() }
+        .task { await app.cloud.load() }
         .onChange(of: app.exportItems.map(\.key)) { model.replan() }
         .sheet(item: Bindable(model).sheet) { sheet in
             VStack(alignment: .leading, spacing: Scale.Space.m) {
@@ -153,6 +154,7 @@ struct ExportView: View {
                     .motion(model.useEdge ? .standard : .exit, value: model.useEdge)
                 }
             }
+            field("Google Photos", "google_photos") { googlePhotos }
             Button {
                 policy.easeIfClicked(more ? .exit : .standard) { more.toggle() }
             } label: {
@@ -168,6 +170,31 @@ struct ExportView: View {
         }
         // The whole column, so the rows below an error glide with it.
         .motion(.standard, value: model.errors)
+    }
+
+    @ViewBuilder private var googlePhotos: some View {
+        let cloud = app.cloud
+        if cloud.photos.isEmpty {
+            Button("Connect Google Photos…") { app.go(.settings) }.kitButton(.link, tokens)
+                .help("Sign in under Cloud accounts in Settings, to add exported JPEGs to an album")
+        } else {
+            Toggle(
+                "Add to an album",
+                isOn: Binding(get: { cloud.album != nil }, set: { cloud.use($0 ? cloud.photos.first?.name : nil) })
+            )
+            .toggleStyle(.switch).controlSize(.mini)
+            .help("Upload each export to an album in Google Photos")
+            if cloud.album != nil {
+                if cloud.photos.count > 1 {
+                    Picker("Account", selection: Binding(get: { cloud.album }, set: { cloud.use($0) })) {
+                        ForEach(cloud.photos, id: \.name) { Text(verbatim: $0.name).tag(Optional($0.name)) }
+                    }
+                }
+                KitField(placeholder: "Album", text: Bindable(model).album, spoken: "Album name", tokens: tokens)
+                    .help("A new album is made. Google does not let rawflow add to albums you made yourself.")
+            }
+            caption(model.format == .jpeg ? "Uploaded after the export. This is not a backup." : "Only JPEG exports are uploaded.")
+        }
     }
 
     /// An error in the folded options unfolds them, so the marked setting is always on screen.
@@ -314,10 +341,18 @@ struct ExportView: View {
                 message: why, action: KitAction("Try again") { model.replan() })
         } else if let ready = readyPlan {
             if ready.items.isEmpty && ready.skipped.isEmpty {
-                StateCard(
-                    tokens: tokens, icon: "checkmark.circle", title: "Nothing new to export",
-                    message: "These photos are already exported with these settings. Set Photos to All to export them again.",
-                    action: KitAction("Go to Library") { app.go(.library) })
+                StateCard(tokens: tokens) {
+                    StateMessage(
+                        tokens: tokens, icon: "checkmark.circle", iconToken: .muted, title: "Nothing new to export",
+                        message: "These photos are already exported with these settings. Set Photos to All to export them again.",
+                        action: KitAction("Go to Library") { app.go(.library) })
+                    if app.cloud.album != nil, model.format == .jpeg, !app.cloud.uploads.contains(where: { $0.run.running }) {
+                        Button { model.addExisting() } label: { Text(verbatim: "Add them to \"\(model.album)\" in Google Photos") }
+                            .kitButton(.secondary, tokens)
+                            .help("Upload the exported JPEGs the album does not have yet")
+                    }
+                    AlbumUploads(app: app, m: app.cloud, tokens: tokens)
+                }
             } else {
                 pane { planCard(ready.items, ready.skipped, ready.unchanged) }
             }
@@ -407,6 +442,7 @@ struct ExportView: View {
             }
             // Its place is kept while the core is asked what is next.
             .frame(minHeight: trip == nil ? 0 : KitButton.height)
+            AlbumUploads(app: app, m: app.cloud, tokens: tokens)
             HStack(spacing: Scale.Space.l) {
                 if let dest = model.dest {
                     Button("Open folder") { NSWorkspace.shared.open(URL(fileURLWithPath: dest)) }

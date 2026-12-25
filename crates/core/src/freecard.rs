@@ -6,6 +6,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use crate::backup::{self, CardFile, Kind};
+use crate::cloud::in_icloud;
 use crate::index::Index;
 use crate::library::Progress;
 use serde::{Deserialize, Serialize};
@@ -354,14 +355,17 @@ pub struct Outcome {
 }
 
 /// Remotes that would hold the only copy of the plan's files: none when the plan has a
-/// `local:` copy, else every remote in it (sorted).
+/// `local:` copy outside iCloud Drive, else every remote in it (sorted).
 pub fn only_copy(plan: &Plan) -> Vec<String> {
     let copies = || plan.files.iter().flat_map(|f| f.copies.iter());
-    if copies().any(|c| c.remote.starts_with("local:")) {
+    if copies().any(|c| c.remote.starts_with("local:") && !in_icloud(&c.remote)) {
         return Vec::new();
     }
     copies()
-        .map(|c| c.remote.clone())
+        .map(|c| match in_icloud(&c.remote) {
+            true => "iCloud Drive".to_string(),
+            false => c.remote.clone(),
+        })
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect()

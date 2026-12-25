@@ -8,12 +8,18 @@ Small leftovers and known issues. Owner tasks (manual checks, real-window review
 1. The SwiftUI app (`mac/`) reached the Tauri app on tag `native-parity`. New features go into the native app only.
 2. Tauri catches up later from `git log native-parity..main`. No separate change list.
 3. Not yet seen in a running app: crop corners, ratio lock, level joystick, Card, Export, Settings, Presets,
-   Close-ups, photo notes, the Details tab, straighten's kept frame, Reset and the Edit gaps (paste picker, batch Auto, `\` hold). One real-window pass covers them.
+   Close-ups, photo notes, Cloud accounts (Settings), cloud places in Back up, the Google Photos album in Export, the Details tab, straighten's kept frame, Reset and the Edit gaps (paste picker, batch Auto, `\` hold). One real-window pass covers them.
 
 ## Ideas for later
 
 - Expand image (owner, 2026-12-15): make the canvas bigger than the photo and fill the new area, for example the
   corners a straighten cuts off. Open: how to fill (plain, mirrored edge, or an AI model whose licence we can ship).
+
+## Cloud accounts (2026-12-25), waiting on the owner
+
+- Google is retiring the OAuth client rclone shares (its docs: during 2026). Make our own (Desktop app; `drive.file` and the
+  Photos Library API) and build with `RAWFLOW_GOOGLE_CLIENT_ID` and `RAWFLOW_GOOGLE_CLIENT_SECRET`.
+- No provider has been signed in to for real: tests use a fake rclone. Try each once, OneDrive with spike K4.
 
 ## Tests
 

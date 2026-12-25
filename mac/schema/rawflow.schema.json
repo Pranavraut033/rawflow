@@ -218,6 +218,31 @@
         "type": "array"
       }
     },
+    "cloud_album": {
+      "kind": "job",
+      "req": {
+        "$ref": "#/definitions/CloudAlbumReq"
+      },
+      "res": {
+        "$ref": "#/definitions/JobId"
+      }
+    },
+    "cloud_connect": {
+      "kind": "job",
+      "req": {
+        "$ref": "#/definitions/CloudConnectReq"
+      },
+      "res": {
+        "$ref": "#/definitions/JobId"
+      }
+    },
+    "cloud_places": {
+      "kind": "quick",
+      "req": null,
+      "res": {
+        "$ref": "#/definitions/CloudPlaces"
+      }
+    },
     "edit_auto_light": {
       "kind": "quick",
       "req": {
@@ -1214,6 +1239,61 @@
       },
       "required": [
         "path"
+      ],
+      "type": "object"
+    },
+    "AlbumReport": {
+      "description": "What an album upload did. \"Uploaded\" is rclone's word, not a hash check: never a backup.",
+      "properties": {
+        "album": {
+          "description": "The album's name as Google Photos shows it.",
+          "type": "string"
+        },
+        "already_there": {
+          "description": "The same picture was in the album before.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "cancelled": {
+          "type": "boolean"
+        },
+        "failed": {
+          "description": "File and why.",
+          "items": {
+            "items": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "left_out": {
+          "description": "Files that are no JPEG.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "uploaded": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "album",
+        "already_there",
+        "cancelled",
+        "failed",
+        "left_out",
+        "uploaded"
       ],
       "type": "object"
     },
@@ -2448,6 +2528,143 @@
         "index"
       ],
       "type": "object"
+    },
+    "CloudAccount": {
+      "description": "An account rclone knows, made here or by hand.",
+      "properties": {
+        "backup": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CardDest"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where a backup to it goes; none for Google Photos, and for a remote only its owner knows the right folder of."
+        },
+        "label": {
+          "description": "The provider's name, or rclone's for one rawflow has no sign-in for (`crypt`, `sftp`).",
+          "type": "string"
+        },
+        "name": {
+          "description": "rclone's name of the remote, without the colon.",
+          "type": "string"
+        },
+        "provider": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CloudProvider"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "label",
+        "name"
+      ],
+      "type": "object"
+    },
+    "CloudAlbumReq": {
+      "additionalProperties": false,
+      "description": "Request of `cloud_album`: the JPEGs of `photos` exported into `folder` go to `album` of a Google Photos account.",
+      "properties": {
+        "account": {
+          "type": "string"
+        },
+        "album": {
+          "type": "string"
+        },
+        "folder": {
+          "type": "string"
+        },
+        "photos": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "account",
+        "album",
+        "folder",
+        "photos"
+      ],
+      "type": "object"
+    },
+    "CloudConnectReq": {
+      "additionalProperties": false,
+      "description": "Request of `cloud_connect`. `client_id` and `client_secret`: the person's own OAuth client, both or neither.",
+      "properties": {
+        "client_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "client_secret": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "provider": {
+          "$ref": "#/definitions/CloudProvider"
+        }
+      },
+      "required": [
+        "provider"
+      ],
+      "type": "object"
+    },
+    "CloudPlaces": {
+      "description": "Every cloud place this computer has.",
+      "properties": {
+        "accounts": {
+          "items": {
+            "$ref": "#/definitions/CloudAccount"
+          },
+          "type": "array"
+        },
+        "error": {
+          "description": "Why the accounts could not be read (no rclone, a locked config); iCloud Drive does not need them.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "icloud": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CardDest"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "rawflow's folder in iCloud Drive, when this Mac has iCloud Drive on. macOS uploads what is in it."
+        }
+      },
+      "required": [
+        "accounts"
+      ],
+      "type": "object"
+    },
+    "CloudProvider": {
+      "description": "A provider rawflow can sign in to.",
+      "enum": [
+        "google_drive",
+        "onedrive",
+        "dropbox",
+        "box",
+        "pcloud",
+        "google_photos"
+      ],
+      "type": "string"
     },
     "CommitReq": {
       "additionalProperties": false,
@@ -5529,7 +5746,9 @@
         "photo_check",
         "set_flags",
         "backup_check",
-        "backup_restore"
+        "backup_restore",
+        "cloud_connect",
+        "cloud_album"
       ],
       "type": "string"
     },
@@ -5894,6 +6113,42 @@
             },
             "value": {
               "$ref": "#/definitions/RestoreReport"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "cloud_connect"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/definitions/CloudAccount"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "cloud_album"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/definitions/AlbumReport"
             }
           },
           "required": [

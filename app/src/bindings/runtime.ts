@@ -99,6 +99,8 @@ export const JOB_KINDS = [
   "set_flags",
   "backup_check",
   "backup_restore",
+  "cloud_connect",
+  "cloud_album",
 ] as const;
 
 export const COMMAND_NAMES = [
@@ -229,6 +231,9 @@ export const COMMAND_NAMES = [
   "clipboard_pin",
   "clipboard_unpin",
   "clipboard_remove",
+  "cloud_places",
+  "cloud_connect",
+  "cloud_album",
 ] as const;
 
 export const EVENT_NAMES = [

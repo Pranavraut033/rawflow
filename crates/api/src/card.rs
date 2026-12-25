@@ -11,7 +11,8 @@ use crate::commands::{batch_changed, batch_progress, AppState};
 use crate::error::IpcError;
 use crate::jobs::{spawn, spawn_trip, Emit, Event, JobId, JobKind, JobResult, LibraryChanged};
 use rawflow_core::backup::{self, BackupParts, BackupRun, Dest, Opts, RestorePlan};
-use rawflow_core::library::{FolderId, GridOptions, ItemKey, Library, Progress, Smart};
+use rawflow_core::cloud::{self, CloudPlaces, Provider};
+use rawflow_core::library::{FolderId, GridOptions, Hash, ItemKey, Library, Progress, Smart};
 use rawflow_core::trips::{
     self, BackupRequest, MergePlan, Problem, RowTag, Trip, TripPlan, TripRow, TripSel, TripStatus,
 };
@@ -191,6 +192,29 @@ pub struct BackupRestorePlanReq {
 #[serde(deny_unknown_fields)]
 pub struct BackupRestoreApplyReq {
     pub plan_id: String,
+}
+
+/// Request of `cloud_connect`. `client_id` and `client_secret`: the person's own OAuth client, both or neither.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CloudConnectReq {
+    pub provider: Provider,
+    pub client_id: Option<String>,
+    pub client_secret: Option<String>,
+}
+
+/// Request of `cloud_album`: the JPEGs of `photos` exported into `folder` go to `album` of a Google Photos account.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CloudAlbumReq {
+    pub account: String,
+    pub album: String,
+    pub photos: Vec<Hash>,
+    pub folder: PathBuf,
 }
 
 /// Request of `library_trip_rename`.
@@ -720,6 +744,48 @@ pub fn card_backup_apply(
         let req = backup_request(req)?;
         let rep = trips::backup_trips(&lib, &req, &|p| job.progress(p), &job.cancel)?;
         Ok((JobResult::CardBackup(mirror(&rep)?), None))
+    })
+}
+
+/// The accounts rclone knows and this Mac's iCloud Drive.
+pub fn cloud_places(
+    _state: &AppState,
+    _events: &dyn Emit,
+    _req: (),
+) -> Result<CloudPlaces, IpcError> {
+    Ok(cloud::places())
+}
+
+/// Opens the provider's sign-in page in the browser and waits for it; cancel closes the wait.
+pub fn cloud_connect(
+    state: &Arc<AppState>,
+    events: &Arc<dyn Emit>,
+    req: CloudConnectReq,
+) -> Result<JobId, IpcError> {
+    spawn(state, events, JobKind::CloudConnect, None, move |job| {
+        let client = req.client_id.as_deref().zip(req.client_secret.as_deref());
+        let account = v1(cloud::connect(req.provider, client, &job.cancel))?;
+        Ok((JobResult::CloudConnect(account), None))
+    })
+}
+
+/// Adds exported JPEGs to a Google Photos album. Its own job: a failed upload leaves the export done.
+pub fn cloud_album(
+    state: &Arc<AppState>,
+    events: &Arc<dyn Emit>,
+    req: CloudAlbumReq,
+) -> Result<JobId, IpcError> {
+    let lib = state.library()?;
+    spawn(state, events, JobKind::CloudAlbum, None, move |job| {
+        let files = v1(cloud::album_files(&lib, &req.photos, &req.folder))?;
+        let rep = v1(cloud::upload_album(
+            &req.account,
+            &req.album,
+            &files,
+            &|p| job.progress(p),
+            &job.cancel,
+        ))?;
+        Ok((JobResult::CloudAlbum(rep), None))
     })
 }
 

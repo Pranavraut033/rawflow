@@ -91,6 +91,7 @@ struct SettingsView: View {
                     .shake(trigger: model.authorTries)
                     .help("Others see this name when they import your presets")
             }
+            section("Cloud accounts") { CloudAccounts(m: app.cloud, tokens: tokens) }
             section("Paths") {
                 path("Library", model.paths?.dataDir)
                 path("Cache", model.paths?.cacheDir)

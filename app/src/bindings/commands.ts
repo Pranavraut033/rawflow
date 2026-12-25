@@ -29,6 +29,9 @@ import type { CardTripsMergeReq } from "./CardTripsMergeReq";
 import type { CardTripsPlanReq } from "./CardTripsPlanReq";
 import type { CardTripsRows } from "./CardTripsRows";
 import type { CardTripsRowsReq } from "./CardTripsRowsReq";
+import type { CloudAlbumReq } from "./CloudAlbumReq";
+import type { CloudConnectReq } from "./CloudConnectReq";
+import type { CloudPlaces } from "./CloudPlaces";
 import type { CommitReq } from "./CommitReq";
 import type { Counts } from "./Counts";
 import type { Credit } from "./Credit";
@@ -798,6 +801,21 @@ export function clipboardRemove(req: { index: number, }): Promise<Array<{ label:
   return invoke<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, source?: string, }>>("clipboard_remove", { req });
 }
 
+/** `cloud_places` (quick) */
+export function cloudPlaces(): Promise<CloudPlaces> {
+  return invoke<CloudPlaces>("cloud_places", { req: null });
+}
+
+/** `cloud_connect` (job, answers a JobId; progress and result arrive as events) */
+export function cloudConnect(req: CloudConnectReq): Promise<JobId> {
+  return invoke<JobId>("cloud_connect", { req });
+}
+
+/** `cloud_album` (job, answers a JobId; progress and result arrive as events) */
+export function cloudAlbum(req: CloudAlbumReq): Promise<JobId> {
+  return invoke<JobId>("cloud_album", { req });
+}
+
 /** All commands as one object, so tests can swap it (`src/ipc/mock.ts`). */
 export interface Commands {
   libraryAddFolder(req: AddFolderReq): Promise<number>;
@@ -936,6 +954,9 @@ folder: number | null, }): Promise<Array<string>>;
   clipboardPin(req: { index: number, }): Promise<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, source?: string, }>>;
   clipboardUnpin(req: { index: number, }): Promise<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, source?: string, }>>;
   clipboardRemove(req: { index: number, }): Promise<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, source?: string, }>>;
+  cloudPlaces(): Promise<CloudPlaces>;
+  cloudConnect(req: CloudConnectReq): Promise<JobId>;
+  cloudAlbum(req: CloudAlbumReq): Promise<JobId>;
 }
 
 export const commands: Commands = {
@@ -1066,6 +1087,9 @@ export const commands: Commands = {
   clipboardPin,
   clipboardUnpin,
   clipboardRemove,
+  cloudPlaces,
+  cloudConnect,
+  cloudAlbum,
 };
 
 /** Event payloads by event name (S09 §3.5). */

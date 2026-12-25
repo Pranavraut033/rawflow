@@ -140,3 +140,10 @@ func a_restore_applies_the_plan_by_id_and_keeps_its_failures() async throws {
     #expect(app.toasts.map(\.kind) == [.warning])
     #expect(app.toasts.first?.action?.label == "Show in Library")
 }
+
+@Test
+func icloud_is_named_as_people_know_it() {
+    let path = "/Users/me/Library/Mobile Documents/com~apple~CloudDocs/rawflow"
+    #expect(BackupWords.place(path, home: "/Users/me") == "iCloud Drive/rawflow")
+    #expect(!BackupWords.inICloud("/Users/me/Pictures"))
+}

@@ -315,6 +315,10 @@ fn p1_scope_overwrite_and_skip_codes() {
     };
     lib.record_export(ha, &out, &eh, meta).unwrap();
     let keys = [a.clone(), b.clone()];
+    // an album takes what is exported already, from this folder only
+    let album = |dir: &Path| rawflow_core::cloud::album_files(&lib, &[ha.clone(), hb.clone()], dir);
+    assert_eq!(album(&dest).unwrap(), std::slice::from_ref(&out));
+    assert!(album(&photos).unwrap().is_empty());
     let p = plan(&lib, &keys, &settings(&dest)).unwrap();
     assert_eq!(
         target_names(&p),
