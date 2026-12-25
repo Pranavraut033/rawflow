@@ -101,6 +101,9 @@ see `docs/RELEASING.md`.
 - Cargo reads `.cargo/config.toml` from every parent directory, so worktrees under
   `.claude/worktrees/` inherit that target dir and share its build lock with the main checkout. Set
   `CARGO_TARGET_DIR` to a separate folder (under `/Volumes/ExtSSD/rawflow/`) to build in parallel.
+- Never run heavy builds from several sessions at once on the ExtSSD: it drops out under that load, and the
+  failures look like code failures (CLI tests get empty output, `extern location ... does not exist`). Take turns,
+  and rerun the suite once the disk is back.
 - Sibling worktrees (`../rawflow-*`) do not see that file and build into their own `./target` unless
   `CARGO_TARGET_DIR` is set.
 - Kept on the SSD: `target/` (default `debug`, `release`), `target/D` (`app/.cargo`, `npm run bindings`),

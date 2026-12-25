@@ -44,6 +44,9 @@ Edit documents and presets that feed `Params` are in [core-edit-model.md](core-e
 - **`detail.dehaze` is also measured once per decode** (`render::haze_map`, kept beside the decode, passed in
   `Params::haze`), so a preview rectangle and the export remove the same haze. The airlight is **neutral on purpose**:
   a coloured one shifts hue (a blue sky turned mint). Do not "restore" its colour (S02 §3.4a).
+  The map is a fast guided filter on a decode shrunk to at most 768 px on the long side, sampled bilinearly, so dehaze needs no
+  preview margin and no extra GPU pass (binding 8). Never use a plain box-blurred dark channel: it leaves halos at
+  tree tops against the sky (`docs/spikes.md`, dehaze candidates).
 - **Retouch spots (`retouch.rs`) patch the decoded linear pixels, after every measurement.** Auto EV, auto WB, subject,
   noise σ and haze read the unpatched pixels in preview and export alike; a new measurement must too. The preview keeps
   one patched copy on `Decoded`, and the spot hash is in the level lookup and the GPU upload `Key`. No spots: no copy, no pass.
