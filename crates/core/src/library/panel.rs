@@ -21,9 +21,10 @@ pub const SUGGESTED_MIN_EDITED: usize = 5;
 /// Per-control use counts, one per device (local key `control_usage`).
 pub type UsageCounts = BTreeMap<String, u64>;
 
-/// False for the retouch spots: their own tool edits them, so the panel never shows, pins, counts or suggests them.
+/// False for the retouch spots and the geometry controls: the retouch and crop tools edit them, so the panel never
+/// shows, pins, counts or suggests them. `edit::panel()` still lists them, because the tools read their labels and ranges there.
 fn in_panel(c: &PanelControl) -> bool {
-    !matches!(c.kind, ControlKind::Retouch)
+    !matches!(c.kind, ControlKind::Retouch) && !c.id.starts_with("geometry.")
 }
 
 /// Every group control (not `strength`) in table order, with its label and default `front`.
@@ -39,7 +40,7 @@ fn table() -> Vec<(String, String, bool)> {
 
 /// The top-level control that owns `id`: the control itself, or the one whose `fields` list it
 /// (`basic.hsl.red.h` → `basic.hsl`, `basic.wb_pick` → `wb_picker`). `strength`, the retouch
-/// spots and unknown ids have none.
+/// spots, geometry and unknown ids have none.
 fn owner(id: &str) -> Option<String> {
     panel()
         .sections
@@ -74,7 +75,10 @@ pub fn front_ids(section: &PanelSection, l: &PanelLayout) -> Vec<String> {
         .map(|c| c.id.clone())
         .collect();
     for id in &l.pinned {
-        let extra = section.controls.iter().any(|c| &c.id == id && !c.front);
+        let extra = section
+            .controls
+            .iter()
+            .any(|c| in_panel(c) && &c.id == id && !c.front);
         if extra && !out.contains(id) {
             out.push(id.clone());
         }
@@ -596,19 +600,28 @@ mod tests {
         assert_eq!(lay.front.len(), section("detail").controls.len());
     }
 
-    /// S10 §2.2: the retouch tool owns the spots, so no layout, pin, count or suggestion holds them.
+    /// S10 §2.2: the retouch and crop tools own the spots and geometry, so no layout, pin, count or suggestion holds
+    /// them; a pin stored before that is ignored.
     #[test]
-    fn s10_a20_retouch_is_not_a_panel_control() {
-        let id = "retouch.spots";
-        let l = PanelLayout::default();
-        assert_eq!(
-            front_ids(&section("geometry"), &l),
-            s(&["geometry.crop", "geometry.rotate"])
-        );
-        assert!(!more_ids(&section("geometry"), &l).contains(&id.to_string()));
-        assert!(!show_everything(&l).pinned.contains(&id.to_string()));
-        assert!(rank_suggested(&[(id.to_string(), 9)].into()).is_empty());
+    fn s10_a20_a28_tool_controls_are_not_in_the_panel() {
+        let geo = section("geometry");
+        let mut ids: Vec<String> = geo.controls.iter().map(|c| c.id.clone()).collect();
+        assert!(ids.contains(&"geometry.flip_h".to_string())); // the crop tool still reads them
+        ids.push("retouch.spots".into());
+        let old = PanelLayout {
+            pinned: ids.clone(),
+            ..Default::default()
+        };
+        for l in [&PanelLayout::default(), &old] {
+            assert!(front_ids(&geo, l).is_empty() && more_ids(&geo, l).is_empty());
+        }
+        let all = show_everything(&PanelLayout::default()).pinned;
+        assert!(!all.is_empty() && ids.iter().all(|id| !all.contains(id)));
+        let counts: UsageCounts = ids.iter().map(|id| (id.clone(), 9)).collect();
+        assert!(rank_suggested(&counts).is_empty());
+        assert!(to_promote(&PanelLayout::default(), &counts).is_empty());
         let mut d = EditDoc::default();
+        d.set("geometry.rotate", "90").unwrap();
         d.add_spot(crate::edit::Spot {
             kind: crate::edit::SpotKind::RedEye,
             x: 0.5,
