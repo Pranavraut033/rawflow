@@ -931,13 +931,23 @@ pub fn card_free_apply(
 
 // ---------- trips (S13 §3.6) ----------
 
-/// The trips the card holds, read only (S13 §3.2 item 1).
+/// The trips the card holds, read only (S13 §3.2 item 1). `default_root` is the folder chosen last time
+/// (local `import_root`) while it is there.
 pub fn card_trips_plan(
-    _state: &AppState,
+    state: &AppState,
     _events: &dyn Emit,
     req: CardTripsPlanReq,
 ) -> Result<TripPlan, IpcError> {
-    Ok(trips::plan(&req.src)?)
+    let mut plan = trips::plan(&req.src)?;
+    let chosen = state
+        .library()
+        .ok()
+        .and_then(|lib| lib.local_setting("import_root").ok().flatten())
+        .and_then(|v| v.as_str().map(PathBuf::from));
+    if let Some(root) = chosen.filter(|p| p.is_dir()) {
+        plan.default_root = root;
+    }
+    Ok(plan)
 }
 
 /// Tags, problem and selection of the rows. The library's trip names are the existing ones; no

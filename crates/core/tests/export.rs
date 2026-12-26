@@ -1163,10 +1163,8 @@ fn s08_a20_a_file_cut_after_the_plan_fails_alone() {
     assert_eq!(r.written.len(), 2, "{r:?}");
     assert_eq!(r.failed.len(), 1);
     assert_eq!(r.failed[0].0, hex(&b));
-    assert!(
-        ["E_DECODE_CORRUPT", "E_DECODE_UNSUPPORTED"].contains(&r.failed[0].1.as_str()),
-        "{r:?}"
-    );
+    // S04 item 10a: a changed file is not this photo any more, so it is not even decoded
+    assert_eq!(r.failed[0].1, "E_FILE_UNREADABLE", "{r:?}");
     assert_eq!(files(&dest), ["A.jpg", "C.jpg"], "no tmp file");
 }
 

@@ -2200,6 +2200,15 @@ pub fn preview_open(
     _events: &dyn Emit,
     req: PreviewOpenReq,
 ) -> Result<SessionId, IpcError> {
+    let library = state.library().ok();
+    if library.is_some_and(|lib| lib.is_replaced(&req.path).unwrap_or(false)) {
+        return Err(EditError::FileUnreadable {
+            path: req.path.to_string_lossy().into_owned(),
+            cause: "another file is there now, for example from another card; scan its folder in Library"
+                .to_string(),
+        }
+        .into());
+    }
     Ok(state.engine.open(&req.path)?)
 }
 
@@ -2512,9 +2521,7 @@ pub struct PhotoNotes {
 fn notes_meta(lib: &Library, hash: &str) -> Result<Meta, IpcError> {
     let st = lib.state(hash)?;
     Ok(st
-        .paths
-        .iter()
-        .find(|p| p.is_file())
+        .original()
         .and_then(|p| exif::read(p).ok())
         .unwrap_or_default())
 }

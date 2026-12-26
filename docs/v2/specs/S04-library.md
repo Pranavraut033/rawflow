@@ -48,7 +48,11 @@ Pixel maths is S02; edit storage is S01; sync is S07; grid layout and keys are S
    `query` with `folder = None` as an offline item named from that row.
 10. A folder whose path does not exist now (unplugged drive) is shown offline with its last known contents; `scan` returns
     `E_FOLDER_MISSING`; nothing is deleted. When the path exists again, the next `scan` finds the files known.
-    (`S04-A17`, `S04-A33`)
+    (`S04-A17`, `S04-A33`) Its unread photos stay listed too. (`S04-A83`)
+10a. **A card swapped for another** (same mount path, same file names): a path stands for a photo only while its size and mtime
+    equal the `paths` row; else the photo is offline there, `preview_open` refuses the path (`Library::is_replaced`), and a scan
+    sorts it out. A photo with several paths uses one that holds it now. The Mac app scans a folder when it is chosen while
+    photos in it are offline or unread. (`S04-A82`, `S04-A84`)
 
 **Identity before the hash is known**
 11. S01 keys everything by hash. Until a file is hashed it is a **pending photo**, keyed by its path. UI item key:
@@ -383,6 +387,9 @@ New `EditError` variants; S01 §4 codes (`E_LIBRARY_IO`, `E_ARG`, `E_PHOTO_UNKNO
 | S04-A79 | Through the commands: `library_copy_daily` once a day; plan; a restore is `E_JOB_BUSY` while a job runs; after it `library_state` gives the old rating and `library_changed` was sent. |
 | S04-A80 | Mac app: a restore saves the waiting edit first, then no photo is open and folder, selection, undo, clipboard and toasts of the old library are gone; a refused one changes nothing; a failed daily copy shows its reason and the library opens. |
 | S04-A81 | A photo with Subject light: its `edited` thumbnail made without the people model is another file than the one made after the model came; when the model is removed again the one made with it still shows. |
+| S04-A82 | Another file at a hashed photo's path, before a scan: the photo is offline with its rating and has no original; after a scan it is a new photo without that rating; the first file back brings its photo back. |
+| S04-A83 | A folder gone before its photos were hashed keeps them pending and offline, and they hash when it is back; a file gone from a folder that is there is dropped; `M4ROOT/THMBNL` is not listed. |
+| S04-A84 | A photo on a card and in a copy: with the card gone, the card's folder shows it from the copy, online. |
 
 ## 6. Non-goals
 

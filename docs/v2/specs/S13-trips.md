@@ -128,6 +128,11 @@ CLI: `rawflow trips plan <src>`, `rawflow trips import <src> --root <dir> --trip
    include checkbox, editable name, a tag ("adds to existing trip" / "new trip" / "already imported" when everything is
    already in), the photo count, and "Merge with next" (icon button, labelled). Under it: `Into: <root>` with
    "Change…" (folder picker) and the primary "Import N trips". Empty name or a name used twice → inline error, no import.
+   The folder chosen is kept (local `import_root`) and offered for the next card while it is there. (`S13-A21`)
+   **Without a copy (owner, 2026-12-27):** the checkbox "Copy the photos to a folder" (on for each start of the app) hides
+   the trips when off; "Open from the card" adds the card's folder to the library and scans it. Edits stay in the library,
+   keyed by content (S04 items 10 and 11), nothing is written to the card, and no trip is made, so Free card never offers
+   those files.
 2. **Card header:** "Shoot: X" becomes "Trips: X, Y" (or the one name); Cull, Back up and Free card send `shoots`.
 3. **Library rail:** a folder that is a trip has a ⋯ button (and the context menu): "Rename…" (inline text field;
    Enter saves, Esc cancels) and "Merge into…" (a dialog with a trip select, the merge plan's count, the note "Edits,
@@ -251,3 +256,4 @@ status [trip | --folder <id>]`, `rawflow backup … [--folder <id>]`, `rawflow b
 | S13-A18 | one name in two folders, a lone JPEG beside a RAW's name, two cards at one path: ids do not change on a re-import, each photo has its own backup, and a changed card file is not freed. |
 | S13-A19 | an import larger than the free space fails with both numbers and creates nothing. |
 | S13-A20 | the date that sorts a card into trips is read from the start of the file and equals `exif::read`'s on the real samples. |
+| S13-A21 | the plan offers the import folder chosen last time while it exists, else the default. |

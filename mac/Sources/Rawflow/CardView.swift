@@ -182,7 +182,7 @@ private struct ImportPane: View {
                 tokens: tokens, icon: "sdcard", title: "Insert the card",
                 message: "Then choose its folder, usually the card itself with a DCIM folder inside.",
                 action: KitAction("Choose card folder…") { m.chooseCard() })
-            Text("rawflow splits the card into trips by date. You name them, then the photos are copied into one folder per trip, checked by hash, and appear in Library. The card is not changed.")
+            Text("rawflow splits the card into trips by date. You name them, then the photos are copied into one folder per trip, checked by hash, and appear in Library. Or open them straight from the card, without a copy. The card is not changed.")
                 .muted(tokens)
         case .checking: EmptyView()
         case .failed(let text):
@@ -218,6 +218,23 @@ private struct ImportPane: View {
                 Text(verbatim: "\(CardModel.plural(already, "file")) already imported").muted(tokens)
             }
         }
+        Toggle("Copy the photos to a folder", isOn: $m.copies).disabled(m.importing)
+        if m.copies { copyPlan } else { openInPlace }
+    }
+
+    @ViewBuilder private var openInPlace: some View {
+        Text("Edit straight from the card. Your edits are kept on this Mac, and the card is not changed.")
+            .muted(tokens)
+        AlertLine(
+            tokens: tokens, kind: .warning,
+            text: "The card stays the only place these photos are. Keep it in while you edit, and don't erase it before you have copied them.")
+        HStack(spacing: Scale.Space.s) {
+            Button("Open from the card") { m.openFromCard() }.kitButton(.primary, tokens)
+            chooseAnother
+        }
+    }
+
+    @ViewBuilder private var copyPlan: some View {
         if let text = CardModel.leftOutText(m.leftOut) { AlertLine(tokens: tokens, kind: .warning, text: text) }
         VStack(spacing: 0) {
             ForEach(m.rows) { r in

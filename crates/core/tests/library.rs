@@ -500,6 +500,100 @@ fn p1_scan_vanished_files() {
     assert!(items[0].offline);
 }
 
+/// Two cards that mount at one path and use the same file names.
+#[test]
+fn s04_a82_another_card_at_the_same_path_never_stands_in_for_a_photo() {
+    let (lib, card) = fresh("two-cards");
+    let (shot, away) = (card.join("DSC1.jpg"), card.with_file_name("card-a"));
+    jpeg(&shot, 8, 8, 1);
+    let id = lib.add_folder(&card).unwrap();
+    scan(&lib, id, false);
+    hash_all(&lib, 10);
+    let a = hash_of(&lib, &shot);
+    lib.set_rating(&a, 4).unwrap();
+    assert_eq!(lib.state(&a).unwrap().original(), Some(&shot));
+    assert!(!lib.is_replaced(&shot).unwrap());
+
+    std::fs::rename(&card, &away).unwrap();
+    jpeg(&shot, 16, 16, 2);
+    // before any scan: the first card's photo is offline, and its path is refused
+    let items = lib.query(&Query::default()).unwrap();
+    assert!(items.len() == 1 && items[0].offline && items[0].rating == 4);
+    let st = lib.state(&a).unwrap();
+    assert!(st.offline && st.original().is_none() && st.paths == [shot.clone()]);
+    assert!(lib.is_replaced(&shot).unwrap());
+
+    scan(&lib, id, false);
+    assert!(
+        !lib.is_replaced(&shot).unwrap(),
+        "listed: it opens as a new photo"
+    );
+    hash_all(&lib, 10);
+    let b = hash_of(&lib, &shot);
+    assert_ne!(a, b);
+    assert_eq!(lib.state(&b).unwrap().rating, 0);
+    assert!(lib.state(&a).unwrap().offline);
+
+    // the first card is back
+    std::fs::remove_dir_all(&card).unwrap();
+    std::fs::rename(&away, &card).unwrap();
+    scan(&lib, id, false);
+    hash_all(&lib, 10);
+    let st = lib.state(&a).unwrap();
+    assert!(!st.offline && st.rating == 4);
+}
+
+#[test]
+fn s04_a83_a_card_pulled_out_keeps_its_unread_photos() {
+    let (lib, card) = fresh("pulled");
+    jpeg(&card.join("a.jpg"), 8, 8, 1);
+    jpeg(&card.join("b.jpg"), 8, 8, 2);
+    jpeg(&card.join("PRIVATE/M4ROOT/THMBNL/C0001T01.JPG"), 8, 8, 3);
+    let id = lib.add_folder(&card).unwrap();
+    assert_eq!(scan(&lib, id, false).new_pending, 2, "no video thumbnail");
+    let away = card.with_file_name("away");
+    std::fs::rename(&card, &away).unwrap();
+    let rep = hash_all(&lib, 10);
+    assert!(rep.hashed == 0 && rep.failed.is_empty());
+    let items = lib.query(&Query::default()).unwrap();
+    assert!(items.len() == 2 && items.iter().all(|i| i.offline));
+    std::fs::rename(&away, &card).unwrap();
+    assert_eq!(hash_all(&lib, 10).hashed, 2);
+    // a file gone from a folder that is there is still forgotten (S04 item 13a)
+    jpeg(&card.join("c.jpg"), 8, 8, 4);
+    scan(&lib, id, false);
+    std::fs::remove_file(card.join("c.jpg")).unwrap();
+    hash_all(&lib, 10);
+    assert_eq!(lib.query(&Query::default()).unwrap().len(), 2);
+}
+
+/// Opened on the card, copied later, card out: the copy opens, also in the card's folder.
+#[test]
+fn s04_a84_a_copy_stands_in_for_the_card_that_is_out() {
+    let (lib, card) = fresh("copy-stands-in");
+    let copies = card.with_file_name("trip");
+    jpeg(&card.join("a.jpg"), 8, 8, 1);
+    std::fs::create_dir_all(&copies).unwrap();
+    std::fs::copy(card.join("a.jpg"), copies.join("a.jpg")).unwrap();
+    let on_card = lib.add_folder(&card).unwrap();
+    let copied = lib.add_folder(&copies).unwrap();
+    for id in [on_card, copied] {
+        scan(&lib, id, false);
+    }
+    hash_all(&lib, 10);
+    let shown = || {
+        let q = Query {
+            folder: Some(on_card),
+            ..Query::default()
+        };
+        let i = lib.query(&q).unwrap().remove(0);
+        (i.path.unwrap(), i.offline)
+    };
+    assert_eq!(shown(), (card.join("a.jpg"), false));
+    std::fs::rename(&card, card.with_file_name("away")).unwrap();
+    assert_eq!(shown(), (copies.join("a.jpg"), false));
+}
+
 #[test]
 fn s04_a17_missing_folder_is_offline_with_its_photos_and_nothing_is_deleted() {
     let (lib, photos) = fresh("offline");

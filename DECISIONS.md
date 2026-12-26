@@ -261,6 +261,9 @@ Done means: each phase built, its checks passed in this worktree's own build fol
 - Automatic exposure stops where the main face's skin reaches 0.30 in linear light, about what the camera's own JPEGs give (0.27 to 0.33). It only holds brightening back; a face under 0.06 of the long side counts less. Always on, no setting, `PIPELINE_VERSION` stays 6 because it is not released (reversible: yes)
 - The face detectors run on the CPU instead of CoreML, which took 4.6 s to load them in every process. Cull uses them too: face boxes match, blink results were not compared (reversible: yes)
 - 2026-12-26, owner, on the night portraits after the face fix (DSC02773, 02504, 02477, 02639): "They look right". The verdict on the rest of the look change is still open (reversible: yes)
+- 2026-12-27, owner: Import gets a "Copy the photos to a folder" checkbox; off opens the photos from the card, with the edits in the library on the internal disk. It is on at each start, because a card is the only copy of its photos (reversible: yes)
+- The import folder last chosen is kept (`import_root`) and offered while it exists, else `~/Pictures/rawflow` (reversible: yes)
+- A photo whose file changed size or date is offline until a scan, everywhere (view, edit, export, auto) — another card at the same path has the same file names, and an edit or export could land on the wrong photo (reversible: yes)
 
 ### Blocked
 - 2026-12-26 03:28: macOS stopped answering file-access requests for removable volumes (`kTCCServiceSystemPolicyRemovableVolumes` approvals time out for every program), so nothing on `/Volumes/ExtSSD` can be read: no build, test or sample photo. Options: (1) answer a permission prompt if one shows; (2) log out and in, or restart; (3) free 15 GB or more on the internal disk and build there. Recommendation: 1, then 2. Not tried: restarting the permission service, remounting the drive, or getting round the permission — those are the owner's.

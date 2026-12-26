@@ -116,7 +116,15 @@ extension AppModel {
     func choose(folder id: Int?) {
         folder = id
         gridByPointer = startedByPointer
-        Task { await loadItems() }
+        Task {
+            await loadItems()
+            // A card or drive that is back, or another card in its place: the scan sorts out which photos these are.
+            if let id, folder == id, !reading, folders.first(where: { $0.id == id })?.offline == false,
+                items.contains(where: { $0.offline || $0.key.hash == nil })
+            {
+                scan(id)
+            }
+        }
     }
 
     // MARK: Folders
@@ -132,13 +140,21 @@ extension AppModel {
     }
 
     /// A folder from the chooser or dropped on the window.
-    func addFolder(_ url: URL) {
+    /// `orEnclosing`: a folder inside one already added opens that one, instead of a refusal.
+    func addFolder(_ url: URL, orEnclosing: Bool = false) {
         guard let client else { return }
         addingFolder = true
         Task {
             defer { addingFolder = false }
             do {
-                let id = try await client.libraryAddFolder(AddFolderReq(path: url.path))
+                let id: Int
+                do {
+                    id = try await client.libraryAddFolder(AddFolderReq(path: url.path))
+                } catch ServeError.ipc(let err) where orEnclosing && err.code == .eFolderNested {
+                    let around = try await client.libraryFolders().first { url.path.hasPrefix($0.path + "/") }
+                    guard let around else { throw ServeError.ipc(err) }
+                    id = around.id
+                }
                 try await client.localSet(LocalSetReq(key: "last_folder", value: .int(Int64(id))))
                 choose(folder: id)
                 scan(id)

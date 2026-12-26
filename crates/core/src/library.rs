@@ -390,8 +390,16 @@ pub struct PhotoState {
     pub rev_edit: u64,
     pub rev_rating: u64,
     pub rev_flag: u64,
+    // the ones that still hold this photo come first
     pub paths: Vec<PathBuf>,
     pub offline: bool,
+}
+
+impl PhotoState {
+    /// A file on disk that still holds this photo.
+    pub fn original(&self) -> Option<&PathBuf> {
+        self.paths.first().filter(|_| !self.offline)
+    }
 }
 
 /// One `history` row (S01 §3.4), as `history` lists it. `document` is `Unreadable` for an
@@ -750,6 +758,14 @@ pub(crate) fn mtime_ns(m: &std::fs::Metadata) -> i64 {
         .ok()
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map_or(0, |d| d.as_nanos() as i64)
+}
+
+/// The file at `path` is still the one its `paths` row was read from: same size and mtime. Another card at the same
+/// path has the same file names, so being there is not enough. A row a rawflow 1 index left without them passes.
+fn is_original(path: &Path, size: Option<i64>, mtime: Option<i64>) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| {
+        size.is_none_or(|s| s == m.len() as i64) && mtime.is_none_or(|t| t == mtime_ns(&m))
+    })
 }
 
 // ---------- schema ----------
@@ -1413,7 +1429,10 @@ fn list_files(root: &Path, cancel: &AtomicBool) -> Result<Listing, EditError> {
             }
             let path = ent.path();
             if ft.is_dir() {
-                stack.push(path);
+                // a Sony card's pictures of its videos, which card import leaves out too
+                if !path.ends_with("M4ROOT/THMBNL") {
+                    stack.push(path);
+                }
             } else if ft.is_file() {
                 let Some(kind) = kind_of(&path) else { continue };
                 match ent.metadata() {
@@ -2156,10 +2175,18 @@ impl Library {
         let m1 = match std::fs::metadata(path) {
             Ok(m) => m,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                self.with(|c| {
-                    c.execute("DELETE FROM pending_files WHERE path = ?1", [&p.path])?;
-                    Ok(())
-                })?;
+                // A card or drive pulled out keeps its unread photos (S04 item 10); a file gone from a folder that is
+                // there is forgotten.
+                let away = self
+                    .folders_raw()?
+                    .iter()
+                    .any(|(id, root)| *id == p.folder_id && !root.is_dir());
+                if !away {
+                    self.with(|c| {
+                        c.execute("DELETE FROM pending_files WHERE path = ?1", [&p.path])?;
+                        Ok(())
+                    })?;
+                }
                 return Ok(Hashed::Skipped);
             }
             Err(e) => return fail(e.to_string()),
@@ -2168,13 +2195,14 @@ impl Library {
             Ok(h) => h,
             Err(e) => return fail(e.to_string()),
         };
+        // before the second stat, so that a card pulled out here stores no empty metadata
+        let meta = read_meta(path);
         failpoint!("hash_pending.mid_stat");
         match std::fs::metadata(path) {
             Ok(m2) if m2.len() == m1.len() && mtime_ns(&m2) == mtime_ns(&m1) => {}
             _ => return Ok(Hashed::Skipped),
         }
         let (size, mtime) = (m1.len() as i64, mtime_ns(&m1));
-        let meta = read_meta(path);
         failpoint!("hash_pending.before_move");
         let device = &self.device;
         self.with(|c| {
@@ -2331,6 +2359,20 @@ impl Library {
         })
     }
 
+    /// A hashed photo's path that holds another file now, which no scan has seen yet: opening it would show one photo
+    /// with another's edit.
+    pub fn is_replaced(&self, path: &Path) -> Result<bool, EditError> {
+        let row: Option<(Option<i64>, Option<i64>)> = self.with(|c| {
+            Ok(c.query_row(
+                "SELECT size, mtime_ns FROM paths WHERE path = ?1 AND path NOT IN (SELECT path FROM pending_files)",
+                [path.to_string_lossy()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?)
+        })?;
+        Ok(row.is_some_and(|(size, mtime)| path.exists() && !is_original(path, size, mtime)))
+    }
+
     fn folders_raw(&self) -> Result<Vec<(i64, PathBuf)>, EditError> {
         self.with(|c| {
             Ok(c.prepare("SELECT id, path FROM folders")?
@@ -2389,14 +2431,19 @@ impl Library {
                     r.folder_id.is_some() && (q.folder.is_none() || r.folder_id == q.folder)
                 })
                 .collect();
-            // item 9: the first present path in the folder, else the first present one, else the first known
+            let live = |r: &&PRow| is_original(Path::new(&r.path), r.size, r.mtime_ns);
+            let on_disk = scope
+                .iter()
+                .copied()
+                .find(live)
+                .or_else(|| all.iter().find(live));
+            // item 9: a path in the folder that holds the photo now, else any such path; with none, the first present
+            // path in the folder, else the first present one, else the first known
             let Some(first) = scope.first().copied() else {
                 continue;
             };
-            let pick = scope
-                .iter()
-                .copied()
-                .find(|r| r.present)
+            let pick = on_disk
+                .or_else(|| scope.iter().copied().find(|r| r.present))
                 .or_else(|| all.iter().find(|r| r.present))
                 .unwrap_or(first);
             if hide_paired(&pick.path) {
@@ -2420,7 +2467,7 @@ impl Library {
                 flag: ph.flag,
                 edited: is_edited(&ph.doc_json),
                 export_state: export_state_of(exp, hash_stored(&ph.doc_json, &fps)),
-                offline: !all.iter().any(|r| exists(Path::new(&r.path))),
+                offline: on_disk.is_none(),
                 versions: ph.versions,
             };
             let time = capture_sort_key(ph.captured_at.as_deref(), pick.mtime_ns);
@@ -2580,8 +2627,7 @@ impl Library {
             .iter()
             .filter(|(p, s, m)| match key {
                 ItemKey::Pending(_) => p.exists(),
-                ItemKey::Hash(_) => std::fs::metadata(p)
-                    .is_ok_and(|md| *s == Some(md.len() as i64) && *m == Some(mtime_ns(&md))),
+                ItemKey::Hash(_) => s.is_some() && m.is_some() && is_original(p, *s, *m),
             })
             .map(|k| k.0.clone())
             .collect();
@@ -2650,13 +2696,19 @@ impl Library {
         let (st, paths) = self.with(|c| {
             let st = state_row(c, hash)?;
             let paths = c
-                .prepare("SELECT path FROM paths WHERE hash = ?1 ORDER BY path")?
-                .query_map([hash], |r| r.get::<_, String>(0))?
+                .prepare("SELECT path, size, mtime_ns FROM paths WHERE hash = ?1 ORDER BY path")?
+                .query_map([hash], |r| {
+                    Ok((PathBuf::from(r.get::<_, String>(0)?), r.get(1)?, r.get(2)?))
+                })?
                 .collect::<Result<Vec<_>, _>>()?;
             Ok((st, paths))
         })?;
-        let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
-        let offline = !paths.iter().any(|p| p.exists());
+        let (mut paths, gone): (Vec<_>, Vec<_>) = paths
+            .into_iter()
+            .partition(|(p, size, mtime)| is_original(p, *size, *mtime));
+        let offline = paths.is_empty();
+        paths.extend(gone);
+        let paths = paths.into_iter().map(|(p, ..)| p).collect();
         let cursor = st.cursor.map(|c| c.max(0) as u64);
         Ok((
             PhotoState {
@@ -3470,6 +3522,7 @@ struct PRow {
     path: String,
     present: bool,
     folder_id: Option<i64>,
+    size: Option<i64>,
     mtime_ns: Option<i64>,
 }
 
@@ -3510,7 +3563,7 @@ fn load_query_data(c: &Connection) -> Result<QueryData, EditError> {
     let mut paths: HashMap<String, Vec<PRow>> = HashMap::new();
     // a path with a pending row is a changed file: it shows as the pending item until it is hashed
     let mut st = c.prepare(
-        "SELECT hash, path, present, folder_id, mtime_ns FROM paths
+        "SELECT hash, path, present, folder_id, size, mtime_ns FROM paths
          WHERE path NOT IN (SELECT path FROM pending_files) ORDER BY path",
     )?;
     let rows = st.query_map([], |r| {
@@ -3520,7 +3573,8 @@ fn load_query_data(c: &Connection) -> Result<QueryData, EditError> {
                 path: r.get(1)?,
                 present: r.get::<_, i64>(2)? != 0,
                 folder_id: r.get(3)?,
-                mtime_ns: r.get(4)?,
+                size: r.get(4)?,
+                mtime_ns: r.get(5)?,
             },
         ))
     })?;

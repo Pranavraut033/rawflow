@@ -23,6 +23,8 @@ S13 (trips) in `docs/v2/specs/`. File locations for users: the "Where files live
 
 - **BLAKE3 content hash is the photo's identity** (`shoot::hash_file`). Paths change; hashes don't.
   A pending item becomes `ItemKey::Hash` in place once hashed.
+- **A path stands for a photo only while its size and mtime equal its `paths` row** (S04 item 10a): two cards mount at one path with the
+  same file names. Use `PhotoState::original()`, never `paths.iter().find(|p| p.exists())`.
 - **The index/library is the edit store.** The cache copy of the RAWs is disposable; never treat it as
   the only copy.
 - v1 export state comes from two hashes per photo: `edit_hash` (now) vs `exported_hash` (at last export).

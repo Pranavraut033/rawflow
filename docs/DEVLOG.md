@@ -7,6 +7,18 @@ Refresh the counts with `python3 tools/devlog.py`. Decisions and their reasons a
 
 Newest first. This log starts with the pro tools build; earlier work is in `CHANGELOG.md` and git, and in the counts below.
 
+### 2026-12-27: Pro tools, cards
+
+- The owner tried the app with a real card, and "Reading the card" looked stuck. It read each 25 MB RAW in full for one date, about
+  four a second. It now reads the first 128 KiB.
+- New on Import, at the owner's request: work straight from the card without copying. Edits stay on the Mac. The app also remembers
+  the import folder.
+- **Review:** one, 4 problems, all fixed. The worst was older than this change: with another card at the same path, an edit or an
+  export could use the wrong photo. Pulling a card early also dropped its unread photos from the library.
+- **Checks:** the Rust and Swift suites, and a pretend card (a disk image) pulled out, swapped and put back.
+- **Not tried:** a real card pulled out, and the time the new reading takes on one.
+- **Trouble:** the external SSD disconnected at least three times, once in the middle of a build.
+
 ### 2026-12-26: Pro tools, faces keep their detail
 
 - The owner saw faces lose detail on the before and after sheets. The new processing did not blur them: automatic
@@ -74,29 +86,30 @@ Newest first. This log starts with the pro tools build; earlier work is in `CHAN
 ## Stats
 
 <!-- stats:start -->
-Counted on 2026-12-26 19:47 by `tools/devlog.py`. Don't edit this part by hand.
+Counted on 2026-12-27 00:42 by `tools/devlog.py`. Don't edit this part by hand.
 
 ### Whole project
 
 | | |
 |---|---|
-| Messages from the owner | 519 |
-| Agents started | 759 (Opus 431, Sonnet 291, Haiku 23, Fable 14) |
+| Messages from the owner | 523 |
+| Agents started | 760 (Opus 432, Sonnet 291, Haiku 23, Fable 14) |
 | Agent running time, added up | 106.9 h |
 | Workflow runs | 80 |
-| Tool calls | 30,094 |
+| Tool calls | 30,199 |
 | Tokens written | 22.5 M (Opus 13.6 M, Sonnet 7.6 M, Fable 1.0 M, Haiku 308 k) |
-| Tokens read, mostly from cache | 3.60 B |
-| Commits, merges left out | 292 |
-| Lines changed, lock files left out | +420,667 / −23,401 |
-| Code on this branch | Rust 105,780 lines, Swift 40,401, TypeScript 21,003 |
-| Tests on this branch | Rust 1,165, Swift 215 |
+| Tokens read, mostly from cache | 3.61 B |
+| Commits, merges left out | 295 |
+| Lines changed, lock files left out | +420,797 / −23,426 |
+| Code on this branch | Rust 105,858 lines, Swift 40,401, TypeScript 21,003 |
+| Tests on this branch | Rust 1,167, Swift 215 |
 
 ### By day
 
 | Day | Owner messages | Agents | Agent time | Tool calls | Tokens written | Commits | Lines |
 |---|--:|--:|--:|--:|--:|--:|--:|
-| 2026-12-26 | 33 | 60 | 19.8 h | 2,794 | 2.5 M | 40 | +28,626 / −4,069 |
+| 2026-12-27 | 1 | 1 | 0.1 h | 76 | 60 k | 0 | +0 / −0 |
+| 2026-12-26 | 36 | 60 | 19.8 h | 2,823 | 2.5 M | 43 | +28,756 / −4,094 |
 | 2026-12-25 | 20 | 30 | 9.2 h | 1,235 | 1.1 M | 2 | +6,410 / −4,383 |
 | 2026-12-24 | 34 | 16 | 2.2 h | 534 | 469 k | 6 | +9,044 / −1,018 |
 | 2026-12-23 | 53 | 120 | 5.8 h | 2,223 | 1.7 M | 13 | +7,434 / −592 |

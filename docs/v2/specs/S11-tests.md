@@ -84,6 +84,7 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S04-A75 | `fp_library.rs` | 5.5 | kill/failpoint |
 | S04-A77–A79 | `presets.rs` (A77), `crates/cli/tests/cli.rs` (A78), `app/src-tauri/tests/commands.rs` (A79) | 5.5 | |
 | S04-A80 | `mac/Tests/RawflowKitTests/LibraryCopyTests.swift` | 5.5 | Swift, `FakeTransport` |
+| S04-A82–A84 | `crates/core/tests/library.rs` | 5.5 | cards and drives swapped or pulled out |
 | S05-A6, S05-A9–A21, S05-A23–A26, S05-A28–A32, S05-A34–A35, S05-A37–A44, S05-A47–A58 | `workflow.rs` | 3 | A9 and A37 cover `reset_group` and the panel header's `reset_section` |
 | S05-A1–A5, S05-A7–A8, S05-A27, S05-A33, S05-A45–A46 | `app/src/**/*.test.tsx` | 3 | UI clauses of A20, A25, A30, A41 too |
 | S05-A22, S05-A59 | `fp_workflow.rs` | 3 | kill/failpoint |
@@ -185,6 +186,7 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S13-A8–A15 | `crates/core/tests/trip_flow.rs`; the table of A8 also in `crates/core/src/trips/flow.rs` | 5.5 | status, backup parts, run log, restore; A12's stop needs `--features failpoints`; A14 needs rclone |
 | S13-A16 | `app/src-tauri/tests/card.rs` | 5.5 | the commands |
 | S13-A17–A19 | `crates/core/tests/card_flow.rs` | 5.5 | every photo format, clashing names, not enough space |
+| S13-A20–A21 | `crates/core/src/exif.rs` and `crates/core/tests/samples.rs` (A20), `crates/api/tests/trips_rows.rs` (A21) | 5.5 | dates from the start of a file, the import folder kept |
 | S11-A1–A8, S11-A10–A12, S11-A16–A17 | `mechanisms.rs` (failpoint cases A2–A8 in `fp_mechanisms.rs`) | 1 | |
 | S11-A14–A15 | `cases.rs` | 1 | |
 | S11-A9 | `mechanisms.rs` | 2 | owner's Mac only; CI skips `slow` (§4) |

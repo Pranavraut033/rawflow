@@ -93,7 +93,7 @@ impl Library {
         #[cfg(feature = "clip")]
         {
             let st = self.state(hash)?;
-            let Some(path) = st.paths.iter().find(|p| p.is_file()) else {
+            let Some(path) = st.original() else {
                 return Err(EditError::FileUnreadable {
                     path: st
                         .paths

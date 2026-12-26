@@ -291,6 +291,7 @@ K2 (`docs/spikes.md`, 1600×1067 RGBA8 buffer, 6.8 MB, 100 frames): raw IPC resp
 | local | `control_usage_gen` (S10 §2.4) | integer ≥ 0 | 0 |
 | local | `tips_dismissed` (S12 §2.1) | array of tip id strings, ≤ 100 | `[]` |
 | local | `export_dest` (S08) | absolute path string | unset |
+| local | `import_root` (S13 §3.7) | absolute path string: the folder card imports go into, as last chosen | unset |
 | local | `google_photos` | the Google Photos account whose album gets every JPEG export; null: off | unset |
 | local | `backup_dest_exports` (S13 §3.9) | the exports backup destination last chosen, same form as the RAW one | unset |
 | local | `window` (S09); `last_folder` (S09) | object `{x, y, w, h}` of integers; integer `FolderId` | unset |

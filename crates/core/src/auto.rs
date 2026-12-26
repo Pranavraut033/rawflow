@@ -420,9 +420,7 @@ pub(crate) fn compute(
         StateDoc::Unreadable { .. } => return Err(EditError::DocParse.into()),
     };
     let file = st
-        .paths
-        .iter()
-        .find(|p| p.exists())
+        .original()
         .ok_or_else(|| RenderError::Io("the original is not on disk".to_string()))?;
     let (facts, preview) = read_facts_typed(file)?;
     // A model that fails on this photo means rules only for it, as a missing model does.
@@ -861,15 +859,13 @@ pub fn apply_light(
     hash: &str,
 ) -> Result<(EditDoc, bool), PreviewError> {
     let st = lib.state(hash)?;
-    let cur = match st.document {
+    let cur = match st.document.clone() {
         StateDoc::Current(c) => c,
         StateDoc::Newer { v, .. } => return Err(EditError::DocNewer { v }.into()),
         StateDoc::Unreadable { .. } => return Err(EditError::DocParse.into()),
     };
     let file = st
-        .paths
-        .iter()
-        .find(|p| p.exists())
+        .original()
         .ok_or_else(|| RenderError::Io("the original is not on disk".to_string()))?;
     let base = without_light_ops(&cur);
     let hist = engine.histogram_path(file, &base)?;
@@ -985,15 +981,13 @@ pub fn apply_noise(
     hash: &str,
 ) -> Result<(EditDoc, bool), PreviewError> {
     let st = lib.state(hash)?;
-    let cur = match st.document {
+    let cur = match st.document.clone() {
         StateDoc::Current(c) => c,
         StateDoc::Newer { v, .. } => return Err(EditError::DocNewer { v }.into()),
         StateDoc::Unreadable { .. } => return Err(EditError::DocParse.into()),
     };
     let file = st
-        .paths
-        .iter()
-        .find(|p| p.exists())
+        .original()
         .ok_or_else(|| RenderError::Io("the original is not on disk".to_string()))?;
     let sigma = engine.nr_sigma_path(file)?;
     let next = noise_doc(sigma, &cur)?;

@@ -369,16 +369,30 @@
     "opus": 54,
     "sonnet": 2
    },
-   "messages": 33,
-   "replies": 1459,
+   "messages": 36,
+   "replies": 1483,
    "sessions": 8,
    "tokens_out": {
     "haiku": 16366,
-    "opus": 2441459,
+    "opus": 2458903,
     "sonnet": 33902
    },
-   "tokens_read": 310875884,
-   "tool_calls": 2794
+   "tokens_read": 314551509,
+   "tool_calls": 2823
+  },
+  "2026-12-27": {
+   "agent_seconds": 287,
+   "agents": {
+    "opus": 1
+   },
+   "messages": 1,
+   "replies": 45,
+   "sessions": 1,
+   "tokens_out": {
+    "opus": 60265
+   },
+   "tokens_read": 10970316,
+   "tool_calls": 76
   }
  },
  "workflows": {

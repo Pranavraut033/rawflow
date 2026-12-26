@@ -317,6 +317,8 @@ final class CardModel {
     var rowsError: String?
     var selected: [TripSel] = []
     var root = ""
+    /// Off: the photos are opened where they are, on the card.
+    var copies = true
     var sent: CardImportTripsReq?
     var importRun = CardRun<TripsImportResult>.idle
     @ObservationIgnored private var reads = 0
@@ -331,7 +333,22 @@ final class CardModel {
     }
 
     func changeRoot() {
-        if let path = pickFolder(prompt: "Choose") { root = path }
+        if let path = pickFolder(prompt: "Choose") { setRoot(path) }
+    }
+
+    /// Kept for the next card too: `card_trips_plan` offers it again.
+    func setRoot(_ path: String) {
+        root = path
+        guard let client = app.client else { return }
+        Task { try? await client.localSet(LocalSetReq(key: "import_root", value: .string(path))) }
+    }
+
+    /// Without a copy: the card's folder joins the library, where edits are kept by each photo's content. Nothing on
+    /// the card changes. Opening the same card again scans it again.
+    func openFromCard() {
+        guard let src else { return }
+        app.go(.library)
+        app.addFolder(URL(fileURLWithPath: src), orEnclosing: true)
     }
 
     /// The plan is read-only: nothing is written until "Import N trips".

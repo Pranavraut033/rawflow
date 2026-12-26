@@ -746,7 +746,7 @@ fn plan_one(c: &Ctx, used: &HashSet<String>, hash: &str) -> Result<Outcome, Expo
         Err(e) => return Ok(Outcome::Skip(e.code().to_string())),
     };
     let skip = |code: &str| Ok(Outcome::Skip(code.to_string()));
-    let doc = match st.document {
+    let doc = match st.document.clone() {
         StateDoc::Current(d) => d,
         StateDoc::Newer { .. } => return skip("E_DOC_NEWER"),
         StateDoc::Unreadable { .. } => return skip("E_DOC_PARSE"),
@@ -762,9 +762,7 @@ fn plan_one(c: &Ctx, used: &HashSet<String>, hash: &str) -> Result<Outcome, Expo
             && r.meta.slot.is_none()
     };
     let raw = st
-        .paths
-        .iter()
-        .find(|p| p.exists())
+        .original()
         .is_some_and(|p| kind_of(p) == Some(FileKind::Raw));
     if s.scope == Scope::Pending {
         let current = rows
@@ -778,7 +776,7 @@ fn plan_one(c: &Ctx, used: &HashSet<String>, hash: &str) -> Result<Outcome, Expo
     if models::lacks_model(&doc, crate::subject::available()) {
         return skip(models::MISSING);
     }
-    let Some(source) = st.paths.iter().find(|p| p.exists()) else {
+    let Some(source) = st.original() else {
         return skip("E_EXPORT_OFFLINE");
     };
     if kind_of(source).is_none() {
@@ -894,8 +892,8 @@ fn plan_version(
         return skip("E_EXPORT_NAME");
     }
     let rows: &[ExportRow] = c.by_hash.get(hash).map_or(&[], Vec::as_slice);
-    let paths = lib.state(hash)?.paths;
-    let source = paths.iter().find(|p| p.exists());
+    let st = lib.state(hash)?;
+    let source = st.original();
     let raw = source.is_some_and(|p| kind_of(p) == Some(FileKind::Raw));
     // `<base>` or `<base>-<n>`, as `pick_target` names files
     let named = |p: &Path| {
@@ -1550,7 +1548,7 @@ fn run_one(
     }
     let st = lib.state(&item.hash).map_err(lib_fail)?;
     let document = match item.version {
-        None => st.document,
+        None => st.document.clone(),
         // deleted, or opened since the plan: this file is no longer the one to write
         Some(slot) => lib
             .other_versions(&item.hash)
@@ -1590,8 +1588,16 @@ fn run_one(
         }
         Fail::Photo(e.code().to_string())
     })?;
-    let Some(source) = st.paths.iter().find(|p| p.is_file()) else {
-        return Err(Fail::Photo(ExportError::Offline.code().to_string()));
+    let Some(source) = st.original() else {
+        // a file is there, but changed since the photo was read (cut short, or another card's): never exported as it
+        let changed = st.paths.iter().any(|p| p.is_file());
+        let offline = ExportError::Offline.code();
+        let code = if changed {
+            "E_FILE_UNREADABLE"
+        } else {
+            offline
+        };
+        return Err(Fail::Photo(code.to_string()));
     };
     if *source != item.source_path {
         return Err(plan_fail());

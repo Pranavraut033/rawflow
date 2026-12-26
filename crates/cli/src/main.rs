@@ -1907,11 +1907,12 @@ fn dec(name: &str, v: &str) -> Result<f64, Coded> {
 
 /// The first of the photo's originals that is on disk; `E_FILE_UNREADABLE` when none is.
 fn on_disk(lib: &Library, hash: &str) -> Result<PathBuf, Coded> {
-    let paths = lib.state(hash)?.paths;
-    match paths.iter().find(|p| p.exists()) {
+    let st = lib.state(hash)?;
+    match st.original() {
         Some(p) => Ok(p.clone()),
         None => Err(EditError::FileUnreadable {
-            path: paths
+            path: st
+                .paths
                 .first()
                 .map_or_else(|| hash.to_string(), |p| p.to_string_lossy().into_owned()),
             cause: "the original is not on disk".to_string(),
