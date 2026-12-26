@@ -1701,10 +1701,21 @@ fn edited_thumb(
         return None;
     }
     let edit_hash = hash_doc(&doc, &presets::fingerprints_cached())?;
-    let name = blake3::hash(format!("{hash}{edit_hash}").as_bytes()).to_hex();
-    let out = dir.join(format!("{name}.jpg"));
+    let named = |mark: &str| {
+        let name = blake3::hash(format!("{hash}{edit_hash}{mark}").as_bytes()).to_hex();
+        dir.join(format!("{name}.jpg"))
+    };
+    let mut out = named("");
     if cached(&out) {
         return Some(out);
+    }
+    // A picture that lacks its Subject light has a name of its own, so the right one is made once the model is here.
+    let unlit = crate::models::lacks_subject(&doc);
+    if unlit {
+        out = named("unlit");
+        if cached(&out) {
+            return Some(out);
+        }
     }
     let src = paths.iter().find(|p| p.exists())?;
     let img = {
@@ -1715,6 +1726,9 @@ fn edited_thumb(
         }
         render_image(src, &doc, hash).ok()?
     };
+    if crate::models::lacks_subject(&doc) != unlit {
+        return None; // the model came or went meanwhile: the next call makes it
+    }
     std::fs::create_dir_all(dir).ok()?;
     write_thumb(&img, &out).ok()?;
     account(total, dir, &out, cap);

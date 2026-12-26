@@ -451,14 +451,12 @@ fn s10_a22_panel_run() {
         ..PanelLayout::default()
     }))
     .unwrap();
-    let (st, _) = run
-        .change(&lib, PanelChange::Pin, "basic.saturation")
-        .unwrap();
-    assert_eq!(layout(&lib).pinned, ids(&["remote.id", "basic.saturation"]));
+    let (st, _) = run.change(&lib, PanelChange::Pin, "basic.hsl").unwrap();
+    assert_eq!(layout(&lib).pinned, ids(&["remote.id", "basic.hsl"]));
     assert_eq!(st.sections[2].id, "colour");
     assert_eq!(
         st.sections[2].front,
-        ids(&["basic.vibrance", "basic.saturation"])
+        ids(&["basic.vibrance", "basic.saturation", "basic.hsl"])
     );
 }
 

@@ -520,7 +520,7 @@ cases need (`library_scan`).
 7. **Text from data** (preset names, file names, history labels) is drawn with `Text(verbatim:)`, so markdown in a name
    is never interpreted (S09 §3.8 "Text"). (`S14-A37`)
 8. **Security.**
-   - The app makes no network request (S09 §3.8).
+   - The app itself makes no network request; the core does, for what the person asks (S09 §3.8).
    - It writes no file; serve and the core write. Its own diagnostics go to the unified log (`os.Logger`).
    - It reads only the bundle's resources, the ring file, and the thumbnail paths `library_thumbnail` returns (under
      `<cache_dir>/thumbs/`).

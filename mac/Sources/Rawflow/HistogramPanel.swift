@@ -77,6 +77,7 @@ private struct PanelMenu: View {
                                     get: { model.isFront(control.id) },
                                     set: { model.panelChange($0 ? .pin : .unpin, control.id) })
                             ) { Text(verbatim: control.label) }
+                            .disabled(!model.canPin(control.id))
                         }
                     }
                 }

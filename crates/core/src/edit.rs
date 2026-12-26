@@ -225,18 +225,23 @@ pub fn reset_group(doc: &EditDoc, g: Group) -> EditDoc {
 }
 
 /// The Reset of a panel section's header (S05 §2.4): `reset_group`, but Colour keeps white balance, which has a
-/// section of its own.
+/// section of its own, and White balance keeps `auto_wb`: Auto sets it and no control shows it, so nothing in the
+/// section could bring it back.
 pub fn reset_section(doc: &EditDoc, g: Group) -> EditDoc {
-    if g != Group::Colour {
+    if !matches!(g, Group::Colour | Group::Wb) {
         return reset_group(doc, g);
     }
+    let none = EditDoc {
+        normalize: doc.normalize.clone(),
+        ..Default::default()
+    };
     let mut out = doc.clone();
-    copy_group(&mut out, &EditDoc::default(), Group::Colour);
+    copy_group(&mut out, &none, g);
     out
 }
 
 /// The ids of the panel sections the photo has values of its own in: those whose header Reset would change it. So a
-/// curve, a photo-only value and a value with no control yet count, and a stored default does not.
+/// curve and a photo-only value count, and a stored default or Auto's `auto_wb` does not.
 pub fn edited_sections(doc: &EditDoc) -> Vec<String> {
     let canon = doc.canonical();
     panel()
@@ -2774,7 +2779,7 @@ pub fn panel() -> Panel {
                 "Colour",
                 vec![
                     slider("basic.vibrance", "Vibrance", true, 1.0, zero),
-                    slider("basic.saturation", "Saturation", false, 1.0, zero),
+                    slider("basic.saturation", "Saturation", true, 1.0, zero),
                     c(
                         "basic.hsl",
                         "HSL",
@@ -3481,8 +3486,8 @@ mod panel_tests {
         assert_eq!(owned, doc_leaves);
     }
 
-    /// S10-A69: an edited section is one whose Reset would change the photo: sliders, a curve, photo-only values and
-    /// values with no control; a stored default is not an edit, and neither is what the preset sets.
+    /// S10-A69: an edited section is one whose Reset would change the photo: sliders, a curve and photo-only values; a
+    /// stored default is not an edit, and neither is what the preset sets or Auto's `auto_wb`.
     #[test]
     fn s10_a69_edited_sections() {
         let of = |ops: Value, normalize: Value| {
@@ -3519,7 +3524,8 @@ mod panel_tests {
             assert_eq!(of(json!([op]), json!({})), [want], "{op}");
         }
         assert_eq!(of(json!([]), json!({ "subject_lift": 0.2 })), ["light"]);
-        assert_eq!(of(json!([]), json!({ "auto_wb": "full" })), ["wb"]);
+        // Auto's, and no control shows it
+        assert_eq!(of(json!([]), json!({ "auto_wb": "off" })), none);
         assert_eq!(of(json!([]), json!({ "exposure_target_ev": 1.0 })), none);
         let full: EditDoc = serde_json::from_str(FULL_OPS).unwrap();
         assert_eq!(edited_sections(&full).len(), panel().sections.len());

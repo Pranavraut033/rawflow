@@ -133,7 +133,7 @@ holds only the text for each `auto.*` key. No change to `decide`.
 9. **Models.** A manifest `models/upscale.json` (§3.4) shipped with the app. The first use of a role whose file is not
    in app data (`<data_dir>/models/upscale/<name>.onnx`) shows its size and licence (with a link to `licence_url`),
    both from `models()`, and asks; nothing downloads without a yes (CLI: `--yes`, as `rawflow models fetch`). The
-   download reuses the `scene::fetch_model` pattern (`.part` file, hash while streaming, size and hash check, rename)
+   download reuses the `models::fetch` pattern (`.part` file, hash while streaming, size and hash check, rename)
    but checks SHA-256, as the manifest gives. The file is SHA-256-checked again when first loaded in a run. A build
    without ONNX Runtime (the `clip` feature today) can only run Standard: model methods show `upscale.no_runtime`
    ("This build has no AI models. Choose Standard.") and `upscale_fetch` returns `E_UPSCALE_NO_MODEL` before any
@@ -315,4 +315,4 @@ tips that change the edit by themselves, building any N-tier item in v2's first 
 | Q3 | The skeleton hides "the help line" with learning mode off, but S05 item 13 (Auto reason) and S09 §3.4 (errors) use it as a surface | only control text, "?" and tips hide | owner at review |
 | Q4 | `run_file` when `LongEdge(L)` ≤ the input long edge: what it returns | decided (orchestrator, STATE default): nothing written, `Done(source path)`, dialog says "already large enough" | — |
 | Q5 | Measured speed is kept for the app run only; keeping it needs a new local setting | run only | owner at review |
-| Q6 | Download uses SHA-256 while `scene::fetch_model` uses BLAKE3: a SHA-256 hasher is a new dependency | add it in Phase 7 | owner at review |
+| Q6 | Download uses SHA-256 while `models::fetch` uses BLAKE3: a SHA-256 hasher is a new dependency | add it in Phase 7 | owner at review |

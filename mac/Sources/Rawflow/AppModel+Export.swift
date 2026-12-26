@@ -352,6 +352,8 @@ final class ExportModel {
         .eDocParse: "its edit cannot be read",
         .eLutMissing: "its preset's LUT is missing",
         .ePresetMissing: "its preset is missing",
+        .eModelMissing:
+            "its Subject light needs the \"Finding people\" download; get it in Settings, or reset Light in Edit",
         .eRenderIo: "the file could not be written",
     ]
 

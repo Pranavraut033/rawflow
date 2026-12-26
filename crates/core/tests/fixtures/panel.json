@@ -332,7 +332,7 @@
         {
           "id": "basic.saturation",
           "label": "Saturation",
-          "front": false,
+          "front": true,
           "kind": {
             "kind": "slider",
             "lo": -100.0,

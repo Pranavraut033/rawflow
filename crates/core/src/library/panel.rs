@@ -22,10 +22,17 @@ fn in_panel(c: &PanelControl) -> bool {
     !matches!(c.kind, ControlKind::Retouch) && !c.id.starts_with("geometry.")
 }
 
-/// Whether pins, "More" and promotion apply to a section: only when it has a default front control. The others (Detail,
-/// Effects, Optics) always show everything, and a pin stored for one of their controls is kept and ignored.
+/// Whether pins, "More" and promotion apply to a section: only when it has default front controls and others. White
+/// balance, Detail, Effects and Optics always show everything, and a pin stored for one of their controls is kept and
+/// ignored.
 fn adapts(section: &PanelSection) -> bool {
-    section.controls.iter().any(|c| in_panel(c) && c.front)
+    let has = |front| {
+        section
+            .controls
+            .iter()
+            .any(|c| in_panel(c) && c.front == front)
+    };
+    has(true) && has(false)
 }
 
 /// Every group control (not `strength`) in table order, with its label.
@@ -101,10 +108,12 @@ pub fn more_ids(section: &PanelSection, l: &PanelLayout) -> Vec<String> {
 
 /// A section's display lists. "More" is a second fold, so it only appears when it hides two or more
 /// controls behind at least one front control; otherwise the whole section is at the front (owner, 2026-12-14).
-/// A section that does not adapt is all front, in table order.
+/// A section that does not adapt is all front, in table order; one with every front control hidden has its default ones,
+/// so there is always something to unpin and to pin again.
 pub fn section_layout(section: &PanelSection, l: &PanelLayout) -> SectionLayout {
     let none = PanelLayout::default();
-    let l = if adapts(section) { l } else { &none };
+    let adapted = adapts(section) && !front_ids(section, l).is_empty();
+    let l = if adapted { l } else { &none };
     let mut front = front_ids(section, l);
     let mut more = more_ids(section, l);
     if more.len() == 1 || front.is_empty() {
@@ -477,7 +486,10 @@ mod tests {
             s(&["basic.wb_preset", "wb_picker", "basic.temp", "basic.tint"])
         );
         assert!(wb.more.is_empty());
-        assert_eq!(front_ids(&section("colour"), &l), s(&["basic.vibrance"]));
+        assert_eq!(
+            front_ids(&section("colour"), &l),
+            s(&["basic.vibrance", "basic.saturation"])
+        );
         assert!(front_ids(&section("detail"), &l).is_empty());
         let l = pin(&pin(&unpin(&l, "basic.contrast"), "zzz"), "basic.blacks");
         let l = pin(&pin(&l, "basic.whites"), "basic.contrast");
@@ -543,16 +555,32 @@ mod tests {
         assert!(ids.iter().all(|id| owner(id).is_none()));
     }
 
-    /// S10-A20, A27: a section with no default front control shows everything in table order whatever is pinned or hidden,
-    /// and nothing in it is promoted. The stored pins stay.
+    /// S10-A27: with every front control of Colour hidden, by an older rawflow or another device, the default ones show,
+    /// and pinning one of the others leaves it alone in front.
+    #[test]
+    fn s10_a27_a_section_never_loses_its_front() {
+        let sec = section("colour");
+        let one = unpin(&PanelLayout::default(), "basic.vibrance");
+        assert_eq!(section_layout(&sec, &one).front, s(&["basic.saturation"]));
+        let none = unpin(&one, "basic.saturation");
+        assert_eq!(
+            section_layout(&sec, &none),
+            section_layout(&sec, &PanelLayout::default())
+        );
+        let hsl = section_layout(&sec, &pin(&none, "basic.hsl"));
+        assert_eq!((hsl.front, hsl.more.len()), (s(&["basic.hsl"]), 4));
+    }
+
+    /// S10-A20, A27: a section without default front controls, or with nothing but them, shows everything in table order
+    /// whatever is pinned or hidden, and nothing in it is promoted. The stored pins stay.
     #[test]
     fn s10_a20_a27_fixed_sections_ignore_pins() {
         let old = PanelLayout {
             pinned: s(&["detail.clarity", "effects.fade"]),
-            hidden: s(&["detail.sharpen.amount"]),
+            hidden: s(&["detail.sharpen.amount", "basic.tint"]),
             ..Default::default()
         };
-        for id in ["detail", "effects", "optics"] {
+        for id in ["wb", "detail", "effects", "optics"] {
             let sec = section(id);
             let lay = section_layout(&sec, &old);
             let all: Vec<String> = sec.controls.iter().map(|c| c.id.clone()).collect();
@@ -576,7 +604,7 @@ mod tests {
         let l = PanelLayout::default();
         let counts: UsageCounts = [
             ("detail.clarity", 9),
-            ("basic.saturation", 5),
+            ("basic.hsl", 5),
             ("basic.whites", 5),
             ("basic.blacks", 9),
             ("basic.exposure_ev", 9),
@@ -596,11 +624,11 @@ mod tests {
             "Added Blacks to the panel because you use it often."
         );
         let p = promote(&l, &ids);
-        assert_eq!(to_promote(&p, &counts), s(&["basic.saturation"]));
+        assert_eq!(to_promote(&p, &counts), s(&["basic.hsl"]));
         let u = undo_promotion(&p, &ids);
         assert_eq!(u.hidden, ids);
         assert!(u.pinned.is_empty() && u.promoted.is_empty());
-        assert_eq!(to_promote(&u, &counts), s(&["basic.saturation"]));
+        assert_eq!(to_promote(&u, &counts), s(&["basic.hsl"]));
     }
 
     #[test]

@@ -43,6 +43,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 pub use crate::card::*;
+pub use crate::models::*;
 pub use rawflow_core::library::ClipboardEntry;
 pub use rawflow_core::preview::FocusMap;
 
@@ -1161,7 +1162,10 @@ pub fn export_plan(
     _events: &dyn Emit,
     req: ExportPlanReq,
 ) -> Result<ExportPlan, IpcError> {
-    Ok(export::plan(&*state.library()?, &req.keys, &req.settings)?)
+    let lib = state.library()?;
+    let mut plan = export::plan(&lib, &req.keys, &req.settings)?;
+    rawflow_core::models::check_plan(&lib, &mut plan);
+    Ok(plan)
 }
 
 // ---------- edit, auto, presets, settings: quick ----------
@@ -2009,7 +2013,8 @@ pub fn export_run(
         Err(_) => None,
     };
     spawn(state, events, JobKind::ExportRun, None, move |job| {
-        let rep = export::run_locked(&lib, &req.plan, lock, &|p| job.progress(p), &job.cancel)?;
+        let progress = |p| job.progress(p);
+        let rep = rawflow_core::models::run_export(&lib, &req.plan, lock, &progress, &job.cancel)?;
         let ch = (!rep.written.is_empty()).then(|| LibraryChanged {
             hashes: rep.written.clone(),
             folders: false,

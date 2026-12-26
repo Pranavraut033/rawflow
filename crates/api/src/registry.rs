@@ -24,6 +24,7 @@ use rawflow_core::library::{
     BatchReport, CopyPlan, Counts, ExportState, Folder, FolderId, HistoryEntry, Item, LibraryCopy,
     Meta, PanelState, PhotoInfo, PhotoState, PhotoVersions, Query,
 };
+use rawflow_core::models::ModelInfo;
 use rawflow_core::notes::Severity;
 use rawflow_core::preset::InstallOutcome;
 use rawflow_core::presets::{PresetEntry, PresetShelves};
@@ -181,6 +182,9 @@ macro_rules! for_each_command {
             library_copy_daily (() => JobId) Job;
             library_copy_plan (LibraryCopyReq => CopyPlan) Quick;
             library_copy_restore (LibraryCopyReq => JobId) Job;
+            models_status (() => Vec<ModelInfo>) Quick;
+            model_fetch (ModelReq => JobId) Job;
+            model_remove (ModelReq => ModelInfo) Quick;
         }
     };
 }

@@ -530,5 +530,17 @@
   {
     "name": "library_copy_restore",
     "kind": "job"
+  },
+  {
+    "name": "models_status",
+    "kind": "quick"
+  },
+  {
+    "name": "model_fetch",
+    "kind": "job"
+  },
+  {
+    "name": "model_remove",
+    "kind": "quick"
   }
 ]

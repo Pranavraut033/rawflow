@@ -375,11 +375,11 @@ struct JobChip: View {
     let cancel: () -> Void
 
     var body: some View {
-        let text = "\(progress.done) of \(progress.total)"
+        let text = Navigation.count(progress)
         HStack(spacing: Scale.Space.s) {
             Text(verbatim: label)
             // As wide as its widest, so the bar and what follows stay put as the number grows.
-            Text(verbatim: "\(progress.total) of \(progress.total)").hidden()
+            Text(verbatim: Navigation.count(progress, done: progress.total)).hidden()
                 .overlay(alignment: .trailing) { Text(verbatim: text) }
             ProgressView(value: Double(progress.done), total: Double(max(progress.total, 1)))
                 .frame(width: 80)

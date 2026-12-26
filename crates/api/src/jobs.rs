@@ -11,6 +11,7 @@ use rawflow_core::library::{
     BatchReport, CopyRestored, FolderId, Hash, HashReport, LibraryCopy, Progress, ScanReport,
 };
 use rawflow_core::migrate::MigrationReport;
+use rawflow_core::models::ModelInfo;
 use rawflow_core::trips::MergeReport;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -54,6 +55,7 @@ pub enum JobKind {
     CloudAlbum,
     LibraryCopyDaily,
     LibraryCopyRestore,
+    ModelFetch,
 }
 
 impl JobKind {
@@ -80,6 +82,7 @@ impl JobKind {
         JobKind::CloudAlbum,
         JobKind::LibraryCopyDaily,
         JobKind::LibraryCopyRestore,
+        JobKind::ModelFetch,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -106,6 +109,7 @@ impl JobKind {
             Self::CloudAlbum => "cloud_album",
             Self::LibraryCopyDaily => "library_copy_daily",
             Self::LibraryCopyRestore => "library_copy_restore",
+            Self::ModelFetch => "model_fetch",
         }
     }
 
@@ -167,6 +171,8 @@ pub enum JobResult {
     /// The copy made; null when none was needed.
     LibraryCopyDaily(Option<LibraryCopy>),
     LibraryCopyRestore(CopyRestored),
+    /// The model as it is after the download, or after its cancel.
+    ModelFetch(ModelInfo),
 }
 
 // ---------- event payloads (§3.5) ----------

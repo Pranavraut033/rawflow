@@ -13,6 +13,7 @@ use rawflow_app::registry::{self, Kind};
 use rawflow_core::edit::{EditDoc, EditError, Loaded};
 use rawflow_core::export::{self, ExportError, ExportPlan, ExportSettings, Resize};
 use rawflow_core::library::*;
+use rawflow_core::models::ModelError;
 use rawflow_core::preset::InstallOutcome;
 use rawflow_core::preview::{DocRequest, Engine, PreviewError, View, Zoom};
 use rawflow_core::render::{Linear, RenderError, WbPreset};
@@ -468,6 +469,9 @@ const BUILT: &[&str] = &[
     "edit_auto_light",
     "edit_auto_noise",
     "library_set_flags",
+    "model_fetch",
+    "model_remove",
+    "models_status",
     "preview_focus_map",
     "subject_model_available",
 ];
@@ -528,6 +532,7 @@ fn s09_a1_registry_equals_built_list() {
         "cloud_album",
         "library_copy_daily",
         "library_copy_restore",
+        "model_fetch",
     ];
     assert_eq!(jobs, want_jobs);
     let spec = std::fs::read_to_string(
@@ -1156,8 +1161,8 @@ fn s09_a3_error_code_holds_every_section_3_4_code() {
     assert_eq!(ours, spec_codes());
     assert_eq!(
         JobKind::ALL.len(),
-        22,
-        "the Phase 4 job kinds, S13's four, photo_check, set_flags, the two cloud jobs and the two library copy jobs"
+        23,
+        "the Phase 4 job kinds, S13's four, photo_check, set_flags, the two cloud jobs, the two library copy jobs and model_fetch"
     );
     for k in [
         "card_import",
@@ -1274,6 +1279,19 @@ fn s09_a7_every_core_variant_has_a_registered_code() {
         all.push((e.clone().into(), e.code()));
     }
     for e in export_errors() {
+        all.push((e.clone().into(), e.code()));
+    }
+    let model = [
+        ModelError::Unknown("m".into()),
+        ModelError::Unavailable,
+        ModelError::Busy,
+        ModelError::InUse,
+        ModelError::Offline,
+        ModelError::Broken("b".into()),
+        ModelError::Mismatch,
+        ModelError::Disk("d".into()),
+    ];
+    for e in model {
         all.push((e.clone().into(), e.code()));
     }
     for (ipc, code) in all {

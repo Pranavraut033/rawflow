@@ -177,59 +177,6 @@ pub(crate) fn ort_env() -> Result<&'static ort::environment::Environment, String
     .map_err(|e| format!("ONNX Runtime: {e}"))
 }
 
-/// Download the pinned scene model, verifying size and BLAKE3 before it is used.
-#[cfg(feature = "clip")]
-pub fn fetch() -> Result<PathBuf, String> {
-    fetch_model(MODEL_URL, MODEL_BYTES, MODEL_BLAKE3, &model_path())
-}
-
-/// Download `url` to `dst` via a temp file; keep it only if size and BLAKE3 match.
-#[cfg(feature = "clip")]
-pub fn fetch_model(
-    url: &str,
-    bytes: u64,
-    blake3_hex: &str,
-    dst: &std::path::Path,
-) -> Result<PathBuf, String> {
-    use std::io::{Read, Write};
-    if std::fs::metadata(dst).is_ok_and(|m| m.len() == bytes)
-        && crate::shoot::hash_file(dst).map_err(|e| e.to_string())? == blake3_hex
-    {
-        return Ok(dst.to_path_buf());
-    }
-    let parent = dst
-        .parent()
-        .ok_or_else(|| format!("{} has no folder", dst.display()))?;
-    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    let tmp = dst.with_extension("part");
-    let resp = ureq::get(url)
-        .call()
-        .map_err(|e| format!("download failed: {e}"))?;
-    let mut r = resp.into_body().into_reader();
-    let mut w = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
-    let mut h = blake3::Hasher::new();
-    let (mut buf, mut n) = (vec![0u8; 1 << 20], 0u64);
-    loop {
-        let k = r.read(&mut buf).map_err(|e| e.to_string())?;
-        if k == 0 {
-            break;
-        }
-        let chunk = buf
-            .get(..k)
-            .ok_or("download reader returned more bytes than the buffer holds")?;
-        h.update(chunk);
-        w.write_all(chunk).map_err(|e| e.to_string())?;
-        n += k as u64;
-    }
-    drop(w);
-    if n != bytes || h.finalize().to_hex().as_str() != blake3_hex {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(format!("downloaded model failed verification ({n} bytes)"));
-    }
-    std::fs::rename(&tmp, dst).map_err(|e| e.to_string())?;
-    Ok(dst.to_path_buf())
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod tests {

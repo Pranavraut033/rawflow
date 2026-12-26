@@ -3,6 +3,7 @@
 
 use rawflow_core::edit::EditError;
 use rawflow_core::export::ExportError;
+use rawflow_core::models::ModelError;
 use rawflow_core::preset::PresetError;
 use rawflow_core::preview::PreviewError;
 use rawflow_core::render::RenderError;
@@ -64,6 +65,8 @@ error_codes! {
     E_UPSCALE_NO_MODEL, E_UPSCALE_DOWNLOAD, E_UPSCALE_HASH, E_UPSCALE_MEMORY, E_UPSCALE_TOO_LARGE,
     // S13 (TripError)
     E_TRIP_EXISTS, E_TRIP_COLLISION, E_TRIP_UNKNOWN,
+    // S09 item 11 (ModelError)
+    E_MODEL_MISSING, E_MODEL_OFFLINE, E_MODEL_DOWNLOAD, E_MODEL_HASH, E_MODEL_DISK,
     // S09 (shell)
     E_IPC_ARG, E_INTERNAL, E_JOB_BUSY, E_V1,
 }
@@ -208,6 +211,12 @@ impl From<ExportError> for IpcError {
             _ => json!({}),
         };
         Self::core(e.code(), e.to_string(), detail)
+    }
+}
+
+impl From<ModelError> for IpcError {
+    fn from(e: ModelError) -> Self {
+        Self::core(e.code(), e.to_string(), json!({}))
     }
 }
 

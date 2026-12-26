@@ -504,8 +504,9 @@ fn s05_a9_a37_reset_group() {
         ("preset", "moody-dark@1.0.0"),
         ("saturation", "20"),
         ("exposure_ev", "1"),
+        ("auto_wb", "full"),
     ]);
-    assert_eq!(canon(&wb), canon(&keep));
+    assert_eq!(canon(&wb), canon(&keep), "Auto's `auto_wb` has no control");
     assert_eq!(
         edit::reset_section(&doc, Group::Light),
         edit::reset_group(&doc, Group::Light)

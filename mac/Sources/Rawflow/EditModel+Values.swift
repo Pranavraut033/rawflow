@@ -197,6 +197,15 @@ extension EditModel {
         ticker.run(true)
     }
 
+    /// A split-toning saturation that is reset or back at 0 takes its side's hue along: the render does not use it, and it
+    /// may be only the one the first move wrote (`FineField.seed`). At the commit, so a drag through 0 keeps the hue.
+    func dropUnusedHues() {
+        for sat in touched where sat.hasPrefix("basic.split_tone.") && sat.hasSuffix("_sat") {
+            guard (DocPath.get(doc, sat)?.number ?? 0) == 0 else { continue }
+            doc = DocPath.set(doc, sat.replacingOccurrences(of: "_sat", with: "_hue"), nil)
+        }
+    }
+
     /// Reads a numeric geometry field (`geometry.straighten`, `geometry.vertical`, `geometry.horizontal`), default 0.
     func geometryValue(_ path: String) -> Double {
         DocPath.get(doc, path)?.number ?? 0

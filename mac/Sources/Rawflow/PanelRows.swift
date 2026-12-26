@@ -38,8 +38,10 @@ struct PanelControlRow: View {
     }
 
     var body: some View {
-        // "?" on top-level rows with fields; HSL and split children have none.
-        HelpColumn(model: model, control: control.fields.isEmpty ? nil : control, tokens: tokens, inline: isSlider) { rowBody }
+        // "?" on top-level rows with fields; HSL and split children have none, their heading has it.
+        HelpColumn(
+            model: model, control: control.fields.isEmpty ? nil : control, tokens: tokens, inline: isSlider || hasSliders
+        ) { rowBody }
             .id(control.id)
             .contextMenu {
                 if !control.fields.isEmpty, !hasSliders { Button("Reset") { write { model.reset(control) } } }
@@ -56,11 +58,20 @@ struct PanelControlRow: View {
     @ViewBuilder private var rowBody: some View {
         switch control.kind {
         case _ where model.missing(control):
-            Text(verbatim: "\(control.label) is not available: its subject model is not installed.")
-                .font(.scale(.caption))
-                .foregroundStyle(tokens(.muted))
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.vertical, Scale.Space.xs)
+            VStack(alignment: .leading, spacing: Scale.Space.xs) {
+                Text(verbatim: "\(control.label) needs a one-time download that finds people.")
+                    .foregroundStyle(tokens(.muted))
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("See Extras in Settings") { model.app.go(.settings) }.kitButton(.link, tokens)
+                    .help("Its size and licence are there. Nothing downloads until you ask.")
+                    .panelStop(control.id, ring: tokens)
+                    .onPanelKey {
+                        if $0 == .enter { model.app.go(.settings) }
+                        return $0 == .enter
+                    }
+            }
+            .font(.scale(.caption))
+            .padding(.vertical, Scale.Space.xs)
         case .slider:
             SliderRow(
                 model: model, control: control, tokens: tokens, value: model.value(control), explain: !control.fields.isEmpty,
@@ -134,7 +145,8 @@ struct HelpColumn<Row: View>: View {
     let model: EditModel
     let control: PanelControl?
     let tokens: Tokens
-    /// A slider has its "?" beside its name and runs the whole width: no column.
+    /// A slider has its "?" beside its name, and the mixer and split toning in their heading, so their sliders run the
+    /// whole width: no column.
     var inline = false
     @ViewBuilder let row: Row
     @Environment(\.uiPolicy) private var policy

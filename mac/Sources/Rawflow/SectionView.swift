@@ -122,10 +122,11 @@ struct SectionView: View {
         section.controls.contains { !isHiddenInPanel($0) }
     }
 
-    /// Whether its layout can change: a section with no default front control always shows everything, so its controls are
-    /// not pinned (S10 §2.4).
+    /// Whether its layout can change: a section without default front controls, or with nothing but them, always shows
+    /// everything, so its controls are not pinned (S10 §2.4).
     static func adapts(_ section: PanelSection) -> Bool {
-        section.controls.contains { $0.front && !isHiddenInPanel($0) }
+        let shown = section.controls.filter { !isHiddenInPanel($0) }
+        return shown.contains(where: \.front) && !shown.allSatisfy(\.front)
     }
 
     /// The rows, with a control's `group` heading ("Sharpening") above the first of a run that shares it.

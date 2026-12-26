@@ -55,6 +55,7 @@ on, the CLI never does.
 |---|---|
 | `crates/api/src/commands.rs` | Plain command functions and `AppState` |
 | `crates/api/src/card.rs` | v1 card commands (import, cull, backup, free card, trips) |
+| `crates/api/src/models.rs` | The optional model downloads (list, fetch job, remove) |
 | `crates/api/src/registry.rs` | The one command table (`commands()`, `dispatch`) |
 | `crates/api/src/jobs.rs` | `JobTable`, single-flight jobs, pool slots, throttled progress, `Emit` |
 | `crates/api/src/error.rs` | `IpcError`, error-code registry, panic boundary |

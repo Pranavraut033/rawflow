@@ -84,6 +84,8 @@ import type { MergePlan } from "./MergePlan";
 import type { Meta } from "./Meta";
 import type { MetadataReq } from "./MetadataReq";
 import type { MigrateReq } from "./MigrateReq";
+import type { ModelInfo } from "./ModelInfo";
+import type { ModelReq } from "./ModelReq";
 import type { OpenExternalReq } from "./OpenExternalReq";
 import type { OriginLabelReq } from "./OriginLabelReq";
 import type { Panel } from "./Panel";
@@ -830,6 +832,21 @@ export function libraryCopyRestore(req: LibraryCopyReq): Promise<JobId> {
   return invoke<JobId>("library_copy_restore", { req });
 }
 
+/** `models_status` (quick) */
+export function modelsStatus(): Promise<Array<ModelInfo>> {
+  return invoke<Array<ModelInfo>>("models_status", { req: null });
+}
+
+/** `model_fetch` (job, answers a JobId; progress and result arrive as events) */
+export function modelFetch(req: ModelReq): Promise<JobId> {
+  return invoke<JobId>("model_fetch", { req });
+}
+
+/** `model_remove` (quick) */
+export function modelRemove(req: ModelReq): Promise<ModelInfo> {
+  return invoke<ModelInfo>("model_remove", { req });
+}
+
 /** All commands as one object, so tests can swap it (`src/ipc/mock.ts`). */
 export interface Commands {
   libraryAddFolder(req: AddFolderReq): Promise<number>;
@@ -970,6 +987,9 @@ sharp: number, }>;
   libraryCopyDaily(): Promise<JobId>;
   libraryCopyPlan(req: LibraryCopyReq): Promise<CopyPlan>;
   libraryCopyRestore(req: LibraryCopyReq): Promise<JobId>;
+  modelsStatus(): Promise<Array<ModelInfo>>;
+  modelFetch(req: ModelReq): Promise<JobId>;
+  modelRemove(req: ModelReq): Promise<ModelInfo>;
 }
 
 export const commands: Commands = {
@@ -1106,6 +1126,9 @@ export const commands: Commands = {
   libraryCopyDaily,
   libraryCopyPlan,
   libraryCopyRestore,
+  modelsStatus,
+  modelFetch,
+  modelRemove,
 };
 
 /** Event payloads by event name (S09 §3.5). */

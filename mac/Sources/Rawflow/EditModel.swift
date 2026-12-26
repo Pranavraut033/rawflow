@@ -510,15 +510,34 @@ final class EditModel {
         guard !reopening, let client, let path = current?.path else { return }
         reopening = true
         do {
-            let opened = try await client.previewOpen(PreviewOpenReq(path: path, wb: .asShot))
-            session = opened
-            activate(UInt64(opened))
-            invalidate()
-            focusMapSoon()
-            fetchMarks()
+            draw(try await client.previewOpen(PreviewOpenReq(path: path, wb: .asShot)))
         } catch {
             failed(error)
         }
+    }
+
+    /// The photo goes on in a new session of its own.
+    private func draw(_ opened: SessionId) {
+        session = opened
+        activate(UInt64(opened))
+        invalidate()
+        focusMapSoon()
+        fetchMarks()
+    }
+
+    /// The people model was downloaded or removed: Subject light's row follows. The open photo gets a new session,
+    /// because the engine keeps what it found, also "no people", for as long as a session is open.
+    func subjectModelChanged() async {
+        guard let client else { return }
+        if let there = try? await client.subjectModelAvailable() { subjectModelAvailable = there }
+        guard let old = session, let path = current?.path,
+            let opened = try? await client.previewOpen(PreviewOpenReq(path: path, wb: .asShot))
+        else { return }
+        // Another photo, or a session made meanwhile, already sees the change.
+        let stale = session == old
+        if stale { draw(opened) }
+        closeupsSoon()
+        try? await client.previewClose(PreviewCloseReq(session: stale ? old : opened))
     }
 
     func setViewport(_ size: CGSize, scale: CGFloat) {
@@ -829,6 +848,7 @@ final class EditModel {
     /// A commit of the open photo's document as it is now, sent once the one before it has ended: the library keeps the
     /// last one it gets. The crop tool's own work waits for the tool to close; what else changed under it is saved here.
     private func sendCommit() {
+        dropUnusedHues()
         let text = savedDoc
         if cropping {
             noteCropStep()  // a slider came to rest

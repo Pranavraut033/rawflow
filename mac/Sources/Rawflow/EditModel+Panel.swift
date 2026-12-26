@@ -165,7 +165,7 @@ extension EditModel {
     private func stops(_ control: PanelControl) -> [String] {
         func free(_ sliders: [PanelControl]) -> [String] { sliders.filter { !locked($0) }.map(\.id) }
         return switch control.kind {
-        case _ where missing(control): []
+        case _ where missing(control): [control.id]  // its button to Settings
         case .hsl(let tabs): [control.id] + free(tabs.first { $0.id == hslTabId }?.controls ?? [])
         case .splitTone(let sliders): free(sliders)
         default: free([control])
@@ -202,9 +202,14 @@ extension EditModel {
     /// Whether a control shows before its section's "More".
     func isFront(_ id: String) -> Bool { layout?.sections.contains { $0.front.contains(id) } ?? false }
 
-    /// Whether a control can be pinned: a section with no default front control always shows all of its controls.
+    /// Whether Pin (for a control under "More") or Unpin (for one before it) does something: not in a section that always
+    /// shows all of its controls, and the last control before "More" stays there.
     func canPin(_ id: String) -> Bool {
-        panel?.sections.first { $0.controls.contains { $0.id == id } }.map(SectionView.adapts) ?? false
+        guard let section = panel?.sections.first(where: { $0.controls.contains { $0.id == id } }),
+            SectionView.adapts(section)
+        else { return false }
+        guard let shown = layout?.sections.first(where: { $0.id == section.id }) else { return true }
+        return shown.front != [id]
     }
 
     /// Pin, Unpin, Show everything, Reset layout, or Undo of the notice.

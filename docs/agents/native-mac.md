@@ -39,6 +39,7 @@ What N1 left out is listed in `docs/v2/N1-skipped.md`.
 | `mac/Sources/Rawflow/AppModel+<View>.swift`, `<View>View.swift` | One pair per view: state and serve calls, then layout (Library, Card, Export, Presets, Settings) |
 | `mac/Sources/Rawflow/EditModel.swift`, `EditModel+*.swift`, `EditView.swift` | The Edit view. `EditModel.swift` holds the state and load, render and commit; each topic is an extension file. The view's parts are their own files (`CanvasView`, `FilmstripView`, `PanelView`, `SectionView`, `PanelRows`, `PanelKeys`, `HistogramPanel`, `HistoryPanel`, `LookPanel`, `Composites`, `CurveEditor`, `CropOverlay`, `RetouchTool`, `LevelJoystick`, `CloseUps`, `PhotoNotes`, `DetailsPanel`, `PasteSheet`, `VersionStrip`) |
 | `mac/Sources/Rawflow/AppModel+Cloud.swift`, `CloudViews.swift` | Cloud accounts and the Google Photos upload after an export (`CloudModel`), shown in Settings, Back up and Export |
+| `mac/Sources/Rawflow/AppModel+Extras.swift`, `ExtrasViews.swift` | Settings › Extras: the optional model downloads (`ExtrasModel`, kept by `AppModel` so a download outlives the view) |
 | `mac/Sources/Rawflow/Chrome.swift` | The one file where glass and material appear (S14 §2.12) |
 | `mac/Sources/RawflowKit/` | View-free state machines and input maths, so tests run them without a window: `KeyRouter`, `Selection`, `Schedule`, `NudgeQueue`, `UndoStack`, `EditEpoch`, `FineInput`, `ViewMath`, `CropLayout`, `RetouchLayout`, `VersionTabs` |
 | `mac/schema/rawflow.schema.json` | Generated schema, committed |

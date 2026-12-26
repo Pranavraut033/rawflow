@@ -109,9 +109,11 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S08-A54 | `export.rs` | 7 | Enlarge hook (§7 item 4) |
 | S08-A55 | `fp_export.rs` | 2 | memory bounds; `mem.decode_held` Count |
 | S08-A56–A58 | `versions.rs` | 2 | export of every version |
+| S08-A60, S04-A81 | `crates/core/tests/models.rs` | 5.5 | feature `clip`; one test with a data folder of its own; a file of the model's size stands in for the model |
 | S09-A1–A3, S09-A8, S09-A17, S09-A34 | `app/src-tauri/tests/commands.rs` | 1 | A3 is a lint step; A1 and A3 check the commands and job kinds built up to `exited_phase` (card at 4, upscale at 7); the full set is checked at Phase 7 |
 | S09-A4–A5, S09-A7, S09-A9–A14, S09-A23–A24, S09-A26, S09-A32–A33, S09-A36, S09-A38, S09-A40, S09-A43–A46 | `app/src-tauri/tests/commands.rs` | 3 | A7 covers six enums at Phase 3; `UpscaleError` joins its test in Phase 7; A43 paste-batch clause; its `sync_setup` clause is §5a and Phase 6. Clauses that need a module not yet built join their case's test in that module's phase (Phase 3 run, STATE entry 62): A10 `sync_download_original` and A12 `sync_run`, A24 "uploaded `settings/ui.json`" at 6; A12 `upscale_run` at 7 |
 | S09-A41 | `app/src-tauri/tests/commands.rs` | 4 | `library_remove_folder` needs S04's `remove_folder` (Phase 4) (STATE entry 72) |
+| S09-A47, S09-A48 | `crates/core/src/models.rs` (A47), `crates/api/src/models.rs` (A48) | 5.5 | feature `clip`; a small server on this computer, never a real model |
 | S09-A28, S09-A37 | `app/src-tauri/tests/commands.rs` | 5 | share and `open_external` (S06), with the opener plugin's capability (STATE entry 62) |
 | S09-A16 | `app/src-tauri/tests/commands.rs` | 6 | `sync_status` events (S07) (STATE entry 62) |
 | S09-A6, S09-A21 | `app/src-tauri/tests/fp_commands.rs` | 3 | §7 item 5 |
@@ -130,6 +132,8 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S10-A71 | `mac/Tests/RawflowKitTests/PanelKeyTests.swift` | 5.5 | Fine-tune's order, stops, Edited marks and what is read when; the layout is judged by the owner |
 | S10-A72 | `mac/Tests/RawflowKitTests/CanvasZoomTests.swift` | 5.5 | the arithmetic and the model; the click itself in the real window is the owner's |
 | S10-A73 | `mac/Tests/RawflowKitTests/LookTabTests.swift` | 5.5 | Look's stops and favourites; the layout is judged by the owner |
+| S10-A74 | `mac/Tests/RawflowKitTests/ExtrasTests.swift` | 5.5 | Swift, `FakeTransport`; the layout is judged by the owner |
+| S10-A75 | `mac/Tests/RawflowKitTests/PanelKeyTests.swift` | 5.5 | Swift, `FakeTransport` |
 | S02-A56–A57 | `geometry.rs` | 5.5 | Uncropped canvas and `crop_space` |
 | S03-A52 | `preview.rs` | 5.5 | Uncropped frame; GPU half in `parity.rs` (skip `gpu`) |
 | S03-A53 | `preview.rs` | 5.5 | `Engine::crop_frame` |

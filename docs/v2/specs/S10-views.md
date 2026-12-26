@@ -41,7 +41,7 @@ control (one editor over several fields) has the path prefix; two controls are n
 "More" rows keep this order inside their group. Ids are stable; renaming one is a breaking change. The table is the core's
 `edit::panel()`, which the Mac app draws. The Tauri app keeps its own older copy (`app/src/controls.ts`) until it catches
 up: there Temperature, Tint and the two white balance controls are in Colour, with only Temperature at the front, Subject
-light has no control, and Detail, Effects and Optics can be pinned and promoted.
+light has no control, Saturation is under "More", and Detail, Effects and Optics can be pinned and promoted.
 
 | Id | Label | Group | Placement |
 |---|---|---|---|
@@ -50,7 +50,7 @@ light has no control, and Detail, Effects and Optics can be pinned and promoted.
 | `basic.contrast` | Contrast | Light | front |
 | `basic.highlights` | Highlights | Light | front |
 | `basic.shadows` | Shadows | Light | front |
-| `normalize.subject_lift` (needs the subject model; without it a line says so) | Subject light | Light | front |
+| `normalize.subject_lift` (needs the subject model; without it a line says so, with a button to Settings › Extras that is a keyboard stop) | Subject light | Light | front |
 | `basic.whites` | Whites | Light | More |
 | `basic.blacks` | Blacks | Light | More |
 | `basic.skew` | Midtone balance | Light | More |
@@ -60,7 +60,7 @@ light has no control, and Detail, Effects and Optics can be pinned and promoted.
 | `basic.temp` | Temperature | White balance | front |
 | `basic.tint` | Tint | White balance | front |
 | `basic.vibrance` | Vibrance | Colour | front |
-| `basic.saturation` | Saturation | Colour | More |
+| `basic.saturation` | Saturation | Colour | front |
 | `basic.hsl` (composite: 24 fields; Hue, Saturation, Luminance tabs) | HSL | Colour | More |
 | `basic.split_tone` (composite: 5 fields) | Split toning | Colour | More |
 | `basic.monochrome` | Black and white | Colour | More |
@@ -89,9 +89,9 @@ control owns each field, but they are not panel controls: the retouch and crop t
 section, and `library::panel` leaves them out of the layout, "Show everything" and usage counts; a pin stored before that
 is ignored. "Go to" a geometry control opens the crop tool.
 
-Detail, Effects and Optics have no front control: open, each always shows all of its controls in table order, whatever is
-pinned or hidden. Pin and Unpin are not offered there and nothing in them is promoted; a pin stored earlier is kept and
-ignored. `strength` sits with the presets panel. `normalize.exposure_target_ev` and `normalize.auto_wb` have no control:
+Detail, Effects and Optics have no front control and White balance has nothing under "More": open, each of the four always
+shows all of its controls in table order, whatever is pinned or hidden. Pin and Unpin are not offered there and nothing in
+them is promoted; a pin stored earlier is kept and ignored. `strength` sits with the presets panel. `normalize.exposure_target_ev` and `normalize.auto_wb` have no control:
 Auto and the WB "Auto" choice set them (S01 §3.2, S05). "More" opens in place, one click, and stays open for that group
 until the app quits.
 
@@ -100,7 +100,7 @@ haze; in split toning Shadows, Highlights, Shadows and highlights. A row shows i
 above says the rest ("Amount", "Red", "Hue"); VoiceOver and the tooltip have the full label. **Resets of a composite.** Each
 HSL and split-toning slider resets itself (button, double-click, Backspace, menu); the Reset beside the composite's heading
 resets all of them, and is off when there is nothing to reset. The eight colours of an HSL tab take one line each: name,
-slider, value, reset.
+slider, value, reset. In learning mode the "?" of HSL and of split toning is beside the heading, so the lines keep their width.
 
 **Colour tracks.** `PanelControl.track` holds the colours of a slider's track, evenly spaced from low to high:
 Temperature, Tint, Vibrance, Saturation, the 24 HSL sliders and the two split-toning hues. They show what the slider does,
@@ -108,8 +108,8 @@ not what it makes of this photo. A track with colours has no accent fill, only a
 preset's tick stays.
 
 **Edited sections.** `FineTune.edited` lists the sections the photo has values of its own in: those whose header Reset
-would change it (`edit::edited_sections`, S05 §3.3). Curves, photo-only values and values with no control count; a stored
-default and what the preset sets do not. A closed section in the list says "Edited" in its header; an open one has its
+would change it (`edit::edited_sections`, S05 §3.3). Curves and photo-only values count; a stored default, what the preset
+sets and `normalize.auto_wb` (Auto's, with no control) do not. A closed section in the list says "Edited" in its header; an open one has its
 Reset there, off when the section is not in the list. Both follow an edit once it is saved.
 
 **Slider steps and reset.** Step 1 for every ±100 and 0..100 field; 0.05 EV for exposure; 0.1 for sharpening radius,
@@ -142,7 +142,8 @@ document over its preset, each panel field's values, so no front end does preset
 - **Negative own on the 0..100 add-fields.** A photo may lower its preset's value: own −30 over a preset fade of 40 at
   strength 1 shows 10; own −30 with no preset shows 0. The knob stops at 0; a preset itself stays 0..100.
 - **Split hues** are live only while the photo has its own saturation on that side (`live`), and a first own saturation
-  also writes the side's hue (`seed`: the hue the preset shows), so the hue does not jump.
+  also writes the side's hue (`seed`: the hue the preset shows), so the hue does not jump. A saturation that is reset, or
+  at 0 when the edit is saved, takes the photo's own hue of that side along: the render does not use it.
 - **Black and white** set by the preset is shown on and locked ("From the preset"; `live` false): S01 §3.3 is a `max` rule.
 - **Info lines** (read-only, `FineTune`; read for every tab): in Look, over Strength, the preset's name, its LUT as
   "Colour table, NN%" (`lut`), or "This photo's preset is not installed."; in Details `target_ev` as "Exposure target";
@@ -202,17 +203,17 @@ The Mac tabs, ticks and locked switches are judged in the real window (S10-A64),
 - `control_usage[id]` (local) counts **app runs** in which the user changed that control at least once (a committed
   change, S05). It is written once per control per run, at that control's first committed change, so it grows by at
   most 1 per run. Only a change made with that control counts; a preset, Auto, paste or group reset does not.
-- At start only: every More control (never one of Detail, Effects or Optics, §2.2) with count ≥ 3 that is not in `hidden` and not already front is promoted, at
+- At start only: every More control (never one of White balance, Detail, Effects or Optics, §2.2) with count ≥ 3 that is not in `hidden` and not already front is promoted, at
   most 2 per start (highest count first, ties by the table order of §2.2). Promotion appends the id to `promoted` (the
   record that drives the notice and Undo) **and** to the end of `pinned`.
 - **Front order** per group: default controls in table order, minus `hidden`; then the group's non-default ids in
   `pinned` order. `pinned` is the one ordered list, append-only, so nothing visible moves. A re-pinned default goes
-  back to its default slot.
+  back to its default slot. With none left (hidden by another device or an older rawflow) the group shows its defaults.
 - One quiet notice (a card in the panel, never a dialog), shown the first time the Edit view opens in that run:
-  "Added Whites and Saturation to the panel because you use them often. Undo". For one control: "Added Whites to the panel
+  "Added Whites and HSL to the panel because you use them often. Undo". For one control: "Added Whites to the panel
   because you use it often. Undo". Undo removes those ids from `pinned` and `promoted` and adds them to `hidden` (never promoted again). The notice
   goes away on Undo, on Close, or at the next start.
-- Pin/unpin by hand (not in Detail, Effects and Optics) from each control's context menu and from the "Customise" list (reachable by Tab): pin appends to
+- Pin/unpin by hand (not in White balance, Detail, Effects and Optics, and no Unpin for the last control before "More") from each control's context menu and from the "Customise" list (reachable by Tab): pin appends to
   `pinned` (removes from `hidden`); unpin removes the id from `pinned` and adds it to `hidden`; the control then shows
   under "More". A hand change shows at once; it re-reads `settings_get`, applies that one change to the fresh
   `panel_layout` and writes it. The UI ignores ids it does not know and keeps them when it writes.
@@ -320,9 +321,9 @@ colours only from `design/themes.json` tokens; minimum window 1100 × 700 (S09).
 - **Keys, access.** ⌥⌘S opens the tab. Every destructive step uses `role="alertdialog"`, focus trapped, first focus on Cancel, Enter never confirms the destructive choice (HANDOVER). **Brief:** draw not set up, sign-in wait, plan with a conflict list, "Cloud files" and "Cloud trash" regions, confirm dialog, and the result after apply with a hash skipped for `E_SYNC_LAST_COPY`, running, offline; centre list 640 px wide.
 
 #### 2.7.7 Settings
-- **Purpose, regions.** Change app settings. One column: Appearance (`theme`: System, Light, Dark, High contrast), Learning mode (switch), Panel (Show everything, Reset layout), Photos (`show_paired_jpegs`), Credit (`author_name`), Library copies (Mac app: last copy, the list, "Restore…" with a confirmation, S04 items 35–38), Paths (`app_paths`: data, cache and log folders), About and licences (text bundled with the app).
-- **States → next step.** normal only; a change applies at once. error → inline by the control (`E_ARG`); the old value stays.
-- **Commands, events.** `settings_get`, `settings_set`, `local_get`, `local_set`, `app_paths`; `settings_changed`.
+- **Purpose, regions.** Change app settings. One column: Appearance (`theme`: System, Light, Dark, High contrast), Learning mode (switch), Panel (Show everything, Reset layout), Photos (`show_paired_jpegs`), Credit (`author_name`), Extras (Mac app: each optional model with what it is for, size, licence, state and Download, Cancel or "Remove…" with a confirmation; nothing downloads without a click), Library copies (Mac app: last copy, the list, "Restore…" with a confirmation, S04 items 35–38), Paths (`app_paths`: data, cache and log folders), About and licences (text bundled with the app).
+- **States → next step.** normal only; a change applies at once. error → inline by the control (`E_ARG`); the old value stays. Extras: not installed → Download; downloading → "40 of 176 MB" with Cancel, which goes back to Download; failed or offline → the core's sentence with "Try again"; installed → "Installed" and "Remove…"; "Not available in this build". One download at a time; it goes on when Settings is left. (`S10-A74`)
+- **Commands, events.** `settings_get`, `settings_set`, `local_get`, `local_set`, `app_paths`; `models_status`, `model_fetch`, `model_remove`; `settings_changed`.
 - **Keys, access.** ⌘, opens; Esc back. The UI also keeps the effective theme in `localStorage`; a bundled script loaded before the app bundle (allowed by S09's CSP) reads it and sets the theme class before first paint, and `settings_changed` keeps that copy in step. Each switch has a label and state text. **Brief:** draw the column in the four themes' modes at 560 px wide, with the notice shown after Reset layout.
 
 #### 2.7.8 Card
@@ -377,7 +378,7 @@ the other codes per view. "Text" is the `message` of the owning sheet.
 | Presets | `E_PRESET_BUILTIN`, `E_PRESET_UNKNOWN`, `E_PRESET_IO`; `E_ARG` from `open_external` | toast; for `why: "exists"` a replace prompt; `E_ARG` toast (moved, §3) | list read again; nothing opens |
 | Export | `E_EXPORT_SETTING`, `E_EXPORT_NAME`, `E_EXPORT_DEST`; (Phase 7) `E_UPSCALE_NO_MODEL` by the Enlarge method | inline by the control | nothing written; setting not saved |
 | Export | `E_EXPORT_DISK_FULL`, `E_EXPORT_BUSY` | dialog | finished files stay (S08) |
-| Export | `E_EXPORT_WOULD_OVERWRITE`, `E_EXPORT_OFFLINE`, `E_EXPORT_PLAN`; per-photo `E_DOC_*`, `E_PRESET_MISSING`, `E_FILE_UNREADABLE`, `E_FORMAT_UNSUPPORTED`, `E_PHOTO_UNKNOWN`, `E_DECODE_*`, `E_LUT_MISSING`, `E_RENDER_IO`, `E_RENDER_ENCODE`, and (Phase 7) `E_UPSCALE_TOO_LARGE`, `E_UPSCALE_MEMORY`, `E_UPSCALE_NO_MODEL`, `E_UPSCALE_HASH`, `E_ARG` (from `output_size`) | "show details" dialog after the run | other photos exported |
+| Export | `E_EXPORT_WOULD_OVERWRITE`, `E_EXPORT_OFFLINE`, `E_EXPORT_PLAN`, `E_MODEL_MISSING` (S08 item 22); per-photo `E_DOC_*`, `E_PRESET_MISSING`, `E_FILE_UNREADABLE`, `E_FORMAT_UNSUPPORTED`, `E_PHOTO_UNKNOWN`, `E_DECODE_*`, `E_LUT_MISSING`, `E_RENDER_IO`, `E_RENDER_ENCODE`, and (Phase 7) `E_UPSCALE_TOO_LARGE`, `E_UPSCALE_MEMORY`, `E_UPSCALE_NO_MODEL`, `E_UPSCALE_HASH`, `E_ARG` (from `output_size`) | "show details" dialog after the run | other photos exported |
 | Export | `E_LIBRARY_IO`, `E_LIBRARY_BUSY` | dialog with S01's text | plan: nothing written; run: stops, written files stay (S08 §4) |
 | Sync | `E_SYNC_OFFLINE`; `E_SYNC_BUSY` | help line; nothing (the button shows the running sync) | nothing synced; a running sync continues |
 | Sync | `E_SYNC_AUTH` (with its sign-in button), `E_SYNC_QUOTA`, `E_SYNC_RCLONE`, `E_SYNC_NEWER` | dialog | nothing written on a failed setup |
@@ -386,6 +387,7 @@ the other codes per view. "Text" is the `message` of the owning sheet.
 | Sync | `E_LIBRARY_IO`, `E_LIBRARY_BUSY` | dialog with S01's text | the call fails as a whole; nothing synced by it |
 | Sync | `E_PHOTO_UNKNOWN`, `E_ARG` (unknown folder, plan item or answer key) | toast with S01's text | nothing written; view read again |
 | Settings | `E_ARG`, `E_EXPORT_SETTING` | inline by the control | nothing written; `rev` unchanged |
+| Settings | `E_MODEL_OFFLINE`, `E_MODEL_DOWNLOAD`, `E_MODEL_HASH`, `E_MODEL_DISK`; `E_JOB_BUSY` for a model | the core's sentence in the model's row, a toast when Settings is not open; after a refusal the list is read again, and a row that turns out installed or downloading shows that instead | no part of the file stays; a removal refused leaves the model |
 | Card | `E_V1` (S09 §3.3) | v1's text in the step's error area | as v1: nothing is deleted before the confirmed apply |
 | Upscale… | `E_UPSCALE_NO_MODEL`, `E_UPSCALE_DOWNLOAD`, `E_UPSCALE_HASH`, `E_UPSCALE_MEMORY`, `E_UPSCALE_TOO_LARGE` | S12's text in the dialog; surfaces per S12 | dialog stays open; no output written |
 | Upscale… | `E_ARG` (dest folder inside app data); `E_EXPORT_BUSY`, `E_LIBRARY_BUSY`, `E_EXPORT_DISK_FULL`, `E_RENDER_IO` | inline by the folder; dialog with the owning sheet's text (S12 §4) | dialog stays open; no output written; tmp and lone sidecar removed |
@@ -415,16 +417,16 @@ Cases are component tests unless the text says "checklist". S11 decides the fina
 | S10-A17 | Sync not set up: "Connect a cloud drive" is the only primary button; with `E_SYNC_OFFLINE` the help line shows its text and "Try again" is shown. |
 | S10-A18 | `E_SYNC_AUTH` during `sync_setup`: dialog with the text and its sign-in button; after Cancel the Sync view shows "not set up". |
 | S10-A19 | Settings, mocked wrapper: choosing "Dark" calls `settings_set` for `theme`, applies at once and updates the `localStorage` copy; a `settings_changed` for `theme` updates that copy; an invalid value shows `E_ARG` inline and keeps the old theme. Checklist (real window): after a restart there is no flash of the wrong theme before first paint. |
-| S10-A20 | Edit on first run (counts empty): front controls are exactly Auto, Exposure, Contrast, Highlights, Shadows, Subject light (Light); Preset, picker, Temperature, Tint (White balance, which has no "More"); Vibrance (Colour); Detail, Effects, Optics show a header only, and opening one shows all its controls in table order, also with one of them in `pinned` or `hidden`. "More" appears only when it hides two or more controls behind at least one front control; otherwise every control of the section is at the front (owner, 2026-12-14). |
+| S10-A20 | Edit on first run (counts empty): front controls are exactly Auto, Exposure, Contrast, Highlights, Shadows, Subject light (Light); Preset, picker, Temperature, Tint (White balance, which has no "More"); Vibrance, Saturation (Colour); Detail, Effects, Optics show a header only, and opening one shows all its controls in table order. All four without "More" do so also with one of their controls in `pinned` or `hidden`. "More" appears only when it hides two or more controls behind at least one front control; otherwise every control of the section is at the front (owner, 2026-12-14). |
 | S10-A21 | "More" in Light shows Whites, Blacks, Midtone balance, Tone curve in that order after one click; it stays open when another group is used; after a restart it is closed. |
 | S10-A22 | Changing Whites 10 times in one run: `control_usage["basic.whites"]` rises by 1 in that run. |
 | S10-A23 | Counts Whites 2, then a run in which Whites changes (3): at the next start Whites is in `promoted` and at the end of `pinned`, and shows last in Light's front list; Exposure and the other front controls keep their places. With count 2 nothing is promoted. |
-| S10-A24 | Counts Clarity 9, Whites 5, Saturation 4, Blacks 3: start promotes Whites and Saturation only (Clarity is in Detail, which always shows everything); the notice reads "Added Whites and Saturation to the panel because you use them often. Undo"; the next start promotes Blacks. |
-| S10-A25 | Counts Blacks 3, Whites 3, Saturation 3: start promotes Whites and Blacks (table order); Saturation waits for the next start. |
-| S10-A26 | Pressing Undo on the notice: Whites and Saturation leave `promoted` and `pinned`, enter `hidden`, show under "More"; with counts 9 at the next start neither is promoted. |
-| S10-A27 | Context menu on Saturation, "Pin": Saturation is in `pinned` and last in Colour's front list at once. "Unpin" on Contrast: Contrast is in `hidden` and shows under "More"; pinning it again removes it from `hidden`. The menu of a Detail, Effects or Optics control has neither, and "Customise" does not list them. |
-| S10-A28 | "Show everything" with `hidden` = [Contrast] and `pinned` = [Saturation]: `pinned` holds every panel control id of §2.2 (not `strength`, geometry or the spots), `hidden` is empty, every control is in front; Undo on the notice restores `pinned` = [Saturation] and `hidden` = [Contrast]. |
-| S10-A29 | "Reset layout" with pinned Saturation, hidden Contrast, promoted Whites, `reset_gen` 0 and counts {Whites 4}: the three arrays are empty, `reset_gen` is 1, counts are 0, `control_usage_gen` is 1 in the same step, the default set shows; Undo on the notice restores the three arrays, the counts, `reset_gen` 0 and `control_usage_gen` 0. |
+| S10-A24 | Counts Clarity 9, Whites 5, HSL 4, Blacks 3: start promotes Whites and HSL only (Clarity is in Detail, which always shows everything); the notice reads "Added Whites and HSL to the panel because you use them often. Undo"; the next start promotes Blacks. |
+| S10-A25 | Counts Blacks 3, Whites 3, HSL 3: start promotes Whites and Blacks (table order); HSL waits for the next start. |
+| S10-A26 | Pressing Undo on the notice: Whites and HSL leave `promoted` and `pinned`, enter `hidden`, show under "More"; with counts 9 at the next start neither is promoted. |
+| S10-A27 | Context menu on HSL, "Pin": HSL is in `pinned` and last in Colour's front list at once. "Unpin" on Contrast: Contrast is in `hidden` and shows under "More"; pinning it again removes it from `hidden`. The menu of a White balance, Detail, Effects or Optics control has neither, and "Customise" does not list them. With only one control of Colour before "More" that one has no "Unpin" and its "Customise" switch is off limits; the others have "Pin". A stored layout with every front control of Colour in `hidden` shows the default ones. |
+| S10-A28 | "Show everything" with `hidden` = [Contrast] and `pinned` = [HSL]: `pinned` holds every panel control id of §2.2 (not `strength`, geometry or the spots), `hidden` is empty, every control is in front; Undo on the notice restores `pinned` = [HSL] and `hidden` = [Contrast]. |
+| S10-A29 | "Reset layout" with pinned HSL, hidden Contrast, promoted Whites, `reset_gen` 0 and counts {Whites 4}: the three arrays are empty, `reset_gen` is 1, counts are 0, `control_usage_gen` is 1 in the same step, the default set shows; Undo on the notice restores the three arrays, the counts, `reset_gen` 0 and `control_usage_gen` 0. |
 | S10-A30 | Device A resets (`reset_gen` 1). Device B has `control_usage_gen` 0 and Whites 5. B starts with the new layout: counts become 0, `control_usage_gen` becomes 1, nothing is promoted. |
 | S10-A31 | While the app runs, a `settings_changed` with `panel_layout` and a Whites count that reaches 3 change nothing on screen; after a restart the remote layout shows and the count is used. |
 | S10-A32 | Keys with focus in the preset search field: typing "p", "x", "e", "g", "z" and "3" adds those characters; no flag, rating or view changes; ⌘Z undoes the text, not the edit. |
@@ -438,9 +440,9 @@ Cases are component tests unless the text says "checklist". S11 decides the fina
 | S10-A40 | Checklist, contrast: for the four theme modes (System follows the OS, Light, Dark, High contrast) `python3 design/check_contrast.py` passes; body text ≥ 4.5:1 (7:1 in High contrast); every status is icon + text; no `accent` text on `bg`. |
 | S10-A41 | Checklist, speed gate: a 1,000-photo folder scrolled top to bottom in 5 s on the owner's Mac shows no frame longer than the display's refresh interval (no missed vsync) (the rate is recorded); the recorded frame times go to S11's report. Component test: with 1,000 items at most visible + 40 tiles are mounted. |
 | S10-A42 | Edit with 3 photos selected, "Apply to 3 selected" after copying: the picker opens; the result line reads "Pasted to 3 photos. 0 skipped — show details." (S05 §2 item 10) with an "Undo" action; Undo calls `library_undo_batch` and the action disappears. |
-| S10-A43 | Layout order: defaults in table order minus `hidden`, then added ones. Saturation is pinned; at the next start Whites is promoted: Colour shows Vibrance, Saturation; Light shows its defaults then Whites; Saturation has not moved. A re-pinned Contrast returns to its default slot. |
-| S10-A44 | An unknown id "zz.future" is in the synced `panel_layout`: the UI shows no control for it; a hand pin of Saturation re-reads `settings_get`, writes `pinned` with Saturation and "zz.future" both kept. |
-| S10-A45 | A remote `panel_layout` arrives (`settings_changed`) mid-session; then the user pins Saturation by hand: the written layout is the remote one plus Saturation (fresh read), Saturation shows at once, the remote additions show only after restart. |
+| S10-A43 | Layout order: defaults in table order minus `hidden`, then added ones. HSL is pinned; at the next start Whites is promoted: Colour shows Vibrance, Saturation, HSL; Light shows its defaults then Whites; HSL has not moved. A re-pinned Contrast returns to its default slot. |
+| S10-A44 | An unknown id "zz.future" is in the synced `panel_layout`: the UI shows no control for it; a hand pin of HSL re-reads `settings_get`, writes `pinned` with HSL and "zz.future" both kept. |
+| S10-A45 | A remote `panel_layout` arrives (`settings_changed`) mid-session; then the user pins HSL by hand: the written layout is the remote one plus HSL (fresh read), HSL shows at once, the remote additions show only after restart. |
 | S10-A46 | The promotion notice shows the first time Edit opens in a run, not in Library; it disappears on Undo, on Close, and at the next start. |
 | S10-A47 | Export with `format` Tiff16 chosen (JPEG, 16-bit TIFF, 16-bit PNG offered): after `export_plan` every plan item's name ends in `.tif`; `settings_set` stored `export_settings.format`. |
 | S10-A48 | A dialog is open over Edit; focus is on the photo canvas behind it; pressing X, 3, ← does nothing to the photo's flag, rating or position; after the dialog closes X rejects. |
@@ -464,11 +466,13 @@ Cases are component tests unless the text says "checklist". S11 decides the fina
 | S10-A66 | Locked crop nudge (core `edit::crop_nudge_lock`): with a crop-fraction ratio `frac` (w/h) every result validates and keeps `frac` within 1e-3 (no drift over repeated nudges); the edge opposite the handle (both for a corner) stays put and the other axis of an edge handle keeps its centre (to 1e-4); no side gets smaller than 0.05; Move is the unlocked Move; a rect more than 2e-3 off `frac` is first fitted to it; `frac` outside 0.05–20 is refused with `E_DOC_RANGE`. |
 | S10-A67 | Ratio fit and swap (core `edit::crop_fit`, `crop_swap`, `crop_ratios`): fit gives the largest rect at the ratio centred in the given one (one side as before, ratio within 1e-3, 1e-4 grid; a side under 0.05 grows about the centre to 0.05 and the rect shifts inside); swap turns "a:b" into "b:a" (free: inverts the pixel shape and stays free; original and 1:1 stay) with the largest rect at the new ratio centred on the old centre, so two swaps of a full frame return `[0, 0, 1, 1]`; an unknown id is `E_DOC_INVALID`, a fraction outside 0.05–20 `E_DOC_RANGE`; the menu is the 13 ids of `CROP_RATIOS` in order, with fractions (a:b)/aspect and entries outside 0.05–20 left out. |
 | S10-A68 | Manual, in the real `Rawflow.app`: Crop and Level (§2.7.3). Drag the frame, the 4 edges and the 4 corners; pick a ratio, Swap and Lock; turn the level joystick (← → 0.1, ⇧ 1.0, double-click and Backspace reset); the area outside the kept frame is faded while cropping and levelling. |
-| S10-A69 | Edited sections (core `edit::edited_sections`, `FineTune.edited`): with a preset and no own values, or only stored defaults (contrast 0, "As shot", a diagonal curve, distortion on), the list is empty; contrast, one curve point or subject light gives `light`; a picked white, a white balance preset or `auto_wb` gives `wb`; one HSL value gives `colour`; sharpening radius 1.0 (the preset's when absent) gives `detail`; distortion off gives `optics`. |
+| S10-A69 | Edited sections (core `edit::edited_sections`, `FineTune.edited`): with a preset and no own values, or only stored defaults (contrast 0, "As shot", a diagonal curve, distortion on), or only `auto_wb` from Auto, the list is empty; contrast, one curve point or subject light gives `light`; a picked white or a white balance preset gives `wb`; one HSL value gives `colour`; sharpening radius 1.0 (the preset's when absent) gives `detail`; distortion off gives `optics`. |
 | S10-A70 | Colour tracks (core `edit::panel`): exactly Temperature, Tint, Vibrance, Saturation, the 24 HSL sliders and the two split-toning hues have a `track` of three or more stops. Temperature runs from blue to amber, Tint from green to magenta, a saturation from grey to its colour, a luminance from dark to light, an HSL hue 30° either side of its colour, and a split hue once round the wheel. |
-| S10-A71 | Fine-tune tab (Mac app): the panel's headings are Photo notes, Light, White balance, Colour, Detail, Effects, Optics, in that order; Photo notes starts closed and ↓ meets its line, and once open each "Go to" is a stop, warnings first; "Edited" and Reset follow `FineTune.edited`, Reset is off while the answer is on its way and stays on when there was none; `edit_fine_tune` is also read with Look open; no `preview_faces` goes out until Details shows the close-ups. |
+| S10-A71 | Fine-tune tab (Mac app): the panel's headings are Photo notes, Light, White balance, Colour, Detail, Effects, Optics, in that order; Photo notes starts closed and ↓ meets its line, and once open each "Go to" is a stop, warnings first; "Edited" and Reset follow `FineTune.edited`, Reset is off while the answer is on its way and stays on when there was none; without the people model the button in Subject light's place is a stop, and Return opens Settings; `edit_fine_tune` is also read with Look open; no `preview_faces` goes out until Details shows the close-ups. |
 | S10-A72 | Double-click on the photo (Mac app): from Fit the zoom is exactly 1 and the clicked picture point stays under the pointer, or as near as the picture's edge allows; from any other zoom, below Fit too, it is Fit; the document is unchanged and no `library_commit` goes out; with Crop, Retouch or the white balance picker on nothing changes. |
 | S10-A73 | Look tab (Mac app): with a preset ↓ from the tabs meets Strength, then Photo notes; without one Strength is no stop. "Add to favourites" on a card saves `favourite_presets` with `settings_set`: the stored ids and the new one; quick changes are saved in order; a refused save takes the change back; while the stored list has not been read nothing is saved. |
+| S10-A74 | Settings › Extras (Mac app): nothing is downloaded before a click, and a second click starts no second one. After the people model is installed or removed, Subject light's row follows at once and the open photo is drawn in a new session, without a restart. A Cancel counts also before the job has its id and is no error. A failure shows the core's words, and is said in a toast when Settings is not open; when the model turns out to be downloaded, or being downloaded, by another rawflow the row shows that and no failure. Downloads count whole megabytes. |
+| S10-A75 | Split toning (Mac app): raising Shadow saturation from 0 over a preset also writes the shown hue. Reset of that slider, and moving it back so that its own value is 0, leave neither saturation nor hue in the saved document, and nothing of it reads as edited; a drag through 0 and on keeps the hue. |
 
 ## 6. Non-goals
 

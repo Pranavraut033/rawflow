@@ -16,6 +16,7 @@ use rawflow_core::edit::{
 use rawflow_core::export::{ExportPlan, ExportReport};
 use rawflow_core::library::*;
 use rawflow_core::migrate::MigrationReport;
+use rawflow_core::models::ModelInfo;
 use rawflow_core::notes::{Note, Severity};
 use rawflow_core::preset::InstallOutcome;
 use rawflow_core::presets::{PresetEntry, PresetShelves};
@@ -145,6 +146,8 @@ fn export_types(dir: &Path) -> Result<(), String> {
     export::<CloudAlbumReq>(dir)?;
     export::<LibraryCopyReq>(dir)?;
     export::<CopyPlan>(dir)?;
+    export::<ModelReq>(dir)?;
+    export::<ModelInfo>(dir)?;
     export::<TripRenameReq>(dir)?;
     export::<TripMergeReq>(dir)?;
     export::<GridQueryReq>(dir)?;

@@ -161,8 +161,8 @@ func panel_stops_follow_what_the_panel_shows() throws {
     let hsl = try #require(colour.firstIndex(of: "basic.hsl"))
     #expect(colour[hsl + 1] == "basic.hsl.red.h")
     #expect(!colour.contains("basic.hsl.red.s"))
-    // Subject light is a stop only with its model; the line in its place takes no focus.
-    #expect(!model.panelStops[1].controls.contains("normalize.subject_lift"))
+    // Without its model Subject light's place has the button to Settings, which is a stop too.
+    #expect(model.panelStops[1].controls.contains("normalize.subject_lift"))
     model.subjectModelAvailable = true
     #expect(model.panelStops[1].controls.contains("normalize.subject_lift"))
     // History is its own tab: its steps are the only stops there.
@@ -235,14 +235,61 @@ func s10_a71_close_ups_are_asked_for_only_in_details() async throws {
     withExtendedLifetime(app) {}
 }
 
-/// Detail, Effects and Optics always show everything, so nothing in them is offered to pin (S10 §2.4).
+/// S10-A27: White balance, Detail, Effects and Optics always show everything, so nothing in them is offered to pin; the
+/// last control before "More" is not offered to unpin.
 @Test @MainActor
 func pinning_is_offered_only_where_the_layout_can_change() throws {
     let model = try panelModel()
     let panel = try #require(model.panel)
-    #expect(panel.sections.filter(SectionView.adapts).map(\.id) == ["light", "wb", "colour"])
+    #expect(panel.sections.filter(SectionView.adapts).map(\.id) == ["light", "colour"])
+    #expect(!model.canPin("basic.tint") && !model.canPin("basic.wb_preset"))
     #expect(model.canPin("basic.whites") && model.canPin("basic.hsl"))
     #expect(!model.canPin("detail.clarity") && !model.canPin("effects.fade") && !model.canPin("optics.distortion"))
+    func colour(_ front: [String], _ more: [String]) {
+        model.show(PanelState(notice: nil, sections: [SectionLayout(front: front, id: "colour", more: more)]))
+    }
+    colour(["basic.vibrance", "basic.saturation"], ["basic.hsl", "basic.split_tone", "basic.monochrome"])
+    #expect(model.canPin("basic.vibrance") && model.canPin("basic.saturation") && model.canPin("basic.hsl"))
+    colour(["basic.vibrance"], ["basic.saturation", "basic.hsl", "basic.split_tone", "basic.monochrome"])
+    #expect(!model.canPin("basic.vibrance") && model.canPin("basic.saturation"))
+}
+
+/// S10-A75: raising a split saturation also writes the preset's hue; a Reset, or 0, leaves neither. A drag through 0 does not
+/// lose the hue on its way.
+@Test @MainActor
+func s10_a75_a_split_saturation_back_at_zero_leaves_no_hue() async throws {
+    let (app, model, serve) = try await editing()
+    let panel = try JSONDecoder().decode(Panel.self, from: repoFile("mac/Tests/Fixtures/panel.json"))
+    let split = try #require(panel.sections.flatMap(\.controls).first { $0.id == "basic.split_tone" })
+    guard case .splitTone(let sliders) = split.kind else {
+        Issue.record("not split toning")
+        return
+    }
+    let (hue, id) = ("basic.split_tone.shadow_hue", "basic.split_tone.shadow_sat")
+    let sat = try #require(sliders.first { $0.id == id })
+    let raised = FineField(
+        base: 0, blend: .add, live: true, offset: 0, own: nil, ownHi: 100, ownLo: -100, path: id,
+        seed: Seed(path: hue, value: 220), shown: 0, unset: 0)
+    for back in [{ model.reset(sat) }, { model.enter(sat, 0) }] {
+        model.doc = .object(["v": .int(2)])
+        model.fine = [id: raised]
+        model.enter(sat, 20)
+        #expect(DocPath.get(model.doc, hue)?.number == 220)
+        await model.commit()
+        #expect(DocPath.get(model.doc, hue)?.number == 220, "kept while it is used")
+        back()
+        await model.commit()
+        #expect(DocPath.get(model.doc, hue) == nil && !model.hasOwn(split))
+        #expect(serve.reqs(.libraryCommit).last?["doc_json"]?.string?.contains("shadow_hue") == false)
+    }
+    model.fine = [id: raised]
+    model.enter(sat, 20)
+    model.fine = [:]  // the photo has its own hue now: nothing would write it again
+    model.gesture(true)
+    model.change(sat, to: 0)
+    model.change(sat, to: 5)
+    #expect(DocPath.get(model.doc, hue)?.number == 220)
+    withExtendedLifetime(app) {}
 }
 
 /// A slider of a composite resets itself and leaves the others; the composite's own Reset takes them all.

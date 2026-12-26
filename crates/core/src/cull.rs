@@ -594,7 +594,7 @@ pub fn measure(id: &str, arw: &Path, t: &Tuning) -> Result<Measure, String> {
         .reduce(f32::min);
     if m.subject.is_some() {
         m.subject_kind = Some("faces");
-    } else if det.has_animals() {
+    } else if det.follow_animals()? {
         let animals = det.animals(&img)?;
         m.animals = animals.len();
         // Only an animal the camera focused on: a kite festival is full of animal-shaped

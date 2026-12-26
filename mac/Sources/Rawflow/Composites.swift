@@ -8,7 +8,7 @@ import struct RawflowProtocol.PanelControl
 import struct RawflowProtocol.PanelSection
 import SwiftUI
 
-/// A composite's heading, with the Reset of all its sliders.
+/// A composite's heading, with its "?" in learning mode and the Reset of all its sliders.
 private struct CompositeHeader: View {
     let model: EditModel
     let control: PanelControl
@@ -16,6 +16,7 @@ private struct CompositeHeader: View {
 
     var body: some View {
         PanelSubheader(title: control.label, tokens: tokens) {
+            if model.learningMode { ExplainButton(model: model, control: control, tokens: tokens) }
             Button("Reset") { if model.disabled == nil { model.reset(control) } }
                 .kitButton(.chip(on: false), tokens)
                 .disabled(model.controlsOff || !model.hasOwn(control))

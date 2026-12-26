@@ -894,6 +894,34 @@
         "type": "null"
       }
     },
+    "model_fetch": {
+      "kind": "job",
+      "req": {
+        "$ref": "#/definitions/ModelReq"
+      },
+      "res": {
+        "$ref": "#/definitions/JobId"
+      }
+    },
+    "model_remove": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/ModelReq"
+      },
+      "res": {
+        "$ref": "#/definitions/ModelInfo"
+      }
+    },
+    "models_status": {
+      "kind": "quick",
+      "req": null,
+      "res": {
+        "items": {
+          "$ref": "#/definitions/ModelInfo"
+        },
+        "type": "array"
+      }
+    },
     "open_external": {
       "kind": "quick",
       "req": {
@@ -4084,6 +4112,11 @@
         "E_TRIP_EXISTS",
         "E_TRIP_COLLISION",
         "E_TRIP_UNKNOWN",
+        "E_MODEL_MISSING",
+        "E_MODEL_OFFLINE",
+        "E_MODEL_DOWNLOAD",
+        "E_MODEL_HASH",
+        "E_MODEL_DISK",
         "E_IPC_ARG",
         "E_INTERNAL",
         "E_JOB_BUSY",
@@ -5894,7 +5927,8 @@
         "cloud_connect",
         "cloud_album",
         "library_copy_daily",
-        "library_copy_restore"
+        "library_copy_restore",
+        "model_fetch"
       ],
       "type": "string"
     },
@@ -6339,6 +6373,25 @@
             },
             "value": {
               "$ref": "#/definitions/CopyRestored"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The model as it is after the download, or after its cancel.",
+          "properties": {
+            "kind": {
+              "enum": [
+                "model_fetch"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/definitions/ModelInfo"
             }
           },
           "required": [
@@ -7139,6 +7192,84 @@
         "unreadable"
       ],
       "type": "object"
+    },
+    "ModelInfo": {
+      "description": "A model as a front end lists it.",
+      "properties": {
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "license": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "purpose": {
+          "type": "string"
+        },
+        "source": {
+          "description": "The address it is downloaded from.",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/definitions/ModelState"
+        }
+      },
+      "required": [
+        "bytes",
+        "id",
+        "license",
+        "name",
+        "purpose",
+        "source",
+        "state"
+      ],
+      "type": "object"
+    },
+    "ModelReq": {
+      "additionalProperties": false,
+      "description": "Request of `model_fetch` and `model_remove`: a `ModelInfo.id`.",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "ModelState": {
+      "description": "Where a model stands.",
+      "oneOf": [
+        {
+          "enum": [
+            "not_installed",
+            "installed"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Here or in another rawflow (the CLI).",
+          "enum": [
+            "downloading"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "This build cannot run models (no `clip` feature).",
+          "enum": [
+            "unavailable"
+          ],
+          "type": "string"
+        }
+      ]
     },
     "Normalize": {
       "additionalProperties": false,

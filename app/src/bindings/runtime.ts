@@ -75,6 +75,11 @@ export const ERROR_CODES = [
   "E_TRIP_EXISTS",
   "E_TRIP_COLLISION",
   "E_TRIP_UNKNOWN",
+  "E_MODEL_MISSING",
+  "E_MODEL_OFFLINE",
+  "E_MODEL_DOWNLOAD",
+  "E_MODEL_HASH",
+  "E_MODEL_DISK",
   "E_IPC_ARG",
   "E_INTERNAL",
   "E_JOB_BUSY",
@@ -104,6 +109,7 @@ export const JOB_KINDS = [
   "cloud_album",
   "library_copy_daily",
   "library_copy_restore",
+  "model_fetch",
 ] as const;
 
 export const COMMAND_NAMES = [
@@ -240,6 +246,9 @@ export const COMMAND_NAMES = [
   "library_copy_daily",
   "library_copy_plan",
   "library_copy_restore",
+  "models_status",
+  "model_fetch",
+  "model_remove",
 ] as const;
 
 export const EVENT_NAMES = [

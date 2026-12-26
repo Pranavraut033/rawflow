@@ -140,31 +140,35 @@ mod detect {
             .map_err(|e| e.to_string())
     }
 
+    fn yolox() -> Result<Session, String> {
+        // CoreML (ort's macOS default) can't run this int8 model; CPU is fast enough (~0.1 s).
+        Session::builder(crate::scene::ort_env()?)
+            .map_err(|e| e.to_string())?
+            .with_auto_device(ort::session::builder::AutoDevicePolicy::PreferCPU)
+            .map_err(|e| e.to_string())?
+            .commit_from_file(yolox_path())
+            .map_err(|e| e.to_string())
+    }
+
     impl Detectors {
-        /// Faces and eyes always (bundled); animals only when YOLOX was downloaded.
+        /// Faces and eyes, which are bundled; `follow_animals` adds the downloaded animal model.
         pub fn load() -> Result<Self, String> {
-            let yolox = if yolox_present() {
-                Some(
-                    // CoreML (ort's macOS default) can't run this int8 model; CPU is fast enough (~0.1 s).
-                    Session::builder(crate::scene::ort_env()?)
-                        .map_err(|e| e.to_string())?
-                        .with_auto_device(ort::session::builder::AutoDevicePolicy::PreferCPU)
-                        .map_err(|e| e.to_string())?
-                        .commit_from_file(yolox_path())
-                        .map_err(|e| format!("loading animal model: {e}"))?,
-                )
-            } else {
-                None
-            };
             Ok(Self {
                 yunet: mem(YUNET)?,
                 mesh: mem(MESH)?,
-                yolox,
+                yolox: None,
             })
         }
 
-        pub fn has_animals(&self) -> bool {
-            self.yolox.is_some()
+        /// Whether animals can be found: while the YOLOX file is there. It is loaded at the first need and dropped
+        /// once the file is gone, because detectors stay in `mem::DETECTORS` for the life of the process.
+        pub fn follow_animals(&mut self) -> Result<bool, String> {
+            if !yolox_present() {
+                self.yolox = None;
+            } else if self.yolox.is_none() {
+                self.yolox = Some(yolox().map_err(|e| format!("loading animal model: {e}"))?);
+            }
+            Ok(self.yolox.is_some())
         }
 
         /// YuNet faces (score ≥ 0.6), decoded as OpenCV's FaceDetectorYN does.
@@ -409,6 +413,7 @@ mod tests {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 fn real_faces() {
     let mut d = Detectors::load().unwrap();
+    d.follow_animals().unwrap();
     for p in std::env::var("RAWFLOW_PREVIEWS")
         .unwrap()
         .split_whitespace()

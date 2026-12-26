@@ -1289,96 +1289,62 @@ fn presets_import(arg: &str, yes: bool) -> Done {
 }
 
 fn models(cli: &Cli, cmd: &ModelsCmd) -> Result<(u8, Value), Fail> {
-    use rawflow_core::{faces, scene, subject};
-    // (name, purpose, id, url, bytes, blake3, licence, path)
-    let all = [
-        (
-            "clip",
-            "scene detection for look auto",
-            scene::MODEL_ID,
-            scene::MODEL_URL,
-            scene::MODEL_BYTES,
-            scene::MODEL_BLAKE3,
-            scene::MODEL_LICENSE,
-            scene::model_path(),
-        ),
-        (
-            "subject",
-            "finds people to lift dark subjects",
-            subject::MODEL_ID,
-            subject::MODEL_URL,
-            subject::MODEL_BYTES,
-            subject::MODEL_BLAKE3,
-            subject::MODEL_LICENSE,
-            subject::model_path(),
-        ),
-        (
-            "animals",
-            "finds animals for cull suggest (faces and eyes need no download)",
-            faces::YOLOX_ID,
-            faces::YOLOX_URL,
-            faces::YOLOX_BYTES,
-            faces::YOLOX_BLAKE3,
-            faces::YOLOX_LICENSE,
-            faces::yolox_path(),
-        ),
-    ];
-    let info = |m: &(&str, &str, &str, &str, u64, &str, &str, PathBuf)| {
-        json!({ "name": m.0, "purpose": m.1, "model": m.2, "file": m.7, "bytes": m.4, "license": m.6,
-                "present": std::fs::metadata(&m.7).is_ok_and(|x| x.len() == m.4) })
-    };
+    use rawflow_core::models;
     match cmd {
-        ModelsCmd::Status => Ok((
-            0,
-            json!({ "models": all.iter().map(info).collect::<Vec<_>>() }),
-        )),
-        ModelsCmd::Fetch { name, yes } => {
-            let m = all
+        ModelsCmd::Status => {
+            let rows: Vec<Value> = models::all()
                 .iter()
-                .find(|m| m.0 == name)
-                .ok_or((2, format!("unknown model {name}")))?;
-            #[cfg(not(feature = "clip"))]
-            {
-                let _ = (yes, cli, m);
-                Err((
-                    1,
-                    "this build has no ONNX models (built without the `clip` feature)".into(),
-                ))
-            }
-            #[cfg(feature = "clip")]
-            {
-                use std::io::IsTerminal;
-                let present = std::fs::metadata(&m.7).is_ok_and(|x| x.len() == m.4);
-                if !present && !yes {
-                    if cli.json || !std::io::stdin().is_terminal() {
-                        return Err((
-                            2,
-                            format!(
-                                "downloading {} MB needs consent: pass --yes",
-                                m.4 / 1_000_000
-                            ),
-                        ));
-                    }
-                    eprint!(
-                        "Download the {} model ({}; {} MB, {}) to {}? [y/N] ",
-                        m.0,
-                        m.1,
-                        m.4 / 1_000_000,
-                        m.6,
-                        m.7.display()
-                    );
-                    let mut a = String::new();
-                    std::io::stdin().read_line(&mut a).map_err(err(1))?;
-                    if !a.trim().eq_ignore_ascii_case("y") {
-                        return Err((2, "not downloaded".into()));
-                    }
+                .map(|m| {
+                    json!({ "name": m.id, "purpose": m.purpose, "model": m.version, "file": m.path,
+                            "bytes": m.bytes, "license": m.license, "present": m.present() })
+                })
+                .collect();
+            Ok((0, json!({ "models": rows })))
+        }
+        ModelsCmd::Fetch { name, yes } => {
+            use std::io::{IsTerminal, Write};
+            let m = models::find(name).map_err(err(2))?;
+            let mb = |n: u64| n / 1_000_000;
+            // A build that cannot run models says so before it asks.
+            if m.state() != models::ModelState::Unavailable && !m.present() && !yes {
+                if cli.json || !std::io::stdin().is_terminal() {
+                    return Err((
+                        2,
+                        format!("downloading {} MB needs consent: pass --yes", mb(m.bytes)),
+                    ));
                 }
-                let p = scene::fetch_model(m.3, m.4, m.5, &m.7).map_err(err(1))?;
-                Ok((
-                    0,
-                    json!({ "name": m.0, "path": p, "verified": true, "model": m.2 }),
-                ))
+                eprint!(
+                    "Download the {} model ({} {} MB, {}) to {}? [y/N] ",
+                    m.id,
+                    m.purpose,
+                    mb(m.bytes),
+                    m.license,
+                    m.path.display()
+                );
+                let mut a = String::new();
+                std::io::stdin().read_line(&mut a).map_err(err(1))?;
+                if !a.trim().eq_ignore_ascii_case("y") {
+                    return Err((2, "not downloaded".into()));
+                }
             }
+            let show = !cli.json && std::io::stderr().is_terminal();
+            let last = std::sync::atomic::AtomicU64::new(u64::MAX);
+            let progress = |p: rawflow_core::library::Progress| {
+                let n = mb(p.done);
+                if show && last.swap(n, std::sync::atomic::Ordering::Relaxed) != n {
+                    eprint!("\r{n} of {} MB", mb(p.total));
+                    let _ = std::io::stderr().flush();
+                }
+            };
+            let r = models::fetch(&m, &progress, &AtomicBool::new(false));
+            if show && last.into_inner() != u64::MAX {
+                eprintln!();
+            }
+            r.map_err(err(1))?;
+            Ok((
+                0,
+                json!({ "name": m.id, "path": m.path, "verified": true, "model": m.version }),
+            ))
         }
     }
 }
@@ -1454,7 +1420,7 @@ fn v2(e: &EditDoc) -> Result<rawflow_core::edit::EditDoc, String> {
 }
 
 /// `rawflow export` (S08 §3.5): the flags become an `ExportSettings`, then `export::plan` and,
-/// without `--plan`, `export::run`. Nothing else happens here.
+/// without `--plan`, `models::run_export`. Nothing else happens here.
 fn export_cmd(cli: &Cli, a: &ExportArgs) -> Done {
     let lib = open_lib()?;
     let shoot_arg = cli.shoot.as_deref();
@@ -1525,20 +1491,23 @@ fn export_cmd(cli: &Cli, a: &ExportArgs) -> Done {
             .collect::<Result<_, Coded>>()?
     };
     if a.plan {
-        let plan = export::plan_preview(&lib, &keys, &s)?;
+        let mut plan = export::plan_preview(&lib, &keys, &s)?;
+        rawflow_core::models::check_plan(&lib, &mut plan);
         return Ok((
             0,
             json!({ "dest": plan.settings.dest, "will_create": will_create, "plan": plan }),
         ));
     }
-    let plan = export::plan(&lib, &keys, &s)?;
+    let mut plan = export::plan(&lib, &keys, &s)?;
+    rawflow_core::models::check_plan(&lib, &mut plan);
     let t = Instant::now();
     let progress = |p: rawflow_core::library::Progress| {
         if !cli.json {
             eprintln!("[{}/{}]", p.done, p.total);
         }
     };
-    let report = export::run(&lib, &plan, &progress, &AtomicBool::new(false))?;
+    let report =
+        rawflow_core::models::run_export(&lib, &plan, None, &progress, &AtomicBool::new(false))?;
     let code = if report.failed.is_empty() && report.stopped.is_none() {
         0
     } else {

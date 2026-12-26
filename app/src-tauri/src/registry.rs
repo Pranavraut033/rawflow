@@ -24,6 +24,7 @@ use rawflow_core::library::{
     BatchReport, CopyPlan, Counts, ExportState, Folder, FolderId, HistoryEntry, Item, LibraryCopy,
     Meta, PanelState, PhotoInfo, PhotoState, PhotoVersions, Query,
 };
+use rawflow_core::models::ModelInfo;
 use rawflow_core::notes::Severity;
 use rawflow_core::preset::InstallOutcome;
 use rawflow_core::presets::{PresetEntry, PresetShelves};

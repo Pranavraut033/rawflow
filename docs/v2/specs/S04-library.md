@@ -128,7 +128,8 @@ Pixel maths is S02; edit storage is S01; sync is S07; grid layout and keys are S
     back to `base` when the document is newer, unreadable, its preset missing, or the render fails (Phase 4 run). A RAW with no embedded preview gets its `base` from a half-size decode made in the background; a
     neutral placeholder tile shows until then. A thumbnail that is not cached is decoded or rendered under a background
     decode permit (`mem` gate, S08 item 18), and the cache is checked again once the permit is held.
-    (`S04-A26`, `S04-A27`, `S04-A42`, `S04-A59`)
+    An `edited` one rendered without its Subject light, because the model that finds people is not installed, has a file key of
+    its own, so it is made again once the model is there. (`S04-A26`, `S04-A27`, `S04-A42`, `S04-A59`, `S04-A81`)
 26. A missing or corrupt thumbnail is regenerated and is never an error to the user. (`S04-A28`)
 27. Cache cap 2 GiB; least-recently-used files are removed first. Recency is the thumbnail file's mtime, touched on read at
     most once an hour; the cap is enforced after each batch of writes and at app start. (`S04-A29`)
@@ -380,6 +381,7 @@ New `EditError` variants; S01 §4 codes (`E_LIBRARY_IO`, `E_ARG`, `E_PHOTO_UNKNO
 | S04-A78 | `library backups` lists the copy an earlier command made; `library restore <id>` prints the plan and changes nothing; `--apply` restores it; `library restore nope` is `E_ARG`. |
 | S04-A79 | Through the commands: `library_copy_daily` once a day; plan; a restore is `E_JOB_BUSY` while a job runs; after it `library_state` gives the old rating and `library_changed` was sent. |
 | S04-A80 | Mac app: a restore saves the waiting edit first, then no photo is open and folder, selection, undo, clipboard and toasts of the old library are gone; a refused one changes nothing; a failed daily copy shows its reason and the library opens. |
+| S04-A81 | A photo with Subject light: its `edited` thumbnail made without the people model is another file than the one made after the model came; when the model is removed again the one made with it still shows. |
 
 ## 6. Non-goals
 

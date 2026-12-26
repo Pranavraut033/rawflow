@@ -104,6 +104,7 @@ struct SettingsView: View {
                     .help("Others see this name when they import your presets")
             }
             section("Cloud accounts") { CloudAccounts(m: app.cloud, tokens: tokens) }
+            section("Extras") { ExtrasList(m: app.extras, tokens: tokens) }
             section("Library copies") { copies }
             section("Paths") {
                 path("Library", model.paths?.dataDir)

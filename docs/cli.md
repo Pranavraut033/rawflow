@@ -268,7 +268,7 @@ It then applies `presets/rules.json` and stores a **reason**, for example *"Mute
 
 ### `rawflow models status` and `rawflow models fetch clip|subject|animals [--yes]`
 
-`status` lists each model and whether it is `present`. `fetch` downloads one after asking; scripts, and any run with `--json`, need `--yes` (exit 2 without it). Each file is checked against a pinned size and BLAKE3 hash.
+`status` lists each model and whether it is `present`. `fetch` downloads one after asking; scripts, and any run with `--json`, need `--yes` (exit 2 without it). In a terminal it counts the megabytes. Each file is checked against a pinned size and BLAKE3 hash; a download that breaks off leaves nothing, so run it again. The Mac app offers the same downloads under Settings › Extras.
 
 | Name | Model | Size | Licence | Used for |
 |---|---|---|---|---|
