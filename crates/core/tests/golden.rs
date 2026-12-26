@@ -479,6 +479,11 @@ const GRADING: &[(&str, &str)] = &[
     ("split_tone.highlight_sat", "50"),
     ("split_tone.balance", "20"),
 ];
+const BW_MIX: &[(&str, &str)] = &[
+    ("monochrome", "true"),
+    ("hsl.red.l", "80"),
+    ("hsl.blue.l", "-80"),
+];
 const WB_PICK: &[(&str, &str)] = &[("basic.wb_pick", "1.4,0.8")];
 const FLIP_H: &[(&str, &str)] = &[("geometry.flip_h", "true")];
 const FLIP_V: &[(&str, &str)] = &[("geometry.flip_v", "true")];
@@ -503,6 +508,7 @@ const NEW_GOLDENS: &[(&str, &[(&str, &str)], bool)] = &[
     ("wb_pick", WB_PICK, false),
     ("tone_limit", TONE_LIMIT, false),
     ("grading", GRADING, false),
+    ("bw_mix", BW_MIX, false),
     ("nr_luma", NR_LUMA, true),
     ("nr_color", NR_COLOR, true),
     ("nr_detail", NR_DETAIL, true),
@@ -523,7 +529,7 @@ fn new_golden(name: &str) -> image::RgbImage {
     )
 }
 
-/// S02 §3.12 / A27 / A31 / A67 (`tone_limit`) / A70 (`grading`): the new ops' goldens, each differing from the neutral render (detail ones by max > 3).
+/// S02 §3.12 / A27 / A31 / A67 (`tone_limit`) / A70 (`grading`) / A71 (`bw_mix`): the new ops' goldens, each differing from the neutral render (detail ones by max > 3).
 #[test]
 fn s02_a27_goldens_new_ops() {
     set_exact_math(true);
@@ -784,6 +790,31 @@ fn s02_a70_grading_weights_sum_to_one() {
     let mut hue = old;
     hue[2] = 120.0;
     assert_eq!(frame(hue).px, frame(old).px);
+}
+
+/// S02-A71: the black and white mix is the mixer's Luminance under Black and white: the picture stays grey, a colour of
+/// its own gets lighter or darker, and Luminance 0 is plain black and white, byte for byte.
+#[test]
+fn s02_a71_black_and_white_mix() {
+    set_exact_math(true);
+    let shot = |edits: &[(&str, &str)]| {
+        render2(vec![[0.1, 0.1, 0.6]; W * H], edits)
+            .get_pixel(0, 0)
+            .0
+    };
+    let plain = shot(&[("monochrome", "true")]);
+    let mixed = |l: &str| shot(&[("monochrome", "true"), ("hsl.blue.l", l)]);
+    assert_eq!(mixed("0"), plain);
+    let (dark, light) = (mixed("-80"), mixed("80"));
+    assert!(
+        dark[0] + 10 < plain[0] && plain[0] + 10 < light[0],
+        "{dark:?} {plain:?} {light:?}"
+    );
+    for [r, g, b] in [dark, light] {
+        assert!(r.abs_diff(g) <= 1 && g.abs_diff(b) <= 1);
+    }
+    let other = shot(&[("monochrome", "true"), ("hsl.green.l", "-80")]);
+    assert_eq!(other, plain, "green says nothing about blue");
 }
 
 fn pool<T: Send>(threads: usize, f: impl FnOnce() -> T + Send) -> T {

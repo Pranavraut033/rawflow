@@ -66,7 +66,7 @@ private struct CompositeTabs: View {
 }
 
 /// Heading, a segmented tab picker (Hue, Saturation, Luminance) and the open tab's sliders. Usage counts under the
-/// HSL control (the core maps the child ids to their owner).
+/// HSL control (the core maps the child ids to their owner). In black and white: the Luminance sliders as the mix.
 struct HslRow: View {
     @Bindable var model: EditModel
     let control: PanelControl
@@ -75,11 +75,16 @@ struct HslRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            CompositeHeader(model: model, control: control, tokens: tokens)
-            // The model keeps the tab: the "?" explains the open one.
-            CompositeTabs(
-                label: "HSL channel", control: control, items: tabs.map(\.id), selection: $model.hslTabId, tokens: tokens
-            ) { id in tabs.first { $0.id == id }?.label ?? id }
+            CompositeHeader(model: model, control: model.mixer(control, tabs), tokens: tokens)
+            if model.blackAndWhite {
+                Text("Make each colour lighter or darker").font(.scale(.caption)).foregroundStyle(tokens(.muted))
+                    .padding(.bottom, Scale.Space.xs)
+            } else {
+                // The model keeps the tab: the "?" explains the open one.
+                CompositeTabs(
+                    label: "HSL channel", control: control, items: tabs.map(\.id), selection: $model.hslTabId, tokens: tokens
+                ) { id in tabs.first { $0.id == id }?.label ?? id }
+            }
             if let tab = tabs.first(where: { $0.id == model.hslTabId }) {
                 ForEach(tab.controls) { CompositeSlider(model: model, control: $0, tokens: tokens, oneLine: true) }
             }

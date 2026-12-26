@@ -161,6 +161,21 @@ extension EditModel {
         ]
     }
 
+    /// Black and white is on, by the photo or its preset.
+    var blackAndWhite: Bool {
+        let id = "basic.monochrome"
+        return panel?.sections.flatMap(\.controls).first { $0.id == id }.flatMap(switchShown) ?? (DocPath.get(doc, id) == .bool(true))
+    }
+
+    /// The colour mixer as it is now. In black and white it is the mix: Luminance only, so its Reset leaves the hidden
+    /// hues and saturations alone.
+    func mixer(_ control: PanelControl, _ tabs: [PanelSection]) -> PanelControl {
+        guard blackAndWhite, let shown = tabs.first(where: { $0.id == hslTabId }) else { return control }
+        return PanelControl(
+            fields: shown.controls.flatMap(\.fields), front: control.front, group: control.group, id: control.id,
+            kind: control.kind, label: "Black and white mix", short: control.short, track: control.track)
+    }
+
     /// Colour grading's sliders for the chosen tones, then the one for all of them.
     func gradeShown(_ sliders: [PanelControl]) -> [PanelControl] { sliders.filter { $0.group == nil || $0.group == gradeTone } }
 
@@ -169,7 +184,7 @@ extension EditModel {
         func free(_ sliders: [PanelControl]) -> [String] { sliders.filter { !locked($0) }.map(\.id) }
         return switch control.kind {
         case _ where missing(control): [control.id]  // its button to Settings
-        case .hsl(let tabs): [control.id] + free(tabs.first { $0.id == hslTabId }?.controls ?? [])
+        case .hsl(let tabs): (blackAndWhite ? [] : [control.id]) + free(tabs.first { $0.id == hslTabId }?.controls ?? [])
         case .splitTone(let sliders): [control.id] + free(gradeShown(sliders))
         default: free([control])
         }

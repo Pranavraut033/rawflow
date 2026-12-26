@@ -1095,6 +1095,25 @@ fn s02_a70_grading_parity() {
     assert!(bad.is_empty(), "S02-A70:\n{}", bad.join("\n"));
 }
 
+/// S02-A71: the black and white mix (the mixer's Luminance with Black and white on), GPU against CPU.
+#[test]
+fn s02_a71_black_and_white_mix_parity() {
+    let Some(gpu) = gpu() else {
+        return common::skip("gpu", "no adapter; S02-A71");
+    };
+    let cpu = engine(false, false);
+    let mono = Params {
+        mono: 1.0,
+        ..params()
+    };
+    let mut p = mono.clone();
+    for (k, h) in p.hsl.iter_mut().enumerate() {
+        h[2] = if k % 2 == 0 { 80.0 } else { -80.0 };
+    }
+    let bad = case("bw_mix", &gpu, &cpu, &chart(), &p, Some(&mono));
+    assert!(bad.is_empty(), "S02-A71:\n{}", bad.join("\n"));
+}
+
 /// S02-A69: the `nr` passes run again only when their input changes, and a frame drawn from the kept planes has the
 /// bytes of one that ran them.
 #[test]

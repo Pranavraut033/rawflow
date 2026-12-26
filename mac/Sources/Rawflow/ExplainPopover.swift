@@ -74,7 +74,7 @@ struct ExplainPopover: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(verbatim: "About \(control.label)"))
         .onChange(of: model.docStamp) { model.explainDocChanged() }
-        .onChange(of: model.hslTab) { if control.id == "basic.hsl" { model.explainOpen(control) } }
+        .onChange(of: model.hslTabId) { if control.id == "basic.hsl" { model.explainOpen(control) } }
     }
 
     /// One of the two values: its picture, kept while a newer one is drawn, and its caption.

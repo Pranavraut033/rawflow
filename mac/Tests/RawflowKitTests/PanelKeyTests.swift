@@ -191,6 +191,43 @@ func s10_a76_grading_shows_the_chosen_tones() throws {
     }
 }
 
+/// S10-A77: in black and white the mixer is Luminance alone; its Reset leaves the hues and saturations nobody sees, and
+/// the tab chosen before comes back with colour. A preset's black and white counts too.
+@Test @MainActor
+func s10_a77_black_and_white_mix_is_the_mixers_luminance() throws {
+    let model = try panelModel()
+    model.moreOpen.insert("colour")
+    let hsl = try #require(model.panel?.sections.flatMap(\.controls).first { $0.id == "basic.hsl" })
+    guard case .hsl(let tabs) = hsl.kind else {
+        Issue.record("not hsl")
+        return
+    }
+    func stops() -> [String] {
+        model.panelStops.first { $0.id == "colour" }?.controls.filter { $0.hasPrefix("basic.hsl") } ?? []
+    }
+    model.hslTabId = "s"
+    #expect(stops().first == "basic.hsl" && stops().last == "basic.hsl.magenta.s")
+    #expect(model.mixer(hsl, tabs) == hsl)
+    model.enter(tabs[1].controls[5], 40)
+    model.doc = DocPath.set(model.doc, "basic.monochrome", .bool(true))
+    let mix = model.mixer(hsl, tabs)
+    #expect(mix.label == "Black and white mix" && mix.id == "basic.hsl")
+    #expect(stops() == tabs[2].controls.map(\.id) && mix.fields == stops())
+    #expect(!model.hasOwn(mix), "a hidden saturation is not the mix's")
+    model.enter(tabs[2].controls[5], -60)
+    #expect(model.hasOwn(mix))
+    model.reset(mix)
+    #expect(!model.hasOwn(mix) && model.value(tabs[1].controls[5]) == 40)
+    model.doc = DocPath.set(model.doc, "basic.monochrome", nil)
+    #expect(model.hslTabId == "s" && stops().first == "basic.hsl")
+    model.fine = [
+        "basic.monochrome": FineField(
+            base: 1, blend: .max, live: false, offset: 0, own: nil, ownHi: 1, ownLo: 0, path: "basic.monochrome",
+            seed: nil, shown: 1, unset: 1)
+    ]
+    #expect(stops() == tabs[2].controls.map(\.id))
+}
+
 /// S10-A71: Photo notes start closed and are met at their line; open, each "Go to" is a stop.
 @Test @MainActor
 func s10_a71_photo_notes_are_one_line_until_opened() throws {
