@@ -127,6 +127,7 @@ extension EditModel {
     /// Asks on their way are for a document or photo that is gone.
     func dropMaskWork() {
         maskVisit += 1
+        maskBusy = false  // its answer changes nothing any more, so nothing waits for it
         maskAsks = []
         laidStrokes = []
         maskReleased = false
@@ -164,10 +165,18 @@ extension EditModel {
         }
     }
 
-    func duplicateMask(_ i: Int) { askMask { _, _, _ in .duplicateMask(mask: i) } }
+    func duplicateMask(_ i: Int) {
+        (brushing, erasing) = (false, false)
+        askMask { _, _, _ in .duplicateMask(mask: i) }
+    }
+
     func resetMask(_ i: Int) { askMask { _, _, _ in .resetSliders(mask: i) } }
-    func clearMasks() { askMask { _, _, _ in .clear } }
     func setMaskOff(_ i: Int, _ off: Bool) { askMask { _, _, _ in .setOff(mask: i, off: off) } }
+
+    func clearMasks() {
+        (brushing, erasing) = (false, false)
+        askMask { _, _, _ in .clear }
+    }
 
     func removeMask(_ i: Int? = nil) {
         guard let i = i ?? maskAt else { return }
@@ -289,8 +298,14 @@ extension EditModel {
 
     // MARK: Asking the core
 
-    /// Something is still to come from the core; `flush` waits for it.
+    /// Something is still to come from the core.
     var masksPending: Bool { maskBusy || !maskAsks.isEmpty }
+
+    /// Waits until every change asked for is in the document; false when the core has not answered for about 10 s.
+    func masksEnded() async -> Bool {
+        for _ in 0..<2000 where masksPending { try? await Task.sleep(for: .milliseconds(5)) }
+        return !masksPending
+    }
 
     private func askMask(
         _ name: String? = nil,
@@ -321,32 +336,39 @@ extension EditModel {
                 if let op = try await ask.make(client, session, text) {
                     let edit = try await client.editLocal(LocalReq(docJson: text, op: op))
                     next = (try JSON(encoding: edit.doc), edit.mask)
+                    // The row's eye and its Reset leave the selection, and so the brush, where it is.
+                    switch op {
+                    case .setOff, .resetSliders: next?.mask = pickedMask
+                    default: break
+                    }
                 }
             } catch ServeError.ipc(let err) where ask.name == "shape" && err.code == .eDocInvalid {
                 // Both ends of a gradient on one place: the shape before it stays.
             } catch {
                 if visit == maskVisit { failed(error) }
             }
+            guard visit == maskVisit else { return }
             maskBusy = false
-            if visit == maskVisit {
-                if let next {
-                    if before == DocPath.op(doc, "local") {
-                        take(DocPath.op(next.doc, "local"), mask: next.mask, step: ask.name == nil)
-                    } else {
-                        maskAsks.insert(ask, at: 0)  // the masks changed meanwhile: asked again of these
-                    }
-                } else if maskAsks.isEmpty {
-                    laidStrokes = []
+            if let next {
+                if before == DocPath.op(doc, "local") {
+                    take(next.doc, mask: next.mask, step: ask.name == nil)
+                } else {
+                    maskAsks.insert(ask, at: 0)  // the masks changed meanwhile: asked again of these
                 }
+            } else if maskAsks.isEmpty {
+                laidStrokes = []
             }
             pumpMasks()
         }
     }
 
-    /// The masks as the core answered; the rest of the document stays as it is here.
-    private func take(_ local: JSON?, mask: Int?, step: Bool) {
+    /// The masks as the core answered; the rest of the document stays as it is here. Its version only goes up: the core
+    /// takes less text from a lower one, and Cancel may put back more masks than there are now.
+    private func take(_ next: JSON, mask: Int?, step: Bool) {
+        let local = DocPath.op(next, "local")
+        if step { commitNow() }  // what the keys changed before is a step of its own
+        if let v = next["v"], v.number ?? 0 > doc["v"]?.number ?? 0 { doc = DocPath.set(doc, "v", v) }
         if step {
-            commitNow()  // what the keys changed before is a step of its own
             pickedMask = mask
             replaced(DocPath.setOp(doc, "local", local))
         } else {

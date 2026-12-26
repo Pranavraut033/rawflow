@@ -47,7 +47,8 @@ pub struct Local {
     pub masks: Vec<LocalMask>,
 }
 
-/// One mask: `parts` in order, then `invert`, then × `range`, then × `amount`.
+/// One mask: `parts` in order, what they add × `range` (a brush painted onto another shape is not), then `invert`, then
+/// × `amount`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

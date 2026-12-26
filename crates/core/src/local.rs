@@ -255,7 +255,8 @@ pub fn grid_size(w: usize, h: usize) -> (usize, usize) {
     (side(w), side(h))
 }
 
-/// The weights of one mask for a `w × h` frame: its parts in order, its `invert`, its range. `tones` = [`tones`] (only
+/// The weights of one mask for a `w × h` frame: its parts in order, then its `invert`. The range narrows each part that
+/// adds, but not a brush painted onto other shapes: what is painted there counts as painted. `tones` = [`tones`] (only
 /// read by a range), `people` = the weights of the people found, `brushes` = what earlier calls painted.
 fn grid(
     m: &LocalMask,
@@ -267,8 +268,8 @@ fn grid(
 ) -> Result<Grid, Skip> {
     let (gw, gh) = grid_size(w, h);
     let mut out = vec![0f32; gw * gh];
-    for p in &m.parts {
-        let one = match &p.shape {
+    for (i, p) in m.parts.iter().enumerate() {
+        let mut one = match &p.shape {
             MaskShape::Subject { .. } if finds_people(&p.shape) => {
                 let found = people?;
                 each(gw, gh, |u, v| subject::sample(found, u, v))
@@ -277,21 +278,24 @@ fn grid(
             MaskShape::Brush { strokes } => painted(strokes, (w, h), (gw, gh), brushes),
             s => shape(s, w, h, gw, gh),
         };
+        if p.invert {
+            one.par_iter_mut().for_each(|s| *s = 1.0 - *s);
+        }
+        let painted_on = i > 0 && matches!(p.shape, MaskShape::Brush { .. });
+        if m.range != MaskRange::default() && p.op == PartOp::Add && !painted_on {
+            one.par_iter_mut()
+                .zip(tones.unwrap_or_default())
+                .for_each(|(s, t)| *s *= in_range(&m.range, t));
+        }
         out.par_iter_mut().zip(&one).for_each(|(o, s)| {
-            let s = if p.invert { 1.0 - s } else { *s };
             *o = match p.op {
-                PartOp::Add => o.max(s),
+                PartOp::Add => o.max(*s),
                 PartOp::Subtract => *o * (1.0 - s),
             };
         });
     }
     if m.invert {
         out.par_iter_mut().for_each(|o| *o = 1.0 - *o);
-    }
-    if m.range != MaskRange::default() {
-        out.par_iter_mut()
-            .zip(tones.unwrap_or_default())
-            .for_each(|(o, t)| *o *= in_range(&m.range, t));
     }
     Ok(Grid {
         w: gw,
@@ -752,7 +756,7 @@ mod tests {
         assert!(g.px.iter().all(|v| (0.0..=1.0).contains(v)));
     }
 
-    /// S02-A70: parts in order, their own `invert`, then the mask's; the range last.
+    /// S02-A70: parts in order with their own `invert`, the range on what they add, the mask's `invert` last.
     #[test]
     fn s02_a70_parts_invert_and_range() {
         let disc = |x: f64| MaskShape::Radial {
@@ -774,6 +778,41 @@ mod tests {
         m.invert = false;
         m.parts[1].invert = true;
         assert_eq!([0.3, 0.5, 0.7, 0.95].map(|u| at(&m, u)), [0., 1., 0., 0.]);
+
+        // A disc that keeps to the bright left half, at a bright and a dark place in it and one of each beside it.
+        let halves = |m: &LocalMask| {
+            let px: Vec<_> = (0..400 * 400)
+                .map(|i| [if i % 400 < 200 { 0.8f32 } else { 0.01 }; 3])
+                .collect();
+            let g = layers(std::slice::from_ref(m), &px, 400, 400, 0.0, None);
+            [0.4, 0.6, 0.1, 0.9].map(|u| g.on[0].grid.at(u, 0.5))
+        };
+        let mut m = mask(vec![(PartOp::Add, false, disc(0.5))]);
+        m.range.luma = Some([0.4, 0.5, 1.0, 1.0]);
+        assert_eq!(halves(&m), [1., 0., 0., 0.]);
+        m.invert = true;
+        assert_eq!(halves(&m), [0., 1., 1., 1.], "everything but the area");
+        m.invert = false;
+        let dot = |x: u16| MaskShape::Brush {
+            strokes: vec![MaskStroke {
+                r: 0.05,
+                soft: 0.0,
+                erase: false,
+                pts: vec![x, 2048],
+            }],
+        };
+        let part = |op, shape| MaskPart {
+            op,
+            invert: false,
+            shape,
+        };
+        m.parts.push(part(PartOp::Add, dot(2457)));
+        assert_eq!(halves(&m), [1., 1., 0., 0.], "painted on the dark");
+        m.parts.push(part(PartOp::Subtract, dot(2457)));
+        assert_eq!(halves(&m), [1., 0., 0., 0.]);
+        // A mask that is one brush keeps to its range.
+        m.parts = vec![part(PartOp::Add, dot(2457))];
+        assert_eq!(halves(&m), [0.; 4]);
 
         let r = |luma, colour| MaskRange { luma, colour };
         let grey = |l: f32| Tone {

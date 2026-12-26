@@ -205,9 +205,119 @@ func s10_a81_an_answer_for_a_photo_that_was_left_changes_nothing() async throws 
     model.resetTools()
     let doc = model.doc
     serve.answers[.editLocal] = edit([mask(linear), mask(linear)], at: 1)
+    #expect(!model.masksPending, "nothing waits for it")
     await serve.letGo(.editLocal)
-    await until("answered") { !model.masksPending }
+    for _ in 0..<1000 { await Task.yield() }
     #expect(model.doc == doc && !model.masking)
+}
+
+/// The masks and the version of the document a commit carries.
+@MainActor private func saved(_ serve: Player) throws -> [(masks: Int, v: Double?)] {
+    try serve.reqs(.libraryCommit).map {
+        let doc: JSON = try json(#require($0["doc_json"]?.string))
+        guard case .array(let masks)? = DocPath.op(doc, "local")?["masks"] else { return (0, doc["v"]?.number) }
+        return (masks.count, doc["v"]?.number)
+    }
+}
+
+/// The core takes 64 KiB of a version 2 text and 160 KiB of version 3 (S01-A43).
+@Test @MainActor
+func s10_a81_a_document_with_masks_says_version_3() async throws {
+    let (_, new, first) = try await masking([])
+    #expect(new.doc["v"]?.number == 2)
+    first.answers[.editLocal] = edit([mask(linear)], at: 0)
+    new.addMask(.linear)
+    await until("added") { new.masks.count == 1 }
+    await new.flush()
+    #expect(try saved(first).map(\.v) == [3])
+
+    // Without masks the core answers version 2; Cancel then puts back what may be over 64 KiB.
+    let (_, model, serve) = try await masking([mask(linear)])
+    serve.answers[.editLocal] = #"{"doc":{"v":2,"ops":[]},"mask":null,"part":null,"room":{"masks":8,"parts":0,"strokes":1,"points":1}}"#
+    model.clearMasks()
+    await until("deleted") { model.masks.isEmpty }
+    model.cancelMasks()
+    #expect(model.masks.count == 1 && model.doc["v"]?.number == 3)
+}
+
+@Test @MainActor
+func s10_a81_only_a_stroke_moves_the_brush_to_another_mask() async throws {
+    let (_, model, serve) = try await masking([mask(linear), mask(linear)])
+    model.addMask(.brush)
+    serve.answers[.editLocal] = edit([mask(linear, #","off":true"#), mask(linear)], at: 0)
+    model.setMaskOff(0, true)
+    await until("off") { model.masks[0].off == true }
+    #expect(model.maskAt == nil && model.brushing, "the next stroke still starts a new mask")
+    model.resetMask(0)
+    await until("reset") { !model.masksPending }
+    #expect(model.maskAt == nil && model.brushing)
+    serve.answers[.editLocal] = edit([mask(linear), mask(linear), mask(linear)], at: 1)
+    model.duplicateMask(0)
+    await until("copied") { model.masks.count == 3 }
+    #expect(model.maskAt == 1 && !model.brushing)
+}
+
+private func photo(_ hash: String) -> Item {
+    Item(
+        capturedAt: nil, edited: false, exportState: .changed, flag: .none, key: .hash(hash), kind: .raw, name: hash,
+        offline: false, path: "/\(hash)", rating: 0, versions: nil)
+}
+
+@Test @MainActor
+func s10_a80_a_stroke_just_painted_is_saved_before_the_photo_is_left() async throws {
+    let (_, model, serve) = try await masking([mask(linear)])
+    serve.held = [.editLocal]
+    serve.answers[.editLocal] = edit([mask(linear), mask(brush(1))], at: 1)
+    model.addMask(.brush)
+    model.paintMask([CGPoint(x: 0.1, y: 0.1)])
+    await until("asked") { ops(serve).count == 1 }
+    let opens = ["b", "c"].map { hash in Task { await model.open(photo(hash)) } }
+    await until("waiting") { model.opening }
+    #expect(model.hash == "h" && !model.masking && model.disabled != nil)
+    for _ in 0..<1000 { await Task.yield() }
+    #expect(model.hash == "h" && serve.reqs(.libraryCommit).isEmpty)
+    await serve.letGo(.editLocal)
+    for open in opens { await open.value }
+    #expect(model.hash == "c", "the photo asked for last")
+    #expect(serve.reqs(.libraryCommit).map { $0["hash"]?.string } == ["h"])
+    #expect(try saved(serve).map(\.masks) == [2])
+}
+
+@Test @MainActor
+func s10_a80_a_stroke_just_painted_is_saved_before_another_version_opens() async throws {
+    let (_, model, serve) = try await masking([mask(linear)])
+    let list = #"{"open":4,"versions":[{"name":"Version 1","slot":1},{"name":"B&W","slot":4}]}"#
+    model.versions = PhotoVersions(
+        photoVersionsOpen: 1, versions: [PhotoVersion(name: "Version 1", slot: 1), PhotoVersion(name: "B&W", slot: 4)])
+    serve.answers[.libraryVersionSwitch] = #"{"list":\#(list),"state":null}"#
+    serve.held = [.editLocal]
+    serve.answers[.editLocal] = edit([mask(linear), mask(brush(1))], at: 1)
+    model.addMask(.brush)
+    model.paintMask([CGPoint(x: 0.1, y: 0.1)])
+    model.confirmMasks()
+    model.openVersion(4)
+    await until("asked") { ops(serve).count == 1 }
+    #expect(serve.asked([.libraryCommit, .libraryVersionSwitch]).isEmpty)
+    await serve.letGo(.editLocal)
+    await model.versionTask?.value
+    #expect(serve.asked([.libraryCommit, .libraryVersionSwitch]) == [Command.libraryCommit, .libraryVersionSwitch].map(\.rawValue))
+    #expect(try saved(serve).map(\.masks) == [2])
+}
+
+/// The people model can hold a photo's first render for seconds; the next photo's does not wait for it.
+@Test @MainActor
+func s10_a81_a_render_of_the_photo_before_holds_up_nothing() async throws {
+    let (_, model, _) = try await masking([mask(person)])
+    model.ticker.run(false)
+    model.schedule.renderDone()
+    model.schedule.invalidate()
+    #expect(model.schedule.tick(at: 1) == [.render(dragging: false)])
+    model.schedule.invalidate()
+    #expect(model.schedule.tick(at: 2).isEmpty)
+    model.afterInFlight = 1
+    _ = model.detach()
+    #expect(model.afterInFlight == 0, "nor does the split's left half wait")
+    #expect(model.schedule.tick(at: 3) == [.render(dragging: false)])
 }
 
 @Test @MainActor

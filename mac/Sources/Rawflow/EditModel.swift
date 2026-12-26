@@ -259,6 +259,8 @@ final class EditModel {
     /// Fields of the open photo the core refused to save: its reason, and the text, which the next edit starts with.
     /// Kept here because a row goes away with its tab.
     var refusedInfo: [InfoField: (reason: String, text: String)] = [:]
+    /// Goes up when `open` is asked, before it waits for the photo being left.
+    @ObservationIgnored private var openAsks = 0
     /// Goes up with every `open`: the Details tab reads again even when the same photo was opened again.
     var openings = 0
 
@@ -299,7 +301,7 @@ final class EditModel {
         confirmCrop()
         for _ in 0..<40 where cropping { try? await Task.sleep(for: .milliseconds(5)) }  // an answer on its way
         keepCropNow()
-        for _ in 0..<200 where masksPending { try? await Task.sleep(for: .milliseconds(5)) }  // a stroke just painted
+        _ = await masksEnded()  // a stroke just painted
         await commitTask?.value
         await settle()
     }
@@ -388,6 +390,16 @@ final class EditModel {
         // First, so the crop is kept, a gesture ends and what waits is saved while the old photo is still the open one.
         afterCrop = nil
         keepCropNow()
+        confirmMasks()
+        openAsks += 1
+        if masksPending {
+            let ask = openAsks
+            opening = true  // no more changes while the last ones come
+            if await !masksEnded(), ask == openAsks {
+                app.say(.error, "Your last change to the masks took too long and was not saved.")
+            }
+            guard ask == openAsks else { return }  // another photo was chosen meanwhile
+        }
         if schedule.inGesture { gesture(false) }
         resetTools()
         commitNow()
@@ -492,6 +504,9 @@ final class EditModel {
 
     /// Makes `session` the one whose frames are drawn; the before frame of another session is gone.
     private func activate(_ session: UInt64?) {
+        // A render of the session before may still run the people model: nothing of the next one waits for it.
+        afterInFlight = 0
+        schedule.renderDone()
         lanes.activate(session)
         beforeLanes.activate(session)
         before.reset()
@@ -617,8 +632,10 @@ final class EditModel {
         afterInFlight += 1
         Task {
             defer {
-                afterInFlight -= 1
-                schedule.renderDone()  // a newer document waiting in `dirty` goes at the next tick
+                if self.session == session {
+                    afterInFlight -= 1
+                    schedule.renderDone()  // a newer document waiting in `dirty` goes at the next tick
+                }
             }
             do {
                 // The frame's crop space is asked beside the render and shown with it, so the two always match.

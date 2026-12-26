@@ -6740,7 +6740,7 @@
     },
     "LocalMask": {
       "additionalProperties": false,
-      "description": "One mask: `parts` in order, then `invert`, then × `range`, then × `amount`.",
+      "description": "One mask: `parts` in order, what they add × `range` (a brush painted onto another shape is not), then `invert`, then × `amount`.",
       "properties": {
         "adjust": {
           "$ref": "#/definitions/LocalAdjust"

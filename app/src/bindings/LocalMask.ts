@@ -5,7 +5,8 @@ import type { MaskPart } from "./MaskPart";
 import type { MaskRange } from "./MaskRange";
 
 /**
- * One mask: `parts` in order, then `invert`, then × `range`, then × `amount`.
+ * One mask: `parts` in order, what they add × `range` (a brush painted onto another shape is not), then `invert`, then
+ * × `amount`.
  */
 export type LocalMask = { 
 /**

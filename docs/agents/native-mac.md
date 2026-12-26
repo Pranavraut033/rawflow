@@ -109,9 +109,11 @@ status into marks and button words; `TripBar` (`KitFlow.swift`) shows it in Libr
 
 - **One ask at a time (`askMask`).** An ask is a closure that makes its `LocalOp` when its turn comes, from the document as it
   is then. A named ask (a drag or a slider) replaces a waiting one of the same name; one without a name is a step of its own.
-  Only the `local` op of the answer is taken, and if that op changed meanwhile the ask goes again.
+  Of the answer only the `local` op and a higher `v` are taken (the core allows a v2 text just 64 KiB); if the op changed
+  meanwhile the ask goes again.
 - **Letting go does not end the gesture at once.** `maskReleased` waits for the last answer, or the commit would miss it.
-  `flush` waits for `masksPending`, at most 1 s.
+  `flush`, `open` and `versionStep` wait in `masksEnded`, about 10 s at most. `resetTools` drops what is still pending, so
+  wait before it.
 - **Adding People without the model must stay blocked.** A photo with a mask that cannot be drawn cannot be exported.
 - **`skippedMasks` covers only the masks the core looked at**: those that change something or are shown.
 

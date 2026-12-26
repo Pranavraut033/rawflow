@@ -155,8 +155,10 @@ Masks and brush are in v2 by the owner's decision of 2026-12-25. Export (S02 §3
 - **Positions** are fractions of the decoded frame, as for a spot, so crop, turn and flip never move a mask. Radii are
   fractions of the decoded **width**.
 - **Weight.** Start at 0. Each part with weight `s` (after its own `invert`) gives `max(w, s)` for `add` and `w × (1 − s)`
-  for `subtract`. Then the mask's `invert`, × `range`, × `amount`. The effects of all masks add up, so their order
-  changes no pixel.
+  for `subtract`. `s` of an `add` part is × `range` first, except for a brush that is not the mask's first part: what is
+  painted onto another shape counts whatever its brightness or colour. Then the mask's `invert`, which so means everything
+  but the area, and × `amount`. The effects of all masks add up, so their order changes no pixel. (Changed 2026-12-26,
+  before any build that stores masks was used: `range` came after `invert`, so an inverted sky left dark ground unchanged.)
 - **No stored picture.** A mask is stored as its shapes, never as pixels. A mask whose `model` is not installed, or is
   another one than the document names, is skipped whole: an empty mask that is then inverted would change the entire photo.
 - **Numbers** are stored on a 1e-4 grid and checked as stored. A bad mask is `E_DOC_INVALID` with the path

@@ -94,6 +94,8 @@ extension EditModel {
         versionStep(edit: false) { try await $0.libraryVersionRename(VersionRenameReq(hash: $1, name: name, slot: slot)) }
     }
 
+    private static let versionKept = "Your last change could not be saved, so this version stays open. Try again."
+
     /// One version command at a time, in the order asked. With `edit` it may change the document: `library_commit` writes
     /// into whichever version is open, so nothing of the old one may still be on its way when the command goes.
     private func versionStep(
@@ -106,7 +108,6 @@ extension EditModel {
             else { return }
             if cropping { return keepCrop { self.versionStep(step, then: then) } }
             versionSteps += 1
-            resetTools()
             hover(nil)
         }
         let (visit, before) = (openings, versionTask)
@@ -115,6 +116,10 @@ extension EditModel {
             await before?.value
             if edit {
                 await app.copying?.value  // it reads the version being left
+                let masks = await masksEnded()
+                guard visit == openings else { return }
+                guard masks else { return app.say(.error, Self.versionKept) }
+                resetTools()
                 while visit == openings, schedule.saving {
                     await flush()
                     // A commit that another command sent.
@@ -123,7 +128,7 @@ extension EditModel {
                 if uncommitted, visit == openings { await commit() }
                 guard visit == openings else { return }
                 guard !uncommitted else {
-                    return app.say(.error, "Your last change could not be saved, so this version stays open. Try again.")
+                    return app.say(.error, Self.versionKept)
                 }
                 docVersion += 1  // an answer still on its way (a turn, a flip) is of the version being left
             }

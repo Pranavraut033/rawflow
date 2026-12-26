@@ -37,6 +37,8 @@ Small leftovers and known issues. Owner tasks (manual checks, real-window review
   the Mac app does.
 - Close-ups share the main preview lane (gated). A separate view lane in serve would stop a superseded render.
 - No unit tests for the crop lock in `mac/`.
+- Paste with Masks ticked does not turn the shapes: a sky or gradient copied from a landscape photo comes in from the side on a
+  portrait one (EXIF 6 or 8). `workflow::paste_batch` gets no orientation of the copied photo; retouch spots have the same.
 - Photo notes (merged 94df3a3), review leftovers:
   - The `photo_check` job can't be cancelled mid-measure. Check `job.cancel` before `cull::measure`, and cancel the
     stale check when the user opens another photo.
