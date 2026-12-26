@@ -26,6 +26,9 @@ extension EditModel {
     static let faceSide: CGFloat = 40
     static let mostFaces = 6
 
+    /// The fold is open and its tab on screen, with no tool in the panel's place.
+    private var closeupsShown: Bool { closeupsOpen && infoShown }
+
     func resetCloseups() {
         loupe = nil
         faces = []
@@ -36,10 +39,10 @@ extension EditModel {
         loupeDirty = false
     }
 
-    /// Looks again 400 ms after the last change (a drag asks once), and when the fold opens.
+    /// Looks again 400 ms after the last change (a drag asks once), and when the fold opens or comes on screen.
     func closeupsSoon() {
         closeupsTimer?.cancel()
-        guard closeupsOpen else { return }
+        guard closeupsShown else { return }
         closeupsTimer = Task {
             try? await Task.sleep(for: .milliseconds(400))
             if !Task.isCancelled { await refreshCloseups() }
@@ -47,7 +50,7 @@ extension EditModel {
     }
 
     private func refreshCloseups() async {
-        guard closeupsOpen, let client, let session, let asked = hash, stored == .ok, !schedule.editing else { return }
+        guard closeupsShown, let client, let session, let asked = hash, stored == .ok, !schedule.editing else { return }
         loupeDirty = loupeOn && loupePoint != nil  // the edit changed what is under the pointer
         let text = doc.text()
         if text != facesDoc {
@@ -73,7 +76,7 @@ extension EditModel {
     /// The pointer over the photo, in points from the canvas centre: the loupe follows it. Off the picture or at
     /// nil the last loupe stays.
     func loupeMove(_ p: CGPoint?) {
-        guard closeupsOpen, loupeOn, let p, !uncropped, let g = geo() else { return }
+        guard closeupsShown, loupeOn, let p, !uncropped, let g = geo() else { return }
         let (r, c) = resolve(shownPos, g.o, g.vw, g.vh)
         let u = c[0] + p.x * pointScale / (g.o.w * r)
         let v = c[1] + p.y * pointScale / (g.o.h * r)
@@ -85,7 +88,7 @@ extension EditModel {
 
     /// The next close-up render: the loupe first, then the faces without a crop of the current document.
     private func closePump() {
-        guard closeupsOpen, !closeBusy, afterInFlight == 0, !schedule.editing, !uncropped, let session, let g = geo()
+        guard closeupsShown, !closeBusy, afterInFlight == 0, !schedule.editing, !uncropped, let session, let g = geo()
         else { return }
         if loupeOn, loupeDirty, let at = loupePoint {
             loupeDirty = false

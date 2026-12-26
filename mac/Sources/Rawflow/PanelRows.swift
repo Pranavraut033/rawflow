@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The rows of the Fine-tune panel: control rows, sliders, Strength and the Suggested group.
+// The rows of the Fine-tune panel: control rows, sliders and Strength.
 import AppKit
 import RawflowKit
 // Named one by one: the generated `View` (`preview::View`) would hide SwiftUI's.
@@ -19,39 +19,11 @@ struct StrengthRow: View {
     }
 }
 
-/// Top-of-Fine-tune "Suggested" group: the 4 controls most used on this trip (or device-wide fallback),
-/// reusing the standard panel control rows.
-struct SuggestedSectionView: View {
-    @Bindable var model: EditModel
-    let controls: [PanelControl]
-    let tokens: Tokens
-    @Environment(\.uiPolicy) private var policy
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Disclosure(title: "Suggested", open: model.open("suggested"), tokens: tokens).panelStop(nil)
-            if model.openSections.contains("suggested") {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(controls) { control in
-                        PanelControlRow(
-                            model: model, control: control, tokens: tokens, scrollId: "suggested.\(control.id)")
-                    }
-                }
-                .padding(.bottom, Scale.Space.s)
-                .transition(policy.fade)
-            }
-        }
-        .panelFold(tokens)
-        .environment(\.panelSection, "suggested")
-    }
-}
-
-/// One standard control row shared by `SectionView` and `SuggestedSectionView`.
+/// One row of `SectionView`.
 struct PanelControlRow: View {
     @Bindable var model: EditModel
     let control: PanelControl
     let tokens: Tokens
-    var scrollId: String? = nil
 
     /// Nothing is written while a photo opens: the document is still the last one's.
     private func write(_ change: () -> Void) { if model.disabled == nil { change() } }
@@ -68,7 +40,7 @@ struct PanelControlRow: View {
     var body: some View {
         // "?" on top-level rows with fields; HSL and split children have none.
         HelpColumn(model: model, control: control.fields.isEmpty ? nil : control, tokens: tokens, inline: isSlider) { rowBody }
-            .id(scrollId ?? control.id)
+            .id(control.id)
             .contextMenu {
                 if !control.fields.isEmpty, !hasSliders { Button("Reset") { write { model.reset(control) } } }
                 if model.canPin(control.id) {
@@ -275,6 +247,8 @@ struct SliderRow: View, Equatable {
     var percent = false
     /// Learning mode shows a "?" beside the name.
     var explain = false
+    /// Name, slider and value on one line, without the step arrows: the eight colours of the mixer.
+    var oneLine = false
     /// A fine-tune field's total text, tick, spoken value and lock, read by the parent; nil for any other slider.
     var fine: EditModel.FineRead? = nil
     @State private var typing = false
@@ -288,7 +262,7 @@ struct SliderRow: View, Equatable {
     nonisolated static func == (a: SliderRow, b: SliderRow) -> Bool {
         // The theme too: a switch of theme, or the palette arriving at start-up, must redraw the row.
         a.control == b.control && a.value == b.value && a.percent == b.percent && a.fine == b.fine && a.explain == b.explain
-            && a.tokens.variant == b.tokens.variant && (a.tokens.palette == nil) == (b.tokens.palette == nil)
+            && a.oneLine == b.oneLine && a.tokens.variant == b.tokens.variant && (a.tokens.palette == nil) == (b.tokens.palette == nil)
     }
 
     /// Nothing is written while a photo opens: the document is still the last one's.
@@ -331,43 +305,46 @@ struct SliderRow: View, Equatable {
         focus?.wrappedValue = PanelStop(section: section, control: control.id)
     }
 
-    @ViewBuilder private func valueAndArrows(text: String, full: String, differs: Bool) -> some View {
-            Group {
-                if typing {
-                    TextField(text: $typed) { Text(verbatim: control.label) }
-                        .labelsHidden()
-                        .textFieldStyle(.plain)
-                        .multilineTextAlignment(.trailing)
-                        .focused($fieldFocused)
-                        .onAppear { fieldFocused = true }
-                        .onSubmit {
-                            if let number = SliderText.number(typed) {
-                                write { model.enter(control, percent ? number / 100 : number) }
-                            }
-                            stopTyping()
+    private func valueField(text: String, full: String, differs: Bool) -> some View {
+        Group {
+            if typing {
+                TextField(text: $typed) { Text(verbatim: control.label) }
+                    .labelsHidden()
+                    .textFieldStyle(.plain)
+                    .multilineTextAlignment(.trailing)
+                    .focused($fieldFocused)
+                    .onAppear { fieldFocused = true }
+                    .onSubmit {
+                        if let number = SliderText.number(typed) {
+                            write { model.enter(control, percent ? number / 100 : number) }
                         }
-                        .onExitCommand { stopTyping() }
-                        .onDisappear { model.fieldEditing = false }
-                        .onChange(of: fieldFocused) { _, focused in
-                            if !focused { typing = false }
-                        }
-                        .frame(width: PanelGrid.value, height: UIPolicy.minimumTarget)
-                        .background(tokens(.bg), in: .rect(cornerRadius: Scale.Radius.small))
-                } else {
-                    Button { type(full) } label: {
-                        Text(verbatim: text).lineLimit(1)
-                            .foregroundStyle(tokens(differs ? .text : .muted))
-                            .frame(width: PanelGrid.value, height: UIPolicy.minimumTarget, alignment: .trailing)
+                        stopTyping()
                     }
-                    .ringButton(tokens)
-                    .accessibilityLabel(Text(verbatim: "Type a value for \(control.label)"))
+                    .onExitCommand { stopTyping() }
+                    .onDisappear { model.fieldEditing = false }
+                    .onChange(of: fieldFocused) { _, focused in
+                        if !focused { typing = false }
+                    }
+                    .frame(width: PanelGrid.value, height: UIPolicy.minimumTarget)
+                    .background(tokens(.bg), in: .rect(cornerRadius: Scale.Radius.small))
+            } else {
+                Button { type(full) } label: {
+                    Text(verbatim: text).lineLimit(1)
+                        .foregroundStyle(tokens(differs ? .text : .muted))
+                        .frame(width: PanelGrid.value, height: UIPolicy.minimumTarget, alignment: .trailing)
                 }
+                .ringButton(tokens)
+                .accessibilityLabel(Text(verbatim: "Type a value for \(control.label)"))
             }
-            .monospacedDigit()
-            VStack(spacing: 0) {
-                stepArrow("chevron.up", 1)
-                stepArrow("chevron.down", -1)
-            }
+        }
+        .monospacedDigit()
+    }
+
+    private var stepArrows: some View {
+        VStack(spacing: 0) {
+            stepArrow("chevron.up", 1)
+            stepArrow("chevron.down", -1)
+        }
     }
 
     var body: some View {
@@ -378,12 +355,13 @@ struct SliderRow: View, Equatable {
             let full = SliderText.full(total, step: shownStep)
             let locked = fine?.locked == true
             let differs = fine.map { $0.own.map { abs($0) > 1e-9 } ?? false } ?? (abs(value - (d ?? 0)) > 1e-9)
+            let field = valueField(text: text, full: full, differs: differs)
             PanelRow(
-                control: control, tokens: tokens, stacked: true, locked: locked, changed: differs,
+                control: control, tokens: tokens, stacked: !oneLine, locked: locked, changed: differs,
                 reset: { write { model.reset(control) } }, glide: glideBack,
                 beside: explain && model.learningMode
                     ? AnyView(ExplainButton(model: model, control: control, tokens: tokens)) : nil,
-                trailing: AnyView(valueAndArrows(text: text, full: full, differs: differs))
+                trailing: AnyView(HStack(spacing: Scale.Space.xs) { field; stepArrows })
             ) {
                 KitSlider(
                     value: value, range: lo...hi, label: control.label, origin: lo < 0 ? d : nil, tick: fine?.tick,
@@ -410,6 +388,7 @@ struct SliderRow: View, Equatable {
                     }
                     return true
                 }
+                if oneLine { field }
             }
             .disabled(locked)
             .onChange(of: typing) { _, now in model.fieldEditing = now }

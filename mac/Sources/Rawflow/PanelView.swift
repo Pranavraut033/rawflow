@@ -2,8 +2,6 @@
 // The right panel of the Edit view: its tabs, keys and Fine-tune list.
 import AppKit
 import RawflowKit
-// Named one by one: the generated `View` (`preview::View`) would hide SwiftUI's.
-import struct RawflowProtocol.Panel
 import SwiftUI
 
 extension View {
@@ -37,6 +35,7 @@ struct PanelView: View {
                     .padding(.horizontal, Self.rowPadding)
                     .padding(.vertical, Scale.Space.xs)
                 if let off = model.offReason { offLine(off) }
+                if model.panelTab == .fineTune, model.current != nil { PinnedHistogram(model: model, tokens: tokens) }
                 ScrollView { content }
                     .task(id: model.reveal) {  // "Go to": the sections open first (`SectionView`), then the row is brought in
                         guard let id = model.reveal else { return }
@@ -67,7 +66,6 @@ struct PanelView: View {
                         : model.panelTab == .history ? "Choose a photo to see its steps." : "Choose a photo to adjust it.")
             } else {
                 if model.panelTab == .look || model.panelTab == .fineTune {
-                    if model.current != nil { CloseUpsFold(model: model, tokens: tokens) }
                     PhotoNotesFold(model: model, tokens: tokens)
                 }
                 switch model.panelTab {
@@ -138,16 +136,10 @@ struct PanelView: View {
         .padding(.vertical, Scale.Space.s)
     }
 
-    // MARK: Fine-tune tab: the info lines, histogram, the sections
+    // MARK: Fine-tune tab: the panel's notice, the sections. The histogram over them does not scroll (`PinnedHistogram`).
 
     private var fineTune: some View {
         VStack(alignment: .leading, spacing: 0) {
-            PresetInfo(model: model, tokens: tokens)
-            HistogramBox(model: model, tokens: tokens)
-                .frame(height: 72)
-                .padding(.horizontal, Self.rowPadding)
-                .padding(.vertical, Scale.Space.s)
-            InfoLines(model: model, tokens: tokens)
             sections
                 .loading(model.panel == nil, label: "Reading the controls…") {
                     VStack(spacing: Scale.Space.xs) {
@@ -160,67 +152,19 @@ struct PanelView: View {
                 .allowsHitTesting(!model.opening)
                 .disabled(model.controlsOff)
         }
-        .padding(.vertical, Scale.Space.s)
+        .padding(.bottom, Scale.Space.s)
         .motion(model.panelNotice == nil ? .exit : .standard, value: model.panelNotice)
-        .motion(.standard, value: model.suggestedControls.isEmpty)
     }
 
     private var sections: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let panel = model.panel {
-                adjustments(panel)
                 if let notice = model.panelNotice { noticeRow(notice).transition(policy.fade) }
-                let suggested = model.suggestedControls
-                if !suggested.isEmpty {
-                    SuggestedSectionView(model: model, controls: suggested, tokens: tokens).transition(policy.fade)
-                }
                 ForEach(panel.sections.filter { SectionView.hasVisibleControls($0) }) { section in
                     SectionView(model: model, section: section, tokens: tokens)
                 }
             }
         }
-    }
-
-    // MARK: The adaptive panel's header (Tauri `Panel.tsx`): "Adjustments" and the panel menu
-
-    private func adjustments(_ panel: Panel) -> some View {
-        HStack {
-            Text("Adjustments").font(.scale(.heading)).foregroundStyle(tokens(.text)).accessibilityAddTraits(.isHeader)
-            Spacer()
-            Menu {
-                Toggle(
-                    "Learning mode",
-                    isOn: Binding(get: { model.learningMode }, set: { model.setLearningMode($0) }))
-                Button("Show everything") { model.panelChange(.showEverything) }
-                Button("Reset layout") { model.panelChange(.resetLayout) }
-                Menu("Customise") {
-                    ForEach(panel.sections.filter(SectionView.adapts)) { section in
-                        Section(section.label) {
-                            ForEach(section.controls.filter { !SectionView.isHiddenInPanel($0) }) { control in
-                                Toggle(
-                                    isOn: Binding(
-                                        get: { model.isFront(control.id) },
-                                        set: { model.panelChange($0 ? .pin : .unpin, control.id) })
-                                ) { Text(verbatim: control.label) }
-                            }
-                        }
-                    }
-                }
-            } label: {
-                Image(systemName: "ellipsis.circle")
-                    .frame(width: UIPolicy.minimumTarget, height: UIPolicy.minimumTarget)
-                    .contentShape(.rect)
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .hoverRow(tokens)
-            .pointerStyle(.link)
-            .help("Panel menu")
-            .accessibilityLabel("Panel menu")
-        }
-        .padding(.horizontal, Self.rowPadding)
-        .padding(.vertical, Scale.Space.xs)
     }
 
     /// The promotion or bulk-change notice, with Undo and Close (S10-A26, A28).
@@ -235,6 +179,7 @@ struct PanelView: View {
         .padding(.vertical, Scale.Space.xs)
         .overlay { RoundedRectangle(cornerRadius: Scale.Radius.medium).strokeBorder(tokens(.line)).allowsHitTesting(false) }
         .padding(.horizontal, Self.rowPadding)
+        .padding(.bottom, Scale.Space.xs)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.updatesFrequently)
     }

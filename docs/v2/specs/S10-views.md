@@ -86,8 +86,8 @@ light has no control, and Detail, Effects and Optics can be pinned and promoted.
 
 `retouch.spots` (`ControlKind::Retouch`) and every `geometry.` control are in the core's `edit::panel()` table so that a
 control owns each field, but they are not panel controls: the retouch and crop tools edit them. The panel has no Geometry
-section, and `library::panel` leaves them out of the layout, "Show everything", usage counts and suggestions; a pin stored
-before that is ignored. "Go to" a geometry control opens the crop tool.
+section, and `library::panel` leaves them out of the layout, "Show everything" and usage counts; a pin stored before that
+is ignored. "Go to" a geometry control opens the crop tool.
 
 Detail, Effects and Optics have no front control: open, each always shows all of its controls in table order, whatever is
 pinned or hidden. Pin and Unpin are not offered there and nothing in them is promoted; a pin stored earlier is kept and
@@ -99,7 +99,8 @@ until the app quits.
 haze; in split toning Shadows, Highlights, Shadows and highlights. A row shows its `short` name where the heading or tab
 above says the rest ("Amount", "Red", "Hue"); VoiceOver and the tooltip have the full label. **Resets of a composite.** Each
 HSL and split-toning slider resets itself (button, double-click, Backspace, menu); the Reset beside the composite's heading
-resets all of them, and is off when there is nothing to reset.
+resets all of them, and is off when there is nothing to reset. The eight colours of an HSL tab take one line each: name,
+slider, value, reset.
 
 **Colour tracks.** `PanelControl.track` holds the colours of a slider's track, evenly spaced from low to high:
 Temperature, Tint, Vibrance, Saturation, the 24 HSL sliders and the two split-toning hues. They show what the slider does,
@@ -108,7 +109,8 @@ preset's tick stays.
 
 **Edited sections.** `FineTune.edited` lists the sections the photo has values of its own in: those whose header Reset
 would change it (`edit::edited_sections`, S05 §3.3). Curves, photo-only values and values with no control count; a stored
-default and what the preset sets do not.
+default and what the preset sets do not. A closed section in the list says "Edited" in its header; an open one has its
+Reset there, off when the section is not in the list. Both follow an edit once it is saved.
 
 **Slider steps and reset.** Step 1 for every ±100 and 0..100 field; 0.05 EV for exposure; 0.1 for sharpening radius,
 grain size and straighten; 1° for hues. An arrow key moves one step; ⇧-arrow moves 10 steps. Reset (double-click,
@@ -116,9 +118,11 @@ Backspace, context menu "Reset") sets the S01 §3.2 default (`optics.distortion`
 
 ### 2.2a Fine-tune values (decided, owner 2026-12-14)
 
-The Edit right column has a segmented control "Look | Fine-tune". Look holds Auto, search, shelves, preset cards and
-Strength; picking a card stays on Look. Fine-tune holds the histogram and clipping switches, the §2.2 sections, then
-History. The core command `edit_fine_tune` (core `edit::fine_tune(doc)`; the api row is S09 §3.1's) gives, for the
+The Edit right column has the tabs Look, Fine-tune, Details and History. Look holds the preset in use, Auto, search,
+shelves, preset cards and Strength; picking a card stays on Look. Fine-tune has the histogram, the clipping switches and
+the panel menu ("…") at its top, which does not scroll; under them Photo notes and the §2.2 sections, Light first. Photo
+notes, in Look and Fine-tune, is one line with the number of notes until it is opened. Details holds the close-ups, the
+description and the file's facts. Nothing is rendered for the close-ups while their fold is not on screen. The core command `edit_fine_tune` (core `edit::fine_tune(doc)`; the api row is S09 §3.1's) gives, for the
 document over its preset, each panel field's values, so no front end does preset arithmetic:
 
 - **Per field** (`FineField`): `base` (the preset alone at the document's strength: the tick), `own` (the photo's stored
@@ -138,8 +142,9 @@ document over its preset, each panel field's values, so no front end does preset
 - **Split hues** are live only while the photo has its own saturation on that side (`live`), and a first own saturation
   also writes the side's hue (`seed`: the hue the preset shows), so the hue does not jump.
 - **Black and white** set by the preset is shown on and locked ("From the preset"; `live` false): S01 §3.3 is a `max` rule.
-- **Info lines** (read-only, `FineTune`): the preset's LUT as "Colour table, NN%" (`lut`), `target_ev` as "Exposure
-  target" and `auto_wb` as "Auto white balance".
+- **Info lines** (read-only, `FineTune`; read for every tab): in Look the preset's name with its strength, its LUT as
+  "Colour table, NN%" (`lut`), or "This photo's preset is not installed."; in Details `target_ev` as "Exposure target";
+  under the White balance heading `auto_wb` as "Auto white balance: off, gentle or full".
 - **Preset curve.** The preset's curve per channel (`FineTune.curve`, the renderer's own table at strength
   clamp(s, 0, 1), `None` when the channel is absent) is drawn as a dashed line under the photo's curve.
 - A preset that is not installed is not an error: `preset_missing` is true and the bases are the neutral preset's
@@ -172,7 +177,7 @@ The Mac tabs, ticks and locked switches are judged in the real window (S10-A64),
 | Zoom, pan, 1:1 | Edit | photo area: scroll zooms, drag pans, Z toggles Fit and 1:1, tool strip "1:1" |
 | Before/after (hold and split) | Edit | `\` hold, Y split, top-bar "Before / After" |
 | Histogram, clipping warnings | Edit | right panel: histogram and two switches (J toggles both) |
-| EXIF panel | Edit, Library | EXIF line (Edit), Info card (Library): `library_metadata` |
+| EXIF panel | Edit, Library | EXIF line (Tauri Edit), Details tab (Mac Edit), Info card (Library): `library_metadata`, `library_details` |
 | Undo/redo + history | Edit | top-bar Undo and Redo; History list in the presets panel |
 | Reset per slider, reset all | Edit | double-click or Backspace on a control; group "Reset"; action bar "Reset" (`library_reset`) |
 | Copy/paste edits with a picker; apply to selected | Edit, Library | action bar and selection panel: Copy, Paste, "Paste edits…", "Apply to N selected" |
@@ -282,7 +287,7 @@ colours only from `design/themes.json` tokens; minimum window 1100 × 700 (S09).
 - **Keys, access.** Arrows move the focused tile; ⇧-arrow, Space, ⌘A, ⇧⌘A select (§2.5); Enter or E opens Edit; 0–5, P, X, U on the selection; ⌘Z and ⇧⌘Z undo and redo the last rating or flag on every photo it changed (kept in memory until the folder changes), and a toast says what was undone and on how many photos; a change on more than one photo shows a toast with Undo; ⌘O; ⇧⌘I; ⇧⌘V and ⌘V on the selection. Grid is one tab stop with arrow-key movement; each tile's label is file name, rating and states; badges are icon + text on a solid `bg` chip; filter chips are toggle buttons with `aria-pressed`; targets ≥ 24 × 24 px.
 
 #### 2.7.3 Edit
-- **Purpose, regions.** Edit one photo. Top bar (Undo, Redo, Before / After, sync status, Export…); left presets panel (search, groups, `strength`, Save / Share / Import, History); tool strip (Crop, Level, Rotate, Flip, WB picker, 1:1); centre photo on `photo-surround` with the action bar (Auto, Copy edits, Paste edits…, Apply to N selected, Reset); right histogram, clipping switches, EXIF line, "Why this look", edit groups (§2.2), Panel menu (Customise, Show everything, Reset layout, learning mode); filmstrip; help line.
+- **Purpose, regions.** Edit one photo. Top bar (Undo, Redo, Before / After, sync status, Export…); left presets panel (search, groups, `strength`, Save / Share / Import, History); tool strip (Crop, Level, Rotate, Flip, WB picker, 1:1); centre photo on `photo-surround` with the action bar (Auto, Copy edits, Paste edits…, Apply to N selected, Reset); right histogram, clipping switches, EXIF line, "Why this look", edit groups (§2.2), Panel menu (Customise, Show everything, Reset layout, learning mode), in the Mac app the four tabs of §2.2a; filmstrip; help line.
 - **States → next step.** empty, no photo → "Choose a photo in the filmstrip, or press G for the grid." loading → the base thumbnail at once, replaced by the render; spinner on the photo after 200 ms; next step: wait. A `Pending` photo shows the embedded preview (S03) and its sliders enable after its hash. normal → "Auto", then fine-tune. error banner on the photo (§4) → the banner's action, or another photo; rating and flag still work. newer or unreadable document → controls disabled (S05 §2.16); next step "Reset" for unreadable. offline photo → "Offline" badge, edits still work. busy: a batch job shows progress in the top bar with Cancel.
 - **Commands, events.** `preview_backend`, `preview_open`, `preview_close`, `preview_render`, `preview_hover`, `preview_histogram`, `preview_explain`, `preview_pick_white`, `library_state`, `library_commit`, `library_undo`, `library_redo`, `library_reset`, `library_restore`, `library_history`, `library_set_rating`, `library_set_flag`, `edit_reset_group`, `edit_before_doc`, `edit_origin_label`, `edit_fine_tune`, `library_query`, `library_thumbnail`, `library_ensure_hashed`, `library_metadata`, `preset_list`, `preset_from_edit`, `preset_install`, `preset_update`, `share_*`, `workflow_paste_batch`, `workflow_apply_preset_batch`, `workflow_auto_batch`, `library_undo_batch`, `auto_reason_parts`, `settings_get`, `settings_set`, `local_set` (`control_usage`); `library_changed`, `preview_notice`, `settings_changed`, `sync_status`, `job_*`. Auto and paste on the active photo commit through `library_commit` (S05 items 9 and 13) and show a returned error (e.g. `E_DOC_NEWER`) in the help line; Auto first runs the core auto-look (`OPEN: needs a one-photo Auto command, e.g. workflow_auto`). ⌘Z after it calls `library_undo` on that photo (one commit is one history entry, S05). "Save as preset…", "Share…" and "Import…" open the Presets dialogs over Edit; their errors appear there.
 - **Crop and Level.** Crop has 9 pointer targets: the frame (move), 4 edges and 4 corners. It has a ratio menu (the list from `preview_crop_frame`), Swap (`edit_crop_swap`) and Lock. Picking a ratio fits the largest frame at that ratio centred in the current one (`edit_crop_fit`) and turns Lock on; Free turns Lock off. Lock sends the ratio with every nudge (`edit_crop_nudge` `ratio`). Level is a joystick that writes `geometry.straighten` (−45..45, step 0.1). While cropping or levelling, the photo is rendered with `preview_render` `uncropped` and shows the whole turned picture; the area outside the kept frame is faded. Leaving the tool keeps the crop: Done, R, another tool, Adjust, another photo or version, another view, Copy, Paste and Auto. Only Esc and Cancel drop it. The whole session is one commit; an unchanged crop is none, and a frame over the whole picture is no crop. While the tool is open, undo and redo step through its own changes (a drag, a run of nudges, a slider, a ratio, a swap, a turn, a flip, Reset all) and never through the photo's history, and reset all is the tool's own.
@@ -455,6 +460,7 @@ Cases are component tests unless the text says "checklist". S11 decides the fina
 | S10-A68 | Manual, in the real `Rawflow.app`: Crop and Level (§2.7.3). Drag the frame, the 4 edges and the 4 corners; pick a ratio, Swap and Lock; turn the level joystick (← → 0.1, ⇧ 1.0, double-click and Backspace reset); the area outside the kept frame is faded while cropping and levelling. |
 | S10-A69 | Edited sections (core `edit::edited_sections`, `FineTune.edited`): with a preset and no own values, or only stored defaults (contrast 0, "As shot", a diagonal curve, distortion on), the list is empty; contrast, one curve point or subject light gives `light`; a picked white, a white balance preset or `auto_wb` gives `wb`; one HSL value gives `colour`; sharpening radius 1.0 (the preset's when absent) gives `detail`; distortion off gives `optics`. |
 | S10-A70 | Colour tracks (core `edit::panel`): exactly Temperature, Tint, Vibrance, Saturation, the 24 HSL sliders and the two split-toning hues have a `track` of three or more stops. Temperature runs from blue to amber, Tint from green to magenta, a saturation from grey to its colour, a luminance from dark to light, an HSL hue 30° either side of its colour, and a split hue once round the wheel. |
+| S10-A71 | Fine-tune tab (Mac app): the panel's headings are Photo notes, Light, White balance, Colour, Detail, Effects, Optics, in that order; Photo notes starts closed and ↓ meets its line, and once open each "Go to" is a stop, warnings first; "Edited" and Reset follow `FineTune.edited`, Reset is off while the answer is on its way and stays on when there was none; `edit_fine_tune` is also read with Look open; no `preview_faces` goes out until Details shows the close-ups. |
 
 ## 6. Non-goals
 

@@ -169,7 +169,6 @@ macro_rules! for_each_command {
             edit_auto_light (HashReq => EditDoc) Quick;
             edit_auto_noise (HashReq => EditDoc) Quick;
             subject_model_available (() => bool) Quick;
-            edit_panel_suggested (PanelSuggestedReq => Vec<String>) Quick;
             clipboard_list (() => Vec<ClipboardEntry>) Quick;
             clipboard_add (ClipboardAddReq => Vec<ClipboardEntry>) Quick;
             clipboard_pin (ClipboardIndexReq => Vec<ClipboardEntry>) Quick;
@@ -292,10 +291,7 @@ fn ts_req<T: ts_rs::TS + 'static>() -> Option<String> {
     use std::any::TypeId;
     let cfg = ts_rs::Config::default();
     let tid = TypeId::of::<T>();
-    if tid == TypeId::of::<PanelSuggestedReq>()
-        || tid == TypeId::of::<ClipboardAddReq>()
-        || tid == TypeId::of::<ClipboardIndexReq>()
-    {
+    if tid == TypeId::of::<ClipboardAddReq>() || tid == TypeId::of::<ClipboardIndexReq>() {
         return Some(T::inline(&cfg));
     }
     let n = ts_name::<T>();

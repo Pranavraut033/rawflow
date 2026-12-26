@@ -223,7 +223,38 @@ extension View {
     }
 }
 
-/// The Look tab: Auto with its reason, the presets, Strength, then Save / Share / Import.
+/// The preset this photo uses and its colour table (S10 §2.2a info lines). Its own view: it reads the document. Two lines
+/// are always kept, so the cards under it stay where they are when one is picked.
+private struct PresetInfo: View {
+    let model: EditModel
+    let tokens: Tokens
+
+    var body: some View {
+        Text(verbatim: text)
+            .font(.scale(.caption))
+            .foregroundStyle(tokens(.muted))
+            .lineLimit(2, reservesSpace: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .loading(model.fineMeta == nil && (model.opening || model.fineBusy), label: "Reading the preset…") {
+                SkeletonText(tokens: tokens, lines: 2)
+            }
+    }
+
+    private var text: String {
+        guard let preset = DocPath.get(model.doc, "preset")?.string else { return "No preset" }
+        // The core's answer about the preset before this one says nothing of this one.
+        let meta = model.fineMeta.flatMap { $0.preset == preset ? $0 : nil }
+        if meta?.presetMissing == true { return "This photo's preset is not installed." }
+        // `app.presets` has the name when the shelf or the search hides the card.
+        let name = ((model.shelves?.shown ?? []) + model.app.presets).first { $0.id == preset }?.name
+        let strength = DocPath.get(model.doc, "strength")?.number ?? 1
+        var lines = ["Preset: \(name ?? PresetsModel.bareId(preset)) at \(Int((strength * 100).rounded()))%"]
+        if let lut = meta?.lut { lines.append("Colour table, \(Int((lut * 100).rounded()))%") }
+        return lines.joined(separator: "\n")
+    }
+}
+
+/// The Look tab: the preset in use, Auto with its reason, the presets, Strength, then Save / Share / Import.
 struct LookPanel: View {
     @Bindable var model: EditModel
     let tokens: Tokens
@@ -255,6 +286,7 @@ struct LookPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Scale.Space.m) {
+            if model.current != nil { PresetInfo(model: model, tokens: tokens) }
             auto.disabled(model.controlsOff)
             CopiedEdits(model: model, tokens: tokens)
             // Retry must work without a photo too.
@@ -268,7 +300,13 @@ struct LookPanel: View {
         // here, and the model and `SliderRow` refuse the keys.
         .allowsHitTesting(!model.opening)
         .padding(PanelView.rowPadding)
-        .sheet(item: $sheet, onDismiss: { model.requeryPresets() }) { sheet in
+        .sheet(
+            item: $sheet,
+            onDismiss: {
+                model.requeryPresets()
+                model.refreshFine()  // an import may have brought the preset that was not installed
+            }
+        ) { sheet in
             switch sheet {
             case .save(let docJson, let activeId):
                 SaveSheet(model: model.app.presetShelf, tokens: tokens, docJson: docJson, activeId: activeId)

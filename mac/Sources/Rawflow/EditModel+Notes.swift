@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Photo notes and focus peek.
 import RawflowKit
+import struct RawflowProtocol.Note
 import struct RawflowProtocol.PhotoCheckReq
 import struct RawflowProtocol.PhotoNotes
 import struct RawflowProtocol.PhotoNotesReq
@@ -10,6 +11,15 @@ extension EditModel {
     // MARK: Photo notes: what is a note, its words and its control are the core's (`photo_notes`, `photo_check`).
 
     var checkingFocus: Bool { checking != nil && checking == hash }
+
+    /// The notes, warnings first.
+    var notesShown: [Note] {
+        let all = (notes?.exposure ?? []) + (notes?.focus ?? [])
+        return all.filter { $0.severity == .warn } + all.filter { $0.severity != .warn }
+    }
+
+    /// The control a note's "Go to" opens, by its label; nil when it has none.
+    func noteLabel(_ note: Note) -> String? { note.control.flatMap(controlLabel) }
 
     /// Reads the notes 400 ms after the last change, so a drag asks once.
     func notesSoon() {

@@ -228,7 +228,6 @@ export const COMMAND_NAMES = [
   "edit_auto_light",
   "edit_auto_noise",
   "subject_model_available",
-  "edit_panel_suggested",
   "clipboard_list",
   "clipboard_add",
   "clipboard_pin",

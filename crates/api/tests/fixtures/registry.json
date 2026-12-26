@@ -484,10 +484,6 @@
     "kind": "quick"
   },
   {
-    "name": "edit_panel_suggested",
-    "kind": "quick"
-  },
-  {
     "name": "clipboard_list",
     "kind": "quick"
   },

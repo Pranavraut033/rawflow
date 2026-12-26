@@ -1,99 +1,104 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The top of the Fine-tune tab: preset info, histogram, clipping switches and camera settings.
+// The top of the Fine-tune tab, which does not scroll: histogram, clipping switches and the panel menu.
 import RawflowKit
 // Named one by one: the generated `View` (`preview::View`) would hide SwiftUI's.
 import struct RawflowProtocol.Histogram
-import struct RawflowProtocol.Meta
 import SwiftUI
 
-/// The preset the values sit over, and its read-only parts (S10 §2.2a info lines). Its own view: it reads the document.
-struct PresetInfo: View {
+struct PinnedHistogram: View {
     let model: EditModel
     let tokens: Tokens
 
     var body: some View {
-        if DocPath.get(model.doc, "preset")?.string != nil {
-            Text(verbatim: text)
-                .font(.scale(.caption))
-                .foregroundStyle(tokens(.muted))
-                .lineLimit(4, reservesSpace: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .loading(model.fineMeta == nil && (model.opening || model.fineBusy), label: "Reading the preset…") {
-                    SkeletonText(tokens: tokens, lines: 3)
-                }
-                .padding(.horizontal, PanelView.rowPadding)
-                .padding(.vertical, Scale.Space.xs)
+        VStack(alignment: .leading, spacing: Scale.Space.xs) {
+            HistogramBox(model: model, tokens: tokens).frame(height: 72)
+            ClippingRow(model: model, tokens: tokens)
         }
-    }
-
-    private var text: String {
-        guard let meta = model.fineMeta, let preset = meta.preset else { return "" }
-        if meta.presetMissing { return "This photo's preset is not installed." }
-        let name = model.shelves?.shown.first { $0.id == preset }?.name ?? String(preset.split(separator: "@").first ?? "")
-        var lines = [
-            "Preset: \(name) at \(Int((meta.strength * 100).rounded()))%",
-            "Exposure target, \(String(format: "%+.1f", meta.targetEv)) EV",
-            "Auto white balance, \(meta.autoWb.rawValue)",
-        ]
-        if let lut = meta.lut { lines.append("Colour table, \(Int((lut * 100).rounded()))%") }
-        return lines.joined(separator: "\n")
+        .padding(.horizontal, PanelView.rowPadding)
+        .padding(.vertical, Scale.Space.xs)
+        // One point down, over the line of the first heading: a single line at rest and while the rows scroll under it.
+        .overlay(alignment: .bottom) { Rectangle().fill(tokens(.line)).frame(height: 1).offset(y: 1) }
+        .zIndex(1)
     }
 }
 
 /// The histogram's own view, so a reply that sets it does not re-run `PanelView`.
-struct HistogramBox: View {
+private struct HistogramBox: View {
     let model: EditModel
     let tokens: Tokens
 
     var body: some View { HistogramView(histogram: model.histogram, tokens: tokens) }
 }
 
-/// Under the histogram: the two clipping switches and the camera settings line (Tauri `Info.tsx`).
-struct InfoLines: View {
+/// Under the histogram: the two clipping switches and the panel menu. It just fits the panel's width, so a switch stands
+/// close to its word and the menu reaches into the panel's margin.
+struct ClippingRow: View {
     @Bindable var model: EditModel
     let tokens: Tokens
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Scale.Space.xs) {
-            HStack(spacing: Scale.Space.s) {
+        HStack(spacing: Scale.Space.xs) {
+            HStack(spacing: Scale.Space.xs) {
                 Text("Clipping").fixedSize().accessibilityHidden(true)
-                Spacer(minLength: 0)
+                Spacer(minLength: Scale.Space.xs)
+                Text("Highlights").fixedSize().accessibilityHidden(true)
                 Toggle("Highlights", isOn: $model.clipHighlights)
-                    .fixedSize()
                     .accessibilityLabel("Highlight clipping")
                     .help("Highlight clipping (J)")
+                Text("Shadows").fixedSize().accessibilityHidden(true).padding(.leading, Scale.Space.xs)
                 Toggle("Shadows", isOn: $model.clipShadows)
-                    .fixedSize()
                     .accessibilityLabel("Shadow clipping")
                     .help("Shadow clipping (J)")
             }
+            .labelsHidden()
             .toggleStyle(.switch)
             .controlSize(.mini)
-            .disabled(model.current == nil)
-            Text(verbatim: Self.exif(model.meta).isEmpty ? " " : Self.exif(model.meta))
-                .lineLimit(1).truncationMode(.tail)
-                .help(Self.exif(model.meta))
-                .accessibilityLabel("Camera settings")
+            PanelMenu(model: model, tokens: tokens).padding(.trailing, -Scale.Space.s)
         }
         .font(.scale(.caption))
         .foregroundStyle(tokens(.muted))
-        .padding(.horizontal, PanelView.rowPadding)
-        .padding(.bottom, Scale.Space.s)
     }
+}
 
-    /// "ILCE-6100 · 35 mm · f/1.8 · 1/250 s · ISO 100": only what the file has (Tauri `exifLine`). Display only.
-    static func exif(_ m: Meta?) -> String {
-        guard let m else { return "" }
-        let shutter = m.shutterS.map { $0 >= 1 ? "\(num($0)) s" : "1/\(Int((1 / $0).rounded())) s" }
-        return [
-            m.camera ?? m.model, m.lens, m.focalMm.map { "\(num($0)) mm" }, m.aperture.map { "f/\(num($0))" }, shutter,
-            m.iso.map { "ISO \($0)" },
-        ]
-        .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+/// What the panel shows, and its layout (Tauri `Panel.tsx`).
+private struct PanelMenu: View {
+    let model: EditModel
+    let tokens: Tokens
+
+    var body: some View {
+        Menu {
+            Toggle(
+                "Learning mode",
+                isOn: Binding(get: { model.learningMode }, set: { model.setLearningMode($0) }))
+            Button("Show everything") { model.panelChange(.showEverything) }
+            Button("Reset layout") { model.panelChange(.resetLayout) }
+            Menu("Customise") {
+                ForEach((model.panel?.sections ?? []).filter(SectionView.adapts)) { section in
+                    Section(section.label) {
+                        ForEach(section.controls.filter { !SectionView.isHiddenInPanel($0) }) { control in
+                            Toggle(
+                                isOn: Binding(
+                                    get: { model.isFront(control.id) },
+                                    set: { model.panelChange($0 ? .pin : .unpin, control.id) })
+                            ) { Text(verbatim: control.label) }
+                        }
+                    }
+                }
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .frame(width: UIPolicy.minimumTarget, height: UIPolicy.minimumTarget)
+                .contentShape(.rect)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .hoverRow(tokens)
+        .pointerStyle(.link)
+        .help("Panel menu")
+        .accessibilityLabel("Panel menu")
+        .disabled(model.panel == nil || model.controlsOff)
     }
-
-    /// A number as JavaScript prints it: 35, not 35.0.
-    private static func num(_ d: Double) -> String { d == d.rounded() && abs(d) < 1e15 ? String(Int(d)) : "\(d)" }
 }
 
 struct HistogramView: View {

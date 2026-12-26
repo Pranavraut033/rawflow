@@ -386,18 +386,6 @@
         "$ref": "#/definitions/PanelState"
       }
     },
-    "edit_panel_suggested": {
-      "kind": "quick",
-      "req": {
-        "$ref": "#/definitions/PanelSuggestedReq"
-      },
-      "res": {
-        "items": {
-          "type": "string"
-        },
-        "type": "array"
-      }
-    },
     "edit_panel_used": {
       "kind": "quick",
       "req": {
@@ -7627,20 +7615,6 @@
       "required": [
         "sections"
       ],
-      "type": "object"
-    },
-    "PanelSuggestedReq": {
-      "additionalProperties": false,
-      "properties": {
-        "folder": {
-          "description": "Trip folder id, or `None` to fall back directly to device-wide control usage.",
-          "format": "int64",
-          "type": [
-            "integer",
-            "null"
-          ]
-        }
-      },
       "type": "object"
     },
     "PanelUsedReq": {

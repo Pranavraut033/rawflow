@@ -81,7 +81,7 @@ func version_switch_saves_the_waiting_edit_first_then_shows_the_other() async th
     let seen = await play(
         pipe, client, until: .libraryVersionSwitch,
         [
-            .libraryCommit: "true", .libraryHistory: "[]", .editPanelSuggested: "[]",
+            .libraryCommit: "true", .libraryHistory: "[]",
             .libraryVersionSwitch: #"{"list":\#(two),"state":\#(state(30))}"#,
         ])
     let commit = try #require(seen.firstIndex { $0.cmd == Command.libraryCommit.rawValue })
@@ -105,7 +105,7 @@ func version_switch_stops_when_the_waiting_edit_cannot_be_saved() async throws {
     let doc = model.doc
     // The save is tried twice; then the version stays.
     for _ in 0..<2 {
-        _ = await play(pipe, client, until: .libraryCommit, [.libraryCommit: nil as String?, .editPanelSuggested: "[]"])
+        _ = await play(pipe, client, until: .libraryCommit, [.libraryCommit: nil as String?])
     }
     await until("given up") { model.disabled == nil }
     #expect(model.openVersion?.slot == 1 && model.doc == doc)
@@ -160,7 +160,6 @@ func an_undo_that_opens_another_version_closes_the_tool_without_writing() async 
         pipe, client, until: .libraryHistory,
         [
             .libraryUndo: "true", .libraryState: state(30), .libraryVersions: two, .libraryHistory: "[]",
-            .editPanelSuggested: "[]",
         ])
     #expect(model.openVersion?.slot == 4 && !model.retouching)
     #expect(DocPath.get(model.doc, "basic.contrast")?.number == 30)
@@ -182,7 +181,7 @@ func version_switch_waits_for_a_copy_and_a_second_add_is_dropped() async throws 
     model.addVersion()
     model.addVersion()
     let answers: [Command: String?] = [
-        .libraryCommit: "true", .libraryHistory: "[]", .editPanelSuggested: "[]", .libraryState: state(10),
+        .libraryCommit: "true", .libraryHistory: "[]", .libraryState: state(10),
         .libraryVersionAdd: #"{"list":\#(two),"state":\#(state(30))}"#,
     ]
     var seen = await play(pipe, client, until: .libraryVersionAdd, answers).map(\.cmd)

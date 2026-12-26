@@ -17,9 +17,9 @@ extension EditModel {
 
     /// Asks the core for the fine-tune values of the document shown. One request at a time; a reply is applied
     /// only to the document it was asked of, else the document is asked again, except mid-drag (the commit at the
-    /// release asks). Only while the Fine-tune tab is open, and never from a drag tick.
+    /// release asks). Never from a drag tick.
     func refreshFine() {
-        guard panelTab == .fineTune, !fineBusy, let client, let asked = hash else { return }
+        guard !fineBusy, let client, let asked = hash else { return }
         fineBusy = true
         let text = doc
         Task {
@@ -268,6 +268,15 @@ extension EditModel {
     /// Whether a composite of plain sliders has a value of the photo's own, so its Reset has something to do.
     func hasOwn(_ control: PanelControl) -> Bool {
         control.fields.contains { abs(DocPath.get(doc, $0)?.number ?? 0) > 1e-9 }
+    }
+
+    /// The photo has values of its own in this section, as the core last answered (`FineTune.edited`): a move shows here
+    /// once it is saved.
+    func isEdited(_ section: String) -> Bool { fineMeta?.edited.contains(section) == true }
+
+    /// Whether a section's Reset has something to do. It stays on when the core's answer could not be read.
+    func canReset(section: String) -> Bool {
+        fineMeta == nil ? !opening && !fineBusy : isEdited(section)
     }
 
     /// A section header's Reset: the core's `edit_reset_group` drops what the section owns; the pending edit commits

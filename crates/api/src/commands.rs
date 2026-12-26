@@ -1301,15 +1301,6 @@ pub struct PanelUsedReq {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
-pub struct PanelSuggestedReq {
-    /// Trip folder id, or `None` to fall back directly to device-wide control usage.
-    pub folder: Option<FolderId>,
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct ClipboardAddReq {
     pub doc_json: String,
     #[serde(default)]
@@ -1394,15 +1385,6 @@ pub fn edit_panel_used(
     let keys = panel_run(state).used(&lib, &req.ids)?;
     panel_emit(events, keys);
     Ok(())
-}
-
-/// Top 4 suggested controls for a trip folder, falling back to device-wide usage.
-pub fn edit_panel_suggested(
-    state: &AppState,
-    _events: &dyn Emit,
-    req: PanelSuggestedReq,
-) -> Result<Vec<String>, IpcError> {
-    Ok(state.library()?.panel_suggested(req.folder)?)
 }
 
 /// Whether the subject segmentation model is installed and available for Subject light.

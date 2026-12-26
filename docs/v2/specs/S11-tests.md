@@ -126,6 +126,7 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S10-A65–A67 | `crates/core/src/edit.rs`, `crates/core/tests/edit_model.rs` | 5.5 | Crop corners, ratio lock, fit, swap and the ratio menu in core |
 | S10-A68 | §5a | 5.5 | manual: Crop and Level in the real window, judged by the owner |
 | S10-A69–A70 | `crates/core/src/edit.rs` | 5.5 | Edited sections and colour tracks; how the tracks look is judged by the owner |
+| S10-A71 | `mac/Tests/RawflowKitTests/PanelKeyTests.swift` | 5.5 | Fine-tune's order, stops, Edited marks and what is read when; the layout is judged by the owner |
 | S02-A56–A57 | `geometry.rs` | 5.5 | Uncropped canvas and `crop_space` |
 | S03-A52 | `preview.rs` | 5.5 | Uncropped frame; GPU half in `parity.rs` (skip `gpu`) |
 | S03-A53 | `preview.rs` | 5.5 | `Engine::crop_frame` |

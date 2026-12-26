@@ -30,10 +30,12 @@ private struct CompositeSlider: View {
     let model: EditModel
     let control: PanelControl
     let tokens: Tokens
+    var oneLine = false
 
     var body: some View {
         SliderRow(
-            model: model, control: control, tokens: tokens, value: model.value(control), fine: model.fineRead(control))
+            model: model, control: control, tokens: tokens, value: model.value(control), oneLine: oneLine,
+            fine: model.fineRead(control))
             .equatable()
             .contextMenu { Button("Reset") { if model.disabled == nil { model.reset(control) } } }
     }
@@ -64,7 +66,7 @@ struct HslRow: View {
             }
             .padding(.bottom, Scale.Space.xs)
             if let tab = tabs.first(where: { $0.id == model.hslTabId }) {
-                ForEach(tab.controls) { CompositeSlider(model: model, control: $0, tokens: tokens) }
+                ForEach(tab.controls) { CompositeSlider(model: model, control: $0, tokens: tokens, oneLine: true) }
             }
         }
     }

@@ -13,7 +13,6 @@ import struct RawflowProtocol.PanelChangeReq
 import struct RawflowProtocol.PanelControl
 import struct RawflowProtocol.PanelSection
 import struct RawflowProtocol.PanelState
-import struct RawflowProtocol.PanelSuggestedReq
 import struct RawflowProtocol.PhotoInfo
 import struct RawflowProtocol.SectionLayout
 
@@ -43,7 +42,13 @@ extension EditModel {
         }
     }
 
-    /// The description's rows are on screen, so a refusal shows there.
+    /// The "Important" rows: the core's facts, then the exposure the preset and Auto aim for, which belongs to the edit.
+    var importantShown: [Detail2] {
+        (details?.important ?? [])
+            + (fineMeta.map { [Detail2(label: "Exposure target", value: String(format: "%+.1f EV", $0.targetEv))] } ?? [])
+    }
+
+    /// The Details tab is on screen, so a refused description shows there.
     var infoShown: Bool { app.view == .edit && panelTab == .details && !cropping && !retouching }
     func dropRefused(_ field: InfoField) { refusedInfo[field] = nil }
 
@@ -99,19 +104,6 @@ extension EditModel {
         return reason
     }
 
-    /// The panel's suggested controls, resolved against the panel table and excluding Crop-tool controls. They stand
-    /// without their section's headings, so they show their full names.
-    var suggestedControls: [PanelControl] {
-        guard let all = panel?.sections.flatMap(\.controls) else { return [] }
-        return suggestedIds.compactMap { id in
-            all.first { $0.id == id && !SectionView.isHiddenInPanel($0) && !missing($0) }.map {
-                PanelControl(
-                    fields: $0.fields, front: $0.front, group: nil, id: $0.id, kind: $0.kind, label: $0.label, short: nil,
-                    track: $0.track)
-            }
-        }
-    }
-
     /// A section's controls in the core's layout order; unknown ids and the controls shown elsewhere are left out.
     func controls(_ section: PanelSection, _ list: KeyPath<SectionLayout, [String]>) -> [PanelControl] {
         let items: [PanelControl]
@@ -132,31 +124,38 @@ extension EditModel {
         case .history: return [PanelStops(id: "history", controls: history.map { String($0.entry.seq) })]
         case .look:
             let off = DocPath.get(doc, "preset") == nil
-            return [PanelStops(id: "look", controls: off ? [] : [panel.strength.id])]
+            return notesStops + [PanelStops(id: "look", controls: off ? [] : [panel.strength.id])]
         case .fineTune: break
         }
-        var all = panel.sections.filter { SectionView.hasVisibleControls($0) }.map { section in
+        return notesStops + panel.sections.filter { SectionView.hasVisibleControls($0) }.map { section in
             var ids = controls(section, \.front).flatMap(stops)
             let more = controls(section, \.more)
             if !more.isEmpty { ids.append(SectionView.more) }
             if moreOpen.contains(section.id) { ids += more.flatMap(stops) }
             return PanelStops(id: section.id, controls: ids)
         }
-        let suggested = suggestedControls
-        if !suggested.isEmpty { all.insert(PanelStops(id: "suggested", controls: suggested.flatMap(stops)), at: 0) }
-        return all
+    }
+
+    /// Photo notes start closed, so ↓ meets the heading; open, its "Go to" buttons.
+    private var notesStops: [PanelStops] {
+        guard current != nil else { return [] }
+        let links = openSections.contains(PhotoNotesFold.section) ? notesShown.filter { noteLabel($0) != nil } : []
+        return [PanelStops(id: PhotoNotesFold.section, controls: links.map(\.id))]
     }
 
     /// The Details rows; reading and copying work also while the controls are off.
     private var detailsStops: [PanelStops] {
         guard current != nil else { return [] }
+        let closeups = PanelStops(
+            id: DetailsPanel.closeups,
+            controls: closeupsOpen ? [CloseUpsFold.loupe] + (canZoom ? faces.map { CloseUpsFold.face($0.id) } : []) : [])
         let fields = info == nil ? [] : InfoField.allCases.map(\.rawValue)
         let about = PanelStops(
             id: DetailsPanel.description, controls: fields + [DetailsPanel.rating, DetailsPanel.flag])
-        guard let details else { return [about] }
+        guard details != nil else { return [closeups, about] }
         return [
-            about,
-            PanelStops(id: DetailsPanel.important, controls: [DetailsPanel.copyAll] + details.important.map(\.label)),
+            closeups, about,
+            PanelStops(id: DetailsPanel.important, controls: [DetailsPanel.copyAll] + importantShown.map(\.label)),
             PanelStops(id: DetailsPanel.all, controls: detailsShown.map(\.label)),
         ]
     }
@@ -176,19 +175,6 @@ extension EditModel {
     var currentFolderId: Int? {
         if let f = app.folder { return f }
         return current?.path.flatMap { app.folders.holding([$0]) }
-    }
-
-    /// Asks the core for the top 4 suggested controls for this trip folder (with device-wide fallback).
-    func refreshSuggested() {
-        guard let client else { return }
-        let fid = currentFolderId
-        Task {
-            if let ids = try? await client.editPanelSuggested(PanelSuggestedReq(folder: fid)),
-                fid == currentFolderId
-            {
-                suggestedIds = ids
-            }
-        }
     }
 
     /// What a fine-tune slider shows besides its knob: the true total (it may pass the track), the tick, the

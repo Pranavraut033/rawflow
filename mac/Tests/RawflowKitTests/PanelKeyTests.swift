@@ -148,12 +148,13 @@ func slider_steps_and_typed_values_keep_their_decimals() throws {
 @Test @MainActor
 func panel_stops_follow_what_the_panel_shows() throws {
     let model = try panelModel()
-    let light = try #require(model.panelStops.first)
-    #expect(light.id == "light")
+    // As drawn: the notes line, then the sections. Crop and Retouch have their own tools.
+    #expect(model.panelStops.map(\.id) == ["notes", "light", "wb", "colour", "detail", "effects", "optics"])
+    let light = model.panelStops[1]
     #expect(!light.controls.contains("auto"), "Auto is a button of the header")
     #expect(light.controls.last == SectionView.more)
     model.moreOpen.insert("light")
-    #expect(model.panelStops[0].controls.last == "curve")
+    #expect(model.panelStops[1].controls.last == "curve")
     // Only the open HSL tab's sliders are stops, after its tabs.
     model.moreOpen.insert("colour")
     let colour = try #require(model.panelStops.first { $0.id == "colour" }).controls
@@ -161,15 +162,77 @@ func panel_stops_follow_what_the_panel_shows() throws {
     #expect(colour[hsl + 1] == "basic.hsl.red.h")
     #expect(!colour.contains("basic.hsl.red.s"))
     // Subject light is a stop only with its model; the line in its place takes no focus.
-    #expect(!model.panelStops[0].controls.contains("normalize.subject_lift"))
+    #expect(!model.panelStops[1].controls.contains("normalize.subject_lift"))
     model.subjectModelAvailable = true
-    #expect(model.panelStops[0].controls.contains("normalize.subject_lift"))
+    #expect(model.panelStops[1].controls.contains("normalize.subject_lift"))
     // History is its own tab: its steps are the only stops there.
     model.panelTab = .history
     #expect(model.panelStops == [PanelStops(id: "history", controls: [])])
-    // Before its description and facts are read, Details has only the stars and the flag to stand on.
+    // Before its description and facts are read, Details has the close-ups' loupe switch, the stars and the flag.
     model.panelTab = .details
-    #expect(model.panelStops == [PanelStops(id: DetailsPanel.description, controls: ["rating", "flag"])])
+    let about = PanelStops(id: DetailsPanel.description, controls: ["rating", "flag"])
+    #expect(model.panelStops == [PanelStops(id: DetailsPanel.closeups, controls: ["loupe"]), about])
+    model.closeupsOpen = false
+    #expect(model.panelStops == [PanelStops(id: DetailsPanel.closeups, controls: []), about])
+}
+
+/// S10-A71: Photo notes start closed and are met at their line; open, each "Go to" is a stop.
+@Test @MainActor
+func s10_a71_photo_notes_are_one_line_until_opened() throws {
+    let model = try panelModel()
+    func note(_ id: String, _ severity: Severity, _ control: String?) -> Note {
+        Note(control: control, id: id, severity: severity, text: id)
+    }
+    model.notes = PhotoNotes(
+        exposure: [note("dark", .info, "basic.exposure_ev"), note("clipped", .warn, "basic.highlights")],
+        focus: [note("soft", .warn, nil)])
+    #expect(model.notesShown.map(\.id) == ["clipped", "soft", "dark"], "warnings first")
+    for tab in [PanelTab.look, .fineTune] {
+        model.panelTab = tab
+        model.openSections.remove(PhotoNotesFold.section)
+        #expect(model.panelStops.first == PanelStops(id: "notes", controls: []))
+        #expect(PanelStops.control(from: nil, by: 1, in: model.panelStops) == PanelStop(section: "notes"))
+        model.openSections.insert(PhotoNotesFold.section)
+        #expect(model.panelStops.first == PanelStops(id: "notes", controls: ["clipped", "dark"]))
+    }
+}
+
+/// S10-A71: "Edited" and Reset follow the core's list, which is read whatever tab is open: Look and Details show it too.
+@Test @MainActor
+func s10_a71_edited_sections_and_preset_info_are_read_on_every_tab() async throws {
+    let (app, model, serve) = try await editing()
+    #expect(model.panelTab == .look)
+    #expect(!model.isEdited("light") && model.canReset(section: "light"), "an answer that never came takes no Reset away")
+    let fixture = try repoFile("mac/Tests/Fixtures/fine_tune.json")
+    serve.answers[.editFineTune] = String(decoding: fixture, as: UTF8.self)
+    model.refreshFine()
+    #expect(!model.canReset(section: "light"), "still reading")
+    await until("read") { model.fineMeta != nil }
+    #expect(["light", "wb", "colour", "detail"].filter(model.isEdited) == ["light", "colour"])
+    #expect(["light", "wb", "colour", "detail"].filter(model.canReset(section:)) == ["light", "colour"])
+    #expect(model.importantShown.map(\.value) == ["+0.0 EV"])
+    withExtendedLifetime(app) {}
+}
+
+/// S10-A71: close-ups render on the photo's own lane, so nothing is asked for while their fold is not on screen.
+@Test @MainActor
+func s10_a71_close_ups_are_asked_for_only_in_details() async throws {
+    let (app, model, serve) = try await editing()
+    model.session = 1
+    serve.answers[.previewFaces] = "[]"
+    model.closeupsSoon()
+    try await Task.sleep(for: .milliseconds(700))
+    #expect(serve.asked([.previewFaces]).isEmpty)
+    model.panelTab = .details
+    for _ in 0..<100 where !model.facesKnown { try await Task.sleep(for: .milliseconds(50)) }
+    #expect(serve.asked([.previewFaces]).count == 1)
+    // Retouch takes the panel's place: an edit made in it asks for nothing.
+    model.toggleRetouching()
+    model.doc = DocPath.set(model.doc, "geometry.straighten", .number(2))
+    model.docStamp += 1
+    try await Task.sleep(for: .milliseconds(700))
+    #expect(model.retouching && serve.asked([.previewFaces]).count == 1)
+    withExtendedLifetime(app) {}
 }
 
 /// Detail, Effects and Optics always show everything, so nothing in them is offered to pin (S10 §2.4).
@@ -180,10 +243,6 @@ func pinning_is_offered_only_where_the_layout_can_change() throws {
     #expect(panel.sections.filter(SectionView.adapts).map(\.id) == ["light", "wb", "colour"])
     #expect(model.canPin("basic.whites") && model.canPin("basic.hsl"))
     #expect(!model.canPin("detail.clarity") && !model.canPin("effects.fade") && !model.canPin("optics.distortion"))
-    // A suggestion stands without its heading ("Sharpening"), so it shows the full name.
-    model.suggestedIds = ["detail.sharpen.amount", "normalize.subject_lift"]
-    #expect(model.suggestedControls.map(\.label) == ["Sharpening amount"])
-    #expect(model.suggestedControls.allSatisfy { $0.short == nil && $0.group == nil })
 }
 
 /// A slider of a composite resets itself and leaves the others; the composite's own Reset takes them all.

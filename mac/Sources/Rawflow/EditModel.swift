@@ -65,14 +65,15 @@ final class EditModel {
     /// The right column's tab; kept across photos. Fine-tune shows each field's total over the preset.
     var panelTab: PanelTab = .look {
         didSet {
-            guard panelTab != oldValue, panelTab == .fineTune else { return }
+            guard panelTab != oldValue else { return }
+            if panelTab == .details { closeupsSoon() }
+            guard panelTab == .fineTune else { return }
             hover(nil)  // a card's preview is not shown over the fine-tune values
             refreshFine()
-            refreshSuggested()
         }
     }
-    /// The core's fine-tune values by path (`edit_fine_tune`), read when the tab opens and after each commit; a
-    /// drag reads the live document instead (`value`).
+    /// The core's fine-tune values by path (`edit_fine_tune`), read with the photo and after each commit, whatever tab is
+    /// open: Look and Details show `fineMeta` too. A drag reads the live document instead (`value`).
     var fine: [String: FineField] = [:]
     var fineMeta: FineTune?
     var fineBusy = false
@@ -80,18 +81,17 @@ final class EditModel {
     var autoReason: String?
     /// The adaptive panel's front and More lists from the core's run (S10 §2.4).
     var layout: PanelState?
-    /// Top 4 suggested control ids for the current trip folder (or device-wide fallback).
-    var suggestedIds: [String] = []
     /// The panel's notice (promotion, Show everything, Reset layout) until Undo or Close.
     var panelNotice: String?
     /// Whether the subject segmentation model is installed and available for Subject light.
     var subjectModelAvailable = false
     /// Sections whose "More" is open: kept for the app run, never stored (S10-A21).
     var moreOpen: Set<String> = []
-    /// The open sections, kept for the app run. Light, White balance and Colour start open; "look" is the Look
-    /// tab's Strength, and the Details groups are always open: neither has a header to close.
+    /// The open sections and Photo notes, kept for the app run. Light, White balance and Colour start open. "look" is the
+    /// Look tab's Strength and the others are the Details groups: always in here, though Close-ups has its own `closeupsOpen`.
     var openSections: Set<String> = [
-        "look", "suggested", "light", "wb", "colour", DetailsPanel.description, DetailsPanel.important, DetailsPanel.all,
+        "look", "light", "wb", "colour", DetailsPanel.closeups, DetailsPanel.description, DetailsPanel.important,
+        DetailsPanel.all,
     ]
     /// The white balance picker is on: a click on the photo picks (S10 §2.5).
     var picking = false {
@@ -269,7 +269,6 @@ final class EditModel {
         subjectModelAvailable = (try? await client.subjectModelAvailable()) ?? false
         // The panel works without its layout (the table's own front flags), so a failure here is shown, not fatal.
         do { show(try await client.editPanelState()) } catch { failed(error) }
-        refreshSuggested()
         requeryPresets()
         if case .bool(let on)? = try? await client.localGet(LocalGetReq(key: "closeups_open")) { closeupsOpen = on }
         if case .bool(let on)? = try? await client.localGet(LocalGetReq(key: "loupe_on")) { loupeOn = on }
@@ -282,7 +281,6 @@ final class EditModel {
         activate(nil)
         fine = [:]
         fineMeta = nil
-        suggestedIds = []
         focusTimer?.cancel()
         focusTimer = nil
         focusMap = nil
@@ -439,7 +437,6 @@ final class EditModel {
         openFailure = nil
         offline = item.offline
         baseThumb = thumbs[item.key]
-        refreshSuggested()
         guard let path = item.path else {
             banner = "This photo's file is not available."
             openFailure = banner
@@ -759,8 +756,7 @@ final class EditModel {
     var curveCanAdd = true
     /// The point the readout shows: the one pressed, dragged or focused.
     var curveActive: Int?
-    /// The panel section whose curve has a point with the keyboard focus (Suggested may show a second curve). `curveActive`
-    /// can outlive that focus.
+    /// The panel section whose curve has a point with the keyboard focus. `curveActive` can outlive that focus.
     var curveFocus: String?
 
     var curveDrag: CurveDrag?
@@ -884,10 +880,7 @@ final class EditModel {
             uncommitted = true
             failed(error)
         }
-        if req.origin == .edit, req.hash == hash {
-            refreshFine()
-            refreshSuggested()
-        }
+        if req.origin == .edit, req.hash == hash { refreshFine() }
     }
 
     /// Opens the photo and makes it the whole selection (a plain click, ← →); ⌘ and ⇧ clicks only change the selection.
@@ -958,7 +951,8 @@ final class EditModel {
     @ObservationIgnored var tried: String?
     @ObservationIgnored var notesTimer: Task<Void, Never>?
 
-    /// The fold is open; kept in the library's local store, default open. Nothing is fetched while it is closed.
+    /// The fold is open; kept in the library's local store, default open. Nothing is fetched unless it is on screen
+    /// (`closeupsShown`).
     var closeupsOpen = true {
         didSet {
             guard closeupsOpen != oldValue else { return }

@@ -2,6 +2,7 @@
 // One section of the Fine-tune panel, and the fold heading.
 import RawflowKit
 // Named one by one: the generated `View` (`preview::View`) would hide SwiftUI's.
+import enum RawflowProtocol.AutoWb
 import struct RawflowProtocol.PanelControl
 import struct RawflowProtocol.PanelSection
 import SwiftUI
@@ -31,12 +32,17 @@ struct SectionView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             PanelSectionHeader(title: section.label, open: model.open(section.id), tokens: tokens) {
-                if expanded { buttons.transition(policy.fade) }
+                if expanded {
+                    buttons.transition(policy.fade)
+                } else if model.isEdited(section.id) {
+                    Text("Edited").font(.scale(.caption)).foregroundStyle(tokens(.muted)).transition(policy.fade)
+                }
             }
             .foldKeys(model.open(section.id))
             .panelStop(nil)
             if expanded {
                 VStack(alignment: .leading, spacing: 0) {
+                    if section.id == "wb" { AutoWbCaption(model: model, tokens: tokens) }
                     rows(model.controls(section, \.front))
                     // The core leaves "More" empty unless it hides two or more controls behind a front one (S10-A20).
                     let more = model.controls(section, \.more)
@@ -75,6 +81,7 @@ struct SectionView: View {
         }
         Button("Reset") { model.resetSection(section.id) }
             .kitButton(.chip(on: false), tokens)
+            .disabled(!model.canReset(section: section.id))
             .help(Text(verbatim: "Reset \(section.label)"))
             .accessibilityLabel(Text(verbatim: "Reset \(section.label)"))
     }
@@ -128,6 +135,27 @@ struct SectionView: View {
                 PanelSubheader(title: group, tokens: tokens)
             }
             PanelControlRow(model: model, control: control, tokens: tokens)
+        }
+    }
+}
+
+/// How far the photo's colour cast is corrected by itself (`FineTune.autoWb`); the section's own values come on top.
+private struct AutoWbCaption: View {
+    let model: EditModel
+    let tokens: Tokens
+
+    var body: some View {
+        // Its line is kept while the answer is on its way.
+        Text(verbatim: model.fineMeta.map { "Auto white balance: \(Self.word($0.autoWb))" } ?? " ")
+            .font(.scale(.caption))
+            .foregroundStyle(tokens(.muted))
+    }
+
+    private static func word(_ auto: AutoWb) -> String {
+        switch auto {
+        case .off: "off"
+        case .assist: "gentle"
+        case .full: "full"
         }
     }
 }

@@ -770,15 +770,6 @@ export function subjectModelAvailable(): Promise<boolean> {
   return invoke<boolean>("subject_model_available", { req: null });
 }
 
-/** `edit_panel_suggested` (quick) */
-export function editPanelSuggested(req: { 
-/**
- * Trip folder id, or `None` to fall back directly to device-wide control usage.
- */
-folder: number | null, }): Promise<Array<string>> {
-  return invoke<Array<string>>("edit_panel_suggested", { req });
-}
-
 /** `clipboard_list` (quick) */
 export function clipboardList(): Promise<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, source?: string, }>> {
   return invoke<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, source?: string, }>>("clipboard_list", { req: null });
@@ -967,11 +958,6 @@ sharp: number, }>;
   editAutoLight(req: HashReq): Promise<EditDoc>;
   editAutoNoise(req: HashReq): Promise<EditDoc>;
   subjectModelAvailable(): Promise<boolean>;
-  editPanelSuggested(req: { 
-/**
- * Trip folder id, or `None` to fall back directly to device-wide control usage.
- */
-folder: number | null, }): Promise<Array<string>>;
   clipboardList(): Promise<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, source?: string, }>>;
   clipboardAdd(req: { doc_json: string, label?: string, photo_name?: string, source_hash?: string, }): Promise<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, source?: string, }>>;
   clipboardPin(req: { index: number, }): Promise<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, source?: string, }>>;
@@ -1108,7 +1094,6 @@ export const commands: Commands = {
   editAutoLight,
   editAutoNoise,
   subjectModelAvailable,
-  editPanelSuggested,
   clipboardList,
   clipboardAdd,
   clipboardPin,
