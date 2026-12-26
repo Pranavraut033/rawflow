@@ -1229,6 +1229,8 @@
           "fields": [
             "basic.split_tone.shadow_hue",
             "basic.split_tone.shadow_sat",
+            "basic.split_tone.midtone_hue",
+            "basic.split_tone.midtone_sat",
             "basic.split_tone.highlight_hue",
             "basic.split_tone.highlight_sat",
             "basic.split_tone.balance"
@@ -1305,8 +1307,79 @@
                   "lo": 0.0,
                   "step": 1.0
                 },
-                "label": "Shadow saturation",
-                "short": "Saturation"
+                "label": "Shadow strength",
+                "short": "Strength"
+              },
+              {
+                "fields": [
+                  "basic.split_tone.midtone_hue"
+                ],
+                "front": false,
+                "group": "Midtones",
+                "id": "basic.split_tone.midtone_hue",
+                "kind": {
+                  "default": 0.0,
+                  "hi": 360.0,
+                  "kind": "slider",
+                  "lo": 0.0,
+                  "step": 1.0
+                },
+                "label": "Midtone hue",
+                "short": "Hue",
+                "track": [
+                  [
+                    203,
+                    71,
+                    71
+                  ],
+                  [
+                    203,
+                    203,
+                    71
+                  ],
+                  [
+                    71,
+                    203,
+                    71
+                  ],
+                  [
+                    71,
+                    203,
+                    203
+                  ],
+                  [
+                    71,
+                    71,
+                    203
+                  ],
+                  [
+                    203,
+                    71,
+                    203
+                  ],
+                  [
+                    203,
+                    71,
+                    71
+                  ]
+                ]
+              },
+              {
+                "fields": [
+                  "basic.split_tone.midtone_sat"
+                ],
+                "front": false,
+                "group": "Midtones",
+                "id": "basic.split_tone.midtone_sat",
+                "kind": {
+                  "default": 0.0,
+                  "hi": 100.0,
+                  "kind": "slider",
+                  "lo": 0.0,
+                  "step": 1.0
+                },
+                "label": "Midtone strength",
+                "short": "Strength"
               },
               {
                 "fields": [
@@ -1376,15 +1449,14 @@
                   "lo": 0.0,
                   "step": 1.0
                 },
-                "label": "Highlight saturation",
-                "short": "Saturation"
+                "label": "Highlight strength",
+                "short": "Strength"
               },
               {
                 "fields": [
                   "basic.split_tone.balance"
                 ],
                 "front": false,
-                "group": "Shadows and highlights",
                 "id": "basic.split_tone.balance",
                 "kind": {
                   "default": 0.0,
@@ -1398,7 +1470,7 @@
             ],
             "kind": "split_tone"
           },
-          "label": "Split toning"
+          "label": "Colour grading"
         },
         {
           "fields": [

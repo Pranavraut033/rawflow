@@ -228,7 +228,7 @@ fn s03_slider_sweep_parity() {
             highlights: v,
             shadows: -v,
             hsl,
-            split: [200.0, v.abs() * 0.5, 40.0, v.abs() * 0.4, v * 0.3],
+            split: [200.0, v.abs() * 0.5, 0.0, 0.0, 40.0, v.abs() * 0.4, v * 0.3],
             ..Default::default()
         };
         let (fc, fg) = (cpu.render(c, &r).unwrap(), gpu.render(g, &r).unwrap());
@@ -916,7 +916,7 @@ fn s02_a34_v1_slider_parity() {
         (
             "split",
             Params {
-                split: [30.0, 40.0, 210.0, 40.0, 20.0],
+                split: [30.0, 40.0, 0.0, 0.0, 210.0, 40.0, 20.0],
                 ..params()
             },
         ),
@@ -1072,6 +1072,27 @@ fn s02_a3_neutral_params_gpu_bytes() {
         Some(2),
         "explicit neutral: no extra pass"
     );
+}
+
+/// S02-A70: colour grading with midtones, alone and with all three, GPU against CPU, without a pass of its own.
+#[test]
+fn s02_a70_grading_parity() {
+    let Some(gpu) = gpu() else {
+        return common::skip("gpu", "no adapter; S02-A70");
+    };
+    let cpu = engine(false, false);
+    let lin = chart();
+    let mut bad = Vec::new();
+    for split in [
+        [0.0, 0.0, 120.0, 80.0, 0.0, 0.0, 0.0],
+        [220.0, 60.0, 120.0, 70.0, 40.0, 60.0, -35.0],
+    ] {
+        let p = Params { split, ..params() };
+        let name = format!("grading_{split:?}");
+        bad.extend(case(&name, &gpu, &cpu, &lin, &p, Some(&params())));
+        assert_eq!(gpu.gpu_last_passes(), Some(2), "{name}: scene, display");
+    }
+    assert!(bad.is_empty(), "S02-A70:\n{}", bad.join("\n"));
 }
 
 /// S02-A69: the `nr` passes run again only when their input changes, and a frame drawn from the kept planes has the

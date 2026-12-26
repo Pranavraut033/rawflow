@@ -62,7 +62,7 @@ light has no control, Saturation is under "More", and Detail, Effects and Optics
 | `basic.vibrance` | Vibrance | Colour | front |
 | `basic.saturation` | Saturation | Colour | front |
 | `basic.hsl` (composite: 24 fields; Hue, Saturation, Luminance tabs) | HSL | Colour | More |
-| `basic.split_tone` (composite: 5 fields) | Split toning | Colour | More |
+| `basic.split_tone` (composite: 7 fields; a choice of Shadows, Midtones, Highlights, then its Hue and Strength, and Balance) | Colour grading | Colour | More |
 | `basic.monochrome` | Black and white | Colour | More |
 | `detail.sharpen.amount` | Sharpening amount | Detail | always |
 | `detail.sharpen.radius` | Sharpening radius | Detail | always |
@@ -96,14 +96,15 @@ Auto and the WB "Auto" choice set them (S01 §3.2, S05). "More" opens in place, 
 until the app quits.
 
 **Headings and short names.** Controls of one tool share a heading (`group`): Sharpening, Noise reduction, Clarity and
-haze; in split toning Shadows, Highlights, Shadows and highlights. A row shows its `short` name where the heading or tab
-above says the rest ("Amount", "Red", "Hue"); VoiceOver and the tooltip have the full label. **Resets of a composite.** Each
-HSL and split-toning slider resets itself (button, double-click, Backspace, menu); the Reset beside the composite's heading
+haze. In colour grading `group` is the choice the slider belongs to (Shadows, Midtones, Highlights); Balance has none and always
+shows. A row shows its `short` name where the heading or tab
+above says the rest ("Amount", "Red", "Hue", "Strength"); VoiceOver and the tooltip have the full label. **Resets of a composite.** Each
+HSL and colour-grading slider resets itself (button, double-click, Backspace, menu); the Reset beside the composite's heading
 resets all of them, and is off when there is nothing to reset. The eight colours of an HSL tab take one line each: name,
-slider, value, reset. In learning mode the "?" of HSL and of split toning is beside the heading, so the lines keep their width.
+slider, value, reset. In learning mode the "?" of HSL and of colour grading is beside the heading, so the lines keep their width.
 
 **Colour tracks.** `PanelControl.track` holds the colours of a slider's track, evenly spaced from low to high:
-Temperature, Tint, Vibrance, Saturation, the 24 HSL sliders and the two split-toning hues. They show what the slider does,
+Temperature, Tint, Vibrance, Saturation, the 24 HSL sliders and the three colour-grading hues. They show what the slider does,
 not what it makes of this photo. A track with colours has no accent fill, only a notch at the control's origin; the
 preset's tick stays.
 
@@ -135,7 +136,7 @@ document over its preset, each panel field's values, so no front end does preset
   that for the nine 0..100 add-fields (S01 §3.2 note) `shown` is that sum floored at 0, and `offset` is the sum before
   the floor.
 - **Fixed track, true total in the text.** The slider track stays the panel's range (`edit_panel` `lo..hi`, 0..100 for
-  the eight fields) and `own` stays in its own range. A total past the track (strength above 1, or `base + own` past
+  the nine fields) and `own` stays in its own range. A total past the track (strength above 1, or `base + own` past
   the end) pins the knob at the end and the tick at the end; the value text shows the true total, unclamped.
 - **Unset.** Writing 0 or removing `own` (Reset) returns a control to its tick: `shown = unset = base`. A live split hue
   with no own hue has `unset` 0, which is what the render uses.
@@ -157,8 +158,8 @@ document over its preset, each panel field's values, so no front end does preset
 | Path(s) | Blend | `base` | `shown` | `offset` | `unset` | `live` |
 |---|---|---|---|---|---|---|
 | `basic.exposure_ev`, `basic.contrast`, `highlights`, `shadows`, `whites`, `blacks`, `skew`, `temp`, `tint`, `vibrance`, `saturation`; the 24 `basic.hsl.<hue>.{h,s,l}`; `basic.split_tone.balance`; `detail.clarity`; `effects.vignette` | `add` | P × s | base + own | base | base | true |
-| `basic.split_tone.shadow_sat`, `.highlight_sat`; `detail.sharpen.amount`, `detail.nr.luma`, `.color`, `detail.dehaze`; `effects.fade`, `effects.grain.amount` (the eight) | `add` | max(P × s, 0) | max(P × s + own, 0) | P × s | base | true; the saturations carry `seed` {their hue} while own is absent or 0 and the photo has no own hue on that side |
-| `basic.split_tone.shadow_hue`, `.highlight_hue` | `split_hue` | P, not scaled | own saturation of that side ≠ 0 ? own ?? 0 : P | 0 | live ? 0 : P | own saturation of that side ≠ 0 |
+| `basic.split_tone.shadow_sat`, `.midtone_sat`, `.highlight_sat`; `detail.sharpen.amount`, `detail.nr.luma`, `.color`, `detail.dehaze`; `effects.fade`, `effects.grain.amount` (the nine) | `add` | max(P × s, 0) | max(P × s + own, 0) | P × s | base | true; the saturations carry `seed` {their hue} while own is absent or 0 and the photo has no own hue on that side |
+| `basic.split_tone.shadow_hue`, `.midtone_hue`, `.highlight_hue` | `split_hue` | P, not scaled | own saturation of that side ≠ 0 ? own ?? 0 : P | 0 | live ? 0 : P | own saturation of that side ≠ 0 |
 | `basic.monochrome` | `max` | P × clamp(s, 0, 1) | max(own, base) | 0 | base | base = 0 |
 | `detail.sharpen.radius`, `effects.grain.size` | `replace` | P ?? the render default (1.0) | own ?? base | 0 | base | true |
 | `detail.sharpen.masking`, `detail.nr.detail` | `replace` | P ?? the render default (0; 50) | own ?? base | 0 | base | true |
@@ -457,7 +458,7 @@ Cases are component tests unless the text says "checklist". S11 decides the fina
 | S10-A57 | Tone curve points (core `edit_curve`): a moved interior point stays between its neighbours (at least 1/1024 apart) and the end points keep x; a point is inserted in x order, never past 16 points or within 1/1024 of another; "Add point" goes to the widest gap (first wins ties); only interior points are removed; a channel back to the diagonal is absent from the document, also after Reset; the drawn samples are the render's own curve table. |
 | S10-A58 | Crop nudge (core `edit_crop_nudge`): Move keeps the size inside 0..1; Left and Top keep the far edge; no side gets smaller than 0.05; values are rounded to 1e-4; every result validates as `geometry.crop`; an invalid rect is refused with `E_DOC_INVALID`. |
 | S10-A59 | Rotate (core `edit_rotate`): a quarter turn left or right from any stored angle gives (angle ± 90) mod 360, 0 stored as absent, other geometry kept. |
-| S10-A60 | Composite controls in `edit_panel`: each control lists the document paths it owns (`fields`): Reset makes them absent and a use of any of them counts for the control; Auto owns none; white balance shows "As shot", "Daylight", "Cloudy", "Shade", "Tungsten", "Fluorescent", "Flash"; HSL has tabs Hue, Saturation, Luminance with 8 sliders each ("Red hue" … "Magenta luminance", -100..100); split toning has Shadow hue, Shadow saturation, Highlight hue, Highlight saturation, Balance. |
+| S10-A60 | Composite controls in `edit_panel`: each control lists the document paths it owns (`fields`): Reset makes them absent and a use of any of them counts for the control; Auto owns none; white balance shows "As shot", "Daylight", "Cloudy", "Shade", "Tungsten", "Fluorescent", "Flash"; HSL has tabs Hue, Saturation, Luminance with 8 sliders each ("Red hue" … "Magenta luminance", -100..100); colour grading has Shadow hue, Shadow strength, Midtone hue, Midtone strength, Highlight hue, Highlight strength, Balance. |
 | S10-A61 | Fine-tune values (core `edit::fine_tune`, §2.2a) equal the render: over every bundled preset, strengths 0, 0.5, 1 and 1.5 and random own values, each field's `shown` is the field of `edit::resolve`, `base` is the same with the strength alone, `unset` is the same with the field's own value removed, and the blend rule of the §2.2a table holds; the preset curve is the renderer's table at clamp(s, 0, 1); `lut` is the LUT strength × s; `target_ev` and `auto_wb` are the resolved `normalize`; a preset that is not installed is not an error (`preset_missing`, neutral bases). The explain labels of a single `add` or `replace` control are the totals of the two pushed documents (S12-A13). |
 | S10-A62 | Every `edit_panel` field is exactly one of: a fine-tune field with the blend of the §2.2a table, a `curve.*` path, or photo-only; `strength` is not a field; `fields` is in panel order. |
 | S10-A63 | Drag, clamp, seed and fallbacks: writing `own = clamp(snap(target − offset))` shows the target within half a step; another strength keeps `own` and moves `shown` by the change of `base`; removing `own` shows `base`; own −40 over a 0..100 add-field with base 40 shows 0 and −101 is refused with `E_DOC_RANGE`; base 150 on a ±100 field shows totals past the track; a split hue is live only with an own saturation and the saturation carries the hue as `seed` unless the photo has its own hue; a preset black and white is not live; replace fields fall back to 1.0, 0, 50 and 1.0 and are never scaled; `preset::from_edit` with all groups, resolved at strength 1, equals `shown` for every in-range `add` and `replace` field (a saved preset value is clamped to the track, so a total past it is not kept) except own `temp` and `tint` (the WB group is never saved). |
@@ -467,12 +468,13 @@ Cases are component tests unless the text says "checklist". S11 decides the fina
 | S10-A67 | Ratio fit and swap (core `edit::crop_fit`, `crop_swap`, `crop_ratios`): fit gives the largest rect at the ratio centred in the given one (one side as before, ratio within 1e-3, 1e-4 grid; a side under 0.05 grows about the centre to 0.05 and the rect shifts inside); swap turns "a:b" into "b:a" (free: inverts the pixel shape and stays free; original and 1:1 stay) with the largest rect at the new ratio centred on the old centre, so two swaps of a full frame return `[0, 0, 1, 1]`; an unknown id is `E_DOC_INVALID`, a fraction outside 0.05–20 `E_DOC_RANGE`; the menu is the 13 ids of `CROP_RATIOS` in order, with fractions (a:b)/aspect and entries outside 0.05–20 left out. |
 | S10-A68 | Manual, in the real `Rawflow.app`: Crop and Level (§2.7.3). Drag the frame, the 4 edges and the 4 corners; pick a ratio, Swap and Lock; turn the level joystick (← → 0.1, ⇧ 1.0, double-click and Backspace reset); the area outside the kept frame is faded while cropping and levelling. |
 | S10-A69 | Edited sections (core `edit::edited_sections`, `FineTune.edited`): with a preset and no own values, or only stored defaults (contrast 0, "As shot", a diagonal curve, distortion on), or only `auto_wb` from Auto, the list is empty; contrast, one curve point or subject light gives `light`; a picked white or a white balance preset gives `wb`; one HSL value gives `colour`; sharpening radius 1.0 (the preset's when absent) gives `detail`; distortion off gives `optics`. |
-| S10-A70 | Colour tracks (core `edit::panel`): exactly Temperature, Tint, Vibrance, Saturation, the 24 HSL sliders and the two split-toning hues have a `track` of three or more stops. Temperature runs from blue to amber, Tint from green to magenta, a saturation from grey to its colour, a luminance from dark to light, an HSL hue 30° either side of its colour, and a split hue once round the wheel. |
+| S10-A70 | Colour tracks (core `edit::panel`): exactly Temperature, Tint, Vibrance, Saturation, the 24 HSL sliders and the three colour-grading hues have a `track` of three or more stops. Temperature runs from blue to amber, Tint from green to magenta, a saturation from grey to its colour, a luminance from dark to light, an HSL hue 30° either side of its colour, and a split hue once round the wheel. |
 | S10-A71 | Fine-tune tab (Mac app): the panel's headings are Photo notes, Light, White balance, Colour, Detail, Effects, Optics, in that order; Photo notes starts closed and ↓ meets its line, and once open each "Go to" is a stop, warnings first; "Edited" and Reset follow `FineTune.edited`, Reset is off while the answer is on its way and stays on when there was none; without the people model the button in Subject light's place is a stop, and Return opens Settings; `edit_fine_tune` is also read with Look open; no `preview_faces` goes out until Details shows the close-ups. |
 | S10-A72 | Double-click on the photo (Mac app): from Fit the zoom is exactly 1 and the clicked picture point stays under the pointer, or as near as the picture's edge allows; from any other zoom, below Fit too, it is Fit; the document is unchanged and no `library_commit` goes out; with Crop, Retouch or the white balance picker on nothing changes. |
 | S10-A73 | Look tab (Mac app): with a preset ↓ from the tabs meets Strength, then Photo notes; without one Strength is no stop. "Add to favourites" on a card saves `favourite_presets` with `settings_set`: the stored ids and the new one; quick changes are saved in order; a refused save takes the change back; while the stored list has not been read nothing is saved. |
 | S10-A74 | Settings › Extras (Mac app): nothing is downloaded before a click, and a second click starts no second one. After the people model is installed or removed, Subject light's row follows at once and the open photo is drawn in a new session, without a restart. A Cancel counts also before the job has its id and is no error. A failure shows the core's words, and is said in a toast when Settings is not open; when the model turns out to be downloaded, or being downloaded, by another rawflow the row shows that and no failure. Downloads count whole megabytes. |
-| S10-A75 | Split toning (Mac app): raising Shadow saturation from 0 over a preset also writes the shown hue. Reset of that slider, and moving it back so that its own value is 0, leave neither saturation nor hue in the saved document, and nothing of it reads as edited; a drag through 0 and on keeps the hue. |
+| S10-A75 | Colour grading (Mac app): raising Shadow strength from 0 over a preset also writes the shown hue. Reset of that slider, and moving it back so that its own value is 0, leave neither saturation nor hue in the saved document, and nothing of it reads as edited; a drag through 0 and on keeps the hue. |
+| S10-A76 | Colour grading (Mac app): with Shadows, Midtones or Highlights chosen, the stops after the choice are the Hue and Strength of those tones, then Balance, and no slider of the other tones. |
 
 ## 6. Non-goals
 

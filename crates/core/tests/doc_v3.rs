@@ -426,7 +426,7 @@ fn s01_a44_local_is_the_photos_own() {
         (e.code(), &e.detail()["path"]),
         ("E_DOC_INVALID", &json!("local"))
     );
-    // Nothing is drawn yet, at any strength: the render gets what it got before.
+    // Not drawn yet, or (a midtone hue without strength, a strength below 0) nothing to draw: the render gets what it got.
     let look = presets::find("true-natural").unwrap().preset;
     for (name, op) in each_new() {
         if name == "clone" {
@@ -483,6 +483,8 @@ fn s06_a82_a_preset_is_schema_3_only_with_a_new_field() {
         panic!("{:?}", saved.look.ops)
     };
     let split = b.split_tone.as_ref().unwrap();
+    // The render has the same values: the photo's hue, the two strengths added.
+    assert_eq!(edit::resolve(&p, &d).split[2..4], [200.0, 50.0]);
     assert_eq!(
         (split.midtone_hue, split.midtone_sat),
         (Some(200.0), Some(50.0))

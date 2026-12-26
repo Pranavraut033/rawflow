@@ -118,7 +118,9 @@ pub const PHOTO_ONLY: [&str; 10] = [
 /// The blend of a panel field path; None for photo-only, `curve.*`, `strength` and unknown paths.
 pub fn blend_of(path: &str) -> Option<Blend> {
     match path {
-        "basic.split_tone.shadow_hue" | "basic.split_tone.highlight_hue" => Some(Blend::SplitHue),
+        "basic.split_tone.shadow_hue"
+        | "basic.split_tone.midtone_hue"
+        | "basic.split_tone.highlight_hue" => Some(Blend::SplitHue),
         "basic.monochrome" => Some(Blend::Max),
         "detail.sharpen.radius"
         | "detail.sharpen.masking"

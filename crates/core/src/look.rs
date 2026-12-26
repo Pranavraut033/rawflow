@@ -473,8 +473,8 @@ pub struct Params {
     pub vibrance: f32,
     /// [hue][h, s, l] in HUES order.
     pub hsl: [[f32; 3]; 8],
-    /// shadow_hue, shadow_sat, highlight_hue, highlight_sat, balance
-    pub split: [f32; 5],
+    /// shadow_hue, shadow_sat, midtone_hue, midtone_sat, highlight_hue, highlight_sat, balance: `edit::SPLIT_FIELDS`
+    pub split: [f32; 7],
     pub clarity: f32,
     /// Edge-aware clarity (guided-filter base layer instead of box blur); defaults off to keep goldens identical.
     pub clarity_edge_aware: bool,
@@ -539,7 +539,7 @@ impl Default for Params {
             saturation: 0.0,
             vibrance: 0.0,
             hsl: [[0.0; 3]; 8],
-            split: [0.0; 5],
+            split: [0.0; 7],
             clarity: 0.0,
             clarity_edge_aware: false,
             fade: 0.0,
@@ -620,6 +620,8 @@ fn flat(b: &Basic) -> Params {
         p.split = [
             f(s.shadow_hue),
             f(s.shadow_sat),
+            0.0,
+            0.0,
             f(s.highlight_hue),
             f(s.highlight_sat),
             f(s.balance),
@@ -697,7 +699,9 @@ pub fn resolve(preset: &Preset, edit: &EditDoc) -> Params {
         a.split[1] * s + b.split[1],
         pick(a.split[2], b.split[2], b.split[3]),
         a.split[3] * s + b.split[3],
-        a.split[4] * s + b.split[4],
+        pick(a.split[4], b.split[4], b.split[5]),
+        a.split[5] * s + b.split[5],
+        a.split[6] * s + b.split[6],
     ];
     p
 }

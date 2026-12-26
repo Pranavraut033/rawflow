@@ -107,8 +107,8 @@
       "push": [-60, 60]
     },
     "basic.split_tone": {
-      "label": "Split toning",
-      "sentence": "adds one colour to the shadows and another colour to the highlights.",
+      "label": "Colour grading",
+      "sentence": "adds a colour of its own to the shadows, the midtones and the highlights.",
       "example": "blue shadows with warm highlights give a film look.",
       "push": [
         {"shadow_hue": 220, "shadow_sat": 40, "highlight_hue": 40, "highlight_sat": 40},

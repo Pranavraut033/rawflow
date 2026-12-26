@@ -2744,7 +2744,7 @@
       "type": "object"
     },
     "ControlKind": {
-      "description": "What a control is. HSL and split toning carry their child sliders; the other composites carry no data.",
+      "description": "What a control is. HSL and colour grading carry their child sliders; the other composites carry no data.",
       "oneOf": [
         {
           "description": "`(lo, hi)` is the validator's range for the id; a `null` default means the field is absent.",
@@ -2863,7 +2863,7 @@
           "type": "object"
         },
         {
-          "description": "The five split-toning sliders in panel order.",
+          "description": "The colour-grading sliders in panel order. `group` names the tones a slider colours; Balance, for all, has none.",
           "properties": {
             "controls": {
               "items": {

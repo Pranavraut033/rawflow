@@ -135,6 +135,7 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S10-A73 | `mac/Tests/RawflowKitTests/LookTabTests.swift` | 5.5 | Look's stops and favourites; the layout is judged by the owner |
 | S10-A74 | `mac/Tests/RawflowKitTests/ExtrasTests.swift` | 5.5 | Swift, `FakeTransport`; the layout is judged by the owner |
 | S10-A75 | `mac/Tests/RawflowKitTests/PanelKeyTests.swift` | 5.5 | Swift, `FakeTransport` |
+| S10-A76 | `mac/Tests/RawflowKitTests/PanelKeyTests.swift` | 5.5 | the layout is judged by the owner |
 | S02-A56–A57 | `geometry.rs` | 5.5 | Uncropped canvas and `crop_space` |
 | S02-A58–A59 | `decode.rs`, `samples.rs` | 5.5 | Blown highlights; A59's real files in `samples.rs` |
 | S02-A60 | `parity.rs` | 5.5 | Rebuilt highlights, GPU against CPU |
@@ -146,6 +147,7 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S02-A67 | `golden.rs` | 5.5 | Goldens of the highlight rebuild and the tone limit |
 | S02-A68 | `decode.rs`, `samples.rs` | 5.5 | Sensors that stop below the white level; real files in `samples.rs` (skip `samples`) |
 | S02-A69 | `parity.rs` | 5.5 | `nr` planes kept on the GPU while their input is the same (skip `gpu`) |
+| S02-A70 | `golden.rs`, `parity.rs` | 5.5 | Colour grading with midtones; GPU half in `parity.rs` (skip `gpu`) |
 | S03-A52 | `preview.rs` | 5.5 | Uncropped frame; GPU half in `parity.rs` (skip `gpu`) |
 | S03-A53 | `preview.rs` | 5.5 | `Engine::crop_frame` |
 | S03-A54 | `preview.rs` | 5.5 | `Engine::faces` |

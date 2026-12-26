@@ -96,7 +96,7 @@ struct SaveSheet: View {
 
     private static let groups: [(Group, String)] = [
         (.light, "Light (exposure, contrast, tone, curve)"),
-        (.colour, "Colour (saturation, vibrance, colour mixer, split tone, mono)"),
+        (.colour, "Colour (saturation, vibrance, colour mixer, colour grading, mono)"),
         (.detail, "Detail"), (.effects, "Effects"),
     ]
 

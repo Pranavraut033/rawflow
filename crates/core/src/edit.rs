@@ -2187,6 +2187,8 @@ impl Flat {
             p.split = [
                 f(s.shadow_hue),
                 f(s.shadow_sat),
+                f(s.midtone_hue),
+                f(s.midtone_sat),
                 f(s.highlight_hue),
                 f(s.highlight_sat),
                 f(s.balance),
@@ -2270,7 +2272,7 @@ pub fn resolve_ops(
     ] {
         *v = v.max(0.0);
     }
-    for i in [1, 3] {
+    for i in [1, 3, 5] {
         if let Some(v) = p.split.get_mut(i) {
             *v = v.max(0.0);
         }
@@ -2385,7 +2387,9 @@ fn resolve_unclamped(
         a.split[1] * s + b.split[1],
         pick(a.split[2], b.split[2], b.split[3]),
         a.split[3] * s + b.split[3],
-        a.split[4] * s + b.split[4],
+        pick(a.split[4], b.split[4], b.split[5]),
+        a.split[5] * s + b.split[5],
+        a.split[6] * s + b.split[6],
     ];
     p
 }
@@ -2524,12 +2528,14 @@ impl WbPreset {
     }
 }
 
-/// The five split-toning fields in panel order, with their labels.
-const SPLIT_FIELDS: [(&str, &str); 5] = [
+/// The colour-grading fields in panel order, which is also the order of `Params::split`, with their labels.
+const SPLIT_FIELDS: [(&str, &str); 7] = [
     ("shadow_hue", "Shadow hue"),
-    ("shadow_sat", "Shadow saturation"),
+    ("shadow_sat", "Shadow strength"),
+    ("midtone_hue", "Midtone hue"),
+    ("midtone_sat", "Midtone strength"),
     ("highlight_hue", "Highlight hue"),
-    ("highlight_sat", "Highlight saturation"),
+    ("highlight_sat", "Highlight strength"),
     ("balance", "Balance"),
 ];
 
@@ -2566,7 +2572,9 @@ fn track_of(path: &str) -> Option<Vec<[u8; 3]>> {
             track_colour(300.0, 0.6, 0.85),
         ],
         "basic.vibrance" | "basic.saturation" => wheel(|i| f32::from(i) / 6.0 * 0.8),
-        "basic.split_tone.shadow_hue" | "basic.split_tone.highlight_hue" => wheel(|_| 0.65),
+        "basic.split_tone.shadow_hue"
+        | "basic.split_tone.midtone_hue"
+        | "basic.split_tone.highlight_hue" => wheel(|_| 0.65),
         _ => {
             let (hue, ch) = path.strip_prefix("basic.hsl.")?.split_once('.')?;
             let at = v1::HUES.iter().position(|h| *h == hue)?;
@@ -2590,7 +2598,7 @@ fn track_of(path: &str) -> Option<Vec<[u8; 3]>> {
     })
 }
 
-/// What a control is. HSL and split toning carry their child sliders; the other composites carry no data.
+/// What a control is. HSL and colour grading carry their child sliders; the other composites carry no data.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -2615,7 +2623,7 @@ pub enum ControlKind {
     Hsl {
         tabs: Vec<PanelSection>,
     },
-    /// The five split-toning sliders in panel order.
+    /// The colour-grading sliders in panel order. `group` names the tones a slider colours; Balance, for all, has none.
     SplitTone {
         controls: Vec<PanelControl>,
     },
@@ -2713,13 +2721,15 @@ pub fn panel() -> Panel {
         .map(|(k, label)| {
             let mut c = slider(&format!("basic.split_tone.{k}"), label, false, 1.0, zero);
             let (group, short) = match *k {
-                "shadow_hue" => ("Shadows", Some("Hue")),
-                "shadow_sat" => ("Shadows", Some("Saturation")),
-                "highlight_hue" => ("Highlights", Some("Hue")),
-                "highlight_sat" => ("Highlights", Some("Saturation")),
-                _ => ("Shadows and highlights", None),
+                "shadow_hue" => (Some("Shadows"), Some("Hue")),
+                "shadow_sat" => (Some("Shadows"), Some("Strength")),
+                "midtone_hue" => (Some("Midtones"), Some("Hue")),
+                "midtone_sat" => (Some("Midtones"), Some("Strength")),
+                "highlight_hue" => (Some("Highlights"), Some("Hue")),
+                "highlight_sat" => (Some("Highlights"), Some("Strength")),
+                _ => (None, None),
             };
-            (c.group, c.short) = (Some(group.to_string()), short.map(str::to_string));
+            (c.group, c.short) = (group.map(str::to_string), short.map(str::to_string));
             c
         })
         .collect();
@@ -2789,7 +2799,7 @@ pub fn panel() -> Panel {
                     ),
                     c(
                         "basic.split_tone",
-                        "Split toning",
+                        "Colour grading",
                         false,
                         ControlKind::SplitTone {
                             controls: split_controls,
@@ -3265,7 +3275,7 @@ mod panel_tests {
             ["light", "wb", "colour", "detail", "effects", "geometry", "optics"]
         );
 
-        // A control and the children of HSL and split toning.
+        // A control and the children of HSL and colour grading.
         fn walk(c: &PanelControl) -> Vec<&PanelControl> {
             let mut out = vec![c];
             match &c.kind {
@@ -3372,6 +3382,8 @@ mod panel_tests {
             [
                 "basic.split_tone.shadow_hue",
                 "basic.split_tone.shadow_sat",
+                "basic.split_tone.midtone_hue",
+                "basic.split_tone.midtone_sat",
                 "basic.split_tone.highlight_hue",
                 "basic.split_tone.highlight_sat",
                 "basic.split_tone.balance",
@@ -3415,7 +3427,7 @@ mod panel_tests {
 "hsl":{"red":{"h":5,"s":-10,"l":2},"orange":{"h":-3,"s":4,"l":1},"yellow":{"h":1,"s":2,"l":3},
 "green":{"h":-8,"s":-20,"l":0},"aqua":{"h":2,"s":0,"l":-4},"blue":{"h":-5,"s":12,"l":-6},
 "purple":{"h":0,"s":3,"l":5},"magenta":{"h":4,"s":-2,"l":1}},
-"split_tone":{"balance":10,"highlight_hue":40,"highlight_sat":20,"shadow_hue":220,"shadow_sat":15}}},
+"split_tone":{"balance":10,"highlight_hue":40,"highlight_sat":20,"midtone_hue":120,"midtone_sat":10,"shadow_hue":220,"shadow_sat":15}}},
 {"curve":{"luma":[[0,0],[0.5,0.55],[1,1]],"r":[[0,0],[1,0.95]],"g":[[0,0.02],[1,1]],"b":[[0,0],[1,1]]}},
 {"detail":{"clarity":12,"dehaze":30,"nr":{"luma":20,"color":25,"detail":60},"sharpen":{"amount":40,"radius":1.2,"masking":30}}},
 {"effects":{"fade":10,"vignette":-20,"grain":{"amount":15,"size":1.5}}},
@@ -3544,7 +3556,7 @@ mod panel_tests {
             };
             with.extend(kids.into_iter().filter(|c| c.track.is_some()));
         }
-        assert_eq!(with.len(), 4 + 24 + 2);
+        assert_eq!(with.len(), 4 + 24 + 3);
         assert!(with.iter().all(|c| c.track.as_ref().unwrap().len() >= 3));
         let ends = |id: &str| {
             let t = with.iter().find(|c| c.id == id).unwrap().track.clone();
@@ -3687,9 +3699,11 @@ mod panel_tests {
             got,
             [
                 ("basic.split_tone.shadow_hue", "Shadow hue", 0.0, 360.0),
+                ("basic.split_tone.shadow_sat", "Shadow strength", 0.0, 100.0),
+                ("basic.split_tone.midtone_hue", "Midtone hue", 0.0, 360.0),
                 (
-                    "basic.split_tone.shadow_sat",
-                    "Shadow saturation",
+                    "basic.split_tone.midtone_sat",
+                    "Midtone strength",
                     0.0,
                     100.0
                 ),
@@ -3701,7 +3715,7 @@ mod panel_tests {
                 ),
                 (
                     "basic.split_tone.highlight_sat",
-                    "Highlight saturation",
+                    "Highlight strength",
                     0.0,
                     100.0
                 ),

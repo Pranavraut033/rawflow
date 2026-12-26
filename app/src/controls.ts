@@ -36,7 +36,7 @@ export const CONTROLS: readonly Control[] = [
   { id: "wb_picker", label: "White balance picker", group: "colour", front: false, kind: "wb_picker" },
   { id: "basic.saturation", label: "Saturation", group: "colour", front: false, range: [-100, 100], default: 0, step: 1 },
   { id: "basic.hsl", label: "HSL", group: "colour", front: false, kind: "hsl" },
-  { id: "basic.split_tone", label: "Split toning", group: "colour", front: false, kind: "split_tone" },
+  { id: "basic.split_tone", label: "Colour grading", group: "colour", front: false, kind: "split_tone" },
   { id: "basic.monochrome", label: "Black and white", group: "colour", front: false, default: false },
   { id: "detail.sharpen.amount", label: "Sharpening amount", group: "detail", front: false, range: [0, 100], default: 0, step: 1 },
   { id: "detail.sharpen.radius", label: "Sharpening radius", group: "detail", front: false, range: [0.5, 3], default: null, step: 0.1 },

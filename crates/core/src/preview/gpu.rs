@@ -40,6 +40,7 @@ pub(super) struct Uni {
     disp: [f32; 4],
     sh: [f32; 4],
     hi: [f32; 4],
+    mi: [f32; 4],
     geo: [f32; 4],
     grain: [f32; 4],
     dims: [i32; 4],
@@ -147,7 +148,7 @@ impl Uni {
         }
         let hsl_on = p.hsl.iter().any(|a| a.iter().any(|&v| v != 0.0));
         let split = crate::render::split_colours(&p.split);
-        let (sh, hi, bal) = split.unwrap_or(([0.0; 3], [0.0; 3], 0.0));
+        let ([sh, mi, hi], bal) = split.unwrap_or_default();
         let lut_s = match i.lut {
             Some(_) => p.lut_strength.clamp(0.0, 1.5),
             None => 0.0,
@@ -183,6 +184,12 @@ impl Uni {
             ],
             sh: [sh[0], sh[1], sh[2], bal],
             hi: [hi[0], hi[1], hi[2], if split.is_some() { 1.0 } else { 0.0 }],
+            mi: [
+                mi[0],
+                mi[1],
+                mi[2],
+                if p.split[3] == 0.0 { 0.0 } else { 1.0 },
+            ],
             geo: [
                 i.origin.0 as f32,
                 i.origin.1 as f32,

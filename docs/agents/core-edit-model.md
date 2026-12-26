@@ -32,8 +32,9 @@ S06 (presets) in `docs/v2/specs/`. Preset schema 2 is defined in `docs/v2/specs/
   crop and rotate never move them. Photo-only: presets refuse it, strength skips it, `to_v1` and `before_doc` drop it, paste
   leaves it out unless picked. Write with `EditDoc::add_spot` and `remove_spot`; map clicks with `Engine::retouch_point`.
 - `Op::Local` (`edit/local.rs`, S01 §3.2.1) is up to 8 masks, each a stack of shapes with its own sliders, photo-only like
-  `retouch`. No stage draws it yet, nor `split_tone.midtone_*`, `optics.distortion_amount` or `SpotKind::Clone`. Whoever draws
-  one must raise `PIPELINE_VERSION`, or exports made before count as current.
+  `retouch`. No stage draws it yet, nor `optics.distortion_amount` or `SpotKind::Clone`. Drawing one
+  does not raise `PIPELINE_VERSION`: no build in use could store these fields before (2026-12-26).
+- `split_tone` is "Colour grading" in the apps. `SPLIT_FIELDS` is both the panel order and the order of `Params::split`.
 - **Version:** `EditDoc::min_version` picks `v`: 3 only while something that came with version 3 is away from its default, else
   2, with the bytes and hash v2 always gave. Add every new field, op or enum value there; `preset::schema_of` does the same for presets.
 - Edit documents are capped at `edit::MAX_BYTES` (64 KiB), or `MAX_BYTES_V3` (160 KiB) when the content needs `v` 3.

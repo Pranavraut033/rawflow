@@ -143,7 +143,8 @@ rawflow edit set DSC01408 exposure_ev=0.3 contrast=10 hsl.orange.s=-20
 | `auto_wb` | `off`, `assist`, `full` |
 | `subject_lift` | EV −1..1.5 on people; `look auto` sets it, 0 turns it off |
 
-`split_tone.midtone_hue`, `split_tone.midtone_sat` and `optics.distortion_amount` are stored but do not change the picture yet.
+`split_tone` is colour grading: a hue and a strength (`_sat`) for the shadows, the midtones and the highlights.
+`optics.distortion_amount` is stored but does not change the picture yet.
 
 Every key also has a full path (`basic.contrast`, `detail.clarity`, `effects.fade`, `geometry.crop`, `normalize.auto_wb`), which is what
 errors and the stored edit use. Keys shown above with a leading `basic.`, `curve.`, `detail.`,

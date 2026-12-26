@@ -176,6 +176,21 @@ func panel_stops_follow_what_the_panel_shows() throws {
     #expect(model.panelStops == [PanelStops(id: DetailsPanel.closeups, controls: []), about])
 }
 
+/// S10-A76: colour grading shows Hue and Strength of the chosen tones and Balance; only those are stops.
+@Test @MainActor
+func s10_a76_grading_shows_the_chosen_tones() throws {
+    let model = try panelModel()
+    model.moreOpen.insert("colour")
+    for (tone, name) in [("Shadows", "shadow"), ("Midtones", "midtone"), ("Highlights", "highlight")] {
+        model.gradeTone = tone
+        let stops = try #require(model.panelStops.first { $0.id == "colour" }).controls
+        let at = try #require(stops.firstIndex(of: "basic.split_tone"))
+        #expect(
+            stops[(at + 1)...].prefix { $0.hasPrefix("basic.split_tone.") }
+                == ["\(name)_hue", "\(name)_sat", "balance"].map { "basic.split_tone.\($0)" }[...])
+    }
+}
+
 /// S10-A71: Photo notes start closed and are met at their line; open, each "Go to" is a stop.
 @Test @MainActor
 func s10_a71_photo_notes_are_one_line_until_opened() throws {
@@ -262,7 +277,7 @@ func s10_a75_a_split_saturation_back_at_zero_leaves_no_hue() async throws {
     let panel = try JSONDecoder().decode(Panel.self, from: repoFile("mac/Tests/Fixtures/panel.json"))
     let split = try #require(panel.sections.flatMap(\.controls).first { $0.id == "basic.split_tone" })
     guard case .splitTone(let sliders) = split.kind else {
-        Issue.record("not split toning")
+        Issue.record("not colour grading")
         return
     }
     let (hue, id) = ("basic.split_tone.shadow_hue", "basic.split_tone.shadow_sat")

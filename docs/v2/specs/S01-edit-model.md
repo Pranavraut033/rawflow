@@ -98,7 +98,7 @@ Numbers are finite. (`S01-A28`, `S01-A43`)
 | `basic.hsl.<hue>.h`, `.s`, `.l`; hue ∈ red orange yellow green aqua blue purple magenta | f64 | −100..100 | 0 | 0 | v1 |
 | `basic.split_tone.shadow_hue`, `.highlight_hue` | f64 | 0..360 | 0 | any while the resolved `_sat` (§3.3) is 0 | v1 |
 | `basic.split_tone.shadow_sat`, `.highlight_sat` | f64 | 0..100; own −100..100 (note below) | 0 | 0 | v1 |
-| `basic.split_tone.midtone_hue`; `.midtone_sat` | f64 | 0..360; 0..100, own −100..100 (note below) | 0 | any while the resolved `_sat` is 0; 0 | v3 (2026-12-25); stored, not drawn yet |
+| `basic.split_tone.midtone_hue`; `.midtone_sat` | f64 | 0..360; 0..100, own −100..100 (note below) | 0 | any while the resolved `_sat` is 0; 0 | v3 (2026-12-25) |
 | `basic.split_tone.balance` | f64 | −100..100 | 0 | 0 | v1 |
 | `basic.monochrome` | bool | — | false | false | v1 |
 | `basic.wb_preset` | `as_shot` \| `daylight` \| `cloudy` \| `shade` \| `tungsten` \| `fluorescent` \| `flash` | — | `as_shot` | `as_shot` | new |

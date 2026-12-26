@@ -161,13 +161,16 @@ extension EditModel {
         ]
     }
 
+    /// Colour grading's sliders for the chosen tones, then the one for all of them.
+    func gradeShown(_ sliders: [PanelControl]) -> [PanelControl] { sliders.filter { $0.group == nil || $0.group == gradeTone } }
+
     /// A row's stops: its own, and its sliders'. A control the preset holds takes no focus.
     private func stops(_ control: PanelControl) -> [String] {
         func free(_ sliders: [PanelControl]) -> [String] { sliders.filter { !locked($0) }.map(\.id) }
         return switch control.kind {
         case _ where missing(control): [control.id]  // its button to Settings
         case .hsl(let tabs): [control.id] + free(tabs.first { $0.id == hslTabId }?.controls ?? [])
-        case .splitTone(let sliders): free(sliders)
+        case .splitTone(let sliders): [control.id] + free(gradeShown(sliders))
         default: free([control])
         }
     }

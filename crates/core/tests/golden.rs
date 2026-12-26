@@ -470,6 +470,15 @@ const CURVE_RGB: &[(&str, &str)] = &[
     ("curve.b", "0,0;1,0.8"),
 ];
 const TONE_LIMIT: &[(&str, &str)] = &[("shadows", "100"), ("highlights", "-100")];
+const GRADING: &[(&str, &str)] = &[
+    ("split_tone.shadow_hue", "220"),
+    ("split_tone.shadow_sat", "50"),
+    ("split_tone.midtone_hue", "120"),
+    ("split_tone.midtone_sat", "60"),
+    ("split_tone.highlight_hue", "40"),
+    ("split_tone.highlight_sat", "50"),
+    ("split_tone.balance", "20"),
+];
 const WB_PICK: &[(&str, &str)] = &[("basic.wb_pick", "1.4,0.8")];
 const FLIP_H: &[(&str, &str)] = &[("geometry.flip_h", "true")];
 const FLIP_V: &[(&str, &str)] = &[("geometry.flip_v", "true")];
@@ -493,6 +502,7 @@ const NEW_GOLDENS: &[(&str, &[(&str, &str)], bool)] = &[
     ("flip_v", FLIP_V, false),
     ("wb_pick", WB_PICK, false),
     ("tone_limit", TONE_LIMIT, false),
+    ("grading", GRADING, false),
     ("nr_luma", NR_LUMA, true),
     ("nr_color", NR_COLOR, true),
     ("nr_detail", NR_DETAIL, true),
@@ -513,7 +523,7 @@ fn new_golden(name: &str) -> image::RgbImage {
     )
 }
 
-/// S02 §3.12 / A27 / A31 / A67 (`tone_limit`): the new ops' goldens, each differing from the neutral render (detail ones by max > 3).
+/// S02 §3.12 / A27 / A31 / A67 (`tone_limit`) / A70 (`grading`): the new ops' goldens, each differing from the neutral render (detail ones by max > 3).
 #[test]
 fn s02_a27_goldens_new_ops() {
     set_exact_math(true);
@@ -687,7 +697,7 @@ fn s02_a3_neutral_params_change_nothing() {
         saturation: 0.0,
         vibrance: 0.0,
         hsl: [[0.0; 3]; 8],
-        split: [0.0; 5],
+        split: [0.0; 7],
         clarity: 0.0,
         clarity_edge_aware: false,
         fade: 0.0,
@@ -743,6 +753,37 @@ fn s02_a3_neutral_params_change_nothing() {
             "{edits:?}"
         );
     }
+}
+
+/// S02-A70: at balance 0 the weights of shadows, midtones and highlights sum to 1, so one colour in all three shifts
+/// every pixel by the same amount; a midtone hue without strength changes no byte.
+#[test]
+fn s02_a70_grading_weights_sum_to_one() {
+    set_exact_math(true);
+    let frame = |split: [f32; 7]| {
+        let p = params(|p| p.split = split);
+        develop(&mut chart(), W, H, 0.0, &p, None, 42, None, 1.0)
+    };
+    let (plain, all) = (
+        frame([0.0; 7]),
+        frame([200.0, 60.0, 200.0, 60.0, 200.0, 60.0, 0.0]),
+    );
+    let shift = |i: usize| [0, 1, 2].map(|c| all.px[i][c] - plain.px[i][c]);
+    let first = shift(0);
+    assert!(first.iter().any(|d| d.abs() > 0.02), "{first:?}");
+    for i in 0..plain.px.len() {
+        let d = shift(i);
+        for c in 0..3 {
+            assert!(
+                (d[c] - first[c]).abs() < 1e-6,
+                "pixel {i}: {d:?}, {first:?}"
+            );
+        }
+    }
+    let old = [220.0, 40.0, 0.0, 0.0, 40.0, 30.0, -20.0];
+    let mut hue = old;
+    hue[2] = 120.0;
+    assert_eq!(frame(hue).px, frame(old).px);
 }
 
 fn pool<T: Send>(threads: usize, f: impl FnOnce() -> T + Send) -> T {
