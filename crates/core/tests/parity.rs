@@ -77,6 +77,7 @@ fn fit(id: u64, viewport: (u32, u32)) -> RenderRequest {
         dragging: false,
         clip_highlights: false,
         clip_shadows: false,
+        show_mask: None,
     }
 }
 
@@ -366,6 +367,10 @@ fn reference(lin: &Linear, p: &Params) -> image::RgbImage {
     let (w, h) = (lin.w, lin.h);
     let full = (w as u32, h as u32);
     let desat = lin.fades();
+    let mut p = p.clone();
+    let shot = render::auto_exposure_ev(&lin.px);
+    p.local_layers = rawflow_core::local::layers(&p.local, &lin.px, w, h, shot, None).on;
+    let p = &p;
     let f = render::develop_region(
         &mut px,
         w,
@@ -1682,4 +1687,267 @@ fn s03_a18_108_megapixel_texture_is_bounded() {
     eprintln!("S03-A18 texture {tw}×{th}");
     let bound = 1600 + 1000 + 2 * (60 + 13 + 62);
     assert!(tw <= bound && th <= bound, "{tw}×{th} above {bound}");
+}
+
+// ---------- masks ----------
+
+fn masks(v: serde_json::Value) -> Vec<rawflow_core::edit::LocalMask> {
+    serde_json::from_value(v).unwrap()
+}
+
+fn mask_shapes() -> [(&'static str, serde_json::Value); 4] {
+    use serde_json::json;
+    [
+        (
+            "linear",
+            json!({ "linear": { "x0": 0.1, "y0": 0.2, "x1": 0.8, "y1": 0.9 } }),
+        ),
+        (
+            "radial",
+            json!({ "radial": { "x": 0.55, "y": 0.5, "rx": 0.35, "ry": 0.2, "angle": 25, "feather": 0.6 } }),
+        ),
+        (
+            "brush",
+            json!({ "brush": { "strokes": [
+                { "r": 0.12, "soft": 0.7, "pts": [300, 600, 2000, 3000, 3900, 1500] },
+                { "r": 0.05, "soft": 0.4, "erase": true, "pts": [2000, 0, 2000, 4095] }
+            ] } }),
+        ),
+        (
+            "whole",
+            json!({ "linear": { "x0": 1.5, "y0": 0, "x1": 2, "y1": 0 } }),
+        ),
+    ]
+}
+
+/// Eight masks on top of each other: every shape twice, with ranges, inverted and with a part taken away.
+fn eight_masks() -> serde_json::Value {
+    use serde_json::json;
+    let s = mask_shapes().map(|s| s.1);
+    let one = |i: usize, k: f64| {
+        json!({ "parts": [{ "shape": s[i % 4] }], "amount": 0.8, "adjust": {
+            "exposure_ev": 0.6 * k, "contrast": -25.0 * k, "highlights": -40.0 * k, "shadows": 35.0 * k,
+            "whites": 20.0 * k, "blacks": -20.0 * k, "temp": 25.0 * k, "tint": -20.0 * k, "saturation": 30.0 * k } })
+    };
+    let mut all: Vec<_> = (0..8)
+        .map(|i| one(i, if i % 3 == 0 { 1.0 } else { -0.7 }))
+        .collect();
+    all[1]["invert"] = json!(true);
+    all[3]["range"] = json!({ "luma": [0.1, 0.3, 0.6, 0.8] });
+    all[7]["range"] = json!({ "colour": { "hue": 200, "width": 60, "soft": 30 } });
+    all[4]["parts"] = json!([{ "shape": s[0] }, { "op": "subtract", "shape": s[1] }]);
+    json!(all)
+}
+
+/// S03-A61: masks on the GPU against the CPU preview, and that against the export: every shape and range, every
+/// slider both ways on top of the photo's own, eight at once, with noise reduction, a `wb_preset` and a turn.
+#[test]
+fn s03_a61_mask_parity() {
+    use serde_json::json;
+    let Some(gpu) = gpu() else {
+        return common::skip("gpu", "no adapter; S03-A61");
+    };
+    let cpu = engine(false, false);
+    let (chart, noisy) = (chart(), noisy_chart());
+    let mut bad = Vec::new();
+    let with = |v: serde_json::Value, p: Params| Params {
+        local: masks(v),
+        ..p
+    };
+    let strong = json!({ "exposure_ev": 1.2, "shadows": 50, "temp": 40, "saturation": -40 });
+    for (name, shape) in mask_shapes() {
+        let p = with(
+            json!([{ "parts": [{ "shape": shape }], "adjust": strong }]),
+            params(),
+        );
+        let name = format!("mask_{name}");
+        bad.extend(case(&name, &gpu, &cpu, &chart, &p, Some(&params())));
+    }
+    let whole = mask_shapes()[3].1.clone();
+    for (name, range) in [
+        ("luma", json!({ "luma": [0.2, 0.4, 0.6, 0.8] })),
+        (
+            "colour",
+            json!({ "colour": { "hue": 30, "width": 40, "soft": 30 } }),
+        ),
+    ] {
+        let p = with(
+            json!([{ "parts": [{ "shape": whole }], "range": range, "adjust": strong }]),
+            params(),
+        );
+        let name = format!("mask_{name}");
+        bad.extend(case(&name, &gpu, &cpu, &chart, &p, Some(&params())));
+    }
+    let own = Params {
+        contrast: 20.0,
+        shadows: 30.0,
+        highlights: -20.0,
+        whites: 10.0,
+        blacks: -10.0,
+        temp: 15.0,
+        tint: 10.0,
+        saturation: -15.0,
+        ..params()
+    };
+    let oval = mask_shapes()[1].1.clone();
+    for slider in [
+        "exposure_ev",
+        "contrast",
+        "highlights",
+        "shadows",
+        "whites",
+        "blacks",
+        "temp",
+        "tint",
+        "saturation",
+    ] {
+        for sign in [1.0, -1.0] {
+            let v = sign * if slider == "exposure_ev" { 3.0 } else { 100.0 };
+            // Inverted: full in the corners, where the chart is darkest and brightest.
+            let m =
+                json!([{ "parts": [{ "shape": oval }], "invert": true, "adjust": { slider: v } }]);
+            let name = format!("mask_{slider}_{v}");
+            let p = with(m, own.clone());
+            bad.extend(case(&name, &gpu, &cpu, &chart, &p, Some(&own)));
+        }
+    }
+    let nr = Params {
+        nr_luma: 60.0,
+        nr_color: 60.0,
+        ..own.clone()
+    };
+    let turned = Params {
+        geometry: geo(|g| g.straighten = 5.0),
+        ..own.clone()
+    };
+    for (name, lin, p) in [
+        ("eight", &chart, own.clone()),
+        ("eight_nr", &noisy, nr),
+        ("eight_straightened", &chart, turned),
+    ] {
+        let p8 = with(eight_masks(), p.clone());
+        bad.extend(case(
+            &format!("mask_{name}"),
+            &gpu,
+            &cpu,
+            lin,
+            &p8,
+            Some(&p),
+        ));
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+
+/// S03-A61, the views: eight masks at `Fit`, off centre at 1:1 and straightened with the lens on, with noise reduction and
+/// `show_mask`, on a photo larger than a grid.
+#[test]
+fn s03_a61_mask_views_parity() {
+    let Some(gpu) = gpu() else {
+        return common::skip("gpu", "no adapter; S03-A61 views");
+    };
+    let cpu = engine(false, false);
+    let mut lin = synth(3000, 2000);
+    lin.knots = Some(vec![1.0, 1.02, 1.05]);
+    let (c, g) = (
+        cpu.open_linear(lin.clone()).unwrap(),
+        gpu.open_linear(lin).unwrap(),
+    );
+    let base = Params {
+        nr_luma: 40.0,
+        nr_color: 40.0,
+        local: masks(eight_masks()),
+        distortion: false,
+        ..params()
+    };
+    let turned = Params {
+        geometry: geo(|g| {
+            g.straighten = 5.0;
+            g.rotate = 90;
+        }),
+        distortion: true,
+        ..base.clone()
+    };
+    let mut bad = Vec::new();
+    let mut n = 0;
+    for (what, p) in [("plain", &base), ("turned", &turned)] {
+        for zoom in [Zoom::Fit, Zoom::Ratio(1.0)] {
+            for show_mask in [None, Some(4)] {
+                n += 1;
+                let mut r = req_at(n, zoom, (0.3, 0.6), (1200, 800));
+                r.params = p.clone();
+                r.show_mask = show_mask;
+                let (fc, fg) = (cpu.render(c, &r).unwrap(), gpu.render(g, &r).unwrap());
+                assert!(matches!(fg.backend, Backend::Gpu { .. }));
+                let d = diff(&fc, &fg);
+                eprintln!(
+                    "PARITY masks {what} {zoom:?} {show_mask:?}: max {} mean {:.4}",
+                    d.0, d.1
+                );
+                if !within(d) {
+                    bad.push(format!("{what} {zoom:?} {show_mask:?}: {d:?}"));
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+
+/// S03-A62: what a render sends to the GPU: a slider nothing, a changed shape its one grid (also when it now sorts
+/// elsewhere), no mask holds no texture and runs no pass more.
+#[test]
+fn s03_a62_only_a_changed_shape_is_sent() {
+    let Some(gpu) = gpu() else {
+        return common::skip("gpu", "no adapter; S03-A62");
+    };
+    let s = gpu.open_linear(synth(1200, 800)).unwrap();
+    let mut n = 0;
+    let mut go = |local: &[rawflow_core::edit::LocalMask]| {
+        n += 1;
+        let mut r = fit(n, (1200, 800));
+        r.params.local = local.to_vec();
+        let f = gpu.render(s, &r).unwrap();
+        assert!(matches!(f.backend, Backend::Gpu { .. }));
+        let (sent, bytes) = gpu.gpu_masks().unwrap();
+        (sent, bytes, gpu.gpu_last_passes().unwrap(), f.rgba)
+    };
+    let grid = 1200 * 800 * 2;
+    let none = go(&[]);
+    assert_eq!((none.0, none.1), (0, 0));
+    let mut m = masks(eight_masks());
+    // The eight have shapes in common, but none twice with the same range.
+    m[5].invert = false;
+    m[6].invert = true;
+    m[0].invert = true;
+    let first = go(&m);
+    assert_eq!((first.0, first.1), (8, 8 * grid));
+    assert_eq!(first.2, none.2, "no extra pass");
+    m[3].adjust.exposure_ev = -2.0;
+    m[2].amount = 0.3;
+    let slid = go(&m);
+    assert_eq!(slid.0, 8);
+    assert_ne!(slid.3, first.3);
+    // Its own first number decides where a gradient sorts: from the first of them to the last.
+    let shape = |x0: f64| rawflow_core::edit::MaskShape::Linear {
+        x0,
+        y0: 0.2,
+        x1: 0.8,
+        y1: 0.9,
+    };
+    for (k, x0) in [0.01, 0.9, 0.3].into_iter().enumerate() {
+        m[0].parts[0].shape = shape(x0);
+        assert_eq!(go(&m).0, 9 + k as u64);
+    }
+    let fresh = {
+        let s = gpu.open_linear(synth(1200, 800)).unwrap();
+        let mut r = fit(1, (1200, 800));
+        r.params.local = m.clone();
+        gpu.render(s, &r).unwrap().rgba
+    };
+    let sent = gpu.gpu_masks().unwrap().0;
+    let again = go(&m);
+    assert!(again.3 == fresh, "a grid is in the wrong place");
+    assert_eq!(again.0, sent + 8, "another photo's grids were there");
+    let last = go(&[]);
+    assert_eq!((last.1, last.2), (0, none.2));
+    assert!(last.3 == none.3);
 }

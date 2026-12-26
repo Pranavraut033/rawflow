@@ -139,7 +139,7 @@ predates this). (`S01-A39`)
 
 #### 3.2.1 Local adjustments (`local`, v3)
 
-Masks and brush are in v2 by the owner's decision of 2026-12-25. The CPU pipeline draws them (S02 §3.3c); the preview does not yet.
+Masks and brush are in v2 by the owner's decision of 2026-12-25. Export (S02 §3.3c) and the preview (S03 §2.27) draw them.
 
 | Object | Fields (absent = default) |
 |---|---|

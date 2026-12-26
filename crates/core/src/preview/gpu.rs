@@ -7,10 +7,13 @@
 //! readback follow spike K1 (`spikes/src/bin/k1.rs`).
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use crate::local::{Grid, Layer};
 use crate::look::{Curves, Params};
 use crate::lut::Lut;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
+
+use rayon::prelude::*;
 
 const WGSL: &str = include_str!("../shaders/preview.wgsl");
 const HALF: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -57,6 +60,12 @@ pub(super) struct Uni {
     rgb: [[f32; 4]; 3],
     /// render.rs `tone_slopes`.
     tn: [[f32; 4]; crate::render::TONE_N],
+    /// Masks: the white balance at `temp` and `tint` 0, and how many there are.
+    lw: [f32; 4],
+    /// The photo's own temp, tint, contrast and saturation.
+    own: [f32; 4],
+    /// What each mask adds where its weight is 1, and its place in the texture.
+    loc: [[[f32; 4]; 3]; MAX_MASKS],
 }
 
 pub(super) struct UniIn<'a> {
@@ -75,6 +84,8 @@ pub(super) struct UniIn<'a> {
     pub curves: Option<&'a CurveTex>,
     /// `Linear::fades`: highlight desaturation runs (S02 §3.3).
     pub desat: bool,
+    /// `Gpu::set_layers` of `p.local_layers`.
+    pub layers: &'a [usize],
 }
 
 /// The `curve` tables of the preset's then the photo's curves (S02 §3.7): rows `set·4 + (luma,
@@ -85,6 +96,7 @@ pub(super) struct CurveTex {
     mask: u32,
 }
 
+use crate::edit::local::MAX_MASKS;
 use crate::render::CURVE_N;
 
 impl CurveTex {
@@ -164,6 +176,17 @@ impl Uni {
         for (d, s) in hsl.iter_mut().zip(&p.hsl) {
             *d = [s[0], s[1], s[2], 0.0];
         }
+        let mut loc = [[[0f32; 4]; 3]; MAX_MASKS];
+        for ((d, l), at) in loc.iter_mut().zip(&p.local_layers).zip(i.layers) {
+            // The order of `local::amounts` in, the one of `u.tone` and `own` out.
+            let [ev, con, hi, sh, wh, bl, temp, tint, sat] = l.add;
+            *d = [
+                [sh, hi, bl, wh],
+                [temp, tint, con, sat],
+                [ev, *at as f32, 0.0, 0.0],
+            ];
+        }
+        let lw = crate::render::wb_multipliers_at(p, 0.0, 0.0);
         Uni {
             a: [
                 (i.auto_ev + p.exposure_ev).exp2(),
@@ -214,6 +237,9 @@ impl Uni {
             cam,
             rgb,
             tn: *crate::render::tone_slopes(),
+            lw: [lw[0], lw[1], lw[2], i.layers.len().min(MAX_MASKS) as f32],
+            own: [p.temp, p.tint, p.contrast, p.saturation],
+            loc,
         }
     }
 }
@@ -239,6 +265,17 @@ struct Slot {
     /// `nr` ping-pong planes and bands (`rgba32float`), made on the first render with `nr` on.
     nr: Option<[wgpu::TextureView; 4]>,
     out: Option<Out>,
+}
+
+/// The grids of the masks (`R16Float`), one layer each. A grid keeps its layer while it is used, whatever its place in
+/// the list, so a changed shape sends one.
+struct Masks {
+    gen: u64,
+    w: u32,
+    h: u32,
+    tex: wgpu::Texture,
+    view: wgpu::TextureView,
+    held: Vec<Weak<Grid>>,
 }
 
 /// Identity of a stage-5 source-position map (decode, level, frame, geometry).
@@ -271,6 +308,7 @@ pub(super) struct Gpu {
     dummy_f: wgpu::TextureView,
     dummy_3d: wgpu::TextureView,
     dummy_u: wgpu::TextureView,
+    dummy_a: wgpu::TextureView,
     failed: Arc<AtomicBool>,
     slots: Vec<Slot>,
     /// The last baked LUT, by identity (preset key and LUT file).
@@ -284,6 +322,10 @@ pub(super) struct Gpu {
     /// The source-position maps (`Rg32Float`, frame size) by identity, least recently used first,
     /// at most `MAPS`.
     maps: Vec<(GeoKey, u32, u32, wgpu::TextureView)>,
+    /// `None` while the last render had no mask.
+    masks: Option<Masks>,
+    /// Grids sent so far (test stat).
+    mask_uploads: u64,
     /// Passes the last `draw` ran (test stat: a neutral op adds none, S02 §2.3).
     last_passes: usize,
 }
@@ -372,6 +414,7 @@ impl Gpu {
                 entry(6, tex(float, d2)),
                 entry(7, tex(float, d2)),
                 entry(8, tex(float, d2)),
+                entry(9, tex(float, wgpu::TextureViewDimension::D2Array)),
             ],
         });
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -485,6 +528,7 @@ impl Gpu {
                 &[0; 4],
                 4,
             ),
+            dummy_a: mask_texture(&device, 1, 1, 1).1,
             device,
             queue,
             bgl,
@@ -510,6 +554,8 @@ impl Gpu {
             haze: None,
             curves: None,
             maps: Vec::new(),
+            masks: None,
+            mask_uploads: 0,
             last_passes: 0,
         };
         // A shader or pipeline failure shows up here, through the error handler.
@@ -534,7 +580,7 @@ impl Gpu {
     }
 
     /// Bytes of the uploaded rectangles with their intermediates, outputs and readback buffers,
-    /// and of the stage-5 maps, counted against the preview budget (S03 §2.7, §2.12). The LUT,
+    /// and of the stage-5 maps and the masks, counted against the preview budget (S03 §2.7, §2.12). The LUT,
     /// subject mask and curve tables (each under 1 MiB) are not counted.
     pub(super) fn bytes(&self) -> u64 {
         let px = |w: u32, h: u32| u64::from(w) * u64::from(h);
@@ -552,7 +598,76 @@ impl Gpu {
             })
             .sum();
         let maps: u64 = self.maps.iter().map(|m| px(m.1, m.2) * 8).sum();
-        slots + maps
+        slots + maps + self.masks().1
+    }
+
+    /// Grids sent so far, and the bytes of the texture that holds them.
+    pub(super) fn masks(&self) -> (u64, u64) {
+        let bytes = self.masks.as_ref().map_or(0, |m| {
+            u64::from(m.w) * u64::from(m.h) * 2 * m.held.len() as u64
+        });
+        (self.mask_uploads, bytes)
+    }
+
+    /// Sends the grids of `layers` that are not there yet and gives the place of each; without any the texture goes.
+    pub(super) fn set_layers(&mut self, gen: u64, layers: &[Layer]) -> Vec<usize> {
+        let Some(first) = layers.first() else {
+            self.masks = None;
+            return Vec::new();
+        };
+        let (w, h) = (first.grid.w as u32, first.grid.h as u32);
+        let fits = |m: &Masks| (m.w, m.h) == (w, h) && m.held.len() >= layers.len();
+        let mut m = self.masks.take().filter(fits).unwrap_or_else(|| {
+            let (tex, view) = mask_texture(&self.device, w, h, layers.len() as u32);
+            Masks {
+                gen,
+                w,
+                h,
+                tex,
+                view,
+                held: layers.iter().map(|_| Weak::new()).collect(),
+            }
+        });
+        m.gen = gen;
+        let is = |held: &Weak<Grid>, l: &Layer| std::ptr::eq(held.as_ptr(), Arc::as_ptr(&l.grid));
+        let mut at = Vec::with_capacity(layers.len());
+        for l in layers {
+            let i = m.held.iter().position(|g| is(g, l)).or_else(|| {
+                let free = |g: &Weak<Grid>| !layers.iter().any(|l| is(g, l));
+                let i = m.held.iter().position(free)?;
+                *m.held.get_mut(i)? = Arc::downgrade(&l.grid);
+                let half: Vec<u16> = l.grid.px.par_iter().map(|v| f16_bits(*v)).collect();
+                self.queue.write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &m.tex,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d {
+                            x: 0,
+                            y: 0,
+                            z: i as u32,
+                        },
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    bytemuck::cast_slice(&half),
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(w * 2),
+                        rows_per_image: Some(h),
+                    },
+                    wgpu::Extent3d {
+                        width: w,
+                        height: h,
+                        depth_or_array_layers: 1,
+                    },
+                );
+                self.mask_uploads += 1;
+                Some(i)
+            });
+            // `held` has a place for each.
+            at.push(i.unwrap_or(0));
+        }
+        self.masks = Some(m);
+        at
     }
 
     /// Is `key` uploaded? Marks it most recently used.
@@ -620,6 +735,9 @@ impl Gpu {
             self.haze = None;
         }
         self.maps.retain(|m| m.0.first() != Some(&gen));
+        if self.masks.as_ref().is_some_and(|m| m.gen == gen) {
+            self.masks = None;
+        }
     }
 
     /// Is the source-position map `key` uploaded? Marks it most recently used.
@@ -780,6 +898,7 @@ impl Gpu {
         let mask_v = mask.and(self.mask.as_ref().map(|c| &c.1));
         let curves_v = a.curves.and(self.curves.as_ref().map(|c| &c.1));
         let haze_v = a.haze.and(self.haze.as_ref().map(|c| &c.2));
+        let masks_v = self.masks.as_ref().map_or(&self.dummy_a, |m| &m.view);
         let cell_v = |c: &[u32]| {
             let data: Vec<u8> = c.iter().flat_map(|v| v.to_le_bytes()).collect();
             texture(
@@ -837,6 +956,10 @@ impl Gpu {
                     wgpu::BindGroupEntry {
                         binding: 8,
                         resource: tv(haze_v.unwrap_or(&self.dummy_f)),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 9,
+                        resource: tv(masks_v),
                     },
                 ],
             })
@@ -998,6 +1121,7 @@ impl Gpu {
                 entry(6, tv(&self.dummy_f)),
                 entry(7, tv(&self.dummy_f)),
                 entry(8, tv(&self.dummy_f)),
+                entry(9, tv(&self.dummy_a)),
             ],
         });
         let mut enc = d.create_command_encoder(&Default::default());
@@ -1138,6 +1262,31 @@ pub(super) struct Draw<'a> {
     pub curves: Option<&'a CurveTex>,
     /// Stage 5: the map set with `set_map`, when the geometry moves pixels.
     pub geo: Option<&'a GeoKey>,
+}
+
+/// An empty texture for `n` mask grids of `w × h`.
+fn mask_texture(d: &wgpu::Device, w: u32, h: u32, n: u32) -> (wgpu::Texture, wgpu::TextureView) {
+    let t = d.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: n,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::R16Float,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    // One layer alone would be seen as a plain 2D texture.
+    let view = t.create_view(&wgpu::TextureViewDescriptor {
+        dimension: Some(wgpu::TextureViewDimension::D2Array),
+        ..Default::default()
+    });
+    (t, view)
 }
 
 /// A sampled texture filled with `data` (`bpp` bytes per texel); 3D for `Rgba32Float` (the LUT).

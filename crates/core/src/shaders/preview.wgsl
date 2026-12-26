@@ -29,6 +29,15 @@ struct U {
     cam: array<vec4<f32>, 3>, // wb_preset: linear sRGB to camera RGB; coefficient
     rgb: array<vec4<f32>, 3>, // wb_preset: balanced camera RGB to linear sRGB; where a blown one stops (0 = off)
     tn: array<vec4<f32>, 12>, // tone sliders: minus the slope of one unit at 12 brightnesses
+    lw: vec4<f32>,     // masks: white balance at temp and tint 0; how many masks
+    own: vec4<f32>,    // the photo's temp, tint, contrast, saturation
+    loc: array<Mask, 8>,
+};
+// What a mask adds where its weight is 1.
+struct Mask {
+    tone: vec4<f32>,   // as U.tone
+    more: vec4<f32>,   // as U.own
+    ev: vec4<f32>,     // exposure, its layer in `grids`
 };
 
 @group(0) @binding(0) var<uniform> u: U;
@@ -40,6 +49,7 @@ struct U {
 @group(0) @binding(6) var curves: texture_2d<f32>;
 @group(0) @binding(7) var t2: texture_2d<f32>;
 @group(0) @binding(8) var haze: texture_2d<f32>;
+@group(0) @binding(9) var grids: texture_2d_array<f32>;
 
 override LEVEL: u32 = 0u;
 
@@ -170,12 +180,46 @@ fn tone_regions(v: vec3<f32>, t: vec4<f32>) -> vec3<f32> {
     return v * exp2(ev);
 }
 
-fn sat_vibrance(v: vec3<f32>) -> vec3<f32> {
+// ---------- masks: local.rs `totals`, render.rs `with_local`, `contrast_power`, `wb_gains` ----------
+
+struct Totals { tone: vec4<f32>, more: vec4<f32>, ev: f32, on: bool };
+
+fn mask_totals(p: vec2<i32>) -> Totals {
+    var t = Totals(vec4<f32>(0.0), vec4<f32>(0.0), 0.0, false);
+    let dim = vec2<f32>(textureDimensions(grids));
+    let x = clamp((u.geo.xy + vec2<f32>(p) + 0.5) / u.geo.zw * dim - 0.5, vec2<f32>(0.0), dim - 1.0);
+    let a = vec2<i32>(x);
+    let b = min(a + 1, vec2<i32>(dim) - 1);
+    let f = x - vec2<f32>(a);
+    for (var k = 0; k < i32(u.lw.w); k++) {
+        let l = i32(u.loc[k].ev.y);
+        let top = mix(textureLoad(grids, a, l, 0).r, textureLoad(grids, vec2<i32>(b.x, a.y), l, 0).r, f.x);
+        let bot = mix(textureLoad(grids, vec2<i32>(a.x, b.y), l, 0).r, textureLoad(grids, b, l, 0).r, f.x);
+        let w = mix(top, bot, f.y);
+        if (w > 0.0) {
+            t.tone += w * u.loc[k].tone;
+            t.more += w * u.loc[k].more;
+            t.ev += w * u.loc[k].ev.x;
+            t.on = true;
+        }
+    }
+    return t;
+}
+fn with_local(own: vec4<f32>, add: vec4<f32>) -> vec4<f32> {
+    return clamp(own + add, min(own, vec4<f32>(-100.0)), max(own, vec4<f32>(100.0)));
+}
+fn wb_at(temp: f32, tint: f32) -> vec3<f32> {
+    let g = exp2(vec3<f32>(temp * 0.35, -tint * 0.25, -temp * 0.35) / 100.0);
+    return u.lw.rgb * g / luma(g);
+}
+fn sig_slope(c: f32) -> f32 { return max(1.0 + c / 200.0, 0.05); }
+
+fn sat_vibrance(v: vec3<f32>, sat: f32) -> vec3<f32> {
     let l = luma(v);
     let mx = max3(v);
     var cur = 0.0;
     if (mx > 1e-6) { cur = (mx - min3(v)) / mx; }
-    let f = (1.0 + u.sv.x / 100.0) * (1.0 + u.sv.y / 100.0 * (1.0 - cur));
+    let f = (1.0 + sat / 100.0) * (1.0 + u.sv.y / 100.0 * (1.0 - cur));
     return max(l + (v - l) * f, vec3<f32>(0.0));
 }
 
@@ -337,14 +381,30 @@ fn curve_set(which: i32, v0: vec3<f32>) -> vec3<f32> {
     if (u.seed.z != 0u) {
         lift = u.a.y * mask_sample((u.geo.x + f32(p.x)) / u.geo.z, (u.geo.y + f32(p.y)) / u.geo.w);
     }
-    let g = u.a.x * exp2(lift);
-    v = v * g * u.wb.rgb;
+    var g = u.a.x * exp2(lift);
+    var wb = u.wb.rgb;
+    var tone = u.tone;
+    var sat = u.sv.x;
+    var power = 1.0;
+    if (u.lw.w > 0.0) {
+        let t = mask_totals(p);
+        if (t.on) {
+            let own = with_local(u.own, t.more);
+            g *= exp2(clamp(t.ev, -4.0, 4.0));
+            wb = wb_at(own.x, own.y);
+            tone = with_local(u.tone, t.tone);
+            power = clamp(sig_slope(own.z) / sig_slope(u.own.z), 1.0 / 3.0, 3.0);
+            sat = own.w;
+        }
+    }
+    v = v * g * wb;
     if (lift > 0.0) {
         let l = luma(v);
         v = max(l + (v - l) * (1.0 + 0.15 * lift), vec3<f32>(0.0));
     }
-    if (any(u.tone != vec4<f32>(0.0))) { v = tone_regions(v, tone_limits(u.tone)); }
-    if (u.sv.x != 0.0 || u.sv.y != 0.0) { v = sat_vibrance(v); }
+    if (power != 1.0) { v = v * pow(max(luma(v), 1e-6) / 0.18, power - 1.0); }
+    if (any(tone != vec4<f32>(0.0))) { v = tone_regions(v, tone_limits(tone)); }
+    if (sat != 0.0 || u.sv.y != 0.0) { v = sat_vibrance(v, sat); }
     if (u.a.w != 0.0) { v = hsl(v); }
     if (u.a.z > 0.0) {
         let m = 0.35 * v.r + 0.5 * v.g + 0.15 * v.b;

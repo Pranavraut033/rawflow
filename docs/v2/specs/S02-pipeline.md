@@ -171,7 +171,7 @@ brightest channel. (`S02-A58`, `S02-A59`, `S02-A60`)
 | **`wb_preset`** | §3.5 | `CamWb` | as shot, or ignored |
 | **`detail.dehaze`** | §3.4a | new | §3.4a |
 | auto EV (measured on the decoded pixels at the white balance of `wb_preset`, before desat. and nr; render.rs 75–84) | over every 16th pixel: `Y(clamp(v,0,1))`, keep `< 0.99`; fewer than 100 → 0; `med`, `p995` (sorted, index `n/2`, `n·995/1000`, each ≥ 1e-4); `ev = min(clamp(log2(0.18/med), −2, 2), log2(4/p995))`; `auto_ev = ev + exposure_target_ev` (f64 sum in `resolve`) | 576–591, 76 | non-RAW: `auto_ev = 0` |
-| gain + lift | `lift = subject_ev · sample(mask, x/w, y/h)` (mask: `render::subject_mask`, §3.3b; 0 without mask); `g = 2^(auto_ev + exposure_ev) · 2^lift`; `v_i = v_i · g · wb_i` (`wb` from §3.5); if `lift > 0`: `v = max(Y + (v−Y)(1 + 0.15·lift), 0)` | 151, 160–174 | lift part when `lift = 0` |
+| gain + lift | `lift = subject_ev · sample(mask, x/w, y/h)` (mask: `subject::find` through `render::lift_mask`, §3.3b; 0 without mask); `g = 2^(auto_ev + exposure_ev) · 2^lift`; `v_i = v_i · g · wb_i` (`wb` from §3.5); if `lift > 0`: `v = max(Y + (v−Y)(1 + 0.15·lift), 0)` | 151, 160–174 | lift part when `lift = 0` |
 | tone regions | the four totals go through `tone_limits` (§3.3a); `z = log2(max(Y,1e-6)/0.18)`; `b(c,s) = exp(−((z−c)/s)²)`; `ev = 0.015(shadows·b(−2,1.5) + highlights·b(1.5,1.2)) + 0.01(blacks·b(−4.5,1.5) + whites·b(2.8,1.0))`; `v ·= 2^ev` | 362–376 | all four 0 |
 | sat / vibrance | `cur = (max−min)/max` if `max > 1e-6` else 0; `f = (1+sat/100)(1 + vib/100·(1−cur))`; `v = max(Y + (v−Y)f, 0)` | 378–391 | both 0 |
 | HSL | grey (`max ≤ 1e-6` or `max−min ≤ 1e-6·max`) unchanged; HSV; centres 0, 30, 60, 120, 180, 240, 270, 300°, weights linear between the two neighbouring centres; `hue += h/100·30°` (mod 360); `s = clamp(s(1+s_adj/100), 0, 1)`; `val ·= 2^(l/100 · s_before)` | 393–444 | all 24 values 0 |
@@ -198,7 +198,7 @@ each, every slider alone up to ±80 and every bundled preset are untouched bit f
 
 ### 3.3b Subject mask
 
-`render::subject_mask` gives the model the decode as shot, at the measured auto EV as shot: no `exposure_target_ev`,
+`subject::find` gives the model the decode as shot, at the measured auto EV as shot: no `exposure_target_ev`,
 no `exposure_ev`, no `wb_preset`; EV 0 for a non-RAW. Its edge refinement reads the same pixels. So the mask depends on
 the photo alone and no preset or slider moves it. With a `wb_preset` the auto EV as shot is measured beside the one §3.3 uses.
 `subject::Mask.raw_max` is the model's highest value before the mask is stretched to 0..1; near 0 means no person.
@@ -211,8 +211,8 @@ measured on photos yet** (`docs/spikes.md` § "Masks"). (`S02-A71`)
 
 ### 3.3c Masks (`local`, S01 §3.2.1; `local.rs`)
 
-Each mask that acts becomes one grid of weights 0..1 over the decoded frame. Export, thumbnails and `render` sample it; the
-preview does not draw masks yet. A mask that is `off`, has `amount` 0 or no slider moved is not evaluated and needs no model.
+Each mask that acts becomes one grid of weights 0..1 over the decoded frame. Export, thumbnails, `render` and the
+preview (S03 §2.27) sample it. A mask that is `off`, has `amount` 0 or no slider moved is not evaluated and needs no model.
 
 | Item | Rule |
 |---|---|

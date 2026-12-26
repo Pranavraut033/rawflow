@@ -18,10 +18,12 @@ mod gpu;
 pub use crate::cull::FocusMap;
 use crate::edit::{self, EditDoc, EditError, HslTab, Spot, SpotKind};
 use crate::geometry::{self, Mapper};
+use crate::local::{self, Grid, Skipped};
 use crate::look::{AutoWb, Params};
 use crate::lut::Lut;
 use crate::render::{self, CamWb, Frame32, Linear, Look, RenderError};
 use crate::retouch::{to_frac, to_px};
+use crate::subject::{self, People};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -95,6 +97,8 @@ pub struct RenderRequest {
     pub dragging: bool,
     pub clip_highlights: bool,
     pub clip_shadows: bool,
+    /// Tints what this mask of `params.local` covers (its place in the list, from 0), also when it does not act.
+    pub show_mask: Option<u32>,
 }
 
 /// What the UI sends (S03 §3.1): a document, not `Params`; fields as `RenderRequest`.
@@ -112,6 +116,9 @@ pub struct DocRequest {
     /// The whole turned picture on its bounding canvas, crop ignored, alpha 0 outside the picture (S03 §2.26).
     #[serde(default)]
     pub uncropped: bool,
+    /// Tints what this mask of the document covers, its place in the list from 0 (S03 §2.27).
+    #[serde(default)]
+    pub show_mask: Option<u32>,
 }
 
 /// The crop tool's frame of reference (S03 §3.1 `crop_frame`).
@@ -229,6 +236,8 @@ pub struct Frame {
     pub ms: f32,
     /// True only for the camera's embedded JPEG (S03 §2.22).
     pub embedded: bool,
+    /// Masks that are not in a `Main` frame, and why (S02 §3.3c).
+    pub skipped_masks: Vec<Skipped>,
 }
 
 /// 256 bins each (S03 §2.19). `Vec` rather than `[u32; 256]`: serde has no impl for arrays
@@ -483,9 +492,15 @@ struct Decoded {
     measured: Measured,
     /// `measured` at the last `wb_preset` used, if any.
     measured_wb: Mutex<Option<(CamWb, Measured)>>,
-    /// The person mask, found on the first render with a lift; `None` when the model failed. Not set while the
-    /// model is not installed, so a download works without reopening the photo.
-    subject: OnceLock<Option<Vec<f32>>>,
+    /// The model's answer, asked for on the first render with a lift or a people mask; `None` when the model failed.
+    /// Not set while the model is not installed, so a download works without reopening the photo.
+    people: OnceLock<Option<People>>,
+    /// The weights of the subject lift, from `people`.
+    lift: OnceLock<Vec<f32>>,
+    /// The grids of the masks.
+    masks: Mutex<local::Kept>,
+    /// Bytes in `masks`, kept as `level_px` is.
+    mask_bytes: AtomicU64,
     /// `detail.nr` noise σ of the full decode, measured on the first render with NR on.
     nr_sigma: OnceLock<[f32; 3]>,
     /// The last `detail.dehaze` map and the `wb_preset` it was measured at, made on the first render with dehaze on.
@@ -504,12 +519,36 @@ type Pixels = Arc<Vec<[f32; 3]>>;
 type HazeAt = (Option<CamWb>, Option<Arc<render::HazeMap>>);
 
 impl Decoded {
-    /// The decode, its retouched copy and its kept levels; its GPU uploads are counted apart (`Engine::gpu_bytes`).
+    /// The decode, its retouched copy, its kept levels and mask grids; its GPU uploads are counted apart (`Engine::gpu_bytes`).
     fn bytes(&self) -> u64 {
         let px = (self.lin.px.len() as u64)
             .saturating_add(self.level_px.load(Ordering::SeqCst))
             .saturating_add(self.patched_px.load(Ordering::SeqCst));
         px.saturating_mul(std::mem::size_of::<[f32; 3]>() as u64)
+            .saturating_add(self.mask_bytes.load(Ordering::SeqCst))
+    }
+
+    /// The auto exposure the person finder and the masks see: as shot, without target or slider, as export.
+    fn seen_ev(&self) -> f32 {
+        if self.lin.raw {
+            self.measured.auto_ev
+        } else {
+            0.0
+        }
+    }
+
+    /// Who is in the photo; the first call runs the model, which takes seconds.
+    fn people(&self) -> Option<&People> {
+        let find = || {
+            crate::failpoint!("preview.find_people");
+            let lin = &self.lin;
+            let found = subject::find(&lin.px, lin.w, lin.h, self.seen_ev());
+            if found.is_none() {
+                eprintln!("preview: the subject model failed; no lift and no people mask");
+            }
+            found
+        };
+        self.people.get_or_init(find).as_ref()
     }
 
     /// `measured` at the white balance of `cam`, kept until another one is asked for.
@@ -962,12 +1001,16 @@ fn region(dec: &Decoded, j: &Job) -> Result<Vec<[f32; 3]>, PreviewError> {
     box_rect(&px, level, level, r, signed)
 }
 
-/// Clipping overlay (S03 §2.20); highlights win.
-fn overlay(rgba: &mut [u8], highlights: bool, shadows: bool) {
-    if !highlights && !shadows {
+/// The tint of `show_mask` (S03 §2.27): neither clipping colour, and half see-through at weight 1.
+const TINT: [f32; 3] = [0.0, 255.0, 128.0];
+const TINT_MAX: f32 = 0.5;
+
+/// Clipping overlay (S03 §2.20), highlights win; under it the tint of a mask with the weights `shown`, one per pixel.
+fn overlay(rgba: &mut [u8], highlights: bool, shadows: bool, shown: Option<&[f32]>) {
+    if !highlights && !shadows && shown.is_none() {
         return;
     }
-    for px in rgba.chunks_exact_mut(4) {
+    for (i, px) in rgba.chunks_exact_mut(4).enumerate() {
         // Off the picture (uncropped mode): alpha 0 stays.
         if px.get(3) == Some(&0) {
             continue;
@@ -977,8 +1020,28 @@ fn overlay(rgba: &mut [u8], highlights: bool, shadows: bool) {
             px.copy_from_slice(&[255, 0, 0, 255]);
         } else if shadows && rgb.clone().all(|&c| c <= 1) {
             px.copy_from_slice(&[0, 0, 255, 255]);
+        } else if let Some(w) = shown.and_then(|s| s.get(i)).filter(|w| **w > 0.0) {
+            for (c, t) in px.iter_mut().zip(TINT) {
+                let v = f32::from(*c);
+                *c = (v + (t - v) * w * TINT_MAX).round() as u8;
+            }
         }
     }
+}
+
+/// The weight of `g` at every pixel of the plan's frame (any value off the picture).
+fn frame_weights(g: &Grid, lin: &Linear, p: &Params, pl: &Plan) -> Vec<f32> {
+    let (w, h) = (pl.level.0 as f32, pl.level.1 as f32);
+    let at = |x: f32, y: f32| g.at((x + 0.5) / w, (y + 0.5) / h);
+    if pl.resample {
+        let map = source_map(lin, p, pl);
+        return map.par_iter().map(|m| at(m[0], m[1])).collect();
+    }
+    let n = pl.need;
+    (0..n.w * n.h)
+        .into_par_iter()
+        .map(|i| at((n.x + i % n.w) as f32, (n.y + i / n.w) as f32))
+        .collect()
 }
 
 /// What one render needs from the request and the session.
@@ -1111,6 +1174,13 @@ impl Engine {
     #[doc(hidden)]
     pub fn gpu_last_passes(&self) -> Option<usize> {
         lock(&self.gpu).as_ref().map(|g| g.last_passes())
+    }
+
+    /// Test stat: `(mask grids sent to the GPU so far, bytes of the texture that holds them now)`.
+    #[cfg(feature = "gpu")]
+    #[doc(hidden)]
+    pub fn gpu_masks(&self) -> Option<(u64, u64)> {
+        lock(&self.gpu).as_ref().map(|g| g.masks())
     }
 
     /// Test stat: `(w, h)` of the rectangle (source plus margin) the last frame developed; on the
@@ -1322,7 +1392,10 @@ impl Engine {
             gen: self.next.fetch_add(1, Ordering::SeqCst),
             measured: Measured::new(&lin.px, None),
             measured_wb: Mutex::default(),
-            subject: OnceLock::new(),
+            people: OnceLock::new(),
+            lift: OnceLock::new(),
+            masks: Mutex::default(),
+            mask_bytes: AtomicU64::new(0),
             nr_sigma: OnceLock::new(),
             haze: Mutex::default(),
             levels: Mutex::default(),
@@ -1418,16 +1491,23 @@ impl Engine {
             view: req.view,
             dragging: req.dragging,
         };
-        let (img, backend) = self.draw(
+        let (img, backend, masks) = self.draw_masks(
             &sess,
             &req.params,
             req.look.as_ref(),
             target,
             false,
             req.before,
+            req.show_mask.map(|i| i as usize),
         )?;
         let mut f = frame(img, backend);
-        overlay(&mut f.rgba, req.clip_highlights, req.clip_shadows);
+        overlay(
+            &mut f.rgba,
+            req.clip_highlights,
+            req.clip_shadows,
+            masks.shown.as_deref(),
+        );
+        f.skipped_masks = masks.skipped;
         Ok(f.done(req.request_id, session, FrameKind::Main, t0))
     }
 
@@ -1502,6 +1582,7 @@ impl Engine {
                 dragging: req.dragging,
                 clip_highlights: req.clip_highlights,
                 clip_shadows: req.clip_shadows,
+                show_mask: req.show_mask,
             },
         )
     }
@@ -1964,12 +2045,43 @@ impl Engine {
         explain: bool,
         before: bool,
     ) -> Result<(Rgba, Backend), PreviewError> {
+        let (img, backend, _) = self.draw_masks(sess, p, look, target, explain, before, None)?;
+        Ok((img, backend))
+    }
+
+    /// `draw`, with what it left out and, for `show_mask`, the weights of mask `show`.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_masks(
+        &self,
+        sess: &Session,
+        p: &Params,
+        look: Option<&Look>,
+        target: Target,
+        explain: bool,
+        before: bool,
+        show: Option<usize>,
+    ) -> Result<(Rgba, Backend, MaskInfo), PreviewError> {
         if let Some(l) = look {
             if l.preset.lut.is_some() && l.lut.is_none() {
                 return Err(RenderError::LutMissing(l.preset.key()).into());
             }
         }
         let _gate = self.gate.read().unwrap_or_else(|p| p.into_inner());
+        let people = p.subject_lift != 0.0
+            || p.local
+                .iter()
+                .enumerate()
+                .any(|(i, m)| local::needs_people(m) || (show == Some(i) && local::has_people(m)));
+        if people {
+            // The model runs without `work`, so that clicks, marks and the crop frame of this photo do not wait for it.
+            let dec = {
+                let _work = lock(&sess.work);
+                self.decoded(sess)?
+            };
+            if dec.people.get().is_none() && subject::available() {
+                dec.people();
+            }
+        }
         let _work = lock(&sess.work);
         let dec = self.decoded(sess)?;
         let mut p = p.clone();
@@ -1992,26 +2104,30 @@ impl Engine {
         } else {
             0.0
         };
-        let mask = if p.subject_lift == 0.0 {
+        let people = if !people {
             None
-        } else if dec.subject.get().is_none() && !crate::subject::available() {
+        } else if dec.people.get().is_none() && !subject::available() {
             static ONCE: std::sync::Once = std::sync::Once::new();
-            ONCE.call_once(|| eprintln!("preview: no subject model; no lift"));
+            ONCE.call_once(|| eprintln!("preview: no subject model; no lift and no people mask"));
             None
         } else {
-            dec.subject
-                .get_or_init(|| {
-                    let lin = &dec.lin;
-                    // As shot and without target or slider, as export (`render::subject_mask`).
-                    let ev = if lin.raw { dec.measured.auto_ev } else { 0.0 };
-                    let m = render::subject_mask(&lin.px, lin.w, lin.h, ev, p.subject_lift);
-                    if m.is_none() {
-                        eprintln!("preview: the subject model failed; no lift");
-                    }
-                    m.map(|(m, _)| m)
-                })
-                .as_deref()
+            dec.people()
         };
+        let mask = people
+            .filter(|_| p.subject_lift != 0.0)
+            .map(|f| dec.lift.get_or_init(|| render::lift_mask(f)).as_slice());
+        // A "before" frame has no masks, but the photo still does: their grids stay for the next one.
+        let masks = if before && p.local.is_empty() {
+            local::Layers::default()
+        } else {
+            let lin = &dec.lin;
+            let mut kept = lock(&dec.masks);
+            let from = (lin.px.as_slice(), lin.w, lin.h);
+            let l = kept.layers(&p.local, show, from, dec.seen_ev(), people);
+            dec.mask_bytes.store(kept.bytes(), Ordering::SeqCst);
+            l
+        };
+        p.local_layers = masks.on;
         let cpu_only = explain || matches!(target, Target::Crop(..));
         let gpu_on = matches!(self.backend(), Backend::Gpu { .. }) && !cpu_only;
         let fit = matches!(
@@ -2050,9 +2166,14 @@ impl Engine {
             p,
         };
         let out = self.develop(&dec, &job);
+        let shown = masks
+            .shown
+            .map(|g| frame_weights(&g, &dec.lin, &job.p, &job.pl));
         // After the develop, so no `levels` lock is held (lock order: `held`, then `levels`).
         self.trim_held(sess.id);
-        out
+        let (img, backend) = out?;
+        let skipped = masks.skipped;
+        Ok((img, backend, MaskInfo { skipped, shown }))
     }
 
     /// Stages 2–5 of `job.pl.grow`: the frame, on the GPU when there is one.
@@ -2140,6 +2261,7 @@ impl Engine {
             (grain_cells(r.x, r.w, size), grain_cells(r.y, r.h, size))
         });
         let curves = gpu::CurveTex::new(&j.p.curves_preset, &j.p.curves_photo);
+        let layers = g.set_layers(dec.gen, &j.p.local_layers);
         let uni = gpu::Uni::new(&gpu::UniIn {
             p: &j.p,
             auto_ev: j.auto_ev,
@@ -2153,6 +2275,7 @@ impl Engine {
             scale: j.pl.s,
             curves: curves.as_ref(),
             desat: dec.lin.fades(),
+            layers: &layers,
         });
         let cells = cells.as_ref().map(|(x, y)| (x.as_slice(), y.as_slice()));
         let lut = j.lut.as_ref().map(|(k, l)| (k.as_str(), *l));
@@ -2226,6 +2349,12 @@ fn grain_cells(o: usize, n: usize, size: f32) -> Vec<u32> {
     (o..o + n).map(|x| (x as f32 / size) as u32).collect()
 }
 
+/// What a frame says of the masks: those left out, and the weights to tint, one per pixel.
+struct MaskInfo {
+    skipped: Vec<Skipped>,
+    shown: Option<Vec<f32>>,
+}
+
 /// An 8-bit RGBA image row-major, `w·h·4` bytes with [`FRAME_HEADER`] spare capacity.
 struct Rgba {
     px: Vec<u8>,
@@ -2286,6 +2415,7 @@ fn frame(img: Rgba, backend: Backend) -> Frame {
         backend,
         ms: 0.0,
         embedded: false,
+        skipped_masks: Vec::new(),
     }
 }
 
@@ -2469,6 +2599,7 @@ mod retouch_tests {
                 clip_shadows: false,
                 dragging: false,
                 uncropped: false,
+                show_mask: None,
             },
         )
         .unwrap()
@@ -2562,6 +2693,7 @@ mod retouch_tests {
                     clip_shadows: false,
                     dragging: false,
                     uncropped: false,
+                    show_mask: None,
                 },
             )
             .unwrap();
@@ -2635,5 +2767,103 @@ mod retouch_tests {
         let p = e.retouch_point(s, &d, 0.0, 0.0, true).unwrap();
         assert!((0.0..=1.0).contains(&p.x) && (0.0..=1.0).contains(&p.y));
         assert!(e.retouch_source(s, &d, 0.5, 0.5, 0.5).is_err());
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+mod mask_tests {
+    use super::*;
+    use serde_json::json;
+
+    /// S03-A66: a people mask, with a made-up answer of the model: the GPU against the CPU, "no person found" named,
+    /// the grids counted while they are held, and kept over a "before" frame.
+    #[test]
+    fn s03_a66_people_masks_and_their_memory() {
+        let (w, h) = (600usize, 400usize);
+        let px = (0..w * h).map(|i| [0.05 + 0.3 * (i % w) as f32 / w as f32, 0.2, 0.15]);
+        let lin = Linear {
+            px: px.collect(),
+            w,
+            h,
+            orientation: 1,
+            raw: true,
+            knots: None,
+            cam: None,
+        };
+        let people = |raw_max| {
+            let n = subject::REFINED;
+            let inside = |i: usize| (n / 4..n / 2).contains(&(i % n)) && i / n > n / 3;
+            People {
+                px: (0..n * n).map(|i| f32::from(u8::from(inside(i)))).collect(),
+                guide: vec![0.5; n * n],
+                raw_max,
+            }
+        };
+        let person = json!({ "parts": [{ "shape": { "subject": { "model": subject::MODEL_ID } } }],
+            "adjust": { "exposure_ev": 1.5, "saturation": -50 } });
+        let brush = json!({ "parts": [{ "shape": { "brush": { "strokes": [
+            { "r": 0.1, "soft": 0.5, "pts": [500, 500, 3000, 3000] }, { "r": 0.1, "soft": 0.5, "pts": [3000, 500] }
+        ] } } }], "range": { "luma": [0.1, 0.2, 0.8, 0.9] }, "adjust": { "exposure_ev": -1 } });
+        let render = |e: &Engine, s, id, masks: serde_json::Value, before| {
+            let doc = json!({ "v": 3, "ops": [{ "local": { "masks": masks } }] }).to_string();
+            let edit::Loaded::Current(doc) = EditDoc::parse(&doc).unwrap() else {
+                panic!("newer");
+            };
+            let view = View {
+                zoom: Zoom::Fit,
+                center: (0.5, 0.5),
+                viewport: (600, 400),
+            };
+            let req = DocRequest {
+                request_id: id,
+                doc,
+                view,
+                before,
+                clip_highlights: false,
+                clip_shadows: false,
+                dragging: false,
+                uncropped: false,
+                show_mask: None,
+            };
+            e.render_doc(s, &req).unwrap()
+        };
+        let open = |e: &Engine, raw_max| {
+            let s = e.open_linear(lin.clone()).unwrap();
+            assert!(lock(&e.held)
+                .last()
+                .unwrap()
+                .1
+                .people
+                .set(Some(people(raw_max)))
+                .is_ok());
+            s
+        };
+        let (cpu, any) = (Engine::new(false), Engine::new(true));
+        let (c, g) = (open(&cpu, 0.99), open(&any, 0.99));
+        let a = render(&cpu, c, 1, json!([person, brush]), false);
+        let b = render(&any, g, 1, json!([person, brush]), false);
+        assert!(a.skipped_masks.is_empty());
+        assert!(max_channel_diff(&a.rgba, &b.rgba).unwrap() <= 2);
+        let without = render(&cpu, c, 2, json!([brush]), false);
+        assert!(max_channel_diff(&a.rgba, &without.rgba).unwrap() > 20);
+
+        let held = |e: &Engine| lock(&e.held).last().unwrap().1.bytes();
+        let decode = (w * h * 12) as u64;
+        let cells = (w * h * 4) as u64;
+        // The frame is at full size, so no level is kept: grid, brush without its newest stroke, tones, people.
+        let found = (subject::REFINED * subject::REFINED * 4) as u64;
+        assert_eq!(held(&cpu), decode + 5 * cells + found);
+        assert_eq!(held(&any), decode + 6 * cells + found);
+        render(&cpu, c, 3, json!([brush]), true);
+        assert_eq!(held(&cpu), decode + 5 * cells + found);
+        render(&cpu, c, 4, json!([]), false);
+        assert_eq!(held(&cpu), decode + found);
+
+        let nobody = open(&cpu, subject::FOUND_MIN - 0.01);
+        let f = render(&cpu, nobody, 1, json!([person, brush]), false);
+        let why = local::Skip::NoPerson;
+        assert_eq!(f.skipped_masks, [Skipped { mask: 0, why }]);
+        assert!(f.rgba == without.rgba);
     }
 }

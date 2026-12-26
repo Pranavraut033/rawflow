@@ -1260,3 +1260,30 @@ Temporary probe, release build, DSC02719.ARW (6000 × 4000, grid 1536 × 1024), 
   `RAWFLOW_DATA_DIR` that holds the model prints it for the 37 camera JPEGs. By eye, clearly people: 02341, 02477, 02504, 02612, 02639, 02666,
   02693, 02746, 02773, 02801, 02855, 02883, 02909, 02992, 03019, 03046. Nobody: 02273, 02274, 02368, 02423, 02450, 02530, 02557, 02585, 02718 to 02723, 02828,
   02965, 03073. Unclear: 02272 (dark), 02275 and 02938 (tiny and far), 02395 (statues).
+
+### Masks in the preview (2026-12-26, S03 §2.27)
+
+Temporary probe, release build, DSC02719.ARW (6000 × 4000), `Fit` at 1600 × 1067, M1 Pro, `Frame.ms`: lowest / median / highest of 15 frames.
+Load average 8 to 11 (another build ran), so the lowest value says most. A brush here is 40 strokes of 20 points at radius 0.02; the
+eight masks are that brush, two more with the same strokes as each other (they share a grid, so 7 grids), 3 gradients and 2 ellipses, two of the eight with a range. All nine sliders are set.
+
+| `Fit` frame | slider drag | newest stroke grows | a new stroke | slider with `show_mask` |
+|---|---|---|---|---|
+| GPU, no mask | 1.1 / 1.9 / 2.0 ms | | | |
+| GPU, 1 mask (brush) | 1.6 / 1.8 / 2.3 | 4.1 / 4.7 / 6.5 | 5.7 / 5.9 / 6.3 | 5.5 / 5.8 / 7.0 |
+| GPU, 8 masks | 1.8 / 2.2 / 2.7 | 4.0 / 4.3 / 4.7 | 4.7 / 4.9 / 8.3 | 5.8 / 5.9 / 7.5 |
+| GPU, 1 brush of 400 strokes at radius 0.25 | 1.5 / 1.8 / 3.7 | 5.8 / 6.5 / 8.2 | 9.7 / 11.0 / 19.2 | 5.7 / 6.2 / 6.7 |
+| CPU while dragging (half size), no mask | 3.0 / 3.4 / 4.4 | | | |
+| CPU while dragging, 1 mask | 6.7 / 7.6 / 17.0 | 8.3 / 9.1 / 13.9 | 9.6 / 12.1 / 20.0 | 10.2 / 11.3 / 14.8 |
+| CPU while dragging, 8 masks | 9.8 / 12.2 / 20.8 | 11.6 / 14.4 / 18.5 | 11.9 / 13.9 / 20.6 | 12.8 / 14.6 / 22.1 |
+| CPU, no mask | 13.3 / 20.0 / 39.6 | | | |
+| CPU, 1 mask | 30.8 / 46.4 / 68.9 | 31.3 / 50.8 / 77.5 | 32.6 / 46.4 / 67.2 | 31.5 / 36.7 / 44.3 |
+| CPU, 8 masks | 40.5 / 42.6 / 47.2 | 43.0 / 46.6 / 72.0 | 39.5 / 51.1 / 76.6 | 38.9 / 44.8 / 52.5 |
+
+- **First frame with the masks** (all grids built, one run each, GPU): 1 brush 13.6 ms, 8 masks 37.9 ms, the largest brush 846 ms (1,347 ms on the
+  CPU path). It holds the photo's render lock.
+- **Render lock at the first people mask**, with a made-up answer already there: the frame takes 11.9 / 13.6 / 16.3 ms on the GPU and
+  36.3 / 37.8 / 47.5 on the CPU (7 runs), all of it under the lock. The model itself runs before that, outside the lock (`S03-A67`). **Its own time is not
+  measured:** no copy of the model was within reach.
+- **Memory:** 1 brush 12.6 MB and 8 masks 69.2 MB beside the decode; on the GPU 3.1 MB and 25.2 MB. Eight different grids, two kept
+  brushes and the tones of a range add up to 81.8 MB.

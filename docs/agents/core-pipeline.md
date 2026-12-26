@@ -49,13 +49,16 @@ Edit documents and presets that feed `Params` are in [core-edit-model.md](core-e
   sharpens after it (`render::sharpen_shrunk`), and only when the photo got smaller.
 - **Masks (`local.rs`, S02 §3.3c) are one weight grid each**, at most 1,536 cells long, built in Rust from the decode as shot at
   the measured auto EV, before retouch. Never feed them `auto_ev` of the render or edited pixels, or a mask moves with a
-  slider. `Params.local` is what the document says; only `Params.local_layers` (`local::layers`) is drawn, and the preview does not
-  set it yet. `amount` is in the layer's sliders and not in the grid, so dragging a slider needs no new grid.
+  slider. `Params.local` is what the document says; only `Params.local_layers` (`local::layers`) is drawn. `amount` is in the layer's sliders and not in the grid, so dragging a slider needs no new grid.
   A pixel sums the masks' sliders onto the photo's totals and runs the existing formulas once; weight 0 keeps every bit.
   A mask whose model is missing is skipped whole and is in `RenderInfo.skipped_masks`; whatever stores a picture must
   refuse `Skip::NoModel`, as `export::produce` and `library::render_image` do.
-- **The subject mask depends on the photo alone** (`subject::find`, used through `render::subject_mask` for the light, S02 §3.3b): it is fed the auto EV measured as
-  shot. Never pass it `auto_ev` of the render, which holds the preset's target and `wb_preset`; the preview keeps one mask per decode.
+- **Masks in the preview (S03 §2.27):** `Decoded.masks` (`local::Kept`) holds the grids, a brush without its newest stroke and
+  the tones; a grid is found again by parts, `invert` and range. The GPU has them in binding 9, a texture array; a grid keeps
+  its layer by identity (`Gpu::set_layers`), as the drawing order changes with a slider. The model runs in `Decoded::people`
+  **without** the session's `work` lock; keep it out of there. `show_mask` is a tint on the finished frame (`overlay`).
+- **The subject mask depends on the photo alone** (`subject::find`, used through `render::lift_mask` for the light, S02 §3.3b): it is fed the auto EV measured as
+  shot. Never pass it `auto_ev` of the render, which holds the preset's target and `wb_preset`; the preview keeps one answer per decode.
   A missing model is not kept, a failed one is.
 - **A neutral op adds no GPU pass** (S02 §2.3). Keep it that way when adding a control.
 - Preview is "latest request wins": a newer render request for a session supersedes an older one.

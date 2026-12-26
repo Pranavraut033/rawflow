@@ -133,6 +133,7 @@ fn req(id: u64, p: Params, zoom: Zoom, viewport: (u32, u32)) -> RenderRequest {
         dragging: false,
         clip_highlights: false,
         clip_shadows: false,
+        show_mask: None,
     }
 }
 
@@ -930,6 +931,7 @@ fn s03_a42_doc_forms_match_params() {
                 clip_shadows: false,
                 dragging: false,
                 uncropped: false,
+                show_mask: None,
             },
         )
         .unwrap();
@@ -1437,6 +1439,7 @@ fn doc_req(id: u64, doc: &EditDoc, zoom: Zoom, viewport: (u32, u32)) -> DocReque
         clip_shadows: false,
         dragging: false,
         uncropped: false,
+        show_mask: None,
     }
 }
 
@@ -2312,4 +2315,175 @@ fn hover_with_a_view_matches_the_main_frame() {
     assert_eq!((hover.kind, hover.request_id), (FrameKind::Hover, 2));
     assert_eq!(size(&hover), size(&main));
     assert_eq!(hover.rgba, main.rgba);
+}
+
+/// `edits` and `masks` at the preset's full strength.
+fn doc_masks(edits: &[(&str, &str)], masks: serde_json::Value) -> EditDoc {
+    let v = serde_json::json!({ "v": 3, "ops": [{ "local": { "masks": masks } }] });
+    let rawflow_core::edit::Loaded::Current(mut d) = EditDoc::parse(&v.to_string()).unwrap() else {
+        panic!("newer");
+    };
+    for (k, v) in edits {
+        d.set(k, v).unwrap();
+    }
+    d
+}
+
+/// S03-A63: masks in the CPU preview are the export's, on one open RAW after a change of exposure, white balance, spots and
+/// preset (one with an exposure target); what a range picks would move if the preview showed it another exposure.
+#[test]
+fn s03_a63_masks_equal_the_export_after_changes() {
+    use rawflow_core::{edit, render};
+    use serde_json::json;
+    let lin = synth(600, 400);
+    assert!(render::auto_exposure_ev(&lin.px).abs() > 0.1);
+    let mask = json!([
+        { "parts": [{ "shape": { "linear": { "x0": 1.5, "y0": 0, "x1": 2, "y1": 0 } } }],
+          "range": { "luma": [0.4, 0.5, 0.6, 0.7] }, "adjust": { "exposure_ev": -2, "saturation": 60 } },
+        { "parts": [{ "shape": { "radial": { "x": 0.4, "y": 0.5, "rx": 0.2, "ry": 0.2, "angle": 0, "feather": 0.5 } } }],
+          "adjust": { "contrast": 50, "temp": -40 } }
+    ]);
+    let looks = rawflow_core::presets::load_all();
+    let e = Engine::new(false);
+    let s = e.open_linear(lin.clone()).unwrap();
+    let steps: [(&str, &[(&str, &str)]); 5] = [
+        ("true-natural", &[]),
+        ("true-natural", &[("exposure_ev", "2")]),
+        ("matte-pastel-dream", &[]),
+        ("matte-pastel-dream", &[("temp", "60")]),
+        ("true-natural", &[("exposure_ev", "-1")]),
+    ];
+    for (n, (id, edits)) in steps.iter().enumerate() {
+        let look = &looks[*id];
+        let mut p = edit::resolve(&look.preset, &doc_masks(edits, mask.clone()));
+        assert_eq!(*id == "matte-pastel-dream", p.exposure_target_ev != 0.0);
+        let mut show = |doc: &EditDoc, id| {
+            p = edit::resolve(&look.preset, doc);
+            let mut r = req(id, p.clone(), Zoom::Ratio(1.0), (600, 400));
+            r.look = Some(look.clone());
+            e.render(s, &r).unwrap()
+        };
+        let doc = doc_masks(edits, mask.clone());
+        let a = show(&doc, 2 * n as u64 + 1);
+        let (f, info) = render::frame_from_linear(lin.clone(), look, &doc, 0);
+        assert!(info.skipped_masks.is_empty() && a.skipped_masks.is_empty());
+        let d = diff_img(&a, &render::quantize8(&f));
+        assert!(d.0 <= 1, "{id} {edits:?}: {d:?}");
+        let without = show(&doc_masks(edits, json!([])), 2 * n as u64 + 2);
+        assert_ne!(a.rgba, without.rgba, "{id} {edits:?}: no mask");
+    }
+}
+
+/// S03-A64: `show_mask` tints one mask on the finished frame by its weight, with every slider at 0, on a black and white
+/// look and wherever crop, turn and lens put it; clipping marks stay on top and are judged without the tint.
+#[test]
+fn s03_a64_show_mask_tints_what_the_mask_covers() {
+    use rawflow_core::{edit, local};
+    use serde_json::json;
+    let (w, h) = (900, 600);
+    let mut lin = synth(w, h);
+    lin.knots = Some(vec![1.0, 0.98, 0.94]);
+    let mask = json!([
+        { "parts": [{ "shape": { "linear": { "x0": 0, "y0": 0, "x1": 1, "y1": 0 } } }] },
+        { "parts": [{ "shape": { "radial": { "x": 0.5, "y": 0.4, "rx": 0.3, "ry": 0.2, "angle": 20, "feather": 0.8 } } }],
+          "off": true }
+    ]);
+    // The same weights, from a mask that acts.
+    let mut acts = doc_masks(&[], mask.clone()).masks()[1].clone();
+    acts.off = false;
+    acts.adjust.exposure_ev = 1.0;
+    let grid = &local::layers(&[acts], &lin.px, w, h, 0.0, None).on[0].grid;
+    let e = Engine::new(false);
+    let s = e.open_linear(lin.clone()).unwrap();
+    let turned = [
+        ("geometry.straighten", "6"),
+        ("geometry.rotate", "90"),
+        ("geometry.crop", "0.1,0.1,0.8,0.8"),
+        ("basic.monochrome", "true"),
+    ];
+    let cropped = [
+        ("geometry.crop", "0.2,0.1,0.7,0.8"),
+        ("optics.distortion", "false"),
+    ];
+    let mut id = 0;
+    for (edits, uncropped, zoom) in [
+        (&turned[..], false, Zoom::Fit),
+        (&turned[..], true, Zoom::Fit),
+        (&cropped[..], false, Zoom::Ratio(1.0)),
+    ] {
+        let d = doc_masks(edits, mask.clone());
+        let mut go = |show_mask, clip| {
+            id += 1;
+            let mut r = doc_req(id, &d, zoom, (512, 512));
+            (r.show_mask, r.uncropped) = (show_mask, uncropped);
+            (r.clip_highlights, r.clip_shadows) = (clip, clip);
+            e.render_doc(s, &r).unwrap()
+        };
+        let (plain, shown) = (go(None, false), go(Some(1), false));
+        assert!(plain.rgba == go(Some(7), false).rgba, "no such mask");
+        let marks = |f: &Frame| -> Vec<bool> {
+            let m = [[255, 0, 0, 255], [0, 0, 255, 255]];
+            f.rgba
+                .chunks_exact(4)
+                .map(|p| m.iter().any(|c| c == p))
+                .collect()
+        };
+        assert_eq!(marks(&go(None, true)), marks(&go(Some(1), true)));
+        let (fw, fh) = size(&plain);
+        let (mut tinted, mut checked) = (0, 0);
+        for (y, x) in (0..fh)
+            .step_by(37)
+            .flat_map(|y| (0..fw).step_by(31).map(move |x| (y, x)))
+        {
+            let i = ((y * fw + x) * 4) as usize;
+            let (a, b) = (&plain.rgba[i..i + 4], &shown.rgba[i..i + 4]);
+            assert_eq!(a[3], b[3]);
+            if a[3] == 0 {
+                assert_eq!(a, b);
+                continue;
+            }
+            // Where this pixel is on the photo, as the retouch tool's click finds it; only for the whole picture.
+            if zoom == Zoom::Fit {
+                let (u, v) = (
+                    (f64::from(x) + 0.5) / f64::from(fw),
+                    (f64::from(y) + 0.5) / f64::from(fh),
+                );
+                let at = e.retouch_point(s, &d, u, v, uncropped).unwrap();
+                let k = grid.at(at.x as f32, at.y as f32);
+                for (c, t) in [0.0f32, 255.0, 128.0].into_iter().enumerate() {
+                    let want = f32::from(a[c]) + (t - f32::from(a[c])) * k * 0.5;
+                    assert!(
+                        (want - f32::from(b[c])).abs() < 3.0,
+                        "{x},{y}: {k} {a:?} {b:?}"
+                    );
+                }
+            }
+            checked += 1;
+            tinted += usize::from(a != b);
+        }
+        assert!(tinted > 20 && tinted < checked, "{tinted} of {checked}");
+    }
+    assert_eq!(edit::before_doc(&doc_masks(&[], mask)).masks().len(), 0);
+}
+
+/// S03-A65: a mask whose model is not here is left out of the frame whole and named, the others stay; it gets no tint.
+#[test]
+fn s03_a65_a_mask_without_its_model_is_named() {
+    use rawflow_core::local::{Skip, Skipped};
+    use serde_json::json;
+    let e = Engine::new(false);
+    let s = e.open_linear(chart()).unwrap();
+    let oval = json!({ "parts": [{ "shape": { "radial": { "x": 0.5, "y": 0.5, "rx": 0.2, "ry": 0.2, "angle": 0, "feather": 0.5 } } }],
+        "adjust": { "exposure_ev": 1 } });
+    let sky = json!({ "parts": [{ "shape": { "sky": { "model": "none-yet" } } }], "invert": true, "adjust": { "exposure_ev": 1 } });
+    let go = |id, masks, show_mask| {
+        let mut r = doc_req(id, &doc_masks(&[], masks), Zoom::Fit, (600, 400));
+        r.show_mask = show_mask;
+        e.render_doc(s, &r).unwrap()
+    };
+    let both = go(1, json!([sky, oval]), Some(0));
+    let why = Skip::NoModel;
+    assert_eq!(both.skipped_masks, [Skipped { mask: 0, why }]);
+    let one = go(2, json!([oval]), None);
+    assert!(both.rgba == one.rgba && one.skipped_masks.is_empty());
 }

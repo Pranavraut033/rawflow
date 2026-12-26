@@ -62,6 +62,7 @@ fn req(id: u64, zoom: Zoom, viewport: (u32, u32)) -> RenderRequest {
         dragging: false,
         clip_highlights: false,
         clip_shadows: false,
+        show_mask: None,
     }
 }
 
@@ -433,4 +434,54 @@ fn s03_a49_over_budget_open_drops_nothing() {
     let big = e.open(&tiff("big", 128, 96));
     assert!(matches!(big, Err(PreviewError::Memory { .. })), "{big:?}");
     assert_eq!(e.stats().held, held);
+}
+
+/// S03-A67: while the model looks for people, for a mask or a lift, the photo's other calls go on.
+#[cfg(feature = "clip")]
+#[test]
+fn s03_a67_finding_people_holds_up_nothing_else() {
+    use rawflow_core::{edit::EditDoc, subject};
+    let _g = Guard::new();
+    // A file of the model's size is a model until it is loaded.
+    let old = std::env::var_os("RAWFLOW_DATA_DIR");
+    std::env::set_var("RAWFLOW_DATA_DIR", common::tmp_dir("a67-data"));
+    std::fs::create_dir_all(subject::model_path().parent().unwrap()).unwrap();
+    let f = std::fs::File::create(subject::model_path()).unwrap();
+    f.set_len(subject::MODEL_BYTES).unwrap();
+
+    let e = Arc::new(Engine::new(false));
+    let id = e.open_linear(gradient(300, 200)).unwrap();
+    let (at_tx, at) = mpsc::channel();
+    let (go, go_rx) = mpsc::channel::<()>();
+    let (at_tx, go_rx) = (Mutex::new(at_tx), Mutex::new(go_rx));
+    set(
+        "preview.find_people",
+        Action::Call(Box::new(move || {
+            at_tx.lock().unwrap().send(()).unwrap();
+            // Ends by itself, so that a held lock fails the test and does not hang it.
+            let _ = go_rx
+                .lock()
+                .unwrap()
+                .recv_timeout(std::time::Duration::from_secs(10));
+        })),
+    );
+    let mut r = req(1, Zoom::Fit, (600, 400));
+    r.params.local = serde_json::from_value(serde_json::json!([
+        { "parts": [{ "shape": { "subject": { "model": subject::MODEL_ID } } }], "adjust": { "exposure_ev": 1 } }
+    ]))
+    .unwrap();
+    let e2 = e.clone();
+    let masked = std::thread::spawn(move || e2.render(id, &r).unwrap());
+    at.recv().unwrap();
+    e.crop_frame(id, &EditDoc::default()).unwrap();
+    e.hover(id, 1, &Params::default(), None, None).unwrap();
+    assert!(!masked.is_finished());
+    go.send(()).expect("the calls waited for the model");
+    // The stand-in cannot be loaded: a failure, asked for once.
+    let f = masked.join().unwrap();
+    assert_eq!(f.skipped_masks.len(), 1);
+    match old {
+        Some(v) => std::env::set_var("RAWFLOW_DATA_DIR", v),
+        None => std::env::remove_var("RAWFLOW_DATA_DIR"),
+    }
 }

@@ -2217,6 +2217,7 @@ pub fn preview_render(
             clip_shadows: req.clip_shadows,
             dragging: req.dragging,
             uncropped: req.uncropped,
+            show_mask: None,
         },
     );
     notice(state, events);

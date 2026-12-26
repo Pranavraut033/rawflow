@@ -1017,7 +1017,7 @@ pub fn wb_multipliers(p: &Params) -> [f32; 3] {
 }
 
 /// `wb_multipliers` with other `temp` and `tint` totals.
-fn wb_multipliers_at(p: &Params, temp: f32, tint: f32) -> [f32; 3] {
+pub(crate) fn wb_multipliers_at(p: &Params, temp: f32, tint: f32) -> [f32; 3] {
     let gains = wb_gains(temp, tint);
     let auto = p.wb_auto.unwrap_or([1.0; 3]);
     let pick = [p.wb_pick[0], 1.0, p.wb_pick[1]];
@@ -1364,24 +1364,9 @@ pub(crate) fn grain_cell(grain_size: f32, scale: f32) -> f32 {
     }
 }
 
-/// Feathered person mask for this photo + the stored lift EV, if lift is on and the model is here.
-/// The EV is decided once by `look auto` (and shown in the reason); render only finds the mask.
-/// `seen_ev` is the auto exposure measured on the as-shot decode (0 for a non-RAW), without target, slider or
-/// `wb_preset`: the mask depends on the photo alone (S02 §3.3b).
-pub(crate) fn subject_mask(
-    px: &[[f32; 3]],
-    w: usize,
-    h: usize,
-    seen_ev: f32,
-    ev: f32,
-) -> Option<(Vec<f32>, f32)> {
-    if ev == 0.0 {
-        return None;
-    }
-    Some((lift_mask(&crate::subject::find(px, w, h, seen_ev)?), ev))
-}
-
-fn lift_mask(p: &crate::subject::People) -> Vec<f32> {
+/// The weights of the subject lift, 0..1. Its EV is decided once by `look auto` (and shown in the reason); render only
+/// finds the person (S02 §3.3b).
+pub(crate) fn lift_mask(p: &crate::subject::People) -> Vec<f32> {
     crate::subject::refine(&p.px, &p.guide, crate::subject::REFINED)
 }
 

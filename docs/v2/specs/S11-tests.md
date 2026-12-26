@@ -154,6 +154,11 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S03-A55 | `preview.rs` | 5.5 | Negative decoded values never show as shot |
 | S03-A56–A57 | `preview.rs` | 5.5 | Subject mask independent of the edit; model installed later (skip `model`, `samples`) |
 | S03-A58 | `fp_preview.rs` | 5.5 | failpoint: a failed re-decode is remembered |
+| S03-A60 | `crates/core/src/local.rs` | 5.5 | Kept mask grids equal fresh ones |
+| S03-A61–A62 | `parity.rs` | 5.5 | Masks on the GPU, and what is sent there (skip `gpu`) |
+| S03-A63–A65 | `preview.rs` | 5.5 | Masks: preview equals export, `show_mask`, a missing model |
+| S03-A66 | `crates/core/src/preview.rs` (`mod mask_tests`) | 5.5 | People masks with a made-up answer, memory |
+| S03-A67 | `fp_preview.rs` | 5.5 | failpoint, feature `clip`: the model runs outside the render lock |
 | S10-A40 | §5a | 3 | manual: contrast in the four theme modes |
 | S10-A41 | §5a | 4 | manual: 1,000-photo scroll gate on the owner's Mac; component clause (visible + 40 tiles) in `app/src/**/*.test.tsx` |
 | S12-A1–A19 | `crates/core/tests/*.rs` (A18–A19), `app/src/text/en.test.ts` (A1–A2), `app/src/**/*.test.tsx` (the rest); the core halves of A1 and A13–A16 (explain plan and pair) are in `crates/core/src/edit.rs` `explain_tests`, `crates/core/tests/preview.rs` and `app/src-tauri/tests/commands.rs` | 3 | text file, tips, help line, "?" renders, explained Auto; A17's 1 s fill is also a §5a row |
@@ -226,6 +231,7 @@ Phase 3 slice: S09-A10, A12, A16, A24, A28, A37, A43 and A45 call S06 share (S09
 | `mem.decode_held` | memory bounds (decode gate) | after a real decode permit is taken, while it is held (not on a nested acquire) | Count, Call (park the holder) or Panic (the permit is still freed). Tests size the gate with `mem::set_decode_permits(total)`, where `total` counts the reserved interactive permit (`total` 2 = 1 background + 1 reserved; 1 = one shared permit; 0 panics) | S11 |
 | `mem.pool_load` | memory bounds (model pools) | in `mem::Pool::get`, after a load slot is taken and before the model loads (outside the pool lock) | Count (loads; `auto_one` twice loads the scene and subject models once) or Panic (the slot is freed, nothing is kept) | S11 |
 | `preview.decode` | S03-A48–A49, S03-A58 | `Engine::open` and the re-decode, under the interactive decode permit after room is made, before `render::decode` | Call (read `stats().held`) or Error (`E_DECODE_CORRUPT`) | S11 |
+| `preview.find_people` | S03-A67 | `Decoded::people`, before the model runs, without the session's render lock | Call (blocks) | S11 |
 | `record_export.before_row` | S08-A44 | `record_export` for A, after its file is written | Error (library code) | S11 |
 | `app_command.before_call` | S09-A6 | a test-only command wrapper | Panic | S11 |
 | `app_job.before_body` | S09-A6 | a test-only job body | Panic | S11 |

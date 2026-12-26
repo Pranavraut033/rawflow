@@ -52,11 +52,18 @@ pub struct Skipped {
 pub struct Layers {
     pub on: Vec<Layer>,
     pub skipped: Vec<Skipped>,
+    /// The weights of the mask asked for with `show`, whether it acts or not.
+    pub shown: Option<Arc<Grid>>,
 }
 
 /// The mask acts and asks for the people model of this build.
 pub fn needs_people(m: &LocalMask) -> bool {
-    m.is_active() && m.parts.iter().any(|p| finds_people(&p.shape))
+    m.is_active() && has_people(m)
+}
+
+/// A part of the mask asks for the people model of this build.
+pub(crate) fn has_people(m: &LocalMask) -> bool {
+    m.parts.iter().any(|p| finds_people(&p.shape))
 }
 
 /// The mask acts, and names a model that is not here; `people`: the people model is.
@@ -114,37 +121,130 @@ pub fn layers(
     seen_ev: f32,
     people: Option<&People>,
 ) -> Layers {
-    let mut active: Vec<(usize, &LocalMask)> = masks
-        .iter()
-        .enumerate()
-        .filter(|(_, m)| m.is_active())
-        .collect();
-    if active.is_empty() || w == 0 || h == 0 {
-        return Layers::default();
+    Kept::default().layers(masks, None, (px, w, h), seen_ev, people)
+}
+
+/// What an open photo keeps between renders, so that a slider builds no grid and a changed shape builds one.
+#[derive(Default)]
+pub(crate) struct Kept {
+    /// Per mask of the last list; only its parts, `invert` and `range` count.
+    grids: Vec<(LocalMask, Arc<Grid>)>,
+    /// Read by the ranges; dropped with the last one.
+    tones: Option<Vec<Tone>>,
+    /// `People::weights`, once the model answered.
+    found: Option<Option<Vec<f32>>>,
+    brushes: Vec<Painted>,
+}
+
+/// A brush with all but its newest stroke, so that a stroke being drawn, or the next one, paints on it.
+#[derive(Default)]
+struct Painted {
+    strokes: Vec<MaskStroke>,
+    px: Vec<f32>,
+}
+
+/// Brushes kept at once: one being painted, and one that takes away from the same mask.
+const BRUSHES: usize = 2;
+
+impl Kept {
+    pub(crate) fn bytes(&self) -> u64 {
+        let f = std::mem::size_of::<f32>();
+        let grids: usize = self.grids.iter().map(|g| g.1.px.len() * f).sum();
+        let brushes: usize = self.brushes.iter().map(|b| b.px.len() * f).sum();
+        let tones = self
+            .tones
+            .as_ref()
+            .map_or(0, |t| std::mem::size_of_val(t.as_slice()));
+        let found = self
+            .found
+            .iter()
+            .flatten()
+            .map(|p| p.len() * f)
+            .sum::<usize>();
+        (grids + brushes + tones + found) as u64
     }
-    // Sums of f32 depend on their order; with one of its own, the order of the list changes no bit.
-    active.sort_by_cached_key(|(_, m)| serde_json::to_string(m).unwrap_or_default());
-    let found = match people {
-        _ if !active.iter().any(|(_, m)| needs_people(m)) => Err(Skip::NoModel),
-        None => Err(Skip::NoModel),
-        Some(p) => p.weights().ok_or(Skip::NoPerson),
-    };
-    let tones = active
-        .iter()
-        .any(|(_, m)| m.range != MaskRange::default())
-        .then(|| tones(px, w, h, seen_ev));
-    let mut out = Layers::default();
-    for (mask, m) in active {
-        match grid(m, w, h, tones.as_deref(), found.as_deref().map_err(|e| *e)) {
-            Ok(g) => out.on.push(Layer {
-                grid: Arc::new(g),
-                add: amounts(&m.adjust, m.amount),
-            }),
-            Err(why) => out.skipped.push(Skipped { mask, why }),
+
+    /// `local::layers`, with the grid of mask `show` in `shown`, also when that mask does not act. Each of its
+    /// calls gets the same decode.
+    pub(crate) fn layers(
+        &mut self,
+        masks: &[LocalMask],
+        show: Option<usize>,
+        (px, w, h): (&[[f32; 3]], usize, usize),
+        seen_ev: f32,
+        people: Option<&People>,
+    ) -> Layers {
+        let same = |a: &LocalMask, b: &LocalMask| {
+            a.invert == b.invert && a.range == b.range && a.parts == b.parts
+        };
+        self.grids.retain(|(k, _)| masks.iter().any(|m| same(k, m)));
+        let ranged = |m: &LocalMask| m.range != MaskRange::default();
+        if !masks.iter().any(ranged) {
+            self.tones = None;
         }
+        let brushed = |m: &LocalMask| {
+            m.parts
+                .iter()
+                .any(|p| matches!(p.shape, MaskShape::Brush { .. }))
+        };
+        if !masks.iter().any(brushed) {
+            self.brushes.clear();
+        }
+        let mut out = Layers::default();
+        let mut wanted: Vec<(usize, &LocalMask)> = masks
+            .iter()
+            .enumerate()
+            .filter(|(i, m)| m.is_active() || show == Some(*i))
+            .collect();
+        if wanted.is_empty() || w == 0 || h == 0 {
+            return out;
+        }
+        // Sums of f32 depend on their order; with one of its own, the order of the list changes no bit.
+        wanted.sort_by_cached_key(|(_, m)| serde_json::to_string(m).unwrap_or_default());
+        if let (None, Some(p)) = (&self.found, people) {
+            if wanted.iter().any(|(_, m)| has_people(m)) {
+                self.found = Some(p.weights());
+            }
+        }
+        for (mask, m) in wanted {
+            let kept = self.grids.iter().find(|(k, _)| same(k, m));
+            let g = match kept.map(|(_, g)| g.clone()) {
+                Some(g) => g,
+                None => {
+                    if ranged(m) && self.tones.is_none() {
+                        self.tones = Some(tones(px, w, h, seen_ev));
+                    }
+                    let found = match &self.found {
+                        None => Err(Skip::NoModel),
+                        Some(None) => Err(Skip::NoPerson),
+                        Some(Some(p)) => Ok(p.as_slice()),
+                    };
+                    match grid(m, w, h, self.tones.as_deref(), found, &mut self.brushes) {
+                        Ok(g) => {
+                            let g = Arc::new(g);
+                            self.grids.push((m.clone(), g.clone()));
+                            g
+                        }
+                        Err(why) => {
+                            out.skipped.push(Skipped { mask, why });
+                            continue;
+                        }
+                    }
+                }
+            };
+            if show == Some(mask) {
+                out.shown = Some(g.clone());
+            }
+            if m.is_active() {
+                out.on.push(Layer {
+                    grid: g,
+                    add: amounts(&m.adjust, m.amount),
+                });
+            }
+        }
+        out.skipped.sort_by_key(|s| s.mask);
+        out
     }
-    out.skipped.sort_by_key(|s| s.mask);
-    out
 }
 
 /// Grid size for a `w × h` frame, of the same shape.
@@ -156,13 +256,14 @@ pub fn grid_size(w: usize, h: usize) -> (usize, usize) {
 }
 
 /// The weights of one mask for a `w × h` frame: its parts in order, its `invert`, its range. `tones` = [`tones`] (only
-/// read by a range), `people` = the weights of the people found.
-pub fn grid(
+/// read by a range), `people` = the weights of the people found, `brushes` = what earlier calls painted.
+fn grid(
     m: &LocalMask,
     w: usize,
     h: usize,
     tones: Option<&[Tone]>,
     people: Result<&[f32], Skip>,
+    brushes: &mut Vec<Painted>,
 ) -> Result<Grid, Skip> {
     let (gw, gh) = grid_size(w, h);
     let mut out = vec![0f32; gw * gh];
@@ -173,7 +274,7 @@ pub fn grid(
                 each(gw, gh, |u, v| subject::sample(found, u, v))
             }
             MaskShape::Subject { .. } | MaskShape::Sky { .. } => return Err(Skip::NoModel),
-            MaskShape::Brush { strokes } => brush(strokes, w, h, gw, gh),
+            MaskShape::Brush { strokes } => painted(strokes, (w, h), (gw, gh), brushes),
             s => shape(s, w, h, gw, gh),
         };
         out.par_iter_mut().zip(&one).for_each(|(o, s)| {
@@ -292,8 +393,49 @@ struct Path {
     y: [f32; 2],
 }
 
-/// Strokes in order, each at its largest weight along its line: painting keeps the larger weight, erasing takes away.
-fn brush(strokes: &[MaskStroke], w: usize, h: usize, gw: usize, gh: usize) -> Vec<f32> {
+/// The weights of a brush, painted on what `kept` has of it.
+fn painted(
+    strokes: &[MaskStroke],
+    frame: (usize, usize),
+    cells: (usize, usize),
+    kept: &mut Vec<Painted>,
+) -> Vec<f32> {
+    let Some((last, first)) = strokes.split_last() else {
+        return vec![0.0; cells.0 * cells.1];
+    };
+    let mut base = match kept.iter().position(|b| strokes.starts_with(&b.strokes)) {
+        Some(i) => kept.remove(i),
+        None => Painted {
+            strokes: Vec::new(),
+            px: vec![0.0; cells.0 * cells.1],
+        },
+    };
+    if let Some(more) = first.get(base.strokes.len()..).filter(|m| !m.is_empty()) {
+        brush(&mut base.px, more, frame, cells);
+        base.strokes.extend_from_slice(more);
+    }
+    let mut out = base.px.clone();
+    // The newest stroke was just taken back when the kept ones are all there is.
+    if base.strokes.len() < strokes.len() {
+        brush(&mut out, std::slice::from_ref(last), frame, cells);
+    }
+    if !base.strokes.is_empty() {
+        if kept.len() >= BRUSHES {
+            kept.remove(0);
+        }
+        kept.push(base);
+    }
+    out
+}
+
+/// Strokes in order onto `out`, each at its largest weight along its line: painting keeps the larger weight, erasing
+/// takes away.
+fn brush(
+    out: &mut [f32],
+    strokes: &[MaskStroke],
+    (w, h): (usize, usize),
+    (gw, gh): (usize, usize),
+) {
     let (fw, fh) = (w as f32, h as f32);
     let (cw, ch) = (fw / gw as f32, fh / gh as f32);
     let top = f32::from(crate::edit::local::STROKE_GRID);
@@ -326,7 +468,6 @@ fn brush(strokes: &[MaskStroke], w: usize, h: usize, gw: usize, gh: usize) -> Ve
             }
         })
         .collect();
-    let mut out = vec![0f32; gw * gh];
     out.par_chunks_mut(gw).enumerate().for_each_init(
         || vec![0f32; gw],
         |near, (gy, row)| {
@@ -383,7 +524,6 @@ fn brush(strokes: &[MaskStroke], w: usize, h: usize, gw: usize, gh: usize) -> Ve
             }
         },
     );
-    out
 }
 
 /// What a range reads of a cell: brightness 0..1, hue 0..360, saturation 0..1.
@@ -481,7 +621,7 @@ mod tests {
     }
 
     fn of(m: &LocalMask, w: usize, h: usize) -> Grid {
-        grid(m, w, h, None, Err(Skip::NoModel)).unwrap()
+        grid(m, w, h, None, Err(Skip::NoModel), &mut Vec::new()).unwrap()
     }
 
     fn add(s: MaskShape) -> LocalMask {
@@ -716,5 +856,72 @@ mod tests {
         );
         let g = &l.on[0].grid;
         assert!(g.at(0.2, 0.5) > 0.95 && g.at(0.8, 0.5) < 0.05);
+    }
+
+    /// S03-A60: strokes added, grown, taken back, erased and swapped one render after the other give the bits of a
+    /// fresh grid, and only a changed shape or range makes a new one.
+    #[test]
+    fn s03_a60_kept_grids_equal_fresh_ones() {
+        let (w, h) = (400, 200);
+        let px: Vec<[f32; 3]> = (0..w * h).map(|i| [(i % w) as f32 / 400.0; 3]).collect();
+        let stroke = |n: u16, erase| MaskStroke {
+            r: 0.04 + f64::from(n % 3) * 0.02,
+            soft: 0.6,
+            erase,
+            pts: vec![n * 300, 300, 4000 - n * 200, 3000, n * 100, 2000],
+        };
+        let all: Vec<MaskStroke> = (0..8).map(|n| stroke(n, n % 3 == 2)).collect();
+        let brushed = |s: &[MaskStroke]| {
+            add(MaskShape::Brush {
+                strokes: s.to_vec(),
+            })
+        };
+        let mut grown = all[..5].to_vec();
+        grown[4].pts.extend([10, 10]);
+        let mut other = all[..5].to_vec();
+        other[1].r = 0.2;
+        let mut kept = Kept::default();
+        let mut run = |masks: &[LocalMask]| {
+            let got = kept.layers(masks, None, (&px, w, h), 0.0, None);
+            let want = layers(masks, &px, w, h, 0.0, None);
+            assert_eq!(got.on.len(), want.on.len());
+            for (a, b) in got.on.iter().zip(&want.on) {
+                assert!(a.grid == b.grid && a.add == b.add);
+            }
+            (got.on, kept.bytes())
+        };
+        for s in [
+            &all[..1],
+            &all[..4],
+            &all[..5],
+            &grown,
+            &all[..5],
+            &all[..4],
+            &all[..2],
+            &other,
+            &all,
+        ] {
+            run(&[brushed(s)]);
+        }
+        let mut two = brushed(&all);
+        two.parts.push(MaskPart {
+            op: PartOp::Subtract,
+            invert: false,
+            shape: MaskShape::Brush { strokes: other },
+        });
+        run(&[two.clone()]);
+
+        // A slider keeps the grid, a range replaces it, and what no mask uses goes.
+        let cells = (w * h * 4) as u64;
+        let (a, before) = run(&[two.clone()]);
+        assert_eq!(before, 3 * cells);
+        two.adjust.exposure_ev = -1.0;
+        two.amount = 0.5;
+        assert!(Arc::ptr_eq(&a[0].grid, &run(&[two.clone()]).0[0].grid));
+        two.range.luma = Some([0.1, 0.2, 0.6, 0.8]);
+        let (b, more) = run(&[two]);
+        assert!(!Arc::ptr_eq(&a[0].grid, &b[0].grid));
+        assert_eq!(more, 6 * cells);
+        assert_eq!(run(&[]).1, 0);
     }
 }
