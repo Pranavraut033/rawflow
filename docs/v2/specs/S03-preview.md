@@ -123,7 +123,7 @@ its long edge is treated as 512.
 the `nr` reach (S02 §3.4, 62 at `s = 1`), counted whether `nr` is on or not so moving its slider never re-uploads.
 The `nr` levels run as one pass to float planes and one pass per level writing planes and bands (`rgba32float`, two
 targets), 6 passes at `s = 1`; their four textures are made on the first render with `nr` on and count 16 bytes a texel
-each.
+each. The finished planes stay with the uploaded rectangle, and no `nr` pass runs until something they were made from changes (`S02-A69`).
 **Source rectangle** = the bounding box of the frame's four corners mapped through `geometry::output_to_source`, grown by
 what a sample reads around a position (1 pixel before, 2 after; S02 §3.9), the margin and, when `distortion` is on, by `lens::max_shift(knots, w, h)`. **Bound:** the frame is at most `F_w × F_h`
 (the viewport, or the `Fit` frame when larger), and the bounding box of a rotated `F_w × F_h` box is at most

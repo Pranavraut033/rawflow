@@ -1074,6 +1074,74 @@ fn s02_a3_neutral_params_gpu_bytes() {
     );
 }
 
+/// S02-A69: the `nr` passes run again only when their input changes, and a frame drawn from the kept planes has the
+/// bytes of one that ran them.
+#[test]
+fn s02_a69_nr_passes_are_kept_while_their_input_is() {
+    let Some(gpu) = gpu() else {
+        return common::skip("gpu", "no adapter; S02-A69");
+    };
+    let mut lin = noisy_chart();
+    lin.raw = true;
+    lin.cam = Some(common::sony_cam([2.6, 1.0, 1.8]));
+    let id = gpu.open_linear(lin.clone()).unwrap();
+    let nr = |f: fn(&mut Params)| {
+        let mut p = Params {
+            nr_luma: 60.0,
+            nr_color: 40.0,
+            ..params()
+        };
+        f(&mut p);
+        p
+    };
+    // (what changed since the frame before, passes: 6 of `nr`, then scene and display)
+    let steps: [(&str, Params, usize); 10] = [
+        ("first", nr(|_| {}), 8),
+        ("exposure", nr(|p| p.exposure_ev = 0.4), 2),
+        (
+            "contrast, colour",
+            nr(|p| (p.contrast, p.temp) = (30.0, 25.0)),
+            2,
+        ),
+        ("nr luma", nr(|p| p.nr_luma = 61.0), 8),
+        (
+            "nr detail",
+            nr(|p| (p.nr_luma, p.nr_detail) = (61.0, 20.0)),
+            8,
+        ),
+        (
+            "wb preset: signed",
+            nr(|p| p.wb_preset = WbPreset::Tungsten),
+            8,
+        ),
+        (
+            "exposure over it",
+            nr(|p| (p.wb_preset, p.exposure_ev) = (WbPreset::Tungsten, 0.3)),
+            2,
+        ),
+        ("as shot again", nr(|_| {}), 8),
+        ("nr off", params(), 2),
+        ("nr on again", nr(|_| {}), 2),
+    ];
+    let mut bad = Vec::new();
+    for (i, (name, p, passes)) in steps.into_iter().enumerate() {
+        let mut r = fit(i as u64 + 1, (1600, 1000));
+        r.params = p;
+        let kept = gpu.render(id, &r).unwrap();
+        let got = gpu.gpu_last_passes();
+        if got != Some(passes) {
+            bad.push(format!("{name}: {got:?} passes, not {passes}"));
+        }
+        // A new engine has nothing kept.
+        let fresh = engine(true, false);
+        let other = fresh.open_linear(lin.clone()).unwrap();
+        if fresh.render(other, &r).unwrap().rgba != kept.rgba {
+            bad.push(format!("{name}: not the bytes of a new render"));
+        }
+    }
+    assert!(bad.is_empty(), "S02-A69:\n{}", bad.join("\n"));
+}
+
 fn geo(f: impl FnOnce(&mut geometry::Geometry)) -> geometry::Geometry {
     let mut g = geometry::Geometry::default();
     f(&mut g);

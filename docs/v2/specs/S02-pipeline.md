@@ -469,6 +469,7 @@ State left by every `RenderError`: nothing written (output file unchanged, `.jpg
 | S02-A66 | On a plain grey image `raw_max` stays under 0.5; on every sample JPEG `raw_max`, 0 to 1, is printed and the stretched mask reaches 1, or is all 0 where the model gave 0. Skip `model`, `samples`. |
 | S02-A67 | Goldens `blown_as_shot`, `blown_tungsten` and `tone_limit` (§3.12). |
 | S02-A68 | A white scene on a sensor that stops at 0.6, 0.90, 0.93, 0.95 and 0.97 of the white level: the level is found to 1e-3 in each channel, with a hot pixel above it, and in red also when red does not clip. Not found on a gradient that ends at 0.95 or an even surface with 1 % noise; at 0.5 % noise the guard moves a neutral surface by at most 0.04 and a green or blue one by nothing. With `RAWFLOW_SAMPLES` (all files in a release build): a file that clips nothing has none, nor with its brightest value moved to 0.90 and 0.95; a clipped file whose white level is raised so that its sensor stops at 0.90, 0.93 and 0.95 has it to 0.004, and there every fully blown pixel is neutral and none with green blown is magenta, as shot and at Daylight. |
+| S02-A69 | The GPU runs the `nr` passes only when their input changed: exposure, contrast and temperature leave scene and display (2 passes), an `nr` amount, `nr.detail` or a `wb_preset` runs all 8, and switching `nr` off and on again runs none of them. Every one of these frames has the bytes of a new engine's. |
 
 ## 6. Non-goals
 

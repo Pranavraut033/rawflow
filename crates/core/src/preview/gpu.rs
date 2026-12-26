@@ -216,6 +216,11 @@ impl Uni {
             tn: *crate::render::tone_slopes(),
         }
     }
+
+    fn nr_key(&self) -> NrKey {
+        let [[_, _, _, signed], ..] = self.rgb;
+        (self.nrt, self.nrv[3], signed != 0.0, self.ex[3] != 0.0)
+    }
 }
 
 /// The `rgba8unorm` target and readback buffer of a frame size.
@@ -238,8 +243,14 @@ struct Slot {
     c: wgpu::TextureView,
     /// `nr` ping-pong planes and bands (`rgba32float`), made on the first render with `nr` on.
     nr: Option<[wgpu::TextureView; 4]>,
+    /// What the planes in `nr` were made with (`Uni::nr_key`); `None` until a frame with `nr` was drawn.
+    nr_done: Option<NrKey>,
     out: Option<Out>,
 }
+
+/// Every uniform the `nr` passes read: the levels, how many, and the two switches of `src_px` (camera RGB kept
+/// signed, highlight fade). The rest of their input is the slot's upload.
+type NrKey = ([[f32; 4]; 5], f32, bool, bool);
 
 /// Identity of a stage-5 source-position map (decode, level, frame, geometry).
 pub(super) type GeoKey = Vec<u64>;
@@ -602,6 +613,7 @@ impl Gpu {
             b: view(target(HALF, rt)),
             c: view(target(HALF, rt)),
             nr: None,
+            nr_done: None,
             out: None,
         };
         if self.slots.len() >= SLOTS {
@@ -845,14 +857,20 @@ impl Gpu {
         let dummy = &self.dummy_f;
         let (clarity, sharpen) = (u.dims[2] > 0, u.ex[0] > 0.0);
         // `nr`: planes into n0, then each level reads (planes, bands) from one pair and writes the
-        // other; the scene pass reads the last pair.
+        // other; the scene pass reads the last pair. Planes made with the same input are read again.
+        let nr_key = nr_on.then(|| u.nr_key());
+        let nr_kept = nr_key.is_some() && s.nr_done == nr_key;
         let mut nr_passes = Vec::new();
         let mut scene_group = group(&s.src, mask_v.unwrap_or(dummy));
         if let (true, Some([n0, n1, a0, a1])) = (nr_on, s.nr.as_ref()) {
-            nr_passes.push((&self.nr_in, group(&s.src, dummy), [n0, n0]));
+            if !nr_kept {
+                nr_passes.push((&self.nr_in, group(&s.src, dummy), [n0, n0]));
+            }
             let (mut cur, mut nxt) = ((n0, a0), (n1, a1));
             for pipe in self.nr_lv.iter().take(u.nrv[3] as usize) {
-                nr_passes.push((pipe, group(cur.0, cur.1), [nxt.0, nxt.1]));
+                if !nr_kept {
+                    nr_passes.push((pipe, group(cur.0, cur.1), [nxt.0, nxt.1]));
+                }
                 std::mem::swap(&mut cur, &mut nxt);
             }
             scene_group = group3(cur.0, mask_v.unwrap_or(dummy), cur.1);
@@ -938,6 +956,10 @@ impl Gpu {
         let n_passes = passes.len() + nr_passes.len();
         let rows = read_back(d, q, &self.failed, enc, out, 4);
         self.last_passes = n_passes;
+        // After a failure the engine drops this `Gpu`, so nothing reads planes that were not drawn.
+        if let (Some(_), Some(s)) = (nr_key, self.slots.get_mut(i)) {
+            s.nr_done = nr_key;
+        }
         rows
     }
 

@@ -145,6 +145,7 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S02-A66 | `pipeline.rs` | 5.5 | Raw maximum of the subject mask (skip `model`, `samples`) |
 | S02-A67 | `golden.rs` | 5.5 | Goldens of the highlight rebuild and the tone limit |
 | S02-A68 | `decode.rs`, `samples.rs` | 5.5 | Sensors that stop below the white level; real files in `samples.rs` (skip `samples`) |
+| S02-A69 | `parity.rs` | 5.5 | `nr` planes kept on the GPU while their input is the same (skip `gpu`) |
 | S03-A52 | `preview.rs` | 5.5 | Uncropped frame; GPU half in `parity.rs` (skip `gpu`) |
 | S03-A53 | `preview.rs` | 5.5 | `Engine::crop_frame` |
 | S03-A54 | `preview.rs` | 5.5 | `Engine::faces` |

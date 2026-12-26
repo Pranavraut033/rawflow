@@ -1228,3 +1228,20 @@ run in turn, median of 7, on a Mac with other builds running.
   Catmull-Rom, 0.0075 without the limit to the 2 × 2 pixels around.
 - **Resize and sharpening together** (calculated): waves of 8, 5, 3.7, 3 and 2.3 output pixels keep 0.99, 0.97, 0.91, 0.84 and 0.67
   of their strength, against 0.95, 0.88, 0.78, 0.68 and 0.52 without the sharpening; never above 1.
+
+## Noise reduction during a slider drag (2026-12-26, S02 §3.4)
+
+The GPU ran the `nr` passes on every frame of a drag, also when only a later step changed. Now the planes are kept with the
+uploaded rectangle until something they were made from changes. Exposure moved in 60 steps through `Engine::render`, `nr` luma and
+colour 60, on DSC02341.ARW in a 2400×1600 view, `dragging`; release build, Apple M1 Pro, temporary test. The first frame is left out.
+
+| View | `nr` | Passes, before / after | Median, before / after | p95, before / after |
+|---|---|---|---|---|
+| Fit (1067×1600) | off | 3 / 3 | 4.96 / 4.29 ms | 8.61 / 5.65 ms |
+| Fit | on | 7 / 3 | 9.63 / 4.58 ms | 14.78 / 8.44 ms |
+| 1:1 (2400×1600) | off | 3 / 3 | 9.14 / 5.65 ms | 14.84 / 8.81 ms |
+| 1:1 | on | 9 / 3 | 33.40 / 6.92 ms | 40.06 / 8.71 ms |
+
+- **Measured on a loaded Mac** (load average 164 just after the second run), one run each: the "off" rows, which did not change, show how much
+  that moves the numbers.
+- A drag of a noise reduction slider itself still runs every pass.
