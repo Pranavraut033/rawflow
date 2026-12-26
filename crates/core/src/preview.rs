@@ -137,7 +137,7 @@ pub struct RetouchPoint {
     pub y: f64,
 }
 
-/// The source the core proposes for a heal spot, in the fractions a `Spot` stores (S03 §3.1 `retouch_source`).
+/// The source the core proposes for a heal or clone spot, in the fractions a `Spot` stores (S03 §3.1 `retouch_source`).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -155,7 +155,7 @@ pub struct RetouchMark {
     pub v: f64,
     /// Radius as a fraction of the shown frame's width.
     pub r: f64,
-    /// The source circle's centre; only `heal` has one. Its radius is `r`.
+    /// The source circle's centre; `red_eye` has none. Its radius is `r`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub su: Option<f64>,
@@ -1784,7 +1784,7 @@ impl Engine {
         })
     }
 
-    /// Where a heal spot at (`x`, `y`) with radius `r` should copy from: `retouch::suggest_source` on the decode,
+    /// Where a heal or clone spot at (`x`, `y`) with radius `r` should copy from: `retouch::suggest_source` on the decode,
     /// without the photo's other spots.
     pub fn retouch_source(
         &self,

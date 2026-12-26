@@ -566,6 +566,26 @@ fn s02_a27_goldens_new_ops() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// S02-A73: a clone spot over the ramps and the colour patches, copied from another patch without any correction.
+#[test]
+fn s02_a73_golden_clone() {
+    set_exact_math(true);
+    let mut px = chart();
+    let spot = edit::Spot {
+        kind: edit::SpotKind::Clone,
+        x: 0.25,
+        y: 0.4,
+        r: 0.1,
+        feather: 0.3,
+        sx: Some(0.75),
+        sy: Some(0.6),
+    };
+    rawflow_core::retouch::apply(&mut px, W, H, &[spot]);
+    let img = render2(px, &[]);
+    assert!(max_diff(&img, &render2(chart(), &[])) > 3);
+    check("clone", &img).unwrap();
+}
+
 /// Eight colours of light, each a band whose exposure runs from black to 4 times the green clip point of the sensor,
 /// decoded at a daylight white balance.
 fn blown_ramps() -> rawflow_core::render::Linear {

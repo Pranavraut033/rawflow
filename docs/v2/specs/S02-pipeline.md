@@ -476,6 +476,7 @@ State left by every `RenderError`: nothing written (output file unchanged, `.jpg
 | S02-A70 | Colour grading: one colour in shadows, midtones and highlights at balance 0 shifts every pixel by the same amount (to 1e-6); a midtone hue without strength changes no byte; golden `grading`; GPU parity with midtones alone and with all three, without a pass of its own. |
 | S02-A71 | Black and white mix (`basic.hsl.*.l` with `basic.monochrome`; no field and no step of its own, since HSL runs before the grey mix): the picture stays grey, blue Luminance −80 and 80 make a blue darker and lighter, green Luminance leaves it alone, 0 gives the bytes of plain black and white; golden `bw_mix`; GPU parity. |
 | S02-A72 | Manual distortion, −100..100 in steps of 20, on four frame shapes, without camera knots, over barrel, pincushion and mixed ones, and with `optics.distortion` off: no edge position maps more than 0.1 px off the photo, the edge is reached (0.999), the source radius grows all the way to the corner, and `unmap` returns within 0.5 px; 0 gives the camera's own knots. GPU against CPU and preview against export in four of these; 0 adds no GPU pass, and after another amount the frame has the bytes of a new engine's. Golden `distortion`. |
+| S02-A73 | Clone spot: with a hard edge every pixel of the circle is its source pixel, where a heal takes on the light around the spot; with a soft edge each lies between the two; nothing outside the circle changes, nor anything without a source. Golden `clone`; GPU parity, without a pass of its own. |
 
 ## 6. Non-goals
 

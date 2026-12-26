@@ -32,7 +32,7 @@ S06 (presets) in `docs/v2/specs/`. Preset schema 2 is defined in `docs/v2/specs/
   crop and rotate never move them. Photo-only: presets refuse it, strength skips it, `to_v1` and `before_doc` drop it, paste
   leaves it out unless picked. Write with `EditDoc::add_spot` and `remove_spot`; map clicks with `Engine::retouch_point`.
 - `Op::Local` (`edit/local.rs`, S01 §3.2.1) is up to 8 masks, each a stack of shapes with its own sliders, photo-only like
-  `retouch`. No stage draws it yet, nor `SpotKind::Clone`. Drawing one
+  `retouch`. No stage draws it yet. Drawing one
   does not raise `PIPELINE_VERSION`: no build in use could store these fields before (2026-12-26).
 - `split_tone` is "Colour grading" in the apps. `SPLIT_FIELDS` is both the panel order and the order of `Params::split`.
 - **Version:** `EditDoc::min_version` picks `v`: 3 only while something that came with version 3 is away from its default, else
@@ -85,7 +85,7 @@ S06 (presets) in `docs/v2/specs/`. Preset schema 2 is defined in `docs/v2/specs/
 | `crates/core/src/edit/curve.rs` | `curve_edit`: every tone-curve point rule |
 | `crates/core/src/edit/local.rs` | The `local` op: mask types, limits, `rounded`, `check` |
 | `crates/core/src/edit/fine.rs` | `fine_tune`, `fine_tune_ops`, `FineTune`, `FineField`, `Blend`, `blend_of`, `PHOTO_ONLY` |
-| `crates/core/src/retouch.rs` | Retouch pixels: heal, red-eye, `suggest_source` |
+| `crates/core/src/retouch.rs` | Retouch pixels: heal, clone, red-eye, `suggest_source` |
 | `crates/core/src/text.rs` | Guidance text read from `app/src/text/en.json` |
 | `crates/core/src/look.rs` | v1 editor model and preset JSON v1; `Params` (render input) |
 | `crates/core/src/preset.rs` | Preset schema 2: `parse`, `validate`, `fingerprint`, `slug`, `PresetError` |

@@ -130,7 +130,7 @@ extension EditModel {
                 let xy = try await client.previewRetouchPoint(
                     RetouchPointReq(docJson: text, session: session, u: at.x, uncropped: false, v: at.y))
                 var source: RetouchSource?
-                if kind == .heal {
+                if kind != .redEye {
                     source = try await client.previewRetouchSource(
                         RetouchSourceReq(docJson: text, r: brush.r, session: session, x: xy.x, y: xy.y))
                 }

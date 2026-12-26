@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Retouch spots (S01 `retouch`) on the scene-linear decode, before every other stage. `heal` copies a source circle
 //! and adds a smooth correction: the difference (target − source) on the circle's edge, carried inward by Laplace's
-//! equation, so the copy meets its surroundings without a seam. `red_eye` takes the red out where it dominates.
+//! equation, so the copy meets its surroundings without a seam. `clone` copies the circle as it is. `red_eye` takes the red out where it dominates.
 //! rawflow's own formulas (not ported from darktable or RapidRAW).
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
@@ -107,23 +107,30 @@ pub fn apply(px: &mut [Px], w: usize, h: usize, spots: &[Spot]) {
             continue;
         }
         match (s.kind, s.sx, s.sy) {
-            (SpotKind::Heal, Some(sx), Some(sy)) => {
+            (kind @ (SpotKind::Heal | SpotKind::Clone), Some(sx), Some(sy)) => {
                 // Whole pixels, so the copied grain is not blurred.
                 let off = (
                     ((sx - s.x) * w as f64).round() as i64,
                     ((sy - s.y) * h as f64).round() as i64,
                 );
-                heal(px, w, h, &c, off);
+                let fit = (kind == SpotKind::Heal).then(|| Correction::solve(px, w, h, &c, off));
+                copy(px, w, h, &c, off, fit.as_ref());
             }
-            // A clone spot is only stored so far; it is not drawn yet.
             (SpotKind::Heal | SpotKind::Clone, ..) => {}
             (SpotKind::RedEye, ..) => red_eye(px, w, h, &c),
         }
     }
 }
 
-fn heal(px: &mut [Px], w: usize, h: usize, c: &Circle, (dx, dy): (i64, i64)) {
-    let field = Correction::solve(px, w, h, c, (dx, dy));
+/// The circle `(dx, dy)` away over `c`, with `fit` added when there is one (`heal`).
+fn copy(
+    px: &mut [Px],
+    w: usize,
+    h: usize,
+    c: &Circle,
+    (dx, dy): (i64, i64),
+    fit: Option<&Correction>,
+) {
     // The source is copied first: it may overlap the circle being written.
     let (x0, y0) = ((c.cx - c.r).floor() as i64, (c.cy - c.r).floor() as i64);
     let side = (2.0 * c.r).ceil() as usize + 2;
@@ -136,7 +143,7 @@ fn heal(px: &mut [Px], w: usize, h: usize, c: &Circle, (dx, dy): (i64, i64)) {
     c.each(px, w, h, |x, y, k, p| {
         let i = (y as i64 - y0) as usize * side + (x as i64 - x0) as usize;
         let s = src.get(i).copied().unwrap_or(*p);
-        let add = field.sample(x as f32, y as f32);
+        let add = fit.map_or([0.0; 3], |f| f.sample(x as f32, y as f32));
         for ((o, s), a) in p.iter_mut().zip(s).zip(add) {
             // Never below 0, except where the pixels are (a decode whose `wb_preset` is still to come).
             let floor = s.min(*o).min(0.0);
@@ -265,7 +272,7 @@ fn red_eye(px: &mut [Px], w: usize, h: usize, c: &Circle) {
     });
 }
 
-/// Where a heal of the circle at (`x`, `y`) with radius `r` (fractions as in `Spot`) should copy from: of 12 directions
+/// Where a heal or clone of the circle at (`x`, `y`) with radius `r` (fractions as in `Spot`) should copy from: of 12 directions
 /// at 2.5 and 4 radii, the circle inside the frame that is smoothest and closest in colour to the target's surroundings.
 pub fn suggest_source(px: &[Px], w: usize, h: usize, x: f64, y: f64, r: f64) -> (f64, f64) {
     if w == 0 || h == 0 {
@@ -447,6 +454,54 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// S02-A73: a clone is its source, pixel for pixel, where a heal takes on the light around the spot; the soft edge
+    /// mixes the two, and nothing outside the circle moves.
+    #[test]
+    fn s02_a73_clone_copies_without_correction() {
+        let before = image(|x, y| {
+            let light = if x < 100 { 0.1 } else { 0.6 };
+            [light + ((x * 7 + y * 13) % 10) as f32 / 100.0, light, -0.01]
+        });
+        let spot = |kind, feather| Spot {
+            kind,
+            feather,
+            ..heal_spot(0.25, 0.5, 0.05, 0.75, 0.5)
+        };
+        let run = |s: Spot| {
+            let mut px = before.clone();
+            apply(&mut px, W, H, &[s]);
+            px
+        };
+        let (hard, soft) = (
+            run(spot(SpotKind::Clone, 0.0)),
+            run(spot(SpotKind::Clone, 0.5)),
+        );
+        let healed = run(spot(SpotKind::Heal, 0.0));
+        let r = (0.05 * W as f64) as f32;
+        for i in 0..before.len() {
+            let d = dist(i, 0.25, 0.5);
+            if d >= r {
+                assert_eq!((hard[i], soft[i]), (before[i], before[i]), "pixel {i}");
+                continue;
+            }
+            // Half the frame to the right.
+            let source = before[i + W / 2];
+            for c in 0..3 {
+                assert!((hard[i][c] - source[c]).abs() < 1e-6, "pixel {i}");
+                let (lo, hi) = (before[i][c].min(source[c]), before[i][c].max(source[c]));
+                assert!((lo - 1e-6..=hi + 1e-6).contains(&soft[i][c]), "pixel {i}");
+            }
+            assert!(hard[i][1] > 0.59 && healed[i][1] < 0.2, "pixel {i}");
+        }
+        // Without a source, which no valid document holds, nothing happens.
+        let bare = Spot {
+            sx: None,
+            sy: None,
+            ..spot(SpotKind::Clone, 0.0)
+        };
+        assert_eq!(run(bare), before);
     }
 
     #[test]

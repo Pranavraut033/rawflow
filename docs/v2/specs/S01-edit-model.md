@@ -117,7 +117,7 @@ Numbers are finite. (`S01-A28`, `S01-A43`)
 | `geometry.flip_h`, `.flip_v` | bool | — | false | false | new |
 | `geometry.straighten` | f64 | −45..45 | 0 | 0 | v1 |
 | `geometry.crop` | `[x, y, w, h]`, fractions of the rotated, flipped image | each 0..1; w, h ≥ 0.05; x+w ≤ 1; y+h ≤ 1 | `[0,0,1,1]` | `[0,0,1,1]` | v1 |
-| `retouch.spots` | list of at most 64 spots (below) | — | `[]` | `[]` | new (2026-12-23); kind `clone` v3, stored, not drawn yet |
+| `retouch.spots` | list of at most 64 spots (below) | — | `[]` | `[]` | new (2026-12-23); kind `clone` v3 (2026-12-25) |
 | `local.masks` | list of at most 8 masks (§3.2.1) | — | `[]` | `[]` | v3 (2026-12-25); stored, not drawn yet |
 
 A spot is `{ kind, x, y, r, feather, sx?, sy? }`. `kind` is `heal`, `red_eye` or `clone`. `x`, `y` is the centre, 0..1 of the

@@ -1325,6 +1325,36 @@ fn s02_a55_geometry_parity() {
     assert!(bad.is_empty(), "S02-A55:\n{}", bad.join("\n"));
 }
 
+/// S02-A73: a clone spot shows on the GPU as on the CPU, without a pass of its own.
+#[test]
+fn s02_a73_clone_parity() {
+    let Some(gpu) = gpu() else {
+        return common::skip("gpu", "no adapter; S02-A73");
+    };
+    let cpu = engine(false, false);
+    let mut r = fit(1, (1600, 1000));
+    let shot = |e: &Engine, r: &RenderRequest| {
+        let id = e.open_linear(chart()).unwrap();
+        e.render(id, r).unwrap()
+    };
+    let plain = shot(&cpu, &r);
+    r.params.retouch = vec![rawflow_core::edit::Spot {
+        kind: rawflow_core::edit::SpotKind::Clone,
+        x: 0.25,
+        y: 0.4,
+        r: 0.1,
+        feather: 0.3,
+        sx: Some(0.75),
+        sy: Some(0.6),
+    }];
+    let (c, g) = (shot(&cpu, &r), shot(&gpu, &r));
+    assert!(matches!(g.backend, Backend::Gpu { .. }));
+    assert_eq!(gpu.gpu_last_passes(), Some(2), "scene, display");
+    let d = diff(&c, &g);
+    assert!(within(d), "{d:?}");
+    assert!(diff(&c, &plain).0 > 3);
+}
+
 /// S02-A72: manual distortion alone (a JPEG too), over the camera's knots and with them off, GPU against CPU, preview
 /// against export; amount 0 adds no pass, and a frame after another amount has the bytes of a new engine's.
 #[test]

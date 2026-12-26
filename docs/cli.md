@@ -185,16 +185,17 @@ one that cannot be edited is an error.
 
 ### `rawflow edit retouch <photo> add | remove <index> | clear | list`
 
-Removes small spots (`heal`) and red eyes (`red-eye`), at most 64 per photo:
+Removes small spots (`heal`), copies one place over another (`clone`) and takes out red eyes (`red-eye`), at most 64 per photo:
 
 ```bash
 rawflow edit retouch DSC01408 add --kind heal --x 0.4 --y 0.3 --r 0.01
+rawflow edit retouch DSC01408 add --kind clone --x 0.4 --y 0.3 --r 0.02 --sx 0.5 --sy 0.3
 rawflow edit retouch DSC01408 add --kind red-eye --x 0.52 --y 0.41 --r 0.004
 ```
 
 `--x` and `--y` are fractions of the decoded frame (sensor orientation, before lens correction and crop). `--r` is the
-radius as a fraction of its width, 0.001 to 0.25. `--feather` is the soft share of the radius, 0 to 1 (0.5). `heal` copies from
-`--sx --sy`; leave both out and rawflow picks a place, which needs the original on disk
+radius as a fraction of its width, 0.001 to 0.25. `--feather` is the soft share of the radius, 0 to 1 (0.5). `heal` and `clone` copy from
+`--sx --sy`; `heal` matches the colour and light around the spot, `clone` copies as it is. For either, leave both out and rawflow picks a place, which needs the original on disk
 (`E_FILE_UNREADABLE` without it). `remove` takes the index shown by `list`, from 0.
 
 ### `rawflow render <photo> --out x.jpg [--size N] [--preset ID]`
