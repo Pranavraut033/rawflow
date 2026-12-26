@@ -1434,6 +1434,8 @@ fn s03_a18_108_megapixel_texture_is_bounded() {
         knots: None,
         has_matrix: false,
     };
+    // The spec's 1.5 GiB (16 GiB of RAM), not this machine's RAM-sized default: the decode is 1.3 GB.
+    gpu.set_budget(3 << 29);
     let s = gpu.open_linear(lin).unwrap();
     // Clarity on: r = 9000 / 150 = 60, margin 60 + 13 + 62 (`nr` reach) = 135.
     let mut r = req_at(1, Zoom::Ratio(1.0), (0.5, 0.5), (1600, 1000));

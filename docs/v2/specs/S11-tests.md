@@ -53,6 +53,7 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S01-A1–A7, S01-A9–A21, S01-A28, S01-A30–A33, S01-A35 | `edit_model.rs` | 2 | A6, A28 property |
 | S01-A39 | `edit.rs` unit tests | 2 | own range and the floor |
 | S01-A38 | `crates/cli/tests/cli.rs` | 2 | CLI JSON |
+| S01-A40 | `edit_model.rs` | 2 | retouch spots; CLI wrappers in `crates/cli/tests/cli.rs` |
 | S01-A8, S01-A22–A25, S01-A27, S01-A34, S01-A37 | `migrate.rs` | 2 | A8, A22 exact v1 hashes |
 | S01-A26, S01-A29, S01-A36 | `fp_migrate.rs` | 2 | kill/resume |
 | S02-A2, S02-A5, S02-A21, S02-A27, S02-A31, S02-A33, S02-A47, S02-A51–A52 | `golden.rs` | 2 | A2 first; A52 owner look: §5a |
@@ -77,11 +78,15 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S04-A6, S04-A10, S04-A39–A40, S04-A43–A44, S04-A51 | `fp_library.rs` | 4 | kill/failpoint; A39–A40 non-kill part in `library.rs` |
 | S04-A58 | `crates/cli/tests/cli.rs` | 4 | CLI JSON |
 | S04-A59 | `fp_library.rs` | 4 | memory bounds; `mem.decode_held` Count |
+| S04-A60 | `library/info.rs` unit tests | 4 | property and exact limits |
+| S04-A61–A64, S04-A67 | `photo_info.rs` | 4 | |
+| S04-A65 | `details.rs` | 4 | also a unit test in `crates/core/src/details.rs` |
+| S04-A66 | `crates/cli/tests/cli.rs` | 4 | CLI JSON |
 | S05-A6, S05-A9–A21, S05-A23–A26, S05-A28–A32, S05-A34–A35, S05-A37–A44, S05-A47–A58 | `workflow.rs` | 3 | |
 | S05-A1–A5, S05-A7–A8, S05-A27, S05-A33, S05-A45–A46 | `app/src/**/*.test.tsx` | 3 | UI clauses of A20, A25, A30, A41 too |
 | S05-A22, S05-A59 | `fp_workflow.rs` | 3 | kill/failpoint |
 | S05-A36 | `crates/cli/tests/cli.rs` | 3 | |
-| S05-A60–A67, A70 | `versions.rs` | 3 | versions of one photo |
+| S05-A60–A67, S05-A70 | `versions.rs` | 3 | versions of one photo |
 | S05-A68 | `app/src-tauri/tests/commands.rs` | 3 | |
 | S05-A69 | `crates/cli/tests/cli.rs` | 3 | |
 | S06-A1–A4, S06-A6–A13, S06-A15–A23, S06-A25, S06-A45, S06-A48, S06-A51–A57, S06-A59–A60, S06-A63, S06-A66, S06-A69, S06-A76–A79, S06-A81 | `presets.rs` | 5 | A81 two threads |
