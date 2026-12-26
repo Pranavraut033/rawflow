@@ -121,7 +121,10 @@ extension EditModel {
         guard masking else { return }
         confirmMasks()
         dropMaskWork()
-        if DocPath.op(doc, "local") != masksEntry { replaced(DocPath.setOp(doc, "local", masksEntry)) }
+        guard DocPath.op(doc, "local") != masksEntry else { return }
+        // Masks need version 3; the document may have gone back to 2 when it was read again without any.
+        let base = masksEntry != nil && doc["v"]?.number ?? 0 < 3 ? DocPath.set(doc, "v", .int(3)) : doc
+        replaced(DocPath.setOp(base, "local", masksEntry))
     }
 
     /// Asks on their way are for a document or photo that is gone.

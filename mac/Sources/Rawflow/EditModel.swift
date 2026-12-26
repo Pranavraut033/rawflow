@@ -366,13 +366,13 @@ final class EditModel {
 
     /// The open photo's document, offline state and history.
     func rereadPhoto() async {
-        guard phase == .ready, let client, let hash, !schedule.editing, !uncommitted else { return }
+        guard phase == .ready, let client, let hash, !schedule.editing, !uncommitted, !masksPending else { return }
         let version = docVersion
         do {
             let state = try await client.libraryState(HashReq(hash: hash))
             let list = await readVersions()
             // The user may have started an edit, or undone one, while the state was on its way.
-            guard !schedule.editing, !uncommitted, hash == self.hash, version == docVersion else { return }
+            guard !schedule.editing, !uncommitted, !masksPending, hash == self.hash, version == docVersion else { return }
             let before = doc
             take(state, list)
             if doc != before { invalidate() }

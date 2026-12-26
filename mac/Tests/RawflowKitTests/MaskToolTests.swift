@@ -236,8 +236,21 @@ func s10_a81_a_document_with_masks_says_version_3() async throws {
     serve.answers[.editLocal] = #"{"doc":{"v":2,"ops":[]},"mask":null,"part":null,"room":{"masks":8,"parts":0,"strokes":1,"points":1}}"#
     model.clearMasks()
     await until("deleted") { model.masks.isEmpty }
+    model.doc = try json(#"{"v":2,"ops":[]}"#)  // read again meanwhile: the library keeps the lowest version
     model.cancelMasks()
     #expect(model.masks.count == 1 && model.doc["v"]?.number == 3)
+}
+
+@Test @MainActor
+func s10_a80_reading_the_photo_again_keeps_a_stroke_on_its_way() async throws {
+    let (_, model, serve) = try await masking([mask(linear)])
+    serve.held = [.editLocal]
+    model.addMask(.brush)
+    model.paintMask([CGPoint(x: 0.1, y: 0.1)])
+    await until("asked") { ops(serve).count == 1 }
+    await model.rereadPhoto()
+    #expect(model.masksPending && serve.reqs(.libraryState).isEmpty)
+    await serve.letGo(.editLocal)
 }
 
 @Test @MainActor
