@@ -363,22 +363,22 @@
    "tool_calls": 1235
   },
   "2026-12-26": {
-   "agent_seconds": 67658,
+   "agent_seconds": 71265,
    "agents": {
     "haiku": 4,
-    "opus": 51,
+    "opus": 54,
     "sonnet": 2
    },
-   "messages": 29,
-   "replies": 1382,
+   "messages": 33,
+   "replies": 1459,
    "sessions": 8,
    "tokens_out": {
     "haiku": 16366,
-    "opus": 2340820,
+    "opus": 2441459,
     "sonnet": 33902
    },
-   "tokens_read": 296047788,
-   "tool_calls": 2671
+   "tokens_read": 310875884,
+   "tool_calls": 2794
   }
  },
  "workflows": {
@@ -429,6 +429,14 @@
    "started": "2026-12-23 19:07",
    "status": "completed",
    "tool_calls": 135
+  },
+  "wf_0e6e14a2-72f": {
+   "agents": 3,
+   "name": "rawflow-8-face-exposure",
+   "seconds": 3617,
+   "started": "2026-12-26 18:46",
+   "status": "completed",
+   "tool_calls": 77
   },
   "wf_0f1ad631-398": {
    "agents": 6,

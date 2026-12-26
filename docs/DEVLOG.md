@@ -7,6 +7,19 @@ Refresh the counts with `python3 tools/devlog.py`. Decisions and their reasons a
 
 Newest first. This log starts with the pro tools build; earlier work is in `CHANGELOG.md` and git, and in the counts below.
 
+### 2026-12-26: Pro tools, faces keep their detail
+
+- The owner saw faces lose detail on the before and after sheets. The new processing did not blur them: automatic
+  exposure lifted night portraits by its full 2 EV, in the old app too, and washed out the skin.
+- Automatic exposure now looks for faces with the bundled detector and stops before the skin washes out. It only ever
+  holds brightening back. Of 33 sample RAWs, 4 change (night portraits from +2.00 to about +1 EV); the other 29 gave the
+  same files byte for byte with the first version of the rule.
+- **Review:** one, 2 problems, both fixed: a small lit face could darken the whole photo, and opening a photo could wait
+  behind a cull.
+- **Checks:** the Rust suite (927 passed, none failed). The Swift and Tauri tests were not run again, as neither changed.
+- **Cost:** about 45 ms when a photo that would be brightened is opened or exported.
+- **Not solved:** noise in night photos, and strong presets that turn a face in shadow nearly black.
+
 ### 2026-12-26: Pro tools, phase 4 (masks)
 
 - Masks in the Mac app (M): gradient, radial, brush, people and a simple sky mask, each with its own sliders, handles on
@@ -60,29 +73,29 @@ Newest first. This log starts with the pro tools build; earlier work is in `CHAN
 ## Stats
 
 <!-- stats:start -->
-Counted on 2026-12-26 18:25 by `tools/devlog.py`. Don't edit this part by hand.
+Counted on 2026-12-26 19:47 by `tools/devlog.py`. Don't edit this part by hand.
 
 ### Whole project
 
 | | |
 |---|---|
-| Messages from the owner | 515 |
-| Agents started | 756 (Opus 428, Sonnet 291, Haiku 23, Fable 14) |
-| Agent running time, added up | 105.9 h |
-| Workflow runs | 79 |
-| Tool calls | 29,971 |
-| Tokens written | 22.4 M (Opus 13.5 M, Sonnet 7.6 M, Fable 1.0 M, Haiku 308 k) |
-| Tokens read, mostly from cache | 3.58 B |
-| Commits, merges left out | 289 |
-| Lines changed, lock files left out | +419,965 / −23,317 |
-| Code on this branch | Rust 105,277 lines, Swift 40,401, TypeScript 21,003 |
-| Tests on this branch | Rust 1,159, Swift 215 |
+| Messages from the owner | 519 |
+| Agents started | 759 (Opus 431, Sonnet 291, Haiku 23, Fable 14) |
+| Agent running time, added up | 106.9 h |
+| Workflow runs | 80 |
+| Tool calls | 30,094 |
+| Tokens written | 22.5 M (Opus 13.6 M, Sonnet 7.6 M, Fable 1.0 M, Haiku 308 k) |
+| Tokens read, mostly from cache | 3.60 B |
+| Commits, merges left out | 292 |
+| Lines changed, lock files left out | +420,667 / −23,401 |
+| Code on this branch | Rust 105,780 lines, Swift 40,401, TypeScript 21,003 |
+| Tests on this branch | Rust 1,165, Swift 215 |
 
 ### By day
 
 | Day | Owner messages | Agents | Agent time | Tool calls | Tokens written | Commits | Lines |
 |---|--:|--:|--:|--:|--:|--:|--:|
-| 2026-12-26 | 29 | 57 | 18.8 h | 2,671 | 2.4 M | 37 | +27,924 / −3,985 |
+| 2026-12-26 | 33 | 60 | 19.8 h | 2,794 | 2.5 M | 40 | +28,626 / −4,069 |
 | 2026-12-25 | 20 | 30 | 9.2 h | 1,235 | 1.1 M | 2 | +6,410 / −4,383 |
 | 2026-12-24 | 34 | 16 | 2.2 h | 534 | 469 k | 6 | +9,044 / −1,018 |
 | 2026-12-23 | 53 | 120 | 5.8 h | 2,223 | 1.7 M | 13 | +7,434 / −592 |
@@ -111,6 +124,7 @@ Counted on 2026-12-26 18:25 by `tools/devlog.py`. Don't edit this part by hand.
 
 | Started | Workflow | Agents | Tool calls | Time | Ended as |
 |---|---|--:|--:|--:|---|
+| 2026-12-26 18:46 | rawflow-8-face-exposure | 3 | 77 | 1.0 h | completed |
 | 2026-12-26 17:46 | first-launch-blueprint-holes | 5 | 97 | 0.1 h | completed |
 | 2026-12-26 17:15 | rawflow-7-masks-screen | 3 | 148 | 0.9 h | completed |
 | 2026-12-26 17:14 | rapidraw-blog-and-native-claim | 7 | 241 | 0.2 h | completed |
