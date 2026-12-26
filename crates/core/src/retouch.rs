@@ -138,7 +138,9 @@ fn heal(px: &mut [Px], w: usize, h: usize, c: &Circle, (dx, dy): (i64, i64)) {
         let s = src.get(i).copied().unwrap_or(*p);
         let add = field.sample(x as f32, y as f32);
         for ((o, s), a) in p.iter_mut().zip(s).zip(add) {
-            *o += ((s + a).max(0.0) - *o) * k;
+            // Never below 0, except where the pixels are (a decode whose `wb_preset` is still to come).
+            let floor = s.min(*o).min(0.0);
+            *o += ((s + a).max(floor) - *o) * k;
         }
     });
 }
@@ -276,7 +278,8 @@ pub fn suggest_source(px: &[Px], w: usize, h: usize, x: f64, y: f64, r: f64) -> 
             (cx + c * d, cy + s * d)
         })
     };
-    let read = |(x, y): (f32, f32)| at(px, w, h, x.round() as i64, y.round() as i64);
+    let read =
+        |(x, y): (f32, f32)| at(px, w, h, x.round() as i64, y.round() as i64).map(|c| c.max(0.0));
     // Mean and variance per channel of the pixels at `pts`.
     let stats = |pts: &mut dyn Iterator<Item = (f32, f32)>| {
         let (mut n, mut sum, mut sq) = (0.0f32, [0.0f32; 3], [0.0f32; 3]);
@@ -444,6 +447,19 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn retouch_keeps_colours_outside_srgb() {
+        let c = [0.5, 0.3, -0.1];
+        let mut px = image(|_, _| c);
+        apply(&mut px, W, H, &[heal_spot(0.5, 0.5, 0.05, 0.3, 0.5)]);
+        let off = px.iter().flatten().zip(c.iter().cycle());
+        assert!(off.clone().all(|(a, b)| (a - b).abs() < 1e-5));
+        let mut px = image(|_, _| [0.5, -0.02, 0.03]);
+        apply(&mut px, W, H, &[eye(0.0)]);
+        assert!(px.iter().flatten().all(|v| v.is_finite()));
+        assert!(px.iter().any(|p| p[0] < 0.1), "the red goes");
     }
 
     #[test]

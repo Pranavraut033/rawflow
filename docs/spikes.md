@@ -1122,3 +1122,56 @@ where neither auto EV, airlight nor σ moved are left out. σ is `nr_sigma` × 1
   that. No sample file saturates below 0.99.
 - **Time:** rawler's develop with its calibration against the new one, one run per file on a shared Mac: 157–304 ms
   against 165–295 ms for a 24 MP ARW. No difference that can be told from the noise.
+
+## Tone limit (2026-12-26, S02 §3.3a)
+
+Slope of log2 brightness out over log2 brightness in (below 0 = tones inverted), the lowest over −12 to +9 EV, and the
+largest shift against the formula without the limit. The "before" slopes are from an f64 prototype of the old formula, the rest from
+`S02-A61` on the shipped f32 code.
+
+| Sliders | slope before | slope now | largest shift, EV |
+|---|---|---|---|
+| Highlights −80 | 0.142 | same | 0 |
+| Highlights −100 | −0.072 | 0.055 | 0.178 |
+| Shadows +100 | 0.142 | 0.159 | 0.029 |
+| Whites −100, Whites +100 | 0.142 | same | 0 |
+| Blacks −100, Blacks +100 | 0.428 | same | 0 |
+| Shadows +60, Highlights −60 | 0.251 | same | 0 |
+| Shadows +80, Highlights −80 | 0.002 | 0.062 | 0.086 |
+| Shadows +100, Highlights −100 | −0.248 | 0.050 | 0.428 |
+| Highlights −100, Whites −100 | −0.120 | 0.054 | 0.278 |
+
+- **Lowest slope over 133,203 sets of totals** (all four sliders together, to ±250, and to ±100,000): 0.041.
+- **Any mix within ±50:** at most 0.018 EV (+50, +50, +12.5, −50 for shadows, highlights, blacks, whites). **Within ±100:** at
+  most 0.670 EV (+100, +100, +100, −100). Within ±30, for one slider up to ±80 and for every bundled preset: 0.
+- **Highlights beyond −100 do almost nothing more:** the bump cannot fall faster without inverting, so it stops at about
+  1.3 EV (prototype). A stronger highlight recovery needs a wider curve, not a bigger number.
+
+## `wb_preset` without a decode (2026-12-26, S02 §3.5)
+
+A preset applied to the as-shot decode against a decode with the preset's coefficients (what the app did before): 33 ARW
+samples and 5 of other makers, Tungsten and Shade, neutral look, whole frame after auto exposure, 8-bit. Temporary probe, release build.
+
+- **Unclipped pixels are the same.** The files with nothing clipped differ by at most 1/255, a few of them on under 0.0003 %
+  of the pixels by more. The decode must keep negative values for that: clamped at 0, up to 18.4 % of the pixels of
+  DSC02504 were off by more than 2/255.
+- **Clipped pixels are close, not equal**, because the decode does not keep which channels clipped. The worst files:
+
+| Photo | clipped % | preset | > 2/255 | > 8/255 | max | auto EV, new / old |
+|---|---|---|---|---|---|---|
+| DSC02612 | 7.7 | tungsten | 3.27 % | 1.15 % | 71 | 1.9857 / 1.9857 |
+| DSC02666 | 17.2 | tungsten | 5.05 % | 1.48 % | 93 | 1.0209 / 1.0211 |
+| DSC02719 | 13.7 | tungsten | 4.70 % | 1.78 % | 151 | 2.0000 / 2.0000 |
+| DSC02720 | 14.4 | tungsten | 5.91 % | 1.78 % | 153 | 2.0000 / 2.0000 |
+| DSC02883 | 39.4 | tungsten | 9.50 % | 0.004 % | 48 | 0.1876 / 0.1884 |
+| DSC02883 | 39.4 | shade | 3.77 % | 0.011 % | 21 | 1.7337 / 1.7351 |
+| DSC02504 | 1.7 | tungsten | 0.21 % | 0.06 % | 245 | 2.0000 / 2.0000 |
+
+- **What the clipped channels go back to matters.** Undone to the white level (1.0), 18.95 % of DSC02883 was off by more
+  than 8/255, because Sony sensors record up to 1.07; undone to the highest value of each channel in the file, 0.004 %.
+- **Not covered:** a blue sky photographed as shot under lamps, with green and blue blown. Stage 1 lifts green there and the way back is wrong
+  (`S02-A62`, synthetic): the sky turns white earlier than with a decode. On the samples such pixels are at most 0.017 % of a frame.
+- **Auto EV and auto white balance** are measured at the preset's balance, as before. Measured as shot instead, Tungsten
+  would come out 0.3 to 0.6 EV different from what it was.
+- **Time:** the preset on a 24 MP frame takes 44–70 ms on its own (all cores), against 151–242 ms for the decode it
+  replaces, file read not counted.

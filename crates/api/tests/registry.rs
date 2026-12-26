@@ -74,7 +74,7 @@ fn preview_focus_map_dispatches() {
             orientation: 1,
             raw: false,
             knots: None,
-            has_matrix: false,
+            cam: None,
         })
         .unwrap();
     let state = Arc::new(AppState::new(lib, engine));

@@ -20,7 +20,7 @@ use crate::edit::{self, EditDoc, EditError, HslTab, Spot, SpotKind};
 use crate::geometry::{self, Mapper};
 use crate::look::{AutoWb, Params};
 use crate::lut::Lut;
-use crate::render::{self, Frame32, Linear, Look, RenderError, WbPreset};
+use crate::render::{self, CamWb, Frame32, Linear, Look, RenderError};
 use crate::retouch::{to_frac, to_px};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -317,12 +317,30 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-/// The auto white-balance gains of the decode for `p.auto_wb` (measured at decode time).
-fn auto_gains(p: &Params, dec: &Decoded) -> Option<[f32; 3]> {
-    match p.auto_wb {
-        AutoWb::Off => None,
-        AutoWb::Assist => dec.wb_assist,
-        AutoWb::Full => dec.wb_full,
+/// What stage 2 needs from the whole decode at one white balance (S03 §2.5).
+#[derive(Debug, Clone, Copy)]
+struct Measured {
+    auto_ev: f32,
+    wb_assist: Option<[f32; 3]>,
+    wb_full: Option<[f32; 3]>,
+}
+
+impl Measured {
+    fn new(px: &[[f32; 3]], cam: Option<&CamWb>) -> Self {
+        Self {
+            auto_ev: render::auto_ev_balanced(px, cam),
+            wb_assist: render::wb_assist(px, AutoWb::Assist, cam),
+            wb_full: render::wb_assist(px, AutoWb::Full, cam),
+        }
+    }
+
+    /// The auto white-balance gains for `mode`.
+    fn gains(&self, mode: AutoWb) -> Option<[f32; 3]> {
+        match mode {
+            AutoWb::Off => None,
+            AutoWb::Assist => self.wb_assist,
+            AutoWb::Full => self.wb_full,
+        }
     }
 }
 
@@ -371,13 +389,10 @@ struct Session {
     id: SessionId,
     /// File and its size/mtime at `open`; `None` for `open_linear` (cannot be decoded again).
     source: Option<(PathBuf, Stamp)>,
-    /// The `wb_preset` of the held decode (S03 §2.6).
-    wb: Mutex<WbPreset>,
     /// Grain seed (export's, from the file's BLAKE3).
     seed: u64,
-    /// A `wb_preset` whose decode failed and its error: not tried again until `wb_preset`
-    /// changes (S03 §2.6).
-    failed: Mutex<Option<(WbPreset, RenderError)>>,
+    /// The error of a failed re-decode: not tried again (S03 §2.6).
+    failed: Mutex<Option<RenderError>>,
     /// Serialises renders on this session.
     work: Mutex<()>,
     lanes: Mutex<Lanes>,
@@ -439,17 +454,19 @@ struct Level {
     w: usize,
     h: usize,
     fit: bool,
-    /// `spots_key` of the retouch it was made with.
-    spots: u64,
+    /// `base_key` of the pixels it was made from.
+    base: u64,
     px: Arc<Vec<[f32; 3]>>,
 }
 
-/// The identity of a spot list for the caches; 0 for none.
-fn spots_key(spots: &[Spot]) -> u64 {
-    if spots.is_empty() {
+/// The identity, for the caches, of the full-size pixels a render starts from: the spot list, and whether negative
+/// values are kept (`signed`, for a `wb_preset`); 0 for the plain decode.
+fn base_key(spots: &[Spot], signed: bool) -> u64 {
+    if spots.is_empty() && !signed {
         return 0;
     }
     let mut h = DefaultHasher::new();
+    signed.hash(&mut h);
     for s in spots {
         s.kind.hash(&mut h);
         [s.x, s.y, s.r, s.feather].map(f64::to_bits).hash(&mut h);
@@ -463,9 +480,9 @@ struct Decoded {
     lin: Linear,
     /// Unique per decode (GPU upload key).
     gen: u64,
-    auto_ev: f32,
-    wb_assist: Option<[f32; 3]>,
-    wb_full: Option<[f32; 3]>,
+    measured: Measured,
+    /// `measured` at the last `wb_preset` used, if any.
+    measured_wb: Mutex<Option<(CamWb, Measured)>>,
     subject: OnceLock<Option<Vec<f32>>>,
     /// `detail.nr` noise σ of the full decode, measured on the first render with NR on.
     nr_sigma: OnceLock<[f32; 3]>,
@@ -475,7 +492,7 @@ struct Decoded {
     /// Pixels in `levels`, set under its lock whenever it changes, so `bytes` (called under
     /// `held`) never waits for a render that holds `levels`.
     level_px: AtomicU64,
-    /// The full-resolution decode with the retouch spots applied, and their `spots_key`; none without spots.
+    /// The full-resolution decode with the retouch spots applied, and its `base_key`; none without spots.
     patched: Mutex<Option<(u64, Pixels)>>,
     /// Pixels in `patched`, kept as `level_px` is.
     patched_px: AtomicU64,
@@ -492,11 +509,28 @@ impl Decoded {
         px.saturating_mul(std::mem::size_of::<[f32; 3]>() as u64)
     }
 
+    /// `measured` at the white balance of `cam`, kept until another one is asked for.
+    fn measured_at(&self, cam: Option<&CamWb>) -> Measured {
+        let Some(cam) = cam else {
+            return self.measured;
+        };
+        let mut slot = lock(&self.measured_wb);
+        match slot.as_ref() {
+            Some((c, m)) if c == cam => *m,
+            _ => {
+                let m = Measured::new(&self.lin.px, Some(cam));
+                *slot = Some((*cam, m));
+                m
+            }
+        }
+    }
+
     /// The pixels a render reads for `spots`: a patched copy, made when the list changes and dropped when it is
-    /// empty. `None` means the decode itself. Measurements always read the decode.
-    fn retouched(&self, spots: &[Spot]) -> Result<Option<Pixels>, PreviewError> {
+    /// empty. `None` means the decode itself. Measurements always read the decode. Negative values are clamped
+    /// before the patch unless `signed`, as export does.
+    fn retouched(&self, spots: &[Spot], signed: bool) -> Result<Option<Pixels>, PreviewError> {
         let mut slot = lock(&self.patched);
-        let key = spots_key(spots);
+        let key = base_key(spots, signed);
         if let Some((k, px)) = slot.as_ref() {
             if *k == key {
                 return Ok(Some(px.clone()));
@@ -511,6 +545,9 @@ impl Decoded {
         let mut px = Vec::new();
         reserve(&mut px, self.lin.px.len(), "level")?;
         px.extend_from_slice(&self.lin.px);
+        if !signed {
+            px.par_iter_mut().for_each(|c| *c = c.map(|x| x.max(0.0)));
+        }
         crate::retouch::apply(&mut px, self.lin.w, self.lin.h, spots);
         let px = Arc::new(px);
         self.patched_px.store(px.len() as u64, Ordering::SeqCst);
@@ -542,23 +579,19 @@ fn estimate(path: &Path) -> u64 {
 
 type Held = (SessionId, Arc<Decoded>);
 
-/// Drop least recently used decodes other than `keep`'s while more than `max` are counted or the
-/// counted bytes plus `extra` exceed `room` (S03 §2.7). `keep`'s own decode is counted only when
-/// `count_keep`. Returns the generations of the dropped decodes (their GPU uploads go too).
+/// Drop least recently used decodes other than `keep`'s while more than `max` are held or their
+/// bytes plus `extra` exceed `room` (S03 §2.7). Returns the generations of the dropped decodes (their GPU uploads go too).
 fn evict(
     held: &mut Vec<Held>,
     keep: Option<SessionId>,
-    count_keep: bool,
     max: usize,
     extra: u64,
     room: u64,
 ) -> Vec<u64> {
-    let counted = |i: &SessionId| count_keep || Some(*i) != keep;
     let mut gone = Vec::new();
     loop {
         let (n, total) = held
             .iter()
-            .filter(|(i, _)| counted(i))
             .fold((0usize, 0u64), |(n, t), (_, d)| (n + 1, t + d.bytes()));
         if n <= max && total.saturating_add(extra) <= room {
             break;
@@ -830,13 +863,15 @@ fn plan(lin: &Linear, p: &Params, target: Target, cpu: bool) -> Plan {
 }
 
 /// Box downscale of the `w × h` image to `lw × lh`, only the pixels of `r` (S03 §2.10). At
-/// `lw = w` each output pixel is one source pixel, copied exactly.
+/// `lw = w` each output pixel is one source pixel, copied exactly. Unless `signed`, negative values count as 0.
 fn box_rect(
     src: &[[f32; 3]],
     (w, h): (usize, usize),
     (lw, lh): (usize, usize),
     r: Rect,
+    signed: bool,
 ) -> Result<Vec<[f32; 3]>, PreviewError> {
+    let floor = if signed { f32::MIN } else { 0.0 };
     let mut out = Vec::new();
     reserve(&mut out, r.w * r.h, "level")?;
     out.resize(r.w * r.h, [0.0; 3]);
@@ -854,7 +889,7 @@ fn box_rect(
                 for yy in y0..y1 {
                     for p in src.get(yy * w + x0..yy * w + x1).unwrap_or_default() {
                         for (a, v) in acc.iter_mut().zip(p) {
-                            *a += v;
+                            *a += v.max(floor);
                         }
                     }
                 }
@@ -871,19 +906,20 @@ fn region(dec: &Decoded, j: &Job) -> Result<Vec<[f32; 3]>, PreviewError> {
     let (level, r, fit, keep) = (j.pl.level, j.pl.grow, j.fit, j.keep);
     let base = j.patched.as_deref().unwrap_or(&dec.lin.px);
     let full = (dec.lin.w, dec.lin.h);
+    let signed = j.p.wb_cam.is_some();
     if level == full || level.0.max(level.1) > LEVEL_MAX {
-        return box_rect(base, full, level, r);
+        return box_rect(base, full, level, r, signed);
     }
     let px = {
         let mut levels = lock(&dec.levels);
         match levels
             .iter()
-            .find(|l| (l.w, l.h) == level && l.spots == j.spots)
+            .find(|l| (l.w, l.h) == level && l.base == j.base)
         {
             Some(l) => l.px.clone(),
             // Not retained (explain, whole-output renders; S03 §2.10, §3.1): computed from the
             // decode, the levels untouched.
-            None if !keep => return box_rect(base, full, level, r),
+            None if !keep => return box_rect(base, full, level, r, signed),
             None => {
                 let whole = Rect {
                     x: 0,
@@ -891,13 +927,13 @@ fn region(dec: &Decoded, j: &Job) -> Result<Vec<[f32; 3]>, PreviewError> {
                     w: level.0,
                     h: level.1,
                 };
-                let px = Arc::new(box_rect(base, full, level, whole)?);
+                let px = Arc::new(box_rect(base, full, level, whole, signed)?);
                 // At most two per session: the Fit level and the current zoom level.
                 let new = Level {
                     w: level.0,
                     h: level.1,
                     fit,
-                    spots: j.spots,
+                    base: j.base,
                     px: px.clone(),
                 };
                 dec.set_levels(&mut levels, |l| l.fit != fit, Some(new));
@@ -905,7 +941,7 @@ fn region(dec: &Decoded, j: &Job) -> Result<Vec<[f32; 3]>, PreviewError> {
             }
         }
     };
-    box_rect(&px, level, level, r)
+    box_rect(&px, level, level, r, signed)
 }
 
 /// Clipping overlay (S03 §2.20); highlights win.
@@ -936,8 +972,8 @@ struct Job<'a> {
     /// The LUT and its identity (preset key and LUT file), the GPU's bake cache key.
     lut: Option<(String, &'a Lut)>,
     subject: Option<(&'a [f32], f32)>,
-    /// `spots_key` of the photo's spots and the decode with them applied (`None` without spots).
-    spots: u64,
+    /// `base_key` of the pixels the render starts from, and the decode with the spots applied (`None` without spots).
+    base: u64,
     patched: Option<Pixels>,
     pl: Plan,
     fit: bool,
@@ -1038,18 +1074,18 @@ impl Engine {
     }
 
     /// Decode once and measure (S03 §2.5), room made first (S03 §2.7).
-    pub fn open(&self, path: &Path, wb: WbPreset) -> Result<SessionId, PreviewError> {
+    pub fn open(&self, path: &Path) -> Result<SessionId, PreviewError> {
         let st = stamp(path);
-        let lin = self.decode_in_room(None, || estimate(path), path, wb);
+        let lin = self.decode_in_room(|| estimate(path), path);
         // A failed decode counts too (S03 §3.2).
         self.decodes.fetch_add(1, Ordering::SeqCst);
-        self.start(lin?, Some((path.to_path_buf(), st)), wb, file_seed(path))
+        self.start(lin?, Some((path.to_path_buf(), st)), file_seed(path))
     }
 
     /// A session on an already decoded image (tests; it cannot be decoded again once dropped).
     #[doc(hidden)]
     pub fn open_linear(&self, lin: Linear) -> Result<SessionId, PreviewError> {
-        self.start(lin, None, WbPreset::AsShot, SEED)
+        self.start(lin, None, SEED)
     }
 
     /// Test stat: the passes the GPU ran for the last frame (`None` without a GPU).
@@ -1087,7 +1123,8 @@ impl Engine {
     ) -> Option<(f32, Option<[f32; 3]>, Option<[f32; 3]>)> {
         let held = lock(&self.held);
         let (_, d) = held.iter().find(|(i, _)| *i == session)?;
-        Some((d.auto_ev, d.wb_assist, d.wb_full))
+        let m = d.measured;
+        Some((m.auto_ev, m.wb_assist, m.wb_full))
     }
 
     /// Test hook: the byte budget of held decodes (default `mem::limits().preview_budget`).
@@ -1155,7 +1192,6 @@ impl Engine {
         &self,
         lin: Linear,
         source: Option<(PathBuf, Stamp)>,
-        wb: WbPreset,
         seed: u64,
     ) -> Result<SessionId, PreviewError> {
         let id = SessionId(self.next.fetch_add(1, Ordering::SeqCst));
@@ -1166,7 +1202,6 @@ impl Engine {
                 id,
                 source,
                 seed,
-                wb: Mutex::new(wb),
                 failed: Mutex::new(None),
                 work: Mutex::new(()),
                 lanes: Mutex::default(),
@@ -1204,28 +1239,24 @@ impl Engine {
     /// make room against the same `held` and then decode at once. Lock order: permit, `held`.
     fn decode_in_room(
         &self,
-        keep: Option<SessionId>,
         est: impl FnOnce() -> u64,
         path: &Path,
-        wb: WbPreset,
     ) -> Result<Linear, RenderError> {
         let _permit = crate::mem::acquire(crate::mem::Class::Interactive);
-        self.make_room(keep, est());
+        self.make_room(est());
         crate::failpoint!("preview.decode");
-        render::decode(path, wb)
+        render::decode(path)
     }
 
-    /// Evict before decoding (S03 §2.7): drop least recently used decodes, never `keep`'s, until
-    /// the others number at most `MAX_HELD − 1` and their bytes leave room for `est` more.
-    /// `keep`'s own decode is not counted: a re-decode replaces it, and the old decode stays
-    /// until the new one is held (one decode over the bound meanwhile).
-    fn make_room(&self, keep: Option<SessionId>, est: u64) {
+    /// Evict before decoding (S03 §2.7): drop least recently used decodes until they number at most
+    /// `MAX_HELD − 1` and their bytes leave room for `est` more.
+    fn make_room(&self, est: u64) {
         // A decode over the whole budget fails in `hold` (`E_PREVIEW_MEMORY`); drop nothing for it.
         if est > self.budget.load(Ordering::SeqCst) {
             return;
         }
         let room = self.room();
-        let gone = evict(&mut lock(&self.held), keep, false, MAX_HELD - 1, est, room);
+        let gone = evict(&mut lock(&self.held), None, MAX_HELD - 1, est, room);
         self.forget_gpu(&gone);
     }
 
@@ -1236,7 +1267,7 @@ impl Engine {
         let room = self.room();
         let (gone, over) = {
             let mut held = lock(&self.held);
-            let gone = evict(&mut held, Some(keep), true, MAX_HELD, 0, room);
+            let gone = evict(&mut held, Some(keep), MAX_HELD, 0, room);
             let total: u64 = held.iter().map(|(_, d)| d.bytes()).sum();
             let over = (total > room)
                 .then(|| {
@@ -1271,9 +1302,8 @@ impl Engine {
         }
         let d = Arc::new(Decoded {
             gen: self.next.fetch_add(1, Ordering::SeqCst),
-            auto_ev: render::auto_exposure_ev(&lin.px),
-            wb_assist: render::wb_assist(&lin.px, AutoWb::Assist),
-            wb_full: render::wb_assist(&lin.px, AutoWb::Full),
+            measured: Measured::new(&lin.px, None),
+            measured_wb: Mutex::default(),
             subject: OnceLock::new(),
             nr_sigma: OnceLock::new(),
             haze: OnceLock::new(),
@@ -1291,66 +1321,37 @@ impl Engine {
         }
         held.retain(|(i, _)| *i != id);
         held.push((id, d.clone()));
-        let gone = evict(&mut held, Some(id), true, MAX_HELD, 0, room);
+        let gone = evict(&mut held, Some(id), MAX_HELD, 0, room);
         drop(held);
         self.forget_gpu(&gone);
         Ok(d)
     }
 
-    /// The session's decode for `wb_preset = want`: the held one, decoding again if it was dropped
-    /// (S03 §2.7) or if `want` is not the preset it was decoded with (S03 §2.6; no stamp check,
-    /// the file is read as it is now). A failed decode is remembered per preset and not retried,
-    /// the old decode stays. A session without a file keeps its image whatever `want` is.
-    fn decoded(&self, sess: &Session, want: WbPreset) -> Result<Arc<Decoded>, PreviewError> {
-        let held = {
+    /// The session's decode: the held one, decoding again if it was dropped (S03 §2.7). A failed decode is
+    /// remembered and not retried.
+    fn decoded(&self, sess: &Session) -> Result<Arc<Decoded>, PreviewError> {
+        {
             let mut held = lock(&self.held);
-            held.iter()
-                .position(|(id, _)| *id == sess.id)
-                .map(|i| held.remove(i))
-                .map(|e| {
-                    let d = e.1.clone();
-                    held.push(e);
-                    d
-                })
-        };
-        let cur = *lock(&sess.wb);
-        let want = if sess.source.is_some() { want } else { cur };
-        // `wb_preset` is ignored for a non-RAW and for a RAW without a camera matrix (S02 §2.10).
-        let ignored = |d: &Decoded| !d.lin.raw || !d.lin.has_matrix;
-        if let Some(d) = held.as_ref().filter(|d| want == cur || ignored(d)) {
-            return Ok(d.clone());
+            if let Some(i) = held.iter().position(|(id, _)| *id == sess.id) {
+                let e = held.remove(i);
+                let d = e.1.clone();
+                held.push(e);
+                return Ok(d);
+            }
         }
         let Some((path, st)) = &sess.source else {
             return Err(PreviewError::Session);
         };
-        {
-            let mut failed = lock(&sess.failed);
-            match failed.as_ref() {
-                Some((w, e)) if *w == want => return Err(e.clone().into()),
-                Some(_) => *failed = None,
-                None => {}
-            }
+        if let Some(e) = lock(&sess.failed).as_ref() {
+            return Err(e.clone().into());
         }
-        if held.is_none() && stamp(path) != *st {
+        if stamp(path) != *st {
             return Err(PreviewError::Session);
         }
-        // Evict before decoding (S03 §2.7); the old decode stays until the new one is held, so a
-        // re-decode briefly holds one decode over the bound.
-        let est = || {
-            held.as_ref().map_or_else(
-                || estimate(path),
-                |d| (d.lin.px.len() * std::mem::size_of::<[f32; 3]>()) as u64,
-            )
-        };
-        let lin = self.decode_in_room(Some(sess.id), est, path, want);
+        let lin = self.decode_in_room(|| estimate(path), path);
         self.decodes.fetch_add(1, Ordering::SeqCst);
-        let lin = lin.inspect_err(|e| *lock(&sess.failed) = Some((want, e.clone())))?;
-        let d = self.hold(sess.id, lin, true)?;
-        *lock(&sess.wb) = want;
-        if let Some(old) = &held {
-            self.forget_gpu(&[old.gen]);
-        }
-        Ok(d)
+        let lin = lin.inspect_err(|e| *lock(&sess.failed) = Some(e.clone()))?;
+        self.hold(sess.id, lin, true)
     }
 
     fn session(&self, id: SessionId) -> Result<Arc<Session>, PreviewError> {
@@ -1506,8 +1507,8 @@ impl Engine {
                 other => return other,
             }
         }
-        let (_, p) = resolve_doc(doc)?;
-        let id = self.open(path, p.wb_preset)?;
+        resolve_doc(doc)?;
+        let id = self.open(path)?;
         let res = self.histogram_doc(id, doc);
         self.close(id);
         res
@@ -1547,11 +1548,11 @@ impl Engine {
         self.focus_map(session, &params, Some(&look))
     }
 
-    /// `render::nr_sigma` of `session`'s decode for `wb`, cached on the held decode.
-    pub fn nr_sigma(&self, session: SessionId, wb: WbPreset) -> Result<[f32; 3], PreviewError> {
+    /// `render::nr_sigma` of `session`'s decode, cached on the held decode.
+    pub fn nr_sigma(&self, session: SessionId) -> Result<[f32; 3], PreviewError> {
         let sess = self.session(session)?;
         let _work = lock(&sess.work);
-        let dec = self.decoded(&sess, wb)?;
+        let dec = self.decoded(&sess)?;
         let lin = &dec.lin;
         Ok(*dec
             .nr_sigma
@@ -1560,16 +1561,15 @@ impl Engine {
 
     /// `render::nr_sigma` for the file at `path`: reuses an open session on `path` when there is
     /// one, else decodes in a temporary session that is closed on return.
-    pub fn nr_sigma_path(&self, path: &Path, doc: &EditDoc) -> Result<[f32; 3], PreviewError> {
-        let wb = resolve_doc(doc).map_or(WbPreset::AsShot, |(_, p)| p.wb_preset);
+    pub fn nr_sigma_path(&self, path: &Path) -> Result<[f32; 3], PreviewError> {
         if let Some(id) = self.session_for_path(path) {
-            match self.nr_sigma(id, wb) {
+            match self.nr_sigma(id) {
                 Err(PreviewError::Session) => {}
                 other => return other,
             }
         }
-        let id = self.open(path, wb)?;
-        let res = self.nr_sigma(id, wb);
+        let id = self.open(path)?;
+        let res = self.nr_sigma(id);
         self.close(id);
         res
     }
@@ -1702,9 +1702,11 @@ impl Engine {
         let (_, mut p) = resolve_doc(doc)?;
         let sess = self.session(session)?;
         let _work = lock(&sess.work);
-        let dec = self.decoded(&sess, p.wb_preset)?;
-        p.wb_auto = auto_gains(&p, &dec);
+        let dec = self.decoded(&sess)?;
         let lin = &dec.lin;
+        p.wb_auto = dec
+            .measured_at(CamWb::new(lin, p.wb_preset).as_ref())
+            .gains(p.auto_wb);
         let (su, sv) = geometry::view_to_source(u, v, &p.geometry, lin.orientation, lin.w, lin.h);
         Ok(render::pick_white(lin, &p, su, sv)?)
     }
@@ -1715,7 +1717,7 @@ impl Engine {
         let (_, p) = resolve_doc(doc)?;
         let sess = self.session(session)?;
         let _work = lock(&sess.work);
-        let dec = self.decoded(&sess, p.wb_preset)?;
+        let dec = self.decoded(&sess)?;
         let lin = &dec.lin;
         let (inscribed, aspect) =
             geometry::crop_space(&p.geometry, lin.orientation, (lin.w, lin.h));
@@ -1782,7 +1784,8 @@ impl Engine {
         y: f64,
         r: f64,
     ) -> Result<RetouchSource, PreviewError> {
-        let id = self.open(path, resolve_doc(doc)?.1.wb_preset)?;
+        resolve_doc(doc)?;
+        let id = self.open(path)?;
         let res = self.retouch_source(id, doc, x, y, r);
         self.close(id);
         res
@@ -1840,7 +1843,7 @@ impl Engine {
         p.geometry.uncropped = uncropped;
         let sess = self.session(session)?;
         let _work = lock(&sess.work);
-        let dec = self.decoded(&sess, p.wb_preset)?;
+        let dec = self.decoded(&sess)?;
         let lin = &dec.lin;
         let full = (lin.w, lin.h);
         let mapper = Mapper::new(&p.geometry, lin.orientation, lens_knots(lin, &p), full);
@@ -1950,9 +1953,11 @@ impl Engine {
         }
         let _gate = self.gate.read().unwrap_or_else(|p| p.into_inner());
         let _work = lock(&sess.work);
-        let dec = self.decoded(sess, p.wb_preset)?;
+        let dec = self.decoded(sess)?;
         let mut p = p.clone();
-        p.wb_auto = auto_gains(&p, &dec);
+        p.wb_cam = CamWb::new(&dec.lin, p.wb_preset);
+        let measured = dec.measured_at(p.wb_cam.as_ref());
+        p.wb_auto = measured.gains(p.auto_wb);
         if p.nr_luma > 0.0 || p.nr_color > 0.0 {
             let lin = &dec.lin;
             p.nr_sigma = Some(
@@ -1969,7 +1974,7 @@ impl Engine {
         }
         // Non-RAW: no auto exposure and no target (S02 §2.10), as export.
         let auto_ev = if dec.lin.raw {
-            dec.auto_ev + p.exposure_target_ev
+            measured.auto_ev + p.exposure_target_ev
         } else {
             0.0
         };
@@ -2014,11 +2019,11 @@ impl Engine {
             }),
             auto_ev,
             seed: sess.seed,
-            spots: spots_key(&p.retouch),
+            base: base_key(&p.retouch, p.wb_cam.is_some()),
             patched: if hold {
                 None
             } else {
-                dec.retouched(&p.retouch)?
+                dec.retouched(&p.retouch, p.wb_cam.is_some())?
             },
             fit,
             cpu_only,
@@ -2100,7 +2105,7 @@ impl Engine {
             );
             return Ok(None);
         }
-        let key = (dec.gen, j.spots, [lw, lh, r.x, r.y, r.w, r.h]);
+        let key = (dec.gen, j.base, [lw, lh, r.x, r.y, r.w, r.h]);
         if !g.has(&key) {
             let px = region(dec, j)?;
             g.upload(key, &px, r.w, r.h);
@@ -2346,7 +2351,7 @@ mod explain_tests {
                 orientation: 1,
                 raw: false,
                 knots: None,
-                has_matrix: false,
+                cam: None,
             })
             .unwrap_or(SessionId(0));
         let map = eng.focus_map_doc(sess, &EditDoc::default());
@@ -2398,7 +2403,11 @@ mod retouch_tests {
             orientation,
             raw: true,
             knots,
-            has_matrix: true,
+            cam: Some(render::CamColor {
+                xyz2cam: rawler::imgop::xyz::SRGB_TO_XYZ_D65,
+                wb: [2.0, 1.0, 1.5],
+                top: [1.0; 3],
+            }),
         })
         .unwrap()
     }

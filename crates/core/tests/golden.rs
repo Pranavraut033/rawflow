@@ -650,6 +650,7 @@ fn s02_a3_neutral_params_change_nothing() {
         mono: 0.0,
         lut_strength: 0.0,
         geometry: rawflow_core::geometry::Geometry::default(),
+        wb_cam: None,
         wb_auto: None,
         subject_lift: 0.0,
         nr_luma: 0.0,

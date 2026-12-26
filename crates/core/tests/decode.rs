@@ -110,8 +110,8 @@ fn px_of(l: &Linear) -> [f32; 3] {
 #[test]
 fn s02_a8_png_decode() {
     let d = dir("a8");
-    let l = render::decode(&grey_png(&d, 118), render::WbPreset::AsShot).unwrap();
-    assert!(!l.raw && l.knots.is_none() && !l.has_matrix);
+    let l = render::decode(&grey_png(&d, 118)).unwrap();
+    assert!(!l.raw && l.knots.is_none() && l.cam.is_none());
     for c in px_of(&l) {
         assert!((c - 0.18116).abs() < 1e-4, "{c}");
     }
@@ -119,13 +119,13 @@ fn s02_a8_png_decode() {
     image::ImageBuffer::<image::Rgb<u16>, Vec<u16>>::from_pixel(4, 4, image::Rgb([65535; 3]))
         .save(&p16)
         .unwrap();
-    let l = render::decode(&p16, render::WbPreset::AsShot).unwrap();
+    let l = render::decode(&p16).unwrap();
     assert_eq!(px_of(&l), [1.0; 3]);
     let pa = d.join("alpha0.png");
     image::RgbaImage::from_pixel(4, 4, image::Rgba([255, 255, 255, 0]))
         .save(&pa)
         .unwrap();
-    let l = render::decode(&pa, render::WbPreset::AsShot).unwrap();
+    let l = render::decode(&pa).unwrap();
     assert_eq!(px_of(&l), [0.0; 3]);
 }
 
@@ -136,7 +136,7 @@ fn s02_a43_alpha_on_encoded_value() {
     image::RgbaImage::from_pixel(4, 4, image::Rgba([255, 255, 255, 128]))
         .save(&p)
         .unwrap();
-    let l = render::decode(&p, render::WbPreset::AsShot).unwrap();
+    let l = render::decode(&p).unwrap();
     for c in px_of(&l) {
         assert!((c - 0.2159).abs() < 1e-4, "{c}");
     }
@@ -208,7 +208,7 @@ fn linear(raw: bool, knots: Option<Vec<f32>>, has_matrix: bool) -> Linear {
         orientation: 1,
         raw,
         knots,
-        has_matrix,
+        cam: has_matrix.then(|| common::sony_cam([2.6, 1.0, 1.8])),
     }
 }
 
@@ -495,12 +495,12 @@ fn s02_a58_only_blown_pixels_go_neutral() {
     }
     // Green and blue blown, red not (daylight cloud): red still draws the cloud.
     let wb = WBS[0];
-    let at = |r: f32| render::rebuild_highlights([r, 1.0, 1.0], wb);
+    let at = |r: f32| render::rebuild_highlights([r, 1.0, 1.0], [0.0, 1.0, 1.0], wb);
     let (a, b) = (at(0.6), at(0.8));
     assert_eq!((a[0], b[0]), (0.6 * wb[0], 0.8 * wb[0]));
     assert!(b[1] > a[1] + 0.5 && b[2] > a[2] + 0.5, "{a:?} {b:?}");
     // One channel blown is not a blown pixel: the other two are untouched.
-    let p = render::rebuild_highlights([1.0, 0.5, 0.2], wb);
+    let p = render::rebuild_highlights([1.0, 0.5, 0.2], [1.0, 0.0, 0.0], wb);
     assert_eq!(p, [wb[0], 0.5, 0.2 * wb[2]]);
 }
 
@@ -514,18 +514,180 @@ fn s02_a59_unclipped_and_fallback_decode_as_before() {
         .collect();
     let raw = raw_row(&dark, wb, true);
     let lin = render::linear_from_raw(&raw).unwrap();
-    assert!(lin.raw && lin.has_matrix && !lin.fades());
-    assert_eq!(lin.px, rawler_linear(&raw));
+    assert!(lin.raw && lin.cam.is_some() && !lin.fades());
+    // Colours outside sRGB keep their negative values, which `wb_preset` needs; stage 2 clamps them as rawler did.
+    assert!(lin.px.iter().flatten().any(|&c| c < 0.0));
+    let clamped: Vec<_> = lin.px.iter().map(|p| p.map(|c| c.max(0.0))).collect();
+    assert_eq!(clamped, rawler_linear(&raw));
 
     let blown = exposed([1.0, 0.8, 0.6], wb, 1.0, 4.0, 4096);
     let raw = raw_row(&blown, wb, false);
     let lin = render::linear_from_raw(&raw).unwrap();
-    assert!(lin.raw && !lin.has_matrix && lin.fades());
+    assert!(lin.raw && lin.cam.is_none() && lin.fades());
     assert_eq!(lin.px, rawler_linear(&raw));
 
     let none = render::linear_from_raw(&raw_row(&dark, [f32::NAN; 3], true)).unwrap();
     let ones = render::linear_from_raw(&raw_row(&dark, [1.0; 3], true)).unwrap();
     assert_eq!(none.px, ones.px);
+}
+
+const WB_PRESETS: [(WbPreset, render::WbPreset, f32); 3] = [
+    (WbPreset::Tungsten, render::WbPreset::Tungsten, 2850.0),
+    (WbPreset::Daylight, render::WbPreset::Daylight, 5500.0),
+    (WbPreset::Shade, render::WbPreset::Shade, 7500.0),
+];
+
+/// `raw` decoded with the preset's coefficients instead of the as-shot ones: how `wb_preset` worked before it moved
+/// into the gain step.
+fn decoded_at(raw: &rawler::RawImage, kelvin: f32) -> Linear {
+    let mut raw = raw.clone();
+    let m = render::linear_from_raw(&raw).unwrap().cam.unwrap().xyz2cam;
+    raw.wb_coeffs = render::wb_preset_coeffs(Some(&m), kelvin).unwrap();
+    render::linear_from_raw(&raw).unwrap()
+}
+
+/// S02-A62: on unclipped pixels, negative ones included, a preset gives what a decode with its coefficients gives:
+/// the pixels, the automatic exposure and white balance, the grey point, and the finished frame.
+#[test]
+fn s02_a62_wb_preset_equals_a_decode_at_it() {
+    let wb = WBS[0];
+    let cam: Vec<[f32; 3]> = (0..4096u32)
+        .map(|i| [i % 16, i / 16 % 16, i / 256].map(|c| c as f32 / 80.0))
+        .collect();
+    let raw = raw_row(&cam, wb, true);
+    let lin = render::linear_from_raw(&raw).unwrap();
+    for (in_doc, preset, kelvin) in WB_PRESETS {
+        let want = decoded_at(&raw, kelvin);
+        let cam = render::CamWb::new(&lin, preset).unwrap();
+        let mut worst = 0f32;
+        for (a, b) in lin.px.iter().zip(&want.px) {
+            for (x, y) in cam.apply(*a, cam.cam(*a)).iter().zip(b) {
+                worst = worst.max((x - y.max(0.0)).abs());
+            }
+        }
+        println!("S02-A62 {preset:?}: largest difference {worst:e}, linear");
+        assert!(worst < 2e-6, "{preset:?}: {worst}");
+
+        let at = |wb| EditDoc {
+            normalize: Some(Normalize {
+                auto_wb: Some(AutoWb::Full),
+                ..Default::default()
+            }),
+            ops: vec![Op::Basic(Basic {
+                wb_preset: Some(wb),
+                highlights: Some(-60.0),
+                ..Default::default()
+            })],
+            ..Default::default()
+        };
+        let look = neutral();
+        let (a, ia) = render::frame_from_linear(lin.clone(), &look, &at(in_doc), 1);
+        let (b, ib) = render::frame_from_linear(want.clone(), &look, &at(WbPreset::AsShot), 1);
+        assert!((ia.auto_ev - ib.auto_ev).abs() < 1e-4, "{preset:?}");
+        assert!(!ia.ignored.contains(&"basic.wb_preset"));
+        let (a, b) = (render::quantize8(&a), render::quantize8(&b));
+        let most = a.iter().zip(b.iter()).map(|(x, y)| x.abs_diff(*y)).max();
+        assert!(most <= Some(1), "{preset:?}: {most:?}/255");
+
+        let p = |wb_preset| Params {
+            wb_preset,
+            ..Default::default()
+        };
+        // Camera values 3, 12, 5 of 80: about grey, so the gains stay inside the picker's limits.
+        let u = (3 + 16 * 12 + 256 * 5) as f32 / 4096.0;
+        let a = render::pick_white(&lin, &p(preset), u, 0.5).unwrap();
+        let b = render::pick_white(&want, &p(render::WbPreset::AsShot), u, 0.5).unwrap();
+        let shot = render::pick_white(&lin, &p(render::WbPreset::AsShot), u, 0.5).unwrap();
+        assert!((0..2).all(|i| (a[i] - b[i]).abs() < 1e-4), "{a:?} {b:?}");
+        assert!((0..2).any(|i| (a[i] - shot[i]).abs() > 0.05), "{a:?}");
+    }
+}
+
+/// S02-A62: through clipping under each preset, a wall that is white at that preset and coloured light: no jump, no
+/// magenta, and the blown end is neutral, not the preset's tint.
+#[test]
+fn s02_a62_blown_pixels_stay_neutral_under_a_preset() {
+    let n = 8001;
+    for wb in WBS {
+        for (_, preset, kelvin) in WB_PRESETS {
+            for scene in [[1.0; 3], [0.45, 0.70, 1.0], [1.0, 0.55, 0.15]] {
+                let raw = raw_row(&exposed(scene, wb, 1.0, 8.0, n), wb, true);
+                let lin = render::linear_from_raw(&raw).unwrap();
+                let cam = render::CamWb::new(&lin, preset).unwrap();
+                let px: Vec<_> = lin.px.iter().map(|p| cam.apply(*p, cam.cam(*p))).collect();
+                let old: Vec<_> = decoded_at(&raw, kelvin)
+                    .px
+                    .iter()
+                    .map(|p| p.map(|c| c.max(0.0)))
+                    .collect();
+                let (old_magenta, old_jump) = (magenta(&old), jump(&old));
+                let (magenta, jump) = (magenta(&px), jump(&px));
+                let most = px.iter().flatten().zip(old.iter().flatten());
+                let most = most.fold(0f32, |m, (a, b)| m.max((a - b).abs()));
+                let end = px[n - 1];
+                let hi = end.iter().fold(0f32, |m, c| m.max(*c));
+                let tint = end.iter().fold(0f32, |m, c| m.max((hi - c) / hi));
+                let what = format!("wb {wb:?} {preset:?} scene {scene:?}");
+                println!("S02-A62 {what}: jump {jump:.4} (decode {old_jump:.4}) magenta {magenta:.4} tint {tint:.4} off {most:.3}");
+                assert!(px.iter().flatten().all(|c| c.is_finite() && *c >= 0.0));
+                // How steeply a strong cast turns white is the preset's own: the ramp is the decode's at the two daylight
+                // balances. At the others stage 1 may have lifted a clipped green (a blue sky as shot under lamps): the
+                // way back is not exact there, and the pixel turns white a little earlier, over a shorter ramp.
+                let exact = most < 0.01;
+                assert!(exact || wb[0] < 2.0, "{what}: off {most}");
+                let limit = if exact { old_jump + 0.001 } else { 0.1 };
+                assert!(jump < limit, "{what}: jump {jump}");
+                // Balances that no sample has make a scene that is itself magenta at a preset.
+                let limit = 0.005f32.max(old_magenta + 0.001);
+                assert!(magenta < limit, "{what}: magenta {magenta}");
+                // The lamp's blue has not clipped yet at some of the as-shot balances: then it keeps its colour.
+                if (0..3).all(|c| scene[c] * 8.0 / wb[c] >= 1.0) {
+                    assert!(tint < 0.01, "{what}: blown is {end:?}");
+                }
+            }
+        }
+    }
+}
+
+/// S02-A62: as shot, and where a preset cannot be honoured, nothing changes: negative values are clamped as before.
+#[test]
+fn s02_a62_as_shot_and_unusable_presets() {
+    let look = neutral();
+    let run = |lin: &Linear, wb| {
+        let (f, i) =
+            render::frame_from_linear(lin.clone(), &look, &doc(|b| b.wb_preset = Some(wb)), 1);
+        (f.px, i.ignored.contains(&"basic.wb_preset"))
+    };
+    let mut lin = linear(true, None, true);
+    for (i, p) in lin.px.iter_mut().enumerate() {
+        *p = [i as f32 / 256.0, 0.3, 0.1 - i as f32 / 512.0];
+    }
+    let mut clamped = lin.clone();
+    for p in &mut clamped.px {
+        *p = p.map(|c| c.max(0.0));
+    }
+    let shot = run(&lin, WbPreset::AsShot);
+    assert_eq!(shot, run(&clamped, WbPreset::AsShot));
+    assert!(!shot.1);
+    let warm = run(&lin, WbPreset::Tungsten);
+    assert!(warm.0 != shot.0 && !warm.1);
+    // No matrix, one that cannot be inverted, no as-shot coefficients: ignored and named.
+    let sony = common::sony_cam([2.6, 1.0, 1.8]);
+    for cam in [
+        None,
+        Some(render::CamColor {
+            xyz2cam: [[0.0; 3]; 3],
+            ..sony
+        }),
+        Some(render::CamColor {
+            wb: [0.0; 3],
+            ..sony
+        }),
+    ] {
+        lin.cam = cam;
+        let shot = run(&lin, WbPreset::AsShot).0;
+        assert_eq!(run(&lin, WbPreset::Tungsten), (shot, true));
+    }
 }
 
 #[test]
@@ -666,7 +828,7 @@ fn s02_a48_rawler_errors_map_to_codes() {
     if std::fs::File::open(&p).is_ok() {
         return; // running as root: the file is readable anyway
     }
-    let e = render::decode(&p, render::WbPreset::AsShot).unwrap_err();
+    let e = render::decode(&p).unwrap_err();
     assert_eq!(e.code(), "E_RENDER_IO", "{e}");
 }
 
@@ -682,7 +844,7 @@ fn s02_a36_jpeg_cut_anywhere_is_corrupt() {
     ] {
         let p = d.join("cut.jpg");
         std::fs::write(&p, jpeg.get(..cut).unwrap()).unwrap();
-        let e = render::decode(&p, render::WbPreset::AsShot).unwrap_err();
+        let e = render::decode(&p).unwrap_err();
         assert_eq!(
             e.code(),
             "E_DECODE_CORRUPT",
@@ -692,13 +854,13 @@ fn s02_a36_jpeg_cut_anywhere_is_corrupt() {
     }
     let p = d.join("whole.jpg");
     std::fs::write(&p, &jpeg).unwrap();
-    assert!(render::decode(&p, render::WbPreset::AsShot).is_ok());
+    assert!(render::decode(&p).is_ok());
     // Camera JPEGs (Sony) are zero-padded after the EOI marker, by up to ~32 KB.
     let mut padded = jpeg.clone();
     padded.resize(jpeg.len() + 31_424, 0);
     let p = d.join("padded.JPG");
     std::fs::write(&p, &padded).unwrap();
-    assert!(render::decode(&p, render::WbPreset::AsShot).is_ok());
+    assert!(render::decode(&p).is_ok());
 }
 
 #[test]
@@ -766,7 +928,7 @@ fn flips_are_applied_by_stage_5_and_not_ignored() {
         orientation: 1,
         raw: false,
         knots: None,
-        has_matrix: false,
+        cam: None,
     };
     let with = |h: bool, v: bool| EditDoc {
         ops: vec![Op::Geometry(edit::Geometry {
@@ -827,7 +989,7 @@ fn wb_pick_multiplier_by_hand() {
         orientation: 1,
         raw: false,
         knots: None,
-        has_matrix: false,
+        cam: None,
     };
     let [r, b] = render::pick_white(&lin, &Params::default(), 0.5, 0.5).unwrap();
     assert!((r - 0.5).abs() < 1e-4 && (b - 0.25).abs() < 1e-4, "{r} {b}");

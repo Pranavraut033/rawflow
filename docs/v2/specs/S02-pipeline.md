@@ -35,13 +35,14 @@ Fix the v2 pixel maths once, so a Rust CPU function (the reference) and a WGSL s
 
 | Stage | Space | Steps |
 |---|---|---|
-| 1 Decode | linear sRGB primaries, f32 | RAW: `rawler`, **blown channels rebuilt before the matrix (§3.2a)**, **WB coefficients from `wb_preset` (§3.5)**. **Non-RAW: §3.2** |
-| 2 Scene-linear | linear; ≥ 0 from the first clamp through `nr`; the lift step (when `lift > 0`), sat/vibrance (when evaluated) and the sigmoid's `max(x, 0)` clamp at 0 again | measure auto EV, auto WB, subject mask on the decoded pixels → **`retouch` spots, in list order (`retouch.rs`); every measurement, noise and haze included, reads the pixels before them** → clamp at 0 → highlight desaturation (only a RAW without a D65 matrix, §3.2a) → **`detail.nr`** → exposure gain (auto + preset + edit) with subject lift → white balance → tone regions → saturation/vibrance → HSL → monochrome |
+| 1 Decode | linear sRGB primaries, f32 | RAW: `rawler`, as-shot WB, **blown channels rebuilt before the matrix (§3.2a)**; with a D65 matrix the result keeps its negative values. **Non-RAW: §3.2** |
+| 2 Scene-linear | linear; ≥ 0 from the first clamp through `nr` (with a `wb_preset`: from the preset on, the steps before it are signed); the lift step (when `lift > 0`), sat/vibrance (when evaluated) and the sigmoid's `max(x, 0)` clamp at 0 again | measure auto EV, auto WB, subject mask on the decoded pixels → **`retouch` spots, in list order (`retouch.rs`); every measurement, noise and haze included, reads the pixels before them** → clamp at 0 → highlight desaturation (only a RAW without a D65 matrix, §3.2a) → **`detail.nr`** → **`detail.dehaze`** → **`wb_preset` (§3.5)** → exposure gain (auto + preset + edit) with subject lift → white balance → tone regions → saturation/vibrance → HSL → monochrome |
 | 3 Tone map | linear → display | sigmoid tone curve → sRGB encode |
 | 4 Display-encoded | ~0..1, not clamped between steps unless stated; result `Frame32` | **`curve`** → clarity → LUT → split tone → fade → vignette → **`detail.sharpen`** → grain |
 | 5 Geometry and output | display-encoded f32 `Frame32` until quantised | **one bilinear resample through `output_to_source`** (lens distortion if `optics.distortion` and knots → EXIF orientation → rotate → **flip_h, flip_v** → straighten → crop) → resize (float) → **quantise** → encode (JPEG q90) |
 
-8. **White balance.** `wb_preset` acts in camera space inside `decode` (§3.5); changing it needs a new decode (S03).
+8. **White balance.** `wb_preset` acts in camera space at the start of the gain step (§3.5); the decode is always as shot,
+   so changing the preset needs no new decode (S03). (`S02-A62`, `S02-A63`)
    Stage 2 multiplies v1 auto-WB × v1 `wb_gains(temp, tint)` × `wb_pick` as `[r, 1, b]`. (`S02-A22`–`S02-A25`, `S02-A37`–`S02-A39`)
 9. **Resolved amounts of new ops are clamped where the op reads them:** `nr_luma`, `nr_color`, `nr_detail`, `dehaze`, `sharpen_amount`,
    `sharpen_masking` to 0..100 (the S01 sum `preset × strength + photo` can exceed 100). (`S02-A46`)
@@ -101,7 +102,7 @@ decode and encode ends, not the op definitions.
 
 | Input | Rule |
 |---|---|
-| RAW | three colours and a D65 matrix: §3.2a. Any other: as v1, `rawler` steps Rescale, Demosaic, CropActiveArea, WhiteBalance, Calibrate, CropDefault. Both → 3-colour linear sRGB primaries; WB coefficients as-shot, or from `wb_preset_coeffs` (§3.5); orientation from EXIF (default 1). Anything other than a 3-colour result → `E_DECODE_UNSUPPORTED` |
+| RAW | three colours and a D65 matrix: §3.2a. Any other: as v1, `rawler` steps Rescale, Demosaic, CropActiveArea, WhiteBalance, Calibrate, CropDefault. Both → 3-colour linear sRGB primaries; WB coefficients as-shot; orientation from EXIF (default 1). Anything other than a 3-colour result → `E_DECODE_UNSUPPORTED` |
 | Panic guard | a function taking a closure (`FnOnce() -> Result<T, RenderError>`) runs it inside `std::panic::catch_unwind`; a panic (for example `imgop/develop.rs` 185, 194, 220 `todo!`/`panic!`, 254 `expect`, 257 `unimplemented!`, 261 `assert_eq!`) → `E_DECODE_UNSUPPORTED`. `decode` runs every rawler call through it. The one sanctioned use of `catch_unwind`: ENGINEERING §2.3, no panic may reach the caller on user data |
 | JPEG, PNG, TIFF 8/16 bit | `image` crate; values / 255 or / 65535; alpha applied on the encoded values, `c · alpha` (alpha 0..1), before the sRGB decode `c ≤ 0.04045 → c/12.92`, else `((c+0.055)/1.055)^2.4`. Embedded ICC ignored. EXIF orientation applied as v1 does for RAW |
 | EXIF orientation (both) | 3 → rotate 180, 6 → rotate 90, 8 → rotate 270, any other value → unchanged, including the mirrored 2, 4, 5, 7 (render.rs 102–107; Phase 2, STATE 49). A JPEG must end with its EOI marker `FF D9` once trailing zero bytes (camera padding) are skipped, else `E_DECODE_CORRUPT` |
@@ -127,15 +128,17 @@ Per pixel, with the WB coefficients `k` (all 1.0 when the file has none):
 2. For each channel `i` with the other two `a`, `b`: `est = max(√(v_a·v_b), t_b·v_a, t_a·v_b)`,
    `v'_i = v_i + t_i · max(est − v_i, 0)`, all read from step 1's values. For red and blue `est` stops at `v_G` as far
    as green is not clipped: `est ← m + t_G · (est − m)`, `m = min(est, v_G)`.
-3. rawler's camera→sRGB matrix on `v'`, then `max(·, 0)`. **No upper limit**: rawler's soft clip
-   (`clip_euclidean_norm_avg`) does not run, so values run well above 1 (5.35 at most on the sample files).
+3. rawler's camera→sRGB matrix on `v'`. **No upper limit**: rawler's soft clip (`clip_euclidean_norm_avg`) does not
+   run, so values run well above 1 (5.35 at most on the sample files). **No lower limit either**: a colour outside sRGB
+   stays negative in `Linear.px`, because `wb_preset` (§3.5) goes back to camera RGB from there. As shot, stage 2 clamps
+   at 0 before anything else, the averaging of a preview level included.
 4. On that result, `G = max(G, t_G · min(R, B))`: a clipped green is never the lowest channel (no magenta).
 
 A channel only ever rises. One clipped channel follows the other two, two clipped channels follow the third, and with
 all three clipped every channel gets the brightest one, so **only a fully blown pixel fades to neutral**. That is the
 fade of this path: it needs the camera values, so it is part of the decode and the highlight desaturation of §3.3
 does not run, on the CPU or the GPU (`Linear::fades`). A pixel with no channel above 0.90 and no result above 1.0 has
-the bytes of the v1 decode.
+the bytes of the v1 decode, once clamped at 0.
 
 Other RAWs (four colours, or no D65 matrix) keep rawler's calibration and the desaturation of §3.3, keyed on the
 brightest channel. (`S02-A58`, `S02-A59`, `S02-A60`)
@@ -144,18 +147,41 @@ brightest channel. (`S02-A58`, `S02-A59`, `S02-A60`)
 
 | Step | Formula | render.rs | Skip |
 |---|---|---|---|
-| clamp | `v = max(v, 0)` per channel | 159 | never |
+| clamp | `v = max(v, 0)` per channel | 159 | never; with a `wb_preset` it is the end of that step |
 | highlight desat. | `m = max(R,G,B)`, `t = clamp((m−0.75)/0.25, 0, 1)`; `t = t²(3−2t)`; `l = max(Y, 0.9m)`; `v += (l−v)·t` | 301–310 | `t = 0`; skipped on non-RAW and where §3.2a ran |
 | **`detail.nr`** | §3.4 | new | §3.4 |
 | **`detail.dehaze`** | §3.4a | new | §3.4a |
-| auto EV (measured on the decoded pixels, before clamp, desat. and nr; render.rs 75–84) | over every 16th pixel: `Y(clamp(v,0,1))`, keep `< 0.99`; fewer than 100 → 0; `med`, `p995` (sorted, index `n/2`, `n·995/1000`, each ≥ 1e-4); `ev = min(clamp(log2(0.18/med), −2, 2), log2(4/p995))`; `auto_ev = ev + exposure_target_ev` (f64 sum in `resolve`) | 576–591, 76 | non-RAW: `auto_ev = 0` |
+| **`wb_preset`** | §3.5 | `CamWb` | as shot, or ignored |
+| auto EV (measured on the decoded pixels at the white balance of `wb_preset`, before desat. and nr; render.rs 75–84) | over every 16th pixel: `Y(clamp(v,0,1))`, keep `< 0.99`; fewer than 100 → 0; `med`, `p995` (sorted, index `n/2`, `n·995/1000`, each ≥ 1e-4); `ev = min(clamp(log2(0.18/med), −2, 2), log2(4/p995))`; `auto_ev = ev + exposure_target_ev` (f64 sum in `resolve`) | 576–591, 76 | non-RAW: `auto_ev = 0` |
 | gain + lift | `lift = subject_ev · sample(mask, x/w, y/h)` (mask: v1 `subject_mask`, render.rs from 240; 0 without mask); `g = 2^(auto_ev + exposure_ev) · 2^lift`; `v_i = v_i · g · wb_i` (`wb` from §3.5); if `lift > 0`: `v = max(Y + (v−Y)(1 + 0.15·lift), 0)` | 151, 160–174 | lift part when `lift = 0` |
-| tone regions | `z = log2(max(Y,1e-6)/0.18)`; `b(c,s) = exp(−((z−c)/s)²)`; `ev = 0.015(shadows·b(−2,1.5) + highlights·b(1.5,1.2)) + 0.01(blacks·b(−4.5,1.5) + whites·b(2.8,1.0))`; `v ·= 2^ev` | 362–376 | all four 0 |
+| tone regions | the four totals go through `tone_limits` (§3.3a); `z = log2(max(Y,1e-6)/0.18)`; `b(c,s) = exp(−((z−c)/s)²)`; `ev = 0.015(shadows·b(−2,1.5) + highlights·b(1.5,1.2)) + 0.01(blacks·b(−4.5,1.5) + whites·b(2.8,1.0))`; `v ·= 2^ev` | 362–376 | all four 0 |
 | sat / vibrance | `cur = (max−min)/max` if `max > 1e-6` else 0; `f = (1+sat/100)(1 + vib/100·(1−cur))`; `v = max(Y + (v−Y)f, 0)` | 378–391 | both 0 |
 | HSL | grey (`max ≤ 1e-6` or `max−min ≤ 1e-6·max`) unchanged; HSV; centres 0, 30, 60, 120, 180, 240, 270, 300°, weights linear between the two neighbouring centres; `hue += h/100·30°` (mod 360); `s = clamp(s(1+s_adj/100), 0, 1)`; `val ·= 2^(l/100 · s_before)` | 393–444 | all 24 values 0 |
 | monochrome | `m = 0.35R + 0.5G + 0.15B`; `v += (m−v)·mono` | 180–183 | `mono = 0` |
 
+### 3.3a Tone sliders never invert tones (`render::tone_limits`)
+
+Log2 brightness in to log2 brightness out has the slope `1 + d(ev)/dz`. v1's bumps alone go below 0: Highlights −100
+has −0.07, Shadows +100 with Highlights −100 −0.25. The totals `[sh, hi, bl, wh]` of a pixel are therefore scaled first:
+
+| Item | Rule |
+|---|---|
+| Slopes | `a_i(z)` = minus the slope of one unit of slider `i` at `z`: `ev_i · 2(z − c_i)/s_i² · b(c_i, s_i)`, at the 12 nodes `z` = −5.56, −3.44, −3.06, −0.94, 0.4, 0.55, 0.7, 2.09, 2.2, 2.35, 3.3, 3.45 (each slider's steepest points, and between them where two add up) |
+| What falls | `lo(z) = max(sh·a_sh, 0) + max(bl·a_bl, 0)`, `up(z) = max(hi·a_hi, 0) + max(wh·a_wh, 0)`: a slider that rises there never counts against one that falls |
+| Shadows, blacks | both × `f_lo = ease(max_z lo/0.88)` |
+| Highlights, whites | both × `f_up = ease(max_z up/(0.95 − f_lo·lo))`: shadows have priority, so a highlight mask never changes them |
+| `ease(r)` | 1 for `r ≤ 0.91`, else `(0.91 + 0.09(1 − e^(−(r−0.91)/0.09)))/r`: exactly 1, then a smooth approach to `r · ease = 1` |
+
+At the nodes the slope is ≥ 0.05 for **any** finite totals by construction; between them `S02-A61` measures 0.041 at
+the lowest over 133,203 sets of totals (±250 all four together, and up to ±100,000). The formula is closed and takes
+the totals of one pixel, so a mask adds its amounts to the photo's per pixel (CPU and WGSL alike). Totals within ±30
+each, every slider alone up to ±80 and every bundled preset are untouched bit for bit. The largest shifts are in
+`docs/spikes.md` § "tone limit". (`S02-A61`, `S02-A63`)
+
 ### 3.4 `detail.nr` (scene-linear, after highlight desat., before exposure; input ≥ 0, unbounded above)
+
+With a `wb_preset` the input is signed: `√` and the final square keep the sign (`q = sign(c)·√|c|`, `c = q·|q| + v_c`).
+
 
 Wavelet shrinkage, `PIPELINE_VERSION` 5 (2026-12-13; it replaced a bilateral filter; findings in `docs/spikes.md`
 § "noise reduction", plan in `docs/v2/denoise-plan.md`). À-trous B3-spline transform (Starck & Murtagh; rawflow's own
@@ -174,6 +200,8 @@ code), all sums f32.
 | Reach | `2·(2^levels − 1)` rendered pixels (62 at `scale = 1`), `render::nr_reach` |
 
 ### 3.4a `detail.dehaze` (scene-linear, after `nr`, before exposure; input ≥ 0)
+
+With a `wb_preset` the input is signed and the last `max(·, 0)` of the per-pixel rule is left out.
 
 New (2026-12-14; candidates measured in `docs/spikes.md` § "dehaze candidates", fast guided chosen by the owner).
 Haze model `I = J·t + A·(1 − t)` (Koschmieder); the transmission comes from the dark channel (after He et al. 2009),
@@ -200,20 +228,24 @@ constants. No neighbours at full resolution: no preview margin, no extra GPU pas
 | `auto` (`wb_assist`, on the decoded pixels; sums in f64) | `off` or < 64 pixels → 1. Pairs of adjacent pixels (`windows(2)`, every 7th); skip a pair with any channel outside 0.002..0.95; `e_c = sqrt(Σ(a_c − b_c)²)`; any `e_c = 0` → 1; `g_c = mean(e)/e_c`, divided by `Y(g)`; `dev = max|g_c − 1|`; `assist`: `sqrt(g)` if `dev ≤ 0.15` else 1; `full`: `clamp(g, 0.8, 1.25)` | render.rs 316–349 |
 | `pick` | `[wb_pick[0], 1, wb_pick[1]]` | S01 §3.2 |
 
-**`wb_preset` (RAW only, in `decode`, camera space).** `as_shot` leaves rawler exactly as v1. Otherwise `decode` sets
-`RawImage::wb_coeffs` (`rawimage.rs` 222, `pub`) to the result of `wb_preset_coeffs` before rawler's WhiteBalance step;
-rawler applies it in camera space before `cam2rgb` (`imgop/develop.rs` 269–285, `imgop/raw.rs` 193–212).
+**`wb_preset` (RAW only, start of the gain step, camera space).** The decode is always as shot. `render::CamWb` takes a
+decoded pixel back to camera RGB and runs steps 1–4 of §3.2a again with the preset's coefficients, then `max(·, 0)`.
+Where nothing clipped that is `M · diag(k_new/k_as-shot) · M⁻¹`, and equals a decode with those coefficients.
 
 | Item | Rule |
 |---|---|
+| Matrices | `M` = rawler's camera→sRGB matrix (`Linear.cam`), `B = diag(1/k_as-shot) · normalize(XYZ→cam · sRGB→XYZ)`, so `c = B·v` is camera RGB (1.0 = white level) |
+| Clipped channels | `s = B·v` of the pixel after `nr` and before dehaze: `t_i = smoothstep(0.90, 0.98, s_i)`, and `c_i ← c_i · top_i/max(s_i, top_i)` takes back what stage 1 raised for the as-shot balance. `top_i` (`CamColor::top`) = the highest value channel `i` recorded in the file, at least 1.0 |
+| Not exact | clipped pixels only, because the decode does not keep which channels clipped: numbers in `docs/spikes.md` § "wb_preset without a decode". A blown pixel is neutral, never the preset's tint |
+| Measured where | auto EV, `wb_assist` and `pick_white` act after the preset and read the pixels at its balance (as they did when the preset was part of the decode). Noise σ, haze and the subject mask act before it or beside it and read the as-shot pixels, so a preset change measures none of them again |
 | CCT | daylight 5500 K, cloudy 6500 K, shade 7500 K, tungsten 2850 K, fluorescent 3800 K, flash 6000 K |
 | `render::cct_to_xy(kelvin: f32) -> (f32, f32)` | Planckian locus, Kim et al. cubic approximation, one formula for all six. `x`: 1667 ≤ T ≤ 4000: `−0.2661239e9/T³ − 0.2343580e6/T² + 0.8776956e3/T + 0.179910`; 4000 < T ≤ 25000: `−3.0258469e9/T³ + 2.1070379e6/T² + 0.2226347e3/T + 0.240390`. `y`: 1667 ≤ T ≤ 2222: `−1.1063814x³ − 1.34811020x² + 2.18555832x − 0.20219683`; 2222 < T ≤ 4000: `−0.9549476x³ − 1.37418593x² + 2.09137015x − 0.16748867`; 4000 < T ≤ 25000: `3.0817580x³ − 5.87338670x² + 3.75112997x − 0.37001483` (§7 Q1) |
 | `render::wb_preset_coeffs(matrix: Option<&[[f32; 3]; 3]>, kelvin: f32) -> Option<[f32; 4]>` | `None` (= ignored) when `matrix` is `None`. Else `(x, y) = cct_to_xy(kelvin)`; `c_T = rawler::imgop::xyz::xy_whitepoint_to_wb_coeff(x, y, matrix)` (`pub`, `xyz.rs` 201–213: `1 / (matrix · xy_to_XYZ(x, y))` per channel, 0 where that product is ≤ 0), divided by its G; `None` if any channel is ≤ 0 or not finite; else `Some([c_T.r, c_T.g, c_T.b, c_T.g])` |
-| Matrix | `matrix` = the camera's D65 XYZ→camera matrix (Phase 2, STATE 50: no Bradford adaptation); `has_matrix` is true exactly when the camera lists a D65 matrix with 3 rows (9 entries); a camera without one keeps as-shot and lists `basic.wb_preset` in `ignored`. A camera with one colour matrix uses it for every CCT (accepted approximation) |
-| Ignored | `wb_preset` is ignored (rawler as v1) and listed in `ignored` when the file is non-RAW, `has_matrix` is false, or `wb_preset_coeffs` returns `None` |
+| Matrix | `matrix` = the camera's D65 XYZ→camera matrix (Phase 2, STATE 50: no Bradford adaptation); `Linear.cam` is `Some` exactly when the camera lists a D65 matrix with 3 rows (9 entries); a camera without one keeps as-shot and lists `basic.wb_preset` in `ignored`. A camera with one colour matrix uses it for every CCT (accepted approximation) |
+| Ignored | `wb_preset` is ignored (as shot) and listed in `ignored` when the file is non-RAW, `Linear.cam` is `None`, `wb_preset_coeffs` returns `None`, or an as-shot coefficient is not above 0 |
 
 **Grey-point picker** `pick_white(linear, &Params, u, v)`: `(u, v)` in 0..1 of the decoded buffer's frame; pixel
-`(⌊u·w⌋, ⌊v·h⌋)` clamped; mean of the 5×5 decoded pixels around it (coordinates clamped), each × `auto · wb_gains` (no
+`(⌊u·w⌋, ⌊v·h⌋)` clamped; mean of the 5×5 decoded pixels around it (coordinates clamped), each at the balance of `wb_preset`, × `auto · wb_gains` (no
 pick, exposure, lift, desat. or `nr`); result `[G/R, G/B]`, each clamped to 0.25..4; any channel mean `< 1e-4` or
 `> 0.98` → `E_PICK_UNUSABLE`. The caller stores it in `basic.wb_pick` (S01).
 
@@ -284,8 +316,8 @@ the same function and the same pass, so their geometry is the same maths.
 | `Frame32 { px: Vec<[f32; 3]>, w: usize, h: usize }` | display-encoded float frame, not clamped |
 | `render::develop(px: &mut [[f32; 3]], w: usize, h: usize, auto_ev: f32, p: &Params, lut: Option<&Lut>, seed: u64, subject: Option<(&[f32], f32)>, scale: f32) -> Frame32` | v1's parameters (render.rs 141–150) plus `scale` (§2.6); v1 call sites pass 1.0. Stages 2–4; a pure function of its inputs. The goldens call `develop` then `quantize8`; stage 2–4 maths is unchanged, so their recorded v1 hashes (§3.12) still match exactly |
 | `render::quantize8`, `render::quantize16` | §3.9 |
-| `render::decode(path, wb: WbPreset) -> Result<Linear, RenderError>` | §3.2, §3.5. `Linear { px: Vec<[f32; 3]>, w: usize, h: usize, orientation: u16, raw: bool, knots: Option<Vec<f32>>, has_matrix: bool }` (`knots` as `lens::knots_for` returns) |
-| new `Params` fields (from S01 §3.2) | f32: `nr_luma`, `nr_color`, `nr_detail` (default 50), `sharpen_amount`, plus the measured `nr_sigma: Option<[f32; 3]>` (§3.4), `dehaze` with the measured `haze: Option<Arc<HazeMap>>` (§3.4a), `sharpen_radius`, `sharpen_masking`; `wb_pick: [f32; 2]`; `curves_preset: Curves`, `curves_photo: Curves` with `Curves { luma, r, g, b: Vec<[f32; 2]> }`; `distortion: bool`; `wb_preset: WbPreset` (enum of S01's seven values; read by `decode` only). `Geometry` gains `flip_h`, `flip_v: bool` |
+| `render::decode(path) -> Result<Linear, RenderError>` | §3.2, always as shot. `Linear { px: Vec<[f32; 3]>, w: usize, h: usize, orientation: u16, raw: bool, knots: Option<Vec<f32>>, cam: Option<CamColor> }`, `CamColor { xyz2cam, wb, top }` (`knots` as `lens::knots_for` returns) |
+| new `Params` fields (from S01 §3.2) | f32: `nr_luma`, `nr_color`, `nr_detail` (default 50), `sharpen_amount`, plus the measured `nr_sigma: Option<[f32; 3]>` (§3.4), `dehaze` with the measured `haze: Option<Arc<HazeMap>>` (§3.4a), `sharpen_radius`, `sharpen_masking`; `wb_pick: [f32; 2]`; `curves_preset: Curves`, `curves_photo: Curves` with `Curves { luma, r, g, b: Vec<[f32; 2]> }`; `distortion: bool`; `wb_preset: WbPreset` (enum of S01's seven values) and `wb_cam: Option<CamWb>`, what it does for this photo's camera (§3.5; `None` = as shot; set by `render` and the preview, like `wb_auto`). `Geometry` gains `flip_h`, `flip_v: bool` |
 | `render::pick_white(linear, &Params, u, v) -> Result<[f32; 2], RenderError>`; `geometry::view_to_source`; `render::cct_to_xy`; `render::wb_preset_coeffs`; panic guard | §3.2, §3.5 |
 | `render::RenderInfo` | v1 fields plus `ignored: Vec<&'static str>`, set by file kind whatever the field values: non-RAW → `basic.wb_preset`, `normalize.exposure_target_ev`, `optics.distortion`; RAW without camera knots → `optics.distortion`; RAW whose `wb_preset` is ignored (§3.5) → `basic.wb_preset`; else empty. `RenderError`: one enum, codes §4 |
 
@@ -352,7 +384,7 @@ State left by every `RenderError`: nothing written (output file unchanged, `.jpg
 | S02-A8 | An 8-bit sRGB value 118 decodes to linear 0.18116 ± 1e-4; a 16-bit value 65535 decodes to 1.0; a PNG pixel with alpha 0 decodes to 0. |
 | S02-A9 | An 8-bit PNG of uniform grey 118, document with no preset and `auto_wb = off`, exports as 118. |
 | S02-A10 | JPEG with EXIF orientation 6 and size W×H exports H×W, rotated 90° as v1's `rotate90`; orientation 2 exports unchanged (not mirrored). |
-| S02-A11 | `ignored` for a default document: any JPEG → `basic.wb_preset`, `normalize.exposure_target_ev`, `optics.distortion`; a `Linear` with `raw = true`, `knots = None` → `optics.distortion`; `raw = true` with knots and `has_matrix = true` → empty. |
+| S02-A11 | `ignored` for a default document: any JPEG → `basic.wb_preset`, `normalize.exposure_target_ev`, `optics.distortion`; a `Linear` with `raw = true`, `knots = None` → `optics.distortion`; `raw = true` with knots and `cam` → empty. |
 | S02-A12 | JPEG: `wb_preset = tungsten` gives the same bytes as `as_shot`; `ignored` contains `basic.wb_preset`. |
 | S02-A13 | JPEG of the chart with a +20 % red cast: `auto_wb = full` and `off` give different bytes; `ignored` lacks `normalize.auto_wb`. |
 | S02-A14 | JPEG: `wb_pick = [2,1]` doubles R at the WB step output against `[1,1]`; `temp = 50` and `tint = 50` each change the output. |
@@ -364,7 +396,7 @@ State left by every `RenderError`: nothing written (output file unchanged, `.jpg
 | S02-A20 | JPEG with a person, `clip` feature and model present: `subject_lift = 1` gives different bytes than 0. |
 | S02-A21 | The full export of a PNG of the chart with each v1 single-slider edit matches its stored golden `nonraw_<edit>`. |
 | S02-A22 | With auto off and `wb_pick = [1,1]`: the WB gains equal v1 `wb_gains(temp, tint)` bit for bit for temp, tint ∈ {−100, 0, 100}. |
-| S02-A23 | With `RAWFLOW_SAMPLES` set (else skipped, logged): for one ARW, `decode(path, AsShot)` gives the same `px` as the v1 decode at every pixel with no camera value above 0.90 and no result above 1.0 (§3.2a); the mean R/B of the decoded image rises strictly from tungsten 2850 K through fluorescent, daylight, flash, cloudy to shade 7500 K; each preset's decode is identical across two runs. |
+| S02-A23 | With `RAWFLOW_SAMPLES` set (else skipped, logged): for one ARW, `decode(path)`, clamped at 0, gives the same `px` as the v1 decode at every pixel with no camera value above 0.90 and no result above 1.0 (§3.2a); the mean R/B of the decoded image at each preset (`CamWb::apply`) rises strictly from tungsten 2850 K through fluorescent, daylight, flash, cloudy to shade 7500 K; each preset is identical across two runs. |
 | S02-A24 | Picker on a uniform patch whose WB output is `(0.25, 0.2, 0.1)` returns `[0.8, 2.0]`; on `(0.01, 0.2, 0.2)` returns `[4.0, 1.0]` (20 clamped). |
 | S02-A25 | Picker: a channel mean of 5e-5 or of 0.99 returns `E_PICK_UNUSABLE`; `(u, v) = (0, 0)` on a uniform image succeeds (clamped window). |
 | S02-A26 | `nr` luma 100 and colour 100 on a uniform image leave the 8-bit output unchanged; on a noisy dark patch (means 0.02, 0.03, 0.025) each channel's mean moves by ≤ 1%. A unit test matches `nr_denoise` to an independent f64 loop within 1e-5. |
@@ -380,7 +412,7 @@ State left by every `RenderError`: nothing written (output file unchanged, `.jpg
 | S02-A36 | A truncated JPEG gives `E_DECODE_CORRUPT`, a HEIC file `E_DECODE_UNSUPPORTED`, a preset whose LUT file is absent `E_LUT_MISSING`; in each case the output path is unchanged and the original's BLAKE3 is unchanged. |
 | S02-A37 | `cct_to_xy(6500)` gives x = 0.313 ± 0.002 and y = 0.324 ± 0.003. |
 | S02-A38 | `wb_preset_coeffs(None, 2850)` is `None`; with a 3×3 matrix (the sRGB D65 XYZ→RGB matrix) and 6500 K it returns `Some` with every entry finite and > 0, the G entry and the 4th entry equal to 1. |
-| S02-A39 | Changing only `wb_preset` on a RAW changes the output only through a new `decode`: `develop` with the same `Linear` and `Params` differing only in `wb_preset` gives identical bytes. |
+| S02-A39 | `wb_preset` acts only through `Params.wb_cam`, which the photo's camera gives: `develop` with the same `Linear` and `Params` differing only in `wb_preset` gives identical bytes. |
 | S02-A40 | `view_to_source(0.25, 0.1)` with `rotate = 90`, orientation 1, no straighten, full crop → `(0.1, 0.75)`; with orientation 6 and `rotate = 0` → the same. |
 | S02-A41 | `view_to_source(0.25, 0.1)` with `flip_h` → `(0.75, 0.1)`; with `rotate = 90` and `flip_h` → `(0.1, 0.25)`; with crop `[0.5, 0, 0.5, 1]` only, `(0.5, 0.5)` → `(0.75, 0.5)`. |
 | S02-A42 | The panic guard given a closure that panics returns `E_DECODE_UNSUPPORTED`; no panic reaches the caller. |
@@ -401,7 +433,10 @@ State left by every `RenderError`: nothing written (output file unchanged, `.jpg
 | S02-A57 | `geometry::crop_space`: at 0° it is `[0, 0, 1, 1]` and the aspect of the turned picture; at 10° it equals the §3.13 formula with whole-pixel offsets, whatever `crop` and `uncropped` are; rotate 90 inverts the aspect. |
 | S02-A58 | A white scene from black to 4× the green clip point, sensor saturating at 0.99, 1.0 and 1.069 of the white level, five white balances, on the §3.2a path and on rawler's (there only where green clips first; else rawler's own soft clip jumps by 0.03): after the desaturation step no pixel is magenta and no step jumps; on the §3.2a path it is neutral and never gets darker. Sky, skin and lamp colours reach white without a jump and without turning magenta (a white balance with red below green, which no sample has, may leave 0.025). Pixels with a channel left keep their shading. |
 | S02-A59 | A RAW with nothing clipped decodes to v1's bytes; a RAW without a D65 matrix decodes to rawler's bytes everywhere and keeps the desaturation; missing WB coefficients count as 1.0. With `RAWFLOW_SAMPLES`: the same for every sample pixel with no camera value above 0.90 and no result above 1.0. |
-| S02-A60 | GPU parity on a frame with `has_matrix` and values up to 3.3, plain, at −2 EV, at +3 EV (past the sigmoid table) and with `nr`; the same frame without a matrix is faded on both and differs. |
+| S02-A60 | GPU parity on a frame with `Linear.cam` and values up to 3.3, plain, at −2 EV, at +3 EV (past the sigmoid table) and with `nr`; the same frame without a matrix is faded on both and differs. |
+| S02-A61 | `tone_limits` + `tone_regions` in f32 on grey, brightness steps of 0.01 EV from −12 to +9 EV: over the corners and a grid of ±250, a grid of ±100 and 40,000 random sets each of ±100, ±250 and ±100,000 (all four sliders at once), the slope of log2 out over log2 in is ≥ 0.03. Totals within ±30, each slider alone up to ±80 and every bundled preset come back unchanged bit for bit; any mix within ±50 shifts by less than 0.05 EV. |
+| S02-A62 | `wb_preset` against a decode with the preset's coefficients, at tungsten, daylight and shade: on unclipped pixels, negative ones included, the linear pixels agree to 2e-6, auto EV to 1e-4, the grey point to 1e-4 and the frame to 1/255; on ramps through clipping at five as-shot balances the blown end is neutral, no pixel is more magenta than the decode's, and at daylight balances the ramp is the decode's. As shot, a decode with negative values renders as one clamped at 0. No matrix, a matrix that cannot be inverted or coefficients of 0: ignored and named. |
+| S02-A63 | GPU parity: seven sets of tone totals the limit acts on (up to ±250); three presets alone, with `nr`, with dehaze and with both plus Highlights −100, on a noisy RAW with negative and blown pixels, at `Fit` and off centre at 1:1. |
 
 ## 6. Non-goals
 

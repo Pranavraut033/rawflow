@@ -209,3 +209,16 @@ pub fn sweep(
         })
         .try_reduce(|| 0f32, |a, b| Ok(a.max(b)))
 }
+
+/// Sony A6100's colour with the as-shot coefficients `wb`.
+pub fn sony_cam(wb: [f32; 3]) -> rawflow_core::render::CamColor {
+    rawflow_core::render::CamColor {
+        xyz2cam: [
+            [0.7657, -0.2847, -0.0607],
+            [-0.4083, 1.1966, 0.2389],
+            [-0.0684, 0.1418, 0.5844],
+        ],
+        wb,
+        top: [1.0; 3],
+    }
+}

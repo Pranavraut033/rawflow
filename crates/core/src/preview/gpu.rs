@@ -25,7 +25,7 @@ const MAPS: usize = 3;
 /// Device lost, or a shader, pipeline or validation failure (S03 §2.4).
 pub(super) struct GpuLost;
 
-/// Upload identity: decode generation, retouch spots, level size and the rectangle.
+/// Upload identity: decode generation, `base_key`, level size and the rectangle.
 pub(super) type Key = (u64, u64, [usize; 6]);
 
 /// Uniforms of `preview.wgsl` (`struct U`), same order.
@@ -51,6 +51,12 @@ pub(super) struct Uni {
     cm: [u32; 4],
     /// `detail.dehaze`: airlight R, G, B; strength 0..1 (0 = off).
     hz: [f32; 4],
+    /// `wb_preset` (render.rs `CamWb`): rows of `to_cam` with the coefficients in w, then rows of `to_rgb`, the
+    /// highest recorded values in w (0 = off).
+    cam: [[f32; 4]; 3],
+    rgb: [[f32; 4]; 3],
+    /// render.rs `tone_slopes`.
+    tn: [[f32; 4]; crate::render::TONE_N],
 }
 
 pub(super) struct UniIn<'a> {
@@ -146,6 +152,14 @@ impl Uni {
             Some(_) => p.lut_strength.clamp(0.0, 1.5),
             None => 0.0,
         };
+        let (mut cam, mut rgb) = ([[0f32; 4]; 3], [[0f32; 4]; 3]);
+        if let Some(c) = &p.wb_cam {
+            for ((d, [x, y, z]), k) in cam.iter_mut().zip(c.to_cam).zip(c.wb) {
+                *d = [x, y, z, k];
+            }
+            let ([r, g, b], [x, y, z]) = (c.to_rgb, c.top);
+            rgb = [(r, x), (g, y), (b, z)].map(|([r, g, b], top)| [r, g, b, top]);
+        }
         let mut hsl = [[0f32; 4]; 8];
         for (d, s) in hsl.iter_mut().zip(&p.hsl) {
             *d = [s[0], s[1], s[2], 0.0];
@@ -197,6 +211,9 @@ impl Uni {
                 (Some(m), s) if s > 0.0 => [m.air[0], m.air[1], m.air[2], s / 100.0],
                 _ => [0.0; 4],
             },
+            cam,
+            rgb,
+            tn: *crate::render::tone_slopes(),
         }
     }
 }

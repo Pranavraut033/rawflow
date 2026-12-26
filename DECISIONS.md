@@ -179,3 +179,22 @@ Goal: skies and lamps keep the detail of the channels that did not clip. Done = 
 - Auto white balance `assist` switches off on two samples (DSC02720, Nikon D750) that were just inside its limit.
 - A camera whose sensor saturates below 0.98 of rawler's white level would show a magenta sky. No sample does; reading the level from each file is the fix.
 - Fuji X-Trans files with a D65 matrix take the new path too, but no sample exists to check one.
+
+## 2026-12-26 — Tone sliders never invert, and white balance presets need no second decode
+
+Goal: no slider or mask can turn a brighter pixel darker than its neighbour, and a white balance preset is as fast as any slider. Done = lowest slope above 0 for any totals, presets equal the old decode on unclipped pixels, CPU and GPU agree, no golden moves.
+
+- Tones: today's four bumps stay; the totals of a pixel are scaled down only where together they would flatten or invert it (closed form, no table, so a mask can add its own per pixel) (reversible: yes)
+- Shadows and blacks have priority over highlights and whites, so a highlight mask never changes how strong Shadows is (reversible: yes)
+- The decode is always as shot and keeps negative colours; the preset goes back to camera values and runs the decode's own highlight rebuild again, so blown skies stay white instead of taking the preset's tint (reversible: yes)
+- Auto exposure and auto white balance are measured at the preset's balance. The design said every measurement stays as shot, but Tungsten would then come out 0.3 to 0.6 EV different from today (reversible: yes)
+- `preview_open` still takes `wb` on the wire and ignores it, so no client changes; remove it with the next protocol change
+- `PIPELINE_VERSION` is not raised here; the pixel batch raises it once at its end
+
+### Open
+- Extreme mixes look different: Shadows +100 with Highlights −100 by up to 0.43 EV, Highlights −100 alone 0.18. Owner to judge.
+- Highlights past −100 (a mask on top of the slider) does almost nothing more. A wider recovery curve would be a new design.
+- Partly blown pixels under a preset are close to the old decode, not equal (at most 1.8 % of a sample frame off by more than 8/255). Numbers in `docs/spikes.md`.
+- A photo taken as shot under lamps with a blown blue sky is the exception: under a preset the sky turns white much earlier than a new decode would make it (synthetic test only; at most 0.017 % of a sample frame).
+- Noise reduction, dehaze and the subject mask now read the as-shot pixels under a preset, where they read the preset's before. Edits that combine them will shift; not measured.
+- Until the version is raised, exports made with an extreme tone mix or a preset still count as current.

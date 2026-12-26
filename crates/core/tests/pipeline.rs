@@ -300,7 +300,7 @@ fn patch(rgb: [f32; 3]) -> Linear {
         orientation: 1,
         raw: true,
         knots: None,
-        has_matrix: true,
+        cam: Some(common::sony_cam([2.6, 1.0, 1.8])),
     }
 }
 
@@ -322,6 +322,133 @@ fn s02_a24_a25_grey_point_picker() {
     assert_eq!(RenderError::PickUnusable.code(), "E_PICK_UNUSABLE");
     assert!(render::pick_white(&patch([0.2; 3]), &p, 0.0, 0.0).is_ok());
     assert!(render::pick_white(&patch([0.2; 3]), &p, 1.0, 1.0).is_ok());
+}
+
+/// log2 output brightness of a grey pixel at `z` (log2 of brightness over mid grey) under tone totals.
+fn tone_out(z: f64, limited: [f32; 4]) -> f64 {
+    let v = [(0.18 * z.exp2()) as f32; 3];
+    let k = render::tone_regions(v, limited);
+    // The gain alone, so that the f32 rounding of `z` does not count.
+    z + (f64::from(k[1]) / f64::from(v[1])).log2()
+}
+
+const TONE_STEP: f64 = 0.01;
+
+/// The lowest slope of log2 out over log2 in between neighbours 0.01 EV apart, over every brightness a slider reaches.
+fn min_tone_slope(totals: [f32; 4]) -> f64 {
+    let t = render::tone_limits(totals);
+    let at = |i: i32| tone_out(-12.0 + f64::from(i) * TONE_STEP, t);
+    let mut prev = at(0);
+    (1..=2100).fold(f64::MAX, |m, i| {
+        let y = at(i);
+        let slope = (y - prev) / TONE_STEP;
+        prev = y;
+        m.min(slope)
+    })
+}
+
+/// S02-A61: a brighter pixel stays brighter for any totals of the four tone sliders: every corner and a grid of
+/// ±250, all four together, 40 000 random sets up to ±250, and sets up to ±100 000. The slope never falls under 0.03.
+#[test]
+fn s02_a61_tones_never_invert() {
+    use rayon::prelude::*;
+    let mut s: u32 = 7;
+    let mut rnd = |top: f32| {
+        s = s.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        ((s >> 8) as f32 / 16_777_216.0 * 2.0 - 1.0) * top
+    };
+    let mut sets: Vec<[f32; 4]> = Vec::new();
+    for step in [250.0f32, 62.5, 25.0] {
+        let n = if step == 250.0 { 1 } else { 4 };
+        let at = |k: i32| (k % (2 * n + 1) - n) as f32 * step;
+        let m = 2 * n + 1;
+        sets.extend((0..m.pow(4)).map(|k| [at(k), at(k / m), at(k / m / m), at(k / m / m / m)]));
+    }
+    for top in [250.0, 100.0, 100_000.0] {
+        sets.extend((0..40_000).map(|_| [rnd(top), rnd(top), rnd(top), rnd(top)]));
+    }
+    let (slope, worst) = sets.par_iter().map(|t| (min_tone_slope(*t), *t)).reduce(
+        || (f64::MAX, [0.0; 4]),
+        |a, b| if b.0 < a.0 { b } else { a },
+    );
+    println!(
+        "S02-A61 {} sets of totals: minimum slope {slope:.4} at {worst:?}",
+        sets.len()
+    );
+    assert!(slope >= 0.03, "slope {slope} at {worst:?}");
+    // The check itself sees an inversion: Highlights −100 without the limit.
+    let (a, b) = (
+        tone_out(0.6, [0.0, -100.0, 0.0, 0.0]),
+        tone_out(0.7, [0.0, -100.0, 0.0, 0.0]),
+    );
+    assert!(b < a, "{a} {b}");
+}
+
+/// S02-A61: what the limit changes. Nothing for any totals within ±30, for each slider alone up to 80, for every
+/// bundled preset and every golden; the largest shift of any mix within ±100 is measured.
+#[test]
+fn s02_a61_normal_settings_are_as_before() {
+    use rayon::prelude::*;
+    let same = |t: [f32; 4], what: &str| assert_eq!(render::tone_limits(t), t, "{what}");
+    for k in 0..7i32.pow(4) {
+        let at = |k: i32| (k % 7 - 3) as f32 * 10.0;
+        same([at(k), at(k / 7), at(k / 49), at(k / 343)], "within 30");
+    }
+    for i in 0..4 {
+        for v in -80..=80 {
+            let mut t = [0.0; 4];
+            t[i] = v as f32;
+            same(t, "one slider");
+        }
+    }
+    for (id, preset) in presets::load_all() {
+        let p = edit::resolve(&preset.preset, &EditDoc::default());
+        same([p.shadows, p.highlights, p.blacks, p.whites], &id);
+    }
+    let shift = |t: [f32; 4]| {
+        let l = render::tone_limits(t);
+        (0..1500)
+            .map(|i| {
+                let z = -9.0 + f64::from(i) * 0.01;
+                (tone_out(z, l) - tone_out(z, t)).abs()
+            })
+            .fold(0.0, f64::max)
+    };
+    for (what, t) in [
+        ("shadows 100", [100.0, 0.0, 0.0, 0.0]),
+        ("highlights -100", [0.0, -100.0, 0.0, 0.0]),
+        ("blacks 100", [0.0, 0.0, 100.0, 0.0]),
+        ("blacks -100", [0.0, 0.0, -100.0, 0.0]),
+        ("whites -100", [0.0, 0.0, 0.0, -100.0]),
+        ("whites 100", [0.0, 0.0, 0.0, 100.0]),
+        ("shadows 60, highlights -60", [60.0, -60.0, 0.0, 0.0]),
+        ("shadows 80, highlights -80", [80.0, -80.0, 0.0, 0.0]),
+        ("shadows 100, highlights -100", [100.0, -100.0, 0.0, 0.0]),
+        ("highlights -100, whites -100", [0.0, -100.0, 0.0, -100.0]),
+    ] {
+        println!(
+            "S02-A61 {what}: shift {:.4} EV, slope {:.4}",
+            shift(t),
+            min_tone_slope(t)
+        );
+    }
+    for top in [50.0f32, 100.0] {
+        let sets: Vec<[f32; 4]> = (0..9i32.pow(4))
+            .map(|k| {
+                let at = |k: i32| (k % 9 - 4) as f32 * top / 4.0;
+                [at(k), at(k / 9), at(k / 81), at(k / 729)]
+            })
+            .collect();
+        let (most, t) = sets
+            .par_iter()
+            .map(|t| (shift(*t), *t))
+            .reduce(|| (0.0, [0.0; 4]), |a, b| if b.0 > a.0 { b } else { a });
+        println!("S02-A61 any mix within {top}: largest shift {most:.4} EV at {t:?}");
+        assert!(
+            most < if top == 50.0 { 0.05 } else { 1.0 },
+            "{most} at {t:?}"
+        );
+    }
 }
 
 fn curves_of(r: &[[f32; 2]], luma: &[[f32; 2]]) -> Curves {
@@ -804,7 +931,7 @@ fn chart_linear() -> Linear {
         orientation: 1,
         raw: false,
         knots: None,
-        has_matrix: false,
+        cam: None,
     }
 }
 

@@ -62,7 +62,7 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S02-A1, S02-A34–A35, S02-A55 | `parity.rs` | 2 | GPU halves of A1; A3's GPU half also here |
 | S02-A23 | `samples.rs` | 2 | sample set |
 | S03-A2–A4, S03-A6–A7, S03-A9, S03-A12–A14, S03-A29–A30, S03-A32, S03-A39–A43 | `preview.rs` | 1 | CPU path; A3 and A13's GPU clause in `parity.rs` (GPU halves) |
-| S03-A8, S03-A37 | `preview.rs` | 2 | `wb_preset` re-decode (needs S02's Phase 2 `wb_preset`) |
+| S03-A8, S03-A37 | `preview.rs` | 2 | `wb_preset` in a session: no decode, no file read (RAW halves need the sample set) |
 | S03-A20, S03-A31 | `fp_preview.rs` | 1 | failpoint; A20 needs a GPU (skip `gpu`, §4) |
 | S03-A1, S03-A10 | `parity.rs` | 1 | GPU parity |
 | S03-A27 | `parity.rs` | 2 | GPU parity |
@@ -122,9 +122,13 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S02-A56–A57 | `geometry.rs` | 5.5 | Uncropped canvas and `crop_space` |
 | S02-A58–A59 | `decode.rs`, `samples.rs` | 5.5 | Blown highlights; A59's real files in `samples.rs` |
 | S02-A60 | `parity.rs` | 5.5 | Rebuilt highlights, GPU against CPU |
+| S02-A61 | `pipeline.rs` | 5.5 | Tone sliders never invert tones |
+| S02-A62 | `decode.rs` | 5.5 | `wb_preset` against a decode at its coefficients |
+| S02-A63 | `parity.rs` | 5.5 | Tone limit and `wb_preset`, GPU against CPU |
 | S03-A52 | `preview.rs` | 5.5 | Uncropped frame; GPU half in `parity.rs` (skip `gpu`) |
 | S03-A53 | `preview.rs` | 5.5 | `Engine::crop_frame` |
 | S03-A54 | `preview.rs` | 5.5 | `Engine::faces` |
+| S03-A55 | `preview.rs` | 5.5 | Negative decoded values never show as shot |
 | S10-A40 | §5a | 3 | manual: contrast in the four theme modes |
 | S10-A41 | §5a | 4 | manual: 1,000-photo scroll gate on the owner's Mac; component clause (visible + 40 tiles) in `app/src/**/*.test.tsx` |
 | S12-A1–A19 | `crates/core/tests/*.rs` (A18–A19), `app/src/text/en.test.ts` (A1–A2), `app/src/**/*.test.tsx` (the rest); the core halves of A1 and A13–A16 (explain plan and pair) are in `crates/core/src/edit.rs` `explain_tests`, `crates/core/tests/preview.rs` and `app/src-tauri/tests/commands.rs` | 3 | text file, tips, help line, "?" renders, explained Auto; A17's 1 s fill is also a §5a row |

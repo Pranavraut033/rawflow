@@ -13,10 +13,21 @@ Edit documents and presets that feed `Params` are in [core-edit-model.md](core-e
   display stage (clarity, `.cube` LUT × strength, split tone, fade, vignette, grain) → lens distortion →
   orientation, rotate, straighten, crop, resize → JPEG q90 + EXIF. Moving a stage changes every golden.
 - **Blown highlights are rebuilt at decode, in camera space** (`render::rebuild_highlights`, S02 §3.2a), for RAWs with
-  a 3×3 D65 matrix (`Linear::has_matrix`). Only there is it known which channel clipped, so the fade to neutral of fully
+  a 3×3 D65 matrix (`Linear::cam`). Only there is it known which channel clipped, so the fade to neutral of fully
   blown pixels is part of it. Every other RAW keeps rawler's calibration and the max-channel fade in stage 2.
   `Linear::fades()` is the one switch between the two, for the CPU and the GPU; never re-key the stage-2 fade or run it on
   a rebuilt file. Decoded values run well above 1 (5.35 at most on the samples), so a new measurement must cope with that.
+- **A decode is always as shot and signed.** For files with `Linear::cam`, `px` keeps negative (out of sRGB) values;
+  only the way back to camera RGB needs them. As shot, everything clamps at 0 first (`stages`, `box_rect`, the patched
+  copy), so read `px` through `render::balanced` or a clamp in a new measurement, never raw.
+- **`wb_preset` acts at the start of the gain step** (`render::CamWb` in `Params::wb_cam`, S02 §3.5): camera RGB again,
+  then stage 1's own rebuild and matrix with the preset's coefficients. No second decode. What acts after it (auto EV, auto
+  WB, `pick_white`) is measured through it; σ, haze and the subject mask stay as shot. Preview levels, the patched copy and
+  the GPU upload are keyed on signed or clamped (`base_key`).
+- **Tone sliders go through `render::tone_limits`** (S02 §3.3a), a closed form on one pixel's four totals: the slope never
+  falls to 0 for any totals, so a mask can add its amounts per pixel. Never apply `tone_regions` to unlimited totals. The
+  shader has the same code and gets the node slopes from `tone_slopes()`; change a bump in `TONE` and both follow,
+  except the bump constants written out in the two `tone_regions`.
 - `develop()` in `render.rs` is the pure pixel function the goldens exercise; `render()` wraps it with
   decode and encode.
 - **Stage 5 (geometry) is one bilinear resample.** `geometry::Mapper` maps each output pixel to a source

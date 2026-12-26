@@ -994,7 +994,7 @@ pub fn apply_noise(
         .iter()
         .find(|p| p.exists())
         .ok_or_else(|| RenderError::Io("the original is not on disk".to_string()))?;
-    let sigma = engine.nr_sigma_path(file, &cur)?;
+    let sigma = engine.nr_sigma_path(file)?;
     let next = noise_doc(sigma, &cur)?;
     let wrote = lib.commit(hash, &next, Origin::Auto, None)?;
     Ok((next, wrote))
@@ -1147,7 +1147,7 @@ mod tests {
             orientation: 1,
             raw,
             knots: None,
-            has_matrix: false,
+            cam: None,
         }
     }
 

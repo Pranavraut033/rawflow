@@ -192,7 +192,8 @@ fn assert_v1_below_clipping(f: &Path, new: &[[f32; 3]], v1: &[[f32; 3]]) -> usiz
         if n.iter().any(|&v| v > 1.0) || c.iter().any(|&v| v > 0.9) {
             above += 1;
         } else {
-            assert_eq!(n, o, "{f:?}: pixel {i}");
+            // rawler clamped at 0; the decode keeps what is below for `wb_preset`, and stage 2 clamps it.
+            assert_eq!(n.map(|c| c.max(0.0)), *o, "{f:?}: pixel {i}");
         }
     }
     above
@@ -217,12 +218,13 @@ fn s02_a59_samples_decode_as_before_below_clipping() {
     let mut same = 0;
     for f in &files {
         let name = f.file_name().unwrap().to_string_lossy().into_owned();
-        let (new, v1) = (
-            render::decode(f, WbPreset::AsShot).unwrap().px,
-            v1_decode(f),
-        );
+        let (new, v1) = (render::decode(f).unwrap().px, v1_decode(f));
         let above = assert_v1_below_clipping(f, &new, &v1);
-        same += usize::from(new == v1);
+        same += usize::from(
+            new.iter()
+                .zip(&v1)
+                .all(|(n, o)| n.map(|c| c.max(0.0)) == *o),
+        );
         println!(
             "S02-A59 {name}: {:.3} % at or near clipping, auto EV {:+.3} -> {:+.3}",
             100.0 * above as f64 / new.len() as f64,
@@ -236,15 +238,15 @@ fn s02_a59_samples_decode_as_before_below_clipping() {
 
 /// S02-A23: `as_shot` is v1's decode below clipping; the presets are ordered by colour temperature and repeatable.
 #[test]
-fn s02_a23_wb_presets_decode() {
+fn s02_a23_wb_presets_are_ordered() {
     let _g = lock();
     let Some(dir) = samples_or_skip() else { return };
     let Some(arw) = arws(&dir).into_iter().next() else {
         return common::skip("samples", "no ARW in RAWFLOW_SAMPLES; S02-A23");
     };
-    let as_shot = render::decode(&arw, WbPreset::AsShot).unwrap();
+    let mut as_shot = render::decode(&arw).unwrap();
     assert_v1_below_clipping(&arw, &as_shot.px, &v1_decode(&arw));
-    assert!(as_shot.raw && as_shot.has_matrix);
+    assert!(as_shot.raw && as_shot.cam.is_some());
     // Tungsten 2850 K, fluorescent 3800 K, daylight 5500 K, flash 6000 K, cloudy 6500 K, shade 7500 K.
     let order = [
         WbPreset::Tungsten,
@@ -255,11 +257,13 @@ fn s02_a23_wb_presets_decode() {
         WbPreset::Shade,
     ];
     let mut means = Vec::new();
+    let px = std::mem::take(&mut as_shot.px);
     for wb in order {
-        let a = render::decode(&arw, wb).unwrap();
-        let b = render::decode(&arw, wb).unwrap();
-        assert!(a.px == b.px, "{wb:?} decodes differently on a second run");
-        means.push(mean_rb(&a.px));
+        let cam = render::CamWb::new(&as_shot, wb).unwrap();
+        let on = || -> Vec<[f32; 3]> { px.iter().map(|p| cam.apply(*p, cam.cam(*p))).collect() };
+        let a = on();
+        assert!(a == on(), "{wb:?} renders differently on a second run");
+        means.push(mean_rb(&a));
     }
     println!("S02-A23 mean R/B tungsten→shade: {means:.4?}");
     // S02 §5 A23 words this as "falls"; measured, it rises (warm light is neutralised by less red, so the
@@ -286,7 +290,7 @@ fn s02_a48_truncated_arw() {
         .unwrap();
     let cut = common::tmp_dir("a48").join("cut.arw");
     std::fs::write(&cut, &head).unwrap();
-    let e = render::decode(&cut, WbPreset::AsShot).unwrap_err();
+    let e = render::decode(&cut).unwrap_err();
     println!("S02-A48 truncated ARW (4096 bytes): {}", e.code());
     // Recorded on the first run: rawler finds no decoder for 4096 bytes of a Sony file.
     assert_eq!(e.code(), "E_DECODE_UNSUPPORTED");
@@ -478,7 +482,7 @@ fn mem_preview_burst() {
         for _ in 0..8 {
             s.spawn(|| {
                 while let Some(f) = files.get(next.fetch_add(1, Ordering::SeqCst)) {
-                    let Ok(sess) = engine.open(f, WbPreset::AsShot) else {
+                    let Ok(sess) = engine.open(f) else {
                         continue;
                     };
                     let req = DocRequest {

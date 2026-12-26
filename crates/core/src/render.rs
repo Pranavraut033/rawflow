@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! RAW → JPEG pipeline, SPEC §3a order:
-//! rawler linear develop (demosaic), blown channels rebuilt, as-shot WB, cam→linear sRGB
+//! rawler linear develop (demosaic), blown channels rebuilt, as-shot WB, cam→linear sRGB (signed)
 //! → retouch spots (`retouch.rs`), only when the photo has any
-//! → **scene-linear**: highlight fade (only RAWs without a D65 matrix), exposure (auto + preset + edit),
+//! → **scene-linear**: highlight fade (only RAWs without a D65 matrix), noise reduction, dehaze,
+//!   `wb_preset` (back to camera RGB and through the matrix again, `CamWb`), exposure (auto + preset + edit),
 //!   WB shift, tone regions, saturation/vibrance, HSL, monochrome
 //! → sigmoid tone curve (contrast, skew, partial hue preservation) → sRGB encode
 //! → **display**: clarity, `.cube` LUT × strength, split tone, fade, vignette, grain
@@ -105,15 +106,27 @@ pub struct Linear {
     pub orientation: u16,
     pub raw: bool,
     pub knots: Option<Vec<f32>>,
-    /// A RAW with a 3×3 D65 matrix: `wb_preset` works, and its highlights were rebuilt in camera space at decode.
-    pub has_matrix: bool,
+    /// The camera's colour, for a RAW with a 3×3 D65 matrix: `wb_preset` works, its highlights were rebuilt in camera
+    /// space at decode, and `px` keeps its negative (out of gamut) values, which the way back to camera RGB needs.
+    pub cam: Option<CamColor>,
+}
+
+/// What stage 1 turned camera RGB into linear sRGB with (S02 §3.5).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CamColor {
+    /// XYZ → camera for D65.
+    pub xyz2cam: [[f32; 3]; 3],
+    /// The as-shot coefficients.
+    pub wb: [f32; 3],
+    /// The highest value the sensor recorded in each channel, 1.0 (the white level) or more: where a blown one stops.
+    pub top: [f32; 3],
 }
 
 impl Linear {
     /// Whether stage 2 fades bright pixels to neutral (S02 §3.3): only a RAW that rawler calibrated. Where the
     /// highlights were rebuilt at decode, blown pixels are neutral already and a fade would undo the rest.
     pub fn fades(&self) -> bool {
-        self.raw && !self.has_matrix
+        self.raw && self.cam.is_none()
     }
 }
 
@@ -155,12 +168,16 @@ fn img_err(e: image::ImageError) -> RenderError {
     }
 }
 
-/// Stage 1 (S02 §3.2): RAW through rawler as v1, JPEG/PNG/TIFF through `image`.
-pub fn decode(path: &Path, wb: WbPreset) -> Result<Linear, RenderError> {
-    decode_with(path, wb).map(|(lin, _)| lin)
+/// Stage 1 (S02 §3.2): RAW through rawler at the as-shot white balance, JPEG/PNG/TIFF through `image`.
+pub fn decode(path: &Path) -> Result<Linear, RenderError> {
+    if is_raster(path) {
+        guard(|| decode_image(path))
+    } else {
+        guard(|| decode_raw(path))
+    }
 }
 
-/// Pixels `decode(path, _)` will hold, read without decoding, for budgeting before a decode: a
+/// Pixels `decode(path)` will hold, read without decoding, for budgeting before a decode: a
 /// raster's header size, a RAW's sensor size (at least the decoded size, which is cropped).
 /// `None` when the file cannot be read that way, and for DNG: rawler 0.8 decodes a DNG's pixels
 /// even for a `dummy` image (`plain_image_from_ifd`), so its size is not read here at all.
@@ -190,15 +207,6 @@ pub fn decoded_px(path: &Path) -> Option<u64> {
         Ok((w as u64).saturating_mul(h as u64))
     })
     .ok()
-}
-
-/// `decode`, and whether a requested `wb` preset had no usable coefficients (S02 §3.5 "Ignored").
-fn decode_with(path: &Path, wb: WbPreset) -> Result<(Linear, bool), RenderError> {
-    if is_raster(path) {
-        guard(|| decode_image(path).map(|lin| (lin, false)))
-    } else {
-        guard(|| decode_raw(path, wb))
-    }
 }
 
 /// Colour temperature of a `wb_preset` (S02 §3.5); `None` for as shot.
@@ -267,20 +275,11 @@ pub(crate) fn is_raster(path: &Path) -> bool {
     )
 }
 
-fn decode_raw(path: &Path, wb: WbPreset) -> Result<(Linear, bool), RenderError> {
+fn decode_raw(path: &Path) -> Result<Linear, RenderError> {
     let src = RawSource::new(path).map_err(io_err)?;
     let dec = rawler::get_decoder(&src).map_err(raw_err)?;
     let params = RawDecodeParams::default();
-    let mut raw = dec.raw_image(&src, &params, false).map_err(raw_err)?;
-    // S02 §3.5: `wb_preset` sets the camera-space coefficients before rawler's WhiteBalance step.
-    let matrix = camera_matrix(&raw);
-    let mut wb_unusable = false;
-    if let Some(kelvin) = wb_kelvin(wb) {
-        match wb_preset_coeffs(matrix.as_ref(), kelvin) {
-            Some(c) => raw.wb_coeffs = c,
-            None => wb_unusable = true,
-        }
-    }
+    let raw = dec.raw_image(&src, &params, false).map_err(raw_err)?;
     // rawler's RawImage.orientation is not set for Sony; EXIF is (spikes.md S1).
     let orientation = dec
         .raw_metadata(&src, &params)
@@ -288,12 +287,11 @@ fn decode_raw(path: &Path, wb: WbPreset) -> Result<(Linear, bool), RenderError> 
         .exif
         .orientation
         .unwrap_or(1);
-    let lin = Linear {
+    Ok(Linear {
         orientation,
         knots: crate::lens::knots_for(src.buf()),
         ..linear_from_raw(&raw)?
-    };
-    Ok((lin, wb_unusable))
+    })
 }
 
 /// Stage 1 of a RAW from its sensor data (S02 §3.2), with orientation 1 and no lens knots.
@@ -314,11 +312,26 @@ pub fn linear_from_raw(raw: &rawler::RawImage) -> Result<Linear, RenderError> {
     let Intermediate::ThreeColor(mut img) = developed.map_err(raw_err)? else {
         return Err(RenderError::DecodeUnsupported);
     };
-    if let Some(m) = &matrix {
+    let cam = matrix.map(|xyz2cam| {
         let [r, g, b, _] = raw.wb_coeffs;
         // Old files may hold no coefficients: 1.0, as rawler does.
         let wb = if r.is_nan() { [1.0; 3] } else { [r, g, b] };
-        calibrate(&mut img.data, wb, m);
+        let max = |a: [f32; 3], b: &[f32; 3]| {
+            let ([x, y, z], [r, g, b]) = (a, *b);
+            [x.max(r), y.max(g), z.max(b)]
+        };
+        let top = img.data.par_iter().fold(|| [1.0; 3], max);
+        CamColor {
+            xyz2cam,
+            wb,
+            top: top.reduce(|| [1.0; 3], |a, b| max(a, &b)),
+        }
+    });
+    if let Some(c) = &cam {
+        let (_, cam2rgb) = c.matrices();
+        img.data
+            .par_iter_mut()
+            .for_each(|p| *p = cam_to_srgb(*p, p.map(clipped), c.wb, &cam2rgb));
     }
     Ok(Linear {
         w: img.dim().w,
@@ -327,34 +340,99 @@ pub fn linear_from_raw(raw: &rawler::RawImage) -> Result<Linear, RenderError> {
         orientation: 1,
         raw: true,
         knots: None,
-        has_matrix: matrix.is_some(),
+        cam,
     })
 }
 
-/// Camera RGB (1.0 = sensor white level) to linear sRGB in place: [`rebuild_highlights`], then the matrix with
-/// rawler's arithmetic (`map_3ch_to_rgb`), so a pixel it does not compress keeps its bytes. No upper limit.
-fn calibrate(px: &mut [[f32; 3]], wb: [f32; 3], xyz2cam: &[[f32; 3]; 3]) {
-    use rawler::imgop::matrix::{multiply, normalize, pseudo_inverse};
-    let [m0, m1, m2] = *xyz2cam;
-    let rgb2cam = multiply(
-        &[m0, m1, m2, [0.0; 3]],
-        &rawler::imgop::xyz::SRGB_TO_XYZ_D65,
-    );
-    let cam2rgb = pseudo_inverse(normalize(rgb2cam));
-    px.par_iter_mut().for_each(|p| {
-        let green = clipped(p[1]);
-        let [r, g, b] = rebuild_highlights(*p, wb);
-        let out = cam2rgb.map(|[x, y, z, _]| {
-            let v = x * r + y * g + z * b;
-            if v < 0.0 {
-                0.0
-            } else {
-                v
-            }
-        });
-        // A clipped green is never the lowest channel, which would read as magenta.
-        *p = [out[0], out[1].max(green * out[0].min(out[2])), out[2]];
-    });
+impl CamColor {
+    /// Linear sRGB → white-balanced camera RGB and back, with rawler's arithmetic (`map_3ch_to_rgb`).
+    fn matrices(&self) -> ([[f32; 3]; 3], [[f32; 3]; 3]) {
+        use rawler::imgop::matrix::{multiply, normalize, pseudo_inverse};
+        let [m0, m1, m2] = self.xyz2cam;
+        let rgb2cam = normalize(multiply(
+            &[m0, m1, m2, [0.0; 3]],
+            &rawler::imgop::xyz::SRGB_TO_XYZ_D65,
+        ));
+        let [a, b, c, _] = rgb2cam;
+        let cam2rgb = pseudo_inverse(rgb2cam).map(|[x, y, z, _]| [x, y, z]);
+        ([a, b, c], cam2rgb)
+    }
+}
+
+/// `m · v`.
+fn mat3(m: &[[f32; 3]; 3], [r, g, b]: [f32; 3]) -> [f32; 3] {
+    m.map(|[x, y, z]| x * r + y * g + z * b)
+}
+
+/// One camera RGB pixel (1.0 = sensor white level) to linear sRGB: white balance `wb` with the channels that are
+/// clipped by `t` rebuilt ([`rebuild_highlights`]), then the matrix. No upper limit, and no lower one: a colour
+/// outside sRGB stays negative until stage 2 clamps it.
+fn cam_to_srgb(cam: [f32; 3], t: [f32; 3], wb: [f32; 3], cam2rgb: &[[f32; 3]; 3]) -> [f32; 3] {
+    let [r, g, b] = mat3(cam2rgb, rebuild_highlights(cam, t, wb));
+    // A clipped green is never the lowest channel, which would read as magenta.
+    let g = if t[1] > 0.0 {
+        g.max(t[1] * r.min(b))
+    } else {
+        g
+    };
+    [r, g, b]
+}
+
+/// A `wb_preset` on decoded pixels (S02 §3.5): back through the matrix and the as-shot white balance to camera RGB,
+/// then stage 1's own [`cam_to_srgb`] with the preset's coefficients. That is `M · diag(new / as-shot) · M⁻¹` wherever
+/// nothing clipped, and a blown pixel is neutral again instead of taking the preset's tint.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CamWb {
+    /// Linear sRGB → camera RGB (1.0 = white level).
+    pub to_cam: [[f32; 3]; 3],
+    /// The preset's coefficients.
+    pub wb: [f32; 3],
+    /// White-balanced camera RGB → linear sRGB.
+    pub to_rgb: [[f32; 3]; 3],
+    /// `CamColor::top`.
+    pub top: [f32; 3],
+}
+
+impl CamWb {
+    /// `None` when `wb` is as shot, or cannot be honoured: no matrix, or no usable coefficients.
+    pub fn new(lin: &Linear, wb: WbPreset) -> Option<Self> {
+        let (kelvin, cam) = (wb_kelvin(wb)?, lin.cam.as_ref()?);
+        let [r, g, b, _] = wb_preset_coeffs(Some(&cam.xyz2cam), kelvin)?;
+        let (rgb2cam, to_rgb) = cam.matrices();
+        let mut to_cam = rgb2cam;
+        for (row, k) in to_cam.iter_mut().zip(cam.wb) {
+            *row = row.map(|v| v / k);
+        }
+        let ok = to_cam.iter().flatten().all(|v| v.is_finite()) && cam.wb.iter().all(|k| *k > 0.0);
+        ok.then_some(Self {
+            to_cam,
+            wb: [r, g, b],
+            to_rgb,
+            top: cam.top,
+        })
+    }
+
+    /// Camera RGB of a decoded pixel (1.0 = white level; a rebuilt channel is above it).
+    pub fn cam(&self, v: [f32; 3]) -> [f32; 3] {
+        mat3(&self.to_cam, v)
+    }
+
+    /// `v` at the preset's white balance, clamped at 0. `seen` is [`Self::cam`] of the pixel as it was decoded, before
+    /// dehaze: it says which channels clipped, and by how much stage 1 raised them past what the sensor recorded for
+    /// the as-shot balance. That is taken back, because they are rebuilt here for the preset's.
+    pub fn apply(&self, v: [f32; 3], seen: [f32; 3]) -> [f32; 3] {
+        let ([r, g, b], [x, y, z], [tr, tg, tb]) = (self.cam(v), seen, self.top);
+        let cam = [r * tr / x.max(tr), g * tg / y.max(tg), b * tb / z.max(tb)];
+        cam_to_srgb(cam, seen.map(clipped), self.wb, &self.to_rgb).map(|c| c.max(0.0))
+    }
+}
+
+/// A decoded pixel as the gain step sees it, for what is measured there: clamped at 0, at the preset's balance.
+fn balanced(v: [f32; 3], cam: Option<&CamWb>) -> [f32; 3] {
+    match cam {
+        Some(c) => c.apply(v, c.cam(v)),
+        None => v.map(|x| x.max(0.0)),
+    }
 }
 
 /// How far a camera value (1.0 = white level) is clipped, 0..1. The sample files of five makers saturate between
@@ -364,12 +442,11 @@ fn clipped(c: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// White balance of one camera pixel with its clipped channels raised to what the others say (S02 §3.2a). Never
-/// darker. With all three clipped, every channel gets the brightest one: neutral, so a blown sky has no tint.
+/// White balance of one camera pixel with its channels, clipped by `t` each, raised to what the others say (S02 §3.2a).
+/// Never darker. With all three clipped, every channel gets the brightest one: neutral, so a blown sky has no tint.
 /// ponytail: each pixel on its own; colour from around the blown area (darktable's "opposed") is the upgrade.
 #[doc(hidden)]
-pub fn rebuild_highlights(cam: [f32; 3], wb: [f32; 3]) -> [f32; 3] {
-    let [tr, tg, tb] = cam.map(clipped);
+pub fn rebuild_highlights(cam: [f32; 3], [tr, tg, tb]: [f32; 3], wb: [f32; 3]) -> [f32; 3] {
     let [r, g, b] = [cam[0] * wb[0], cam[1] * wb[1], cam[2] * wb[2]];
     if tr + tg + tb == 0.0 {
         return [r, g, b];
@@ -440,7 +517,7 @@ fn decode_image(path: &Path) -> Result<Linear, RenderError> {
         orientation,
         raw: false,
         knots: None,
-        has_matrix: false,
+        cam: None,
     })
 }
 
@@ -545,7 +622,7 @@ pub fn frame_from_linear(
     edit: &crate::edit::EditDoc,
     seed: u64,
 ) -> (Frame32, RenderInfo) {
-    geometry_stage(stages(lin, false, look, edit, seed))
+    geometry_stage(stages(lin, look, edit, seed))
 }
 
 /// Stage 5 up to crop (S02 §3.9): `geometry::apply` skips the resample when it is the identity.
@@ -572,21 +649,16 @@ fn staged(
     edit: &crate::edit::EditDoc,
     seed: u64,
 ) -> Result<Staged, RenderError> {
-    let wb = crate::edit::resolve(&look.preset, edit).wb_preset;
     let t = timing::start();
-    let (lin, wb_unusable) = decode_with(arw, wb)?;
+    let lin = decode(arw)?;
     timing::add("decode", t);
-    Ok(stages(lin, wb_unusable, look, edit, seed))
+    Ok(stages(lin, look, edit, seed))
 }
 
-fn stages(
-    lin: Linear,
-    wb_unusable: bool,
-    look: &Look,
-    edit: &crate::edit::EditDoc,
-    seed: u64,
-) -> Staged {
+fn stages(lin: Linear, look: &Look, edit: &crate::edit::EditDoc, seed: u64) -> Staged {
     let desat = lin.fades();
+    let mut p = crate::edit::resolve(&look.preset, edit);
+    p.wb_cam = CamWb::new(&lin, p.wb_preset);
     let Linear {
         mut px,
         w,
@@ -594,14 +666,18 @@ fn stages(
         orientation,
         raw,
         knots,
-        has_matrix,
+        cam,
     } = lin;
     let t = timing::start();
-    let mut p = crate::edit::resolve(&look.preset, edit);
-    p.wb_auto = wb_assist(&px, p.auto_wb);
+    if p.wb_cam.is_none() {
+        // Only the way back to camera RGB needs negative values.
+        px.par_iter_mut().for_each(|c| *c = c.map(|x| x.max(0.0)));
+    }
+    // Both act after `wb_preset`, so they are measured at its white balance.
+    p.wb_auto = wb_assist(&px, p.auto_wb, p.wb_cam.as_ref());
     // Non-RAW: no camera data, so no auto exposure and no target (S02 §2 item 10).
     let auto_ev = if raw {
-        auto_exposure_ev(&px) + p.exposure_target_ev
+        auto_ev_balanced(&px, p.wb_cam.as_ref()) + p.exposure_target_ev
     } else {
         0.0
     };
@@ -621,7 +697,7 @@ fn stages(
         crate::retouch::apply(&mut px, w, h, &p.retouch);
     }
     let mut ignored = Vec::new();
-    if !raw || !has_matrix || wb_unusable {
+    if cam.is_none() || (p.wb_preset != WbPreset::AsShot && p.wb_cam.is_none()) {
         ignored.push("basic.wb_preset");
     }
     if !raw {
@@ -870,7 +946,13 @@ pub(crate) fn develop_into(
     } else {
         None
     };
-    let clamp_desat = |c: [f32; 3]| highlight_desat(c.map(|x| x.max(0.0)), desat);
+    let cam = p.wb_cam.as_ref();
+    let tone_totals = tone_limits([p.shadows, p.highlights, p.blacks, p.whites]);
+    // With a `wb_preset` negative values stay until it is applied.
+    let clamp_desat = |c: [f32; 3]| match cam {
+        Some(_) => c,
+        None => highlight_desat(c.map(|x| x.max(0.0)), desat),
+    };
 
     // Scene-linear → display-encoded, in place. Stages 2 and 3 are one pass; with
     // `RAWFLOW_TIMINGS` they run as two passes so each can be timed (same per-pixel maths, same bytes).
@@ -887,12 +969,16 @@ pub(crate) fn develop_into(
             }
             _ => 0.0,
         };
+        let seen = cam.map(|c| c.cam(v));
         if let Some(m) = haze {
             let (u, y) = (
                 ((ox + i % w) as f32 + 0.5) / fw as f32,
                 ((oy + i / w) as f32 + 0.5) / fh as f32,
             );
-            v = m.remove(v, u, y, dehaze);
+            v = m.remove(v, u, y, dehaze, cam.is_some());
+        }
+        if let (Some(c), Some(s)) = (cam, seen) {
+            v = c.apply(v, s);
         }
         let g = gain * lift.exp2();
         let ([a, b, c], [x, y, z]) = (v, wb);
@@ -902,7 +988,7 @@ pub(crate) fn develop_into(
             let l = luma(&v);
             v = v.map(|c| (l + (c - l) * (1.0 + 0.15 * lift)).max(0.0));
         }
-        v = tone_regions(v, p);
+        v = tone_regions(v, tone_totals);
         v = sat_vibrance(v, p.saturation, p.vibrance);
         if hsl_on {
             v = hsl(v, &p.hsl);
@@ -927,7 +1013,7 @@ pub(crate) fn develop_into(
     let t = timing::start();
     if let Some(plan) = &nr {
         px.par_iter_mut().for_each(|c| *c = clamp_desat(*c));
-        nr_denoise(px, w, h, plan);
+        nr_denoise(px, w, h, plan, cam.is_some());
     }
     if timing::on() {
         px.par_iter_mut()
@@ -1136,7 +1222,7 @@ pub(crate) fn subject_mask(
         .map(|k| {
             let (x, y) = ((k % n) * w / n, (k / n) * h / n);
             let p = px.get(y * w + x).copied().unwrap_or_default();
-            (luma(&p) * gain).clamp(0.0, 1.0).sqrt()
+            (luma(&p.map(|c| c.max(0.0))) * gain).clamp(0.0, 1.0).sqrt()
         })
         .collect();
     let up: Vec<f32> = (0..n * n)
@@ -1182,8 +1268,12 @@ fn desaturate_highlights(p: [f32; 3]) -> [f32; 3] {
 /// Grey-edge white-balance estimate (van de Weijer et al. 2007): the average edge difference
 /// should be neutral. Returns per-channel gains (luminance-preserving) or None.
 /// `Assist`: apply half the correction, only when it is mild (≤ 15% per channel).
-/// `Full`: apply it, limited to about ±20%. `Off`: as shot.
-pub(crate) fn wb_assist(px: &[[f32; 3]], mode: crate::look::AutoWb) -> Option<[f32; 3]> {
+/// `Full`: apply it, limited to about ±20%. `Off`: as shot. Measured at the white balance of `cam`.
+pub(crate) fn wb_assist(
+    px: &[[f32; 3]],
+    mode: crate::look::AutoWb,
+    cam: Option<&CamWb>,
+) -> Option<[f32; 3]> {
     use crate::look::AutoWb;
     if mode == AutoWb::Off || px.len() < 64 {
         return None;
@@ -1192,7 +1282,7 @@ pub(crate) fn wb_assist(px: &[[f32; 3]], mode: crate::look::AutoWb) -> Option<[f
     let mut e = [0f64; 3];
     for w in px.windows(2).step_by(step) {
         let [a, b] = w else { continue };
-        let (a, b) = (*a, *b);
+        let (a, b) = (balanced(*a, cam), balanced(*b, cam));
         if a.iter()
             .chain(b.iter())
             .any(|&c| !(0.002..0.95).contains(&c))
@@ -1234,14 +1324,66 @@ fn bump(z: f32, c: f32, s: f32) -> f32 {
     (-((z - c) / s).powi(2)).exp()
 }
 
-/// Highlights/shadows/whites/blacks as luminance-zoned exposure (EV) in log2(L/0.18) space.
-fn tone_regions(v: [f32; 3], p: &Params) -> [f32; 3] {
-    if p.highlights == 0.0 && p.shadows == 0.0 && p.whites == 0.0 && p.blacks == 0.0 {
+/// Centre and width in log2(L/0.18) and EV per slider unit of the tone sliders, in the order of `tone_limits`.
+const TONE: [[f32; 3]; 4] = [
+    [-2.0, 1.5, 0.015],
+    [1.5, 1.2, 0.015],
+    [-4.5, 1.5, 0.01],
+    [2.8, 1.0, 0.01],
+];
+
+/// Where `tone_limits` checks the slope: each slider's steepest points, and between them where two sliders add up.
+const TONE_NODES: [f32; TONE_N] = [
+    -5.56, -3.44, -3.06, -0.94, 0.4, 0.55, 0.7, 2.09, 2.2, 2.35, 3.3, 3.45,
+];
+pub(crate) const TONE_N: usize = 12;
+
+/// Minus the slope (EV per EV) one unit of each tone slider has at each node; the shader reads the same numbers.
+pub(crate) fn tone_slopes() -> &'static [[f32; 4]; TONE_N] {
+    static T: OnceLock<[[f32; 4]; TONE_N]> = OnceLock::new();
+    T.get_or_init(|| {
+        TONE_NODES.map(|z| TONE.map(|[c, s, ev]| ev * 2.0 * (z - c) / (s * s) * bump(z, c, s)))
+    })
+}
+
+/// `r`, a slope as a share of its limit, to the factor that keeps it under 1: exactly 1 up to 0.91, then easing.
+fn tone_ease(r: f32) -> f32 {
+    const Q: f32 = 0.91;
+    if r <= Q {
+        return 1.0;
+    }
+    (Q + (1.0 - Q) * (1.0 - (-(r - Q) / (1.0 - Q)).exp())) / r
+}
+
+/// The totals `[shadows, highlights, blacks, whites]` of one pixel, scaled down where together they would invert
+/// tones (S02 §3.3). Log2 brightness in to log2 brightness out has the slope `1 − Σ (what falls)`, so what falls is
+/// held under 0.95: shadows and blacks take at most 0.88, highlights and whites what is left. Any finite totals
+/// are safe, so a mask can add its own to the photo's for each pixel.
+#[doc(hidden)]
+pub fn tone_limits([sh, hi, bl, wh]: [f32; 4]) -> [f32; 4] {
+    let falls = tone_slopes().map(|[s, h, b, w]| {
+        let at = |t: f32, slope: f32| (t * slope).max(0.0);
+        (at(sh, s) + at(bl, b), at(hi, h) + at(wh, w))
+    });
+    let low = tone_ease(falls.iter().fold(0.0, |r, (l, _)| r.max(l / 0.88)));
+    let high = tone_ease(
+        falls
+            .iter()
+            .fold(0.0, |r, (l, h)| r.max(h / (0.95 - low * l))),
+    );
+    [sh * low, hi * high, bl * low, wh * high]
+}
+
+/// Highlights/shadows/whites/blacks as luminance-zoned exposure (EV) in log2(L/0.18) space, from the totals
+/// `tone_limits` returns.
+#[doc(hidden)]
+pub fn tone_regions(v: [f32; 3], [sh, hi, bl, wh]: [f32; 4]) -> [f32; 3] {
+    if hi == 0.0 && sh == 0.0 && wh == 0.0 && bl == 0.0 {
         return v;
     }
     let z = (luma(&v).max(1e-6) / 0.18).log2();
-    let ev = (p.shadows * bump(z, -2.0, 1.5) + p.highlights * bump(z, 1.5, 1.2)) * 0.015
-        + (p.blacks * bump(z, -4.5, 1.5) + p.whites * bump(z, 2.8, 1.0)) * 0.01;
+    let ev = (sh * bump(z, -2.0, 1.5) + hi * bump(z, 1.5, 1.2)) * 0.015
+        + (bl * bump(z, -4.5, 1.5) + wh * bump(z, 2.8, 1.0)) * 0.01;
     let k = ev.exp2();
     v.map(|c| c * k)
 }
@@ -1494,10 +1636,15 @@ pub(crate) fn bilinear(img: &image::RgbImage, x: f32, y: f32) -> [u8; 3] {
 /// P1 capped at 1.0, which meant a frame with bright sky could only be darkened (P3 fix).
 /// Stats on a 1/16 subsample, values clamped to 1.
 pub fn auto_exposure_ev(px: &[[f32; 3]]) -> f32 {
+    auto_ev_balanced(px, None)
+}
+
+/// [`auto_exposure_ev`] at the white balance of `cam`.
+pub(crate) fn auto_ev_balanced(px: &[[f32; 3]], cam: Option<&CamWb>) -> f32 {
     let mut l: Vec<f32> = px
         .iter()
         .step_by(16)
-        .map(|p| luma(&p.map(|c| c.clamp(0.0, 1.0))))
+        .map(|p| luma(&balanced(*p, cam).map(|c| c.min(1.0))))
         .filter(|&v| v < 0.99)
         .collect();
     if l.len() < 100 {
@@ -1845,7 +1992,10 @@ pub struct NrPlan {
 
 /// √ of a clamped pixel in opponent planes `Y = (r+g+b)/3`, `C1 = (r−b)/2`, `C2 = (2g−r−b)/4`.
 fn nr_opp(v: [f32; 3]) -> [f32; 3] {
-    let [r, g, b] = v.map(|c| c.max(0.0).sqrt());
+    nr_planes(v.map(|c| c.max(0.0).sqrt()))
+}
+
+fn nr_planes([r, g, b]: [f32; 3]) -> [f32; 3] {
     [(r + g + b) / 3.0, (r - b) / 2.0, (2.0 * g - r - b) / 4.0]
 }
 
@@ -2000,7 +2150,7 @@ pub fn nr_levels(p: &Params, sigma: [f32; 3], scale: f32) -> Vec<NrLevel> {
 pub fn denoise(px: &mut [[f32; 3]], w: usize, h: usize, p: &Params, scale: f32) {
     let sigma = p.nr_sigma.unwrap_or_else(|| nr_sigma(px, w, h));
     if let Some(plan) = nr_plan(p, sigma, scale) {
-        nr_denoise(px, w, h, &plan);
+        nr_denoise(px, w, h, &plan, false);
     }
 }
 
@@ -2009,12 +2159,20 @@ fn soft(d: f32, t: f32) -> f32 {
 }
 
 /// Wavelet shrinkage on clamped, desaturated scene-linear pixels (S02 §3.4), in place. Each level
-/// sums rows then columns in a fixed order (the GPU's order), so thread count does not matter.
-fn nr_denoise(px: &mut [[f32; 3]], w: usize, h: usize, plan: &NrPlan) {
+/// sums rows then columns in a fixed order (the GPU's order), so thread count does not matter. `signed` keeps the
+/// sign of the root and of the square, for pixels whose `wb_preset` is still to come.
+fn nr_denoise(px: &mut [[f32; 3]], w: usize, h: usize, plan: &NrPlan, signed: bool) {
     if w == 0 || h == 0 {
         return;
     }
-    let mut c: Vec<[f32; 3]> = px.par_iter().map(|v| nr_opp(*v)).collect();
+    let opp = |v: &[f32; 3]| {
+        if signed {
+            nr_planes(v.map(|c| c.abs().sqrt().copysign(c)))
+        } else {
+            nr_opp(*v)
+        }
+    };
+    let mut c: Vec<[f32; 3]> = px.par_iter().map(opp).collect();
     // `px` holds the sum of the shrunk bands from here on.
     px.par_iter_mut().for_each(|v| *v = [0.0; 3]);
     let mut tmp = vec![[0f32; 3]; w * h];
@@ -2061,8 +2219,13 @@ fn nr_denoise(px: &mut [[f32; 3]], w: usize, h: usize, plan: &NrPlan) {
     px.par_iter_mut().zip(c.par_iter()).for_each(|(v, cl)| {
         let o = nr_rgb([cl[0] + v[0], cl[1] + v[1], cl[2] + v[2]]);
         *v = [0, 1, 2].map(|k| {
-            let x = o.get(k).copied().unwrap_or(0.0).max(0.0);
-            x * x + plan.var.get(k).copied().unwrap_or(0.0)
+            let x = o.get(k).copied().unwrap_or(0.0);
+            let sq = if signed {
+                x * x.abs()
+            } else {
+                x.max(0.0) * x.max(0.0)
+            };
+            sq + plan.var.get(k).copied().unwrap_or(0.0)
         });
     });
 }
@@ -2234,14 +2397,17 @@ impl HazeMap {
         )
     }
 
-    /// Remove haze at strength `s` (0..1) from scene-linear `v` at pixel centre `(u, v)`.
-    pub fn remove(&self, c: [f32; 3], u: f32, v: f32, s: f32) -> [f32; 3] {
+    /// Remove haze at strength `s` (0..1) from scene-linear `v` at pixel centre `(u, v)`; `signed` skips the clamp at 0.
+    pub fn remove(&self, c: [f32; 3], u: f32, v: f32, s: f32, signed: bool) -> [f32; 3] {
         let [a, b] = self.at(u, v);
         let d = (a * luma(&c) / luma(&self.air) + b).clamp(0.0, 1.0);
         let t = (1.0 - 0.95 * s * d).max(HAZE_T_MIN);
         let mut out = [0f32; 3];
         for ((o, x), air) in out.iter_mut().zip(c).zip(self.air) {
-            *o = ((x - air * (1.0 - t)) / t).max(0.0);
+            *o = (x - air * (1.0 - t)) / t;
+            if !signed {
+                *o = o.max(0.0);
+            }
         }
         out
     }
@@ -2337,7 +2503,7 @@ fn sharpen(px: &mut [[f32; 3]], w: usize, h: usize, s: &SharpenPlan) {
 // ---------- grey-point picker (S02 §3.5) ----------
 
 /// The `[G/R, G/B]` gains that make the 5×5 mean around `(u, v)` (0..1 of the decoded frame) grey,
-/// measured after `auto · wb_gains` only (no pick, exposure, lift, desaturation or `nr`).
+/// measured after `wb_preset` and `auto · wb_gains` only (no pick, exposure, lift, desaturation or `nr`).
 pub fn pick_white(lin: &Linear, p: &Params, u: f32, v: f32) -> Result<[f32; 2], RenderError> {
     let (w, h) = (lin.w, lin.h);
     if w == 0 || h == 0 {
@@ -2347,12 +2513,16 @@ pub fn pick_white(lin: &Linear, p: &Params, u: f32, v: f32) -> Result<[f32; 2], 
     let (cx, cy) = (at(u, w), at(v, h));
     let gains = wb_gains(p.temp, p.tint);
     let auto = p.wb_auto.unwrap_or([1.0; 3]);
+    let cam = CamWb::new(lin, p.wb_preset);
     let mut mean = [0f32; 3];
     for dy in -2..=2i64 {
         for dx in -2..=2i64 {
             let x = (cx + dx).clamp(0, w as i64 - 1) as usize;
             let y = (cy + dy).clamp(0, h as i64 - 1) as usize;
-            let c = lin.px.get(y * w + x).copied().unwrap_or_default();
+            let c = balanced(
+                lin.px.get(y * w + x).copied().unwrap_or_default(),
+                cam.as_ref(),
+            );
             for (((m, c), g), a) in mean.iter_mut().zip(c).zip(gains).zip(auto) {
                 *m += c * (a * g) / 25.0;
             }
@@ -2477,10 +2647,10 @@ mod tests {
                 [v * 0.9, v, v * 1.1]
             })
             .collect();
-        let g = wb_assist(&px, AutoWb::Full).unwrap();
+        let g = wb_assist(&px, AutoWb::Full, None).unwrap();
         assert!(g[2] < g[1] && g[0] > g[1], "{g:?}");
-        assert!(wb_assist(&px, AutoWb::Off).is_none());
-        let a = wb_assist(&px, AutoWb::Assist).unwrap();
+        assert!(wb_assist(&px, AutoWb::Off, None).is_none());
+        let a = wb_assist(&px, AutoWb::Assist, None).unwrap();
         assert!((a[2] - 1.0).abs() < (g[2] - 1.0).abs(), "assist is gentler");
     }
 
@@ -2558,7 +2728,7 @@ mod tests {
         let plan = nr_plan(&p, sigma, 1.0).unwrap();
         assert_eq!(plan.levels.len(), 5);
         let mut px = src.clone();
-        nr_denoise(&mut px, w, h, &plan);
+        nr_denoise(&mut px, w, h, &plan, false);
         // f64: 2D B3 sums with clamped coordinates, soft thresholds, unbiased inverse.
         let k = [1.0f64, 4.0, 6.0, 4.0, 1.0].map(|v| v / 16.0);
         let mut c: Vec<[f64; 3]> = src
@@ -2621,7 +2791,7 @@ mod tests {
         let flat = vec![[0.32, 0.32, 0.32]; 64 * 48];
         let m = haze_map(&flat, 64, 48).unwrap();
         for c in &flat {
-            let o = m.remove(*c, 0.4, 0.6, 1.0);
+            let o = m.remove(*c, 0.4, 0.6, 1.0, false);
             assert!(o.iter().zip(c).all(|(a, b)| (a - b).abs() < 1e-5), "{o:?}");
         }
         // Texture J under haze that thickens towards the top (t from 0.05 to 1), A neutral.
@@ -2664,7 +2834,7 @@ mod tests {
                     ((i % w) as f32 + 0.5) / w as f32,
                     ((i / w) as f32 + 0.5) / h as f32,
                 );
-                m.remove(*c, u, v, 1.0)
+                m.remove(*c, u, v, 1.0, false)
             })
             .collect();
         let (before, after) = (rms(&hazy), rms(&out));
@@ -2688,7 +2858,7 @@ mod tests {
                 ((i % w) as f32 + 0.5) / w as f32,
                 ((i / w) as f32 + 0.5) / h as f32,
             );
-            let o = m.remove(px[i], u, v, 1.0);
+            let o = m.remove(px[i], u, v, 1.0, false);
             assert!(o[2] >= o[1] && o[1] >= o[0], "{o:?}");
         }
     }
