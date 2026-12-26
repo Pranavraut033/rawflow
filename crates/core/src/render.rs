@@ -2,8 +2,8 @@
 //! RAW → JPEG pipeline, SPEC §3a order:
 //! rawler linear develop (demosaic), blown channels rebuilt, as-shot WB, cam→linear sRGB (signed)
 //! → retouch spots (`retouch.rs`), only when the photo has any
-//! → **scene-linear**: highlight fade (only RAWs without a D65 matrix), noise reduction, dehaze,
-//!   `wb_preset` (back to camera RGB and through the matrix again, `CamWb`), exposure (auto + preset + edit),
+//! → **scene-linear**: highlight fade (only RAWs without a D65 matrix), noise reduction,
+//!   `wb_preset` (back to camera RGB and through the matrix again, `CamWb`), dehaze, exposure (auto + preset + edit),
 //!   WB shift, tone regions, saturation/vibrance, HSL, monochrome
 //! → sigmoid tone curve (contrast, skew, partial hue preservation) → sRGB encode
 //! → **display**: clarity, `.cube` LUT × strength, split tone, fade, vignette, grain
@@ -118,7 +118,8 @@ pub struct CamColor {
     pub xyz2cam: [[f32; 3]; 3],
     /// The as-shot coefficients.
     pub wb: [f32; 3],
-    /// The highest value the sensor recorded in each channel, 1.0 (the white level) or more: where a blown one stops.
+    /// The value the sensor stops at in each channel: 1.0 (the white level) or more, or below 0.98 for a body that
+    /// saturates under its listed white level ([`clip_levels`]).
     pub top: [f32; 3],
 }
 
@@ -314,24 +315,20 @@ pub fn linear_from_raw(raw: &rawler::RawImage) -> Result<Linear, RenderError> {
     };
     let cam = matrix.map(|xyz2cam| {
         let [r, g, b, _] = raw.wb_coeffs;
-        // Old files may hold no coefficients: 1.0, as rawler does.
-        let wb = if r.is_nan() { [1.0; 3] } else { [r, g, b] };
-        let max = |a: [f32; 3], b: &[f32; 3]| {
-            let ([x, y, z], [r, g, b]) = (a, *b);
-            [x.max(r), y.max(g), z.max(b)]
-        };
-        let top = img.data.par_iter().fold(|| [1.0; 3], max);
+        // Old files may hold no coefficients, and a damaged one a 0 (rawler then gives infinity): 1.0, as rawler
+        // does for none. The photo stays readable, and a `wb_preset` still gives it real ones.
+        let ok = [r, g, b].iter().all(|k| k.is_finite() && *k > 0.0);
         CamColor {
             xyz2cam,
-            wb,
-            top: top.reduce(|| [1.0; 3], |a, b| max(a, &b)),
+            wb: if ok { [r, g, b] } else { [1.0; 3] },
+            top: clip_levels(raw),
         }
     });
     if let Some(c) = &cam {
         let (_, cam2rgb) = c.matrices();
         img.data
             .par_iter_mut()
-            .for_each(|p| *p = cam_to_srgb(*p, p.map(clipped), c.wb, &cam2rgb));
+            .for_each(|p| *p = cam_to_srgb(*p, c.clipped(*p), c.wb, &cam2rgb));
     }
     Ok(Linear {
         w: img.dim().w,
@@ -342,6 +339,117 @@ pub fn linear_from_raw(raw: &rawler::RawImage) -> Result<Linear, RenderError> {
         knots: None,
         cam,
     })
+}
+
+/// Where the sensor of `raw` stops in each channel (1.0 = white level), for [`CamColor::top`]: 1.0 or more, or below
+/// 0.98 for a body that saturates under the white level rawler lists for it. Read from the sensor data, because a
+/// demosaic overshoots at hard edges.
+fn clip_levels(raw: &rawler::RawImage) -> [f32; 3] {
+    let hist = match &raw.data {
+        rawler::rawimage::RawImageData::Integer(d) => sensor_histogram(raw, d),
+        rawler::rawimage::RawImageData::Float(d) => sensor_histogram(raw, d),
+    };
+    let found = hist.map(|h| clip_pile(&h));
+    // A sensor's channels stop close together: a pile far under the highest value recorded is the scene's, and a
+    // channel without one of its own stops where the others do.
+    let highest = found.iter().fold(0.0, |a: f32, f| a.max(f.0));
+    let piles = found.map(|(_, p)| p.filter(|l| *l >= 0.95 * highest));
+    let level = piles.iter().flatten().fold(0.0, |a: f32, l| a.max(*l));
+    let each = piles.map(|p| p.unwrap_or(level));
+    if (0.5..0.98).contains(&level) {
+        each
+    } else {
+        each.map(|l| l.max(1.0))
+    }
+}
+
+/// Bins of [`sensor_histogram`] per 1.0; it holds values up to twice the white level.
+const SENSOR_BINS: usize = 4096;
+
+/// Red, green and blue sensor values of the picture area, scaled as rawler's `apply_scaling` does.
+fn sensor_histogram<T: Copy + Into<f32> + Sync>(
+    raw: &rawler::RawImage,
+    data: &[T],
+) -> [Vec<u32>; 3] {
+    use rawler::rawimage::RawPhotometricInterpretation as Kind;
+    let empty = || [(); 3].map(|()| vec![0u32; 2 * SENSOR_BINS]);
+    let cfa = match &raw.photometric {
+        Kind::Cfa(c) => Some(&c.cfa),
+        _ => None,
+    };
+    let (black, white) = if cfa.is_some() {
+        let (b, w) = (
+            raw.blacklevel.as_bayer_array(),
+            raw.whitelevel.as_bayer_array(),
+        );
+        (b.to_vec(), w.to_vec())
+    } else {
+        (raw.blacklevel.as_vec(), raw.whitelevel.as_vec())
+    };
+    let (left, top, right, bottom) = raw
+        .crop_area
+        .or(raw.active_area)
+        .map_or((0, 0, raw.width, raw.height), |a| {
+            (a.p.x, a.p.y, a.p.x + a.d.w, a.p.y + a.d.h)
+        });
+    data.par_chunks((raw.width * raw.cpp).max(1))
+        .enumerate()
+        .filter(|(y, _)| (top..bottom).contains(y))
+        .fold(empty, |mut h, (y, row)| {
+            for (x, px) in row.chunks(raw.cpp).enumerate().take(right).skip(left) {
+                for (i, v) in px.iter().enumerate() {
+                    // A mosaic has one value a pixel; black and white go by its place in a 2×2 block.
+                    let (c, at) = match cfa {
+                        Some(f) => (f.color_at(y, x), y % 2 * 2 + x % 2),
+                        None => (i, i),
+                    };
+                    let (b, w) = (black.get(at), white.get(at));
+                    let (b, w) = (b.copied().unwrap_or(0.0), w.copied().unwrap_or(1.0));
+                    let bin = ((*v).into() - b) / (w - b) * SENSOR_BINS as f32;
+                    if let Some(n) = h.get_mut(c).and_then(|h| h.get_mut(bin as usize)) {
+                        *n += 1;
+                    }
+                }
+            }
+            h
+        })
+        .reduce(empty, |mut a, b| {
+            for (x, y) in a.iter_mut().flatten().zip(b.iter().flatten()) {
+                *x += y;
+            }
+            a
+        })
+}
+
+/// The level at which one channel's values pile up because the sensor stops there. In a photo that is not clipped the
+/// values thin out towards the brightest; where the sensor stops, a slice of 0.2 % holds about as many as the 5 %
+/// below it or more. On the samples: 0.7 to 210 times as many where it clips (one channel of 57: 0.2), at most 0.13 where
+/// it does not. Gives the highest value too, and `None` when nothing says that the sensor stops.
+fn clip_pile(h: &[u32]) -> (f32, Option<f32>) {
+    let sum = |a: usize, b: usize| -> u64 {
+        h.get(a..b.min(h.len()))
+            .map_or(0, |s| s.iter().map(|n| u64::from(*n)).sum())
+    };
+    // The highest 1 in 100,000 values do not count: hot pixels.
+    let few = sum(0, h.len()) / 100_000;
+    let mut above = 0;
+    let end = h.iter().rposition(|n| {
+        above += u64::from(*n);
+        above > few
+    });
+    let end = end.unwrap_or(0);
+    let value = |bin: usize| (bin + 1) as f32 / SENSOR_BINS as f32;
+    // Sony files smear about 1.7 % past the pile.
+    let half = end / 1000;
+    let slice = |m: usize| sum(m.saturating_sub(half), m + half + 1);
+    let m = (end * 97 / 100..=end).max_by_key(|m| slice(*m));
+    let (m, level) = m.map_or((0, 0.0), |m| (m, value(m)));
+    let (n, below) = (slice(m), sum(m * 95 / 100, m.saturating_sub(half)));
+    // Weak evidence is enough near the white level, where being wrong costs little: a channel is only ever raised to
+    // what the others say, so a neutral surface keeps its colour. Lower down it must be plain.
+    let need = if level >= 0.85 { 0.25 } else { 1.0 };
+    let stops = n > few && level >= 0.5 && n as f32 >= need * below as f32;
+    (value(end), stops.then_some(level))
 }
 
 impl CamColor {
@@ -356,6 +464,17 @@ impl CamColor {
         let [a, b, c, _] = rgb2cam;
         let cam2rgb = pseudo_inverse(rgb2cam).map(|[x, y, z, _]| [x, y, z]);
         ([a, b, c], cam2rgb)
+    }
+
+    /// What counts as the white level in each channel: 1.0, or where the sensor stops if that is lower.
+    fn white(&self) -> [f32; 3] {
+        self.top.map(|t| t.min(1.0))
+    }
+
+    /// How far each channel of a camera RGB pixel is clipped, 0..1.
+    fn clipped(&self, [r, g, b]: [f32; 3]) -> [f32; 3] {
+        let [x, y, z] = self.white();
+        [r / x, g / y, b / z].map(clipped)
     }
 }
 
@@ -383,13 +502,13 @@ fn cam_to_srgb(cam: [f32; 3], t: [f32; 3], wb: [f32; 3], cam2rgb: &[[f32; 3]; 3]
 /// nothing clipped, and a blown pixel is neutral again instead of taking the preset's tint.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CamWb {
-    /// Linear sRGB → camera RGB (1.0 = white level).
+    /// Linear sRGB → camera RGB (1.0 = `CamColor::white`).
     pub to_cam: [[f32; 3]; 3],
-    /// The preset's coefficients.
+    /// The preset's coefficients for that camera RGB.
     pub wb: [f32; 3],
     /// White-balanced camera RGB → linear sRGB.
     pub to_rgb: [[f32; 3]; 3],
-    /// `CamColor::top`.
+    /// `CamColor::top` in that camera RGB, so at least 1.0.
     pub top: [f32; 3],
 }
 
@@ -399,30 +518,32 @@ impl CamWb {
         let (kelvin, cam) = (wb_kelvin(wb)?, lin.cam.as_ref()?);
         let [r, g, b, _] = wb_preset_coeffs(Some(&cam.xyz2cam), kelvin)?;
         let (rgb2cam, to_rgb) = cam.matrices();
-        let mut to_cam = rgb2cam;
-        for (row, k) in to_cam.iter_mut().zip(cam.wb) {
-            *row = row.map(|v| v / k);
+        let (mut to_cam, [x, y, z], [tr, tg, tb]) = (rgb2cam, cam.white(), cam.top);
+        for ((row, k), white) in to_cam.iter_mut().zip(cam.wb).zip([x, y, z]) {
+            *row = row.map(|v| v / k / white);
         }
-        let ok = to_cam.iter().flatten().all(|v| v.is_finite()) && cam.wb.iter().all(|k| *k > 0.0);
+        let ok = to_cam.iter().flatten().all(|v| v.is_finite())
+            && cam.wb.iter().all(|k| k.is_finite() && *k > 0.0);
         ok.then_some(Self {
             to_cam,
-            wb: [r, g, b],
+            wb: [r * x, g * y, b * z],
             to_rgb,
-            top: cam.top,
+            top: [tr / x, tg / y, tb / z],
         })
     }
 
-    /// Camera RGB of a decoded pixel (1.0 = white level; a rebuilt channel is above it).
+    /// Camera RGB of a decoded pixel (1.0 = `CamColor::white`; a rebuilt channel is above it).
     pub fn cam(&self, v: [f32; 3]) -> [f32; 3] {
         mat3(&self.to_cam, v)
     }
 
-    /// `v` at the preset's white balance, clamped at 0. `seen` is [`Self::cam`] of the pixel as it was decoded, before
-    /// dehaze: it says which channels clipped, and by how much stage 1 raised them past what the sensor recorded for
-    /// the as-shot balance. That is taken back, because they are rebuilt here for the preset's.
-    pub fn apply(&self, v: [f32; 3], seen: [f32; 3]) -> [f32; 3] {
-        let ([r, g, b], [x, y, z], [tr, tg, tb]) = (self.cam(v), seen, self.top);
-        let cam = [r * tr / x.max(tr), g * tg / y.max(tg), b * tb / z.max(tb)];
+    /// `v`, a pixel as decoded, at the preset's white balance, clamped at 0. Its camera values say which channels
+    /// clipped, and by how much stage 1 raised them past what the sensor recorded for the as-shot balance. That is
+    /// taken back, because they are rebuilt here for the preset's.
+    pub fn apply(&self, v: [f32; 3]) -> [f32; 3] {
+        let (seen, [tr, tg, tb]) = (self.cam(v), self.top);
+        let [r, g, b] = seen;
+        let cam = [r * tr / r.max(tr), g * tg / g.max(tg), b * tb / b.max(tb)];
         cam_to_srgb(cam, seen.map(clipped), self.wb, &self.to_rgb).map(|c| c.max(0.0))
     }
 }
@@ -430,12 +551,12 @@ impl CamWb {
 /// A decoded pixel as the gain step sees it, for what is measured there: clamped at 0, at the preset's balance.
 fn balanced(v: [f32; 3], cam: Option<&CamWb>) -> [f32; 3] {
     match cam {
-        Some(c) => c.apply(v, c.cam(v)),
+        Some(c) => c.apply(v),
         None => v.map(|x| x.max(0.0)),
     }
 }
 
-/// How far a camera value (1.0 = white level) is clipped, 0..1. The sample files of five makers saturate between
+/// How far a camera value (1.0 = `CamColor::white`) is clipped, 0..1. The sample files of five makers saturate between
 /// 0.99 and 1.07 (docs/spikes.md); the ramp below that keeps the change gradual.
 fn clipped(c: f32) -> f32 {
     let t = ((c - 0.90) / 0.08).clamp(0.0, 1.0);
@@ -549,7 +670,7 @@ fn raster_linear(img: &image::DynamicImage) -> Vec<[f32; 3]> {
     px
 }
 
-fn srgb_decode(c: f32) -> f32 {
+pub(crate) fn srgb_decode(c: f32) -> f32 {
     if c <= 0.04045 {
         c / 12.92
     } else {
@@ -676,13 +797,25 @@ fn stages(lin: Linear, look: &Look, edit: &crate::edit::EditDoc, seed: u64) -> S
     // Both act after `wb_preset`, so they are measured at its white balance.
     p.wb_auto = wb_assist(&px, p.auto_wb, p.wb_cam.as_ref());
     // Non-RAW: no camera data, so no auto exposure and no target (S02 §2 item 10).
+    let measured_ev = if raw {
+        auto_ev_balanced(&px, p.wb_cam.as_ref())
+    } else {
+        0.0
+    };
     let auto_ev = if raw {
-        auto_ev_balanced(&px, p.wb_cam.as_ref()) + p.exposure_target_ev
+        measured_ev + p.exposure_target_ev
     } else {
         0.0
     };
     let total_ev = auto_ev + p.exposure_ev;
-    let subject = subject_mask(&px, w, h, (auto_ev + p.exposure_ev).exp2(), p.subject_lift);
+    // The person finder sees the measured exposure as shot, nothing the preset or a slider adds, so the mask of a
+    // photo never moves. `Engine::draw` does the same.
+    let seen_ev = match &p.wb_cam {
+        _ if !raw || p.subject_lift == 0.0 => 0.0,
+        Some(_) => auto_ev_balanced(&px, None),
+        None => measured_ev,
+    };
+    let subject = subject_mask(&px, w, h, seen_ev, p.subject_lift);
     let subject_ev = subject.as_ref().map_or(0.0, |s| s.1);
     timing::add("scene_linear", t); // auto EV, auto WB and subject mask are measured in stage 2
     if !p.retouch.is_empty() {
@@ -692,7 +825,7 @@ fn stages(lin: Linear, look: &Look, edit: &crate::edit::EditDoc, seed: u64) -> S
             p.nr_sigma = Some(nr_sigma(&px, w, h));
         }
         if p.dehaze > 0.0 {
-            p.haze = haze_map(&px, w, h).map(std::sync::Arc::new);
+            p.haze = haze_map(&px, w, h, p.wb_cam.as_ref()).map(std::sync::Arc::new);
         }
         crate::retouch::apply(&mut px, w, h, &p.retouch);
     }
@@ -939,7 +1072,7 @@ pub(crate) fn develop_into(
         match &p.haze {
             Some(m) => Some(&**m),
             None => {
-                haze_own = haze_map(px, w, h);
+                haze_own = haze_map(px, w, h, p.wb_cam.as_ref());
                 haze_own.as_ref()
             }
         }
@@ -969,16 +1102,15 @@ pub(crate) fn develop_into(
             }
             _ => 0.0,
         };
-        let seen = cam.map(|c| c.cam(v));
+        if let Some(c) = cam {
+            v = c.apply(v);
+        }
         if let Some(m) = haze {
             let (u, y) = (
                 ((ox + i % w) as f32 + 0.5) / fw as f32,
                 ((oy + i / w) as f32 + 0.5) / fh as f32,
             );
-            v = m.remove(v, u, y, dehaze, cam.is_some());
-        }
-        if let (Some(c), Some(s)) = (cam, seen) {
-            v = c.apply(v, s);
+            v = m.remove(v, u, y, dehaze);
         }
         let g = gain * lift.exp2();
         let ([a, b, c], [x, y, z]) = (v, wb);
@@ -1188,15 +1320,18 @@ pub(crate) fn grain_cell(grain_size: f32, scale: f32) -> f32 {
 
 /// Feathered person mask for this photo + the stored lift EV, if lift is on and the model is here.
 /// The EV is decided once by `look auto` (and shown in the reason); render only finds the mask.
+/// `seen_ev` is the auto exposure measured on the as-shot decode (0 for a non-RAW), without target, slider or
+/// `wb_preset`: the mask depends on the photo alone (S02 §3.3b).
 #[cfg(feature = "clip")]
 pub(crate) fn subject_mask(
     px: &[[f32; 3]],
     w: usize,
     h: usize,
-    gain: f32,
+    seen_ev: f32,
     ev: f32,
 ) -> Option<(Vec<f32>, f32)> {
     use crate::subject::{self, SIZE};
+    let gain = seen_ev.exp2();
     if ev == 0.0 || !subject::model_present() {
         return None;
     }
@@ -1215,7 +1350,8 @@ pub(crate) fn subject_mask(
         .get(subject::SubjectModel::load)
         .ok()?
         .mask(&small)
-        .ok()?;
+        .ok()?
+        .px;
     // Edge-aware refinement on a finer grid, guided by the image's own (perceptual) luminance.
     let n = subject::REFINED;
     let guide: Vec<f32> = (0..n * n)
@@ -2284,8 +2420,9 @@ fn haze_filter(src: &[f32], w: usize, h: usize, r: usize, min: bool) -> Vec<f32>
     turn(&b, h, w)
 }
 
-/// The haze map of a full decode `px` (`w × h`); None for an empty or black image.
-pub fn haze_map(px: &[[f32; 3]], w: usize, h: usize) -> Option<HazeMap> {
+/// The haze map of a full decode `px` (`w × h`) at the white balance of `cam`, where the haze is removed: its airlight
+/// is neutral, so another balance would leave a cast. None for an empty or black image.
+pub fn haze_map(px: &[[f32; 3]], w: usize, h: usize, cam: Option<&CamWb>) -> Option<HazeMap> {
     // Box-average to a map whose long side is at most 768 pixels.
     let k = w.max(h).div_ceil(768).max(1);
     let (mw, mh) = (w / k, h / k);
@@ -2299,8 +2436,8 @@ pub fn haze_map(px: &[[f32; 3]], w: usize, h: usize) -> Option<HazeMap> {
             let mut s = [0f32; 3];
             for y in my * k..(my + 1) * k {
                 for c in px.get(y * w + mx * k..y * w + (mx + 1) * k).unwrap_or(&[]) {
-                    for (a, v) in s.iter_mut().zip(c) {
-                        *a += v.max(0.0);
+                    for (a, v) in s.iter_mut().zip(balanced(*c, cam)) {
+                        *a += v;
                     }
                 }
             }
@@ -2397,17 +2534,14 @@ impl HazeMap {
         )
     }
 
-    /// Remove haze at strength `s` (0..1) from scene-linear `v` at pixel centre `(u, v)`; `signed` skips the clamp at 0.
-    pub fn remove(&self, c: [f32; 3], u: f32, v: f32, s: f32, signed: bool) -> [f32; 3] {
+    /// Remove haze at strength `s` (0..1) from scene-linear `c` at pixel centre `(u, v)`.
+    pub fn remove(&self, c: [f32; 3], u: f32, v: f32, s: f32) -> [f32; 3] {
         let [a, b] = self.at(u, v);
         let d = (a * luma(&c) / luma(&self.air) + b).clamp(0.0, 1.0);
         let t = (1.0 - 0.95 * s * d).max(HAZE_T_MIN);
         let mut out = [0f32; 3];
         for ((o, x), air) in out.iter_mut().zip(c).zip(self.air) {
-            *o = (x - air * (1.0 - t)) / t;
-            if !signed {
-                *o = o.max(0.0);
-            }
+            *o = ((x - air * (1.0 - t)) / t).max(0.0);
         }
         out
     }
@@ -2498,6 +2632,20 @@ fn sharpen(px: &mut [[f32; 3]], w: usize, h: usize, s: &SharpenPlan) {
             let add = 1.5 * s.amount * m * d;
             *v = v.map(|c| (c + add).clamp(0.0, 1.0));
         });
+}
+
+/// The sharpening of a photo that `geometry::resize` made smaller (S08 §2.3): it gives back most of what the
+/// `Triangle` filter takes. Filter and sharpening together (`sinc²(f) · (1 + 0.45·(1 − e^(−2π²·0.6²·f²)))`) never
+/// exceed 1 at any frequency, so no detail gets stronger than it was.
+pub(crate) fn sharpen_shrunk(f: &mut Frame32) {
+    let p = Params {
+        sharpen_amount: 30.0,
+        sharpen_radius: 0.6,
+        ..Default::default()
+    };
+    if let Some(plan) = sharpen_plan(&p, 1.0) {
+        sharpen(&mut f.px, f.w, f.h, &plan);
+    }
 }
 
 // ---------- grey-point picker (S02 §3.5) ----------
@@ -2672,6 +2820,32 @@ mod tests {
             .collect()
     }
 
+    /// S08-A59, how much: waves of 24 to 7 source pixels a cycle (8 to 2.3 of the small picture), shrunk to a third.
+    /// The sharpening brings each closer to its own strength and none above it.
+    #[test]
+    fn sharpen_shrunk_gives_back_at_most_what_the_resize_took() {
+        let (w, h) = (1200usize, 60usize);
+        for period in [24.0f32, 15.0, 11.0, 9.0, 7.0] {
+            let wave = |x: usize| 0.5 + 0.02 * (x as f32 * std::f32::consts::TAU / period).sin();
+            let px = (0..w * h).map(|i| [wave(i % w); 3]).collect();
+            let small = crate::geometry::resize(Frame32 { px, w, h }, 400);
+            let mut sharp = small.clone();
+            sharpen_shrunk(&mut sharp);
+            // Strength against the source: the standard deviation of a row, its ends left out.
+            let strength = |f: &Frame32| {
+                let row: Vec<f64> = (20..f.w - 20)
+                    .map(|x| f64::from(f.px[10 * f.w + x][1]))
+                    .collect();
+                let mean = row.iter().sum::<f64>() / row.len() as f64;
+                let var = row.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / row.len() as f64;
+                (2.0 * var).sqrt() / 0.02
+            };
+            let (a, b) = (strength(&small), strength(&sharp));
+            eprintln!("S08-A59 period {period}: {a:.3} after the resize, {b:.3} sharpened");
+            assert!(a < b && b <= 1.0, "period {period}: {a} -> {b}");
+        }
+    }
+
     #[test]
     fn sharpen_matches_an_independent_f64_loop() {
         let (w, h, amount, masking) = (32usize, 8usize, 0.8f64, 50.0f64);
@@ -2789,9 +2963,9 @@ mod tests {
     fn dehaze_keeps_a_uniform_image_and_removes_synthetic_haze() {
         // A uniform image is all airlight: J = I wherever t lands.
         let flat = vec![[0.32, 0.32, 0.32]; 64 * 48];
-        let m = haze_map(&flat, 64, 48).unwrap();
+        let m = haze_map(&flat, 64, 48, None).unwrap();
         for c in &flat {
-            let o = m.remove(*c, 0.4, 0.6, 1.0, false);
+            let o = m.remove(*c, 0.4, 0.6, 1.0);
             assert!(o.iter().zip(c).all(|(a, b)| (a - b).abs() < 1e-5), "{o:?}");
         }
         // Texture J under haze that thickens towards the top (t from 0.05 to 1), A neutral.
@@ -2812,7 +2986,7 @@ mod tests {
                 [0, 1, 2].map(|k| c[k] * t + air[k] * (1.0 - t))
             })
             .collect();
-        let m = haze_map(&hazy, w, h).unwrap();
+        let m = haze_map(&hazy, w, h, None).unwrap();
         assert!(
             m.air.iter().zip(air).all(|(a, b)| (a - b).abs() < 0.05),
             "{:?}",
@@ -2834,7 +3008,7 @@ mod tests {
                     ((i % w) as f32 + 0.5) / w as f32,
                     ((i / w) as f32 + 0.5) / h as f32,
                 );
-                m.remove(*c, u, v, 1.0, false)
+                m.remove(*c, u, v, 1.0)
             })
             .collect();
         let (before, after) = (rms(&hazy), rms(&out));
@@ -2852,13 +3026,13 @@ mod tests {
                 _ => [0.05 + 0.02 * ((i % w / 4) % 3) as f32, 0.06, 0.05],
             })
             .collect();
-        let m = haze_map(&px, w, h).unwrap();
+        let m = haze_map(&px, w, h, None).unwrap();
         for i in (24 * w..48 * w).step_by(w + 7) {
             let (u, v) = (
                 ((i % w) as f32 + 0.5) / w as f32,
                 ((i / w) as f32 + 0.5) / h as f32,
             );
-            let o = m.remove(px[i], u, v, 1.0, false);
+            let o = m.remove(px[i], u, v, 1.0);
             assert!(o[2] >= o[1] && o[1] >= o[0], "{o:?}");
         }
     }

@@ -3,7 +3,7 @@
 //! the GPU (feature `gpu`) or the CPU, latest request wins. Never exported: export, CLI and
 //! goldens use S02's CPU reference.
 //!
-//! Stage 5 (S02 §3.9, S03 §2.13) is one bilinear resample of the display-encoded float frame:
+//! Stage 5 (S02 §3.9, S03 §2.13) is one Catmull-Rom resample of the display-encoded float frame:
 //! each frame pixel's source position comes from `geometry::Mapper` (lens, orientation, rotate,
 //! flips, straighten, crop), on the CPU path and on the GPU (the same positions, uploaded as a map).
 //! A geometry that moves no pixel (at most a crop) adds no pass and no resample.
@@ -483,11 +483,13 @@ struct Decoded {
     measured: Measured,
     /// `measured` at the last `wb_preset` used, if any.
     measured_wb: Mutex<Option<(CamWb, Measured)>>,
+    /// The person mask, found on the first render with a lift; `None` when the model failed. Not set while the
+    /// model is not installed, so a download works without reopening the photo.
     subject: OnceLock<Option<Vec<f32>>>,
     /// `detail.nr` noise σ of the full decode, measured on the first render with NR on.
     nr_sigma: OnceLock<[f32; 3]>,
-    /// `detail.dehaze` map of the full decode, made on the first render with dehaze on.
-    haze: OnceLock<Option<Arc<render::HazeMap>>>,
+    /// The last `detail.dehaze` map and the `wb_preset` it was measured at, made on the first render with dehaze on.
+    haze: Mutex<Option<HazeAt>>,
     levels: Mutex<Vec<Level>>,
     /// Pixels in `levels`, set under its lock whenever it changes, so `bytes` (called under
     /// `held`) never waits for a render that holds `levels`.
@@ -499,6 +501,7 @@ struct Decoded {
 }
 
 type Pixels = Arc<Vec<[f32; 3]>>;
+type HazeAt = (Option<CamWb>, Option<Arc<render::HazeMap>>);
 
 impl Decoded {
     /// The decode, its retouched copy and its kept levels; its GPU uploads are counted apart (`Engine::gpu_bytes`).
@@ -520,6 +523,20 @@ impl Decoded {
             _ => {
                 let m = Measured::new(&self.lin.px, Some(cam));
                 *slot = Some((*cam, m));
+                m
+            }
+        }
+    }
+
+    /// The dehaze map at the white balance of `cam`, kept until another one is asked for.
+    fn haze_at(&self, cam: Option<&CamWb>) -> Option<Arc<render::HazeMap>> {
+        let mut slot = lock(&self.haze);
+        match slot.as_ref() {
+            Some((c, m)) if c.as_ref() == cam => m.clone(),
+            _ => {
+                let lin = &self.lin;
+                let m = render::haze_map(&lin.px, lin.w, lin.h, cam).map(Arc::new);
+                *slot = Some((cam.copied(), m.clone()));
                 m
             }
         }
@@ -709,11 +726,11 @@ fn map_key(gen: u64, lin: &Linear, p: &Params, pl: &Plan) -> Vec<u64> {
     key
 }
 
-/// Stage 5 on the CPU path: the frame's pixels as bilinear samples of the developed rectangle `r`.
+/// Stage 5 on the CPU path: the frame's pixels as samples of the developed rectangle `r`.
 fn resample(f: &Frame32, r: Rect, map: &[[f32; 2]], (w, h): (usize, usize)) -> Frame32 {
     let mut px = vec![[0f32; 3]; w * h];
     px.par_iter_mut().zip(map.par_iter()).for_each(|(o, m)| {
-        *o = geometry::bilinear(f, m[0] - r.x as f32, m[1] - r.y as f32);
+        *o = geometry::bicubic(f, m[0] - r.x as f32, m[1] - r.y as f32);
     });
     Frame32 { px, w, h }
 }
@@ -790,8 +807,9 @@ fn plan(lin: &Linear, p: &Params, target: Target, cpu: bool) -> Plan {
         h: level.1,
     };
     let need = if resample {
-        // The bounding box of the frame's edge mapped through the geometry, one pixel more for the
-        // bilinear neighbours (the lens shift is in the margin below).
+        // The bounding box of the frame's edge mapped through the geometry, plus what `geometry::bicubic` reads
+        // around a position: `floor − 1` to `floor + 2`. The end is exclusive, so `ceil + 2` covers `floor + 2`
+        // for a fraction above 0, and at 0 that pixel has weight 0. (The lens shift is in the margin below.)
         let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
         let steps = 32;
         for k in 0..=steps {
@@ -1244,7 +1262,7 @@ impl Engine {
     ) -> Result<Linear, RenderError> {
         let _permit = crate::mem::acquire(crate::mem::Class::Interactive);
         self.make_room(est());
-        crate::failpoint!("preview.decode");
+        crate::failpoint!("preview.decode", RenderError::DecodeCorrupt);
         render::decode(path)
     }
 
@@ -1306,7 +1324,7 @@ impl Engine {
             measured_wb: Mutex::default(),
             subject: OnceLock::new(),
             nr_sigma: OnceLock::new(),
-            haze: OnceLock::new(),
+            haze: Mutex::default(),
             levels: Mutex::default(),
             level_px: AtomicU64::new(0),
             patched: Mutex::default(),
@@ -1966,11 +1984,7 @@ impl Engine {
             );
         }
         if p.dehaze > 0.0 {
-            let lin = &dec.lin;
-            p.haze = dec
-                .haze
-                .get_or_init(|| render::haze_map(&lin.px, lin.w, lin.h).map(Arc::new))
-                .clone();
+            p.haze = dec.haze_at(p.wb_cam.as_ref());
         }
         // Non-RAW: no auto exposure and no target (S02 §2.10), as export.
         let auto_ev = if dec.lin.raw {
@@ -1978,20 +1992,25 @@ impl Engine {
         } else {
             0.0
         };
-        let mask = if p.subject_lift != 0.0 {
+        let mask = if p.subject_lift == 0.0 {
+            None
+        } else if dec.subject.get().is_none() && !crate::subject::available() {
+            static ONCE: std::sync::Once = std::sync::Once::new();
+            ONCE.call_once(|| eprintln!("preview: no subject model; no lift"));
+            None
+        } else {
             dec.subject
                 .get_or_init(|| {
                     let lin = &dec.lin;
-                    let gain = (auto_ev + p.exposure_ev).exp2();
-                    let m = render::subject_mask(&lin.px, lin.w, lin.h, gain, p.subject_lift);
+                    // As shot and without target or slider, as export (`render::subject_mask`).
+                    let ev = if lin.raw { dec.measured.auto_ev } else { 0.0 };
+                    let m = render::subject_mask(&lin.px, lin.w, lin.h, ev, p.subject_lift);
                     if m.is_none() {
-                        eprintln!("preview: no subject mask (model absent or failed); no lift");
+                        eprintln!("preview: the subject model failed; no lift");
                     }
                     m.map(|(m, _)| m)
                 })
                 .as_deref()
-        } else {
-            None
         };
         let cpu_only = explain || matches!(target, Target::Crop(..));
         let gpu_on = matches!(self.backend(), Backend::Gpu { .. }) && !cpu_only;
@@ -2152,7 +2171,7 @@ impl Engine {
             haze: j
                 .p
                 .haze
-                .as_deref()
+                .as_ref()
                 .filter(|_| j.p.dehaze > 0.0)
                 .map(|m| (dec.gen, m)),
             cells,

@@ -358,7 +358,7 @@ fn reference(lin: &Linear, p: &Params) -> image::RgbImage {
     let auto_ev = match &p.wb_cam {
         // Measured at the preset's white balance.
         Some(c) => {
-            let px: Vec<_> = lin.px.iter().map(|v| c.apply(*v, c.cam(*v))).collect();
+            let px: Vec<_> = lin.px.iter().map(|v| c.apply(*v)).collect();
             render::auto_exposure_ev(&px)
         }
         None => render::auto_exposure_ev(&lin.px),
@@ -550,8 +550,18 @@ fn s02_a63_tone_limit_and_wb_preset_parity() {
     }
     assert!(lin.px.iter().flatten().any(|c| *c < 0.0));
     let shot = params();
-    for wb_preset in [WbPreset::Tungsten, WbPreset::Daylight, WbPreset::Shade] {
-        let c = render::CamWb::new(&lin, wb_preset).unwrap();
+    let mut low = lin.clone();
+    if let Some(c) = &mut low.cam {
+        c.top = [0.93, 0.93, 0.92]; // a sensor that stops under its white level (S02-A68)
+    }
+    for (lin, wb_preset) in [
+        (&lin, WbPreset::Tungsten),
+        (&lin, WbPreset::Daylight),
+        (&lin, WbPreset::Shade),
+        (&low, WbPreset::Tungsten),
+        (&low, WbPreset::Daylight),
+    ] {
+        let c = render::CamWb::new(lin, wb_preset).unwrap();
         assert!(lin.px.iter().any(|p| c.cam(*p).iter().all(|k| *k > 0.98)));
         let base = Params {
             wb_preset,
@@ -575,7 +585,7 @@ fn s02_a63_tone_limit_and_wb_preset_parity() {
         };
         for (name, p) in [("plain", base), ("nr", nr), ("dehaze", haze), ("all", all)] {
             let name = format!("wb_{wb_preset:?}_{name}");
-            bad.extend(case(&name, &gpu, &cpu, &lin, &p, Some(&shot)));
+            bad.extend(case(&name, &gpu, &cpu, lin, &p, Some(&shot)));
             let mut r = fit(1, (128, 96));
             r.view.zoom = Zoom::Ratio(1.0);
             r.view.center = (0.4, 0.35);
@@ -593,6 +603,34 @@ fn s02_a63_tone_limit_and_wb_preset_parity() {
             if !within(d) {
                 bad.push(format!("{name} at 1:1: max {} mean {:.4}", d.0, d.1));
             }
+        }
+    }
+
+    // One open photo from preset to preset with dehaze on: each has its own haze map, none is left from the last.
+    let ids = (
+        cpu.open_linear(lin.clone()).unwrap(),
+        gpu.open_linear(lin.clone()).unwrap(),
+    );
+    let presets = [WbPreset::Tungsten, WbPreset::Shade, WbPreset::AsShot];
+    for (i, wb_preset) in presets.into_iter().cycle().take(5).enumerate() {
+        let mut r = fit(1 + i as u64, (128, 96));
+        r.params = Params {
+            wb_preset,
+            dehaze: 60.0,
+            ..params()
+        };
+        let fresh = cpu.open_linear(lin.clone()).unwrap();
+        let want = cpu.render(fresh, &r).unwrap();
+        cpu.close(fresh);
+        let (a, b) = (
+            cpu.render(ids.0, &r).unwrap(),
+            gpu.render(ids.1, &r).unwrap(),
+        );
+        assert!(matches!(b.backend, Backend::Gpu { .. }));
+        assert!(a.rgba == want.rgba, "{wb_preset:?}: another preset's haze");
+        let d = diff(&want, &b);
+        if !within(d) {
+            bad.push(format!("switch to {wb_preset:?}: {} {:.4}", d.0, d.1));
         }
     }
     assert!(bad.is_empty(), "{bad:#?}");
@@ -1096,6 +1134,29 @@ fn s02_a55_geometry_parity() {
             },
         ),
         (
+            "perspective",
+            detail_chart(),
+            Params {
+                geometry: geo(|g| {
+                    g.vertical = 40.0;
+                    g.horizontal = -25.0;
+                }),
+                ..params()
+            },
+        ),
+        (
+            "straighten + perspective + lens",
+            lens(detail_chart()),
+            Params {
+                geometry: geo(|g| {
+                    g.straighten = -4.0;
+                    g.vertical = -30.0;
+                    g.horizontal = 15.0;
+                }),
+                ..params()
+            },
+        ),
+        (
             "crop",
             detail_chart(),
             Params {
@@ -1151,12 +1212,19 @@ fn s02_a55_geometry_parity() {
 }
 
 /// S03-A35 (the region half): a 1:1 frame off centre of a larger image with lens, rotate,
-/// `flip_h` and straighten, on both backends, against the same rectangle of the export.
+/// `flip_h` and straighten (and the same with perspective), on both backends, against the same rectangle of the
+/// export. The neighbourhood steps are on, so a margin one pixel short would show at the frame's edge.
 #[test]
 fn s03_a35_geometry_region_parity() {
     let Some(gpu) = gpu() else {
         return common::skip("gpu", "no adapter; S03-A35 region parity");
     };
+    for (vertical, horizontal) in [(0.0, 0.0), (30.0, -20.0)] {
+        region_parity(&gpu, vertical, horizontal);
+    }
+}
+
+fn region_parity(gpu: &Engine, vertical: f32, horizontal: f32) {
     let cpu = engine(false, false);
     let mut lin = synth(2000, 1500);
     lin.knots = Some(vec![1.0, 1.03, 1.1]);
@@ -1165,6 +1233,8 @@ fn s03_a35_geometry_region_parity() {
             g.rotate = 90;
             g.flip_h = true;
             g.straighten = 5.0;
+            g.vertical = vertical;
+            g.horizontal = horizontal;
         }),
         sharpen_amount: 60.0,
         clarity: 30.0,

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Preview passes (S03 §2.12): S02 stages 2–5 with the formulas, order and skip rules of
 // render.rs `develop_region`. fs_nr_in, fs_nr_level: the `nr` wavelet levels (rgba32float,
-// LEVEL an override constant). fs_scene: stages 2–3 per pixel (the `nr` inverse, dehaze, `wb_preset`, curve included). fs_blur_h /
+// LEVEL an override constant). fs_scene: stages 2–3 per pixel (the `nr` inverse, `wb_preset`, dehaze, curve included). fs_blur_h /
 // fs_blur_v: the clarity box blur of luma. fs_display: stage 4 per pixel; fs_style, fs_sh_h,
 // fs_sh_v, fs_final: the same with sharpen between the vignette and the grain. fs_geo: stage 5,
-// one bilinear resample of the float frame through a map of source positions built from
+// one Catmull-Rom resample of the float frame through a map of source positions built from
 // `geometry::Mapper` (the same maths as the CPU), written as rgba8unorm.
 
 struct U {
@@ -27,7 +27,7 @@ struct U {
     cm: vec4<u32>,     // curve mask: bit set*4 + (luma, r, g, b)
     hz: vec4<f32>,     // dehaze: airlight R, G, B; strength (0 = off)
     cam: array<vec4<f32>, 3>, // wb_preset: linear sRGB to camera RGB; coefficient
-    rgb: array<vec4<f32>, 3>, // wb_preset: balanced camera RGB to linear sRGB; highest recorded value (0 = off)
+    rgb: array<vec4<f32>, 3>, // wb_preset: balanced camera RGB to linear sRGB; where a blown one stops (0 = off)
     tn: array<vec4<f32>, 12>, // tone sliders: minus the slope of one unit at 12 brightnesses
 };
 
@@ -109,9 +109,7 @@ fn dehaze(v: vec3<f32>, p: vec2<i32>) -> vec3<f32> {
     let ab = haze_ab((u.geo.x + f32(p.x) + 0.5) / u.geo.z, (u.geo.y + f32(p.y) + 0.5) / u.geo.w);
     let d = clamp(ab.x * luma(v) / luma(u.hz.rgb) + ab.y, 0.0, 1.0);
     let t = max(1.0 - 0.95 * u.hz.w * d, 0.3);
-    let o = (v - u.hz.rgb * (1.0 - t)) / t;
-    if (u.rgb[0].w != 0.0) { return o; }
-    return max(o, vec3<f32>(0.0));
+    return max((v - u.hz.rgb * (1.0 - t)) / t, vec3<f32>(0.0));
 }
 
 // ---------- wb_preset: render.rs `CamWb`, `rebuild_highlights`, `cam_to_srgb` ----------
@@ -123,12 +121,12 @@ fn to_cam(v: vec3<f32>) -> vec3<f32> {
 fn cam_est(a: f32, ta: f32, b: f32, tb: f32) -> f32 {
     return max(max(sqrt(max(a * b, 0.0)), tb * a), ta * b);
 }
-// `seen`: `to_cam` of the pixel before dehaze.
-fn cam_wb(v: vec3<f32>, seen: vec3<f32>) -> vec3<f32> {
+fn cam_wb(v: vec3<f32>) -> vec3<f32> {
+    let seen = to_cam(v);
     let s = clamp((seen - 0.90) / 0.08, vec3<f32>(0.0), vec3<f32>(1.0));
     let t = s * s * (3.0 - 2.0 * s);
     let top = vec3<f32>(u.rgb[0].w, u.rgb[1].w, u.rgb[2].w);
-    let c = to_cam(v) * top / max(seen, top) * vec3<f32>(u.cam[0].w, u.cam[1].w, u.cam[2].w);
+    let c = seen * top / max(seen, top) * vec3<f32>(u.cam[0].w, u.cam[1].w, u.cam[2].w);
     let er = cam_est(c.g, t.g, c.b, t.b);
     let eg = cam_est(c.r, t.r, c.b, t.b);
     let eb = cam_est(c.r, t.r, c.g, t.g);
@@ -333,11 +331,8 @@ fn curve_set(which: i32, v0: vec3<f32>) -> vec3<f32> {
     let p = vec2<i32>(pos.xy);
     var v: vec3<f32>;
     if (u.nrv.w != 0.0) { v = nr_back(p); } else { v = src_px(p); }
-    let on = u.rgb[0].w != 0.0;
-    var seen = vec3<f32>(0.0);
-    if (on) { seen = to_cam(v); }
+    if (u.rgb[0].w != 0.0) { v = cam_wb(v); }
     if (u.hz.w > 0.0) { v = dehaze(v, p); }
-    if (on) { v = cam_wb(v, seen); }
     var lift = 0.0;
     if (u.seed.z != 0u) {
         lift = u.a.y * mask_sample((u.geo.x + f32(p.x)) / u.geo.z, (u.geo.y + f32(p.y)) / u.geo.w);
@@ -538,7 +533,16 @@ fn smooth_step(a: f32, b: f32, x: f32) -> f32 {
     return vec4<f32>(grain(p, s), 1.0);
 }
 
-// ---------- stage 5: one bilinear resample (geometry.rs `bilinear`) ----------
+// ---------- stage 5: one Catmull-Rom resample (geometry.rs `bicubic`) ----------
+
+fn catmull_rom(t: f32) -> vec4<f32> {
+    return vec4<f32>(
+        t * (-0.5 + t * (1.0 - 0.5 * t)),
+        1.0 + t * t * (1.5 * t - 2.5),
+        t * (0.5 + t * (2.0 - 1.5 * t)),
+        t * t * (0.5 * t - 0.5),
+    );
+}
 
 // t0 = the float frame of the rectangle, t1 = source position of each output pixel in level
 // coordinates (`geometry::Mapper`), `geo.xy` = the rectangle's origin.
@@ -553,8 +557,23 @@ fn smooth_step(a: f32, b: f32, x: f32) -> f32 {
     let f0 = floor(m);
     let f = m - f0;
     let lim = vec2<f32>(f32(u.dims.x), f32(u.dims.y));
-    let i0 = vec2<i32>(clamp(f0, vec2<f32>(-1.0), lim));
-    let top = ld(t0, i0).rgb * (1.0 - f.x) + ld(t0, i0 + vec2<i32>(1, 0)).rgb * f.x;
-    let bot = ld(t0, i0 + vec2<i32>(0, 1)).rgb * (1.0 - f.x) + ld(t0, i0 + vec2<i32>(1, 1)).rgb * f.x;
-    return vec4<f32>(top * (1.0 - f.y) + bot * f.y, 1.0);
+    // From -2 on, all four pixels of a row or column are the edge pixel, however far off the position is.
+    let i0 = vec2<i32>(clamp(f0, vec2<f32>(-2.0), lim));
+    let wx = catmull_rom(f.x);
+    let wy = catmull_rom(f.y);
+    var v = vec3<f32>(0.0);
+    var lo = vec3<f32>(1.0e9);
+    var hi = vec3<f32>(-1.0e9);
+    for (var j = 0; j < 4; j++) {
+        let a = ld(t0, i0 + vec2<i32>(-1, j - 1)).rgb;
+        let b = ld(t0, i0 + vec2<i32>(0, j - 1)).rgb;
+        let c = ld(t0, i0 + vec2<i32>(1, j - 1)).rgb;
+        let d = ld(t0, i0 + vec2<i32>(2, j - 1)).rgb;
+        v += (a * wx.x + b * wx.y + c * wx.z + d * wx.w) * wy[j];
+        if (j == 1 || j == 2) {
+            lo = min(lo, min(b, c));
+            hi = max(hi, max(b, c));
+        }
+    }
+    return vec4<f32>(clamp(v, lo, hi), 1.0);
 }

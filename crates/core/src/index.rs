@@ -12,7 +12,7 @@ use serde::Serialize;
 use std::path::Path;
 
 /// Bump when pipeline output changes, so every photo becomes "changed".
-pub const PIPELINE_VERSION: u32 = 5; // 5: wavelet `nr`; 4: float stage 5 (one resample), table sRGB/sigmoid; 3: lens distortion correction
+pub const PIPELINE_VERSION: u32 = 6; // 6: blown highlights rebuilt, tone limit, `wb_preset` in the render, Catmull-Rom stage 5, linear resize, export sharpening; 5: wavelet `nr`; 4: float stage 5 (one resample), table sRGB/sigmoid; 3: lens distortion correction
 pub const DEFAULT_PRESET: &str = "true-natural@1.0.0";
 
 pub struct Index {
@@ -74,6 +74,19 @@ pub fn edit_hash(preset: &str, edit_json: &str) -> String {
     h.update(&[0]);
     h.update(&PIPELINE_VERSION.to_le_bytes());
     h.finalize().to_hex().to_string()
+}
+
+/// The v1 edit hash of a photo today: the preset's fingerprint, or its key when it is not installed.
+pub(crate) fn current_hash(
+    fingerprints: &std::collections::HashMap<String, String>,
+    preset_key: &str,
+    edit_json: &str,
+) -> String {
+    let id = preset_key.split('@').next().unwrap_or(preset_key);
+    edit_hash(
+        fingerprints.get(id).map_or(preset_key, |f| f.as_str()),
+        edit_json,
+    )
 }
 
 impl Index {
@@ -348,11 +361,7 @@ impl Index {
     }
 
     fn hash_for(&self, preset_key: &str, edit_json: &str) -> String {
-        let id = preset_key.split('@').next().unwrap_or(preset_key);
-        edit_hash(
-            self.fingerprints.get(id).map_or(preset_key, |f| f.as_str()),
-            edit_json,
-        )
+        current_hash(&self.fingerprints, preset_key, edit_json)
     }
 
     /// Write the WAL into the main file (before the index file is renamed or deleted; S13 §3.3).

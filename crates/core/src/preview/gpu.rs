@@ -277,8 +277,8 @@ pub(super) struct Gpu {
     lut: Option<(String, wgpu::TextureView)>,
     /// The last subject mask, by decode generation (one mask per decode).
     mask: Option<(u64, wgpu::TextureView)>,
-    /// The last dehaze map (`Rg32Float`), by decode generation.
-    haze: Option<(u64, wgpu::TextureView)>,
+    /// The last dehaze map (`Rg32Float`) with its decode generation; a decode has one per `wb_preset`.
+    haze: Option<(u64, Arc<crate::render::HazeMap>, wgpu::TextureView)>,
     /// The last curve tables, by their content.
     curves: Option<(Vec<f32>, wgpu::TextureView)>,
     /// The source-position maps (`Rg32Float`, frame size) by identity, least recently used first,
@@ -713,7 +713,7 @@ impl Gpu {
             }
         }
         if let Some((gen, m)) = a.haze {
-            if self.haze.as_ref().is_none_or(|c| c.0 != gen) {
+            if self.haze.as_ref().is_none_or(|c| !Arc::ptr_eq(&c.1, m)) {
                 let data: Vec<u8> =
                     m.ab.iter()
                         .flatten()
@@ -727,7 +727,7 @@ impl Gpu {
                     &data,
                     8,
                 );
-                self.haze = Some((gen, t));
+                self.haze = Some((gen, m.clone(), t));
             }
         }
         let i = self
@@ -779,7 +779,7 @@ impl Gpu {
         let lut_v = lut.and(self.lut.as_ref().map(|c| &c.1));
         let mask_v = mask.and(self.mask.as_ref().map(|c| &c.1));
         let curves_v = a.curves.and(self.curves.as_ref().map(|c| &c.1));
-        let haze_v = a.haze.and(self.haze.as_ref().map(|c| &c.1));
+        let haze_v = a.haze.and(self.haze.as_ref().map(|c| &c.2));
         let cell_v = |c: &[u32]| {
             let data: Vec<u8> = c.iter().flat_map(|v| v.to_le_bytes()).collect();
             texture(
@@ -1132,8 +1132,8 @@ pub(super) struct Draw<'a> {
     pub u: &'a Uni,
     pub lut: Option<(&'a str, &'a Lut)>,
     pub mask: Option<(u64, &'a [f32])>,
-    /// The dehaze map of the decode, when `detail.dehaze` is on.
-    pub haze: Option<(u64, &'a crate::render::HazeMap)>,
+    /// The dehaze map of the decode at the white balance in use, when `detail.dehaze` is on.
+    pub haze: Option<(u64, &'a Arc<crate::render::HazeMap>)>,
     pub cells: Option<(&'a [u32], &'a [u32])>,
     pub curves: Option<&'a CurveTex>,
     /// Stage 5: the map set with `set_map`, when the geometry moves pixels.

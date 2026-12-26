@@ -16,13 +16,14 @@ Edit documents and presets that feed `Params` are in [core-edit-model.md](core-e
   a 3×3 D65 matrix (`Linear::cam`). Only there is it known which channel clipped, so the fade to neutral of fully
   blown pixels is part of it. Every other RAW keeps rawler's calibration and the max-channel fade in stage 2.
   `Linear::fades()` is the one switch between the two, for the CPU and the GPU; never re-key the stage-2 fade or run it on
-  a rebuilt file. Decoded values run well above 1 (5.35 at most on the samples), so a new measurement must cope with that.
+  a rebuilt file. "Clipped" is relative to `CamColor::top`, the level the sensor stops at, read from each file
+  (`clip_levels`): below 0.98 the ramp moves down with it, else it is 0.90 to 0.98 of the white level. Decoded values run well above 1 (5.35 at most on the samples), so a new measurement must cope with that.
 - **A decode is always as shot and signed.** For files with `Linear::cam`, `px` keeps negative (out of sRGB) values;
   only the way back to camera RGB needs them. As shot, everything clamps at 0 first (`stages`, `box_rect`, the patched
   copy), so read `px` through `render::balanced` or a clamp in a new measurement, never raw.
 - **`wb_preset` acts at the start of the gain step** (`render::CamWb` in `Params::wb_cam`, S02 §3.5): camera RGB again,
   then stage 1's own rebuild and matrix with the preset's coefficients. No second decode. What acts after it (auto EV, auto
-  WB, `pick_white`) is measured through it; σ, haze and the subject mask stay as shot. Preview levels, the patched copy and
+  WB, `pick_white`, dehaze) is measured through it; σ and the subject mask stay as shot. Preview levels, the patched copy and
   the GPU upload are keyed on signed or clamped (`base_key`).
 - **Tone sliders go through `render::tone_limits`** (S02 §3.3a), a closed form on one pixel's four totals: the slope never
   falls to 0 for any totals, so a mask can add its amounts per pixel. Never apply `tone_regions` to unlimited totals. The
@@ -30,7 +31,8 @@ Edit documents and presets that feed `Params` are in [core-edit-model.md](core-e
   except the bump constants written out in the two `tone_regions`.
 - `develop()` in `render.rs` is the pure pixel function the goldens exercise; `render()` wraps it with
   decode and encode.
-- **Stage 5 (geometry) is one bilinear resample.** `geometry::Mapper` maps each output pixel to a source
+- **Stage 5 (geometry) is one Catmull-Rom resample** (`geometry::bicubic`, `fs_geo`), each value kept within the 2×2 pixels
+  around its position. It reads `floor − 1` to `floor + 2`; `plan`'s `need` covers exactly that. `geometry::Mapper` maps each output pixel to a source
   position (lens → EXIF orientation → rotate → flips → straighten → crop). The CPU path and the GPU path
   use the same positions. A geometry that moves no pixel adds no pass.
 - **Uncropped mode (preview only, S02 §3.9, S03 §2.26).** `Geometry.uncropped` (set from `DocRequest.uncropped`,
@@ -43,6 +45,11 @@ Edit documents and presets that feed `Params` are in [core-edit-model.md](core-e
   `overlay()` skips alpha 0. `geometry::crop_space` gives the kept picture's place (`inscribed`) on the canvas.
 - **`map_key` (preview.rs) is the GPU's stage-5 map cache key and its field list is hand-maintained.** A new
   geometry input that changes `source_map` must be added to it, or the GPU keeps a stale map.
+- **`geometry::resize` works in linear light**, for exports, `render --size` and edited thumbnails. Only `export::produce`
+  sharpens after it (`render::sharpen_shrunk`), and only when the photo got smaller.
+- **The subject mask depends on the photo alone** (`render::subject_mask`, S02 §3.3b): it is fed the auto EV measured as
+  shot. Never pass it `auto_ev` of the render, which holds the preset's target and `wb_preset`; the preview keeps one mask per decode.
+  A missing model is not kept, a failed one is.
 - **A neutral op adds no GPU pass** (S02 §2.3). Keep it that way when adding a control.
 - Preview is "latest request wins": a newer render request for a session supersedes an older one.
 - Export never replaces a file it did not write (exit code 4 in the CLI, see `docs/cli.md`).
@@ -57,7 +64,7 @@ Edit documents and presets that feed `Params` are in [core-edit-model.md](core-e
   decode (`Decoded::nr_sigma`, like auto EV) and passed in `Params::nr_sigma`, so a preview rectangle and the export
   shrink by the same amount. It reaches `render::nr_reach(s)` pixels (62 at `s = 1`), which the preview margin always
   includes. On the GPU it is `fs_nr_in` plus one `fs_nr_level` pipeline per level (override constant `LEVEL`).
-- **`detail.dehaze` is also measured once per decode** (`render::haze_map`, kept beside the decode, passed in
+- **`detail.dehaze` is also measured once per decode and `wb_preset`** (`render::haze_map`, the last one kept beside the decode, passed in
   `Params::haze`), so a preview rectangle and the export remove the same haze. The airlight is **neutral on purpose**:
   a coloured one shifts hue (a blue sky turned mint). Do not "restore" its colour (S02 §3.4a).
   The map is a fast guided filter on a decode shrunk to at most 768 px on the long side, sampled bilinearly, so dehaze needs no

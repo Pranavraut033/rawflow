@@ -112,7 +112,7 @@ export function ImportDialog({ onClose, onInstalled }: { onClose(): void; onInst
       </div>
       {tab === "code" ? (
         <label className="flex flex-col gap-1">
-          <span>Paste an RF1. code here</span>
+          <span>Paste an RF code here</span>
           <textarea
             value={code}
             rows={4}

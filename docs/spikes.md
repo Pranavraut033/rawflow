@@ -1117,11 +1117,42 @@ where neither auto EV, airlight nor σ moved are left out. σ is `nr_sigma` × 1
 - **Auto white balance** skips pixels above 0.95, so it reads other pixels now. `full` gains move by up to 0.069 a channel
   (DSC02612). `assist` stops at a 15 % correction: DSC02720 and the Nikon D750 file were just inside and are now outside,
   so they lose their half correction. No file gains one.
-- **A sensor that saturates below the ramp keeps its tint.** A white scene at daylight white balance, green short of red
+- **A sensor that saturates below the ramp kept its tint** until the level was read from the file (next section). A white
+  scene at daylight white balance, green short of red
   and blue in camera RGB: 0.00 at 0.98 of the white level, 0.26 at 0.95, 0.55 at 0.93, 0.77 at 0.90. The old fade hid
   that. No sample file saturates below 0.99.
 - **Time:** rawler's develop with its calibration against the new one, one run per file on a shared Mac: 157–304 ms
   against 165–295 ms for a 24 MP ARW. No difference that can be told from the noise.
+
+## Where a sensor stops, read from the file (2026-12-26, S02 §3.2a)
+
+Sensor data of the 38 sample RAWs. "Ratio" = values in the fullest 0.2 % slice at the top, over those in the 5 % below it.
+
+| Channels | ratio |
+|---|---|
+| 56 that pile up at the top of the range (Sony at 1.0686, Nikon 1.055, Pentax 1.032, Canon 1.016, Panasonic 1.000) | 0.72 to 210 |
+| DSC02746 green: clipped, with a larger bright area just below; its red has 3.7 | 0.20 |
+| the others with more than 1 in 100,000 values in the slice | 0.004 to 0.12 |
+| the others with fewer, which never count | up to 0.50 |
+
+- **No sample decode changed:** all 38 give the same bytes with and without the rule, because none stops under 0.98.
+- **Samples moved down:** 22 clipped files with the white level raised so that the sensor stops at 0.90, 0.93 and 0.95: the level is
+  found in all 66 cases; fully blown pixels have a tint of 0.0000 and no pixel with green blown is magenta. 15 files that clip
+  nothing, with their brightest value moved to 0.90 and 0.95: none found in all 30. The Panasonic file is in neither group.
+- **Without the rule** the synthetic white scene at 0.90 is magenta by 1.10 (`S02-A58`, white balance 3.289 / 1 / 1.41); with it 0.0000.
+- **What a preset takes rebuilt channels back to.** The preset against a decode at its coefficients, Tungsten and Shade, 14 clipped
+  files, sum of the 28 shares of the frame that are off:
+
+| `top` | > 2/255 | > 8/255 |
+|---|---|---|
+| after the demosaic, without the top 1 in 10,000 pixels | 8.31 % | 0.488 % |
+| sensor data, without the top 1 in 10,000 | 6.68 % | 0.223 % |
+| sensor data, without the top 1 in 100,000 | 9.86 % | 0.314 % |
+| highest value | 11.23 % | 0.576 % |
+| **the pile (shipped)** | **4.87 %** | **0.156 %** |
+
+  1 in 10,000 was also too coarse the other way: on DSC02395, DSC02718, DSC02746, the Canon and the Nikon file it missed channels
+  that do clip and gave 1.0.
 
 ## Tone limit (2026-12-26, S02 §3.3a)
 
@@ -1168,10 +1199,32 @@ samples and 5 of other makers, Tungsten and Shade, neutral look, whole frame aft
 | DSC02504 | 1.7 | tungsten | 0.21 % | 0.06 % | 245 | 2.0000 / 2.0000 |
 
 - **What the clipped channels go back to matters.** Undone to the white level (1.0), 18.95 % of DSC02883 was off by more
-  than 8/255, because Sony sensors record up to 1.07; undone to the highest value of each channel in the file, 0.004 %.
+  than 8/255, because Sony sensors record up to 1.07; undone to the highest value of each channel in the file, 0.004 %. Now it is the level
+  where the values pile up: § "Where a sensor stops".
 - **Not covered:** a blue sky photographed as shot under lamps, with green and blue blown. Stage 1 lifts green there and the way back is wrong
   (`S02-A62`, synthetic): the sky turns white earlier than with a decode. On the samples such pixels are at most 0.017 % of a frame.
 - **Auto EV and auto white balance** are measured at the preset's balance, as before. Measured as shot instead, Tungsten
   would come out 0.3 to 0.6 EV different from what it was.
 - **Time:** the preset on a 24 MP frame takes 44–70 ms on its own (all cores), against 151–242 ms for the decode it
   replaces, file read not counted.
+
+## Catmull-Rom resample, linear resize (2026-12-26, S02 §3.9, S08 §2.3)
+
+Goldens re-blessed for the new sampler, old against new, R / G / B of 255: `slider-straighten` max 8 / 7 / 7, mean 0.097 / 0.090 / 0.087;
+`nonraw_straighten` (through a JPEG) max 22 / 11 / 15, mean 0.508 / 0.424 / 0.581. No other existing golden changed.
+
+Stage timers (`RAWFLOW_TIMINGS`) of `rawflow render` on a copy of DSC02719 (24 MP, lens corrected), release builds, old and new
+run in turn, median of 7, on a Mac with other builds running.
+
+| Stage | Load average | bilinear, encoded resize | new |
+|---|---|---|---|
+| geometry, first version of the sampler (rows copied) | 11 to 14 | 113 and 130 ms | 284 and 308 ms |
+| geometry, shipped version (rows read in place, same JPEG bytes) | 20 | 200 ms | 425 ms (first version in the same runs: 508 ms) |
+| resize to 2048 px (`render --size`, no sharpening) | 11 | 17.8 ms | 95.1 ms |
+
+- **To be measured again on a quiet Mac:** the shipped sampler only has the row at load 20.
+- One thread, sampler alone (a small program outside the repo): 11.8 ns a pixel bilinear, 39 rows copied, 19.8 rows read in place.
+- **Accuracy** (calculated in f64 outside the repo): a wave of 5 px a cycle, straightened 3°, is off by 0.0372 with bilinear, 0.0076 with
+  Catmull-Rom, 0.0075 without the limit to the 2 × 2 pixels around.
+- **Resize and sharpening together** (calculated): waves of 8, 5, 3.7, 3 and 2.3 output pixels keep 0.99, 0.97, 0.91, 0.84 and 0.67
+  of their strength, against 0.95, 0.88, 0.78, 0.68 and 0.52 without the sharpening; never above 1.

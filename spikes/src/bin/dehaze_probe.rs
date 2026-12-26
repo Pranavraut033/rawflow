@@ -182,7 +182,7 @@ fn main() {
             let mut map = None;
             for _ in 0..3 {
                 let t = std::time::Instant::now();
-                map = render::haze_map(&lin.px, lin.w, lin.h);
+                map = render::haze_map(&lin.px, lin.w, lin.h, None);
                 map_ms.push(ms(t));
             }
             let map = map.map(std::sync::Arc::new);

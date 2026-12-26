@@ -615,6 +615,49 @@ fn s02_a20_subject_lift_applies_to_a_jpeg() {
     assert!(a.px != b.px);
 }
 
+/// S02-A66: `raw_max` is the model's own top value, so a frame without a person can be told from one with: the stretched
+/// mask of a sample JPEG reaches 1 whatever `raw_max` is, unless the model gave 0 everywhere. Prints it.
+#[cfg(feature = "clip")]
+#[test]
+fn s02_a66_raw_max_is_from_before_the_stretch() {
+    use rawflow_core::subject;
+    if !subject::model_present() {
+        return common::skip("model", "subject model not installed; S02-A66");
+    }
+    let mut model = subject::SubjectModel::load().unwrap();
+    let grey = model.mask(&image::RgbImage::from_pixel(320, 320, image::Rgb([90; 3])));
+    let grey = grey.unwrap();
+    let top = |m: &subject::Mask| m.px.iter().copied().fold(0.0f32, f32::max);
+    eprintln!(
+        "S02-A66 plain grey: raw max {:.4}, stretched {}",
+        grey.raw_max,
+        top(&grey)
+    );
+    assert!(grey.raw_max < 0.5, "{}", grey.raw_max);
+    let Ok(Some(dir)) = common::samples_dir() else {
+        return common::skip("samples", "RAWFLOW_SAMPLES unset; S02-A66 on real photos");
+    };
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .unwrap()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("jpg")))
+        .collect();
+    files.sort();
+    for f in files {
+        let m = model.mask(&image::open(&f).unwrap().into_rgb8()).unwrap();
+        let big = m.px.iter().filter(|v| **v > 0.5).count() as f32 / m.px.len() as f32;
+        assert!((0.0..=1.0).contains(&m.raw_max));
+        // On a photo without people the model can give 0 everywhere; there is nothing to stretch then.
+        let want = if m.raw_max < 1e-6 { 0.0 } else { 1.0 };
+        assert_eq!(top(&m), want, "{f:?}: raw max {:e}", m.raw_max);
+        let name = f.file_name().unwrap().to_string_lossy();
+        eprintln!(
+            "S02-A66 {name}: raw max {:.4}, mask over half {:.3}",
+            m.raw_max, big
+        );
+    }
+}
+
 // ---------- quantise (S02 §3.9) ----------
 
 fn frame_of(values: &[f32]) -> render::Frame32 {
@@ -1021,8 +1064,8 @@ fn s02_a53_identity_frame_is_the_develop_frame() {
     assert_eq!((got.w, got.h), (want.w, want.h));
     assert!(got.px == want.px, "identity stage 5 changed a value");
     assert_eq!((info.width, info.height), (W as u32, H as u32));
-    // A bilinear sample at an integer position is bit-equal, so equality above cannot tell a skipped
-    // resample from a run one. A NaN pixel can: the resample would spread it (inf · 0 = NaN).
+    // A sample at an integer position is bit-equal, so equality above cannot tell a skipped resample from a run one.
+    // A NaN pixel can: the resample would replace it by a neighbour's value (`geometry::bicubic` keeps within them).
     let mut f = render::Frame32 {
         px: vec![[0.25, 0.5, 0.75]; 6 * 4],
         w: 6,
@@ -1095,11 +1138,11 @@ fn s02_a54_render_is_frame_resize_quantize_encode() {
 
 // ---------- S02-A4 ----------
 
-/// S02-A4: `PIPELINE_VERSION` is 5 (wavelet `nr`; 4: float stage 5, table maths on by default) and
-/// the S01 fixtures hash as recorded under it.
+/// S02-A4: `PIPELINE_VERSION` is 6 (highlights, tone limit, `wb_preset`, stage 5 and resize; 5: wavelet `nr`; 4: float
+/// stage 5, table maths on by default) and the S01 fixtures hash as recorded under it.
 #[test]
-fn s02_a4_edit_hash_v5() {
-    assert_eq!(rawflow_core::index::PIPELINE_VERSION, 5);
+fn s02_a4_edit_hash_v6() {
+    assert_eq!(rawflow_core::index::PIPELINE_VERSION, 6);
     let lib = rawflow_core::library::Library::open_in(
         &common::tmp_dir("a4-lib"),
         &common::tmp_dir("a4-cache"),
@@ -1117,17 +1160,17 @@ fn s02_a4_edit_hash_v5() {
         })
         .collect();
     let want: Vec<Option<String>> = [
-        "ef8045292f66f388d83bcfb3dbdfa8906e06137f809b054ecf5d9949a39d6cdc",
-        "60b0160acd57743456e403179e563f51c3844aefc9e31d1c96dbb82135039225",
-        "55a2b671601f7d7bba329119fc8d8181ae00eccfa5e5df72f0b12341e88f6a28",
+        "1d96c0ec29e59f3616b69fd9f0f1340bb2b6e64d76bb978e8bdb194a976e23fd",
+        "1007a33dbb3b11865dbde178bb77dddfd846179903f062c204f20875156e3cc3",
+        "8ee26c70f54fe68ce45a2a17d10e9ef61314178456f500d68fbab2eed666f133",
     ]
     .iter()
     .map(|h| Some((*h).to_string()))
     .collect();
     // These literals are re-recorded only when the canonical JSON or `PIPELINE_VERSION` changes.
     assert_eq!(got, want, "{files:?}");
-    // The version is part of the hash: the same document hashed with version 4 (formula of
-    // edit_model.rs, a document with no preset) differs from the version 5 value.
+    // The version is part of the hash: the same document hashed with version 5 (formula of
+    // edit_model.rs, a document with no preset) differs from the version 6 value.
     let bare = EditDoc::default();
     let hash_with = |version: u32| {
         let mut b = blake3::Hasher::new();
@@ -1137,6 +1180,6 @@ fn s02_a4_edit_hash_v5() {
         b.update(&version.to_le_bytes());
         Some(b.finalize().to_hex().to_string())
     };
-    assert_eq!(lib.edit_hash_of(&bare), hash_with(5));
-    assert_ne!(hash_with(4), hash_with(5));
+    assert_eq!(lib.edit_hash_of(&bare), hash_with(6));
+    assert_ne!(hash_with(5), hash_with(6));
 }

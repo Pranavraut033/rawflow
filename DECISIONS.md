@@ -172,12 +172,11 @@ Goal: skies and lamps keep the detail of the channels that did not clip. Done = 
 - "Clipped" ramps from 0.90 to 0.98 of the white level, from where the sample files of five makers saturate (reversible: yes)
 - Files without a D65 matrix, and four-colour sensors, are unchanged (reversible: yes)
 - Bright but unclipped colours (0.75 to 1.0) also render differently: the old fade paled them and no longer runs here
-- `PIPELINE_VERSION` is not raised here; the pixel batch raises it once at its end
+- `PIPELINE_VERSION` is not raised here; raised to 6 by the review fixes below
 
 ### Open
 - Auto exposure ignores blown pixels, and more pixels now count as blown: one of 38 samples (DSC02883) gets 0.80 EV brighter. Table in `docs/spikes.md`. Owner to judge.
 - Auto white balance `assist` switches off on two samples (DSC02720, Nikon D750) that were just inside its limit.
-- A camera whose sensor saturates below 0.98 of rawler's white level would show a magenta sky. No sample does; reading the level from each file is the fix.
 - Fuji X-Trans files with a D65 matrix take the new path too, but no sample exists to check one.
 
 ## 2026-12-26 — Tone sliders never invert, and white balance presets need no second decode
@@ -189,12 +188,42 @@ Goal: no slider or mask can turn a brighter pixel darker than its neighbour, and
 - The decode is always as shot and keeps negative colours; the preset goes back to camera values and runs the decode's own highlight rebuild again, so blown skies stay white instead of taking the preset's tint (reversible: yes)
 - Auto exposure and auto white balance are measured at the preset's balance. The design said every measurement stays as shot, but Tungsten would then come out 0.3 to 0.6 EV different from today (reversible: yes)
 - `preview_open` still takes `wb` on the wire and ignores it, so no client changes; remove it with the next protocol change
-- `PIPELINE_VERSION` is not raised here; the pixel batch raises it once at its end
+- `PIPELINE_VERSION` is not raised here; raised to 6 by the review fixes below
 
 ### Open
 - Extreme mixes look different: Shadows +100 with Highlights −100 by up to 0.43 EV, Highlights −100 alone 0.18. Owner to judge.
 - Highlights past −100 (a mask on top of the slider) does almost nothing more. A wider recovery curve would be a new design.
 - Partly blown pixels under a preset are close to the old decode, not equal (at most 1.8 % of a sample frame off by more than 8/255). Numbers in `docs/spikes.md`.
 - A photo taken as shot under lamps with a blown blue sky is the exception: under a preset the sky turns white much earlier than a new decode would make it (synthetic test only; at most 0.017 % of a sample frame).
-- Noise reduction, dehaze and the subject mask now read the as-shot pixels under a preset, where they read the preset's before. Edits that combine them will shift; not measured.
-- Until the version is raised, exports made with an extreme tone mix or a preset still count as current.
+- Noise reduction and the subject mask now read the as-shot pixels under a preset, where they read the preset's before. Edits that combine them will shift; not measured.
+
+## 2026-12-26 — Sharper geometry, resize in linear light, a subject mask that stays put
+
+Goal: straightened, corrected and shrunk photos keep their detail, and no preset or slider moves the person mask. Done = whole-pixel turns and crops keep their bytes, CPU and GPU agree, nothing blessed, no version bump.
+
+- Catmull-Rom limited to the 2 × 2 pixels around the position, not the 4 × 4: no halo at all, and it costs almost no detail (reversible: yes)
+- The preview's source rectangle did not grow: one pixel before and two after was already what Catmull-Rom reads (reversible: yes)
+- The linear resize clamps to 0..1 first, so a small picture averages what the large one shows (reversible: yes)
+- Export sharpening is amount 30, radius 0.6: chosen so that shrinking and sharpening together never make a detail stronger than it was. `render --size` and thumbnails are not sharpened (reversible: yes)
+- The person finder sees the exposure measured as shot. The render's auto exposure also moves with `wb_preset`, so it could not be used (reversible: yes)
+- A missing model is not remembered; a model that fails is, per open photo, so a slider does not load it again each time (reversible: yes)
+
+### Open
+- `subject::Mask.raw_max` stops at the model: `render::subject_mask` does not pass it on yet. Phase 4 needs that.
+
+## 2026-12-26 — Fixes from the review of the pixel branch
+
+Goal: nothing the review found can reach main unnoticed. Done = each finding fixed with a test or listed under Open.
+
+- `PIPELINE_VERSION` is 6 now, not at the end of the batch. Later pixel commits on this branch may share it until it merges; after that each look change needs its own (reversible: no, once merged)
+- A v1 shoot that v1 never reopened after a version change keeps two old, equal hashes, so migration compared nothing. It now works out today's hash itself (reversible: yes)
+- Dehaze runs after `wb_preset`, as it did when the preset was part of the decode; its grey haze was a blue cast otherwise (reversible: yes)
+- The level a sensor stops at is read from each file, per channel, as the pile-up of values at the top of the sensor data. Under 0.98 of the white level it moves the "clipped" ramp down, so such a body shows no magenta (reversible: yes)
+- Where the pile-up is weak the same rebuild runs as the safety net, not the old fade: that one would also pale bright colours, and it would take a preset's tint (reversible: yes)
+- That level also replaces the top 1 in 10,000 rule for `wb_preset`. Measured on 14 clipped samples, the rule left 1.7 times as many pixels off by more than 2/255 and 3.1 times as many by more than 8/255 (reversible: yes)
+- Schema 3 presets are shared as `RF2.` codes, so a build from before schema 3 says "newer", not "damaged" (reversible: no, once released)
+
+### Open
+- No sample file really stops below 0.99 of the white level. The rule was checked on synthetic files and on samples with their white level raised.
+- An even surface that is not clipped, fills the top of the range and has under about 1 % noise cannot be told from a clipped one. The rebuild then moves it by its own noise at most.
+- Fewer than 1 in 100,000 blown sensor values on such a body are not noticed and keep a tint.

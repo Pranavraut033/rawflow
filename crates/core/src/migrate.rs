@@ -5,6 +5,7 @@
 
 use crate::edit::{implicit, EditDoc, EditError, Loaded};
 use crate::failpoint;
+use crate::index::current_hash;
 use crate::library::{
     hash_doc, insert_pinned, io_err, load_doc, mtime_ns, now, state_row, write_tx, Flag, Library,
     StateDoc,
@@ -215,7 +216,6 @@ struct V1Row {
     blake3: String,
     preset: String,
     edit_json: String,
-    edit_hash: String,
     exported_hash: Option<String>,
     export_path: Option<String>,
     reason: Option<String>,
@@ -233,12 +233,11 @@ impl V1Row {
             blake3: r.get(4)?,
             preset: r.get(5)?,
             edit_json: r.get(6)?,
-            edit_hash: r.get(7)?,
-            exported_hash: r.get(8)?,
-            export_path: r.get(9)?,
-            reason: r.get(10)?,
-            look_source: r.get(11)?,
-            cull: r.get(12)?,
+            exported_hash: r.get(7)?,
+            export_path: r.get(8)?,
+            reason: r.get(9)?,
+            look_source: r.get(10)?,
+            cull: r.get(11)?,
         })
     }
 }
@@ -275,7 +274,7 @@ fn read_rows(copy: &Path) -> rusqlite::Result<Vec<RowResult>> {
         }
     };
     let sql = format!(
-        "SELECT id, src_path, cache_path, size, blake3, preset, edit_json, edit_hash, exported_hash, export_path,
+        "SELECT id, src_path, cache_path, size, blake3, preset, edit_json, exported_hash, export_path,
            {}, {}, {} FROM photos ORDER BY id",
         col("reason", "NULL"),
         col("look_source", "'default'"),
@@ -508,8 +507,9 @@ fn migrate_row(
     }
     if let (Some(exported), Some(path)) = (&row.exported_hash, &row.export_path) {
         if !path.is_empty() {
-            // up to date in v1: the v2 hash of the document that was exported
-            let edit_hash = (*exported == row.edit_hash)
+            // up to date in v1: the v2 hash of the document that was exported. The stored `edit_hash`
+            // is not proof: v1 refreshes it only when it opens the shoot, so both can be old and equal.
+            let edit_hash = (*exported == current_hash(fps, &row.preset, &row.edit_json))
                 .then(|| doc.as_ref().and_then(|d| hash_doc(d, fps)))
                 .flatten();
             tx.execute(

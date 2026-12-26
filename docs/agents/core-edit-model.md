@@ -86,7 +86,7 @@ S06 (presets) in `docs/v2/specs/`. Preset schema 2 is defined in `docs/v2/specs/
 | `crates/core/src/look.rs` | v1 editor model and preset JSON v1; `Params` (render input) |
 | `crates/core/src/preset.rs` | Preset schema 2: `parse`, `validate`, `fingerprint`, `slug`, `PresetError` |
 | `crates/core/src/presets.rs` | Preset library on disk and the validator behind `rawflow presets validate` |
-| `crates/core/src/share.rs` | `.rawflowpreset` file, `RF1.…` text code, QR, credit view |
+| `crates/core/src/share.rs` | `.rawflowpreset` file, `RF1.…` / `RF2.…` (schema 3) text code, QR, credit view |
 | `crates/core/src/workflow.rs` | Paste, batch paste, apply preset, auto on one or many photos (owned here) |
 | `crates/core/src/migrate.rs` | v1 → library migration (owned by [core-library.md](core-library.md)) |
 | `presets/*.json` | Bundled presets (data only) |

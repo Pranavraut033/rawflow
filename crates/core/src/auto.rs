@@ -353,7 +353,8 @@ impl Models {
             .collect();
         let mask = crate::mem::SUBJECT
             .get(crate::subject::SubjectModel::load)?
-            .mask(&rgb)?;
+            .mask(&rgb)?
+            .px;
         Ok(Some(stats(&mask, &lum).map_or(0.0, |s| lift_ev(&s))))
     }
 

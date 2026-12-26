@@ -102,6 +102,7 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S08-A54 | `export.rs` | 7 | Enlarge hook (§7 item 4) |
 | S08-A55 | `fp_export.rs` | 2 | memory bounds; `mem.decode_held` Count |
 | S08-A56–A58 | `versions.rs` | 2 | export of every version |
+| S08-A59 | `export.rs`, `crates/core/src/render.rs` | 5.5 | Sharpening after a shrink |
 | S09-A1–A3, S09-A8, S09-A17, S09-A34 | `app/src-tauri/tests/commands.rs` | 1 | A3 is a lint step; A1 and A3 check the commands and job kinds built up to `exited_phase` (card at 4, upscale at 7); the full set is checked at Phase 7 |
 | S09-A4–A5, S09-A7, S09-A9–A14, S09-A23–A24, S09-A26, S09-A32–A33, S09-A36, S09-A38, S09-A40, S09-A43–A46 | `app/src-tauri/tests/commands.rs` | 3 | A7 covers six enums at Phase 3; `UpscaleError` joins its test in Phase 7; A43 paste-batch clause; its `sync_setup` clause is §5a and Phase 6. Clauses that need a module not yet built join their case's test in that module's phase (Phase 3 run, STATE entry 62): A10 `sync_download_original` and A12 `sync_run`, A24 "uploaded `settings/ui.json`" at 6; A12 `upscale_run` at 7 |
 | S09-A41 | `app/src-tauri/tests/commands.rs` | 4 | `library_remove_folder` needs S04's `remove_folder` (Phase 4) (STATE entry 72) |
@@ -125,10 +126,16 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S02-A61 | `pipeline.rs` | 5.5 | Tone sliders never invert tones |
 | S02-A62 | `decode.rs` | 5.5 | `wb_preset` against a decode at its coefficients |
 | S02-A63 | `parity.rs` | 5.5 | Tone limit and `wb_preset`, GPU against CPU |
+| S02-A64–A65 | `geometry.rs` | 5.5 | Catmull-Rom sample; resize in linear light |
+| S02-A66 | `pipeline.rs` | 5.5 | Raw maximum of the subject mask (skip `model`, `samples`) |
+| S02-A67 | `golden.rs` | 5.5 | Goldens of the highlight rebuild and the tone limit |
+| S02-A68 | `decode.rs`, `samples.rs` | 5.5 | Sensors that stop below the white level; real files in `samples.rs` (skip `samples`) |
 | S03-A52 | `preview.rs` | 5.5 | Uncropped frame; GPU half in `parity.rs` (skip `gpu`) |
 | S03-A53 | `preview.rs` | 5.5 | `Engine::crop_frame` |
 | S03-A54 | `preview.rs` | 5.5 | `Engine::faces` |
 | S03-A55 | `preview.rs` | 5.5 | Negative decoded values never show as shot |
+| S03-A56–A57 | `preview.rs` | 5.5 | Subject mask independent of the edit; model installed later (skip `model`, `samples`) |
+| S03-A58 | `fp_preview.rs` | 5.5 | failpoint: a failed re-decode is remembered |
 | S10-A40 | §5a | 3 | manual: contrast in the four theme modes |
 | S10-A41 | §5a | 4 | manual: 1,000-photo scroll gate on the owner's Mac; component clause (visible + 40 tiles) in `app/src/**/*.test.tsx` |
 | S12-A1–A19 | `crates/core/tests/*.rs` (A18–A19), `app/src/text/en.test.ts` (A1–A2), `app/src/**/*.test.tsx` (the rest); the core halves of A1 and A13–A16 (explain plan and pair) are in `crates/core/src/edit.rs` `explain_tests`, `crates/core/tests/preview.rs` and `app/src-tauri/tests/commands.rs` | 3 | text file, tips, help line, "?" renders, explained Auto; A17's 1 s fill is also a §5a row |
@@ -196,7 +203,7 @@ Phase 3 slice: S09-A10, A12, A16, A24, A28, A37, A43 and A45 call S06 share (S09
 | `export.before_render` | S08-A4 | at the start of each render | Count | S11 |
 | `mem.decode_held` | memory bounds (decode gate) | after a real decode permit is taken, while it is held (not on a nested acquire) | Count, Call (park the holder) or Panic (the permit is still freed). Tests size the gate with `mem::set_decode_permits(total)`, where `total` counts the reserved interactive permit (`total` 2 = 1 background + 1 reserved; 1 = one shared permit; 0 panics) | S11 |
 | `mem.pool_load` | memory bounds (model pools) | in `mem::Pool::get`, after a load slot is taken and before the model loads (outside the pool lock) | Count (loads; `auto_one` twice loads the scene and subject models once) or Panic (the slot is freed, nothing is kept) | S11 |
-| `preview.decode` | S03-A48–A49 | `Engine::open` and the re-decode, under the interactive decode permit after room is made, before `render::decode` | Call (read `stats().held`) | S11 |
+| `preview.decode` | S03-A48–A49, S03-A58 | `Engine::open` and the re-decode, under the interactive decode permit after room is made, before `render::decode` | Call (read `stats().held`) or Error (`E_DECODE_CORRUPT`) | S11 |
 | `record_export.before_row` | S08-A44 | `record_export` for A, after its file is written | Error (library code) | S11 |
 | `app_command.before_call` | S09-A6 | a test-only command wrapper | Panic | S11 |
 | `app_job.before_body` | S09-A6 | a test-only job body | Panic | S11 |
@@ -239,7 +246,7 @@ Items 9–10, and 11 if adopted (S08 §7), ship with the float-geometry change u
 | Fixture | Made by | Committed |
 |---|---|---|
 | `crates/core/tests/golden/*.png` (41 today: 19 `preset-*`, 22 `slider-*`) | `RAWFLOW_BLESS=1 cargo test -p rawflow-core --test golden` after an intended look change | yes |
-| New goldens (S02 §3.12: `curve_luma`, `curve_luma_lift`, `curve_rgb`, `flip_h`, `flip_v`, `wb_pick`, `nonraw_<edit>`, `nr_luma`, `nr_color`, `sharpen`, `sharpen_masking`; S06: one per new preset) | same command; blessed in Phase 2 after the owner's contact sheet, in Phase 5 after preset approval | yes |
+| New goldens (S02 §3.12: `curve_luma`, `curve_luma_lift`, `curve_rgb`, `flip_h`, `flip_v`, `wb_pick`, `tone_limit`, `blown_as_shot`, `blown_tungsten`, `nonraw_<edit>`, `nr_luma`, `nr_color`, `sharpen`, `sharpen_masking`; S06: one per new preset) | same command; blessed in Phase 2 after the owner's contact sheet, in Phase 5 after preset approval | yes |
 | `crates/core/tests/golden/v1-hashes.json` | one-off recorder run on the unmodified v1 build (first task of Phase 1): BLAKE3 of every old golden render, every S01 migration fixture render, and v1 `apply_geometry` of `chart` (rotate 90; crop `[0.25,0.25,0.5,0.5]`). Never regenerated | yes |
 | `edit-p1-flat.json`, `edit-v1-full.json`, the `{}` document (S01-A7, A8) | written by hand from the v1 format; folder `crates/core/tests/fixtures/` (§7 item 1) | yes |
 | v1 index files for S01-A22, A25, A26, A36 | built in a temp dir at run time through the v1 index code; their BLAKE3 is taken in the test | no |

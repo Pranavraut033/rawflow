@@ -227,6 +227,16 @@ pub fn sample(mask: &[f32], u: f32, v: f32) -> f32 {
         + (at(x0, y1) * (1.0 - fx) + at(x1, y1) * fx) * fy
 }
 
+/// What the model found.
+#[cfg(feature = "clip")]
+pub struct Mask {
+    /// SIZE × SIZE, stretched so that its lowest value is 0 and its highest 1; all 0 when the model gave 0.
+    pub px: Vec<f32>,
+    /// The model's highest value before the stretch, 0..1: how sure it is that a person is in the picture. Near 0
+    /// there is none, and `px` is then only stretched noise.
+    pub raw_max: f32,
+}
+
 #[cfg(feature = "clip")]
 pub struct SubjectModel {
     session: ort::session::Session,
@@ -247,11 +257,11 @@ impl SubjectModel {
         Ok(Self { session })
     }
 
-    /// Person mask, SIZE×SIZE, normalised to 0..1.
+    /// The people in `img`.
     // proven: out[0] is the fused mask of the pinned U-2-Net (its BLAKE3 is checked at fetch);
     // the length check below makes the SIZE² contract that feather and sample rely on hold.
     #[allow(clippy::indexing_slicing)]
-    pub fn mask(&mut self, img: &image::RgbImage) -> Result<Vec<f32>, String> {
+    pub fn mask(&mut self, img: &image::RgbImage) -> Result<Mask, String> {
         let input = ort::value::Tensor::from_array(([1usize, 3, SIZE, SIZE], preprocess(img)))
             .map_err(|e| e.to_string())?;
         let out = self
@@ -271,7 +281,10 @@ impl SubjectModel {
         let (lo, hi) = m
             .iter()
             .fold((f32::MAX, f32::MIN), |(a, b), &x| (a.min(x), b.max(x)));
-        Ok(m.iter().map(|x| (x - lo) / (hi - lo).max(1e-8)).collect())
+        Ok(Mask {
+            px: m.iter().map(|x| (x - lo) / (hi - lo).max(1e-8)).collect(),
+            raw_max: hi,
+        })
     }
 }
 

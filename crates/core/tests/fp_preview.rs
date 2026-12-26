@@ -216,6 +216,28 @@ fn s03_close_during_redecode() {
     assert!(!held.contains(&a), "{held:?}");
 }
 
+/// S03-A58: a decode that fails after its session was dropped is remembered: the next render gives the same error
+/// without decoding, although the file would decode again now.
+#[test]
+fn s03_a58_failed_redecode_is_not_tried_again() {
+    let _g = Guard::new();
+    let e = Engine::new(false);
+    let path = tiff("failed", 600, 400);
+    let a = e.open(&path).unwrap();
+    for _ in 0..3 {
+        e.open(&path).unwrap();
+    }
+    assert!(!e.stats().held.contains(&a));
+    let before = e.stats().decodes;
+    set("preview.decode", Action::Error);
+    let first = e.render(a, &req(1, Zoom::Fit, (800, 600))).unwrap_err();
+    assert_eq!(first.code(), "E_DECODE_CORRUPT");
+    rawflow_core::failpoint::clear();
+    let again = e.render(a, &req(2, Zoom::Fit, (800, 600))).unwrap_err();
+    assert_eq!(again, first);
+    assert_eq!(e.stats().decodes, before + 1);
+}
+
 #[cfg(feature = "gpu")]
 #[test]
 fn s03_a4_no_adapter() {

@@ -754,6 +754,117 @@ fn s03_a40_no_subject_model() {
     assert_eq!(a.rgba, b.rgba);
 }
 
+/// S03-A56: the person mask depends on the photo alone. After renders with another preset target, exposure and
+/// white balance the frame equals a fresh session's byte for byte, and both match the export.
+#[cfg(feature = "clip")]
+#[test]
+fn s03_a56_subject_mask_does_not_move_with_the_edit() {
+    use rawflow_core::{edit, render};
+    if !rawflow_core::subject::model_present() {
+        return common::skip("model", "subject model not installed; S03-A56");
+    }
+    let Some(arw) = first_arw() else {
+        return common::skip(
+            "samples",
+            "RAWFLOW_SAMPLES unset or absent; S03-A56 needs a RAW",
+        );
+    };
+    let look = &rawflow_core::presets::load_all()["true-natural"];
+    let with = |more: &[(&str, &str)]| {
+        let mut d = doc_with(&[("subject_lift", "1")]);
+        for (k, v) in more {
+            d.set(k, v).unwrap();
+        }
+        d
+    };
+    let render = |e: &Engine, id, n, d: &EditDoc| {
+        let mut r = req(
+            n,
+            edit::resolve(&look.preset, d),
+            Zoom::Ratio(1.0),
+            (1600, 1200),
+        );
+        r.look = Some(look.clone());
+        e.render(id, &r).unwrap()
+    };
+    let e = Engine::new(false);
+    let used = e.open(&arw).unwrap();
+    let first = [
+        ("exposure_ev", "3"),
+        ("normalize.exposure_target_ev", "1"),
+        ("basic.wb_preset", "tungsten"),
+    ];
+    render(&e, used, 1, &with(&first));
+    for (n, more) in [
+        vec![],
+        vec![("exposure_ev", "-2")],
+        vec![("basic.wb_preset", "tungsten")],
+    ]
+    .iter()
+    .enumerate()
+    {
+        let d = with(more);
+        let fresh = e.open(&arw).unwrap();
+        let (a, b) = (render(&e, used, 2 + n as u64, &d), render(&e, fresh, 1, &d));
+        assert!(
+            a.rgba == b.rgba,
+            "{more:?}: the mask came from another edit"
+        );
+        let seed = render::grain_seed(&blake(&arw));
+        let (f, _) = render::frame(&arw, look, &d, seed).unwrap();
+        let (x, y) = (
+            centred(f.w, a.width as usize) as u32,
+            centred(f.h, a.height as usize) as u32,
+        );
+        let full = render::quantize8(&f);
+        let want = image::imageops::crop_imm(&full, x, y, a.width, a.height).to_image();
+        let d = diff_img(&a, &want);
+        eprintln!(
+            "S03-A56 {more:?}: against the export max {} mean {:.4}",
+            d.0, d.1
+        );
+        assert!(d.0 <= 2 && d.1 <= 0.25, "{more:?}: {d:?}");
+        e.close(fresh);
+    }
+}
+
+/// S03-A57: "no model" is not remembered. A model installed while the photo is open lifts the next frame. Runs in a
+/// child whose data folder starts empty.
+#[cfg(all(feature = "clip", unix))]
+#[test]
+fn s03_a57_a_model_installed_later_is_used() {
+    const MODELS: &str = "RAWFLOW_TEST_MODELS";
+    if let Some(models) = std::env::var_os(MODELS) {
+        let e = Engine::new(false);
+        let id = e.open_linear(chart()).unwrap();
+        let lifted = Params {
+            subject_lift: 1.0,
+            ..Default::default()
+        };
+        let go = |n| e.render(id, &req(n, lifted.clone(), Zoom::Fit, (1600, 1000)));
+        let without = go(1).unwrap();
+        let here = PathBuf::from(std::env::var_os("RAWFLOW_DATA_DIR").unwrap());
+        std::os::unix::fs::symlink(models, here.join("models")).unwrap();
+        assert!(rawflow_core::subject::model_present());
+        assert!(without.rgba != go(2).unwrap().rgba, "still no lift");
+        return;
+    }
+    if !rawflow_core::subject::model_present() {
+        return common::skip("model", "subject model not installed; S03-A57");
+    }
+    let file = rawflow_core::subject::model_path();
+    let empty = common::tmp_dir("a57-data");
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["s03_a57_a_model_installed_later_is_used", "--exact"])
+        .env("RAWFLOW_DATA_DIR", &empty)
+        .env(MODELS, file.ancestors().nth(2).unwrap())
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&empty);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success() && text.contains("1 passed"), "{text}");
+}
+
 #[test]
 fn s03_a41_changed_file_after_eviction() {
     let a_path = tiff("a41a", 600, 400);

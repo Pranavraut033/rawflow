@@ -4,6 +4,7 @@
 
 mod common;
 
+use common::raw_row;
 use rawflow_core::edit;
 use rawflow_core::edit::{AutoWb, Basic, EditDoc, Normalize, Op, Optics, WbPreset};
 use rawflow_core::look::Params;
@@ -347,10 +348,7 @@ fn s02_a18_highlight_desaturation_is_raw_only() {
 
 // ---------- highlights at decode (S02 §3.2a) ----------
 
-/// Sony A6100's D65 matrix; white balances of three sample files, one with red below green, and none.
-const XYZ_TO_CAM: [f32; 9] = [
-    0.7657, -0.2847, -0.0607, -0.4083, 1.1966, 0.2389, -0.0684, 0.1418, 0.5844,
-];
+/// White balances of three sample files, one with red below green, and none.
 const WBS: [[f32; 3]; 5] = [
     [3.289, 1.0, 1.410],
     [2.672, 1.0, 1.859],
@@ -358,29 +356,6 @@ const WBS: [[f32; 3]; 5] = [
     [0.8, 1.0, 2.4],
     [1.0, 1.0, 1.0],
 ];
-
-/// A one-row RAW of camera RGB pixels (1.0 = white level). Without `d65` its matrix is for illuminant A.
-fn raw_row(px: &[[f32; 3]], wb: [f32; 3], d65: bool) -> rawler::RawImage {
-    use rawler::imgop::xyz::Illuminant;
-    use rawler::rawimage::{BlackLevel, RawImageData, RawPhotometricInterpretation, WhiteLevel};
-    let illu = if d65 { Illuminant::D65 } else { Illuminant::A };
-    let cam = rawler::decoders::Camera {
-        color_matrix: [(illu, XYZ_TO_CAM.to_vec())].into(),
-        ..Default::default()
-    };
-    rawler::RawImage::new_with_data(
-        cam,
-        RawImageData::Float(px.concat()),
-        px.len() * 3,
-        1,
-        3,
-        [wb[0], wb[1], wb[2], f32::NAN],
-        RawPhotometricInterpretation::LinearRaw,
-        Some(BlackLevel::zero(1, 1, 3)),
-        Some(WhiteLevel(vec![1; 3])),
-        false,
-    )
-}
 
 /// What rawler's own white balance and calibration make of `raw` (v1's decode).
 fn rawler_linear(raw: &rawler::RawImage) -> Vec<[f32; 3]> {
@@ -432,13 +407,16 @@ fn jump(px: &[[f32; 3]]) -> f32 {
 }
 
 /// S02-A58: a white wall exposed from black to far past clipping stays neutral, never magenta, never darker and
-/// without a jump, on the rebuilt path and on rawler's.
+/// without a jump, on the rebuilt path and on rawler's. So does a sensor that stops under its listed white level.
 #[test]
 fn s02_a58_ramp_through_clipping() {
     let n = 8001;
     for wb in WBS {
-        for sat in [0.99, 1.0, 1.069] {
+        for sat in [0.90, 0.93, 0.95, 0.99, 1.0, 1.069] {
             for d65 in [true, false] {
+                if !d65 && sat < 0.98 {
+                    continue; // rawler's own path is as v1 (S02 §3.2a)
+                }
                 if !d65 && wb[0] < 1.0 {
                     // rawler's soft clip itself jumps (0.03) when green does not clip first; no sample file does that.
                     continue;
@@ -547,7 +525,7 @@ fn decoded_at(raw: &rawler::RawImage, kelvin: f32) -> Linear {
 }
 
 /// S02-A62: on unclipped pixels, negative ones included, a preset gives what a decode with its coefficients gives:
-/// the pixels, the automatic exposure and white balance, the grey point, and the finished frame.
+/// the pixels, the automatic exposure and white balance, the grey point, and the finished frame, with dehaze too.
 #[test]
 fn s02_a62_wb_preset_equals_a_decode_at_it() {
     let wb = WBS[0];
@@ -561,7 +539,7 @@ fn s02_a62_wb_preset_equals_a_decode_at_it() {
         let cam = render::CamWb::new(&lin, preset).unwrap();
         let mut worst = 0f32;
         for (a, b) in lin.px.iter().zip(&want.px) {
-            for (x, y) in cam.apply(*a, cam.cam(*a)).iter().zip(b) {
+            for (x, y) in cam.apply(*a).iter().zip(b) {
                 worst = worst.max((x - y.max(0.0)).abs());
             }
         }
@@ -589,6 +567,24 @@ fn s02_a62_wb_preset_equals_a_decode_at_it() {
         let most = a.iter().zip(b.iter()).map(|(x, y)| x.abs_diff(*y)).max();
         assert!(most <= Some(1), "{preset:?}: {most:?}/255");
 
+        // Dehaze is measured and removed at the preset's balance: its neutral airlight would be a cast at another. As
+        // a square, because one row has no haze map.
+        let hazy = |lin: &Linear, wb| {
+            let square = Linear {
+                w: 64,
+                h: 64,
+                ..lin.clone()
+            };
+            let mut d = at(wb);
+            d.set("detail.dehaze", "100").unwrap();
+            render::quantize8(&render::frame_from_linear(square, &look, &d, 1).0)
+        };
+        let (c, d) = (hazy(&lin, in_doc), hazy(&want, WbPreset::AsShot));
+        let most = c.iter().zip(d.iter()).map(|(x, y)| x.abs_diff(*y)).max();
+        println!("S02-A62 {preset:?}: dehaze off by {most:?}/255");
+        assert!(most <= Some(1), "{preset:?}, dehaze: {most:?}/255");
+        assert!(c.as_raw() != a.as_raw(), "{preset:?}: dehaze did nothing");
+
         let p = |wb_preset| Params {
             wb_preset,
             ..Default::default()
@@ -609,12 +605,16 @@ fn s02_a62_wb_preset_equals_a_decode_at_it() {
 fn s02_a62_blown_pixels_stay_neutral_under_a_preset() {
     let n = 8001;
     for wb in WBS {
-        for (_, preset, kelvin) in WB_PRESETS {
+        for ((_, preset, kelvin), sat) in WB_PRESETS
+            .into_iter()
+            .flat_map(|p| [0.90, 0.95, 1.0].map(|s| (p, s)))
+        {
             for scene in [[1.0; 3], [0.45, 0.70, 1.0], [1.0, 0.55, 0.15]] {
-                let raw = raw_row(&exposed(scene, wb, 1.0, 8.0, n), wb, true);
+                // The same light on a sensor that stops at `sat`: as many steps clip in each channel.
+                let raw = raw_row(&exposed(scene, wb, sat, 8.0 * sat, n), wb, true);
                 let lin = render::linear_from_raw(&raw).unwrap();
                 let cam = render::CamWb::new(&lin, preset).unwrap();
-                let px: Vec<_> = lin.px.iter().map(|p| cam.apply(*p, cam.cam(*p))).collect();
+                let px: Vec<_> = lin.px.iter().map(|p| cam.apply(*p)).collect();
                 let old: Vec<_> = decoded_at(&raw, kelvin)
                     .px
                     .iter()
@@ -627,7 +627,7 @@ fn s02_a62_blown_pixels_stay_neutral_under_a_preset() {
                 let end = px[n - 1];
                 let hi = end.iter().fold(0f32, |m, c| m.max(*c));
                 let tint = end.iter().fold(0f32, |m, c| m.max((hi - c) / hi));
-                let what = format!("wb {wb:?} {preset:?} scene {scene:?}");
+                let what = format!("wb {wb:?} {preset:?} sat {sat} scene {scene:?}");
                 println!("S02-A62 {what}: jump {jump:.4} (decode {old_jump:.4}) magenta {magenta:.4} tint {tint:.4} off {most:.3}");
                 assert!(px.iter().flatten().all(|c| c.is_finite() && *c >= 0.0));
                 // How steeply a strong cast turns white is the preset's own: the ramp is the decode's at the two daylight
@@ -683,11 +683,114 @@ fn s02_a62_as_shot_and_unusable_presets() {
             wb: [0.0; 3],
             ..sony
         }),
+        Some(render::CamColor {
+            wb: [f32::INFINITY, 1.0, 1.8],
+            ..sony
+        }),
     ] {
         lin.cam = cam;
         let shot = run(&lin, WbPreset::AsShot).0;
         assert_eq!(run(&lin, WbPreset::Tungsten), (shot, true));
     }
+    // Unusable coefficients in the file count as none: the photo is readable, and a preset gives it real ones.
+    let px = vec![[0.2, 0.4, 0.3]; 256];
+    let none = render::linear_from_raw(&raw_row(&px, [1.0; 3], true)).unwrap();
+    for bad in [0.0, -1.0, f32::INFINITY, f32::NAN] {
+        for c in 0..3 {
+            let mut wb = [2.0, 1.0, 1.5];
+            wb[c] = bad;
+            let lin = render::linear_from_raw(&raw_row(&px, wb, true)).unwrap();
+            assert_eq!(lin.px, none.px, "{wb:?}");
+            assert!(!run(&lin, WbPreset::Daylight).1, "{wb:?}");
+        }
+    }
+}
+
+/// S02-A62: a hot pixel, or one the demosaic overshot, does not stand for the level where the sensor clips.
+#[test]
+fn s02_a62_an_outlier_does_not_move_the_clip_level() {
+    let wb = [2.6, 1.0, 1.5];
+    // Partly blown sky: green and blue at the level the sensor stops at, red below it.
+    let mut px = vec![[0.7, 1.05, 1.05]; 120_000];
+    let clean = render::linear_from_raw(&raw_row(&px, wb, true)).unwrap();
+    px[777] = [1.3; 3];
+    let spot = render::linear_from_raw(&raw_row(&px, wb, true)).unwrap();
+    let top = clean.cam.unwrap().top;
+    assert_eq!(top, spot.cam.unwrap().top);
+    assert!(top.iter().all(|t| (1.05..1.0505).contains(t)), "{top:?}");
+    for (_, preset, _) in WB_PRESETS {
+        let at = |lin: &Linear| render::CamWb::new(lin, preset).unwrap().apply(lin.px[0]);
+        assert_eq!(at(&clean), at(&spot), "{preset:?}");
+    }
+}
+
+/// S02-A68: the level where a sensor stops is read from the file when that is under the listed white level, and a
+/// bright surface that is not clipped is not taken for one.
+#[test]
+fn s02_a68_the_sensor_stops_below_the_white_level() {
+    let wb = [2.4, 1.0, 1.6];
+    let top = |px: &[[f32; 3]]| {
+        let lin = render::linear_from_raw(&raw_row(px, wb, true)).unwrap();
+        lin.cam.unwrap().top
+    };
+    for sat in [0.6, 0.90, 0.93, 0.95, 0.97] {
+        // A white wall, dark to far past clipping, and a hot spot of the read-out above the level.
+        let mut px = exposed([1.0; 3], wb, sat, 4.0, 200_001);
+        px[5] = [1.1; 3];
+        let t = top(&px);
+        println!("S02-A68 sensor stops at {sat}: found {t:?}");
+        assert!(t.iter().all(|t| (t - sat).abs() < 1e-3), "{sat}: {t:?}");
+        // Red not clipped anywhere: it stops where the others do.
+        let t = top(&exposed([0.2, 1.0, 1.0], wb, sat, 4.0, 200_001));
+        assert!(t.iter().all(|t| (t - sat).abs() < 1e-3), "{sat}: {t:?}");
+    }
+    // From 0.98 on the white level itself is what counts as clipped.
+    assert_eq!(top(&exposed([1.0; 3], wb, 0.985, 4.0, 8001)), [1.0; 3]);
+    // An evenly lit surface at 0.90 of the white level, not clipped, with photon noise; and a gradient that ends there.
+    let mut x = 1u32;
+    let mut noise = || {
+        let mut sum = 0.0;
+        for _ in 0..12 {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            sum += (x >> 8) as f32 / (1 << 24) as f32;
+        }
+        sum - 6.0
+    };
+    let mut surface = |cam: [f32; 3], sigma: f32| -> Vec<[f32; 3]> {
+        (0..200_000)
+            .map(|_| cam.map(|c| c * (1.0 + sigma * noise())))
+            .collect()
+    };
+    for sigma in [0.01, 0.02] {
+        let flat = surface([0.375, 0.90, 0.5625], sigma);
+        assert_eq!(top(&flat), [1.0; 3], "noise {sigma}");
+    }
+    // With less noise nothing in the file tells it from a sensor that stops there, so the rebuild guards it. That moves
+    // a neutral surface by its own noise at most, and a green or a blue one not at all.
+    for (cam, most) in [
+        ([0.375, 0.90, 0.5625], 0.04),
+        ([0.20, 0.90, 0.30], 1e-5),
+        ([0.15, 0.50, 0.90], 1e-5),
+    ] {
+        let mut raw = raw_row(&surface(cam, 0.005), wb, true);
+        let lin = render::linear_from_raw(&raw).unwrap();
+        // The same light far from the white level: nothing is rebuilt.
+        raw.whitelevel.0 = vec![2; 3];
+        let half = render::linear_from_raw(&raw).unwrap();
+        assert!(lin.cam.unwrap().top[1] < 0.98 && half.cam.unwrap().top == [1.0; 3]);
+        let off = lin
+            .px
+            .iter()
+            .flatten()
+            .zip(half.px.iter().flatten())
+            .fold(0f32, |m, (a, b)| m.max((a - 2.0 * b).abs()));
+        println!("S02-A68 even surface {cam:?}, noise 0.5 %: moved by {off:.4} at most");
+        assert!(off <= most, "{cam:?}: {off}");
+    }
+    let ramp: Vec<[f32; 3]> = (0..200_000).map(|i| [i as f32 / 2.1e5; 3]).collect();
+    assert_eq!(top(&ramp), [1.0; 3]);
 }
 
 #[test]
