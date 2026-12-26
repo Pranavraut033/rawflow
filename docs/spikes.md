@@ -1326,9 +1326,9 @@ the decode, put back through the neutral tone curve ("as scene"). Side = √(box
 | 02666 | +0.50 | 0.94 | 0.119 | yes | 0.07 | 0.13 | 0.14 | +0.50 |
 | 02693 | +0.00 | 0.91 | 0.095 | yes | 0.12 | 0.29 | 0.27 | +0.00 |
 | 02746 | +1.09 | 0.91 | 0.043 | yes | 0.14 | 0.19 | 0.19 | +1.09 |
-| 02773 | +2.00 | 0.93 | 0.093 | yes | 0.57 | 0.30 | 0.28 | **+0.91** |
-| 02773 | +2.00 | 0.91 | 0.041 | yes | 0.32 | 0.15 | 0.15 | **+0.91** |
-| 02773 | +2.00 | 0.88 | 0.047 | yes | 0.64 | 0.34 | 0.32 | **+0.91** |
+| 02773 | +2.00 | 0.93 | 0.093 | yes | 0.57 | 0.30 | 0.28 | **+1.08** |
+| 02773 | +2.00 | 0.91 | 0.041 | no | 0.32 | 0.15 | 0.15 | **+1.08** |
+| 02773 | +2.00 | 0.88 | 0.047 | no | 0.64 | 0.34 | 0.32 | **+1.08** |
 | 02801 | +1.35 | 0.92 | 0.099 | yes | 0.05 | 0.05 | 0.07 | +1.35 |
 | 02855 | +1.43 | 0.89 | 0.054 | yes | 0.04 | 0.04 | 0.06 | +1.43 |
 | 02883 | +1.57 | 0.91 | 0.144 | yes | 0.10 | 0.09 | 0.10 | +1.57 |
@@ -1342,14 +1342,17 @@ the decode, put back through the neutral tone curve ("as scene"). Side = √(box
 | 03046 | +1.27 | 0.76 | 0.016 | no | 0.10 | 0.12 | 0.13 | +1.27 |
 | 03046 | +1.27 | 0.62 | 0.017 | no | 0.11 | 0.10 | 0.12 | +1.27 |
 
-- **The limit is 0.30.** The main faces that wash out are at 0.50 to 0.64 (one more in 02773 at 0.32); the camera gives the brightest one in each photo 0.27 to
+- **The limit is 0.30.** The main faces that wash out are at 0.50 to 0.63 (two smaller ones in 02773 at 0.32 and 0.64); the camera gives the brightest one in each photo 0.27 to
   0.33. Every other main face is at 0.27 or less and is not touched. 02341 is a painted portrait at 0.27: the nearest to the limit from below.
-- **Four photos change:** 02773 by −1.09 EV, 02504 by −1.07, 02639 by −0.79, 02477 by −0.75. The other 29 are byte-identical
+- **Four photos change:** 02773 by −0.92 EV, 02504 by −1.07, 02639 by −0.79, 02477 by −0.75. The other 29 are byte-identical
   JPEGs before and after (`render --size 1600`, `true-natural`).
 - **No false face** with a score of 0.8 or more. No box at all on 02368, 02423, 02450, 02530, 02557, 02585, 02718, 02719, 02720, 02721, 02722, 02723, 02828, 02938, 02965, 03073, nor on the JPEGs 02273 and 02274
   (no RAW here, so no automatic exposure). 02395 has one at 0.62.
-- **What the limits rest on:** the smallest main face that is alone or largest has side 0.042, unsure ones score 0.62 to 0.79. 0.8, 0.03 and 0.4 of the largest
+- **What the limits rest on:** the smallest main face that is alone or largest has side 0.042, unsure ones score 0.62 to 0.79. 0.8, 0.03 and 0.7 of the largest
   lie in the gaps of these samples: one camera and few people, so not many skin tones.
+- **Small faces count less** (same day, after a review): at first a face counted from 0.4 of the largest one's side, and in full from side 0.03. The
+  passer-by of side 0.047 then set 02773 to +0.91 EV. Now it takes 0.7 of the largest, and a face under side 0.06 takes only a part away, down to nothing at
+  0.03. 02773 is the only sample that changed with this. 0.7 and 0.06 are judgement: no sample has a small lit face alone or beside a large dark one.
 - **On the CPU instead of CoreML** (ONNX Runtime's macOS default): loading the two face models takes 40 ms instead of 4.6 s, one detection 15 to 24 ms
   (once 53) instead of 7 to 19; the boxes and skin values agree to 0.01. This is also what cull uses now.
 - **Added time:** the small picture takes 25 to 37 ms (once 97) and the detection comes on top: about 45 ms once per export and once per opened

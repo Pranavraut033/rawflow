@@ -243,10 +243,10 @@ Only for a RAW whose measured auto EV (§3.3) is above 0. It takes brightening a
 
 | Step | Rule |
 |---|---|
-| Find | YuNet (bundled, `mem::DETECTORS`) on the decode as shot at its measured auto EV, averaged down to about 640 px in linear light and turned upright by the EXIF orientation; the boxes are turned back (`faces::in_decode`). The four mirrored orientations are turned and stay mirrored |
-| Main faces | score at least 0.8; side (√ of the box area) at least 0.03 of the photo's long side and at least 0.4 of the largest such face's side |
+| Find | YuNet (bundled, `mem::EXPOSURE_FACES`: not the pool cull uses, so an opened photo does not queue behind a cull) on the decode as shot at its measured auto EV, averaged down to about 640 px in linear light and turned upright by the EXIF orientation; the boxes are turned back (`faces::in_decode`). The four mirrored orientations are turned and stay mirrored |
+| Main faces | score at least 0.8; side (√ of the box area) at least 0.03 of the photo's long side and at least 0.7 of the largest such face's side |
 | Skin | per face the median of `Y` over a 48 × 48 grid on the inner 60% of the box, on the decoded pixels at the white balance of `wb_preset`, before retouch |
-| Limit | `ev = min(ev, max(0, log2(0.30 / skin)))` with the brightest main face. So never darker than as shot, never brighter than measured |
+| Limit | per main face `cap = min(ev, max(0, log2(0.30 / skin)))` and `held = ev·(1 − w) + cap·w` with `w = clamp((side − 0.03) / 0.03, 0, 1)`, so a face under side 0.06 takes only a part away; `ev` = the lowest `held`. So never darker than as shot, never brighter than measured |
 
 `exposure_target_ev`, `exposure_ev`, subject light and masks add on top. No main face, skin that stays under the limit, a detector that
 fails, or a build without `clip`: the same bits as without the rule. There is no setting for it. 0.30 is about what the camera's own JPEGs give the
@@ -533,7 +533,7 @@ State left by every `RenderError`: nothing written (output file unchanged, `.jpg
 | S02-A82 | Black and white mix (`basic.hsl.*.l` with `basic.monochrome`; no field and no step of its own, since HSL runs before the grey mix): the picture stays grey, blue Luminance −80 and 80 make a blue darker and lighter, green Luminance leaves it alone, 0 gives the bytes of plain black and white; golden `bw_mix`; GPU parity. |
 | S02-A83 | Manual distortion, −100..100 in steps of 20, on four frame shapes, without camera knots, over barrel, pincushion and mixed ones, and with `optics.distortion` off: no edge position maps more than 0.1 px off the photo, the edge is reached (0.999), the source radius grows all the way to the corner, and `unmap` returns within 0.5 px; 0 gives the camera's own knots. GPU against CPU and preview against export in four of these; 0 adds no GPU pass, and after another amount the frame has the bytes of a new engine's. A crop gives that rectangle of the uncropped render at the same amount, byte for byte. Golden `distortion`. |
 | S02-A84 | Clone spot: with a hard edge every pixel of the circle is its source pixel, where a heal takes on the light around the spot; with a soft edge each lies between the two; nothing outside the circle changes, nor anything without a source. Golden `clone`; GPU parity, without a pass of its own. |
-| S02-A85 | Faces and automatic exposure: the brightest of several faces sets the limit; skin under it, no face and an EV at or below 0 keep the EV to the bit; never below 0. Small, unsure and much smaller faces do not count. For all 8 EXIF orientations the detector's picture is upright (mirrored for 2, 4, 5, 7) and a box on it covers the same pixels of the decode. |
+| S02-A85 | Faces and automatic exposure: the brightest of several faces sets the limit; skin under it, no face and an EV at or below 0 keep the EV to the bit; never below 0. Small, unsure and clearly smaller faces do not count: a small lit face beside a larger dark one takes nothing away, and alone under side 0.06 only a part. For all 8 EXIF orientations the detector's picture is upright (mirrored for 2, 4, 5, 7) and a box on it covers the same pixels of the decode. |
 
 ## 6. Non-goals
 

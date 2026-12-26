@@ -1814,7 +1814,7 @@ pub(crate) fn auto_ev_balanced(px: &[[f32; 3]], cam: Option<&CamWb>) -> f32 {
 const SKIN_MAX: f32 = 0.30;
 
 /// The measured exposure `ev`, held back before a face washes out (S02 §3.3d): it stops where the brightest of `faces`
-/// (fractions of the decode) reaches [`SKIN_MAX`] at the white balance of `cam`. Only brightening is taken away, down to as shot.
+/// (fractions of the decode) reaches [`SKIN_MAX`] at the white balance of `cam`, and a small face takes only a part away. Only brightening is taken away, down to as shot.
 pub(crate) fn spare_faces(
     ev: f32,
     px: &[[f32; 3]],
@@ -1822,8 +1822,15 @@ pub(crate) fn spare_faces(
     cam: Option<&CamWb>,
     faces: &[[f32; 4]],
 ) -> f32 {
-    let skin = faces.iter().map(|b| skin_luma(px, size, cam, *b));
-    skin_cap(ev, skin.fold(0.0, f32::max))
+    let held = faces.iter().map(|b| {
+        let cap = skin_cap(ev, skin_luma(px, size, cam, *b));
+        if cap >= ev {
+            return ev;
+        }
+        let w = crate::faces::main_weight(*b, size);
+        ev * (1.0 - w) + cap * w
+    });
+    held.fold(ev, f32::min)
 }
 
 /// `ev` stopped where `skin` reaches [`SKIN_MAX`]; never under 0, never more than `ev`.
@@ -2800,6 +2807,43 @@ mod tests {
         assert_eq!(ev([0.01; 3], 2.0, &odd), 2.0);
         assert_eq!(ev([0.0; 3], 2.0, &boxes), 2.0);
         assert_eq!(spare_faces(2.0, &[], (0, 0), None, &boxes), 2.0);
+    }
+
+    /// S02-A85: a small lit face does not take the light from a larger dark one, and alone it takes only a part.
+    #[test]
+    fn s02_a85_a_small_lit_face_does_not_darken_the_photo() {
+        let (w, h) = (600usize, 600usize);
+        let ev = |faces: &[(f32, f32, f32)]| {
+            let found: Vec<_> = faces
+                .iter()
+                .map(|&(x, side, _)| crate::faces::Face {
+                    bbox: [x, 0.1, x + side, 0.1 + side],
+                    score: 0.9,
+                    eyes: [(0.0, 0.0); 2],
+                })
+                .collect();
+            let mut px = vec![[0.02f32; 3]; w * h];
+            for (i, p) in px.iter_mut().enumerate() {
+                let (x, y) = ((i % w) as f32 / w as f32, (i / w) as f32 / h as f32);
+                for (f, (_, _, skin)) in found.iter().zip(faces) {
+                    let [x0, y0, x1, y1] = f.bbox;
+                    if (x0..x1).contains(&x) && (y0..y1).contains(&y) {
+                        *p = [*skin; 3];
+                    }
+                }
+            }
+            let main = crate::faces::main_boxes(&found, (w as f32, h as f32));
+            spare_faces(2.0, &px, (w, h), None, &main)
+        };
+        let near = |a: f32, b: f32| assert!((a - b).abs() < 1e-3, "{a} {b}");
+        // A subject in shade at 0.12, a bystander under a lamp: only one of nearly its size counts.
+        assert_eq!(ev(&[(0.1, 0.12, 0.05), (0.5, 0.05, 0.3)]), 2.0);
+        near(ev(&[(0.1, 0.12, 0.05), (0.5, 0.1, 0.3)]), 0.0);
+        // Alone: nothing at 0.03, half at 0.045, all of it from 0.06 on.
+        for (side, want) in [(0.0301, 2.0), (0.045, 1.0), (0.0601, 0.0), (0.2, 0.0)] {
+            let got = ev(&[(0.5, side, 0.3)]);
+            assert!((got - want).abs() < 0.02, "{side}: {got}");
+        }
     }
 
     #[test]

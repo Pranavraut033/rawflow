@@ -167,14 +167,24 @@ fn to_decode([x0, y0, x1, y1]: [f32; 4], turn: u32) -> [f32; 4] {
 const MAIN_SCORE: f32 = 0.8;
 const MAIN_SIDE: f32 = 0.03;
 /// Beside the largest face, only those with a side of at least this part of its side: not a passer-by.
-const MAIN_OF_LARGEST: f32 = 0.4;
+const MAIN_OF_LARGEST: f32 = 0.7;
+/// From this side on a face holds the exposure back in full; down to [`MAIN_SIDE`] ever less.
+const FULL_SIDE: f32 = 0.06;
+
+/// The side of a face box (√ of its area) as a part of the long side of a picture of size `(w, h)`.
+fn side([x0, y0, x1, y1]: [f32; 4], (w, h): (f32, f32)) -> f32 {
+    ((x1 - x0) * w * (y1 - y0) * h).sqrt() / w.max(h)
+}
+
+/// How much a main face counts for the automatic exposure, 0 to 1, so that a small lit one does not darken a whole photo.
+pub(crate) fn main_weight(bbox: [f32; 4], (w, h): (usize, usize)) -> f32 {
+    let over = side(bbox, (w as f32, h as f32)) - MAIN_SIDE;
+    (over / (FULL_SIDE - MAIN_SIDE)).clamp(0.0, 1.0)
+}
 
 /// The boxes of the main faces among `found`, on a picture of size `(w, h)`.
-fn main_boxes(found: &[Face], (w, h): (f32, f32)) -> Vec<[f32; 4]> {
-    let side = |f: &Face| {
-        let [x0, y0, x1, y1] = f.bbox;
-        ((x1 - x0) * w * (y1 - y0) * h).sqrt() / w.max(h)
-    };
+pub(crate) fn main_boxes(found: &[Face], size: (f32, f32)) -> Vec<[f32; 4]> {
+    let side = |f: &Face| side(f.bbox, size);
     let sure = || found.iter().filter(|f| f.score >= MAIN_SCORE);
     let least = (sure().map(side).fold(0.0, f32::max) * MAIN_OF_LARGEST).max(MAIN_SIDE);
     sure()
@@ -194,7 +204,7 @@ pub(crate) fn in_decode(
 ) -> Vec<[f32; 4]> {
     let turn = upright_turn(orientation);
     let img = upright_small(px, size, turn, seen_ev);
-    let found = crate::mem::DETECTORS
+    let found = crate::mem::EXPOSURE_FACES
         .get(Detectors::load)
         .and_then(|mut d| d.faces(&img));
     match found {
@@ -574,12 +584,13 @@ mod tests {
         };
         let all = [
             face(0.1, 0.10, 0.9),
-            face(0.3, 0.05, 0.9),
+            face(0.3, 0.08, 0.9),
+            face(0.4, 0.06, 0.9),
             face(0.5, 0.035, 0.9),
             face(0.7, 0.2, 0.7),
         ];
         assert_eq!(kept(&all), [0.1, 0.3]);
-        assert_eq!(kept(&all[2..]), [0.5]);
+        assert_eq!(kept(&all[3..]), [0.5]);
         assert!(kept(&[face(0.1, 0.02, 0.9)]).is_empty() && kept(&[]).is_empty());
     }
 }

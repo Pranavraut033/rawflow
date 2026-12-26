@@ -43,7 +43,7 @@ cargo clippy --all-targets --no-default-features -- -D warnings
   committed so a clean clone builds with `clip`. Their licences, sources and SHA-256 are in
   `crates/core/models/NOTICE.md`. Bundle any other model only after reading its licence at the primary
   source. The mesh can be rebuilt with `scripts/convert-facemesh.py`.
-- **Loaded models are shared**: take one from `mem::SUBJECT`, `mem::SCENE` or `mem::DETECTORS`
+- **Loaded models are shared**: take one from `mem::SUBJECT`, `mem::SCENE`, `mem::DETECTORS` or, for automatic exposure, `mem::EXPOSURE_FACES`
   (`crates/core/src/mem.rs`) instead of loading per thread or per run. Never wait for a decode permit
   while holding a model.
 - `faces.rs` serves **cull** ([core-library.md](core-library.md)) and, with YuNet alone (`in_decode`), automatic exposure
