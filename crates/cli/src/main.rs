@@ -11,7 +11,7 @@ mod serve;
 
 use clap::{Args, Parser, Subcommand};
 use rawflow_core::backup::{BackupParts, Dest};
-use rawflow_core::edit::{self, EditError, Spot, SpotKind};
+use rawflow_core::edit::{self, EditError, HueRange, LocalEdit, LocalOp, PartOp, Spot, SpotKind};
 use rawflow_core::export::{
     self, ExportError, ExportFormat, ExportSettings, MetadataMode, Resize, Scope,
 };
@@ -22,7 +22,7 @@ use rawflow_core::look::EditDoc;
 use rawflow_core::lut::Lut;
 use rawflow_core::preset::{self, PresetError};
 use rawflow_core::presets::{self, PresetState};
-use rawflow_core::preview::{Engine, PreviewError};
+use rawflow_core::preview::{Engine, LocalKind, PreviewError};
 use rawflow_core::render;
 use rawflow_core::share::{self, ExportKind};
 use rawflow_core::shoot;
@@ -444,6 +444,76 @@ enum EditCmd {
         #[command(subcommand)]
         cmd: RetouchCmd,
     },
+    /// Masks that change part of the photo: `rawflow edit local DSC01408 add linear`
+    Local {
+        photo: String,
+        #[command(subcommand)]
+        cmd: LocalCmd,
+    },
+}
+
+/// Masks and shapes are named by their place in `list`, from 0.
+#[derive(Subcommand)]
+enum LocalCmd {
+    /// The photo's masks and how much more fits.
+    List,
+    /// Add a mask where the Masks tool puts it (reads the photo).
+    Add {
+        shape: LocalArg,
+        /// Add the shape to this mask instead.
+        #[arg(long)]
+        to: Option<usize>,
+        /// Cut the shape out of the mask.
+        #[arg(long, requires = "to")]
+        subtract: bool,
+    },
+    /// One brush stroke through places `x,y`, fractions of the decoded frame; without --mask it starts a new mask.
+    Paint {
+        #[arg(long)]
+        mask: Option<usize>,
+        /// Radius as a fraction of the frame's width, 0.001 to 0.25.
+        #[arg(long, default_value_t = 0.03)]
+        r: f64,
+        /// Share of the radius that is soft edge, 0 to 1.
+        #[arg(long, default_value_t = 0.5)]
+        soft: f64,
+        /// Take away from the mask, whatever its shape.
+        #[arg(long)]
+        erase: bool,
+        #[arg(required = true, allow_hyphen_values = true)]
+        places: Vec<String>,
+    },
+    /// Take back the newest brush stroke of a mask.
+    Unpaint { mask: usize },
+    /// `set 0 exposure_ev=-1 amount=0.8 invert=true luma=0.2,0.4,1,1 y1=0.4`
+    Set {
+        mask: usize,
+        /// The shape that numbers such as `y1` or `feather` belong to.
+        #[arg(long, default_value_t = 0)]
+        part: usize,
+        #[arg(required = true)]
+        kv: Vec<String>,
+    },
+    /// Every slider of a mask to 0; its area stays.
+    Reset { mask: usize },
+    /// Copy a mask, with its sliders.
+    Duplicate { mask: usize },
+    /// Remove a mask, or with --part one of its shapes.
+    Remove {
+        mask: usize,
+        #[arg(long)]
+        part: Option<usize>,
+    },
+    /// Remove every mask.
+    Clear,
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum LocalArg {
+    People,
+    Sky,
+    Linear,
+    Radial,
 }
 
 #[derive(Subcommand)]
@@ -691,6 +761,19 @@ impl From<EditError> for Coded {
     }
 }
 
+impl From<PreviewError> for Coded {
+    fn from(e: PreviewError) -> Self {
+        Coded {
+            code: Some(e.code()),
+            msg: e.to_string(),
+            detail: match &e {
+                PreviewError::Edit(e) => e.detail(),
+                _ => json!({}),
+            },
+        }
+    }
+}
+
 impl From<ExportError> for Coded {
     fn from(e: ExportError) -> Self {
         match e {
@@ -877,6 +960,9 @@ fn command_name(c: &Cmd) -> &'static str {
         Cmd::Edit {
             cmd: EditCmd::Retouch { .. },
         } => "edit retouch",
+        Cmd::Edit {
+            cmd: EditCmd::Local { .. },
+        } => "edit local",
         Cmd::Photo { cmd } => match cmd {
             PhotoCmd::Show { .. } => "photo show",
             PhotoCmd::Rate { .. } => "photo rate",
@@ -1635,16 +1721,7 @@ fn edit_cmd(cli: &Cli, cmd: &EditCmd) -> Result<Value, Coded> {
                             sy: Some(*y),
                         })?;
                         let file = on_disk(&lib, &hash)?;
-                        let s = Engine::new(false)
-                            .retouch_source_path(&file, &doc, *x, *y, *r)
-                            .map_err(|e| Coded {
-                                code: Some(e.code()),
-                                msg: e.to_string(),
-                                detail: match &e {
-                                    PreviewError::Edit(e) => e.detail(),
-                                    _ => json!({}),
-                                },
-                            })?;
+                        let s = Engine::new(false).retouch_source_path(&file, &doc, *x, *y, *r)?;
                         (sx, sy) = (Some(s.sx), Some(s.sy));
                     }
                     doc.add_spot(Spot {
@@ -1668,7 +1745,160 @@ fn edit_cmd(cli: &Cli, cmd: &EditCmd) -> Result<Value, Coded> {
                 "counts": lib.export_counts()?,
             }))
         }
+        EditCmd::Local { photo, cmd } => {
+            let hash = lib.resolve_photo(photo, shoot_arg)?;
+            let done = local_cmd(&lib, &hash, &current_doc(&lib, &hash)?, cmd)?;
+            if matches!(cmd, LocalCmd::List) {
+                return Ok(json!({ "hash": hash, "masks": done.doc.masks(), "room": done.room }));
+            }
+            let changed = lib.commit(&hash, &done.doc, Origin::Edit, None)?;
+            Ok(json!({
+                "hash": hash, "changed": changed, "masks": done.doc.masks(), "mask": done.mask,
+                "part": done.part, "room": done.room, "counts": lib.export_counts()?,
+            }))
+        }
     }
+}
+
+/// One `edit local` command as core edits of `doc`.
+fn local_cmd(
+    lib: &Library,
+    hash: &str,
+    doc: &edit::EditDoc,
+    cmd: &LocalCmd,
+) -> Result<LocalEdit, Coded> {
+    let op = match cmd {
+        LocalCmd::List => LocalOp::Read { mask: None },
+        LocalCmd::Add {
+            shape,
+            to,
+            subtract,
+        } => {
+            // A mask that is not there, before the photo is read.
+            edit::local_edit(doc, LocalOp::Read { mask: *to })?;
+            let kind = match shape {
+                LocalArg::People => LocalKind::People,
+                LocalArg::Sky => LocalKind::Sky,
+                LocalArg::Linear => LocalKind::Linear,
+                LocalArg::Radial => LocalKind::Radial,
+            };
+            let mut new = Engine::new(false).local_new_path(&on_disk(lib, hash)?, doc, kind)?;
+            match (to, new.parts.pop()) {
+                (Some(mask), Some(mut new)) => {
+                    if *subtract {
+                        new.op = PartOp::Subtract;
+                    }
+                    LocalOp::AddPart { mask: *mask, new }
+                }
+                (_, part) => {
+                    new.parts.extend(part);
+                    LocalOp::AddMask { new }
+                }
+            }
+        }
+        LocalCmd::Paint {
+            mask,
+            r,
+            soft,
+            erase,
+            places,
+        } => LocalOp::AddStroke {
+            mask: *mask,
+            r: *r,
+            soft: *soft,
+            erase: *erase,
+            pts: places
+                .iter()
+                .map(|p| numbers("places", p))
+                .collect::<Result<_, _>>()?,
+            // The typed places are as few as they need to be, so the frame's true shape does not matter.
+            aspect: 1.0,
+        },
+        LocalCmd::Unpaint { mask } => LocalOp::UndoStroke { mask: *mask },
+        LocalCmd::Set { mask, part, kv } => {
+            let mask = *mask;
+            let mut done = edit::local_edit(doc, LocalOp::Read { mask: Some(mask) })?;
+            for pair in kv {
+                let (key, v) = pair
+                    .split_once('=')
+                    .ok_or_else(|| arg(pair, "write it as key=value"))?;
+                let now = done.doc.masks().get(mask);
+                let shape = now
+                    .and_then(|m| m.parts.get(*part))
+                    .map(|p| p.shape.clone());
+                let mut range = now.map(|m| m.range.clone()).unwrap_or_default();
+                let op = match key {
+                    "amount" => LocalOp::SetAmount {
+                        mask,
+                        amount: dec(key, v)?,
+                    },
+                    "invert" => LocalOp::SetInvert {
+                        mask,
+                        invert: truth(key, v)?,
+                    },
+                    "off" => LocalOp::SetOff {
+                        mask,
+                        off: truth(key, v)?,
+                    },
+                    "luma" | "colour" => {
+                        let on = v != "none";
+                        if key == "luma" {
+                            range.luma = on.then(|| numbers(key, v)).transpose()?;
+                        } else {
+                            range.colour = on
+                                .then(|| numbers(key, v))
+                                .transpose()?
+                                .map(|[hue, width, soft]| HueRange { hue, width, soft });
+                        }
+                        LocalOp::SetRange { mask, range }
+                    }
+                    "x" | "y" | "x0" | "y0" | "x1" | "y1" | "rx" | "ry" | "angle" | "feather" => {
+                        let mut shape =
+                            shape.ok_or_else(|| arg("part", &format!("no part {part}")))?;
+                        shape.set(key, dec(key, v)?)?;
+                        LocalOp::SetShape {
+                            mask,
+                            part: *part,
+                            shape,
+                        }
+                    }
+                    _ => LocalOp::SetSlider {
+                        mask,
+                        slider: key.to_string(),
+                        value: dec(key, v)?,
+                    },
+                };
+                done = edit::local_edit(&done.doc, op)?;
+            }
+            return Ok(done);
+        }
+        LocalCmd::Reset { mask } => LocalOp::ResetSliders { mask: *mask },
+        LocalCmd::Duplicate { mask } => LocalOp::DuplicateMask { mask: *mask },
+        LocalCmd::Remove { mask, part: None } => LocalOp::RemoveMask { mask: *mask },
+        LocalCmd::Remove {
+            mask,
+            part: Some(part),
+        } => LocalOp::RemovePart {
+            mask: *mask,
+            part: *part,
+        },
+        LocalCmd::Clear => LocalOp::Clear,
+    };
+    Ok(edit::local_edit(doc, op)?)
+}
+
+/// `N` numbers with commas between them.
+fn numbers<const N: usize>(name: &str, text: &str) -> Result<[f64; N], Coded> {
+    let all = text
+        .split(',')
+        .map(|v| dec(name, v))
+        .collect::<Result<Vec<_>, _>>()?;
+    all.try_into()
+        .map_err(|_| arg(name, &format!("needs {N} numbers with commas between them")))
+}
+
+fn dec(name: &str, v: &str) -> Result<f64, Coded> {
+    v.trim().parse().map_err(|_| arg(name, "not a number"))
 }
 
 /// The first of the photo's originals that is on disk; `E_FILE_UNREADABLE` when none is.

@@ -16,7 +16,7 @@ use crate::jobs::{JobKind, JobTable};
 use rawflow_core::details::{self, Details};
 use rawflow_core::edit::{
     self, CropHandle, CropNudge, CropSwap, CurveChannel, CurveEdit, CurveOp, EditDoc, EditError,
-    ExplainPlan, FineTune, Group, HslTab, Loaded,
+    ExplainPlan, FineTune, Group, HslTab, Loaded, LocalEdit, LocalMask, LocalOp,
 };
 use rawflow_core::exif;
 use rawflow_core::export::{self, ExportPlan, ExportSettings};
@@ -25,11 +25,13 @@ use rawflow_core::library::{
     Hash, HistoryEntry, Item, ItemKey, Library, LibraryCopy, Meta, Origin, PanelChange, PanelRun,
     PanelState, PhotoInfo, PhotoState, PhotoVersions, Progress, Query, Setting, ThumbKind,
 };
+use rawflow_core::local::Skip;
 use rawflow_core::preset::{self, InstallOutcome};
 use rawflow_core::presets::{self, PresetEntry, PresetShelves};
 use rawflow_core::preview::{
-    Backend, CropFrame, DocRequest, Engine, ExplainView, Frame, FrameKind, Histogram, RetouchMarks,
-    RetouchPoint, RetouchSource, SessionId, View, FRAME_HEADER,
+    Backend, CropFrame, DocRequest, Engine, ExplainView, Frame, FrameKind, Histogram, LocalKind,
+    LocalMarks, LocalPoints, RetouchMarks, RetouchPoint, RetouchSource, SessionId, View,
+    FRAME_HEADER,
 };
 use rawflow_core::render::WbPreset;
 use rawflow_core::share::{self, Credit, ExportKind};
@@ -379,6 +381,10 @@ pub struct PreviewRenderReq {
     /// The whole turned picture on its bounding canvas, crop ignored (S03 §3.1).
     #[serde(default)]
     pub uncropped: bool,
+    /// Tints what this mask of the document covers, its place in the list from 0 (S03 §2.27).
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub show_mask: Option<u32>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -614,6 +620,15 @@ pub struct CurveReq {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+pub struct LocalReq {
+    pub doc_json: String,
+    pub op: LocalOp,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct BeforeDocReq {
     pub doc_json: String,
 }
@@ -702,6 +717,33 @@ pub struct RetouchMarksReq {
     pub session: SessionId,
     pub doc_json: String,
     /// As `PreviewRenderReq.uncropped` of the frame the marks are drawn on.
+    #[serde(default)]
+    pub uncropped: bool,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct LocalNewReq {
+    pub session: SessionId,
+    pub doc_json: String,
+    pub shape: LocalKind,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct LocalPointsReq {
+    pub session: SessionId,
+    pub doc_json: String,
+    /// `[u, v]` each, 0..1 of the shown frame; places beside it count too.
+    pub at: Vec<[f64; 2]>,
+    /// A brush radius to convert, as a fraction of the shown frame's width; 0 for none.
+    #[serde(default)]
+    pub r: f64,
+    /// As `PreviewRenderReq.uncropped` of the frame the places are on.
     #[serde(default)]
     pub uncropped: bool,
 }
@@ -1244,6 +1286,15 @@ pub fn edit_curve(
         req.channel,
         req.op,
     )?)
+}
+
+/// One change of the photo's masks; when it does not fit, an error and no document.
+pub fn edit_local(
+    _state: &AppState,
+    _events: &dyn Emit,
+    req: LocalReq,
+) -> Result<LocalEdit, IpcError> {
+    Ok(edit::local_edit(&parse_doc(&req.doc_json)?, req.op)?)
 }
 
 /// A newer or unreadable `doc_json` gives the implicit document's before, not an error (S05-A42).
@@ -2178,8 +2229,11 @@ pub fn frame_bytes(f: Frame) -> Vec<u8> {
         Backend::Gpu { .. } => 0,
         Backend::Cpu { .. } => 1,
     });
-    v.push(u8::from(f.embedded));
-    v.push(0);
+    let nobody = f.skipped_masks.iter().any(|s| s.why == Skip::NoPerson);
+    v.push(u8::from(f.embedded) | u8::from(nobody) << 1);
+    let bit = |i: usize| u32::try_from(i).ok().and_then(|i| 1u8.checked_shl(i));
+    let skipped = f.skipped_masks.iter().filter_map(|s| bit(s.mask));
+    v.push(skipped.fold(0, |all, b| all | b));
     v.extend(f.ms.to_le_bytes());
     // The pixels move up 32 B inside their own buffer, which the core allocates with
     // `FRAME_HEADER` bytes to spare; no second buffer.
@@ -2217,7 +2271,7 @@ pub fn preview_render(
             clip_shadows: req.clip_shadows,
             dragging: req.dragging,
             uncropped: req.uncropped,
-            show_mask: None,
+            show_mask: req.show_mask,
         },
     );
     notice(state, events);
@@ -2343,6 +2397,38 @@ pub fn preview_retouch_marks(
     Ok(state
         .engine
         .retouch_marks(req.session, &doc, req.uncropped)?)
+}
+
+/// The mask a button of the Masks tool adds, placed on the photo as it is shown (then `edit_local` `add_mask`).
+pub fn preview_local_new(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: LocalNewReq,
+) -> Result<LocalMask, IpcError> {
+    let doc = parse_doc(&req.doc_json)?;
+    Ok(state.engine.local_new(req.session, &doc, req.shape)?)
+}
+
+/// What a mask stores for places on the shown frame, and what a range reads there.
+pub fn preview_local_points(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: LocalPointsReq,
+) -> Result<LocalPoints, IpcError> {
+    let doc = parse_doc(&req.doc_json)?;
+    Ok(state
+        .engine
+        .local_points(req.session, &doc, &req.at, req.r, req.uncropped)?)
+}
+
+/// Handles and outlines of the document's masks on the shown frame.
+pub fn preview_local_marks(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: RetouchMarksReq,
+) -> Result<LocalMarks, IpcError> {
+    let doc = parse_doc(&req.doc_json)?;
+    Ok(state.engine.local_marks(req.session, &doc, req.uncropped)?)
 }
 
 /// Face boxes of the photo as `doc` renders it, largest first, at most 12; empty without the

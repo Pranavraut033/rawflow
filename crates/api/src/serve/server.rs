@@ -412,7 +412,7 @@ pub(super) fn raw_reply(ring: &Ring, cmd: &str, bytes: &[u8]) -> ReplyBody {
 }
 
 /// The first frame's header fields (S09 §3.6): `request_id` 0–7, `session` 8–15, `w` 16–19,
-/// `h` 20–23, `kind` 24, `backend` 25, `embedded` 26, pad 27, `ms` (f32) 28–31.
+/// `h` 20–23, `kind` 24, `backend` 25, `embedded` 26 (bit 0), skipped masks 27, `ms` (f32) 28–31.
 struct Header {
     request_id: u64,
     session: u64,
@@ -437,7 +437,7 @@ fn header(bytes: &[u8]) -> Option<Header> {
         h: u32_at(20)?,
         kind: *h.get(24)?,
         backend: *h.get(25)?,
-        embedded: *h.get(26)? != 0,
+        embedded: *h.get(26)? & 1 != 0,
         ms: f32::from_bits(u32_at(28)?),
     })
 }

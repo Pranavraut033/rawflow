@@ -77,7 +77,14 @@ import type { LibraryChanged } from "./LibraryChanged";
 import type { LibraryCopy } from "./LibraryCopy";
 import type { LibraryCopyReq } from "./LibraryCopyReq";
 import type { LibraryNotesSummaryReq } from "./LibraryNotesSummaryReq";
+import type { LocalEdit } from "./LocalEdit";
 import type { LocalGetReq } from "./LocalGetReq";
+import type { LocalMarks } from "./LocalMarks";
+import type { LocalMask } from "./LocalMask";
+import type { LocalNewReq } from "./LocalNewReq";
+import type { LocalPoints } from "./LocalPoints";
+import type { LocalPointsReq } from "./LocalPointsReq";
+import type { LocalReq } from "./LocalReq";
 import type { LocalSetReq } from "./LocalSetReq";
 import type { MenuAction } from "./MenuAction";
 import type { MergePlan } from "./MergePlan";
@@ -392,6 +399,11 @@ export function editCurve(req: CurveReq): Promise<CurveEdit> {
   return invoke<CurveEdit>("edit_curve", { req });
 }
 
+/** `edit_local` (quick) */
+export function editLocal(req: LocalReq): Promise<LocalEdit> {
+  return invoke<LocalEdit>("edit_local", { req });
+}
+
 /** `edit_before_doc` (quick) */
 export function editBeforeDoc(req: BeforeDocReq): Promise<EditDoc> {
   return invoke<EditDoc>("edit_before_doc", { req });
@@ -500,6 +512,21 @@ export function previewRetouchSource(req: RetouchSourceReq): Promise<RetouchSour
 /** `preview_retouch_marks` (quick) */
 export function previewRetouchMarks(req: RetouchMarksReq): Promise<RetouchMarks> {
   return invoke<RetouchMarks>("preview_retouch_marks", { req });
+}
+
+/** `preview_local_new` (quick) */
+export function previewLocalNew(req: LocalNewReq): Promise<LocalMask> {
+  return invoke<LocalMask>("preview_local_new", { req });
+}
+
+/** `preview_local_points` (quick) */
+export function previewLocalPoints(req: LocalPointsReq): Promise<LocalPoints> {
+  return invoke<LocalPoints>("preview_local_points", { req });
+}
+
+/** `preview_local_marks` (quick) */
+export function previewLocalMarks(req: RetouchMarksReq): Promise<LocalMarks> {
+  return invoke<LocalMarks>("preview_local_marks", { req });
 }
 
 /** `preview_faces` (quick) */
@@ -896,6 +923,7 @@ export interface Commands {
   editCropFit(req: CropFitReq): Promise<[number, number, number, number]>;
   editCropSwap(req: CropSwapReq): Promise<CropSwap>;
   editCurve(req: CurveReq): Promise<CurveEdit>;
+  editLocal(req: LocalReq): Promise<LocalEdit>;
   editBeforeDoc(req: BeforeDocReq): Promise<EditDoc>;
   editOriginLabel(req: OriginLabelReq): Promise<string>;
   editPanel(): Promise<Panel>;
@@ -918,6 +946,9 @@ export interface Commands {
   previewRetouchPoint(req: RetouchPointReq): Promise<RetouchPoint>;
   previewRetouchSource(req: RetouchSourceReq): Promise<RetouchSource>;
   previewRetouchMarks(req: RetouchMarksReq): Promise<RetouchMarks>;
+  previewLocalNew(req: LocalNewReq): Promise<LocalMask>;
+  previewLocalPoints(req: LocalPointsReq): Promise<LocalPoints>;
+  previewLocalMarks(req: RetouchMarksReq): Promise<LocalMarks>;
   previewFaces(req: PreviewHistogramReq): Promise<Array<[number, number, number, number]>>;
   previewFocusMap(req: PreviewHistogramReq): Promise<{ cols: number, rows: number, scores: Array<number>, 
 /**
@@ -1040,6 +1071,7 @@ export const commands: Commands = {
   editCropFit,
   editCropSwap,
   editCurve,
+  editLocal,
   editBeforeDoc,
   editOriginLabel,
   editPanel,
@@ -1062,6 +1094,9 @@ export const commands: Commands = {
   previewRetouchPoint,
   previewRetouchSource,
   previewRetouchMarks,
+  previewLocalNew,
+  previewLocalPoints,
+  previewLocalMarks,
   previewFaces,
   previewFocusMap,
   autoReasonParts,

@@ -619,7 +619,7 @@ final class EditModel {
                 let result = try await client.previewRender { id in
                     PreviewRenderReq(
                         before: before, clipHighlights: clipH, clipShadows: clipS, docJson: text, dragging: dragging,
-                        requestId: id, session: session, uncropped: uncropped, view: view)
+                        requestId: id, session: session, showMask: nil, uncropped: uncropped, view: view)
                 }
                 draw(result, dragging: dragging, input: input, shown: shown, space: await space)
             } catch ServeError.ipc(let err) where err.code == .ePreviewSession {
@@ -709,7 +709,7 @@ final class EditModel {
                 let result = try await client.previewRender { id in
                     PreviewRenderReq(
                         before: true, clipHighlights: false, clipShadows: false, docJson: text, dragging: false,
-                        requestId: id, session: session, uncropped: uncropped, view: view)
+                        requestId: id, session: session, showMask: nil, uncropped: uncropped, view: view)
                 }
                 if drawBefore(result) { before.drawn(key) } else { before.failed(key) }
             } catch {

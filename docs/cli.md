@@ -197,6 +197,32 @@ radius as a fraction of its width, 0.001 to 0.25. `--feather` is the soft share 
 `--sx --sy`; leave both out and rawflow picks a place, which needs the original on disk
 (`E_FILE_UNREADABLE` without it). `remove` takes the index shown by `list`, from 0.
 
+### `rawflow edit local <photo> <command>`
+
+Masks: changes to part of the photo, at most 8 per photo with 6 shapes each. Masks and shapes are named by their place in `list`, from 0.
+
+```bash
+rawflow edit local DSC01408 add linear
+rawflow edit local DSC01408 set 0 exposure_ev=-0.7 highlights=-30 y1=0.4
+rawflow edit local DSC01408 add radial --to 0 --subtract
+rawflow edit local DSC01408 paint --mask 0 --erase --r 0.03 0.4,0.3 0.5,0.35
+```
+
+| Command | What it does |
+|---|---|
+| `list` | Prints `masks[]` and `room`: how many masks, brush strokes and points still fit |
+| `add people\|sky\|linear\|radial [--to <mask> [--subtract]]` | Adds a mask with no slider moved, or one more shape to a mask. `linear` covers the top of the photo as it is shown, `radial` its centre. `sky` is a gradient kept to the brightness of the sky. Needs the original on disk |
+| `paint <x,y>… [--mask <mask>] [--erase] [--r 0.03] [--soft 0.5]` | One brush stroke through these places; a new mask without `--mask`. `--erase` takes away from what the mask covers |
+| `unpaint <mask>` | Takes back the newest stroke |
+| `set <mask> <key>=<value>… [--part 0]` | Sliders: `exposure_ev` (−3..3), `contrast`, `highlights`, `shadows`, `whites`, `blacks`, `temp`, `tint`, `saturation` (−100..100). The mask: `amount` (0..1), `invert`, `off`, `luma=a,b,c,d` (four rising brightness stops, 0..1), `colour=hue,width,soft` (degrees); `none` clears a range. The shape `--part`: `x0 y0 x1 y1`, or `x y rx ry angle feather` |
+| `reset <mask>` | Every slider to 0; the area stays |
+| `duplicate <mask>`, `remove <mask> [--part <n>]`, `clear` | Copy a mask, remove one or one of its shapes, remove all |
+
+Places are fractions of the decoded frame (sensor orientation, before lens correction and crop); radii are fractions of its
+width. A full photo is `E_MASK_LIMIT` and changes nothing.
+
+JSON fields: `hash`, `changed`, `masks[]`, `mask` and `part` (what was touched, or null), `room`, `counts`.
+
 ### `rawflow render <photo> --out x.jpg [--size N] [--preset ID]`
 
 Renders one photo with its current preset and edit, so you or an agent can inspect the result. `--size` sets the longest edge in pixels.

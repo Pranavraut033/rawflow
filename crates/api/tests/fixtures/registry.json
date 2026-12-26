@@ -188,6 +188,10 @@
     "kind": "quick"
   },
   {
+    "name": "edit_local",
+    "kind": "quick"
+  },
+  {
     "name": "edit_before_doc",
     "kind": "quick"
   },
@@ -273,6 +277,18 @@
   },
   {
     "name": "preview_retouch_marks",
+    "kind": "quick"
+  },
+  {
+    "name": "preview_local_new",
+    "kind": "quick"
+  },
+  {
+    "name": "preview_local_points",
+    "kind": "quick"
+  },
+  {
+    "name": "preview_local_marks",
     "kind": "quick"
   },
   {

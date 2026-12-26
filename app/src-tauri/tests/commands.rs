@@ -383,6 +383,7 @@ const BUILT: &[&str] = &[
     "edit_crop_fit",
     "edit_crop_swap",
     "edit_curve",
+    "edit_local",
     "edit_before_doc",
     "edit_origin_label",
     "edit_panel",
@@ -399,6 +400,9 @@ const BUILT: &[&str] = &[
     "preview_retouch_point",
     "preview_retouch_source",
     "preview_retouch_marks",
+    "preview_local_new",
+    "preview_local_points",
+    "preview_local_marks",
     "preview_faces",
     "preview_look_thumbs",
     "auto_reason_parts",
@@ -959,6 +963,7 @@ fn s09_a17_frame_header_render_hover_histogram() {
         clip_shadows: false,
         dragging: false,
         uncropped: false,
+        show_mask: None,
     };
     let bytes = preview_render(&f.state, &*f.ev, req).unwrap();
     assert_eq!(bytes.len(), 32 + 6_828_800);
@@ -1541,6 +1546,7 @@ fn s09_a1_preview_render() {
         clip_shadows: false,
         dragging: false,
         uncropped: false,
+        show_mask: None,
     };
     let bytes = preview_render(&f.state, &*f.ev, req).unwrap();
     let core = Engine::new(false);
@@ -2503,6 +2509,107 @@ fn s09_a1_preview_faces() {
     };
     let e = preview_faces(&f.state, &*f.ev, req).unwrap_err();
     assert_eq!(e.code, ErrorCode::E_PREVIEW_SESSION);
+}
+
+/// S09-A49: the mask commands answer what the core does, and a frame says which masks are not in it.
+#[test]
+fn s09_a49_mask_commands_and_the_frame_header() {
+    use rawflow_core::edit::{local_edit, LocalOp};
+    use rawflow_core::local::{Skip, Skipped};
+    use rawflow_core::preview::{ExplainView, LocalKind};
+    let f = Fx::new("a49");
+    let session = f.state.engine.open_linear(synth(300, 200)).unwrap();
+    let engine = &f.state.engine;
+    let mut d = doc(DOC_A);
+    for shape in [LocalKind::Linear, LocalKind::Sky, LocalKind::Radial] {
+        let req = LocalNewReq {
+            session,
+            doc_json: d.to_canonical_json(),
+            shape,
+        };
+        let new = preview_local_new(&f.state, &*f.ev, req).unwrap();
+        assert_eq!(new, engine.local_new(session, &d, shape).unwrap());
+        let op = LocalOp::AddMask { new };
+        let req = LocalReq {
+            doc_json: d.to_canonical_json(),
+            op: op.clone(),
+        };
+        let got = edit_local(&f.state, &*f.ev, req).unwrap();
+        assert_eq!(got, local_edit(&d, op).unwrap());
+        d = got.doc;
+    }
+    let marks = RetouchMarksReq {
+        session,
+        doc_json: d.to_canonical_json(),
+        uncropped: false,
+    };
+    let got = preview_local_marks(&f.state, &*f.ev, marks).unwrap();
+    assert_eq!(got, engine.local_marks(session, &d, false).unwrap());
+    let at = vec![[0.5, 0.5], [1.5, 0.5]];
+    let points = LocalPointsReq {
+        session,
+        doc_json: d.to_canonical_json(),
+        at: at.clone(),
+        r: 0.1,
+        uncropped: false,
+    };
+    let got = preview_local_points(&f.state, &*f.ev, points).unwrap();
+    assert_eq!(
+        got,
+        engine.local_points(session, &d, &at, 0.1, false).unwrap()
+    );
+    let full =
+        serde_json::json!({ "v": 3, "ops": [{ "local": { "masks": vec![&d.masks()[0]; 8] } }] });
+    let req = LocalReq {
+        doc_json: full.to_string(),
+        op: LocalOp::DuplicateMask { mask: 0 },
+    };
+    let e = edit_local(&f.state, &*f.ev, req).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_MASK_LIMIT);
+    assert!(e.message.starts_with("A photo can have 8 masks."));
+
+    // A tint shows a mask that does nothing yet; one whose model no build has is named in byte 27.
+    let sky = serde_json::json!({ "parts": [{ "shape": { "sky": { "model": "m" } } }], "adjust": { "tint": 9 } });
+    let masks = serde_json::json!([d.masks()[0], sky]);
+    let text = serde_json::json!({ "v": 3, "ops": [{ "local": { "masks": masks } }] }).to_string();
+    let render = |request_id, show_mask| {
+        let req = PreviewRenderReq {
+            session,
+            request_id,
+            doc_json: text.clone(),
+            view: View {
+                zoom: Zoom::Fit,
+                center: (0.5, 0.5),
+                viewport: (300, 200),
+            },
+            before: false,
+            clip_highlights: false,
+            clip_shadows: false,
+            dragging: false,
+            uncropped: false,
+            show_mask,
+        };
+        preview_render(&f.state, &*f.ev, req).unwrap()
+    };
+    let (plain, tinted) = (render(1, None), render(2, Some(0)));
+    let h = header(&plain);
+    assert_eq!((h.embedded, h.pad), (0, 0b10));
+    assert_ne!(plain[32..], tinted[32..]);
+    let mut frame = engine
+        .explain_doc(session, 3, &d, ExplainView::Fit { w: 30, h: 20 })
+        .unwrap();
+    frame.skipped_masks = vec![
+        Skipped {
+            mask: 0,
+            why: Skip::NoPerson,
+        },
+        Skipped {
+            mask: 7,
+            why: Skip::NoModel,
+        },
+    ];
+    let h = header(&frame_bytes(frame));
+    assert_eq!((h.embedded, h.pad), (0b10, 0b1000_0001));
 }
 
 #[test]
@@ -3478,6 +3585,7 @@ fn s09_a13_a_third_job_waits_for_a_slot_while_quick_commands_answer() {
         clip_shadows: false,
         dragging: false,
         uncropped: false,
+        show_mask: None,
     };
     assert!(preview_render(&f.state, &*f.ev, req).is_ok());
     assert_eq!(f.state.jobs.running(), 3);

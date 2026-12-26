@@ -32,7 +32,9 @@ S06 (presets) in `docs/v2/specs/`. Preset schema 2 is defined in `docs/v2/specs/
   crop and rotate never move them. Photo-only: presets refuse it, strength skips it, `to_v1` and `before_doc` drop it, paste
   leaves it out unless picked. Write with `EditDoc::add_spot` and `remove_spot`; map clicks with `Engine::retouch_point`.
 - `Op::Local` (`edit/local.rs`, S01 §3.2.1) is up to 8 masks, each a stack of shapes with its own sliders, photo-only like
-  `retouch`. No stage draws it yet, nor `split_tone.midtone_*`, `optics.distortion_amount` or `SpotKind::Clone`. Whoever draws
+  `retouch`. Change it only through `edit::local_edit(doc, LocalOp)` (`edit/masks.rs`, S05 item 19), which holds the brush,
+  undo and limit rules; `Engine::local_new`, `local_points` and `local_marks` (`preview/masks.rs`) go between the shown
+  and the decoded frame. No stage draws `split_tone.midtone_*`, `optics.distortion_amount` or `SpotKind::Clone`. Whoever draws
   one must raise `PIPELINE_VERSION`, or exports made before count as current.
 - **Version:** `EditDoc::min_version` picks `v`: 3 only while something that came with version 3 is away from its default, else
   2, with the bytes and hash v2 always gave. Add every new field, op or enum value there; `preset::schema_of` does the same for presets.
@@ -83,6 +85,7 @@ S06 (presets) in `docs/v2/specs/`. Preset schema 2 is defined in `docs/v2/specs/
 | `crates/core/src/edit.rs` | v2 `EditDoc`, `Op`, `Group`, validation, canonical JSON, `resolve`, `to_v1`, `EditError` |
 | `crates/core/src/edit/curve.rs` | `curve_edit`: every tone-curve point rule |
 | `crates/core/src/edit/local.rs` | The `local` op: mask types, limits, `rounded`, `check` |
+| `crates/core/src/edit/masks.rs` | `local_edit`: every change of the mask list, shapes and strokes |
 | `crates/core/src/edit/fine.rs` | `fine_tune`, `fine_tune_ops`, `FineTune`, `FineField`, `Blend`, `blend_of`, `PHOTO_ONLY` |
 | `crates/core/src/retouch.rs` | Retouch pixels: heal, red-eye, `suggest_source` |
 | `crates/core/src/text.rs` | Guidance text read from `app/src/text/en.json` |

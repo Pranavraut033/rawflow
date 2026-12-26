@@ -198,7 +198,7 @@ macro_rules! adjust {
         }
 
         impl LocalAdjust {
-            fn each(&mut self) -> Vec<(&'static str, &mut f64)> {
+            pub(super) fn each(&mut self) -> Vec<(&'static str, &mut f64)> {
                 vec![$((stringify!($f), &mut self.$f)),*]
             }
         }
@@ -231,7 +231,7 @@ impl LocalAdjust {
 }
 
 /// Every number of a shape with its name and allowed range; brush strokes are `check`'s.
-fn shape_nums(s: &mut MaskShape) -> Vec<(&'static str, &mut f64, f64, f64)> {
+pub(super) fn shape_nums(s: &mut MaskShape) -> Vec<(&'static str, &mut f64, f64, f64)> {
     match s {
         MaskShape::Linear { x0, y0, x1, y1 } => vec![
             ("linear.x0", x0, -1.0, 2.0),
@@ -255,6 +255,27 @@ fn shape_nums(s: &mut MaskShape) -> Vec<(&'static str, &mut f64, f64, f64)> {
             ("radial.feather", feather, 0.0, 1.0),
         ],
         MaskShape::Brush { .. } | MaskShape::Subject { .. } | MaskShape::Sky { .. } => Vec::new(),
+    }
+}
+
+impl MaskShape {
+    /// Sets one number of a gradient or an ellipse by its field name; `E_ARG` for any other name.
+    pub fn set(&mut self, field: &str, value: f64) -> Result<(), EditError> {
+        let mut all = shape_nums(self);
+        let own = |name: &'static str| name.split_once('.').map_or(name, |n| n.1);
+        if let Some((_, v, ..)) = all.iter_mut().find(|n| own(n.0) == field) {
+            **v = value;
+            return Ok(());
+        }
+        let names: Vec<_> = all.iter().map(|n| own(n.0)).collect();
+        Err(EditError::Arg {
+            name: field.to_string(),
+            why: if names.is_empty() {
+                "this shape has no numbers to set".to_string()
+            } else {
+                format!("this shape has {}", names.join(", "))
+            },
+        })
     }
 }
 

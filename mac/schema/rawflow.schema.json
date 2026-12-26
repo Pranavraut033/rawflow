@@ -354,6 +354,15 @@
         "$ref": "#/definitions/EditDoc"
       }
     },
+    "edit_local": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/LocalReq"
+      },
+      "res": {
+        "$ref": "#/definitions/LocalEdit"
+      }
+    },
     "edit_origin_label": {
       "kind": "quick",
       "req": {
@@ -1099,6 +1108,33 @@
       },
       "res": {
         "$ref": "#/definitions/FrameRef"
+      }
+    },
+    "preview_local_marks": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/RetouchMarksReq"
+      },
+      "res": {
+        "$ref": "#/definitions/LocalMarks"
+      }
+    },
+    "preview_local_new": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/LocalNewReq"
+      },
+      "res": {
+        "$ref": "#/definitions/LocalMask"
+      }
+    },
+    "preview_local_points": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/LocalPointsReq"
+      },
+      "res": {
+        "$ref": "#/definitions/LocalPoints"
       }
     },
     "preview_look_thumbs": {
@@ -4070,6 +4106,7 @@
         "E_BATCH_STALE",
         "E_VERSION_LIMIT",
         "E_VERSION_LAST",
+        "E_MASK_LIMIT",
         "E_LIBRARY_COPY",
         "E_PRESET_INVALID",
         "E_PRESET_NEWER",
@@ -6560,6 +6597,39 @@
       },
       "type": "object"
     },
+    "LocalEdit": {
+      "properties": {
+        "doc": {
+          "$ref": "#/definitions/EditDoc"
+        },
+        "mask": {
+          "description": "The mask to select now, if any.",
+          "format": "uint",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "part": {
+          "description": "The shape that was added, changed or painted on.",
+          "format": "uint",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "room": {
+          "$ref": "#/definitions/LocalRoom"
+        }
+      },
+      "required": [
+        "doc",
+        "room"
+      ],
+      "type": "object"
+    },
     "LocalGetReq": {
       "additionalProperties": false,
       "properties": {
@@ -6569,6 +6639,102 @@
       },
       "required": [
         "key"
+      ],
+      "type": "object"
+    },
+    "LocalKind": {
+      "description": "What the buttons of the Masks tool add; a brush starts with its first stroke (`LocalOp::AddStroke`).",
+      "oneOf": [
+        {
+          "enum": [
+            "people",
+            "linear",
+            "radial"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "A gradient from the top that keeps to the brightness of the sky: no build has a sky model yet.",
+          "enum": [
+            "sky"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "LocalMark": {
+      "description": "What is drawn for one shape, as fractions of the shown frame's width and height, also outside 0..1.",
+      "properties": {
+        "handles": {
+          "description": "Gradient: where it is full, where it ends. Ellipse: its centre, then the ends of `rx`, `ry`, −`rx`, −`ry`. Brush: where it starts. People and sky: none.",
+          "items": {
+            "items": {
+              "format": "double",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "lines": {
+          "description": "Lines through these points in turn: the two ends of a gradient across the photo; the edge of an ellipse and where its soft edge starts.",
+          "items": {
+            "items": {
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "handles",
+        "lines"
+      ],
+      "type": "object"
+    },
+    "LocalMarks": {
+      "properties": {
+        "aspect": {
+          "description": "Height ÷ width of the decoded frame.",
+          "format": "double",
+          "type": "number"
+        },
+        "masks": {
+          "description": "Per mask, one entry per shape, both in list order.",
+          "items": {
+            "items": {
+              "$ref": "#/definitions/LocalMark"
+            },
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "oh": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "ow": {
+          "description": "Output size in pixels.",
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "aspect",
+        "masks",
+        "oh",
+        "ow"
       ],
       "type": "object"
     },
@@ -6604,6 +6770,592 @@
       },
       "required": [
         "parts"
+      ],
+      "type": "object"
+    },
+    "LocalNewReq": {
+      "additionalProperties": false,
+      "properties": {
+        "doc_json": {
+          "type": "string"
+        },
+        "session": {
+          "$ref": "#/definitions/SessionId"
+        },
+        "shape": {
+          "$ref": "#/definitions/LocalKind"
+        }
+      },
+      "required": [
+        "doc_json",
+        "session",
+        "shape"
+      ],
+      "type": "object"
+    },
+    "LocalOp": {
+      "description": "Masks and parts are named by their place in the list, from 0.",
+      "oneOf": [
+        {
+          "description": "No change: the room left, with `mask` selected.",
+          "properties": {
+            "kind": {
+              "enum": [
+                "read"
+              ],
+              "type": "string"
+            },
+            "mask": {
+              "default": null,
+              "format": "uint",
+              "minimum": 0.0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A new mask at the end of the list, as `preview_local_new` makes it.",
+          "properties": {
+            "kind": {
+              "enum": [
+                "add_mask"
+              ],
+              "type": "string"
+            },
+            "new": {
+              "$ref": "#/definitions/LocalMask"
+            }
+          },
+          "required": [
+            "kind",
+            "new"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "remove_mask"
+              ],
+              "type": "string"
+            },
+            "mask": {
+              "format": "uint",
+              "minimum": 0.0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "mask"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The copy comes after the mask and is selected.",
+          "properties": {
+            "kind": {
+              "enum": [
+                "duplicate_mask"
+              ],
+              "type": "string"
+            },
+            "mask": {
+              "format": "uint",
+              "minimum": 0.0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "mask"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "One more shape at the end of a mask.",
+          "properties": {
+            "kind": {
+              "enum": [
+                "add_part"
+              ],
+              "type": "string"
+            },
+            "mask": {
+              "format": "uint",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "new": {
+              "$ref": "#/definitions/MaskPart"
+            }
+          },
+          "required": [
+            "kind",
+            "mask",
+            "new"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Not the only shape, and not the one the next shape is cut out of.",
+          "properties": {
+            "kind": {
+              "enum": [
+                "remove_part"
+              ],
+              "type": "string"
+            },
+            "mask": {
+              "format": "uint",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "part": {
+              "format": "uint",
+              "minimum": 0.0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "mask",
+            "part"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "New places for a gradient or an ellipse, kept within what can be stored.",
+          "properties": {
+            "kind": {
+              "enum": [
+                "set_shape"
+              ],
+              "type": "string"
+            },
+            "mask": {
+              "format": "uint",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "part": {
+              "format": "uint",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "shape": {
+              "$ref": "#/definitions/MaskShape"
+            }
+          },
+          "required": [
+            "kind",
+            "mask",
+            "part",
+            "shape"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "One pointer stroke; with no `mask` it starts a new one. `erase` takes away from what the mask covers, whatever its shapes are, and painting gives back what was erased.",
+          "properties": {
+            "aspect": {
+              "description": "`LocalPoints.aspect`.",
+              "format": "double",
+              "type": "number"
+            },
+            "erase": {
+              "type": "boolean"
+            },
+            "kind": {
+              "enum": [
+                "add_stroke"
+              ],
+              "type": "string"
+            },
+            "mask": {
+              "default": null,
+              "format": "uint",
+              "minimum": 0.0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "pts": {
+              "description": "`x, y` of `LocalPoints.points`; places off the photo go to its edge.",
+              "items": {
+                "items": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "type": "array"
+            },
+            "r": {
+              "description": "`LocalPoints.r`: a fraction of the decoded width.",
+              "format": "double",
+              "type": "number"
+            },
+            "soft": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "aspect",
+            "erase",
+            "kind",
+            "pts",
+            "r",
+            "soft"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Takes back the newest stroke; a mask that has nothing else goes with it.",
+          "properties": {
+            "kind": {
+              "enum": [
+                "undo_stroke"
+              ],
+              "type": "string"
+            },
+            "mask": {
+              "format": "uint",
+              "minimum": 0.0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "mask"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "`slider` = a field of `LocalAdjust`.",
+          "properties": {
+            "kind": {
+              "enum": [
+                "set_slider"
+              ],
+              "type": "string"
+            },
+            "mask": {
+              "format": "uint",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "slider": {
+              "type": "string"
+            },
+            "value": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "kind",
+            "mask",
+            "slider",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Every slider to 0; the area stays.",
+          "properties": {
+            "kind": {
+              "enum": [
+                "reset_sliders"
+              ],
+              "type": "string"
+            },
+            "mask": {
+              "format": "uint",
+              "minimum": 0.0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "mask"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "set_range"
+              ],
+              "type": "string"
+            },
+            "mask": {
+              "format": "uint",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "range": {
+              "$ref": "#/definitions/MaskRange"
+            }
+          },
+          "required": [
+            "kind",
+            "mask",
+            "range"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "amount": {
+              "format": "double",
+              "type": "number"
+            },
+            "kind": {
+              "enum": [
+                "set_amount"
+              ],
+              "type": "string"
+            },
+            "mask": {
+              "format": "uint",
+              "minimum": 0.0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "amount",
+            "kind",
+            "mask"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "invert": {
+              "type": "boolean"
+            },
+            "kind": {
+              "enum": [
+                "set_invert"
+              ],
+              "type": "string"
+            },
+            "mask": {
+              "format": "uint",
+              "minimum": 0.0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "invert",
+            "kind",
+            "mask"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "set_off"
+              ],
+              "type": "string"
+            },
+            "mask": {
+              "format": "uint",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "off": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "mask",
+            "off"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Removes every mask.",
+          "properties": {
+            "kind": {
+              "enum": [
+                "clear"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "LocalPoint": {
+      "description": "A place on the decoded frame, in the fractions a mask stores, −1..=2.",
+      "properties": {
+        "hue": {
+          "description": "0..=360 as `HueRange.hue` reads it; absent off the photo and on grey, which no colour range takes.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "luma": {
+          "description": "Brightness 0..=1 as `MaskRange.luma` reads it; absent off the photo.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "x": {
+          "format": "double",
+          "type": "number"
+        },
+        "y": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y"
+      ],
+      "type": "object"
+    },
+    "LocalPoints": {
+      "properties": {
+        "aspect": {
+          "description": "Height ÷ width of the decoded frame.",
+          "format": "double",
+          "type": "number"
+        },
+        "points": {
+          "description": "One per asked place, in order.",
+          "items": {
+            "$ref": "#/definitions/LocalPoint"
+          },
+          "type": "array"
+        },
+        "r": {
+          "description": "The asked radius at the first place, as a fraction of the decoded width.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "aspect",
+        "points",
+        "r"
+      ],
+      "type": "object"
+    },
+    "LocalPointsReq": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "description": "`[u, v]` each, 0..1 of the shown frame; places beside it count too.",
+          "items": {
+            "items": {
+              "format": "double",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "doc_json": {
+          "type": "string"
+        },
+        "r": {
+          "default": 0.0,
+          "description": "A brush radius to convert, as a fraction of the shown frame's width; 0 for none.",
+          "format": "double",
+          "type": "number"
+        },
+        "session": {
+          "$ref": "#/definitions/SessionId"
+        },
+        "uncropped": {
+          "default": false,
+          "description": "As `PreviewRenderReq.uncropped` of the frame the places are on.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "at",
+        "doc_json",
+        "session"
+      ],
+      "type": "object"
+    },
+    "LocalReq": {
+      "additionalProperties": false,
+      "properties": {
+        "doc_json": {
+          "type": "string"
+        },
+        "op": {
+          "$ref": "#/definitions/LocalOp"
+        }
+      },
+      "required": [
+        "doc_json",
+        "op"
+      ],
+      "type": "object"
+    },
+    "LocalRoom": {
+      "description": "How much more fits into this photo.",
+      "properties": {
+        "masks": {
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "parts": {
+          "description": "Shapes of the selected mask; 0 with none.",
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "points": {
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "strokes": {
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "masks",
+        "parts",
+        "points",
+        "strokes"
       ],
       "type": "object"
     },
@@ -8563,6 +9315,16 @@
         },
         "session": {
           "$ref": "#/definitions/SessionId"
+        },
+        "show_mask": {
+          "default": null,
+          "description": "Tints what this mask of the document covers, its place in the list from 0 (S03 §2.27).",
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "uncropped": {
           "default": false,

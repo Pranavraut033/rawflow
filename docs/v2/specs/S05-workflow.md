@@ -126,6 +126,21 @@ function that the CLI and the app call; the UI holds view state only (engineerin
     - `look_source` and `reason` (S01) stay per photo, not per version. `preset_usage` counts the open edit only.
     - **Versions other than the open one are local**: they are not synced (S07) in this build.
     (`S05-A60`–`S05-A70`; export of every version: S08 item 21)
+19. **Masks** (the `local` op, S01 §3.2.1). Every change is one `LocalOp` through `edit::local_edit`, which is pure: it
+    returns the new document, the mask and shape to select, and how many masks, shapes, strokes and points still fit; or
+    an error, and the document stays as it was. Front ends never write the op themselves.
+    - **A new mask** comes from `Engine::local_new` (S03 §2.28): People, Sky, Linear or Radial, with every slider at 0. No
+      build has a sky model yet, so Sky adds the Linear mask with a brightness range. A brush mask starts with its
+      first stroke. Removing a mask selects the one in its place, else the last one, else none.
+    - **Strokes.** The core thins a stroke to the points that keep its line within an eighth of the brush radius. Erasing
+      means the area as it is shown, whatever the mask is made of. A mask that is one brush keeps painted and erased
+      strokes in it. Any other mask gets at its end one brush that adds and one that cuts out: erasing paints on the
+      second, and painting also erases there, so going back and forth never needs more shapes. With `invert` on, paint
+      and erase swap. `undo_stroke` takes back the newest of these steps; a mask with nothing left goes too.
+    - **Shapes.** `set_shape` keeps a dragged gradient or ellipse within what S01 can store. The only shape of a mask,
+      and one that the next shape is cut out of, cannot be removed alone.
+    - A front end commits once per stroke or drag, not per pointer move. Masks are not pasted by default; the picker
+      names the group "Masks". (`S05-A71`–`S05-A76`)
 
 ## 3. Data and API contract
 
@@ -174,6 +189,7 @@ function that the CLI and the app call; the UI holds view state only (engineerin
 | `workflow::resolve_keys(&[ItemKey], progress, cancel) -> (Vec<Hash>, Vec<(ItemKey, code)>)` | removes duplicates (keeps the first; a `Pending` key that hashes to a hash already in the list collapses onto it); hashes pending keys through `Library::ensure_hashed` (S04) before the transaction, reporting one step per pending key hashed; the second list holds `E_FILE_UNREADABLE` skips; any other hashing error ends the batch |
 | `Library::history(hash) -> Result<Vec<HistoryEntry>, EditError>` | newest first |
 | `edit::reset_group(&EditDoc, Group) -> EditDoc`, `edit::reset_section(&EditDoc, Group) -> EditDoc`, `edit::before_doc(&EditDoc) -> EditDoc` | pure; the result passes `validate`; `reset_group` leaves `Preset` and `Normalize` as they are (only "Reset all" resets them); `reset_section` differs for Colour and White balance only (§2.4) |
+| `edit::local_edit(&EditDoc, LocalOp) -> Result<LocalEdit, EditError>` | pure; item 19. `LocalOp` (tag `kind`): `read`, `add_mask`, `remove_mask`, `duplicate_mask`, `add_part`, `remove_part`, `set_shape`, `add_stroke`, `undo_stroke`, `set_slider`, `reset_sliders`, `set_range`, `set_amount`, `set_invert`, `set_off`, `clear`. `LocalEdit { doc, mask: Option<usize>, part: Option<usize>, room: LocalRoom { masks, parts, strokes, points } }`; `parts` is of the selected mask, 0 with none |
 | `edit::edited_sections(&EditDoc) -> Vec<String>` | pure; the panel section ids whose `reset_section` would change the canonical document |
 | `workflow::auto_one(&Library, hash) -> Result<AutoDoc, AutoError>` | the auto look for one photo, not saved (command `workflow_auto`, S09); `AutoError` is `EditError` or S02 `RenderError`, the codes `auto_batch` skips with |
 | `edit::origin_label(origin, label: Option<&str>, preset_name: Option<&str>, device_name: Option<&str>) -> String` | pure; §3.4 |
@@ -227,6 +243,7 @@ Codes are S01 §4 unless marked new or S04. "Help line" is the one-line status a
 | `E_DOC_PARSE` | commit, undo, redo, copy on an unreadable photo; `restore` of an `unreadable` entry; in a batch | S01 §4 text; copy: as above; restore: the tooltip of §2.15 | stored bytes untouched until "Reset"; clipboard unchanged; others committed |
 | `E_BATCH_STALE` (new) | `undo_batch`: the photo's cursor is no longer the `seq` the batch wrote; `commit_batch`: cursor differs from `expect_cursor` | "Changed since; not undone." (in "show details") | that photo untouched; others processed |
 | `E_VERSION_LIMIT` (new) | `version_add` or `version_duplicate` on a photo with 5 versions | "A photo can have 5 versions. Delete one to add another." | nothing written |
+| `E_MASK_LIMIT` (new) | a `LocalOp` would pass a limit of S01 §3.2.1 | "A photo can have 8 masks. Delete one to add another."; "A mask can have 6 shapes. Remove one to add another."; "This photo has no room for more brush strokes. Undo some or delete a brush mask." | nothing changed |
 | `E_VERSION_LAST` (new) | `version_delete` of a photo's only version | "This is the photo's only version; it cannot be deleted." | nothing written |
 | `E_ARG` (`slot`, `name`) | a slot the photo does not have; an empty, too long or taken version name | "`<name>`: `<why>`." | nothing written |
 | `E_FILE_UNREADABLE` (S04) | a pending file cannot be hashed: in a batch; on a single commit or paste | in a batch "show details"; single: S04's text | batch: item skipped, others committed; single: nothing written |
@@ -313,6 +330,12 @@ Codes are S01 §4 unless marked new or S04. "Help line" is the one-line status a
 | S05-A68 | The `library_version_*` commands answer the new list, and the photo's state only when its edit changed or another version opened; each sends `library_changed`. |
 | S05-A69 | `rawflow versions list\|add\|switch\|rename\|duplicate\|copy-from\|delete` print the list; `export --every-version --plan` has an item per version. |
 | S05-A70 | v1 at 10 then 11, v2 added and edited to 20 and 21, back on v1, undo to v1's 10. Then an edit of v1, or a switch at once: v2 opens with 21, undo gives v1 as it was, and further undos walk v2's 21 and 20. |
+| S05-A71 | `local_edit`: each op of the mask list gives the document, selection and room of item 19; removing the last mask gives back the document from before it, `v` 2; a mask, shape or slider that is not there is `E_ARG`, a value out of range `E_DOC_INVALID`. |
+| S05-A72 | A dragged ellipse at x 9, radius 0 and 190° is stored at 2, 0.001 and −170°. Another kind of shape is `E_ARG`, a gradient with equal ends `E_DOC_INVALID`; the gradient an ellipse is cut out of cannot be removed, the ellipse can. |
+| S05-A73 | Paint, erase, paint, erase, paint on a people mask, plain and inverted, uses two brushes; each undo gives exactly the document before that step. A brush alone keeps its strokes in one shape, and undoing its first stroke removes the mask. With the shape under the brushes gone every undo is still valid. |
+| S05-A74 | A drawn circle of 2,001 points is stored with 10 to 40, none of the drawn ones farther from the line than an eighth of the radius plus one grid step; a held click is one point; places off the photo go to its edge. |
+| S05-A75 | Every way past a limit (new, copied, painted, a seventh shape) gives `E_MASK_LIMIT` with the sentence of §4. |
+| S05-A76 | `rawflow edit local` with each of its commands stores what the core gives; a list of values with one bad key stores none; adding without the file is `E_FILE_UNREADABLE`. |
 
 ## 6. Non-goals
 

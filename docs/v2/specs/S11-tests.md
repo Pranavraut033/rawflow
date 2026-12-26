@@ -91,6 +91,8 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S05-A60–A67, S05-A70 | `versions.rs` | 3 | versions of one photo |
 | S05-A68 | `app/src-tauri/tests/commands.rs` | 3 | |
 | S05-A69 | `crates/cli/tests/cli.rs` | 3 | |
+| S05-A71–A75 | `crates/core/src/edit/masks.rs` | 5.5 | `local_edit`: the list, shapes, strokes, limits |
+| S05-A76 | `crates/cli/tests/cli.rs` | 5.5 | `edit local` |
 | S06-A1–A4, S06-A6–A13, S06-A15–A23, S06-A25, S06-A45, S06-A48, S06-A51–A57, S06-A59–A60, S06-A63, S06-A66, S06-A69, S06-A76–A79, S06-A81 | `presets.rs` | 5 | A81 two threads |
 | S06-A14, S06-A58 | `fp_presets.rs` | 5 | kill/resume |
 | S06-A27–A43, S06-A61–A62, S06-A67–A68, S06-A70–A75 | `share.rs` | 5 | A27, A32 property |
@@ -115,6 +117,7 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S09-A4–A5, S09-A7, S09-A9–A14, S09-A23–A24, S09-A26, S09-A32–A33, S09-A36, S09-A38, S09-A40, S09-A43–A46 | `app/src-tauri/tests/commands.rs` | 3 | A7 covers six enums at Phase 3; `UpscaleError` joins its test in Phase 7; A43 paste-batch clause; its `sync_setup` clause is §5a and Phase 6. Clauses that need a module not yet built join their case's test in that module's phase (Phase 3 run, STATE entry 62): A10 `sync_download_original` and A12 `sync_run`, A24 "uploaded `settings/ui.json`" at 6; A12 `upscale_run` at 7 |
 | S09-A41 | `app/src-tauri/tests/commands.rs` | 4 | `library_remove_folder` needs S04's `remove_folder` (Phase 4) (STATE entry 72) |
 | S09-A47, S09-A48 | `crates/core/src/models.rs` (A47), `crates/api/src/models.rs` (A48) | 5.5 | feature `clip`; a small server on this computer, never a real model |
+| S09-A49 | `app/src-tauri/tests/commands.rs` | 5.5 | mask commands, frame header |
 | S09-A28, S09-A37 | `app/src-tauri/tests/commands.rs` | 5 | share and `open_external` (S06), with the opener plugin's capability (STATE entry 62) |
 | S09-A16 | `app/src-tauri/tests/commands.rs` | 6 | `sync_status` events (S07) (STATE entry 62) |
 | S09-A6, S09-A21 | `app/src-tauri/tests/fp_commands.rs` | 3 | §7 item 5 |
@@ -159,6 +162,7 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S03-A63–A65 | `preview.rs` | 5.5 | Masks: preview equals export, `show_mask`, a missing model |
 | S03-A66 | `crates/core/src/preview.rs` (`mod mask_tests`) | 5.5 | People masks with a made-up answer, memory |
 | S03-A67 | `fp_preview.rs` | 5.5 | failpoint, feature `clip`: the model runs outside the render lock |
+| S03-A68–A70 | `crates/core/src/preview/masks.rs` | 5.5 | New masks, points and marks on the shown frame |
 | S10-A40 | §5a | 3 | manual: contrast in the four theme modes |
 | S10-A41 | §5a | 4 | manual: 1,000-photo scroll gate on the owner's Mac; component clause (visible + 40 tiles) in `app/src/**/*.test.tsx` |
 | S12-A1–A19 | `crates/core/tests/*.rs` (A18–A19), `app/src/text/en.test.ts` (A1–A2), `app/src/**/*.test.tsx` (the rest); the core halves of A1 and A13–A16 (explain plan and pair) are in `crates/core/src/edit.rs` `explain_tests`, `crates/core/tests/preview.rs` and `app/src-tauri/tests/commands.rs` | 3 | text file, tips, help line, "?" renders, explained Auto; A17's 1 s fill is also a §5a row |

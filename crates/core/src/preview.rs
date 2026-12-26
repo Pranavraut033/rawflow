@@ -14,6 +14,8 @@
 
 #[cfg(feature = "gpu")]
 mod gpu;
+mod masks;
+pub use masks::{LocalKind, LocalMark, LocalMarks, LocalPoint, LocalPoints};
 
 pub use crate::cull::FocusMap;
 use crate::edit::{self, EditDoc, EditError, HslTab, Spot, SpotKind};
@@ -1837,7 +1839,8 @@ impl Engine {
         v: f64,
         uncropped: bool,
     ) -> Result<RetouchPoint, PreviewError> {
-        self.mapped(session, doc, uncropped, |m, lin, (ow, oh)| {
+        self.mapped(session, doc, uncropped, |m, dec, (ow, oh)| {
+            let lin = &dec.lin;
             let (x, y) = m.map(to_px(u, ow), to_px(v, oh));
             // Past a perspective's horizon there is no place: the corner, not a NaN.
             let unit = |v: f64| if v.is_nan() { 0.0 } else { v.clamp(0.0, 1.0) };
@@ -1868,7 +1871,8 @@ impl Engine {
             sx: Some(x),
             sy: Some(y),
         })?;
-        self.mapped(session, doc, false, |_, lin, _| {
+        self.mapped(session, doc, false, |_, dec, _| {
+            let lin = &dec.lin;
             let (sx, sy) = crate::retouch::suggest_source(&lin.px, lin.w, lin.h, x, y, r);
             RetouchSource { sx, sy }
         })
@@ -1897,7 +1901,8 @@ impl Engine {
         doc: &EditDoc,
         uncropped: bool,
     ) -> Result<RetouchMarks, PreviewError> {
-        self.mapped(session, doc, uncropped, |m, lin, (ow, oh)| {
+        self.mapped(session, doc, uncropped, |m, dec, (ow, oh)| {
+            let lin = &dec.lin;
             // Past a strong perspective's horizon there is no place: well off the frame instead of a NaN.
             let place = |x: f32, y: f32| {
                 let (px, py) = m.unmap(x, y);
@@ -1936,7 +1941,7 @@ impl Engine {
         session: SessionId,
         doc: &EditDoc,
         uncropped: bool,
-        f: impl FnOnce(&Mapper, &Linear, (usize, usize)) -> T,
+        f: impl FnOnce(&Mapper, &Decoded, (usize, usize)) -> T,
     ) -> Result<T, PreviewError> {
         let (_, mut p) = resolve_doc(doc)?;
         p.geometry.uncropped = uncropped;
@@ -1947,7 +1952,7 @@ impl Engine {
         let full = (lin.w, lin.h);
         let mapper = Mapper::new(&p.geometry, lin.orientation, lens_knots(lin, &p), full);
         let out = geometry::output_size(&p.geometry, lin.orientation, full);
-        Ok(f(&mapper, lin, out))
+        Ok(f(&mapper, &dec, out))
     }
 
     /// Face boxes `[x0, y0, x1, y1]` in 0..1 of the photo as `doc` renders it (the space of a

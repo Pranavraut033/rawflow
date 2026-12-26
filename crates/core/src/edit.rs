@@ -20,6 +20,8 @@ pub mod local;
 pub use local::{
     HueRange, Local, LocalAdjust, LocalMask, MaskPart, MaskRange, MaskShape, MaskStroke, PartOp,
 };
+mod masks;
+pub use masks::{local_edit, LocalEdit, LocalOp, LocalRoom};
 
 /// The document of a photo that has none stored (S01 §2.4).
 pub const IMPLICIT_PRESET: &str = "true-natural@1.0.0";
@@ -1080,6 +1082,10 @@ pub enum EditError {
     BatchStale,
     /// A photo has at most five versions (S05 §2.18).
     VersionLimit,
+    /// No room for another mask, shape or stroke (S01 §3.2.1); `why` is the whole sentence.
+    MaskLimit {
+        why: &'static str,
+    },
     /// The only version of a photo cannot be deleted.
     VersionLast,
     /// A copy of the library could not be made or restored (S04 items 35-37); `why` is the whole sentence.
@@ -1118,6 +1124,7 @@ impl EditError {
             Self::BatchStale => "E_BATCH_STALE",
             Self::VersionLimit => "E_VERSION_LIMIT",
             Self::VersionLast => "E_VERSION_LAST",
+            Self::MaskLimit { .. } => "E_MASK_LIMIT",
             Self::LibraryCopy { .. } => "E_LIBRARY_COPY",
         }
     }
@@ -1152,6 +1159,7 @@ impl EditError {
             | Self::DocParse
             | Self::BatchStale
             | Self::VersionLimit
+            | Self::MaskLimit { .. }
             | Self::VersionLast => json!({}),
         }
     }
@@ -1216,6 +1224,7 @@ impl std::fmt::Display for EditError {
                 "A photo can have 5 versions. Delete one to add another."
             ),
             Self::VersionLast => write!(f, "This is the photo's only version; it cannot be deleted."),
+            Self::MaskLimit { why } => write!(f, "{why}"),
             Self::LibraryCopy { why } => write!(f, "{why}"),
         }
     }

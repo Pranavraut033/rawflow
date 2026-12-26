@@ -18,7 +18,9 @@ use api::registry::call;
 use rawflow_core::backup::{BackupRun, RestorePlan};
 use rawflow_core::cloud::CloudPlaces;
 use rawflow_core::details::Details;
-use rawflow_core::edit::{CropNudge, CropSwap, CurveEdit, EditDoc, ExplainPlan, FineTune, Panel};
+use rawflow_core::edit::{
+    CropNudge, CropSwap, CurveEdit, EditDoc, ExplainPlan, FineTune, LocalEdit, LocalMask, Panel,
+};
 use rawflow_core::export::ExportPlan;
 use rawflow_core::library::{
     BatchReport, CopyPlan, Counts, ExportState, Folder, FolderId, HistoryEntry, Item, LibraryCopy,
@@ -29,7 +31,8 @@ use rawflow_core::notes::Severity;
 use rawflow_core::preset::InstallOutcome;
 use rawflow_core::presets::{PresetEntry, PresetShelves};
 use rawflow_core::preview::{
-    Backend, CropFrame, Histogram, RetouchMarks, RetouchPoint, RetouchSource, SessionId,
+    Backend, CropFrame, Histogram, LocalMarks, LocalPoints, RetouchMarks, RetouchPoint,
+    RetouchSource, SessionId,
 };
 use rawflow_core::share::Credit;
 use rawflow_core::trips::{MergePlan, Trip, TripPlan, TripStatus};

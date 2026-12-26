@@ -124,7 +124,7 @@ extension EditModel {
                 let result = try await client.previewRender { id in
                     PreviewRenderReq(
                         before: false, clipHighlights: false, clipShadows: false, docJson: text, dragging: false,
-                        requestId: id, session: session, uncropped: false, view: view)
+                        requestId: id, session: session, showMask: nil, uncropped: false, view: view)
                 }
                 if self.session == session, let copied = result.frames, let f = copied.frames.first,
                     closeLanes.admit(session: f.session, kind: f.kind, requestId: f.requestId)

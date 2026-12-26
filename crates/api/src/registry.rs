@@ -18,7 +18,9 @@ use crate::jobs::{Emit, JobId};
 use rawflow_core::backup::{BackupRun, RestorePlan};
 use rawflow_core::cloud::CloudPlaces;
 use rawflow_core::details::Details;
-use rawflow_core::edit::{CropNudge, CropSwap, CurveEdit, EditDoc, ExplainPlan, FineTune, Panel};
+use rawflow_core::edit::{
+    CropNudge, CropSwap, CurveEdit, EditDoc, ExplainPlan, FineTune, LocalEdit, LocalMask, Panel,
+};
 use rawflow_core::export::ExportPlan;
 use rawflow_core::library::{
     BatchReport, CopyPlan, Counts, ExportState, Folder, FolderId, HistoryEntry, Item, LibraryCopy,
@@ -29,7 +31,8 @@ use rawflow_core::notes::Severity;
 use rawflow_core::preset::InstallOutcome;
 use rawflow_core::presets::{PresetEntry, PresetShelves};
 use rawflow_core::preview::{
-    Backend, CropFrame, Histogram, RetouchMarks, RetouchPoint, RetouchSource, SessionId,
+    Backend, CropFrame, Histogram, LocalMarks, LocalPoints, RetouchMarks, RetouchPoint,
+    RetouchSource, SessionId,
 };
 use rawflow_core::share::Credit;
 use rawflow_core::trips::{MergePlan, Trip, TripPlan, TripStatus};
@@ -96,6 +99,7 @@ macro_rules! for_each_command {
             edit_crop_fit (CropFitReq => [f64; 4]) Quick;
             edit_crop_swap (CropSwapReq => CropSwap) Quick;
             edit_curve (CurveReq => CurveEdit) Quick;
+            edit_local (LocalReq => LocalEdit) Quick;
             edit_before_doc (BeforeDocReq => EditDoc) Quick;
             edit_origin_label (OriginLabelReq => String) Quick;
             edit_panel (() => Panel) Quick;
@@ -118,6 +122,9 @@ macro_rules! for_each_command {
             preview_retouch_point (RetouchPointReq => RetouchPoint) Quick;
             preview_retouch_source (RetouchSourceReq => RetouchSource) Quick;
             preview_retouch_marks (RetouchMarksReq => RetouchMarks) Quick;
+            preview_local_new (LocalNewReq => LocalMask) Quick;
+            preview_local_points (LocalPointsReq => LocalPoints) Quick;
+            preview_local_marks (RetouchMarksReq => LocalMarks) Quick;
             preview_faces (PreviewHistogramReq => Vec<[f64; 4]>) Quick;
             preview_focus_map (PreviewHistogramReq => FocusMap) Quick;
             auto_reason_parts (ReasonPartsReq => Vec<(String, Vec<String>)>) Quick;

@@ -10,4 +10,8 @@ export type PreviewRenderReq = { session: SessionId, request_id: number, doc_jso
 /**
  * The whole turned picture on its bounding canvas, crop ignored (S03 §3.1).
  */
-uncropped: boolean, };
+uncropped: boolean, 
+/**
+ * Tints what this mask of the document covers, its place in the list from 0 (S03 §2.27).
+ */
+show_mask?: number, };

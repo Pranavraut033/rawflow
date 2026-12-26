@@ -21,7 +21,8 @@ private func dropOf(_ copy: FrameCopy) -> FrameDrop? {
 func s14_a8_frame_ring_tear_dropped() throws {
     let file = try RingFile()
     let ring = try FrameRing(path: file.url.path, slots: file.slots, slotBytes: file.slotBytes)
-    let payload = RingFile.frame(requestId: 41, session: 2, w: 8, h: 6, fill: 0xab)
+    var payload = RingFile.frame(requestId: 41, session: 2, w: 8, h: 6, fill: 0xab)
+    (payload[26], payload[27]) = (0b10, 0b101)  // nobody found; masks 0 and 2 left out
     try file.write(slot: 1, gen: 2, len: payload.count, payload: payload)
     func read(gen: Int) -> FrameCopy {
         ring.copyOut(
@@ -35,8 +36,8 @@ func s14_a8_frame_ring_tear_dropped() throws {
     #expect(
         copied.frames == [
             RingFrame(
-                requestId: 41, session: 2, width: 8, height: 6, kind: 0, backend: 1, embedded: false, ms: 2.5,
-                pixelOffset: 32)
+                requestId: 41, session: 2, width: 8, height: 6, kind: 0, backend: 1, embedded: false,
+                skippedMasks: 0b101, nobodyFound: true, ms: 2.5, pixelOffset: 32)
         ])
 
     // A reply whose gen the slot no longer holds (the slot was reused before the copy) is dropped.

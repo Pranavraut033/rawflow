@@ -30,7 +30,7 @@ a core function (ENGINEERING §2.2). View layout, menus and shortcuts are S10.
 3. **Typed contract** (§3.9). Requests and responses are the core's Rust types; `ts-rs` generates TypeScript into
    `app/src/bindings/` by `cargo test -p rawflow-app export_bindings`; CI fails when they differ from the committed
    files. The UI calls commands only through the generated wrappers. The one sanctioned string payload is an edit
-   document: a JSON string passed to `EditDoc::parse`, so S01's parser and codes are the boundary. (`S09-A2`, `S09-A3`, `S09-A5`)
+   document: a JSON string passed to `EditDoc::parse`, so S01's parser and codes are the boundary. (`S09-A2`, `S09-A3`, `S09-A5`, `S09-A49`)
 4. **Errors.** Every command returns `Result<T, IpcError>` (§3.3); the UI shows `message` on its §3.4 surface and never
    writes its own text for a core error. A panic in a command or job is caught at its boundary (`E_INTERNAL`); the
    `Library` mutex poisoned by it is cleared (the transaction rolled back), so later commands work. (`S09-A4`–`S09-A7`)
@@ -96,7 +96,7 @@ Request fields are the core function's arguments by name, with the owning sheet'
 | S01 | `library_restore`, `library_snapshot`, `library_set_rating`, `library_set_flag` | `Library::restore`, `snapshot`, `set_rating`, `set_flag` | `hash` + `seq`; `label`; `rating: u8`; `flag: Flag` | as S01 §3.5 | Q |
 | S01 | `library_export_counts`; `library_migrate_v1` | `Library::export_counts`; `migrate_v1` | —; `dry_run` | `Counts`; `MigrationReport` | Q; J |
 | S03 | `preview_backend`, `preview_open`, `preview_close` | `preview::Engine::backend`, `open`, `close` | —; `path`, `wb: WbPreset` (not read since 2026-12-26: the decode is always as shot); `session` | `Backend`; `SessionId`; `()` | Q |
-| S03 | `preview_render` | `preview::Engine::render_doc` | `session`, `DocRequest` (S03 §3; its document as `doc_json`; `uncropped` defaults to false) | raw bytes, §3.6 | Q |
+| S03 | `preview_render` | `preview::Engine::render_doc` | `session`, `DocRequest` (S03 §3; its document as `doc_json`; `uncropped` defaults to false, `show_mask` to none) | raw bytes, §3.6 | Q |
 | S03 | `preview_hover` | `preview::Engine::hover_doc` | `session`, `request_id`, `doc_json`, `preset_id`, `view: Option<View>` (when set, the frame is that view as a main render would draw it, so a zoomed hover lines up with the main frame; absent: the whole picture at long edge 320) | raw bytes, §3.6 | Q |
 | S03 | `preview_look_thumbs` | `preview::Engine::look_thumbs_doc` | `session`, `request_id`, `doc_json`, `preset_ids`, `long_edge` | raw bytes, §3.6 frames back to back, `kind` 3 | Q |
 | S03 | `preview_histogram` | `preview::Engine::histogram_doc` | `session` and S03 §3's arguments, document as `doc_json` | `Histogram` | Q |
@@ -107,6 +107,9 @@ Request fields are the core function's arguments by name, with the owning sheet'
 | S03 | `preview_retouch_point` | `preview::Engine::retouch_point` | `session`, `doc_json`, `u`, `v`, `uncropped` (default false) | `RetouchPoint` | Q |
 | S03 | `preview_retouch_source` | `preview::Engine::retouch_source` | `session`, `doc_json`, `x`, `y`, `r` | `RetouchSource` | Q |
 | S03 | `preview_retouch_marks` | `preview::Engine::retouch_marks` | `session`, `doc_json`, `uncropped` (default false) | `RetouchMarks` | Q |
+| S03 | `preview_local_new` | `preview::Engine::local_new` | `session`, `doc_json`, `shape: LocalKind` | `LocalMask` | Q |
+| S03 | `preview_local_points` | `preview::Engine::local_points` | `session`, `doc_json`, `at: Vec<[f64; 2]>`, `r` (default 0), `uncropped` (default false) | `LocalPoints` | Q |
+| S03 | `preview_local_marks` | `preview::Engine::local_marks` | `session`, `doc_json`, `uncropped` (default false) | `LocalMarks` | Q |
 | S03 | `preview_faces` | `preview::Engine::faces` | `session`, `doc_json` | `Vec<[f64; 4]>` | Q |
 | S04 | `library_add_folder`; `library_remove_folder`; `library_folders` | `Library::add_folder`; `remove_folder`; `folders` | `path`; `FolderId`; — | `FolderId`; `()`; `Vec<Folder>` | Q |
 | S04 | `library_scan`; `library_hash_pending` | `Library::scan`; `hash_pending` | `FolderId`, `show_paired_jpegs`; `max_files`, `visible: Vec<PathBuf>` | `ScanReport`; `HashReport` | J |
@@ -124,6 +127,7 @@ Request fields are the core function's arguments by name, with the owning sheet'
 | S10 | `edit_crop_fit` | `edit::crop_fit` | `rect`, `frac` | `[f64; 4]` | Q |
 | S10 | `edit_crop_swap` | `edit::crop_swap` | `rect`, `ratio`, `aspect` | `CropSwap` | Q |
 | S10 | `edit_curve` | `edit::curve_edit` | `doc_json`, `channel: CurveChannel`, `op: CurveOp` | `CurveEdit` | Q |
+| S05 | `edit_local` | `edit::local_edit` | `doc_json`, `op: LocalOp` | `LocalEdit` | Q |
 | S05 | `edit_origin_label` | `edit::origin_label` | `origin`, `label`, `preset_name`, `device_name` | `String` | Q |
 | S14 | `edit_panel` | `edit::panel` | — | `Panel` (S14 §3.4) | Q |
 | S10 §2.4 | `edit_panel_state`; `edit_panel_change`; `edit_panel_used` | `PanelRun::state`; `change`; `used` (run in `AppState`) | —; `change`, `id`; `ids` | `PanelState`; `PanelState`; — | Q |
@@ -221,7 +225,7 @@ data (`E_PREVIEW_MEMORY` has `context: open | level`, with S03's two texts). A c
 | S04 | `E_FILE_UNREADABLE`; `E_FORMAT_UNSUPPORTED` | grid: S04's "cannot open" tile, Edit: banner on the photo, batch: "show details" dialog; toast |
 | S05 (`EditError`) | `E_BATCH_STALE` | "show details" dialog (S05) |
 | S04 (`EditError`) | `E_LIBRARY_COPY` | beside the list of copies |
-| S05 (`EditError`) | `E_VERSION_LIMIT`, `E_VERSION_LAST` | help line |
+| S05 (`EditError`) | `E_VERSION_LIMIT`, `E_VERSION_LAST`, `E_MASK_LIMIT` | help line |
 | S06 (`PresetError`) | `E_PRESET_INVALID`, `E_PRESET_NEWER`, `E_SHARE_CORRUPT`, `E_SHARE_NEWER`, `E_SHARE_TOO_LARGE`, `E_SHARE_ARCHIVE`, `E_QR_NOT_FOUND` | import dialog |
 | S06 | `E_SHARE_QR_TOO_LONG`, `E_SHARE_LUT`; `E_PRESET_RESERVED_ID` | share dialog (S06-A41); "Presets with problems" list (S06) in a dialog |
 | S06 | `E_PRESET_BUILTIN`, `E_PRESET_UNKNOWN`, `E_PRESET_IO` | toast (`E_PRESET_IO` with `why: "exists"`: the UI asks to replace, §3.8) |
@@ -255,7 +259,7 @@ S01–S08 also prints `E_DIR` and `E_VERSION`: not codes, but tails of `RAWFLOW_
 | Bytes | Content |
 |---|---|
 | 0–7; 8–15; 16–19; 20–23 | `request_id` u64; `session` u64; `width` u32; `height` u32 |
-| 24; 25; 26; 27; 28–31 | `kind` u8 (0 main, 1 hover, 2 explain); `backend` u8 (0 GPU, 1 CPU); `embedded` u8 (0/1); 1 zero byte; `ms` f32 (S03 `Frame.ms`) |
+| 24; 25; 26; 27; 28–31 | `kind` u8 (0 main, 1 hover, 2 explain); `backend` u8 (0 GPU, 1 CPU); bit 0 of a u8: `embedded`, bit 1: nobody was found in the photo; u8 with bit `i` set when mask `i` of the document is not in the picture (S03 `Frame.skipped_masks`), because nobody was found when the mask looks for people and bit 1 is set, else because its model is missing; `ms` f32 (S03 `Frame.ms`) |
 | 32 to 32 + `width` × `height` × 4 − 1 | RGBA, 8 bits per channel (S03 `Frame.rgba`) |
 
 K2 (`docs/spikes.md`, 1600×1067 RGBA8 buffer, 6.8 MB, 100 frames): raw IPC response fetch min / median / p95 / max
@@ -382,6 +386,7 @@ variant per §3.7 key with its typed value), `ErrorCode` (a string-literal union
 | S09-A46 | With 4 × cores `library_thumbnail` calls parked on the decode gate (its one background permit held), each spawned on the async runtime as the registry's wrappers spawn it, all of them start and `preview_backend` answers in under 50 ms. |
 | S09-A47 | Model download (core `models::fetch`) against a server on this computer: the right file is checked and renamed, progress ends at its size, and a second call asks nothing of the network. Other bytes, too many, too few, a connection that breaks and a 404 each fail, leave neither the model nor its `.part`, and the next try works; so does a try over a `.part` left by a crash. Nobody listening is "You're offline, …". A cancel ends a download whose server says nothing; while it ran the state was `downloading` and a second download or a removal was refused with `E_JOB_BUSY`. While an export holds the model a removal is refused with the same code and the model stays `installed`. |
 | S09-A48 | The `model_fetch` job: cancelled, it ends with `job_done` and the model `not_installed`; with a wrong file, with `job_failed`, `E_MODEL_HASH` and the core's words. A second one meanwhile is `E_JOB_BUSY`. |
+| S09-A49 | `edit_local` and the three `preview_local_*` commands answer what the core does; a ninth mask is `E_MASK_LIMIT`. `show_mask` changes a frame whose masks have every slider at 0; a sky mask second in the list gives byte 27 = 2; nobody found for mask 0 and no model for mask 7 give byte 26 = 2 and byte 27 = 129. |
 
 ## 6. Non-goals
 

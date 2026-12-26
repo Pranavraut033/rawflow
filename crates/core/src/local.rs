@@ -534,27 +534,63 @@ pub struct Tone {
     pub sat: f32,
 }
 
+impl Tone {
+    /// 0 for grey, which has no colour (the hue of a nearly grey cell is noise), to 1.
+    pub(crate) fn coloured(&self) -> f32 {
+        1.0 - falloff((self.sat - 0.05) / 0.10)
+    }
+}
+
 /// The [`Tone`] of every cell: the average of its pixels as shot, at the measured auto exposure `seen_ev`.
 pub fn tones(px: &[[f32; 3]], w: usize, h: usize, seen_ev: f32) -> Vec<Tone> {
-    let (gw, gh) = grid_size(w, h);
-    let gain = seen_ev.exp2();
+    let ((gw, gh), gain) = (grid_size(w, h), seen_ev.exp2());
     (0..gw * gh)
         .into_par_iter()
-        .map(|i| {
-            let (gx, gy) = (i % gw, i / gw);
-            let (x0, x1) = (gx * w / gw, (gx + 1) * w / gw);
-            let (mut s, mut n) = ([0f32; 3], 0f32);
-            for y in gy * h / gh..(gy + 1) * h / gh {
-                for c in px.get(y * w + x0..y * w + x1).unwrap_or_default() {
-                    for (a, v) in s.iter_mut().zip(c) {
-                        *a += v.max(0.0);
-                    }
-                    n += 1.0;
-                }
-            }
-            tone(s.map(|v| v * gain / n.max(1.0)))
-        })
+        .map(|i| cell(px, (w, h), (gw, gh), gain, (i % gw, i / gw)))
         .collect()
+}
+
+/// What a range sees at `(x, y)`, 0..1 of the decoded frame; `None` off the photo.
+pub(crate) fn tone_at(
+    px: &[[f32; 3]],
+    w: usize,
+    h: usize,
+    seen_ev: f32,
+    x: f64,
+    y: f64,
+) -> Option<Tone> {
+    if !((0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y)) {
+        return None;
+    }
+    let (gw, gh) = grid_size(w, h);
+    let i = |f: f64, n: usize| ((f * n as f64) as usize).min(n - 1);
+    Some(cell(
+        px,
+        (w, h),
+        (gw, gh),
+        seen_ev.exp2(),
+        (i(x, gw), i(y, gh)),
+    ))
+}
+
+fn cell(
+    px: &[[f32; 3]],
+    (w, h): (usize, usize),
+    (gw, gh): (usize, usize),
+    gain: f32,
+    (gx, gy): (usize, usize),
+) -> Tone {
+    let (x0, x1) = (gx * w / gw, (gx + 1) * w / gw);
+    let (mut s, mut n) = ([0f32; 3], 0f32);
+    for y in gy * h / gh..(gy + 1) * h / gh {
+        for c in px.get(y * w + x0..y * w + x1).unwrap_or_default() {
+            for (a, v) in s.iter_mut().zip(c) {
+                *a += v.max(0.0);
+            }
+            n += 1.0;
+        }
+    }
+    tone(s.map(|v| v * gain / n.max(1.0)))
 }
 
 /// The [`Tone`] of a scene-linear colour; the hue is the one of the HSL sliders.
@@ -591,8 +627,7 @@ fn in_range(r: &MaskRange, t: &Tone) -> f32 {
         if off > 0.0 {
             w *= falloff(off / (c.soft as f32).max(f32::MIN_POSITIVE));
         }
-        // Grey has no colour, and the hue of a nearly grey cell is noise.
-        w *= 1.0 - falloff((t.sat - 0.05) / 0.10);
+        w *= t.coloured();
     }
     w
 }

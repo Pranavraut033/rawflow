@@ -96,6 +96,7 @@ Edit documents and presets that feed `Params` are in [core-edit-model.md](core-e
 |---|---|
 | `crates/core/src/render.rs` | RAW → JPEG pipeline, `develop()`, `render()`; stage order in the header |
 | `crates/core/src/preview.rs` | Preview engine (S03): decode once per photo, render the visible rect at display scale; `render`, `render_doc` |
+| `crates/core/src/preview/masks.rs` | New mask shapes, picker points, handles and outlines on the shown frame (S03 §2.28) |
 | `crates/core/src/preview/gpu.rs` | wgpu path: S02 stages 2–5 as fragment passes (feature `gpu`) |
 | `crates/core/src/shaders/preview.wgsl` | The GPU shader |
 | `crates/core/src/local.rs` | Masks: the weight grid of each, and why one is skipped |
