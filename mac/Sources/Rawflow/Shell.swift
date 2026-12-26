@@ -393,8 +393,8 @@ struct JobChip: View {
     }
 }
 
-/// Every `keys.json` row (S10-A36, Tauri `ShortcutOverlay.tsx`), by the view it works in, the open view's first.
-/// Esc or Done closes it.
+/// Every `keys.json` row (S10-A36, Tauri `ShortcutOverlay.tsx`) and Edit's mouse gestures, by the view they work in, the
+/// open view's first. Esc or Done closes it.
 struct ShortcutsSheet: View {
     let items: [KeyMenuItem]
     let view: AppView
@@ -414,12 +414,13 @@ struct ShortcutsSheet: View {
     /// the sliders handle themselves) goes under Edit.
     private var groups: [Group] {
         let words = query.trimmingCharacters(in: .whitespaces)
-        let found = items.filter { item in
+        func match(_ item: KeyMenuItem) -> Bool {
             words.isEmpty || item.label.localizedStandardContains(words)
                 || item.shown.contains {
                     $0.localizedStandardContains(words) || KeyMenuItem.symbols($0).localizedStandardContains(words)
                 }
         }
+        let found = items.filter(match)
         func rows(_ actions: Set<String>) -> [KeyMenuItem] { found.filter { actions.contains($0.action) } }
         let everywhere = AppModel.shellActions
         let library = AppModel.libraryActions
@@ -429,6 +430,7 @@ struct ShortcutsSheet: View {
                 items: found.filter {
                     EditModel.built.contains($0.action) || !everywhere.union(library).contains($0.action)
                 }),
+            Group(title: "Edit, with the mouse", view: .edit, items: KeyMenuItem.mouse.filter(match)),
             Group(title: "Library", view: .library, items: rows(library)),
             Group(title: "Presets", view: .presets, items: rows(["go.preset_search"])),
             Group(title: "Everywhere", view: nil, items: rows(everywhere)),

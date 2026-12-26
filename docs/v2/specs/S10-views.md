@@ -118,8 +118,10 @@ Backspace, context menu "Reset") sets the S01 §3.2 default (`optics.distortion`
 
 ### 2.2a Fine-tune values (decided, owner 2026-12-14)
 
-The Edit right column has the tabs Look, Fine-tune, Details and History. Look holds the preset in use, Auto, search,
-shelves, preset cards and Strength; picking a card stays on Look. Fine-tune has the histogram, the clipping switches and
+The Edit right column has the tabs Look, Fine-tune, Details and History. Look has the preset in use and Strength at its
+top, which does not scroll; under them Photo notes, Auto, Copied edits (only while something is copied), search, shelves,
+preset cards (the neutral look first, S06 item 9) and Save / Share / Import. Picking a card stays on Look; a card's context
+menu adds it to or removes it from the favourites. Fine-tune has the histogram, the clipping switches and
 the panel menu ("…") at its top, which does not scroll; under them Photo notes and the §2.2 sections, Light first. Photo
 notes, in Look and Fine-tune, is one line with the number of notes until it is opened. Details holds the close-ups, the
 description and the file's facts. Nothing is rendered for the close-ups while their fold is not on screen. The core command `edit_fine_tune` (core `edit::fine_tune(doc)`; the api row is S09 §3.1's) gives, for the
@@ -142,7 +144,7 @@ document over its preset, each panel field's values, so no front end does preset
 - **Split hues** are live only while the photo has its own saturation on that side (`live`), and a first own saturation
   also writes the side's hue (`seed`: the hue the preset shows), so the hue does not jump.
 - **Black and white** set by the preset is shown on and locked ("From the preset"; `live` false): S01 §3.3 is a `max` rule.
-- **Info lines** (read-only, `FineTune`; read for every tab): in Look the preset's name with its strength, its LUT as
+- **Info lines** (read-only, `FineTune`; read for every tab): in Look, over Strength, the preset's name, its LUT as
   "Colour table, NN%" (`lut`), or "This photo's preset is not installed."; in Details `target_ev` as "Exposure target";
   under the White balance heading `auto_wb` as "Auto white balance: off, gentle or full".
 - **Preset curve.** The preset's curve per channel (`FineTune.curve`, the renderer's own table at strength
@@ -257,6 +259,10 @@ as text only and do not register it, the web layer handles it. No key is one of 
 Single-letter keys, digits, Enter and bare ← → act only while focus is on the grid, the filmstrip or the photo canvas,
 and no dialog is open. In a text field the standard editing keys (including ⌘Z) act on the text. On a focused slider
 ← → nudge it and do not change the photo. Every action reachable by key is also reachable by mouse, and the other way.
+
+**Mouse on the photo (Mac app).** A double-click goes from Fit to 1:1 with the clicked point kept under the pointer, and from
+any other zoom back to Fit. It is no edit, and does nothing under Crop, Retouch and the white balance picker. The shortcut
+sheet lists it, and the preset card's context menu, beside the keys.
 
 **Selection.** Click selects one; ⇧-click selects a range; ⌘-click toggles; ⇧-arrow extends; Space toggles the focused
 tile. **Keyboard routes for mouse actions.** Preset preview runs on keyboard focus as well as on hover. The white
@@ -461,6 +467,8 @@ Cases are component tests unless the text says "checklist". S11 decides the fina
 | S10-A69 | Edited sections (core `edit::edited_sections`, `FineTune.edited`): with a preset and no own values, or only stored defaults (contrast 0, "As shot", a diagonal curve, distortion on), the list is empty; contrast, one curve point or subject light gives `light`; a picked white, a white balance preset or `auto_wb` gives `wb`; one HSL value gives `colour`; sharpening radius 1.0 (the preset's when absent) gives `detail`; distortion off gives `optics`. |
 | S10-A70 | Colour tracks (core `edit::panel`): exactly Temperature, Tint, Vibrance, Saturation, the 24 HSL sliders and the two split-toning hues have a `track` of three or more stops. Temperature runs from blue to amber, Tint from green to magenta, a saturation from grey to its colour, a luminance from dark to light, an HSL hue 30° either side of its colour, and a split hue once round the wheel. |
 | S10-A71 | Fine-tune tab (Mac app): the panel's headings are Photo notes, Light, White balance, Colour, Detail, Effects, Optics, in that order; Photo notes starts closed and ↓ meets its line, and once open each "Go to" is a stop, warnings first; "Edited" and Reset follow `FineTune.edited`, Reset is off while the answer is on its way and stays on when there was none; `edit_fine_tune` is also read with Look open; no `preview_faces` goes out until Details shows the close-ups. |
+| S10-A72 | Double-click on the photo (Mac app): from Fit the zoom is exactly 1 and the clicked picture point stays under the pointer, or as near as the picture's edge allows; from any other zoom, below Fit too, it is Fit; the document is unchanged and no `library_commit` goes out; with Crop, Retouch or the white balance picker on nothing changes. |
+| S10-A73 | Look tab (Mac app): with a preset ↓ from the tabs meets Strength, then Photo notes; without one Strength is no stop. "Add to favourites" on a card saves `favourite_presets` with `settings_set`: the stored ids and the new one; quick changes are saved in order; a refused save takes the change back; while the stored list has not been read nothing is saved. |
 
 ## 6. Non-goals
 

@@ -69,7 +69,9 @@ safe to open (data, never code), must show who made it before anything is instal
    list of ids). (`S06-A20`–`S06-A23`, `S06-A57`, `S06-A58`)
 9. **Browse.** Favourites = UI setting `favourite_presets` (list of ids). Search is a case-insensitive substring match over name,
    tags and category name. Hover preview renders the active photo with the preset applied to an in-memory document and commits
-   nothing. Applying a preset is S05. (`S06-A24`–`S06-A26`)
+   nothing. Applying a preset is S05. Where the core picks what a list shows (`presets::shelf_query`, the Mac app's Look tab), the
+   neutral look (`presets::DEFAULT_PRESET`, True Natural) comes first among the presets shown; the rest keep their order, and so do
+   the shelves. (`S06-A24`–`S06-A26`, `S06-A83`)
 10. **Share as file.** `.rawflowpreset`. A file is a zip when it starts with the bytes `PK\x03\x04`, otherwise JSON. No LUT: the
     file is the UTF-8 JSON preset object (≤ 64 KiB, else `E_SHARE_TOO_LARGE`). With a LUT: a zip holding exactly two entries,
     `preset.json` and the `.cube` named by `lut.file`, which inside the zip is the plain name `<id>.cube` (a plain LUT name
@@ -302,6 +304,7 @@ Every error leaves nothing installed and nothing changed (no file half written, 
 | S06-A80 | `preset::list` gives `state` `Ok`, `NeedsNewer` (a `schema` 4 file) and `Problem(E_PRESET_RESERVED_ID)`; `credit` of a built-in says "Verified by rawflow", of any other "Not verified"; `presets import` takes a path, then an `RF…` code, and `presets import nothing` gives `E_PRESET_IO` "No such file."; `presets export nope --code` gives `E_PRESET_UNKNOWN`; `update("a", p)` with `p.id` "b" gives `E_PRESET_INVALID`. |
 | S06-A81 | Two threads installing the same id with different content: one returns `Installed { id }`, the other `AlreadyInstalled` or `Installed` under a fresh id; no `<id>.json.tmp` is left. |
 | S06-A82 | A preset with `split_tone.midtone_sat` 20 is written with `schema` 3 and comes back whole from a share code; without it the same preset is written with `schema` 2 and has the bytes it had. `midtone_sat` −1 is refused. |
+| S06-A83 | `presets::shelf_query`: True Natural is the first of `shown` on every shelf and search that has it, the others keep the list's order, the shelf names keep theirs, and a hidden True Natural is not shown. |
 
 ## 6. Non-goals
 

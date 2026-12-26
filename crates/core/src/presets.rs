@@ -346,7 +346,8 @@ fn bare(id: &str) -> &str {
     id.split('@').next().unwrap_or(id)
 }
 
-/// The Look panel's shelves, search and active preset (`favourites` and `hidden` hold bare ids).
+/// The Look panel's shelves, search and active preset (`favourites` and `hidden` hold bare ids). The neutral look
+/// (`DEFAULT_PRESET`) comes first among the shown presets, the way back from any other look; the rest keep their order.
 pub fn shelf_query(
     entries: &[PresetEntry],
     favourites: &[String],
@@ -371,7 +372,7 @@ pub fn shelf_query(
         }
     }
     let q = query.trim().to_lowercase();
-    let shown = usable
+    let mut shown: Vec<PresetEntry> = usable
         .into_iter()
         .filter(|e| match shelf {
             "Favourites" => is_fav(e),
@@ -388,6 +389,7 @@ pub fn shelf_query(
         })
         .cloned()
         .collect();
+    shown.sort_by_key(|e| bare(&e.id) != DEFAULT_PRESET); // stable
     let active = doc_preset.and_then(|d| {
         entries
             .iter()
@@ -558,6 +560,34 @@ mod tests {
         let r = shelf_query(&es, &[], &[], "All", "black &", Some("z@1.0.0"));
         assert_eq!(r.shown[0].id, "x@1.0.0");
         assert_eq!(r.active, None);
+    }
+
+    /// S06-A83
+    #[test]
+    fn the_neutral_look_is_shown_first_and_moves_nothing_else() {
+        let es = [
+            entry("a@1.0.0", "Alpha Natural", "vintage"),
+            entry("b@1.0.0", "Beta", "night"),
+            entry("true-natural@1.0.1", "True Natural", "utility"),
+            entry("z@1.0.0", "Zeta", "utility"),
+        ];
+        let ids = |r: PresetShelves| -> Vec<String> {
+            r.shown.iter().map(|e| bare(&e.id).to_string()).collect()
+        };
+        let r = shelf_query(&es, &[], &[], "All", "", None);
+        assert_eq!(r.shelves, ["All", "Vintage", "Night", "Utility"]);
+        assert_eq!(ids(r), ["true-natural", "a", "b", "z"]);
+        let r = shelf_query(&es, &[], &[], "All", "natural", None);
+        assert_eq!(ids(r), ["true-natural", "a"]);
+        let r = shelf_query(&es, &[], &[], "Night", "", None);
+        assert_eq!(ids(r), ["b"]);
+        let r = shelf_query(&es, &[], &strs(&["true-natural"]), "All", "", None);
+        assert_eq!(ids(r), ["a", "b", "z"]);
+        // The bundled folder has it, so the first card is the neutral look.
+        let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let r = shelf_query(&list(), &[], &[], "All", "", None);
+        assert_eq!(bare(&r.shown[0].id), DEFAULT_PRESET);
+        assert_eq!(r.shown.len(), list().len());
     }
 
     fn fixtures() -> PathBuf {

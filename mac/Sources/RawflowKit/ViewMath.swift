@@ -97,6 +97,15 @@ public func zoomAt(
         zoom: r2, center: clampCenter([u - px / (o.w * r2), w - py / (o.h * r2)], o, r2, vw, vh))
 }
 
+/// A double-click at (px, py), device pixels from the viewport's centre: from Fit to 100 % with the picture point under
+/// it kept still, as near as the picture's edge allows; from any other zoom back to Fit.
+public func zoomToggled(_ v: ViewPos, _ o: Out, _ vw: Double, _ vh: Double, px: Double, py: Double) -> ViewPos {
+    guard v.zoom == nil else { return .fit }
+    var to = zoomAt(v, o, vw, vh, factor: 1 / fitScale(o, vw, vh), px: px, py: py)
+    to.zoom = 1  // exactly, as Z: the division may miss it by a hair
+    return to
+}
+
 /// Pan by (dx, dy) device pixels of screen movement (content follows the scroll direction, as Figma).
 public func panBy(_ v: ViewPos, _ o: Out, _ vw: Double, _ vh: Double, dx: Double, dy: Double) -> ViewPos {
     guard let z = v.zoom else { return v }

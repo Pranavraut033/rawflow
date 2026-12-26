@@ -14,11 +14,7 @@ struct PinnedHistogram: View {
             HistogramBox(model: model, tokens: tokens).frame(height: 72)
             ClippingRow(model: model, tokens: tokens)
         }
-        .padding(.horizontal, PanelView.rowPadding)
-        .padding(.vertical, Scale.Space.xs)
-        // One point down, over the line of the first heading: a single line at rest and while the rows scroll under it.
-        .overlay(alignment: .bottom) { Rectangle().fill(tokens(.line)).frame(height: 1).offset(y: 1) }
-        .zIndex(1)
+        .pinnedTop(tokens)
     }
 }
 

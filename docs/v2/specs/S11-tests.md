@@ -94,6 +94,7 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S06-A1–A4, S06-A6–A13, S06-A15–A23, S06-A25, S06-A45, S06-A48, S06-A51–A57, S06-A59–A60, S06-A63, S06-A66, S06-A69, S06-A76–A79, S06-A81 | `presets.rs` | 5 | A81 two threads |
 | S06-A14, S06-A58 | `fp_presets.rs` | 5 | kill/resume |
 | S06-A27–A43, S06-A61–A62, S06-A67–A68, S06-A70–A75 | `share.rs` | 5 | A27, A32 property |
+| S06-A83 | `crates/core/src/presets.rs` | 5.5 | the neutral look first |
 | S06-A5, S06-A47 | `golden.rs` | 5 | A47 owner approval: §5a |
 | S06-A49–A50, S06-A64–A65, S06-A80 | `crates/cli/tests/cli.rs` | 5 | |
 | S06-A24, S06-A26, S06-A44, S06-A46 | `app/src/**/*.test.tsx` | 5 | UI clauses of A22, A41, A43; A44, A46 also §5a |
@@ -127,6 +128,8 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S10-A68 | §5a | 5.5 | manual: Crop and Level in the real window, judged by the owner |
 | S10-A69–A70 | `crates/core/src/edit.rs` | 5.5 | Edited sections and colour tracks; how the tracks look is judged by the owner |
 | S10-A71 | `mac/Tests/RawflowKitTests/PanelKeyTests.swift` | 5.5 | Fine-tune's order, stops, Edited marks and what is read when; the layout is judged by the owner |
+| S10-A72 | `mac/Tests/RawflowKitTests/CanvasZoomTests.swift` | 5.5 | the arithmetic and the model; the click itself in the real window is the owner's |
+| S10-A73 | `mac/Tests/RawflowKitTests/LookTabTests.swift` | 5.5 | Look's stops and favourites; the layout is judged by the owner |
 | S02-A56–A57 | `geometry.rs` | 5.5 | Uncropped canvas and `crop_space` |
 | S03-A52 | `preview.rs` | 5.5 | Uncropped frame; GPU half in `parity.rs` (skip `gpu`) |
 | S03-A53 | `preview.rs` | 5.5 | `Engine::crop_frame` |

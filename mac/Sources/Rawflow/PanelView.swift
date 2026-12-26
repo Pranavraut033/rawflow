@@ -7,6 +7,15 @@ import SwiftUI
 extension View {
     /// One fold of the right panel: the inset every row shares. Its header draws the line.
     func panelFold(_ tokens: Tokens) -> some View { padding(.horizontal, PanelView.rowPadding) }
+
+    /// The top of a tab that does not scroll, with a line under it.
+    func pinnedTop(_ tokens: Tokens) -> some View {
+        padding(.horizontal, PanelView.rowPadding)
+            .padding(.vertical, Scale.Space.xs)
+            // One point down, over the line of the first heading: a single line at rest and while the rows scroll under it.
+            .overlay(alignment: .bottom) { Rectangle().fill(tokens(.line)).frame(height: 1).offset(y: 1) }
+            .zIndex(1)
+    }
 }
 
 struct PanelView: View {
@@ -35,7 +44,10 @@ struct PanelView: View {
                     .padding(.horizontal, Self.rowPadding)
                     .padding(.vertical, Scale.Space.xs)
                 if let off = model.offReason { offLine(off) }
-                if model.panelTab == .fineTune, model.current != nil { PinnedHistogram(model: model, tokens: tokens) }
+                if model.current != nil {
+                    if model.panelTab == .look { PinnedLook(model: model, tokens: tokens) }
+                    if model.panelTab == .fineTune { PinnedHistogram(model: model, tokens: tokens) }
+                }
                 ScrollView { content }
                     .task(id: model.reveal) {  // "Go to": the sections open first (`SectionView`), then the row is brought in
                         guard let id = model.reveal else { return }

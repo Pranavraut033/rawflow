@@ -219,6 +219,7 @@ final class AppModel {
             let result = try await client.waitJob(try await client.libraryMigrateV1(MigrateReq(dryRun: false)))
             try await edit.load(client)
             if case .bool(let on)? = try await client.settingsGet()["learning_mode"] { learningMode = on }
+            await presetShelf.readLists()
             await openLibrary()
             // Nothing to say (no v1 data) goes straight in, as Tauri does.
             if case .migrate(let r)? = result, r.shoots > 0 || r.photos > 0 || !r.skipped.isEmpty {
@@ -337,7 +338,10 @@ final class AppModel {
             flow.changedSoon()
             edit.libraryChanged(c)
         case .serve(.settingsChanged(let changed)):
-            if changed.keys.contains(where: ["favourite_presets", "hidden_presets"].contains) { edit.requeryPresets() }
+            if changed.keys.contains(where: ["favourite_presets", "hidden_presets"].contains) {
+                edit.requeryPresets()
+                Task { await presetShelf.readLists() }
+            }
             if changed.keys.contains("theme"), let client {
                 Task {
                     if case .string(let t)? = try? await client.settingsGet()["theme"] { themeSetting = t }

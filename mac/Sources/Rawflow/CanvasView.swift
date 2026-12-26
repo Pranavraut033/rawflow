@@ -46,13 +46,14 @@ struct CanvasView: View {
         }
     }
 
+    /// A drag on the photo moves it.
+    private var pannable: Bool {
+        model.spaceHeld || (model.isZoomedIn && !model.cropping && !model.picking && !model.retouchOnCanvas)
+    }
+
     private var desiredHandCursor: HandCursor {
-        guard hoveringCanvas else { return .none }
-        if model.spaceHeld { return panning ? .closed : .open }
-        if model.isZoomedIn && !model.cropping && !model.picking && !model.retouchOnCanvas {
-            return panning ? .closed : .open
-        }
-        return .none
+        guard hoveringCanvas, pannable else { return .none }
+        return panning ? .closed : .open
     }
 
     private func syncCursor() {
@@ -189,7 +190,8 @@ struct CanvasView: View {
             if model.retouchOnCanvas, model.frame != nil {
                 RetouchOverlay(model: model, tokens: tokens) { focus.wrappedValue = .photo }
             }
-            if model.spaceHeld || (model.isZoomedIn && !model.cropping && !model.picking && !model.retouchOnCanvas) {
+            // Not under a tool, which has the photo's clicks, nor at Fit without a frame: the canvas may show a button then.
+            if pannable || (model.frame != nil && model.canZoom && !model.retouching) {
                 Color.clear
                     .contentShape(panArea(size), eoFill: true)
                     .gesture(
@@ -204,7 +206,15 @@ struct CanvasView: View {
                             .onEnded { _ in
                                 panning = false
                                 panLast = .zero
-                            }
+                            },
+                        isEnabled: pannable
+                    )
+                    // Beside the drag, so neither waits for the other.
+                    .simultaneousGesture(
+                        SpatialTapGesture(count: 2).onEnded { tap in
+                            focus.wrappedValue = .photo
+                            model.zoomToggle(px: tap.location.x - size.width / 2, py: tap.location.y - size.height / 2)
+                        }
                     )
             }
         }
@@ -246,7 +256,8 @@ struct CanvasView: View {
         .accessibilityLabel(Text(verbatim: photoLabel))
     }
 
-    /// Where a drag pans: the whole canvas but the split's divider, which has its own drag. Space held pans there too.
+    /// Where a drag pans and a double-click zooms: the whole canvas but the split's divider, which has its own drag. Space
+    /// held pans there too.
     private func panArea(_ size: CGSize) -> Path {
         var area = Path(CGRect(origin: .zero, size: size))
         if model.splitShown, model.beforeFrame != nil, !model.spaceHeld, let frame = model.frame {
@@ -313,7 +324,7 @@ struct CanvasView: View {
                 .disabled(zoomOff || (model.canZoom && !model.canZoomOut))
             barText(Text(verbatim: model.zoomLabel).monospacedDigit(), minWidth: 44) { model.zoomToggle() }
                 .accessibilityLabel(Text(verbatim: "Zoom: \(model.zoomLabel)"))
-                .help(Text(verbatim: "Fit ↔ 100 % (Z) · ⌘-scroll or pinch to zoom, drag or scroll to pan"))
+                .help(Text(verbatim: "Fit ↔ 100 % (Z, or double-click the photo) · ⌘-scroll or pinch to zoom, drag or scroll to pan"))
                 .disabled(zoomOff)
             barButton("Zoom in", "plus.magnifyingglass", key: "view.zoom_in") { model.zoomIn() }
                 .disabled(zoomOff)

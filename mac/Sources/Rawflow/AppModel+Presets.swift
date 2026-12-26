@@ -74,6 +74,11 @@ final class PresetsModel {
     private(set) var applying = false
     let app: AppModel
 
+    /// `favs` and `hidden` are the library's. Until they are read a change is not saved: it would replace the stored list.
+    private(set) var listsRead = false
+    /// Changes of the two lists on their way; the saves go one after the other, as serve may answer in any order.
+    @ObservationIgnored private var unsavedLists = 0
+    @ObservationIgnored private var listSave: Task<Void, Never>?
     @ObservationIgnored private var reads = 0
     @ObservationIgnored private var session: SessionId?
     @ObservationIgnored private var hash: String?
@@ -150,14 +155,16 @@ final class PresetsModel {
         }
     }
 
-    private func readLists() async {
-        guard let client = app.client else { return }
-        func names(_ key: String) async -> [String] {
-            guard case .array(let a)? = try? await client.localGet(LocalGetReq(key: key)) else { return [] }
-            return a.compactMap(\.string)
+    /// The favourite and hidden lists: at the start, when the view opens and when they change elsewhere. What is still
+    /// being saved here is newer than any answer.
+    func readLists() async {
+        guard let settings = try? await app.client?.settingsGet(), unsavedLists == 0 else { return }
+        func names(_ key: String) -> [String] {
+            if case .array(let a)? = settings[key] { a.compactMap(\.string) } else { [] }
         }
-        favs = await names("favourite_presets")
-        hidden = await names("hidden_presets")
+        favs = names("favourite_presets")
+        hidden = names("hidden_presets")
+        listsRead = true
     }
 
     nonisolated private static func readInfo(_ client: ServeClient, _ id: String) async -> (String, Info)? {
@@ -253,16 +260,24 @@ final class PresetsModel {
     /// Shows at once and saves in the background; a failed save takes it back and says so.
     private func toggle(_ key: String, _ ids: ReferenceWritableKeyPath<PresetsModel, [String]>, _ p: PresetEntry) {
         guard let client = app.client else { return }
+        guard listsRead else {
+            Task { await readLists() }
+            return app.say(.error, "Your favourite and hidden presets could not be read. Try again.")
+        }
         let b = Self.bareId(p.id)
         func flip() {
             let cur = self[keyPath: ids]
             self[keyPath: ids] = cur.contains(b) ? cur.filter { $0 != b } : cur + [b]
         }
         flip()
-        let next = self[keyPath: ids]
-        Task {
+        unsavedLists += 1
+        let before = listSave
+        listSave = Task {
+            await before?.value
+            defer { unsavedLists -= 1 }
             do {
-                try await client.localSet(LocalSetReq(key: key, value: .array(next.map { .string($0) })))
+                let next = self[keyPath: ids]
+                try await client.settingsSet(SettingsSetReq(key: key, value: .array(next.map { .string($0) })))
             } catch {
                 flip()
                 app.say(.error, Self.errorText(error))

@@ -67,6 +67,14 @@ extension EditModel {
         pokeActionBar()
         setPos(ViewPos(zoom: viewPos.zoom == nil ? 1 : nil))
     }
+    /// A double-click on the photo at (px, py), points from the canvas centre: Fit ↔ 100 % there. Not while a tool has the
+    /// photo's clicks.
+    func zoomToggle(px: Double, py: Double) {
+        guard canZoom, !retouching else { return }
+        guard let g = geo() else { return zoomToggle() }
+        pokeActionBar()
+        setPos(zoomToggled(viewPos, g.o, g.vw, g.vh, px: px * pointScale, py: py * pointScale))
+    }
     /// ⌘+: Fit → 100 %, else twice as much (snapping to Fit if crossing near it), up to the largest zoom.
     func zoomIn() {
         guard canZoom else { return }

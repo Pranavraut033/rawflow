@@ -282,10 +282,16 @@ public struct KeyRouter: Sendable {
 }
 
 extension KeyMenuItem {
+    /// What the mouse does in Edit and no menu shows. For the shortcut sheet only: these are not keys.
+    public static let mouse = [
+        ("mouse.zoom", "Double-click", "On the photo: 100 % at that point, and back to Fit"),
+        ("mouse.favourite", "Right-click", "On a preset: add to or remove from favourites"),
+    ].map { KeyMenuItem(action: $0, label: $2, menu: "", shown: [$1], keyEquivalent: nil) }
+
     /// A `keys.json` key as people read it: "Shift+Cmd+Z" as "⇧⌘Z", "ArrowLeft" as "←" (Tauri `showKey`).
     public static func symbols(_ key: String) -> String {
-        [("Ctrl+", "⌃"), ("Shift+", "⇧"), ("Alt+", "⌥"), ("Cmd+", "⌘"), ("Plus", "+"), ("Arrow", ""), ("Left", "←"),
-         ("Right", "→"), ("Up", "↑"), ("Down", "↓")]
+        [("Ctrl+", "⌃"), ("Shift+", "⇧"), ("Alt+", "⌥"), ("Cmd+", "⌘"), ("Plus", "+"), ("ArrowLeft", "←"),
+         ("ArrowRight", "→"), ("ArrowUp", "↑"), ("ArrowDown", "↓")]
             .reduce(key) { $0.replacingOccurrences(of: $1.0, with: $1.1) }
     }
 }

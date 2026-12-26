@@ -123,8 +123,9 @@ extension EditModel {
         case .details: return []
         case .history: return [PanelStops(id: "history", controls: history.map { String($0.entry.seq) })]
         case .look:
-            let off = DocPath.get(doc, "preset") == nil
-            return notesStops + [PanelStops(id: "look", controls: off ? [] : [panel.strength.id])]
+            // Without a preset Strength is off, and it has no heading to stand on in its place.
+            let strength = PanelStops(id: "look", controls: [panel.strength.id])
+            return (DocPath.get(doc, "preset") == nil ? [] : [strength]) + notesStops
         case .fineTune: break
         }
         return notesStops + panel.sections.filter { SectionView.hasVisibleControls($0) }.map { section in

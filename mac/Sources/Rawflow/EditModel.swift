@@ -157,7 +157,7 @@ final class EditModel {
     /// The view the frame on screen was rendered for; the stand-in transform runs from it to `shownPos`.
     private(set) var drawnPos = ViewPos.fit
     /// The open photo's size and orientation, for the zoom arithmetic (`library_metadata`).
-    private(set) var meta: Meta?
+    var meta: Meta?
     var schedule = RenderSchedule(gpu: false)
     private var lanes = LaneFilter()
     /// Before frames keep their own drop rule, so a newer after frame on the same lane never drops one.
