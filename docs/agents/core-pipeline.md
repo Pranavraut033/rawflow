@@ -90,7 +90,7 @@ Edit documents and presets that feed `Params` are in [core-edit-model.md](core-e
 | `crates/core/src/preview/gpu.rs` | wgpu path: S02 stages 2–5 as fragment passes (feature `gpu`) |
 | `crates/core/src/shaders/preview.wgsl` | The GPU shader |
 | `crates/core/src/geometry.rs` | Stage 5: `Mapper` and `apply` (one resample, then resize) |
-| `crates/core/src/lens.rs` | Sony distortion knots from the ARW (SubIFD tag 0x7037) |
+| `crates/core/src/lens.rs` | Sony distortion knots from the ARW (SubIFD tag 0x7037); `in_use` puts the manual amount over them and is the only source of knots for a mapping |
 | `crates/core/src/lut.rs` | `.cube` parser, tetrahedral interpolation; display-referred input only |
 | `crates/core/src/tiff.rs` | Minimal TIFF walk for ARW tags rawler doesn't expose |
 | `crates/core/src/exif.rs` | Reads EXIF from the original; writes a fresh APP1 (S08 fields only, no serials) |

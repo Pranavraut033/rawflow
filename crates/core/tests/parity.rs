@@ -6,6 +6,7 @@
 mod common;
 
 use rawflow_core::geometry;
+use rawflow_core::lens;
 use rawflow_core::look::{self, Params};
 use rawflow_core::preview::{Backend, Engine, Frame, RenderRequest, View, Zoom};
 use rawflow_core::render::{self, Linear, WbPreset};
@@ -380,8 +381,13 @@ fn reference(lin: &Linear, p: &Params) -> image::RgbImage {
         1.0,
         desat,
     );
-    let knots = lin.knots.as_deref().filter(|_| p.distortion);
-    render::quantize8(&geometry::apply(f, &p.geometry, lin.orientation, knots))
+    let knots = lens::in_use(lin.knots.as_deref(), p, (lin.w, lin.h));
+    render::quantize8(&geometry::apply(
+        f,
+        &p.geometry,
+        lin.orientation,
+        knots.as_deref(),
+    ))
 }
 
 /// `(max, mean)` of the frame against an 8-bit image of the same size.
@@ -1319,6 +1325,57 @@ fn s02_a55_geometry_parity() {
     assert!(bad.is_empty(), "S02-A55:\n{}", bad.join("\n"));
 }
 
+/// S02-A72: manual distortion alone (a JPEG too), over the camera's knots and with them off, GPU against CPU, preview
+/// against export; amount 0 adds no pass, and a frame after another amount has the bytes of a new engine's.
+#[test]
+fn s02_a72_manual_distortion_parity() {
+    let Some(gpu) = gpu() else {
+        return common::skip("gpu", "no adapter; S02-A72");
+    };
+    let cpu = engine(false, false);
+    let mut camera = detail_chart();
+    camera.raw = true;
+    camera.knots = Some(vec![1.0, 1.04, 1.12]);
+    let at = |distortion_amount: f32, distortion: bool| Params {
+        distortion_amount,
+        distortion,
+        ..params()
+    };
+    let mut bad = Vec::new();
+    for (name, lin, p) in [
+        ("no knots 70", &detail_chart(), at(70.0, true)),
+        ("no knots -70", &detail_chart(), at(-70.0, false)),
+        ("camera 70", &camera, at(70.0, true)),
+        ("camera off 70", &camera, at(70.0, false)),
+    ] {
+        let name = format!("manual distortion, {name}");
+        bad.extend(case(&name, &gpu, &cpu, lin, &p, Some(&at(0.0, true))));
+    }
+    case("neutral", &gpu, &cpu, &detail_chart(), &params(), None);
+    assert_eq!(gpu.gpu_last_passes(), Some(2), "scene, display");
+
+    let id = gpu.open_linear(camera.clone()).unwrap();
+    for (i, p) in [
+        at(40.0, true),
+        at(41.0, true),
+        at(41.0, false),
+        at(0.0, true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut r = fit(i as u64 + 1, (1600, 1000));
+        r.params = p;
+        let kept = gpu.render(id, &r).unwrap();
+        let fresh = engine(true, false);
+        let other = fresh.open_linear(camera.clone()).unwrap();
+        if fresh.render(other, &r).unwrap().rgba != kept.rgba {
+            bad.push(format!("step {i}: the map of another amount"));
+        }
+    }
+    assert!(bad.is_empty(), "S02-A72:\n{}", bad.join("\n"));
+}
+
 /// S03-A35 (the region half): a 1:1 frame off centre of a larger image with lens, rotate,
 /// `flip_h` and straighten (and the same with perspective), on both backends, against the same rectangle of the
 /// export. The neighbourhood steps are on, so a margin one pixel short would show at the frame's edge.
@@ -1327,16 +1384,17 @@ fn s03_a35_geometry_region_parity() {
     let Some(gpu) = gpu() else {
         return common::skip("gpu", "no adapter; S03-A35 region parity");
     };
-    for (vertical, horizontal) in [(0.0, 0.0), (30.0, -20.0)] {
-        region_parity(&gpu, vertical, horizontal);
+    for (vertical, horizontal, amount) in [(0.0, 0.0, 0.0), (30.0, -20.0, 0.0), (0.0, 0.0, 80.0)] {
+        region_parity(&gpu, vertical, horizontal, amount);
     }
 }
 
-fn region_parity(gpu: &Engine, vertical: f32, horizontal: f32) {
+fn region_parity(gpu: &Engine, vertical: f32, horizontal: f32, distortion_amount: f32) {
     let cpu = engine(false, false);
     let mut lin = synth(2000, 1500);
     lin.knots = Some(vec![1.0, 1.03, 1.1]);
     let p = Params {
+        distortion_amount,
         geometry: geo(|g| {
             g.rotate = 90;
             g.flip_h = true;

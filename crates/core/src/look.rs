@@ -513,6 +513,8 @@ pub struct Params {
     pub curves_photo: Curves,
     /// `optics.distortion` (S01 §3.2): lens correction on or off.
     pub distortion: bool,
+    /// `optics.distortion_amount` (S01 §3.2), −100..100 on top of it; 0 = none (`lens::in_use`).
+    pub distortion_amount: f32,
     /// Applied through `wb_cam` (S02 §3.5).
     pub wb_preset: WbPreset,
     /// `wb_preset` for this photo's camera (None = as shot, or ignored). Set by `render` and the preview, like `wb_auto`.
@@ -564,6 +566,7 @@ impl Default for Params {
             curves_preset: Curves::default(),
             curves_photo: Curves::default(),
             distortion: true,
+            distortion_amount: 0.0,
             wb_preset: WbPreset::default(),
             wb_cam: None,
             retouch: Vec::new(),

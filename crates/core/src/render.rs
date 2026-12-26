@@ -7,7 +7,7 @@
 //!   WB shift, tone regions, saturation/vibrance, HSL, monochrome
 //! → sigmoid tone curve (contrast, skew, partial hue preservation) → sRGB encode
 //! → **display**: clarity, `.cube` LUT × strength, split tone, fade, vignette, grain
-//! → lens distortion (camera's knots) → orientation, rotate, straighten, crop, resize
+//! → lens distortion (camera's knots, manual amount) → orientation, rotate, straighten, crop, resize
 //! → JPEG q90 (+ EXIF).
 //! Slider maths are our own simple formulas (not ported from darktable or RapidRAW).
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
@@ -756,8 +756,8 @@ fn geometry_stage(s: Staged) -> (Frame32, RenderInfo) {
         orientation,
     } = s;
     let t = timing::start();
-    let knots = knots.as_deref().filter(|_| p.distortion);
-    let frame = crate::geometry::apply(frame, &p.geometry, orientation, knots);
+    let knots = crate::lens::in_use(knots.as_deref(), &p, (frame.w, frame.h));
+    let frame = crate::geometry::apply(frame, &p.geometry, orientation, knots.as_deref());
     timing::add("geometry", t);
     info.width = frame.w as u32;
     info.height = frame.h as u32;

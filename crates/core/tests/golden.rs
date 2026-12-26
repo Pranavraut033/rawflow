@@ -450,7 +450,13 @@ fn render2(px: Vec<[f32; 3]>, edits: &[(&str, &str)]) -> image::RgbImage {
     let p = edit::resolve(&look.preset, &doc_of(edits));
     let mut px = px;
     let f = develop(&mut px, W, H, 0.0, &p, look.lut.as_ref(), 42, None, 1.0);
-    quantize8(&rawflow_core::geometry::apply(f, &p.geometry, 1, None))
+    let knots = rawflow_core::lens::in_use(None, &p, (W, H));
+    quantize8(&rawflow_core::geometry::apply(
+        f,
+        &p.geometry,
+        1,
+        knots.as_deref(),
+    ))
 }
 
 fn max_diff(a: &image::RgbImage, b: &image::RgbImage) -> u8 {
@@ -484,6 +490,7 @@ const BW_MIX: &[(&str, &str)] = &[
     ("hsl.red.l", "80"),
     ("hsl.blue.l", "-80"),
 ];
+const DISTORTION: &[(&str, &str)] = &[("optics.distortion_amount", "80")];
 const WB_PICK: &[(&str, &str)] = &[("basic.wb_pick", "1.4,0.8")];
 const FLIP_H: &[(&str, &str)] = &[("geometry.flip_h", "true")];
 const FLIP_V: &[(&str, &str)] = &[("geometry.flip_v", "true")];
@@ -509,6 +516,7 @@ const NEW_GOLDENS: &[(&str, &[(&str, &str)], bool)] = &[
     ("tone_limit", TONE_LIMIT, false),
     ("grading", GRADING, false),
     ("bw_mix", BW_MIX, false),
+    ("distortion", DISTORTION, false),
     ("nr_luma", NR_LUMA, true),
     ("nr_color", NR_COLOR, true),
     ("nr_detail", NR_DETAIL, true),
@@ -529,7 +537,7 @@ fn new_golden(name: &str) -> image::RgbImage {
     )
 }
 
-/// S02 §3.12 / A27 / A31 / A67 (`tone_limit`) / A70 (`grading`) / A71 (`bw_mix`): the new ops' goldens, each differing from the neutral render (detail ones by max > 3).
+/// S02 §3.12 / A27 / A31 / A67 (`tone_limit`) / A70 (`grading`) / A71 (`bw_mix`) / A72 (`distortion`): the new ops' goldens, each differing from the neutral render (detail ones by max > 3).
 #[test]
 fn s02_a27_goldens_new_ops() {
     set_exact_math(true);
@@ -737,6 +745,7 @@ fn s02_a3_neutral_params_change_nothing() {
             ..Default::default()
         },
         distortion: true,
+        distortion_amount: 0.0,
         wb_preset: rawflow_core::render::WbPreset::AsShot,
         retouch: Vec::new(),
     };
@@ -751,7 +760,10 @@ fn s02_a3_neutral_params_change_nothing() {
             ("detail.sharpen.masking", "80"),
         ],
         &[("basic.wb_pick", "1,1"), ("basic.wb_preset", "as_shot")],
-        &[("optics.distortion", "true")],
+        &[
+            ("optics.distortion", "true"),
+            ("optics.distortion_amount", "0"),
+        ],
     ] {
         assert_eq!(
             render2(detail_chart(), edits).as_raw(),

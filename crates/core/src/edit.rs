@@ -2301,6 +2301,11 @@ fn resolve_unclamped(
         _ => None,
     });
     let basic = basic.unwrap_or_default();
+    let optics = doc.ops.iter().find_map(|o| match o {
+        Op::Optics(x) => Some(x.clone()),
+        _ => None,
+    });
+    let optics = optics.unwrap_or_default();
     let mut p = Params {
         exposure_target_ev: (preset_normalize.exposure_target_ev * s as f64
             + norm.and_then(|n| n.exposure_target_ev).unwrap_or(0.0))
@@ -2365,14 +2370,8 @@ fn resolve_unclamped(
         wb_preset: basic.wb_preset.map_or(Default::default(), Into::into),
         curves_preset: curves(curve_of(preset_ops), f64::from(s.clamp(0.0, 1.0))),
         curves_photo: curves(curve_of(&doc.ops), 1.0),
-        distortion: doc
-            .ops
-            .iter()
-            .find_map(|o| match o {
-                Op::Optics(x) => x.distortion,
-                _ => None,
-            })
-            .unwrap_or(true),
+        distortion: optics.distortion.unwrap_or(true),
+        distortion_amount: optics.distortion_amount.unwrap_or(0.0) as f32,
         // The photo's own, never a preset's, so never scaled by strength.
         retouch: doc.spots().to_vec(),
         ..Default::default()
@@ -2886,7 +2885,16 @@ pub fn panel() -> Panel {
             section(
                 "optics",
                 "Optics",
-                vec![switch("optics.distortion", "Distortion correction", true)],
+                vec![
+                    switch("optics.distortion", "Distortion correction", true),
+                    slider(
+                        "optics.distortion_amount",
+                        "Manual distortion",
+                        false,
+                        1.0,
+                        zero,
+                    ),
+                ],
             ),
         ],
         strength: slider("strength", "Strength", false, 0.01, Some(1.0)),
@@ -3431,7 +3439,7 @@ mod panel_tests {
 {"curve":{"luma":[[0,0],[0.5,0.55],[1,1]],"r":[[0,0],[1,0.95]],"g":[[0,0.02],[1,1]],"b":[[0,0],[1,1]]}},
 {"detail":{"clarity":12,"dehaze":30,"nr":{"luma":20,"color":25,"detail":60},"sharpen":{"amount":40,"radius":1.2,"masking":30}}},
 {"effects":{"fade":10,"vignette":-20,"grain":{"amount":15,"size":1.5}}},
-{"optics":{"distortion":false}},
+{"optics":{"distortion":false,"distortion_amount":-12}},
 {"geometry":{"crop":[0.1,0.1,0.8,0.8],"flip_h":true,"flip_v":false,"rotate":90,"straighten":2.5}},
 {"retouch":{"spots":[{"kind":"heal","x":0.5,"y":0.4,"r":0.01,"feather":0.5,"sx":0.6,"sy":0.4}]}}
 ]}"#;

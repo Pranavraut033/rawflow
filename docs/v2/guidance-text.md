@@ -80,6 +80,7 @@ HSL tab sentences (no `push`; the "?" uses the `basic.hsl` row):
 | key | label | sentence | example | push |
 |---|---|---|---|---|
 | `optics.distortion` | Distortion correction | corrects the bending that wide lenses add to straight lines. | a door frame that bows outward becomes straight. | `[false, true]` |
+| `optics.distortion_amount` | Manual distortion | straightens bent lines by hand, for lenses the camera does not correct. | drag right when a wall bulges outward, left when it bends inward. | `[-60, 60]` |
 
 ## Presets panel
 

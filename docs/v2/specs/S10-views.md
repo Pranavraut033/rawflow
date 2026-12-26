@@ -82,6 +82,7 @@ light has no control, Saturation is under "More", and Detail, Effects and Optics
 | `geometry.flip_v` | Flip vertical | Geometry | crop tool |
 | `geometry.straighten` | Straighten | Geometry | crop tool |
 | `optics.distortion` | Distortion correction | Optics | always |
+| `optics.distortion_amount` | Manual distortion | Optics | always |
 | `strength` (S01's document strength) | Strength | outside the groups | never hidden |
 
 `retouch.spots` (`ControlKind::Retouch`) and every `geometry.` control are in the core's `edit::panel()` table so that a
@@ -157,7 +158,7 @@ document over its preset, each panel field's values, so no front end does preset
 - **Preset curve.** The preset's curve per channel (`FineTune.curve`, the renderer's own table at strength
   clamp(s, 0, 1), `None` when the channel is absent) is drawn as a dashed line under the photo's curve.
 - A preset that is not installed is not an error: `preset_missing` is true and the bases are the neutral preset's
-  (S05-A33). Photo-only controls (Subject light, white balance choice and picker, crop, rotate, flips, straighten, distortion) show the
+  (S05-A33). Photo-only controls (Subject light, white balance choice and picker, crop, rotate, flips, straighten, both distortion controls) show the
   document as before and are not in `fields`.
 
 | Path(s) | Blend | `base` | `shown` | `offset` | `unset` | `live` |

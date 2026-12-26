@@ -112,7 +112,7 @@ Numbers are finite. (`S01-A28`, `S01-A43`)
 | `detail.nr.detail` | f64 | 0..100 | absent (S02: renders as 50), so an explicit value is always kept | any while both resolved `nr` amounts (§3.3) are 0 | new (2026-12-13, `PIPELINE_VERSION` 5) |
 | `effects.grain.size` | f64 | 0.5..4.0 | absent (S02: renders as 1.0) | any while the resolved amount (§3.3) is 0 | v1 `basic.grain` |
 | `optics.distortion` | bool | — | **true** | false | v1 (always on) |
-| `optics.distortion_amount` | f64 | −100..100 | 0 | 0 | v3 (2026-12-25): set by hand, on any lens; stored, not drawn yet |
+| `optics.distortion_amount` | f64 | −100..100 | 0 | 0 | v3 (2026-12-25): set by hand, on any lens and file kind, over the camera's own correction (S02 §3.9); positive straightens lines that bulge outward |
 | `geometry.rotate` | integer | 0, 90, 180, 270 | 0 | 0 | v1 |
 | `geometry.flip_h`, `.flip_v` | bool | — | false | false | new |
 | `geometry.straighten` | f64 | −45..45 | 0 | 0 | v1 |

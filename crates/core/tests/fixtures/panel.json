@@ -1787,6 +1787,21 @@
           "fields": [
             "optics.distortion"
           ]
+        },
+        {
+          "id": "optics.distortion_amount",
+          "label": "Manual distortion",
+          "front": false,
+          "kind": {
+            "kind": "slider",
+            "lo": -100.0,
+            "hi": 100.0,
+            "step": 1.0,
+            "default": 0.0
+          },
+          "fields": [
+            "optics.distortion_amount"
+          ]
         }
       ]
     }

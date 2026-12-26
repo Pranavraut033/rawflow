@@ -248,6 +248,12 @@
       "example": "a door frame that bows outward becomes straight.",
       "push": [false, true]
     },
+    "optics.distortion_amount": {
+      "label": "Manual distortion",
+      "sentence": "straightens bent lines by hand, for lenses the camera does not correct.",
+      "example": "drag right when a wall bulges outward, left when it bends inward.",
+      "push": [-60, 60]
+    },
     "strength": {
       "label": "Strength",
       "sentence": "sets how strongly the chosen preset is applied, from none to extra strong.",

@@ -131,7 +131,7 @@ rawflow edit set DSC01408 exposure_ev=0.3 contrast=10 hsl.orange.s=-20
 | `detail.sharpen.masking`, `detail.nr.detail` | 0..100 |
 | `grain.size` | 0.5..4 |
 | `optics.distortion` | `true`, `false` (lens distortion correction, on by default) |
-| `optics.distortion_amount` | −100..100 |
+| `optics.distortion_amount` | −100..100 (distortion by hand, on any lens and on top of the correction above; above 0 straightens lines that bulge outward) |
 | `rotate` | 0, 90, 180 or 270 |
 | `straighten` | −45..45 degrees |
 | `crop` | `x,y,w,h` as fractions; `w` and `h` at least 0.05 |
@@ -144,7 +144,6 @@ rawflow edit set DSC01408 exposure_ev=0.3 contrast=10 hsl.orange.s=-20
 | `subject_lift` | EV −1..1.5 on people; `look auto` sets it, 0 turns it off |
 
 `split_tone` is colour grading: a hue and a strength (`_sat`) for the shadows, the midtones and the highlights.
-`optics.distortion_amount` is stored but does not change the picture yet.
 
 Every key also has a full path (`basic.contrast`, `detail.clarity`, `effects.fade`, `geometry.crop`, `normalize.auto_wb`), which is what
 errors and the stored edit use. Keys shown above with a leading `basic.`, `curve.`, `detail.`,

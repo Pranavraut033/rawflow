@@ -125,7 +125,7 @@ The `nr` levels run as one pass to float planes and one pass per level writing p
 targets), 6 passes at `s = 1`; their four textures are made on the first render with `nr` on and count 16 bytes a texel
 each. The finished planes stay with the uploaded rectangle, and no `nr` pass runs until something they were made from changes (`S02-A69`).
 **Source rectangle** = the bounding box of the frame's four corners mapped through `geometry::output_to_source`, grown by
-what a sample reads around a position (1 pixel before, 2 after; S02 §3.9), the margin and, when `distortion` is on, by `lens::max_shift(knots, w, h)`. **Bound:** the frame is at most `F_w × F_h`
+what a sample reads around a position (1 pixel before, 2 after; S02 §3.9), the margin and by `lens::max_shift(knots, w, h)` of the knots in use (S02 §3.9). **Bound:** the frame is at most `F_w × F_h`
 (the viewport, or the `Fit` frame when larger), and the bounding box of a rotated `F_w × F_h` box is at most
 `F_w + F_h` on each side, so each side of the texture is ≤ `F_w + F_h + 2·⌈(margin + max_shift)·s⌉` pixels, whatever the
 photo's size (Q16 covers a sum above the adapter's `max_texture_dimension_2d`).
@@ -260,6 +260,7 @@ engine's CPU path. GPU cases skip with a logged notice when no adapter exists.
 | S03-A56 | A RAW with `subject_lift = 1`: after a render at +3 EV, target +1 and Tungsten, frames at three other edits equal a fresh session's byte for byte and the export within S02's tolerance. Skip `model`, `samples`. |
 | S03-A57 | A session opened without the subject model lifts the next frame once the model is installed, without a reopen. Skip `model`. |
 | S03-A58 | A decode dropped from memory fails when it is decoded again: the next render returns the same error and `decodes` does not rise, although the file would decode by then. |
+| S03-A59 | A coloured patch off the centre, `optics.distortion_amount` −100, −40, 0, 40, 100, with and without camera knots and a crop: in the 1:1 frame the patch lies within 1 px of the place `retouch_marks` gives for it, `retouch_point` there gives the decoded place back within 0.5 px, and `pick_white` there gives the same gains every time. |
 
 ## 6. Non-goals
 

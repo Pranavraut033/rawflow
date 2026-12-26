@@ -102,7 +102,7 @@ pub struct FineTune {
 }
 
 /// Paths a preset can never set (S01 §2.8); the panel shows the document's value.
-pub const PHOTO_ONLY: [&str; 10] = [
+pub const PHOTO_ONLY: [&str; 11] = [
     "normalize.subject_lift",
     "basic.wb_preset",
     "basic.wb_pick",
@@ -112,6 +112,7 @@ pub const PHOTO_ONLY: [&str; 10] = [
     "geometry.flip_v",
     "geometry.straighten",
     "optics.distortion",
+    "optics.distortion_amount",
     "retouch.spots",
 ];
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Document version 3 (S01 §2.7, §3.2.1) and preset schema 3 (S06 §2.3): local masks, split-tone midtones, manual
-//! distortion and clone spots. Only the format; none of them changes a pixel yet.
+//! distortion and clone spots. Only the format.
 
 use rawflow_core::edit::{self, local, EditDoc, Group, Loaded, Op, SpotKind};
 use rawflow_core::preset::{self, PresetError};
@@ -426,11 +426,12 @@ fn s01_a44_local_is_the_photos_own() {
         (e.code(), &e.detail()["path"]),
         ("E_DOC_INVALID", &json!("local"))
     );
-    // Not drawn yet, or (a midtone hue without strength, a strength below 0) nothing to draw: the render gets what it got.
+    // Not drawn yet, or (a midtone hue without strength, a strength below 0) nothing to draw: the render gets what it
+    // got. The other two are drawn: strength does not scale them.
     let look = presets::find("true-natural").unwrap().preset;
     for (name, op) in each_new() {
-        if name == "clone" {
-            continue; // a spot reaches `Params::retouch`, which leaves its pixels alone (`retouch.rs`)
+        if ["clone", "distortion_amount"].contains(&name) {
+            continue;
         }
         let mut d = doc_of(&op, 3);
         d.strength = Some(0.5);
@@ -442,6 +443,9 @@ fn s01_a44_local_is_the_photos_own() {
         assert_eq!(show(&d), show(&plain), "{name}");
         edit::to_v1(&d).unwrap();
     }
+    let mut bent = doc_of(&each_new()[2].1, 3);
+    bent.strength = Some(0.5);
+    assert_eq!(edit::resolve(&look, &bent).distortion_amount, -20.0);
     let clone = doc_of(&each_new()[3].1, 3);
     assert_eq!(clone.spots()[0].kind, SpotKind::Clone);
 }

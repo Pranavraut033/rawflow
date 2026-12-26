@@ -1785,6 +1785,21 @@
             "kind": "switch"
           },
           "label": "Distortion correction"
+        },
+        {
+          "fields": [
+            "optics.distortion_amount"
+          ],
+          "front": false,
+          "id": "optics.distortion_amount",
+          "kind": {
+            "default": 0.0,
+            "hi": 100.0,
+            "kind": "slider",
+            "lo": -100.0,
+            "step": 1.0
+          },
+          "label": "Manual distortion"
         }
       ],
       "id": "optics",

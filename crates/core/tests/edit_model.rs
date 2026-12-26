@@ -273,6 +273,7 @@ fn s01_a6_neutral_values_change_nothing() {
         // effects.grain.size: v1 `resolve` copies a photo size into `Params` even at amount 0
         // (the pixels do not change), so its debug string differs; checked at its absent default.
         ("optics.distortion", "true"),
+        ("optics.distortion_amount", "0"),
         ("geometry.rotate", "0"),
         ("geometry.flip_h", "false"),
         ("geometry.flip_v", "false"),

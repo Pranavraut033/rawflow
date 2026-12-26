@@ -74,7 +74,7 @@ allows, in this order. L = later; the design must not block it.**
 | Colour | WB temp/tint (have), **WB presets, grey-point picker**, saturation, vibrance, HSL (have) | 3-way colour grading, B&W mix | — |
 | Detail | **sharpening, noise reduction** (luma, colour), clarity (have) | texture, dehaze | AI denoise |
 | Effects | vignette, grain, fade, LUT (have) | glow | borders |
-| Optics | Sony distortion (have) | Lensfun profiles | defringe |
+| Optics | Sony distortion, manual distortion (have) | Lensfun profiles | defringe |
 | Retouch / local | **spot heal, red-eye** (owner, 2026-12-23) | clone spots, gradients, brush, subject and sky masks (owner, 2026-12-25; the edit format holds them, S01 §3.2.1) | — |
 | Viewing | zoom/pan/1:1, before/after (hold + split), **histogram, clipping warnings**, EXIF panel | — | soft proof |
 | Editing workflow | **undo/redo + history**, reset per slider/all, **copy/paste edits with a picker**, apply to selected | named snapshots, match exposure/WB to a reference, match look | — |
