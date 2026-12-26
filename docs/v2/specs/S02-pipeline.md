@@ -207,8 +207,8 @@ the photo alone and no preset or slider moves it. With a `wb_preset` the auto EV
 
 `subject::find` runs the model once per photo for both of its uses. Subject light takes the mask whatever `raw_max` is, with
 its fade in places far brighter than the person. A people mask (§3.3c) takes it without that fade, and only when `raw_max`
-is at least `FOUND_MIN` = 0.5; below that the answer is "no person found". **0.5 is the model's middle value and not
-measured on photos yet** (`docs/spikes.md` § "Masks"). (`S02-A71`)
+is at least `FOUND_MIN` = 0.5; below that the answer is "no person found". 0.5 is the model's middle value; on 37 photos it
+kept every photo with people and turned away 11 of 17 without (`docs/spikes.md` § "Masks"). (`S02-A71`)
 
 ### 3.3c Masks (`local`, S01 §3.2.1; `local.rs`)
 

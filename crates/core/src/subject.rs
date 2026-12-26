@@ -231,7 +231,7 @@ pub fn sample(mask: &[f32], u: f32, v: f32) -> f32 {
 }
 
 /// The lowest `raw_max` that counts as a person for a mask (S02 §3.3b): the model's own middle value.
-/// shortcut: not measured on photos yet, `S02-A66` prints the numbers; set it from them once the model can be run.
+/// Measured on 37 photos (docs/spikes.md, Masks): people 0.98 and up, most photos without any under 0.25.
 pub const FOUND_MIN: f32 = 0.5;
 
 /// What the model says of one photo, before any use of it (S02 §3.3b). Both grids are REFINED².
@@ -331,8 +331,12 @@ impl SubjectModel {
                 MODEL_BYTES / 1_000_000
             ));
         }
+        // CoreML (ort's macOS default) compiles this model for about 14 s in every process that loads it.
         let session = ort::session::Session::builder(crate::scene::ort_env()?)
-            .and_then(|mut b| b.commit_from_file(model_path()))
+            .map_err(|e| format!("loading subject model: {e}"))?
+            .with_auto_device(ort::session::builder::AutoDevicePolicy::PreferCPU)
+            .map_err(|e| format!("loading subject model: {e}"))?
+            .commit_from_file(model_path())
             .map_err(|e| format!("loading subject model: {e}"))?;
         Ok(Self { session })
     }

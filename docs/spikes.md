@@ -1255,11 +1255,12 @@ Temporary probe, release build, DSC02719.ARW (6000 × 4000, grid 1536 × 1024), 
 
 - **The first mask costs most:** the slider formulas run per pixel instead of once per photo. Seven more add only their weights.
 - **The largest brush** is far over the 10 ms the design allows before the preview should keep all but the last stroke.
-- **"No person found" is not measured.** The limit on the model's raw maximum is 0.5, its middle value. The only copy of the model within reach
-  of this work was a link into the owner's app data, which was not opened. To measure: `S02-A66` with `RAWFLOW_SAMPLES` and a
-  `RAWFLOW_DATA_DIR` that holds the model prints it for the 37 camera JPEGs. By eye, clearly people: 02341, 02477, 02504, 02612, 02639, 02666,
-  02693, 02746, 02773, 02801, 02855, 02883, 02909, 02992, 03019, 03046. Nobody: 02273, 02274, 02368, 02423, 02450, 02530, 02557, 02585, 02718 to 02723, 02828,
-  02965, 03073. Unclear: 02272 (dark), 02275 and 02938 (tiny and far), 02395 (statues).
+- **"No person found", measured 2026-12-26** with `S02-A66` on 960 px copies of the 37 camera JPEGs, sorted by eye before. The 16 photos with people have a
+  raw maximum of 0.98 to 1.0. Of the 17 without, 11 are under 0.25, one is at 0.71 (02722) and five at 0.99 to 1.0 (02273, 02274, 02423, 02721, 02723), which
+  no limit can separate. Unclear ones: 02272 0.08; 02275, 02395 and 02938 1.0. `FOUND_MIN` stays at 0.5.
+- **The people model runs on the CPU.** ONNX Runtime's macOS default, CoreML, compiled it for the Neural Engine for about 14 s in every process.
+  One `render --size 900` of DSC02773.ARW with a people mask, release build: 16.8 s before, 1.8 s after (6.5 s the first time, file not yet
+  cached); the two pictures differ by 55 dB PSNR. A long batch was not timed.
 
 ### Masks in the preview (2026-12-26, S03 §2.27)
 
@@ -1284,7 +1285,7 @@ eight masks are that brush, two more with the same strokes as each other (they s
   CPU path). It holds the photo's render lock.
 - **Render lock at the first people mask**, with a made-up answer already there: the frame takes 11.9 / 13.6 / 16.3 ms on the GPU and
   36.3 / 37.8 / 47.5 on the CPU (7 runs), all of it under the lock. The model itself runs before that, outside the lock (`S03-A67`). **Its own time is not
-  measured:** no copy of the model was within reach.
+  measured alone:** see the CPU note above.
 - **Memory:** 1 brush 12.6 MB and 8 masks 69.2 MB beside the decode; on the GPU 3.1 MB and 25.2 MB. Eight different grids, two kept
   brushes and the tones of a range add up to 81.8 MB.
 
