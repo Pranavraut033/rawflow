@@ -18,6 +18,7 @@ Newest first. This log starts with the pro tools build; earlier work is in `CHAN
   behind a cull.
 - **Checks:** the Rust suite (927 passed, none failed). The Swift and Tauri tests were not run again, as neither changed.
 - **Cost:** about 45 ms when a photo that would be brightened is opened or exported.
+- **Verdict:** the owner looked at the night portraits and said they look right.
 - **Not solved:** noise in night photos, and strong presets that turn a face in shadow nearly black.
 
 ### 2026-12-26: Pro tools, phase 4 (masks)
