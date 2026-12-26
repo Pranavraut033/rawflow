@@ -7,12 +7,17 @@ Refresh the counts with `python3 tools/devlog.py`. Decisions and their reasons a
 
 Newest first. This log starts with the pro tools build; earlier work is in `CHANGELOG.md` and git, and in the counts below.
 
-### 2026-12-26: Pro tools, phase 4 (masks), in progress
+### 2026-12-26: Pro tools, phase 4 (masks)
 
-- **Done:** gradient, radial, brush, people and a simple sky mask in the core, live preview (CPU and GPU), export, CLI
-  and app commands. A photo whose mask needs a missing model is not exported and says why.
-- **In progress:** the Masks screen in the Mac app, started at 17:15 as one step. One review follows it.
-- **Not measured:** how sure the people model must be before "no person found". The limit is a guess of 0.5.
+- Masks in the Mac app (M): gradient, radial, brush, people and a simple sky mask, each with its own sliders, handles on
+  the photo, and painting that adds to or erases from any mask. The same masks work in the CLI and in export.
+- **Reviews:** one, 6 problems, 5 fixed. A re-check of those fixes found 2 rare ways to lose a mask change, both fixed.
+- **People model:** a first people mask took 16.8 s in one render and now takes 1.8 s, because the model no longer gets
+  compiled for the Neural Engine in every process. The "no person found" limit held on 37 photos: it kept all 16 with
+  people and turned away 11 of the 17 without.
+- **Checks on the final branch:** the Rust suite (1,054 passed; the 2 that failed in a side runner pass through cargo),
+  215 Swift tests against the real engine, and 267 Tauri tests.
+- **Not tried:** nobody has clicked through the new tools in the running app.
 - **Out of this round:** automatic sky selection (stopped before it measured anything), picking a colour range, and
   renaming or reordering masks.
 
@@ -55,29 +60,29 @@ Newest first. This log starts with the pro tools build; earlier work is in `CHAN
 ## Stats
 
 <!-- stats:start -->
-Counted on 2026-12-26 17:17 by `tools/devlog.py`. Don't edit this part by hand.
+Counted on 2026-12-26 18:25 by `tools/devlog.py`. Don't edit this part by hand.
 
 ### Whole project
 
 | | |
 |---|---|
-| Messages from the owner | 514 |
-| Agents started | 747 (Opus 419, Sonnet 291, Haiku 23, Fable 14) |
-| Agent running time, added up | 104.3 h |
-| Workflow runs | 76 |
-| Tool calls | 29,585 |
-| Tokens written | 22.0 M (Opus 13.1 M, Sonnet 7.6 M, Fable 1.0 M, Haiku 308 k) |
-| Tokens read, mostly from cache | 3.54 B |
-| Commits, merges left out | 283 |
-| Lines changed, lock files left out | +418,044 / −23,108 |
-| Code on this branch | Rust 105,233 lines, Swift 38,843, TypeScript 21,002 |
-| Tests on this branch | Rust 1,159, Swift 200 |
+| Messages from the owner | 515 |
+| Agents started | 756 (Opus 428, Sonnet 291, Haiku 23, Fable 14) |
+| Agent running time, added up | 105.9 h |
+| Workflow runs | 79 |
+| Tool calls | 29,971 |
+| Tokens written | 22.4 M (Opus 13.5 M, Sonnet 7.6 M, Fable 1.0 M, Haiku 308 k) |
+| Tokens read, mostly from cache | 3.58 B |
+| Commits, merges left out | 289 |
+| Lines changed, lock files left out | +419,965 / −23,317 |
+| Code on this branch | Rust 105,277 lines, Swift 40,401, TypeScript 21,003 |
+| Tests on this branch | Rust 1,159, Swift 215 |
 
 ### By day
 
 | Day | Owner messages | Agents | Agent time | Tool calls | Tokens written | Commits | Lines |
 |---|--:|--:|--:|--:|--:|--:|--:|
-| 2026-12-26 | 28 | 48 | 17.2 h | 2,285 | 2.0 M | 31 | +26,003 / −3,776 |
+| 2026-12-26 | 29 | 57 | 18.8 h | 2,671 | 2.4 M | 37 | +27,924 / −3,985 |
 | 2026-12-25 | 20 | 30 | 9.2 h | 1,235 | 1.1 M | 2 | +6,410 / −4,383 |
 | 2026-12-24 | 34 | 16 | 2.2 h | 534 | 469 k | 6 | +9,044 / −1,018 |
 | 2026-12-23 | 53 | 120 | 5.8 h | 2,223 | 1.7 M | 13 | +7,434 / −592 |
@@ -106,6 +111,9 @@ Counted on 2026-12-26 17:17 by `tools/devlog.py`. Don't edit this part by hand.
 
 | Started | Workflow | Agents | Tool calls | Time | Ended as |
 |---|---|--:|--:|--:|---|
+| 2026-12-26 17:46 | first-launch-blueprint-holes | 5 | 97 | 0.1 h | completed |
+| 2026-12-26 17:15 | rawflow-7-masks-screen | 3 | 148 | 0.9 h | completed |
+| 2026-12-26 17:14 | rapidraw-blog-and-native-claim | 7 | 241 | 0.2 h | completed |
 | 2026-12-26 14:45 | rawflow-first-launch-concept | 9 | 249 | 0.2 h | completed |
 | 2026-12-26 14:41 | rawflow-6-sky-core | 1 | 25 | 0.1 h | killed |
 | 2026-12-26 13:02 | rawflow-4-masks | 3 | 145 | 2.0 h | killed |

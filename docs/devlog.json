@@ -363,22 +363,22 @@
    "tool_calls": 1235
   },
   "2026-12-26": {
-   "agent_seconds": 61936,
+   "agent_seconds": 67658,
    "agents": {
     "haiku": 4,
-    "opus": 42,
+    "opus": 51,
     "sonnet": 2
    },
-   "messages": 28,
-   "replies": 1178,
+   "messages": 29,
+   "replies": 1382,
    "sessions": 8,
    "tokens_out": {
     "haiku": 16366,
-    "opus": 1950767,
+    "opus": 2340820,
     "sonnet": 33902
    },
-   "tokens_read": 253839346,
-   "tool_calls": 2285
+   "tokens_read": 296047788,
+   "tool_calls": 2671
   }
  },
  "workflows": {
@@ -558,6 +558,22 @@
    "status": "completed",
    "tool_calls": 286
   },
+  "wf_4d725120-aac": {
+   "agents": 7,
+   "name": "rapidraw-blog-and-native-claim",
+   "seconds": 730,
+   "started": "2026-12-26 17:14",
+   "status": "completed",
+   "tool_calls": 241
+  },
+  "wf_53d73b80-db5": {
+   "agents": 5,
+   "name": "first-launch-blueprint-holes",
+   "seconds": 519,
+   "started": "2026-12-26 17:46",
+   "status": "completed",
+   "tool_calls": 97
+  },
   "wf_568467e7-508": {
    "agents": 4,
    "name": "review-library-card-curve",
@@ -605,6 +621,14 @@
    "started": "2026-12-23 01:18",
    "status": "completed",
    "tool_calls": 36
+  },
+  "wf_654a7923-078": {
+   "agents": 3,
+   "name": "rawflow-7-masks-screen",
+   "seconds": 3158,
+   "started": "2026-12-26 17:15",
+   "status": "completed",
+   "tool_calls": 148
   },
   "wf_6c69650b-105": {
    "agents": 6,
