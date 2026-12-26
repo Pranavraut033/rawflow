@@ -8,7 +8,7 @@ mod common;
 use rawflow_core::geometry;
 use rawflow_core::look::{self, Params};
 use rawflow_core::preview::{Backend, Engine, Frame, RenderRequest, View, Zoom};
-use rawflow_core::render::{self, Linear};
+use rawflow_core::render::{self, Linear, WbPreset};
 use std::sync::Mutex;
 
 /// `RAWFLOW_NO_GPU` is process-wide: every engine of this file is made under this lock.
@@ -59,7 +59,7 @@ fn synth(w: usize, h: usize) -> Linear {
         orientation: 1,
         raw: true,
         knots: None,
-        has_matrix: false,
+        cam: None,
     }
 }
 
@@ -309,7 +309,7 @@ fn chart() -> Linear {
         orientation: 1,
         raw: true,
         knots: None,
-        has_matrix: false,
+        cam: None,
     }
 }
 
@@ -355,8 +355,31 @@ fn params() -> Params {
 /// The export's pixels of `lin` under `p`: `develop` then the float stage 5, `quantize8`.
 fn reference(lin: &Linear, p: &Params) -> image::RgbImage {
     let mut px = lin.px.clone();
-    let auto_ev = render::auto_exposure_ev(&lin.px) + p.exposure_target_ev;
-    let f = render::develop(&mut px, lin.w, lin.h, auto_ev, p, None, 0, None, 1.0);
+    let auto_ev = match &p.wb_cam {
+        // Measured at the preset's white balance.
+        Some(c) => {
+            let px: Vec<_> = lin.px.iter().map(|v| c.apply(*v)).collect();
+            render::auto_exposure_ev(&px)
+        }
+        None => render::auto_exposure_ev(&lin.px),
+    } + p.exposure_target_ev;
+    let (w, h) = (lin.w, lin.h);
+    let full = (w as u32, h as u32);
+    let desat = lin.fades();
+    let f = render::develop_region(
+        &mut px,
+        w,
+        h,
+        (0, 0),
+        full,
+        auto_ev,
+        p,
+        None,
+        0,
+        None,
+        1.0,
+        desat,
+    );
     let knots = lin.knots.as_deref().filter(|_| p.distortion);
     render::quantize8(&geometry::apply(f, &p.geometry, lin.orientation, knots))
 }
@@ -429,6 +452,188 @@ fn curves(luma: &[[f32; 2]], r: &[[f32; 2]], g: &[[f32; 2]], b: &[[f32; 2]]) -> 
         g: g.to_vec(),
         b: b.to_vec(),
     }
+}
+
+/// S02-A60: a frame whose highlights were rebuilt at decode (`Linear::cam`, values far above 1) gets no fade on
+/// either backend, with and without `nr` (which has its own first pass); without a matrix both still fade it.
+#[test]
+fn s02_a60_rebuilt_highlights_parity() {
+    let Some(gpu) = gpu() else {
+        return common::skip("gpu", "no adapter; S02-A60");
+    };
+    let cpu = engine(false, false);
+    let mut lin = noisy_chart();
+    for (i, p) in lin.px.iter_mut().enumerate() {
+        // Rows 32..64: warm to neutral, up to 3.3; the values a rebuilt sky or lamp has.
+        if (32..64).contains(&(i / lin.w)) {
+            let t = (i % lin.w) as f32 / (lin.w - 1) as f32;
+            *p = [0.8 + 2.5 * t, 0.6 + 2.7 * t, 0.4 + 2.9 * t];
+        }
+    }
+    let faded = lin.clone();
+    lin.cam = Some(common::sony_cam([2.6, 1.0, 1.8]));
+    assert!(faded.fades() && !lin.fades());
+    let mut bad = Vec::new();
+    let nr = Params {
+        nr_luma: 60.0,
+        nr_color: 60.0,
+        ..params()
+    };
+    let dark = Params {
+        exposure_ev: -2.0,
+        ..params()
+    };
+    // 3.3 · 2^3 is past 16, where the CPU's sigmoid table ends and the formula takes over.
+    let bright = Params {
+        exposure_ev: 3.0 - render::auto_exposure_ev(&lin.px),
+        ..params()
+    };
+    for (name, p) in [
+        ("plain", params()),
+        ("dark", dark),
+        ("bright", bright),
+        ("nr", nr),
+    ] {
+        bad.extend(case(&format!("rebuilt_{name}"), &gpu, &cpu, &lin, &p, None));
+        bad.extend(case(&format!("faded_{name}"), &gpu, &cpu, &faded, &p, None));
+        let (a, b) = (reference(&lin, &p), reference(&faded, &p));
+        assert_ne!(a, b, "{name}: the fade makes no difference");
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+
+/// S02-A63: the tone limit and `wb_preset`, the GPU against the CPU: totals the limit acts on, and a preset alone,
+/// with `nr`, with `dehaze` and with both, on a RAW with negative and blown pixels, at `Fit` and off centre at 1:1.
+#[test]
+fn s02_a63_tone_limit_and_wb_preset_parity() {
+    let Some(gpu) = gpu() else {
+        return common::skip("gpu", "no adapter; S02-A63");
+    };
+    let cpu = engine(false, false);
+    let mut bad = Vec::new();
+    let tones = |[shadows, highlights, blacks, whites]: [f32; 4]| Params {
+        shadows,
+        highlights,
+        blacks,
+        whites,
+        ..params()
+    };
+    let plain = chart();
+    for t in [
+        [0.0, -100.0, 0.0, 0.0],
+        [0.0, -100.0, 0.0, -100.0],
+        [100.0, -100.0, 0.0, 0.0],
+        [100.0, -100.0, 100.0, -100.0],
+        [250.0, -250.0, 130.0, -250.0],
+        [-250.0, 250.0, 250.0, -90.0],
+        [-37.0, -180.0, 211.0, 64.0],
+    ] {
+        let name = format!("tone_{t:?}");
+        assert_ne!(render::tone_limits(t), t, "{name}: the limit does nothing");
+        bad.extend(case(&name, &gpu, &cpu, &plain, &tones(t), Some(&params())));
+    }
+
+    // The noisy chart in camera RGB, rows 32..64 a coloured light through clipping, as a decode would hold it.
+    let mut lin = noisy_chart();
+    lin.raw = true;
+    lin.cam = Some(render::CamColor {
+        top: [1.0, 1.02, 1.07],
+        ..common::sony_cam([2.6, 1.0, 1.8])
+    });
+    for (i, p) in lin.px.iter_mut().enumerate() {
+        let t = (i % lin.w) as f32 / (lin.w - 1) as f32;
+        if (32..64).contains(&(i / lin.w)) {
+            *p = [0.3 + 2.4 * t, 0.2 + 2.0 * t, 0.5 + 2.6 * t];
+        } else if i % 3 == 0 {
+            *p = [p[0], p[1], p[2] - 0.15];
+        }
+    }
+    assert!(lin.px.iter().flatten().any(|c| *c < 0.0));
+    let shot = params();
+    let mut low = lin.clone();
+    if let Some(c) = &mut low.cam {
+        c.top = [0.93, 0.93, 0.92]; // a sensor that stops under its white level (S02-A68)
+    }
+    for (lin, wb_preset) in [
+        (&lin, WbPreset::Tungsten),
+        (&lin, WbPreset::Daylight),
+        (&lin, WbPreset::Shade),
+        (&low, WbPreset::Tungsten),
+        (&low, WbPreset::Daylight),
+    ] {
+        let c = render::CamWb::new(lin, wb_preset).unwrap();
+        assert!(lin.px.iter().any(|p| c.cam(*p).iter().all(|k| *k > 0.98)));
+        let base = Params {
+            wb_preset,
+            wb_cam: Some(c),
+            ..params()
+        };
+        let nr = Params {
+            nr_luma: 60.0,
+            nr_color: 60.0,
+            ..base.clone()
+        };
+        let all = Params {
+            dehaze: 60.0,
+            highlights: -100.0,
+            shadows: 60.0,
+            ..nr.clone()
+        };
+        let haze = Params {
+            dehaze: 60.0,
+            ..base.clone()
+        };
+        for (name, p) in [("plain", base), ("nr", nr), ("dehaze", haze), ("all", all)] {
+            let name = format!("wb_{wb_preset:?}_{name}");
+            bad.extend(case(&name, &gpu, &cpu, lin, &p, Some(&shot)));
+            let mut r = fit(1, (128, 96));
+            r.view.zoom = Zoom::Ratio(1.0);
+            r.view.center = (0.4, 0.35);
+            r.params = p;
+            let ids = (
+                cpu.open_linear(lin.clone()).unwrap(),
+                gpu.open_linear(lin.clone()).unwrap(),
+            );
+            let (a, b) = (
+                cpu.render(ids.0, &r).unwrap(),
+                gpu.render(ids.1, &r).unwrap(),
+            );
+            assert!(matches!(b.backend, Backend::Gpu { .. }));
+            let d = diff(&a, &b);
+            if !within(d) {
+                bad.push(format!("{name} at 1:1: max {} mean {:.4}", d.0, d.1));
+            }
+        }
+    }
+
+    // One open photo from preset to preset with dehaze on: each has its own haze map, none is left from the last.
+    let ids = (
+        cpu.open_linear(lin.clone()).unwrap(),
+        gpu.open_linear(lin.clone()).unwrap(),
+    );
+    let presets = [WbPreset::Tungsten, WbPreset::Shade, WbPreset::AsShot];
+    for (i, wb_preset) in presets.into_iter().cycle().take(5).enumerate() {
+        let mut r = fit(1 + i as u64, (128, 96));
+        r.params = Params {
+            wb_preset,
+            dehaze: 60.0,
+            ..params()
+        };
+        let fresh = cpu.open_linear(lin.clone()).unwrap();
+        let want = cpu.render(fresh, &r).unwrap();
+        cpu.close(fresh);
+        let (a, b) = (
+            cpu.render(ids.0, &r).unwrap(),
+            gpu.render(ids.1, &r).unwrap(),
+        );
+        assert!(matches!(b.backend, Backend::Gpu { .. }));
+        assert!(a.rgba == want.rgba, "{wb_preset:?}: another preset's haze");
+        let d = diff(&want, &b);
+        if !within(d) {
+            bad.push(format!("switch to {wb_preset:?}: {} {:.4}", d.0, d.1));
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
 }
 
 /// S02-A34: every new op, the GPU against the CPU, on the chart (`detail_chart` for `nr` and
@@ -929,6 +1134,29 @@ fn s02_a55_geometry_parity() {
             },
         ),
         (
+            "perspective",
+            detail_chart(),
+            Params {
+                geometry: geo(|g| {
+                    g.vertical = 40.0;
+                    g.horizontal = -25.0;
+                }),
+                ..params()
+            },
+        ),
+        (
+            "straighten + perspective + lens",
+            lens(detail_chart()),
+            Params {
+                geometry: geo(|g| {
+                    g.straighten = -4.0;
+                    g.vertical = -30.0;
+                    g.horizontal = 15.0;
+                }),
+                ..params()
+            },
+        ),
+        (
             "crop",
             detail_chart(),
             Params {
@@ -984,12 +1212,19 @@ fn s02_a55_geometry_parity() {
 }
 
 /// S03-A35 (the region half): a 1:1 frame off centre of a larger image with lens, rotate,
-/// `flip_h` and straighten, on both backends, against the same rectangle of the export.
+/// `flip_h` and straighten (and the same with perspective), on both backends, against the same rectangle of the
+/// export. The neighbourhood steps are on, so a margin one pixel short would show at the frame's edge.
 #[test]
 fn s03_a35_geometry_region_parity() {
     let Some(gpu) = gpu() else {
         return common::skip("gpu", "no adapter; S03-A35 region parity");
     };
+    for (vertical, horizontal) in [(0.0, 0.0), (30.0, -20.0)] {
+        region_parity(&gpu, vertical, horizontal);
+    }
+}
+
+fn region_parity(gpu: &Engine, vertical: f32, horizontal: f32) {
     let cpu = engine(false, false);
     let mut lin = synth(2000, 1500);
     lin.knots = Some(vec![1.0, 1.03, 1.1]);
@@ -998,6 +1233,8 @@ fn s03_a35_geometry_region_parity() {
             g.rotate = 90;
             g.flip_h = true;
             g.straighten = 5.0;
+            g.vertical = vertical;
+            g.horizontal = horizontal;
         }),
         sharpen_amount: 60.0,
         clarity: 30.0,
@@ -1432,7 +1669,7 @@ fn s03_a18_108_megapixel_texture_is_bounded() {
         orientation: 1,
         raw: true,
         knots: None,
-        has_matrix: false,
+        cam: None,
     };
     let s = gpu.open_linear(lin).unwrap();
     // Clarity on: r = 9000 / 150 = 60, margin 60 + 13 + 62 (`nr` reach) = 135.

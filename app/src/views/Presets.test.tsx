@@ -337,7 +337,7 @@ async function importCode(t: ReturnType<typeof setup>) {
   await openPresets();
   await row("Cool Negative");
   click(screen.getByRole("button", { name: "Import…" }));
-  const box = await screen.findByLabelText("Paste an RF1. code here", undefined, T);
+  const box = await screen.findByLabelText("Paste an RF code here", undefined, T);
   fireEvent.change(box, { target: { value: "RF1.abc" } });
   click(screen.getByRole("button", { name: "Continue" }));
   await screen.findByRole("dialog", { name: 'Add "Night Teal"?' }, T);
@@ -360,7 +360,7 @@ it("S06-A43 Cancel installs nothing; Add preset installs once and reads the list
   expect(t.named("presetInstall")).toHaveLength(0);
 
   click(screen.getByRole("button", { name: "Import…" }));
-  fireEvent.change(await screen.findByLabelText("Paste an RF1. code here", undefined, T), { target: { value: "RF1.abc" } });
+  fireEvent.change(await screen.findByLabelText("Paste an RF code here", undefined, T), { target: { value: "RF1.abc" } });
   click(screen.getByRole("button", { name: "Continue" }));
   const add = await screen.findByRole("button", { name: "Add preset" }, T);
   click(add);
@@ -401,7 +401,7 @@ it("S06 import errors show the S06 text inside the dialog and install nothing", 
   await openPresets();
   await row("Cool Negative");
   click(screen.getByRole("button", { name: "Import…" }));
-  fireEvent.change(await screen.findByLabelText("Paste an RF1. code here", undefined, T), { target: { value: "RF1.bad" } });
+  fireEvent.change(await screen.findByLabelText("Paste an RF code here", undefined, T), { target: { value: "RF1.bad" } });
   click(screen.getByRole("button", { name: "Continue" }));
   expect(await screen.findByText("⚠ This code is damaged or is not a rawflow preset code. Copy it again in full.", undefined, T)).toBeInTheDocument();
   expect(t.named("presetInstall")).toHaveLength(0);

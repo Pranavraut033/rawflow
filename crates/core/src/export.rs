@@ -1462,7 +1462,8 @@ pub fn encode_frame(
     }
 }
 
-/// Stage 1–5, resize, quantise, encode (EXIF for a JPEG); returns the file bytes and their size.
+/// Stage 1–5, resize (then sharpen, when that shrank the photo), quantise, encode (EXIF for a JPEG); returns the
+/// file bytes and their size.
 fn produce(
     source: &Path,
     look: &Look,
@@ -1478,7 +1479,14 @@ fn produce(
     let t = render::timing::start();
     let frame = match s.resize {
         Resize::Original => frame,
-        Resize::LongEdge(n) => geometry::resize(frame, n),
+        Resize::LongEdge(n) => {
+            let full = (frame.w, frame.h);
+            let mut small = geometry::resize(frame, n);
+            if (small.w, small.h) != full {
+                render::sharpen_shrunk(&mut small);
+            }
+            small
+        }
     };
     render::timing::add("resize", t);
     let app1 = (s.format == ExportFormat::Jpeg).then(|| {

@@ -8,6 +8,7 @@ mod common;
 use rawflow_core::edit::EditDoc;
 use rawflow_core::export::*;
 use rawflow_core::library::*;
+use rawflow_core::render;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -747,7 +748,7 @@ fn p1_run_does_not_trust_the_plan() {
 // ---- S08 cases with real renders (small synthetic originals, S02 item 10) ----
 
 use rawflow_core::exif;
-use rawflow_core::render::{self, Frame32};
+use rawflow_core::render::Frame32;
 use rawflow_core::tiff::Tiff;
 use std::io::Write;
 
@@ -961,6 +962,52 @@ fn s08_a5_a6_resize_rules() {
     let at_n = std::fs::read(one(&exact, Resize::LongEdge(256), "at-n")).unwrap();
     let orig = std::fs::read(one(&exact, Resize::Original, "at-n-orig")).unwrap();
     assert_eq!(b3(&at_n), b3(&orig));
+}
+
+/// S08-A59: an export that shrank the photo is `resize` plus a mild sharpening; one at full size, or already small
+/// enough, is the frame itself.
+#[test]
+fn s08_a59_only_a_shrunk_export_is_sharpened() {
+    let (lib, photos, dest) = fresh("sharpen");
+    let path = photos.join("A.png");
+    let a = png_photo(&lib, &path, 600, 400, 1);
+    let look = rawflow_core::presets::find("true-natural").unwrap();
+    let seed = render::grain_seed(hex(&a));
+    let frame = || {
+        render::frame(&path, &look, &EditDoc::default(), seed)
+            .unwrap()
+            .0
+    };
+    let one = |resize: Resize, tag: &str| {
+        let d = dest.join(tag);
+        std::fs::create_dir_all(&d).unwrap();
+        let mut s = settings(&d);
+        s.resize = resize;
+        s.format = ExportFormat::Png16;
+        let (p, r) = export(&lib, std::slice::from_ref(&a), &s);
+        assert_eq!(r.written.len(), 1, "{r:?}");
+        image::open(&p.items[0].target_path).unwrap().into_rgb16()
+    };
+    let full = render::quantize16(&frame());
+    assert!(one(Resize::Original, "orig").as_raw() == &full);
+    assert!(one(Resize::LongEdge(600), "same").as_raw() == &full);
+
+    let plain = render::quantize16(&rawflow_core::geometry::resize(frame(), 256));
+    let got = one(Resize::LongEdge(256), "small");
+    assert_eq!(got.dimensions(), (256, 171));
+    // Mean step between neighbours in a row, and the mean value.
+    let measure = |px: &[u16]| {
+        let step: f64 = px
+            .windows(4)
+            .map(|p| (f64::from(p[0]) - f64::from(p[3])).abs())
+            .sum();
+        let mean: f64 = px.iter().map(|v| f64::from(*v)).sum();
+        (step / px.len() as f64, mean / px.len() as f64)
+    };
+    let ((s0, m0), (s1, m1)) = (measure(&plain), measure(got.as_raw()));
+    eprintln!("S08-A59 step {s0:.0} -> {s1:.0}, mean {m0:.0} -> {m1:.0}");
+    assert!(s1 > 1.1 * s0 && s1 < 1.4 * s0, "step {s0} -> {s1}");
+    assert!((m1 - m0).abs() < 65.0, "mean {m0} -> {m1}");
 }
 
 #[test]

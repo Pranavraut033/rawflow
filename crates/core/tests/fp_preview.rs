@@ -10,7 +10,7 @@ use rawflow_core::look::Params;
 use rawflow_core::preview::{
     Backend, Engine, FrameKind, PreviewError, RenderRequest, SessionId, View, Zoom,
 };
-use rawflow_core::render::{Linear, WbPreset};
+use rawflow_core::render::Linear;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
@@ -29,7 +29,7 @@ fn gradient(w: usize, h: usize) -> Linear {
         orientation: 1,
         raw: true,
         knots: None,
-        has_matrix: false,
+        cam: None,
     }
 }
 
@@ -85,7 +85,7 @@ fn s03_a20_gpu_fail_falls_back() {
     }
     let path = tiff("a20", 1200, 800);
     let h0 = blake(&path);
-    let id = e.open(&path, WbPreset::AsShot).unwrap();
+    let id = e.open(&path).unwrap();
     let before = e.render(id, &req(1, Zoom::Fit, (800, 600))).unwrap();
     assert!(matches!(before.backend, Backend::Gpu { .. }));
     set("preview.gpu_fail", Action::Error);
@@ -122,13 +122,13 @@ fn s03_a31_alloc_fail() {
     let path = tiff("a31", 6000, 4000);
     set("preview.alloc_fail", Action::Error);
     assert_eq!(
-        e.open(&path, WbPreset::AsShot).unwrap_err(),
+        e.open(&path).unwrap_err(),
         PreviewError::Memory { context: "open" }
     );
     assert!(e.stats().held.is_empty());
     rawflow_core::failpoint::clear();
 
-    let id = e.open(&path, WbPreset::AsShot).unwrap();
+    let id = e.open(&path).unwrap();
     set("preview.alloc_fail", Action::Error);
     assert_eq!(
         e.render(id, &req(1, Zoom::Ratio(0.5), (1600, 1000)))
@@ -195,9 +195,9 @@ fn s03_close_during_redecode() {
     let _g = Guard::new();
     let e = Arc::new(Engine::new(false));
     let path = tiff("close", 600, 400);
-    let a = e.open(&path, WbPreset::AsShot).unwrap();
+    let a = e.open(&path).unwrap();
     for _ in 0..3 {
-        e.open(&path, WbPreset::AsShot).unwrap();
+        e.open(&path).unwrap();
     }
     assert!(!e.stats().held.contains(&a));
     // `preview.alloc_fail` sits at the start of holding a decode, after the decode itself.
@@ -213,6 +213,28 @@ fn s03_close_during_redecode() {
     rawflow_core::failpoint::clear();
     let held: Vec<SessionId> = e.stats().held;
     assert!(!held.contains(&a), "{held:?}");
+}
+
+/// S03-A58: a decode that fails after its session was dropped is remembered: the next render gives the same error
+/// without decoding, although the file would decode again now.
+#[test]
+fn s03_a58_failed_redecode_is_not_tried_again() {
+    let _g = Guard::new();
+    let e = Engine::new(false);
+    let path = tiff("failed", 600, 400);
+    let a = e.open(&path).unwrap();
+    for _ in 0..3 {
+        e.open(&path).unwrap();
+    }
+    assert!(!e.stats().held.contains(&a));
+    let before = e.stats().decodes;
+    set("preview.decode", Action::Error);
+    let first = e.render(a, &req(1, Zoom::Fit, (800, 600))).unwrap_err();
+    assert_eq!(first.code(), "E_DECODE_CORRUPT");
+    rawflow_core::failpoint::clear();
+    let again = e.render(a, &req(2, Zoom::Fit, (800, 600))).unwrap_err();
+    assert_eq!(again, first);
+    assert_eq!(e.stats().decodes, before + 1);
 }
 
 #[cfg(feature = "gpu")]
@@ -271,7 +293,7 @@ fn s03_a48_preview_opens_share_the_decode_gate() {
     let opens: Vec<_> = (0..12)
         .map(|_| {
             let (e, path) = (e.clone(), path.clone());
-            std::thread::spawn(move || e.open(&path, WbPreset::AsShot))
+            std::thread::spawn(move || e.open(&path))
         })
         .collect();
     for o in opens {
@@ -307,7 +329,7 @@ fn s03_a48_concurrent_opens_make_room_under_the_permit() {
     let opens: Vec<_> = (0..12)
         .map(|_| {
             let (e, path) = (e.clone(), path.clone());
-            std::thread::spawn(move || e.open(&path, WbPreset::AsShot))
+            std::thread::spawn(move || e.open(&path))
         })
         .collect();
     for o in opens {
@@ -331,7 +353,7 @@ fn s03_a49_open_evicts_before_decoding() {
     // Count clause: three fit the budget; the fourth open drops A first (at most 2 others).
     let e = Arc::new(Engine::new(false));
     e.set_budget(decode * 4);
-    let open = |e: &Engine, p: &PathBuf| e.open(p, WbPreset::AsShot).unwrap();
+    let open = |e: &Engine, p: &PathBuf| e.open(p).unwrap();
     let ids: Vec<SessionId> = paths[..3].iter().map(|p| open(&e, p)).collect();
     let seen = Arc::new(Mutex::new(Vec::new()));
     let watch = |e: &Arc<Engine>| {
@@ -365,8 +387,7 @@ fn s03_a49_open_evicts_before_decoding() {
 }
 
 /// S03-A49 (§2.7): a render of a session whose decode was dropped decodes it again, evicting
-/// least recently used decodes first, never its own. The RAW `wb_preset` re-decode, which keeps the
-/// old decode meanwhile, takes the same path but needs a RAW and has no test of its own here.
+/// least recently used decodes first.
 #[test]
 fn s03_a49_redecode_evicts_before_decoding() {
     let _g = Guard::new();
@@ -376,10 +397,7 @@ fn s03_a49_redecode_evicts_before_decoding() {
         .collect();
     let e = Arc::new(Engine::new(false));
     e.set_budget(decode * 5 / 2);
-    let ids: Vec<SessionId> = paths
-        .iter()
-        .map(|p| e.open(p, WbPreset::AsShot).unwrap())
-        .collect();
+    let ids: Vec<SessionId> = paths.iter().map(|p| e.open(p).unwrap()).collect();
     let (a, b, c) = (ids[0], ids[1], ids[2]);
     assert_eq!(e.stats().held, vec![b, c], "a dropped for c");
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -410,12 +428,9 @@ fn s03_a49_over_budget_open_drops_nothing() {
     let e = Engine::new(false);
     e.set_budget(64 * 48 * 12 * 3);
     let held: Vec<SessionId> = (0..2)
-        .map(|i| {
-            e.open(&tiff(&format!("small{i}"), 64, 48), WbPreset::AsShot)
-                .unwrap()
-        })
+        .map(|i| e.open(&tiff(&format!("small{i}"), 64, 48)).unwrap())
         .collect();
-    let big = e.open(&tiff("big", 128, 96), WbPreset::AsShot);
+    let big = e.open(&tiff("big", 128, 96));
     assert!(matches!(big, Err(PreviewError::Memory { .. })), "{big:?}");
     assert_eq!(e.stats().held, held);
 }

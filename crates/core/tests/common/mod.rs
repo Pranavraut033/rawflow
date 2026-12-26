@@ -213,3 +213,39 @@ pub fn sweep(
         })
         .try_reduce(|| 0f32, |a, b| Ok(a.max(b)))
 }
+
+/// Sony A6100's colour with the as-shot coefficients `wb`.
+pub fn sony_cam(wb: [f32; 3]) -> rawflow_core::render::CamColor {
+    rawflow_core::render::CamColor {
+        xyz2cam: [
+            [0.7657, -0.2847, -0.0607],
+            [-0.4083, 1.1966, 0.2389],
+            [-0.0684, 0.1418, 0.5844],
+        ],
+        wb,
+        top: [1.0; 3],
+    }
+}
+
+/// A one-row Sony A6100 RAW of camera RGB pixels (1.0 = white level). Without `d65` its matrix is for illuminant A.
+pub fn raw_row(px: &[[f32; 3]], wb: [f32; 3], d65: bool) -> rawler::RawImage {
+    use rawler::imgop::xyz::Illuminant;
+    use rawler::rawimage::{BlackLevel, RawImageData, RawPhotometricInterpretation, WhiteLevel};
+    let illu = if d65 { Illuminant::D65 } else { Illuminant::A };
+    let cam = rawler::decoders::Camera {
+        color_matrix: [(illu, sony_cam(wb).xyz2cam.concat())].into(),
+        ..Default::default()
+    };
+    rawler::RawImage::new_with_data(
+        cam,
+        RawImageData::Float(px.concat()),
+        px.len() * 3,
+        1,
+        3,
+        [wb[0], wb[1], wb[2], f32::NAN],
+        RawPhotometricInterpretation::LinearRaw,
+        Some(BlackLevel::zero(1, 1, 3)),
+        Some(WhiteLevel(vec![1; 3])),
+        false,
+    )
+}

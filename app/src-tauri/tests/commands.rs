@@ -882,10 +882,7 @@ fn s09_a1_preview_backend_open_close() {
         wb: WbPreset::AsShot,
     };
     let session = preview_open(&f.state, &*f.ev, req).unwrap();
-    assert_eq!(
-        session,
-        Engine::new(false).open(&png, WbPreset::AsShot).unwrap()
-    );
+    assert_eq!(session, Engine::new(false).open(&png).unwrap());
     preview_close(&f.state, &*f.ev, PreviewCloseReq { session }).unwrap();
     let req = PreviewHistogramReq {
         session,
@@ -912,7 +909,7 @@ fn synth(w: usize, h: usize) -> Linear {
         orientation: 1,
         raw: true,
         knots: None,
-        has_matrix: false,
+        cam: None,
     }
 }
 
@@ -1503,10 +1500,7 @@ fn s09_a1_preview_open() {
         wb: WbPreset::AsShot,
     };
     let got = preview_open(&f.state, &*f.ev, req).unwrap();
-    assert_eq!(
-        got,
-        Engine::new(false).open(&png, WbPreset::AsShot).unwrap()
-    );
+    assert_eq!(got, Engine::new(false).open(&png).unwrap());
     let missing = PreviewOpenReq {
         path: f.root.join("none.png"),
         wb: WbPreset::AsShot,
@@ -2598,7 +2592,7 @@ fn patch_image() -> Linear {
         orientation: 1,
         raw: true,
         knots: None,
-        has_matrix: false,
+        cam: None,
     }
 }
 

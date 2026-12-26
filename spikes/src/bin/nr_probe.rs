@@ -3,7 +3,7 @@
 //! fast is it, and how does an à-trous wavelet prototype compare.
 //! Usage: nr_probe <out dir> <raw>... Writes a side-by-side PNG per RAW; prints a markdown table.
 use rawflow_core::look::Params;
-use rawflow_core::render::{self, WbPreset};
+use rawflow_core::render;
 use rayon::prelude::*;
 use std::path::Path;
 use std::time::Instant;
@@ -253,7 +253,7 @@ fn main() {
         let (iso, f) = a.split_once(':').unwrap();
         let f = Path::new(f);
         let name = f.file_stem().unwrap().to_string_lossy().to_string();
-        let lin = render::decode(f, WbPreset::default()).unwrap();
+        let lin = render::decode(f).unwrap();
         let (w, h) = (lin.w, lin.h);
         let ev = render::auto_exposure_ev(&lin.px);
         let (ox, oy) = ((w - CROP) / 2, (h - CROP) / 2);

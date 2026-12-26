@@ -513,8 +513,10 @@ pub struct Params {
     pub curves_photo: Curves,
     /// `optics.distortion` (S01 §3.2): lens correction on or off.
     pub distortion: bool,
-    /// Read by `render::decode` only (S02 §3.5).
+    /// Applied through `wb_cam` (S02 §3.5).
     pub wb_preset: WbPreset,
+    /// `wb_preset` for this photo's camera (None = as shot, or ignored). Set by `render` and the preview, like `wb_auto`.
+    pub wb_cam: Option<crate::render::CamWb>,
     /// The photo's retouch spots (`retouch::apply`, before every other stage); empty = no pass.
     pub retouch: Vec<crate::edit::Spot>,
 }
@@ -563,6 +565,7 @@ impl Default for Params {
             curves_photo: Curves::default(),
             distortion: true,
             wb_preset: WbPreset::default(),
+            wb_cam: None,
             retouch: Vec::new(),
         }
     }

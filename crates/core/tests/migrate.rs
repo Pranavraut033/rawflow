@@ -48,7 +48,9 @@ impl World {
     }
 
     fn index(&self, shoot: &str) -> Index {
-        Index::open(&self.shoot_file(shoot)).unwrap()
+        let mut ix = Index::open(&self.shoot_file(shoot)).unwrap();
+        ix.set_fingerprints(presets::fingerprints()); // as every v1 command does
+        ix
     }
 
     fn tmp(&self) -> PathBuf {
@@ -376,6 +378,44 @@ fn s01_a23_flags_looks_and_exports_are_carried() {
     assert_eq!(edit_hash("/out/x1.jpg"), w.lib.edit_hash(&fresh).unwrap());
     assert!(edit_hash("/out/x1.jpg").is_some());
     assert_eq!(edit_hash("/out/x2.jpg"), None, "v1 was out of date");
+}
+
+/// S01-A23: a shoot v1 has not opened since the pipeline changed keeps two old, equal hashes.
+#[test]
+fn s01_a23_an_export_of_an_older_pipeline_reads_as_changed() {
+    let w = world("a23v");
+    let ix = w.index("shoot");
+    let (old, now) = (add(&ix, "O", "old"), add(&ix, "C", "current"));
+    let hash_now = ix.get("C").unwrap().unwrap().edit_hash;
+    ix.mark_exported("C", &hash_now, "/out/c.jpg").unwrap();
+    ix.mark_exported("O", "x", "/out/o.jpg").unwrap();
+    let row = ix.get("O").unwrap().unwrap();
+    drop(ix);
+    // the hash the previous pipeline version stored for the same preset and edit
+    let fp = &presets::fingerprints()[row.preset.split('@').next().unwrap()];
+    let hash_with = |version: u32| {
+        let mut h = blake3::Hasher::new();
+        for part in [fp.as_bytes(), &[0], row.edit_json.as_bytes(), &[0]] {
+            h.update(part);
+        }
+        h.update(&version.to_le_bytes());
+        h.finalize().to_hex().to_string()
+    };
+    let version = rawflow_core::index::PIPELINE_VERSION;
+    assert_eq!(hash_with(version), row.edit_hash, "the formula is v1's");
+    rusqlite::Connection::open(w.shoot_file("shoot"))
+        .unwrap()
+        .execute(
+            "UPDATE photos SET edit_hash = ?1, exported_hash = ?1 WHERE id = 'O'",
+            [hash_with(version - 1)],
+        )
+        .unwrap();
+    w.lib.migrate_v1(false).unwrap();
+    assert_eq!(w.lib.export_state(&old).unwrap(), ExportState::Changed);
+    assert_eq!(w.lib.export_state(&now).unwrap(), ExportState::Exported);
+    let rows = w.lib.export_rows().unwrap();
+    let o = rows.iter().find(|r| r.path == Path::new("/out/o.jpg"));
+    assert_eq!(o.unwrap().edit_hash, None);
 }
 
 // ---------- S01-A24 ----------

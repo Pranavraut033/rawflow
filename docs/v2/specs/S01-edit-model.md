@@ -265,7 +265,7 @@ next run.
 | `preset` + `edit_json` | `state.doc_json` (migrated, `preset` from the column) and one `history` entry `origin = migrate` as cursor. If `edit_json` does not parse or validate, or `preset` fails the `id@version` pattern (for example an id with `_`): `doc_json` NULL (implicit document), the v1 `preset` and `edit_json` text kept as a pinned `unreadable` entry, row `ok`, reported in `MigrationReport` |
 | `cull` `keep` / `reject` / `''` or column absent | `flag` `pick` / `reject` / `''` |
 | `look_source`, `reason` (absent in P1/P2-era indexes) | same columns; absent → `default`, NULL |
-| `exported_hash`, `export_path` | one `exports` row; `edit_hash` = the v2 hash of the migrated document when v1 stored `exported_hash = edit_hash` and the preset is installed, else NULL |
+| `exported_hash`, `export_path` | one `exports` row; `edit_hash` = the v2 hash of the migrated document when `exported_hash` equals the v1 hash recomputed with today's preset fingerprint and `PIPELINE_VERSION` (the stored `edit_hash` may be old too) and the preset is installed, else NULL |
 | `jpg_*`, `suggestion`; tables `backups`, `videos`, `scenes`, v1 `meta` | not migrated (§2.13) |
 
 A migrated row gets `rev_edit` 1 and `vv_edit` `{<this device>: 1}` when its document is not the implicit one, and `rev_flag` 1 and `vv_flag` `{<this device>: 1}` when a flag is set; otherwise 0 and `{}`.
@@ -323,7 +323,7 @@ pinned `migrate_other` entry whose `label` is the shoot name (S05 §3.4 adds "Fr
 | S01-A20 | With every path of a photo deleted from disk, `state` reports `offline = true` whatever `present` held; `set_rating` and `commit` succeed; no row is deleted. |
 | S01-A21 | `commit`, `undo`, `redo`, `restore`, `reset` each raise `rev_edit` by 1 when they change the current document; `reset` on an unedited photo returns false and raises nothing; `snapshot` does not; `device_id` is the same after reopening. |
 | S01-A22 | A v1 index holding P1 flat, `{}` and v1 documents migrates; each photo's `develop` output has the hash recorded from the v1 build (S02 §3.12). An index without `cull`, `reason` and `look_source` columns migrates with the defaults. A migrated edited and flagged photo has `rev_edit` = `rev_flag` = 1 and `vv_edit` = `vv_flag` = `{<device_id>: 1}`; an unedited, unflagged one has 0 and `{}`. |
-| S01-A23 | `cull` `keep` → `pick`, `reject` → `reject`; `look_source`, `reason` carried; an up-to-date v1 export shows as exported, a changed one as changed. |
+| S01-A23 | `cull` `keep` → `pick`, `reject` → `reject`; `look_source`, `reason` carried; an up-to-date v1 export shows as exported, a changed one as changed, and so does one made by an older pipeline whose stored `edit_hash` is equally old. |
 | S01-A24 | One hash in two shoots with different edits: the first is current, the second is a pinned `migrate_other` entry labelled with its shoot. |
 | S01-A25 | The v1 index files (and any `-wal`/`-shm`) have the same BLAKE3 before and after migration; `library/tmp/` is empty afterwards. |
 | S01-A26 | Kill during migration (after index 1 of 3): the next run migrates the other two and nothing twice; totals equal an uninterrupted run. A photo imported into a v1 index afterwards is migrated by the next run. |

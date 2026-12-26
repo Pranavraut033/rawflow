@@ -4,7 +4,7 @@
 
 mod common;
 
-use rawflow_core::edit::EditDoc;
+use rawflow_core::edit::{EditDoc, Spot, SpotKind};
 use rawflow_core::look::Params;
 use rawflow_core::preview::{
     Backend, DocRequest, Engine, ExplainView, Frame, FrameKind, PreviewError, RenderRequest,
@@ -68,7 +68,7 @@ fn linear(px: Vec<[f32; 3]>, w: usize, h: usize) -> Linear {
         orientation: 1,
         raw: true,
         knots: None,
-        has_matrix: false,
+        cam: None,
     }
 }
 
@@ -217,7 +217,7 @@ fn s03_a6_raw_decodes_once() {
         );
     };
     let e = Engine::new(false);
-    let id = e.open(&arw, WbPreset::AsShot).unwrap();
+    let id = e.open(&arw).unwrap();
     for i in 0..10 {
         let p = Params {
             exposure_ev: -1.0 + i as f32 * 0.2,
@@ -257,7 +257,7 @@ fn s03_a9_memory_lru() {
     let e = Engine::new(false);
     // The spec's 1.5 GiB (16 GiB of RAM), not this machine's RAM-sized default.
     e.set_budget(3 << 29);
-    let open = || e.open(&path, WbPreset::AsShot).unwrap();
+    let open = || e.open(&path).unwrap();
     let (a, b, c) = (open(), open(), open());
     assert_eq!(e.stats().decodes, 3);
     e.render(a, &fit(1, (800, 600))).unwrap();
@@ -368,7 +368,7 @@ fn oriented_jpeg(o: u16) -> PathBuf {
 fn s02_mirrored_orientations() {
     let e = Engine::new(false);
     let red_at = |o: u16, (x, y): (u32, u32)| {
-        let id = e.open(&oriented_jpeg(o), WbPreset::AsShot).unwrap();
+        let id = e.open(&oriented_jpeg(o)).unwrap();
         let f = e.render(id, &fit(1, (1600, 1000))).unwrap();
         let i = ((y * f.width + x) * 4) as usize;
         ((f.width, f.height), f.rgba[i] > f.rgba[i + 2])
@@ -383,7 +383,7 @@ fn s02_mirrored_orientations() {
 #[test]
 fn s03_embedded_belongs_to_session() {
     let e = Engine::new(false);
-    let tif = e.open(&tiff("emb", 64, 48), WbPreset::AsShot).unwrap();
+    let tif = e.open(&tiff("emb", 64, 48)).unwrap();
     assert!(e.embedded(tif).is_none());
     assert!(e.embedded(SessionId(u64::MAX)).is_none());
     let Some(arw) = first_arw() else {
@@ -392,7 +392,7 @@ fn s03_embedded_belongs_to_session() {
             "RAWFLOW_SAMPLES unset or absent; embedded JPEG half",
         );
     };
-    let id = e.open(&arw, WbPreset::AsShot).unwrap();
+    let id = e.open(&arw).unwrap();
     let f = e.embedded(id).expect("an embedded JPEG");
     assert_eq!(
         (f.session, f.request_id, f.kind, f.embedded),
@@ -666,7 +666,7 @@ fn s03_a29_open_errors() {
     let (h0, j0) = (blake(&heic), blake(&jpg));
 
     let e = Engine::new(false);
-    let code = |p: &Path| e.open(p, WbPreset::AsShot).err().map(|e| e.code());
+    let code = |p: &Path| e.open(p).err().map(|e| e.code());
     assert_eq!(code(&heic), Some("E_DECODE_UNSUPPORTED"));
     assert_eq!(code(&jpg), Some("E_DECODE_CORRUPT"));
     assert!(e.stats().held.is_empty());
@@ -751,14 +751,125 @@ fn s03_a40_no_subject_model() {
     assert_eq!(a.rgba, b.rgba);
 }
 
+/// S03-A56: the person mask depends on the photo alone. After renders with another preset target, exposure and
+/// white balance the frame equals a fresh session's byte for byte, and both match the export.
+#[cfg(feature = "clip")]
+#[test]
+fn s03_a56_subject_mask_does_not_move_with_the_edit() {
+    use rawflow_core::{edit, render};
+    if !rawflow_core::subject::model_present() {
+        return common::skip("model", "subject model not installed; S03-A56");
+    }
+    let Some(arw) = first_arw() else {
+        return common::skip(
+            "samples",
+            "RAWFLOW_SAMPLES unset or absent; S03-A56 needs a RAW",
+        );
+    };
+    let look = &rawflow_core::presets::load_all()["true-natural"];
+    let with = |more: &[(&str, &str)]| {
+        let mut d = doc_with(&[("subject_lift", "1")]);
+        for (k, v) in more {
+            d.set(k, v).unwrap();
+        }
+        d
+    };
+    let render = |e: &Engine, id, n, d: &EditDoc| {
+        let mut r = req(
+            n,
+            edit::resolve(&look.preset, d),
+            Zoom::Ratio(1.0),
+            (1600, 1200),
+        );
+        r.look = Some(look.clone());
+        e.render(id, &r).unwrap()
+    };
+    let e = Engine::new(false);
+    let used = e.open(&arw).unwrap();
+    let first = [
+        ("exposure_ev", "3"),
+        ("normalize.exposure_target_ev", "1"),
+        ("basic.wb_preset", "tungsten"),
+    ];
+    render(&e, used, 1, &with(&first));
+    for (n, more) in [
+        vec![],
+        vec![("exposure_ev", "-2")],
+        vec![("basic.wb_preset", "tungsten")],
+    ]
+    .iter()
+    .enumerate()
+    {
+        let d = with(more);
+        let fresh = e.open(&arw).unwrap();
+        let (a, b) = (render(&e, used, 2 + n as u64, &d), render(&e, fresh, 1, &d));
+        assert!(
+            a.rgba == b.rgba,
+            "{more:?}: the mask came from another edit"
+        );
+        let seed = render::grain_seed(&blake(&arw));
+        let (f, _) = render::frame(&arw, look, &d, seed).unwrap();
+        let (x, y) = (
+            centred(f.w, a.width as usize) as u32,
+            centred(f.h, a.height as usize) as u32,
+        );
+        let full = render::quantize8(&f);
+        let want = image::imageops::crop_imm(&full, x, y, a.width, a.height).to_image();
+        let d = diff_img(&a, &want);
+        eprintln!(
+            "S03-A56 {more:?}: against the export max {} mean {:.4}",
+            d.0, d.1
+        );
+        assert!(d.0 <= 2 && d.1 <= 0.25, "{more:?}: {d:?}");
+        e.close(fresh);
+    }
+}
+
+/// S03-A57: "no model" is not remembered. A model installed while the photo is open lifts the next frame. Runs in a
+/// child whose data folder starts empty.
+#[cfg(all(feature = "clip", unix))]
+#[test]
+fn s03_a57_a_model_installed_later_is_used() {
+    const MODELS: &str = "RAWFLOW_TEST_MODELS";
+    if let Some(models) = std::env::var_os(MODELS) {
+        let e = Engine::new(false);
+        let id = e.open_linear(chart()).unwrap();
+        let lifted = Params {
+            subject_lift: 1.0,
+            ..Default::default()
+        };
+        let go = |n| e.render(id, &req(n, lifted.clone(), Zoom::Fit, (1600, 1000)));
+        let without = go(1).unwrap();
+        let here = PathBuf::from(std::env::var_os("RAWFLOW_DATA_DIR").unwrap());
+        std::os::unix::fs::symlink(models, here.join("models")).unwrap();
+        assert!(rawflow_core::subject::model_present());
+        assert!(without.rgba != go(2).unwrap().rgba, "still no lift");
+        return;
+    }
+    if !rawflow_core::subject::model_present() {
+        return common::skip("model", "subject model not installed; S03-A57");
+    }
+    let file = rawflow_core::subject::model_path();
+    let empty = common::tmp_dir("a57-data");
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["s03_a57_a_model_installed_later_is_used", "--exact"])
+        .env("RAWFLOW_DATA_DIR", &empty)
+        .env(MODELS, file.ancestors().nth(2).unwrap())
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&empty);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success() && text.contains("1 passed"), "{text}");
+}
+
 #[test]
 fn s03_a41_changed_file_after_eviction() {
     let a_path = tiff("a41a", 600, 400);
     let other = tiff("a41b", 600, 400);
     let e = Engine::new(false);
-    let a = e.open(&a_path, WbPreset::AsShot).unwrap();
+    let a = e.open(&a_path).unwrap();
     for _ in 0..3 {
-        e.open(&other, WbPreset::AsShot).unwrap();
+        e.open(&other).unwrap();
     }
     assert!(!e.stats().held.contains(&a));
     let f = std::fs::File::options().write(true).open(&a_path).unwrap();
@@ -857,75 +968,41 @@ fn wb_frame(
     e.render(id, &req(*n, p, Zoom::Fit, (800, 600)))
 }
 
-/// S03-A8: `AsShot`, `Tungsten`, `Tungsten`, `Tungsten` + exposure leave `decodes = 2` for a RAW
-/// with a camera matrix; a non-RAW ignores `wb_preset` (S02 §2.10): `decodes` stays 1.
-fn check_wb_redecode(path: &Path, raw: bool) {
+/// S03-A8: `AsShot`, `Tungsten`, `Tungsten`, `Tungsten` + exposure leave `decodes = 1`: a preset acts in the render. It
+/// changes the frame of a RAW with a camera matrix; a non-RAW ignores it (S02 §2.10).
+fn check_wb_decodes_once(path: &Path, raw: bool) {
     let e = Engine::new(false);
-    let id = e.open(path, WbPreset::AsShot).unwrap();
+    let id = e.open(path).unwrap();
     let mut n = 0;
-    wb_frame(&e, id, &mut n, WbPreset::AsShot, 0.0).unwrap();
-    assert_eq!(e.stats().decodes, 1, "as shot: the open's decode");
-    let after = if raw { 2 } else { 1 };
-    wb_frame(&e, id, &mut n, WbPreset::Tungsten, 0.0).unwrap();
-    assert_eq!(e.stats().decodes, after, "first Tungsten");
-    wb_frame(&e, id, &mut n, WbPreset::Tungsten, 0.0).unwrap();
+    let shot = wb_frame(&e, id, &mut n, WbPreset::AsShot, 0.0).unwrap();
+    let warm = wb_frame(&e, id, &mut n, WbPreset::Tungsten, 0.0).unwrap();
+    assert_eq!(shot.rgba != warm.rgba, raw, "first Tungsten");
+    let again = wb_frame(&e, id, &mut n, WbPreset::Tungsten, 0.0).unwrap();
+    assert_eq!(warm.rgba, again.rgba);
     wb_frame(&e, id, &mut n, WbPreset::Tungsten, 1.0).unwrap();
-    assert_eq!(
-        e.stats().decodes,
-        after,
-        "same preset, other exposure: no decode"
-    );
+    let back = wb_frame(&e, id, &mut n, WbPreset::AsShot, 0.0).unwrap();
+    assert_eq!(shot.rgba, back.rgba, "back to as shot");
+    assert_eq!(e.stats().decodes, 1, "only the open decodes");
 }
 
 #[test]
-fn s03_a8_wb_preset_redecodes_once() {
-    check_wb_redecode(&tiff("a8", 64, 48), false);
+fn s03_a8_wb_preset_needs_no_decode() {
+    check_wb_decodes_once(&tiff("a8", 64, 48), false);
     let Some(arw) = first_arw() else {
         return common::skip(
             "samples",
             "RAWFLOW_SAMPLES unset or absent; S03-A8 RAW half",
         );
     };
-    check_wb_redecode(&arw, true);
+    check_wb_decodes_once(&arw, true);
 }
 
-/// S03-A37: a failed re-decode is returned, counted once, remembered per preset; the old decode
-/// stays and renders as before.
-fn check_failed_redecode(path: &Path, keep: usize) {
-    let e = Engine::new(false);
-    let id = e.open(path, WbPreset::AsShot).unwrap();
-    let mut n = 0;
-    let before = wb_frame(&e, id, &mut n, WbPreset::AsShot, 0.0).unwrap();
-    // The file is replaced by a truncated copy after the open.
-    let bytes = std::fs::read(path).unwrap();
-    let cut = std::env::temp_dir().join(format!(
-        "rawflow-preview-{}-cut-{}",
-        std::process::id(),
-        path.file_name().unwrap().to_string_lossy()
-    ));
-    std::fs::write(&cut, &bytes[..keep.min(bytes.len())]).unwrap();
-    std::fs::rename(&cut, path).unwrap();
-    let err = wb_frame(&e, id, &mut n, WbPreset::Tungsten, 0.0).unwrap_err();
-    eprintln!("S03-A37: truncated {} → {}", path.display(), err.code());
-    assert!(
-        ["E_DECODE_CORRUPT", "E_DECODE_UNSUPPORTED"].contains(&err.code()),
-        "{err:?}"
-    );
-    assert_eq!(e.stats().decodes, 2, "the failed decode counts");
-    let again = wb_frame(&e, id, &mut n, WbPreset::Tungsten, 0.0).unwrap_err();
-    assert_eq!(again, err);
-    assert_eq!(e.stats().decodes, 2, "a failed preset is not retried");
-    let back = wb_frame(&e, id, &mut n, WbPreset::AsShot, 0.0).unwrap();
-    assert_eq!(back.rgba, before.rgba, "the old decode renders as before");
-    assert_eq!(e.stats().decodes, 2);
-}
-
+/// S03-A37: a `wb_preset` reads no file, so one that was replaced after the open changes nothing.
 #[test]
-fn s03_a37_failed_wb_decode_is_remembered() {
-    // A non-RAW never re-decodes for `wb_preset`, so a replaced file is not even read again.
+fn s03_a37_wb_preset_reads_no_file() {
     let path = tiff("a37", 64, 48);
     let e = Engine::new(false);
-    let id = e.open(&path, WbPreset::AsShot).unwrap();
+    let id = e.open(&path).unwrap();
     let mut n = 0;
     let before = wb_frame(&e, id, &mut n, WbPreset::AsShot, 0.0).unwrap();
     std::fs::write(&path, [0u8; 100]).unwrap();
@@ -938,10 +1015,68 @@ fn s03_a37_failed_wb_decode_is_remembered() {
             "RAWFLOW_SAMPLES unset or absent; S03-A37 RAW half",
         );
     };
-    let dir = common::tmp_dir("a37");
-    let copy = dir.join("copy.ARW");
+    let copy = common::tmp_dir("a37").join("copy.ARW");
     std::fs::copy(arw, &copy).unwrap();
-    check_failed_redecode(&copy, 4096);
+    let id = e.open(&copy).unwrap();
+    let want = wb_frame(&e, id, &mut n, WbPreset::Tungsten, 0.0).unwrap();
+    std::fs::write(&copy, [0u8; 100]).unwrap();
+    wb_frame(&e, id, &mut n, WbPreset::Shade, 0.0).unwrap();
+    let got = wb_frame(&e, id, &mut n, WbPreset::Tungsten, 0.0).unwrap();
+    assert_eq!(want.rgba, got.rgba);
+    assert_eq!(e.stats().decodes, 2, "one per open");
+}
+
+/// S03-A55: a decode keeps negative values for `wb_preset`; as shot, every zoom and a retouched photo render as if
+/// they had been clamped at decode, and switching to a preset and back reuses no pixels of the other kind.
+#[test]
+fn s03_a55_negative_values_do_not_show_as_shot() {
+    let mut lin = chart();
+    lin.raw = true;
+    lin.cam = Some(common::sony_cam([2.6, 1.0, 1.8]));
+    for (i, p) in lin.px.iter_mut().enumerate() {
+        // Alternating, so that averaging before the clamp would show.
+        *p = [p[0], p[1], p[2] - if i % 2 == 0 { 0.2 } else { 0.0 }];
+    }
+    let mut clamped = lin.clone();
+    for p in &mut clamped.px {
+        *p = p.map(|c| c.max(0.0));
+    }
+    let spot = Spot {
+        kind: SpotKind::Heal,
+        x: 0.5,
+        y: 0.5,
+        r: 0.05,
+        feather: 0.5,
+        sx: Some(0.3),
+        sy: Some(0.5),
+    };
+    let e = Engine::new(false);
+    let (a, b) = (e.open_linear(lin).unwrap(), e.open_linear(clamped).unwrap());
+    let mut n = 0;
+    for retouch in [vec![], vec![spot]] {
+        for zoom in [Zoom::Ratio(0.5), Zoom::Ratio(1.0)] {
+            let mut run = |id, wb| {
+                n += 1;
+                let p = Params {
+                    wb_preset: wb,
+                    retouch: retouch.clone(),
+                    ..Default::default()
+                };
+                e.render(id, &req(n, p, zoom, (800, 600))).unwrap().rgba
+            };
+            let want = run(b, WbPreset::AsShot);
+            assert_eq!(run(a, WbPreset::AsShot), want, "{zoom:?}");
+            let warm = run(a, WbPreset::Tungsten);
+            assert_ne!(warm, want, "{zoom:?}");
+            assert_ne!(
+                warm,
+                run(b, WbPreset::Tungsten),
+                "{zoom:?}: the negatives count"
+            );
+            assert_eq!(run(a, WbPreset::AsShot), want, "{zoom:?} after a preset");
+            assert_eq!(run(a, WbPreset::Tungsten), warm, "{zoom:?} preset again");
+        }
+    }
 }
 
 /// The preview at rest (`s = 1`) of the file under `edits` on `Engine::new(prefer_gpu)` against
@@ -958,7 +1093,7 @@ fn preview_vs_frame(path: &Path, edits: &[(&str, &str)], prefer_gpu: bool) -> (u
     let (f, _) = render::frame(path, look, &doc, seed).unwrap();
     let want = render::quantize8(&f);
     let e = Engine::new(prefer_gpu);
-    let id = e.open(path, WbPreset::AsShot).unwrap();
+    let id = e.open(path).unwrap();
     let mut r = req(
         1,
         edit::resolve(&look.preset, &doc),
@@ -1215,7 +1350,7 @@ fn preview_latency_samples() {
     for prefer_gpu in [true, false] {
         let e = Engine::new(prefer_gpu);
         let t0 = Instant::now();
-        let id = e.open(&arw, WbPreset::AsShot).unwrap();
+        let id = e.open(&arw).unwrap();
         let t_open = t0.elapsed().as_secs_f32() * 1e3;
         let emb = e.embedded(id);
         let t_emb = t0.elapsed().as_secs_f32() * 1e3;
@@ -1477,7 +1612,7 @@ fn s03_a24_clipping_is_never_exported() {
     };
     let first = export();
     let e = Engine::new(false);
-    let id = e.open(&path, WbPreset::AsShot).unwrap();
+    let id = e.open(&path).unwrap();
     let p = edit::resolve(&look.preset, &doc);
     let h0 = e.histogram(id, &p, Some(look)).unwrap();
     let mut r = req(1, p.clone(), Zoom::Fit, (1600, 1000));
@@ -1546,7 +1681,7 @@ fn s03_a34_auto_wb_and_ev_from_the_full_decode() {
     let want = render::quantize8(&f);
     let (ow, oh) = (f.w, f.h);
     let e = Engine::new(false);
-    let id = e.open(&arw, WbPreset::AsShot).unwrap();
+    let id = e.open(&arw).unwrap();
     let mk = |n: u64, zoom| {
         let mut r = req(n, edit::resolve(&look.preset, &doc), zoom, (800, 600));
         r.look = Some(look.clone());
@@ -1563,7 +1698,7 @@ fn s03_a34_auto_wb_and_ev_from_the_full_decode() {
     // The reference for `Fit`: a CPU render at the same scale, the full decode box-downscaled and
     // developed with the auto EV and WB gains the engine measured at open on the full decode. (Not
     // a downscale of the sRGB export: that is a different space.)
-    let lin = render::decode(&arw, WbPreset::AsShot).unwrap();
+    let lin = render::decode(&arw).unwrap();
     let (auto_ev, _, full) = e.measured(id).unwrap();
     let mut p = fit_req.params.clone();
     p.wb_auto = full;
@@ -1573,7 +1708,12 @@ fn s03_a34_auto_wb_and_ev_from_the_full_decode() {
         ((lin.w as f32 * s).round() as usize).max(1),
         ((lin.h as f32 * s).round() as usize).max(1),
     );
-    let mut small = box_lin(&lin, level);
+    // As shot, negative values are clamped before anything is averaged.
+    let mut clamped = lin.clone();
+    for c in clamped.px.iter_mut().flatten() {
+        *c = c.max(0.0);
+    }
+    let mut small = box_lin(&clamped, level);
     let dev = render::develop_region(
         &mut small.px,
         level.0,
@@ -1586,7 +1726,7 @@ fn s03_a34_auto_wb_and_ev_from_the_full_decode() {
         seed,
         None,
         s,
-        lin.raw,
+        lin.fades(),
     );
     let knots = lin.knots.as_deref().filter(|_| p.distortion);
     let dev = rawflow_core::geometry::apply(dev, &p.geometry, lin.orientation, knots);

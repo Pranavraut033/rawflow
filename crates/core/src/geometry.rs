@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Stage 5 on the float frame (S02 §3.9, §3.13): one bilinear resample through `output_to_source`
+//! Stage 5 on the float frame (S02 §3.9, §3.13): one Catmull-Rom resample through `output_to_source`
 //! (lens distortion → EXIF orientation → rotate → flip_h, flip_v → straighten → perspective → crop), then resize.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use crate::lens::Undistort;
-use crate::render::Frame32;
+use crate::render::{srgb_decode, srgb_encode, Frame32};
 use rayon::prelude::*;
 
 /// Resolved geometry of one photo (S01 §3.2 `geometry` op, after `resolve`). Plain values, defaults = identity.
@@ -536,27 +536,61 @@ pub fn view_to_source(
     unturn_fraction(turn_o, u, v)
 }
 
-/// v1 `bilinear` on floats: neighbour indices clamped to the frame, no rounding.
-/// Stage 5 assumes finite input: at a whole-pixel position an inf/NaN neighbour (weight 0) still gives NaN.
-pub(crate) fn bilinear(f: &Frame32, x: f32, y: f32) -> [f32; 3] {
+/// Catmull-Rom weights of the pixels −1, 0, 1, 2 at the fraction `t`; exactly 0, 1, 0, 0 at `t = 0`.
+fn catmull_rom(t: f32) -> [f32; 4] {
+    [
+        t * (-0.5 + t * (1.0 - 0.5 * t)),
+        1.0 + t * t * (1.5 * t - 2.5),
+        t * (0.5 + t * (2.0 - 1.5 * t)),
+        t * t * (0.5 * t - 0.5),
+    ]
+}
+
+/// The stage-5 sample at `(x, y)`: Catmull-Rom over 4 × 4 pixels (indices clamped to the frame), each channel then
+/// kept within the four pixels around the position, so an edge gets no halo (S02 §3.9). A whole-pixel position
+/// gives that pixel's value for finite input. `fs_geo` in preview.wgsl is the same code.
+// proven: `c` runs over the three channels; every other index is a constant into a [_; 4].
+#[allow(clippy::indexing_slicing)]
+pub(crate) fn bicubic(f: &Frame32, x: f32, y: f32) -> [f32; 3] {
     let (wm, hm) = (f.w as i64 - 1, f.h as i64 - 1);
     let (x0, y0) = (x.floor() as i64, y.floor() as i64);
-    let (fx, fy) = (x - x0 as f32, y - y0 as f32);
-    let get = |xx: i64, yy: i64| {
-        let i = yy.clamp(0, hm) as usize * f.w + xx.clamp(0, wm) as usize;
-        f.px.get(i).copied().unwrap_or([0.0; 3])
+    let (wx, wy) = (catmull_rom(x - x0 as f32), catmull_rom(y - y0 as f32));
+    let start = |dy: i64| y0.saturating_add(dy).clamp(0, hm) as usize * f.w;
+    // Away from the left and right edge the rows are read in place; that halves the time.
+    let row = |dy: i64| -> Option<&[[f32; 3]; 4]> {
+        let from = start(dy) + usize::try_from(x0.checked_sub(1)?).ok()?;
+        f.px.get(from..from.checked_add(4)?)?.try_into().ok()
     };
-    let mix = |a: [f32; 3], b: [f32; 3], t: f32| {
-        let mut out = [0.0f32; 3];
-        for ((o, a), b) in out.iter_mut().zip(a).zip(b) {
-            *o = a * (1.0 - t) + b * t;
+    let near = (x0.saturating_add(2) <= wm)
+        .then(|| Some([row(-1)?, row(0)?, row(1)?, row(2)?]))
+        .flatten();
+    let copy;
+    let r = match near {
+        Some(r) => r,
+        None => {
+            copy = [-1, 0, 1, 2].map(|dy| {
+                [-1, 0, 1, 2].map(|dx| {
+                    let i = start(dy) + x0.saturating_add(dx).clamp(0, wm) as usize;
+                    f.px.get(i).copied().unwrap_or([0.0; 3])
+                })
+            });
+            [&copy[0], &copy[1], &copy[2], &copy[3]]
         }
-        out
     };
-    let (x1, y1) = (x0.saturating_add(1), y0.saturating_add(1));
-    let top = mix(get(x0, y0), get(x1, y0), fx);
-    let bot = mix(get(x0, y1), get(x1, y1), fx);
-    mix(top, bot, fy)
+    let mut out = [0.0f32; 3];
+    for (c, o) in out.iter_mut().enumerate() {
+        let across = |p: &[[f32; 3]; 4]| {
+            p[0][c] * wx[0] + p[1][c] * wx[1] + p[2][c] * wx[2] + p[3][c] * wx[3]
+        };
+        let v = across(r[0]) * wy[0]
+            + across(r[1]) * wy[1]
+            + across(r[2]) * wy[2]
+            + across(r[3]) * wy[3];
+        let (a, b, d, e) = (r[1][1][c], r[1][2][c], r[2][1][c], r[2][2][c]);
+        // Not `f32::clamp`: it panics on NaN bounds.
+        *o = v.max(a.min(b).min(d.min(e))).min(a.max(b).max(d.max(e)));
+    }
+    out
 }
 
 /// Stage 5 resample (S02 §3.9): identity returns `f` unchanged (no copy); whole-pixel moves equal
@@ -571,7 +605,7 @@ pub fn apply(f: Frame32, g: &Geometry, orientation: u16, knots: Option<&[f32]>) 
     px.par_chunks_mut(ow).enumerate().for_each(|(j, row)| {
         for (i, out) in row.iter_mut().enumerate() {
             let (sx, sy) = mapper.map(i as f32, j as f32);
-            *out = bilinear(&f, sx, sy);
+            *out = bicubic(&f, sx, sy);
         }
     });
     Frame32 { px, w: ow, h: oh }
@@ -608,11 +642,18 @@ fn triangle_taps(src: usize, dst: usize) -> Vec<(usize, Vec<f32>)> {
         .collect()
 }
 
-/// Longest side > `max` → `Triangle` filter to fit, on the float frame (S02 §3.9); else unchanged.
-pub fn resize(f: Frame32, max: u32) -> Frame32 {
+/// Longest side > `max` → `Triangle` filter to fit, on the float frame in linear light (S02 §3.9); else unchanged.
+/// Values are clamped to 0..1 first, so the small picture is the average of what the full-size one shows.
+pub fn resize(mut f: Frame32, max: u32) -> Frame32 {
     if f.w == 0 || f.h == 0 || f.w.max(f.h) as u64 <= max as u64 {
         return f;
     }
+    // Formulas, not the tables: 16-bit files are made from this frame too. In place: a copy is 290 MB at 24 MP.
+    let on = |px: &mut [[f32; 3]], curve: fn(f32) -> f32| {
+        px.par_iter_mut()
+            .for_each(|c| *c = c.map(|v| curve(v.clamp(0.0, 1.0))));
+    };
+    on(&mut f.px, srgb_decode);
     let (nw, nh) = fit(f.w, f.h, max);
     let (taps_x, taps_y) = (triangle_taps(f.w, nw), triangle_taps(f.h, nh));
     // Vertical pass first (as image's `resize`), then horizontal; taps summed in a fixed order.
@@ -643,6 +684,7 @@ pub fn resize(f: Frame32, max: u32) -> Frame32 {
                 }
             }
         });
+    on(&mut px, srgb_encode);
     Frame32 { px, w: nw, h: nh }
 }
 

@@ -95,7 +95,7 @@ Request fields are the core function's arguments by name, with the owning sheet'
 | S01 | `library_undo`, `library_redo`, `library_reset` | `Library::undo`, `redo`, `reset` | `hash` | `bool` | Q |
 | S01 | `library_restore`, `library_snapshot`, `library_set_rating`, `library_set_flag` | `Library::restore`, `snapshot`, `set_rating`, `set_flag` | `hash` + `seq`; `label`; `rating: u8`; `flag: Flag` | as S01 §3.5 | Q |
 | S01 | `library_export_counts`; `library_migrate_v1` | `Library::export_counts`; `migrate_v1` | —; `dry_run` | `Counts`; `MigrationReport` | Q; J |
-| S03 | `preview_backend`, `preview_open`, `preview_close` | `preview::Engine::backend`, `open`, `close` | —; `path`, `wb: WbPreset`; `session` | `Backend`; `SessionId`; `()` | Q |
+| S03 | `preview_backend`, `preview_open`, `preview_close` | `preview::Engine::backend`, `open`, `close` | —; `path`, `wb: WbPreset` (not read since 2026-12-26: the decode is always as shot); `session` | `Backend`; `SessionId`; `()` | Q |
 | S03 | `preview_render` | `preview::Engine::render_doc` | `session`, `DocRequest` (S03 §3; its document as `doc_json`; `uncropped` defaults to false) | raw bytes, §3.6 | Q |
 | S03 | `preview_hover` | `preview::Engine::hover_doc` | `session`, `request_id`, `doc_json`, `preset_id`, `view: Option<View>` (when set, the frame is that view as a main render would draw it, so a zoomed hover lines up with the main frame; absent: the whole picture at long edge 320) | raw bytes, §3.6 | Q |
 | S03 | `preview_look_thumbs` | `preview::Engine::look_thumbs_doc` | `session`, `request_id`, `doc_json`, `preset_ids`, `long_edge` | raw bytes, §3.6 frames back to back, `kind` 3 | Q |

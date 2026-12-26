@@ -111,7 +111,7 @@ holds only the text for each `auto.*` key. No change to `decide`.
    quantise; in `run_file` the output of `render::frame`. Every step below works in that domain; nothing converts to
    linear.
 6. **Standard.** Lanczos-3 resample (separable, `sinc(x)·sinc(x/3)` for `|x| < 3`, coordinates clamped, taps summed in a
-   fixed order) of the encoded float frame to the output size (as S02's resize works on it), then unsharp mask on
+   fixed order) of the encoded float frame to the output size (unlike S02's resize, which works in linear light), then unsharp mask on
    encoded luma `Y` (S02 §3.1): radius (Gaussian σ) 0.8 × factor px (`LongEdge`: factor = output long / input long),
    `D = Y − blur(Y)`, `v += 0.8·D` on R, G, B where `|D| > 3/255`, else unchanged; result clamped 0..1. Always
    available, no download.
@@ -167,7 +167,7 @@ name is used; where the owning sheet gives no name, the name is `OPEN`.
 13. **Recipe-card image** — a shareable picture of a preset's settings with a thumbnail; extends S06 sharing. Name `OPEN` (S06). Rule: built from the S06 share code, so the card always matches the preset.
 14. **8-bit TIFF/PNG and WebP export** — extends S08's `format` (S08 §6 lists them as tier N; S08-A51 refuses `--format webp` and `tiff8` today). Value names `OPEN` (S08 owns `format`); the CLI words `tiff8`, `png8`, `webp` fit S08-A51. Rule: S08's quantise-once rule; `quantize8` already exists.
 15. **Watermark** — text or image stamped on exports; extends `ExportSettings` (S08 §3.1). Name `OPEN` (S08 owns the settings). Rule: applied after the Enlarge hook, before quantise, never to the edit document.
-16. **Output sharpening** — sharpening for screen or print on export; extends S08. Name `OPEN` (S08). Rule: works in the same encoded domain as Standard (§2.3) and reuses its unsharp mask.
+16. **Output sharpening** — a choice of sharpening for screen or print on export; extends S08 (§2.3 has one fixed, mild sharpening for shrunk photos). Name `OPEN` (S08). Rule: works in the same encoded domain as Standard (§2.3) and reuses its unsharp mask.
 17. **Before/after image** — exports one image with the original and the edit side by side; extends S08 with a second `render::frame` of the empty document. Name `OPEN` (S08). Rule: a new file name suffix, never replacing a normal export.
 18. **Histogram coaching** — explains the histogram in one line ("most of the photo is dark"); extends this sheet's tips with `tip.*` ids on the same S03 histogram. Rule: new tips obey the caps of §2.1 item 4.
 19. **Colour-blind aids** — clipping overlays and badges that do not rely on red versus green; extends S03 §2 item 20 (today fixed red (255, 0, 0) for highlights and blue (0, 0, 255) for shadows) and S10. Name `OPEN` (S03, S10). Rule: the overlay is never part of an export or the histogram (S03-A24), so changing its colours or adding a pattern changes no output bytes.

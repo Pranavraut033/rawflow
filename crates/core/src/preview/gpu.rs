@@ -25,7 +25,7 @@ const MAPS: usize = 3;
 /// Device lost, or a shader, pipeline or validation failure (S03 §2.4).
 pub(super) struct GpuLost;
 
-/// Upload identity: decode generation, retouch spots, level size and the rectangle.
+/// Upload identity: decode generation, `base_key`, level size and the rectangle.
 pub(super) type Key = (u64, u64, [usize; 6]);
 
 /// Uniforms of `preview.wgsl` (`struct U`), same order.
@@ -51,6 +51,12 @@ pub(super) struct Uni {
     cm: [u32; 4],
     /// `detail.dehaze`: airlight R, G, B; strength 0..1 (0 = off).
     hz: [f32; 4],
+    /// `wb_preset` (render.rs `CamWb`): rows of `to_cam` with the coefficients in w, then rows of `to_rgb`, the
+    /// highest recorded values in w (0 = off).
+    cam: [[f32; 4]; 3],
+    rgb: [[f32; 4]; 3],
+    /// render.rs `tone_slopes`.
+    tn: [[f32; 4]; crate::render::TONE_N],
 }
 
 pub(super) struct UniIn<'a> {
@@ -67,8 +73,8 @@ pub(super) struct UniIn<'a> {
     /// `rendered_width / full_width` (S02 §2.6): sets the `nr` levels and the sharpen sigma.
     pub scale: f32,
     pub curves: Option<&'a CurveTex>,
-    /// A RAW decode: highlight desaturation runs; a JPEG, PNG or TIFF skips it (S02 §2.10).
-    pub raw: bool,
+    /// `Linear::fades`: highlight desaturation runs (S02 §3.3).
+    pub desat: bool,
 }
 
 /// The `curve` tables of the preset's then the photo's curves (S02 §3.7): rows `set·4 + (luma,
@@ -146,6 +152,14 @@ impl Uni {
             Some(_) => p.lut_strength.clamp(0.0, 1.5),
             None => 0.0,
         };
+        let (mut cam, mut rgb) = ([[0f32; 4]; 3], [[0f32; 4]; 3]);
+        if let Some(c) = &p.wb_cam {
+            for ((d, [x, y, z]), k) in cam.iter_mut().zip(c.to_cam).zip(c.wb) {
+                *d = [x, y, z, k];
+            }
+            let ([r, g, b], [x, y, z]) = (c.to_rgb, c.top);
+            rgb = [(r, x), (g, y), (b, z)].map(|([r, g, b], top)| [r, g, b, top]);
+        }
         let mut hsl = [[0f32; 4]; 8];
         for (d, s) in hsl.iter_mut().zip(&p.hsl) {
             *d = [s[0], s[1], s[2], 0.0];
@@ -190,13 +204,16 @@ impl Uni {
             ],
             nrv,
             nrt,
-            ex: [ex[0], ex[1], ex[2], if i.raw { 1.0 } else { 0.0 }],
+            ex: [ex[0], ex[1], ex[2], if i.desat { 1.0 } else { 0.0 }],
             kern,
             cm: [i.curves.map_or(0, |c| c.mask), 0, 0, 0],
             hz: match (&p.haze, p.dehaze.clamp(0.0, 100.0)) {
                 (Some(m), s) if s > 0.0 => [m.air[0], m.air[1], m.air[2], s / 100.0],
                 _ => [0.0; 4],
             },
+            cam,
+            rgb,
+            tn: *crate::render::tone_slopes(),
         }
     }
 }
@@ -260,8 +277,8 @@ pub(super) struct Gpu {
     lut: Option<(String, wgpu::TextureView)>,
     /// The last subject mask, by decode generation (one mask per decode).
     mask: Option<(u64, wgpu::TextureView)>,
-    /// The last dehaze map (`Rg32Float`), by decode generation.
-    haze: Option<(u64, wgpu::TextureView)>,
+    /// The last dehaze map (`Rg32Float`) with its decode generation; a decode has one per `wb_preset`.
+    haze: Option<(u64, Arc<crate::render::HazeMap>, wgpu::TextureView)>,
     /// The last curve tables, by their content.
     curves: Option<(Vec<f32>, wgpu::TextureView)>,
     /// The source-position maps (`Rg32Float`, frame size) by identity, least recently used first,
@@ -696,7 +713,7 @@ impl Gpu {
             }
         }
         if let Some((gen, m)) = a.haze {
-            if self.haze.as_ref().is_none_or(|c| c.0 != gen) {
+            if self.haze.as_ref().is_none_or(|c| !Arc::ptr_eq(&c.1, m)) {
                 let data: Vec<u8> =
                     m.ab.iter()
                         .flatten()
@@ -710,7 +727,7 @@ impl Gpu {
                     &data,
                     8,
                 );
-                self.haze = Some((gen, t));
+                self.haze = Some((gen, m.clone(), t));
             }
         }
         let i = self
@@ -762,7 +779,7 @@ impl Gpu {
         let lut_v = lut.and(self.lut.as_ref().map(|c| &c.1));
         let mask_v = mask.and(self.mask.as_ref().map(|c| &c.1));
         let curves_v = a.curves.and(self.curves.as_ref().map(|c| &c.1));
-        let haze_v = a.haze.and(self.haze.as_ref().map(|c| &c.1));
+        let haze_v = a.haze.and(self.haze.as_ref().map(|c| &c.2));
         let cell_v = |c: &[u32]| {
             let data: Vec<u8> = c.iter().flat_map(|v| v.to_le_bytes()).collect();
             texture(
@@ -1115,8 +1132,8 @@ pub(super) struct Draw<'a> {
     pub u: &'a Uni,
     pub lut: Option<(&'a str, &'a Lut)>,
     pub mask: Option<(u64, &'a [f32])>,
-    /// The dehaze map of the decode, when `detail.dehaze` is on.
-    pub haze: Option<(u64, &'a crate::render::HazeMap)>,
+    /// The dehaze map of the decode at the white balance in use, when `detail.dehaze` is on.
+    pub haze: Option<(u64, &'a Arc<crate::render::HazeMap>)>,
     pub cells: Option<(&'a [u32], &'a [u32])>,
     pub curves: Option<&'a CurveTex>,
     /// Stage 5: the map set with `set_map`, when the geometry moves pixels.

@@ -469,6 +469,7 @@ const CURVE_RGB: &[(&str, &str)] = &[
     ("curve.g", "0,0.05;1,1"),
     ("curve.b", "0,0;1,0.8"),
 ];
+const TONE_LIMIT: &[(&str, &str)] = &[("shadows", "100"), ("highlights", "-100")];
 const WB_PICK: &[(&str, &str)] = &[("basic.wb_pick", "1.4,0.8")];
 const FLIP_H: &[(&str, &str)] = &[("geometry.flip_h", "true")];
 const FLIP_V: &[(&str, &str)] = &[("geometry.flip_v", "true")];
@@ -491,6 +492,7 @@ const NEW_GOLDENS: &[(&str, &[(&str, &str)], bool)] = &[
     ("flip_h", FLIP_H, false),
     ("flip_v", FLIP_V, false),
     ("wb_pick", WB_PICK, false),
+    ("tone_limit", TONE_LIMIT, false),
     ("nr_luma", NR_LUMA, true),
     ("nr_color", NR_COLOR, true),
     ("nr_detail", NR_DETAIL, true),
@@ -511,7 +513,7 @@ fn new_golden(name: &str) -> image::RgbImage {
     )
 }
 
-/// S02 §3.12 / A27 / A31: the new ops' goldens, each differing from the neutral render (detail ones by max > 3).
+/// S02 §3.12 / A27 / A31 / A67 (`tone_limit`): the new ops' goldens, each differing from the neutral render (detail ones by max > 3).
 #[test]
 fn s02_a27_goldens_new_ops() {
     set_exact_math(true);
@@ -537,6 +539,51 @@ fn s02_a27_goldens_new_ops() {
         }
         assert_ne!(img.as_raw(), base.as_raw(), "{name} had no effect");
     }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Eight colours of light, each a band whose exposure runs from black to 4 times the green clip point of the sensor,
+/// decoded at a daylight white balance.
+fn blown_ramps() -> rawflow_core::render::Linear {
+    let wb = [2.672, 1.0, 1.859];
+    let light = [
+        [1.0, 1.0, 1.0],
+        [0.20, 0.45, 1.0], // evening sky
+        [0.45, 0.70, 1.0], // sky
+        [0.80, 0.90, 1.0], // pale sky
+        [1.0, 0.70, 0.55], // skin
+        [1.0, 0.55, 0.15], // lamp
+        [0.45, 1.0, 0.30], // leaves in the sun
+        [1.0, 0.25, 0.20], // red flower
+    ];
+    let cam: Vec<[f32; 3]> = (0..W * H)
+        .map(|i| {
+            let e = 4.0 * (i % W) as f32 / (W - 1) as f32;
+            let c = light[i / W * light.len() / H];
+            [0, 1, 2].map(|k| (c[k] * e / wb[k]).min(1.0))
+        })
+        .collect();
+    let raw = common::raw_row(&cam, wb, true);
+    let lin = rawflow_core::render::linear_from_raw(&raw).unwrap();
+    rawflow_core::render::Linear { w: W, h: H, ..lin }
+}
+
+/// S02-A67: the highlight rebuild of the decode, and its second run under a `wb_preset`, as goldens: a RAW through
+/// clipping as shot and at Tungsten.
+#[test]
+fn s02_a67_goldens_blown_highlights() {
+    set_exact_math(true);
+    let (lin, look) = (blown_ramps(), &looks()["true-natural"]);
+    let render = |wb| {
+        let doc = doc_of(&[("basic.wb_preset", wb)]);
+        quantize8(&rawflow_core::render::frame_from_linear(lin.clone(), look, &doc, 42).0)
+    };
+    let (shot, tungsten) = (render("as_shot"), render("tungsten"));
+    assert!(max_diff(&shot, &tungsten) > 3, "the preset did nothing");
+    let failures: Vec<String> = [("blown_as_shot", &shot), ("blown_tungsten", &tungsten)]
+        .into_iter()
+        .filter_map(|(name, img)| check(name, img).err())
+        .collect();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
@@ -650,6 +697,7 @@ fn s02_a3_neutral_params_change_nothing() {
         mono: 0.0,
         lut_strength: 0.0,
         geometry: rawflow_core::geometry::Geometry::default(),
+        wb_cam: None,
         wb_auto: None,
         subject_lift: 0.0,
         nr_luma: 0.0,

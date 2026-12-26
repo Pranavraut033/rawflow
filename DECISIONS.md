@@ -163,6 +163,71 @@ Goal: one format change for the next phases; nothing on screen changes. Done = o
 - The brush limits come from traced outlines, not recorded strokes; check them with the real brush.
 - The paste pickers have no "Local" entry yet.
 
+## 2026-12-26 — Blown highlights are rebuilt at decode
+
+Goal: skies and lamps keep the detail of the channels that did not clip. Done = both paths tested through clipping, CPU and GPU agree, unclipped pixels decode to the same bytes.
+
+- The rebuild and the fade of fully blown pixels both happen in the decode, on camera values: only there is it known which channel clipped. The stage-2 fade is off for these files, on CPU and GPU (reversible: yes)
+- Each pixel is rebuilt from its own other channels (geometric mean), not with darktable's "opposed" method, which needs a colour average over the whole photo (reversible: yes)
+- "Clipped" ramps from 0.90 to 0.98 of the white level, from where the sample files of five makers saturate (reversible: yes)
+- Files without a D65 matrix, and four-colour sensors, are unchanged (reversible: yes)
+- Bright but unclipped colours (0.75 to 1.0) also render differently: the old fade paled them and no longer runs here
+- `PIPELINE_VERSION` is not raised here; raised to 6 by the review fixes below
+
+### Open
+- Auto exposure ignores blown pixels, and more pixels now count as blown: one of 38 samples (DSC02883) gets 0.80 EV brighter. Table in `docs/spikes.md`. Owner to judge.
+- Auto white balance `assist` switches off on two samples (DSC02720, Nikon D750) that were just inside its limit.
+- Fuji X-Trans files with a D65 matrix take the new path too, but no sample exists to check one.
+
+## 2026-12-26 — Tone sliders never invert, and white balance presets need no second decode
+
+Goal: no slider or mask can turn a brighter pixel darker than its neighbour, and a white balance preset is as fast as any slider. Done = lowest slope above 0 for any totals, presets equal the old decode on unclipped pixels, CPU and GPU agree, no golden moves.
+
+- Tones: today's four bumps stay; the totals of a pixel are scaled down only where together they would flatten or invert it (closed form, no table, so a mask can add its own per pixel) (reversible: yes)
+- Shadows and blacks have priority over highlights and whites, so a highlight mask never changes how strong Shadows is (reversible: yes)
+- The decode is always as shot and keeps negative colours; the preset goes back to camera values and runs the decode's own highlight rebuild again, so blown skies stay white instead of taking the preset's tint (reversible: yes)
+- Auto exposure and auto white balance are measured at the preset's balance. The design said every measurement stays as shot, but Tungsten would then come out 0.3 to 0.6 EV different from today (reversible: yes)
+- `preview_open` still takes `wb` on the wire and ignores it, so no client changes; remove it with the next protocol change
+- `PIPELINE_VERSION` is not raised here; raised to 6 by the review fixes below
+
+### Open
+- Extreme mixes look different: Shadows +100 with Highlights −100 by up to 0.43 EV, Highlights −100 alone 0.18. Owner to judge.
+- Highlights past −100 (a mask on top of the slider) does almost nothing more. A wider recovery curve would be a new design.
+- Partly blown pixels under a preset are close to the old decode, not equal (at most 1.8 % of a sample frame off by more than 8/255). Numbers in `docs/spikes.md`.
+- A photo taken as shot under lamps with a blown blue sky is the exception: under a preset the sky turns white much earlier than a new decode would make it (synthetic test only; at most 0.017 % of a sample frame).
+- Noise reduction and the subject mask now read the as-shot pixels under a preset, where they read the preset's before. Edits that combine them will shift; not measured.
+
+## 2026-12-26 — Sharper geometry, resize in linear light, a subject mask that stays put
+
+Goal: straightened, corrected and shrunk photos keep their detail, and no preset or slider moves the person mask. Done = whole-pixel turns and crops keep their bytes, CPU and GPU agree, nothing blessed, no version bump.
+
+- Catmull-Rom limited to the 2 × 2 pixels around the position, not the 4 × 4: no halo at all, and it costs almost no detail (reversible: yes)
+- The preview's source rectangle did not grow: one pixel before and two after was already what Catmull-Rom reads (reversible: yes)
+- The linear resize clamps to 0..1 first, so a small picture averages what the large one shows (reversible: yes)
+- Export sharpening is amount 30, radius 0.6: chosen so that shrinking and sharpening together never make a detail stronger than it was. `render --size` and thumbnails are not sharpened (reversible: yes)
+- The person finder sees the exposure measured as shot. The render's auto exposure also moves with `wb_preset`, so it could not be used (reversible: yes)
+- A missing model is not remembered; a model that fails is, per open photo, so a slider does not load it again each time (reversible: yes)
+
+### Open
+- `subject::Mask.raw_max` stops at the model: `render::subject_mask` does not pass it on yet. Phase 4 needs that.
+
+## 2026-12-26 — Fixes from the review of the pixel branch
+
+Goal: nothing the review found can reach main unnoticed. Done = each finding fixed with a test or listed under Open.
+
+- `PIPELINE_VERSION` is 6 now, not at the end of the batch. Later pixel commits on this branch may share it until it merges; after that each look change needs its own (reversible: no, once merged)
+- A v1 shoot that v1 never reopened after a version change keeps two old, equal hashes, so migration compared nothing. It now works out today's hash itself (reversible: yes)
+- Dehaze runs after `wb_preset`, as it did when the preset was part of the decode; its grey haze was a blue cast otherwise (reversible: yes)
+- The level a sensor stops at is read from each file, per channel, as the pile-up of values at the top of the sensor data. Under 0.98 of the white level it moves the "clipped" ramp down, so such a body shows no magenta (reversible: yes)
+- Where the pile-up is weak the same rebuild runs as the safety net, not the old fade: that one would also pale bright colours, and it would take a preset's tint (reversible: yes)
+- That level also replaces the top 1 in 10,000 rule for `wb_preset`. Measured on 14 clipped samples, the rule left 1.7 times as many pixels off by more than 2/255 and 3.1 times as many by more than 8/255 (reversible: yes)
+- Schema 3 presets are shared as `RF2.` codes, so a build from before schema 3 says "newer", not "damaged" (reversible: no, once released)
+
+### Open
+- No sample file really stops below 0.99 of the white level. The rule was checked on synthetic files and on samples with their white level raised.
+- An even surface that is not clipped, fills the top of the range and has under about 1 % noise cannot be told from a clipped one. The rebuild then moves it by its own noise at most.
+- Fewer than 1 in 100,000 blown sensor values on such a body are not noticed and keep a tint.
+
 ## 2026-12-26 — Build the approved plan "professional tools, friendly for amateurs"
 Goal: finish the approved plan (`~/.claude/plans/pasted-content-id-b60b-…d1.md`), Phases 1 to 6, on `feat/pro-tools`.
 Done means: each phase built, its checks passed in this worktree's own build folder, committed on `feat/pro-tools`; one critical review and at most one re-check per phase, open items listed. Not pushed, not merged into `main` (the owner's call). Items that need the owner (contact sheets, sky masks, sample RAWs, hosting) are left ready and logged under Blocked.
@@ -190,3 +255,6 @@ Done means: each phase built, its checks passed in this worktree's own build fol
   - 06:44: still blocked. Both lanes have ended with their work written but not compiled. `~/.claude/plans/rawflow-pro-tools-work/wf-resume.js` finishes both as soon as the SSD answers, then masks (`wf-4.js`) and the other tools (`wf-5.js`) follow.
   - 2026-12-26 09:11: cause narrowed down. The kernel's permission requests expire unanswered for every program and every kind (removable volumes, Documents, Photos, app bundles), so it is macOS's permission service and not the drive, the cable or one app. Only a restart of the Mac is left to try, and that is the owner's to do. The workflow scripts now read the designs from `~/.claude/plans/rawflow-pro-tools-work`, so a restart loses nothing.
   - 2026-12-26 12:02: unblocked. The owner restarted the Mac and the SSD reads and writes again; `wf-resume.js` is running.
+  - 2026-12-26 12:50: closed. The panel lane (`bfb1cad`) and the pixel lane (`06e51ee`) are checked and committed.
+- The pixel branch is merged into `feat/pro-tools` before the owner has seen the before/after sheets — it holds up masks and the other tools, and `main` stays untouched until the owner has judged them (reversible: yes, before the merge into `main`)
+- Phase 5 runs beside Phase 4 in a third worktree (`feat/pro-tools-whole`, build folder `target-whole`) and is merged after the masks — the owner asked to save time (reversible: yes)

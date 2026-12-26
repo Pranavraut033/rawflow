@@ -349,6 +349,7 @@ pub struct ExportRunReq {
 #[serde(deny_unknown_fields)]
 pub struct PreviewOpenReq {
     pub path: PathBuf,
+    // Not read: every decode is as shot and `wb_preset` acts in the render. Clients still send it.
     pub wb: WbPreset,
 }
 
@@ -2150,7 +2151,7 @@ pub fn preview_open(
     _events: &dyn Emit,
     req: PreviewOpenReq,
 ) -> Result<SessionId, IpcError> {
-    Ok(state.engine.open(&req.path, req.wb)?)
+    Ok(state.engine.open(&req.path)?)
 }
 
 pub fn preview_close(

@@ -81,15 +81,16 @@ safe to open (data, never code), must show who made it before anything is instal
     (name, sizes, method), a third entry, a name with `/`, `\` or `..`. Sharing writes the plain form: `to_code` and `to_file`
     write `verified: false`, no `verified_by` and `lut.file` = `<id>.cube`; `from_file` returns that form. (`S06-A27`–`S06-A30`, `S06-A61`, `S06-A67`, `S06-A70`)
 11. **Share as code.** Parametric presets only: a preset with a LUT, including the 5 built-in LUT presets, is shared as a file only.
-    Code = `RF1.` (case-sensitive) + base64url without padding of (raw DEFLATE of the canonical minified JSON of the preset, then
+    Code = `RF1.` for schema 2, `RF2.` for schema 3 (case-sensitive) + base64url without padding of (raw DEFLATE of the canonical minified JSON of the preset, then
     the 4-byte big-endian CRC-32 of that JSON; CRC-32 is the IEEE 802.3 one, as in zlib and PNG). Code ≤ 16,384 characters;
     inflating stops at 65,536 bytes. Decoding is strict and a code is never executed; in order: (a) raw input over 32,768
     characters → `E_SHARE_TOO_LARGE`; (b) ASCII space, tab, CR and LF are removed; (c) over 16,384 characters →
-    `E_SHARE_TOO_LARGE`; (d) prefix `RF[1-9][0-9]{0,3}\.`: number 1 → decode, above 1 → `E_SHARE_NEWER`, anything else (`RF0.`,
+    `E_SHARE_TOO_LARGE`; (d) prefix `RF[1-9][0-9]{0,3}\.`: number 1 or 2 → decode, above 2 → `E_SHARE_NEWER`, anything else (`RF0.`,
     `RF01.`, `RF.`, five digits, other text) → `E_SHARE_CORRUPT`; (e) base64url with `=` padding, a length of 1 modulo 4 or
     non-zero unused trailing bits → `E_SHARE_CORRUPT`; (f) the body is one raw DEFLATE stream that ends exactly 4 bytes before the
     end; a body under 5 bytes or bytes between the stream's end and the CRC → `E_SHARE_CORRUPT`; (g) the JSON must have `schema` 2
-    or above and no `lut`, else `E_SHARE_CORRUPT`; then ordinary validation, where a schema above 3 is `E_PRESET_NEWER`. `to_code` writes the lowest schema that fits, 2 or 3. (`S06-A31`–`S06-A40`, `S06-A71`–`S06-A75`)
+    or above and no `lut`, else `E_SHARE_CORRUPT`; then ordinary validation, where a schema above 3 is `E_PRESET_NEWER`. `to_code` writes the lowest schema that fits, 2 or 3.
+    A build from before schema 3 calls an `RF1.` with anything but schema 2 damaged and an `RF2.` newer, hence the second number; reading does not check that number and schema agree. (`S06-A31`–`S06-A40`, `S06-A71`–`S06-A75`)
 12. **Share as QR.** The code string in a QR code, byte mode, error correction M, so at most 2,331 characters. The PNG is exactly
     `px` wide: module size = floor(px / (modules + 8)), centred on white. Import from QR: the user drops or pastes an image;
     the format is decided by magic bytes and only PNG and JPEG are accepted; the header is read first and an image over
@@ -259,10 +260,10 @@ Every error leaves nothing installed and nothing changed (no file half written, 
 | S06-A28 | For a preset with a LUT, `to_file(&p, Some(bytes))` returns a zip with exactly `preset.json` and `<id>.cube`; `from_file` returns a preset that is `same` as the original and the same LUT bytes. |
 | S06-A29 | `from_file` of a zip with a third entry `readme.txt`, or with an entry `../x.cube`, or with `lut.file` `"../x.cube"`, or with no `.cube` entry gives `E_SHARE_ARCHIVE`. |
 | S06-A30 | `from_file` of a zip of 8 MiB + 1 byte, or holding a `.cube` of 5 MiB + 1 byte, gives `E_SHARE_ARCHIVE`; a `.cube` with `LUT_3D_SIZE` 66 gives `E_PRESET_INVALID`. |
-| S06-A31 | `to_code` of a parametric preset returns a string starting `RF1.` followed only by `A–Z a–z 0–9 - _`; base64url-decoding the rest, the last 4 bytes are the big-endian IEEE CRC-32 of the inflated rest, which is the canonical minified JSON (§3.1) and parses to the preset. |
+| S06-A31 | `to_code` of a parametric preset of schema 2 returns a string starting `RF1.` followed only by `A–Z a–z 0–9 - _`; base64url-decoding the rest, the last 4 bytes are the big-endian IEEE CRC-32 of the inflated rest, which is the canonical minified JSON (§3.1) and parses to the preset. |
 | S06-A32 | `same(from_code(to_code(p)), p)` holds for generated parametric presets (property test). |
 | S06-A33 | A valid code with its 20th character after `RF1.` changed (`A`↔`B`) gives `E_SHARE_CORRUPT`. |
-| S06-A34 | `XF1.` + a valid body, `rf1.` + a valid body, a valid body with no prefix, and the empty string each give `E_SHARE_CORRUPT`. **S06-A35:** `RF2.` + a valid body and `RF99.` + a valid body each give `E_SHARE_NEWER`. |
+| S06-A34 | `XF1.` + a valid body, `rf1.` + a valid body, a valid body with no prefix, and the empty string each give `E_SHARE_CORRUPT`. **S06-A35:** `RF3.` + a valid body and `RF99.` + a valid body each give `E_SHARE_NEWER`; a preset with `split_tone.midtone_sat` becomes an `RF2.` code that reads back equal. |
 | S06-A36 | `RF1.!!!!` and `RF1.________` (6 bytes of `0xFF`, an invalid DEFLATE block) each give `E_SHARE_CORRUPT`. |
 | S06-A37 | A valid code whose 4 CRC bytes have the last bit flipped gives `E_SHARE_CORRUPT`. **S06-A38:** A code of 1,000,000 zero bytes deflated (about 1 KB) gives `E_SHARE_TOO_LARGE`, without holding more than 65,536 bytes inflated. |
 | S06-A39 | A valid code cut into lines of 40 characters, with spaces, tabs, `\r\n` and leading and trailing whitespace inserted, decodes to the same preset as the plain code; a code whose JSON has `basic.contrast` 150 gives `E_PRESET_INVALID`. |

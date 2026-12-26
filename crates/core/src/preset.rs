@@ -514,7 +514,7 @@ fn need<T: serde::de::DeserializeOwned>(
 }
 
 /// The lowest schema that can express `ops`: 3 for a field that came with document version 3 (S06 §2.3).
-fn schema_of(ops: &[Op]) -> u32 {
+pub(crate) fn schema_of(ops: &[Op]) -> u32 {
     EditDoc {
         ops: ops.to_vec(),
         ..Default::default()

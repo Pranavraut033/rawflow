@@ -231,7 +231,7 @@ struct ImportSheet: View {
                     Text("Choose a .rawflowpreset file, or a PNG or JPEG image with a preset QR code.")
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
-                    Text("Paste a preset code. It begins with RF1.")
+                    Text("Paste a preset code. It begins with RF.")
                     TextEditor(text: $code)
                         .font(.scale(.body)).monospaced()
                         .scrollContentBackground(.hidden)

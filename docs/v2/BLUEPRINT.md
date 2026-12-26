@@ -82,7 +82,7 @@ allows, in this order. L = later; the design must not block it.**
 | Presets | 50+ built in, hover preview, strength, favourites, search, save own, **share by file / code / QR**, remix lineage and credit, "Community — coming soon" | recipe-card image | community gallery |
 | Sync | two-way sync of edits, ratings, presets and originals; Google Drive, OneDrive Personal; any existing rclone remote | — | OneDrive Business (sync) |
 | Upscale | enlarge with Standard or a downloaded local model, with model cards (§3.6b) | — | AI denoise, face restoration |
-| Export | JPEG, quality, resize, naming, metadata/GPS strip, only-what-changed, **16-bit TIFF and 16-bit PNG** (§3.6a) | 8-bit TIFF/PNG/WebP, watermark, output sharpening, before/after image | — |
+| Export | JPEG, quality, resize, naming, metadata/GPS strip, only-what-changed, **16-bit TIFF and 16-bit PNG** (§3.6a) | 8-bit TIFF/PNG/WebP, watermark, a choice of output sharpening (a mild fixed one is built), before/after image | — |
 | Guidance | explained auto (have), essentials-first panel with "More", adaptive panel with reset, learning mode (§3.2a), shortcut map | histogram coaching, colour-blind aids | — |
 | v1 workflow | import from card, cull suggestions, backup (RAWs, edits, exports), free-card stay available as app screens over the existing core; trips with one next step, past backups and restore to this computer (S13 §3.8–3.11; owner, 2026-12-23) | — | restore to a card in the app |
 

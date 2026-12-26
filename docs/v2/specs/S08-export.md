@@ -31,7 +31,9 @@ Pixel maths is S02; the edit and `exports` table are S01; item selection and `Ex
    change pixels: an export differs from the same export without it only by this segment. (Pixels themselves change
    once, with PIPELINE_VERSION 4, S02 §2.4.) (`S08-A53`)
 3. **Resize.** `Original` keeps the size after geometry (rotate, flip, straighten, crop). `LongEdge(n)` scales so the
-   long edge is `n` px and the short edge is `round(short × n / long)`, at least 1, with the `Triangle` filter (as v1).
+   long edge is `n` px and the short edge is `round(short × n / long)`, at least 1, with the `Triangle` filter in linear light (S02 §3.9).
+   **A photo this step made smaller is then sharpened a little**, with S02 §3.8 at amount 30, radius 0.6, no masking. There
+   is no setting. Filter and sharpening together never make a detail stronger than it was. (`S08-A59`)
    A photo whose long edge is `n` or less is not changed: never upscale. (`S08-A5`, `S08-A6`)
    **Enlarge hook (S12).** After resize and before quantise, an optional `enlarge` step (§3.1) hands the float frame
    to `upscale::enlarge(&Frame32, &EnlargeSpec) -> Result<Frame32, UpscaleError>` (S12 owns its rules, models and
@@ -311,11 +313,12 @@ RAW itself, all `Left`, in a read-write folder `/p`; `dest` is an empty folder `
 | S08-A56 | Three versions, the third open, name `a`: `every_version` writes `a.jpg`, `a Version 1.jpg`, `a B&W- 1-2.jpg` (from "B&W: 1/2"); a second run writes nothing; after a switch the state is `changed` and `a.jpg` is still the open version's target; a changed version is written over its own file; with `{seq}` the next photo is 0002. |
 | S08-A57 | A plan with versions, then a switch: both items fail with `E_EXPORT_PLAN`, nothing is written. |
 | S08-A58 | Versions "A/B" and "A-B" export to `a A-B.jpg` and `a A-B-2.jpg`; after an edit of the second only `a A-B-2.jpg` is written. "B-2" exported, then an equal version "B" added: `a B.jpg` is written. |
+| S08-A59 | A 16-bit PNG at `Original`, and at `LongEdge` = its own size, holds `quantize16` of the frame; at `LongEdge(256)` neighbouring pixels differ more than in the frame after `resize` alone and the mean is the same. Waves of 8 to 2.3 output pixels come out closer to their own strength than without the sharpening, and never above it. |
 | S08-A60 | A photo with Subject light and a plain one, no people model: the plan has the plain one, and the other in `skipped` with `E_MODEL_MISSING`; a run of a plan made before the model went writes the plain one and puts the other in `failed` with the same code, no file and no row. With the model there it is planned and exported. The model removed again: a `Pending` plan is empty. |
 
 ## 6. Non-goals
 
-8-bit TIFF, 8-bit PNG and WebP output (tier N); watermark; output sharpening; before/after image; named export presets; colour spaces other
+8-bit TIFF, 8-bit PNG and WebP output (tier N); watermark; a setting for output sharpening (item 3 has a fixed one); before/after image; named export presets; colour spaces other
 than sRGB; uploading or sharing; exporting to the original's folder by default; the GPU path for export.
 
 ## 7. Open questions
