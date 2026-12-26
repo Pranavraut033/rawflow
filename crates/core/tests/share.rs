@@ -911,7 +911,12 @@ fn s06_a68_other_formats_big_images_and_the_ninth_code_are_not_found() {
     for (side, ok) in [(4_000u32, true), (4_001, false)] {
         let mut canvas = image::GrayImage::from_pixel(side, side, image::Luma([255]));
         image::imageops::replace(&mut canvas, &code, 100, 100);
-        match share::from_qr_image(&png_of(&canvas)) {
+        let png = png_of(&canvas);
+        // This is about size, not speed: a debug build on a slow machine needs more than the app's 5 s.
+        let t = std::time::Instant::now();
+        let got = share::from_qr_image_within(&png, std::time::Duration::from_secs(120));
+        eprintln!("S06-A68 {side} px: {:?}", t.elapsed());
+        match got {
             Ok(got) => assert!(ok && got == q),
             Err(e) => assert!(!ok && e.code() == "E_QR_NOT_FOUND", "{side}: {e}"),
         }

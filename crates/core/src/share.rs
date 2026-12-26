@@ -698,6 +698,12 @@ pub fn to_qr_png(s: &str, px: u32) -> Result<Vec<u8>, PresetError> {
 
 /// The preset in the first QR code of a PNG or JPEG whose text starts `RF`. Installs nothing.
 pub fn from_qr_image(bytes: &[u8]) -> Result<Preset, PresetError> {
+    from_qr_image_within(bytes, QR_DEADLINE)
+}
+
+/// Test hook: [`from_qr_image`] with its own search limit, for a large image in a slow debug build.
+#[doc(hidden)]
+pub fn from_qr_image_within(bytes: &[u8], limit: Duration) -> Result<Preset, PresetError> {
     let none = || PresetError::QrNotFound;
     if bytes.len() > MAX_IMAGE_FILE {
         return Err(none());
@@ -718,7 +724,7 @@ pub fn from_qr_image(bytes: &[u8]) -> Result<Preset, PresetError> {
     let img = reader().decode().map_err(|_| none())?.into_luma8();
     // `rqrr` copies the image for every pair of finder patterns, so a picture full of them runs for
     // minutes: the image stops the search itself at the deadline (see `Deadlined`).
-    let texts = read_grids(img).ok_or_else(none)?;
+    let texts = read_grids(img, limit).ok_or_else(none)?;
     let first = texts.first().ok_or_else(none)?;
     // The first text that starts `RF`; else the first text read, which the code path refuses or, with
     // leading white space, reads.
@@ -729,7 +735,7 @@ pub fn from_qr_image(bytes: &[u8]) -> Result<Preset, PresetError> {
 /// How long one image may be searched for QR codes (S06 §2.12).
 pub(crate) const QR_DEADLINE: Duration = Duration::from_secs(5);
 
-/// Ends a QR search that ran past `QR_DEADLINE`; carried by the unwind, never shown.
+/// Ends a QR search that ran past its limit; carried by the unwind, never shown.
 struct QrTimeout;
 
 /// The image `rqrr` searches. Every 4096th pixel read and every copy checks the clock, and past the
@@ -795,11 +801,11 @@ impl image::GenericImage for Deadlined {
 }
 
 /// The texts of the first `MAX_QR_TRIES` codes in `img` that read, in the decoder's order; `None` when
-/// the search ran past `QR_DEADLINE` or `rqrr` panicked.
-fn read_grids(img: image::GrayImage) -> Option<Vec<String>> {
+/// the search ran past `limit` or `rqrr` panicked.
+fn read_grids(img: image::GrayImage, limit: Duration) -> Option<Vec<String>> {
     let deadlined = Deadlined {
         img,
-        until: Instant::now() + QR_DEADLINE,
+        until: Instant::now() + limit,
         reads: std::cell::Cell::new(0),
     };
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {

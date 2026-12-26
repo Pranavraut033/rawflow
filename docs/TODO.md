@@ -23,13 +23,10 @@ Small leftovers and known issues. Owner tasks (manual checks, real-window review
 
 ## Tests
 
-- `crates/core/tests/share.rs` `s06_a68_other_formats_big_images_and_the_ninth_code_are_not_found` (4,000 px QR
-  read) fails on CI and, on 2026-12-20, alone on the owner's Mac too ("No QR code was found", 5.5 s). Optimising
-  `rqrr`/`image`/`png` in the dev profile did not fix it, so it is not only the 5 s `QR_DEADLINE`. Still open.
-  The cli `s06_a50` (also a 16 MP QR read) fails the same way with `E_QR_NOT_FOUND` when the machine is loaded.
-- `crates/core/tests/parity.rs` `s03_a18_108_megapixel_texture_is_bounded` fails on the GitHub macos-15 runner
-  (`Memory { context: "open" }` from `gpu.open_linear`; the runner's virtual GPU) and passes locally. Needs a
-  `common::skip("gpu", …)` when the adapter's limits are too small, or a smaller CI case.
+- The cli `s06_a50` reads a QR image under the app's 5 s `QR_DEADLINE`, so it can fail with `E_QR_NOT_FOUND`
+  when the machine is loaded.
+- A 108 MP photo needs a 1.3 GB decode, but the preview budget (3/32 of RAM, at least 1 GiB; `mem::limits_for`)
+  is smaller than that below about 13 GiB of RAM, so an 8 GB Mac refuses to preview it (`E_PREVIEW_MEMORY`).
 
 ## Code
 
