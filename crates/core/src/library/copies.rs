@@ -297,9 +297,16 @@ fn write_temp(c: &Connection, to: &Path, at: SystemTime) -> Result<PathBuf, Fail
     made.map(|()| tmp)
 }
 
+/// Removes `library.db.restore` with its side files: SQLite would read those into the next file of that name.
+fn unstage(dir: &Path) {
+    for end in ["", "-journal", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(dir.join(format!("{STAGED}{end}")));
+    }
+}
+
 /// Removes what a killed copy or restore left. A temp file younger than a day may be another process's, at work.
 fn sweep(dir: &Path, backups: &Path) {
-    let _ = std::fs::remove_file(dir.join(STAGED));
+    unstage(dir);
     for e in std::fs::read_dir(backups).into_iter().flatten().flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
         let ours = name
@@ -346,8 +353,11 @@ impl Library {
         // Before anything is read: a change made while the copy is written is newer than the copy.
         let start = SystemTime::now();
         let made = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified());
-        let newest = names(&backups)?.into_iter().next();
-        let newest = newest.map(|(name, ..)| backups.join(name));
+        // A copy from the future was made while the clock was wrong: no change would be newer until then.
+        let newest = names(&backups)?
+            .into_iter()
+            .map(|(name, ..)| backups.join(name))
+            .find(|p| made(p).is_ok_and(|t| t <= start));
         if let Some(copied) = newest.as_deref().and_then(|p| made(p).ok()) {
             let changed = ["library.db", "library.db-wal"].iter().any(|n| {
                 let file = dir.join(n);
@@ -512,7 +522,6 @@ fn keep_damaged(dir: &Path, to: &Path) -> std::io::Result<()> {
 /// The copy as the file that will replace `library.db`. A deleted preset the copy still remembers, but that was
 /// installed again since, is forgotten in it: opening it would finish that delete and remove the preset's files.
 fn stage(copy: &Path, staged: &Path) -> Result<(), Fail> {
-    let _ = std::fs::remove_file(staged);
     std::fs::copy(copy, staged)?;
     let c = connect(staged, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     let gone: Vec<String> = c
@@ -545,6 +554,7 @@ pub fn restore_copy(dir: &Path, id: &str) -> Result<CopyRestored, EditError> {
         (dir.to_path_buf(), copy.bytes),
         (backups.clone(), size_now(dir)),
     ])?;
+    unstage(dir);
     let staging = stage(&path, &staged);
     let kept = staging.and_then(|()| keep(dir, &live, &backups));
     let swapped = kept.and_then(|kept| {
@@ -555,7 +565,7 @@ pub fn restore_copy(dir: &Path, id: &str) -> Result<CopyRestored, EditError> {
     let (kept, damaged) = match swapped {
         Ok(k) => k,
         Err(f) => {
-            let _ = std::fs::remove_file(&staged);
+            unstage(dir);
             return Err(f.into());
         }
     };

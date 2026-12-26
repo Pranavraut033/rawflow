@@ -96,7 +96,7 @@ copy, verify the BLAKE3 against the index, then delete the source), copies `from
 videos — read the schema in `index.rs`, carry backup rows unchanged), sets `into`'s `last_day` to the later one,
 deletes `from`'s index, its now-empty folder and its saved plans, then removes `from`'s library folder and rescans
 `into`'s. A failure part-way leaves every file in exactly one of the two folders and both indexes readable; re-running
-the apply finishes it.
+the apply finishes it, also when a backup of one of the two trips has hashed a video since.
 
 ### 3.5 Card steps over several trips
 The `card_cull`, `card_backup_plan` / `_apply`, `card_free_plan` / `_apply` requests gain `shoots: Vec<String>`

@@ -217,6 +217,8 @@ final class EditModel {
     enum AutoEdit { case light, noise }
     /// The photo Auto is picking a look for; the next photo's Auto may start meanwhile.
     var autoHash: String?
+    /// Auto look, light and noise steps on the way, those of photos left since too.
+    @ObservationIgnored var autosRunning = 0
 
     /// The stored document, its status and Auto's reason from a photo state.
     func take(_ state: PhotoState) {
@@ -305,6 +307,14 @@ final class EditModel {
     func settle() async {
         commitNow()
         await commitTask?.value
+    }
+
+    /// Auto, preset, undo and version steps on the way have ended, each with what it saves; `flush` waits only for
+    /// commits already asked for. Auto waits for a held slider, so while one is held this does not wait for Auto.
+    func stepsEnded() async {
+        while autosRunning + wholeEdits + versionSteps > 0, !schedule.inGesture {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
     }
 
     /// Before quit: the commit as `flush`, and the ticker stops.

@@ -143,6 +143,21 @@ fn s04_a69_no_copy_when_nothing_changed_or_there_is_no_photo() {
     assert!(!root.join("library/backups").exists());
 }
 
+/// The clock was years ahead for a while: the copy made then is no newer than a change made after it was put right.
+#[test]
+fn s04_a69_a_copy_from_the_future_does_not_stop_the_daily_one() {
+    let (r, lib) = Rig::new("a69-future");
+    lib.copy_daily_on("2030-01-03").unwrap().unwrap();
+    let ahead = SystemTime::now() + Duration::from_secs(3 * 365 * 24 * 3600);
+    age(&r.backups().join("library-2030-01-03.db"), ahead);
+    lib.set_rating(&r.hash, 5).unwrap();
+    assert!(lib.copy_daily_on("2026-12-20").unwrap().is_some());
+    // the copy just made is the one compared with
+    assert_eq!(lib.copy_daily_on("2026-12-21").unwrap(), None);
+    lib.set_rating(&r.hash, 4).unwrap();
+    assert!(lib.copy_daily_on("2026-12-22").unwrap().is_some());
+}
+
 #[test]
 fn s04_a70_pruning_and_cleaning_touch_only_their_own_files() {
     let (r, lib) = Rig::new("a70");
@@ -366,4 +381,37 @@ fn s04_a76_the_wal_of_a_library_that_is_gone_is_not_read_into_the_restored_one()
     let kept = r.backups().join(kept.unwrap());
     assert_eq!(std::fs::read(kept).unwrap(), bytes, "it is kept");
     assert_eq!(r.now(&r.open()), old);
+}
+
+/// SQLite rolls a journal back into whatever file has its name next: one a killed restore left is of another copy.
+#[test]
+fn s04_a76_the_journal_of_a_restore_cut_short_is_not_read_into_the_next_one() {
+    let (r, lib) = Rig::new("a76-journal");
+    lib.copy_daily_on("2026-12-20").unwrap();
+    let old = r.now(&lib);
+    drop(lib);
+    // another copy, its first page changed and cut short before the commit
+    let other = r.root.join("other.db");
+    std::fs::copy(r.backups().join("library-2026-12-20.db"), &other).unwrap();
+    let c = rusqlite::Connection::open(&other).unwrap();
+    c.execute_batch(
+        "PRAGMA journal_mode=DELETE; PRAGMA synchronous=OFF; CREATE TABLE more(x);
+         INSERT INTO more WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500)
+           SELECT randomblob(4000) FROM n;
+         PRAGMA cache_size=1; BEGIN; CREATE TABLE last(x); UPDATE more SET x = randomblob(4000);",
+    )
+    .unwrap();
+    let journal = std::fs::read(r.root.join("other.db-journal")).unwrap();
+    assert!(journal.starts_with(&[0xd9, 0xd5, 0x05, 0xf9]), "a real one");
+    let left = r.dir().join("library.db.restore-journal");
+    std::fs::write(&left, &journal).unwrap();
+    restore_copy(&r.dir(), "library-2026-12-20").unwrap();
+    assert!(!left.exists());
+    let lib = r.open();
+    assert_eq!(r.now(&lib), old);
+    // the daily copy clears one away too
+    std::fs::write(&left, &journal).unwrap();
+    lib.set_rating(&r.hash, 5).unwrap();
+    assert!(lib.copy_daily_on("2026-12-21").unwrap().is_some());
+    assert!(!left.exists());
 }

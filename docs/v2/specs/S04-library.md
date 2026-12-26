@@ -176,8 +176,8 @@ Pixel maths is S02; edit storage is S01; sync is S07; grid layout and keys are S
 35. `copy_daily` writes `<library>/backups/library-YYYY-MM-DD.db` (local date) on its first call of a day: `VACUUM INTO` a temp
     name from a connection of its own, `integrity_check`, fsync, rename, fsync of the folder. Before it: nothing is written when the
     day has its copy, when neither `library.db` nor a non-empty WAL is newer than the newest copy (or the new copy has the same
-    bytes), or when the library knows no photo; then `shoot::check_space`. Every front end calls it after the library opened, never
-    in its way: the app as a job once a day, the CLI before a library command. A failure is shown and stops nothing.
+    bytes; a copy with a time in the future, from when the clock was wrong, is not counted), or when the library
+    knows no photo; then `shoot::check_space`. Every front end calls it after the library opened, never in its way: the app as a job once a day, the CLI before a library command. A failure is shown and stops nothing.
     (`S04-A68`, `S04-A69`, `S04-A75`)
 36. Kept: the 7 newest daily copies, and the newest of each of the 6 months before this one. Only a file in `backups` whose whole
     name has that pattern is removed, and `<copy>.<8 hex>.tmp` files more than a day old. `copies` lists them newest first with

@@ -31,7 +31,7 @@ func s04_a80_words() {
 /// Photo "h" open with an edit not saved yet, and a serve whose library opens again. The ends of its jobs are there
 /// already: 1 the restore, 2 the migration, 3 the day's copy.
 @MainActor
-private func beforeRestore() async throws -> (app: AppModel, model: EditModel, serve: Player) {
+private func beforeRestore(migrated: Int = 0, damaged: String = "null") async throws -> (app: AppModel, model: EditModel, serve: Player) {
     let (app, model, serve) = try await editing()
     serve.answers.merge([
         .settingsGet: "{}", .libraryMigrateV1: "2", .libraryCopyDaily: "3", .libraryCopyRestore: "1",
@@ -41,8 +41,8 @@ private func beforeRestore() async throws -> (app: AppModel, model: EditModel, s
     let client = try #require(app.client)
     let copy = #"{"bytes":1,"date":"2026-12-03","edits":1,"id":"library-2026-12-03","kind":"daily","photos":1,"problem":null}"#
     for (job, kind, value) in [
-        (1, Command.libraryCopyRestore.rawValue, #"{"copy":\#(copy),"kept":"k","damaged":null}"#),
-        (2, "migrate", #"{"photos":0,"shoots":0,"skipped":[],"unreadable":[]}"#), (3, Command.libraryCopyDaily.rawValue, "null"),
+        (1, Command.libraryCopyRestore.rawValue, #"{"copy":\#(copy),"kept":"k","damaged":\#(damaged)}"#),
+        (2, "migrate", #"{"photos":\#(migrated),"shoots":0,"skipped":[],"unreadable":[]}"#), (3, Command.libraryCopyDaily.rawValue, "null"),
     ] {
         await client.receive(
             Serve.event("job_done", #"{"kind":"\#(kind)","job":\#(job),"result":{"kind":"\#(kind)","value":\#(value)}}"#))
@@ -92,6 +92,39 @@ func s04_a80_a_refused_restore_changes_nothing() async throws {
         #expect(serve.reqs(.libraryCopyRestore).count == (refused == .libraryCommit ? 0 : 1))
         #expect(serve.reqs(.libraryMigrateV1).isEmpty)
     }
+}
+
+/// The photos of a card imported after the copy come in again: what the restore did is said all the same.
+@Test @MainActor
+func s04_a80_a_restore_is_said_also_when_edits_of_rawflow_1_come_in() async throws {
+    let (app, _, serve) = try await beforeRestore(migrated: 300, damaged: #""/d/x.db""#)
+    serve.held = []
+    await app.restoreLibrary(daily)
+    guard case .migrated = app.phase else { return #expect(Bool(false), "\(app.phase)") }
+    #expect(app.toasts.map(\.text) == ["Your library is back to 03 Dec 2026. The damaged one is kept as /d/x.db."])
+}
+
+/// Auto still looks for a photo's look, also one that was left since: its edit is of the library before the restore.
+@Test @MainActor
+func s04_a80_a_restore_waits_for_auto() async throws {
+    let (app, model, serve) = try await beforeRestore()
+    serve.held = []
+    await model.flush()
+    let before = serve.reqs(.libraryCommit).count
+    serve.answers[.workflowAuto] = #"{"doc":{"v":2,"ops":[]},"expect_cursor":null,"reason":"Sunny"}"#
+    serve.held = [.workflowAuto]
+    model.auto()
+    await until("asked") { serve.reqs(.workflowAuto).count == 1 }
+    model.autoHash = nil  // as after the next photo's Auto
+    let restore = Task { await app.restoreLibrary(daily) }
+    await until("restoring") { app.phase != .ready }
+    try await Task.sleep(for: .milliseconds(50))
+    #expect(serve.reqs(.libraryCopyRestore).isEmpty)
+    await serve.letGo(.workflowAuto)
+    await restore.value
+    #expect(serve.reqs(.libraryCommit).count == before + 1)
+    #expect(serve.asked([.libraryCommit, .libraryCopyRestore]).last == Command.libraryCopyRestore.rawValue)
+    #expect(app.phase == .ready)
 }
 
 /// The day's copy fails: the library is open all the same, and the reason is said. Asked once a day.

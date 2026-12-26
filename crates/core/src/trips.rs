@@ -1320,7 +1320,8 @@ pub fn merge_plan(from: &str, into: &str) -> Result<MergePlan, TripError> {
         }
     }
     // Two cards mounted at the same path: videos and backups are kept by card path, so one file's would count for the
-    // other. On a resume `into` holds copies of `from`'s rows, where a backup since may have added a video's hash.
+    // other. On a resume `into` holds copies of `from`'s rows, where a backup of either trip since may have added a
+    // video's hash.
     let into_files: HashMap<&String, (u64, &Option<String>)> = pi
         .files
         .iter()
@@ -1329,7 +1330,7 @@ pub fn merge_plan(from: &str, into: &str) -> Result<MergePlan, TripError> {
         .collect();
     for ((src, size), h) in pf.files.iter().zip(&pf.hashes) {
         let same = |(s, theirs): &(u64, &Option<String>)| {
-            s == size && (*theirs == h || (resume && h.is_none()))
+            s == size && (*theirs == h || (resume && (h.is_none() || theirs.is_none())))
         };
         if into_files.get(src).is_some_and(|t| !same(t)) {
             names.insert(file_name(src));

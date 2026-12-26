@@ -162,6 +162,7 @@ extension AppModel {
         phase = .loading("Restoring your library…")
         await saving?.value
         _ = await edit.infoSaving?.value
+        await edit.stepsEnded()
         await edit.flush()
         var (done, failure): (CopyRestored?, String?) = (nil, nil)
         if edit.uncommitted {
@@ -182,6 +183,7 @@ extension AppModel {
         }
         forgetLibrary()
         await openUp(client)
-        if phase == .ready { say(.success, CopyWords.restored(copy, damaged: done?.damaged)) }
+        // Also when a start card shows first: the toast waits behind it, and nothing else says where a damaged library went.
+        say(.success, CopyWords.restored(copy, damaged: done?.damaged))
     }
 }

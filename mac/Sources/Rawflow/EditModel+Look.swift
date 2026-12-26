@@ -19,8 +19,12 @@ extension EditModel {
     func auto() {
         guard let client, let hash, disabled == nil, autoHash != hash else { return }
         autoHash = hash
+        autosRunning += 1
         Task {
-            defer { if autoHash == hash { autoHash = nil } }
+            defer {
+                autosRunning -= 1
+                if autoHash == hash { autoHash = nil }
+            }
             await flush()
             do {
                 // Auto builds on the stored edit. When the photo was changed or left meanwhile (a crop, say), that is saved
@@ -87,8 +91,12 @@ extension EditModel {
     ) {
         guard let client, let hash, disabled == nil, autoEditing == nil else { return }
         autoEditing = which
+        autosRunning += 1
         Task {
-            defer { autoEditing = nil }
+            defer {
+                autosRunning -= 1
+                autoEditing = nil
+            }
             await flush()
             do {
                 // The core sets the sliders on the stored edit and saves it. What was changed meanwhile (a crop, say) is

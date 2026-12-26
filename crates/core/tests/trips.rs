@@ -704,6 +704,46 @@ fn s13_a5_merge_refuses_two_clips_with_one_card_path() {
     }
 }
 
+/// A merge stopped while files were moving has the video in both indexes; a backup since then gave one of them its hash.
+#[test]
+fn s13_a5_merge_goes_on_after_a_backup_hashed_the_clip_in_one_trip() {
+    for hashed in ["Y", "X"] {
+        let e = env(&format!("a5-hashed-{hashed}"));
+        let (c, root) = (e.root.join("card"), e.root.join("photos"));
+        put(&c.join("DCIM/DSC1.ARW"), b"one", "2026-09-01");
+        put(&c.join("DCIM/DSC2.ARW"), b"two!", "2026-10-01");
+        put(&c.join("CLIP/C0001.MP4"), b"the clip", "2026-10-01");
+        let trips = [
+            sel("X", "2026-09-01", "2026-09-01"),
+            sel("Y", "2026-10-01", "2026-10-01"),
+        ];
+        import(&c, &root, &trips);
+        // what `merge_apply` had done when it stopped
+        ix("Y").set_meta("merge_into", "X").unwrap();
+        let dir = |t: &str| format!("{}/", root.join(t).display());
+        ix("X")
+            .copy_rows_from(&shoot::index_path("Y"), &dir("Y"), &dir("X"))
+            .unwrap();
+        let (clip, size, none) = ix("X").videos().unwrap().remove(0);
+        assert_eq!(none, None);
+        ix(hashed).set_video_hash(&clip, "h1").unwrap();
+        assert!(trips::merge_plan("Y", "X").unwrap().resume);
+        // two known hashes that differ are still two clips
+        let other = if hashed == "Y" { "X" } else { "Y" };
+        ix(other).set_video_hash(&clip, "h2").unwrap();
+        assert_eq!(code(trips::merge_plan("Y", "X")), "E_TRIP_COLLISION");
+        ix(other).add_video(&clip, size + 1).unwrap(); // clears the hash
+        assert_eq!(code(trips::merge_plan("Y", "X")), "E_TRIP_COLLISION");
+        ix(other).add_video(&clip, size).unwrap();
+
+        let lib = Library::open_default().unwrap();
+        trips::merge_apply(&lib, "Y", "X").unwrap();
+        assert!(!shoot::index_path("Y").exists());
+        let videos = ix("X").videos().unwrap();
+        assert_eq!(videos, [(clip, size, Some("h1".to_string()))]);
+    }
+}
+
 /// The cull measures RAWs only, so a trip without one is not held at that step.
 #[test]
 fn s13_a8_a_trip_without_raws_goes_on_to_edit() {
