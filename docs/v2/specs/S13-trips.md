@@ -27,7 +27,7 @@ backup script's (`~/.claude/commands/scripts/backup_sdcard.sh`), so the local tr
 ## 3. Behaviour
 
 ### 3.1 The trip rule (pure, unit-tested)
-1. Capture day of a file = the first 10 chars of EXIF `captured_at` (`exif::read`, camera-local time); a file without
+1. Capture day of a file = the first 10 chars of EXIF `captured_at` (`exif::captured_at`, camera-local time, from the start of the file); a file without
    it (videos, unreadable) uses its mtime day (`civil_date`, UTC). `ponytail:` mtime is UTC, EXIF is local; a video
    shot after local midnight may land a day early. Upgrade: read the video's own creation time.
 2. Files sorted by day. A gap of **3 or more days** from the current group's last day starts a new group.
@@ -250,3 +250,4 @@ status [trip | --folder <id>]`, `rawflow backup … [--folder <id>]`, `rawflow b
 | S13-A17 | mixed formats on one card: each photo imported with its own extension, pairs kept, `left_out` counted; a re-import copies nothing. |
 | S13-A18 | one name in two folders, a lone JPEG beside a RAW's name, two cards at one path: ids do not change on a re-import, each photo has its own backup, and a changed card file is not freed. |
 | S13-A19 | an import larger than the free space fails with both numbers and creates nothing. |
+| S13-A20 | the date that sorts a card into trips is read from the start of the file and equals `exif::read`'s on the real samples. |

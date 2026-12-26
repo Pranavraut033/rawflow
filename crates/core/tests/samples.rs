@@ -608,3 +608,36 @@ fn mem_preview_burst() {
     );
     assert!(drawn.load(Ordering::SeqCst) > 0);
 }
+
+/// S13-A20: the date that sorts a card into trips. The copy holds only the start of the file, so a date that needs
+/// the rest of it fails here.
+#[test]
+fn s13_a20_the_start_of_a_file_gives_the_date_the_whole_file_gives() {
+    let Some(dir) = common::samples_dir().unwrap() else {
+        return common::skip("samples", "RAWFLOW_SAMPLES unset or not a folder");
+    };
+    let makers = std::env::var_os("RAWFLOW_SAMPLES_MAKERS").map(PathBuf::from);
+    let tmp = common::tmp_dir("a20-head");
+    let mut seen = 0;
+    for f in [Some(dir), makers]
+        .into_iter()
+        .flatten()
+        .filter_map(|d| std::fs::read_dir(d).ok())
+        .flatten()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            ["arw", "cr2", "nef", "orf", "rw2", "pef", "dng", "jpg"].contains(&ext(p).as_str())
+        })
+    {
+        let Ok(want) = rawflow_core::exif::read(&f) else {
+            continue;
+        };
+        let copy = tmp.join(f.file_name().unwrap());
+        let bytes = std::fs::read(&f).unwrap();
+        std::fs::write(&copy, &bytes[..bytes.len().min(128 * 1024)]).unwrap();
+        let got = rawflow_core::exif::captured_at(&copy);
+        assert_eq!(got, want.captured_at, "{}", f.display());
+        seen += 1;
+    }
+    assert!(seen > 0, "no sample could be read");
+}

@@ -611,10 +611,7 @@ fn capture_day(p: &Path, video: bool) -> Option<i64> {
     let exif = if video {
         None
     } else {
-        crate::exif::read(p)
-            .ok()
-            .and_then(|m| m.captured_at)
-            .and_then(|c| day_number(&c))
+        crate::exif::captured_at(p).and_then(|c| day_number(&c))
     };
     exif.or_else(|| mtime_day(p))
 }
