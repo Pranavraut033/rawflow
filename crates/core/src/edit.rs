@@ -1006,6 +1006,10 @@ pub enum EditError {
     VersionLimit,
     /// The only version of a photo cannot be deleted.
     VersionLast,
+    /// A copy of the library could not be made or restored (S04 items 35-37); `why` is the whole sentence.
+    LibraryCopy {
+        why: String,
+    },
 }
 
 fn name_of(p: &str) -> String {
@@ -1038,6 +1042,7 @@ impl EditError {
             Self::BatchStale => "E_BATCH_STALE",
             Self::VersionLimit => "E_VERSION_LIMIT",
             Self::VersionLast => "E_VERSION_LAST",
+            Self::LibraryCopy { .. } => "E_LIBRARY_COPY",
         }
     }
 
@@ -1046,6 +1051,7 @@ impl EditError {
         match self {
             Self::LibraryNewer { version } => json!({ "version": version }),
             Self::LibraryIo { cause } => json!({ "cause": cause }),
+            Self::LibraryCopy { why } => json!({ "why": why }),
             Self::DocNewer { v } => json!({ "v": v }),
             Self::PresetMissing { r#ref } => json!({ "ref": r#ref }),
             Self::DocInvalid { path, why } => json!({ "path": path, "why": why }),
@@ -1134,6 +1140,7 @@ impl std::fmt::Display for EditError {
                 "A photo can have 5 versions. Delete one to add another."
             ),
             Self::VersionLast => write!(f, "This is the photo's only version; it cannot be deleted."),
+            Self::LibraryCopy { why } => write!(f, "{why}"),
         }
     }
 }

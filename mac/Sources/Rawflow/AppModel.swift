@@ -134,6 +134,8 @@ final class AppModel {
     var notice: Notice?
     /// Asks the window to open the keyboard shortcuts window (`help.shortcuts`).
     var shortcuts = false
+    /// When this app last asked for the day's copy of the library.
+    @ObservationIgnored var copyAsked: Date?
     /// The `--perf` record, nil without the flag (S14 §4).
     var perf: PerfLog? = CommandLine.arguments.contains("--perf") ? PerfLog() : nil
     private(set) var client: ServeClient?
@@ -205,6 +207,11 @@ final class AppModel {
         Task { [weak self] in
             for await event in client.events { self?.handle(event) }
         }
+        await openUp(client)
+    }
+
+    /// The library over a running serve: at the start, and again after a restore.
+    func openUp(_ client: ServeClient) async {
         do {
             if case .string(let theme)? = try await client.settingsGet()["theme"] { themeSetting = theme }
             phase = .loading("Bringing in your edits from rawflow 1…")
@@ -219,6 +226,7 @@ final class AppModel {
             } else {
                 phase = .ready
             }
+            copyLibrary()
         } catch let ServeError.ipc(err) {
             // Busy library and a failed migration offer Retry; a newer library only Quit (S10 §4).
             phase = .failed(err.message, retry: err.code != .eLibraryNewer)
@@ -249,6 +257,32 @@ final class AppModel {
         let reopen = edit.detach()
         await start()
         if let reopen, phase == .ready { await edit.open(reopen) }
+    }
+
+    /// After a restore nothing shown, copied or waiting to be undone here is of the library there is now. The models start
+    /// anew, so nothing of the last library can be saved into this one.
+    func forgetLibrary() {
+        edit.stopped()
+        if let session = edit.session, let client {
+            Task { try? await client.previewClose(PreviewCloseReq(session: session)) }
+        }
+        edit = EditModel(app: self)
+        card = CardModel(app: self)
+        presetShelf = PresetsModel(app: self)
+        export = ExportModel(app: self)
+        flow = FlowModel(app: self)
+        backUp = BackUpModel(app: self)
+        backups = BackupsModel(app: self)
+        reloadTask?.cancel()
+        (itemsShown, tripsShown) = (itemsAsked, tripsAsked)  // an answer still on its way is dropped
+        (items, itemsError, answered) = ([], nil, nil)
+        (folder, folders, trips, tripsTurn) = (nil, [], [], -1)
+        forgetMarks()
+        (unsaved, savedItems, retries) = ([:], [:], [])
+        (thumbs, lastThumbs, failedThumbs) = ([:], [:], [])
+        selection = Selection()
+        (batch, editBatch, notice, toasts) = (nil, nil, nil, [])
+        (copied, clipboard, clipboardThumbs, clipboardError) = (nil, [], [:], nil)
     }
 
     /// Goes through the app delegate, which waits for serve's clean exit (`shutdown`).
@@ -414,6 +448,7 @@ final class AppModel {
     /// Reads the open view again: on window focus, and after a busy command later succeeds (S14 §2.12 item 3).
     func reread() async {
         guard phase == .ready else { return }
+        copyLibrary()
         flow.changed()  // a card or a drive may have come or gone
         await loadItems()
         if view == .edit { await edit.rereadPhoto() }

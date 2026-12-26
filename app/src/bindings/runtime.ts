@@ -33,6 +33,7 @@ export const ERROR_CODES = [
   "E_BATCH_STALE",
   "E_VERSION_LIMIT",
   "E_VERSION_LAST",
+  "E_LIBRARY_COPY",
   "E_PRESET_INVALID",
   "E_PRESET_NEWER",
   "E_SHARE_CORRUPT",
@@ -101,6 +102,8 @@ export const JOB_KINDS = [
   "backup_restore",
   "cloud_connect",
   "cloud_album",
+  "library_copy_daily",
+  "library_copy_restore",
 ] as const;
 
 export const COMMAND_NAMES = [
@@ -234,6 +237,10 @@ export const COMMAND_NAMES = [
   "cloud_places",
   "cloud_connect",
   "cloud_album",
+  "library_copies",
+  "library_copy_daily",
+  "library_copy_plan",
+  "library_copy_restore",
 ] as const;
 
 export const EVENT_NAMES = [

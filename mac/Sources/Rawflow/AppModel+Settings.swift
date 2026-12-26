@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Settings' state and calls to serve (Tauri `views/Settings.tsx`): a change applies at once, an error shows by its
 // control and the old value stays. The theme and learning mode are the app's own (`AppModel.themeSetting`,
-// `learningMode`); the panel's Show everything and Reset layout are the Edit model's `panelChange`.
+// `learningMode`); the panel's Show everything and Reset layout are the Edit model's `panelChange`. The copies of the
+// library and going back to one are here too.
 import Foundation
 import Observation
 import RawflowKit
@@ -69,6 +70,39 @@ final class SettingsModel {
         }
     }
 
+    // MARK: Library copies (S04 items 35-38)
+
+    /// Newest first; nil until they were read once.
+    private(set) var copies: [LibraryCopy]?
+    private(set) var copiesFailed: String?
+    /// The copy the person is asked about, with what the library has now.
+    var plan: CopyPlan?
+    /// The copy whose plan is being read.
+    private(set) var planning: String?
+
+    /// Again after every job: the day's copy may have been made meanwhile.
+    func loadCopies() async {
+        guard let client = app.client else { return }
+        do {
+            copies = try await client.libraryCopies()
+            copiesFailed = nil
+        } catch {
+            if !Task.isCancelled { copiesFailed = AppModel.errorText(error) }
+        }
+    }
+
+    /// "Restore…": reads what it would do. Nothing changes yet.
+    func askRestore(_ copy: LibraryCopy) async {
+        guard planning == nil, let client = app.client else { return }
+        planning = copy.id
+        defer { planning = nil }
+        do {
+            plan = try await client.libraryCopyPlan(LibraryCopyReq(id: copy.id))
+        } catch {
+            app.say(.error, AppModel.errorText(error))
+        }
+    }
+
     func setTheme(_ id: String) {
         let old = app.themeSetting
         guard id != old else { return }
@@ -103,5 +137,51 @@ final class SettingsModel {
                 confirm("learning_mode")
             }
         }
+    }
+}
+
+extension AppModel {
+    /// The day's copy of the library, in the background; the core skips it when nothing changed. Asked once a day, also
+    /// while the app stays open. A failure is said, and nothing else waits for it.
+    func copyLibrary() {
+        guard let client, copyAsked.map({ !Calendar.current.isDateInToday($0) }) ?? true else { return }
+        copyAsked = .now
+        Task {
+            do {
+                try await client.waitJob(try await client.libraryCopyDaily())
+            } catch ServeError.ipc(let err) {
+                say(.warning, err.message)
+            } catch {}  // the engine stopped: its own card says so
+        }
+    }
+
+    /// Goes back to `copy` (S04 item 38): what waits is saved first, so the core's copy of the library as it is now has
+    /// it; then everything shown is read again.
+    func restoreLibrary(_ copy: LibraryCopy) async {
+        guard phase == .ready, let client else { return }
+        phase = .loading("Restoring your library…")
+        await saving?.value
+        _ = await edit.infoSaving?.value
+        await edit.flush()
+        var (done, failure): (CopyRestored?, String?) = (nil, nil)
+        if edit.uncommitted {
+            failure = "The last change to the open photo is not saved yet, so nothing was restored. Try again."
+        } else {
+            do {
+                let job = try await client.libraryCopyRestore(LibraryCopyReq(id: copy.id))
+                if case .libraryCopyRestore(let v)? = try await client.waitJob(job) { done = v }
+            } catch {
+                failure = Self.errorText(error)
+            }
+        }
+        // The engine stopped meanwhile: its own card shows, and Restart opens the library there is.
+        guard case .loading = phase else { return }
+        if let failure {
+            phase = .ready
+            return say(.error, failure)
+        }
+        forgetLibrary()
+        await openUp(client)
+        if phase == .ready { say(.success, CopyWords.restored(copy, damaged: done?.damaged)) }
     }
 }

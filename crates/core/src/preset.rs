@@ -1049,6 +1049,12 @@ fn user_json(id: &str) -> Option<PathBuf> {
     id_ok(id).then(|| user_dir().join(format!("{id}.json")))
 }
 
+/// A file of the user preset `id` is there: its JSON or its LUT (what `finish_deletes` removes).
+pub(crate) fn installed(id: &str) -> bool {
+    let cube = || user_dir().join(format!("luts/{id}.cube"));
+    user_json(id).is_some_and(|p| p.exists() || cube().exists())
+}
+
 /// Every `*.json` file of the user folder, by file name, read with `parse`: a file that fails, or
 /// carries a built-in id, or is not named for its id, is a `Problem`.
 pub(crate) fn read_user_folder() -> Vec<UserFile> {

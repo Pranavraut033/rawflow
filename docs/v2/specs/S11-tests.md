@@ -4,7 +4,7 @@
 
 ## 1. Purpose
 
-Say where every acceptance case lives (an automated test or a manual row), and define the shared mechanisms the other sheets use: failpoints, the byte-equal A/B harness, the "invisible" check, per-stage timers, skip notices and the benchmark gates of blueprint §3.6c. Counts today (grep of each sheet): S01 38, S02 55, S03 47, S04 57, S05 59, S06 81, S07 29, S08 54, S09 45, S10 56, S11 18, S12 40, S14 40.
+Say where every acceptance case lives (an automated test or a manual row), and define the shared mechanisms the other sheets use: failpoints, the byte-equal A/B harness, the "invisible" check, per-stage timers, skip notices and the benchmark gates of blueprint §3.6c. Counts today (grep of each sheet): S01 38, S02 55, S03 47, S04 70, S05 59, S06 81, S07 29, S08 54, S09 45, S10 56, S11 18, S12 40, S14 40.
 
 ## 2. Behaviour
 
@@ -79,6 +79,10 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S04-A58 | `crates/cli/tests/cli.rs` | 4 | CLI JSON |
 | S04-A59 | `fp_library.rs` | 4 | memory bounds; `mem.decode_held` Count |
 | S04-A60–A67 | `library/info.rs` unit tests (A60), `photo_info.rs` (A61–A64, A67), `details.rs` unit tests (A65), `crates/cli/tests/cli.rs` (A66) | 4 | photo details |
+| S04-A68–A74, S04-A76 | `copies.rs`; unit tests in `library/copies.rs` (A70, A71) | 5.5 | copies of the library |
+| S04-A75 | `fp_library.rs` | 5.5 | kill/failpoint |
+| S04-A77–A79 | `presets.rs` (A77), `crates/cli/tests/cli.rs` (A78), `app/src-tauri/tests/commands.rs` (A79) | 5.5 | |
+| S04-A80 | `mac/Tests/RawflowKitTests/LibraryCopyTests.swift` | 5.5 | Swift, `FakeTransport` |
 | S05-A6, S05-A9–A21, S05-A23–A26, S05-A28–A32, S05-A34–A35, S05-A37–A44, S05-A47–A58 | `workflow.rs` | 3 | |
 | S05-A1–A5, S05-A7–A8, S05-A27, S05-A33, S05-A45–A46 | `app/src/**/*.test.tsx` | 3 | UI clauses of A20, A25, A30, A41 too |
 | S05-A22, S05-A59 | `fp_workflow.rs` | 3 | kill/failpoint |
@@ -176,6 +180,9 @@ Phase 3 slice: S09-A10, A12, A16, A24, A28, A37, A43 and A45 call S06 share (S09
 | `scan.after_row` | S04-A6 | after each `pending_files` row is committed | Abort (`@400`) | S11 |
 | `hash_pending.before_move` | S04-A10, A44 | after the hash is computed, before the row move | Abort (A10); Call (A44 removes the folder) | S11 |
 | `hash_pending.mid_stat` | S04-A43 | between the first and second `stat` | Call (rewrite the file) | S11 |
+| `library_copy.before_rename` | S04-A75 | `copy_daily`, after the checked temp file, before its rename | Abort | S11 |
+| `library_restore.before_swap` | S04-A75 | `restore_copy`, with both files ready, before the rename | Abort; Error | S11 |
+| `library_restore.after_swap` | S04-A75 | `restore_copy`, after the rename, before the folder is synced | Abort | S11 |
 | `install.after_cube` | S06-A14 | after the `.cube` is written, before the JSON | Abort | S11 |
 | `delete.after_tombstone` | S06-A58 | `preset::delete`, after the tombstone, before the JSON goes | Abort | S11 |
 | `delete.after_json` | S06-A58 | `preset::delete`, after the JSON is gone, before the LUT goes | Abort | S11 |

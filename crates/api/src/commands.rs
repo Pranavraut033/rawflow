@@ -21,9 +21,9 @@ use rawflow_core::edit::{
 use rawflow_core::exif;
 use rawflow_core::export::{self, ExportPlan, ExportSettings};
 use rawflow_core::library::{
-    BatchReport, Counts, ExportState, Flag, Folder, FolderId, GridOptions, Hash, HistoryEntry,
-    Item, ItemKey, Library, Meta, Origin, PanelChange, PanelRun, PanelState, PhotoInfo, PhotoState,
-    PhotoVersions, Progress, Query, Setting, ThumbKind,
+    BatchReport, CopyPlan, CopyRestored, Counts, ExportState, Flag, Folder, FolderId, GridOptions,
+    Hash, HistoryEntry, Item, ItemKey, Library, LibraryCopy, Meta, Origin, PanelChange, PanelRun,
+    PanelState, PhotoInfo, PhotoState, PhotoVersions, Progress, Query, Setting, ThumbKind,
 };
 use rawflow_core::preset::{self, InstallOutcome};
 use rawflow_core::presets::{self, PresetEntry, PresetShelves};
@@ -34,12 +34,13 @@ use rawflow_core::preview::{
 use rawflow_core::render::WbPreset;
 use rawflow_core::share::{self, Credit, ExportKind};
 use rawflow_core::workflow::{self, AutoDoc};
-use rawflow_core::{auto, shoot};
+use rawflow_core::{auto, library, shoot};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 pub use crate::card::*;
 pub use rawflow_core::library::ClipboardEntry;
@@ -54,7 +55,7 @@ type UrlOpener = Box<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
 /// error, and only `E_LIBRARY_BUSY` is tried again (by the next command).
 pub struct AppState {
     library: Mutex<Result<Arc<Library>, IpcError>>,
-    opener: Option<Opener>,
+    opener: Opener,
     url_opener: OnceLock<UrlOpener>,
     pub engine: Engine,
     pub jobs: JobTable,
@@ -64,9 +65,13 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(library: Library, engine: Engine) -> Self {
+        let (dir, cache) = (
+            library.dir().to_path_buf(),
+            library.cache_dir().to_path_buf(),
+        );
         Self {
             library: Mutex::new(Ok(Arc::new(library))),
-            opener: None,
+            opener: Box::new(move || Library::open_in(&dir, &cache)),
             url_opener: OnceLock::new(),
             engine,
             jobs: JobTable::default(),
@@ -94,7 +99,7 @@ impl AppState {
         }
         Self {
             library: Mutex::new(first),
-            opener: Some(Box::new(open)),
+            opener: Box::new(open),
             url_opener: OnceLock::new(),
             engine,
             jobs: JobTable::default(),
@@ -111,9 +116,9 @@ impl AppState {
     pub fn library(&self) -> Result<Arc<Library>, IpcError> {
         let mut slot = self.library.lock().unwrap_or_else(|p| p.into_inner());
         let busy = matches!(&*slot, Err(e) if e.code == crate::error::ErrorCode::E_LIBRARY_BUSY);
-        if let (true, Some(open)) = (busy, &self.opener) {
+        if busy {
             ::log::info!("library open: E_LIBRARY_BUSY before, trying again");
-            *slot = open().map(Arc::new).map_err(IpcError::from);
+            *slot = (self.opener)().map(Arc::new).map_err(IpcError::from);
             match &*slot {
                 Ok(lib) => {
                     hide_folders(lib);
@@ -124,7 +129,50 @@ impl AppState {
         }
         slot.clone()
     }
+
+    fn library_dir(&self) -> PathBuf {
+        library_dir(&self.library.lock().unwrap_or_else(|p| p.into_inner()))
+    }
+
+    /// Goes back to the copy `id` (S04 item 38): closes the library, restores and opens it again. Commands wait
+    /// meanwhile; one that still holds the library after `RESTORE_WAIT` makes this busy.
+    fn restore_library(&self, id: &str) -> Result<CopyRestored, IpcError> {
+        let mut slot = self.library.lock().unwrap_or_else(|p| p.into_inner());
+        let dir = library_dir(&slot);
+        // Until it is open again the slot is "busy", so that the next command opens it should this one panic.
+        let closed = Err(IpcError::from(EditError::LibraryBusy));
+        if let Ok(mut lib) = std::mem::replace(&mut *slot, closed) {
+            let until = Instant::now() + RESTORE_WAIT;
+            while let Err(held) = Arc::try_unwrap(lib).map(drop) {
+                if Instant::now() >= until {
+                    *slot = Ok(held);
+                    return Err(IpcError::busy_elsewhere());
+                }
+                lib = held;
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        let done = library::restore_copy(&dir, id);
+        *slot = (self.opener)().map(Arc::new).map_err(IpcError::from);
+        match &*slot {
+            Ok(lib) => hide_folders(lib),
+            Err(e) => crate::log::error("library_open", e),
+        }
+        *self.panel.lock().unwrap_or_else(|p| p.into_inner()) = PanelRun::default();
+        Ok(done?)
+    }
 }
+
+/// The folder of `library.db`, also when the library did not open.
+fn library_dir(open: &Result<Arc<Library>, IpcError>) -> PathBuf {
+    match open {
+        Ok(lib) => lib.dir().to_path_buf(),
+        Err(_) => shoot::data_dir().join("library"),
+    }
+}
+
+/// How long a restore waits for commands that still use the library.
+const RESTORE_WAIT: Duration = Duration::from_secs(5);
 
 /// The log never holds the full path of an added folder (S09 §2 item 12).
 fn hide_folders(lib: &Library) {
@@ -1752,6 +1800,61 @@ pub fn clipboard_remove(
 }
 
 // ---------- library, export and batches: jobs ----------
+
+/// A copy of the library by its id (`library_copies`).
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct LibraryCopyReq {
+    pub id: String,
+}
+
+/// The copies of the library, newest first; answers when the library itself does not open, too.
+pub fn library_copies(
+    state: &AppState,
+    _events: &dyn Emit,
+    _req: (),
+) -> Result<Vec<LibraryCopy>, IpcError> {
+    Ok(library::copies(&state.library_dir())?)
+}
+
+/// Today's copy of the library, when it needs one: a front end sends this once it is up.
+pub fn library_copy_daily(
+    state: &Arc<AppState>,
+    events: &Arc<dyn Emit>,
+    _req: (),
+) -> Result<JobId, IpcError> {
+    let lib = state.library()?;
+    spawn(state, events, JobKind::LibraryCopyDaily, None, move |_| {
+        Ok((JobResult::LibraryCopyDaily(lib.copy_daily()?), None))
+    })
+}
+
+pub fn library_copy_plan(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: LibraryCopyReq,
+) -> Result<CopyPlan, IpcError> {
+    Ok(library::copy_plan(&state.library_dir(), &req.id)?)
+}
+
+/// Goes back to a copy; refused while any other job runs. Everything the front end shows is old after it.
+pub fn library_copy_restore(
+    state: &Arc<AppState>,
+    events: &Arc<dyn Emit>,
+    req: LibraryCopyReq,
+) -> Result<JobId, IpcError> {
+    let kind = JobKind::LibraryCopyRestore;
+    spawn(state, events, kind, None, move |job| {
+        let done = job.state.restore_library(&req.id)?;
+        let ch = LibraryChanged {
+            hashes: vec![],
+            folders: true,
+        };
+        Ok((JobResult::LibraryCopyRestore(done), Some(ch)))
+    })
+}
 
 pub fn library_scan(
     state: &Arc<AppState>,

@@ -343,7 +343,7 @@ pub(crate) fn check_space(needs: &[(PathBuf, u64)]) -> Result<(), Error> {
         }
         if need > free {
             return Err(format!(
-                "Not enough space on {mount}: this import needs {need} bytes and {free} bytes are free. Free some space or choose another folder."
+                "Not enough space on {mount}: this needs {need} bytes and {free} bytes are free. Free some space or choose another folder."
             )
             .into());
         }

@@ -518,5 +518,21 @@
   {
     "name": "cloud_album",
     "kind": "job"
+  },
+  {
+    "name": "library_copies",
+    "kind": "quick"
+  },
+  {
+    "name": "library_copy_daily",
+    "kind": "job"
+  },
+  {
+    "name": "library_copy_plan",
+    "kind": "quick"
+  },
+  {
+    "name": "library_copy_restore",
+    "kind": "job"
   }
 ]

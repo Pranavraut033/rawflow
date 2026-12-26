@@ -21,8 +21,8 @@ use rawflow_core::details::Details;
 use rawflow_core::edit::{CropNudge, CropSwap, CurveEdit, EditDoc, ExplainPlan, FineTune, Panel};
 use rawflow_core::export::ExportPlan;
 use rawflow_core::library::{
-    BatchReport, Counts, ExportState, Folder, FolderId, HistoryEntry, Item, Meta, PanelState,
-    PhotoInfo, PhotoState, PhotoVersions, Query,
+    BatchReport, CopyPlan, Counts, ExportState, Folder, FolderId, HistoryEntry, Item, LibraryCopy,
+    Meta, PanelState, PhotoInfo, PhotoState, PhotoVersions, Query,
 };
 use rawflow_core::notes::Severity;
 use rawflow_core::preset::InstallOutcome;
@@ -178,6 +178,10 @@ macro_rules! for_each_command {
             cloud_places (() => CloudPlaces) Quick;
             cloud_connect (CloudConnectReq => JobId) Job;
             cloud_album (CloudAlbumReq => JobId) Job;
+            library_copies (() => Vec<LibraryCopy>) Quick;
+            library_copy_daily (() => JobId) Job;
+            library_copy_plan (LibraryCopyReq => CopyPlan) Quick;
+            library_copy_restore (LibraryCopyReq => JobId) Job;
         }
     };
 }

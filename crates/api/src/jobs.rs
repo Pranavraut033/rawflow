@@ -7,7 +7,9 @@ use crate::error::{guard, ErrorCode, IpcError};
 use rawflow_core::backup::{BackupRun, RestoreReport};
 use rawflow_core::cloud::{Account, AlbumReport};
 use rawflow_core::export::ExportReport;
-use rawflow_core::library::{BatchReport, FolderId, Hash, HashReport, Progress, ScanReport};
+use rawflow_core::library::{
+    BatchReport, CopyRestored, FolderId, Hash, HashReport, LibraryCopy, Progress, ScanReport,
+};
 use rawflow_core::migrate::MigrationReport;
 use rawflow_core::trips::MergeReport;
 use serde::{Deserialize, Serialize};
@@ -50,6 +52,8 @@ pub enum JobKind {
     BackupRestore,
     CloudConnect,
     CloudAlbum,
+    LibraryCopyDaily,
+    LibraryCopyRestore,
 }
 
 impl JobKind {
@@ -74,6 +78,8 @@ impl JobKind {
         JobKind::BackupRestore,
         JobKind::CloudConnect,
         JobKind::CloudAlbum,
+        JobKind::LibraryCopyDaily,
+        JobKind::LibraryCopyRestore,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -98,6 +104,8 @@ impl JobKind {
             Self::BackupRestore => "backup_restore",
             Self::CloudConnect => "cloud_connect",
             Self::CloudAlbum => "cloud_album",
+            Self::LibraryCopyDaily => "library_copy_daily",
+            Self::LibraryCopyRestore => "library_copy_restore",
         }
     }
 
@@ -106,7 +114,12 @@ impl JobKind {
     fn cancellable(self) -> bool {
         !matches!(
             self,
-            Self::EnsureHashed | Self::Migrate | Self::TripMerge | Self::SetFlags
+            Self::EnsureHashed
+                | Self::Migrate
+                | Self::TripMerge
+                | Self::SetFlags
+                | Self::LibraryCopyDaily
+                | Self::LibraryCopyRestore
         )
     }
 
@@ -151,6 +164,9 @@ pub enum JobResult {
     BackupRestore(RestoreReport),
     CloudConnect(Account),
     CloudAlbum(AlbumReport),
+    /// The copy made; null when none was needed.
+    LibraryCopyDaily(Option<LibraryCopy>),
+    LibraryCopyRestore(CopyRestored),
 }
 
 // ---------- event payloads (§3.5) ----------
@@ -324,7 +340,7 @@ impl Inner {
         self.trips.is_empty()
             && !self.running.iter().any(|r| {
                 r.kind.card()
-                    || r.kind == JobKind::TripMerge
+                    || matches!(r.kind, JobKind::TripMerge | JobKind::LibraryCopyRestore)
                     || (r.kind == JobKind::Scan && r.folder.is_some_and(|f| folders.contains(&f)))
                     || r.scanning.is_some_and(|f| folders.contains(&f))
             })
@@ -458,6 +474,13 @@ impl JobTable {
         let mut t = self.lock();
         if self.quitting.load(Ordering::SeqCst) {
             return Err(IpcError::job_busy());
+        }
+        // a restore replaces what every job works on: it runs alone (S04 item 38)
+        let restore = JobKind::LibraryCopyRestore;
+        if (kind == restore && !(t.running.is_empty() && t.trips.is_empty()))
+            || t.running.iter().any(|r| r.kind == restore)
+        {
+            return Err(IpcError::busy_elsewhere());
         }
         if t.running.iter().any(|r| {
             // photo_check: one per photo opened, several may run (S09 §3.1)

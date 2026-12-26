@@ -435,6 +435,10 @@ const BUILT: &[&str] = &[
     "library_trip_rename",
     "library_trip_merge_plan",
     "library_trip_merge_apply",
+    "library_copies",
+    "library_copy_daily",
+    "library_copy_plan",
+    "library_copy_restore",
     "library_grid_query",
     "photo_notes",
     "photo_check",
@@ -520,6 +524,8 @@ fn s09_a1_registry_equals_built_list() {
         "photo_check",
         "cloud_connect",
         "cloud_album",
+        "library_copy_daily",
+        "library_copy_restore",
     ];
     assert_eq!(jobs, want_jobs);
     let spec = std::fs::read_to_string(
@@ -1148,8 +1154,8 @@ fn s09_a3_error_code_holds_every_section_3_4_code() {
     assert_eq!(ours, spec_codes());
     assert_eq!(
         JobKind::ALL.len(),
-        20,
-        "the Phase 4 job kinds, S13's four, photo_check, set_flags and the two cloud jobs"
+        22,
+        "the Phase 4 job kinds, S13's four, photo_check, set_flags, the two cloud jobs and the two library copy jobs"
     );
     for k in [
         "card_import",
@@ -1215,6 +1221,7 @@ fn edit_errors() -> Vec<EditError> {
             cause: s("c"),
         },
         EditError::FormatUnsupported { path: s("p") },
+        EditError::LibraryCopy { why: s("w") },
         EditError::BatchStale,
     ]
 }
@@ -2164,6 +2171,86 @@ fn s09_a1_workflow_auto_batch_and_auto() {
     assert!(e.code.as_str().starts_with("E_DECODE"), "{e:?}");
     let e = workflow_auto(&f.state, &*f.ev, hash_req("0")).unwrap_err();
     assert_eq!(e.code, ErrorCode::E_PHOTO_UNKNOWN);
+}
+
+/// S04 item 38: a restore runs alone, waits for commands that hold the library, and leaves it open again.
+#[test]
+fn s04_a79_library_copies_through_the_commands() {
+    let f = Fx::new("a79");
+    let daily = |f: &Fx| {
+        let job = library_copy_daily(&f.state, &f.ev, ()).unwrap();
+        let JobResult::LibraryCopyDaily(made) = f.rec.done(job).result else {
+            panic!("another job's result");
+        };
+        made
+    };
+    assert_eq!(daily(&f), None, "no photo yet");
+    let hash = f.photo("p");
+    f.rating(&hash, 2).unwrap();
+    let copy = daily(&f).unwrap();
+    assert_eq!(daily(&f), None, "once a day");
+    f.rating(&hash, 5).unwrap();
+    let list = library_copies(&f.state, &*f.ev, ()).unwrap();
+    assert_eq!(list, std::slice::from_ref(&copy));
+    let id = copy.id.clone();
+    let req = || LibraryCopyReq { id: id.clone() };
+    let plan = library_copy_plan(&f.state, &*f.ev, req()).unwrap();
+    assert_eq!((plan.copy, plan.photos_now), (copy.clone(), Some(1)));
+
+    // A running job (held at its first event) keeps the restore from starting, and the restore other jobs.
+    let folder = f.add_folder(&f.dir("many")).unwrap();
+    for i in 0..3 {
+        fake_raw(&f.root.join(format!("many/{i}.ARW")), i + 10);
+    }
+    let gate = f.rec.lock();
+    let scan = f.scan(folder).unwrap();
+    let e = library_copy_restore(&f.state, &f.ev, req()).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_JOB_BUSY);
+    assert!(e.message.contains("busy with something else"), "{e:?}");
+    drop(gate);
+    f.rec.done(scan);
+
+    // A command that holds the library for a moment is waited for; jobs are refused meanwhile.
+    let held = f.lib();
+    let job = library_copy_restore(&f.state, &f.ev, req()).unwrap();
+    assert_eq!(
+        f.state.jobs.hold_trip(&[]).err().unwrap().code,
+        ErrorCode::E_JOB_BUSY
+    );
+    assert!(!f.state.jobs.cancel(job));
+    std::thread::sleep(Duration::from_millis(50));
+    drop(held);
+    let JobResult::LibraryCopyRestore(done) = f.rec.done(job).result else {
+        panic!("another job's result");
+    };
+    assert_eq!(done.copy, copy);
+    assert_eq!(f.state_of(&hash).unwrap().rating, 2);
+    let all = Event::LibraryChanged(LibraryChanged {
+        hashes: vec![],
+        folders: true,
+    });
+    let events = f.rec.events();
+    assert_eq!(events[events.len() - 2], all, "sent before the job's end");
+
+    // One that never lets go: refused, and the library is the same one, still open.
+    let held = f.lib();
+    let kept = LibraryCopyReq {
+        id: done.kept.unwrap(),
+    };
+    let job = library_copy_restore(&f.state, &f.ev, kept.clone()).unwrap();
+    assert_eq!(f.rec.failed(job).error.code, ErrorCode::E_JOB_BUSY);
+    assert!(Arc::ptr_eq(&held, &f.lib()));
+    drop(held);
+    // a refused copy leaves the library open too
+    let none = LibraryCopyReq {
+        id: "library-2020-01-01".into(),
+    };
+    let job = library_copy_restore(&f.state, &f.ev, none).unwrap();
+    assert_eq!(f.rec.failed(job).error.code, ErrorCode::E_ARG);
+    assert_eq!(f.state_of(&hash).unwrap().rating, 2);
+    let job = library_copy_restore(&f.state, &f.ev, kept).unwrap();
+    f.rec.done(job);
+    assert_eq!(f.state_of(&hash).unwrap().rating, 5);
 }
 
 #[test]

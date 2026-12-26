@@ -3,6 +3,8 @@
 // applies at once. Text from data uses `Text(verbatim:)`.
 import AppKit
 import RawflowKit
+// Named one by one: the generated `View` (`preview::View`) would hide SwiftUI's.
+import struct RawflowProtocol.LibraryCopy
 import SwiftUI
 
 struct SettingsView: View {
@@ -48,6 +50,16 @@ struct SettingsView: View {
         .tint(tokens(.accent))
         .background(tokens(.bg))
         .task { await model.load() }
+        .task(id: app.flow.turn) { await model.loadCopies() }
+        .alert(
+            Text(verbatim: model.plan.map { CopyWords.question($0.copy) } ?? ""),
+            isPresented: Binding(get: { model.plan != nil }, set: { if !$0 { model.plan = nil } }), presenting: model.plan
+        ) { plan in
+            Button("Cancel", role: .cancel) {}.keyboardShortcut(.defaultAction)
+            Button("Restore", role: .destructive) { Task { await app.restoreLibrary(plan.copy) } }
+        } message: { plan in
+            Text(verbatim: CopyWords.sentence(plan))
+        }
     }
 
     private var sections: some View {
@@ -92,6 +104,7 @@ struct SettingsView: View {
                     .help("Others see this name when they import your presets")
             }
             section("Cloud accounts") { CloudAccounts(m: app.cloud, tokens: tokens) }
+            section("Library copies") { copies }
             section("Paths") {
                 path("Library", model.paths?.dataDir)
                 path("Cache", model.paths?.cacheDir)
@@ -106,6 +119,39 @@ struct SettingsView: View {
         }
         // The whole column, so the sections below an error glide with it.
         .motion(.standard, value: model.errors)
+    }
+
+    @ViewBuilder private var copies: some View {
+        Text("rawflow copies your library, with every edit and rating, once a day when something changed.")
+            .font(.scale(.caption)).foregroundStyle(tokens(.muted))
+        if let why = model.copiesFailed {
+            AlertLine(tokens: tokens, text: why, action: KitAction("Try again") { Task { await model.loadCopies() } })
+        }
+        if let copies = model.copies {
+            Text(verbatim: CopyWords.last(copies))
+            ForEach(copies, id: \.id, content: copyRow)
+        } else if model.copiesFailed == nil {
+            SkeletonRow(tokens: tokens)
+        }
+    }
+
+    private func copyRow(_ copy: LibraryCopy) -> some View {
+        HStack(spacing: Scale.Space.s) {
+            VStack(alignment: .leading, spacing: Scale.Space.xs) {
+                Text(verbatim: CopyWords.title(copy))
+                if let problem = copy.problem {
+                    NoticeLine(.warning, problem, tokens).font(.scale(.caption))
+                } else {
+                    Text(verbatim: CopyWords.holds(copy)).font(.scale(.caption)).foregroundStyle(tokens(.muted))
+                }
+            }
+            Spacer(minLength: 0)
+            Button("Restore…") { Task { await model.askRestore(copy) } }
+                .kitButton(.secondary, tokens, busy: model.planning == copy.id)
+                .disabled(copy.problem != nil)
+                .accessibilityLabel(Text(verbatim: "Restore the copy of \(CopyWords.title(copy))…"))
+                .help("Go back to the library as it was in this copy. You are asked first.")
+        }
     }
 
     /// The panel's last change with Undo. Its row is always there, so the sections below do not move.

@@ -513,6 +513,54 @@ fn s04_a58_photo_exif() {
 }
 
 #[test]
+fn s04_a78_library_backups_and_restore() {
+    let e = Env::new("a78");
+    let dir = originals(&e);
+    assert_eq!(e.ok(&["library", "backups"])["copies"], json!([]));
+    e.ok(&["library", "add", dir.to_str().unwrap()]);
+    let h = e.lib().ensure_hashed(&dir.join("A.ARW")).unwrap();
+    e.lib().set_rating(&h, 2).unwrap();
+    // the first command of the day that finds a photo makes the copy, before it does its own work
+    e.ok(&["edit", "set", &h, "contrast=20"]);
+    e.ok(&["library", "folders"]);
+    let v = e.ok(&["library", "backups"]);
+    let core = rawflow_core::library::copies(&e.data.join("library")).unwrap();
+    assert_eq!(core.len(), 1);
+    assert_eq!(v["copies"], serde_json::to_value(&core).unwrap());
+    assert_eq!((core[0].photos, core[0].edits), (Some(1), Some(0)));
+    let id = core[0].id.as_str();
+
+    // the plan changes nothing; a library that does not open is restored all the same
+    let v = e.ok(&["library", "restore", id]);
+    assert_eq!(v["command"], json!("library restore plan"));
+    assert_eq!((&v["photos_now"], &v["edits_now"]), (&json!(1), &json!(1)));
+    let next = v["next"].as_str().unwrap();
+    assert_eq!(next, format!("rawflow library restore {id} --apply"));
+    let v = e.ok(&["library", "restore", id, "--apply"]);
+    assert_eq!(v["command"], json!("library restore apply"));
+    let kept = v["kept"].as_str().unwrap();
+    assert_eq!(e.lib().history(&h).unwrap().len(), 0, "the edit is gone");
+    assert_eq!(e.lib().state(&h).unwrap().rating, 2);
+    std::fs::write(e.data.join("library/library.db"), "broken").unwrap();
+    e.fails(&["library", "folders"], "E_LIBRARY_IO");
+    let v = e.ok(&["library", "restore", kept, "--apply"]);
+    assert!(v["damaged"].as_str().unwrap().contains("-damaged.db"));
+    assert!(!e.lib().history(&h).unwrap().is_empty(), "and here again");
+
+    e.fails(&["library", "restore", "../library"], "E_ARG");
+    std::fs::write(
+        e.data.join("library/backups/library-2026-01-01.db"),
+        [7u8; 9000],
+    )
+    .unwrap();
+    let v = e.fails(
+        &["library", "restore", "library-2026-01-01"],
+        "E_LIBRARY_COPY",
+    );
+    assert!(v["error"].as_str().unwrap().contains("damaged"), "{v}");
+}
+
+#[test]
 fn s05_a69_versions() {
     let e = Env::new("a69-versions");
     let dir = originals(&e);

@@ -582,6 +582,15 @@ enum LibraryCmd {
     },
     /// List photos.
     Query(QueryArgs),
+    /// The copies rawflow keeps of the library (edits, ratings, history), newest first.
+    Backups,
+    /// Go back to a copy: prints the plan; `--apply` does it, after a copy of the library as it is now.
+    Restore {
+        /// A copy's id from `library backups`.
+        id: String,
+        #[arg(long)]
+        apply: bool,
+    },
 }
 
 #[derive(Args)]
@@ -778,9 +787,13 @@ fn finish(r: Done) -> Result<(u8, Value), Fail> {
     }
 }
 
-/// The library, migrated first (S01 §3.6), as every library-backed command starts.
+/// The library, with today's copy of it made (S04 item 35) and migrated (S01 §3.6), as every library-backed command
+/// starts. A copy that fails stops no command.
 fn open_lib() -> Result<Library, Coded> {
     let lib = Library::open_default()?;
+    if let Err(e) = lib.copy_daily() {
+        eprintln!("rawflow: {e}");
+    }
     lib.migrate_v1(false)?;
     Ok(lib)
 }
@@ -895,6 +908,9 @@ fn command_name(c: &Cmd) -> &'static str {
             LibraryCmd::Scan { .. } => "library scan",
             LibraryCmd::Hash { .. } => "library hash",
             LibraryCmd::Query(_) => "library query",
+            LibraryCmd::Backups => "library backups",
+            LibraryCmd::Restore { apply: false, .. } => "library restore plan",
+            LibraryCmd::Restore { apply: true, .. } => "library restore apply",
         },
         Cmd::Render { .. } => "render",
         Cmd::Export(_) => "export",
@@ -1878,28 +1894,30 @@ fn versions_cmd(cli: &Cli, cmd: &VersionsCmd) -> Result<Value, Coded> {
 
 /// `library add|folders|scan|hash|query`: one library call each.
 fn library_cmd(cmd: &LibraryCmd) -> Result<Value, Coded> {
-    let lib = open_lib()?;
+    let lib = open_lib;
+    // The copies are files: a library that does not open can still be restored.
+    let dir = shoot::data_dir().join("library");
     let no_cancel = AtomicBool::new(false);
     match cmd {
-        LibraryCmd::Add { dir } => Ok(json!({ "folder": lib.add_folder(dir)? })),
+        LibraryCmd::Add { dir } => Ok(json!({ "folder": lib()?.add_folder(dir)? })),
         LibraryCmd::Remove { folder } => {
             let id: i64 = num("folder", folder)?;
-            lib.remove_folder(id)?;
+            lib()?.remove_folder(id)?;
             Ok(json!({ "folder": id }))
         }
-        LibraryCmd::Folders => Ok(json!({ "folders": lib.folders()? })),
+        LibraryCmd::Folders => Ok(json!({ "folders": lib()?.folders()? })),
         LibraryCmd::Scan {
             folder,
             paired_jpegs,
         } => {
             let id: i64 = num("folder", folder)?;
             // ponytail: the stored `show_paired_jpegs` setting has no core home yet; absent = false.
-            let report = lib.scan(id, *paired_jpegs, &|_| {}, &no_cancel)?;
+            let report = lib()?.scan(id, *paired_jpegs, &|_| {}, &no_cancel)?;
             Ok(json!({ "folder": id, "report": report }))
         }
         LibraryCmd::Hash { max } => {
             let n: usize = num("max", max)?;
-            let report = lib.hash_pending(n, &[], &|_, _| {}, &|_| {}, &no_cancel)?;
+            let report = lib()?.hash_pending(n, &[], &|_, _| {}, &|_| {}, &no_cancel)?;
             Ok(json!({ "report": report }))
         }
         LibraryCmd::Query(a) => {
@@ -1954,7 +1972,18 @@ fn library_cmd(cmd: &LibraryCmd) -> Result<Value, Coded> {
             if let Some(v) = &a.offline {
                 q.filter.offline = Some(truth("offline", v)?);
             }
-            Ok(json!({ "items": lib.query(&q)? }))
+            Ok(json!({ "items": lib()?.query(&q)? }))
+        }
+        LibraryCmd::Backups => Ok(json!({
+            "folder": dir.join("backups"), "copies": rawflow_core::library::copies(&dir)?
+        })),
+        LibraryCmd::Restore { id, apply: false } => {
+            let mut v = json!(rawflow_core::library::copy_plan(&dir, id)?);
+            v["next"] = json!(format!("rawflow library restore {id} --apply"));
+            Ok(v)
+        }
+        LibraryCmd::Restore { id, apply: true } => {
+            Ok(json!(rawflow_core::library::restore_copy(&dir, id)?))
         }
     }
 }

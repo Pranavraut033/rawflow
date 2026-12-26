@@ -33,6 +33,7 @@ import type { CloudAlbumReq } from "./CloudAlbumReq";
 import type { CloudConnectReq } from "./CloudConnectReq";
 import type { CloudPlaces } from "./CloudPlaces";
 import type { CommitReq } from "./CommitReq";
+import type { CopyPlan } from "./CopyPlan";
 import type { Counts } from "./Counts";
 import type { Credit } from "./Credit";
 import type { CropFitReq } from "./CropFitReq";
@@ -73,6 +74,8 @@ import type { JobFailed } from "./JobFailed";
 import type { JobId } from "./JobId";
 import type { JobProgress } from "./JobProgress";
 import type { LibraryChanged } from "./LibraryChanged";
+import type { LibraryCopy } from "./LibraryCopy";
+import type { LibraryCopyReq } from "./LibraryCopyReq";
 import type { LibraryNotesSummaryReq } from "./LibraryNotesSummaryReq";
 import type { LocalGetReq } from "./LocalGetReq";
 import type { LocalSetReq } from "./LocalSetReq";
@@ -816,6 +819,26 @@ export function cloudAlbum(req: CloudAlbumReq): Promise<JobId> {
   return invoke<JobId>("cloud_album", { req });
 }
 
+/** `library_copies` (quick) */
+export function libraryCopies(): Promise<Array<LibraryCopy>> {
+  return invoke<Array<LibraryCopy>>("library_copies", { req: null });
+}
+
+/** `library_copy_daily` (job, answers a JobId; progress and result arrive as events) */
+export function libraryCopyDaily(): Promise<JobId> {
+  return invoke<JobId>("library_copy_daily", { req: null });
+}
+
+/** `library_copy_plan` (quick) */
+export function libraryCopyPlan(req: LibraryCopyReq): Promise<CopyPlan> {
+  return invoke<CopyPlan>("library_copy_plan", { req });
+}
+
+/** `library_copy_restore` (job, answers a JobId; progress and result arrive as events) */
+export function libraryCopyRestore(req: LibraryCopyReq): Promise<JobId> {
+  return invoke<JobId>("library_copy_restore", { req });
+}
+
 /** All commands as one object, so tests can swap it (`src/ipc/mock.ts`). */
 export interface Commands {
   libraryAddFolder(req: AddFolderReq): Promise<number>;
@@ -957,6 +980,10 @@ folder: number | null, }): Promise<Array<string>>;
   cloudPlaces(): Promise<CloudPlaces>;
   cloudConnect(req: CloudConnectReq): Promise<JobId>;
   cloudAlbum(req: CloudAlbumReq): Promise<JobId>;
+  libraryCopies(): Promise<Array<LibraryCopy>>;
+  libraryCopyDaily(): Promise<JobId>;
+  libraryCopyPlan(req: LibraryCopyReq): Promise<CopyPlan>;
+  libraryCopyRestore(req: LibraryCopyReq): Promise<JobId>;
 }
 
 export const commands: Commands = {
@@ -1090,6 +1117,10 @@ export const commands: Commands = {
   cloudPlaces,
   cloudConnect,
   cloudAlbum,
+  libraryCopies,
+  libraryCopyDaily,
+  libraryCopyPlan,
+  libraryCopyRestore,
 };
 
 /** Event payloads by event name (S09 §3.5). */

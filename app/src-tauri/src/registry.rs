@@ -21,8 +21,8 @@ use rawflow_core::details::Details;
 use rawflow_core::edit::{CropNudge, CropSwap, CurveEdit, EditDoc, ExplainPlan, FineTune, Panel};
 use rawflow_core::export::ExportPlan;
 use rawflow_core::library::{
-    BatchReport, Counts, ExportState, Folder, FolderId, HistoryEntry, Item, Meta, PanelState,
-    PhotoInfo, PhotoState, PhotoVersions, Query,
+    BatchReport, CopyPlan, Counts, ExportState, Folder, FolderId, HistoryEntry, Item, LibraryCopy,
+    Meta, PanelState, PhotoInfo, PhotoState, PhotoVersions, Query,
 };
 use rawflow_core::notes::Severity;
 use rawflow_core::preset::InstallOutcome;

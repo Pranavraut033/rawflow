@@ -168,14 +168,15 @@ private struct VersionActions: View {
 
 /// Photo › Version in the menu bar: the same actions on the open version, for the keyboard.
 struct VersionsMenu: View {
-    let model: EditModel
+    let app: AppModel
 
     var body: some View {
+        let model = app.edit  // read here: a restored library brings a new one
         let count = model.versions?.versions.count ?? 0
         Menu("Version") {
             Button("New version") { model.addVersion() }.disabled(count >= VersionTabs.most)
             if count > 1, let open = model.openVersion { VersionActions(model: model, version: open) }
         }
-        .disabled(model.app.phase != .ready || model.app.view != .edit || model.versionsOff)
+        .disabled(app.phase != .ready || app.view != .edit || model.versionsOff)
     }
 }

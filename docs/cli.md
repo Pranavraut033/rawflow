@@ -65,6 +65,7 @@ imported, a bare file name is read as an `<id>` too, so write `./a.png`, not `a.
 | Working copy (photos + paired JPG) | `~/Library/Caches/rawflow/<shoot>/` (shoots imported before trips) | `RAWFLOW_CACHE_DIR` |
 | Trip folders (photos + paired JPG) | `~/Pictures/rawflow/<trip>/` (the index's `meta dir`) | `trips import --root DIR`; `RAWFLOW_PHOTO_DIR` |
 | Library (edits, ratings, flags, history) | `~/Library/Application Support/rawflow/library/library.db` | `RAWFLOW_DATA_DIR` |
+| Copies of the library | `backups/` beside `library.db`: `library-<date>.db`, one a day | `RAWFLOW_DATA_DIR` |
 | Exports | `--dest`; with `--shoot` and no folder, `~/Pictures/rawflow/Exports/<shoot>/` | `export --dest DIR`; `RAWFLOW_PHOTO_DIR` |
 
 ## Commands
@@ -466,6 +467,8 @@ These work on the v2 library, not on a shoot's index. For `<photo>` see [Naming 
 | `rawflow library scan <folder> [--paired-jpegs]` | List a folder's files; `--paired-jpegs` also lists JPEGs paired with a RAW |
 | `rawflow library hash [--max 1000]` | Hash the files a scan listed, at most `--max` in this run |
 | `rawflow library query` | List photos; flags below |
+| `rawflow library backups` | The copies of the library, newest first: `{folder, copies: [{id, kind, date, bytes, photos, edits, problem}]}` |
+| `rawflow library restore <id> [--apply]` | Go back to a copy: prints the plan; `--apply` does it. See below |
 | `rawflow photo show <photo>` | Edit, rating, flag, look and paths |
 | `rawflow photo rate <photo> <0..5>` | Set the rating |
 | `rawflow photo flag <photo> none\|pick\|reject` | Set the flag |
@@ -480,6 +483,14 @@ These work on the v2 library, not on a shoot's index. For `<photo>` see [Naming 
 | `rawflow versions switch\|duplicate\|copy-from\|delete <photo> <slot>` | Open a version; copy it into a new one; put its edit into the open one; delete it (not undoable; the last one is refused) |
 | `rawflow versions rename <photo> <slot> <name>` | 1 to 40 characters, unique for the photo |
 | `rawflow export … --every-version` | Also write each other version of a photo, as `<file> <version name>.jpg` |
+
+**Copies of the library.** The first command (or the app) that opens the library on a day copies it, when something changed since the
+last copy. The 7 newest are kept, and one for each of the 6 months before. A copy that fails is a line on stderr; the command runs.
+`library restore <id>` checks the copy and prints it as `copy`, with `photos_now` and `edits_now` of the library as it is. `--apply`
+first copies the current library as `library-<date>-<time>-before-restore` (its id is `kept` in the answer; never removed by rawflow, and
+restorable too), then replaces it. Edits, ratings, flags and folders go back to how they were; no photo file is touched. Quit the app
+first: a library that is open elsewhere gives `E_LIBRARY_BUSY`. Both work when the library itself is damaged. The per-shoot
+indexes are not copied.
 
 `rawflow library query` flags:
 

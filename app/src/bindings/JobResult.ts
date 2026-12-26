@@ -6,10 +6,12 @@ import type { BackupRun } from "./BackupRun";
 import type { BatchReport } from "./BatchReport";
 import type { CardImportResult } from "./CardImportResult";
 import type { CloudAccount } from "./CloudAccount";
+import type { CopyRestored } from "./CopyRestored";
 import type { CullReport } from "./CullReport";
 import type { ExportReport } from "./ExportReport";
 import type { FreeResult } from "./FreeResult";
 import type { HashReport } from "./HashReport";
+import type { LibraryCopy } from "./LibraryCopy";
 import type { MergeReport } from "./MergeReport";
 import type { MigrationReport } from "./MigrationReport";
 import type { Note } from "./Note";
@@ -21,4 +23,4 @@ import type { TripsImportResult } from "./TripsImportResult";
 /**
  * What `job_done` carries, tagged by the job's kind.
  */
-export type JobResult = { "kind": "scan", "value": ScanReport } | { "kind": "hash_pending", "value": HashReport } | { "kind": "ensure_hashed", "value": string } | { "kind": "export_run", "value": ExportReport } | { "kind": "migrate", "value": MigrationReport } | { "kind": "paste_batch", "value": BatchReport } | { "kind": "apply_preset_batch", "value": BatchReport } | { "kind": "auto_batch", "value": BatchReport } | { "kind": "card_import", "value": CardImportResult } | { "kind": "card_cull", "value": CullReport } | { "kind": "card_backup", "value": BackupReport } | { "kind": "card_free", "value": FreeResult } | { "kind": "card_import_trips", "value": TripsImportResult } | { "kind": "trip_merge", "value": MergeReport } | { "kind": "photo_check", "value": Array<Note> | null } | { "kind": "set_flags", "value": SetFlagsResult } | { "kind": "backup_check", "value": Array<BackupRun> } | { "kind": "backup_restore", "value": RestoreReport } | { "kind": "cloud_connect", "value": CloudAccount } | { "kind": "cloud_album", "value": AlbumReport };
+export type JobResult = { "kind": "scan", "value": ScanReport } | { "kind": "hash_pending", "value": HashReport } | { "kind": "ensure_hashed", "value": string } | { "kind": "export_run", "value": ExportReport } | { "kind": "migrate", "value": MigrationReport } | { "kind": "paste_batch", "value": BatchReport } | { "kind": "apply_preset_batch", "value": BatchReport } | { "kind": "auto_batch", "value": BatchReport } | { "kind": "card_import", "value": CardImportResult } | { "kind": "card_cull", "value": CullReport } | { "kind": "card_backup", "value": BackupReport } | { "kind": "card_free", "value": FreeResult } | { "kind": "card_import_trips", "value": TripsImportResult } | { "kind": "trip_merge", "value": MergeReport } | { "kind": "photo_check", "value": Array<Note> | null } | { "kind": "set_flags", "value": SetFlagsResult } | { "kind": "backup_check", "value": Array<BackupRun> } | { "kind": "backup_restore", "value": RestoreReport } | { "kind": "cloud_connect", "value": CloudAccount } | { "kind": "cloud_album", "value": AlbumReport } | { "kind": "library_copy_daily", "value": LibraryCopy | null } | { "kind": "library_copy_restore", "value": CopyRestored };

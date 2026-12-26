@@ -1653,6 +1653,37 @@ fn s06_a58_delete_writes_the_tombstone_and_keeps_a_lut_another_preset_uses() {
     assert!(!lut.exists());
 }
 
+/// A copy made while a preset was deleted, restored after it was installed again: opening it must not finish that
+/// old delete.
+#[test]
+fn s04_a77_a_restored_library_deletes_no_preset_installed_since() {
+    use rawflow_core::library::restore_copy;
+    let env = Env::new("s04-a77");
+    let lib = env.lib();
+    let dir = lib.dir().to_path_buf();
+    let photo = env.root.join("a77.png");
+    image::RgbImage::from_pixel(8, 8, image::Rgb([9, 9, 9]))
+        .save(&photo)
+        .unwrap();
+    lib.add_folder(&env.root).unwrap();
+    lib.ensure_hashed(&photo).unwrap();
+    preset::install(&lib, user_preset("mine-a77", 20.0), None).unwrap();
+    preset::install(&lib, user_preset("gone-a77", 20.0), None).unwrap();
+    preset::delete(&lib, "mine-a77").unwrap();
+    preset::delete(&lib, "gone-a77").unwrap();
+    lib.copy_daily_on("2026-12-20").unwrap().unwrap();
+    preset::install(&lib, user_preset("mine-a77", 30.0), None).unwrap();
+    drop(lib);
+    restore_copy(&dir, "library-2026-12-20").unwrap();
+    let _lib = env.lib();
+    assert!(env.json("mine-a77").exists());
+    let db = rusqlite::Connection::open(dir.join("library.db")).unwrap();
+    let left: String = db
+        .query_row("SELECT group_concat(key) FROM tombstones", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(left, "gone-a77", "a delete still true stays known");
+}
+
 #[test]
 fn s06_a59_a_newer_schema_file_is_listed_greyed_and_never_modified() {
     let env = Env::new("s06-a59");

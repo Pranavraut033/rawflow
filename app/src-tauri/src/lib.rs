@@ -97,6 +97,9 @@ pub fn run() {
                     .open_url(url, None::<&str>)
                     .map_err(|e| e.to_string())
             });
+            // Today's copy of the library (S04 item 35), beside the start; a failure is a logged `job_failed`.
+            let events: Arc<dyn Emit> = Arc::new(registry::TauriEmit(app.handle().clone()));
+            let _ = commands::library_copy_daily(&app.state::<Arc<AppState>>(), &events, ());
             match menu::build(app.handle()) {
                 Ok(m) => {
                     app.set_menu(m)?;

@@ -480,6 +480,41 @@
         "type": "boolean"
       }
     },
+    "library_copies": {
+      "kind": "quick",
+      "req": null,
+      "res": {
+        "items": {
+          "$ref": "#/definitions/LibraryCopy"
+        },
+        "type": "array"
+      }
+    },
+    "library_copy_daily": {
+      "kind": "job",
+      "req": null,
+      "res": {
+        "$ref": "#/definitions/JobId"
+      }
+    },
+    "library_copy_plan": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/LibraryCopyReq"
+      },
+      "res": {
+        "$ref": "#/definitions/CopyPlan"
+      }
+    },
+    "library_copy_restore": {
+      "kind": "job",
+      "req": {
+        "$ref": "#/definitions/LibraryCopyReq"
+      },
+      "res": {
+        "$ref": "#/definitions/JobId"
+      }
+    },
     "library_details": {
       "kind": "quick",
       "req": {
@@ -2906,6 +2941,76 @@
         }
       ]
     },
+    "CopyKind": {
+      "oneOf": [
+        {
+          "enum": [
+            "daily"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "The library as it was just before a restore replaced it; never removed by rawflow.",
+          "enum": [
+            "before_restore"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "CopyPlan": {
+      "description": "What a restore would do: the copy, checked in full, and what the library holds now (null when it cannot be read).",
+      "properties": {
+        "copy": {
+          "$ref": "#/definitions/LibraryCopy"
+        },
+        "edits_now": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "photos_now": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "copy"
+      ],
+      "type": "object"
+    },
+    "CopyRestored": {
+      "properties": {
+        "copy": {
+          "$ref": "#/definitions/LibraryCopy"
+        },
+        "damaged": {
+          "description": "Where the old file went when it was damaged, so that no copy could be made of it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kept": {
+          "description": "Id of the copy of the library as it was before; restoring it undoes this restore.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "copy"
+      ],
+      "type": "object"
+    },
     "Counts": {
       "properties": {
         "changed": {
@@ -3949,6 +4054,7 @@
         "E_BATCH_STALE",
         "E_VERSION_LIMIT",
         "E_VERSION_LAST",
+        "E_LIBRARY_COPY",
         "E_PRESET_INVALID",
         "E_PRESET_NEWER",
         "E_SHARE_CORRUPT",
@@ -5765,7 +5871,9 @@
         "backup_check",
         "backup_restore",
         "cloud_connect",
-        "cloud_album"
+        "cloud_album",
+        "library_copy_daily",
+        "library_copy_restore"
       ],
       "type": "string"
     },
@@ -6173,6 +6281,50 @@
             "value"
           ],
           "type": "object"
+        },
+        {
+          "description": "The copy made; null when none was needed.",
+          "properties": {
+            "kind": {
+              "enum": [
+                "library_copy_daily"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/LibraryCopy"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "library_copy_restore"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/definitions/CopyRestored"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -6191,6 +6343,72 @@
       "required": [
         "folders",
         "hashes"
+      ],
+      "type": "object"
+    },
+    "LibraryCopy": {
+      "description": "One copy of the library.",
+      "properties": {
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "date": {
+          "description": "Local time: `YYYY-MM-DD`, for a copy made before a restore `YYYY-MM-DDTHH:MM:SS`.",
+          "type": "string"
+        },
+        "edits": {
+          "description": "Photos with an edit.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "Its file name without `.db`.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/definitions/CopyKind"
+        },
+        "photos": {
+          "description": "Photos the copy knows; null when it cannot be read.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "problem": {
+          "description": "Why it cannot be restored, when that is already known.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "bytes",
+        "date",
+        "id",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "LibraryCopyReq": {
+      "additionalProperties": false,
+      "description": "A copy of the library by its id (`library_copies`).",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
       ],
       "type": "object"
     },

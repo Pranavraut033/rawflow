@@ -47,6 +47,8 @@ error_codes! {
     E_FOLDER_MISSING, E_FOLDER_DENIED, E_FOLDER_NESTED, E_FILE_UNREADABLE, E_FORMAT_UNSUPPORTED,
     // S05
     E_BATCH_STALE, E_VERSION_LIMIT, E_VERSION_LAST,
+    // S04 item 37
+    E_LIBRARY_COPY,
     // S06 (PresetError)
     E_PRESET_INVALID, E_PRESET_NEWER, E_SHARE_CORRUPT, E_SHARE_NEWER, E_SHARE_TOO_LARGE, E_SHARE_ARCHIVE,
     E_QR_NOT_FOUND, E_SHARE_QR_TOO_LONG, E_SHARE_LUT, E_PRESET_RESERVED_ID, E_PRESET_BUILTIN,
@@ -127,6 +129,15 @@ impl IpcError {
             code: ErrorCode::E_V1,
             message: e.to_string(),
             detail: None,
+        }
+    }
+
+    /// `job_busy` for a job that waits for all others, and for those that wait for it.
+    pub fn busy_elsewhere() -> Self {
+        Self {
+            message: "rawflow is still busy with something else. Try again when it is done."
+                .to_string(),
+            ..Self::job_busy()
         }
     }
 

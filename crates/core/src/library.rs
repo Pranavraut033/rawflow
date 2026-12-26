@@ -602,6 +602,16 @@ pub(crate) fn iso_utc(secs: i64) -> String {
     )
 }
 
+/// Local time `secs` from now in SQLite's `strftime` format.
+pub(crate) fn now_local(format: &str, secs: u32) -> Result<String, EditError> {
+    // ponytail: SQLite knows the time zone; std does not, and a date crate would be a dependency.
+    Ok(Connection::open_in_memory()?.query_row(
+        "SELECT strftime(?1, 'now', 'localtime', ?2)",
+        [format, &format!("+{secs} seconds")],
+        |r| r.get(0),
+    )?)
+}
+
 pub(crate) fn now() -> String {
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -898,12 +908,14 @@ fn export_state_of(
 
 mod checks;
 mod clipboard;
+mod copies;
 mod info;
 mod panel;
 mod runs;
 mod settings;
 mod versions;
 pub use clipboard::*;
+pub use copies::{copies, copy_plan, restore_copy, CopyKind, CopyPlan, CopyRestored, LibraryCopy};
 pub use info::PhotoInfo;
 pub use panel::*;
 pub use runs::{EditBackup, EditVersion};
@@ -919,6 +931,39 @@ pub struct Library {
     cache_dir: PathBuf,
     /// Bytes in `<cache_dir>/thumbs`: seeded by a scan at open, plus each write (S04 item 27).
     thumb_bytes: AtomicU64,
+    /// `library.lock`, held shared; after `conn`, so that it is freed when the connection is closed.
+    _lock: Option<std::fs::File>,
+}
+
+/// The schema migrations, script i from version i+1 to i+2: none yet, nothing has shipped (S04 item 28).
+const SCRIPTS: &[&str] = &[];
+/// The newest `schema_version` this rawflow reads.
+const NEWEST: usize = 1 + SCRIPTS.len();
+
+/// `meta.schema_version`, read without writing; `None` in a file that has none. Above `newest` is `E_LIBRARY_NEWER`.
+fn read_version(conn: &Connection, newest: usize) -> Result<Option<usize>, EditError> {
+    let has_meta: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !has_meta {
+        return Ok(None);
+    }
+    let version: Option<String> = conn
+        .query_row(
+            "SELECT value FROM meta WHERE key='schema_version'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    match version.map(|v| v.parse::<u32>()) {
+        None => Ok(None),
+        Some(Ok(0)) => Err(io_err("meta.schema_version is below 1")),
+        Some(Ok(v)) if v as usize > newest => Err(EditError::LibraryNewer { version: v }),
+        Some(Ok(v)) => Ok(Some(v as usize)),
+        Some(Err(_)) => Err(io_err("meta.schema_version is not a number")),
+    }
 }
 
 pub(crate) struct StateRow {
@@ -1687,7 +1732,7 @@ impl Library {
     }
 
     pub fn open_in(dir: &Path, cache_dir: &Path) -> Result<Library, EditError> {
-        Self::open_scripts(dir, cache_dir, &[])
+        Self::open_scripts(dir, cache_dir, SCRIPTS)
     }
 
     /// `open_in` with test migration scripts in place of the real, empty list (S04 item 28).
@@ -1704,40 +1749,14 @@ impl Library {
     /// `scripts[i]` migrates version i+1 to i+2; the newest version is `1 + scripts.len()`.
     fn open_scripts(dir: &Path, cache_dir: &Path, scripts: &[&str]) -> Result<Library, EditError> {
         std::fs::create_dir_all(dir).map_err(io_err)?;
+        let lock = copies::lock(dir, false)?;
         let mut conn = Connection::open(dir.join("library.db"))?;
         conn.busy_timeout(Duration::from_secs(5))?;
         // The version is read before anything is written, so a newer library is left as it was.
-        let has_meta = conn
-            .query_row(
-                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'",
-                [],
-                |_| Ok(true),
-            )
-            .optional()?
-            .unwrap_or(false);
-        let version: Option<String> = if has_meta {
-            conn.query_row(
-                "SELECT value FROM meta WHERE key='schema_version'",
-                [],
-                |r| r.get(0),
-            )
-            .optional()?
-        } else {
-            None
-        };
+        let version = read_version(&conn, 1 + scripts.len())?;
         let known = version.is_some();
-        let mut at = 1;
-        match version.map(|v| v.parse::<u32>()) {
-            Some(Ok(0)) => return Err(io_err("meta.schema_version is below 1")),
-            Some(Ok(v)) if v as usize > 1 + scripts.len() => {
-                return Err(EditError::LibraryNewer { version: v })
-            }
-            Some(Ok(v)) => at = v as usize,
-            None => {}
-            Some(Err(_)) => return Err(io_err("meta.schema_version is not a number")),
-        }
         // before any write, so a failed step leaves `library.db` as it was
-        if known {
+        if let Some(at) = version {
             migrate(&mut conn, dir, at, scripts)?;
         }
         conn.query_row("PRAGMA journal_mode=WAL", [], |r| r.get::<_, String>(0))?;
@@ -1767,6 +1786,7 @@ impl Library {
             dir: std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf()),
             cache_dir: cache_dir.to_path_buf(),
             thumb_bytes,
+            _lock: lock,
         };
         // S06 §2.8, plan entry 119: a delete that was killed after its tombstone is finished. It
         // never stops the library from opening.
@@ -1780,8 +1800,13 @@ impl Library {
         &self.device
     }
 
-    pub(crate) fn dir(&self) -> &Path {
+    /// The folder that holds `library.db` and its `backups`.
+    pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    pub fn cache_dir(&self) -> &Path {
+        &self.cache_dir
     }
 
     pub(crate) fn device(&self) -> &str {

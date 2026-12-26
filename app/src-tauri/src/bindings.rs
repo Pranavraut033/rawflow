@@ -143,6 +143,8 @@ fn export_types(dir: &Path) -> Result<(), String> {
     export::<CloudPlaces>(dir)?;
     export::<CloudConnectReq>(dir)?;
     export::<CloudAlbumReq>(dir)?;
+    export::<LibraryCopyReq>(dir)?;
+    export::<CopyPlan>(dir)?;
     export::<TripRenameReq>(dir)?;
     export::<TripMergeReq>(dir)?;
     export::<GridQueryReq>(dir)?;
