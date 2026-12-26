@@ -141,6 +141,7 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S10-A76 | `mac/Tests/RawflowKitTests/PanelKeyTests.swift` | 5.5 | the layout is judged by the owner |
 | S10-A77 | `mac/Tests/RawflowKitTests/PanelKeyTests.swift` | 5.5 | the layout is judged by the owner |
 | S10-A78 | `mac/Tests/RawflowKitTests/RetouchTests.swift` | 5.5 | the layout is judged by the owner |
+| S10-A79–A81 | `mac/Tests/RawflowKitTests/MaskToolTests.swift` | 5.5 | Swift, `FakeTransport`; the layout is judged by the owner |
 | S02-A56–A57 | `geometry.rs` | 5.5 | Uncropped canvas and `crop_space` |
 | S02-A58–A59 | `decode.rs`, `samples.rs` | 5.5 | Blown highlights; A59's real files in `samples.rs` |
 | S02-A60 | `parity.rs` | 5.5 | Rebuilt highlights, GPU against CPU |

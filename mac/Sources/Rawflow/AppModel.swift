@@ -499,7 +499,7 @@ final class AppModel {
             // In the crop tool Undo is the tool's. A value being typed keeps its own ⌘Z, which comes through the menu.
             case "edit.undo" where edit.cropping: return edit.canUndoCrop || edit.fieldEditing
             case "edit.redo" where edit.cropping: return edit.cropSteps.canRedo || edit.fieldEditing
-            case "view.split": return !edit.retouching
+            case "view.split": return !edit.toolOpen
             default: return EditModel.built.contains(action)
             }
         case .library: return Self.libraryActions.contains(action)
@@ -597,7 +597,8 @@ final class AppModel {
         let hit = router.route(
             combo, focus: effectiveFocus, modalOpen: modal,
             cropping: view == .edit && edit.cropping,
-            retouching: view == .edit && edit.retouching, at: .now)
+            retouching: view == .edit && edit.retouching,
+            masking: view == .edit && edit.masking, at: .now)
         self.router = router
         guard let hit, enabled(hit.action) else { return .ignored }
         perform(hit.action, key: hit.key)

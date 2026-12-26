@@ -48,7 +48,7 @@ struct CanvasView: View {
 
     /// A drag on the photo moves it.
     private var pannable: Bool {
-        model.spaceHeld || (model.isZoomedIn && !model.cropping && !model.picking && !model.retouchOnCanvas)
+        model.spaceHeld || (model.isZoomedIn && !model.cropping && !model.picking && !model.toolOnCanvas)
     }
 
     private var desiredHandCursor: HandCursor {
@@ -120,7 +120,7 @@ struct CanvasView: View {
         .onChange(of: model.isZoomedIn) { _, _ in syncCursor() }
         .onChange(of: model.cropping) { _, _ in syncCursor() }
         .onChange(of: model.picking) { _, _ in syncCursor() }
-        .onChange(of: model.retouchOnCanvas) { _, _ in syncCursor() }
+        .onChange(of: model.toolOnCanvas) { _, _ in syncCursor() }
     }
 
     /// The photo stop: the surround, the photo (or the split), the spinner; the canvas keys go here.
@@ -187,11 +187,15 @@ struct CanvasView: View {
                     .padding(Scale.Space.s)
                     .allowsHitTesting(false)
             }
-            if model.retouchOnCanvas, model.frame != nil {
-                RetouchOverlay(model: model, tokens: tokens) { focus.wrappedValue = .photo }
+            if model.toolOnCanvas, model.frame != nil {
+                if model.masking {
+                    MaskOverlay(model: model, tokens: tokens) { focus.wrappedValue = .photo }
+                } else {
+                    RetouchOverlay(model: model, tokens: tokens) { focus.wrappedValue = .photo }
+                }
             }
             // Not under a tool, which has the photo's clicks, nor at Fit without a frame: the canvas may show a button then.
-            if pannable || (model.frame != nil && model.canZoom && !model.retouching) {
+            if pannable || (model.frame != nil && model.canZoom && !model.toolOpen) {
                 Color.clear
                     .contentShape(panArea(size), eoFill: true)
                     .gesture(

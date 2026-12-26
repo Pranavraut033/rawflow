@@ -7,7 +7,7 @@ import RawflowProtocol
 
 public enum DocPath {
     /// S01 §3.1 canonical op order.
-    static let opOrder = ["basic", "curve", "detail", "effects", "optics", "geometry", "retouch"]
+    static let opOrder = ["basic", "curve", "detail", "effects", "optics", "geometry", "retouch", "local"]
 
     /// The body of an op from the document's `ops` list (e.g. `DocPath.op(doc, "curve")`).
     public static func op(_ doc: JSON, _ name: String) -> JSON? {

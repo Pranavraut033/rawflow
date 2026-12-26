@@ -51,15 +51,15 @@ extension EditModel {
         retouchAt.map { (spots[$0].r, spots[$0].feather ?? 0.5) } ?? nextBrush
     }
 
-    /// The canvas takes the pointer for the tool; not in the split, whose divider needs it.
-    var retouchOnCanvas: Bool { retouching && !splitShown }
-
     var retouchMap: RetouchMap? {
-        retouchMarks.map {
-            RetouchMap(
-                out: Out(w: Double($0.ow), h: Double($0.oh)), pos: shownPos, vw: Double(viewport.viewport[0]),
-                vh: Double(viewport.viewport[1]), dpr: pointScale)
-        }
+        retouchMarks.map { shownMap(w: $0.ow, h: $0.oh) }
+    }
+
+    /// Where a photo of `w` × `h` pixels lies on the canvas now.
+    func shownMap(w: Int, h: Int) -> RetouchMap {
+        RetouchMap(
+            out: Out(w: Double(w), h: Double(h)), pos: shownPos, vw: Double(viewport.viewport[0]),
+            vh: Double(viewport.viewport[1]), dpr: pointScale)
     }
 
     /// The brush's radius on screen, in points.
@@ -73,6 +73,7 @@ extension EditModel {
         if cropping { return keepCrop { self.toggleRetouching() } }
         picking = false
         split = false
+        confirmMasks()
         if showBefore {  // it has no spots, so a new one would not show
             showBefore = false
             invalidate()

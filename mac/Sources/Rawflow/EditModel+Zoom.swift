@@ -70,7 +70,7 @@ extension EditModel {
     /// A double-click on the photo at (px, py), points from the canvas centre: Fit ↔ 100 % there. Not while a tool has the
     /// photo's clicks.
     func zoomToggle(px: Double, py: Double) {
-        guard canZoom, !retouching else { return }
+        guard canZoom, !toolOpen else { return }
         guard let g = geo() else { return zoomToggle() }
         pokeActionBar()
         setPos(zoomToggled(viewPos, g.o, g.vw, g.vh, px: px * pointScale, py: py * pointScale))
@@ -137,9 +137,9 @@ extension EditModel {
     var splitShown: Bool { split && !showBefore }
 
     /// The split mode on or off. Turning it on renders a settled after frame, after which the before frame goes. Not while
-    /// retouching: the divider would take the clicks.
+    /// Retouch or Masks is open: the divider would take the clicks.
     func toggleSplit() {
-        guard !retouching else { return }
+        guard !toolOpen else { return }
         pokeActionBar()
         split.toggle()
         if split { showBefore = false }

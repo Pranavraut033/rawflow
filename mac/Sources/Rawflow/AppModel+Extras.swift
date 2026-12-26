@@ -79,7 +79,7 @@ final class ExtrasModel {
     /// What removing it means.
     static func sentence(_ model: ModelInfo) -> String {
         (model.id == "subject"
-            ? "Photos that use Subject light are shown without it and cannot be exported until you download this again. "
+            ? "Photos that use Subject light or a People mask are shown without it and cannot be exported until you download this again. "
             : "What needs it stops working until you download it again. ")
             + "It frees \(Navigation.megabytes(model.bytes)) MB."
     }

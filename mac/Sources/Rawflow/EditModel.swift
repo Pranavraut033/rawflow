@@ -33,6 +33,7 @@ final class EditModel {
             closeupsSoon()
             focusMapSoon()
             fetchMarks()
+            fetchMaskMarks()
         }
     }
     var frame: CGImage?
@@ -231,6 +232,7 @@ final class EditModel {
         adopt(state.document.doc ?? .object(["v": .int(2)]))
         syncCurve()
         if doc != older {
+            dropMaskWork()  // an ask or a drag of the masks that were there before
             epoch.bump()
             docStamp += 1
         }
@@ -297,6 +299,7 @@ final class EditModel {
         confirmCrop()
         for _ in 0..<40 where cropping { try? await Task.sleep(for: .milliseconds(5)) }  // an answer on its way
         keepCropNow()
+        for _ in 0..<200 where masksPending { try? await Task.sleep(for: .milliseconds(5)) }  // a stroke just painted
         await commitTask?.value
         await settle()
     }
@@ -502,6 +505,7 @@ final class EditModel {
         lookThumbsFailed = []
         hoverFrame = nil
         hovering = nil
+        (skippedMasks, nobodyFound, peopleLooked) = (0, false, false)
     }
 
     /// `E_PREVIEW_SESSION` (S14 §2.7 item 3): the engine lost the session, so the photo opens again with the
@@ -523,6 +527,7 @@ final class EditModel {
         invalidate()
         focusMapSoon()
         fetchMarks()
+        fetchMaskMarks()
     }
 
     /// The people model was downloaded or removed: Subject light's row follows. The open photo gets a new session,
@@ -564,7 +569,7 @@ final class EditModel {
     var barPoke = 0
     /// Space is held on the canvas: shows the hand tool and drags pan even when another tool is active.
     var spaceHeld = false
-    /// The keyboard is in the crop or retouch panel, where Space presses the focused button.
+    /// The keyboard is in the panel of Crop, Retouch or Masks, where Space presses the focused button.
     @ObservationIgnored var toolPanelFocused = false
 
     // MARK: Rendering (S14 §2.6)
@@ -605,6 +610,8 @@ final class EditModel {
         // While the crop frame or Level is on, the core renders the whole turned picture (`uncropped`).
         let (text, shown, before, uncropped) = (doc.text(), shownPos, showBefore, self.uncropped)
         let (clipH, clipS) = (clipHighlights, clipShadows)
+        let shownMask = shownMask
+        let people = shownMask.map { MaskLayout.findsPeople(masks[$0]) } ?? false
         let view = wire(shown)
         let geometry = uncropped ? DocPath.geometryKey(doc) : nil
         afterInFlight += 1
@@ -619,9 +626,9 @@ final class EditModel {
                 let result = try await client.previewRender { id in
                     PreviewRenderReq(
                         before: before, clipHighlights: clipH, clipShadows: clipS, docJson: text, dragging: dragging,
-                        requestId: id, session: session, showMask: nil, uncropped: uncropped, view: view)
+                        requestId: id, session: session, showMask: shownMask, uncropped: uncropped, view: view)
                 }
-                draw(result, dragging: dragging, input: input, shown: shown, space: await space)
+                draw(result, dragging: dragging, input: input, shown: shown, space: await space, before: before, people: people)
             } catch ServeError.ipc(let err) where err.code == .ePreviewSession {
                 if self.session == session { await reopenSession() }
             } catch {
@@ -653,12 +660,21 @@ final class EditModel {
         }
     }
 
-    private func draw(_ result: FrameResult, dragging: Bool, input: Double?, shown: ViewPos, space: CropFrame?) {
+    /// `people`: the masks drawn include the shown one, which looks for people.
+    private func draw(
+        _ result: FrameResult, dragging: Bool, input: Double?, shown: ViewPos, space: CropFrame?, before: Bool, people: Bool
+    ) {
         guard let copied = result.frames, let f = copied.frames.first,
             lanes.admit(session: f.session, kind: f.kind, requestId: f.requestId),
             let image = Self.image(copied, f)
         else { return }
         frame = image
+        if !before {  // the before frame has no masks
+            if skippedMasks != f.skippedMasks { skippedMasks = f.skippedMasks }
+            if f.nobodyFound, !nobodyFound { nobodyFound = true }
+            if people, !peopleLooked { peopleLooked = true }
+        }
+        if !laidStrokes.isEmpty, !masksPending { laidStrokes = [] }
         let turned = cropping && cropTurned && space != nil && shownCrop != nil && space?.aspect != shownCrop?.aspect
         shownCrop = space
         if turned { refitTurned() }
@@ -787,12 +803,13 @@ final class EditModel {
     /// A read was asked for while a request was in flight; it goes when that one is done.
     var curveReadWanted = false
 
-    /// Ends every tool of the photo or version being left: retouch, the picker, the curve gesture and Rotate presses, and
+    /// Ends every tool of the photo or version being left: retouch, the masks, the picker, the curve gesture and Rotate presses, and
     /// crop & rotate, whose crop is dropped here: who keeps it closes the tool first (`keepCrop`, `keepCropNow`). Replies
     /// still on their way find the epoch changed or their queue reset, and are dropped.
     func resetTools() {
         endCurve()
-        confirmRetouch()
+        closeTool()
+        dropMaskWork()
         retouchVisit += 1  // a spot still on its way belongs to the photo being left
         curveActive = nil
         if cropping {
@@ -833,6 +850,54 @@ final class EditModel {
     @ObservationIgnored var marksBusy = false
 
     var spotDrag: SpotDrag?
+
+    /// The Masks tool is on (rail, key M). Each stroke, drag, slider gesture or button is one commit.
+    var masking = false
+    var pickedMask: Int? { didSet { if pickedMask != oldValue, showMask { invalidate() } } }
+    /// The selected mask is tinted on the photo. Goes on when a mask is added, off when one of its sliders moves.
+    var showMask = false { didSet { if showMask != oldValue { invalidate() } } }
+    /// A drag on the photo paints on the selected mask, or starts a new one.
+    var brushing = false
+    var erasing = false
+    /// The brush: its radius as a fraction of the shown photo's width, and how much of it is soft.
+    var maskBrush = (r: 0.05, soft: 0.5)
+    /// The `local` op when the tool opened, for Cancel.
+    var masksEntry: JSON?
+    /// Where the handles are on the shown photo, from the core.
+    var maskMarks: LocalMarks?
+    var maskMarksKey: MaskMarksKey?
+    @ObservationIgnored var maskMarksBusy = false
+    /// The handle being dragged, and where the pointer has it, in fractions of the shown photo.
+    var maskDrag: (mask: Int, grip: MaskLayout.Grip, at: CGPoint)?
+    var laidStrokes: [LaidStroke] = []
+    /// The masks of `doc`, decoded once for each `local` op.
+    @ObservationIgnored var maskCache: (op: JSON?, masks: [LocalMask]) = (nil, [])
+    /// Changes waiting for the one the core works on now.
+    @ObservationIgnored var maskAsks: [MaskAsk] = []
+    @ObservationIgnored var maskBusy = false
+    /// A slider or handle is held; `maskReleased`: let go, but its last answer is still to come.
+    @ObservationIgnored var maskHeld = false
+    @ObservationIgnored var maskReleased = false
+    /// Goes up when what was asked must not be applied any more.
+    @ObservationIgnored var maskVisit = 0
+    /// `RingFrame.skippedMasks` of the frame on screen.
+    var skippedMasks: UInt8 = 0
+    /// The people model found no one in the open photo.
+    var nobodyFound = false
+    /// The people model has been through the open photo.
+    var peopleLooked = false
+    /// People was pressed without its download.
+    var peopleWanted = false
+
+    /// Retouch or Masks is on: it has the photo's clicks and the right panel.
+    var toolOpen: Bool { retouching || masking }
+    var toolOnCanvas: Bool { toolOpen && !splitShown }
+
+    /// Another tool opens, or the photo is left: the work is kept.
+    func closeTool() {
+        confirmRetouch()
+        confirmMasks()
+    }
 
     /// The commit still waiting goes now, with the photo and the document as they are at this moment: the photo is being
     /// left, or a tool opens.

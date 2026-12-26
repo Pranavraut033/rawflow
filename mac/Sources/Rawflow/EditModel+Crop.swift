@@ -183,7 +183,7 @@ extension EditModel {
         if cropping { return keepCrop() }
         guard disabled == nil else { return }
         guard turning == 0 else { return cropWanted.toggle() }
-        confirmRetouch()
+        closeTool()
         if schedule.inGesture { gesture(false) }
         commitNow()  // what was changed before the tool is a step of its own
         viewPos = .fit
@@ -388,7 +388,7 @@ extension EditModel {
     /// The rail's Adjust: no tool. The open one closes and keeps its work.
     func adjust() {
         pokeActionBar()
-        confirmRetouch()
+        closeTool()
         picking = false
         keepCrop()
     }

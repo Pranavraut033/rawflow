@@ -41,7 +41,7 @@ func s10_a72_double_click_is_no_edit_and_leaves_the_tools_alone() async throws {
     #expect(model.viewPos.zoom == 1 && model.viewPos.center[0] > 0.5)
     model.zoomToggle(px: 100, py: 0)
     #expect(model.viewPos == .fit)
-    for tool in [model.toggleCropping, model.toggleRetouching, model.togglePicking] {
+    for tool in [model.toggleCropping, model.toggleRetouching, model.toggleMasking, model.togglePicking] {
         tool()
         model.zoomToggle(px: 100, py: 0)
         #expect(model.viewPos == .fit)

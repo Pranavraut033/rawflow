@@ -12,7 +12,8 @@ extension EditModel {
         "tool.crop", KeyRouter.cropConfirm, KeyRouter.cropCancel, "view.zoom_toggle", "view.zoom_in", "view.zoom_out",
         "edit.copy", "edit.paste", "edit.paste_picker", "edit.apply_previous", "select.all", "select.none", "select.extend",
         "tool.retouch", "retouch.size_down", "retouch.size_up", "retouch.show_spots", KeyRouter.retouchDone,
-        KeyRouter.retouchCancel, KeyRouter.retouchRemove, "view.clipping", "photo.rate", "photo.pick", "photo.reject",
+        KeyRouter.retouchCancel, KeyRouter.retouchRemove, "tool.masks", KeyRouter.masksDone, KeyRouter.masksCancel,
+        KeyRouter.masksRemove, "view.clipping", "photo.rate", "photo.pick", "photo.reject",
         "photo.unflag",
     ])
 
@@ -51,6 +52,10 @@ extension EditModel {
         case KeyRouter.retouchDone: confirmRetouch()
         case KeyRouter.retouchCancel: cancelRetouch()
         case KeyRouter.retouchRemove: removeSpot()
+        case "tool.masks": toggleMasking()
+        case KeyRouter.masksDone: confirmMasks()
+        case KeyRouter.masksCancel: cancelMasks()
+        case KeyRouter.masksRemove: removeMask()
         case "view.zoom_toggle": zoomToggle()
         case "view.zoom_in": zoomIn()
         case "view.zoom_out": zoomOut()

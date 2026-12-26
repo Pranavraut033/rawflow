@@ -25,7 +25,7 @@ struct EditView: View {
         if model.current != nil {
             if !model.versionsOff { stops.insert(.versions) }
             if !model.cropping { stops.insert(.actionBar) }  // not drawn under the crop frame
-            if model.cropping || model.retouching || model.panel != nil { stops.insert(.rightPanel) }
+            if model.cropping || model.toolOpen || model.panel != nil { stops.insert(.rightPanel) }
         }
         return stops
     }
@@ -79,14 +79,14 @@ struct EditView: View {
         .loadStage(model.waiting, $model.openStage)
         // The crop frame takes the focus when it shows; the photo takes it back.
         .onChange(of: model.cropping) { _, on in if !on { focus = .photo } }
-        .onChange(of: model.retouching) { if !model.cropping { focus = .photo } }
-        // Space presses the crop and retouch panels' buttons; anywhere else it is the hand tool (`CanvasScroll`).
-        .onChange(of: (model.cropping || model.retouching) && focus == .rightPanel, initial: true) { _, on in
+        .onChange(of: [model.retouching, model.masking]) { if !model.cropping { focus = .photo } }
+        // Space presses the buttons of a tool's panel; anywhere else it is the hand tool (`CanvasScroll`).
+        .onChange(of: (model.cropping || model.toolOpen) && focus == .rightPanel, initial: true) { _, on in
             model.toolPanelFocused = on
         }
         // This runs before the focused view's own keys: Return in a tool's panel is that panel's.
         .onKeyPress(keys: [.return, .escape]) { press in
-            guard model.cropping || model.retouching, press.key == .escape || focus != .rightPanel else { return .ignored }
+            guard model.cropping || model.toolOpen, press.key == .escape || focus != .rightPanel else { return .ignored }
             return model.app.key(press, focus: .other)
         }
         // ⌃1 to ⌃5 work wherever the focus is, except in a text field.
@@ -95,7 +95,7 @@ struct EditView: View {
         }
     }
 
-    /// The controls of the crop or the retouch tool while it is on, else the tabs.
+    /// The controls of Crop, Retouch or Masks while it is on, else the tabs.
     @ViewBuilder private var rightPanel: some View {
         if model.cropping {
             // The binding covers all that is inside: Tab lands on the first control, and it stays set on any other.
@@ -105,6 +105,11 @@ struct EditView: View {
                 .onKeyPress(keys: [.tab, Self.backTab]) { tab($0, from: .rightPanel) }
         } else if model.retouching {
             RetouchPanel(model: model, tokens: tokens)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .focused($focus, equals: .rightPanel)
+                .onKeyPress(keys: [.tab, Self.backTab]) { tab($0, from: .rightPanel) }
+        } else if model.masking {
+            MaskPanel(model: model, extras: model.app.extras, tokens: tokens)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .focused($focus, equals: .rightPanel)
                 .onKeyPress(keys: [.tab, Self.backTab]) { tab($0, from: .rightPanel) }
@@ -157,7 +162,7 @@ struct EditView: View {
         [
             // No tool is on; pressed, it ends the one that is.
             RailItem(
-                symbol: "slider.horizontal.3", label: "Adjust", on: !(model.cropping || model.retouching || model.picking)
+                symbol: "slider.horizontal.3", label: "Adjust", on: !(model.cropping || model.toolOpen || model.picking)
             ) { model.adjust() },
             RailItem(
                 symbol: "crop.rotate", label: "Crop & rotate", key: "tool.crop", on: model.cropping, off: model.controlsOff
@@ -165,6 +170,9 @@ struct EditView: View {
             RailItem(
                 symbol: "bandage", label: "Retouch", key: "tool.retouch", on: model.retouching, off: model.controlsOff
             ) { model.toggleRetouching() },
+            RailItem(
+                symbol: "circle.lefthalf.filled", label: "Masks", key: "tool.masks", on: model.masking, off: model.controlsOff
+            ) { model.toggleMasking() },
             RailItem(
                 symbol: "eyedropper", label: "White balance picker", key: "tool.wb_picker", on: model.picking,
                 off: model.controlsOff
@@ -174,7 +182,7 @@ struct EditView: View {
             },
             RailItem(
                 symbol: "square.split.2x1", label: "Before and after split", key: "view.split", on: model.split,
-                off: model.current == nil || model.retouching, tip: " · hold \\ for before"
+                off: model.current == nil || model.toolOpen, tip: " · hold \\ for before"
             ) { model.toggleSplit() },
         ]
     }
@@ -197,7 +205,7 @@ struct EditView: View {
                 let free = railItems.filter { !$0.off }.map(\.label)
                 if let at = free.firstIndex(of: item.label), free.indices.contains(at + by) { railAt = free[at + by] }
             case .enter: item.action()
-            case .leave where !model.cropping && !model.retouching: focus = .photo
+            case .leave where !model.cropping && !model.toolOpen: focus = .photo
             default: return false
             }
             return true

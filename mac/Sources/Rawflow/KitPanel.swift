@@ -88,6 +88,110 @@ extension PanelSubheader where Accessory == EmptyView {
     }
 }
 
+/// A slider in a tool's panel, on two lines as `SliderRow`: the name and value, then the slider across the row. Its keys are
+/// `PanelKey`'s; Return is Done. `set` gets the value as dragged and rounds it itself.
+struct ToolSlider<Stop: Hashable>: View {
+    let name: String
+    let value: Double
+    let range: ClosedRange<Double>
+    var step = 1.0
+    /// Where the fill starts on a ± slider.
+    var origin: Double?
+    let help: String
+    let tokens: Tokens
+    let focus: FocusState<Stop?>.Binding
+    let stop: Stop
+    let set: (Double) -> Void
+    /// Backspace, 0 or a double-click on the name; nil for a slider without a default.
+    var reset: (() -> Void)?
+    let hold: (Bool) -> Void
+    let done: () -> Void
+
+    private func nudge(_ steps: Double) { set(min(range.upperBound, max(range.lowerBound, value + steps * step))) }
+
+    var body: some View {
+        let text = SliderText.format(value, step: step)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text(verbatim: name).foregroundStyle(tokens(.muted))
+                    .contentShape(.rect)
+                    .onTapGesture(count: 2) { reset?() }
+                Spacer(minLength: 0)
+                Text(verbatim: text).monospacedDigit().foregroundStyle(tokens(.text))
+            }
+            .frame(height: PanelGrid.rowHeight)
+            .accessibilityHidden(true)
+            KitSlider(
+                value: value, range: range, label: name, origin: origin, tokens: tokens, set: set, onEditingChanged: hold
+            )
+            .accessibilityValue(Text(verbatim: text))
+            .accessibilityAdjustableAction { nudge($0 == .increment ? 1 : -1) }
+            .focused(focus, equals: stop)
+            .onPanelKey { key in
+                switch key {
+                case .step(let by): nudge(by)
+                case .enter: done()
+                case .reset where reset != nil: reset?()
+                default: return false
+                }
+                return true
+            }
+        }
+        .help(Text(verbatim: help))
+    }
+}
+
+/// A switch in a tool's panel. The row takes the focus; Space and Return switch it.
+struct ToolSwitch<Stop: Hashable>: View {
+    let name: String
+    @Binding var on: Bool
+    let help: String
+    let tokens: Tokens
+    let focus: FocusState<Stop?>.Binding
+    let stop: Stop
+
+    var body: some View {
+        HStack {
+            Text(verbatim: name).foregroundStyle(tokens(.muted)).accessibilityHidden(true)
+            Spacer(minLength: 0)
+            Toggle(isOn: $on) { Text(verbatim: name) }
+                .labelsHidden().toggleStyle(.switch).controlSize(.mini)
+        }
+        .frame(height: PanelGrid.rowHeight)
+        .help(Text(verbatim: help))
+        .rowFocus(focus, equals: stop, tokens: tokens)
+        .onKeyPress(keys: [.space, .return]) { press in
+            if press.phase == .down { on.toggle() }
+            return .handled
+        }
+    }
+}
+
+/// Cancel and Done under a tool's panel.
+struct ToolFooter<Stop: Hashable>: View {
+    let tokens: Tokens
+    let focus: FocusState<Stop?>.Binding
+    let stops: (cancel: Stop, done: Stop)
+    let cancel: () -> Void
+    let done: () -> Void
+
+    var body: some View {
+        HStack(spacing: Scale.Space.s) {
+            Spacer(minLength: 0)
+            Button("Cancel", action: cancel)
+                .kitButton(.secondary, tokens)
+                .help("Cancel (Esc)")
+                .pressStop(focus, equals: stops.cancel, tokens: tokens, press: cancel)
+            Button("Done", action: done)
+                .kitButton(.primary, tokens)
+                .help("Done (Return)")
+                .pressStop(focus, equals: stops.done, tokens: tokens, press: done)
+        }
+        .padding(Scale.Space.m)
+        .overlay(alignment: .top) { Rectangle().fill(tokens(.line)).frame(height: 1).accessibilityHidden(true) }
+    }
+}
+
 /// A key drawn as a cap; a combination ("⇧⌘Z") as one cap for each key. Takes the text of `KeyMenuItem.symbols`.
 struct KeyCap: View {
     let keys: [String]

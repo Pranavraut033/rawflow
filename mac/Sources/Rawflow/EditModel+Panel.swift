@@ -49,7 +49,7 @@ extension EditModel {
     }
 
     /// The Details tab is on screen, so a refused description shows there.
-    var infoShown: Bool { app.view == .edit && panelTab == .details && !cropping && !retouching }
+    var infoShown: Bool { app.view == .edit && panelTab == .details && !cropping && !toolOpen }
     func dropRefused(_ field: InfoField) { refusedInfo[field] = nil }
 
     var detailsKey: String { "\(openings) \(hash ?? current?.path ?? "")" }

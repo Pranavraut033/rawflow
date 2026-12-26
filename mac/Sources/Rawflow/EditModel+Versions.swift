@@ -15,10 +15,10 @@ extension EditModel {
 
     var openVersion: PhotoVersion? { versions.flatMap { v in v.versions.first { $0.slot == v.photoVersionsOpen } } }
 
-    /// The strip shows but takes nothing: Retouch or the picker is on, a batch runs, or the photo cannot be edited. Crop
+    /// The strip shows but takes nothing: Retouch, Masks or the picker is on, a batch runs, or the photo cannot be edited. Crop
     /// closes and keeps its crop in the version being left.
     var versionsOff: Bool {
-        versions == nil || controlsOff || retouching || picking || app.batchRunning
+        versions == nil || controlsOff || toolOpen || picking || app.batchRunning
     }
 
     func readVersions() async -> PhotoVersions? {

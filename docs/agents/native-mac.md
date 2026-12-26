@@ -37,11 +37,11 @@ What N1 left out is listed in `docs/v2/N1-skipped.md`.
 | `mac/Sources/RawflowKit/FrameRing.swift` | Reads frames from the shared ring (atomics in `RawflowAtomic`) |
 | `mac/Sources/Rawflow/AppModel.swift`, `Shell.swift` | State above every view (serve client, its one event loop, start-up, job tray) and the window around them |
 | `mac/Sources/Rawflow/AppModel+<View>.swift`, `<View>View.swift` | One pair per view: state and serve calls, then layout (Library, Card, Export, Presets, Settings) |
-| `mac/Sources/Rawflow/EditModel.swift`, `EditModel+*.swift`, `EditView.swift` | The Edit view. `EditModel.swift` holds the state and load, render and commit; each topic is an extension file. The view's parts are their own files (`CanvasView`, `FilmstripView`, `PanelView`, `SectionView`, `PanelRows`, `PanelKeys`, `HistogramPanel`, `HistoryPanel`, `LookPanel`, `Composites`, `CurveEditor`, `CropOverlay`, `RetouchTool`, `LevelJoystick`, `CloseUps`, `PhotoNotes`, `DetailsPanel`, `PasteSheet`, `VersionStrip`) |
+| `mac/Sources/Rawflow/EditModel.swift`, `EditModel+*.swift`, `EditView.swift` | The Edit view. `EditModel.swift` holds the state and load, render and commit; each topic is an extension file. The view's parts are their own files (`CanvasView`, `FilmstripView`, `PanelView`, `SectionView`, `PanelRows`, `PanelKeys`, `HistogramPanel`, `HistoryPanel`, `LookPanel`, `Composites`, `CurveEditor`, `CropOverlay`, `RetouchTool`, `MasksTool`, `LevelJoystick`, `CloseUps`, `PhotoNotes`, `DetailsPanel`, `PasteSheet`, `VersionStrip`) |
 | `mac/Sources/Rawflow/AppModel+Cloud.swift`, `CloudViews.swift` | Cloud accounts and the Google Photos upload after an export (`CloudModel`), shown in Settings, Back up and Export |
 | `mac/Sources/Rawflow/AppModel+Extras.swift`, `ExtrasViews.swift` | Settings › Extras: the optional model downloads (`ExtrasModel`, kept by `AppModel` so a download outlives the view) |
 | `mac/Sources/Rawflow/Chrome.swift` | The one file where glass and material appear (S14 §2.12) |
-| `mac/Sources/RawflowKit/` | View-free state machines and input maths, so tests run them without a window: `KeyRouter`, `Selection`, `Schedule`, `NudgeQueue`, `UndoStack`, `EditEpoch`, `FineInput`, `ViewMath`, `CropLayout`, `RetouchLayout`, `VersionTabs` |
+| `mac/Sources/RawflowKit/` | View-free state machines and input maths, so tests run them without a window: `KeyRouter`, `Selection`, `Schedule`, `NudgeQueue`, `UndoStack`, `EditEpoch`, `FineInput`, `ViewMath`, `CropLayout`, `RetouchLayout`, `MaskLayout`, `VersionTabs` |
 | `mac/schema/rawflow.schema.json` | Generated schema, committed |
 | `mac/tools/gen.sh` | Schema → Swift types (runs `rawflow serve --schema`, then quicktype via `mac/tools/`) |
 | `mac/scripts/bundle.sh` | Builds `Rawflow.app` with the serve binary inside |
@@ -101,6 +101,19 @@ status into marks and button words; `TripBar` (`KitFlow.swift`) shows it in Libr
 - **A drag asks `preview_retouch_point` for each place** (one request at a time, the newest waits), because a move on
   screen is not the same move in the file once the photo is turned. The rings move at once.
 - **Below Fit the canvas draws the photo at Fit size** (`scaledToFit` on a smaller frame), so `RetouchMap` does too.
+
+## Masks tool
+
+`MasksTool.swift` draws the handles, the brush and the panel, `EditModel+Masks.swift` holds the state and serve calls, and
+`MaskLayout.swift` has the maths and words. Behaviour: S10 §2.7.3; rules: S05 item 19.
+
+- **One ask at a time (`askMask`).** An ask is a closure that makes its `LocalOp` when its turn comes, from the document as it
+  is then. A named ask (a drag or a slider) replaces a waiting one of the same name; one without a name is a step of its own.
+  Only the `local` op of the answer is taken, and if that op changed meanwhile the ask goes again.
+- **Letting go does not end the gesture at once.** `maskReleased` waits for the last answer, or the commit would miss it.
+  `flush` waits for `masksPending`, at most 1 s.
+- **Adding People without the model must stay blocked.** A photo with a mask that cannot be drawn cannot be exported.
+- **`skippedMasks` covers only the masks the core looked at**: those that change something or are shown.
 
 ## Versions strip
 

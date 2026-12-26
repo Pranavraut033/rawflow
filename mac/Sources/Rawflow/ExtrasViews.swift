@@ -17,7 +17,7 @@ struct ExtrasList: View {
                 AlertLine(tokens: tokens, text: why, action: KitAction("Try again") { Task { await m.load() } })
             }
             if let models = m.models {
-                ForEach(models, id: \.id, content: row)
+                ForEach(models, id: \.id) { ExtrasRow(m: m, model: $0, tokens: tokens) }
             } else if m.failed == nil {
                 SkeletonRow(tokens: tokens)
             }
@@ -33,10 +33,17 @@ struct ExtrasList: View {
             Text(verbatim: ExtrasModel.sentence(model))
         }
     }
+}
 
-    private func row(_ model: ModelInfo) -> some View {
+/// One download: what it is for, its size and licence, and the one thing to do about it. Also in the Masks tool.
+struct ExtrasRow: View {
+    let m: ExtrasModel
+    let model: ModelInfo
+    let tokens: Tokens
+
+    var body: some View {
         let mine = m.asked == model.id
-        return VStack(alignment: .leading, spacing: Scale.Space.s) {
+        VStack(alignment: .leading, spacing: Scale.Space.s) {
             HStack(alignment: .top, spacing: Scale.Space.s) {
                 VStack(alignment: .leading, spacing: Scale.Space.xs) {
                     Text(verbatim: model.name)
@@ -48,7 +55,7 @@ struct ExtrasList: View {
                     .font(.scale(.caption)).muted(tokens).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
-                if !(mine && m.run.running) { state(model) }
+                if !(mine && m.run.running) { state }
             }
             if mine {
                 if m.run.running {
@@ -64,7 +71,7 @@ struct ExtrasList: View {
     }
 
     /// The state in words, with the one thing to do about it.
-    @ViewBuilder private func state(_ model: ModelInfo) -> some View {
+    @ViewBuilder private var state: some View {
         switch model.state {
         case .notInstalled:
             // After a failure "Try again" stands below.

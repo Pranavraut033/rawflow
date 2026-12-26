@@ -324,7 +324,7 @@ extension EditModel {
         } else if disabled == nil {
             if cropping { return keepCrop { self.togglePicking() } }
             picking = true
-            confirmRetouch()
+            closeTool()
         }
     }
 
