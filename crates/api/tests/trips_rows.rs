@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! `card_trips_merge` and `card_trips_rows` on a fresh library: a merge past the last row changes nothing.
 
+#[path = "../../core/tests/common/temp.rs"]
+mod temp;
+
 use api::card::{card_trips_merge, card_trips_rows, CardTripsMergeReq, CardTripsRowsReq};
 use api::commands::AppState;
 use api::jobs::{Emit, Event};
@@ -31,6 +34,7 @@ fn row(name: &str) -> TripRow {
 fn merge_out_of_range_is_a_no_op() {
     let root = std::env::temp_dir().join(format!("rawflow-trips-rows-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
+    temp::remove_at_end(&root);
     let lib = Library::open_in(&root.join("library"), &root.join("cache")).unwrap();
     let state = AppState::new(lib, Engine::new(false));
     let rows = vec![row("A"), row("B")];

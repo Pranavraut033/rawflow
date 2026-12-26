@@ -34,8 +34,7 @@ fn gradient(w: usize, h: usize) -> Linear {
 }
 
 fn tiff(name: &str, w: u32, h: u32) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("rawflow-fp-preview-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = common::tmp_dir(name);
     let path = dir.join(format!("{name}.tif"));
     image::RgbImage::from_fn(w, h, |x, y| {
         image::Rgb([

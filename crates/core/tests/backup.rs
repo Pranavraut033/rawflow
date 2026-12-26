@@ -7,6 +7,9 @@
 //!
 //! One test function: the scenario shares env vars (data dir, rclone), which are process-wide.
 
+#[path = "common/temp.rs"]
+mod temp;
+
 use rawflow_core::backup::{self, Method, Opts};
 use rawflow_core::{freecard, shoot};
 use std::path::{Path, PathBuf};
@@ -57,6 +60,7 @@ fn backup_and_free_card_exit_criterion() {
     }
     let root: PathBuf = std::env::temp_dir().join(format!("rawflow-p4-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root); // our own temp dir from an earlier run
+    temp::remove_at_end(&root);
     let card = root.join("card");
     let dcim = card.join("DCIM/100MSDCF");
     let clip = card.join("PRIVATE/M4ROOT/CLIP");
@@ -359,6 +363,4 @@ fn backup_and_free_card_exit_criterion() {
         a.join("IMG_0003.HIF").exists(),
         "never offered, never deleted"
     );
-
-    let _ = std::fs::remove_dir_all(&root); // our own temp dir
 }

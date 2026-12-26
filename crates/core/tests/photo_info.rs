@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What the person wrote about a photo (S04 items 31-33): stored per hash, written into exported JPEGs.
 
+#[path = "common/temp.rs"]
+mod temp;
+
 use rawflow_core::exif;
 use rawflow_core::export::{
     plan, run, run_with, ExportFormat, ExportSettings, MetadataMode, Scope,
@@ -13,6 +16,7 @@ use std::sync::atomic::AtomicBool;
 fn tmp(tag: &str) -> PathBuf {
     let p = std::env::temp_dir().join(format!("rawflow-info-{}-{tag}", std::process::id()));
     let _ = std::fs::remove_dir_all(&p);
+    temp::remove_at_end(&p);
     std::fs::create_dir_all(p.join("photos")).unwrap();
     std::fs::create_dir_all(p.join("dest")).unwrap();
     p.canonicalize().unwrap()

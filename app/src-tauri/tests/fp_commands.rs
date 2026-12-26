@@ -3,6 +3,9 @@
 //! Run alone and single-threaded: `--features failpoints --test fp_commands -- --test-threads=1`.
 #![cfg(feature = "failpoints")]
 
+#[path = "../../../crates/core/tests/common/temp.rs"]
+mod temp;
+
 use rawflow_app::commands::*;
 use rawflow_app::error::{guard, ErrorCode};
 use rawflow_app::jobs::*;
@@ -19,6 +22,7 @@ fn tmp(tag: &str) -> PathBuf {
     let n = N.fetch_add(1, Ordering::Relaxed);
     let p = std::env::temp_dir().join(format!("rawflow-fp-{}-{n}-{tag}", std::process::id()));
     std::fs::create_dir_all(&p).unwrap();
+    temp::remove_at_end(&p);
     p.canonicalize().unwrap()
 }
 

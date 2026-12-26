@@ -173,6 +173,19 @@ fn ab_compare(a: &Path, b: &Path) -> (bool, String) {
 }
 
 #[test]
+fn a_test_leaves_no_temp_folder_behind_when_it_fails() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let failed = std::thread::spawn(move || {
+        let dir = common::tmp_dir("gone");
+        std::fs::write(dir.join("a"), b"a").unwrap();
+        tx.send(dir).unwrap();
+        std::panic::resume_unwind(Box::new("a failing test"));
+    });
+    assert!(failed.join().is_err());
+    assert!(!rx.recv().unwrap().exists());
+}
+
+#[test]
 fn s11_a10_compare_flags_a_changed_byte() {
     let (a, b) = (common::tmp_dir("a10-a"), common::tmp_dir("a10-b"));
     for d in [&a, &b] {

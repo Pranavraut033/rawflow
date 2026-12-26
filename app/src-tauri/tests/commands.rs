@@ -3,6 +3,9 @@
 //! The plain command functions are called with a temp library and a recording `Emit`: no window.
 //! Temp dirs live under `std::env::temp_dir()`; data and cache dirs are passed to `Library::open_in`.
 
+#[path = "../../../crates/core/tests/common/temp.rs"]
+mod temp;
+
 use rawflow_app::commands::*;
 use rawflow_app::error::{guard, ErrorCode, IpcError};
 use rawflow_app::jobs::*;
@@ -26,6 +29,7 @@ fn tmp(tag: &str) -> PathBuf {
     let n = N.fetch_add(1, Ordering::Relaxed);
     let p = std::env::temp_dir().join(format!("rawflow-app-{}-{n}-{tag}", std::process::id()));
     std::fs::create_dir_all(&p).unwrap();
+    temp::remove_at_end(&p);
     p.canonicalize().unwrap()
 }
 

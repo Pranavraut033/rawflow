@@ -8,6 +8,9 @@
 //! `RAWFLOW_BLESS=1 cargo test -p rawflow-cli --test serve s14_a27`; it is never re-blessed for a
 //! change that keeps `v` (S14 §2.3 item 5).
 
+#[path = "../../core/tests/common/temp.rs"]
+mod temp;
+
 use api::commands::{AppState, HashReq};
 use api::jobs::{Emit, Event};
 use api::Kind;
@@ -61,6 +64,7 @@ impl Dirs {
         ));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
+        temp::remove_at_end(&root);
         let root = root.canonicalize().unwrap();
         let d = Dirs {
             data: root.join("data"),

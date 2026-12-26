@@ -5,6 +5,10 @@
 use std::io::Write;
 use std::path::PathBuf;
 
+#[path = "temp.rs"]
+mod temp;
+pub use temp::remove_at_end;
+
 /// Skip kinds of S11 §4.
 const KINDS: &[&str] = &[
     "gpu",
@@ -93,8 +97,7 @@ pub fn samples_dir_from(var: Option<&str>) -> Result<Option<PathBuf>, String> {
     Ok(p.is_dir().then_some(p))
 }
 
-/// A fresh temp dir. ponytail: std only (pid + counter + nanos), no `tempfile` dependency;
-/// the caller removes it, or leaves it to the OS temp cleaner.
+/// A fresh temp dir, removed when the test ends. ponytail: std only (pid + counter + nanos), no `tempfile` dependency.
 pub fn tmp_dir(tag: &str) -> PathBuf {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let nanos = std::time::SystemTime::now()
@@ -104,6 +107,7 @@ pub fn tmp_dir(tag: &str) -> PathBuf {
     let dir =
         std::env::temp_dir().join(format!("rawflow-{tag}-{}-{n}-{nanos}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("create temp dir");
+    remove_at_end(&dir);
     dir
 }
 

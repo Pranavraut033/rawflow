@@ -19,6 +19,7 @@ fn tmp(tag: &str) -> PathBuf {
         N.fetch_add(1, Ordering::Relaxed)
     ));
     std::fs::create_dir_all(&p).unwrap();
+    common::remove_at_end(&p);
     p.canonicalize().unwrap()
 }
 

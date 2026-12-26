@@ -4,6 +4,9 @@
 //! (and `RCLONE_CONFIG` at an empty file), so no real shoot, card or rclone remote is ever touched. Backups
 //! go to a local temp folder only. Every test holds `ENV`, since the environment is the process's.
 
+#[path = "../../../crates/core/tests/common/temp.rs"]
+mod temp;
+
 use rawflow_app::card::*;
 use rawflow_app::commands::*;
 use rawflow_app::error::ErrorCode;
@@ -28,6 +31,7 @@ fn env(name: &str) -> Env {
     let root = std::env::temp_dir().join(format!("rawflow-appcard-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root); // our own temp dir from an earlier run
     std::fs::create_dir_all(&root).unwrap();
+    temp::remove_at_end(&root);
     std::fs::write(root.join("empty.conf"), b"").unwrap();
     // SAFETY: every test in this binary holds ENV while it touches the environment.
     unsafe {
@@ -1049,6 +1053,7 @@ fn s13_card_import_trips_inside_an_added_root_scans_the_root() {
     let f = Fx::new("trips-nested");
     let root = rawflow_core::trips::default_root();
     std::fs::create_dir_all(&root).unwrap();
+    temp::remove_at_end(&root);
     let parent = f.state.library().unwrap().add_folder(&root).unwrap();
     let (_, r) = f.two_trips();
     assert_eq!(

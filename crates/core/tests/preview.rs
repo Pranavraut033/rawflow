@@ -100,8 +100,7 @@ fn synth(w: usize, h: usize) -> Linear {
 
 /// An 8-bit TIFF with gradients and hard edges, written to a fresh temp dir.
 fn tiff(name: &str, w: u32, h: u32) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("rawflow-preview-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = common::tmp_dir(name);
     let path = dir.join(format!("{name}.tif"));
     image::RgbImage::from_fn(w, h, |x, y| {
         let edge = x % 200 < 4;
@@ -344,8 +343,7 @@ fn s03_a14_latest_wins() {
 
 /// A 32×16 JPEG, left half red, right half blue, with EXIF orientation `o`.
 fn oriented_jpeg(o: u16) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("rawflow-preview-{}-orient", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = common::tmp_dir("orient");
     let img = image::RgbImage::from_fn(32, 16, |x, _| {
         image::Rgb(if x < 16 { [230, 20, 20] } else { [20, 20, 230] })
     });
@@ -653,8 +651,7 @@ fn s03_zero_size_straighten_strip() {
 
 #[test]
 fn s03_a29_open_errors() {
-    let dir = std::env::temp_dir().join(format!("rawflow-preview-{}-a29", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = common::tmp_dir("a29");
     let heic = dir.join("x.heic");
     let mut b = vec![0, 0, 0, 24];
     b.extend_from_slice(b"ftypheic\0\0\0\0mif1heic");

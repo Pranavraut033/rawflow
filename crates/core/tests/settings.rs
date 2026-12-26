@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! S09 §3.7 settings store, core halves (no events here): refusals, defaults on open, remote apply.
 
+#[path = "common/temp.rs"]
+mod temp;
+
 use rawflow_core::edit::Group;
 use rawflow_core::export::ExportSettings;
 use rawflow_core::library::*;
@@ -18,6 +21,7 @@ fn tmp(tag: &str) -> PathBuf {
         N.fetch_add(1, Ordering::Relaxed)
     ));
     std::fs::create_dir_all(&p).unwrap();
+    temp::remove_at_end(&p);
     p.canonicalize().unwrap()
 }
 

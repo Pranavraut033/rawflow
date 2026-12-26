@@ -3,6 +3,9 @@
 //! remote, "format" it, restore, and compare the whole tree byte for byte. Offline: an empty
 //! RCLONE_CONFIG, a temp card folder, nothing real is touched.
 
+#[path = "common/temp.rs"]
+mod temp;
+
 use rawflow_core::backup::{self, Opts};
 use rawflow_core::{card, shoot};
 use std::collections::BTreeMap;
@@ -60,6 +63,7 @@ fn backup_then_restore_rebuilds_the_card() {
     }
     let root: PathBuf = std::env::temp_dir().join(format!("rawflow-card-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root); // our own temp dir from an earlier run
+    temp::remove_at_end(&root);
     let c = root.join("card");
     put(&c.join("DCIM/100MSDCF/DSC00001.ARW"), 200_000, 1);
     put(&c.join("DCIM/100MSDCF/DSC00001.JPG"), 80_000, 2);
@@ -162,6 +166,4 @@ fn backup_then_restore_rebuilds_the_card() {
     std::fs::create_dir_all(&empty).unwrap();
     assert!(card::restore(&remote, "nope", &empty).is_err());
     assert_eq!(std::fs::read_dir(&empty).unwrap().count(), 0);
-
-    let _ = std::fs::remove_dir_all(&root); // our own temp dir
 }

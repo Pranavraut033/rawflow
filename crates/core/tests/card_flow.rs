@@ -27,6 +27,7 @@ fn env(name: &str) -> Env {
     let root = std::env::temp_dir().join(format!("rawflow-cardflow-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root); // our own temp dir from an earlier run
     std::fs::create_dir_all(&root).unwrap();
+    common::remove_at_end(&root);
     std::fs::write(root.join("empty.conf"), b"").unwrap();
     // SAFETY: every test in this binary holds ENV while it touches the environment.
     unsafe {

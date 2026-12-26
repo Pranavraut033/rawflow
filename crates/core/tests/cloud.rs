@@ -2,6 +2,9 @@
 //! Cloud accounts and albums against a fake rclone (a shell script over a folder): no network, and no rclone config.
 //! One test function: it sets process-wide environment variables.
 
+#[path = "common/temp.rs"]
+mod temp;
+
 use rawflow_core::backup;
 use rawflow_core::cloud::{self, Provider};
 use std::os::unix::fs::PermissionsExt;
@@ -30,6 +33,7 @@ fn accounts_sign_in_and_albums() {
     let root = std::env::temp_dir().join(format!("rawflow-cloud-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root); // our own temp dir from an earlier run
     std::fs::create_dir_all(&root).unwrap();
+    temp::remove_at_end(&root);
     let bin = root.join("rclone");
     std::fs::write(&bin, FAKE).unwrap();
     std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -101,5 +105,4 @@ fn accounts_sign_in_and_albums() {
         Some(Provider::GooglePhotos)
     );
     assert!(cloud::upload_album("mine", "x", &files, &|_| {}, &go).is_err());
-    let _ = std::fs::remove_dir_all(&root);
 }

@@ -4,6 +4,9 @@
 //! leaves behind with what the core calls give on their own. Cases: S01-A34, A37, A38, S04-A58,
 //! S08-A32, A51.
 
+#[path = "../../core/tests/common/temp.rs"]
+mod temp;
+
 use rawflow_core::edit::implicit;
 use rawflow_core::export::{ExportSettings, MetadataMode, Resize, Scope};
 use rawflow_core::index::Index;
@@ -32,6 +35,7 @@ impl Env {
             std::process::id(),
             NEXT.fetch_add(1, Ordering::SeqCst)
         ));
+        temp::remove_at_end(&root);
         let e = Env {
             data: root.join("data"),
             cache: root.join("cache"),
