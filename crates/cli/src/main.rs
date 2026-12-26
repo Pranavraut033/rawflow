@@ -420,7 +420,7 @@ enum EditCmd {
         /// The photo the edit is taken from.
         #[arg(long)]
         from: String,
-        /// Comma-separated: preset, light, wb, colour, detail, effects, geometry, optics, normalize, retouch.
+        /// Comma-separated: preset, light, wb, colour, detail, effects, geometry, optics, normalize, retouch, local.
         #[arg(long)]
         groups: String,
         #[arg(required = true)]

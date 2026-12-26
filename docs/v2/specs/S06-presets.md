@@ -18,10 +18,12 @@ safe to open (data, never code), must show who made it before anything is instal
    code). No string in a preset may hold a control character (U+0000–U+001F, U+007F) or a bidirectional override or isolate
    (U+202A–U+202E, U+2066–U+2069); string lengths are in §3.1 and §3.3. (`S06-A1`, `S06-A2`, `S06-A66`, `S06-A76`)
 2. **The look is a partial S01 document.** `look.ops` holds only `basic`, `curve`, `detail`, `effects`, with S01 §3.2's field
-   tables and S01 §2.8's exclusions: no `geometry`, `optics`, `retouch`, `heal`, `mask`, `basic.wb_preset`, `basic.wb_pick`, document
+   tables and S01 §2.8's exclusions: no `geometry`, `optics`, `retouch`, `local`, `heal`, `mask`, `basic.wb_preset`, `basic.wb_pick`, document
    `strength` or `normalize.subject_lift`. At most one op of each kind. (`S06-A3`, `S06-A4`)
-3. **Version rule** is S01 §2.7 applied to `schema`: 1 → read by migration (§3.2); 2 → parse; above 2 → `E_PRESET_NEWER`, never
-   partly read; absent or anything else → `E_PRESET_INVALID` (path `schema`). (`S06-A5`–`S06-A7`)
+3. **Version rule** is S01 §2.7 applied to `schema`: 1 → read by migration (§3.2); 2 or 3 → parse; above 3 →
+   `E_PRESET_NEWER`, never partly read; absent or anything else → `E_PRESET_INVALID` (path `schema`). Schema 3 (2026-12-25) is
+   schema 2 with `basic.split_tone.midtone_hue` and `.midtone_sat`; a preset is written with 3 only while one of them is
+   not 0, else with 2 and the bytes and fingerprint it had. (`S06-A5`–`S06-A7`, `S06-A82`)
 4. **Where presets live.** Built-in: the repository's `presets/` folder, shipped read-only. User: `<data_dir>/presets/<id>.json`
    and LUTs in `<data_dir>/presets/luts/`. One installed version per id. A photo's `preset` reference is resolved by id; the
    version in it is informational (v1 rule). Built-in ids are reserved. A file in `<data_dir>/presets/` that carries a built-in
@@ -85,7 +87,7 @@ safe to open (data, never code), must show who made it before anything is instal
     `RF01.`, `RF.`, five digits, other text) → `E_SHARE_CORRUPT`; (e) base64url with `=` padding, a length of 1 modulo 4 or
     non-zero unused trailing bits → `E_SHARE_CORRUPT`; (f) the body is one raw DEFLATE stream that ends exactly 4 bytes before the
     end; a body under 5 bytes or bytes between the stream's end and the CRC → `E_SHARE_CORRUPT`; (g) the JSON must have `schema` 2
-    and no `lut`, else `E_SHARE_CORRUPT`; then ordinary validation. `to_code` always writes schema 2. (`S06-A31`–`S06-A40`, `S06-A71`–`S06-A75`)
+    or above and no `lut`, else `E_SHARE_CORRUPT`; then ordinary validation, where a schema above 3 is `E_PRESET_NEWER`. `to_code` writes the lowest schema that fits, 2 or 3. (`S06-A31`–`S06-A40`, `S06-A71`–`S06-A75`)
 12. **Share as QR.** The code string in a QR code, byte mode, error correction M, so at most 2,331 characters. The PNG is exactly
     `px` wide: module size = floor(px / (modules + 8)), centred on white. Import from QR: the user drops or pastes an image;
     the format is decided by magic bytes and only PNG and JPEG are accepted; the header is read first and an image over
@@ -119,11 +121,11 @@ safe to open (data, never code), must show who made it before anything is instal
 
 ## 3. Data and API contract
 
-### 3.1 Preset schema 2
+### 3.1 Preset schema 2 and 3
 
 | Field | Type | Range | Default (absent) |
 |---|---|---|---|
-| `schema` | integer | 2 (1 is read by migration) | required |
+| `schema` | integer | 2 or 3, the lowest that fits (1 is read by migration) | required |
 | `id` | string `[a-z0-9-]+` | 1–64 bytes | required |
 | `name` | string | 1–60 characters, no control characters | required |
 | `version` | string `MAJOR.MINOR.PATCH`, digits only | ≤ 14 bytes (so `id@version` ≤ 79 bytes) | required |
@@ -186,12 +188,12 @@ As v1 (`docs/preset-schema.md` "Attribution", `look.rs` 393–428) except `deriv
 
 | Function | Result |
 |---|---|
-| `preset::parse(&str) -> Result<Preset, PresetError>` | reads schema 1 and 2; the result is schema 2 |
+| `preset::parse(&str) -> Result<Preset, PresetError>` | reads schema 1 to 3; the result has the lowest schema that fits, 2 or 3 |
 | `preset::validate(&Preset) -> Result<(), PresetError>` | every rule of §3.1 and §3.3, and S01 §3.2 for `look.ops` |
 | `preset::from_edit(source_preset: Option<&Preset>, doc: &EditDoc, name, groups) -> Preset` | pure; behaviour 7; the result passes `validate` |
 | `preset::install(Preset, lut: Option<Vec<u8>>) -> Result<InstallOutcome, PresetError>` | `Installed { id }` or `AlreadyInstalled { id }` |
 | `preset::update(id, Preset) -> Result<(), PresetError>` | rewrites a user preset, bumps the patch version itself; a built-in id gives `E_PRESET_BUILTIN`; `p.id` ≠ `id` gives `E_PRESET_INVALID` |
-| `preset::list() -> Vec<PresetEntry>` | `PresetEntry { id, name, version, category, builtin: bool, has_lut: bool, state: Ok \| NeedsNewer \| Problem(code) }`; v1 presets have category `""`; a file that fails or repeats an id is a `Problem` row whose `id` is its file name; `schema` > 1 gives `NeedsNewer` |
+| `preset::list() -> Vec<PresetEntry>` | `PresetEntry { id, name, version, category, builtin: bool, has_lut: bool, state: Ok \| NeedsNewer \| Problem(code) }`; v1 presets have category `""`; a file that fails or repeats an id is a `Problem` row whose `id` is its file name; `schema` > 3 gives `NeedsNewer` |
 | `preset::same(a, a_lut, b, b_lut) -> bool`, `preset::fingerprint(&Preset, lut: Option<&[u8]>) -> String`, `preset::slug(&str) -> String` | behaviours 5 and 6, §3.4 |
 | `share::credit(&Preset) -> Credit` | `Credit { name, description: Option<String>, authors: Vec<CreditAuthor { name, role: Option<String>, links: Vec<CreditLink { label, url, clickable: bool }> }>, license: Option<String>, verified: "Verified by rawflow" \| "Not verified", lineage: Vec<String> }`; the CLI prints it as JSON, the app renders it, neither adds a rule |
 | `share::open_link(credit: &Credit, author: usize, link: usize, open: impl FnOnce(&str)) -> Result<(), PresetError>` | out of range or `clickable` false → `E_ARG`; otherwise passes the URL `credit.authors[author].links[link]` to `open` |
@@ -213,12 +215,12 @@ Every error leaves nothing installed and nothing changed (no file half written, 
 | Code | When | The user sees |
 |---|---|---|
 | `E_PRESET_INVALID` (path, why) | JSON error, unknown field, field out of range, absent or bad `schema`, excluded op or field of §2.2, a control or bidirectional character in a string, a string over its length, `update` with another id, `px` out of range, LUT missing, unparseable or too big | "Not a valid preset: `<path>`: `<why>`." |
-| `E_PRESET_NEWER` (schema) | `schema` above 2 | "This preset was made by a newer rawflow. Update rawflow to use it." |
+| `E_PRESET_NEWER` (schema) | `schema` above 3 | "This preset was made by a newer rawflow. Update rawflow to use it." |
 | `E_PRESET_RESERVED_ID` | a file in `<data_dir>/presets/` carries a built-in id (not loaded; listed under "Presets with problems") | "The id `<id>` belongs to a built-in preset, so this file was not loaded." |
 | `E_PRESET_BUILTIN` | edit or delete of a built-in | "Built-in presets cannot be changed or deleted. You can hide this one." |
 | `E_PRESET_UNKNOWN` (id) | delete or update of an id that is not installed | "No such preset." |
 | `E_PRESET_IO` (cause, why) | disk error while reading or writing preset files; unreadable file; CLI import argument that is neither a file nor a code ("No such file."); `why` is `exists` (`export_path` target exists, no overwrite), `protected` (overwrite refused: known original or inside `<data_dir>`), or absent (any other I/O error) | "The preset could not be saved or read: `<cause>`. Nothing was changed."; for `why` `exists`: "A file with this name already exists." (the UI asks to replace); for `why` `protected`: "This file cannot be replaced." |
-| `E_SHARE_CORRUPT` | wrong prefix grammar, bad base64 (padding, length, trailing bits), bad DEFLATE, bytes after the stream, CRC mismatch, decoded `schema` not 2 or a `lut`, QR text that is not a code | "This code is damaged or is not a rawflow preset code. Copy it again in full." |
+| `E_SHARE_CORRUPT` | wrong prefix grammar, bad base64 (padding, length, trailing bits), bad DEFLATE, bytes after the stream, CRC mismatch, decoded `schema` below 2 or a `lut`, QR text that is not a code | "This code is damaged or is not a rawflow preset code. Copy it again in full." |
 | `E_SHARE_NEWER` | prefix `RF` + a number above 1 | "This code was made by a newer rawflow. Update rawflow to import it." |
 | `E_SHARE_TOO_LARGE` | raw code input over 32,768 characters; code over 16,384 characters after whitespace removal (encode or decode); inflating passes 65,536 bytes; plain JSON file over 64 KiB | "This preset or code is too large to share or import." |
 | `E_SHARE_QR_TOO_LONG` | string over 2,331 characters given to `to_qr_png` | "This preset is too detailed for a QR code. Share the code or the file." |
@@ -234,9 +236,9 @@ Every error leaves nothing installed and nothing changed (no file half written, 
 |---|---|
 | S06-A1 | A schema-2 preset with `id` of 64 bytes, `name` of 60 characters, `description` of 280, 8 tags of 24 characters and 8 `derived_from` entries parses; each of those one over its limit gives `E_PRESET_INVALID` naming `id`, `name`, `description`, `tags`, `tags[0]`, `attribution.derived_from`. |
 | S06-A2 | Each gives `E_PRESET_INVALID`: `normalize.exposure_target_ev` 2.5; `lut.strength` 1.6; `normalize.auto_wb` `"max"`; `category` `"films"`; `lut.input_space` `"linear"`; `version` `"1.0"`; `name` holding U+0007; unknown top-level field `"extra":1`; `id` `"My_Look"`. |
-| S06-A3 | A `look.ops` entry `{"geometry":{"rotate":90}}`, `{"optics":{"distortion":false}}`, `{"retouch":{"spots":[]}}`, `{"heal":{}}` or `{"mask":{}}` gives `E_PRESET_INVALID` at `look.ops[0]`. **S06-A4:** Each gives `E_PRESET_INVALID` naming the path: `basic.wb_preset` `"daylight"`; `basic.wb_pick` `[1,1]`; top-level `"strength":1`; `normalize.subject_lift` 0.5; two `basic` ops; a `curve.luma` of 1 point; `basic.exposure_ev` 3.5. |
+| S06-A3 | A `look.ops` entry `{"geometry":{"rotate":90}}`, `{"optics":{"distortion":false}}`, `{"retouch":{"spots":[]}}`, `{"local":{"masks":[]}}`, `{"heal":{}}` or `{"mask":{}}` gives `E_PRESET_INVALID` at `look.ops[0]`. **S06-A4:** Each gives `E_PRESET_INVALID` naming the path: `basic.wb_preset` `"daylight"`; `basic.wb_pick` `[1,1]`; top-level `"strength":1`; `normalize.subject_lift` 0.5; two `basic` ops; a `curve.luma` of 1 point; `basic.exposure_ev` 3.5. |
 | S06-A5 | A schema-1 fixture with every v1 `adjust` field set and a LUT parses to schema 2 (`clarity` in `detail`, `fade`, `vignette`, `grain` in `effects`, the rest in `basic`) and its CPU render equals the v1 render byte for byte; so does each of the 19 existing built-in presets against its v1 golden. |
-| S06-A6 | `{"schema":3,"future":1}` gives `E_PRESET_NEWER` (3) and no preset is returned. **S06-A7:** `schema` of `0`, `-1`, `2.5`, `"2"`, `null`, and a file with no `schema`, each give `E_PRESET_INVALID` naming `schema`. |
+| S06-A6 | `{"schema":4,"future":1}` gives `E_PRESET_NEWER` (4) and no preset is returned. **S06-A7:** `schema` of `0`, `-1`, `2.5`, `"2"`, `null`, and a file with no `schema`, each give `E_PRESET_INVALID` naming `schema`. |
 | S06-A8 | A built-in and a user preset are both listed; `preset::delete("true-natural")` gives `E_PRESET_BUILTIN` and the file's BLAKE3 is the same afterwards. **S06-A9:** A photo with `preset` `"true-natural@0.9.0"` renders with the installed `true-natural` and gives no `E_PRESET_MISSING`. |
 | S06-A10 | `install` of a valid preset whose id is not installed returns `Installed { id }` with the same id; `<data_dir>/presets/<id>.json` exists and `parse` of it equals the preset. **S06-A11:** `install` of the same preset again returns `AlreadyInstalled { id }`; the file is byte-identical and its modification time is unchanged. |
 | S06-A12 | `install` of an installed id with `basic.contrast` 25 instead of 20 returns `Installed { id' }` with `id'` ≠ `id` matching `^[a-z0-9-]+-[0-9a-f]{6}$` and ≤ 64 bytes, `name` equal, and `derived_from[0]` = the original's `id`, `version`, `name` and author names; the original file is unchanged. |
@@ -279,7 +281,7 @@ Every error leaves nothing installed and nothing changed (no file half written, 
 | S06-A56 | After a different-content import of preset P (own `derived_from` [X, Y]) over installed P0, the new `derived_from` is [P0's entry, X, Y]; with P holding 8 entries the result is cut to 8. |
 | S06-A57 | `preset_usage` counts 3 for 3 photos whose current document references the id and does not count a photo that only has it in history. |
 | S06-A58 | Delete order is tombstone, JSON, LUT; the LUT stays while another installed preset references it. Killed after the tombstone, the next start removes the file. |
-| S06-A59 | A file with `"schema":3` in `<data_dir>/presets/` is listed greyed "Needs a newer rawflow", cannot be applied, and its bytes are unchanged afterwards. |
+| S06-A59 | A file with `"schema":4` in `<data_dir>/presets/` is listed greyed "Needs a newer rawflow", cannot be applied, and its bytes are unchanged afterwards. |
 | S06-A60 | Installing a preset with a LUT as `<id>` stores `luts/<id>.cube`, and the stored preset has `lut.file` `luts/<id>.cube` whatever the incoming name was. |
 | S06-A61 | `from_file` of a file starting `PK\x03\x04` is read as a zip, any other file as JSON; a zip whose `.cube` is small compressed but 5 MiB + 1 byte inflated gives `E_SHARE_ARCHIVE`; a JSON file of 64 KiB + 1 byte gives `E_SHARE_TOO_LARGE`. |
 | S06-A62 | `to_qr_png(s, 768)` returns a PNG 768 px wide; 256 and 2048 work; 255 and 2049 give `E_PRESET_INVALID` (path `px`). `from_qr_image` of a file over 20 MiB gives `E_QR_NOT_FOUND`; an image with two QR codes, the first holding `hello`, returns the preset of the second. |
@@ -297,8 +299,9 @@ Every error leaves nothing installed and nothing changed (no file half written, 
 | S06-A77 | Credit `clickable` is true for `HTTPS://example.org` and false for ` https://example.org` (leading space), `ftp://x`, `javascript:alert(1)` and `https:`. |
 | S06-A78 | Lineage lists drop a repeat: entries `{a, 1.0.0}` twice give one; two entries with `id` `""` and `name` "N" give one; `{a, 1.0.0}` and `{a, 1.0.1}` stay two. |
 | S06-A79 | A sync-loser preset from original id of 64 `a` and a 60-character name, device name of 30 characters: id = 55 `a` + `-` + 8 hex (64 bytes); name ends ` (from <first 20 characters of the device name>)`, is at most 60 characters in all, and the preset passes `validate`. |
-| S06-A80 | `preset::list` gives `state` `Ok`, `NeedsNewer` (a `schema` 3 file) and `Problem(E_PRESET_RESERVED_ID)`; `credit` of a built-in says "Verified by rawflow", of any other "Not verified"; `presets import` takes a path, then an `RF…` code, and `presets import nothing` gives `E_PRESET_IO` "No such file."; `presets export nope --code` gives `E_PRESET_UNKNOWN`; `update("a", p)` with `p.id` "b" gives `E_PRESET_INVALID`. |
+| S06-A80 | `preset::list` gives `state` `Ok`, `NeedsNewer` (a `schema` 4 file) and `Problem(E_PRESET_RESERVED_ID)`; `credit` of a built-in says "Verified by rawflow", of any other "Not verified"; `presets import` takes a path, then an `RF…` code, and `presets import nothing` gives `E_PRESET_IO` "No such file."; `presets export nope --code` gives `E_PRESET_UNKNOWN`; `update("a", p)` with `p.id` "b" gives `E_PRESET_INVALID`. |
 | S06-A81 | Two threads installing the same id with different content: one returns `Installed { id }`, the other `AlreadyInstalled` or `Installed` under a fresh id; no `<id>.json.tmp` is left. |
+| S06-A82 | A preset with `split_tone.midtone_sat` 20 is written with `schema` 3 and comes back whole from a share code; without it the same preset is written with `schema` 2 and has the bytes it had. `midtone_sat` −1 is refused. |
 
 ## 6. Non-goals
 

@@ -96,7 +96,13 @@ public enum RetouchLayout {
         }
     }
 
-    public static func title(_ kind: SpotKind) -> String { kind == .heal ? "Heal" : "Red-eye" }
+    public static func title(_ kind: SpotKind) -> String {
+        switch kind {
+        case .heal: "Heal"
+        case .redEye: "Red-eye"
+        case .clone: "Clone"
+        }
+    }
 
     /// `spot` with one circle at `p`. A target takes its source along by the same distance; the source stays on the photo.
     public static func moved(_ spot: Spot, _ part: Part, to p: RetouchPoint) -> Spot {

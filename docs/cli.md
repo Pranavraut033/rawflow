@@ -119,8 +119,8 @@ rawflow edit set DSC01408 exposure_ev=0.3 contrast=10 hsl.orange.s=-20
 | `exposure_ev` | −3..3 |
 | `temp`, `tint`, `contrast`, `skew`, `highlights`, `shadows`, `whites`, `blacks`, `saturation`, `vibrance` | −100..100 |
 | `hsl.<hue>.h`, `.s`, `.l` | −100..100; hue is `red orange yellow green aqua blue purple magenta` |
-| `split_tone.shadow_hue`, `split_tone.highlight_hue` | 0..360 |
-| `split_tone.shadow_sat`, `split_tone.highlight_sat`, `split_tone.balance` | −100..100 |
+| `split_tone.shadow_hue`, `split_tone.midtone_hue`, `split_tone.highlight_hue` | 0..360 |
+| `split_tone.shadow_sat`, `split_tone.midtone_sat`, `split_tone.highlight_sat`, `split_tone.balance` | −100..100 |
 | `monochrome` | `true`, `false` |
 | `basic.wb_preset` | `as_shot daylight cloudy shade tungsten fluorescent flash` |
 | `basic.wb_pick` | `r,b` gains, each 0.25..4 |
@@ -131,6 +131,7 @@ rawflow edit set DSC01408 exposure_ev=0.3 contrast=10 hsl.orange.s=-20
 | `detail.sharpen.masking`, `detail.nr.detail` | 0..100 |
 | `grain.size` | 0.5..4 |
 | `optics.distortion` | `true`, `false` (lens distortion correction, on by default) |
+| `optics.distortion_amount` | −100..100 |
 | `rotate` | 0, 90, 180 or 270 |
 | `straighten` | −45..45 degrees |
 | `crop` | `x,y,w,h` as fractions; `w` and `h` at least 0.05 |
@@ -141,6 +142,8 @@ rawflow edit set DSC01408 exposure_ev=0.3 contrast=10 hsl.orange.s=-20
 | `normalize.exposure_target_ev` | −2..2 |
 | `auto_wb` | `off`, `assist`, `full` |
 | `subject_lift` | EV −1..1.5 on people; `look auto` sets it, 0 turns it off |
+
+`split_tone.midtone_hue`, `split_tone.midtone_sat` and `optics.distortion_amount` are stored but do not change the picture yet.
 
 Every key also has a full path (`basic.contrast`, `detail.clarity`, `effects.fade`, `geometry.crop`, `normalize.auto_wb`), which is what
 errors and the stored edit use. Keys shown above with a leading `basic.`, `curve.`, `detail.`,
@@ -174,7 +177,7 @@ Copies groups of settings from one photo onto others, all in one go:
 rawflow edit paste --from DSC01408 --groups light,wb DSC01409 DSC01410
 ```
 
-`--groups` is a comma list without spaces: `preset`, `light`, `wb`, `colour`, `detail`, `effects`, `geometry`, `optics`, `normalize`, `retouch`.
+`--groups` is a comma list without spaces: `preset`, `light`, `wb`, `colour`, `detail`, `effects`, `geometry`, `optics`, `normalize`, `retouch`, `local`.
 A group replaces the target's values, so settings the source leaves at default are cleared. An unknown group or photo changes nothing (`E_ARG`).
 
 JSON fields: `changed[]` (`[hash, seq]`), `unchanged[]`, `skipped[]` (`[photo, code]`), `cancelled`. With several targets, a photo that cannot be edited is skipped and the exit code stays 0; a single

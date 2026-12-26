@@ -3302,7 +3302,7 @@ fn s09_a1_settings_set_a23_refusals_and_change() {
     let before = all_settings(&f);
     let many = |n: usize| json!((0..n).map(|i| format!("p{i}@1")).collect::<Vec<_>>());
     let big = json!((0..300).map(|_| "x".repeat(300)).collect::<Vec<_>>());
-    let ten = json!(vec!["light"; 10]);
+    let twelve = json!(vec!["light"; 12]);
     let export_bad = {
         let bad = ExportSettings {
             quality: 0,
@@ -3316,7 +3316,7 @@ fn s09_a1_settings_set_a23_refusals_and_change() {
         ("show_paired_jpegs", json!("yes")),
         ("favourite_presets", many(301)),
         ("hidden_presets", big),
-        ("paste_groups", ten),
+        ("paste_groups", twelve),
         ("author_name", json!("")),
         ("author_name", json!("a".repeat(81))),
         ("author_name", json!("x\u{202E}y")),

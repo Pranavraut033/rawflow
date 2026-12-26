@@ -144,6 +144,25 @@ Goal: the approved plan (toast pile; trip status, backup of RAWs + edits + expor
 - Left: the step bar is outside Edit's Tab order (S14 §2.13 fixes that order; accessibility pass is last)
 - Swift still derives kept count and per-step "done" from status facts; the core should return them (open)
 - Owner (2026-12-24): follow the table — a part-exported trip keeps Export first even when RAWs are saved and the card can be freed; Free card stays reachable from the step bar (reversible: yes)
+
+## 2026-12-26 — Edit document version 3: the format for masks, midtones, manual distortion and clone spots
+
+Goal: one format change for the next phases; nothing on screen changes. Done = old documents keep their bytes and hashes, new fields round-trip, checks green, committed.
+
+- Masks and brush are in v2 — owner, 2026-12-25; blueprint and S01/S05/S06 updated
+- `v` 3 is written only when a document uses something new, else `v` 2 as before; same for preset `schema` (midtones only) (reversible: no, once released)
+- v2 is closed now instead of at the first release; v3 may grow until then — builder's choice, owner to confirm (reversible: yes)
+- No mask name and no stored mask picture; `subject` and `sky` hold the model's id, and a mask whose model is missing is skipped whole (reversible: yes)
+- 400 strokes and 8,000 points per photo instead of 160 and 2,400: outlines traced from the 37 sample photos took 10 to 126 points per stroke. Largest document 123,254 bytes, so v3 may be 160 KiB; v2 stays at 64 KiB (reversible: yes)
+- `paste_groups` takes up to 11 groups; the old limit of 9 was already short of the ten that existed (reversible: yes)
+- CLI `edit retouch add --kind clone` waits until clone spots are drawn (reversible: yes)
+
+### Open
+- The new fields are stored but not drawn, so an export of a photo that uses them counts as current. The commit that draws one must raise `PIPELINE_VERSION`.
+- History keeps 200 copies per photo: about 32 MB at worst for a photo at every limit.
+- The brush limits come from traced outlines, not recorded strokes; check them with the real brush.
+- The paste pickers have no "Local" entry yet.
+
 ## 2026-12-26 — Build the approved plan "professional tools, friendly for amateurs"
 Goal: finish the approved plan (`~/.claude/plans/pasted-content-id-b60b-…d1.md`), Phases 1 to 6, on `feat/pro-tools`.
 Done means: each phase built, its checks passed in this worktree's own build folder, committed on `feat/pro-tools`; one critical review and at most one re-check per phase, open items listed. Not pushed, not merged into `main` (the owner's call). Items that need the owner (contact sheets, sky masks, sample RAWs, hosting) are left ready and logged under Blocked.
@@ -156,3 +175,6 @@ Done means: each phase built, its checks passed in this worktree's own build fol
 - X-Trans demosaic is skipped — no RAF sample on the SSD (reversible: yes)
 - Test temp folders and Swift builds go to the SSD (`TMPDIR=/Volumes/ExtSSD/rawflow/tmp/t`, `--scratch-path`) — the internal disk fell to 1 GB while two lanes built and swapped (reversible: yes)
 - From here only one heavy build at a time across both worktrees where I control it — 16 GB of memory, 6.6 GB of swap in use (reversible: yes)
+- Phase 1 is closed: its one review and one re-check are used, all five re-check findings are fixed in `20fa864` (reversible: yes)
+- Only the edit-format commit is merged from the pixel branch for now, so the Edit panel work can start; the image changes wait on that branch (reversible: yes)
+- Phase 3 has two parts with one review each (pixel lane; Edit panel and downloads) and no re-check — stays within two reviews per phase (reversible: yes)

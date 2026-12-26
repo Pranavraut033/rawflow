@@ -372,7 +372,7 @@ fn p1_unexportable_photos_are_skipped_with_their_codes() {
     let db = rusqlite::Connection::open(dest.parent().unwrap().join("data/library.db")).unwrap();
     db.execute(
         "UPDATE state SET doc_json=?2 WHERE hash=?1",
-        [&h(&newer), r#"{"v":3,"ops":[]}"#],
+        [&h(&newer), r#"{"v":4,"ops":[]}"#],
     )
     .unwrap();
     db.execute(
@@ -1066,7 +1066,7 @@ fn s08_a19_run_line_counts_written_and_skipped() {
     let db = rusqlite::Connection::open(dest.parent().unwrap().join("data/library.db")).unwrap();
     db.execute(
         "UPDATE state SET doc_json=?2 WHERE hash=?1",
-        [hex(&newer), r#"{"v":3,"ops":[]}"#],
+        [hex(&newer), r#"{"v":4,"ops":[]}"#],
     )
     .unwrap();
     db.execute(

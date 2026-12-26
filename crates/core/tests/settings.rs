@@ -82,9 +82,9 @@ fn s09_a23_refusals_write_nothing_and_a_change_raises_rev() {
     let root = tmp("a23");
     let lib = open(&root);
     let before = stored(&root);
-    let ten = vec![Group::Preset; 10];
+    let twelve = vec![Group::Preset; 12];
     let refused: Vec<(&str, Setting)> = vec![
-        ("paste_groups 10", Setting::PasteGroups(ten)),
+        ("paste_groups 12", Setting::PasteGroups(twelve)),
         (
             "301 favourites",
             Setting::FavouritePresets(vec!["a".into(); 301]),

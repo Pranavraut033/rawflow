@@ -20,22 +20,28 @@ add to it without reworking it. Pixel maths is S02; folder scanning and filters 
    arguments; the caller looks the preset up.
 4. **A photo with no stored document** renders as the implicit document `{"v":2,"preset":"true-natural@1.0.0"}` (v1
    `DEFAULT_PRESET`). (`S01-A3`)
-5. **Ops are typed, at most one of each kind.** Pipeline order is fixed by the core (S02), never by list order. The one
-   list op is `retouch` (owner, 2026-12-23): its spots, `heal` or `red_eye`, are applied in list order. The op names
-   `heal` and `mask` stay reserved: a v2 document containing them is invalid. (`S01-A4`, `S01-A5`, `S01-A40`)
+5. **Ops are typed, at most one of each kind.** Pipeline order is fixed by the core (S02), never by list order. Two
+   ops hold lists: `retouch` (owner, 2026-12-23), whose spots, `heal`, `red_eye` or `clone`, are applied in list order,
+   and `local` (owner, 2026-12-25), whose masks add up (§3.2.1). The op names
+   `heal` and `mask` stay reserved: a document containing them is invalid. (`S01-A4`, `S01-A5`, `S01-A40`, `S01-A42`)
 6. **Neutral.** Every op field (§3.2) has a neutral value at which it changes no pixel; an absent field is at its
    default; default equals neutral except for `optics.distortion`. The document-level `strength` and
    `normalize.auto_wb` are not op fields and have their own defaults (§3.1). (`S01-A6`)
 7. **Version rule.** `v` is the lowest schema version that can express the document. Any new field, op or enum value
    is a new version (parsing is strict). The reader looks at `v` before strict parsing: absent → v1 P1 flat object; a
-   JSON integer 1 → migrate (§3.6); 2 → parse; above 2 → not parsed, kept byte for byte, read-only (`E_DOC_NEWER`);
+   JSON integer 1 → migrate (§3.6); 2 or 3 → parse; above 3 → not parsed, kept byte for byte, read-only (`E_DOC_NEWER`);
    anything else (0, negative, fraction, string, null) → `E_DOC_INVALID`. Every older version has a migration and a
    fixture test. Presets and share codes follow the same rule (S06). (`S01-A7`–`S01-A10`)
-   *Note (decided 2026-12-14, owner):* v2 stays open until the first release. Fields added before then (such as
-   `detail.dehaze`, `detail.nr.detail` and the `retouch` op) go into v2 without a version bump, and v2 is frozen when the first release
-   ships. The rule above applies from the first release on.
+   **Version 3** (2026-12-25) came with `basic.split_tone.midtone_hue` and `.midtone_sat`, `optics.distortion_amount`, the
+   spot kind `clone` and the `local` op. A document is written with `v` 3 only while one of them is away from its default;
+   otherwise it is written with `v` 2, byte for byte as before, so its edit hash stays. A reader takes either number for
+   either content. (`S01-A41`)
+   *Note (decided 2026-12-14, owner):* until the first release, fields may be added without a version bump. `detail.dehaze`,
+   `detail.nr.detail` and the `retouch` op went into v2 that way. The rule
+   above applies in full from the first release on.
+   *Added with version 3 (2026-12-25, not an owner decision):* v2 is closed, and only v3 may still grow until that release.
 8. **Preset = partial document.** A preset's look is an op list limited to `basic`, `curve`, `detail`, `effects`, plus
-   its LUT. It never holds `geometry`, `optics`, `retouch`, `basic.wb_preset`, `basic.wb_pick`, `strength` or `subject_lift`. The preset-level
+   its LUT. It never holds `geometry`, `optics`, `retouch`, `local`, `basic.wb_preset`, `basic.wb_pick`, `strength` or `subject_lift`. The preset-level
    `normalize` (`exposure_target_ev`, `auto_wb`) of v1 stays: it is the look's intent, not a measurement of one photo.
    (`S01-A11`; §7 Q1)
 9. **Strength** combines preset and photo as in v1, `preset × strength + photo`, extended to the new ops (§3.3). The
@@ -65,11 +71,11 @@ add to it without reworking it. Pixel maths is S02; folder scanning and filters 
 
 ## 3. Data and API contract
 
-### 3.1 `EditDoc` v2 (JSON, `deny_unknown_fields` at every level)
+### 3.1 `EditDoc` v2 and v3 (JSON, `deny_unknown_fields` at every level)
 
 | Field | Type | Range | Default (absent) | No-effect value |
 |---|---|---|---|---|
-| `v` | integer | 2 (required) | — | — |
+| `v` | integer | 2 or 3 (required; the lowest that fits, §2 item 7) | — | — |
 | `preset` | string `id@version`; `id` = `[a-z0-9-]+`, `version` = `[0-9A-Za-z.+_-]+`; ≤ 80 bytes | — | no preset | absent |
 | `strength` | f64 | 0..1.5 | 1.0 | 0 (no preset effect) |
 | `normalize.exposure_target_ev` | f64 | −2..2 | 0 | 0 |
@@ -77,10 +83,11 @@ add to it without reworking it. Pixel maths is S02; folder scanning and filters 
 | `normalize.subject_lift` | f64 | 0..1.5 | 0 | 0 |
 | `ops` | list of single-key objects, ≤ 1 per kind (§3.2) | — | `[]` | `[]` |
 
-Canonical JSON (`to_canonical_json`): ops in the order `basic, curve, detail, effects, optics, geometry, retouch`; an op with
+Canonical JSON (`to_canonical_json`): ops in the order `basic, curve, detail, effects, optics, geometry, retouch, local`; an op with
 every field at default is omitted; op fields at default, `strength` 1.0 and an empty `normalize` are omitted; an
-explicit `auto_wb` is always kept (its default depends on the preset). Equal edits give equal bytes. At most 64 KiB.
-Numbers are finite. (`S01-A28`)
+explicit `auto_wb` is always kept (its default depends on the preset). Equal edits give equal bytes. At most 64 KiB
+when the content needs `v` 2, 160 KiB when it needs `v` 3: every limit of §3.2.1 reached at once, with 64 spots, takes 123,254 bytes.
+Numbers are finite. (`S01-A28`, `S01-A43`)
 
 ### 3.2 Ops (every field optional; absent = default)
 
@@ -91,6 +98,7 @@ Numbers are finite. (`S01-A28`)
 | `basic.hsl.<hue>.h`, `.s`, `.l`; hue ∈ red orange yellow green aqua blue purple magenta | f64 | −100..100 | 0 | 0 | v1 |
 | `basic.split_tone.shadow_hue`, `.highlight_hue` | f64 | 0..360 | 0 | any while the resolved `_sat` (§3.3) is 0 | v1 |
 | `basic.split_tone.shadow_sat`, `.highlight_sat` | f64 | 0..100; own −100..100 (note below) | 0 | 0 | v1 |
+| `basic.split_tone.midtone_hue`; `.midtone_sat` | f64 | 0..360; 0..100, own −100..100 (note below) | 0 | any while the resolved `_sat` is 0; 0 | v3 (2026-12-25); stored, not drawn yet |
 | `basic.split_tone.balance` | f64 | −100..100 | 0 | 0 | v1 |
 | `basic.monochrome` | bool | — | false | false | v1 |
 | `basic.wb_preset` | `as_shot` \| `daylight` \| `cloudy` \| `shade` \| `tungsten` \| `fluorescent` \| `flash` | — | `as_shot` | `as_shot` | new |
@@ -104,22 +112,22 @@ Numbers are finite. (`S01-A28`)
 | `detail.nr.detail` | f64 | 0..100 | absent (S02: renders as 50), so an explicit value is always kept | any while both resolved `nr` amounts (§3.3) are 0 | new (2026-12-13, `PIPELINE_VERSION` 5) |
 | `effects.grain.size` | f64 | 0.5..4.0 | absent (S02: renders as 1.0) | any while the resolved amount (§3.3) is 0 | v1 `basic.grain` |
 | `optics.distortion` | bool | — | **true** | false | v1 (always on) |
+| `optics.distortion_amount` | f64 | −100..100 | 0 | 0 | v3 (2026-12-25): set by hand, on any lens; stored, not drawn yet |
 | `geometry.rotate` | integer | 0, 90, 180, 270 | 0 | 0 | v1 |
 | `geometry.flip_h`, `.flip_v` | bool | — | false | false | new |
 | `geometry.straighten` | f64 | −45..45 | 0 | 0 | v1 |
 | `geometry.crop` | `[x, y, w, h]`, fractions of the rotated, flipped image | each 0..1; w, h ≥ 0.05; x+w ≤ 1; y+h ≤ 1 | `[0,0,1,1]` | `[0,0,1,1]` | v1 |
-| `retouch.spots` | list of at most 64 spots (below) | — | `[]` | `[]` | new (2026-12-23) |
+| `retouch.spots` | list of at most 64 spots (below) | — | `[]` | `[]` | new (2026-12-23); kind `clone` v3, stored, not drawn yet |
+| `local.masks` | list of at most 8 masks (§3.2.1) | — | `[]` | `[]` | v3 (2026-12-25); stored, not drawn yet |
 
-A spot is `{ kind, x, y, r, feather, sx?, sy? }`. `kind` is `heal` or `red_eye`. `x`, `y` is the centre, 0..1 of the
+A spot is `{ kind, x, y, r, feather, sx?, sy? }`. `kind` is `heal`, `red_eye` or `clone`. `x`, `y` is the centre, 0..1 of the
 decoded frame's width and height (sensor orientation, before lens and geometry); `r` is the radius as a fraction of
 the decoded **width**, 0.001..0.25; `feather` is the soft share of the radius, 0..1, default 0.5. `sx`, `sy` is the
-centre `heal` copies from: required for `heal`, refused for `red_eye`. Strength never scales a spot and v1 has none.
+centre `heal` and `clone` copy from: required for both, refused for `red_eye`. `clone` copies the source as it is, `heal` fits it to its new surroundings. Strength never scales a spot and v1 has none.
 
 UI "Auto" white balance sets `normalize.auto_wb = full`; the grey-point picker writes `basic.wb_pick` (§7 Q3).
-Aspect presets only write `crop`. N-tier fields (texture, dehaze, glow, perspective, grading) need a new version.
-*Note (decided 2026-12-14, owner):* this applies from the first release on. Until then v2 stays open, so N-tier
-fields built before the release (dehaze so far) are added to v2; see the version rule (§2 item 7).
-*Note (decided 2026-12-14, owner):* for the eight 0..100 add-fields (`basic.split_tone.shadow_sat`, `.highlight_sat`,
+Aspect presets only write `crop`. New fields follow the version rule (§2 item 7).
+*Note (decided 2026-12-14, owner):* for the nine 0..100 add-fields (`basic.split_tone.shadow_sat`, `.midtone_sat`, `.highlight_sat`,
 `detail.sharpen.amount`, `detail.nr.luma`, `.color`, `detail.dehaze`, `effects.fade`, `effects.grain.amount`) a photo's
 own value in an `EditDoc` may be −100..100, so a photo can lower its preset's value; a preset (`validate_preset_ops`)
 and the panel's slider track stay 0..100, and `resolve` floors the total at 0 (§3.3); the top is not clamped, as in
@@ -129,18 +137,56 @@ with a negative own value is refused (`E_DOC_RANGE`) by builds before 2026-12-14
 synced device runs one and the doc version stays (bump it, so older builds say `E_DOC_NEWER`, if a release ever
 predates this). (`S01-A39`)
 
+#### 3.2.1 Local adjustments (`local`, v3)
+
+Masks and brush are in v2 by the owner's decision of 2026-12-25. The op is stored and checked; no stage draws it yet.
+
+| Object | Fields (absent = default) |
+|---|---|
+| mask | `parts` 1–6 (required); `invert` false; `off` false (kept, without effect); `amount` 0..1, default 1; `range`; `adjust` |
+| part | `op` `add` (default) or `subtract`, the first part is `add`; `invert` false; `shape` (required), one of the five below |
+| `linear` | `x0`, `y0` full effect, `x1`, `y1` none; each −1..2; the two ends differ |
+| `radial` | centre `x`, `y` −1..2; `rx`, `ry` 0.001..2; `angle` −180..180 degrees clockwise; `feather` 0..1 |
+| `brush` | `strokes`, in order: `r` 0.001..0.25, `soft` 0..1, `erase` false, `pts` as `x, y, x, y …`, integers 0..4095 across the frame on each axis |
+| `subject`, `sky` | `model`, the id of the model that finds it: 1–64 bytes of `a-z 0-9 - _ .` |
+| `range` | `luma`: four rising stops 0..1 (nothing up to the first, full from the second to the third, nothing from the fourth); `colour`: `hue` 0..360, full within `width` and fading over `soft` more, both 0..180. With both, a pixel must be in both |
+| `adjust` | `exposure_ev` −3..3; `contrast`, `highlights`, `shadows`, `whites`, `blacks`, `temp`, `tint`, `saturation` −100..100; default 0 |
+
+- **Positions** are fractions of the decoded frame, as for a spot, so crop, turn and flip never move a mask. Radii are
+  fractions of the decoded **width**.
+- **Weight.** Start at 0. Each part with weight `s` (after its own `invert`) gives `max(w, s)` for `add` and `w × (1 − s)`
+  for `subtract`. Then the mask's `invert`, × `range`, × `amount`. The effects of all masks add up, so their order
+  changes no pixel.
+- **No stored picture.** A mask is stored as its shapes, never as pixels. A mask whose `model` is not installed, or is
+  another one than the document names, is skipped whole: an empty mask that is then inverted would change the entire photo.
+- **Numbers** are stored on a 1e-4 grid and checked as stored. A bad mask is `E_DOC_INVALID` with the path
+  (`local.masks[1].parts[0].shape.linear.y0`), or `local.masks` for a count.
+- **Limits per document:** 8 masks, 400 strokes, 8,000 points. No pointer strokes were recorded; the points were measured on
+  outlines traced from the 37 sample photos and simplified to an eighth of the brush radius, a stroke being half the photo's
+  width of outline. Points per stroke, median / 90 % / most:
+
+  | Brush radius | Subject outline | Tone edges |
+  |---|---|---|
+  | 0.004 | 46 / 54 / 67 | 83 / 110 / 126 |
+  | 0.01 | 24 / 32 / 36 | 33 / 47 / 57 |
+  | 0.02 | 16 / 20 / 24 | 20 / 25 / 29 |
+  | 0.04 | 11 / 12 / 13 | 10 / 14 / 16 |
+
+- S02 defines what each slider and the brightness scale of `luma` mean when it draws them. (`S01-A42`–`S01-A44`)
+
 ### 3.3 Strength per field (`resolve`)
 
 | Fields | Rule |
 |---|---|
 | every f64 not listed below; LUT strength; preset `exposure_target_ev` | `preset × strength + photo` (v1) |
-| `split_tone.shadow_hue`, `.highlight_hue` | v1: the photo's hue when the photo's matching `_sat` ≠ 0, else the preset's; never scaled |
+| `split_tone.shadow_hue`, `.midtone_hue`, `.highlight_hue` | v1: the photo's hue when the photo's matching `_sat` ≠ 0, else the preset's; never scaled |
 | `grain.size` (v1), `sharpen.radius`, `sharpen.masking`, `nr.detail` (new) | the photo's when present in the photo's document, else the preset's, else the default; never scaled |
 | `monochrome` | v1: `max(photo, preset × clamp(strength, 0, 1))` |
 | `curve.*` | preset curve blended to identity per point, `y' = x + clamp(strength, 0, 1) × (y − x)`; the photo's curve is then applied to its output |
-| `geometry`, `optics`, `wb_preset`, `wb_pick`, `normalize.subject_lift` | the photo's; invalid in a preset |
-| the eight 0..100 add-fields (§3.2 note) | the `preset × strength + photo` total is floored at 0 (not clamped at 100, as in v1) |
+| `geometry`, `optics`, `retouch`, `local`, `wb_preset`, `wb_pick`, `normalize.subject_lift` | the photo's; invalid in a preset |
+| the nine 0..100 add-fields (§3.2 note) | the `preset × strength + photo` total is floored at 0 (not clamped at 100, as in v1) |
 
+`resolve` returns no value for the fields marked "not drawn yet" in §3.2; the stage that draws one adds it.
 S10 §2.2a shows these per field in the Fine-tune tab (core `edit::fine_tune`).
 
 ### 3.4 Library database (`<data_dir>/library/library.db`, SQLite, WAL, `synchronous=FULL`)
@@ -239,9 +285,9 @@ pinned `migrate_other` entry whose `label` is the shoot name (S05 §3.4 adds "Fr
 | Code | When | The user sees | State left |
 |---|---|---|---|
 | `E_DOC_PARSE` | supplied text is not a JSON object; or a **stored** document is "unreadable": not a JSON object, or JSON that fails validation | "This photo's edit could not be read. It is shown unedited. Reset the photo to edit it again; the old edit is kept in its history." | stored bytes untouched; `commit`, `undo`, `redo`, export return this error until `reset` |
-| `E_DOC_INVALID` (path, why) | unknown field, bad `v`, two ops of a kind, `heal`/`mask`, bad curve, bad retouch spot or more than 64, over 64 KiB, malformed `preset` reference | "Not a valid edit: `<path>`: `<why>`." | nothing written |
-| `E_DOC_RANGE` (path, value, lo, hi) | number outside its range or not finite (retouch spots: `E_DOC_INVALID`) | "`<field>` must be between `<lo>` and `<hi>`." | nothing written |
-| `E_DOC_NEWER` (v) | `v` > 2 | badge "Edited in a newer rawflow. Update rawflow to edit or export this photo." Shown unedited; rating and flag work | `doc_json` kept byte for byte; `commit`, `undo`, `redo`, `reset`, `restore`, `snapshot`, export refused |
+| `E_DOC_INVALID` (path, why) | unknown field, bad `v`, two ops of a kind, `heal`/`mask`, bad curve, bad retouch spot or more than 64, bad mask or too many (§3.2.1), over the size limit of §3.1, malformed `preset` reference | "Not a valid edit: `<path>`: `<why>`." | nothing written |
+| `E_DOC_RANGE` (path, value, lo, hi) | number outside its range or not finite (retouch spots and masks: `E_DOC_INVALID`) | "`<field>` must be between `<lo>` and `<hi>`." | nothing written |
+| `E_DOC_NEWER` (v) | `v` > 3 | badge "Edited in a newer rawflow. Update rawflow to edit or export this photo." Shown unedited; rating and flag work | `doc_json` kept byte for byte; `commit`, `undo`, `redo`, `reset`, `restore`, `snapshot`, export refused |
 | `E_PRESET_MISSING` (ref) | `preset` is not installed | "Preset `<ref>` is not installed. Shown without it." Export of that photo is refused with the same text | document unchanged |
 | `E_ARG` (name, why) | bad key, value, rating, flag word or label | "`<name>`: `<why>`." | nothing written |
 | `E_HISTORY_UNKNOWN` (seq) | `restore` of a seq that does not exist | "That history entry no longer exists." | nothing written |
@@ -258,14 +304,14 @@ pinned `migrate_other` entry whose `label` is the shoot name (S05 §3.4 adds "Fr
 | S01-A1 | Two paths with equal bytes resolve to one `state` row; an edit through either shows on both. |
 | S01-A2 | `undo` after `set_rating` leaves the rating; `rev_rating` rose by 1, `rev_edit` did not. `set_rating` to the current value and `set_rating(6)` (`E_ARG`) write nothing. |
 | S01-A3 | A photo with `doc_json` NULL has the same `edit_hash` and render as the stored implicit document. |
-| S01-A4 | A document with two `basic` ops, with `heal` or `mask`, over 64 KiB, with preset `Bad Ref`, or with a curve of 1 point, 17 points, equal x, two x values 0.0005 apart, or first x ≠ 0, fails with `E_DOC_INVALID`. |
+| S01-A4 | A document with two `basic` ops, with `heal` or `mask`, over 64 KiB with no version 3 content, with preset `Bad Ref`, or with a curve of 1 point, 17 points, equal x, two x values 0.0005 apart, or first x ≠ 0, fails with `E_DOC_INVALID`. |
 | S01-A5 | Ops given in any list order produce identical canonical JSON and identical render. |
 | S01-A6 | Property, on a document with no preset: each §3.2 field set to its neutral value renders byte-identical (CPU) to the document without it, except that `optics.distortion` absent equals `true`. |
 | S01-A7 | Fixtures `edit-p1-flat.json` (`{"exposure_ev":0.3}`) and `{}` parse to v2 documents. |
 | S01-A8 | Fixture `edit-v1-full.json` (every v1 field set, over a preset with grain and split tone) parses; the BLAKE3 of the migrated document's `develop` output (stages 2–4, 8-bit) equals the hash recorded from the v1 build (S02 §3.12, `v1-hashes.json`); its geometry is checked by S02's re-blessed geometry goldens. |
-| S01-A9 | `{"v":3,"ops":[{"future":{}}]}` gives `Loaded::Newer`; stored bytes are unchanged after open, `set_rating` and close; `commit` and `reset` return `E_DOC_NEWER`. |
+| S01-A9 | `{"v":4,"ops":[{"future":{}}]}` gives `Loaded::Newer`; stored bytes are unchanged after open, `set_rating` and close; `commit` and `reset` return `E_DOC_NEWER`. |
 | S01-A10 | A v2 document with an unknown field, and `v` of `0`, `-1`, `2.5`, `"2"` or `null`, each fail with `E_DOC_INVALID` naming the path. |
-| S01-A11 | A preset whose look has `geometry`, `optics`, `wb_preset`, `wb_pick`, `strength` or `subject_lift` fails validation. |
+| S01-A11 | A preset whose look has `geometry`, `optics`, `retouch`, `local`, `wb_preset`, `wb_pick`, `strength` or `subject_lift` fails validation. |
 | S01-A12 | Preset contrast 40, strength 0.5, photo contrast 10 → 30. Strength 0 with a preset curve resolves to the photo's curve only; strength 1.5 uses the preset curve at 1.0. Photo `grain.size` 2 with no amount over a preset with grain → size 2. Photo hue with `_sat` 0 → the preset's hue. |
 | S01-A13 | One commit then `undo` gives the implicit document (the `initial` entry). Three commits, two undos, one redo: the current document is the second commit. |
 | S01-A14 | Commit after undo removes the unpinned entries above the cursor; a pinned entry among them survives; the new entry's `seq` is higher than any removed one. |
@@ -282,7 +328,7 @@ pinned `migrate_other` entry whose `label` is the shoot name (S05 §3.4 adds "Fr
 | S01-A25 | The v1 index files (and any `-wal`/`-shm`) have the same BLAKE3 before and after migration; `library/tmp/` is empty afterwards. |
 | S01-A26 | Kill during migration (after index 1 of 3): the next run migrates the other two and nothing twice; totals equal an uninterrupted run. A photo imported into a v1 index afterwards is migrated by the next run. |
 | S01-A27 | A row with empty `blake3` is `skipped` (`E_MIGRATE_ROW`) and retried when its index next changes. A row whose `edit_json` is `{"exposure_ev":99}` migrates its flag and paths, gets the implicit document and a pinned `unreadable` entry; so does a row whose `preset` is `my_look@1`. `dry_run` writes no row. |
-| S01-A28 | Property: `to_canonical_json(parse(to_canonical_json(d)))` equals `to_canonical_json(d)`; an explicit `sharpen.radius` of 1.0 survives; an explicit `auto_wb` survives; NaN, infinity and out-of-range values give `E_DOC_RANGE` for every field except those of a retouch spot (S01-A40). |
+| S01-A28 | Property: `to_canonical_json(parse(to_canonical_json(d)))` equals `to_canonical_json(d)`; an explicit `sharpen.radius` of 1.0 survives; an explicit `auto_wb` survives; NaN, infinity and out-of-range values give `E_DOC_RANGE` for every field except those of a retouch spot (S01-A40) and a mask (S01-A42). |
 | S01-A29 | A `commit` killed mid-transaction leaves the previous document, cursor and revision. |
 | S01-A30 | A library with `schema_version` 2 returns `E_LIBRARY_NEWER`, file unchanged. A second process holding the write lock for 6 s gives `E_LIBRARY_BUSY`. A database file of random bytes gives `E_LIBRARY_IO`. |
 | S01-A31 | A stored `doc_json` of `not json`, and one of `{"v":2,"bogus":1}`, each give `E_DOC_PARSE` on `commit` and `undo`; after `reset` the photo has the implicit document and a pinned `unreadable` entry holding the old text. |
@@ -293,15 +339,19 @@ pinned `migrate_other` entry whose `label` is the shoot name (S05 §3.4 adds "Fr
 | S01-A36 | A second `migrate_v1` with unchanged v1 indexes copies and opens nothing (`library/tmp/` is never written). A file left in `library/tmp/` by a killed run is deleted at the start of the next. An index modified during its copy is not recorded and is migrated by the next run. |
 | S01-A37 | After migration, a photo flagged `reject` in the library whose v1 `cull` is `''` is reported with `reject = true` by `backup::card_files` (which backup and free-card both read); one flagged `''` in the library with v1 `cull = reject` is not. |
 | S01-A38 | `photo rate <hash> 4`, `photo flag <path> reject` (a `src_path` of a migrated photo) and `edit snapshot <shoot>/<id> --label x` print the envelope with the core result and leave the library as the core calls do; `--shoot <s> edit reset <id>` with a bare v1 id resets the same photo as `edit reset <s>/<id>`; `photo show <hash>` prints `state`; `photo rate <hash> 6` and `edit snapshot <hash> --label` with 81 characters give `E_ARG`; `photo show /no/such.ARW` gives `E_ARG`; an unknown hash gives `E_PHOTO_UNKNOWN`; nothing is written on an error. |
-| S01-A39 | For the eight 0..100 add-fields an own value of −100 is accepted and −101 gives `E_DOC_RANGE`; a preset value of −1 gives `E_DOC_RANGE` from `validate_preset_ops`; the resolved total is floored at 0 (fade 40 with own −100 is 0) and not clamped at 100 (fade 90 + own 30 is 120; grain 80 + 50 and split saturation 90 + 40 are 130). |
-| S01-A40 | A document with spots round-trips; an empty list leaves no op. Adding a spot with `x`, `y`, `r`, `feather`, `sx` or `sy` out of range or not finite, a `heal` without its source, a `red_eye` with one, or a 65th spot gives `E_DOC_INVALID` and changes nothing; the path names the field (`retouch.spots[3].r`), or `retouch.spots` for the count. A spot that does not parse names `ops.retouch.spots`. |
+| S01-A39 | For the nine 0..100 add-fields an own value of −100 is accepted and −101 gives `E_DOC_RANGE`; a preset value of −1 gives `E_DOC_RANGE` from `validate_preset_ops`; the resolved total is floored at 0 (fade 40 with own −100 is 0) and not clamped at 100 (fade 90 + own 30 is 120; grain 80 + 50 and split saturation 90 + 40 are 130). |
+| S01-A40 | A document with spots round-trips; an empty list leaves no op. Adding a spot with `x`, `y`, `r`, `feather`, `sx` or `sy` out of range or not finite, a `heal` or `clone` without its source, a `red_eye` with one, or a 65th spot gives `E_DOC_INVALID` and changes nothing; the path names the field (`retouch.spots[3].r`), or `retouch.spots` for the count. A spot that does not parse names `ops.retouch.spots`. |
+| S01-A41 | Documents with no version 3 content keep the canonical bytes (BLAKE3 recorded from the build before version 3) and edit hash they had. Each new field, the `clone` kind and the `local` op, alone, writes `v` 3; taking it out again gives the same v2 bytes and hash. `v` 4 is `E_DOC_NEWER`. `distortion_amount` and the midtones are refused outside their ranges. |
+| S01-A42 | A `local` op with every shape, both ranges and every slider round-trips; defaults are left out; an empty list leaves no op. Each broken rule of §3.2.1 gives `E_DOC_INVALID` with the path of the field, or `local.masks` for a count. |
+| S01-A43 | A document at every limit of §3.2.1 at once, with 64 spots, is under 160 KiB, and one more point is refused by its count. A text over 64 KiB that says `v` 2, and one over 160 KiB that says `v` 3, is `E_DOC_INVALID`. |
+| S01-A44 | `local` is the photo's own: a preset with it is refused, `before_doc` drops it, the default paste leaves it out, and picking the `local` group copies or clears it. No version 3 field changes what `resolve` returns yet. |
 
 ## 6. Non-goals
 
 - S02: formulas, kernels, colour spaces, pipeline order, Kelvin values of `wb_preset`. S04: folder scanning, when
   hashes are computed, thumbnails, sort and filter queries, labels. S07: merge rules, sidecar format, tombstones,
   `sync_loser` retention. S05: paste picker, drag grouping, snapshot UI, batch apply. S06: preset and share-code
-  format. S08: export options. Not in v2: local ops; moving the v1 card tables into the library.
+  format. S08: export options. Not in v2: moving the v1 card tables into the library.
 
 ## 7. Open questions
 

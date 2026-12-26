@@ -99,12 +99,15 @@ fn num_keys() -> Vec<(String, i64, i64)> {
             k.push((format!("basic.hsl.{h}.{c}"), -10000, 10000));
         }
     }
-    let more: [(&str, i64, i64); 16] = [
+    let more: [(&str, i64, i64); 19] = [
         ("basic.split_tone.shadow_hue", 0, 36000),
         ("basic.split_tone.highlight_hue", 0, 36000),
         ("basic.split_tone.shadow_sat", 0, 10000),
         ("basic.split_tone.highlight_sat", 0, 10000),
         ("basic.split_tone.balance", -10000, 10000),
+        ("basic.split_tone.midtone_hue", 0, 36000),
+        ("basic.split_tone.midtone_sat", 0, 10000),
+        ("optics.distortion_amount", -10000, 10000),
         ("detail.clarity", -10000, 10000),
         ("detail.sharpen.amount", 0, 10000),
         ("detail.sharpen.radius", 50, 300),
@@ -378,10 +381,10 @@ fn s01_a8_v1_full_document_migrates() {
 
 #[test]
 fn s01_a9_newer_document_is_kept_byte_for_byte() {
-    let raw = "{\"v\":3, \"ops\":[{\"future\":{}}]}\n";
+    let raw = "{\"v\":4, \"ops\":[{\"future\":{}}]}\n";
     match EditDoc::parse(raw).unwrap() {
         Loaded::Newer { v, raw: kept } => {
-            assert_eq!(v, 3);
+            assert_eq!(v, 4);
             assert_eq!(kept, raw);
         }
         l => panic!("{l:?}"),
@@ -390,9 +393,9 @@ fn s01_a9_newer_document_is_kept_byte_for_byte() {
         EditDoc::parse(r#"{"v":99999999999}"#).unwrap(),
         Loaded::Newer { v: 99999999999, .. }
     ));
-    let e = EditError::DocNewer { v: 3 };
+    let e = EditError::DocNewer { v: 4 };
     assert_eq!(e.code(), "E_DOC_NEWER");
-    assert_eq!(e.detail()["v"], 3);
+    assert_eq!(e.detail()["v"], 4);
     assert_eq!(
         e.to_string(),
         "Edited in a newer rawflow. Update rawflow to edit or export this photo."
@@ -685,6 +688,7 @@ fn s01_a28_canonical_json_property() {
         if !e.ops.iter().any(|o| matches!(o, Op::Optics(_))) {
             e.ops.push(Op::Optics(Optics {
                 distortion: Some(true),
+                ..Default::default()
             }));
         }
         if !e.ops.iter().any(|o| matches!(o, Op::Curve(_))) {
@@ -1305,7 +1309,7 @@ fn s01_a9_newer_document_refuses_every_edit_call() {
     let r = rig("a9");
     let h = r.photo("a.jpg", 1);
     r.lib.commit(&h, &ev(0.1), Origin::Edit, None).unwrap();
-    let newer = r#"{"v":3,"ops":[{"future":{}}]}"#;
+    let newer = r#"{"v":4,"ops":[{"future":{}}]}"#;
     r.set_stored(&h, newer);
     let (revs, hist) = (r.revs(&h), r.history(&h));
     assert_eq!(
@@ -2890,7 +2894,7 @@ fn s01_a40_retouch_errors_name_the_spot() {
     assert_eq!(e.detail()["path"], "retouch.spots");
     // What serde refuses names the list.
     for spot in [
-        r#"{"kind":"clone","x":0.5,"y":0.5,"r":0.01}"#,
+        r#"{"kind":"smudge","x":0.5,"y":0.5,"r":0.01}"#,
         r#"{"kind":"red_eye","x":0.5,"y":0.5}"#,
         r#"{"kind":"red_eye","x":0.5,"y":0.5,"r":0.01,"angle":3}"#,
     ] {

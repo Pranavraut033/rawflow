@@ -352,6 +352,7 @@ fn s02_a19_distortion_is_ignored_without_knots() {
     let with = |on: bool| EditDoc {
         ops: vec![Op::Optics(Optics {
             distortion: Some(on),
+            ..Default::default()
         })],
         ..Default::default()
     };

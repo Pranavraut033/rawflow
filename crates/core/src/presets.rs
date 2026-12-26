@@ -427,7 +427,7 @@ pub fn list() -> Vec<PresetEntry> {
                 .ok()
                 .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
                 .and_then(|v| v.get("schema").and_then(|s| s.as_u64()))
-                .is_some_and(|s| s > 2);
+                .is_some_and(|s| s > 3);
             if newer {
                 return problem(file.clone(), String::new(), PresetState::NeedsNewer);
             }
@@ -614,7 +614,7 @@ mod tests {
         let bad = list();
         let dir = std::env::temp_dir().join(format!("rawflow-list-newer-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("future.json"), r#"{"schema":3,"id":"future"}"#).unwrap();
+        std::fs::write(dir.join("future.json"), r#"{"schema":4,"id":"future"}"#).unwrap();
         std::env::set_var("RAWFLOW_PRESETS_DIR", &dir);
         let newer = list();
         match old {

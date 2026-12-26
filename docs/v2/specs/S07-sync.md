@@ -247,7 +247,7 @@ it; inside a run it is recorded per key in `failed`. A failed item never stops t
 | S07-A19 | A run killed after 40 of 100 sidecars resumes with the remaining 60; a run killed after `apply_remote` and before the upload, replayed three times, leaves exactly one `sync_loser` entry; two runs with no change transfer nothing. |
 | S07-A20 | Cancel stops after the item in flight; `status` then reports what is left. |
 | S07-A21 | With `{"format":2}` on the remote, `run` returns `E_SYNC_NEWER` and writes nothing remote or local. |
-| S07-A22 | A sidecar with `"sidecar":2`, or over 1 MiB, is `E_SYNC_SIDECAR_INVALID` and byte-identical on the remote afterwards. A sidecar whose `doc` has `"v":3` syncs and the photo shows S01's "newer rawflow" badge. |
+| S07-A22 | A sidecar with `"sidecar":2`, or over 1 MiB, is `E_SYNC_SIDECAR_INVALID` and byte-identical on the remote afterwards. A sidecar whose `doc` has `"v":4` syncs and the photo shows S01's "newer rawflow" badge. |
 | S07-A23 | Setup writes only `<data_dir>/rclone.conf`; the user's own rclone config has the same hash before and after. The setup screen shows both limit texts. |
 | S07-A24 | Each of `E_SYNC_OFFLINE`, `E_SYNC_AUTH`, `E_SYNC_QUOTA`, `E_SYNC_RCLONE`, `E_SYNC_ORIGINAL_MISMATCH`, `E_SYNC_DOWNLOAD`, produced with a fake rclone, leaves the library unchanged and shows its text. |
 | S07-A25 | UI settings changed on A appear on B after a sync; changed on both, the higher `(rev, device)` wins whole. |

@@ -53,6 +53,7 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S01-A1–A7, S01-A9–A21, S01-A28, S01-A30–A33, S01-A35 | `edit_model.rs` | 2 | A6, A28 property |
 | S01-A39 | `edit.rs` unit tests | 2 | own range and the floor |
 | S01-A40 | `edit_model.rs`; CLI in `crates/cli/tests/cli.rs` | 2 | retouch list |
+| S01-A41–A44, S06-A82 | `doc_v3.rs` | 2 | document version 3, preset schema 3 |
 | S01-A38 | `crates/cli/tests/cli.rs` | 2 | CLI JSON |
 | S01-A8, S01-A22–A25, S01-A27, S01-A34, S01-A37 | `migrate.rs` | 2 | A8, A22 exact v1 hashes |
 | S01-A26, S01-A29, S01-A36 | `fp_migrate.rs` | 2 | kill/resume |

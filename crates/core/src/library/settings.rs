@@ -154,7 +154,7 @@ fn is_bidi(c: char) -> bool {
 fn check(key: &str, v: &Value) -> Result<(), ExportError> {
     match key {
         "paste_groups" => {
-            id_list(key, v, 9)?;
+            id_list(key, v, 11)?;
             serde_json::from_value::<Vec<Group>>(v.clone())
                 .map_err(|_| bad(key, "not a group id"))?;
         }
