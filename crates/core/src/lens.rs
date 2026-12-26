@@ -266,10 +266,10 @@ mod tests {
         assert!(out.pixels().all(|p| p.0 == [200, 100, 50]));
     }
 
-    /// S02-A72: every amount, alone and over a camera's knots, on and off, keeps each edge position on the photo and
+    /// S02-A83: every amount, alone and over a camera's knots, on and off, keeps each edge position on the photo and
     /// reaches the photo's edge, folds nothing over, and `unmap` finds the way back.
     #[test]
-    fn s02_a72_manual_distortion_fills_the_frame() {
+    fn s02_a83_manual_distortion_fills_the_frame() {
         let cameras: [Option<&[f32]>; 4] = [
             None,
             Some(&[1.0, 0.99, 0.965, 0.93, 0.9]),

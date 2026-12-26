@@ -148,11 +148,11 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S02-A66 | `pipeline.rs` | 5.5 | Raw maximum of the subject mask (skip `model`, `samples`) |
 | S02-A67 | `golden.rs` | 5.5 | Goldens of the highlight rebuild and the tone limit |
 | S02-A68 | `decode.rs`, `samples.rs` | 5.5 | Sensors that stop below the white level; real files in `samples.rs` (skip `samples`) |
-| S02-A69 | `parity.rs` | 5.5 | `nr` planes kept on the GPU while their input is the same (skip `gpu`) |
-| S02-A70 | `golden.rs`, `parity.rs` | 5.5 | Colour grading with midtones; GPU half in `parity.rs` (skip `gpu`) |
-| S02-A71 | `golden.rs`, `parity.rs` | 5.5 | Black and white mix; GPU half in `parity.rs` (skip `gpu`) |
-| S02-A72 | unit test in `lens.rs`; `golden.rs`, `parity.rs` | 5.5 | Manual distortion; GPU half in `parity.rs` (skip `gpu`) |
-| S02-A73 | unit test in `retouch.rs`; `golden.rs`, `parity.rs` | 5.5 | Clone spots; GPU half in `parity.rs` (skip `gpu`) |
+| S02-A80 | `parity.rs` | 5.5 | `nr` planes kept on the GPU while their input is the same (skip `gpu`) |
+| S02-A81 | `golden.rs`, `parity.rs` | 5.5 | Colour grading with midtones; GPU half in `parity.rs` (skip `gpu`) |
+| S02-A82 | `golden.rs`, `parity.rs` | 5.5 | Black and white mix; GPU half in `parity.rs` (skip `gpu`) |
+| S02-A83 | unit test in `lens.rs`; `golden.rs`, `parity.rs` | 5.5 | Manual distortion; GPU half in `parity.rs` (skip `gpu`) |
+| S02-A84 | unit test in `retouch.rs`; `golden.rs`, `parity.rs` | 5.5 | Clone spots; GPU half in `parity.rs` (skip `gpu`) |
 | S03-A52 | `preview.rs` | 5.5 | Uncropped frame; GPU half in `parity.rs` (skip `gpu`) |
 | S03-A53 | `preview.rs` | 5.5 | `Engine::crop_frame` |
 | S03-A54 | `preview.rs` | 5.5 | `Engine::faces` |

@@ -537,9 +537,9 @@ fn new_golden(name: &str) -> image::RgbImage {
     )
 }
 
-/// S02-A72: the crop is a fixed part of the frame the lens step fills: manual distortion moves the picture under it.
+/// S02-A83: the crop is a fixed part of the frame the lens step fills: manual distortion moves the picture under it.
 #[test]
-fn s02_a72_crop_stays_in_the_corrected_frame() {
+fn s02_a83_crop_stays_in_the_corrected_frame() {
     let crop = [("geometry.crop", "0.5,0.25,0.25,0.5")];
     for amount in ["-100", "80"] {
         let bent = [("optics.distortion_amount", amount)];
@@ -581,9 +581,9 @@ fn s02_a27_goldens_new_ops() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// S02-A73: a clone spot over the ramps and the colour patches, copied from another patch without any correction.
+/// S02-A84: a clone spot over the ramps and the colour patches, copied from another patch without any correction.
 #[test]
-fn s02_a73_golden_clone() {
+fn s02_a84_golden_clone() {
     set_exact_math(true);
     let mut px = chart();
     let spot = edit::Spot {
@@ -808,10 +808,10 @@ fn s02_a3_neutral_params_change_nothing() {
     }
 }
 
-/// S02-A70: at balance 0 the weights of shadows, midtones and highlights sum to 1, so one colour in all three shifts
+/// S02-A81: at balance 0 the weights of shadows, midtones and highlights sum to 1, so one colour in all three shifts
 /// every pixel by the same amount; a midtone hue without strength changes no byte.
 #[test]
-fn s02_a70_grading_weights_sum_to_one() {
+fn s02_a81_grading_weights_sum_to_one() {
     set_exact_math(true);
     let frame = |split: [f32; 7]| {
         let p = params(|p| p.split = split);
@@ -839,10 +839,10 @@ fn s02_a70_grading_weights_sum_to_one() {
     assert_eq!(frame(hue).px, frame(old).px);
 }
 
-/// S02-A71: the black and white mix is the mixer's Luminance under Black and white: the picture stays grey, a colour of
+/// S02-A82: the black and white mix is the mixer's Luminance under Black and white: the picture stays grey, a colour of
 /// its own gets lighter or darker, and Luminance 0 is plain black and white, byte for byte.
 #[test]
-fn s02_a71_black_and_white_mix() {
+fn s02_a82_black_and_white_mix() {
     set_exact_math(true);
     let shot = |edits: &[(&str, &str)]| {
         render2(vec![[0.1, 0.1, 0.6]; W * H], edits)

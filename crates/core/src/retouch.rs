@@ -456,10 +456,10 @@ mod tests {
         }
     }
 
-    /// S02-A73: a clone is its source, pixel for pixel, where a heal takes on the light around the spot; the soft edge
+    /// S02-A84: a clone is its source, pixel for pixel, where a heal takes on the light around the spot; the soft edge
     /// mixes the two, and nothing outside the circle moves.
     #[test]
-    fn s02_a73_clone_copies_without_correction() {
+    fn s02_a84_clone_copies_without_correction() {
         let before = image(|x, y| {
             let light = if x < 100 { 0.1 } else { 0.6 };
             [light + ((x * 7 + y * 13) % 10) as f32 / 100.0, light, -0.01]

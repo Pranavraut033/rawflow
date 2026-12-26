@@ -1080,11 +1080,11 @@ fn s02_a3_neutral_params_gpu_bytes() {
     );
 }
 
-/// S02-A70: colour grading with midtones, alone and with all three, GPU against CPU, without a pass of its own.
+/// S02-A81: colour grading with midtones, alone and with all three, GPU against CPU, without a pass of its own.
 #[test]
-fn s02_a70_grading_parity() {
+fn s02_a81_grading_parity() {
     let Some(gpu) = gpu() else {
-        return common::skip("gpu", "no adapter; S02-A70");
+        return common::skip("gpu", "no adapter; S02-A81");
     };
     let cpu = engine(false, false);
     let lin = chart();
@@ -1098,14 +1098,14 @@ fn s02_a70_grading_parity() {
         bad.extend(case(&name, &gpu, &cpu, &lin, &p, Some(&params())));
         assert_eq!(gpu.gpu_last_passes(), Some(2), "{name}: scene, display");
     }
-    assert!(bad.is_empty(), "S02-A70:\n{}", bad.join("\n"));
+    assert!(bad.is_empty(), "S02-A81:\n{}", bad.join("\n"));
 }
 
-/// S02-A71: the black and white mix (the mixer's Luminance with Black and white on), GPU against CPU.
+/// S02-A82: the black and white mix (the mixer's Luminance with Black and white on), GPU against CPU.
 #[test]
-fn s02_a71_black_and_white_mix_parity() {
+fn s02_a82_black_and_white_mix_parity() {
     let Some(gpu) = gpu() else {
-        return common::skip("gpu", "no adapter; S02-A71");
+        return common::skip("gpu", "no adapter; S02-A82");
     };
     let cpu = engine(false, false);
     let mono = Params {
@@ -1117,15 +1117,15 @@ fn s02_a71_black_and_white_mix_parity() {
         h[2] = if k % 2 == 0 { 80.0 } else { -80.0 };
     }
     let bad = case("bw_mix", &gpu, &cpu, &chart(), &p, Some(&mono));
-    assert!(bad.is_empty(), "S02-A71:\n{}", bad.join("\n"));
+    assert!(bad.is_empty(), "S02-A82:\n{}", bad.join("\n"));
 }
 
-/// S02-A69: the `nr` passes run again only when their input changes, and a frame drawn from the kept planes has the
+/// S02-A80: the `nr` passes run again only when their input changes, and a frame drawn from the kept planes has the
 /// bytes of one that ran them.
 #[test]
-fn s02_a69_nr_passes_are_kept_while_their_input_is() {
+fn s02_a80_nr_passes_are_kept_while_their_input_is() {
     let Some(gpu) = gpu() else {
-        return common::skip("gpu", "no adapter; S02-A69");
+        return common::skip("gpu", "no adapter; S02-A80");
     };
     let mut lin = noisy_chart();
     lin.raw = true;
@@ -1185,7 +1185,7 @@ fn s02_a69_nr_passes_are_kept_while_their_input_is() {
             bad.push(format!("{name}: not the bytes of a new render"));
         }
     }
-    assert!(bad.is_empty(), "S02-A69:\n{}", bad.join("\n"));
+    assert!(bad.is_empty(), "S02-A80:\n{}", bad.join("\n"));
 }
 
 fn geo(f: impl FnOnce(&mut geometry::Geometry)) -> geometry::Geometry {
@@ -1325,11 +1325,11 @@ fn s02_a55_geometry_parity() {
     assert!(bad.is_empty(), "S02-A55:\n{}", bad.join("\n"));
 }
 
-/// S02-A73: a clone spot shows on the GPU as on the CPU, without a pass of its own.
+/// S02-A84: a clone spot shows on the GPU as on the CPU, without a pass of its own.
 #[test]
-fn s02_a73_clone_parity() {
+fn s02_a84_clone_parity() {
     let Some(gpu) = gpu() else {
-        return common::skip("gpu", "no adapter; S02-A73");
+        return common::skip("gpu", "no adapter; S02-A84");
     };
     let cpu = engine(false, false);
     let mut r = fit(1, (1600, 1000));
@@ -1355,12 +1355,12 @@ fn s02_a73_clone_parity() {
     assert!(diff(&c, &plain).0 > 3);
 }
 
-/// S02-A72: manual distortion alone (a JPEG too), over the camera's knots and with them off, GPU against CPU, preview
+/// S02-A83: manual distortion alone (a JPEG too), over the camera's knots and with them off, GPU against CPU, preview
 /// against export; amount 0 adds no pass, and a frame after another amount has the bytes of a new engine's.
 #[test]
-fn s02_a72_manual_distortion_parity() {
+fn s02_a83_manual_distortion_parity() {
     let Some(gpu) = gpu() else {
-        return common::skip("gpu", "no adapter; S02-A72");
+        return common::skip("gpu", "no adapter; S02-A83");
     };
     let cpu = engine(false, false);
     let mut camera = detail_chart();
@@ -1403,7 +1403,7 @@ fn s02_a72_manual_distortion_parity() {
             bad.push(format!("step {i}: the map of another amount"));
         }
     }
-    assert!(bad.is_empty(), "S02-A72:\n{}", bad.join("\n"));
+    assert!(bad.is_empty(), "S02-A83:\n{}", bad.join("\n"));
 }
 
 /// S03-A35 (the region half): a 1:1 frame off centre of a larger image with lens, rotate,
