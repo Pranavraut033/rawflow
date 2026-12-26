@@ -129,7 +129,8 @@ Pixel maths is S02; edit storage is S01; sync is S07; grid layout and keys are S
     neutral placeholder tile shows until then. A thumbnail that is not cached is decoded or rendered under a background
     decode permit (`mem` gate, S08 item 18), and the cache is checked again once the permit is held.
     An `edited` one rendered without its Subject light, because the model that finds people is not installed, has a file key of
-    its own, so it is made again once the model is there. (`S04-A26`, `S04-A27`, `S04-A42`, `S04-A59`, `S04-A81`)
+    its own, so it is made again once the model is there. One that would lack a mask for want of a model is not made: `base` shows
+    until the model is there (S02 §3.3c, `S08-A61`). (`S04-A26`, `S04-A27`, `S04-A42`, `S04-A59`, `S04-A81`)
 26. A missing or corrupt thumbnail is regenerated and is never an error to the user. (`S04-A28`)
 27. Cache cap 2 GiB; least-recently-used files are removed first. Recency is the thumbnail file's mtime, touched on read at
     most once an hour; the cap is enforced after each batch of writes and at app start. (`S04-A29`)

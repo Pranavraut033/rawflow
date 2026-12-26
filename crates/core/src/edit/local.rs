@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The `local` op (S01 §3.2.1): up to eight masks, each a stack of shapes with its own sliders. Types, limits and
-//! validation only; no pixel is changed by this file.
+//! validation only; `crate::local` draws them.
 //!
 //! Positions are fractions of the decoded frame, as in `Spot`, so a crop or a turn never moves a mask. Radii are
 //! fractions of its **width**. A mask that cannot be computed (no model, or another one than the edit names) is
@@ -216,6 +216,13 @@ adjust!(
     tint,
     saturation
 );
+
+impl LocalMask {
+    /// Whether it can change a pixel: not switched off, not at strength 0, and a slider is moved.
+    pub fn is_active(&self) -> bool {
+        !self.off && self.amount > 0.0 && !self.adjust.is_neutral()
+    }
+}
 
 impl LocalAdjust {
     fn is_neutral(&self) -> bool {

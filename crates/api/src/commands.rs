@@ -1164,9 +1164,7 @@ pub fn export_plan(
     req: ExportPlanReq,
 ) -> Result<ExportPlan, IpcError> {
     let lib = state.library()?;
-    let mut plan = export::plan(&lib, &req.keys, &req.settings)?;
-    rawflow_core::models::check_plan(&lib, &mut plan);
-    Ok(plan)
+    Ok(export::plan(&lib, &req.keys, &req.settings)?)
 }
 
 // ---------- edit, auto, presets, settings: quick ----------
@@ -2015,7 +2013,7 @@ pub fn export_run(
     };
     spawn(state, events, JobKind::ExportRun, None, move |job| {
         let progress = |p| job.progress(p);
-        let rep = rawflow_core::models::run_export(&lib, &req.plan, lock, &progress, &job.cancel)?;
+        let rep = export::run_locked(&lib, &req.plan, lock, &progress, &job.cancel)?;
         let ch = (!rep.written.is_empty()).then(|| LibraryChanged {
             hashes: rep.written.clone(),
             folders: false,

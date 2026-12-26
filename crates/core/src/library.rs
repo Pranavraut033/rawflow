@@ -1579,8 +1579,15 @@ const TOUCH_AFTER: Duration = Duration::from_secs(3600);
 fn render_image(path: &Path, doc: &EditDoc, hash: &str) -> Result<image::RgbImage, String> {
     let (look, _) = crate::edit::to_v1(doc).map_err(|e| e.code().to_string())?;
     let seed = crate::render::grain_seed(hash);
-    let (frame, _) = crate::render::guard(|| crate::render::frame(path, &look, doc, seed))
+    let (frame, done) = crate::render::guard(|| crate::render::frame(path, &look, doc, seed))
         .map_err(|e| e.code().to_string())?;
+    if done
+        .skipped_masks
+        .iter()
+        .any(|m| m.why == crate::local::Skip::NoModel)
+    {
+        return Err(crate::models::MISSING.into());
+    }
     Ok(crate::render::quantize8(&crate::geometry::resize(
         frame, THUMB_EDGE,
     )))
@@ -1684,7 +1691,7 @@ fn base_name(path: &Path, size: u64, mtime: i64) -> String {
 }
 
 /// The `edited` thumbnail of a photo, made when missing. `None` = there is none to make (no edit, a
-/// newer or unreadable document, a preset that is not installed, the original off disk or a failed
+/// newer or unreadable document, a preset or the model of a mask that is not installed, the original off disk or a failed
 /// render): the caller returns `base`.
 fn edited_thumb(
     dir: &Path,
@@ -1708,6 +1715,15 @@ fn edited_thumb(
     let mut out = named("");
     if cached(&out) {
         return Some(out);
+    }
+    // A picture that lacks a mask is not made: nothing says what is missing from it.
+    let people = crate::subject::available();
+    if doc
+        .masks()
+        .iter()
+        .any(|m| crate::local::lacks_model(m, people))
+    {
+        return None;
     }
     // A picture that lacks its Subject light has a name of its own, so the right one is made once the model is here.
     let unlit = crate::models::lacks_subject(&doc);

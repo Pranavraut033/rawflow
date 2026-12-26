@@ -1751,6 +1751,17 @@ impl EditDoc {
             .unwrap_or_default()
     }
 
+    /// The masks, in the order the list shows.
+    pub fn masks(&self) -> &[LocalMask] {
+        self.ops
+            .iter()
+            .find_map(|o| match o {
+                Op::Local(x) => Some(x.masks.as_slice()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+
     /// Adds `spot` at the end of the list; the document changes only when the result validates.
     pub fn add_spot(&mut self, spot: Spot) -> Result<(), EditError> {
         let mut new = self.clone();
@@ -2373,6 +2384,7 @@ fn resolve_unclamped(
             .unwrap_or(true),
         // The photo's own, never a preset's, so never scaled by strength.
         retouch: doc.spots().to_vec(),
+        local: doc.masks().to_vec(),
         ..Default::default()
     };
     for ((out, x), y) in p.hsl.iter_mut().zip(&a.hsl).zip(&b.hsl) {

@@ -144,7 +144,7 @@ Request fields are the core function's arguments by name, with the owning sheet'
 | S07 | `sync_run`; `sync_download_original` | `sync::run`; `download_original` | —; `hash` | `SyncReport`; `PathBuf` | J |
 | S07 | `sync_set_folder_originals`, `sync_set_mode` | `sync::set_folder_originals`, `set_mode` | `folder`, `on: bool`; `mode` | `()` | Q |
 | S07 | `sync_list` | `sync::list` | `kind` (`Proposals` \| `CloudOnly` \| `Trash` \| `Conflicts`) | `Vec<SyncListItem>` | Q |
-| S08 | `export_plan`; `export_run` | `export::plan`, then `models::check_plan`; `models::run_export` around `export::run_locked` (S08 item 22) | `keys: Vec<ItemKey>`, `settings: ExportSettings`; `plan: ExportPlan` | `ExportPlan`; `ExportReport` | Q; J |
+| S08 | `export_plan`; `export_run` | `export::plan`; `export::run_locked` | `keys: Vec<ItemKey>`, `settings: ExportSettings`; `plan: ExportPlan` | `ExportPlan`; `ExportReport` | Q; J |
 | S04 | `library_metadata` | `exif::read` (S04 item 30) | `path` | `Meta` | Q |
 | S04 | `library_details` | `details::details` (the Edit view's Details tab: `important` rows in a fixed order, `all` = the rest of rawler's EXIF fields for a RAW, sorted by label, `missing` = the standard labels the file does not record, S04 item 34) | `path`, `hash: Option<String>` | `Details { important: Vec<Detail>, all: Vec<Detail>, missing: Vec<String> }`, `Detail { label, value }` | Q |
 | S04 | `library_info_get`; `library_info_set` | `Library::info_get`; `info_set` (S04 items 31–32; set replaces the whole record and sends `library_changed`) | `hash`; `hash`, `info: PhotoInfo` | `PhotoInfo { title, caption, keywords, creator, copyright }`; `()` | Q |

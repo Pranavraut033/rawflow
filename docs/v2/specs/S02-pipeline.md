@@ -37,7 +37,7 @@ Fix the v2 pixel maths once, so a Rust CPU function (the reference) and a WGSL s
 | Stage | Space | Steps |
 |---|---|---|
 | 1 Decode | linear sRGB primaries, f32 | RAW: `rawler`, as-shot WB, **blown channels rebuilt before the matrix (§3.2a)**; with a D65 matrix the result keeps its negative values. **Non-RAW: §3.2** |
-| 2 Scene-linear | linear; ≥ 0 from the first clamp through `nr` (with a `wb_preset`: from the preset on, the steps before it are signed); the lift step (when `lift > 0`), sat/vibrance (when evaluated) and the sigmoid's `max(x, 0)` clamp at 0 again | measure auto EV, auto WB, subject mask on the decoded pixels → **`retouch` spots, in list order (`retouch.rs`); every measurement, noise and haze included, reads the pixels before them** → clamp at 0 → highlight desaturation (only a RAW without a D65 matrix, §3.2a) → **`detail.nr`** → **`wb_preset` (§3.5)** → **`detail.dehaze`** → exposure gain (auto + preset + edit) with subject lift → white balance → tone regions → saturation/vibrance → HSL → monochrome |
+| 2 Scene-linear | linear; ≥ 0 from the first clamp through `nr` (with a `wb_preset`: from the preset on, the steps before it are signed); the lift step (when `lift > 0`), sat/vibrance (when evaluated) and the sigmoid's `max(x, 0)` clamp at 0 again | measure auto EV, auto WB, subject mask, **mask weights (§3.3c)** on the decoded pixels → **`retouch` spots, in list order (`retouch.rs`); every measurement, noise and haze included, reads the pixels before them** → clamp at 0 → highlight desaturation (only a RAW without a D65 matrix, §3.2a) → **`detail.nr`** → **`wb_preset` (§3.5)** → **`detail.dehaze`** → exposure gain (auto + preset + edit) with subject lift → white balance → **contrast of the masks (`local`, §3.3c; their other sliders add to the photo's at each of these steps)** → tone regions → saturation/vibrance → HSL → monochrome |
 | 3 Tone map | linear → display | sigmoid tone curve → sRGB encode |
 | 4 Display-encoded | ~0..1, not clamped between steps unless stated; result `Frame32` | **`curve`** → clarity → LUT → split tone → fade → vignette → **`detail.sharpen`** → grain |
 | 5 Geometry and output | display-encoded f32 `Frame32` until quantised | **one Catmull-Rom resample through `output_to_source`** (lens distortion if `optics.distortion` and knots → EXIF orientation → rotate → **flip_h, flip_v** → straighten → crop) → resize (float, in linear light) → **quantise** → encode (JPEG q90) |
@@ -204,6 +204,36 @@ the photo alone and no preset or slider moves it. With a `wb_preset` the auto EV
 `subject::Mask.raw_max` is the model's highest value before the mask is stretched to 0..1; near 0 means no person.
 (`S02-A66`, `S03-A56`)
 
+`subject::find` runs the model once per photo for both of its uses. Subject light takes the mask whatever `raw_max` is, with
+its fade in places far brighter than the person. A people mask (§3.3c) takes it without that fade, and only when `raw_max`
+is at least `FOUND_MIN` = 0.5; below that the answer is "no person found". **0.5 is the model's middle value and not
+measured on photos yet** (`docs/spikes.md` § "Masks"). (`S02-A71`)
+
+### 3.3c Masks (`local`, S01 §3.2.1; `local.rs`)
+
+Each mask that acts becomes one grid of weights 0..1 over the decoded frame. Export, thumbnails and `render` sample it; the
+preview does not draw masks yet. A mask that is `off`, has `amount` 0 or no slider moved is not evaluated and needs no model.
+
+| Item | Rule |
+|---|---|
+| Grid | the frame's shape, `n = min(1536, long side)` cells on the long side, the other `round(short·n/long)`, at least 1; sampled at pixel centres, `x = (px + 0.5)/w·gw − 0.5`, bilinear, edges clamped |
+| Falloff | `f(t) = 1 − t²(3 − 2t)`, `t` clamped to 0..1; `edge(r, soft)` = 0 from `r = 1`, else `f((r − (1 − soft))/soft)`. `soft` is at least one cell of the radius, so no hard edge has steps |
+| `linear` | in decoded pixels: `f` of the position between the two ends, along the line that joins them |
+| `radial` | `edge` of the distance in the turned ellipse, `soft` = `feather` |
+| `brush` | per stroke `edge(distance to its line / r, soft)`; strokes in order: paint `max(w, s)`, erase `w(1 − s)` |
+| `subject` | §3.3b. `sky`: no build has a model for it |
+| Parts, `invert`, `range` | as S01 §3.2.1; `amount` is not in the grid, it scales the sliders |
+| What a range reads | per cell the mean of `max(c, 0)` of its pixels as shot × 2^(measured auto EV as shot; 0 for a non-RAW), before retouch. `luma`: `srgb_encode(clamp(Y, 0, 1))`. `colour`: HSV hue as in the HSL step; × `1 − f((sat − 0.05)/0.10)`, because grey has no hue |
+| So a mask never moves | with exposure, target, white balance, `wb_preset`, preset or retouch |
+| Per pixel | `t = Σ weight × amount × slider` over the masks, in an order of their own (sorted by content), so the list's order changes no bit. No weight above 0: the pixel takes the path without masks, bit for bit |
+| Sliders | gain × `2^clamp(t_ev, −4, 4)`; every other total is `clamp(own + t, min(−100, own), max(100, own))`, `own` = the resolved value of preset and photo, and goes once through the existing step: `wb_gains`, `tone_limits` + `tone_regions`, sat/vibrance |
+| Contrast | the sigmoid is one curve for the photo, so before the tone regions `v ·= (max(Y, 1e-6)/0.18)^(q − 1)`, `q = clamp(k(total)/k(own), 1/3, 3)`, `k(c) = max(1 + c/200, 0.05)`: on grey the same as the photo's slider at `total` |
+| Skipped whole | `no_model`: the document names another model, there is none, or it failed; `no_person`: §3.3b. Listed in `RenderInfo.skipped_masks` as `{ mask, why }`, `mask` its place in the list from 0. `no_model` never becomes an export or a kept thumbnail (S08 item 23, S04 item 25); `no_person` does |
+
+Tones stay in order for any masks whose weight does not itself depend on brightness: contrast is a power above 0 and the
+tone totals are limited per pixel. A `luma` range can invert them, as any choice by brightness can. Lifted shadows show their noise, because
+`nr` runs before. (`S02-A69`–`S02-A77`)
+
 ### 3.4 `detail.nr` (scene-linear, after highlight desat., before exposure; input ≥ 0, unbounded above)
 
 With a `wb_preset` the input is signed: `√` and the final square keep the sign (`q = sign(c)·√|c|`, `c = q·|q| + v_c`).
@@ -346,7 +376,7 @@ the same function and the same pass, so their geometry is the same maths.
 | `render::decode(path) -> Result<Linear, RenderError>` | §3.2, always as shot. `Linear { px: Vec<[f32; 3]>, w: usize, h: usize, orientation: u16, raw: bool, knots: Option<Vec<f32>>, cam: Option<CamColor> }`, `CamColor { xyz2cam, wb, top }` (`knots` as `lens::knots_for` returns) |
 | new `Params` fields (from S01 §3.2) | f32: `nr_luma`, `nr_color`, `nr_detail` (default 50), `sharpen_amount`, plus the measured `nr_sigma: Option<[f32; 3]>` (§3.4), `dehaze` with the measured `haze: Option<Arc<HazeMap>>` (§3.4a), `sharpen_radius`, `sharpen_masking`; `wb_pick: [f32; 2]`; `curves_preset: Curves`, `curves_photo: Curves` with `Curves { luma, r, g, b: Vec<[f32; 2]> }`; `distortion: bool`; `wb_preset: WbPreset` (enum of S01's seven values) and `wb_cam: Option<CamWb>`, what it does for this photo's camera (§3.5; `None` = as shot; set by `render` and the preview, like `wb_auto`). `Geometry` gains `flip_h`, `flip_v: bool` |
 | `render::pick_white(linear, &Params, u, v) -> Result<[f32; 2], RenderError>`; `geometry::view_to_source`; `render::cct_to_xy`; `render::wb_preset_coeffs`; panic guard | §3.2, §3.5 |
-| `render::RenderInfo` | v1 fields plus `ignored: Vec<&'static str>`, set by file kind whatever the field values: non-RAW → `basic.wb_preset`, `normalize.exposure_target_ev`, `optics.distortion`; RAW without camera knots → `optics.distortion`; RAW whose `wb_preset` is ignored (§3.5) → `basic.wb_preset`; else empty. `RenderError`: one enum, codes §4 |
+| `render::RenderInfo` | v1 fields plus `ignored: Vec<&'static str>`, set by file kind whatever the field values: non-RAW → `basic.wb_preset`, `normalize.exposure_target_ev`, `optics.distortion`; RAW without camera knots → `optics.distortion`; RAW whose `wb_preset` is ignored (§3.5) → `basic.wb_preset`; else empty; and `skipped_masks` (§3.3c). `RenderError`: one enum, codes §4 |
 
 ### 3.11 GPU parity
 
@@ -362,7 +392,7 @@ the same function and the same pass, so their geometry is the same maths.
 | Item | Rule |
 |---|---|
 | Charts | `chart` (existing, 256×128). `detail_chart` (256×128, built in `golden.rs`): `chart` × `(1 + n)` per pixel, `n` from the LCG `s = s·1664525 + 1013904223` (u32 wrapping, seed 1, one draw per pixel, row-major), `n = ((s >> 8) as f32 / 16777216.0 − 0.5)·0.1`; plus a 1-pixel 0.9-grey vertical line every 16 px |
-| Goldens | one golden and one neutral test per op; v1 ops keep theirs. New on `chart`: `curve_luma`, `curve_luma_lift` (`curve.luma = [[0,0.1],[1,1]]`), `curve_rgb`, `flip_h`, `flip_v`, `wb_pick`, `tone_limit` (Shadows 100, Highlights −100), and `nonraw_<edit>` for each v1 single-slider edit (full export of a PNG of `chart`). New on `detail_chart`: `nr_luma`, `nr_color`, `sharpen`, `sharpen_masking`, each also asserting that its output differs from the neutral render by more than the tolerance (max > 3). From a synthetic RAW, eight colours of light through clipping: `blown_as_shot`, `blown_tungsten` |
+| Goldens | one golden and one neutral test per op; v1 ops keep theirs. New on `chart`: `curve_luma`, `curve_luma_lift` (`curve.luma = [[0,0.1],[1,1]]`), `curve_rgb`, `flip_h`, `flip_v`, `wb_pick`, `tone_limit` (Shadows 100, Highlights −100), the six `mask_*` of S02-A72 (through `frame_from_linear`), and `nonraw_<edit>` for each v1 single-slider edit (full export of a PNG of `chart`). New on `detail_chart`: `nr_luma`, `nr_color`, `sharpen`, `sharpen_masking`, each also asserting that its output differs from the neutral render by more than the tolerance (max > 3). From a synthetic RAW, eight colours of light through clipping: `blown_as_shot`, `blown_tungsten` |
 | Tolerance | a render passes its golden when the maximum per-channel difference is ≤ 3 and the mean ≤ 0.3 (`check`, `golden.rs` 74–86) |
 | v1 byte identity | the first task of Phase 1, before any change under `crates/core`, records the BLAKE3 of the 8-bit output of every existing golden render, every S01 migration fixture render, and v1 `apply_geometry` of the 8-bit `chart` render with rotate 90 and with crop `[0.25, 0.25, 0.5, 0.5]` in `crates/core/tests/golden/v1-hashes.json` (committed). `S02-A2` asserts an exact match. The hashes hold for the pinned toolchain on macOS arm64 (the CI platform); elsewhere the test falls back to the tolerance and logs that it did |
 | Byte-identical | other "byte-identical" cases (here and in S01) compare two renders made in the same test run |
@@ -469,6 +499,15 @@ State left by every `RenderError`: nothing written (output file unchanged, `.jpg
 | S02-A66 | On a plain grey image `raw_max` stays under 0.5; on every sample JPEG `raw_max`, 0 to 1, is printed and the stretched mask reaches 1, or is all 0 where the model gave 0. Skip `model`, `samples`. |
 | S02-A67 | Goldens `blown_as_shot`, `blown_tungsten` and `tone_limit` (§3.12). |
 | S02-A68 | A white scene on a sensor that stops at 0.6, 0.90, 0.93, 0.95 and 0.97 of the white level: the level is found to 1e-3 in each channel, with a hot pixel above it, and in red also when red does not clip. Not found on a gradient that ends at 0.95 or an even surface with 1 % noise; at 0.5 % noise the guard moves a neutral surface by at most 0.04 and a green or blue one by nothing. With `RAWFLOW_SAMPLES` (all files in a release build): a file that clips nothing has none, nor with its brightest value moved to 0.90 and 0.95; a clipped file whose white level is raised so that its sensor stops at 0.90, 0.93 and 0.95 has it to 0.004, and there every fully blown pixel is neutral and none with green blown is magenta, as shot and at Daylight. |
+| S02-A69 | Each shape is full and ends where the document says, on a frame twice as wide as high: gradient middle at right angles in pixels, ellipse with its angle, a dot, a line and an erased part; grid sizes for four frames. |
+| S02-A70 | Two parts with `subtract`, a part's `invert` and the mask's; brightness and hue ranges at, between and beyond their stops, stops on top of each other, hue across 0, grey. |
+| S02-A71 | People and sky masks without a model, with another model's id, with `raw_max` just under `FOUND_MIN` and with a person: left out whole and reported by place, also inverted or as one part of several; a mask that is off or has no slider moved is neither drawn nor reported. The model's answer is made up. |
+| S02-A72 | Goldens `mask_linear`, `mask_radial`, `mask_brush` (with an erased stroke), `mask_luma`, `mask_colour`, `mask_subtract` (inverted), each differing from the plain render. |
+| S02-A73 | Pixels of weight 0 keep every bit; a mask that is off, at `amount` 0 or without a slider changes nothing. |
+| S02-A74 | A mask over the whole photo at half `amount` equals the photo's slider moved by half of it, to 2e-4: every slider on grey, all but contrast on colours. |
+| S02-A75 | Four overlapping masks in three orders give the same bits; eight masks at every extreme on top of the photo's extremes give only finite values. |
+| S02-A76 | A grey ramp from −12 to +9 EV never falls under any bundled preset (its steps after the tone curve and its HSL off) with extreme photo sliders and two, three and eight overlapping masks. |
+| S02-A77 | The pixels a mask with both ranges reaches are the same after exposure ±2, `temp`, `wb_preset`, a retouch spot and a change of preset and exposure target, on a RAW. |
 
 ## 6. Non-goals
 

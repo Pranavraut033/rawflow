@@ -587,6 +587,87 @@ fn s02_a67_goldens_blown_highlights() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// S02-A72: each kind of mask on the chart as a non-RAW, as goldens.
+#[test]
+fn s02_a72_goldens_masks() {
+    set_exact_math(true);
+    let look = &looks()["true-natural"];
+    let lin = rawflow_core::render::Linear {
+        px: chart(),
+        w: W,
+        h: H,
+        orientation: 1,
+        raw: false,
+        knots: None,
+        cam: None,
+    };
+    let render = |mask: &str| {
+        let json = format!(r#"{{"v":3,"ops":[{{"local":{{"masks":[{mask}]}}}}]}}"#);
+        let Loaded::Current(doc) = EditDoc::parse(&json).unwrap() else {
+            panic!("newer");
+        };
+        quantize8(&rawflow_core::render::frame_from_linear(lin.clone(), look, &doc, 42).0)
+    };
+    let plain = render("");
+    let all = r#""parts":[{"shape":{"linear":{"x0":1.5,"y0":0,"x1":2,"y1":0}}}]"#;
+    let disc = |x: f64| {
+        format!(r#"{{"radial":{{"x":{x},"y":0.25,"rx":0.25,"ry":0.12,"angle":20,"feather":0.4}}}}"#)
+    };
+    let cases = [
+        (
+            "mask_linear",
+            r#"{"parts":[{"shape":{"linear":{"x0":0.2,"y0":0.1,"x1":0.8,"y1":0.9}}}],
+                "adjust":{"exposure_ev":-1.5,"temp":-60}}"#
+                .to_string(),
+        ),
+        (
+            "mask_radial",
+            format!(
+                r#"{{"parts":[{{"shape":{}}}],"amount":0.8,
+                    "adjust":{{"contrast":80,"tint":50,"saturation":60}}}}"#,
+                disc(0.5)
+            ),
+        ),
+        (
+            "mask_brush",
+            r#"{"parts":[{"shape":{"brush":{"strokes":[
+                {"r":0.08,"soft":0.5,"pts":[400,800,2000,3200,3700,700]},
+                {"r":0.05,"soft":0.3,"erase":true,"pts":[1200,2048,3000,2048]}]}}}],
+                "adjust":{"exposure_ev":2,"saturation":-100}}"#
+                .to_string(),
+        ),
+        (
+            "mask_luma",
+            format!(
+                r#"{{{all},"range":{{"luma":[0.5,0.7,1,1]}},"adjust":{{"highlights":-100,"whites":-60}}}}"#
+            ),
+        ),
+        (
+            "mask_colour",
+            format!(
+                r#"{{{all},"range":{{"colour":{{"hue":220,"width":30,"soft":25}}}},
+                    "adjust":{{"saturation":-100,"exposure_ev":-1}}}}"#
+            ),
+        ),
+        (
+            "mask_subtract",
+            format!(
+                r#"{{"parts":[{{"shape":{}}},{{"op":"subtract","shape":{}}}],"invert":true,
+                    "adjust":{{"shadows":100,"blacks":60}}}}"#,
+                disc(0.4),
+                disc(0.6)
+            ),
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (name, mask) in &cases {
+        let img = render(mask);
+        assert!(max_diff(&img, &plain) > 3, "{name} had no effect");
+        failures.extend(check(name, &img).err());
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// S02-A21: the full export of a PNG of the chart, each v1 single-slider edit.
 #[test]
 fn s02_a21_goldens_nonraw() {
@@ -723,6 +804,8 @@ fn s02_a3_neutral_params_change_nothing() {
         distortion: true,
         wb_preset: rawflow_core::render::WbPreset::AsShot,
         retouch: Vec::new(),
+        local: Vec::new(),
+        local_layers: Vec::new(),
     };
     let base = dev(&Params::default(), detail_chart(), 1.0);
     assert_eq!(dev(&explicit, detail_chart(), 1.0).as_raw(), base.as_raw());

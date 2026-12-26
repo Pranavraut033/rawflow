@@ -1420,7 +1420,7 @@ fn v2(e: &EditDoc) -> Result<rawflow_core::edit::EditDoc, String> {
 }
 
 /// `rawflow export` (S08 §3.5): the flags become an `ExportSettings`, then `export::plan` and,
-/// without `--plan`, `models::run_export`. Nothing else happens here.
+/// without `--plan`, `export::run`. Nothing else happens here.
 fn export_cmd(cli: &Cli, a: &ExportArgs) -> Done {
     let lib = open_lib()?;
     let shoot_arg = cli.shoot.as_deref();
@@ -1491,23 +1491,20 @@ fn export_cmd(cli: &Cli, a: &ExportArgs) -> Done {
             .collect::<Result<_, Coded>>()?
     };
     if a.plan {
-        let mut plan = export::plan_preview(&lib, &keys, &s)?;
-        rawflow_core::models::check_plan(&lib, &mut plan);
+        let plan = export::plan_preview(&lib, &keys, &s)?;
         return Ok((
             0,
             json!({ "dest": plan.settings.dest, "will_create": will_create, "plan": plan }),
         ));
     }
-    let mut plan = export::plan(&lib, &keys, &s)?;
-    rawflow_core::models::check_plan(&lib, &mut plan);
+    let plan = export::plan(&lib, &keys, &s)?;
     let t = Instant::now();
     let progress = |p: rawflow_core::library::Progress| {
         if !cli.json {
             eprintln!("[{}/{}]", p.done, p.total);
         }
     };
-    let report =
-        rawflow_core::models::run_export(&lib, &plan, None, &progress, &AtomicBool::new(false))?;
+    let report = export::run(&lib, &plan, &progress, &AtomicBool::new(false))?;
     let code = if report.failed.is_empty() && report.stopped.is_none() {
         0
     } else {

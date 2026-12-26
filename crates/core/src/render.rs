@@ -4,7 +4,7 @@
 //! → retouch spots (`retouch.rs`), only when the photo has any
 //! → **scene-linear**: highlight fade (only RAWs without a D65 matrix), noise reduction,
 //!   `wb_preset` (back to camera RGB and through the matrix again, `CamWb`), dehaze, exposure (auto + preset + edit),
-//!   WB shift, tone regions, saturation/vibrance, HSL, monochrome
+//!   WB shift, contrast of the masks (`local.rs`; their other sliders add to the photo's), tone regions, saturation/vibrance, HSL, monochrome
 //! → sigmoid tone curve (contrast, skew, partial hue preservation) → sRGB encode
 //! → **display**: clarity, `.cube` LUT × strength, split tone, fade, vignette, grain
 //! → lens distortion (camera's knots) → orientation, rotate, straighten, crop, resize
@@ -713,6 +713,8 @@ pub struct RenderInfo {
     pub subject_ev: f32,
     /// Fields of the document that this file kind cannot honour (S02 §3.10); no pixel changes, no error.
     pub ignored: Vec<&'static str>,
+    /// Masks of the document that are not in the picture, and why (S02 §3.3c).
+    pub skipped_masks: Vec<crate::local::Skipped>,
 }
 
 /// What stages 1–4 leave for stage 5.
@@ -808,14 +810,23 @@ fn stages(lin: Linear, look: &Look, edit: &crate::edit::EditDoc, seed: u64) -> S
         0.0
     };
     let total_ev = auto_ev + p.exposure_ev;
-    // The person finder sees the measured exposure as shot, nothing the preset or a slider adds, so the mask of a
+    // The person finder and the masks see the measured exposure as shot, nothing the preset or a slider adds, so the mask of a
     // photo never moves. `Engine::draw` does the same.
     let seen_ev = match &p.wb_cam {
-        _ if !raw || p.subject_lift == 0.0 => 0.0,
+        _ if !raw || (p.subject_lift == 0.0 && p.local.is_empty()) => 0.0,
         Some(_) => auto_ev_balanced(&px, None),
         None => measured_ev,
     };
-    let subject = subject_mask(&px, w, h, seen_ev, p.subject_lift);
+    let masked = p.local.iter().any(crate::local::needs_people);
+    let people = (masked || p.subject_lift != 0.0)
+        .then(|| crate::subject::find(&px, w, h, seen_ev))
+        .flatten();
+    let subject = people
+        .as_ref()
+        .filter(|_| p.subject_lift != 0.0)
+        .map(|f| (lift_mask(f), p.subject_lift));
+    let masks = crate::local::layers(&p.local, &px, w, h, seen_ev, people.as_ref());
+    p.local_layers = masks.on;
     let subject_ev = subject.as_ref().map_or(0.0, |s| s.1);
     timing::add("scene_linear", t); // auto EV, auto WB and subject mask are measured in stage 2
     if !p.retouch.is_empty() {
@@ -860,6 +871,7 @@ fn stages(lin: Linear, look: &Look, edit: &crate::edit::EditDoc, seed: u64) -> S
         orientation,
         subject_ev,
         ignored,
+        skipped_masks: masks.skipped,
     };
     Staged {
         frame,
@@ -1001,7 +1013,12 @@ pub fn develop_region(
 
 /// The white-balance multipliers of the gain step (S02 §3.5): `auto · wb_gains(temp, tint) · pick`.
 pub fn wb_multipliers(p: &Params) -> [f32; 3] {
-    let gains = wb_gains(p.temp, p.tint);
+    wb_multipliers_at(p, p.temp, p.tint)
+}
+
+/// `wb_multipliers` with other `temp` and `tint` totals.
+fn wb_multipliers_at(p: &Params, temp: f32, tint: f32) -> [f32; 3] {
+    let gains = wb_gains(temp, tint);
     let auto = p.wb_auto.unwrap_or([1.0; 3]);
     let pick = [p.wb_pick[0], 1.0, p.wb_pick[1]];
     let mut out = [0.0; 3];
@@ -1087,6 +1104,17 @@ pub(crate) fn develop_into(
         None => highlight_desat(c.map(|x| x.max(0.0)), desat),
     };
 
+    let local = |i: usize| {
+        if p.local_layers.is_empty() {
+            return None;
+        }
+        let (u, y) = (
+            ((ox + i % w) as f32 + 0.5) / fw as f32,
+            ((oy + i / w) as f32 + 0.5) / fh as f32,
+        );
+        crate::local::totals(&p.local_layers, u, y)
+    };
+
     // Scene-linear → display-encoded, in place. Stages 2 and 3 are one pass; with
     // `RAWFLOW_TIMINGS` they run as two passes so each can be timed (same per-pixel maths, same bytes).
     // `nr` reads neighbours, so when it runs the clamp and desaturation are a pass of their own first.
@@ -1112,7 +1140,21 @@ pub(crate) fn develop_into(
             );
             v = m.remove(v, u, y, dehaze);
         }
-        let g = gain * lift.exp2();
+        let mut g = gain * lift.exp2();
+        let (mut wb, mut tone, mut sat, mut power) = (wb, tone_totals, p.saturation, 1.0);
+        // Masks add to the photo's own values; where none reaches, nothing above changes.
+        if let Some([ev, con, hi, sh, wh, bl, temp, tint, s]) = local(i) {
+            g *= ev.clamp(-4.0, 4.0).exp2();
+            wb = wb_multipliers_at(p, with_local(p.temp, temp), with_local(p.tint, tint));
+            power = contrast_power(p.contrast, with_local(p.contrast, con));
+            tone = tone_limits([
+                with_local(p.shadows, sh),
+                with_local(p.highlights, hi),
+                with_local(p.blacks, bl),
+                with_local(p.whites, wh),
+            ]);
+            sat = with_local(p.saturation, s);
+        }
         let ([a, b, c], [x, y, z]) = (v, wb);
         v = [a * g * x, b * g * y, c * g * z];
         if lift > 0.0 {
@@ -1120,8 +1162,12 @@ pub(crate) fn develop_into(
             let l = luma(&v);
             v = v.map(|c| (l + (c - l) * (1.0 + 0.15 * lift)).max(0.0));
         }
-        v = tone_regions(v, tone_totals);
-        v = sat_vibrance(v, p.saturation, p.vibrance);
+        if power != 1.0 {
+            let k = (luma(&v).max(1e-6) / 0.18).powf(power - 1.0);
+            v = v.map(|c| c * k);
+        }
+        v = tone_regions(v, tone);
+        v = sat_vibrance(v, sat, p.vibrance);
         if hsl_on {
             v = hsl(v, &p.hsl);
         }
@@ -1322,7 +1368,6 @@ pub(crate) fn grain_cell(grain_size: f32, scale: f32) -> f32 {
 /// The EV is decided once by `look auto` (and shown in the reason); render only finds the mask.
 /// `seen_ev` is the auto exposure measured on the as-shot decode (0 for a non-RAW), without target, slider or
 /// `wb_preset`: the mask depends on the photo alone (S02 §3.3b).
-#[cfg(feature = "clip")]
 pub(crate) fn subject_mask(
     px: &[[f32; 3]],
     w: usize,
@@ -1330,61 +1375,17 @@ pub(crate) fn subject_mask(
     seen_ev: f32,
     ev: f32,
 ) -> Option<(Vec<f32>, f32)> {
-    use crate::subject::{self, SIZE};
-    let gain = seen_ev.exp2();
-    if ev == 0.0 || !subject::model_present() {
+    if ev == 0.0 {
         return None;
     }
-    let small = image::RgbImage::from_fn(SIZE as u32, SIZE as u32, |x, y| {
-        let at = (y as usize * h / SIZE) * w + x as usize * w / SIZE;
-        let c = px
-            .get(at)
-            .copied()
-            .unwrap_or_default()
-            .map(|v| (v * gain).max(0.0));
-        image::Rgb(c.map(|v| to_u8(srgb_encode(v.min(1.0)))))
-    });
-    // Borrowed from the shared pool: loading it per photo made a 259-photo run take 25 min, and
-    // one per worker thread held a 200–300 MB session per thread.
-    let mask = crate::mem::SUBJECT
-        .get(subject::SubjectModel::load)
-        .ok()?
-        .mask(&small)
-        .ok()?
-        .px;
-    // Edge-aware refinement on a finer grid, guided by the image's own (perceptual) luminance.
-    let n = subject::REFINED;
-    let guide: Vec<f32> = (0..n * n)
-        .map(|k| {
-            let (x, y) = ((k % n) * w / n, (k / n) * h / n);
-            let p = px.get(y * w + x).copied().unwrap_or_default();
-            (luma(&p.map(|c| c.max(0.0))) * gain).clamp(0.0, 1.0).sqrt()
-        })
-        .collect();
-    let up: Vec<f32> = (0..n * n)
-        .map(|k| {
-            let (u, v) = (
-                (k % n) as f32 / (n - 1) as f32,
-                (k / n) as f32 / (n - 1) as f32,
-            );
-            subject::sample(&mask, u, v)
-        })
-        .collect();
-    Some((subject::refine(&up, &guide, n), ev))
+    Some((lift_mask(&crate::subject::find(px, w, h, seen_ev)?), ev))
 }
 
-#[cfg(not(feature = "clip"))]
-pub(crate) fn subject_mask(
-    _: &[[f32; 3]],
-    _: usize,
-    _: usize,
-    _: f32,
-    _: f32,
-) -> Option<(Vec<f32>, f32)> {
-    None
+fn lift_mask(p: &crate::subject::People) -> Vec<f32> {
+    crate::subject::refine(&p.px, &p.guide, crate::subject::REFINED)
 }
 
-fn luma(p: &[f32; 3]) -> f32 {
+pub(crate) fn luma(p: &[f32; 3]) -> f32 {
     0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]
 }
 
@@ -1454,6 +1455,17 @@ pub fn wb_gains(temp: f32, tint: f32) -> [f32; 3] {
     ];
     let l = luma(&g);
     g.map(|x| x / l)
+}
+
+/// A slider's photo value `own` plus what the masks add at a pixel, kept within ±100 or `own` (S02 §3.3c).
+fn with_local(own: f32, add: f32) -> f32 {
+    (own + add).clamp(own.min(-100.0), own.max(100.0))
+}
+
+/// The power on brightness round 0.18 that turns the sigmoid of contrast `own` into the one of `total` (S02 §3.3c).
+fn contrast_power(own: f32, total: f32) -> f32 {
+    let c = |v: f32| (1.0 + v / 200.0).max(0.05);
+    (c(total) / c(own)).clamp(1.0 / 3.0, 3.0)
 }
 
 fn bump(z: f32, c: f32, s: f32) -> f32 {
@@ -1571,7 +1583,7 @@ fn hsl(v: [f32; 3], adj: &[[f32; 3]; 8]) -> [f32; 3] {
     hsv_to_rgb(hue, s, val)
 }
 
-fn rgb_to_hsv(v: [f32; 3], mx: f32, mn: f32) -> (f32, f32, f32) {
+pub(crate) fn rgb_to_hsv(v: [f32; 3], mx: f32, mn: f32) -> (f32, f32, f32) {
     let d = mx - mn;
     let h = if mx == v[0] {
         60.0 * ((v[1] - v[2]) / d).rem_euclid(6.0)

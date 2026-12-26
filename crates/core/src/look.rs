@@ -519,6 +519,10 @@ pub struct Params {
     pub wb_cam: Option<crate::render::CamWb>,
     /// The photo's retouch spots (`retouch::apply`, before every other stage); empty = no pass.
     pub retouch: Vec<crate::edit::Spot>,
+    /// The photo's masks (S01 §3.2.1).
+    pub local: Vec<crate::edit::LocalMask>,
+    /// `local` ready to draw (`local::layers`). Set by `render`, like `wb_auto`; empty = no mask is drawn.
+    pub local_layers: Vec<crate::local::Layer>,
 }
 
 impl Default for Params {
@@ -567,6 +571,8 @@ impl Default for Params {
             wb_preset: WbPreset::default(),
             wb_cam: None,
             retouch: Vec::new(),
+            local: Vec::new(),
+            local_layers: Vec::new(),
         }
     }
 }

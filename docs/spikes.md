@@ -1228,3 +1228,35 @@ run in turn, median of 7, on a Mac with other builds running.
   Catmull-Rom, 0.0075 without the limit to the 2 × 2 pixels around.
 - **Resize and sharpening together** (calculated): waves of 8, 5, 3.7, 3 and 2.3 output pixels keep 0.99, 0.97, 0.91, 0.84 and 0.67
   of their strength, against 0.95, 0.88, 0.78, 0.68 and 0.52 without the sharpening; never above 1.
+
+## Masks (2026-12-26, S02 §3.3c)
+
+Temporary probe, release build, DSC02719.ARW (6000 × 4000, grid 1536 × 1024), 7 runs each. **The Mac was busy with other builds**
+(load average 17 at the start, 48 at the end), so the lowest value says most; to be measured again on a quiet Mac.
+
+| Grid of one mask | lowest | median | highest |
+|---|---|---|---|
+| gradient | 2.1 ms | 5.8 | 11.4 |
+| ellipse | 2.1 ms | 5.7 | 22.0 |
+| people (made-up model answer; the model's own time is not in it) | 23.9 ms | 30.1 | 94.1 |
+| gradient with a brightness range | 18.3 ms | 33.2 | 79.8 |
+| gradient with a colour range | 23.0 ms | 42.2 | 85.6 |
+| brush, 1 stroke of 20 points, radius 0.02 | 1.1 ms | 9.4 | 12.8 |
+| brush, 40 strokes, radius 0.02 | 4.6 ms | 16.4 | 32.9 |
+| brush, 400 strokes of 20 points (the limit), radius 0.02 | 24.2 ms | 31.3 | 59.6 |
+| brush, 400 strokes of 20 points at the largest radius, 0.25 | 1,512 ms | 1,659 | 1,908 |
+| eight masks (2 gradients, 2 ellipses, 2 brushes of 40 strokes, both ranges) | 90.1 ms | 188.8 | 264.3 |
+
+| `render` of the RAW to a full-size JPEG, `true-natural` | lowest | median | highest |
+|---|---|---|---|
+| no mask | 1,432 ms | 1,703 | 2,546 |
+| 1 mask, a gradient, all nine sliders | 2,459 ms | 2,815 | 3,426 |
+| the eight masks, all nine sliders | 3,115 ms | 3,716 | 4,404 |
+
+- **The first mask costs most:** the slider formulas run per pixel instead of once per photo. Seven more add only their weights.
+- **The largest brush** is far over the 10 ms the design allows before the preview should keep all but the last stroke.
+- **"No person found" is not measured.** The limit on the model's raw maximum is 0.5, its middle value. The only copy of the model within reach
+  of this work was a link into the owner's app data, which was not opened. To measure: `S02-A66` with `RAWFLOW_SAMPLES` and a
+  `RAWFLOW_DATA_DIR` that holds the model prints it for the 37 camera JPEGs. By eye, clearly people: 02341, 02477, 02504, 02612, 02639, 02666,
+  02693, 02746, 02773, 02801, 02855, 02883, 02909, 02992, 03019, 03046. Nobody: 02273, 02274, 02368, 02423, 02450, 02530, 02557, 02585, 02718 to 02723, 02828,
+  02965, 03073. Unclear: 02272 (dark), 02275 and 02938 (tiny and far), 02395 (statues).

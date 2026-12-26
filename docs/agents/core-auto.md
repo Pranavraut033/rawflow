@@ -35,9 +35,8 @@ cargo clippy --all-targets --no-default-features -- -D warnings
 - **Never cache "model absent" for longer than one use**: a download or removal must count without a restart. The pooled
   `Detectors` follow the animal model's file (`follow_animals`). `preview.rs` still keeps "no mask" per open session, so the
   Mac app opens a new session after the people model changed (`EditModel.subjectModelChanged`).
-- **No file without its Subject light** (S08 item 22): every front end exports through `models::check_plan` and
-  `models::run_export`, never `export::run` alone; they hold the model against removal. Their place is `plan_one` / `run_one`
-  in `export.rs`.
+- **No file without its Subject light or a mask** (S08 items 22 and 23): `export.rs` asks `models::lacks_model` in `plan_one`,
+  `plan_version` and `run_one`, and `run_inner` holds the model against removal, so no caller can miss it.
 - Tests never fetch a registry entry: they make a `Model` of their own that points at a server on 127.0.0.1.
 - `*.onnx` is in `.gitignore`, with one exception: the two face models that `faces.rs` embeds with
   `include_bytes!` (`crates/core/models/face_detection_yunet_2023mar.onnx`, `face_mesh_v2.onnx`) are

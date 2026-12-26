@@ -426,7 +426,7 @@ fn s01_a44_local_is_the_photos_own() {
         (e.code(), &e.detail()["path"]),
         ("E_DOC_INVALID", &json!("local"))
     );
-    // Nothing is drawn yet, at any strength: the render gets what it got before.
+    // The masks reach the render as they are, whatever the strength; the other new fields are not drawn yet.
     let look = presets::find("true-natural").unwrap().preset;
     for (name, op) in each_new() {
         if name == "clone" {
@@ -438,8 +438,17 @@ fn s01_a44_local_is_the_photos_own() {
             strength: Some(0.5),
             ..Default::default()
         };
-        let show = |d: &EditDoc| format!("{:?}", edit::resolve(&look, d));
-        assert_eq!(show(&d), show(&plain), "{name}");
+        let show = |d: &EditDoc| {
+            let mut p = edit::resolve(&look, d);
+            (std::mem::take(&mut p.local), format!("{p:?}"))
+        };
+        let (masks, rest) = show(&d);
+        assert_eq!(
+            (masks.as_slice(), rest),
+            (d.masks(), show(&plain).1),
+            "{name}"
+        );
+        assert_eq!(masks.len(), if name == "local" { 3 } else { 0 });
         edit::to_v1(&d).unwrap();
     }
     let clone = doc_of(&each_new()[3].1, 3);

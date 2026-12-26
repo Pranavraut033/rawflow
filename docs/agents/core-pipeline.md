@@ -47,7 +47,14 @@ Edit documents and presets that feed `Params` are in [core-edit-model.md](core-e
   geometry input that changes `source_map` must be added to it, or the GPU keeps a stale map.
 - **`geometry::resize` works in linear light**, for exports, `render --size` and edited thumbnails. Only `export::produce`
   sharpens after it (`render::sharpen_shrunk`), and only when the photo got smaller.
-- **The subject mask depends on the photo alone** (`render::subject_mask`, S02 §3.3b): it is fed the auto EV measured as
+- **Masks (`local.rs`, S02 §3.3c) are one weight grid each**, at most 1,536 cells long, built in Rust from the decode as shot at
+  the measured auto EV, before retouch. Never feed them `auto_ev` of the render or edited pixels, or a mask moves with a
+  slider. `Params.local` is what the document says; only `Params.local_layers` (`local::layers`) is drawn, and the preview does not
+  set it yet. `amount` is in the layer's sliders and not in the grid, so dragging a slider needs no new grid.
+  A pixel sums the masks' sliders onto the photo's totals and runs the existing formulas once; weight 0 keeps every bit.
+  A mask whose model is missing is skipped whole and is in `RenderInfo.skipped_masks`; whatever stores a picture must
+  refuse `Skip::NoModel`, as `export::produce` and `library::render_image` do.
+- **The subject mask depends on the photo alone** (`subject::find`, used through `render::subject_mask` for the light, S02 §3.3b): it is fed the auto EV measured as
   shot. Never pass it `auto_ev` of the render, which holds the preset's target and `wb_preset`; the preview keeps one mask per decode.
   A missing model is not kept, a failed one is.
 - **A neutral op adds no GPU pass** (S02 §2.3). Keep it that way when adding a control.
@@ -88,6 +95,7 @@ Edit documents and presets that feed `Params` are in [core-edit-model.md](core-e
 | `crates/core/src/preview.rs` | Preview engine (S03): decode once per photo, render the visible rect at display scale; `render`, `render_doc` |
 | `crates/core/src/preview/gpu.rs` | wgpu path: S02 stages 2–5 as fragment passes (feature `gpu`) |
 | `crates/core/src/shaders/preview.wgsl` | The GPU shader |
+| `crates/core/src/local.rs` | Masks: the weight grid of each, and why one is skipped |
 | `crates/core/src/geometry.rs` | Stage 5: `Mapper` and `apply` (one resample, then resize) |
 | `crates/core/src/lens.rs` | Sony distortion knots from the ARW (SubIFD tag 0x7037) |
 | `crates/core/src/lut.rs` | `.cube` parser, tetrahedral interpolation; display-referred input only |
@@ -124,6 +132,7 @@ Never bless to make an unexplained failure go away.
 |---|---|
 | `crates/core/tests/golden.rs` | Pixel regressions of presets and sliders |
 | `crates/core/tests/pipeline.rs` | Pipeline stages and timings |
+| `crates/core/tests/masks.rs` | Masks: untouched pixels, order, finite, monotone, not moved by the edit |
 | `crates/core/tests/geometry.rs` | Rotate, straighten, crop, flips |
 | `crates/core/tests/preview.rs` | Preview engine behaviour |
 | `crates/core/tests/parity.rs` | GPU vs CPU frames (feature `gpu`; skips `gpu` without an adapter) |

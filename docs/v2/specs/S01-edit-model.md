@@ -118,7 +118,7 @@ Numbers are finite. (`S01-A28`, `S01-A43`)
 | `geometry.straighten` | f64 | −45..45 | 0 | 0 | v1 |
 | `geometry.crop` | `[x, y, w, h]`, fractions of the rotated, flipped image | each 0..1; w, h ≥ 0.05; x+w ≤ 1; y+h ≤ 1 | `[0,0,1,1]` | `[0,0,1,1]` | v1 |
 | `retouch.spots` | list of at most 64 spots (below) | — | `[]` | `[]` | new (2026-12-23); kind `clone` v3, stored, not drawn yet |
-| `local.masks` | list of at most 8 masks (§3.2.1) | — | `[]` | `[]` | v3 (2026-12-25); stored, not drawn yet |
+| `local.masks` | list of at most 8 masks (§3.2.1) | — | `[]` | `[]` | v3 (2026-12-25); S02 §3.3c |
 
 A spot is `{ kind, x, y, r, feather, sx?, sy? }`. `kind` is `heal`, `red_eye` or `clone`. `x`, `y` is the centre, 0..1 of the
 decoded frame's width and height (sensor orientation, before lens and geometry); `r` is the radius as a fraction of
@@ -139,7 +139,7 @@ predates this). (`S01-A39`)
 
 #### 3.2.1 Local adjustments (`local`, v3)
 
-Masks and brush are in v2 by the owner's decision of 2026-12-25. The op is stored and checked; no stage draws it yet.
+Masks and brush are in v2 by the owner's decision of 2026-12-25. The CPU pipeline draws them (S02 §3.3c); the preview does not yet.
 
 | Object | Fields (absent = default) |
 |---|---|
@@ -172,7 +172,7 @@ Masks and brush are in v2 by the owner's decision of 2026-12-25. The op is store
   | 0.02 | 16 / 20 / 24 | 20 / 25 / 29 |
   | 0.04 | 11 / 12 / 13 | 10 / 14 / 16 |
 
-- S02 defines what each slider and the brightness scale of `luma` mean when it draws them. (`S01-A42`–`S01-A44`)
+- S02 §3.3c defines what each slider and the brightness scale of `luma` mean. (`S01-A42`–`S01-A44`)
 
 ### 3.3 Strength per field (`resolve`)
 
@@ -344,7 +344,7 @@ pinned `migrate_other` entry whose `label` is the shoot name (S05 §3.4 adds "Fr
 | S01-A41 | Documents with no version 3 content keep the canonical bytes (BLAKE3 recorded from the build before version 3) and edit hash they had. Each new field, the `clone` kind and the `local` op, alone, writes `v` 3; taking it out again gives the same v2 bytes and hash. `v` 4 is `E_DOC_NEWER`. `distortion_amount` and the midtones are refused outside their ranges. |
 | S01-A42 | A `local` op with every shape, both ranges and every slider round-trips; defaults are left out; an empty list leaves no op. Each broken rule of §3.2.1 gives `E_DOC_INVALID` with the path of the field, or `local.masks` for a count. |
 | S01-A43 | A document at every limit of §3.2.1 at once, with 64 spots, is under 160 KiB, and one more point is refused by its count. A text over 64 KiB that says `v` 2, and one over 160 KiB that says `v` 3, is `E_DOC_INVALID`. |
-| S01-A44 | `local` is the photo's own: a preset with it is refused, `before_doc` drops it, the default paste leaves it out, and picking the `local` group copies or clears it. No version 3 field changes what `resolve` returns yet. |
+| S01-A44 | `local` is the photo's own: a preset with it is refused, `before_doc` drops it, the default paste leaves it out, and picking the `local` group copies or clears it. `resolve` returns the masks as they are at any strength; the other version 3 fields do not change what it returns yet. |
 
 ## 6. Non-goals
 

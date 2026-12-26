@@ -18,6 +18,7 @@ pub mod geometry;
 pub mod index;
 pub mod lens;
 pub mod library;
+pub mod local;
 pub mod look;
 pub mod lut;
 pub mod mem;

@@ -7,9 +7,9 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use crate::edit::EditDoc;
-use crate::export::{self, DestLock, ExportError, ExportPlan, ExportReport, PlanItem};
-use crate::library::{ItemKey, Library, Progress, StateDoc};
-use crate::{faces, scene, subject};
+use crate::export::ExportPlan;
+use crate::library::{Library, Progress, StateDoc};
+use crate::{faces, local, scene, subject};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -82,8 +82,8 @@ pub enum ModelError {
 
 impl std::error::Error for ModelError {}
 
-/// The code of a photo that is not exported because its Subject light needs a model that is not here.
-const MISSING: &str = "E_MODEL_MISSING";
+/// The code of a photo that is not exported because its Subject light or a mask needs a model that is not here.
+pub(crate) const MISSING: &str = "E_MODEL_MISSING";
 
 impl ModelError {
     /// The stable code (S09 §3.4).
@@ -183,7 +183,7 @@ pub fn status() -> Vec<ModelInfo> {
 
 /// A held lock on a model. Closing the file is not enough to release it: a child process that another thread starts at
 /// that moment (`df`, `rclone`) has a copy of it until its own program runs.
-struct Held(std::fs::File);
+pub(crate) struct Held(std::fs::File);
 
 impl Drop for Held {
     fn drop(&mut self) {
@@ -269,62 +269,33 @@ pub(crate) fn lacks_subject(doc: &EditDoc) -> bool {
     lifts_subject(doc) && !subject::available()
 }
 
-fn item_lifts(lib: &Library, item: &PlanItem) -> bool {
-    let doc = match item.version {
-        None => lib.state(&item.hash).ok().map(|s| s.document),
-        Some(slot) => lib.other_versions(&item.hash).ok().and_then(|all| {
-            let one = all.into_iter().find(|(v, _)| v.slot == slot);
-            one.map(|(_, d)| d)
-        }),
-    };
-    // What cannot be read here is the run's to report.
-    matches!(doc, Some(StateDoc::Current(d)) if lifts_subject(&d))
+/// The picture of `doc` lacks its Subject light or a mask, for want of a model; `people`: the one that finds people can
+/// be used. No file is made of such a photo (S08 item 22): it would still count as up to date once the model is here.
+pub(crate) fn lacks_model(doc: &EditDoc, people: bool) -> bool {
+    (lifts_subject(doc) && !people) || doc.masks().iter().any(|m| local::lacks_model(m, people))
 }
 
-/// Takes out of `plan` the photos whose Subject light cannot be drawn (S08 item 22): their files would lack it and
-/// still count as up to date.
-// ponytail: a step around `export::plan` and `run`, which every front end takes; a caller of `export::run` itself is not
-// covered. Its place is `plan_one` and `run_one`.
-fn take_unlit(lib: &Library, plan: &mut ExportPlan, have: bool) -> Vec<String> {
-    if have {
-        return vec![];
+/// Keeps the model that finds people from being removed until the answer is dropped. None: no photo of `plan` needs it,
+/// or it is not here.
+pub(crate) fn hold_people(lib: &Library, plan: &ExportPlan) -> Option<Held> {
+    let wanted = plan.items.iter().any(|i| {
+        let doc = match i.version {
+            None => lib.state(&i.hash).ok().map(|s| s.document),
+            Some(slot) => lib.other_versions(&i.hash).ok().and_then(|all| {
+                let one = all.into_iter().find(|(v, _)| v.slot == slot);
+                one.map(|(_, d)| d)
+            }),
+        };
+        // What cannot be read here is the run's to report.
+        matches!(doc, Some(StateDoc::Current(d))
+            if lifts_subject(&d) || d.masks().iter().any(local::needs_people))
+    });
+    if !wanted || !subject::available() {
+        return None;
     }
-    let (out, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut plan.items)
-        .into_iter()
-        .partition(|i| item_lifts(lib, i));
-    plan.items = keep;
-    out.into_iter().map(|i| i.hash).collect()
-}
-
-/// Moves the photos of a fresh `export::plan` that need a model which is not here to `skipped`.
-pub fn check_plan(lib: &Library, plan: &mut ExportPlan) {
-    let unlit = take_unlit(lib, plan, subject::available()).into_iter();
-    plan.skipped
-        .extend(unlit.map(|h| (ItemKey::Hash(h), MISSING.to_string())));
-}
-
-/// `export::run_locked` that fails the photos which need a model that is not here (it may have been removed since the
-/// plan), and keeps the model from being removed until the run ends.
-pub fn run_export(
-    lib: &Library,
-    plan: &ExportPlan,
-    lock: Option<DestLock>,
-    progress: &dyn Fn(Progress),
-    cancel: &AtomicBool,
-) -> Result<ExportReport, ExportError> {
-    let mut plan = plan.clone();
-    let wanted = plan.items.iter().any(|i| item_lifts(lib, i));
-    let model = find("subject")
-        .ok()
-        .filter(|_| wanted && subject::available());
-    let held = model.and_then(|m| m.hold());
+    let held = find("subject").ok()?.hold();
     // Asked again under the hold: a removal may have ended just before it. One that runs now gives no hold.
-    let have = held.is_some() && subject::available();
-    let unlit = take_unlit(lib, &mut plan, have).into_iter();
-    let mut rep = export::run_locked(lib, &plan, lock, progress, cancel)?;
-    drop(held);
-    rep.failed.extend(unlit.map(|h| (h, MISSING.to_string())));
-    Ok(rep)
+    held.filter(|_| subject::available())
 }
 
 /// Deletes a downloaded model; it can be downloaded again. One that is not there is no error.
