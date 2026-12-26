@@ -2487,3 +2487,38 @@ fn s03_a65_a_mask_without_its_model_is_named() {
     let one = go(2, json!([oval]), None);
     assert!(both.rgba == one.rgba && one.skipped_masks.is_empty());
 }
+
+/// S03-A72: on real photos, the bundled detector keeps a washed-out face from being brightened all the way, by the same amount in
+/// preview and export; a face in shade and a photo without one keep the measured exposure to the bit.
+#[cfg(feature = "clip")]
+#[test]
+fn s03_a72_real_faces_hold_back_the_exposure() {
+    use rawflow_core::render;
+    let Ok(Some(dir)) = common::samples_dir() else {
+        return common::skip("samples", "RAWFLOW_SAMPLES unset; S03-A72");
+    };
+    let photos = [("DSC02773", true), ("DSC02883", false), ("DSC02450", false)];
+    let e = Engine::new(false);
+    for (name, less) in photos {
+        let arw = dir.join(format!("{name}.ARW"));
+        if !arw.exists() {
+            return common::skip("samples", "the photos S03-A72 names are not here");
+        }
+        let lin = render::decode(&arw).unwrap();
+        let free = render::auto_exposure_ev(&lin.px);
+        let id = e.open(&arw).unwrap();
+        let ev = e.measured(id).unwrap().0;
+        eprintln!("S03-A72 {name}: {free:+.2} EV measured, {ev:+.2} used");
+        if less {
+            assert!((0.5..1.5).contains(&(free - ev)), "{name}: {free} {ev}");
+        } else {
+            assert_eq!(free, ev, "{name}");
+        }
+        let looks = rawflow_core::presets::load_all();
+        let doc = doc_with(&[]);
+        let (_, info) = render::frame_from_linear(lin, &looks["true-natural"], &doc, 1);
+        let target =
+            rawflow_core::edit::resolve(&looks["true-natural"].preset, &doc).exposure_target_ev;
+        assert_eq!(info.auto_ev, ev + target, "{name}");
+    }
+}

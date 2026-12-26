@@ -160,6 +160,7 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S02-A82 | `golden.rs`, `parity.rs` | 5.5 | Black and white mix; GPU half in `parity.rs` (skip `gpu`) |
 | S02-A83 | unit test in `lens.rs`; `golden.rs`, `parity.rs` | 5.5 | Manual distortion; GPU half in `parity.rs` (skip `gpu`) |
 | S02-A84 | unit test in `retouch.rs`; `golden.rs`, `parity.rs` | 5.5 | Clone spots; GPU half in `parity.rs` (skip `gpu`) |
+| S02-A85 | unit tests in `render.rs` and `faces.rs` | 5.5 | Automatic exposure held back for faces |
 | S03-A52 | `preview.rs` | 5.5 | Uncropped frame; GPU half in `parity.rs` (skip `gpu`) |
 | S03-A53 | `preview.rs` | 5.5 | `Engine::crop_frame` |
 | S03-A54 | `preview.rs` | 5.5 | `Engine::faces` |
@@ -173,6 +174,8 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S03-A66 | `crates/core/src/preview.rs` (`mod mask_tests`) | 5.5 | People masks with a made-up answer, memory |
 | S03-A67 | `fp_preview.rs` | 5.5 | failpoint, feature `clip`: the model runs outside the render lock |
 | S03-A68–A70 | `crates/core/src/preview/masks.rs` | 5.5 | New masks, points and marks on the shown frame |
+| S03-A71 | `crates/core/src/preview.rs` (`mod face_tests`) | 5.5 | The same with a made-up answer, preview against export |
+| S03-A72 | `preview.rs` | 5.5 | The same on real photos, feature `clip` (skip `samples`) |
 | S10-A40 | §5a | 3 | manual: contrast in the four theme modes |
 | S10-A41 | §5a | 4 | manual: 1,000-photo scroll gate on the owner's Mac; component clause (visible + 40 tiles) in `app/src/**/*.test.tsx` |
 | S12-A1–A19 | `crates/core/tests/*.rs` (A18–A19), `app/src/text/en.test.ts` (A1–A2), `app/src/**/*.test.tsx` (the rest); the core halves of A1 and A13–A16 (explain plan and pair) are in `crates/core/src/edit.rs` `explain_tests`, `crates/core/tests/preview.rs` and `app/src-tauri/tests/commands.rs` | 3 | text file, tips, help line, "?" renders, explained Auto; A17's 1 s fill is also a §5a row |

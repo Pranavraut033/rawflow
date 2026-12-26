@@ -60,6 +60,9 @@ Edit documents and presets that feed `Params` are in [core-edit-model.md](core-e
 - **The subject mask depends on the photo alone** (`subject::find`, used through `render::lift_mask` for the light, S02 §3.3b): it is fed the auto EV measured as
   shot. Never pass it `auto_ev` of the render, which holds the preset's target and `wb_preset`; the preview keeps one answer per decode.
   A missing model is not kept, a failed one is.
+- **Automatic exposure stops before a face washes out** (`render::spare_faces`, S02 §3.3d): the one rule for export (`stages`) and preview
+  (`Decoded::auto_ev`). `Measured.auto_ev` and `seen_ev` stay the value **before** it; finders and masks read those. Never use
+  `Measured.auto_ev` to develop. Faces are found in `draw_masks` without the `work` lock, once per decode.
 - **A neutral op adds no GPU pass** (S02 §2.3). Keep it that way when adding a control.
 - Preview is "latest request wins": a newer render request for a session supersedes an older one.
 - Export never replaces a file it did not write (exit code 4 in the CLI, see `docs/cli.md`).

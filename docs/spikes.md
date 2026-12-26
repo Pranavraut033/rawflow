@@ -1305,3 +1305,54 @@ colour 60, on DSC02341.ARW in a 2400×1600 view, `dragging`; release build, Appl
 - **Measured on a loaded Mac** (load average 164 just after the second run), one run each: the "off" rows, which did not change, show how much
   that moves the numbers.
 - A drag of a noise reduction slider itself still runs every pass.
+
+## Faces and automatic exposure (2026-12-26, S02 §3.3d)
+
+Automatic exposure lifts the median of the photo to 0.18 by up to 2 EV, which washes out a lit face in a dark scene. Temporary probe on
+the 33 sample RAWs: the bundled YuNet detector on the decode, then the median luminance of the inner 60% of each box in the decode at the
+measured auto EV ("skin") and in the camera's JPEG at the same place. The JPEG value is given in linear light and, to compare it with
+the decode, put back through the neutral tone curve ("as scene"). Side = √(box area) / the photo's long side.
+
+| Photo | Auto EV | Score | Side | Main | Skin | JPEG | JPEG as scene | EV used now |
+|---|---|---|---|---|---|---|---|---|
+| 02341 | +0.97 | 0.90 | 0.060 | yes | 0.27 | 0.40 | 0.37 | +0.97 |
+| 02341 | +0.97 | 0.82 | 0.043 | yes | 0.12 | 0.13 | 0.14 | +0.97 |
+| 02395 | +0.58 | 0.62 | 0.059 | no | 0.15 | 0.21 | 0.21 | +0.58 |
+| 02477 | +2.00 | 0.92 | 0.118 | yes | 0.50 | 0.29 | 0.27 | **+1.25** |
+| 02504 | +2.00 | 0.94 | 0.143 | yes | 0.63 | 0.35 | 0.33 | **+0.93** |
+| 02612 | +1.59 | 0.84 | 0.051 | yes | 0.20 | 0.20 | 0.19 | +1.59 |
+| 02612 | +1.59 | 0.72 | 0.023 | no | 0.19 | 0.17 | 0.17 | +1.59 |
+| 02639 | +2.00 | 0.93 | 0.098 | yes | 0.52 | 0.33 | 0.31 | **+1.21** |
+| 02666 | +0.50 | 0.94 | 0.119 | yes | 0.07 | 0.13 | 0.14 | +0.50 |
+| 02693 | +0.00 | 0.91 | 0.095 | yes | 0.12 | 0.29 | 0.27 | +0.00 |
+| 02746 | +1.09 | 0.91 | 0.043 | yes | 0.14 | 0.19 | 0.19 | +1.09 |
+| 02773 | +2.00 | 0.93 | 0.093 | yes | 0.57 | 0.30 | 0.28 | **+0.91** |
+| 02773 | +2.00 | 0.91 | 0.041 | yes | 0.32 | 0.15 | 0.15 | **+0.91** |
+| 02773 | +2.00 | 0.88 | 0.047 | yes | 0.64 | 0.34 | 0.32 | **+0.91** |
+| 02801 | +1.35 | 0.92 | 0.099 | yes | 0.05 | 0.05 | 0.07 | +1.35 |
+| 02855 | +1.43 | 0.89 | 0.054 | yes | 0.04 | 0.04 | 0.06 | +1.43 |
+| 02883 | +1.57 | 0.91 | 0.144 | yes | 0.10 | 0.09 | 0.10 | +1.57 |
+| 02883 | +1.57 | 0.67 | 0.028 | no | 0.18 | 0.21 | 0.20 | +1.57 |
+| 02883 | +1.57 | 0.66 | 0.020 | no | 0.16 | 0.16 | 0.16 | +1.57 |
+| 02909 | +0.25 | 0.93 | 0.108 | yes | 0.06 | 0.11 | 0.12 | +0.25 |
+| 02992 | -0.14 | 0.92 | 0.112 | yes | 0.03 | 0.09 | 0.11 | -0.14 |
+| 03019 | +0.14 | 0.92 | 0.080 | yes | 0.01 | 0.00 | 0.01 | +0.14 |
+| 03046 | +1.27 | 0.84 | 0.042 | yes | 0.06 | 0.05 | 0.07 | +1.27 |
+| 03046 | +1.27 | 0.79 | 0.017 | no | 0.10 | 0.11 | 0.12 | +1.27 |
+| 03046 | +1.27 | 0.76 | 0.016 | no | 0.10 | 0.12 | 0.13 | +1.27 |
+| 03046 | +1.27 | 0.62 | 0.017 | no | 0.11 | 0.10 | 0.12 | +1.27 |
+
+- **The limit is 0.30.** The main faces that wash out are at 0.50 to 0.64 (one more in 02773 at 0.32); the camera gives the brightest one in each photo 0.27 to
+  0.33. Every other main face is at 0.27 or less and is not touched. 02341 is a painted portrait at 0.27: the nearest to the limit from below.
+- **Four photos change:** 02773 by −1.09 EV, 02504 by −1.07, 02639 by −0.79, 02477 by −0.75. The other 29 are byte-identical
+  JPEGs before and after (`render --size 1600`, `true-natural`).
+- **No false face** with a score of 0.8 or more. No box at all on 02368, 02423, 02450, 02530, 02557, 02585, 02718, 02719, 02720, 02721, 02722, 02723, 02828, 02938, 02965, 03073, nor on the JPEGs 02273 and 02274
+  (no RAW here, so no automatic exposure). 02395 has one at 0.62.
+- **What the limits rest on:** the smallest main face that is alone or largest has side 0.042, unsure ones score 0.62 to 0.79. 0.8, 0.03 and 0.4 of the largest
+  lie in the gaps of these samples: one camera and few people, so not many skin tones.
+- **On the CPU instead of CoreML** (ONNX Runtime's macOS default): loading the two face models takes 40 ms instead of 4.6 s, one detection 15 to 24 ms
+  (once 53) instead of 7 to 19; the boxes and skin values agree to 0.01. This is also what cull uses now.
+- **Added time:** the small picture takes 25 to 37 ms (once 97) and the detection comes on top: about 45 ms once per export and once per opened
+  photo, at its first frame, plus 40 ms for the first photo of a process. Only when the measured auto EV is above 0. One `render --size 1600` in its own
+  process, 8 runs each, before / after, lowest and median: DSC02504 955 / 1,047 and 1,106 / 1,258 ms; DSC02883 969 / 1,002 and 1,179 / 1,294 ms. The
+  Mac was busy (load average over 100), and the first frame in the app was not timed by itself.

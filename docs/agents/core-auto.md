@@ -46,7 +46,8 @@ cargo clippy --all-targets --no-default-features -- -D warnings
 - **Loaded models are shared**: take one from `mem::SUBJECT`, `mem::SCENE` or `mem::DETECTORS`
   (`crates/core/src/mem.rs`) instead of loading per thread or per run. Never wait for a decode permit
   while holding a model.
-- `faces.rs` serves **cull** ([core-library.md](core-library.md)), not the look: YuNet faces, MediaPipe
+- `faces.rs` serves **cull** ([core-library.md](core-library.md)) and, with YuNet alone (`in_decode`), automatic exposure
+  ([core-pipeline.md](core-pipeline.md)), not the look. All its models run on the CPU: CoreML took 4.6 s to load them. YuNet faces, MediaPipe
   Face Mesh for blinks, optional YOLOX-S for animals.
 - Scene detection runs on the embedded JPEG preview, not the full RAW decode.
 

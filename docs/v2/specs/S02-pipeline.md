@@ -19,7 +19,7 @@ Fix the v2 pixel maths once, so a Rust CPU function (the reference) and a WGSL s
 4. **`PIPELINE_VERSION` = 6** (3 when this sheet was written; 4: float stage 5, below; 5: the wavelet `nr` of §3.4,
    2026-12-13, which re-rendered every document with `nr` on and re-blessed the `nr_*` goldens and the presets that set
    `nr` once; 6: 2026-12-26, blown highlights rebuilt (§3.2a), the tone limit (§3.3a), `wb_preset` in the render (§3.5),
-   the subject mask as shot (§3.3b), Catmull-Rom and the resize in linear light (§3.9), export sharpening (S08)). It rises only when the CPU output of an existing document changes; new ops skipped at
+   the subject mask as shot (§3.3b), automatic exposure held back for faces (§3.3d), Catmull-Rom and the resize in linear light (§3.9), export sharpening (S08)). It rises only when the CPU output of an existing document changes; new ops skipped at
    neutral do not raise it. New-op constants (§3.4, §3.7, §3.8) may be tuned until their goldens are first blessed in Phase 2 with the owner's contact sheet; any later change raises it. (`S02-A4`)
    **The one planned bump:** float stage 5 (§3.9) changes the bytes of exports with lens distortion, straighten or
    resize, so `PIPELINE_VERSION` becomes 4 when it lands in Phase 2. `edit_hash` includes `PIPELINE_VERSION` (S01
@@ -171,7 +171,7 @@ brightest channel. (`S02-A58`, `S02-A59`, `S02-A60`)
 | **`detail.nr`** | §3.4 | new | §3.4 |
 | **`wb_preset`** | §3.5 | `CamWb` | as shot, or ignored |
 | **`detail.dehaze`** | §3.4a | new | §3.4a |
-| auto EV (measured on the decoded pixels at the white balance of `wb_preset`, before desat. and nr; render.rs 75–84) | over every 16th pixel: `Y(clamp(v,0,1))`, keep `< 0.99`; fewer than 100 → 0; `med`, `p995` (sorted, index `n/2`, `n·995/1000`, each ≥ 1e-4); `ev = min(clamp(log2(0.18/med), −2, 2), log2(4/p995))`; `auto_ev = ev + exposure_target_ev` (f64 sum in `resolve`) | 576–591, 76 | non-RAW: `auto_ev = 0` |
+| auto EV (measured on the decoded pixels at the white balance of `wb_preset`, before desat. and nr; render.rs 75–84) | over every 16th pixel: `Y(clamp(v,0,1))`, keep `< 0.99`; fewer than 100 → 0; `med`, `p995` (sorted, index `n/2`, `n·995/1000`, each ≥ 1e-4); `ev = min(clamp(log2(0.18/med), −2, 2), log2(4/p995))`; held back for faces (§3.3d); `auto_ev = ev + exposure_target_ev` (f64 sum in `resolve`) | 576–591, 76 | non-RAW: `auto_ev = 0` |
 | gain + lift | `lift = subject_ev · sample(mask, x/w, y/h)` (mask: `subject::find` through `render::lift_mask`, §3.3b; 0 without mask); `g = 2^(auto_ev + exposure_ev) · 2^lift`; `v_i = v_i · g · wb_i` (`wb` from §3.5); if `lift > 0`: `v = max(Y + (v−Y)(1 + 0.15·lift), 0)` | 151, 160–174 | lift part when `lift = 0` |
 | tone regions | the four totals go through `tone_limits` (§3.3a); `z = log2(max(Y,1e-6)/0.18)`; `b(c,s) = exp(−((z−c)/s)²)`; `ev = 0.015(shadows·b(−2,1.5) + highlights·b(1.5,1.2)) + 0.01(blacks·b(−4.5,1.5) + whites·b(2.8,1.0))`; `v ·= 2^ev` | 362–376 | all four 0 |
 | sat / vibrance | `cur = (max−min)/max` if `max > 1e-6` else 0; `f = (1+sat/100)(1 + vib/100·(1−cur))`; `v = max(Y + (v−Y)f, 0)` | 378–391 | both 0 |
@@ -202,6 +202,8 @@ each, every slider alone up to ±80 and every bundled preset are untouched bit f
 `subject::find` gives the model the decode as shot, at the measured auto EV as shot: no `exposure_target_ev`,
 no `exposure_ev`, no `wb_preset`; EV 0 for a non-RAW. Its edge refinement reads the same pixels. So the mask depends on
 the photo alone and no preset or slider moves it. With a `wb_preset` the auto EV as shot is measured beside the one §3.3 uses.
+It is the measured value **before** §3.3d holds it back for faces, as for the masks (§3.3c): what the models find and which
+pixels a mask reaches did not change with that rule.
 `subject::Mask.raw_max` is the model's highest value before the mask is stretched to 0..1; near 0 means no person.
 (`S02-A66`, `S03-A56`)
 
@@ -234,6 +236,21 @@ preview (S03 §2.27) sample it. A mask that is `off`, has `amount` 0 or no slide
 Tones stay in order for any masks whose weight does not itself depend on brightness: contrast is a power above 0 and the
 tone totals are limited per pixel. A `luma` range can invert them, as any choice by brightness can. Lifted shadows show their noise, because
 `nr` runs before. (`S02-A69`–`S02-A77`)
+
+### 3.3d Automatic exposure stops before a face washes out (`render::spare_faces`)
+
+Only for a RAW whose measured auto EV (§3.3) is above 0. It takes brightening away and does nothing else.
+
+| Step | Rule |
+|---|---|
+| Find | YuNet (bundled, `mem::DETECTORS`) on the decode as shot at its measured auto EV, averaged down to about 640 px in linear light and turned upright by the EXIF orientation; the boxes are turned back (`faces::in_decode`). The four mirrored orientations are turned and stay mirrored |
+| Main faces | score at least 0.8; side (√ of the box area) at least 0.03 of the photo's long side and at least 0.4 of the largest such face's side |
+| Skin | per face the median of `Y` over a 48 × 48 grid on the inner 60% of the box, on the decoded pixels at the white balance of `wb_preset`, before retouch |
+| Limit | `ev = min(ev, max(0, log2(0.30 / skin)))` with the brightest main face. So never darker than as shot, never brighter than measured |
+
+`exposure_target_ev`, `exposure_ev`, subject light and masks add on top. No main face, skin that stays under the limit, a detector that
+fails, or a build without `clip`: the same bits as without the rule. There is no setting for it. 0.30 is about what the camera's own JPEGs give the
+faces that washed out (`docs/spikes.md` § "Faces and automatic exposure"). (`S02-A85`, `S03-A71`, `S03-A72`)
 
 ### 3.4 `detail.nr` (scene-linear, after highlight desat., before exposure; input ≥ 0, unbounded above)
 
@@ -516,6 +533,7 @@ State left by every `RenderError`: nothing written (output file unchanged, `.jpg
 | S02-A82 | Black and white mix (`basic.hsl.*.l` with `basic.monochrome`; no field and no step of its own, since HSL runs before the grey mix): the picture stays grey, blue Luminance −80 and 80 make a blue darker and lighter, green Luminance leaves it alone, 0 gives the bytes of plain black and white; golden `bw_mix`; GPU parity. |
 | S02-A83 | Manual distortion, −100..100 in steps of 20, on four frame shapes, without camera knots, over barrel, pincushion and mixed ones, and with `optics.distortion` off: no edge position maps more than 0.1 px off the photo, the edge is reached (0.999), the source radius grows all the way to the corner, and `unmap` returns within 0.5 px; 0 gives the camera's own knots. GPU against CPU and preview against export in four of these; 0 adds no GPU pass, and after another amount the frame has the bytes of a new engine's. A crop gives that rectangle of the uncropped render at the same amount, byte for byte. Golden `distortion`. |
 | S02-A84 | Clone spot: with a hard edge every pixel of the circle is its source pixel, where a heal takes on the light around the spot; with a soft edge each lies between the two; nothing outside the circle changes, nor anything without a source. Golden `clone`; GPU parity, without a pass of its own. |
+| S02-A85 | Faces and automatic exposure: the brightest of several faces sets the limit; skin under it, no face and an EV at or below 0 keep the EV to the bit; never below 0. Small, unsure and much smaller faces do not count. For all 8 EXIF orientations the detector's picture is upright (mirrored for 2, 4, 5, 7) and a box on it covers the same pixels of the decode. |
 
 ## 6. Non-goals
 

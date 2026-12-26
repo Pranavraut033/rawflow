@@ -496,6 +496,10 @@ struct Decoded {
     measured: Measured,
     /// `measured` at the last `wb_preset` used, if any.
     measured_wb: Mutex<Option<(CamWb, Measured)>>,
+    /// The main faces, looked for on the first render that brightens the photo; empty when the detector failed.
+    faces: OnceLock<Vec<[f32; 4]>>,
+    /// The last `auto_ev` and the `wb_preset` it was measured at.
+    face_ev: Mutex<Option<(Option<CamWb>, f32)>>,
     /// The model's answer, asked for on the first render with a lift or a people mask; `None` when the model failed.
     /// Not set while the model is not installed, so a download works without reopening the photo.
     people: OnceLock<Option<People>>,
@@ -532,7 +536,7 @@ impl Decoded {
             .saturating_add(self.mask_bytes.load(Ordering::SeqCst))
     }
 
-    /// The auto exposure the person finder and the masks see: as shot, without target or slider, as export.
+    /// The auto exposure the finders and the masks see: as shot, not held back for faces, without target or slider, as export.
     fn seen_ev(&self) -> f32 {
         if self.lin.raw {
             self.measured.auto_ev
@@ -567,6 +571,28 @@ impl Decoded {
                 let m = Measured::new(&self.lin.px, Some(cam));
                 *slot = Some((*cam, m));
                 m
+            }
+        }
+    }
+
+    /// The measured exposure at the white balance of `cam`, held back for faces as export does; kept until another balance
+    /// is asked for. The first call that brightens the photo looks for faces.
+    fn auto_ev(&self, cam: Option<&CamWb>) -> f32 {
+        let (ev, lin) = (self.measured_at(cam).auto_ev, &self.lin);
+        if !lin.raw || ev <= 0.0 {
+            return ev;
+        }
+        let mut slot = lock(&self.face_ev);
+        match slot.as_ref() {
+            Some((c, ev)) if c.as_ref() == cam => *ev,
+            _ => {
+                let size = (lin.w, lin.h);
+                let find =
+                    || crate::faces::in_decode(&lin.px, size, lin.orientation, self.seen_ev());
+                let faces = self.faces.get_or_init(find);
+                let ev = render::spare_faces(ev, &lin.px, size, cam, faces);
+                *slot = Some((cam.copied(), ev));
+                ev
             }
         }
     }
@@ -1213,7 +1239,7 @@ impl Engine {
         levels.iter().map(|l| (l.w, l.h)).collect()
     }
 
-    /// Test stat: what `open` measured on the full decode, `(auto_ev, assist gains, full gains)`
+    /// Test stat: what is measured on the full decode as shot, `(auto_ev held back for faces, assist gains, full gains)`
     /// (S03 §2.5, S03-A34).
     #[doc(hidden)]
     #[allow(clippy::type_complexity)]
@@ -1221,10 +1247,12 @@ impl Engine {
         &self,
         session: SessionId,
     ) -> Option<(f32, Option<[f32; 3]>, Option<[f32; 3]>)> {
-        let held = lock(&self.held);
-        let (_, d) = held.iter().find(|(i, _)| *i == session)?;
+        let d = {
+            let held = lock(&self.held);
+            held.iter().find(|(i, _)| *i == session)?.1.clone()
+        };
         let m = d.measured;
-        Some((m.auto_ev, m.wb_assist, m.wb_full))
+        Some((d.auto_ev(None), m.wb_assist, m.wb_full))
     }
 
     /// Test hook: the byte budget of held decodes (default `mem::limits().preview_budget`).
@@ -1404,6 +1432,8 @@ impl Engine {
             gen: self.next.fetch_add(1, Ordering::SeqCst),
             measured: Measured::new(&lin.px, None),
             measured_wb: Mutex::default(),
+            faces: OnceLock::new(),
+            face_ev: Mutex::default(),
             people: OnceLock::new(),
             lift: OnceLock::new(),
             masks: Mutex::default(),
@@ -2100,13 +2130,14 @@ impl Engine {
                 .iter()
                 .enumerate()
                 .any(|(i, m)| local::needs_people(m) || (show == Some(i) && local::has_people(m)));
-        if people {
-            // The model runs without `work`, so that clicks, marks and the crop frame of this photo do not wait for it.
+        {
+            // The models run without `work`, so that clicks, marks and the crop frame of this photo do not wait for them.
             let dec = {
                 let _work = lock(&sess.work);
                 self.decoded(sess)?
             };
-            if dec.people.get().is_none() && subject::available() {
+            dec.auto_ev(CamWb::new(&dec.lin, p.wb_preset).as_ref());
+            if people && dec.people.get().is_none() && subject::available() {
                 dec.people();
             }
         }
@@ -2128,7 +2159,7 @@ impl Engine {
         }
         // Non-RAW: no auto exposure and no target (S02 §2.10), as export.
         let auto_ev = if dec.lin.raw {
-            measured.auto_ev + p.exposure_target_ev
+            dec.auto_ev(p.wb_cam.as_ref()) + p.exposure_target_ev
         } else {
             0.0
         };
@@ -2997,5 +3028,99 @@ mod mask_tests {
         let why = local::Skip::NoPerson;
         assert_eq!(f.skipped_masks, [Skipped { mask: 0, why }]);
         assert!(f.rgba == without.rgba);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+mod face_tests {
+    use super::*;
+    use serde_json::json;
+
+    /// S03-A71: with a made-up answer of the face detector, the preview develops at the export's exposure, as shot and at a
+    /// `wb_preset`, held back by the face, with the target and the slider on top. The masks' exposure is not held back.
+    #[test]
+    fn s03_a71_faces_hold_back_preview_and_export_alike() {
+        let (w, h) = (300usize, 200usize);
+        let face = [0.3f32, 0.2, 0.5, 0.5];
+        let px = (0..w * h).map(|i| {
+            let (x, y) = ((i % w) as f32 / w as f32, (i / w) as f32 / h as f32);
+            let skin = (face[0]..face[2]).contains(&x) && (face[1]..face[3]).contains(&y);
+            if skin {
+                [0.2, 0.13, 0.09]
+            } else {
+                [0.02 + 0.02 * x, 0.03, 0.02]
+            }
+        });
+        let lin = Linear {
+            px: px.collect(),
+            w,
+            h,
+            orientation: 1,
+            raw: true,
+            knots: None,
+            cam: Some(render::CamColor {
+                xyz2cam: [
+                    [0.7374, -0.2389, -0.0551],
+                    [-0.5435, 1.3162, 0.2519],
+                    [-0.1006, 0.1795, 0.6552],
+                ],
+                wb: [2.6, 1.0, 1.8],
+                top: [1.0; 3],
+            }),
+        };
+        let e = Engine::new(false);
+        let mut seen = Vec::new();
+        for (i, wb) in ["as_shot", "tungsten"].into_iter().enumerate() {
+            let doc =
+                json!({ "v": 3, "ops": [{ "basic": { "wb_preset": wb, "exposure_ev": 0.3 } }] });
+            let edit::Loaded::Current(doc) = EditDoc::parse(&doc.to_string()).unwrap() else {
+                panic!("newer");
+            };
+            let (look, _) = resolve_doc(&doc).unwrap();
+            for faces in [vec![face], vec![]] {
+                let s = e.open_linear(lin.clone()).unwrap();
+                let dec = lock(&e.held).last().unwrap().1.clone();
+                dec.faces.set(faces.clone()).unwrap();
+                let view = View {
+                    zoom: Zoom::Fit,
+                    center: (0.5, 0.5),
+                    viewport: (600, 400),
+                };
+                let req = DocRequest {
+                    request_id: 1,
+                    doc: doc.clone(),
+                    view,
+                    before: false,
+                    clip_highlights: false,
+                    clip_shadows: false,
+                    dragging: false,
+                    uncropped: false,
+                    show_mask: None,
+                };
+                let f = e.render_doc(s, &req).unwrap();
+                let st = render::stages_with(lin.clone(), &look, &doc, 0, |_, size, o, ev| {
+                    assert_eq!((size, o, ev), ((w, h), 1, dec.seen_ev()));
+                    faces.clone()
+                });
+                let want = render::quantize8(&st.frame);
+                let rgb: Vec<u8> = f
+                    .rgba
+                    .chunks_exact(4)
+                    .flat_map(|p| p[..3].to_vec())
+                    .collect();
+                assert!(max_channel_diff(&rgb, want.as_raw()).unwrap() <= 1, "{wb}");
+                let p = edit::resolve(&look.preset, &doc);
+                let cam = CamWb::new(&lin, p.wb_preset);
+                let ev = dec.auto_ev(cam.as_ref());
+                assert_eq!(st.info.auto_ev, ev + p.exposure_target_ev, "{wb}");
+                let free = dec.measured_at(cam.as_ref()).auto_ev;
+                assert_eq!(ev < free - 0.3, !faces.is_empty(), "{wb}: {ev} {free}");
+                assert_eq!(dec.seen_ev(), render::auto_exposure_ev(&lin.px));
+                seen.push(((i, faces.len()), ev));
+            }
+        }
+        // The skin is measured at the balance in use.
+        assert!((seen[0].1 - seen[2].1).abs() > 0.05, "{seen:?}");
     }
 }

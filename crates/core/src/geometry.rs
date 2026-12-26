@@ -91,7 +91,7 @@ fn turn_pos(turn: u32, x: f32, y: f32, (bw, bh): (f32, f32)) -> (f32, f32) {
 }
 
 /// `unturn` on fractions of the image (S02 §3.5).
-fn unturn_fraction(turn: u32, u: f32, v: f32) -> (f32, f32) {
+pub(crate) fn unturn_fraction(turn: u32, u: f32, v: f32) -> (f32, f32) {
     match turn {
         90 => (v, 1.0 - u),
         180 => (1.0 - u, 1.0 - v),

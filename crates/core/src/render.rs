@@ -718,9 +718,9 @@ pub struct RenderInfo {
 }
 
 /// What stages 1–4 leave for stage 5.
-struct Staged {
-    frame: Frame32,
-    info: RenderInfo,
+pub(crate) struct Staged {
+    pub(crate) frame: Frame32,
+    pub(crate) info: RenderInfo,
     p: Params,
     knots: Option<Vec<f32>>,
     orientation: u16,
@@ -779,6 +779,17 @@ fn staged(
 }
 
 fn stages(lin: Linear, look: &Look, edit: &crate::edit::EditDoc, seed: u64) -> Staged {
+    stages_with(lin, look, edit, seed, crate::faces::in_decode)
+}
+
+/// `stages` with the face finder given, so that a test can make up its answer.
+pub(crate) fn stages_with(
+    lin: Linear,
+    look: &Look,
+    edit: &crate::edit::EditDoc,
+    seed: u64,
+    find_faces: impl FnOnce(&[[f32; 3]], (usize, usize), u16, f32) -> Vec<[f32; 4]>,
+) -> Staged {
     let desat = lin.fades();
     let mut p = crate::edit::resolve(&look.preset, edit);
     p.wb_cam = CamWb::new(&lin, p.wb_preset);
@@ -804,19 +815,23 @@ fn stages(lin: Linear, look: &Look, edit: &crate::edit::EditDoc, seed: u64) -> S
     } else {
         0.0
     };
+    // The face and person finders and the masks see the measured exposure as shot, nothing the preset, a slider or a face
+    // changes, so the mask of a photo never moves. `Engine::draw` does the same.
+    let seen_ev = match &p.wb_cam {
+        Some(_) if raw => auto_ev_balanced(&px, None),
+        _ => measured_ev,
+    };
     let auto_ev = if raw {
-        measured_ev + p.exposure_target_ev
+        let faces = if measured_ev > 0.0 {
+            find_faces(&px, (w, h), orientation, seen_ev)
+        } else {
+            Vec::new()
+        };
+        spare_faces(measured_ev, &px, (w, h), p.wb_cam.as_ref(), &faces) + p.exposure_target_ev
     } else {
         0.0
     };
     let total_ev = auto_ev + p.exposure_ev;
-    // The person finder and the masks see the measured exposure as shot, nothing the preset or a slider adds, so the mask of a
-    // photo never moves. `Engine::draw` does the same.
-    let seen_ev = match &p.wb_cam {
-        _ if !raw || (p.subject_lift == 0.0 && p.local.is_empty()) => 0.0,
-        Some(_) => auto_ev_balanced(&px, None),
-        None => measured_ev,
-    };
     let masked = p.local.iter().any(crate::local::needs_people);
     let people = (masked || p.subject_lift != 0.0)
         .then(|| crate::subject::find(&px, w, h, seen_ev))
@@ -1794,6 +1809,51 @@ pub(crate) fn auto_ev_balanced(px: &[[f32; 3]], cam: Option<&CamWb>) -> f32 {
     ev.min((4.0 / p995).log2())
 }
 
+/// The scene-linear luminance of skin that automatic exposure brightens up to: what the camera's own JPEGs of the sample
+/// photos give the faces that wash out without it (docs/spikes.md, Faces and automatic exposure).
+const SKIN_MAX: f32 = 0.30;
+
+/// The measured exposure `ev`, held back before a face washes out (S02 §3.3d): it stops where the brightest of `faces`
+/// (fractions of the decode) reaches [`SKIN_MAX`] at the white balance of `cam`. Only brightening is taken away, down to as shot.
+pub(crate) fn spare_faces(
+    ev: f32,
+    px: &[[f32; 3]],
+    size: (usize, usize),
+    cam: Option<&CamWb>,
+    faces: &[[f32; 4]],
+) -> f32 {
+    let skin = faces.iter().map(|b| skin_luma(px, size, cam, *b));
+    skin_cap(ev, skin.fold(0.0, f32::max))
+}
+
+/// `ev` stopped where `skin` reaches [`SKIN_MAX`]; never under 0, never more than `ev`.
+fn skin_cap(ev: f32, skin: f32) -> f32 {
+    if ev <= 0.0 || skin <= 0.0 {
+        return ev;
+    }
+    ev.min((SKIN_MAX / skin).log2().max(0.0))
+}
+
+/// The median luminance as shot of the inner 60% of a face box, where skin is the most of it, on a 48 × 48 grid.
+fn skin_luma(
+    px: &[[f32; 3]],
+    (w, h): (usize, usize),
+    cam: Option<&CamWb>,
+    [x0, y0, x1, y1]: [f32; 4],
+) -> f32 {
+    const N: usize = 48;
+    let at = |a: f32, b: f32, i: usize, n: usize| {
+        let v = a + (b - a) * (0.2 + 0.6 * (i as f32 + 0.5) / N as f32);
+        ((v * n as f32).max(0.0) as usize).min(n.saturating_sub(1))
+    };
+    let mut l: Vec<f32> = (0..N * N)
+        .filter_map(|i| px.get(at(y0, y1, i / N, h) * w + at(x0, x1, i % N, w)))
+        .map(|p| luma(&balanced(*p, cam)))
+        .collect();
+    l.sort_unstable_by(f32::total_cmp);
+    l.get(l.len() / 2).copied().unwrap_or_default()
+}
+
 /// y = x^c / (x^c + k): mid-grey 0.18 → target t (skew moves t), asymptote 1.
 /// Applied 60% on the max channel (keeps hue) and 40% per channel (lets highlights go white).
 pub struct Sigmoid {
@@ -2694,6 +2754,53 @@ pub(crate) fn to_u8(v: f32) -> u8 {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
+
+    /// S02-A85: a face stops the brightening and does nothing else.
+    #[test]
+    fn s02_a85_the_brightest_face_stops_the_brightening() {
+        let (w, h) = (200usize, 100usize);
+        // A dark photo with three "faces" of flat skin, with eyes and a mouth in a few pixels.
+        let boxes = [
+            [0.1, 0.2, 0.2, 0.4],
+            [0.4, 0.2, 0.5, 0.4],
+            [0.7, 0.2, 0.8, 0.4],
+        ];
+        let photo = |skin: [f32; 3]| -> Vec<[f32; 3]> {
+            let mut px = vec![[0.02f32; 3]; w * h];
+            for (i, p) in px.iter_mut().enumerate() {
+                let (x, y) = ((i % w) as f32 / w as f32, (i / w) as f32 / h as f32);
+                for ([x0, y0, x1, y1], s) in boxes.iter().zip(skin) {
+                    if (*x0..*x1).contains(&x) && (*y0..*y1).contains(&y) {
+                        *p = if i % 7 == 0 { [0.001; 3] } else { [s; 3] };
+                    }
+                }
+            }
+            px
+        };
+        let ev = |skin, ev, faces: &[[f32; 4]]| spare_faces(ev, &photo(skin), (w, h), None, faces);
+        let near = |a: f32, b: f32| assert!((a - b).abs() < 1e-4, "{a} {b}");
+        near(ev([0.15, 0.05, 0.05], 2.0, &boxes), 1.0);
+        // Whatever the order, the brightest one counts.
+        near(ev([0.05, 0.05, 0.15], 2.0, &boxes), 1.0);
+        // Skin that stays under the limit, and no face at all: the same bits.
+        for (skin, e, faces) in [
+            (0.07, 2.0, &boxes[..]),
+            (0.15, 0.9, &boxes),
+            (0.9, 1.7, &[]),
+        ] {
+            assert_eq!(ev([skin; 3], e, faces).to_bits(), f32::to_bits(e));
+        }
+        // Never under as shot, and a photo that is darkened anyway is left alone.
+        assert_eq!(ev([0.9; 3], 1.5, &boxes), 0.0);
+        for e in [0.0f32, -0.7] {
+            assert_eq!(ev([0.9; 3], e, &boxes).to_bits(), e.to_bits());
+        }
+        // Boxes over the edge or without area, black skin and no pixels are answers too.
+        let odd = [[-0.5, -0.5, 1.5, 1.5], [0.5; 4], [2.0, 2.0, 3.0, 3.0]];
+        assert_eq!(ev([0.01; 3], 2.0, &odd), 2.0);
+        assert_eq!(ev([0.0; 3], 2.0, &boxes), 2.0);
+        assert_eq!(spare_faces(2.0, &[], (0, 0), None, &boxes), 2.0);
+    }
 
     #[test]
     fn raster_strips_match_whole_image_conversion() {
