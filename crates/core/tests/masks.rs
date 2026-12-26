@@ -247,7 +247,7 @@ fn s02_a76_tones_never_invert_under_masks() {
             p.lut_strength = 0.0;
             (p.clarity, p.sharpen_amount, p.grain_amount, p.vignette) = (0.0, 0.0, 0.0, 0.0);
             (p.dehaze, p.nr_luma, p.nr_color) = (0.0, 0.0, 0.0);
-            (p.split, p.curves_preset) = ([0.0; 5], Default::default());
+            (p.split, p.curves_preset) = ([0.0; 7], Default::default());
             // A tint makes grey a colour, which the colour sliders then act on.
             p.hsl = [[0.0; 3]; 8];
             p.local_layers = local::layers(&p.local, &ramp, w, h, 0.0, None).on;
