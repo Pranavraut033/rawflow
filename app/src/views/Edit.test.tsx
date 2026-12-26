@@ -398,7 +398,7 @@ it("S10-A35 ⌘Z after Auto undoes that one commit; ⌘C then ⇧⌘V opens the 
   const boxes = within(dlg).getAllByRole("checkbox") as HTMLInputElement[];
   const ticked = boxes.filter((x) => x.checked).map((x) => x.parentElement?.textContent);
   expect(ticked).toEqual(["Preset and strength", "Light and tone curve", "White balance", "Colour", "Detail", "Effects"]);
-  expect(boxes).toHaveLength(10);
+  expect(boxes).toHaveLength(11);
   const paste = within(dlg).getByRole("button", { name: "Paste" });
   expect(paste).toBeEnabled();
   for (const box of boxes.filter((x) => x.checked)) fireEvent.click(box);
