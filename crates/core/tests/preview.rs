@@ -1589,7 +1589,7 @@ fn s03_a34_auto_wb_and_ev_from_the_full_decode() {
         seed,
         None,
         s,
-        lin.raw,
+        lin.fades(),
     );
     let knots = lin.knots.as_deref().filter(|_| p.distortion);
     let dev = rawflow_core::geometry::apply(dev, &p.geometry, lin.orientation, knots);

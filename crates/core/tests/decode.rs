@@ -345,6 +345,189 @@ fn s02_a18_highlight_desaturation_is_raw_only() {
     assert_eq!(render::highlight_desat(v, false), v);
 }
 
+// ---------- highlights at decode (S02 §3.2a) ----------
+
+/// Sony A6100's D65 matrix; white balances of three sample files, one with red below green, and none.
+const XYZ_TO_CAM: [f32; 9] = [
+    0.7657, -0.2847, -0.0607, -0.4083, 1.1966, 0.2389, -0.0684, 0.1418, 0.5844,
+];
+const WBS: [[f32; 3]; 5] = [
+    [3.289, 1.0, 1.410],
+    [2.672, 1.0, 1.859],
+    [1.953, 1.0, 3.176],
+    [0.8, 1.0, 2.4],
+    [1.0, 1.0, 1.0],
+];
+
+/// A one-row RAW of camera RGB pixels (1.0 = white level). Without `d65` its matrix is for illuminant A.
+fn raw_row(px: &[[f32; 3]], wb: [f32; 3], d65: bool) -> rawler::RawImage {
+    use rawler::imgop::xyz::Illuminant;
+    use rawler::rawimage::{BlackLevel, RawImageData, RawPhotometricInterpretation, WhiteLevel};
+    let illu = if d65 { Illuminant::D65 } else { Illuminant::A };
+    let cam = rawler::decoders::Camera {
+        color_matrix: [(illu, XYZ_TO_CAM.to_vec())].into(),
+        ..Default::default()
+    };
+    rawler::RawImage::new_with_data(
+        cam,
+        RawImageData::Float(px.concat()),
+        px.len() * 3,
+        1,
+        3,
+        [wb[0], wb[1], wb[2], f32::NAN],
+        RawPhotometricInterpretation::LinearRaw,
+        Some(BlackLevel::zero(1, 1, 3)),
+        Some(WhiteLevel(vec![1; 3])),
+        false,
+    )
+}
+
+/// What rawler's own white balance and calibration make of `raw` (v1's decode).
+fn rawler_linear(raw: &rawler::RawImage) -> Vec<[f32; 3]> {
+    use rawler::imgop::develop::{Intermediate, ProcessingStep as S, RawDevelop};
+    let steps = [
+        S::Rescale,
+        S::Demosaic,
+        S::CropActiveArea,
+        S::WhiteBalance,
+        S::Calibrate,
+        S::CropDefault,
+    ];
+    match RawDevelop::new_with(&steps).develop_intermediate(raw) {
+        Ok(Intermediate::ThreeColor(img)) => img.data,
+        _ => panic!("not a three-colour image"),
+    }
+}
+
+/// `scene` (white-balanced RGB) times 0..`top` in `n` steps, as a sensor that saturates at `sat` records it.
+fn exposed(scene: [f32; 3], wb: [f32; 3], sat: f32, top: f32, n: usize) -> Vec<[f32; 3]> {
+    (0..n)
+        .map(|i| {
+            let e = top * i as f32 / (n - 1) as f32;
+            [0, 1, 2].map(|c| (scene[c] * e / wb[c]).min(sat))
+        })
+        .collect()
+}
+
+/// The pixels stage 2 goes on with: decoded, clamped, faded where the file still needs it.
+fn scene_linear(raw: &rawler::RawImage) -> Vec<[f32; 3]> {
+    let lin = render::linear_from_raw(raw).unwrap();
+    let on = lin.fades();
+    lin.px
+        .iter()
+        .map(|p| render::highlight_desat(p.map(|c| c.max(0.0)), on))
+        .collect()
+}
+
+/// The most any pixel's green lies below both red and blue.
+fn magenta(px: &[[f32; 3]]) -> f32 {
+    px.iter().fold(0.0, |m, [r, g, b]| m.max(r.min(*b) - g))
+}
+
+/// The largest change of a channel from one pixel to the next.
+fn jump(px: &[[f32; 3]]) -> f32 {
+    px.windows(2)
+        .flat_map(|w| [0, 1, 2].map(|c| (w[1][c] - w[0][c]).abs()))
+        .fold(0.0, f32::max)
+}
+
+/// S02-A58: a white wall exposed from black to far past clipping stays neutral, never magenta, never darker and
+/// without a jump, on the rebuilt path and on rawler's.
+#[test]
+fn s02_a58_ramp_through_clipping() {
+    let n = 8001;
+    for wb in WBS {
+        for sat in [0.99, 1.0, 1.069] {
+            for d65 in [true, false] {
+                if !d65 && wb[0] < 1.0 {
+                    // rawler's soft clip itself jumps (0.03) when green does not clip first; no sample file does that.
+                    continue;
+                }
+                let raw = raw_row(&exposed([1.0; 3], wb, sat, 4.0, n), wb, d65);
+                let px = scene_linear(&raw);
+                let (magenta, jump) = (magenta(&px), jump(&px));
+                let mut tint = 0f32;
+                for p in &px {
+                    let (hi, lo) = (p[0].max(p[1]).max(p[2]), p[0].min(p[1]).min(p[2]));
+                    tint = tint.max(hi - lo);
+                }
+                let what = format!("wb {wb:?} sat {sat} d65 {d65}");
+                println!("S02-A58 {what}: tint {tint:.4} magenta {magenta:.4} jump {jump:.5}");
+                assert!(magenta < 0.005, "{what}: magenta {magenta}");
+                assert!(jump < 0.005, "{what}: jump {jump}"); // the scene itself rises 0.0005 a step
+                if d65 {
+                    assert!(tint < 0.005, "{what}: tint {tint}");
+                    let down = px.windows(2).any(|w| w[1][1] < w[0][1] - 1e-5);
+                    assert!(!down, "{what}: darker as the light rises");
+                }
+                let end = px[n - 1];
+                assert!((end[0] - end[2]).abs() < 0.005, "{what}: blown is {end:?}");
+            }
+        }
+    }
+}
+
+/// S02-A58, coloured light: no jump on the way to white, never magenta, and a pixel with a
+/// channel left keeps its colour and its shading.
+#[test]
+fn s02_a58_only_blown_pixels_go_neutral() {
+    let n = 8001;
+    for wb in WBS {
+        for scene in [
+            [0.20, 0.45, 1.0], // evening sky
+            [0.45, 0.70, 1.0], // sky
+            [0.80, 0.90, 1.0], // pale sky
+            [1.0, 0.70, 0.55], // skin
+            [1.0, 0.55, 0.15], // lamp
+        ] {
+            let raw = raw_row(&exposed(scene, wb, 1.0, 8.0, n), wb, true);
+            let px = scene_linear(&raw);
+            let (magenta, jump) = (magenta(&px), jump(&px));
+            println!("S02-A58 wb {wb:?} scene {scene:?}: jump {jump:.4} magenta {magenta:.4}");
+            assert!(jump < 0.02, "wb {wb:?} scene {scene:?}: jump {jump}"); // the scene rises 0.001 a step
+                                                                            // Red below green only at a white balance no sample has: red then clips first and 2 % is left.
+            let limit = if wb[0] < 1.0 { 0.025 } else { 0.005 };
+            assert!(
+                magenta < limit,
+                "wb {wb:?} scene {scene:?}: magenta {magenta}"
+            );
+        }
+    }
+    // Green and blue blown, red not (daylight cloud): red still draws the cloud.
+    let wb = WBS[0];
+    let at = |r: f32| render::rebuild_highlights([r, 1.0, 1.0], wb);
+    let (a, b) = (at(0.6), at(0.8));
+    assert_eq!((a[0], b[0]), (0.6 * wb[0], 0.8 * wb[0]));
+    assert!(b[1] > a[1] + 0.5 && b[2] > a[2] + 0.5, "{a:?} {b:?}");
+    // One channel blown is not a blown pixel: the other two are untouched.
+    let p = render::rebuild_highlights([1.0, 0.5, 0.2], wb);
+    assert_eq!(p, [wb[0], 0.5, 0.2 * wb[2]]);
+}
+
+/// S02-A59: below clipping the decode is rawler's bit for bit; a file without a D65 matrix is rawler's
+/// everywhere and keeps the fade; missing white balance counts as 1.0.
+#[test]
+fn s02_a59_unclipped_and_fallback_decode_as_before() {
+    let wb = WBS[1];
+    let dark: Vec<[f32; 3]> = (0..4096u32)
+        .map(|i| [i % 16, i / 16 % 16, i / 256].map(|c| c as f32 / 80.0))
+        .collect();
+    let raw = raw_row(&dark, wb, true);
+    let lin = render::linear_from_raw(&raw).unwrap();
+    assert!(lin.raw && lin.has_matrix && !lin.fades());
+    assert_eq!(lin.px, rawler_linear(&raw));
+
+    let blown = exposed([1.0, 0.8, 0.6], wb, 1.0, 4.0, 4096);
+    let raw = raw_row(&blown, wb, false);
+    let lin = render::linear_from_raw(&raw).unwrap();
+    assert!(lin.raw && !lin.has_matrix && lin.fades());
+    assert_eq!(lin.px, rawler_linear(&raw));
+
+    let none = render::linear_from_raw(&raw_row(&dark, [f32::NAN; 3], true)).unwrap();
+    let ones = render::linear_from_raw(&raw_row(&dark, [1.0; 3], true)).unwrap();
+    assert_eq!(none.px, ones.px);
+}
+
 #[test]
 fn s02_a19_distortion_is_ignored_without_knots() {
     let p = small_jpeg(&dir("a19"), 1.0);

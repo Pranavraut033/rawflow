@@ -9,9 +9,14 @@ Edit documents and presets that feed `Params` are in [core-edit-model.md](core-e
   it. The preview engine is never exported; its GPU path must match the CPU path within the S03 parity
   tolerance (`crates/core/tests/parity.rs`: max ≤ 2/255, mean ≤ 0.25/255).
 - **Pipeline order is fixed and written at the top of `render.rs`.** Read it there before changing a
-  stage: rawler linear develop → scene-linear adjustments → sigmoid tone curve → sRGB encode → display
-  stage (clarity, `.cube` LUT × strength, split tone, fade, vignette, grain) → lens distortion →
+  stage: rawler linear develop (blown highlights rebuilt) → scene-linear adjustments → sigmoid tone curve → sRGB encode →
+  display stage (clarity, `.cube` LUT × strength, split tone, fade, vignette, grain) → lens distortion →
   orientation, rotate, straighten, crop, resize → JPEG q90 + EXIF. Moving a stage changes every golden.
+- **Blown highlights are rebuilt at decode, in camera space** (`render::rebuild_highlights`, S02 §3.2a), for RAWs with
+  a 3×3 D65 matrix (`Linear::has_matrix`). Only there is it known which channel clipped, so the fade to neutral of fully
+  blown pixels is part of it. Every other RAW keeps rawler's calibration and the max-channel fade in stage 2.
+  `Linear::fades()` is the one switch between the two, for the CPU and the GPU; never re-key the stage-2 fade or run it on
+  a rebuilt file. Decoded values run well above 1 (5.35 at most on the samples), so a new measurement must cope with that.
 - `develop()` in `render.rs` is the pure pixel function the goldens exercise; `render()` wraps it with
   decode and encode.
 - **Stage 5 (geometry) is one bilinear resample.** `geometry::Mapper` maps each output pixel to a source

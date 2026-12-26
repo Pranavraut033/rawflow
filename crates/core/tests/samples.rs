@@ -142,8 +142,13 @@ fn arws(dir: &Path) -> Vec<PathBuf> {
     v
 }
 
-/// What v1's `decode` made of an ARW: rawler's linear develop, as-shot white balance.
+/// What v1's `decode` made of a RAW: rawler's linear develop, as-shot white balance.
 fn v1_decode(p: &Path) -> Vec<[f32; 3]> {
+    rawler_px(p, true)
+}
+
+/// rawler's linear develop of `p`, or with `calibrated` false the camera RGB it starts from.
+fn rawler_px(p: &Path, calibrated: bool) -> Vec<[f32; 3]> {
     use rawler::decoders::RawDecodeParams;
     use rawler::imgop::develop::{Intermediate, ProcessingStep, RawDevelop};
     use rawler::rawsource::RawSource;
@@ -152,14 +157,15 @@ fn v1_decode(p: &Path) -> Vec<[f32; 3]> {
     let raw = dec
         .raw_image(&src, &RawDecodeParams::default(), false)
         .unwrap();
-    let steps = [
+    let mut steps = vec![
         ProcessingStep::Rescale,
         ProcessingStep::Demosaic,
         ProcessingStep::CropActiveArea,
-        ProcessingStep::WhiteBalance,
-        ProcessingStep::Calibrate,
         ProcessingStep::CropDefault,
     ];
+    if calibrated {
+        steps.extend([ProcessingStep::WhiteBalance, ProcessingStep::Calibrate]);
+    }
     match RawDevelop::new_with(&steps)
         .develop_intermediate(&raw)
         .unwrap()
@@ -176,7 +182,59 @@ fn mean_rb(px: &[[f32; 3]]) -> f64 {
     r / b
 }
 
-/// S02-A23: `as_shot` is v1's decode; the presets are ordered by colour temperature and repeatable.
+/// Every pixel of `new` (the decode of `f`) is v1's, bit for bit, unless a camera channel is above 0.90 (where
+/// rebuilding starts) or the result is above 1.0 (where rawler compressed it). Returns how many are.
+fn assert_v1_below_clipping(f: &Path, new: &[[f32; 3]], v1: &[[f32; 3]]) -> usize {
+    let cam = rawler_px(f, false);
+    assert_eq!((new.len(), cam.len()), (v1.len(), v1.len()), "{f:?}");
+    let mut above = 0;
+    for (i, ((n, o), c)) in new.iter().zip(v1).zip(&cam).enumerate() {
+        if n.iter().any(|&v| v > 1.0) || c.iter().any(|&v| v > 0.9) {
+            above += 1;
+        } else {
+            assert_eq!(n, o, "{f:?}: pixel {i}");
+        }
+    }
+    above
+}
+
+/// S02-A59 on real files: v1's decode below clipping, and at least one whole file with nothing above it.
+/// Prints auto EV before and after (docs/spikes.md).
+#[test]
+fn s02_a59_samples_decode_as_before_below_clipping() {
+    let _g = lock();
+    let Some(dir) = samples_or_skip() else { return };
+    // Three ARWs (from the second, which clips nothing) and the other makers: three decodes a file are slow in debug.
+    let mut files: Vec<PathBuf> = arws(&dir).into_iter().skip(1).step_by(11).collect();
+    if let Some(m) = std::env::var_os("RAWFLOW_SAMPLES_MAKERS").map(PathBuf::from) {
+        let raws = ["cr2", "nef", "orf", "rw2", "pef"];
+        let all = std::fs::read_dir(m).into_iter().flatten().flatten();
+        files.extend(
+            all.map(|e| e.path())
+                .filter(|p| raws.contains(&ext(p).as_str())),
+        );
+    }
+    let mut same = 0;
+    for f in &files {
+        let name = f.file_name().unwrap().to_string_lossy().into_owned();
+        let (new, v1) = (
+            render::decode(f, WbPreset::AsShot).unwrap().px,
+            v1_decode(f),
+        );
+        let above = assert_v1_below_clipping(f, &new, &v1);
+        same += usize::from(new == v1);
+        println!(
+            "S02-A59 {name}: {:.3} % at or near clipping, auto EV {:+.3} -> {:+.3}",
+            100.0 * above as f64 / new.len() as f64,
+            render::auto_exposure_ev(&v1),
+            render::auto_exposure_ev(&new)
+        );
+    }
+    println!("S02-A59: {same} of {} files are v1's bytes", files.len());
+    assert!(same > 0, "no sample decodes exactly as v1");
+}
+
+/// S02-A23: `as_shot` is v1's decode below clipping; the presets are ordered by colour temperature and repeatable.
 #[test]
 fn s02_a23_wb_presets_decode() {
     let _g = lock();
@@ -185,10 +243,7 @@ fn s02_a23_wb_presets_decode() {
         return common::skip("samples", "no ARW in RAWFLOW_SAMPLES; S02-A23");
     };
     let as_shot = render::decode(&arw, WbPreset::AsShot).unwrap();
-    assert!(
-        as_shot.px == v1_decode(&arw),
-        "as_shot differs from the v1 decode"
-    );
+    assert_v1_below_clipping(&arw, &as_shot.px, &v1_decode(&arw));
     assert!(as_shot.raw && as_shot.has_matrix);
     // Tungsten 2850 K, fluorescent 3800 K, daylight 5500 K, flash 6000 K, cloudy 6500 K, shade 7500 K.
     let order = [

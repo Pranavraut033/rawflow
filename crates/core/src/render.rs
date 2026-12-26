@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! RAW → JPEG pipeline, SPEC §3a order:
-//! rawler linear develop (demosaic, as-shot WB, cam→linear sRGB)
+//! rawler linear develop (demosaic), blown channels rebuilt, as-shot WB, cam→linear sRGB
 //! → retouch spots (`retouch.rs`), only when the photo has any
-//! → **scene-linear**: highlight fade, exposure (auto + preset + edit), WB shift, tone regions,
-//!   saturation/vibrance, HSL, monochrome
+//! → **scene-linear**: highlight fade (only RAWs without a D65 matrix), exposure (auto + preset + edit),
+//!   WB shift, tone regions, saturation/vibrance, HSL, monochrome
 //! → sigmoid tone curve (contrast, skew, partial hue preservation) → sRGB encode
 //! → **display**: clarity, `.cube` LUT × strength, split tone, fade, vignette, grain
 //! → lens distortion (camera's knots) → orientation, rotate, straighten, crop, resize
@@ -105,7 +105,16 @@ pub struct Linear {
     pub orientation: u16,
     pub raw: bool,
     pub knots: Option<Vec<f32>>,
+    /// A RAW with a 3×3 D65 matrix: `wb_preset` works, and its highlights were rebuilt in camera space at decode.
     pub has_matrix: bool,
+}
+
+impl Linear {
+    /// Whether stage 2 fades bright pixels to neutral (S02 §3.3): only a RAW that rawler calibrated. Where the
+    /// highlights were rebuilt at decode, blown pixels are neutral already and a fade would undo the rest.
+    pub fn fades(&self) -> bool {
+        self.raw && !self.has_matrix
+    }
 }
 
 /// Display-encoded float frame (S02 §3.10), not clamped.
@@ -235,7 +244,8 @@ pub fn wb_preset_coeffs(matrix: Option<&[[f32; 3]; 3]>, kelvin: f32) -> Option<[
     ok.then(|| [r / g, 1.0, b / g, 1.0])
 }
 
-/// The 3×3 XYZ→camera matrix of a RAW (S02 §3.5): the D65 one; `None` when rawler has none for D65.
+/// The 3×3 XYZ→camera matrix of a RAW (S02 §3.5): the D65 one; `None` when rawler has none for D65 or
+/// the sensor has four colours (its matrix is 4×3).
 fn camera_matrix(raw: &rawler::RawImage) -> Option<[[f32; 3]; 3]> {
     use rawler::imgop::xyz::Illuminant;
     let found = raw.color_matrix_find_first([Illuminant::D65]);
@@ -278,30 +288,104 @@ fn decode_raw(path: &Path, wb: WbPreset) -> Result<(Linear, bool), RenderError> 
         .exif
         .orientation
         .unwrap_or(1);
-    let linear = RawDevelop::new_with(&[
+    let lin = Linear {
+        orientation,
+        knots: crate::lens::knots_for(src.buf()),
+        ..linear_from_raw(&raw)?
+    };
+    Ok((lin, wb_unusable))
+}
+
+/// Stage 1 of a RAW from its sensor data (S02 §3.2), with orientation 1 and no lens knots.
+#[doc(hidden)]
+pub fn linear_from_raw(raw: &rawler::RawImage) -> Result<Linear, RenderError> {
+    let matrix = camera_matrix(raw);
+    let mut steps = vec![
         ProcessingStep::Rescale,
         ProcessingStep::Demosaic,
         ProcessingStep::CropActiveArea,
-        ProcessingStep::WhiteBalance,
-        ProcessingStep::Calibrate,
         ProcessingStep::CropDefault,
-    ]);
-    let Intermediate::ThreeColor(img) = linear.develop_intermediate(&raw).map_err(raw_err)? else {
+    ];
+    if matrix.is_none() {
+        // rawler's own calibration also handles four colours and other illuminants.
+        steps.extend([ProcessingStep::WhiteBalance, ProcessingStep::Calibrate]);
+    }
+    let developed = RawDevelop::new_with(&steps).develop_intermediate(raw);
+    let Intermediate::ThreeColor(mut img) = developed.map_err(raw_err)? else {
         return Err(RenderError::DecodeUnsupported);
     };
-    let has_matrix = matrix.is_some();
-    drop(raw);
-    let (w, h) = (img.dim().w, img.dim().h);
-    let lin = Linear {
+    if let Some(m) = &matrix {
+        let [r, g, b, _] = raw.wb_coeffs;
+        // Old files may hold no coefficients: 1.0, as rawler does.
+        let wb = if r.is_nan() { [1.0; 3] } else { [r, g, b] };
+        calibrate(&mut img.data, wb, m);
+    }
+    Ok(Linear {
+        w: img.dim().w,
+        h: img.dim().h,
         px: img.data,
-        w,
-        h,
-        orientation,
+        orientation: 1,
         raw: true,
-        knots: crate::lens::knots_for(src.buf()),
-        has_matrix,
-    };
-    Ok((lin, wb_unusable))
+        knots: None,
+        has_matrix: matrix.is_some(),
+    })
+}
+
+/// Camera RGB (1.0 = sensor white level) to linear sRGB in place: [`rebuild_highlights`], then the matrix with
+/// rawler's arithmetic (`map_3ch_to_rgb`), so a pixel it does not compress keeps its bytes. No upper limit.
+fn calibrate(px: &mut [[f32; 3]], wb: [f32; 3], xyz2cam: &[[f32; 3]; 3]) {
+    use rawler::imgop::matrix::{multiply, normalize, pseudo_inverse};
+    let [m0, m1, m2] = *xyz2cam;
+    let rgb2cam = multiply(
+        &[m0, m1, m2, [0.0; 3]],
+        &rawler::imgop::xyz::SRGB_TO_XYZ_D65,
+    );
+    let cam2rgb = pseudo_inverse(normalize(rgb2cam));
+    px.par_iter_mut().for_each(|p| {
+        let green = clipped(p[1]);
+        let [r, g, b] = rebuild_highlights(*p, wb);
+        let out = cam2rgb.map(|[x, y, z, _]| {
+            let v = x * r + y * g + z * b;
+            if v < 0.0 {
+                0.0
+            } else {
+                v
+            }
+        });
+        // A clipped green is never the lowest channel, which would read as magenta.
+        *p = [out[0], out[1].max(green * out[0].min(out[2])), out[2]];
+    });
+}
+
+/// How far a camera value (1.0 = white level) is clipped, 0..1. The sample files of five makers saturate between
+/// 0.99 and 1.07 (docs/spikes.md); the ramp below that keeps the change gradual.
+fn clipped(c: f32) -> f32 {
+    let t = ((c - 0.90) / 0.08).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// White balance of one camera pixel with its clipped channels raised to what the others say (S02 §3.2a). Never
+/// darker. With all three clipped, every channel gets the brightest one: neutral, so a blown sky has no tint.
+/// ponytail: each pixel on its own; colour from around the blown area (darktable's "opposed") is the upgrade.
+#[doc(hidden)]
+pub fn rebuild_highlights(cam: [f32; 3], wb: [f32; 3]) -> [f32; 3] {
+    let [tr, tg, tb] = cam.map(clipped);
+    let [r, g, b] = [cam[0] * wb[0], cam[1] * wb[1], cam[2] * wb[2]];
+    if tr + tg + tb == 0.0 {
+        return [r, g, b];
+    }
+    // What channel `a` and `b` say of the third: their geometric mean, and at least one where the other is clipped too.
+    let est =
+        |(a, ta): (f32, f32), (b, tb): (f32, f32)| (a * b).max(0.0).sqrt().max(tb * a).max(ta * b);
+    let raise = |v: f32, t: f32, to: f32| v + t * (to - v).max(0.0);
+    // Red and blue do not pass a green that is not clipped, which would read as magenta.
+    let cap = |e: f32| e.min(g) + tg * (e - e.min(g));
+    let (pr, pg, pb) = ((r, tr), (g, tg), (b, tb));
+    [
+        raise(r, tr, cap(est(pg, pb))),
+        raise(g, tg, est(pr, pb)),
+        raise(b, tb, cap(est(pr, pg))),
+    ]
 }
 
 /// A JPEG that does not end with its EOI marker `FF D9` was cut short (S02 §3.2, A36). Cameras pad
@@ -502,6 +586,7 @@ fn stages(
     edit: &crate::edit::EditDoc,
     seed: u64,
 ) -> Staged {
+    let desat = lin.fades();
     let Linear {
         mut px,
         w,
@@ -556,7 +641,7 @@ fn stages(
         seed,
         subject.as_ref().map(|(m, e)| (m.as_slice(), *e)),
         1.0,
-        raw,
+        desat,
     );
     let info = RenderInfo {
         width: w as u32,
@@ -671,8 +756,8 @@ pub fn grain_seed(blake3_hex: &str) -> u64 {
 }
 
 /// `develop` on a `w × h` rectangle whose top-left is `origin` in a full image of size `full`
-/// (both at `scale`; S02 §3.13). Position-dependent steps use full-image coordinates. `raw` =
-/// false (a decoded JPEG, PNG or TIFF) skips the highlight desaturation (S02 §2.10).
+/// (both at `scale`; S02 §3.13). Position-dependent steps use full-image coordinates. `desat` =
+/// false skips the highlight desaturation ([`Linear::fades`]).
 #[allow(clippy::too_many_arguments)]
 pub fn develop_region(
     px: &mut [[f32; 3]],
@@ -686,7 +771,7 @@ pub fn develop_region(
     seed: u64,
     subject: Option<(&[f32], f32)>,
     scale: f32,
-    raw: bool,
+    desat: bool,
 ) -> Frame32 {
     let mut out = px.to_vec();
     out.resize(w * h, [0.0; 3]);
@@ -701,7 +786,7 @@ pub fn develop_region(
         seed,
         subject,
         scale,
-        raw,
+        desat,
     )
 }
 
@@ -731,17 +816,17 @@ pub(crate) fn develop_owned(
     seed: u64,
     subject: Option<(&[f32], f32)>,
     scale: f32,
-    raw: bool,
+    desat: bool,
 ) -> Frame32 {
     px.resize(w * h, [0.0; 3]);
     develop_into(
-        &mut px, w, h, region, auto_ev, p, lut, seed, subject, scale, raw,
+        &mut px, w, h, region, auto_ev, p, lut, seed, subject, scale, desat,
     );
     Frame32 { px, w, h }
 }
 
-/// `develop_region` in place: `px` (exactly `w × h`) ends as the display-encoded frame. `raw` =
-/// false (a decoded JPEG, PNG or TIFF) skips the highlight desaturation (S02 §2.10).
+/// `develop_region` in place: `px` (exactly `w × h`) ends as the display-encoded frame. `desat` =
+/// false skips the highlight desaturation ([`Linear::fades`]).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn develop_into(
     px: &mut [[f32; 3]],
@@ -754,7 +839,7 @@ pub(crate) fn develop_into(
     seed: u64,
     subject: Option<(&[f32], f32)>,
     scale: f32,
-    raw: bool,
+    desat: bool,
 ) {
     debug_assert_eq!(px.len(), w * h);
     let (ox, oy) = (origin.0 as usize, origin.1 as usize);
@@ -785,7 +870,7 @@ pub(crate) fn develop_into(
     } else {
         None
     };
-    let clamp_desat = |c: [f32; 3]| highlight_desat(c.map(|x| x.max(0.0)), raw);
+    let clamp_desat = |c: [f32; 3]| highlight_desat(c.map(|x| x.max(0.0)), desat);
 
     // Scene-linear → display-encoded, in place. Stages 2 and 3 are one pass; with
     // `RAWFLOW_TIMINGS` they run as two passes so each can be timed (same per-pixel maths, same bytes).
@@ -1082,7 +1167,7 @@ fn luma(p: &[f32; 3]) -> f32 {
 }
 
 /// Blown areas keep the WB tint of the unclipped channels (pink/magenta skies). Fade pixels
-/// whose brightest channel is near sensor clip toward neutral. ponytail: not a reconstruction.
+/// whose brightest channel is near sensor clip toward neutral. Only for RAWs that `rebuild_highlights` cannot handle.
 fn desaturate_highlights(p: [f32; 3]) -> [f32; 3] {
     let m = p[0].max(p[1]).max(p[2]);
     let t = ((m - 0.75) / 0.25).clamp(0.0, 1.0);
@@ -1552,10 +1637,10 @@ fn srgb_fast(c: f32) -> f32 {
     srgb_encode_table(c)
 }
 
-/// Highlight desaturation (S02 §3.3); `raw` = false (a JPEG, PNG or TIFF) leaves the pixel as it is.
+/// Highlight desaturation (S02 §3.3); `on` = false ([`Linear::fades`]) leaves the pixel as it is.
 #[doc(hidden)]
-pub fn highlight_desat(v: [f32; 3], raw: bool) -> [f32; 3] {
-    if raw {
+pub fn highlight_desat(v: [f32; 3], on: bool) -> [f32; 3] {
+    if on {
         desaturate_highlights(v)
     } else {
         v

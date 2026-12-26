@@ -120,6 +120,8 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S10-A65–A67 | `crates/core/src/edit.rs`, `crates/core/tests/edit_model.rs` | 5.5 | Crop corners, ratio lock, fit, swap and the ratio menu in core |
 | S10-A68 | §5a | 5.5 | manual: Crop and Level in the real window, judged by the owner |
 | S02-A56–A57 | `geometry.rs` | 5.5 | Uncropped canvas and `crop_space` |
+| S02-A58–A59 | `decode.rs`, `samples.rs` | 5.5 | Blown highlights; A59's real files in `samples.rs` |
+| S02-A60 | `parity.rs` | 5.5 | Rebuilt highlights, GPU against CPU |
 | S03-A52 | `preview.rs` | 5.5 | Uncropped frame; GPU half in `parity.rs` (skip `gpu`) |
 | S03-A53 | `preview.rs` | 5.5 | `Engine::crop_frame` |
 | S03-A54 | `preview.rs` | 5.5 | `Engine::faces` |

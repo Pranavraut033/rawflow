@@ -356,7 +356,23 @@ fn params() -> Params {
 fn reference(lin: &Linear, p: &Params) -> image::RgbImage {
     let mut px = lin.px.clone();
     let auto_ev = render::auto_exposure_ev(&lin.px) + p.exposure_target_ev;
-    let f = render::develop(&mut px, lin.w, lin.h, auto_ev, p, None, 0, None, 1.0);
+    let (w, h) = (lin.w, lin.h);
+    let full = (w as u32, h as u32);
+    let desat = lin.fades();
+    let f = render::develop_region(
+        &mut px,
+        w,
+        h,
+        (0, 0),
+        full,
+        auto_ev,
+        p,
+        None,
+        0,
+        None,
+        1.0,
+        desat,
+    );
     let knots = lin.knots.as_deref().filter(|_| p.distortion);
     render::quantize8(&geometry::apply(f, &p.geometry, lin.orientation, knots))
 }
@@ -429,6 +445,54 @@ fn curves(luma: &[[f32; 2]], r: &[[f32; 2]], g: &[[f32; 2]], b: &[[f32; 2]]) -> 
         g: g.to_vec(),
         b: b.to_vec(),
     }
+}
+
+/// S02-A60: a frame whose highlights were rebuilt at decode (`has_matrix`, values far above 1) gets no fade on
+/// either backend, with and without `nr` (which has its own first pass); without a matrix both still fade it.
+#[test]
+fn s02_a60_rebuilt_highlights_parity() {
+    let Some(gpu) = gpu() else {
+        return common::skip("gpu", "no adapter; S02-A60");
+    };
+    let cpu = engine(false, false);
+    let mut lin = noisy_chart();
+    for (i, p) in lin.px.iter_mut().enumerate() {
+        // Rows 32..64: warm to neutral, up to 3.3; the values a rebuilt sky or lamp has.
+        if (32..64).contains(&(i / lin.w)) {
+            let t = (i % lin.w) as f32 / (lin.w - 1) as f32;
+            *p = [0.8 + 2.5 * t, 0.6 + 2.7 * t, 0.4 + 2.9 * t];
+        }
+    }
+    let faded = lin.clone();
+    lin.has_matrix = true;
+    assert!(faded.fades() && !lin.fades());
+    let mut bad = Vec::new();
+    let nr = Params {
+        nr_luma: 60.0,
+        nr_color: 60.0,
+        ..params()
+    };
+    let dark = Params {
+        exposure_ev: -2.0,
+        ..params()
+    };
+    // 3.3 · 2^3 is past 16, where the CPU's sigmoid table ends and the formula takes over.
+    let bright = Params {
+        exposure_ev: 3.0 - render::auto_exposure_ev(&lin.px),
+        ..params()
+    };
+    for (name, p) in [
+        ("plain", params()),
+        ("dark", dark),
+        ("bright", bright),
+        ("nr", nr),
+    ] {
+        bad.extend(case(&format!("rebuilt_{name}"), &gpu, &cpu, &lin, &p, None));
+        bad.extend(case(&format!("faded_{name}"), &gpu, &cpu, &faded, &p, None));
+        let (a, b) = (reference(&lin, &p), reference(&faded, &p));
+        assert_ne!(a, b, "{name}: the fade makes no difference");
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
 }
 
 /// S02-A34: every new op, the GPU against the CPU, on the chart (`detail_chart` for `nr` and

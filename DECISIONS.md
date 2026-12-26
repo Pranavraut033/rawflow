@@ -162,3 +162,20 @@ Goal: one format change for the next phases; nothing on screen changes. Done = o
 - History keeps 200 copies per photo: about 32 MB at worst for a photo at every limit.
 - The brush limits come from traced outlines, not recorded strokes; check them with the real brush.
 - The paste pickers have no "Local" entry yet.
+
+## 2026-12-26 — Blown highlights are rebuilt at decode
+
+Goal: skies and lamps keep the detail of the channels that did not clip. Done = both paths tested through clipping, CPU and GPU agree, unclipped pixels decode to the same bytes.
+
+- The rebuild and the fade of fully blown pixels both happen in the decode, on camera values: only there is it known which channel clipped. The stage-2 fade is off for these files, on CPU and GPU (reversible: yes)
+- Each pixel is rebuilt from its own other channels (geometric mean), not with darktable's "opposed" method, which needs a colour average over the whole photo (reversible: yes)
+- "Clipped" ramps from 0.90 to 0.98 of the white level, from where the sample files of five makers saturate (reversible: yes)
+- Files without a D65 matrix, and four-colour sensors, are unchanged (reversible: yes)
+- Bright but unclipped colours (0.75 to 1.0) also render differently: the old fade paled them and no longer runs here
+- `PIPELINE_VERSION` is not raised here; the pixel batch raises it once at its end
+
+### Open
+- Auto exposure ignores blown pixels, and more pixels now count as blown: one of 38 samples (DSC02883) gets 0.80 EV brighter. Table in `docs/spikes.md`. Owner to judge.
+- Auto white balance `assist` switches off on two samples (DSC02720, Nikon D750) that were just inside its limit.
+- A camera whose sensor saturates below 0.98 of rawler's white level would show a magenta sky. No sample does; reading the level from each file is the fix.
+- Fuji X-Trans files with a D65 matrix take the new path too, but no sample exists to check one.

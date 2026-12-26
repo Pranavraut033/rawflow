@@ -67,8 +67,8 @@ pub(super) struct UniIn<'a> {
     /// `rendered_width / full_width` (S02 §2.6): sets the `nr` levels and the sharpen sigma.
     pub scale: f32,
     pub curves: Option<&'a CurveTex>,
-    /// A RAW decode: highlight desaturation runs; a JPEG, PNG or TIFF skips it (S02 §2.10).
-    pub raw: bool,
+    /// `Linear::fades`: highlight desaturation runs (S02 §3.3).
+    pub desat: bool,
 }
 
 /// The `curve` tables of the preset's then the photo's curves (S02 §3.7): rows `set·4 + (luma,
@@ -190,7 +190,7 @@ impl Uni {
             ],
             nrv,
             nrt,
-            ex: [ex[0], ex[1], ex[2], if i.raw { 1.0 } else { 0.0 }],
+            ex: [ex[0], ex[1], ex[2], if i.desat { 1.0 } else { 0.0 }],
             kern,
             cm: [i.curves.map_or(0, |c| c.mask), 0, 0, 0],
             hz: match (&p.haze, p.dehaze.clamp(0.0, 100.0)) {

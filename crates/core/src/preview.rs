@@ -2051,7 +2051,7 @@ impl Engine {
             j.seed,
             j.subject,
             j.pl.s,
-            dec.lin.raw,
+            dec.lin.fades(),
         );
         let backend = match self.backend() {
             // ponytail: a rectangle above the adapter's texture limit or `gpu_cap` renders on the
@@ -2128,7 +2128,7 @@ impl Engine {
             seed: j.seed,
             scale: j.pl.s,
             curves: curves.as_ref(),
-            raw: dec.lin.raw,
+            desat: dec.lin.fades(),
         });
         let cells = cells.as_ref().map(|(x, y)| (x.as_slice(), y.as_slice()));
         let lut = j.lut.as_ref().map(|(k, l)| (k.as_str(), *l));

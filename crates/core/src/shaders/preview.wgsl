@@ -22,7 +22,7 @@ struct U {
     seed: vec4<u32>,   // seed low, seed high, has mask, probe mode
     nrv: vec4<f32>,    // nr: variance added back to R, G, B; on
     nrt: array<vec4<f32>, 5>, // nr per level: thresholds of Y, C1, C2; hole step
-    ex: vec4<f32>,     // sharpen amount, masking threshold, half-width k, raw (desaturate)
+    ex: vec4<f32>,     // sharpen amount, masking threshold, half-width k, highlight fade on
     kern: array<vec4<f32>, 5>, // sharpen taps, 2k+1 of them
     cm: vec4<u32>,     // curve mask: bit set*4 + (luma, r, g, b)
     hz: vec4<f32>,     // dehaze: airlight R, G, B; strength (0 = off)

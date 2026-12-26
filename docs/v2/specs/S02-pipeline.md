@@ -35,8 +35,8 @@ Fix the v2 pixel maths once, so a Rust CPU function (the reference) and a WGSL s
 
 | Stage | Space | Steps |
 |---|---|---|
-| 1 Decode | linear sRGB primaries, f32 | RAW: `rawler` as v1, **WB coefficients from `wb_preset` (§3.5)**. **Non-RAW: §3.2** |
-| 2 Scene-linear | linear; ≥ 0 from the first clamp through `nr`; the lift step (when `lift > 0`), sat/vibrance (when evaluated) and the sigmoid's `max(x, 0)` clamp at 0 again | measure auto EV, auto WB, subject mask on the decoded pixels → **`retouch` spots, in list order (`retouch.rs`); every measurement, noise and haze included, reads the pixels before them** → clamp at 0 → highlight desaturation (RAW only) → **`detail.nr`** → exposure gain (auto + preset + edit) with subject lift → white balance → tone regions → saturation/vibrance → HSL → monochrome |
+| 1 Decode | linear sRGB primaries, f32 | RAW: `rawler`, **blown channels rebuilt before the matrix (§3.2a)**, **WB coefficients from `wb_preset` (§3.5)**. **Non-RAW: §3.2** |
+| 2 Scene-linear | linear; ≥ 0 from the first clamp through `nr`; the lift step (when `lift > 0`), sat/vibrance (when evaluated) and the sigmoid's `max(x, 0)` clamp at 0 again | measure auto EV, auto WB, subject mask on the decoded pixels → **`retouch` spots, in list order (`retouch.rs`); every measurement, noise and haze included, reads the pixels before them** → clamp at 0 → highlight desaturation (only a RAW without a D65 matrix, §3.2a) → **`detail.nr`** → exposure gain (auto + preset + edit) with subject lift → white balance → tone regions → saturation/vibrance → HSL → monochrome |
 | 3 Tone map | linear → display | sigmoid tone curve → sRGB encode |
 | 4 Display-encoded | ~0..1, not clamped between steps unless stated; result `Frame32` | **`curve`** → clarity → LUT → split tone → fade → vignette → **`detail.sharpen`** → grain |
 | 5 Geometry and output | display-encoded f32 `Frame32` until quantised | **one bilinear resample through `output_to_source`** (lens distortion if `optics.distortion` and knots → EXIF orientation → rotate → **flip_h, flip_v** → straighten → crop) → resize (float) → **quantise** → encode (JPEG q90) |
@@ -55,7 +55,7 @@ Fix the v2 pixel maths once, so a Rust CPU function (the reference) and a WGSL s
 | auto exposure | off: auto EV = 0 | `S02-A15` |
 | `normalize.exposure_target_ev` | ignored | `S02-A16` |
 | `basic.exposure_ev` | applies | `S02-A17` |
-| highlight desaturation | skipped | `S02-A18` |
+| highlight rebuilding (§3.2a), highlight desaturation | skipped | `S02-A18` |
 | `optics.distortion` | ignored (also for a RAW without camera knots) | `S02-A19` |
 | `normalize.subject_lift` | applies | `S02-A20` |
 | every other field | applies unchanged | `S02-A21` |
@@ -101,7 +101,7 @@ decode and encode ends, not the op definitions.
 
 | Input | Rule |
 |---|---|
-| RAW | as v1 (render.rs 51–73): `rawler` steps Rescale, Demosaic, CropActiveArea, WhiteBalance, Calibrate, CropDefault → 3-colour linear sRGB primaries; WB coefficients as-shot, or from `wb_preset_coeffs` (§3.5); orientation from EXIF (default 1). Anything other than a 3-colour result → `E_DECODE_UNSUPPORTED` |
+| RAW | three colours and a D65 matrix: §3.2a. Any other: as v1, `rawler` steps Rescale, Demosaic, CropActiveArea, WhiteBalance, Calibrate, CropDefault. Both → 3-colour linear sRGB primaries; WB coefficients as-shot, or from `wb_preset_coeffs` (§3.5); orientation from EXIF (default 1). Anything other than a 3-colour result → `E_DECODE_UNSUPPORTED` |
 | Panic guard | a function taking a closure (`FnOnce() -> Result<T, RenderError>`) runs it inside `std::panic::catch_unwind`; a panic (for example `imgop/develop.rs` 185, 194, 220 `todo!`/`panic!`, 254 `expect`, 257 `unimplemented!`, 261 `assert_eq!`) → `E_DECODE_UNSUPPORTED`. `decode` runs every rawler call through it. The one sanctioned use of `catch_unwind`: ENGINEERING §2.3, no panic may reach the caller on user data |
 | JPEG, PNG, TIFF 8/16 bit | `image` crate; values / 255 or / 65535; alpha applied on the encoded values, `c · alpha` (alpha 0..1), before the sRGB decode `c ≤ 0.04045 → c/12.92`, else `((c+0.055)/1.055)^2.4`. Embedded ICC ignored. EXIF orientation applied as v1 does for RAW |
 | EXIF orientation (both) | 3 → rotate 180, 6 → rotate 90, 8 → rotate 270, any other value → unchanged, including the mirrored 2, 4, 5, 7 (render.rs 102–107; Phase 2, STATE 49). A JPEG must end with its EOI marker `FF D9` once trailing zero bytes (camera padding) are skipped, else `E_DECODE_CORRUPT` |
@@ -118,12 +118,34 @@ rawler errors (`RawlerError`, `lib.rs` 120–127, two variants) and file errors 
 | writing `<out>.jpg.tmp` or the rename (render.rs 126–127) | `E_RENDER_IO` |
 | JPEG encoder error (render.rs 119–124) | `E_RENDER_ENCODE` |
 
+### 3.2a Blown highlights (stage 1, RAW with three colours and a 3×3 D65 matrix)
+
+`rawler` runs Rescale, Demosaic, CropActiveArea and CropDefault only, which gives camera RGB `c` (1.0 = white level).
+Per pixel, with the WB coefficients `k` (all 1.0 when the file has none):
+
+1. `v_i = c_i · k_i`; how far channel `i` is clipped: `t_i = smoothstep(0.90, 0.98, c_i)`.
+2. For each channel `i` with the other two `a`, `b`: `est = max(√(v_a·v_b), t_b·v_a, t_a·v_b)`,
+   `v'_i = v_i + t_i · max(est − v_i, 0)`, all read from step 1's values. For red and blue `est` stops at `v_G` as far
+   as green is not clipped: `est ← m + t_G · (est − m)`, `m = min(est, v_G)`.
+3. rawler's camera→sRGB matrix on `v'`, then `max(·, 0)`. **No upper limit**: rawler's soft clip
+   (`clip_euclidean_norm_avg`) does not run, so values run well above 1 (5.35 at most on the sample files).
+4. On that result, `G = max(G, t_G · min(R, B))`: a clipped green is never the lowest channel (no magenta).
+
+A channel only ever rises. One clipped channel follows the other two, two clipped channels follow the third, and with
+all three clipped every channel gets the brightest one, so **only a fully blown pixel fades to neutral**. That is the
+fade of this path: it needs the camera values, so it is part of the decode and the highlight desaturation of §3.3
+does not run, on the CPU or the GPU (`Linear::fades`). A pixel with no channel above 0.90 and no result above 1.0 has
+the bytes of the v1 decode.
+
+Other RAWs (four colours, or no D65 matrix) keep rawler's calibration and the desaturation of §3.3, keyed on the
+brightest channel. (`S02-A58`, `S02-A59`, `S02-A60`)
+
 ### 3.3 Scene-linear steps (stage 2, v1 unless bold)
 
 | Step | Formula | render.rs | Skip |
 |---|---|---|---|
 | clamp | `v = max(v, 0)` per channel | 159 | never |
-| highlight desat. | `m = max(R,G,B)`, `t = clamp((m−0.75)/0.25, 0, 1)`; `t = t²(3−2t)`; `l = max(Y, 0.9m)`; `v += (l−v)·t` | 301–310 | `t = 0`; skipped on non-RAW |
+| highlight desat. | `m = max(R,G,B)`, `t = clamp((m−0.75)/0.25, 0, 1)`; `t = t²(3−2t)`; `l = max(Y, 0.9m)`; `v += (l−v)·t` | 301–310 | `t = 0`; skipped on non-RAW and where §3.2a ran |
 | **`detail.nr`** | §3.4 | new | §3.4 |
 | **`detail.dehaze`** | §3.4a | new | §3.4a |
 | auto EV (measured on the decoded pixels, before clamp, desat. and nr; render.rs 75–84) | over every 16th pixel: `Y(clamp(v,0,1))`, keep `< 0.99`; fewer than 100 → 0; `med`, `p995` (sorted, index `n/2`, `n·995/1000`, each ≥ 1e-4); `ev = min(clamp(log2(0.18/med), −2, 2), log2(4/p995))`; `auto_ev = ev + exposure_target_ev` (f64 sum in `resolve`) | 576–591, 76 | non-RAW: `auto_ev = 0` |
@@ -337,12 +359,12 @@ State left by every `RenderError`: nothing written (output file unchanged, `.jpg
 | S02-A15 | JPEG of a uniform linear grey 0.045 (auto EV on a RAW would be +2): `RenderInfo.auto_ev = 0`. |
 | S02-A16 | JPEG: `normalize.exposure_target_ev = 1` gives the same bytes as 0; `ignored` contains `normalize.exposure_target_ev`. |
 | S02-A17 | The 118-grey PNG of S02-A9 with `exposure_ev = 1` exports as 167. |
-| S02-A18 | Linear `(1.0, 0.8, 0.8)`: with the RAW flag the desaturation step outputs `(0.9, 0.9, 0.9)`; with the non-RAW flag the step leaves it unchanged. |
+| S02-A18 | Linear `(1.0, 0.8, 0.8)`: with the flag on the desaturation step outputs `(0.9, 0.9, 0.9)`; with it off the step leaves it unchanged. |
 | S02-A19 | JPEG, and a `Linear` with `raw = true`, `knots = None`: `optics.distortion = true` gives the same bytes as `false`; `ignored` contains `optics.distortion`. |
 | S02-A20 | JPEG with a person, `clip` feature and model present: `subject_lift = 1` gives different bytes than 0. |
 | S02-A21 | The full export of a PNG of the chart with each v1 single-slider edit matches its stored golden `nonraw_<edit>`. |
 | S02-A22 | With auto off and `wb_pick = [1,1]`: the WB gains equal v1 `wb_gains(temp, tint)` bit for bit for temp, tint ∈ {−100, 0, 100}. |
-| S02-A23 | With `RAWFLOW_SAMPLES` set (else skipped, logged): for one ARW, `decode(path, AsShot)` gives the same `px` as the v1 decode; the mean R/B of the decoded image rises strictly from tungsten 2850 K through fluorescent, daylight, flash, cloudy to shade 7500 K; each preset's decode is identical across two runs. |
+| S02-A23 | With `RAWFLOW_SAMPLES` set (else skipped, logged): for one ARW, `decode(path, AsShot)` gives the same `px` as the v1 decode at every pixel with no camera value above 0.90 and no result above 1.0 (§3.2a); the mean R/B of the decoded image rises strictly from tungsten 2850 K through fluorescent, daylight, flash, cloudy to shade 7500 K; each preset's decode is identical across two runs. |
 | S02-A24 | Picker on a uniform patch whose WB output is `(0.25, 0.2, 0.1)` returns `[0.8, 2.0]`; on `(0.01, 0.2, 0.2)` returns `[4.0, 1.0]` (20 clamped). |
 | S02-A25 | Picker: a channel mean of 5e-5 or of 0.99 returns `E_PICK_UNUSABLE`; `(u, v) = (0, 0)` on a uniform image succeeds (clamped window). |
 | S02-A26 | `nr` luma 100 and colour 100 on a uniform image leave the 8-bit output unchanged; on a noisy dark patch (means 0.02, 0.03, 0.025) each channel's mean moves by ≤ 1%. A unit test matches `nr_denoise` to an independent f64 loop within 1e-5. |
@@ -377,6 +399,9 @@ State left by every `RenderError`: nothing written (output file unchanged, `.jpg
 | S02-A55 | GPU parity of the geometry chain (lens distortion + rotate 90 + `flip_h` + straighten 5° + crop) on the chart: preview `rgba8unorm` vs `quantize8` of the CPU frame within max 2/255 and mean 0.25/255. |
 | S02-A56 | Uncropped canvas (§3.9), on odd and even sizes, at 5° and −30°, with rotate 90, `flip_h` and orientation 6: the output size equals the formula (or the turned size at 0°) whatever the crop; cutting the canvas at the whole-pixel offset gives the kept render with crop full, with bit-equal `Mapper::map` positions and equal `geometry::apply` pixels; `map_inside` is false at the canvas corners, true at the centre and false for a NaN position. |
 | S02-A57 | `geometry::crop_space`: at 0° it is `[0, 0, 1, 1]` and the aspect of the turned picture; at 10° it equals the §3.13 formula with whole-pixel offsets, whatever `crop` and `uncropped` are; rotate 90 inverts the aspect. |
+| S02-A58 | A white scene from black to 4× the green clip point, sensor saturating at 0.99, 1.0 and 1.069 of the white level, five white balances, on the §3.2a path and on rawler's (there only where green clips first; else rawler's own soft clip jumps by 0.03): after the desaturation step no pixel is magenta and no step jumps; on the §3.2a path it is neutral and never gets darker. Sky, skin and lamp colours reach white without a jump and without turning magenta (a white balance with red below green, which no sample has, may leave 0.025). Pixels with a channel left keep their shading. |
+| S02-A59 | A RAW with nothing clipped decodes to v1's bytes; a RAW without a D65 matrix decodes to rawler's bytes everywhere and keeps the desaturation; missing WB coefficients count as 1.0. With `RAWFLOW_SAMPLES`: the same for every sample pixel with no camera value above 0.90 and no result above 1.0. |
+| S02-A60 | GPU parity on a frame with `has_matrix` and values up to 3.3, plain, at −2 EV, at +3 EV (past the sigmoid table) and with `nr`; the same frame without a matrix is faded on both and differs. |
 
 ## 6. Non-goals
 
