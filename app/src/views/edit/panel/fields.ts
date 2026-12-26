@@ -115,7 +115,9 @@ export function fieldsOf(id: string): string[] {
     case "basic.hsl":
       return HUES.flatMap((hue) => ["h", "s", "l"].map((k) => `basic.hsl.${hue}.${k}`));
     case "basic.split_tone":
-      return ["shadow_hue", "shadow_sat", "highlight_hue", "highlight_sat", "balance"].map((k) => `basic.split_tone.${k}`);
+      return ["shadow_hue", "shadow_sat", "midtone_hue", "midtone_sat", "highlight_hue", "highlight_sat", "balance"].map(
+        (k) => `basic.split_tone.${k}`,
+      );
     case "curve":
       return ["luma", "r", "g", "b"].map((k) => `curve.${k}`);
     case "wb_picker":

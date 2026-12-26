@@ -688,7 +688,7 @@ pub struct RetouchPointReq {
 pub struct RetouchSourceReq {
     pub session: SessionId,
     pub doc_json: String,
-    /// The heal spot's centre and radius, as `Spot` stores them.
+    /// The spot's centre and radius, as `Spot` stores them.
     pub x: f64,
     pub y: f64,
     pub r: f64,
@@ -2321,7 +2321,7 @@ pub fn preview_retouch_point(
         .retouch_point(req.session, &doc, req.u, req.v, req.uncropped)?)
 }
 
-/// Where a new heal spot should copy from.
+/// Where a new heal or clone spot should copy from.
 pub fn preview_retouch_source(
     state: &AppState,
     _events: &dyn Emit,

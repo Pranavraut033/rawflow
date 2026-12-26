@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The panel's composite rows (Tauri `Composites.tsx`, `Row.tsx`): HSL, split toning and the white balance
+// The panel's composite rows (Tauri `Composites.tsx`, `Row.tsx`): HSL, colour grading and the white balance
 // picker. Their sliders, labels and tabs come from the core's panel; this only lays them out, and the
 // panel around them turns them off. The tone curve is `CurveEditor.swift`.
 import RawflowKit
@@ -42,8 +42,31 @@ private struct CompositeSlider: View {
     }
 }
 
+/// A composite's choice of what its sliders act on, one keyboard stop: ← and → change it.
+private struct CompositeTabs: View {
+    let label: String
+    let control: PanelControl
+    let items: [String]
+    @Binding var selection: String
+    let tokens: Tokens
+    let title: (String) -> String
+
+    var body: some View {
+        SlidingTabs(items: items, selection: $selection, look: .pill, tokens: tokens, help: { _ in label }, title: title)
+            .accessibilityLabel(Text(verbatim: label))
+            .panelStop(control.id, ring: tokens)
+            .onPanelKey { key in
+                guard case .step(let by) = key, abs(by) == 1 else { return false }
+                let next = (items.firstIndex(of: selection) ?? 0) + Int(by)
+                if items.indices.contains(next) { selection = items[next] }
+                return true
+            }
+            .padding(.bottom, Scale.Space.xs)
+    }
+}
+
 /// Heading, a segmented tab picker (Hue, Saturation, Luminance) and the open tab's sliders. Usage counts under the
-/// HSL control (the core maps the child ids to their owner).
+/// HSL control (the core maps the child ids to their owner). In black and white: the Luminance sliders as the mix.
 struct HslRow: View {
     @Bindable var model: EditModel
     let control: PanelControl
@@ -52,20 +75,16 @@ struct HslRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            CompositeHeader(model: model, control: control, tokens: tokens)
-            // The model keeps the tab: the "?" explains the open one.
-            SlidingTabs(items: tabs.map(\.id), selection: $model.hslTabId, look: .pill, tokens: tokens, help: { _ in "HSL channel" }) { id in
-                tabs.first { $0.id == id }?.label ?? id
+            CompositeHeader(model: model, control: model.mixer(control), tokens: tokens)
+            if model.blackAndWhite {
+                Text(verbatim: model.mixNote(control)).font(.scale(.caption)).foregroundStyle(tokens(.muted))
+                    .padding(.bottom, Scale.Space.xs)
+            } else {
+                // The model keeps the tab: the "?" explains the open one.
+                CompositeTabs(
+                    label: "HSL channel", control: control, items: tabs.map(\.id), selection: $model.hslTabId, tokens: tokens
+                ) { id in tabs.first { $0.id == id }?.label ?? id }
             }
-            .accessibilityLabel("HSL channel")
-            .panelStop(control.id, ring: tokens)
-            .onPanelKey { key in
-                guard case .step(let by) = key, abs(by) == 1 else { return false }
-                let next = (tabs.firstIndex { $0.id == model.hslTabId } ?? 0) + Int(by)
-                if tabs.indices.contains(next) { model.hslTabId = tabs[next].id }
-                return true
-            }
-            .padding(.bottom, Scale.Space.xs)
             if let tab = tabs.first(where: { $0.id == model.hslTabId }) {
                 ForEach(tab.controls) { CompositeSlider(model: model, control: $0, tokens: tokens, oneLine: true) }
             }
@@ -73,23 +92,24 @@ struct HslRow: View {
     }
 }
 
-/// Heading and the split-toning sliders, under the names of the tones they colour.
+/// Heading, the choice of tones (Shadows, Midtones, Highlights), its Hue and Strength, and Balance for all three.
 struct SplitToneRow: View {
     @Bindable var model: EditModel
     let control: PanelControl
     let controls: [PanelControl]
     let tokens: Tokens
 
+    private var tones: [String] {
+        controls.compactMap(\.group).reduce(into: []) { if $0.last != $1 { $0.append($1) } }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             CompositeHeader(model: model, control: control, tokens: tokens)
-            ForEach(Array(controls.enumerated()), id: \.element.id) { i, child in
-                if let group = child.group, i == 0 || controls[i - 1].group != group {
-                    Text(verbatim: group).font(.scale(.caption)).foregroundStyle(tokens(.muted))
-                        .accessibilityAddTraits(.isHeader)
-                }
-                CompositeSlider(model: model, control: child, tokens: tokens)
-            }
+            CompositeTabs(
+                label: "Tones to colour", control: control, items: tones, selection: $model.gradeTone, tokens: tokens
+            ) { $0 }
+            ForEach(model.gradeShown(controls)) { CompositeSlider(model: model, control: $0, tokens: tokens) }
         }
     }
 }

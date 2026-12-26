@@ -145,7 +145,7 @@ struct HelpColumn<Row: View>: View {
     let model: EditModel
     let control: PanelControl?
     let tokens: Tokens
-    /// A slider has its "?" beside its name, and the mixer and split toning in their heading, so their sliders run the
+    /// A slider has its "?" beside its name, and the mixer and colour grading in their heading, so their sliders run the
     /// whole width: no column.
     var inline = false
     @ViewBuilder let row: Row

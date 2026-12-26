@@ -2744,7 +2744,7 @@
       "type": "object"
     },
     "ControlKind": {
-      "description": "What a control is. HSL and split toning carry their child sliders; the other composites carry no data.",
+      "description": "What a control is. HSL and colour grading carry their child sliders; the other composites carry no data.",
       "oneOf": [
         {
           "description": "`(lo, hi)` is the validator's range for the id; a `null` default means the field is absent.",
@@ -2863,7 +2863,7 @@
           "type": "object"
         },
         {
-          "description": "The five split-toning sliders in panel order.",
+          "description": "The colour-grading sliders in panel order. `group` names the tones a slider colours; Balance, for all, has none.",
           "properties": {
             "controls": {
               "items": {
@@ -8998,7 +8998,7 @@
           "type": "number"
         },
         "su": {
-          "description": "The source circle's centre; only `heal` has one. Its radius is `r`.",
+          "description": "The source circle's centre; `red_eye` has none. Its radius is `r`.",
           "format": "double",
           "type": [
             "number",
@@ -9128,7 +9128,7 @@
       "type": "object"
     },
     "RetouchSource": {
-      "description": "The source the core proposes for a heal spot, in the fractions a `Spot` stores (S03 §3.1 `retouch_source`).",
+      "description": "The source the core proposes for a heal or clone spot, in the fractions a `Spot` stores (S03 §3.1 `retouch_source`).",
       "properties": {
         "sx": {
           "format": "double",
@@ -9159,7 +9159,7 @@
           "$ref": "#/definitions/SessionId"
         },
         "x": {
-          "description": "The heal spot's centre and radius, as `Spot` stores them.",
+          "description": "The spot's centre and radius, as `Spot` stores them.",
           "format": "double",
           "type": "number"
         },

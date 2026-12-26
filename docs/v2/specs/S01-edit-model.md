@@ -98,7 +98,7 @@ Numbers are finite. (`S01-A28`, `S01-A43`)
 | `basic.hsl.<hue>.h`, `.s`, `.l`; hue ∈ red orange yellow green aqua blue purple magenta | f64 | −100..100 | 0 | 0 | v1 |
 | `basic.split_tone.shadow_hue`, `.highlight_hue` | f64 | 0..360 | 0 | any while the resolved `_sat` (§3.3) is 0 | v1 |
 | `basic.split_tone.shadow_sat`, `.highlight_sat` | f64 | 0..100; own −100..100 (note below) | 0 | 0 | v1 |
-| `basic.split_tone.midtone_hue`; `.midtone_sat` | f64 | 0..360; 0..100, own −100..100 (note below) | 0 | any while the resolved `_sat` is 0; 0 | v3 (2026-12-25); stored, not drawn yet |
+| `basic.split_tone.midtone_hue`; `.midtone_sat` | f64 | 0..360; 0..100, own −100..100 (note below) | 0 | any while the resolved `_sat` is 0; 0 | v3 (2026-12-25) |
 | `basic.split_tone.balance` | f64 | −100..100 | 0 | 0 | v1 |
 | `basic.monochrome` | bool | — | false | false | v1 |
 | `basic.wb_preset` | `as_shot` \| `daylight` \| `cloudy` \| `shade` \| `tungsten` \| `fluorescent` \| `flash` | — | `as_shot` | `as_shot` | new |
@@ -112,12 +112,12 @@ Numbers are finite. (`S01-A28`, `S01-A43`)
 | `detail.nr.detail` | f64 | 0..100 | absent (S02: renders as 50), so an explicit value is always kept | any while both resolved `nr` amounts (§3.3) are 0 | new (2026-12-13, `PIPELINE_VERSION` 5) |
 | `effects.grain.size` | f64 | 0.5..4.0 | absent (S02: renders as 1.0) | any while the resolved amount (§3.3) is 0 | v1 `basic.grain` |
 | `optics.distortion` | bool | — | **true** | false | v1 (always on) |
-| `optics.distortion_amount` | f64 | −100..100 | 0 | 0 | v3 (2026-12-25): set by hand, on any lens; stored, not drawn yet |
+| `optics.distortion_amount` | f64 | −100..100 | 0 | 0 | v3 (2026-12-25): set by hand, on any lens and file kind, over the camera's own correction (S02 §3.9); positive straightens lines that bulge outward |
 | `geometry.rotate` | integer | 0, 90, 180, 270 | 0 | 0 | v1 |
 | `geometry.flip_h`, `.flip_v` | bool | — | false | false | new |
 | `geometry.straighten` | f64 | −45..45 | 0 | 0 | v1 |
 | `geometry.crop` | `[x, y, w, h]`, fractions of the rotated, flipped image | each 0..1; w, h ≥ 0.05; x+w ≤ 1; y+h ≤ 1 | `[0,0,1,1]` | `[0,0,1,1]` | v1 |
-| `retouch.spots` | list of at most 64 spots (below) | — | `[]` | `[]` | new (2026-12-23); kind `clone` v3, stored, not drawn yet |
+| `retouch.spots` | list of at most 64 spots (below) | — | `[]` | `[]` | new (2026-12-23); kind `clone` v3 (2026-12-25) |
 | `local.masks` | list of at most 8 masks (§3.2.1) | — | `[]` | `[]` | v3 (2026-12-25); S02 §3.3c |
 
 A spot is `{ kind, x, y, r, feather, sx?, sy? }`. `kind` is `heal`, `red_eye` or `clone`. `x`, `y` is the centre, 0..1 of the

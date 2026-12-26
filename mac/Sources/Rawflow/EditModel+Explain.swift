@@ -22,8 +22,9 @@ extension EditModel {
         var busy = true
     }
 
+    /// Black and white leaves only Luminance; the tab chosen before comes back with colour.
     var hslTabId: String {
-        get { hslTab.rawValue }
+        get { blackAndWhite ? HslTab.l.rawValue : hslTab.rawValue }
         set { hslTab = HslTab(rawValue: newValue) ?? .h }
     }
 
@@ -41,7 +42,7 @@ extension EditModel {
         }
     }
 
-    private func explainTab(_ control: PanelControl) -> HslTab { control.id == "basic.hsl" ? hslTab : .h }
+    private func explainTab(_ control: PanelControl) -> HslTab { control.id == "basic.hsl" ? HslTab(rawValue: hslTabId) ?? .h : .h }
 
     /// The popover opens (or the HSL tab changed under it): the plan's text first, then the first ask at once.
     func explainOpen(_ control: PanelControl) {

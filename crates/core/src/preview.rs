@@ -18,6 +18,7 @@ mod gpu;
 pub use crate::cull::FocusMap;
 use crate::edit::{self, EditDoc, EditError, HslTab, Spot, SpotKind};
 use crate::geometry::{self, Mapper};
+use crate::lens::Undistort;
 use crate::local::{self, Grid, Skipped};
 use crate::look::{AutoWb, Params};
 use crate::lut::Lut;
@@ -26,6 +27,7 @@ use crate::retouch::{to_frac, to_px};
 use crate::subject::{self, People};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -142,7 +144,7 @@ pub struct RetouchPoint {
     pub y: f64,
 }
 
-/// The source the core proposes for a heal spot, in the fractions a `Spot` stores (S03 §3.1 `retouch_source`).
+/// The source the core proposes for a heal or clone spot, in the fractions a `Spot` stores (S03 §3.1 `retouch_source`).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -160,7 +162,7 @@ pub struct RetouchMark {
     pub v: f64,
     /// Radius as a fraction of the shown frame's width.
     pub r: f64,
-    /// The source circle's centre; only `heal` has one. Its radius is `r`.
+    /// The source circle's centre; `red_eye` has none. Its radius is `r`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub su: Option<f64>,
@@ -696,9 +698,9 @@ struct Plan {
     grow: Rect,
 }
 
-/// The lens knots in use: the photo's, when `optics.distortion` is on.
-fn lens_knots<'a>(lin: &'a Linear, p: &Params) -> Option<&'a [f32]> {
-    lin.knots.as_deref().filter(|_| p.distortion)
+/// The lens knots in use: the photo's and its manual amount (`lens::in_use`), from the full size at every level.
+fn lens_knots<'a>(lin: &'a Linear, p: &Params) -> Option<Cow<'a, [f32]>> {
+    crate::lens::in_use(lin.knots.as_deref(), p, (lin.w, lin.h))
 }
 
 /// Does stage 5 move pixels other than by a crop (S02 §3.9 "identity", "whole-pixel moves")?
@@ -719,7 +721,8 @@ const OUTSIDE: f32 = -1.0e9;
 /// The source position of every pixel of the plan's frame, in level coordinates (S02 §3.13
 /// `output_to_source`); the CPU resample and the GPU's map texture read the same values.
 fn source_map(lin: &Linear, p: &Params, pl: &Plan) -> Vec<[f32; 2]> {
-    let mapper = Mapper::new(&p.geometry, lin.orientation, lens_knots(lin, p), pl.level);
+    let knots = lens_knots(lin, p);
+    let mapper = Mapper::new(&p.geometry, lin.orientation, knots.as_deref(), pl.level);
     let uncropped = p.geometry.uncropped;
     let f = pl.frame;
     let mut map = vec![[0f32; 2]; f.w * f.h];
@@ -752,7 +755,6 @@ fn map_key(gen: u64, lin: &Linear, p: &Params, pl: &Plan) -> Vec<u64> {
         pl.frame.w as u64,
         pl.frame.h as u64,
         u64::from(lin.orientation),
-        u64::from(lens_knots(lin, p).is_some()),
         u64::from(g.rotate),
         u64::from(g.flip_h),
         u64::from(g.flip_v),
@@ -762,6 +764,13 @@ fn map_key(gen: u64, lin: &Linear, p: &Params, pl: &Plan) -> Vec<u64> {
         u64::from(g.uncropped),
     ];
     key.extend(g.crop.iter().map(|c| c.to_bits()));
+    // Last, as their number varies.
+    key.extend(
+        lens_knots(lin, p)
+            .iter()
+            .flat_map(|k| k.iter())
+            .map(|k| u64::from(k.to_bits())),
+    );
     key
 }
 
@@ -791,6 +800,7 @@ fn target_size((vw, vh): (u32, u32)) -> (f32, f32) {
 fn plan(lin: &Linear, p: &Params, target: Target, cpu: bool) -> Plan {
     let g = &p.geometry;
     let knots = lens_knots(lin, p);
+    let knots = knots.as_deref();
     let out = geometry::output_size(g, lin.orientation, (lin.w, lin.h));
     let (ow, oh) = (out.0 as f32, out.1 as f32);
     let (s, region, center) = match target {
@@ -1790,7 +1800,7 @@ impl Engine {
     }
 
     /// The grey-point picker (S03 §3.1): `(u, v)` in 0..1 of the displayed image, mapped to the
-    /// decoded image with `geometry::view_to_source`, then S02's `pick_white`.
+    /// decoded image with `geometry::view_to_source` and the lens, then S02's `pick_white`.
     pub fn pick_white(
         &self,
         session: SessionId,
@@ -1806,7 +1816,14 @@ impl Engine {
         p.wb_auto = dec
             .measured_at(CamWb::new(lin, p.wb_preset).as_ref())
             .gains(p.auto_wb);
-        let (su, sv) = geometry::view_to_source(u, v, &p.geometry, lin.orientation, lin.w, lin.h);
+        let (mut su, mut sv) =
+            geometry::view_to_source(u, v, &p.geometry, lin.orientation, lin.w, lin.h);
+        let (w, h) = (lin.w as f32, lin.h as f32);
+        let knots = lens_knots(lin, &p);
+        if let Some(l) = knots.as_deref().and_then(|k| Undistort::new(k, w, h)) {
+            let (x, y) = l.map(su * w - 0.5, sv * h - 0.5);
+            (su, sv) = ((x + 0.5) / w, (y + 0.5) / h);
+        }
         Ok(render::pick_white(lin, &p, su, sv)?)
     }
 
@@ -1848,7 +1865,7 @@ impl Engine {
         })
     }
 
-    /// Where a heal spot at (`x`, `y`) with radius `r` should copy from: `retouch::suggest_source` on the decode,
+    /// Where a heal or clone spot at (`x`, `y`) with radius `r` should copy from: `retouch::suggest_source` on the decode,
     /// without the photo's other spots.
     pub fn retouch_source(
         &self,
@@ -1910,14 +1927,19 @@ impl Engine {
             let marks = doc.spots().iter().map(|s| {
                 let (x, y) = (to_px(s.x, lin.w), to_px(s.y, lin.h));
                 let (cx, cy) = place(x, y);
-                let (ex, ey) = place(x + (s.r * lin.w as f64) as f32, y);
+                let r = (s.r * lin.w as f64) as f32;
+                let ((ax, ay), (bx, by)) = (place(x + r, y), place(x, y + r));
+                // The lens and perspective make the circle an ellipse: the ring is the circle with its area.
+                // shortcut: still a circle, up to about 30 % off along one axis at the strongest distortion; return
+                // the ellipse if spots near the edge are hard to place.
+                let area = (ax - cx) * (by - cy) - (ay - cy) * (bx - cx);
                 let source =
                     s.sx.zip(s.sy)
                         .map(|(sx, sy)| place(to_px(sx, lin.w), to_px(sy, lin.h)));
                 RetouchMark {
                     u: to_frac(cx, ow),
                     v: to_frac(cy, oh),
-                    r: f64::from((ex - cx).hypot(ey - cy)) / ow as f64,
+                    r: f64::from(area.abs().sqrt()) / ow as f64,
                     su: source.map(|(x, _)| to_frac(x, ow)),
                     sv: source.map(|(_, y)| to_frac(y, oh)),
                 }
@@ -1945,7 +1967,8 @@ impl Engine {
         let dec = self.decoded(&sess)?;
         let lin = &dec.lin;
         let full = (lin.w, lin.h);
-        let mapper = Mapper::new(&p.geometry, lin.orientation, lens_knots(lin, &p), full);
+        let knots = lens_knots(lin, &p);
+        let mapper = Mapper::new(&p.geometry, lin.orientation, knots.as_deref(), full);
         let out = geometry::output_size(&p.geometry, lin.orientation, full);
         Ok(f(&mapper, lin, out))
     }
@@ -2712,8 +2735,9 @@ mod retouch_tests {
         d.set("detail.nr.luma", "40").unwrap();
         d.set("detail.dehaze", "30").unwrap();
         d.set("optics.distortion", "false").unwrap();
+        d.set("optics.distortion_amount", "35").unwrap();
         let e = Engine::new(false);
-        let s = session(&e, 1, None);
+        let s = session(&e, 1, Some(vec![1.0, 0.98, 0.93]));
         let shown = e
             .explain_doc(s, 1, &d, ExplainView::Crop1to1 { w: 1200, h: 800 })
             .unwrap();
@@ -2767,6 +2791,109 @@ mod retouch_tests {
         let p = e.retouch_point(s, &d, 0.0, 0.0, true).unwrap();
         assert!((0.0..=1.0).contains(&p.x) && (0.0..=1.0).contains(&p.y));
         assert!(e.retouch_source(s, &d, 0.5, 0.5, 0.5).is_err());
+    }
+
+    /// S03-A59: a place of the decoded frame is where its mark says while the manual distortion changes, with and
+    /// without a camera's knots and a crop; a click there and the white balance picker find the same place.
+    #[test]
+    fn s03_a59_places_follow_the_manual_distortion() {
+        // A patch far from the centre, where the lens moves it.
+        let (x, y) = (300usize, 220usize);
+        let px = (0..W * H).map(|i| {
+            if (i % W).abs_diff(x) <= 6 && (i / W).abs_diff(y) <= 6 {
+                [0.5, 0.4, 0.3]
+            } else {
+                [0.02, 0.02, 0.05]
+            }
+        });
+        let px: Vec<_> = px.collect();
+        let place = Spot {
+            x: to_frac(x as f32, W),
+            y: to_frac(y as f32, H),
+            r: 0.01,
+            ..spot()
+        };
+        let mut seen = Vec::new();
+        for knots in [None, Some(vec![1.0, 0.98, 0.93])] {
+            let e = Engine::new(false);
+            let s = e
+                .open_linear(Linear {
+                    px: px.clone(),
+                    w: W,
+                    h: H,
+                    orientation: 1,
+                    raw: false,
+                    knots,
+                    cam: None,
+                })
+                .unwrap();
+            let mut white = None;
+            for (amount, crop) in ["-100", "-40", "0", "40", "100"]
+                .into_iter()
+                .flat_map(|a| [(a, "0,0,1,1"), (a, "0.1,0.1,0.6,0.7")])
+            {
+                let mut d = doc(&[]);
+                d.set("optics.distortion_amount", amount).unwrap();
+                d.set("geometry.crop", crop).unwrap();
+                let mut with = d.clone();
+                with.add_spot(place.clone()).unwrap();
+                let m = e.retouch_marks(s, &with, false).unwrap();
+                let (u, v) = (m.marks[0].u, m.marks[0].v);
+
+                let f = e
+                    .explain_doc(s, 1, &d, ExplainView::Crop1to1 { w: m.ow, h: m.oh })
+                    .unwrap();
+                let (mut n, mut sx, mut sy) = (0.0, 0.0, 0.0);
+                for (i, p) in f.rgba.chunks_exact(4).enumerate() {
+                    if p[0] > 110 {
+                        n += 1.0;
+                        sx += (i % f.width as usize) as f64;
+                        sy += (i / f.width as usize) as f64;
+                    }
+                }
+                let what = format!("{amount} {crop}");
+                let at = (u * f64::from(m.ow) - 0.5, v * f64::from(m.oh) - 0.5);
+                let off = (sx / n - at.0).hypot(sy / n - at.1);
+                assert!(off < 1.0, "{what}: the patch is {off} px from its mark");
+
+                let back = e.retouch_point(s, &d, u, v, false).unwrap();
+                let off = ((back.x - place.x) * W as f64).hypot((back.y - place.y) * H as f64);
+                assert!(off < 0.5, "{what}: {off}");
+                let got = e.pick_white(s, &d, u as f32, v as f32).unwrap();
+                assert_eq!(got, *white.get_or_insert(got), "{what}");
+                seen.push(u);
+            }
+        }
+        assert!((seen[0] - seen[8]).abs() * W as f64 > 20.0, "{seen:?}");
+
+        // The ring has the area the spot covers, wherever round the centre it lies.
+        let e = Engine::new(false);
+        let s = session(&e, 1, None);
+        for amount in ["-100", "0", "100"] {
+            for (x, y) in [(1100.0f32, 400.0f32), (600.0, 60.0), (1000.0, 700.0)] {
+                let mut d = doc(&[]);
+                d.set("optics.distortion_amount", amount).unwrap();
+                let mut with = d.clone();
+                let at = Spot {
+                    x: to_frac(x, W),
+                    y: to_frac(y, H),
+                    ..place.clone()
+                };
+                with.add_spot(at).unwrap();
+                let m = e.retouch_marks(s, &with, false).unwrap();
+                let inside = |m: &Mapper, _: &Linear, (ow, oh): (usize, usize)| {
+                    let spot = (0..ow * oh).filter(|i| {
+                        let (px, py) = m.map((i % ow) as f32, (i / ow) as f32);
+                        (px - x).hypot(py - y) <= 0.01 * W as f32
+                    });
+                    spot.count() as f64
+                };
+                let covered = e.mapped(s, &d, false, inside).unwrap();
+                let ring = std::f64::consts::PI * (m.marks[0].r * f64::from(m.ow)).powi(2);
+                let what = format!("{amount} {x},{y}: ring {ring}, spot {covered}");
+                assert!((ring / covered - 1.0).abs() < 0.05, "{what}");
+            }
+        }
     }
 }
 

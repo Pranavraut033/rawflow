@@ -133,13 +133,13 @@ private let checks: [String: @Sendable (Data, String) throws -> Void] = [
         let f = try roundTrip(FineTune.self, data, name)
         let contrast = f.fields.first { $0.path == "basic.contrast" }
         #expect(contrast?.blend == .add && contrast?.ownLo == -100 && f.preset == "punchy@1.0.0")
-        // `shown` of every field is the helper's total; the eight 0..100 add-fields have a track that starts at 0.
-        let eight: Set<String> = [
-            "basic.split_tone.shadow_sat", "basic.split_tone.highlight_sat", "detail.sharpen.amount", "detail.nr.luma",
-            "detail.nr.color", "detail.dehaze", "effects.fade", "effects.grain.amount",
+        // `shown` of every field is the helper's total; the nine 0..100 add-fields have a track that starts at 0.
+        let nine: Set<String> = [
+            "basic.split_tone.shadow_sat", "basic.split_tone.midtone_sat", "basic.split_tone.highlight_sat",
+            "detail.sharpen.amount", "detail.nr.luma", "detail.nr.color", "detail.dehaze", "effects.fade", "effects.grain.amount",
         ]
         for field in f.fields {
-            let lo = eight.contains(field.path) ? 0 : -Double.infinity
+            let lo = nine.contains(field.path) ? 0 : -Double.infinity
             #expect(abs(field.shown(own: field.own, lo: lo) - field.shown) < 1e-4, "\(field.path)")
         }
     },

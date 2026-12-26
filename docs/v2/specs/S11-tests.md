@@ -135,6 +135,9 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S10-A73 | `mac/Tests/RawflowKitTests/LookTabTests.swift` | 5.5 | Look's stops and favourites; the layout is judged by the owner |
 | S10-A74 | `mac/Tests/RawflowKitTests/ExtrasTests.swift` | 5.5 | Swift, `FakeTransport`; the layout is judged by the owner |
 | S10-A75 | `mac/Tests/RawflowKitTests/PanelKeyTests.swift` | 5.5 | Swift, `FakeTransport` |
+| S10-A76 | `mac/Tests/RawflowKitTests/PanelKeyTests.swift` | 5.5 | the layout is judged by the owner |
+| S10-A77 | `mac/Tests/RawflowKitTests/PanelKeyTests.swift` | 5.5 | the layout is judged by the owner |
+| S10-A78 | `mac/Tests/RawflowKitTests/RetouchTests.swift` | 5.5 | the layout is judged by the owner |
 | S02-A56–A57 | `geometry.rs` | 5.5 | Uncropped canvas and `crop_space` |
 | S02-A58–A59 | `decode.rs`, `samples.rs` | 5.5 | Blown highlights; A59's real files in `samples.rs` |
 | S02-A60 | `parity.rs` | 5.5 | Rebuilt highlights, GPU against CPU |
@@ -148,12 +151,18 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S02-A69–A71 | `crates/core/src/local.rs` | 5.5 | Mask shapes, parts and ranges, skipped masks |
 | S02-A72 | `golden.rs` | 5.5 | Goldens of the masks |
 | S02-A73–A77 | `masks.rs` | 5.5 | Masks in the pipeline |
+| S02-A80 | `parity.rs` | 5.5 | `nr` planes kept on the GPU while their input is the same (skip `gpu`) |
+| S02-A81 | `golden.rs`, `parity.rs` | 5.5 | Colour grading with midtones; GPU half in `parity.rs` (skip `gpu`) |
+| S02-A82 | `golden.rs`, `parity.rs` | 5.5 | Black and white mix; GPU half in `parity.rs` (skip `gpu`) |
+| S02-A83 | unit test in `lens.rs`; `golden.rs`, `parity.rs` | 5.5 | Manual distortion; GPU half in `parity.rs` (skip `gpu`) |
+| S02-A84 | unit test in `retouch.rs`; `golden.rs`, `parity.rs` | 5.5 | Clone spots; GPU half in `parity.rs` (skip `gpu`) |
 | S03-A52 | `preview.rs` | 5.5 | Uncropped frame; GPU half in `parity.rs` (skip `gpu`) |
 | S03-A53 | `preview.rs` | 5.5 | `Engine::crop_frame` |
 | S03-A54 | `preview.rs` | 5.5 | `Engine::faces` |
 | S03-A55 | `preview.rs` | 5.5 | Negative decoded values never show as shot |
 | S03-A56–A57 | `preview.rs` | 5.5 | Subject mask independent of the edit; model installed later (skip `model`, `samples`) |
 | S03-A58 | `fp_preview.rs` | 5.5 | failpoint: a failed re-decode is remembered |
+| S03-A59 | unit test in `preview.rs` (`src`) | 5.5 | Places on the photo follow the manual distortion |
 | S03-A60 | `crates/core/src/local.rs` | 5.5 | Kept mask grids equal fresh ones |
 | S03-A61–A62 | `parity.rs` | 5.5 | Masks on the GPU, and what is sent there (skip `gpu`) |
 | S03-A63–A65 | `preview.rs` | 5.5 | Masks: preview equals export, `show_mask`, a missing model |

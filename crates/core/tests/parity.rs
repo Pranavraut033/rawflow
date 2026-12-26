@@ -6,6 +6,7 @@
 mod common;
 
 use rawflow_core::geometry;
+use rawflow_core::lens;
 use rawflow_core::look::{self, Params};
 use rawflow_core::preview::{Backend, Engine, Frame, RenderRequest, View, Zoom};
 use rawflow_core::render::{self, Linear, WbPreset};
@@ -229,7 +230,7 @@ fn s03_slider_sweep_parity() {
             highlights: v,
             shadows: -v,
             hsl,
-            split: [200.0, v.abs() * 0.5, 40.0, v.abs() * 0.4, v * 0.3],
+            split: [200.0, v.abs() * 0.5, 0.0, 0.0, 40.0, v.abs() * 0.4, v * 0.3],
             ..Default::default()
         };
         let (fc, fg) = (cpu.render(c, &r).unwrap(), gpu.render(g, &r).unwrap());
@@ -385,8 +386,13 @@ fn reference(lin: &Linear, p: &Params) -> image::RgbImage {
         1.0,
         desat,
     );
-    let knots = lin.knots.as_deref().filter(|_| p.distortion);
-    render::quantize8(&geometry::apply(f, &p.geometry, lin.orientation, knots))
+    let knots = lens::in_use(lin.knots.as_deref(), p, (lin.w, lin.h));
+    render::quantize8(&geometry::apply(
+        f,
+        &p.geometry,
+        lin.orientation,
+        knots.as_deref(),
+    ))
 }
 
 /// `(max, mean)` of the frame against an 8-bit image of the same size.
@@ -921,7 +927,7 @@ fn s02_a34_v1_slider_parity() {
         (
             "split",
             Params {
-                split: [30.0, 40.0, 210.0, 40.0, 20.0],
+                split: [30.0, 40.0, 0.0, 0.0, 210.0, 40.0, 20.0],
                 ..params()
             },
         ),
@@ -1079,6 +1085,114 @@ fn s02_a3_neutral_params_gpu_bytes() {
     );
 }
 
+/// S02-A81: colour grading with midtones, alone and with all three, GPU against CPU, without a pass of its own.
+#[test]
+fn s02_a81_grading_parity() {
+    let Some(gpu) = gpu() else {
+        return common::skip("gpu", "no adapter; S02-A81");
+    };
+    let cpu = engine(false, false);
+    let lin = chart();
+    let mut bad = Vec::new();
+    for split in [
+        [0.0, 0.0, 120.0, 80.0, 0.0, 0.0, 0.0],
+        [220.0, 60.0, 120.0, 70.0, 40.0, 60.0, -35.0],
+    ] {
+        let p = Params { split, ..params() };
+        let name = format!("grading_{split:?}");
+        bad.extend(case(&name, &gpu, &cpu, &lin, &p, Some(&params())));
+        assert_eq!(gpu.gpu_last_passes(), Some(2), "{name}: scene, display");
+    }
+    assert!(bad.is_empty(), "S02-A81:\n{}", bad.join("\n"));
+}
+
+/// S02-A82: the black and white mix (the mixer's Luminance with Black and white on), GPU against CPU.
+#[test]
+fn s02_a82_black_and_white_mix_parity() {
+    let Some(gpu) = gpu() else {
+        return common::skip("gpu", "no adapter; S02-A82");
+    };
+    let cpu = engine(false, false);
+    let mono = Params {
+        mono: 1.0,
+        ..params()
+    };
+    let mut p = mono.clone();
+    for (k, h) in p.hsl.iter_mut().enumerate() {
+        h[2] = if k % 2 == 0 { 80.0 } else { -80.0 };
+    }
+    let bad = case("bw_mix", &gpu, &cpu, &chart(), &p, Some(&mono));
+    assert!(bad.is_empty(), "S02-A82:\n{}", bad.join("\n"));
+}
+
+/// S02-A80: the `nr` passes run again only when their input changes, and a frame drawn from the kept planes has the
+/// bytes of one that ran them.
+#[test]
+fn s02_a80_nr_passes_are_kept_while_their_input_is() {
+    let Some(gpu) = gpu() else {
+        return common::skip("gpu", "no adapter; S02-A80");
+    };
+    let mut lin = noisy_chart();
+    lin.raw = true;
+    lin.cam = Some(common::sony_cam([2.6, 1.0, 1.8]));
+    let id = gpu.open_linear(lin.clone()).unwrap();
+    let nr = |f: fn(&mut Params)| {
+        let mut p = Params {
+            nr_luma: 60.0,
+            nr_color: 40.0,
+            ..params()
+        };
+        f(&mut p);
+        p
+    };
+    // (what changed since the frame before, passes: 6 of `nr`, then scene and display)
+    let steps: [(&str, Params, usize); 10] = [
+        ("first", nr(|_| {}), 8),
+        ("exposure", nr(|p| p.exposure_ev = 0.4), 2),
+        (
+            "contrast, colour",
+            nr(|p| (p.contrast, p.temp) = (30.0, 25.0)),
+            2,
+        ),
+        ("nr luma", nr(|p| p.nr_luma = 61.0), 8),
+        (
+            "nr detail",
+            nr(|p| (p.nr_luma, p.nr_detail) = (61.0, 20.0)),
+            8,
+        ),
+        (
+            "wb preset: signed",
+            nr(|p| p.wb_preset = WbPreset::Tungsten),
+            8,
+        ),
+        (
+            "exposure over it",
+            nr(|p| (p.wb_preset, p.exposure_ev) = (WbPreset::Tungsten, 0.3)),
+            2,
+        ),
+        ("as shot again", nr(|_| {}), 8),
+        ("nr off", params(), 2),
+        ("nr on again", nr(|_| {}), 2),
+    ];
+    let mut bad = Vec::new();
+    for (i, (name, p, passes)) in steps.into_iter().enumerate() {
+        let mut r = fit(i as u64 + 1, (1600, 1000));
+        r.params = p;
+        let kept = gpu.render(id, &r).unwrap();
+        let got = gpu.gpu_last_passes();
+        if got != Some(passes) {
+            bad.push(format!("{name}: {got:?} passes, not {passes}"));
+        }
+        // A new engine has nothing kept.
+        let fresh = engine(true, false);
+        let other = fresh.open_linear(lin.clone()).unwrap();
+        if fresh.render(other, &r).unwrap().rgba != kept.rgba {
+            bad.push(format!("{name}: not the bytes of a new render"));
+        }
+    }
+    assert!(bad.is_empty(), "S02-A80:\n{}", bad.join("\n"));
+}
+
 fn geo(f: impl FnOnce(&mut geometry::Geometry)) -> geometry::Geometry {
     let mut g = geometry::Geometry::default();
     f(&mut g);
@@ -1216,6 +1330,87 @@ fn s02_a55_geometry_parity() {
     assert!(bad.is_empty(), "S02-A55:\n{}", bad.join("\n"));
 }
 
+/// S02-A84: a clone spot shows on the GPU as on the CPU, without a pass of its own.
+#[test]
+fn s02_a84_clone_parity() {
+    let Some(gpu) = gpu() else {
+        return common::skip("gpu", "no adapter; S02-A84");
+    };
+    let cpu = engine(false, false);
+    let mut r = fit(1, (1600, 1000));
+    let shot = |e: &Engine, r: &RenderRequest| {
+        let id = e.open_linear(chart()).unwrap();
+        e.render(id, r).unwrap()
+    };
+    let plain = shot(&cpu, &r);
+    r.params.retouch = vec![rawflow_core::edit::Spot {
+        kind: rawflow_core::edit::SpotKind::Clone,
+        x: 0.25,
+        y: 0.4,
+        r: 0.1,
+        feather: 0.3,
+        sx: Some(0.75),
+        sy: Some(0.6),
+    }];
+    let (c, g) = (shot(&cpu, &r), shot(&gpu, &r));
+    assert!(matches!(g.backend, Backend::Gpu { .. }));
+    assert_eq!(gpu.gpu_last_passes(), Some(2), "scene, display");
+    let d = diff(&c, &g);
+    assert!(within(d), "{d:?}");
+    assert!(diff(&c, &plain).0 > 3);
+}
+
+/// S02-A83: manual distortion alone (a JPEG too), over the camera's knots and with them off, GPU against CPU, preview
+/// against export; amount 0 adds no pass, and a frame after another amount has the bytes of a new engine's.
+#[test]
+fn s02_a83_manual_distortion_parity() {
+    let Some(gpu) = gpu() else {
+        return common::skip("gpu", "no adapter; S02-A83");
+    };
+    let cpu = engine(false, false);
+    let mut camera = detail_chart();
+    camera.raw = true;
+    camera.knots = Some(vec![1.0, 1.04, 1.12]);
+    let at = |distortion_amount: f32, distortion: bool| Params {
+        distortion_amount,
+        distortion,
+        ..params()
+    };
+    let mut bad = Vec::new();
+    for (name, lin, p) in [
+        ("no knots 70", &detail_chart(), at(70.0, true)),
+        ("no knots -70", &detail_chart(), at(-70.0, false)),
+        ("camera 70", &camera, at(70.0, true)),
+        ("camera off 70", &camera, at(70.0, false)),
+    ] {
+        let name = format!("manual distortion, {name}");
+        bad.extend(case(&name, &gpu, &cpu, lin, &p, Some(&at(0.0, true))));
+    }
+    case("neutral", &gpu, &cpu, &detail_chart(), &params(), None);
+    assert_eq!(gpu.gpu_last_passes(), Some(2), "scene, display");
+
+    let id = gpu.open_linear(camera.clone()).unwrap();
+    for (i, p) in [
+        at(40.0, true),
+        at(41.0, true),
+        at(41.0, false),
+        at(0.0, true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut r = fit(i as u64 + 1, (1600, 1000));
+        r.params = p;
+        let kept = gpu.render(id, &r).unwrap();
+        let fresh = engine(true, false);
+        let other = fresh.open_linear(camera.clone()).unwrap();
+        if fresh.render(other, &r).unwrap().rgba != kept.rgba {
+            bad.push(format!("step {i}: the map of another amount"));
+        }
+    }
+    assert!(bad.is_empty(), "S02-A83:\n{}", bad.join("\n"));
+}
+
 /// S03-A35 (the region half): a 1:1 frame off centre of a larger image with lens, rotate,
 /// `flip_h` and straighten (and the same with perspective), on both backends, against the same rectangle of the
 /// export. The neighbourhood steps are on, so a margin one pixel short would show at the frame's edge.
@@ -1224,16 +1419,17 @@ fn s03_a35_geometry_region_parity() {
     let Some(gpu) = gpu() else {
         return common::skip("gpu", "no adapter; S03-A35 region parity");
     };
-    for (vertical, horizontal) in [(0.0, 0.0), (30.0, -20.0)] {
-        region_parity(&gpu, vertical, horizontal);
+    for (vertical, horizontal, amount) in [(0.0, 0.0, 0.0), (30.0, -20.0, 0.0), (0.0, 0.0, 80.0)] {
+        region_parity(&gpu, vertical, horizontal, amount);
     }
 }
 
-fn region_parity(gpu: &Engine, vertical: f32, horizontal: f32) {
+fn region_parity(gpu: &Engine, vertical: f32, horizontal: f32, distortion_amount: f32) {
     let cpu = engine(false, false);
     let mut lin = synth(2000, 1500);
     lin.knots = Some(vec![1.0, 1.03, 1.1]);
     let p = Params {
+        distortion_amount,
         geometry: geo(|g| {
             g.rotate = 90;
             g.flip_h = true;

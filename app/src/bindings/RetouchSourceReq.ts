@@ -4,6 +4,6 @@ import type { SessionId } from "./SessionId";
 
 export type RetouchSourceReq = { session: SessionId, doc_json: string, 
 /**
- * The heal spot's centre and radius, as `Spot` stores them.
+ * The spot's centre and radius, as `Spot` stores them.
  */
 x: number, y: number, r: number, };

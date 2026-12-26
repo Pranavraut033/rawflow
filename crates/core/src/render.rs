@@ -7,7 +7,7 @@
 //!   WB shift, contrast of the masks (`local.rs`; their other sliders add to the photo's), tone regions, saturation/vibrance, HSL, monochrome
 //! → sigmoid tone curve (contrast, skew, partial hue preservation) → sRGB encode
 //! → **display**: clarity, `.cube` LUT × strength, split tone, fade, vignette, grain
-//! → lens distortion (camera's knots) → orientation, rotate, straighten, crop, resize
+//! → lens distortion (camera's knots, manual amount) → orientation, rotate, straighten, crop, resize
 //! → JPEG q90 (+ EXIF).
 //! Slider maths are our own simple formulas (not ported from darktable or RapidRAW).
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
@@ -758,8 +758,8 @@ fn geometry_stage(s: Staged) -> (Frame32, RenderInfo) {
         orientation,
     } = s;
     let t = timing::start();
-    let knots = knots.as_deref().filter(|_| p.distortion);
-    let frame = crate::geometry::apply(frame, &p.geometry, orientation, knots);
+    let knots = crate::lens::in_use(knots.as_deref(), &p, (frame.w, frame.h));
+    let frame = crate::geometry::apply(frame, &p.geometry, orientation, knots.as_deref());
     timing::add("geometry", t);
     info.width = frame.w as u32;
     info.height = frame.h as u32;
@@ -1235,15 +1235,17 @@ pub(crate) fn develop_into(
                 c + (z - c) * lut_s,
             ];
         }
-        if let Some((sh, hi, bal)) = split {
+        if let Some(([sh, mid, hi], bal)) = split {
             let l = luma(&v).clamp(0.0, 1.0);
             let ws = (1.0 - l).powi(2) * (1.0 - bal).clamp(0.0, 2.0);
             let wh = l.powi(2) * (1.0 + bal).clamp(0.0, 2.0);
-            let ([a, b, c], [s0, s1, s2], [h0, h1, h2]) = (v, sh, hi);
+            // At balance 0 the three weights sum to 1. Midtones off adds 0, last, so those bytes hold.
+            let wm = 2.0 * l * (1.0 - l);
+            let ([a, b, c], [s0, s1, s2], [m0, m1, m2], [h0, h1, h2]) = (v, sh, mid, hi);
             v = [
-                a + s0 * ws + h0 * wh,
-                b + s1 * ws + h1 * wh,
-                c + s2 * ws + h2 * wh,
+                a + s0 * ws + h0 * wh + m0 * wm,
+                b + s1 * ws + h1 * wh + m1 * wm,
+                c + s2 * ws + h2 * wh + m2 * wm,
             ];
         }
         if fade > 0.0 {
@@ -1595,9 +1597,9 @@ fn hsv_to_rgb(h: f32, s: f32, v: f32) -> [f32; 3] {
     [r + m, g + m, b + m]
 }
 
-/// Split-tone offsets: (shadow rgb, highlight rgb, balance −1..1), or None when off.
-pub(crate) fn split_colours(s: &[f32; 5]) -> Option<([f32; 3], [f32; 3], f32)> {
-    if s[1] == 0.0 && s[3] == 0.0 {
+/// Colour-grading offsets: (shadow, midtone and highlight rgb, balance −1..1), or None when off.
+pub(crate) fn split_colours(s: &[f32; 7]) -> Option<([[f32; 3]; 3], f32)> {
+    if s[1] == 0.0 && s[3] == 0.0 && s[5] == 0.0 {
         return None;
     }
     let tint = |hue: f32, sat: f32| {
@@ -1605,7 +1607,8 @@ pub(crate) fn split_colours(s: &[f32; 5]) -> Option<([f32; 3], [f32; 3], f32)> {
         let l = luma(&c);
         c.map(|x| (x - l) * sat / 100.0 * 0.25)
     };
-    Some((tint(s[0], s[1]), tint(s[2], s[3]), s[4] / 100.0))
+    let tints = [tint(s[0], s[1]), tint(s[2], s[3]), tint(s[4], s[5])];
+    Some((tints, s[6] / 100.0))
 }
 
 /// Self-guided filter (He, Sun & Tang 2010) on a `w × h` single-channel plane:

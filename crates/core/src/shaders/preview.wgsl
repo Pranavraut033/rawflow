@@ -16,6 +16,7 @@ struct U {
     disp: vec4<f32>,   // clarity k, LUT strength, fade, vignette
     sh: vec4<f32>,     // split-tone shadow tint, balance
     hi: vec4<f32>,     // split-tone highlight tint, split on
+    mi: vec4<f32>,     // split-tone midtone tint, midtones on
     geo: vec4<f32>,    // origin x, origin y, full w, full h
     grain: vec4<f32>,  // amount
     dims: vec4<i32>,   // rectangle w, h, clarity radius (0 = off), LUT size
@@ -534,6 +535,7 @@ fn style(p: vec2<i32>) -> vec3<f32> {
         let ws = (1.0 - l) * (1.0 - l) * clamp(1.0 - u.sh.w, 0.0, 2.0);
         let wh = l * l * clamp(1.0 + u.sh.w, 0.0, 2.0);
         v = v + u.sh.rgb * ws + u.hi.rgb * wh;
+        if (u.mi.w != 0.0) { v = v + u.mi.rgb * (2.0 * l * (1.0 - l)); }
     }
     if (u.disp.z > 0.0) { v = u.disp.z + v * (1.0 - u.disp.z); }
     if (u.disp.w != 0.0) {

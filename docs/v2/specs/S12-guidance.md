@@ -154,8 +154,8 @@ name is used; where the owning sheet gives no name, the name is `OPEN`.
 
 1. **Auto-level** — finds the horizon or main vertical lines and sets `geometry.straighten` (S01, S02 §3.9); no new field, a core function `geometry::auto_level(linear) -> f32` (reserved). Rule: it only writes the existing field, within −45..45.
 2. **Perspective** — corrects converging verticals and horizontals; extends S02 stage 5. Reserved fields `geometry.perspective_v`, `.perspective_h` (−100..100, default 0). Rule: stage 5 keeps one resample through `output_to_source`, so a perspective term is one more composed map.
-3. **3-way colour grading** — separate colour wheels for shadows, midtones and highlights; extends `basic.split_tone` (S02 §3.6). Reserved op `grading` with `shadows`, `midtones`, `highlights`, each `{hue, sat, lum}`. Rule: split tone stays as it is; grading is a new stage-4 step skipped at neutral.
-4. **B&W mix** — sets how bright each colour becomes in black and white; extends `basic.monochrome` (S02 §3.3). Reserved field `basic.bw_mix.<hue>` (S01's eight hues, −100..100). Rule: the v1 mix (`0.35R + 0.5G + 0.15B`) stays the neutral, so v1 bytes hold.
+3. **3-way colour grading** — built 2026-12-26 as `basic.split_tone.midtone_hue` and `.midtone_sat` (S02 §3.6, S10 §2.2), without wheels or a brightness per tone.
+4. **B&W mix** — built 2026-12-26 without a new field: the HSL Luminance values, which act before the grey mix (S10 §2.2, `S02-A82`).
 5. **Texture** — contrast in fine detail only, between sharpening and clarity; extends `detail` (S02 stage 4). Reserved field `detail.texture` (−100..100). Rule: new kernels follow S02 §2 item 6 (scaled, skipped below 0.3 px).
 6. **Dehaze** — removes or adds haze by estimating its colour and depth; stage 2 or 3 of S02, `OPEN` which. Reserved field `detail.dehaze` (−100..100). Rule: the working space of each stage is stated in S02 §2 item 7, so placing it later changes no op.
 7. **Glow** — a soft bloom around bright areas; extends `effects` (S02 stage 4). Reserved field `effects.glow` (0..100). Rule: skipped at neutral, no `PIPELINE_VERSION` rise (S02 §2 item 4).

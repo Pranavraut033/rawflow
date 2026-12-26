@@ -450,7 +450,13 @@ fn render2(px: Vec<[f32; 3]>, edits: &[(&str, &str)]) -> image::RgbImage {
     let p = edit::resolve(&look.preset, &doc_of(edits));
     let mut px = px;
     let f = develop(&mut px, W, H, 0.0, &p, look.lut.as_ref(), 42, None, 1.0);
-    quantize8(&rawflow_core::geometry::apply(f, &p.geometry, 1, None))
+    let knots = rawflow_core::lens::in_use(None, &p, (W, H));
+    quantize8(&rawflow_core::geometry::apply(
+        f,
+        &p.geometry,
+        1,
+        knots.as_deref(),
+    ))
 }
 
 fn max_diff(a: &image::RgbImage, b: &image::RgbImage) -> u8 {
@@ -470,6 +476,21 @@ const CURVE_RGB: &[(&str, &str)] = &[
     ("curve.b", "0,0;1,0.8"),
 ];
 const TONE_LIMIT: &[(&str, &str)] = &[("shadows", "100"), ("highlights", "-100")];
+const GRADING: &[(&str, &str)] = &[
+    ("split_tone.shadow_hue", "220"),
+    ("split_tone.shadow_sat", "50"),
+    ("split_tone.midtone_hue", "120"),
+    ("split_tone.midtone_sat", "60"),
+    ("split_tone.highlight_hue", "40"),
+    ("split_tone.highlight_sat", "50"),
+    ("split_tone.balance", "20"),
+];
+const BW_MIX: &[(&str, &str)] = &[
+    ("monochrome", "true"),
+    ("hsl.red.l", "80"),
+    ("hsl.blue.l", "-80"),
+];
+const DISTORTION: &[(&str, &str)] = &[("optics.distortion_amount", "80")];
 const WB_PICK: &[(&str, &str)] = &[("basic.wb_pick", "1.4,0.8")];
 const FLIP_H: &[(&str, &str)] = &[("geometry.flip_h", "true")];
 const FLIP_V: &[(&str, &str)] = &[("geometry.flip_v", "true")];
@@ -493,6 +514,9 @@ const NEW_GOLDENS: &[(&str, &[(&str, &str)], bool)] = &[
     ("flip_v", FLIP_V, false),
     ("wb_pick", WB_PICK, false),
     ("tone_limit", TONE_LIMIT, false),
+    ("grading", GRADING, false),
+    ("bw_mix", BW_MIX, false),
+    ("distortion", DISTORTION, false),
     ("nr_luma", NR_LUMA, true),
     ("nr_color", NR_COLOR, true),
     ("nr_detail", NR_DETAIL, true),
@@ -513,7 +537,22 @@ fn new_golden(name: &str) -> image::RgbImage {
     )
 }
 
-/// S02 §3.12 / A27 / A31 / A67 (`tone_limit`): the new ops' goldens, each differing from the neutral render (detail ones by max > 3).
+/// S02-A83: the crop is a fixed part of the frame the lens step fills: manual distortion moves the picture under it.
+#[test]
+fn s02_a83_crop_stays_in_the_corrected_frame() {
+    let crop = [("geometry.crop", "0.5,0.25,0.25,0.5")];
+    for amount in ["-100", "80"] {
+        let bent = [("optics.distortion_amount", amount)];
+        let whole = render2(chart(), &bent);
+        let (w, h) = (W as u32, H as u32);
+        let want = image::imageops::crop_imm(&whole, w / 2, h / 4, w / 4, h / 2).to_image();
+        let got = render2(chart(), &[bent[0], crop[0]]);
+        assert!(got == want, "{amount}");
+        assert!(got != render2(chart(), &crop), "{amount} moves nothing");
+    }
+}
+
+/// S02 §3.12 / A27 / A31 / A67 (`tone_limit`) / A81 (`grading`) / A82 (`bw_mix`) / A83 (`distortion`): the new ops' goldens, each differing from the neutral render (detail ones by max > 3).
 #[test]
 fn s02_a27_goldens_new_ops() {
     set_exact_math(true);
@@ -540,6 +579,26 @@ fn s02_a27_goldens_new_ops() {
         assert_ne!(img.as_raw(), base.as_raw(), "{name} had no effect");
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// S02-A84: a clone spot over the ramps and the colour patches, copied from another patch without any correction.
+#[test]
+fn s02_a84_golden_clone() {
+    set_exact_math(true);
+    let mut px = chart();
+    let spot = edit::Spot {
+        kind: edit::SpotKind::Clone,
+        x: 0.25,
+        y: 0.4,
+        r: 0.1,
+        feather: 0.3,
+        sx: Some(0.75),
+        sy: Some(0.6),
+    };
+    rawflow_core::retouch::apply(&mut px, W, H, &[spot]);
+    let img = render2(px, &[]);
+    assert!(max_diff(&img, &render2(chart(), &[])) > 3);
+    check("clone", &img).unwrap();
 }
 
 /// Eight colours of light, each a band whose exposure runs from black to 4 times the green clip point of the sensor,
@@ -768,7 +827,7 @@ fn s02_a3_neutral_params_change_nothing() {
         saturation: 0.0,
         vibrance: 0.0,
         hsl: [[0.0; 3]; 8],
-        split: [0.0; 5],
+        split: [0.0; 7],
         clarity: 0.0,
         clarity_edge_aware: false,
         fade: 0.0,
@@ -802,6 +861,7 @@ fn s02_a3_neutral_params_change_nothing() {
             ..Default::default()
         },
         distortion: true,
+        distortion_amount: 0.0,
         wb_preset: rawflow_core::render::WbPreset::AsShot,
         retouch: Vec::new(),
         local: Vec::new(),
@@ -818,7 +878,10 @@ fn s02_a3_neutral_params_change_nothing() {
             ("detail.sharpen.masking", "80"),
         ],
         &[("basic.wb_pick", "1,1"), ("basic.wb_preset", "as_shot")],
-        &[("optics.distortion", "true")],
+        &[
+            ("optics.distortion", "true"),
+            ("optics.distortion_amount", "0"),
+        ],
     ] {
         assert_eq!(
             render2(detail_chart(), edits).as_raw(),
@@ -826,6 +889,62 @@ fn s02_a3_neutral_params_change_nothing() {
             "{edits:?}"
         );
     }
+}
+
+/// S02-A81: at balance 0 the weights of shadows, midtones and highlights sum to 1, so one colour in all three shifts
+/// every pixel by the same amount; a midtone hue without strength changes no byte.
+#[test]
+fn s02_a81_grading_weights_sum_to_one() {
+    set_exact_math(true);
+    let frame = |split: [f32; 7]| {
+        let p = params(|p| p.split = split);
+        develop(&mut chart(), W, H, 0.0, &p, None, 42, None, 1.0)
+    };
+    let (plain, all) = (
+        frame([0.0; 7]),
+        frame([200.0, 60.0, 200.0, 60.0, 200.0, 60.0, 0.0]),
+    );
+    let shift = |i: usize| [0, 1, 2].map(|c| all.px[i][c] - plain.px[i][c]);
+    let first = shift(0);
+    assert!(first.iter().any(|d| d.abs() > 0.02), "{first:?}");
+    for i in 0..plain.px.len() {
+        let d = shift(i);
+        for c in 0..3 {
+            assert!(
+                (d[c] - first[c]).abs() < 1e-6,
+                "pixel {i}: {d:?}, {first:?}"
+            );
+        }
+    }
+    let old = [220.0, 40.0, 0.0, 0.0, 40.0, 30.0, -20.0];
+    let mut hue = old;
+    hue[2] = 120.0;
+    assert_eq!(frame(hue).px, frame(old).px);
+}
+
+/// S02-A82: the black and white mix is the mixer's Luminance under Black and white: the picture stays grey, a colour of
+/// its own gets lighter or darker, and Luminance 0 is plain black and white, byte for byte.
+#[test]
+fn s02_a82_black_and_white_mix() {
+    set_exact_math(true);
+    let shot = |edits: &[(&str, &str)]| {
+        render2(vec![[0.1, 0.1, 0.6]; W * H], edits)
+            .get_pixel(0, 0)
+            .0
+    };
+    let plain = shot(&[("monochrome", "true")]);
+    let mixed = |l: &str| shot(&[("monochrome", "true"), ("hsl.blue.l", l)]);
+    assert_eq!(mixed("0"), plain);
+    let (dark, light) = (mixed("-80"), mixed("80"));
+    assert!(
+        dark[0] + 10 < plain[0] && plain[0] + 10 < light[0],
+        "{dark:?} {plain:?} {light:?}"
+    );
+    for [r, g, b] in [dark, light] {
+        assert!(r.abs_diff(g) <= 1 && g.abs_diff(b) <= 1);
+    }
+    let other = shot(&[("monochrome", "true"), ("hsl.green.l", "-80")]);
+    assert_eq!(other, plain, "green says nothing about blue");
 }
 
 fn pool<T: Send>(threads: usize, f: impl FnOnce() -> T + Send) -> T {

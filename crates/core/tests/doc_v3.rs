@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Document version 3 (S01 §2.7, §3.2.1) and preset schema 3 (S06 §2.3): local masks, split-tone midtones, manual
-//! distortion and clone spots. Only the format; none of them changes a pixel yet.
+//! distortion and clone spots. Only the format.
 
 use rawflow_core::edit::{self, local, EditDoc, Group, Loaded, Op, SpotKind};
 use rawflow_core::preset::{self, PresetError};
@@ -426,11 +426,12 @@ fn s01_a44_local_is_the_photos_own() {
         (e.code(), &e.detail()["path"]),
         ("E_DOC_INVALID", &json!("local"))
     );
-    // The masks reach the render as they are, whatever the strength; the other new fields are not drawn yet.
+    // The masks reach the render as they are, whatever the strength. Of the rest, a midtone hue without strength and
+    // a strength below 0 draw nothing. Clone and distortion are drawn: strength does not scale them.
     let look = presets::find("true-natural").unwrap().preset;
     for (name, op) in each_new() {
-        if name == "clone" {
-            continue; // a spot reaches `Params::retouch`, which leaves its pixels alone (`retouch.rs`)
+        if ["clone", "distortion_amount"].contains(&name) {
+            continue;
         }
         let mut d = doc_of(&op, 3);
         d.strength = Some(0.5);
@@ -451,6 +452,9 @@ fn s01_a44_local_is_the_photos_own() {
         assert_eq!(masks.len(), if name == "local" { 3 } else { 0 });
         edit::to_v1(&d).unwrap();
     }
+    let mut bent = doc_of(&each_new()[2].1, 3);
+    bent.strength = Some(0.5);
+    assert_eq!(edit::resolve(&look, &bent).distortion_amount, -20.0);
     let clone = doc_of(&each_new()[3].1, 3);
     assert_eq!(clone.spots()[0].kind, SpotKind::Clone);
 }
@@ -492,6 +496,8 @@ fn s06_a82_a_preset_is_schema_3_only_with_a_new_field() {
         panic!("{:?}", saved.look.ops)
     };
     let split = b.split_tone.as_ref().unwrap();
+    // The render has the same values: the photo's hue, the two strengths added.
+    assert_eq!(edit::resolve(&p, &d).split[2..4], [200.0, 50.0]);
     assert_eq!(
         (split.midtone_hue, split.midtone_sat),
         (Some(200.0), Some(50.0))

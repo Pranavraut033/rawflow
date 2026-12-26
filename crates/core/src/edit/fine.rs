@@ -102,7 +102,7 @@ pub struct FineTune {
 }
 
 /// Paths a preset can never set (S01 §2.8); the panel shows the document's value.
-pub const PHOTO_ONLY: [&str; 10] = [
+pub const PHOTO_ONLY: [&str; 11] = [
     "normalize.subject_lift",
     "basic.wb_preset",
     "basic.wb_pick",
@@ -112,13 +112,16 @@ pub const PHOTO_ONLY: [&str; 10] = [
     "geometry.flip_v",
     "geometry.straighten",
     "optics.distortion",
+    "optics.distortion_amount",
     "retouch.spots",
 ];
 
 /// The blend of a panel field path; None for photo-only, `curve.*`, `strength` and unknown paths.
 pub fn blend_of(path: &str) -> Option<Blend> {
     match path {
-        "basic.split_tone.shadow_hue" | "basic.split_tone.highlight_hue" => Some(Blend::SplitHue),
+        "basic.split_tone.shadow_hue"
+        | "basic.split_tone.midtone_hue"
+        | "basic.split_tone.highlight_hue" => Some(Blend::SplitHue),
         "basic.monochrome" => Some(Blend::Max),
         "detail.sharpen.radius"
         | "detail.sharpen.masking"
