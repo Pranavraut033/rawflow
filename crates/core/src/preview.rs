@@ -1846,14 +1846,19 @@ impl Engine {
             let marks = doc.spots().iter().map(|s| {
                 let (x, y) = (to_px(s.x, lin.w), to_px(s.y, lin.h));
                 let (cx, cy) = place(x, y);
-                let (ex, ey) = place(x + (s.r * lin.w as f64) as f32, y);
+                let r = (s.r * lin.w as f64) as f32;
+                let ((ax, ay), (bx, by)) = (place(x + r, y), place(x, y + r));
+                // The lens and perspective make the circle an ellipse: the ring is the circle with its area.
+                // shortcut: still a circle, up to about 30 % off along one axis at the strongest distortion; return
+                // the ellipse if spots near the edge are hard to place.
+                let area = (ax - cx) * (by - cy) - (ay - cy) * (bx - cx);
                 let source =
                     s.sx.zip(s.sy)
                         .map(|(sx, sy)| place(to_px(sx, lin.w), to_px(sy, lin.h)));
                 RetouchMark {
                     u: to_frac(cx, ow),
                     v: to_frac(cy, oh),
-                    r: f64::from((ex - cx).hypot(ey - cy)) / ow as f64,
+                    r: f64::from(area.abs().sqrt()) / ow as f64,
                     su: source.map(|(x, _)| to_frac(x, ow)),
                     sv: source.map(|(_, y)| to_frac(y, oh)),
                 }
@@ -2728,5 +2733,34 @@ mod retouch_tests {
             }
         }
         assert!((seen[0] - seen[8]).abs() * W as f64 > 20.0, "{seen:?}");
+
+        // The ring has the area the spot covers, wherever round the centre it lies.
+        let e = Engine::new(false);
+        let s = session(&e, 1, None);
+        for amount in ["-100", "0", "100"] {
+            for (x, y) in [(1100.0f32, 400.0f32), (600.0, 60.0), (1000.0, 700.0)] {
+                let mut d = doc(&[]);
+                d.set("optics.distortion_amount", amount).unwrap();
+                let mut with = d.clone();
+                let at = Spot {
+                    x: to_frac(x, W),
+                    y: to_frac(y, H),
+                    ..place.clone()
+                };
+                with.add_spot(at).unwrap();
+                let m = e.retouch_marks(s, &with, false).unwrap();
+                let inside = |m: &Mapper, _: &Linear, (ow, oh): (usize, usize)| {
+                    let spot = (0..ow * oh).filter(|i| {
+                        let (px, py) = m.map((i % ow) as f32, (i / ow) as f32);
+                        (px - x).hypot(py - y) <= 0.01 * W as f32
+                    });
+                    spot.count() as f64
+                };
+                let covered = e.mapped(s, &d, false, inside).unwrap();
+                let ring = std::f64::consts::PI * (m.marks[0].r * f64::from(m.ow)).powi(2);
+                let what = format!("{amount} {x},{y}: ring {ring}, spot {covered}");
+                assert!((ring / covered - 1.0).abs() < 0.05, "{what}");
+            }
+        }
     }
 }

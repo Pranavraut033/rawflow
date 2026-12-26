@@ -537,6 +537,21 @@ fn new_golden(name: &str) -> image::RgbImage {
     )
 }
 
+/// S02-A72: the crop is a fixed part of the frame the lens step fills: manual distortion moves the picture under it.
+#[test]
+fn s02_a72_crop_stays_in_the_corrected_frame() {
+    let crop = [("geometry.crop", "0.5,0.25,0.25,0.5")];
+    for amount in ["-100", "80"] {
+        let bent = [("optics.distortion_amount", amount)];
+        let whole = render2(chart(), &bent);
+        let (w, h) = (W as u32, H as u32);
+        let want = image::imageops::crop_imm(&whole, w / 2, h / 4, w / 4, h / 2).to_image();
+        let got = render2(chart(), &[bent[0], crop[0]]);
+        assert!(got == want, "{amount}");
+        assert!(got != render2(chart(), &crop), "{amount} moves nothing");
+    }
+}
+
 /// S02 §3.12 / A27 / A31 / A67 (`tone_limit`) / A70 (`grading`) / A71 (`bw_mix`) / A72 (`distortion`): the new ops' goldens, each differing from the neutral render (detail ones by max > 3).
 #[test]
 fn s02_a27_goldens_new_ops() {

@@ -191,8 +191,8 @@ func s10_a76_grading_shows_the_chosen_tones() throws {
     }
 }
 
-/// S10-A77: in black and white the mixer is Luminance alone; its Reset leaves the hues and saturations nobody sees, and
-/// the tab chosen before comes back with colour. A preset's black and white counts too.
+/// S10-A77: in black and white the mixer shows Luminance alone, says when a hidden hue or saturation acts and clears it
+/// with Reset; the tab chosen before comes back with colour. A preset's black and white counts too, at full strength.
 @Test @MainActor
 func s10_a77_black_and_white_mix_is_the_mixers_luminance() throws {
     let model = try panelModel()
@@ -207,25 +207,36 @@ func s10_a77_black_and_white_mix_is_the_mixers_luminance() throws {
     }
     model.hslTabId = "s"
     #expect(stops().first == "basic.hsl" && stops().last == "basic.hsl.magenta.s")
-    #expect(model.mixer(hsl, tabs) == hsl)
-    model.enter(tabs[1].controls[5], 40)
+    #expect(model.mixer(hsl) == hsl)
     model.doc = DocPath.set(model.doc, "basic.monochrome", .bool(true))
-    let mix = model.mixer(hsl, tabs)
+    let mix = model.mixer(hsl)
+    let plain = model.mixNote(hsl)
     #expect(mix.label == "Black and white mix" && mix.id == "basic.hsl")
-    #expect(stops() == tabs[2].controls.map(\.id) && mix.fields == stops())
-    #expect(!model.hasOwn(mix), "a hidden saturation is not the mix's")
+    #expect(stops() == tabs[2].controls.map(\.id) && !model.hasOwn(mix))
     model.enter(tabs[2].controls[5], -60)
-    #expect(model.hasOwn(mix))
-    model.reset(mix)
-    #expect(!model.hasOwn(mix) && model.value(tabs[1].controls[5]) == 40)
+    #expect(model.hasOwn(mix) && model.mixNote(hsl) == plain)
+    model.enter(tabs[2].controls[5], 0)
+    for hidden in tabs[...1] {
+        model.enter(hidden.controls[5], 40)
+        #expect(model.hasOwn(mix) && model.mixNote(hsl).contains("Reset clears them"), "\(hidden.id) acts unseen")
+        model.reset(mix)
+        #expect(!model.hasOwn(mix) && model.value(hidden.controls[5]) == 0 && model.mixNote(hsl) == plain)
+    }
+    model.doc = DocPath.set(model.doc, "basic.saturation", .number(-100))
+    #expect(model.mixNote(hsl) == "Raise Saturation to use the mix")
     model.doc = DocPath.set(model.doc, "basic.monochrome", nil)
     #expect(model.hslTabId == "s" && stops().first == "basic.hsl")
-    model.fine = [
-        "basic.monochrome": FineField(
-            base: 1, blend: .max, live: false, offset: 0, own: nil, ownHi: 1, ownLo: 0, path: "basic.monochrome",
-            seed: nil, shown: 1, unset: 1)
-    ]
+    func preset(_ mono: Double) {
+        model.fine = [
+            "basic.monochrome": FineField(
+                base: mono, blend: .max, live: false, offset: 0, own: nil, ownHi: 1, ownLo: 0, path: "basic.monochrome",
+                seed: nil, shown: mono, unset: mono)
+        ]
+    }
+    preset(1)
     #expect(stops() == tabs[2].controls.map(\.id))
+    preset(0.2)
+    #expect(stops().first == "basic.hsl" && model.mixer(hsl) == hsl, "mostly in colour")
 }
 
 /// S10-A71: Photo notes start closed and are met at their line; open, each "Go to" is a stop.

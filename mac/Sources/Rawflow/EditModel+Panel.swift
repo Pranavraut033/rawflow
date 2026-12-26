@@ -161,19 +161,30 @@ extension EditModel {
         ]
     }
 
-    /// Black and white is on, by the photo or its preset.
+    /// The picture is fully grey, by the photo or its preset; a preset at low Strength leaves colour, so it is not.
     var blackAndWhite: Bool {
         let id = "basic.monochrome"
-        return panel?.sections.flatMap(\.controls).first { $0.id == id }.flatMap(switchShown) ?? (DocPath.get(doc, id) == .bool(true))
+        return fineShown(id).map { $0 > 0.999 } ?? (DocPath.get(doc, id) == .bool(true))
     }
 
-    /// The colour mixer as it is now. In black and white it is the mix: Luminance only, so its Reset leaves the hidden
-    /// hues and saturations alone.
-    func mixer(_ control: PanelControl, _ tabs: [PanelSection]) -> PanelControl {
-        guard blackAndWhite, let shown = tabs.first(where: { $0.id == hslTabId }) else { return control }
+    /// The colour mixer as it is now, in black and white under the mix's name. Its Reset clears the hidden hues and
+    /// saturations too, because they still change the greys.
+    func mixer(_ control: PanelControl) -> PanelControl {
+        guard blackAndWhite else { return control }
         return PanelControl(
-            fields: shown.controls.flatMap(\.fields), front: control.front, group: control.group, id: control.id,
-            kind: control.kind, label: "Black and white mix", short: control.short, track: control.track)
+            fields: control.fields, front: control.front, group: control.group, id: control.id, kind: control.kind,
+            label: "Black and white mix", short: control.short, track: control.track)
+    }
+
+    /// The line under the mix's heading: what stops its sliders from working, else what else acts, else what it does.
+    func mixNote(_ control: PanelControl) -> String {
+        if fineShown("basic.saturation") ?? DocPath.get(doc, "basic.saturation")?.number ?? 0 <= -99.5 {
+            return "Raise Saturation to use the mix"
+        }
+        if control.fields.contains(where: { !$0.hasSuffix(".l") && abs(DocPath.get(doc, $0)?.number ?? 0) > 1e-9 }) {
+            return "Your HSL Hue and Saturation changes act here too. Reset clears them."
+        }
+        return "Make each colour lighter or darker"
     }
 
     /// Colour grading's sliders for the chosen tones, then the one for all of them.

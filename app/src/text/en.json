@@ -251,7 +251,7 @@
     "optics.distortion_amount": {
       "label": "Manual distortion",
       "sentence": "straightens bent lines by hand, for lenses the camera does not correct.",
-      "example": "drag right when a wall bulges outward, left when it bends inward.",
+      "example": "drag right when a wall bulges outward, left when it bends inward. Crop after it: the picture moves under the crop.",
       "push": [-60, 60]
     },
     "strength": {

@@ -299,7 +299,7 @@ extension EditModel {
         guard key != marksKey else { return }
         marksBusy = true
         // One more spot, in the middle and not kept, tells how large a radius is on the shown photo.
-        // ponytail: one scale for the whole photo; under strong perspective the brush is a little off near the edges.
+        // ponytail: one scale for the whole photo; under strong perspective or manual distortion the brush is a little off near the edges.
         let list = spots
         let probe = Spot(feather: 0, kind: .redEye, r: 0.1, sx: nil, sy: nil, x: 0.5, y: 0.5)
         let asked = list.count < RetouchLayout.most ? list + [probe] : list

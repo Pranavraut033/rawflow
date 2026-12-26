@@ -104,10 +104,13 @@ HSL and colour-grading slider resets itself (button, double-click, Backspace, me
 resets all of them, and is off when there is nothing to reset. The eight colours of an HSL tab take one line each: name,
 slider, value, reset. In learning mode the "?" of HSL and of colour grading is beside the heading, so the lines keep their width.
 
-**Black and white mix (Mac app).** While Black and white is on (`shown` of `basic.monochrome`, so a preset's counts), the
-HSL control shows its eight Luminance sliders only, under the name "Black and white mix" and the line "Make each colour
-lighter or darker", with no tabs. They are the same `basic.hsl.<hue>.l` values as in colour. Hue and saturation values
-set before stay in the document and still act, because HSL runs before the grey mix (S02 §3.3).
+**Black and white mix (Mac app).** While the picture is fully grey (`shown` of `basic.monochrome` is 1, so a preset's counts,
+but not at a Strength that leaves colour), the HSL control shows its eight Luminance sliders only, under the name "Black and
+white mix" and the line "Make each colour lighter or darker", with no tabs. They are the same `basic.hsl.<hue>.l` values as
+in colour. Hue and saturation values set before stay in the document and still act, because HSL runs before the grey mix
+(S02 §3.3): the line then says "Your HSL Hue and Saturation changes act here too. Reset clears them.", and Reset clears all
+24 values. While Saturation (`shown`) is −100 there is no colour left to mix, and the line says "Raise Saturation to use the
+mix" instead.
 
 **Colour tracks.** `PanelControl.track` holds the colours of a slider's track, evenly spaced from low to high:
 Temperature, Tint, Vibrance, Saturation, the 24 HSL sliders and the three colour-grading hues. They show what the slider does,
@@ -481,7 +484,7 @@ Cases are component tests unless the text says "checklist". S11 decides the fina
 | S10-A74 | Settings › Extras (Mac app): nothing is downloaded before a click, and a second click starts no second one. After the people model is installed or removed, Subject light's row follows at once and the open photo is drawn in a new session, without a restart. A Cancel counts also before the job has its id and is no error. A failure shows the core's words, and is said in a toast when Settings is not open; when the model turns out to be downloaded, or being downloaded, by another rawflow the row shows that and no failure. Downloads count whole megabytes. |
 | S10-A75 | Colour grading (Mac app): raising Shadow strength from 0 over a preset also writes the shown hue. Reset of that slider, and moving it back so that its own value is 0, leave neither saturation nor hue in the saved document, and nothing of it reads as edited; a drag through 0 and on keeps the hue. |
 | S10-A76 | Colour grading (Mac app): with Shadows, Midtones or Highlights chosen, the stops after the choice are the Hue and Strength of those tones, then Balance, and no slider of the other tones. |
-| S10-A77 | Black and white mix (Mac app): while Black and white is on, by the photo or its preset, the mixer is called "Black and white mix", its stops are the eight Luminance sliders without tabs, and its Reset clears those eight and leaves hue and saturation values. With colour back, the tab chosen before is open again. |
+| S10-A77 | Black and white mix (Mac app): while Black and white is on, by the photo or its preset at full strength, the mixer is called "Black and white mix" and its stops are the eight Luminance sliders without tabs. A hue or saturation value of the photo's own is named in the line and turns Reset on, which clears it too; at Saturation −100 the line says to raise it. A preset's black and white at 0.2 keeps the tabs. With colour back, the tab chosen before is open again. |
 | S10-A78 | Retouch modes (Mac app): Heal, Clone and Red-eye in that order; ← → step through them and stop at the ends; Clone's tooltip says how it differs from Heal; the list counts each kind by itself. |
 
 ## 6. Non-goals

@@ -75,9 +75,9 @@ struct HslRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            CompositeHeader(model: model, control: model.mixer(control, tabs), tokens: tokens)
+            CompositeHeader(model: model, control: model.mixer(control), tokens: tokens)
             if model.blackAndWhite {
-                Text("Make each colour lighter or darker").font(.scale(.caption)).foregroundStyle(tokens(.muted))
+                Text(verbatim: model.mixNote(control)).font(.scale(.caption)).foregroundStyle(tokens(.muted))
                     .padding(.bottom, Scale.Space.xs)
             } else {
                 // The model keeps the tab: the "?" explains the open one.
