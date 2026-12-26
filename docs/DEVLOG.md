@@ -7,15 +7,35 @@ Refresh the counts with `python3 tools/devlog.py`. Decisions and their reasons a
 
 Newest first. This log starts with the pro tools build; earlier work is in `CHANGELOG.md` and git, and in the counts below.
 
-### 2026-12-26: Pro tools, phase 3 (image quality and the Edit panel), blocked
+### 2026-12-26: Pro tools, phase 4 (masks), in progress
 
-- **Committed:** white balance as its own section with colour tracks, Fine-tune starting at Light with the histogram
-  pinned, the new Look tab and double-click zoom, highlight rebuilding, and tone sliders that never invert.
-- **Not checked yet:** the last panel commit (`5f55cb9`) was made before its checks could run.
-- **Written, not compiled:** model downloads, fixes from the panel review, sharper resampling and export sharpening.
-- **Reviews:** one for the panel and one for image quality. The image quality review found 9 problems. The magenta
-  highlights one still has no code.
-- **Blocked since 03:28:** macOS stopped answering file requests for the external SSD, where all build output lives.
+- **Done:** gradient, radial, brush, people and a simple sky mask in the core, live preview (CPU and GPU), export, CLI
+  and app commands. A photo whose mask needs a missing model is not exported and says why.
+- **In progress:** the Masks screen in the Mac app, started at 17:15 as one step. One review follows it.
+- **Not measured:** how sure the people model must be before "no person found". The limit is a guess of 0.5.
+- **Out of this round:** automatic sky selection (stopped before it measured anything), picking a colour range, and
+  renaming or reordering masks.
+
+### 2026-12-26: Pro tools, phase 5 (whole-photo tools)
+
+- Colour grading with midtones, a black and white mix, manual distortion for any lens, and Clone in Retouch.
+- Noise reduction on the GPU is kept while its input is the same: a zoomed-in Exposure step went from 33 to 7 ms, one
+  run each on a busy Mac.
+- **Dropped:** Texture. It made a zoomed-in preview frame 76 % slower, over the 30 % limit set for it.
+- **Review:** one, 6 problems. 4 fixed, 1 fixed in part (the retouch ring), 1 left to the owner (whether a crop follows
+  the picture under manual distortion).
+- Built beside the masks in its own worktree, then merged with them.
+
+### 2026-12-26: Pro tools, phase 3 (image quality and the Edit panel)
+
+- White balance as its own section with colour tracks, Fine-tune starting at Light with the histogram pinned, the new
+  Look tab and double-click zoom.
+- Highlight rebuilding, tone sliders that never invert, sharper resampling, export sharpening, and the clip level read
+  from each RAW. Model downloads in Settings.
+- **Reviews:** one for the panel and one for image quality, which found 9 problems.
+- **Blocked 03:28 to 12:02:** macOS stopped answering file requests for the external SSD, where all build output lives.
+  Restarting the Mac fixed it.
+- **Waiting for the owner:** a verdict on the before and after sheets, needed before anything goes into `main`.
 
 ### 2026-12-26: Pro tools, phase 2 (edit format)
 
@@ -35,29 +55,29 @@ Newest first. This log starts with the pro tools build; earlier work is in `CHAN
 ## Stats
 
 <!-- stats:start -->
-Counted on 2026-12-26 09:07 by `tools/devlog.py`. Don't edit this part by hand.
+Counted on 2026-12-26 17:17 by `tools/devlog.py`. Don't edit this part by hand.
 
 ### Whole project
 
 | | |
 |---|---|
-| Messages from the owner | 490 |
-| Agents started | 715 (Opus 392, Sonnet 290, Haiku 19, Fable 14) |
-| Agent running time, added up | 98.0 h |
-| Workflow runs | 72 |
-| Tool calls | 28,378 |
-| Tokens written | 21.1 M (Opus 12.3 M, Sonnet 7.6 M, Fable 1.0 M, Haiku 292 k) |
-| Tokens read, mostly from cache | 3.44 B |
-| Commits, merges left out | 266 |
-| Lines changed, lock files left out | +405,287 / −21,728 |
-| Code on this branch | Rust 97,144 lines, Swift 37,794, TypeScript 20,742 |
-| Tests on this branch | Rust 1,083, Swift 190 |
+| Messages from the owner | 514 |
+| Agents started | 747 (Opus 419, Sonnet 291, Haiku 23, Fable 14) |
+| Agent running time, added up | 104.3 h |
+| Workflow runs | 76 |
+| Tool calls | 29,585 |
+| Tokens written | 22.0 M (Opus 13.1 M, Sonnet 7.6 M, Fable 1.0 M, Haiku 308 k) |
+| Tokens read, mostly from cache | 3.54 B |
+| Commits, merges left out | 283 |
+| Lines changed, lock files left out | +418,044 / −23,108 |
+| Code on this branch | Rust 105,233 lines, Swift 38,843, TypeScript 21,002 |
+| Tests on this branch | Rust 1,159, Swift 200 |
 
 ### By day
 
 | Day | Owner messages | Agents | Agent time | Tool calls | Tokens written | Commits | Lines |
 |---|--:|--:|--:|--:|--:|--:|--:|
-| 2026-12-26 | 4 | 16 | 10.9 h | 1,078 | 1.1 M | 14 | +13,246 / −2,396 |
+| 2026-12-26 | 28 | 48 | 17.2 h | 2,285 | 2.0 M | 31 | +26,003 / −3,776 |
 | 2026-12-25 | 20 | 30 | 9.2 h | 1,235 | 1.1 M | 2 | +6,410 / −4,383 |
 | 2026-12-24 | 34 | 16 | 2.2 h | 534 | 469 k | 6 | +9,044 / −1,018 |
 | 2026-12-23 | 53 | 120 | 5.8 h | 2,223 | 1.7 M | 13 | +7,434 / −592 |
@@ -86,6 +106,10 @@ Counted on 2026-12-26 09:07 by `tools/devlog.py`. Don't edit this part by hand.
 
 | Started | Workflow | Agents | Tool calls | Time | Ended as |
 |---|---|--:|--:|--:|---|
+| 2026-12-26 14:45 | rawflow-first-launch-concept | 9 | 249 | 0.2 h | completed |
+| 2026-12-26 14:41 | rawflow-6-sky-core | 1 | 25 | 0.1 h | killed |
+| 2026-12-26 13:02 | rawflow-4-masks | 3 | 145 | 2.0 h | killed |
+| 2026-12-26 12:53 | rawflow-5-pro-tools | 5 | 183 | 1.8 h | completed |
 | 2026-12-26 02:27 | rawflow-3u-edit-panel | 6 | 395 | 3.3 h | completed |
 | 2026-12-26 00:43 | rawflow-1d-library-copy | 3 | 176 | 1.6 h | completed |
 | 2026-12-25 23:54 | rawflow-contract-and-pixels | 7 | 419 | 6.8 h | completed |

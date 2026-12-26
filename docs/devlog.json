@@ -363,20 +363,22 @@
    "tool_calls": 1235
   },
   "2026-12-26": {
-   "agent_seconds": 39212,
+   "agent_seconds": 61936,
    "agents": {
-    "opus": 15,
-    "sonnet": 1
+    "haiku": 4,
+    "opus": 42,
+    "sonnet": 2
    },
-   "messages": 4,
-   "replies": 631,
-   "sessions": 2,
+   "messages": 28,
+   "replies": 1178,
+   "sessions": 8,
    "tokens_out": {
-    "opus": 1134084,
-    "sonnet": 2693
+    "haiku": 16366,
+    "opus": 1950767,
+    "sonnet": 33902
    },
-   "tokens_read": 154487876,
-   "tool_calls": 1078
+   "tokens_read": 253839346,
+   "tool_calls": 2285
   }
  },
  "workflows": {
@@ -459,6 +461,14 @@
    "started": "2026-12-14 17:37",
    "status": "completed",
    "tool_calls": 66
+  },
+  "wf_2252459f-d3e": {
+   "agents": 5,
+   "name": "rawflow-5-pro-tools",
+   "seconds": 6358,
+   "started": "2026-12-26 12:53",
+   "status": "completed",
+   "tool_calls": 183
   },
   "wf_2b0bcc02-e2c": {
    "agents": 6,
@@ -611,6 +621,14 @@
    "started": "2026-12-14 17:16",
    "status": "completed",
    "tool_calls": 74
+  },
+  "wf_70abc2cd-e4d": {
+   "agents": 9,
+   "name": "rawflow-first-launch-concept",
+   "seconds": 650,
+   "started": "2026-12-26 14:45",
+   "status": "completed",
+   "tool_calls": 249
   },
   "wf_70c228a0-045": {
    "agents": 5,
@@ -916,6 +934,14 @@
    "status": "completed",
    "tool_calls": 150
   },
+  "wf_f31ff9ea-b1f": {
+   "agents": 3,
+   "name": "rawflow-4-masks",
+   "seconds": 7212,
+   "started": "2026-12-26 13:02",
+   "status": "killed",
+   "tool_calls": 145
+  },
   "wf_f610e8a0-24d": {
    "agents": 5,
    "name": "rawflow-ui-pass-2b",
@@ -947,6 +973,14 @@
    "started": "2026-12-25 23:54",
    "status": "completed",
    "tool_calls": 419
+  },
+  "wf_fd30617a-ef2": {
+   "agents": 1,
+   "name": "rawflow-6-sky-core",
+   "seconds": 350,
+   "started": "2026-12-26 14:41",
+   "status": "killed",
+   "tool_calls": 25
   },
   "wf_ff3e1ea9-da3": {
    "agents": 4,
