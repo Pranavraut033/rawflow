@@ -196,22 +196,24 @@ struct RetouchPanel: View {
     // MARK: Groups
 
     private var mode: some View {
-        let modes: [SpotKind] = [.heal, .redEye]
+        let modes = RetouchLayout.modes
         let lesson =
-            model.retouchMode == .heal
-            ? "Click a blemish. The dashed circle is where it copies from; drag it if the patch looks wrong."
-            : "Click the red part of each eye."
+            switch model.retouchMode {
+            case .heal: "Click a blemish. The dashed circle is where it copies from; drag it if the patch looks wrong."
+            case .clone: "Click what you want to cover. Drag the dashed circle to the part you want copied there."
+            case .redEye: "Click the red part of each eye."
+            }
         return VStack(alignment: .leading, spacing: Scale.Space.s) {
             SlidingTabs(
                 items: modes, selection: Binding(get: { model.retouchMode }, set: { model.setRetouchMode($0) }),
                 look: .pill, tokens: tokens,
-                help: { $0 == .heal ? "Cover a blemish with a clean part of the photo" : "Take the red out of an eye" },
+                help: RetouchLayout.help,
                 title: RetouchLayout.title
             )
             .accessibilityLabel("Retouch mode")
             .rowFocus($focus, equals: .mode, tokens: tokens)
             .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
-                model.setRetouchMode(press.key == .leftArrow ? .heal : .redEye)
+                model.setRetouchMode(RetouchLayout.mode(model.retouchMode, by: press.key == .leftArrow ? -1 : 1))
                 return .handled
             }
             .onKeyPress(.return) {

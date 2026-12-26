@@ -161,13 +161,42 @@ extension EditModel {
         ]
     }
 
+    /// The picture is fully grey, by the photo or its preset; a preset at low Strength leaves colour, so it is not.
+    var blackAndWhite: Bool {
+        let id = "basic.monochrome"
+        return fineShown(id).map { $0 > 0.999 } ?? (DocPath.get(doc, id) == .bool(true))
+    }
+
+    /// The colour mixer as it is now, in black and white under the mix's name. Its Reset clears the hidden hues and
+    /// saturations too, because they still change the greys.
+    func mixer(_ control: PanelControl) -> PanelControl {
+        guard blackAndWhite else { return control }
+        return PanelControl(
+            fields: control.fields, front: control.front, group: control.group, id: control.id, kind: control.kind,
+            label: "Black and white mix", short: control.short, track: control.track)
+    }
+
+    /// The line under the mix's heading: what stops its sliders from working, else what else acts, else what it does.
+    func mixNote(_ control: PanelControl) -> String {
+        if fineShown("basic.saturation") ?? DocPath.get(doc, "basic.saturation")?.number ?? 0 <= -99.5 {
+            return "Raise Saturation to use the mix"
+        }
+        if control.fields.contains(where: { !$0.hasSuffix(".l") && abs(DocPath.get(doc, $0)?.number ?? 0) > 1e-9 }) {
+            return "Your HSL Hue and Saturation changes act here too. Reset clears them."
+        }
+        return "Make each colour lighter or darker"
+    }
+
+    /// Colour grading's sliders for the chosen tones, then the one for all of them.
+    func gradeShown(_ sliders: [PanelControl]) -> [PanelControl] { sliders.filter { $0.group == nil || $0.group == gradeTone } }
+
     /// A row's stops: its own, and its sliders'. A control the preset holds takes no focus.
     private func stops(_ control: PanelControl) -> [String] {
         func free(_ sliders: [PanelControl]) -> [String] { sliders.filter { !locked($0) }.map(\.id) }
         return switch control.kind {
         case _ where missing(control): [control.id]  // its button to Settings
-        case .hsl(let tabs): [control.id] + free(tabs.first { $0.id == hslTabId }?.controls ?? [])
-        case .splitTone(let sliders): free(sliders)
+        case .hsl(let tabs): (blackAndWhite ? [] : [control.id]) + free(tabs.first { $0.id == hslTabId }?.controls ?? [])
+        case .splitTone(let sliders): [control.id] + free(gradeShown(sliders))
         default: free([control])
         }
     }

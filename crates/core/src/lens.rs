@@ -3,8 +3,11 @@
 //! in the ARW (SubIFD tag 0x7037 `DistortionCorrParams`): `n` values over the radius from the
 //! centre (0) to the corner (1), each a scale `1 + v / 2^14`. The camera's JPEG is corrected with
 //! them; without this, renders look more barrel-shaped ("fisheye") than the camera preview.
+//! `in_use` puts the photo's manual amount over them, for lenses without knots (rawflow's own formula).
 //! Interpretation follows darktable's embedded-metadata lens correction (GPL-3.0, src/iop/lens.cc).
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+use std::borrow::Cow;
 
 /// Correction knots (radius scale factors), or None when the file has none or all are zero.
 pub fn sony_distortion(b: &[u8]) -> Option<Vec<f32>> {
@@ -59,6 +62,55 @@ fn factor(k: &[f32], r: f32) -> f32 {
         (Some(&a), Some(&b)) => a + (b - a) * (t - i as f32),
         _ => 1.0,
     }
+}
+
+/// How far `optics.distortion_amount` 100 moves the corner, as a share of its radius.
+const MANUAL: f32 = 0.25;
+/// Steps of the curve `in_use` makes; between knots it is straight, here under 0.05 px off on a 6000 px photo.
+const STEPS: usize = 128;
+
+/// The knots to draw a `w × h` decode with (S02 §3.9): the camera's when `optics.distortion` is on, with the photo's
+/// `optics.distortion_amount` on top. Amount 0 gives the camera's own back; `None` = no lens step.
+///
+/// The manual curve is `m(t) = 1/(1 + k·t²)` for a positive amount (straightens lines that bulge outward) and
+/// `1 + |k|·t²` for a negative one, on the picture the camera's knots make: `f(t) = m(t)·camera(t·m(t))`. The knots hold
+/// `s·f(s·r)`, `s` being the scale at which the frame just fills, so `Undistort` finds nothing left to zoom and never
+/// reads the curve past its last knot.
+pub fn in_use<'a>(
+    camera: Option<&'a [f32]>,
+    p: &crate::look::Params,
+    (w, h): (usize, usize),
+) -> Option<Cow<'a, [f32]>> {
+    let camera = camera.filter(|_| p.distortion);
+    if p.distortion_amount == 0.0 {
+        return camera.map(Cow::Borrowed);
+    }
+    let k = MANUAL * p.distortion_amount / 100.0;
+    let f = |t: f32| {
+        let m = if k > 0.0 {
+            1.0 / (1.0 + k * t * t)
+        } else {
+            1.0 - k * t * t
+        };
+        m * camera.map_or(1.0, |c| factor(c, t * m))
+    };
+    // The frame's edge runs from the middle of the long sides to the corner.
+    let near = w.min(h) as f32 / (w as f32).hypot(h as f32);
+    let fits = |s: f32| (0..=64).all(|i| s * f(s * (near + (1.0 - near) * i as f32 / 64.0)) <= 1.0);
+    let (mut s, mut hi) = (0.25f32, 2.0f32);
+    for _ in 0..24 {
+        let mid = (s + hi) / 2.0;
+        if fits(mid) {
+            s = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    Some(
+        (0..=STEPS)
+            .map(|i| s * f(s * i as f32 / STEPS as f32))
+            .collect(),
+    )
 }
 
 /// The undistortion mapping on coordinates: output pixel position → source position (see
@@ -119,12 +171,13 @@ impl<'a> Undistort<'a> {
     }
 
     /// Output position for the source position `(x, y)`: the inverse of `map`. The mapping is radial, so only the
-    /// radius `t` with `t · factor(t) = s` is searched; real knots stay near 1, where the iteration closes in fast.
+    /// radius `t` with `t · factor(t) = s` is searched; each round leaves at most about 3/4 of the error, with a camera's
+    /// knots and the largest manual amount together.
     pub(crate) fn unmap(&self, x: f32, y: f32) -> (f32, f32) {
         let (dx, dy) = (x - self.cx, y - self.cy);
         let s = (dx * dx + dy * dy).sqrt() / self.rmax;
         let mut f = factor(self.k, s);
-        for _ in 0..30 {
+        for _ in 0..60 {
             f = factor(self.k, s / f);
         }
         let k = f * self.zoom;
@@ -211,6 +264,70 @@ mod tests {
         let img = image::RgbImage::from_pixel(40, 30, image::Rgb([200, 100, 50]));
         let out = undistort(&img, &[1.0, 1.05, 1.1]);
         assert!(out.pixels().all(|p| p.0 == [200, 100, 50]));
+    }
+
+    /// S02-A83: every amount, alone and over a camera's knots, on and off, keeps each edge position on the photo and
+    /// reaches the photo's edge, folds nothing over, and `unmap` finds the way back.
+    #[test]
+    fn s02_a83_manual_distortion_fills_the_frame() {
+        let cameras: [Option<&[f32]>; 4] = [
+            None,
+            Some(&[1.0, 0.99, 0.965, 0.93, 0.9]),
+            Some(&[1.0, 1.01, 1.03, 1.06]),
+            Some(&[1.0, 0.97, 0.98, 1.03]),
+        ];
+        for (w, h) in [(6000, 4000), (4000, 6000), (3000, 3000), (6000, 2000)] {
+            for camera in cameras {
+                for distortion in [true, false] {
+                    for amount in (-100..=100).step_by(20) {
+                        let p = crate::look::Params {
+                            distortion,
+                            distortion_amount: amount as f32,
+                            ..Default::default()
+                        };
+                        let what = format!("{w}x{h} {camera:?} {distortion} {amount}");
+                        let knots = in_use(camera, &p, (w, h));
+                        if amount == 0 {
+                            assert_eq!(knots.as_deref(), camera.filter(|_| distortion), "{what}");
+                            continue;
+                        }
+                        let (wf, hf) = (w as f32, h as f32);
+                        let u = Undistort::new(knots.as_deref().unwrap(), wf, hf).unwrap();
+                        let (mut reach, mut out) = (0.0f32, 0.0f32);
+                        for i in 0..=100 {
+                            let t = i as f32 / 100.0;
+                            for (x, y) in [(t * (wf - 1.0), 0.0), (0.0, t * (hf - 1.0))] {
+                                let (sx, sy) = u.map(x, y);
+                                let at = ((sx - u.cx).abs() / u.cx).max((sy - u.cy).abs() / u.cy);
+                                reach = reach.max(at);
+                                out = out.max(-sx).max(-sy);
+                                let (bx, by) = u.unmap(sx, sy);
+                                assert!((bx - x).hypot(by - y) < 0.5, "{what}: {x},{y}");
+                            }
+                        }
+                        assert!(out < 0.1, "{what}: {out} px off the photo");
+                        assert!(reach > 0.999, "{what}: reaches {reach}");
+                        // From the centre to the corner the source moves outward all the way.
+                        let radius = |i: usize| {
+                            let t = i as f32 / 200.0;
+                            let (x, y) = u.map(u.cx * (1.0 + t), u.cy * (1.0 + t));
+                            (x - u.cx).hypot(y - u.cy)
+                        };
+                        assert!((0..200).all(|i| radius(i + 1) > radius(i)), "{what}");
+                    }
+                }
+            }
+        }
+        // Positive pulls the corners out: the source of the corner is nearer the centre than the scale alone puts it.
+        let p = |a| crate::look::Params {
+            distortion_amount: a,
+            ..Default::default()
+        };
+        let bend = |a| {
+            let k = in_use(None, &p(a), (6000, 4000)).unwrap();
+            k[STEPS] / k[0]
+        };
+        assert!(bend(100.0) < 0.85 && bend(-100.0) > 1.15);
     }
 }
 

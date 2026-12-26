@@ -10,6 +10,6 @@ export type RetouchMark = { u: number, v: number,
  */
 r: number, 
 /**
- * The source circle's centre; only `heal` has one. Its radius is `r`.
+ * The source circle's centre; `red_eye` has none. Its radius is `r`.
  */
 su?: number, sv?: number, };

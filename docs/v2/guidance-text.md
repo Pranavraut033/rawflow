@@ -32,7 +32,7 @@
 | `wb_picker` (writes `basic.wb_pick`) | White balance picker | click something that should be grey or white, and the colours are corrected around it. | click a white wall and a yellow cast disappears. | `[[0.8, 1.25], [1.25, 0.8]]` |
 | `basic.saturation` | Saturation | makes every colour stronger or weaker by the same amount. | drag fully left and the photo turns black and white. | `[-80, 80]` |
 | `basic.hsl` | HSL | changes the hue, saturation or brightness of one colour range, such as only the blues. | make a blue sky deeper without changing skin. | `[-60, 60]` on the open tab's field (`.h`, `.s` or `.l`) of all eight hues |
-| `basic.split_tone` | Split toning | adds one colour to the shadows and another colour to the highlights. | blue shadows with warm highlights give a film look. | `[{"shadow_hue":220,"shadow_sat":40,"highlight_hue":40,"highlight_sat":40}, {"shadow_hue":40,"shadow_sat":40,"highlight_hue":220,"highlight_sat":40}]` |
+| `basic.split_tone` | Colour grading | adds a colour of its own to the shadows, the midtones and the highlights. | blue shadows with warm highlights give a film look. | `[{"shadow_hue":220,"shadow_sat":40,"highlight_hue":40,"highlight_sat":40}, {"shadow_hue":40,"shadow_sat":40,"highlight_hue":220,"highlight_sat":40}]` |
 | `basic.monochrome` | Black and white | turns the photo into black and white. | a busy, colourful street becomes a calm, graphic picture. | `[false, true]` |
 
 HSL tab sentences (no `push`; the "?" uses the `basic.hsl` row):
@@ -80,6 +80,7 @@ HSL tab sentences (no `push`; the "?" uses the `basic.hsl` row):
 | key | label | sentence | example | push |
 |---|---|---|---|---|
 | `optics.distortion` | Distortion correction | corrects the bending that wide lenses add to straight lines. | a door frame that bows outward becomes straight. | `[false, true]` |
+| `optics.distortion_amount` | Manual distortion | straightens bent lines by hand, for lenses the camera does not correct. | drag right when a wall bulges outward, left when it bends inward. Crop after it: the picture moves under the crop. | `[-60, 60]` |
 
 ## Presets panel
 

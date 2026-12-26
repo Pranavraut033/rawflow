@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The controls that are not a plain slider: switches, the white balance choice, the tone curve, HSL, split toning,
+// The controls that are not a plain slider: switches, the white balance choice, the tone curve, HSL, colour grading,
 // and the buttons that hand over to a tool or turn the photo.
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import type { EditDoc } from "../../../bindings/EditDoc";
@@ -156,9 +156,11 @@ export function Hsl({ tab, onTab, disabled }: { tab: "h" | "s" | "l"; onTab(t: "
 
 const SPLIT: SliderSpec[] = [
   { id: "basic.split_tone.shadow_hue", usageId: "basic.split_tone", label: "Shadow hue", range: [0, 360], step: 1 },
-  { id: "basic.split_tone.shadow_sat", usageId: "basic.split_tone", label: "Shadow saturation", range: [0, 100], step: 1 },
+  { id: "basic.split_tone.shadow_sat", usageId: "basic.split_tone", label: "Shadow strength", range: [0, 100], step: 1 },
+  { id: "basic.split_tone.midtone_hue", usageId: "basic.split_tone", label: "Midtone hue", range: [0, 360], step: 1 },
+  { id: "basic.split_tone.midtone_sat", usageId: "basic.split_tone", label: "Midtone strength", range: [0, 100], step: 1 },
   { id: "basic.split_tone.highlight_hue", usageId: "basic.split_tone", label: "Highlight hue", range: [0, 360], step: 1 },
-  { id: "basic.split_tone.highlight_sat", usageId: "basic.split_tone", label: "Highlight saturation", range: [0, 100], step: 1 },
+  { id: "basic.split_tone.highlight_sat", usageId: "basic.split_tone", label: "Highlight strength", range: [0, 100], step: 1 },
   { id: "basic.split_tone.balance", usageId: "basic.split_tone", label: "Balance", range: [-100, 100], step: 1 },
 ];
 

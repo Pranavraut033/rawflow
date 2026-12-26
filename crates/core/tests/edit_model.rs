@@ -249,6 +249,8 @@ fn s01_a6_neutral_values_change_nothing() {
         ("basic.split_tone.shadow_hue", "0"),
         ("basic.split_tone.shadow_hue", "200"), // any hue while the saturation is 0
         ("basic.split_tone.highlight_hue", "200"),
+        ("basic.split_tone.midtone_hue", "200"),
+        ("basic.split_tone.midtone_sat", "0"),
         ("basic.split_tone.shadow_sat", "0"),
         ("basic.split_tone.highlight_sat", "0"),
         ("basic.split_tone.balance", "0"),
@@ -271,6 +273,7 @@ fn s01_a6_neutral_values_change_nothing() {
         // effects.grain.size: v1 `resolve` copies a photo size into `Params` even at amount 0
         // (the pixels do not change), so its debug string differs; checked at its absent default.
         ("optics.distortion", "true"),
+        ("optics.distortion_amount", "0"),
         ("geometry.rotate", "0"),
         ("geometry.flip_h", "false"),
         ("geometry.flip_v", "false"),
@@ -296,6 +299,7 @@ fn s01_a6_neutral_values_change_nothing() {
         "detail.sharpen.radius",
         "detail.sharpen.masking",
         "basic.split_tone.shadow_hue",
+        "basic.split_tone.midtone_hue",
         "basic.split_tone.highlight_hue",
     ];
     // radius 1 and masking 40 are explicit values and kept; the hues are kept unless 0.
@@ -2084,8 +2088,9 @@ fn s10_a67_crop_fit_swap() {
 // ---------- S10-A61..A63: fine-tune values ----------
 
 /// The 0..100 add-fields: a photo's own value may be −100..100; the total is floored at 0.
-const EIGHT: [&str; 8] = [
+const ADD_FIELDS: [&str; 9] = [
     "basic.split_tone.shadow_sat",
+    "basic.split_tone.midtone_sat",
     "basic.split_tone.highlight_sat",
     "detail.sharpen.amount",
     "detail.nr.luma",
@@ -2105,7 +2110,7 @@ fn random_own(rng: &mut Lcg) -> Vec<(String, String)> {
         if p == "geometry.straighten" || rng.below(3) != 0 {
             continue;
         }
-        let (lo, hi) = if EIGHT.contains(&p.as_str()) {
+        let (lo, hi) = if ADD_FIELDS.contains(&p.as_str()) {
             (-10000, 10000)
         } else {
             (lo, hi)
@@ -2148,6 +2153,8 @@ fn pv(p: &look::Params, path: &str) -> f64 {
         let names = [
             "shadow_hue",
             "shadow_sat",
+            "midtone_hue",
+            "midtone_sat",
             "highlight_hue",
             "highlight_sat",
             "balance",
@@ -2272,7 +2279,7 @@ fn s10_a61_fine_tune_is_the_render_value() {
                     close(x.shown, shown, &what);
                     let on = o.unwrap_or(0.0);
                     let want = match x.blend {
-                        edit::Blend::Add if EIGHT.contains(&x.path.as_str()) => {
+                        edit::Blend::Add if ADD_FIELDS.contains(&x.path.as_str()) => {
                             close(x.base, x.offset.max(0.0), &what);
                             (x.offset + on).max(0.0)
                         }
@@ -2336,6 +2343,8 @@ fn s10_a62_fine_tune_covers_every_panel_field() {
     for (p, b) in [
         ("basic.split_tone.shadow_hue", SplitHue),
         ("basic.split_tone.shadow_sat", Add),
+        ("basic.split_tone.midtone_hue", SplitHue),
+        ("basic.split_tone.midtone_sat", Add),
         ("basic.split_tone.highlight_hue", SplitHue),
         ("basic.split_tone.highlight_sat", Add),
         ("basic.split_tone.balance", Add),
@@ -2413,7 +2422,7 @@ fn s10_a63_fine_tune_drag_round_trip() {
             for x in f0.fields.iter().filter(|x| x.blend == edit::Blend::Add) {
                 let (lo, hi, step) = tracks[&x.path];
                 let (olo, ohi) = (x.own_lo, x.own_hi);
-                let want = if EIGHT.contains(&x.path.as_str()) {
+                let want = if ADD_FIELDS.contains(&x.path.as_str()) {
                     (-100.0, 100.0)
                 } else {
                     (lo, hi)
@@ -2445,7 +2454,7 @@ fn s10_a63_fine_tune_drag_round_trip() {
                 if a.blend != edit::Blend::Add {
                     continue;
                 }
-                if EIGHT.contains(&a.path.as_str()) {
+                if ADD_FIELDS.contains(&a.path.as_str()) {
                     close(b.shown, (b.offset + b.own.unwrap_or(0.0)).max(0.0), &a.path);
                 } else {
                     close(b.shown - a.shown, b.base - a.base, &a.path);

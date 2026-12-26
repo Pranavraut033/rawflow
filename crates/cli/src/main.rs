@@ -529,7 +529,7 @@ enum RetouchCmd {
         /// Radius as a fraction of the frame's width, 0.001 to 0.25.
         #[arg(long)]
         r: f64,
-        /// Where heal copies from; left out, rawflow picks a place.
+        /// Where heal and clone copy from; left out, rawflow picks a place.
         #[arg(long, requires = "sy")]
         sx: Option<f64>,
         #[arg(long, requires = "sx")]
@@ -548,7 +548,10 @@ enum RetouchCmd {
 
 #[derive(Clone, Copy, clap::ValueEnum)]
 enum SpotArg {
+    /// Covers a blemish, matched to the colour and light around it.
     Heal,
+    /// Copies another place exactly as it is.
+    Clone,
     RedEye,
 }
 
@@ -1706,10 +1709,11 @@ fn edit_cmd(cli: &Cli, cmd: &EditCmd) -> Result<Value, Coded> {
                 } => {
                     let kind = match kind {
                         SpotArg::Heal => SpotKind::Heal,
+                        SpotArg::Clone => SpotKind::Clone,
                         SpotArg::RedEye => SpotKind::RedEye,
                     };
                     let (mut sx, mut sy) = (*sx, *sy);
-                    if kind == SpotKind::Heal && sx.is_none() {
+                    if kind != SpotKind::RedEye && sx.is_none() {
                         // Refused with the spot's own index, before the photo is read (`x`, `y` stand in for the source).
                         doc.clone().add_spot(Spot {
                             kind,

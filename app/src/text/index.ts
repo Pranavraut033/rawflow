@@ -56,8 +56,10 @@ const UPSCALE_TEXT = [
 ];
 const SPLIT_TONE_RANGES: Record<string, [number, number]> = {
   shadow_hue: [0, 360],
+  midtone_hue: [0, 360],
   highlight_hue: [0, 360],
   shadow_sat: [0, 100],
+  midtone_sat: [0, 100],
   highlight_sat: [0, 100],
   balance: [-100, 100],
 };

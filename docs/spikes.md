@@ -1287,3 +1287,20 @@ eight masks are that brush, two more with the same strokes as each other (they s
   measured:** no copy of the model was within reach.
 - **Memory:** 1 brush 12.6 MB and 8 masks 69.2 MB beside the decode; on the GPU 3.1 MB and 25.2 MB. Eight different grids, two kept
   brushes and the tones of a range add up to 81.8 MB.
+
+## Noise reduction during a slider drag (2026-12-26, S02 §3.4)
+
+The GPU ran the `nr` passes on every frame of a drag, also when only a later step changed. Now the planes are kept with the
+uploaded rectangle until something they were made from changes. Exposure moved in 60 steps through `Engine::render`, `nr` luma and
+colour 60, on DSC02341.ARW in a 2400×1600 view, `dragging`; release build, Apple M1 Pro, temporary test. The first frame is left out.
+
+| View | `nr` | Passes, before / after | Median, before / after | p95, before / after |
+|---|---|---|---|---|
+| Fit (1067×1600) | off | 3 / 3 | 4.96 / 4.29 ms | 8.61 / 5.65 ms |
+| Fit | on | 7 / 3 | 9.63 / 4.58 ms | 14.78 / 8.44 ms |
+| 1:1 (2400×1600) | off | 3 / 3 | 9.14 / 5.65 ms | 14.84 / 8.81 ms |
+| 1:1 | on | 9 / 3 | 33.40 / 6.92 ms | 40.06 / 8.71 ms |
+
+- **Measured on a loaded Mac** (load average 164 just after the second run), one run each: the "off" rows, which did not change, show how much
+  that moves the numbers.
+- A drag of a noise reduction slider itself still runs every pass.

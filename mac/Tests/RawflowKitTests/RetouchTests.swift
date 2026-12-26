@@ -82,6 +82,15 @@ func retouch_names_count_each_kind() {
 }
 
 @Test
+func retouch_modes_and_their_tooltips() {
+    #expect(RetouchLayout.modes.map(RetouchLayout.title) == ["Heal", "Clone", "Red-eye"])
+    #expect(RetouchLayout.mode(.heal, by: 1) == .clone && RetouchLayout.mode(.clone, by: 1) == .redEye)
+    #expect(RetouchLayout.mode(.redEye, by: 1) == .redEye && RetouchLayout.mode(.heal, by: -1) == .heal)
+    #expect(RetouchLayout.help(.clone).contains("Unlike Heal"))
+    #expect(RetouchLayout.names([.clone, .heal, .clone]) == ["Clone 1", "Heal 1", "Clone 2"])
+}
+
+@Test
 func retouch_move_takes_the_source_along() {
     let spot = Spot(feather: 0.5, kind: .heal, r: 0.01, sx: 0.75, sy: 0.5, x: 0.5, y: 0.5)
     let target = RetouchLayout.moved(spot, .target, to: RetouchPoint(x: 0.625, y: 0.25))

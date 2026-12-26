@@ -74,6 +74,7 @@ Edit documents and presets that feed `Params` are in [core-edit-model.md](core-e
   decode (`Decoded::nr_sigma`, like auto EV) and passed in `Params::nr_sigma`, so a preview rectangle and the export
   shrink by the same amount. It reaches `render::nr_reach(s)` pixels (62 at `s = 1`), which the preview margin always
   includes. On the GPU it is `fs_nr_in` plus one `fs_nr_level` pipeline per level (override constant `LEVEL`).
+  The finished planes stay on the upload's slot and are read again while `Uni::nr_key` is the same: a new uniform those passes read must go in it.
 - **`detail.dehaze` is also measured once per decode and `wb_preset`** (`render::haze_map`, the last one kept beside the decode, passed in
   `Params::haze`), so a preview rectangle and the export remove the same haze. The airlight is **neutral on purpose**:
   a coloured one shifts hue (a blue sky turned mint). Do not "restore" its colour (S02 §3.4a).
@@ -101,7 +102,7 @@ Edit documents and presets that feed `Params` are in [core-edit-model.md](core-e
 | `crates/core/src/shaders/preview.wgsl` | The GPU shader |
 | `crates/core/src/local.rs` | Masks: the weight grid of each, and why one is skipped |
 | `crates/core/src/geometry.rs` | Stage 5: `Mapper` and `apply` (one resample, then resize) |
-| `crates/core/src/lens.rs` | Sony distortion knots from the ARW (SubIFD tag 0x7037) |
+| `crates/core/src/lens.rs` | Sony distortion knots from the ARW (SubIFD tag 0x7037); `in_use` puts the manual amount over them and is the only source of knots for a mapping |
 | `crates/core/src/lut.rs` | `.cube` parser, tetrahedral interpolation; display-referred input only |
 | `crates/core/src/tiff.rs` | Minimal TIFF walk for ARW tags rawler doesn't expose |
 | `crates/core/src/exif.rs` | Reads EXIF from the original; writes a fresh APP1 (S08 fields only, no serials) |

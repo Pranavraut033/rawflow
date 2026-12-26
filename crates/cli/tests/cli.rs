@@ -1582,6 +1582,13 @@ fn s01_a40_edit_retouch_wrappers() {
             "0.05",
         ]
     };
+    let mut clone = pick("0.5");
+    clone[5] = "clone";
+    let v = e.ok(&clone);
+    let s = &v["spots"][0];
+    assert_eq!(s["kind"], json!("clone"));
+    assert!(s["sx"].is_f64() && s["sy"].is_f64(), "{v}");
+    e.ok(&["edit", "retouch", &photo, "clear"]);
     let v = e.ok(&pick("0.5"));
     let s = &v["spots"][0];
     assert!(s["sx"].is_f64() && s["sy"].is_f64(), "{v}");

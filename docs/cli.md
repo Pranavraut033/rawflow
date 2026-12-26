@@ -131,7 +131,7 @@ rawflow edit set DSC01408 exposure_ev=0.3 contrast=10 hsl.orange.s=-20
 | `detail.sharpen.masking`, `detail.nr.detail` | 0..100 |
 | `grain.size` | 0.5..4 |
 | `optics.distortion` | `true`, `false` (lens distortion correction, on by default) |
-| `optics.distortion_amount` | −100..100 |
+| `optics.distortion_amount` | −100..100 (distortion by hand, on any lens and on top of the correction above; above 0 straightens lines that bulge outward) |
 | `rotate` | 0, 90, 180 or 270 |
 | `straighten` | −45..45 degrees |
 | `crop` | `x,y,w,h` as fractions; `w` and `h` at least 0.05 |
@@ -143,7 +143,7 @@ rawflow edit set DSC01408 exposure_ev=0.3 contrast=10 hsl.orange.s=-20
 | `auto_wb` | `off`, `assist`, `full` |
 | `subject_lift` | EV −1..1.5 on people; `look auto` sets it, 0 turns it off |
 
-`split_tone.midtone_hue`, `split_tone.midtone_sat` and `optics.distortion_amount` are stored but do not change the picture yet.
+`split_tone` is colour grading: a hue and a strength (`_sat`) for the shadows, the midtones and the highlights.
 
 Every key also has a full path (`basic.contrast`, `detail.clarity`, `effects.fade`, `geometry.crop`, `normalize.auto_wb`), which is what
 errors and the stored edit use. Keys shown above with a leading `basic.`, `curve.`, `detail.`,
@@ -185,16 +185,17 @@ one that cannot be edited is an error.
 
 ### `rawflow edit retouch <photo> add | remove <index> | clear | list`
 
-Removes small spots (`heal`) and red eyes (`red-eye`), at most 64 per photo:
+Removes small spots (`heal`), copies one place over another (`clone`) and takes out red eyes (`red-eye`), at most 64 per photo:
 
 ```bash
 rawflow edit retouch DSC01408 add --kind heal --x 0.4 --y 0.3 --r 0.01
+rawflow edit retouch DSC01408 add --kind clone --x 0.4 --y 0.3 --r 0.02 --sx 0.5 --sy 0.3
 rawflow edit retouch DSC01408 add --kind red-eye --x 0.52 --y 0.41 --r 0.004
 ```
 
 `--x` and `--y` are fractions of the decoded frame (sensor orientation, before lens correction and crop). `--r` is the
-radius as a fraction of its width, 0.001 to 0.25. `--feather` is the soft share of the radius, 0 to 1 (0.5). `heal` copies from
-`--sx --sy`; leave both out and rawflow picks a place, which needs the original on disk
+radius as a fraction of its width, 0.001 to 0.25. `--feather` is the soft share of the radius, 0 to 1 (0.5). `heal` and `clone` copy from
+`--sx --sy`; `heal` matches the colour and light around the spot, `clone` copies as it is. For either, leave both out and rawflow picks a place, which needs the original on disk
 (`E_FILE_UNREADABLE` without it). `remove` takes the index shown by `list`, from 0.
 
 ### `rawflow edit local <photo> <command>`

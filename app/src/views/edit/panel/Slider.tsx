@@ -13,7 +13,7 @@ export const NUDGE_QUIET_MS = 600;
 export interface SliderSpec {
   /** The field this slider edits (an S01 §3.2 path). */
   id: string;
-  /** The control whose use count it raises: the composite's id for HSL and split toning. */
+  /** The control whose use count it raises: the composite's id for HSL and colour grading. */
   usageId: string;
   label: string;
   range: readonly [number, number];

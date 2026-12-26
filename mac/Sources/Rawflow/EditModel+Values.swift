@@ -83,9 +83,10 @@ extension EditModel {
     }
 
     /// A switch's state with a fine-tune field: the total over the preset is on.
-    func switchShown(_ control: PanelControl) -> Bool? {
-        fine[control.id].map { $0.shown(own: currentOwn($0), lo: -.infinity) > 0 }
-    }
+    func switchShown(_ control: PanelControl) -> Bool? { fineShown(control.id).map { $0 > 0 } }
+
+    /// The total over the preset that the render uses; nil without a fine-tune field.
+    func fineShown(_ id: String) -> Double? { fine[id].map { $0.shown(own: currentOwn($0), lo: -.infinity) } }
 
     /// The preset holds this switch or slider ("From the preset"): changing own would change nothing.
     func switchLocked(_ control: PanelControl) -> Bool { fine[control.id]?.live == false }

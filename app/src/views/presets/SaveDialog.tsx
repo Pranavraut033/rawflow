@@ -12,7 +12,7 @@ const MAX_NAME = 60;
 
 const GROUPS: [Group, string][] = [
   ["light", "Light (exposure, contrast, tone, curve)"],
-  ["colour", "Colour (saturation, vibrance, colour mixer, split tone, mono)"],
+  ["colour", "Colour (saturation, vibrance, colour mixer, colour grading, mono)"],
   ["detail", "Detail"],
   ["effects", "Effects"],
 ];

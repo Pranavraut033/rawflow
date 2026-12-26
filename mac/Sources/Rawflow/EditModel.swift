@@ -954,6 +954,8 @@ final class EditModel {
     var explain: Explain?
     /// The HSL row's open tab; its "?" explains that tab.
     var hslTab: HslTab = .h
+    /// The tones colour grading shows: a `group` of its sliders.
+    var gradeTone = "Shadows"
     var explainAsk = ExplainAsk()
     var explainLanes = LaneFilter()
     var explainTimer: Task<Void, Never>?
