@@ -194,7 +194,7 @@ struct PanelView: View {
                 Button("Show everything") { model.panelChange(.showEverything) }
                 Button("Reset layout") { model.panelChange(.resetLayout) }
                 Menu("Customise") {
-                    ForEach(panel.sections.filter { SectionView.hasVisibleControls($0) }) { section in
+                    ForEach(panel.sections.filter(SectionView.adapts)) { section in
                         Section(section.label) {
                             ForEach(section.controls.filter { !SectionView.isHiddenInPanel($0) }) { control in
                                 Toggle(

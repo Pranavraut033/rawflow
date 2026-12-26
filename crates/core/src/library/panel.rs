@@ -27,14 +27,20 @@ fn in_panel(c: &PanelControl) -> bool {
     !matches!(c.kind, ControlKind::Retouch) && !c.id.starts_with("geometry.")
 }
 
-/// Every group control (not `strength`) in table order, with its label and default `front`.
-fn table() -> Vec<(String, String, bool)> {
+/// Whether pins, "More" and promotion apply to a section: only when it has a default front control. The others (Detail,
+/// Effects, Optics) always show everything, and a pin stored for one of their controls is kept and ignored.
+fn adapts(section: &PanelSection) -> bool {
+    section.controls.iter().any(|c| in_panel(c) && c.front)
+}
+
+/// Every group control (not `strength`) in table order, with its label.
+fn table() -> Vec<(String, String)> {
     panel()
         .sections
         .into_iter()
         .flat_map(|s| s.controls)
         .filter(in_panel)
-        .map(|c| (c.id, c.label, c.front))
+        .map(|c| (c.id, c.label))
         .collect()
 }
 
@@ -100,7 +106,10 @@ pub fn more_ids(section: &PanelSection, l: &PanelLayout) -> Vec<String> {
 
 /// A section's display lists. "More" is a second fold, so it only appears when it hides two or more
 /// controls behind at least one front control; otherwise the whole section is at the front (owner, 2026-12-14).
+/// A section that does not adapt is all front, in table order.
 pub fn section_layout(section: &PanelSection, l: &PanelLayout) -> SectionLayout {
+    let none = PanelLayout::default();
+    let l = if adapts(section) { l } else { &none };
     let mut front = front_ids(section, l);
     let mut more = more_ids(section, l);
     if more.len() == 1 || front.is_empty() {
@@ -133,7 +142,7 @@ pub fn unpin(l: &PanelLayout, id: &str) -> PanelLayout {
 
 /// Every group control is pinned and nothing is hidden.
 pub fn show_everything(l: &PanelLayout) -> PanelLayout {
-    let ids: Vec<String> = table().into_iter().map(|(id, _, _)| id).collect();
+    let ids: Vec<String> = table().into_iter().map(|(id, _)| id).collect();
     PanelLayout {
         pinned: append(&l.pinned, &ids),
         hidden: vec![],
@@ -169,17 +178,21 @@ pub fn undo_promotion(l: &PanelLayout, ids: &[String]) -> PanelLayout {
     }
 }
 
-/// The More controls to promote: count >= 3, not hidden, pinned or promoted before; highest count
-/// first, ties in table order, at most two.
+/// The More controls to promote, in the sections that adapt: count >= 3, not hidden, pinned or promoted before; highest
+/// count first, ties in table order, at most two.
 pub fn to_promote(l: &PanelLayout, counts: &UsageCounts) -> Vec<String> {
-    let mut rows: Vec<(u64, usize, String)> = table()
+    let mut rows: Vec<(u64, usize, String)> = panel()
+        .sections
         .into_iter()
+        .filter(adapts)
+        .flat_map(|s| s.controls)
+        .filter(|c| in_panel(c) && !c.front)
         .enumerate()
-        .filter_map(|(order, (id, _, front))| {
+        .filter_map(|(order, PanelControl { id, .. })| {
             let n = counts.get(&id).copied().unwrap_or(0);
             let known =
                 l.hidden.contains(&id) || l.pinned.contains(&id) || l.promoted.contains(&id);
-            (!front && n >= PROMOTE_AT && !known).then_some((n, order, id))
+            (n >= PROMOTE_AT && !known).then_some((n, order, id))
         })
         .collect();
     rows.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
@@ -194,8 +207,8 @@ pub fn promotion_text(ids: &[String]) -> String {
         .map(|id| {
             table
                 .iter()
-                .find(|(t, _, _)| t == id)
-                .map_or(id.as_str(), |(_, label, _)| label.as_str())
+                .find(|(t, _)| t == id)
+                .map_or(id.as_str(), |(_, label)| label.as_str())
         })
         .collect();
     let them = if names.len() == 1 { "it" } else { "them" };
@@ -210,7 +223,7 @@ pub fn rank_suggested(counts: &UsageCounts) -> Vec<String> {
     let mut rows: Vec<(u64, usize, String)> = table()
         .into_iter()
         .enumerate()
-        .filter_map(|(order, (id, _, _))| {
+        .filter_map(|(order, (id, _))| {
             if id == "auto" {
                 return None;
             }
@@ -249,6 +262,9 @@ fn doc_controls(doc: &EditDoc) -> BTreeSet<String> {
         for op in ops {
             collect_leaves("", op, &mut leaves);
         }
+    }
+    if let Some(n) = root.get("normalize") {
+        collect_leaves("normalize", n, &mut leaves);
     }
     leaves.iter().filter_map(|leaf| owner(leaf)).collect()
 }
@@ -555,9 +571,17 @@ mod tests {
                 "basic.exposure_ev",
                 "basic.contrast",
                 "basic.highlights",
-                "basic.shadows"
+                "basic.shadows",
+                "normalize.subject_lift"
             ])
         );
+        let wb = section_layout(&section("wb"), &l);
+        assert_eq!(
+            wb.front,
+            s(&["basic.wb_preset", "wb_picker", "basic.temp", "basic.tint"])
+        );
+        assert!(wb.more.is_empty());
+        assert_eq!(front_ids(&section("colour"), &l), s(&["basic.vibrance"]));
         assert!(front_ids(&section("detail"), &l).is_empty());
         let l = pin(&pin(&unpin(&l, "basic.contrast"), "zzz"), "basic.blacks");
         let l = pin(&pin(&l, "basic.whites"), "basic.contrast");
@@ -569,6 +593,7 @@ mod tests {
                 "basic.contrast",
                 "basic.highlights",
                 "basic.shadows",
+                "normalize.subject_lift",
                 "basic.blacks",
                 "basic.whites"
             ])
@@ -633,6 +658,38 @@ mod tests {
         })
         .unwrap();
         assert!(doc_controls(&d).is_empty());
+        d.set("subject_lift", "0.4").unwrap();
+        assert_eq!(
+            doc_controls(&d).into_iter().collect::<Vec<_>>(),
+            s(&["normalize.subject_lift"])
+        );
+    }
+
+    /// S10-A20, A27: a section with no default front control shows everything in table order whatever is pinned or hidden,
+    /// and nothing in it is promoted. The stored pins stay.
+    #[test]
+    fn s10_a20_a27_fixed_sections_ignore_pins() {
+        let old = PanelLayout {
+            pinned: s(&["detail.clarity", "effects.fade"]),
+            hidden: s(&["detail.sharpen.amount"]),
+            ..Default::default()
+        };
+        for id in ["detail", "effects", "optics"] {
+            let sec = section(id);
+            let lay = section_layout(&sec, &old);
+            let all: Vec<String> = sec.controls.iter().map(|c| c.id.clone()).collect();
+            assert_eq!((lay.front, lay.more), (all, vec![]), "{id}");
+        }
+        let counts: UsageCounts = ["detail.dehaze", "effects.vignette", "optics.distortion"]
+            .map(|id| (id.to_string(), 9))
+            .into();
+        assert!(to_promote(&old, &counts).is_empty());
+        let next = pin(&old, "basic.whites");
+        assert_eq!(
+            next.pinned,
+            s(&["detail.clarity", "effects.fade", "basic.whites"])
+        );
+        assert_eq!(next.hidden, old.hidden);
     }
 
     /// S10-A23..A26: count >= 3, at most two, highest first then table order; undo hides them.
@@ -640,7 +697,8 @@ mod tests {
     fn s10_a23_promotion() {
         let l = PanelLayout::default();
         let counts: UsageCounts = [
-            ("detail.clarity", 5),
+            ("detail.clarity", 9),
+            ("basic.saturation", 5),
             ("basic.whites", 5),
             ("basic.blacks", 9),
             ("basic.exposure_ev", 9),
@@ -660,11 +718,11 @@ mod tests {
             "Added Blacks to the panel because you use it often."
         );
         let p = promote(&l, &ids);
-        assert_eq!(to_promote(&p, &counts), s(&["detail.clarity"]));
+        assert_eq!(to_promote(&p, &counts), s(&["basic.saturation"]));
         let u = undo_promotion(&p, &ids);
         assert_eq!(u.hidden, ids);
         assert!(u.pinned.is_empty() && u.promoted.is_empty());
-        assert_eq!(to_promote(&u, &counts), s(&["detail.clarity"]));
+        assert_eq!(to_promote(&u, &counts), s(&["basic.saturation"]));
     }
 
     #[test]

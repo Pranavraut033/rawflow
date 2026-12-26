@@ -111,7 +111,8 @@ A transition needs an animated change: use it with one of the first two. Where a
 
 **The slider:** a 4 pt track, the accent from the control's `origin` (its default: the centre on a ± slider, the low end
 on others), the preset's `tick` inside the track, a 14 pt knob with a halo on hover and press. A drag is never animated;
-with Option held it moves a tenth as far. The slider takes the focus when pressed, draws its own ring (no `Ringed`) and
+with Option held it moves a tenth as far. With `colours` (from `PanelControl.track`, made by `Tokens.track`) the track shows
+what the slider does; the fill is then only a notch at the origin, in `surface`. The slider takes the focus when pressed, draws its own ring (no `Ringed`) and
 handles no keys: the row does.
 
 **The row grid**, the same in every row, so the sliders line up:

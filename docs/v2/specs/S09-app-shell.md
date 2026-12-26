@@ -113,7 +113,7 @@ Request fields are the core function's arguments by name, with the owning sheet'
 | S05 | `workflow_paste_batch` | `workflow::paste_batch` | `doc_json` (the clipboard document), `groups: Vec<Group>`, `targets: Vec<ItemKey>` | `BatchReport` | J |
 | S05 | `workflow_apply_preset_batch`; `workflow_auto_batch` | `workflow::apply_preset_batch`; `auto_batch` | `preset_id`, `targets`; `targets` | `BatchReport` | J |
 | S05 | `workflow_auto` | `workflow::auto_one(&Library, hash) -> Result<AutoDoc, AutoError>` (`AutoDoc { doc, reason, expect_cursor }`; a scene-model error falls back to rules only) | `hash` | `AutoDoc` (the UI commits it with origin `auto`) | Q |
-| S05 | `edit_reset_group`, `edit_before_doc` | `edit::reset_group`, `before_doc` | `doc_json` (+ `group: Group`) | `EditDoc` | Q |
+| S05 | `edit_reset_group`, `edit_before_doc` | `edit::reset_group`, `before_doc` | `doc_json` (+ `group: Group`, `section: bool` = false: the panel header's reset, `edit::reset_section`) | `EditDoc` | Q |
 | S10 | `edit_rotate`; `edit_crop_nudge` | `edit::rotate_by`; `edit::crop_nudge`, or `edit::crop_nudge_lock` with `ratio` | `doc_json`, `quarter_turns`; `rect`, `handle: CropHandle`, `dx`, `dy`, `ratio: Option<f64>` | `EditDoc`; `[f64; 4]` | Q |
 | S10 | `edit_flip` | `edit::flip_by` (toggles `geometry.flip_h` or `flip_v`; the crop mirrors with the picture) | `doc_json`, `horizontal: bool` | `EditDoc` | Q |
 | S10 | `edit_crop_snap` | `edit::crop_nudge_snap` (a drag within 2% of a menu ratio snaps to it, far edge kept; `snap: false` is `crop_nudge`) | `rect`, `handle: CropHandle`, `dx`, `dy`, `aspect`, `snap: bool` | `CropNudge { rect, ratio: Option<String> }` (`ratio` = the snapped or matching menu id, `edit::crop_ratio_of`) | Q |

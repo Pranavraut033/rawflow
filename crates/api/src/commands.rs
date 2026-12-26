@@ -524,6 +524,9 @@ pub struct AutoBatchReq {
 pub struct ResetGroupReq {
     pub doc_json: String,
     pub group: Group,
+    /// The Reset of that group's panel header: Colour then keeps white balance, which has a header of its own.
+    #[serde(default)]
+    pub section: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -1168,7 +1171,12 @@ pub fn edit_reset_group(
     _events: &dyn Emit,
     req: ResetGroupReq,
 ) -> Result<EditDoc, IpcError> {
-    Ok(edit::reset_group(&parse_doc(&req.doc_json)?, req.group))
+    let doc = parse_doc(&req.doc_json)?;
+    Ok(if req.section {
+        edit::reset_section(&doc, req.group)
+    } else {
+        edit::reset_group(&doc, req.group)
+    })
 }
 
 pub fn edit_rotate(

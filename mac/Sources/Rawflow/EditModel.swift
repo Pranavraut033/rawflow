@@ -88,10 +88,10 @@ final class EditModel {
     var subjectModelAvailable = false
     /// Sections whose "More" is open: kept for the app run, never stored (S10-A21).
     var moreOpen: Set<String> = []
-    /// The open sections, kept for the app run. Light and Colour start open (Tauri `Panel.tsx` OPEN); "look" is the Look
+    /// The open sections, kept for the app run. Light, White balance and Colour start open; "look" is the Look
     /// tab's Strength, and the Details groups are always open: neither has a header to close.
     var openSections: Set<String> = [
-        "look", "suggested", "light", "colour", DetailsPanel.description, DetailsPanel.important, DetailsPanel.all,
+        "look", "suggested", "light", "wb", "colour", DetailsPanel.description, DetailsPanel.important, DetailsPanel.all,
     ]
     /// The white balance picker is on: a click on the photo picks (S10 §2.5).
     var picking = false {

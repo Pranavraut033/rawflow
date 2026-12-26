@@ -4596,6 +4596,13 @@
         "curve": {
           "$ref": "#/definitions/PresetCurve"
         },
+        "edited": {
+          "description": "The panel sections this photo has values of its own in (`edited_sections`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "fields": {
           "description": "In `panel()` order (sections, controls, `fields`); photo-only and `curve.*` paths are left out.",
           "items": {
@@ -4635,6 +4642,7 @@
       "required": [
         "auto_wb",
         "curve",
+        "edited",
         "fields",
         "preset_missing",
         "strength",
@@ -7508,9 +7516,26 @@
           "type": "string"
         },
         "short": {
-          "description": "The name shown under `group` (\"Amount\"); `label` stays the full name for VoiceOver, tooltips and help.",
+          "description": "The name shown where the heading or tab above says the rest (\"Amount\", \"Red\"); `label` stays the full name for VoiceOver, tooltips and help.",
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "track": {
+          "description": "The colours of a slider's track as sRGB, evenly spaced from its low end to its high end: what the slider does, not what it makes of this photo. None for a plain track.",
+          "items": {
+            "items": {
+              "format": "uint8",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "type": [
+            "array",
             "null"
           ]
         }
@@ -7569,7 +7594,7 @@
           "type": "array"
         },
         "id": {
-          "description": "`light`, `colour`, `detail`, `effects`, `geometry` or `optics`; for the tabs of the HSL control `h`, `s` or `l`.",
+          "description": "`light`, `wb`, `colour`, `detail`, `effects`, `geometry` or `optics`, each a `Group` name; for the tabs of the HSL control `h`, `s` or `l`.",
           "type": "string"
         },
         "label": {
@@ -8615,6 +8640,11 @@
         },
         "group": {
           "$ref": "#/definitions/Group"
+        },
+        "section": {
+          "default": false,
+          "description": "The Reset of that group's panel header: Colour then keeps white balance, which has a header of its own.",
+          "type": "boolean"
         }
       },
       "required": [

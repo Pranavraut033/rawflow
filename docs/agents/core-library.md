@@ -69,6 +69,7 @@ S13 (trips) in `docs/v2/specs/`. File locations for users: the "Where files live
 - `shoot::check_space` asks `df` before an import writes anything.
 - `cull::suggest` skips photos that are not RAW and counts them.
 - `panel.rs` `in_panel` keeps the retouch and geometry controls out of the adaptive panel. `edit::panel()` still lists them for their tools.
+  A section with no default front control (Detail, Effects, Optics) does not adapt: always everything, no pins, no promotion.
 
 ## Files
 

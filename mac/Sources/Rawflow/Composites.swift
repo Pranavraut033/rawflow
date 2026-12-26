@@ -8,6 +8,37 @@ import struct RawflowProtocol.PanelControl
 import struct RawflowProtocol.PanelSection
 import SwiftUI
 
+/// A composite's heading, with the Reset of all its sliders.
+private struct CompositeHeader: View {
+    let model: EditModel
+    let control: PanelControl
+    let tokens: Tokens
+
+    var body: some View {
+        PanelSubheader(title: control.label, tokens: tokens) {
+            Button("Reset") { if model.disabled == nil { model.reset(control) } }
+                .kitButton(.chip(on: false), tokens)
+                .disabled(model.controlsOff || !model.hasOwn(control))
+                .help(Text(verbatim: "Reset \(control.label)"))
+                .accessibilityLabel(Text(verbatim: "Reset \(control.label)"))
+        }
+    }
+}
+
+/// One slider of a composite. Its menu resets it alone.
+private struct CompositeSlider: View {
+    let model: EditModel
+    let control: PanelControl
+    let tokens: Tokens
+
+    var body: some View {
+        SliderRow(
+            model: model, control: control, tokens: tokens, value: model.value(control), fine: model.fineRead(control))
+            .equatable()
+            .contextMenu { Button("Reset") { if model.disabled == nil { model.reset(control) } } }
+    }
+}
+
 /// Heading, a segmented tab picker (Hue, Saturation, Luminance) and the open tab's sliders. Usage counts under the
 /// HSL control (the core maps the child ids to their owner).
 struct HslRow: View {
@@ -16,18 +47,9 @@ struct HslRow: View {
     let tabs: [PanelSection]
     let tokens: Tokens
 
-    /// The colour alone ("Red"): the open tab above already says "hue", and the full label stays in the tooltip.
-    private func short(_ child: PanelControl, in tab: PanelSection) -> PanelControl {
-        let tail = " " + tab.label.lowercased()
-        guard child.label.hasSuffix(tail) else { return child }
-        return PanelControl(
-            fields: child.fields, front: child.front, group: child.group, id: child.id, kind: child.kind,
-            label: child.label, short: String(child.label.dropLast(tail.count)))
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            PanelSubheader(title: control.label, tokens: tokens)
+            CompositeHeader(model: model, control: control, tokens: tokens)
             // The model keeps the tab: the "?" explains the open one.
             SlidingTabs(items: tabs.map(\.id), selection: $model.hslTabId, look: .pill, tokens: tokens, help: { _ in "HSL channel" }) { id in
                 tabs.first { $0.id == id }?.label ?? id
@@ -42,19 +64,13 @@ struct HslRow: View {
             }
             .padding(.bottom, Scale.Space.xs)
             if let tab = tabs.first(where: { $0.id == model.hslTabId }) {
-                ForEach(tab.controls) { child in
-                    SliderRow(
-                        model: model, control: short(child, in: tab), tokens: tokens, value: model.value(child),
-                        fine: model.fineRead(child)
-                    )
-                    .equatable()
-                }
+                ForEach(tab.controls) { CompositeSlider(model: model, control: $0, tokens: tokens) }
             }
         }
     }
 }
 
-/// Heading and the split-toning sliders.
+/// Heading and the split-toning sliders, under the names of the tones they colour.
 struct SplitToneRow: View {
     @Bindable var model: EditModel
     let control: PanelControl
@@ -63,10 +79,13 @@ struct SplitToneRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            PanelSubheader(title: control.label, tokens: tokens)
-            ForEach(controls) { child in
-                SliderRow(model: model, control: child, tokens: tokens, value: model.value(child), fine: model.fineRead(child))
-                    .equatable()
+            CompositeHeader(model: model, control: control, tokens: tokens)
+            ForEach(Array(controls.enumerated()), id: \.element.id) { i, child in
+                if let group = child.group, i == 0 || controls[i - 1].group != group {
+                    Text(verbatim: group).font(.scale(.caption)).foregroundStyle(tokens(.muted))
+                        .accessibilityAddTraits(.isHeader)
+                }
+                CompositeSlider(model: model, control: child, tokens: tokens)
             }
         }
     }

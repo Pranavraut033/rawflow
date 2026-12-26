@@ -141,7 +141,7 @@ func an_unchanged_crop_is_no_step_and_a_session_is_one() async throws {
 @Test @MainActor
 func an_edit_before_the_crop_tool_is_a_step_of_its_own() async throws {
     let (_, model, serve) = try await editing()
-    model.enter(EditModel.subjectLightControl, 0.5)
+    model.enter(subjectLight, 0.5)
     model.toggleCropping()
     model.cropDraft = half
     model.cancelCrop()
@@ -204,7 +204,7 @@ func another_photo_keeps_the_crop_in_the_photo_left() async throws {
 func a_waiting_nudge_is_saved_to_its_own_photo() async throws {
     let (_, model, serve) = try await editing()
     serve.answers[.libraryState] = state("other")
-    model.nudge(EditModel.subjectLightControl, steps: 1)
+    model.nudge(subjectLight, steps: 1)
     await model.open(item("other"))
     await model.flush()
     #expect(serve.reqs(.libraryCommit).map { $0["hash"] } == [.string("h")])
@@ -408,7 +408,7 @@ func a_photo_that_did_not_open_is_never_written() async throws {
     await model.open(item("other"))
     #expect(model.hash == "other" && !model.opening && model.disabled != nil && !model.canReset)
     #expect(crop(model) == nil)
-    model.enter(EditModel.subjectLightControl, 0.5)
+    model.enter(subjectLight, 0.5)
     await model.flush()
     #expect(serve.reqs(.libraryCommit).isEmpty)
     serve.refused = []
@@ -423,7 +423,7 @@ func commits_go_one_after_the_other() async throws {
     let (_, model, serve) = try await editing()
     serve.answers[.libraryState] = state("other")
     serve.held = [.libraryCommit]
-    model.enter(EditModel.subjectLightControl, 0.5)
+    model.enter(subjectLight, 0.5)
     model.commitNow()
     await until("the first is sent") { serve.reqs(.libraryCommit).count == 1 }
     model.toggleCropping()
@@ -558,7 +558,7 @@ func auto_never_overwrites_an_edit_that_is_not_saved() async throws {
     model.auto()
     await until("asked again") { serve.reqs(.workflowAuto).count == 2 }
     model.gesture(true)
-    model.change(EditModel.subjectLightControl, to: 0.5)
+    model.change(subjectLight, to: 0.5)
     await serve.letGo(.workflowAuto)
     for _ in 0..<200 { await Task.yield() }
     #expect(serve.reqs(.workflowAuto).count == 2 && model.autoBusy)
@@ -587,7 +587,7 @@ func split_stays_off_while_retouching() async throws {
 func geometry_is_the_crop_tools_and_not_the_panels() async throws {
     let (_, model, _) = try await editing()
     func control(_ id: String) -> PanelControl {
-        PanelControl(fields: [id], front: true, group: nil, id: id, kind: .switch(default: false), label: id, short: nil)
+        PanelControl(fields: [id], front: true, group: nil, id: id, kind: .switch(default: false), label: id, short: nil, track: nil)
     }
     let geometry = PanelSection(
         controls: ["geometry.flip_h", "geometry.straighten", "geometry.vertical"].map(control), id: "geometry", label: "Geometry")

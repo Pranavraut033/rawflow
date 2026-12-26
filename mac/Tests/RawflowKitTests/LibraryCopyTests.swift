@@ -56,7 +56,7 @@ private func beforeRestore(migrated: Int = 0, damaged: String = "null") async th
     app.copied = .object(["v": .int(2)])
     app.say(.success, "2 photos kept.", action: KitAction("Undo") {})
     serve.held = [.libraryCommit]
-    model.enter(EditModel.subjectLightControl, 0.5)
+    model.enter(subjectLight, 0.5)
     return (app, model, serve)
 }
 

@@ -160,10 +160,47 @@ func panel_stops_follow_what_the_panel_shows() throws {
     let hsl = try #require(colour.firstIndex(of: "basic.hsl"))
     #expect(colour[hsl + 1] == "basic.hsl.red.h")
     #expect(!colour.contains("basic.hsl.red.s"))
+    // Subject light is a stop only with its model; the line in its place takes no focus.
+    #expect(!model.panelStops[0].controls.contains("normalize.subject_lift"))
+    model.subjectModelAvailable = true
+    #expect(model.panelStops[0].controls.contains("normalize.subject_lift"))
     // History is its own tab: its steps are the only stops there.
     model.panelTab = .history
     #expect(model.panelStops == [PanelStops(id: "history", controls: [])])
     // Before its description and facts are read, Details has only the stars and the flag to stand on.
     model.panelTab = .details
     #expect(model.panelStops == [PanelStops(id: DetailsPanel.description, controls: ["rating", "flag"])])
+}
+
+/// Detail, Effects and Optics always show everything, so nothing in them is offered to pin (S10 §2.4).
+@Test @MainActor
+func pinning_is_offered_only_where_the_layout_can_change() throws {
+    let model = try panelModel()
+    let panel = try #require(model.panel)
+    #expect(panel.sections.filter(SectionView.adapts).map(\.id) == ["light", "wb", "colour"])
+    #expect(model.canPin("basic.whites") && model.canPin("basic.hsl"))
+    #expect(!model.canPin("detail.clarity") && !model.canPin("effects.fade") && !model.canPin("optics.distortion"))
+    // A suggestion stands without its heading ("Sharpening"), so it shows the full name.
+    model.suggestedIds = ["detail.sharpen.amount", "normalize.subject_lift"]
+    #expect(model.suggestedControls.map(\.label) == ["Sharpening amount"])
+    #expect(model.suggestedControls.allSatisfy { $0.short == nil && $0.group == nil })
+}
+
+/// A slider of a composite resets itself and leaves the others; the composite's own Reset takes them all.
+@Test @MainActor
+func a_composite_slider_resets_alone() throws {
+    let model = try panelModel()
+    let hsl = try #require(model.panel?.sections.flatMap(\.controls).first { $0.id == "basic.hsl" })
+    guard case .hsl(let tabs) = hsl.kind else {
+        Issue.record("not hsl")
+        return
+    }
+    let (red, orange) = (tabs[0].controls[0], tabs[0].controls[1])
+    #expect(!model.hasOwn(hsl))
+    model.enter(red, 12)
+    model.enter(orange, -7)
+    model.reset(red)
+    #expect(model.value(red) == 0 && model.value(orange) == -7 && model.hasOwn(hsl))
+    model.reset(hsl)
+    #expect(!model.hasOwn(hsl))
 }

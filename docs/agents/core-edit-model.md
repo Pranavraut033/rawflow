@@ -68,6 +68,9 @@ S06 (presets) in `docs/v2/specs/`. Preset schema 2 is defined in `docs/v2/specs/
   (`validate_preset_ops`) and the panel track keep `range` (0..100); `resolve_ops` floors those totals at 0 (the top is not clamped, as in v1, so no look changes).
 - `PanelControl.fields` lists the S01 paths a control owns: Reset clears each, and a use of any counts for the control
   (`library::panel::owner`). `basic.hsl` and `basic.split_tone` carry their child sliders in `ControlKind`.
+- A panel section's id is a `Group` name. Its header resets through `reset_section`, which keeps `wb` on Colour;
+  `reset_group(Colour)` takes `wb` too. Subject light is a Light control (Light's reset clears it) but is pasted with
+  `normalize`. `edited_sections` (in `FineTune.edited`) says which sections have the photo's own values.
 - `edit.rs` denies `unwrap`, `expect` and indexing at the top of the file. Keep it that way.
 - **Shared presets are data only.** `share.rs` `from_*` functions read; nothing is installed or executed.
 - Bundle only presets and LUTs whose licence was read at the primary source. Each preset carries licence

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The kit's slider (`design/BRAND.md`): a thin track in the theme's accent, filled from the control's own origin, with
-// the preset's tick inside it. Its arithmetic is `RawflowKit/SliderMath.swift`.
+// The kit's slider (`design/BRAND.md`): a thin track in the theme's accent, filled from the control's own origin, or in
+// colours that show what it does, with the preset's tick inside it. Its arithmetic is `RawflowKit/SliderMath.swift`.
 import AppKit
 import RawflowKit
 import SwiftUI
@@ -19,6 +19,8 @@ struct KitSlider: View, Animatable {
     var origin: Double?
     /// The preset's value, marked inside the track.
     var tick: Double?
+    /// Colours from the low end to the high end, in place of the fill: the origin is then only a notch.
+    var colours: [Color]?
     let tokens: Tokens
     let set: (Double) -> Void
     /// True when a drag begins, false when it ends, also when the slider goes away under it.
@@ -43,7 +45,7 @@ struct KitSlider: View, Animatable {
             let track = SliderTrack(range: range, width: geo.size.width)
             let shown = drag?.value ?? value
             ZStack(alignment: .leading) {
-                bar(track, shown: shown)
+                bar(track, width: geo.size.width, shown: shown)
                 knob.offset(x: track.x(of: shown) - SliderTrack.knob / 2)
             }
             .frame(maxHeight: .infinity)
@@ -66,17 +68,30 @@ struct KitSlider: View, Animatable {
         .onDisappear { end() }
     }
 
-    private func bar(_ track: SliderTrack, shown: Double) -> some View {
+    private func bar(_ track: SliderTrack, width: Double, shown: Double) -> some View {
         let fill = track.fill(from: origin ?? range.lowerBound, to: shown)
         return ZStack(alignment: .leading) {
-            Rectangle().fill(tokens(.muted).opacity(0.4))
-            Rectangle().fill(tokens(.accent)).frame(width: fill.upperBound - fill.lowerBound).offset(x: fill.lowerBound)
+            if let colours, width > 0 {
+                // The ends of the colours are where the knob stops, so the colour under it is the one it stands for.
+                LinearGradient(
+                    colors: colours,
+                    startPoint: UnitPoint(x: track.x(of: range.lowerBound) / width, y: 0.5),
+                    endPoint: UnitPoint(x: track.x(of: range.upperBound) / width, y: 0.5))
+                if let origin { mark(track.x(of: origin), .surface) }
+            } else {
+                Rectangle().fill(tokens(.muted).opacity(0.4))
+                Rectangle().fill(tokens(.accent)).frame(width: fill.upperBound - fill.lowerBound).offset(x: fill.lowerBound)
+            }
             if let tick {
-                Rectangle().fill(tokens(.text)).frame(width: 2).offset(x: track.x(of: tick) - 1)
+                mark(track.x(of: tick), .text)
             }
         }
         .frame(height: Self.thickness)
         .clipShape(.capsule)
+    }
+
+    private func mark(_ x: Double, _ token: Token) -> some View {
+        Rectangle().fill(tokens(token)).frame(width: 2).offset(x: x - 1)
     }
 
     /// Hover and press show as a halo: the knob itself keeps its size, so its place stays readable.

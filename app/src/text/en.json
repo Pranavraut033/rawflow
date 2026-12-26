@@ -31,6 +31,12 @@
       "example": "a face in the shade becomes visible when you drag right.",
       "push": [-80, 80]
     },
+    "normalize.subject_lift": {
+      "label": "Subject light",
+      "sentence": "makes the people in the photo brighter or darker and leaves the background alone.",
+      "example": "a person in front of a bright window is easier to see when you drag right.",
+      "push": [-0.7, 1]
+    },
     "basic.whites": {
       "label": "Whites",
       "sentence": "sets how bright the very brightest points of the photo get.",

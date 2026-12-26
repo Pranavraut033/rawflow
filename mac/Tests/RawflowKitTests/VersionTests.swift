@@ -63,13 +63,18 @@ private func play(
     return seen
 }
 
+/// A slider to edit with, for models without a panel (three test files use it).
+let subjectLight = PanelControl(
+    fields: ["normalize.subject_lift"], front: true, group: nil, id: "normalize.subject_lift",
+    kind: .slider(default: 0, hi: 1.5, lo: -1, step: 0.05), label: "Subject light", short: nil, track: nil)
+
 @Test @MainActor
 func version_switch_saves_the_waiting_edit_first_then_shows_the_other() async throws {
     let (app, pipe, client, ring) = try await fakeApp()
     defer { withExtendedLifetime(ring) {} }
     versioned(app)
     let model = app.edit
-    model.enter(EditModel.subjectLightControl, 0.5)
+    model.enter(subjectLight, 0.5)
     model.perform("version.open_2")
     #expect(model.disabled != nil, "no edit is taken while the switch is on its way")
 
@@ -95,7 +100,7 @@ func version_switch_stops_when_the_waiting_edit_cannot_be_saved() async throws {
     defer { withExtendedLifetime(ring) {} }
     versioned(app)
     let model = app.edit
-    model.enter(EditModel.subjectLightControl, 0.5)
+    model.enter(subjectLight, 0.5)
     model.openVersion(4)
     let doc = model.doc
     // The save is tried twice; then the version stays.
@@ -172,7 +177,7 @@ func version_switch_waits_for_a_copy_and_a_second_add_is_dropped() async throws 
     defer { withExtendedLifetime(ring) {} }
     versioned(app)
     let model = app.edit
-    model.enter(EditModel.subjectLightControl, 0.5)
+    model.enter(subjectLight, 0.5)
     model.copyEdits()
     model.addVersion()
     model.addVersion()

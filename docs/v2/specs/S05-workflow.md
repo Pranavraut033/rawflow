@@ -23,9 +23,11 @@ function that the CLI and the app call; the UI holds view state only (engineerin
 3. **Reset a field.** Double-click on a control sets that field to its S01 default (an absent field) in one commit,
    origin `edit`. On a field already at default nothing is written. (`S05-A8`)
 4. **Reset a group.** "Reset" on a header calls `edit::reset_group(&EditDoc, Group) -> EditDoc` (pure) and commits the
-   result in one commit, origin `edit`; other fields stay. Light resets `light`; Colour resets `wb` and `colour`;
-   Detail, Effects, Geometry, Optics reset their own group. `preset` and `normalize` are reset only by "Reset all".
-   (`S05-A9`, `S05-A37`)
+   result in one commit, origin `edit`; other fields stay. Light resets `light` and `normalize.subject_lift`, which is a
+   Light control but is pasted with `normalize` (§3.2); Colour resets `wb` and `colour`; Detail, Effects, Geometry, Optics
+   reset their own group. `preset` and the rest of `normalize` are reset only by "Reset all".
+   In a panel where White balance has a section of its own (the Mac app, S10 §2.2) the header calls `edit::reset_section`
+   instead: the same, but Colour keeps `wb`, which its own header resets. (`S05-A9`, `S05-A37`)
 5. **Reset all** calls `Library::reset` (S01 §3.5). (`S05-A10`)
 6. **Copy** (Cmd+C) stores a copy of the active photo's `EditDoc` in the app clipboard: memory only, not the system
    clipboard, lost on quit. Later edits to the source do not change it. Copy from a photo whose document is newer or
@@ -170,7 +172,8 @@ function that the CLI and the app call; the UI holds view state only (engineerin
 | `workflow::paste_batch(source: &EditDoc, groups: &[Group], targets: &[ItemKey], progress, cancel)`, `workflow::apply_preset_batch(preset_id: &str, targets: &[ItemKey], progress, cancel)`, `workflow::auto_batch(targets: &[ItemKey], progress, cancel)` | each `-> Result<BatchReport, EditError>`; resolve keys, read targets, build items, call `commit_batch`; cancel is checked only until `commit_batch` starts; a cancel before it returns with no photo changed; §2.9, §2.12, §2.13 |
 | `workflow::resolve_keys(&[ItemKey], progress, cancel) -> (Vec<Hash>, Vec<(ItemKey, code)>)` | removes duplicates (keeps the first; a `Pending` key that hashes to a hash already in the list collapses onto it); hashes pending keys through `Library::ensure_hashed` (S04) before the transaction, reporting one step per pending key hashed; the second list holds `E_FILE_UNREADABLE` skips; any other hashing error ends the batch |
 | `Library::history(hash) -> Result<Vec<HistoryEntry>, EditError>` | newest first |
-| `edit::reset_group(&EditDoc, Group) -> EditDoc`, `edit::before_doc(&EditDoc) -> EditDoc` | pure; the result passes `validate`; `reset_group` leaves `Preset` and `Normalize` as they are (only "Reset all" resets them) |
+| `edit::reset_group(&EditDoc, Group) -> EditDoc`, `edit::reset_section(&EditDoc, Group) -> EditDoc`, `edit::before_doc(&EditDoc) -> EditDoc` | pure; the result passes `validate`; `reset_group` leaves `Preset` and `Normalize` as they are (only "Reset all" resets them); `reset_section` differs for Colour only (§2.4) |
+| `edit::edited_sections(&EditDoc) -> Vec<String>` | pure; the panel section ids whose `reset_section` would change the canonical document |
 | `workflow::auto_one(&Library, hash) -> Result<AutoDoc, AutoError>` | the auto look for one photo, not saved (command `workflow_auto`, S09); `AutoError` is `EditError` or S02 `RenderError`, the codes `auto_batch` skips with |
 | `edit::origin_label(origin, label: Option<&str>, preset_name: Option<&str>, device_name: Option<&str>) -> String` | pure; §3.4 |
 | `Library::restore`, `undo`, `redo`, `reset`, `commit` | S01 §3.5, unchanged |
@@ -247,7 +250,7 @@ Codes are S01 §4 unless marked new or S04. "Help line" is the one-line status a
 | S05-A6 | Three commits, `set_rating(4)`, two undos, one redo: the document is the second commit, the rating is still 4, `rev_rating` did not move on undo. |
 | S05-A7 | `undo` on a photo with no history and `redo` at the newest entry return false, write nothing, and show "Nothing to undo" / "Nothing to redo". |
 | S05-A8 | Double-click on `basic.contrast` (25): the field is absent after one commit, origin `edit`; a second double-click commits nothing. |
-| S05-A9 | Photo with `exposure_ev` 1, `contrast` 20, a 3-point `curve.luma` and `detail.clarity` 10: "Reset" on Light leaves only `detail.clarity`, in one history entry. |
+| S05-A9 | Photo with `exposure_ev` 1, `contrast` 20, a 3-point `curve.luma`, `normalize.subject_lift` 0.4 and `detail.clarity` 10: "Reset" on Light leaves only `detail.clarity`, in one history entry. Pasting `light` alone onto that photo keeps its `subject_lift`. |
 | S05-A10 | "Reset all" on an edited photo gives the implicit document, origin `reset`; on an unedited photo it returns false and writes nothing. |
 | S05-A11 | For each of the eleven groups: source has every field of the group at a non-default value, target has other values; `paste(target, source, [g])` gives the target all of the source's values for `g`. |
 | S05-A12 | For each of the eleven groups: `paste(target, source, [every other group])` leaves every field of that group exactly as in the target. |
@@ -275,7 +278,7 @@ Codes are S01 §4 unless marked new or S04. "Help line" is the one-line status a
 | S05-A34 | An offline photo (every path deleted): a commit succeeds, no row is deleted, the preview shows the last thumbnail with the "Offline" badge. |
 | S05-A35 | A pending photo: its first commit hashes it, then writes one history entry under that hash. |
 | S05-A36 | `edit paste --from a --groups light,wb b c` gives the JSON of the same `BatchReport` as the core call; `--groups lite` gives `E_ARG` and writes nothing; `edit undo`, `redo`, `history`, `restore` return the core results as JSON. |
-| S05-A37 | "Reset" on Colour with `temp` 10, `saturation` 20, `exposure_ev` 1 and `preset` `moody@1.0.0` and `normalize.auto_wb` `full` removes `temp`, `saturation` and `auto_wb` only, in one entry; "Reset" on Light leaves `temp`; `preset` stays until "Reset all". |
+| S05-A37 | "Reset" on Colour with `temp` 10, `saturation` 20, `exposure_ev` 1 and `preset` `moody@1.0.0` and `normalize.auto_wb` `full` removes `temp`, `saturation` and `auto_wb` only, in one entry; "Reset" on Light leaves `temp`; `preset` stays until "Reset all". With `reset_section` (White balance in its own section) Colour removes `saturation` only, and White balance `temp` and `auto_wb` only. |
 | S05-A38 | Copy from a photo with a newer document returns `E_DOC_NEWER`, from one holding `not json` returns `E_DOC_PARSE`; both show "This photo's edit cannot be copied." and the clipboard keeps its earlier document. |
 | S05-A39 | `commit_batch` with 0 items returns `E_ARG` and writes nothing; the picker's Paste button is disabled while no group is ticked. |
 | S05-A40 | A selection of 2 hashed photos and 1 pending file: `resolve_keys` hashes the pending one first and the batch changes all 3; a pending file that cannot be read is `skipped` with `E_FILE_UNREADABLE` and the other two are committed. |

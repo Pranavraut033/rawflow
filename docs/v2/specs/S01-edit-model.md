@@ -80,7 +80,7 @@ add to it without reworking it. Pixel maths is S02; folder scanning and filters 
 | `strength` | f64 | 0..1.5 | 1.0 | 0 (no preset effect) |
 | `normalize.exposure_target_ev` | f64 | −2..2 | 0 | 0 |
 | `normalize.auto_wb` | `off` \| `assist` \| `full` | — | the preset's; `assist` with no preset | `off` |
-| `normalize.subject_lift` | f64 | 0..1.5 | 0 | 0 |
+| `normalize.subject_lift` | f64 | −1..1.5 | 0 | 0 |
 | `ops` | list of single-key objects, ≤ 1 per kind (§3.2) | — | `[]` | `[]` |
 
 Canonical JSON (`to_canonical_json`): ops in the order `basic, curve, detail, effects, optics, geometry, retouch, local`; an op with

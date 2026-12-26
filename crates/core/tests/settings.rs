@@ -452,10 +452,14 @@ fn s10_a22_panel_run() {
     }))
     .unwrap();
     let (st, _) = run
-        .change(&lib, PanelChange::Pin, "detail.clarity")
+        .change(&lib, PanelChange::Pin, "basic.saturation")
         .unwrap();
-    assert_eq!(layout(&lib).pinned, ids(&["remote.id", "detail.clarity"]));
-    assert_eq!(st.sections[2].front, ids(&["detail.clarity"]));
+    assert_eq!(layout(&lib).pinned, ids(&["remote.id", "basic.saturation"]));
+    assert_eq!(st.sections[2].id, "colour");
+    assert_eq!(
+        st.sections[2].front,
+        ids(&["basic.vibrance", "basic.saturation"])
+    );
 }
 
 /// S10-A24/A26 undo of a promotion hides the control for good; A46 the notice survives a first
@@ -489,7 +493,7 @@ fn s10_a24_panel_run_undo_and_notice() {
     let mut run = PanelRun::default();
     let (before, _) = run.state(&lib).unwrap();
     lib.set_setting(Setting::PanelLayout(PanelLayout {
-        pinned: ids(&["effects.fade"]),
+        pinned: ids(&["basic.skew"]),
         ..layout(&lib)
     }))
     .unwrap();

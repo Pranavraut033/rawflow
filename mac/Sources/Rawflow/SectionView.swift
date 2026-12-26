@@ -38,7 +38,6 @@ struct SectionView: View {
             if expanded {
                 VStack(alignment: .leading, spacing: 0) {
                     rows(model.controls(section, \.front))
-                    if section.id == "light" { subjectLightRow }
                     // The core leaves "More" empty unless it hides two or more controls behind a front one (S10-A20).
                     let more = model.controls(section, \.more)
                     if !more.isEmpty {
@@ -103,23 +102,6 @@ struct SectionView: View {
         .foldKeys(open)
     }
 
-    /// Subject light slider when the subject model is installed, else a line that says why it is not there.
-    @ViewBuilder private var subjectLightRow: some View {
-        if model.subjectModelAvailable {
-            let control = EditModel.subjectLightControl
-            HelpColumn(model: model, control: nil, tokens: tokens, inline: true) {
-                SliderRow(model: model, control: control, tokens: tokens, value: model.value(control)).equatable()
-            }
-            .contextMenu { Button("Reset") { if model.disabled == nil { model.reset(control) } } }
-        } else {
-            Text("Subject light is not available: its subject model is not installed.")
-                .font(.scale(.caption))
-                .foregroundStyle(tokens(.muted))
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.vertical, Scale.Space.xs)
-        }
-    }
-
     /// Every geometry control lives in the Crop & rotate tool and the spots in Retouch, not in the Fine-tune panel; Auto is
     /// a button in its section's header.
     static func isHiddenInPanel(_ control: PanelControl) -> Bool {
@@ -131,6 +113,12 @@ struct SectionView: View {
 
     static func hasVisibleControls(_ section: PanelSection) -> Bool {
         section.controls.contains { !isHiddenInPanel($0) }
+    }
+
+    /// Whether its layout can change: a section with no default front control always shows everything, so its controls are
+    /// not pinned (S10 §2.4).
+    static func adapts(_ section: PanelSection) -> Bool {
+        section.controls.contains { $0.front && !isHiddenInPanel($0) }
     }
 
     /// The rows, with a control's `group` heading ("Sharpening") above the first of a run that shares it.

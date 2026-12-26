@@ -73,6 +73,21 @@
         },
         {
           "fields": [
+            "normalize.subject_lift"
+          ],
+          "front": true,
+          "id": "normalize.subject_lift",
+          "kind": {
+            "default": 0.0,
+            "hi": 1.5,
+            "kind": "slider",
+            "lo": -1.0,
+            "step": 0.05
+          },
+          "label": "Subject light"
+        },
+        {
+          "fields": [
             "basic.whites"
           ],
           "front": false,
@@ -138,54 +153,9 @@
       "controls": [
         {
           "fields": [
-            "basic.temp"
-          ],
-          "front": true,
-          "id": "basic.temp",
-          "kind": {
-            "default": 0.0,
-            "hi": 100.0,
-            "kind": "slider",
-            "lo": -100.0,
-            "step": 1.0
-          },
-          "label": "Temperature"
-        },
-        {
-          "fields": [
-            "basic.vibrance"
-          ],
-          "front": true,
-          "id": "basic.vibrance",
-          "kind": {
-            "default": 0.0,
-            "hi": 100.0,
-            "kind": "slider",
-            "lo": -100.0,
-            "step": 1.0
-          },
-          "label": "Vibrance"
-        },
-        {
-          "fields": [
-            "basic.tint"
-          ],
-          "front": false,
-          "id": "basic.tint",
-          "kind": {
-            "default": 0.0,
-            "hi": 100.0,
-            "kind": "slider",
-            "lo": -100.0,
-            "step": 1.0
-          },
-          "label": "Tint"
-        },
-        {
-          "fields": [
             "basic.wb_preset"
           ],
-          "front": false,
+          "front": true,
           "id": "basic.wb_preset",
           "kind": {
             "default": "as_shot",
@@ -221,18 +191,141 @@
               }
             ]
           },
-          "label": "White balance"
+          "label": "White balance",
+          "short": "Preset"
         },
         {
           "fields": [
             "basic.wb_pick"
           ],
-          "front": false,
+          "front": true,
           "id": "wb_picker",
           "kind": {
             "kind": "wb_picker"
           },
           "label": "White balance picker"
+        },
+        {
+          "fields": [
+            "basic.temp"
+          ],
+          "front": true,
+          "id": "basic.temp",
+          "kind": {
+            "default": 0.0,
+            "hi": 100.0,
+            "kind": "slider",
+            "lo": -100.0,
+            "step": 1.0
+          },
+          "label": "Temperature",
+          "track": [
+            [
+              65,
+              128,
+              217
+            ],
+            [
+              153,
+              153,
+              153
+            ],
+            [
+              230,
+              172,
+              57
+            ]
+          ]
+        },
+        {
+          "fields": [
+            "basic.tint"
+          ],
+          "front": true,
+          "id": "basic.tint",
+          "kind": {
+            "default": 0.0,
+            "hi": 100.0,
+            "kind": "slider",
+            "lo": -100.0,
+            "step": 1.0
+          },
+          "label": "Tint",
+          "track": [
+            [
+              71,
+              179,
+              71
+            ],
+            [
+              153,
+              153,
+              153
+            ],
+            [
+              217,
+              87,
+              217
+            ]
+          ]
+        }
+      ],
+      "id": "wb",
+      "label": "White balance"
+    },
+    {
+      "controls": [
+        {
+          "fields": [
+            "basic.vibrance"
+          ],
+          "front": true,
+          "id": "basic.vibrance",
+          "kind": {
+            "default": 0.0,
+            "hi": 100.0,
+            "kind": "slider",
+            "lo": -100.0,
+            "step": 1.0
+          },
+          "label": "Vibrance",
+          "track": [
+            [
+              153,
+              153,
+              153
+            ],
+            [
+              163,
+              163,
+              141
+            ],
+            [
+              127,
+              173,
+              127
+            ],
+            [
+              110,
+              184,
+              184
+            ],
+            [
+              90,
+              90,
+              194
+            ],
+            [
+              204,
+              68,
+              204
+            ],
+            [
+              214,
+              43,
+              43
+            ]
+          ]
         },
         {
           "fields": [
@@ -247,7 +340,44 @@
             "lo": -100.0,
             "step": 1.0
           },
-          "label": "Saturation"
+          "label": "Saturation",
+          "track": [
+            [
+              153,
+              153,
+              153
+            ],
+            [
+              163,
+              163,
+              141
+            ],
+            [
+              127,
+              173,
+              127
+            ],
+            [
+              110,
+              184,
+              184
+            ],
+            [
+              90,
+              90,
+              194
+            ],
+            [
+              204,
+              68,
+              204
+            ],
+            [
+              214,
+              43,
+              43
+            ]
+          ]
         },
         {
           "fields": [
@@ -296,7 +426,25 @@
                       "lo": -100.0,
                       "step": 1.0
                     },
-                    "label": "Red hue"
+                    "label": "Red hue",
+                    "short": "Red",
+                    "track": [
+                      [
+                        217,
+                        65,
+                        141
+                      ],
+                      [
+                        217,
+                        65,
+                        65
+                      ],
+                      [
+                        217,
+                        141,
+                        65
+                      ]
+                    ]
                   },
                   {
                     "fields": [
@@ -311,7 +459,25 @@
                       "lo": -100.0,
                       "step": 1.0
                     },
-                    "label": "Orange hue"
+                    "label": "Orange hue",
+                    "short": "Orange",
+                    "track": [
+                      [
+                        217,
+                        65,
+                        65
+                      ],
+                      [
+                        217,
+                        141,
+                        65
+                      ],
+                      [
+                        217,
+                        217,
+                        65
+                      ]
+                    ]
                   },
                   {
                     "fields": [
@@ -326,7 +492,25 @@
                       "lo": -100.0,
                       "step": 1.0
                     },
-                    "label": "Yellow hue"
+                    "label": "Yellow hue",
+                    "short": "Yellow",
+                    "track": [
+                      [
+                        217,
+                        141,
+                        65
+                      ],
+                      [
+                        217,
+                        217,
+                        65
+                      ],
+                      [
+                        141,
+                        217,
+                        65
+                      ]
+                    ]
                   },
                   {
                     "fields": [
@@ -341,7 +525,25 @@
                       "lo": -100.0,
                       "step": 1.0
                     },
-                    "label": "Green hue"
+                    "label": "Green hue",
+                    "short": "Green",
+                    "track": [
+                      [
+                        141,
+                        217,
+                        65
+                      ],
+                      [
+                        65,
+                        217,
+                        65
+                      ],
+                      [
+                        65,
+                        217,
+                        141
+                      ]
+                    ]
                   },
                   {
                     "fields": [
@@ -356,7 +558,25 @@
                       "lo": -100.0,
                       "step": 1.0
                     },
-                    "label": "Aqua hue"
+                    "label": "Aqua hue",
+                    "short": "Aqua",
+                    "track": [
+                      [
+                        65,
+                        217,
+                        141
+                      ],
+                      [
+                        65,
+                        217,
+                        217
+                      ],
+                      [
+                        65,
+                        141,
+                        217
+                      ]
+                    ]
                   },
                   {
                     "fields": [
@@ -371,7 +591,25 @@
                       "lo": -100.0,
                       "step": 1.0
                     },
-                    "label": "Blue hue"
+                    "label": "Blue hue",
+                    "short": "Blue",
+                    "track": [
+                      [
+                        65,
+                        141,
+                        217
+                      ],
+                      [
+                        65,
+                        65,
+                        217
+                      ],
+                      [
+                        141,
+                        65,
+                        217
+                      ]
+                    ]
                   },
                   {
                     "fields": [
@@ -386,7 +624,25 @@
                       "lo": -100.0,
                       "step": 1.0
                     },
-                    "label": "Purple hue"
+                    "label": "Purple hue",
+                    "short": "Purple",
+                    "track": [
+                      [
+                        65,
+                        65,
+                        217
+                      ],
+                      [
+                        141,
+                        65,
+                        217
+                      ],
+                      [
+                        217,
+                        65,
+                        217
+                      ]
+                    ]
                   },
                   {
                     "fields": [
@@ -401,7 +657,25 @@
                       "lo": -100.0,
                       "step": 1.0
                     },
-                    "label": "Magenta hue"
+                    "label": "Magenta hue",
+                    "short": "Magenta",
+                    "track": [
+                      [
+                        141,
+                        65,
+                        217
+                      ],
+                      [
+                        217,
+                        65,
+                        217
+                      ],
+                      [
+                        217,
+                        65,
+                        141
+                      ]
+                    ]
                   }
                 ],
                 "id": "h",
@@ -422,7 +696,25 @@
                       "lo": -100.0,
                       "step": 1.0
                     },
-                    "label": "Red saturation"
+                    "label": "Red saturation",
+                    "short": "Red",
+                    "track": [
+                      [
+                        153,
+                        153,
+                        153
+                      ],
+                      [
+                        184,
+                        101,
+                        101
+                      ],
+                      [
+                        217,
+                        22,
+                        22
+                      ]
+                    ]
                   },
                   {
                     "fields": [
@@ -437,7 +729,25 @@
                       "lo": -100.0,
                       "step": 1.0
                     },
-                    "label": "Orange saturation"
+                    "label": "Orange saturation",
+                    "short": "Orange",
+                    "track": [
+                      [
+                        153,
+                        153,
+                        153
+                      ],
+                      [
+                        184,
+                        142,
+                        101
+                      ],
+                      [
+                        217,
+                        119,
+                        22
+                      ]
+                    ]
                   },
                   {
                     "fields": [
@@ -452,7 +762,25 @@
                       "lo": -100.0,
                       "step": 1.0
                     },
-                    "label": "Yellow saturation"
+                    "label": "Yellow saturation",
+                    "short": "Yellow",
+                    "track": [
+                      [
+                        153,
+                        153,
+                        153
+                      ],
+                      [
+                        184,
+                        184,
+                        101
+                      ],
+                      [
+                        217,
+                        217,
+                        22
+                      ]
+                    ]
                   },
                   {
                     "fields": [
@@ -467,7 +795,25 @@
                       "lo": -100.0,
                       "step": 1.0
                     },
-                    "label": "Green saturation"
+                    "label": "Green saturation",
+                    "short": "Green",
+                    "track": [
+                      [
+                        153,
+                        153,
+                        153
+                      ],
+                      [
+                        101,
+                        184,
+                        101
+                      ],
+                      [
+                        22,
+                        217,
+                        22
+                      ]
+                    ]
                   },
                   {
                     "fields": [
@@ -482,7 +828,25 @@
                       "lo": -100.0,
                       "step": 1.0
                     },
-                    "label": "Aqua saturation"
+                    "label": "Aqua saturation",
+                    "short": "Aqua",
+                    "track": [
+                      [
+                        153,
+                        153,
+                        153
+                      ],
+                      [
+                        101,
+                        184,
+                        184
+                      ],
+                      [
+                        22,
+                        217,
+                        217
+                      ]
+                    ]
                   },
                   {
                     "fields": [
@@ -497,7 +861,25 @@
                       "lo": -100.0,
                       "step": 1.0
                     },
-                    "label": "Blue saturation"
+                    "label": "Blue saturation",
+                    "short": "Blue",
+                    "track": [
+                      [
+                        153,
+                        153,
+                        153
+                      ],
+                      [
+                        101,
+                        101,
+                        184
+                      ],
+                      [
+                        22,
+                        22,
+                        217
+                      ]
+                    ]
                   },
                   {
                     "fields": [
@@ -512,7 +894,25 @@
                       "lo": -100.0,
                       "step": 1.0
                     },
-                    "label": "Purple saturation"
+                    "label": "Purple saturation",
+                    "short": "Purple",
+                    "track": [
+                      [
+                        153,
+                        153,
+                        153
+                      ],
+                      [
+                        142,
+                        101,
+                        184
+                      ],
+                      [
+                        119,
+                        22,
+                        217
+                      ]
+                    ]
                   },
                   {
                     "fields": [
@@ -527,7 +927,25 @@
                       "lo": -100.0,
                       "step": 1.0
                     },
-                    "label": "Magenta saturation"
+                    "label": "Magenta saturation",
+                    "short": "Magenta",
+                    "track": [
+                      [
+                        153,
+                        153,
+                        153
+                      ],
+                      [
+                        184,
+                        101,
+                        184
+                      ],
+                      [
+                        217,
+                        22,
+                        217
+                      ]
+                    ]
                   }
                 ],
                 "id": "s",
@@ -548,7 +966,25 @@
                       "lo": -100.0,
                       "step": 1.0
                     },
-                    "label": "Red luminance"
+                    "label": "Red luminance",
+                    "short": "Red",
+                    "track": [
+                      [
+                        102,
+                        31,
+                        31
+                      ],
+                      [
+                        179,
+                        54,
+                        54
+                      ],
+                      [
+                        242,
+                        133,
+                        133
+                      ]
+                    ]
                   },
                   {
                     "fields": [
@@ -563,7 +999,25 @@
                       "lo": -100.0,
                       "step": 1.0
                     },
-                    "label": "Orange luminance"
+                    "label": "Orange luminance",
+                    "short": "Orange",
+                    "track": [
+                      [
+                        102,
+                        66,
+                        31
+                      ],
+                      [
+                        179,
+                        116,
+                        54
+                      ],
+                      [
+                        242,
+                        188,
+                        133
+                      ]
+                    ]
                   },
                   {
                     "fields": [
@@ -578,7 +1032,25 @@
                       "lo": -100.0,
                       "step": 1.0
                     },
-                    "label": "Yellow luminance"
+                    "label": "Yellow luminance",
+                    "short": "Yellow",
+                    "track": [
+                      [
+                        102,
+                        102,
+                        31
+                      ],
+                      [
+                        179,
+                        179,
+                        54
+                      ],
+                      [
+                        242,
+                        242,
+                        133
+                      ]
+                    ]
                   },
                   {
                     "fields": [
@@ -593,7 +1065,25 @@
                       "lo": -100.0,
                       "step": 1.0
                     },
-                    "label": "Green luminance"
+                    "label": "Green luminance",
+                    "short": "Green",
+                    "track": [
+                      [
+                        31,
+                        102,
+                        31
+                      ],
+                      [
+                        54,
+                        179,
+                        54
+                      ],
+                      [
+                        133,
+                        242,
+                        133
+                      ]
+                    ]
                   },
                   {
                     "fields": [
@@ -608,7 +1098,25 @@
                       "lo": -100.0,
                       "step": 1.0
                     },
-                    "label": "Aqua luminance"
+                    "label": "Aqua luminance",
+                    "short": "Aqua",
+                    "track": [
+                      [
+                        31,
+                        102,
+                        102
+                      ],
+                      [
+                        54,
+                        179,
+                        179
+                      ],
+                      [
+                        133,
+                        242,
+                        242
+                      ]
+                    ]
                   },
                   {
                     "fields": [
@@ -623,7 +1131,25 @@
                       "lo": -100.0,
                       "step": 1.0
                     },
-                    "label": "Blue luminance"
+                    "label": "Blue luminance",
+                    "short": "Blue",
+                    "track": [
+                      [
+                        31,
+                        31,
+                        102
+                      ],
+                      [
+                        54,
+                        54,
+                        179
+                      ],
+                      [
+                        133,
+                        133,
+                        242
+                      ]
+                    ]
                   },
                   {
                     "fields": [
@@ -638,7 +1164,25 @@
                       "lo": -100.0,
                       "step": 1.0
                     },
-                    "label": "Purple luminance"
+                    "label": "Purple luminance",
+                    "short": "Purple",
+                    "track": [
+                      [
+                        66,
+                        31,
+                        102
+                      ],
+                      [
+                        116,
+                        54,
+                        179
+                      ],
+                      [
+                        188,
+                        133,
+                        242
+                      ]
+                    ]
                   },
                   {
                     "fields": [
@@ -653,7 +1197,25 @@
                       "lo": -100.0,
                       "step": 1.0
                     },
-                    "label": "Magenta luminance"
+                    "label": "Magenta luminance",
+                    "short": "Magenta",
+                    "track": [
+                      [
+                        102,
+                        31,
+                        102
+                      ],
+                      [
+                        179,
+                        54,
+                        179
+                      ],
+                      [
+                        242,
+                        133,
+                        242
+                      ]
+                    ]
                   }
                 ],
                 "id": "l",
@@ -680,6 +1242,7 @@
                   "basic.split_tone.shadow_hue"
                 ],
                 "front": false,
+                "group": "Shadows",
                 "id": "basic.split_tone.shadow_hue",
                 "kind": {
                   "default": 0.0,
@@ -688,13 +1251,52 @@
                   "lo": 0.0,
                   "step": 1.0
                 },
-                "label": "Shadow hue"
+                "label": "Shadow hue",
+                "short": "Hue",
+                "track": [
+                  [
+                    203,
+                    71,
+                    71
+                  ],
+                  [
+                    203,
+                    203,
+                    71
+                  ],
+                  [
+                    71,
+                    203,
+                    71
+                  ],
+                  [
+                    71,
+                    203,
+                    203
+                  ],
+                  [
+                    71,
+                    71,
+                    203
+                  ],
+                  [
+                    203,
+                    71,
+                    203
+                  ],
+                  [
+                    203,
+                    71,
+                    71
+                  ]
+                ]
               },
               {
                 "fields": [
                   "basic.split_tone.shadow_sat"
                 ],
                 "front": false,
+                "group": "Shadows",
                 "id": "basic.split_tone.shadow_sat",
                 "kind": {
                   "default": 0.0,
@@ -703,13 +1305,15 @@
                   "lo": 0.0,
                   "step": 1.0
                 },
-                "label": "Shadow saturation"
+                "label": "Shadow saturation",
+                "short": "Saturation"
               },
               {
                 "fields": [
                   "basic.split_tone.highlight_hue"
                 ],
                 "front": false,
+                "group": "Highlights",
                 "id": "basic.split_tone.highlight_hue",
                 "kind": {
                   "default": 0.0,
@@ -718,13 +1322,52 @@
                   "lo": 0.0,
                   "step": 1.0
                 },
-                "label": "Highlight hue"
+                "label": "Highlight hue",
+                "short": "Hue",
+                "track": [
+                  [
+                    203,
+                    71,
+                    71
+                  ],
+                  [
+                    203,
+                    203,
+                    71
+                  ],
+                  [
+                    71,
+                    203,
+                    71
+                  ],
+                  [
+                    71,
+                    203,
+                    203
+                  ],
+                  [
+                    71,
+                    71,
+                    203
+                  ],
+                  [
+                    203,
+                    71,
+                    203
+                  ],
+                  [
+                    203,
+                    71,
+                    71
+                  ]
+                ]
               },
               {
                 "fields": [
                   "basic.split_tone.highlight_sat"
                 ],
                 "front": false,
+                "group": "Highlights",
                 "id": "basic.split_tone.highlight_sat",
                 "kind": {
                   "default": 0.0,
@@ -733,13 +1376,15 @@
                   "lo": 0.0,
                   "step": 1.0
                 },
-                "label": "Highlight saturation"
+                "label": "Highlight saturation",
+                "short": "Saturation"
               },
               {
                 "fields": [
                   "basic.split_tone.balance"
                 ],
                 "front": false,
+                "group": "Shadows and highlights",
                 "id": "basic.split_tone.balance",
                 "kind": {
                   "default": 0.0,
@@ -880,6 +1525,7 @@
             "detail.clarity"
           ],
           "front": false,
+          "group": "Clarity and haze",
           "id": "detail.clarity",
           "kind": {
             "default": 0.0,
@@ -895,6 +1541,7 @@
             "detail.dehaze"
           ],
           "front": false,
+          "group": "Clarity and haze",
           "id": "detail.dehaze",
           "kind": {
             "default": 0.0,

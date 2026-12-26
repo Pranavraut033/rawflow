@@ -84,7 +84,7 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S04-A75 | `fp_library.rs` | 5.5 | kill/failpoint |
 | S04-A77–A79 | `presets.rs` (A77), `crates/cli/tests/cli.rs` (A78), `app/src-tauri/tests/commands.rs` (A79) | 5.5 | |
 | S04-A80 | `mac/Tests/RawflowKitTests/LibraryCopyTests.swift` | 5.5 | Swift, `FakeTransport` |
-| S05-A6, S05-A9–A21, S05-A23–A26, S05-A28–A32, S05-A34–A35, S05-A37–A44, S05-A47–A58 | `workflow.rs` | 3 | |
+| S05-A6, S05-A9–A21, S05-A23–A26, S05-A28–A32, S05-A34–A35, S05-A37–A44, S05-A47–A58 | `workflow.rs` | 3 | A9 and A37 cover `reset_group` and the panel header's `reset_section` |
 | S05-A1–A5, S05-A7–A8, S05-A27, S05-A33, S05-A45–A46 | `app/src/**/*.test.tsx` | 3 | UI clauses of A20, A25, A30, A41 too |
 | S05-A22, S05-A59 | `fp_workflow.rs` | 3 | kill/failpoint |
 | S05-A36 | `crates/cli/tests/cli.rs` | 3 | |
@@ -117,7 +117,7 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S09-A15, S09-A18–A20, S09-A22, S09-A30, S09-A39 | `app/src/**/*.test.tsx` | 3 | UI clauses of A4, A7, A21, A26 too (A21's screens with a mocked `library_migrate_v1` job and its `E_LIBRARY_IO` failure) |
 | S09-A25, S09-A27, S09-A29, S09-A31, S09-A42 | §5a | 3 | manual |
 | S09-A35 | §5a | 7 | manual |
-| S10-A1–A5, S10-A8, S10-A10–A12, S10-A15–A16, S10-A19–A32, S10-A34–A39, S10-A42–A48, S10-A51, S10-A56 | `app/src/**/*.test.tsx` | 3 | Edit, Start, Export, adaptive panel, keys; A19's no-flash part and A39's real-window focus pass are §5a rows; A36's Sync and Presets clauses are checked when those views are built (Phases 6 and 5) |
+| S10-A1–A5, S10-A8, S10-A10–A12, S10-A15–A16, S10-A19–A32, S10-A34–A39, S10-A42–A48, S10-A51, S10-A56 | `app/src/**/*.test.tsx` | 3 | Edit, Start, Export, adaptive panel, keys; A19's no-flash part and A39's real-window focus pass are §5a rows; A36's Sync and Presets clauses are checked when those views are built (Phases 6 and 5). The Mac app's table and rules (white balance as a section, Subject light, sections that always show everything: A20, A23–A29, A43–A45) are checked in `crates/core/src/library/panel.rs` and `mac/Tests/RawflowKitTests/PanelKeyTests.swift`; the app tests hold the Tauri app's older table (S10 §2.2) |
 | S10-A6–A7, S10-A9, S10-A33, S10-A49–A50, S10-A52 | `app/src/**/*.test.tsx` | 4 | Library, selection, pending photos |
 | S10-A13–A14 | `app/src/**/*.test.tsx` | 5 | Presets view |
 | S10-A17–A18, S10-A53–A55 | `app/src/**/*.test.tsx` | 6 | Sync view |
@@ -125,6 +125,7 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S10-A64 | §5a | 5.5 | manual: Look / Fine-tune tabs, judged by the owner |
 | S10-A65–A67 | `crates/core/src/edit.rs`, `crates/core/tests/edit_model.rs` | 5.5 | Crop corners, ratio lock, fit, swap and the ratio menu in core |
 | S10-A68 | §5a | 5.5 | manual: Crop and Level in the real window, judged by the owner |
+| S10-A69–A70 | `crates/core/src/edit.rs` | 5.5 | Edited sections and colour tracks; how the tracks look is judged by the owner |
 | S02-A56–A57 | `geometry.rs` | 5.5 | Uncropped canvas and `crop_space` |
 | S03-A52 | `preview.rs` | 5.5 | Uncropped frame; GPU half in `parity.rs` (skip `gpu`) |
 | S03-A53 | `preview.rs` | 5.5 | `Engine::crop_frame` |

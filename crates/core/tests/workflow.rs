@@ -466,8 +466,12 @@ fn s05_a9_a37_reset_group() {
         ("contrast", "20"),
         ("curve.luma", "0,0;0.5,0.6;1,1"),
         ("clarity", "10"),
+        ("subject_lift", "0.4"),
     ]);
     assert!(r.lib.commit(&h, &doc, Origin::Edit, None).unwrap());
+    // Light's Reset takes subject light too; pasting Light leaves the target's alone (`normalize`, not `light`).
+    let pasted = paste(&doc, &edit::implicit(), &[Group::Light]);
+    assert_eq!(pasted.normalize.unwrap().subject_lift, Some(0.4));
     let after = edit::reset_group(&doc, Group::Light);
     after.validate().unwrap();
     assert_eq!(canon(&after), canon(&d(&[("clarity", "10")])));
@@ -490,6 +494,22 @@ fn s05_a9_a37_reset_group() {
     colour.validate().unwrap();
     let keep = d(&[("preset", "moody-dark@1.0.0"), ("exposure_ev", "1")]);
     assert_eq!(canon(&colour), canon(&keep));
+    // The panel's two headers each reset their own part; the other headers are their group's reset.
+    let header = edit::reset_section(&doc, Group::Colour);
+    let mut keep = doc.clone();
+    keep.set("saturation", "0").unwrap();
+    assert_eq!(canon(&header), canon(&keep));
+    let wb = edit::reset_section(&doc, Group::Wb);
+    let keep = d(&[
+        ("preset", "moody-dark@1.0.0"),
+        ("saturation", "20"),
+        ("exposure_ev", "1"),
+    ]);
+    assert_eq!(canon(&wb), canon(&keep));
+    assert_eq!(
+        edit::reset_section(&doc, Group::Light),
+        edit::reset_group(&doc, Group::Light)
+    );
     let light = edit::reset_group(&doc, Group::Light);
     assert_eq!(basic(&light).temp, Some(10.0));
     assert_eq!(basic(&light).exposure_ev, None);

@@ -2322,8 +2322,8 @@ fn s10_a62_fine_tune_covers_every_panel_field() {
         "basic.blacks",
         "basic.skew",
         "basic.temp",
-        "basic.vibrance",
         "basic.tint",
+        "basic.vibrance",
         "basic.saturation",
     ] {
         add(p, Add);

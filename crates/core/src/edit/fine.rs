@@ -4,8 +4,8 @@
 //! no preset arithmetic. Every number is read from `resolve_ops`; nothing of S01 §3.3 is restated.
 use super::curve::SAMPLES;
 use super::{
-    look_for, neutral_look, own_range, panel, resolve_ops, resolve_unclamped, AutoWb, EditDoc,
-    EditError, Op, SPLIT_FIELDS,
+    edited_sections, look_for, neutral_look, own_range, panel, resolve_ops, resolve_unclamped,
+    AutoWb, EditDoc, EditError, Op, SPLIT_FIELDS,
 };
 use crate::look::{Params, HUES};
 use crate::preset::Normalize;
@@ -97,10 +97,13 @@ pub struct FineTune {
     pub target_ev: f64,
     /// The resolved `normalize.auto_wb` (read-only info line).
     pub auto_wb: AutoWb,
+    /// The panel sections this photo has values of its own in (`edited_sections`).
+    pub edited: Vec<String>,
 }
 
 /// Paths a preset can never set (S01 §2.8); the panel shows the document's value.
-pub const PHOTO_ONLY: [&str; 9] = [
+pub const PHOTO_ONLY: [&str; 10] = [
+    "normalize.subject_lift",
     "basic.wb_preset",
     "basic.wb_pick",
     "geometry.crop",
@@ -258,6 +261,7 @@ pub fn fine_tune_ops(
         lut: (lut_strength > 0.0).then(|| f64::from(shown_p.lut_strength)),
         target_ev: f64::from(shown_p.exposure_target_ev),
         auto_wb: shown_p.auto_wb.into(),
+        edited: edited_sections(doc),
     }
 }
 

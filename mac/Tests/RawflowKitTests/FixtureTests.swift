@@ -73,7 +73,7 @@ private func kindName(_ k: ControlKind) -> String {
 private let checks: [String: @Sendable (Data, String) throws -> Void] = [
     "panel.json": { data, name in
         let panel = try roundTrip(Panel.self, data, name)
-        #expect(panel.sections.map(\.id) == ["light", "colour", "detail", "effects", "geometry", "optics"])
+        #expect(panel.sections.map(\.id) == ["light", "wb", "colour", "detail", "effects", "geometry", "optics"])
         let controls = panel.sections.flatMap(\.controls) + [panel.strength]
         #expect(
             Set(controls.map { kindName($0.kind) })

@@ -2273,6 +2273,7 @@ fn s09_a1_edit_reset_group() {
     let req = ResetGroupReq {
         doc_json: DOC_A.into(),
         group: rawflow_core::edit::Group::Light,
+        section: false,
     };
     let got = edit_reset_group(&f.state, &*f.ev, req).unwrap();
     assert_eq!(
@@ -2282,6 +2283,7 @@ fn s09_a1_edit_reset_group() {
     let req = ResetGroupReq {
         doc_json: "not json".into(),
         group: rawflow_core::edit::Group::Light,
+        section: false,
     };
     let e = edit_reset_group(&f.state, &*f.ev, req).unwrap_err();
     assert_eq!(e.code, ErrorCode::E_DOC_PARSE);

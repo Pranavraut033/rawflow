@@ -200,8 +200,9 @@ pub(crate) fn copy_group(dst: &mut EditDoc, src: &EditDoc, g: Group) {
     dst.ops.sort_by_key(Op::rank);
 }
 
-/// `doc` with the fields of group `g` removed (S05 §2.4). Colour is the header of `wb` and `colour`
-/// together; `preset` and `normalize` are left to "Reset all" and come back unchanged.
+/// `doc` with the fields of group `g` removed (S05 §2.4). Colour takes `wb` with it (a panel header resets through
+/// `reset_section`); Light takes subject light, which is a Light control but is pasted with `normalize`. `preset` and
+/// the rest of `normalize` are left to "Reset all".
 pub fn reset_group(doc: &EditDoc, g: Group) -> EditDoc {
     let none = EditDoc::default();
     let mut out = doc.clone();
@@ -211,9 +212,39 @@ pub fn reset_group(doc: &EditDoc, g: Group) -> EditDoc {
             copy_group(&mut out, &none, Group::Wb);
             copy_group(&mut out, &none, Group::Colour);
         }
+        Group::Light => {
+            if let Some(n) = &mut out.normalize {
+                n.subject_lift = None;
+            }
+            // Drops a `normalize` left empty.
+            copy_group(&mut out, &none, Group::Light);
+        }
         g => copy_group(&mut out, &none, g),
     }
     out
+}
+
+/// The Reset of a panel section's header (S05 §2.4): `reset_group`, but Colour keeps white balance, which has a
+/// section of its own.
+pub fn reset_section(doc: &EditDoc, g: Group) -> EditDoc {
+    if g != Group::Colour {
+        return reset_group(doc, g);
+    }
+    let mut out = doc.clone();
+    copy_group(&mut out, &EditDoc::default(), Group::Colour);
+    out
+}
+
+/// The ids of the panel sections the photo has values of its own in: those whose header Reset would change it. So a
+/// curve, a photo-only value and a value with no control yet count, and a stored default does not.
+pub fn edited_sections(doc: &EditDoc) -> Vec<String> {
+    let canon = doc.canonical();
+    panel()
+        .sections
+        .into_iter()
+        .map(|s| s.id)
+        .filter(|id| Group::parse(id).is_ok_and(|g| reset_section(&canon, g).canonical() != canon))
+        .collect()
 }
 
 /// `doc` turned by `quarter_turns` × 90° clockwise (negative: anticlockwise), as the rotate buttons and ⌘[ / ⌘]
@@ -2415,7 +2446,8 @@ pub struct Panel {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PanelSection {
-    /// `light`, `colour`, `detail`, `effects`, `geometry` or `optics`; for the tabs of the HSL control `h`, `s` or `l`.
+    /// `light`, `wb`, `colour`, `detail`, `effects`, `geometry` or `optics`, each a `Group` name; for the tabs of the HSL
+    /// control `h`, `s` or `l`.
     pub id: String,
     pub label: String,
     /// In S10 §2.2 order.
@@ -2439,10 +2471,16 @@ pub struct PanelControl {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub group: Option<String>,
-    /// The name shown under `group` ("Amount"); `label` stays the full name for VoiceOver, tooltips and help.
+    /// The name shown where the heading or tab above says the rest ("Amount", "Red"); `label` stays the full name for
+    /// VoiceOver, tooltips and help.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub short: Option<String>,
+    /// The colours of a slider's track as sRGB, evenly spaced from its low end to its high end: what the slider does,
+    /// not what it makes of this photo. None for a plain track.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub track: Option<Vec<[u8; 3]>>,
 }
 
 /// One value of a choice control and its visible name.
@@ -2489,6 +2527,63 @@ const SPLIT_FIELDS: [(&str, &str); 5] = [
     ("highlight_sat", "Highlight saturation"),
     ("balance", "Balance"),
 ];
+
+/// The colours the HSL sliders are named after, in degrees and in `look::HUES` order: `HUE_CENTRES` in `render.rs`.
+const HUE_DEGREES: [f32; 8] = [0.0, 30.0, 60.0, 120.0, 180.0, 240.0, 270.0, 300.0];
+
+/// An HSV colour as sRGB bytes: `h` in degrees, `s` and `v` 0..1.
+fn track_colour(h: f32, s: f32, v: f32) -> [u8; 3] {
+    [5.0, 3.0, 1.0].map(|n| {
+        let k = (n + h.rem_euclid(360.0) / 60.0) % 6.0;
+        ((v - v * s * k.min(4.0 - k).clamp(0.0, 1.0)) * 255.0).round() as u8
+    })
+}
+
+/// The track of the slider at `path` (`PanelControl::track`). Mid tones only, so a track stands out from a light and
+/// from a dark panel, and the ends match what the render does: temperature warms and tint goes magenta to the right,
+/// an HSL hue moves 30 degrees either way.
+fn track_of(path: &str) -> Option<Vec<[u8; 3]>> {
+    let grey = track_colour(0.0, 0.0, 0.6);
+    // Once round the colour wheel, with the saturation of each of the seven stops.
+    let wheel = |s: fn(u8) -> f32| {
+        let stop = |i: u8| track_colour(f32::from(i) * 60.0, s(i), 0.6 + 0.3 * s(i));
+        (0..=6).map(stop).collect()
+    };
+    Some(match path {
+        "basic.temp" => vec![
+            track_colour(215.0, 0.7, 0.85),
+            grey,
+            track_colour(40.0, 0.75, 0.9),
+        ],
+        "basic.tint" => vec![
+            track_colour(120.0, 0.6, 0.7),
+            grey,
+            track_colour(300.0, 0.6, 0.85),
+        ],
+        "basic.vibrance" | "basic.saturation" => wheel(|i| f32::from(i) / 6.0 * 0.8),
+        "basic.split_tone.shadow_hue" | "basic.split_tone.highlight_hue" => wheel(|_| 0.65),
+        _ => {
+            let (hue, ch) = path.strip_prefix("basic.hsl.")?.split_once('.')?;
+            let at = v1::HUES.iter().position(|h| *h == hue)?;
+            let h = *HUE_DEGREES.get(at)?;
+            match ch {
+                "h" => [-30.0, 0.0, 30.0]
+                    .map(|d| track_colour(h + d, 0.7, 0.85))
+                    .to_vec(),
+                "s" => vec![
+                    track_colour(h, 0.0, 0.6),
+                    track_colour(h, 0.45, 0.72),
+                    track_colour(h, 0.9, 0.85),
+                ],
+                _ => vec![
+                    track_colour(h, 0.7, 0.4),
+                    track_colour(h, 0.7, 0.7),
+                    track_colour(h, 0.45, 0.95),
+                ],
+            }
+        }
+    })
+}
 
 /// What a control is. HSL and split toning carry their child sliders; the other composites carry no data.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2538,6 +2633,7 @@ pub fn panel() -> Panel {
             fields,
             group: None,
             short: None,
+            track: track_of(id),
         };
     // A composite that owns just its own id.
     let own = |id: &str, label: &str, front: bool, kind: ControlKind| {
@@ -2588,13 +2684,15 @@ pub fn panel() -> Panel {
                         .next()
                         .map(|f| f.to_uppercase().chain(name).collect())
                         .unwrap_or_default();
-                    slider(
+                    let mut c = slider(
                         &format!("basic.hsl.{hue}.{t}"),
                         &format!("{cap} {}", tab_label.to_lowercase()),
                         false,
                         1.0,
                         zero,
-                    )
+                    );
+                    c.short = Some(cap);
+                    c
                 })
                 .collect();
             section(t, tab_label, controls)
@@ -2607,7 +2705,18 @@ pub fn panel() -> Panel {
         .collect();
     let split_controls: Vec<PanelControl> = SPLIT_FIELDS
         .iter()
-        .map(|(k, label)| slider(&format!("basic.split_tone.{k}"), label, false, 1.0, zero))
+        .map(|(k, label)| {
+            let mut c = slider(&format!("basic.split_tone.{k}"), label, false, 1.0, zero);
+            let (group, short) = match *k {
+                "shadow_hue" => ("Shadows", Some("Hue")),
+                "shadow_sat" => ("Shadows", Some("Saturation")),
+                "highlight_hue" => ("Highlights", Some("Hue")),
+                "highlight_sat" => ("Highlights", Some("Saturation")),
+                _ => ("Shadows and highlights", None),
+            };
+            (c.group, c.short) = (Some(group.to_string()), short.map(str::to_string));
+            c
+        })
         .collect();
     let split_fields = split_controls.iter().map(|c| c.id.clone()).collect();
     let mut panel = Panel {
@@ -2621,6 +2730,7 @@ pub fn panel() -> Panel {
                     slider("basic.contrast", "Contrast", true, 1.0, zero),
                     slider("basic.highlights", "Highlights", true, 1.0, zero),
                     slider("basic.shadows", "Shadows", true, 1.0, zero),
+                    slider("normalize.subject_lift", "Subject light", true, 0.05, zero),
                     slider("basic.whites", "Whites", false, 1.0, zero),
                     slider("basic.blacks", "Blacks", false, 1.0, zero),
                     slider("basic.skew", "Midtone balance", false, 1.0, zero),
@@ -2636,16 +2746,13 @@ pub fn panel() -> Panel {
                 ],
             ),
             section(
-                "colour",
-                "Colour",
+                "wb",
+                "White balance",
                 vec![
-                    slider("basic.temp", "Temperature", true, 1.0, zero),
-                    slider("basic.vibrance", "Vibrance", true, 1.0, zero),
-                    slider("basic.tint", "Tint", false, 1.0, zero),
                     own(
                         "basic.wb_preset",
                         "White balance",
-                        false,
+                        true,
                         ControlKind::Choice {
                             default: "as_shot".to_string(),
                             options: wb_options,
@@ -2654,10 +2761,19 @@ pub fn panel() -> Panel {
                     c(
                         "wb_picker",
                         "White balance picker",
-                        false,
+                        true,
                         ControlKind::WbPicker,
                         vec!["basic.wb_pick".to_string()],
                     ),
+                    slider("basic.temp", "Temperature", true, 1.0, zero),
+                    slider("basic.tint", "Tint", true, 1.0, zero),
+                ],
+            ),
+            section(
+                "colour",
+                "Colour",
+                vec![
+                    slider("basic.vibrance", "Vibrance", true, 1.0, zero),
                     slider("basic.saturation", "Saturation", false, 1.0, zero),
                     c(
                         "basic.hsl",
@@ -2760,18 +2876,20 @@ pub fn panel() -> Panel {
         ],
         strength: slider("strength", "Strength", false, 0.01, Some(1.0)),
     };
-    // Sub-groups (owner 2026-12-14): the three sharpening and three noise reduction sliders under one heading each.
+    // Sub-groups (owner 2026-12-14): sliders of one tool under one heading. The section's heading names the preset row.
     for c in panel.sections.iter_mut().flat_map(|s| &mut s.controls) {
         let (group, short) = match c.id.as_str() {
-            "detail.sharpen.amount" => ("Sharpening", "Amount"),
-            "detail.sharpen.radius" => ("Sharpening", "Radius"),
-            "detail.sharpen.masking" => ("Sharpening", "Masking"),
-            "detail.nr.luma" => ("Noise reduction", "Luma"),
-            "detail.nr.color" => ("Noise reduction", "Colour"),
-            "detail.nr.detail" => ("Noise reduction", "Detail"),
+            "basic.wb_preset" => (None, Some("Preset")),
+            "detail.sharpen.amount" => (Some("Sharpening"), Some("Amount")),
+            "detail.sharpen.radius" => (Some("Sharpening"), Some("Radius")),
+            "detail.sharpen.masking" => (Some("Sharpening"), Some("Masking")),
+            "detail.nr.luma" => (Some("Noise reduction"), Some("Luma")),
+            "detail.nr.color" => (Some("Noise reduction"), Some("Colour")),
+            "detail.nr.detail" => (Some("Noise reduction"), Some("Detail")),
+            "detail.clarity" | "detail.dehaze" => (Some("Clarity and haze"), None),
             _ => continue,
         };
-        (c.group, c.short) = (Some(group.to_string()), Some(short.to_string()));
+        (c.group, c.short) = (group.map(str::to_string), short.map(str::to_string));
     }
     panel
 }
@@ -3139,7 +3257,7 @@ mod panel_tests {
         let ids: Vec<&str> = p.sections.iter().map(|s| s.id.as_str()).collect();
         assert_eq!(
             ids,
-            ["light", "colour", "detail", "effects", "geometry", "optics"]
+            ["light", "wb", "colour", "detail", "effects", "geometry", "optics"]
         );
 
         // A control and the children of HSL and split toning.
@@ -3286,7 +3404,7 @@ mod panel_tests {
     }
 
     /// The `ops` of the mac fixtures' full document (crates/api/tests/mac_fixtures.rs `FULL_DOC`).
-    const FULL_OPS: &str = r#"{"v":2,"ops":[
+    const FULL_OPS: &str = r#"{"v":2,"normalize":{"subject_lift":0.2},"ops":[
 {"basic":{"exposure_ev":0.5,"contrast":10,"highlights":-20,"shadows":15,"whites":5,"blacks":-5,"skew":3,
 "temp":12,"tint":-4,"vibrance":8,"saturation":-6,"wb_preset":"cloudy","wb_pick":[0.4,0.6],"monochrome":true,
 "hsl":{"red":{"h":5,"s":-10,"l":2},"orange":{"h":-3,"s":4,"l":1},"yellow":{"h":1,"s":2,"l":3},
@@ -3325,6 +3443,7 @@ mod panel_tests {
         let full: EditDoc = serde_json::from_str(FULL_OPS).unwrap();
         for (section, g) in [
             ("light", Group::Light),
+            ("wb", Group::Wb),
             ("colour", Group::Colour),
             ("detail", Group::Detail),
             ("effects", Group::Effects),
@@ -3332,7 +3451,7 @@ mod panel_tests {
             ("optics", Group::Optics),
         ] {
             let s = p.sections.iter().find(|s| s.id == section).unwrap();
-            let reset = reset_group(&full, g);
+            let reset = reset_section(&full, g);
             for f in s.controls.iter().flat_map(|c| &c.fields) {
                 assert!(full.get_value(f).is_some(), "{f}: absent in the full doc");
                 if f == "retouch.spots" {
@@ -3358,7 +3477,91 @@ mod panel_tests {
         for op in root["ops"].as_array().unwrap() {
             leaves("", op, &mut doc_leaves);
         }
+        leaves("normalize", &root["normalize"], &mut doc_leaves);
         assert_eq!(owned, doc_leaves);
+    }
+
+    /// S10-A69: an edited section is one whose Reset would change the photo: sliders, a curve, photo-only values and
+    /// values with no control; a stored default is not an edit, and neither is what the preset sets.
+    #[test]
+    fn s10_a69_edited_sections() {
+        let of = |ops: Value, normalize: Value| {
+            let d =
+                json!({ "v": 2, "preset": "moody-dark@1.0.0", "ops": ops, "normalize": normalize });
+            let d: EditDoc = serde_json::from_value(d).unwrap();
+            assert_eq!(fine_tune(&d).unwrap().edited, edited_sections(&d));
+            edited_sections(&d)
+        };
+        let none: [&str; 0] = [];
+        assert_eq!(of(json!([]), json!({})), none);
+        let defaults = json!([
+            { "basic": { "contrast": 0, "wb_preset": "as_shot", "monochrome": false } },
+            { "curve": { "r": [[0, 0], [1, 1]] } },
+            { "optics": { "distortion": true } }
+        ]);
+        assert_eq!(of(defaults, json!({ "subject_lift": 0 })), none);
+        for (op, want) in [
+            (json!({ "basic": { "contrast": 1 } }), "light"),
+            (json!({ "curve": { "b": [[0, 0.1], [1, 1]] } }), "light"),
+            (json!({ "basic": { "wb_pick": [1.2, 0.9] } }), "wb"),
+            (json!({ "basic": { "wb_preset": "shade" } }), "wb"),
+            (
+                json!({ "basic": { "hsl": { "red": { "l": 3 } } } }),
+                "colour",
+            ),
+            (
+                json!({ "detail": { "sharpen": { "radius": 1.0 } } }),
+                "detail",
+            ),
+            (json!({ "effects": { "fade": -5 } }), "effects"),
+            (json!({ "optics": { "distortion": false } }), "optics"),
+        ] {
+            assert_eq!(of(json!([op]), json!({})), [want], "{op}");
+        }
+        assert_eq!(of(json!([]), json!({ "subject_lift": 0.2 })), ["light"]);
+        assert_eq!(of(json!([]), json!({ "auto_wb": "full" })), ["wb"]);
+        assert_eq!(of(json!([]), json!({ "exposure_target_ev": 1.0 })), none);
+        let full: EditDoc = serde_json::from_str(FULL_OPS).unwrap();
+        assert_eq!(edited_sections(&full).len(), panel().sections.len());
+    }
+
+    /// S10-A70: which sliders have colour stops, and that the ends go the way the render does.
+    #[test]
+    fn s10_a70_tracks() {
+        let p = panel();
+        let mut with = Vec::new();
+        for c in top_level(&p) {
+            let kids: Vec<&PanelControl> = match &c.kind {
+                ControlKind::Hsl { tabs } => tabs.iter().flat_map(|t| &t.controls).collect(),
+                ControlKind::SplitTone { controls } => controls.iter().collect(),
+                _ => vec![c],
+            };
+            with.extend(kids.into_iter().filter(|c| c.track.is_some()));
+        }
+        assert_eq!(with.len(), 4 + 24 + 2);
+        assert!(with.iter().all(|c| c.track.as_ref().unwrap().len() >= 3));
+        let ends = |id: &str| {
+            let t = with.iter().find(|c| c.id == id).unwrap().track.clone();
+            let t = t.unwrap();
+            (t[0], t[t.len() - 1])
+        };
+        let is_grey = |[r, g, b]: [u8; 3]| r == g && g == b;
+        // Temperature: blue to amber. Tint: green to magenta. Both grey in the middle, at 0.
+        let (cool, warm) = ends("basic.temp");
+        assert!(cool[2] > cool[0] && warm[0] > warm[2]);
+        let (green, magenta) = ends("basic.tint");
+        assert!(green[1] > green[0] && magenta[0] > magenta[1] && magenta[2] > magenta[1]);
+        for id in ["basic.vibrance", "basic.saturation", "basic.hsl.blue.s"] {
+            let (lo, hi) = ends(id);
+            assert!(is_grey(lo) && !is_grey(hi), "{id}");
+        }
+        // Red hue: 30 degrees either way, so pink to orange.
+        let (pink, orange) = ends("basic.hsl.red.h");
+        assert!(pink[2] > pink[1] && orange[1] > orange[2]);
+        let (dark, light) = ends("basic.hsl.green.l");
+        assert!(dark[1] < light[1]);
+        let (lo, hi) = ends("basic.split_tone.shadow_hue");
+        assert_eq!(lo, hi, "the wheel closes");
     }
 
     #[test]
@@ -3433,6 +3636,15 @@ mod panel_tests {
         assert_eq!(pair(0, 0), ("basic.hsl.red.h", "Red hue"));
         assert_eq!(pair(1, 1), ("basic.hsl.orange.s", "Orange saturation"));
         assert_eq!(pair(2, 7), ("basic.hsl.magenta.l", "Magenta luminance"));
+        for t in &tabs {
+            let short: Vec<_> = t
+                .controls
+                .iter()
+                .filter_map(|c| c.short.as_deref())
+                .collect();
+            let names = "Red Orange Yellow Green Aqua Blue Purple Magenta";
+            assert_eq!(short.join(" "), names);
+        }
         for c in tabs.iter().flat_map(|t| &t.controls) {
             assert_eq!(
                 c.kind,

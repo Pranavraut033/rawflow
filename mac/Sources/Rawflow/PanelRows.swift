@@ -57,23 +57,38 @@ struct PanelControlRow: View {
     private func write(_ change: () -> Void) { if model.disabled == nil { change() } }
 
     private var isSlider: Bool { if case .slider = control.kind { true } else { false } }
+    /// Its sliders each have a menu of their own, and its heading resets all of them.
+    private var hasSliders: Bool {
+        switch control.kind {
+        case .hsl, .splitTone: true
+        default: false
+        }
+    }
 
     var body: some View {
         // "?" on top-level rows with fields; HSL and split children have none.
         HelpColumn(model: model, control: control.fields.isEmpty ? nil : control, tokens: tokens, inline: isSlider) { rowBody }
             .id(scrollId ?? control.id)
             .contextMenu {
-                if !control.fields.isEmpty { Button("Reset") { write { model.reset(control) } } }
-                if model.isFront(control.id) {
-                    Button("Unpin") { model.panelChange(.unpin, control.id) }
-                } else {
-                    Button("Pin") { model.panelChange(.pin, control.id) }
+                if !control.fields.isEmpty, !hasSliders { Button("Reset") { write { model.reset(control) } } }
+                if model.canPin(control.id) {
+                    if model.isFront(control.id) {
+                        Button("Unpin") { model.panelChange(.unpin, control.id) }
+                    } else {
+                        Button("Pin") { model.panelChange(.pin, control.id) }
+                    }
                 }
             }
     }
 
     @ViewBuilder private var rowBody: some View {
         switch control.kind {
+        case _ where model.missing(control):
+            Text(verbatim: "\(control.label) is not available: its subject model is not installed.")
+                .font(.scale(.caption))
+                .foregroundStyle(tokens(.muted))
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, Scale.Space.xs)
         case .slider:
             SliderRow(
                 model: model, control: control, tokens: tokens, value: model.value(control), explain: !control.fields.isEmpty,
@@ -193,7 +208,7 @@ private struct PanelRow<Content: View>: View {
             // move of the knob is a small change.
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: Scale.Space.xs) {
-                    label(control.label)
+                    label
                     beside
                     Spacer(minLength: 0)
                     trailing
@@ -204,7 +219,7 @@ private struct PanelRow<Content: View>: View {
             }
         } else {
             HStack(spacing: Scale.Space.xs) {
-                label(control.short ?? control.label)
+                label
                     .frame(maxWidth: wide ? .infinity : PanelGrid.label, alignment: .leading)
                     .frame(width: wide ? nil : PanelGrid.label)
                 content
@@ -216,8 +231,10 @@ private struct PanelRow<Content: View>: View {
 
     private static var titleHeight: CGFloat { PanelGrid.rowHeight }
 
-    private func label(_ text: String) -> some View {
-        Text(verbatim: text)
+    /// The short name where there is one; VoiceOver and the tooltip have the full one.
+    private var label: some View {
+        Text(verbatim: control.short ?? control.label)
+            .accessibilityLabel(Text(verbatim: control.label))
             .lineLimit(1)
             .truncationMode(.tail)
             .foregroundStyle(tokens(.muted))
@@ -370,7 +387,7 @@ struct SliderRow: View, Equatable {
             ) {
                 KitSlider(
                     value: value, range: lo...hi, label: control.label, origin: lo < 0 ? d : nil, tick: fine?.tick,
-                    tokens: tokens,
+                    colours: control.track.map(Tokens.track), tokens: tokens,
                     set: { next in
                         write { model.change(control, to: next, fine: NSEvent.modifierFlags.contains(.option)) }
                     },

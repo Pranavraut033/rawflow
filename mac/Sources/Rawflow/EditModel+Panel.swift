@@ -18,10 +18,8 @@ import struct RawflowProtocol.PhotoInfo
 import struct RawflowProtocol.SectionLayout
 
 extension EditModel {
-    /// Fine-tune slider descriptor for `normalize.subject_lift` (-1.0..+1.5 EV).
-    static let subjectLightControl = PanelControl(
-        fields: ["normalize.subject_lift"], front: true, group: nil, id: "normalize.subject_lift",
-        kind: .slider(default: 0, hi: 1.5, lo: -1, step: 0.05), label: "Subject light", short: nil)
+    /// Subject light needs the subject model; without it a line stands in the row's place.
+    func missing(_ control: PanelControl) -> Bool { control.id == "normalize.subject_lift" && !subjectModelAvailable }
 
     /// Reads the details of the open photo; the Details tab asks when it shows or the photo (or its hash) changes. An
     /// answer for another photo is dropped, and a read cut off by the tab leaving is not a failure.
@@ -101,11 +99,16 @@ extension EditModel {
         return reason
     }
 
-    /// The panel's suggested controls, resolved against the panel table and excluding Crop-tool controls.
+    /// The panel's suggested controls, resolved against the panel table and excluding Crop-tool controls. They stand
+    /// without their section's headings, so they show their full names.
     var suggestedControls: [PanelControl] {
         guard let all = panel?.sections.flatMap(\.controls) else { return [] }
         return suggestedIds.compactMap { id in
-            all.first { $0.id == id && !SectionView.isHiddenInPanel($0) }
+            all.first { $0.id == id && !SectionView.isHiddenInPanel($0) && !missing($0) }.map {
+                PanelControl(
+                    fields: $0.fields, front: $0.front, group: nil, id: $0.id, kind: $0.kind, label: $0.label, short: nil,
+                    track: $0.track)
+            }
         }
     }
 
@@ -134,7 +137,6 @@ extension EditModel {
         }
         var all = panel.sections.filter { SectionView.hasVisibleControls($0) }.map { section in
             var ids = controls(section, \.front).flatMap(stops)
-            if section.id == "light", subjectModelAvailable { ids.append(Self.subjectLightControl.id) }
             let more = controls(section, \.more)
             if !more.isEmpty { ids.append(SectionView.more) }
             if moreOpen.contains(section.id) { ids += more.flatMap(stops) }
@@ -163,6 +165,7 @@ extension EditModel {
     private func stops(_ control: PanelControl) -> [String] {
         func free(_ sliders: [PanelControl]) -> [String] { sliders.filter { !locked($0) }.map(\.id) }
         return switch control.kind {
+        case _ where missing(control): []
         case .hsl(let tabs): [control.id] + free(tabs.first { $0.id == hslTabId }?.controls ?? [])
         case .splitTone(let sliders): free(sliders)
         default: free([control])
@@ -211,6 +214,11 @@ extension EditModel {
 
     /// Whether a control shows before its section's "More".
     func isFront(_ id: String) -> Bool { layout?.sections.contains { $0.front.contains(id) } ?? false }
+
+    /// Whether a control can be pinned: a section with no default front control always shows all of its controls.
+    func canPin(_ id: String) -> Bool {
+        panel?.sections.first { $0.controls.contains { $0.id == id } }.map(SectionView.adapts) ?? false
+    }
 
     /// Pin, Unpin, Show everything, Reset layout, or Undo of the notice.
     func panelChange(_ change: PanelChange, _ id: String? = nil) {

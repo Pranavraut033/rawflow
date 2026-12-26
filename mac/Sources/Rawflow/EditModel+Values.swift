@@ -265,23 +265,29 @@ extension EditModel {
         refreshFine()
     }
 
-    /// A section header's Reset: the core's `edit_reset_group` drops that group's fields (Colour takes white balance
-    /// with it); the pending edit commits first, and a reply for a document that changed meanwhile is dropped.
+    /// Whether a composite of plain sliders has a value of the photo's own, so its Reset has something to do.
+    func hasOwn(_ control: PanelControl) -> Bool {
+        control.fields.contains { abs(DocPath.get(doc, $0)?.number ?? 0) > 1e-9 }
+    }
+
+    /// A section header's Reset: the core's `edit_reset_group` drops what the section owns; the pending edit commits
+    /// first, and a reply for a document that changed meanwhile is dropped.
     func resetSection(_ id: String) {
         guard disabled == nil, let group = Group(rawValue: id), let hash else { return }
         Task {
             await flush()
             guard hash == self.hash, disabled == nil else { return }  // another photo came meanwhile
-            _ = await resetGroup(group)
+            _ = await resetGroup(group, section: true)
         }
     }
 
     /// False when it failed or the document changed meanwhile.
-    func resetGroup(_ group: RawflowProtocol.Group) async -> Bool {
+    func resetGroup(_ group: RawflowProtocol.Group, section: Bool = false) async -> Bool {
         guard let client, let hash else { return false }
         let (text, version) = (doc.text(), docVersion)
         do {
-            let next = try JSON(encoding: try await client.editResetGroup(ResetGroupReq(docJson: text, group: group)))
+            let req = ResetGroupReq(docJson: text, group: group, section: section)
+            let next = try JSON(encoding: try await client.editResetGroup(req))
             guard hash == self.hash, version == docVersion else { return false }
             replaced(next)
             return true
