@@ -1,0 +1,960 @@
+{
+ "days": {
+  "2026-11-26": {
+   "agent_seconds": 1989,
+   "agents": {
+    "haiku": 2,
+    "opus": 4,
+    "sonnet": 2
+   },
+   "messages": 76,
+   "replies": 1006,
+   "sessions": 14,
+   "tokens_out": {
+    "haiku": 8384,
+    "opus": 959572,
+    "sonnet": 80775
+   },
+   "tokens_read": 266827546,
+   "tool_calls": 1273
+  },
+  "2026-11-27": {
+   "agent_seconds": 0,
+   "agents": {},
+   "messages": 10,
+   "replies": 100,
+   "sessions": 4,
+   "tokens_out": {
+    "opus": 78995
+   },
+   "tokens_read": 34089621,
+   "tool_calls": 104
+  },
+  "2026-11-29": {
+   "agent_seconds": 0,
+   "agents": {},
+   "messages": 4,
+   "replies": 24,
+   "sessions": 4,
+   "tokens_out": {
+    "opus": 26439
+   },
+   "tokens_read": 8448677,
+   "tool_calls": 29
+  },
+  "2026-12-01": {
+   "agent_seconds": 0,
+   "agents": {},
+   "messages": 3,
+   "replies": 23,
+   "sessions": 4,
+   "tokens_out": {
+    "opus": 10091
+   },
+   "tokens_read": 6973038,
+   "tool_calls": 21
+  },
+  "2026-12-02": {
+   "agent_seconds": 0,
+   "agents": {},
+   "messages": 7,
+   "replies": 49,
+   "sessions": 2,
+   "tokens_out": {
+    "opus": 31371
+   },
+   "tokens_read": 11081966,
+   "tool_calls": 59
+  },
+  "2026-12-07": {
+   "agent_seconds": 15633,
+   "agents": {
+    "fable": 8,
+    "opus": 4,
+    "sonnet": 18
+   },
+   "messages": 30,
+   "replies": 828,
+   "sessions": 4,
+   "tokens_out": {
+    "fable": 489814,
+    "opus": 434896,
+    "sonnet": 635267
+   },
+   "tokens_read": 151140476,
+   "tool_calls": 1628
+  },
+  "2026-12-08": {
+   "agent_seconds": 72346,
+   "agents": {
+    "haiku": 4,
+    "opus": 149,
+    "sonnet": 43
+   },
+   "messages": 20,
+   "replies": 4829,
+   "sessions": 10,
+   "tokens_out": {
+    "fable": 7333,
+    "haiku": 145922,
+    "opus": 1752511,
+    "sonnet": 3041986
+   },
+   "tokens_read": 837128621,
+   "tool_calls": 6686
+  },
+  "2026-12-09": {
+   "agent_seconds": 19155,
+   "agents": {
+    "haiku": 1,
+    "opus": 1,
+    "sonnet": 19
+   },
+   "messages": 2,
+   "replies": 1342,
+   "sessions": 7,
+   "tokens_out": {
+    "haiku": 6281,
+    "opus": 275965,
+    "sonnet": 1250736
+   },
+   "tokens_read": 259378553,
+   "tool_calls": 2179
+  },
+  "2026-12-10": {
+   "agent_seconds": 0,
+   "agents": {},
+   "messages": 3,
+   "replies": 19,
+   "sessions": 2,
+   "tokens_out": {
+    "opus": 9020
+   },
+   "tokens_read": 3318448,
+   "tool_calls": 18
+  },
+  "2026-12-11": {
+   "agent_seconds": 0,
+   "agents": {},
+   "messages": 9,
+   "replies": 247,
+   "sessions": 3,
+   "tokens_out": {
+    "opus": 127955
+   },
+   "tokens_read": 44999261,
+   "tool_calls": 252
+  },
+  "2026-12-12": {
+   "agent_seconds": 24212,
+   "agents": {
+    "opus": 59,
+    "sonnet": 11
+   },
+   "messages": 40,
+   "replies": 1588,
+   "sessions": 7,
+   "tokens_out": {
+    "opus": 1128962,
+    "sonnet": 81768
+   },
+   "tokens_read": 213095741,
+   "tool_calls": 1726
+  },
+  "2026-12-13": {
+   "agent_seconds": 40525,
+   "agents": {
+    "haiku": 2,
+    "opus": 57,
+    "sonnet": 7
+   },
+   "messages": 67,
+   "replies": 2764,
+   "sessions": 10,
+   "tokens_out": {
+    "haiku": 32806,
+    "opus": 2129230,
+    "sonnet": 79312
+   },
+   "tokens_read": 428601313,
+   "tool_calls": 3240
+  },
+  "2026-12-14": {
+   "agent_seconds": 28940,
+   "agents": {
+    "haiku": 1,
+    "opus": 21,
+    "sonnet": 27
+   },
+   "messages": 53,
+   "replies": 2396,
+   "sessions": 5,
+   "tokens_out": {
+    "haiku": 12125,
+    "opus": 1036400,
+    "sonnet": 712569
+   },
+   "tokens_read": 365563216,
+   "tool_calls": 2833
+  },
+  "2026-12-15": {
+   "agent_seconds": 14334,
+   "agents": {
+    "haiku": 2,
+    "opus": 17,
+    "sonnet": 15
+   },
+   "messages": 21,
+   "replies": 1019,
+   "sessions": 3,
+   "tokens_out": {
+    "haiku": 42636,
+    "opus": 300987,
+    "sonnet": 448102
+   },
+   "tokens_read": 117492606,
+   "tool_calls": 1478
+  },
+  "2026-12-16": {
+   "agent_seconds": 0,
+   "agents": {},
+   "messages": 1,
+   "replies": 8,
+   "sessions": 1,
+   "tokens_out": {
+    "opus": 5831
+   },
+   "tokens_read": 1057355,
+   "tool_calls": 11
+  },
+  "2026-12-18": {
+   "agent_seconds": 5983,
+   "agents": {
+    "opus": 3,
+    "sonnet": 10
+   },
+   "messages": 13,
+   "replies": 395,
+   "sessions": 2,
+   "tokens_out": {
+    "opus": 80342,
+    "sonnet": 134897
+   },
+   "tokens_read": 42564716,
+   "tool_calls": 561
+  },
+  "2026-12-19": {
+   "agent_seconds": 8939,
+   "agents": {
+    "sonnet": 1
+   },
+   "messages": 1,
+   "replies": 103,
+   "sessions": 2,
+   "tokens_out": {
+    "opus": 3555,
+    "sonnet": 29496
+   },
+   "tokens_read": 12854445,
+   "tool_calls": 112
+  },
+  "2026-12-20": {
+   "agent_seconds": 0,
+   "agents": {},
+   "messages": 6,
+   "replies": 143,
+   "sessions": 4,
+   "tokens_out": {
+    "haiku": 8456,
+    "opus": 58303
+   },
+   "tokens_read": 19842064,
+   "tool_calls": 140
+  },
+  "2026-12-21": {
+   "agent_seconds": 16424,
+   "agents": {
+    "fable": 6,
+    "haiku": 1,
+    "opus": 21,
+    "sonnet": 8
+   },
+   "messages": 8,
+   "replies": 438,
+   "sessions": 2,
+   "tokens_out": {
+    "fable": 114206,
+    "haiku": 3135,
+    "opus": 668480,
+    "sonnet": 130263
+   },
+   "tokens_read": 79406822,
+   "tool_calls": 767
+  },
+  "2026-12-22": {
+   "agent_seconds": 3178,
+   "agents": {
+    "opus": 5,
+    "sonnet": 4
+   },
+   "messages": 5,
+   "replies": 131,
+   "sessions": 1,
+   "tokens_out": {
+    "fable": 32709,
+    "opus": 89961,
+    "sonnet": 28189
+   },
+   "tokens_read": 24193289,
+   "tool_calls": 191
+  },
+  "2026-12-23": {
+   "agent_seconds": 20878,
+   "agents": {
+    "haiku": 1,
+    "opus": 10,
+    "sonnet": 109
+   },
+   "messages": 53,
+   "replies": 1221,
+   "sessions": 5,
+   "tokens_out": {
+    "fable": 354668,
+    "haiku": 1982,
+    "opus": 634044,
+    "sonnet": 664084
+   },
+   "tokens_read": 201684966,
+   "tool_calls": 2223
+  },
+  "2026-12-24": {
+   "agent_seconds": 7817,
+   "agents": {
+    "opus": 5,
+    "sonnet": 11
+   },
+   "messages": 34,
+   "replies": 289,
+   "sessions": 3,
+   "tokens_out": {
+    "fable": 15854,
+    "opus": 307714,
+    "sonnet": 145049
+   },
+   "tokens_read": 58321241,
+   "tool_calls": 534
+  },
+  "2026-12-25": {
+   "agent_seconds": 33099,
+   "agents": {
+    "haiku": 5,
+    "opus": 21,
+    "sonnet": 4
+   },
+   "messages": 20,
+   "replies": 498,
+   "sessions": 7,
+   "tokens_out": {
+    "haiku": 30248,
+    "opus": 973576,
+    "sonnet": 86968
+   },
+   "tokens_read": 96888673,
+   "tool_calls": 1235
+  },
+  "2026-12-26": {
+   "agent_seconds": 39212,
+   "agents": {
+    "opus": 15,
+    "sonnet": 1
+   },
+   "messages": 4,
+   "replies": 631,
+   "sessions": 2,
+   "tokens_out": {
+    "opus": 1134084,
+    "sonnet": 2693
+   },
+   "tokens_read": 154487876,
+   "tool_calls": 1078
+  }
+ },
+ "workflows": {
+  "wf_0073293e-03b": {
+   "agents": 7,
+   "name": "k7b-native-edit-spike",
+   "seconds": 2379,
+   "started": "2026-12-12 18:08",
+   "status": "completed",
+   "tool_calls": 148
+  },
+  "wf_026bd2fa-ae8": {
+   "agents": 16,
+   "name": "rawflow-ui-polish",
+   "seconds": 2753,
+   "started": "2026-12-21 21:34",
+   "status": "completed",
+   "tool_calls": 288
+  },
+  "wf_02c517a7-464": {
+   "agents": 14,
+   "name": "deslop-languages",
+   "seconds": 164,
+   "started": "2026-12-23 22:26",
+   "status": "completed",
+   "tool_calls": 61
+  },
+  "wf_043a0555-589": {
+   "agents": 4,
+   "name": "rawflow-site-launch-review",
+   "seconds": 371,
+   "started": "2026-12-24 00:05",
+   "status": "completed",
+   "tool_calls": 69
+  },
+  "wf_04b753e9-032": {
+   "agents": 5,
+   "name": "rawflow-v2-research",
+   "seconds": 270,
+   "started": "2026-12-07 21:09",
+   "status": "completed",
+   "tool_calls": 96
+  },
+  "wf_09c32d9e-98e": {
+   "agents": 4,
+   "name": "retouch-core",
+   "seconds": 2566,
+   "started": "2026-12-23 19:07",
+   "status": "completed",
+   "tool_calls": 135
+  },
+  "wf_0f1ad631-398": {
+   "agents": 6,
+   "name": "n1-complete",
+   "seconds": 3656,
+   "started": "2026-12-13 12:00",
+   "status": "completed",
+   "tool_calls": 266
+  },
+  "wf_19ee75ad-5ac": {
+   "agents": 2,
+   "name": "n1-swift-codegen",
+   "seconds": 2234,
+   "started": "2026-12-13 13:03",
+   "status": "completed",
+   "tool_calls": 141
+  },
+  "wf_1b4b66b1-6ce": {
+   "agents": 5,
+   "name": "edit-slice5-design",
+   "seconds": 409,
+   "started": "2026-12-14 17:09",
+   "status": "completed",
+   "tool_calls": 123
+  },
+  "wf_1e08904f-6bc": {
+   "agents": 4,
+   "name": "slider-lag",
+   "seconds": 341,
+   "started": "2026-12-14 17:37",
+   "status": "completed",
+   "tool_calls": 66
+  },
+  "wf_2b0bcc02-e2c": {
+   "agents": 6,
+   "name": "review-edit-gaps",
+   "seconds": 289,
+   "started": "2026-12-15 02:32",
+   "status": "completed",
+   "tool_calls": 120
+  },
+  "wf_2beb1e74-af8": {
+   "agents": 14,
+   "name": "deslop-languages",
+   "seconds": 110,
+   "started": "2026-12-23 22:23",
+   "status": "completed",
+   "tool_calls": 61
+  },
+  "wf_2e603be7-eeb": {
+   "agents": 6,
+   "name": "flow-clusters-1-2",
+   "seconds": 4739,
+   "started": "2026-12-23 23:25",
+   "status": "completed",
+   "tool_calls": 198
+  },
+  "wf_327d18f7-e6e": {
+   "agents": 2,
+   "name": "waitlist-wiring-docs",
+   "seconds": 181,
+   "started": "2026-12-23 13:05",
+   "status": "completed",
+   "tool_calls": 44
+  },
+  "wf_334f4a45-d33": {
+   "agents": 1,
+   "name": "n1-step2-api-extraction",
+   "seconds": 1207,
+   "started": "2026-12-13 02:56",
+   "status": "killed",
+   "tool_calls": 29
+  },
+  "wf_34fed05e-b2e": {
+   "agents": 26,
+   "name": "rawflow-v2-consistency-fixes-3",
+   "seconds": 85,
+   "started": "2026-12-08 04:01",
+   "status": "completed",
+   "tool_calls": 155
+  },
+  "wf_368ed8a0-e17": {
+   "agents": 4,
+   "name": "retouch-mac",
+   "seconds": 1867,
+   "started": "2026-12-23 19:51",
+   "status": "completed",
+   "tool_calls": 82
+  },
+  "wf_39b8749e-8c2": {
+   "agents": 3,
+   "name": "n1-serve-and-ui",
+   "seconds": 794,
+   "started": "2026-12-13 11:26",
+   "status": "completed",
+   "tool_calls": 91
+  },
+  "wf_3c7c5eed-00c": {
+   "agents": 4,
+   "name": "review-step-scenes",
+   "seconds": 376,
+   "started": "2026-12-23 21:39",
+   "status": "completed",
+   "tool_calls": 32
+  },
+  "wf_3fd7ed6b-c54": {
+   "agents": 5,
+   "name": "slice4-core-design",
+   "seconds": 903,
+   "started": "2026-12-14 13:32",
+   "status": "completed",
+   "tool_calls": 153
+  },
+  "wf_4b2a1ac8-cdd": {
+   "agents": 16,
+   "name": "rawflow-memory-build",
+   "seconds": 4602,
+   "started": "2026-12-13 03:41",
+   "status": "completed",
+   "tool_calls": 286
+  },
+  "wf_568467e7-508": {
+   "agents": 4,
+   "name": "review-library-card-curve",
+   "seconds": 115,
+   "started": "2026-12-12 17:33",
+   "status": "completed",
+   "tool_calls": 33
+  },
+  "wf_5afad09b-449": {
+   "agents": 4,
+   "name": "n1-spec-s14",
+   "seconds": 1937,
+   "started": "2026-12-13 00:10",
+   "status": "completed",
+   "tool_calls": 149
+  },
+  "wf_5ff9f2ae-5c1": {
+   "agents": 3,
+   "name": "rawflow-v2-performance",
+   "seconds": 768,
+   "started": "2026-12-07 23:21",
+   "status": "completed",
+   "tool_calls": 69
+  },
+  "wf_60f5cc5b-db7": {
+   "agents": 7,
+   "name": "n1-first-clusters",
+   "seconds": 4790,
+   "started": "2026-12-13 00:47",
+   "status": "completed",
+   "tool_calls": 157
+  },
+  "wf_633ed80c-0ce": {
+   "agents": 0,
+   "name": "rawflow-v2-consistency-fixes",
+   "seconds": 0,
+   "started": "2026-12-08 03:34",
+   "status": "failed",
+   "tool_calls": 0
+  },
+  "wf_63dc04aa-83b": {
+   "agents": 4,
+   "name": "site-audit",
+   "seconds": 99,
+   "started": "2026-12-23 01:18",
+   "status": "completed",
+   "tool_calls": 36
+  },
+  "wf_6c69650b-105": {
+   "agents": 6,
+   "name": "rawflow-v2-closed-list-verify",
+   "seconds": 37,
+   "started": "2026-12-08 04:03",
+   "status": "completed",
+   "tool_calls": 30
+  },
+  "wf_6d43052d-b98": {
+   "agents": 3,
+   "name": "preset-base-design",
+   "seconds": 794,
+   "started": "2026-12-14 17:16",
+   "status": "completed",
+   "tool_calls": 74
+  },
+  "wf_70c228a0-045": {
+   "agents": 5,
+   "name": "api-parity-audit",
+   "seconds": 59,
+   "started": "2026-12-13 11:23",
+   "status": "completed",
+   "tool_calls": 34
+  },
+  "wf_71d87c59-906": {
+   "agents": 4,
+   "name": "rawflow-phase1-review",
+   "seconds": 5293,
+   "started": "2026-12-25 22:46",
+   "status": "completed",
+   "tool_calls": 159
+  },
+  "wf_73c156fb-58b": {
+   "agents": 6,
+   "name": "attack-waitlist-worker",
+   "seconds": 61,
+   "started": "2026-12-23 11:03",
+   "status": "completed",
+   "tool_calls": 23
+  },
+  "wf_7443841b-0e6": {
+   "agents": 3,
+   "name": "retouch-understand",
+   "seconds": 199,
+   "started": "2026-12-23 19:02",
+   "status": "completed",
+   "tool_calls": 52
+  },
+  "wf_74d25817-fc0": {
+   "agents": 7,
+   "name": "deslop-languages",
+   "seconds": 6,
+   "started": "2026-12-23 22:22",
+   "status": "killed",
+   "tool_calls": 13
+  },
+  "wf_7b5962fc-c7b": {
+   "agents": 32,
+   "name": "rawflow-memory-audit",
+   "seconds": 161,
+   "started": "2026-12-12 17:39",
+   "status": "completed",
+   "tool_calls": 46
+  },
+  "wf_7ee25030-7b1": {
+   "agents": 4,
+   "name": "review-edit-feedback",
+   "seconds": 183,
+   "started": "2026-12-15 10:26",
+   "status": "completed",
+   "tool_calls": 49
+  },
+  "wf_8155da1d-d24": {
+   "agents": 6,
+   "name": "ui-polish-research",
+   "seconds": 227,
+   "started": "2026-12-21 21:08",
+   "status": "completed",
+   "tool_calls": 64
+  },
+  "wf_817e4272-9c8": {
+   "agents": 9,
+   "name": "review-site",
+   "seconds": 577,
+   "started": "2026-12-23 22:01",
+   "status": "completed",
+   "tool_calls": 109
+  },
+  "wf_88a367d6-1eb": {
+   "agents": 10,
+   "name": "rawflow-v2-consistency-pass",
+   "seconds": 612,
+   "started": "2026-12-08 03:23",
+   "status": "completed",
+   "tool_calls": 163
+  },
+  "wf_8ad488ab-f34": {
+   "agents": 7,
+   "name": "card-triage-creative",
+   "seconds": 70,
+   "started": "2026-12-23 10:40",
+   "status": "completed",
+   "tool_calls": 188
+  },
+  "wf_8ba755f4-79a": {
+   "agents": 1,
+   "name": "rawflow-memory-build",
+   "seconds": 31,
+   "started": "2026-12-12 17:56",
+   "status": "killed",
+   "tool_calls": 10
+  },
+  "wf_8bf7f0fe-b15": {
+   "agents": 5,
+   "name": "edit-parity-map",
+   "seconds": 516,
+   "started": "2026-12-13 18:39",
+   "status": "completed",
+   "tool_calls": 159
+  },
+  "wf_8ce8f23b-fbe": {
+   "agents": 4,
+   "name": "rawflow-views-build",
+   "seconds": 512,
+   "started": "2026-12-12 14:37",
+   "status": "completed",
+   "tool_calls": 51
+  },
+  "wf_98c7c2f7-13e": {
+   "agents": 28,
+   "name": "rawflow-v2-consistency-fixes",
+   "seconds": 143,
+   "started": "2026-12-08 03:34",
+   "status": "completed",
+   "tool_calls": 230
+  },
+  "wf_9f93ce04-43a": {
+   "agents": 4,
+   "name": "native-app-understand",
+   "seconds": 235,
+   "started": "2026-12-12 23:39",
+   "status": "completed",
+   "tool_calls": 78
+  },
+  "wf_a51ecd2e-b5c": {
+   "agents": 7,
+   "name": "retouch-tools-research",
+   "seconds": 583,
+   "started": "2026-12-23 13:46",
+   "status": "completed",
+   "tool_calls": 174
+  },
+  "wf_a8f28273-d94": {
+   "agents": 2,
+   "name": "fix-trips-review",
+   "seconds": 1815,
+   "started": "2026-12-12 23:46",
+   "status": "completed",
+   "tool_calls": 98
+  },
+  "wf_af883de7-6d1": {
+   "agents": 5,
+   "name": "n1-close-out",
+   "seconds": 2195,
+   "started": "2026-12-13 13:43",
+   "status": "completed",
+   "tool_calls": 125
+  },
+  "wf_b01e6cea-10b": {
+   "agents": 6,
+   "name": "flow-clusters-3-4",
+   "seconds": 2768,
+   "started": "2026-12-24 00:46",
+   "status": "completed",
+   "tool_calls": 189
+  },
+  "wf_b15dc0f1-c5b": {
+   "agents": 10,
+   "name": "rawflow-ui-pass-2",
+   "seconds": 2909,
+   "started": "2026-12-21 23:12",
+   "status": "completed",
+   "tool_calls": 256
+  },
+  "wf_b279c626-3d8": {
+   "agents": 4,
+   "name": "geometry-v2-core-design",
+   "seconds": 1225,
+   "started": "2026-12-14 19:32",
+   "status": "completed",
+   "tool_calls": 119
+  },
+  "wf_bf1694b8-06d": {
+   "agents": 7,
+   "name": "build-trips",
+   "seconds": 1470,
+   "started": "2026-12-12 23:20",
+   "status": "completed",
+   "tool_calls": 124
+  },
+  "wf_c945b675-d13": {
+   "agents": 9,
+   "name": "rawflow-product-gap-map",
+   "seconds": 1007,
+   "started": "2026-12-25 17:47",
+   "status": "completed",
+   "tool_calls": 356
+  },
+  "wf_cba8ec40-ec9": {
+   "agents": 2,
+   "name": "review-gallery-change",
+   "seconds": 40,
+   "started": "2026-12-23 10:01",
+   "status": "completed",
+   "tool_calls": 15
+  },
+  "wf_d063c04f-d29": {
+   "agents": 10,
+   "name": "rawflow-v2-consistency-pass-3",
+   "seconds": 753,
+   "started": "2026-12-08 03:47",
+   "status": "completed",
+   "tool_calls": 179
+  },
+  "wf_d2154a29-4b0": {
+   "agents": 6,
+   "name": "rawflow-3u-edit-panel",
+   "seconds": 12055,
+   "started": "2026-12-26 02:27",
+   "status": "completed",
+   "tool_calls": 395
+  },
+  "wf_db0207a1-9d5": {
+   "agents": 14,
+   "name": "translate-site",
+   "seconds": 217,
+   "started": "2026-12-23 21:55",
+   "status": "completed",
+   "tool_calls": 88
+  },
+  "wf_db93c9fa-70d": {
+   "agents": 10,
+   "name": "rawflow-v2-consistency-pass-2",
+   "seconds": 425,
+   "started": "2026-12-08 03:37",
+   "status": "completed",
+   "tool_calls": 169
+  },
+  "wf_dbeba295-215": {
+   "agents": 5,
+   "name": "photo-versions",
+   "seconds": 4325,
+   "started": "2026-12-23 21:18",
+   "status": "completed",
+   "tool_calls": 154
+  },
+  "wf_def7832a-e4c": {
+   "agents": 2,
+   "name": "rawflow-1b-1c",
+   "seconds": 3248,
+   "started": "2026-12-25 21:30",
+   "status": "completed",
+   "tool_calls": 152
+  },
+  "wf_e08e2922-de4": {
+   "agents": 3,
+   "name": "rawflow-1a-swift-split",
+   "seconds": 7059,
+   "started": "2026-12-25 19:32",
+   "status": "completed",
+   "tool_calls": 69
+  },
+  "wf_e0b538c5-fe8": {
+   "agents": 3,
+   "name": "rawflow-1d-library-copy",
+   "seconds": 5813,
+   "started": "2026-12-26 00:43",
+   "status": "completed",
+   "tool_calls": 176
+  },
+  "wf_e4e95167-fed": {
+   "agents": 29,
+   "name": "s07-vv-review",
+   "seconds": 434,
+   "started": "2026-12-08 09:13",
+   "status": "completed",
+   "tool_calls": 142
+  },
+  "wf_e5ae19f9-bc1": {
+   "agents": 7,
+   "name": "photo-triage",
+   "seconds": 35,
+   "started": "2026-12-23 01:04",
+   "status": "completed",
+   "tool_calls": 164
+  },
+  "wf_e7baeccb-8c4": {
+   "agents": 26,
+   "name": "rawflow-v2-consistency-fixes-2",
+   "seconds": 109,
+   "started": "2026-12-08 03:45",
+   "status": "completed",
+   "tool_calls": 151
+  },
+  "wf_eb51f53f-70b": {
+   "agents": 3,
+   "name": "clipboard-source-preview",
+   "seconds": 976,
+   "started": "2026-12-22 17:14",
+   "status": "completed",
+   "tool_calls": 20
+  },
+  "wf_ec8052c4-0bc": {
+   "agents": 5,
+   "name": "rawflow-pro-tools-design",
+   "seconds": 610,
+   "started": "2026-12-25 18:37",
+   "status": "completed",
+   "tool_calls": 150
+  },
+  "wf_f610e8a0-24d": {
+   "agents": 5,
+   "name": "rawflow-ui-pass-2b",
+   "seconds": 1821,
+   "started": "2026-12-22 13:14",
+   "status": "completed",
+   "tool_calls": 86
+  },
+  "wf_f6c207a6-e6b": {
+   "agents": 5,
+   "name": "parity-understand-shell-library",
+   "seconds": 143,
+   "started": "2026-12-13 17:32",
+   "status": "completed",
+   "tool_calls": 58
+  },
+  "wf_f9d204a9-80f": {
+   "agents": 7,
+   "name": "diagnose-edit-feedback",
+   "seconds": 346,
+   "started": "2026-12-15 09:42",
+   "status": "completed",
+   "tool_calls": 82
+  },
+  "wf_fa86c69c-7b4": {
+   "agents": 7,
+   "name": "rawflow-contract-and-pixels",
+   "seconds": 24532,
+   "started": "2026-12-25 23:54",
+   "status": "completed",
+   "tool_calls": 419
+  },
+  "wf_ff3e1ea9-da3": {
+   "agents": 4,
+   "name": "review-waitlist-wiring",
+   "seconds": 177,
+   "started": "2026-12-23 13:12",
+   "status": "completed",
+   "tool_calls": 16
+  }
+ }
+}
