@@ -13,7 +13,7 @@ import Testing
 
 /// Answers every request as it comes, but those of `held`, which wait for `let go`.
 @MainActor
-private final class Player {
+final class Player {
     var answers: [Command: String] = [
         .libraryCommit: "true", .libraryHistory: "[]", .editPanelSuggested: "[]", .libraryGridQuery: "[]",
         .libraryFolders: "[]",
@@ -63,7 +63,7 @@ private func state(_ hash: String, _ ops: String = "[]") -> String {
 
 /// Photo "h" open in Edit, with a serve that answers.
 @MainActor
-private func editing() async throws -> (app: AppModel, model: EditModel, serve: Player) {
+func editing() async throws -> (app: AppModel, model: EditModel, serve: Player) {
     let (app, pipe, client, ring) = try await fakeApp()
     let serve = Player(pipe, client)
     kept += [app, ring, serve]
@@ -502,6 +502,38 @@ func auto_keeps_a_crop_finished_while_it_is_saved() async throws {
     #expect(serve.reqs(.libraryCommit).map { $0["origin"] } == [.string("auto"), .string("edit"), .string("auto")])
     #expect(try crop(of: try #require(serve.reqs(.libraryCommit).last)) == half)
     #expect(crop(model) == half && DocPath.get(model.doc, "basic.contrast")?.number == 10)
+}
+
+/// Auto light and Auto noise save in the core: a crop finished while they compute goes over that, and they are asked again.
+@Test @MainActor
+func auto_light_and_noise_keep_a_crop_finished_meanwhile() async throws {
+    let cropOp = #"{"geometry":{"crop":[0.1,0.1,0.5,0.5]}}"#
+    let (light, noise) = (#"{"basic":{"shadows":10}}"#, #"{"detail":{"nr":{"luma":10}}}"#)
+    for (command, ops, path) in [
+        (Command.editAutoLight, light, "basic.shadows"), (.editAutoNoise, noise, "detail.nr.luma"),
+    ] {
+        let (_, model, serve) = try await editing()
+        serve.held = [command]
+        serve.answers[command] = #"{"v":2,"ops":[\#(ops)]}"#
+        if command == .editAutoLight { model.autoLight() } else { model.autoNoise() }
+        await until("asked") { serve.reqs(command).count == 1 }
+        model.toggleCropping()
+        model.cropDraft = half
+        model.confirmCrop()
+        for _ in 0..<200 { await Task.yield() }
+        #expect(serve.reqs(.libraryCommit).isEmpty, "the crop waits its turn: the core is still saving")
+        // The first answer is of the edit without the crop; the crop's own save makes the next one hold both.
+        serve.held = [.libraryCommit, command]
+        await serve.letGo(command)
+        await until("the crop is sent") { serve.reqs(.libraryCommit).count == 1 }
+        #expect(serve.reqs(command).count == 1, "not asked again before the crop is saved")
+        serve.answers[command] = #"{"v":2,"ops":[\#(ops),\#(cropOp)]}"#
+        await serve.letGo(.libraryCommit)
+        await until("done") { model.autoEditing == nil }
+        #expect(serve.reqs(command).count == 2)
+        #expect(try crop(of: try #require(serve.reqs(.libraryCommit).first)) == half)
+        #expect(crop(model) == half && DocPath.get(model.doc, path)?.number == 10, "\(command): \(model.doc.text())")
+    }
 }
 
 /// Auto builds on the stored edit, so it stops when what was changed meanwhile could not be saved, and waits for a slider.

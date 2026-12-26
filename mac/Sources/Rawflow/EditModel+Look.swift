@@ -22,27 +22,20 @@ extension EditModel {
         Task {
             defer { if autoHash == hash { autoHash = nil } }
             await flush()
-            /// The photo's edit as it is to be saved; nil once the photo was left.
-            @MainActor func current() -> JSON? { hash == self.hash ? savedDoc : nil }
             do {
                 // Auto builds on the stored edit. When the photo was changed or left meanwhile (a crop, say), that is saved
                 // and Auto looks again, so neither overwrites the other.
                 var a: AutoDoc
                 var next: JSON
                 while true {
-                    while hash == self.hash, schedule.editing {
-                        await settle()
-                        if schedule.editing { try? await Task.sleep(for: .milliseconds(5)) }  // a slider is held
-                    }
-                    if hash == self.hash, uncommitted { await commit() }
-                    guard hash != self.hash || !uncommitted else { return }  // the banner says it was not saved
-                    let asked = current()
+                    guard await allSaved(of: hash) else { return }
+                    let asked = edit(of: hash)
                     a = try await client.workflowAuto(HashReq(hash: hash))
                     next = try JSON(encoding: a.doc)
-                    if asked == current() {
+                    if asked == edit(of: hash) {
                         let req = CommitReq(docJson: next.text(), hash: hash, origin: .auto, reason: a.reason)
                         try await inTurn { _ = try await client.libraryCommit(req) }
-                        if asked == current() { break }
+                        if asked == edit(of: hash) { break }
                     }
                     await settle()
                 }
@@ -65,6 +58,19 @@ extension EditModel {
         }
     }
 
+    /// The photo's edit as it is to be saved; nil once the photo was left.
+    private func edit(of hash: String) -> JSON? { hash == self.hash ? savedDoc : nil }
+
+    /// Saves what was changed on the photo, once no slider is held. False when it could not be saved: the banner says so.
+    private func allSaved(of hash: String) async -> Bool {
+        while hash == self.hash, schedule.editing {
+            await settle()
+            if schedule.editing { try? await Task.sleep(for: .milliseconds(5)) }  // a slider is held
+        }
+        if hash == self.hash, uncommitted { await commit() }
+        return hash != self.hash || !uncommitted
+    }
+
     /// Auto light (the Light section's Auto row): sets the Light sliders in one commit with origin auto.
     func autoLight() {
         autoEdit(.light, said: "Auto light applied") { try await $0.editAutoLight(HashReq(hash: $1)) }
@@ -85,7 +91,16 @@ extension EditModel {
             defer { autoEditing = nil }
             await flush()
             do {
-                let next = try JSON(encoding: try await step(client, hash))
+                // The core sets the sliders on the stored edit and saves it. What was changed meanwhile (a crop, say) is
+                // saved over that, and Auto then sets them again on top, so neither is lost.
+                var next = JSON.null
+                while true {
+                    guard await allSaved(of: hash) else { return }
+                    let asked = edit(of: hash)
+                    try await inTurn { next = try JSON(encoding: try await step(client, hash)) }
+                    if asked == edit(of: hash) { break }
+                    await settle()
+                }
                 guard hash == self.hash else { return }
                 adopt(next)
                 syncCurve()
