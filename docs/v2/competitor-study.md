@@ -72,7 +72,8 @@ Screenshots, local only and never committed (they show the owner's photos): `out
 
 - **Having these is not the same as having them good.** Nobody has compared quality.
 - **Ideas to take** *(proposed)*: a public board where people vote on what comes next; previews by moving the pointer over a look; the honest page that says when another editor fits better.
-- **What it means for our line.** "Beginner-friendly, powerful enough to stay" does not set us apart from Darkroom. Free, folders and cards, and nothing locked at export do.
+- **What it means for our line.** "Beginner-friendly, powerful enough to stay" does not set us apart from Darkroom. Being free, reading folders and cards, and locking nothing at export are real
+  differences, but they do not go into the main line (owner, 2026-12-27).
 - **Name:** our default colour theme is called "Darkroom". Rename it before launch *(proposed)*.
 
 **RedLnx's setup and Settings** (all 6 setup steps and 13 Settings pages seen; nothing saved or switched)

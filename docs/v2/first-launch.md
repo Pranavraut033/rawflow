@@ -205,7 +205,7 @@ report of lost work, wrong colour or a failed first launch is open.
 |---|---|---|
 | RedLnx (public since 2026-12-06) already edits a shoot from past edits plus a few edits in that shoot | Rival check in Phase 0. It needs 24 past edits to start, and takes time to learn; we aim to be easier | Owner |
 | Without "Finish the trip" nothing in the feature list is unique; RapidRAW has a one-click Auto too | Be clearly easier to start with, and check it with strangers. Say so plainly in the launch text | Owner |
-| Darkroom already is the easy native editor, with 11 years and an Apple award behind it | Lead with what it lacks: free, works on folders and memory cards, no export paywall (competitor-study.md §1) | Owner |
+| Darkroom already is the easy native editor, with 11 years and an Apple award behind it | No answer yet. "Free, straight from your memory card" is not part of the main line (owner, 2026-12-27) | Owner |
 | Auto gives a poor result and people stop trusting it | Phase 1 before any screen; one undo | Build session, then owner |
 | All evidence is one person, one camera, one trip | Borrowed photos; brands chosen for testers | Owner finds people |
 | Colour is wrong on other cameras | Owner judges the 46 test files that open by eye before a camera is called tested | Owner |
@@ -295,6 +295,7 @@ Each was exported at 1600 px with a release build older than the branch. **46 op
 | 2026-12-27 | "Which do you prefer?" is in the first version (owner) | |
 | 2026-12-27 | "Finish the trip" is dropped for now; Auto and copy and paste cover many photos (owner). Replaces the 2026-12-26 row "The app picks distinct photos" | No evidence that it works |
 | 2026-12-27 | Auto replaces values set by hand; a small badge and a tooltip warn first (owner) | People should know what they lose |
+| 2026-12-27 | "Free, straight from your memory card" does not go into the main line; the line stays as it is (owner) | |
 | 2026-12-27 | Auto on many photos aims for the same brightness, each photo measured on its own (owner) | S15 §4 |
 | 2026-12-27 | Import scrolls sideways and photos keep a recognisable size (owner) | |
 | 2026-12-27 | Edit gets one place for its controls, without the trip bar; Import, Export, Backup and Settings get more character (owner) | S15 |
