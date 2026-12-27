@@ -86,7 +86,7 @@
 
 <section id="import" aria-labelledby="h-imp">
   <h2 id="h-imp">3. Import</h2>
-  <p class="lead">752 photos are coming off the card. Dark film is waiting, milky is <b>copied</b>, clear is <b>checked</b> against the card. The drying cupboard is what everyone gets first. The light table is the other style, chosen in <a href="#settings">Settings</a>; changing it half way loses nothing. A big card makes the rail longer, never the photos smaller: <b>scroll sideways</b>, or jump to a day.</p>
+  <p class="lead">752 photos are coming off the card. Dark film is waiting, milky is <b>copied</b>, clear is <b>checked</b> against the card. The drying cupboard is what everyone gets first. The light table is the other style, chosen in <a href="#settings" data-go="imp">Settings</a>; changing it half way loses nothing. A big card makes the rail longer, never the photos smaller: <b>scroll sideways</b>, or jump to a day.</p>
   <div class="win plain" id="iw">
     <div class="days" id="days" role="group" aria-label="Go to a day"></div>
     <div data-imp="place">
@@ -127,7 +127,7 @@
         <div class="qual" id="xqual"><label for="xq">Quality</label><output id="xqo">90%</output>
           <input type="range" id="xq" min="50" max="100" value="90" aria-describedby="xqn">
           <div class="qn" id="xqn"><span>Smallest file</span><span>Good</span><span>High</span><span>Best</span></div></div>
-        <fieldset class="types"><legend>File type</legend><label><input type="radio" name="xf" value="JPEG" checked>JPEG</label><label><input type="radio" name="xf" value="TIFF">TIFF</label><label><input type="radio" name="xf" value="PNG">PNG</label><small id="xfn"></small></fieldset>
+        <fieldset class="types"><legend>File type</legend><div class="slide seg" style="--n:3"><label><input type="radio" name="xf" value="JPEG" checked>JPEG</label><label><input type="radio" name="xf" value="TIFF">TIFF</label><label><input type="radio" name="xf" value="PNG">PNG</label></div><small id="xfn"></small></fieldset>
         <label class="xrow"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 14.5C5 11 3.5 8.700 3.500 6.500a4.500 4.500 0 0 1 9 0C12.500 8.700 11 11 8 14.500zM8 5a1.500 1.500 0 1 0 0 3 1.500 1.500 0 0 0 0-3"/></svg><span><b>Location</b><small id="xgn"></small></span><input type="checkbox" role="switch" id="xg"></label>
         <label class="xrow"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.500 4a1 1 0 0 1 1-1h3.500l1.500 2h6a1 1 0 0 1 1 1v6.500a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z"/></svg><span><b>Folder</b></span><select id="xd"><option>Pictures</option><option>Pictures/Messages</option><option>Pictures/Print</option><option>Desktop</option></select></label>
         <button id="xdel" hidden></button>
@@ -145,8 +145,9 @@
 
 <section id="settings" aria-labelledby="h-set">
   <h2 id="h-set">6. Settings</h2>
-  <p class="lead">Few choices, each with a small number of stops, like the clicks of a lens. The little window shows what a choice does. Drag a ring, or use the arrow keys.</p>
-  <div class="win plain sets"><div id="rings"></div><div class="mini" id="mini" aria-hidden="true"></div></div>
+  <p class="lead">An ordinary settings window: six tabs, one line of explanation for each setting, and every change is kept at once. These are the settings the app has today, sorted, plus the import page.</p>
+  <div class="win sets" id="sw"><div class="slide ptabs" id="stabs" role="tablist" aria-label="Settings"></div><div class="spane" id="spane" role="tabpanel" tabindex="0"></div></div>
+  <dialog id="sdlg" aria-labelledby="sdt"><h3 id="sdt"></h3><p id="sdp"></p><div class="btns"><button id="sdno">Cancel</button><button id="sdyes" class="primary">Restore</button></div></dialog>
 </section>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs id="defs"></defs></svg>
 <script src="v2-first-trip.js"></script>

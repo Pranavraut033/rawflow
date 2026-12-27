@@ -302,6 +302,8 @@ Each was exported at 1600 px with a release build older than the branch. **46 op
 | 2026-12-27 | The Export page shows photos developing in a tray, not an envelope (owner) | S15 §5.1 |
 | 2026-12-27 | The tray keeps one fixed beat and shows all photos finished in it together; in a long export it sleeps, and the pointer wakes it for a shorter time each time (owner) | S15 §5.1 |
 | 2026-12-27 | Export gets presets (owner) | S15 §5.2 |
+| 2026-12-28 | Settings is an ordinary window with tabs and icons, not lens rings (owner) | S15 §5.2b |
+| 2026-12-28 | Small interactions from the ui-interactions collection on every page (owner) | S15 §5.3 |
 | 2026-12-27 | Edit gets one place for its controls, without the trip bar; Import, Export, Backup and Settings get more character (owner) | S15 |
 
 ### 7.5 Instruction to the builder

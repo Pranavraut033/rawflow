@@ -166,7 +166,7 @@ ordinary edit.
 
 ## 5. Import, Export, Backup, Settings [O: more character, less basic]
 
-One idea runs through all four, taken from how a small photo lab worked, not from other apps. It must **say something true** each time, or it goes.
+One idea runs through Import, Export and Backup (Settings is an ordinary settings window, §5.2b), taken from how a small photo lab worked, not from other apps. It must **say something true** each time, or it goes.
 The words, numbers and buttons are ordinary text and work without it. Edit stays plain: nothing there competes with the photo.
 
 ### 5.1 The developing tray: on the Export page [O]
@@ -202,7 +202,7 @@ Details [P], drawn in the sketch:
 | **Import, the other style:** the light table [O] | A glass you slid over the strips, on a table with one pinker tube | The same three states, and you can already choose photos while the rest arrive |
 | **Backup** | Two matching stickers, one on the film and one on the envelope. A curled corner was the frightening thing | Every photo has a twin, shown as two frames of film. A pair that matches lies flat; a missing or changed copy curls up and is named |
 | **Export** [O: the tray] | A picture coming up in the tray under the red light | One real photo at the chosen size and quality, with the total weight. Prints hang on the line only once their file is saved (§5.1) |
-| **Settings** | The lens was set by clicks, without looking | Few choices, each shown as what it does on a small sample. No engine words |
+| **Settings** | None: an ordinary settings window [O] | §5.2b. No engine words |
 
 **Import has two styles** [O]: everyone starts with the drying cupboard, and Settings, "Import page", offers the light table. Both draw the same import, so
 changing the style half way keeps what was copied and checked. The plain list with the bead is dropped.
@@ -244,9 +244,48 @@ Wherever photos stand in a row, the row looks like a strip of negatives: Edit's 
 
 **Backup and clearing the card do not lead** (owner, 2026-12-26). They stay hidden behind one setting at launch, as first-launch.md §3.7 says, but are designed now so nothing unfinished shows.
 
+### 5.2b Settings: an ordinary window with tabs [O]
+
+The owner turned down the lens rings (2026-12-28): "just a standard setting page just a normal tabs layout just need organizing and improve presentation with micro interaction and icons".
+The sorting below is [P], drawn in the sketch. It holds what the app has today [X], plus the import page.
+
+| Tab | Holds |
+|---|---|
+| **General** | Theme (same as Mac, light, dark); Import page, as two pictures; your name on shared presets |
+| **Editing** | Explain each control; Edit panel: show everything, or reset, both with Undo |
+| **Library** | Show camera JPEGs; copies of the library with Restore, which asks first; where the files are |
+| **Accounts** | iCloud Drive, Google Photos; the other five under "More places"; own Google client (not drawn) |
+| **Extras** | The optional downloads, each with what it does, its size and its licence (licence not drawn). Removing one asks first (not drawn) |
+| **About** | Version and licences |
+
+- Each row has an icon, a name, one plain line, and its control on the right. The window keeps its size when the tab changes.
+- There is no Save button: a change applies at once and "Saved" shows beside the name for a moment.
+- A link from another page opens the right tab and lights the row it means.
+
 ### 5.3 How controls respond
 
-For every page here, from the fix-the-feel list and BRAND.md:
+**Small interactions on every page** [O: "basically everywhere"]. Which ones is [P]. They come from the owner's ui-interactions collection, one version of each for the whole app; the numbers are starting values, to be judged by feel.
+
+| Interaction | Where | In SwiftUI |
+|---|---|---|
+| The selection slides to the new choice, 220 ms | Settings tabs, Edit tools, theme, file type | `matchedGeometryEffect` or the kit's `SlidingTabs` [X] |
+| The icon bounces once, 360 ms | Settings tabs, Edit tools, the flag | `.symbolEffect(.bounce)` |
+| A tick draws itself, 320 ms, with words | Saved, import checked, copies match, export finished, download ready | `DoneLabel` [X], drawn on |
+| The thumb widens while pressed | Every switch | The system switch as it is |
+| A menu or question grows from 92 to 96 %, 180 to 200 ms | Version menu, Restore | The system's own |
+| A section opens in place, 240 ms | Export "Change", More places | `DisclosureGroup` |
+| Auto's results arrive one after another, 40 ms apart | Edit | Staggered transition |
+| The button fills as the work goes on | Extras downloads | Custom button style |
+| The field shakes, with the reason in words | A preset name that is taken | `.shake` [X] |
+| A tooltip waits 500 ms; the next one is instant | Icon buttons, the Auto badge | `.help` for plain ones |
+| A row lights up and fades, 1.7 s | The row a link leads to | Background animation |
+
+- **Motion answers the pointer, not the keyboard.** Sliding, bouncing and Auto's stagger are skipped for keys, because those are pressed all day.
+- **Nothing here moves over the photo being judged.** The only movement there is what the person does.
+- The content of a tab changes at once; only the marker slides.
+
+
+The rules, for every page here, from the fix-the-feel list and BRAND.md:
 
 - Every control shows a press. A button keeps its size while it works and cannot fire twice.
 - Nothing jumps: a message has its line reserved, and a removed row fades before the others close up.
