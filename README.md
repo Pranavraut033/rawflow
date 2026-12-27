@@ -20,15 +20,16 @@ A Tauri app for Windows and Linux is kept in the repository and catches up later
 - **Cull** with suggestions for soft, blurry and eyes-closed photos. They are only suggestions; your flags never change
   on their own.
 - **Back up** to a local folder or any [rclone](https://rclone.org) remote, with every file verified.
-- **Edit** with light, colour, tone curve, HSL, noise reduction, dehaze, crop and straighten. The preview runs on
-  the GPU and matches the export.
+- **Edit** with light, colour, tone curve, HSL, colour grading, noise reduction, dehaze, crop and straighten. The preview
+  runs on the GPU and matches the export.
+- **Edit part of a photo** with masks for people, sky, gradients and brush strokes, and remove spots or red eyes.
 - **72 bundled presets**, plus your own. Share one as a file, a text code or a QR code.
 - **Auto look** picks a preset for each photo and tells you why.
 - **Export** to JPEG, 16-bit TIFF or 16-bit PNG.
 - **Free the card** safely. rawflow lists what it would delete, checks every file again, and asks you before it deletes.
 
-Card import reads Sony ARW files. Folders you add to the library can also hold CR2, CR3, NEF, NRW, RAF, RW2, ORF, DNG,
-PEF, SRW, JPEG, PNG and TIFF files.
+Card import and folders you add to the library take ARW, CR2, CR3, NEF, NRW, RAF, RW2, ORF, DNG, PEF, SRW, JPEG, PNG
+and TIFF files.
 
 ## Requirements
 
