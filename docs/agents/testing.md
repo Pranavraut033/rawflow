@@ -76,6 +76,9 @@ it fails; never use it for a folder several tests share.
 cargo test -p rawflow-core --test cases -- --ignored --nocapture
 ```
 
+A new case needs its S11 §3.3 row in the same commit, or `cases_all_homed` turns CI red. Write the sheet prefix on
+every range in the row: `S05-A60–A67, S05-A70`, since a bare `A70` after the comma is not read.
+
 ## Known flaky tests
 
 Listed in `docs/TODO.md` § Tests. A test that waits for a background thread must wait for a signal the
@@ -90,7 +93,11 @@ second process that holds a lock: it holds until the test signals release (`s01_
 "configuration not supported"): `brew install rclone`, `cargo fmt --all --check`, both clippy builds (default
 and `--no-default-features`), `cargo test --no-fail-fast`, `presets validate`. No sample photos, no npm steps.
 Toolchain pinned in `rust-toolchain.toml`. A run takes about 25 min, mostly the GPU parity tests on the
-runner's virtual GPU, whose memory limits are smaller than a real Mac's (`docs/TODO.md` § Tests).
+runner's virtual GPU.
+The runner has less RAM than the owner's Mac, and the preview budget follows RAM (`mem::limits_for`): a preview test
+with a large decode calls `set_budget` itself, or it fails with `Memory { context: "open" }`, which is a RAM check and
+not the GPU. Debug builds are slow there: a test about size, not speed, must not run under an app time limit
+(`share::from_qr_image_within`).
 Without `--no-fail-fast`, cargo stops at the first failing test binary and hides the later ones.
 
 `.github/workflows/release.yml` runs on a `vX.Y.Z` tag (or by hand as a dry run that publishes nothing);
