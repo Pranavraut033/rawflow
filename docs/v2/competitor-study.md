@@ -81,7 +81,7 @@ Screenshots, local only and never committed (they show the owner's photos): `out
 | Darkroom | rawflow today | Gap |
 |---|---|---|
 | Colour grading: a wheel each for Global, Highlights, Midtones and at least one more, with an arc slider on each side | Shadows, Midtones, Highlights as Hue and Strength sliders, plus Balance (`Composites.swift` `SplitToneRow`) | No wheels, no Global, no brightness per range (one of the arcs looks like brightness) |
-| RGB, Red, Green, Blue curves: five named points (Blacks to Whites) on upright lines, histogram behind | Luma, R, G, B curves with up to 16 free points, histogram behind | We allow more, but the points have no names |
+| RGB, Red, Green, Blue curves: five named points (Blacks to Whites) on upright lines, histogram behind | Luma, R, G, B curves with up to 16 free points, histogram behind | We allow more, but the parts have no names. **The owner wants these named dividers** (2026-12-27): S15 §3.9 |
 | Colour of the lines in the Red, Green and Blue curves shows where a drag leads: green up, magenta down | No such hint | Small, and it teaches |
 | Hue vs. Hue, Hue vs. Saturation, Hue vs. Luminance: 8 colours on one graph | The colour mixer: the same three jobs, 8 colours, as sliders | A different control, not a missing job |
 | Saturation vs. Saturation, Luminance vs. Saturation | None | Missing. For people who already know grading |

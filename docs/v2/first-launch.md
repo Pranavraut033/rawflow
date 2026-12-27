@@ -298,6 +298,7 @@ Each was exported at 1600 px with a release build older than the branch. **46 op
 | 2026-12-27 | "Free, straight from your memory card" does not go into the main line; the line stays as it is (owner) | |
 | 2026-12-27 | Auto on many photos aims for the same brightness, each photo measured on its own (owner) | S15 §4 |
 | 2026-12-27 | Import scrolls sideways and photos keep a recognisable size (owner) | |
+| 2026-12-27 | Graphs get dividers with names, as in Darkroom's curve, and the app gets more help of this kind (owner) | Easy for beginners; S15 §3.9 |
 | 2026-12-27 | Edit gets one place for its controls, without the trip bar; Import, Export, Backup and Settings get more character (owner) | S15 |
 
 ### 7.5 Instruction to the builder

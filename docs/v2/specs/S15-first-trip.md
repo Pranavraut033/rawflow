@@ -134,6 +134,20 @@ click to go there. Added here:
 - Each icon has its name as text or tooltip, and for VoiceOver. A click copies the value.
 - The full list, with its search, is under "All details". Nothing is lost.
 
+### 3.9 Graphs with named parts [O]
+
+The owner pointed at Darkroom's curve, where upright lines divide the graph into named parts: "we need stuff like this to make it beginner friendly" (2026-12-27).
+Decided: our graphs get such dividers with names, and the app gets more help of this kind. All details below are [P].
+
+- **Curve:** lines at Blacks, Shadows, Midtones, Highlights and Whites, each with its name. Today there is a plain grid with no words. [X]
+- **One point waits on each line,** so there is something to drag from the start. Today a new curve has only its two end points, and people must know to click to add more. [X]
+  Adding own points still works, up to 16. A waiting point that was not moved changes nothing and is not saved.
+- **Colour curves show where a drag leads:** in Red, Green and Blue the line's upper half has that colour and its lower half the opposite one (red and cyan, green and magenta, blue and yellow).
+  The words are there too, so colour is never the only sign.
+- **Better than Darkroom:** pointing at a part of the graph lights up the places in the photo that belong to it, so "Shadows" is something you see, not a word to learn.
+- **Histogram:** the same five names, shown when the pointer is on it, so the small graph stays calm.
+- The names fit the panel at its narrowest and never lie over a point or the line. In Darkroom the curve runs through "Highlights".
+
 ## 4. Several photos at once [O]
 
 Two plain tools, and nothing that decides by itself:
@@ -236,6 +250,7 @@ Steps 5 and 6 are the only new tools. If one is not reliable, it waits; the rele
 | E14 | Straightening turns the photo under a still frame, never the frame |
 | E15 | Import opens in the drying cupboard until Settings says otherwise; changing the style during an import neither restarts nor skips a photo |
 | E16 | With 750 photos on the card, no photo on the import page is drawn narrower than 60 pt, and every one can be reached by sideways scrolling |
+| E17 | The curve shows all five names at the panel's narrowest width, none covered by a point or the line; opening the curve and touching nothing leaves the photo and its history unchanged |
 
 ## 8. Open, for the owner
 
