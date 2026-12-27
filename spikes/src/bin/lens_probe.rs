@@ -13,7 +13,7 @@
 //! to green's under a radial scale; the best scale is compared with the knots at the ring's
 //! mean radius.
 use rawflow_core::geometry::{self, Geometry};
-use rawflow_core::render::{self, Frame32, WbPreset};
+use rawflow_core::render::{self, Frame32};
 use std::path::Path;
 
 /// A Sony SubIFD correction tag (SSHORT[count]): the `n·per` values after the leading count `n`.
@@ -120,7 +120,7 @@ fn main() {
         let buf = std::fs::read(f).unwrap();
         let vig = sony_vignetting(&buf);
         let ca = sony_ca(&buf);
-        let l = render::decode(f, WbPreset::default()).unwrap();
+        let l = render::decode(f).unwrap();
         let (w, h) = (l.w, l.h);
         // Noise by position on the raw decode: a digital gain g raises the √-domain σ by about √g.
         {

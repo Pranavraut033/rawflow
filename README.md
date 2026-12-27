@@ -101,7 +101,7 @@ reference, with the exit codes.
 
 ### Optional models
 
-Auto look works without any download. These models add to it, and rawflow asks before fetching one:
+Auto look works without any download. These models add to it, and rawflow asks before fetching one. In the Mac app they are under Settings › Extras:
 
 | Command | Adds |
 |---|---|

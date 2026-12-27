@@ -55,6 +55,21 @@ Plans and measured traps: `docs/p4-plan.md`, `docs/p4-exit-check.md`.
 - A photo the v2 library knows is a reject when the library says so; otherwise the v1 `cull` column
   holds (`backup.rs` `is_reject`).
 
+- `Kind::Arw` is a photo's own file, whatever its format. The word is stored in saved plans: never rename it, add variants beside it.
+- A photo imported under another name (its stem was taken) has that name in a backup too (`CardFile.name`). `freecard::precheck` then
+  verifies the remote copy through the trip's copy, only when that has the plan's hash. `restore` finds a flat copy by the card file's name, so `backup_layout` also saves in `layout/files/`
+  such a photo, and another trip's photo with the name of a copy of this trip (`tracked_on_card`).
+- `backups` rows are keyed by card path. A path must stand for one file: `shoot::import_into` moves the old rows away
+  (`Index::move_card_path`) before it adds another card's file at a known path; `note_video` does it for videos.
+- A video has no copy in the trip: `CardFile.local` is the card file. When its name is taken in a backup it is stored as `hashed_name`, so read
+  `backups.remote_path`, never rebuild it from `CardFile.name`. rclone copies and compares files of one name, so `backup::linked` gives
+  it a folder with a link of the right name (`:local,copy_links=true:`, which follows links on the source side only: with `-L` a
+  "copy" that is a link to the original would verify).
+- A backup never replaces a file with other content, except the damaged copy of the same photo: only a file that was put there has a
+  `backups` row, so do not write a row for a failed upload.
+- `card::is_housekeeping` is what the import ignores in silence. Everything else it cannot import is counted in `left_out`. Never match a
+  whole folder there: photos in it would be hidden, and the user formats the card.
+
 ## Files
 
 | Path | Purpose |
@@ -64,7 +79,7 @@ Plans and measured traps: `docs/p4-plan.md`, `docs/p4-exit-check.md`.
 | `crates/core/src/trips/flow.rs` | `backup_trips` (RAWs, edits, exports, one run row per trip) and `status` |
 | `crates/core/src/cloud.rs` | Cloud accounts, sign-in, iCloud Drive's folder, Google Photos albums |
 | `crates/core/src/freecard.rs` | Free the card: `plan`, `load`, `apply`, `freed` |
-| `crates/core/src/card.rs` | `restore`: rebuild a card's layout from a backup |
+| `crates/core/src/card.rs` | `restore`: rebuild a card's layout from a backup; `is_housekeeping` |
 | `crates/core/src/trips.rs` | Card import trip by trip ([core-library.md](core-library.md)) |
 | `crates/api/src/card.rs` | Card commands of both front ends; forwards to these functions |
 

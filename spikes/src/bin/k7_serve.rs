@@ -22,7 +22,6 @@
 use rawflow_core::edit::{before_doc, EditDoc};
 use rawflow_core::library::{ItemKey, Library, Query, ThumbKind};
 use rawflow_core::preview::{DocRequest, Engine, SessionId, View, Zoom};
-use rawflow_core::render::WbPreset;
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -70,7 +69,7 @@ fn handle(engine: &Engine, session: &mut Option<SessionId>, line: &str) -> Reply
             engine.close(old);
         }
         let s = engine
-            .open(Path::new(path), WbPreset::AsShot)
+            .open(Path::new(path))
             .map_err(|e| format!("{e:?}"))?;
         *session = Some(s);
         return Ok((json!({"ok": true, "session": s.0}), Vec::new()));

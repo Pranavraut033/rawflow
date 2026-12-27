@@ -3,6 +3,7 @@
 
 use rawflow_core::edit::EditError;
 use rawflow_core::export::ExportError;
+use rawflow_core::models::ModelError;
 use rawflow_core::preset::PresetError;
 use rawflow_core::preview::PreviewError;
 use rawflow_core::render::RenderError;
@@ -46,7 +47,9 @@ error_codes! {
     // S04 (EditError)
     E_FOLDER_MISSING, E_FOLDER_DENIED, E_FOLDER_NESTED, E_FILE_UNREADABLE, E_FORMAT_UNSUPPORTED,
     // S05
-    E_BATCH_STALE, E_VERSION_LIMIT, E_VERSION_LAST,
+    E_BATCH_STALE, E_VERSION_LIMIT, E_VERSION_LAST, E_MASK_LIMIT,
+    // S04 item 37
+    E_LIBRARY_COPY,
     // S06 (PresetError)
     E_PRESET_INVALID, E_PRESET_NEWER, E_SHARE_CORRUPT, E_SHARE_NEWER, E_SHARE_TOO_LARGE, E_SHARE_ARCHIVE,
     E_QR_NOT_FOUND, E_SHARE_QR_TOO_LONG, E_SHARE_LUT, E_PRESET_RESERVED_ID, E_PRESET_BUILTIN,
@@ -62,6 +65,8 @@ error_codes! {
     E_UPSCALE_NO_MODEL, E_UPSCALE_DOWNLOAD, E_UPSCALE_HASH, E_UPSCALE_MEMORY, E_UPSCALE_TOO_LARGE,
     // S13 (TripError)
     E_TRIP_EXISTS, E_TRIP_COLLISION, E_TRIP_UNKNOWN,
+    // S09 item 11 (ModelError)
+    E_MODEL_MISSING, E_MODEL_OFFLINE, E_MODEL_DOWNLOAD, E_MODEL_HASH, E_MODEL_DISK,
     // S09 (shell)
     E_IPC_ARG, E_INTERNAL, E_JOB_BUSY, E_V1,
 }
@@ -127,6 +132,15 @@ impl IpcError {
             code: ErrorCode::E_V1,
             message: e.to_string(),
             detail: None,
+        }
+    }
+
+    /// `job_busy` for a job that waits for all others, and for those that wait for it.
+    pub fn busy_elsewhere() -> Self {
+        Self {
+            message: "rawflow is still busy with something else. Try again when it is done."
+                .to_string(),
+            ..Self::job_busy()
         }
     }
 
@@ -197,6 +211,12 @@ impl From<ExportError> for IpcError {
             _ => json!({}),
         };
         Self::core(e.code(), e.to_string(), detail)
+    }
+}
+
+impl From<ModelError> for IpcError {
+    fn from(e: ModelError) -> Self {
+        Self::core(e.code(), e.to_string(), json!({}))
     }
 }
 

@@ -12,7 +12,7 @@
 //! - guided: the local D refined by a guided filter on luma (radius R, eps 1e-3), so t follows edges.
 //!   R = min(w, h)/40.
 use rawflow_core::look::Params;
-use rawflow_core::render::{self, WbPreset};
+use rawflow_core::render;
 use std::path::Path;
 
 const K: usize = 8;
@@ -172,7 +172,7 @@ fn main() {
     for a in &args[1..] {
         let f = Path::new(a);
         let name = f.file_stem().unwrap().to_string_lossy().to_string();
-        let lin = render::decode(f, WbPreset::default()).unwrap();
+        let lin = render::decode(f).unwrap();
         let ev = render::auto_exposure_ev(&lin.px);
         if std::env::var_os("TIME").is_some() {
             // Core timings, three runs each: the map on the full decode, and the full develop with and without
@@ -182,7 +182,7 @@ fn main() {
             let mut map = None;
             for _ in 0..3 {
                 let t = std::time::Instant::now();
-                map = render::haze_map(&lin.px, lin.w, lin.h);
+                map = render::haze_map(&lin.px, lin.w, lin.h, None);
                 map_ms.push(ms(t));
             }
             let map = map.map(std::sync::Arc::new);

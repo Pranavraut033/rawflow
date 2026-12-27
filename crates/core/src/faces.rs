@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Subject detectors for cull suggestions (SPEC §3e), all on ONNX Runtime:
+//! Subject detectors for cull suggestions (SPEC §3e) and, YuNet alone, for automatic exposure (S02 §3.3d), all on ONNX Runtime:
 //! - YuNet faces + 5 points (MIT, bundled), on the upright embedded preview;
 //! - MediaPipe Face Mesh V2 (Apache-2.0, bundled, converted to ONNX) for eye landmarks → blinks;
 //! - YOLOX-S (Apache-2.0, opt-in download) for COCO animals.
@@ -117,6 +117,113 @@ fn letterbox_bgr(img: &image::RgbImage, pad: f32) -> (Vec<f32>, f32) {
     (t, k)
 }
 
+/// Clockwise turn that puts a decode of EXIF `orientation` upright. The four mirrored values stay mirrored: a mirrored
+/// face is a face.
+fn upright_turn(orientation: u16) -> u32 {
+    match orientation {
+        3 | 4 => 180,
+        5 | 6 => 90,
+        7 | 8 => 270,
+        _ => 0,
+    }
+}
+
+/// The decode `px` averaged down to about 640 pixels, turned upright, at `ev`.
+fn upright_small(px: &[[f32; 3]], (w, h): (usize, usize), turn: u32, ev: f32) -> image::RgbImage {
+    use crate::render::{srgb_encode, to_u8};
+    let k = w.max(h).div_ceil(640).max(1);
+    let gain = ev.exp2() / (k * k) as f32;
+    let img = image::RgbImage::from_fn((w / k) as u32, (h / k) as u32, |x, y| {
+        let (x, y) = (x as usize * k, y as usize * k);
+        let mut sum = [0f32; 3];
+        for y in y..y + k {
+            for c in px.get(y * w + x..y * w + x + k).unwrap_or(&[]) {
+                for (a, v) in sum.iter_mut().zip(c) {
+                    *a += v.max(0.0);
+                }
+            }
+        }
+        image::Rgb(sum.map(|v| to_u8(srgb_encode((v * gain).min(1.0)))))
+    });
+    match turn {
+        90 => image::imageops::rotate90(&img),
+        180 => image::imageops::rotate180(&img),
+        270 => image::imageops::rotate270(&img),
+        _ => img,
+    }
+}
+
+/// A box on the upright picture as a box on the decode, both in fractions.
+fn to_decode([x0, y0, x1, y1]: [f32; 4], turn: u32) -> [f32; 4] {
+    let ((ax, ay), (bx, by)) = (
+        crate::geometry::unturn_fraction(turn, x0, y0),
+        crate::geometry::unturn_fraction(turn, x1, y1),
+    );
+    [ax.min(bx), ay.min(by), ax.max(bx), ay.max(by)]
+}
+
+/// Faces the automatic exposure looks at (S02 §3.3d), measured on the sample photos (docs/spikes.md): a lower score, or a
+/// side under this part of the picture's long side, is not sure enough or too small to matter.
+const MAIN_SCORE: f32 = 0.8;
+const MAIN_SIDE: f32 = 0.03;
+/// Beside the largest face, only those with a side of at least this part of its side: not a passer-by.
+const MAIN_OF_LARGEST: f32 = 0.7;
+/// From this side on a face holds the exposure back in full; down to [`MAIN_SIDE`] ever less.
+const FULL_SIDE: f32 = 0.06;
+
+/// The side of a face box (√ of its area) as a part of the long side of a picture of size `(w, h)`.
+fn side([x0, y0, x1, y1]: [f32; 4], (w, h): (f32, f32)) -> f32 {
+    ((x1 - x0) * w * (y1 - y0) * h).sqrt() / w.max(h)
+}
+
+/// How much a main face counts for the automatic exposure, 0 to 1, so that a small lit one does not darken a whole photo.
+pub(crate) fn main_weight(bbox: [f32; 4], (w, h): (usize, usize)) -> f32 {
+    let over = side(bbox, (w as f32, h as f32)) - MAIN_SIDE;
+    (over / (FULL_SIDE - MAIN_SIDE)).clamp(0.0, 1.0)
+}
+
+/// The boxes of the main faces among `found`, on a picture of size `(w, h)`.
+pub(crate) fn main_boxes(found: &[Face], size: (f32, f32)) -> Vec<[f32; 4]> {
+    let side = |f: &Face| side(f.bbox, size);
+    let sure = || found.iter().filter(|f| f.score >= MAIN_SCORE);
+    let least = (sure().map(side).fold(0.0, f32::max) * MAIN_OF_LARGEST).max(MAIN_SIDE);
+    sure()
+        .filter(|f| side(f) >= least)
+        .map(|f| f.bbox)
+        .collect()
+}
+
+/// The main faces of the RAW decode `px` as shot at `seen_ev`, as fractions of the decode. Empty when there is none or the
+/// detector fails, and without the `clip` feature.
+#[cfg(feature = "clip")]
+pub(crate) fn in_decode(
+    px: &[[f32; 3]],
+    size: (usize, usize),
+    orientation: u16,
+    seen_ev: f32,
+) -> Vec<[f32; 4]> {
+    let turn = upright_turn(orientation);
+    let img = upright_small(px, size, turn, seen_ev);
+    let found = crate::mem::EXPOSURE_FACES
+        .get(Detectors::load)
+        .and_then(|mut d| d.faces(&img));
+    match found {
+        Ok(f) => main_boxes(&f, (img.width() as f32, img.height() as f32))
+            .into_iter()
+            .map(|b| to_decode(b, turn))
+            .collect(),
+        Err(e) => {
+            eprintln!("auto exposure: the face detector failed, faces are not looked at: {e}");
+            Vec::new()
+        }
+    }
+}
+
+#[cfg(not(feature = "clip"))]
+pub(crate) fn in_decode(_: &[[f32; 3]], _: (usize, usize), _: u16, _: f32) -> Vec<[f32; 4]> {
+    Vec::new()
+}
+
 #[cfg(feature = "clip")]
 pub use detect::Detectors;
 
@@ -134,37 +241,44 @@ mod detect {
         yolox: Option<Session>,
     }
 
-    fn mem(b: &[u8]) -> Result<Session, String> {
+    /// On the CPU: CoreML (ort's macOS default) can't run the int8 animal model, and compiles the two face models for
+    /// 4.6 s in every process (docs/spikes.md, Faces and automatic exposure).
+    fn builder() -> Result<ort::session::builder::SessionBuilder, String> {
         Session::builder(crate::scene::ort_env()?)
-            .and_then(|mut s| s.commit_from_memory(b))
+            .map_err(|e| e.to_string())?
+            .with_auto_device(ort::session::builder::AutoDevicePolicy::PreferCPU)
+            .map_err(|e| e.to_string())
+    }
+
+    fn mem(b: &[u8]) -> Result<Session, String> {
+        builder()?.commit_from_memory(b).map_err(|e| e.to_string())
+    }
+
+    fn yolox() -> Result<Session, String> {
+        builder()?
+            .commit_from_file(yolox_path())
             .map_err(|e| e.to_string())
     }
 
     impl Detectors {
-        /// Faces and eyes always (bundled); animals only when YOLOX was downloaded.
+        /// Faces and eyes, which are bundled; `follow_animals` adds the downloaded animal model.
         pub fn load() -> Result<Self, String> {
-            let yolox = if yolox_present() {
-                Some(
-                    // CoreML (ort's macOS default) can't run this int8 model; CPU is fast enough (~0.1 s).
-                    Session::builder(crate::scene::ort_env()?)
-                        .map_err(|e| e.to_string())?
-                        .with_auto_device(ort::session::builder::AutoDevicePolicy::PreferCPU)
-                        .map_err(|e| e.to_string())?
-                        .commit_from_file(yolox_path())
-                        .map_err(|e| format!("loading animal model: {e}"))?,
-                )
-            } else {
-                None
-            };
             Ok(Self {
                 yunet: mem(YUNET)?,
                 mesh: mem(MESH)?,
-                yolox,
+                yolox: None,
             })
         }
 
-        pub fn has_animals(&self) -> bool {
-            self.yolox.is_some()
+        /// Whether animals can be found: while the YOLOX file is there. It is loaded at the first need and dropped
+        /// once the file is gone, because detectors stay in `mem::DETECTORS` for the life of the process.
+        pub fn follow_animals(&mut self) -> Result<bool, String> {
+            if !yolox_present() {
+                self.yolox = None;
+            } else if self.yolox.is_none() {
+                self.yolox = Some(yolox().map_err(|e| format!("loading animal model: {e}"))?);
+            }
+            Ok(self.yolox.is_some())
         }
 
         /// YuNet faces (score ≥ 0.6), decoded as OpenCV's FaceDetectorYN does.
@@ -400,6 +514,85 @@ mod tests {
             vec![1, 3]
         );
     }
+
+    /// S02-A85: for each EXIF orientation the small picture is upright, and a box found on it is the same place on the decode.
+    #[test]
+    fn s02_a85_boxes_come_back_from_every_orientation() {
+        // An upright 60 × 40 scene, bright in one box.
+        let (sw, sh) = (60usize, 40usize);
+        let bright = |x: usize, y: usize| (12..24).contains(&x) && (4..12).contains(&y);
+        let upright_box = [12.0 / 60.0, 4.0 / 40.0, 24.0 / 60.0, 12.0 / 40.0];
+        for o in 1..=8u16 {
+            // The sensor's picture of the scene, by the EXIF definition: where row 0 and column 0 are.
+            let (w, h) = if o >= 5 { (sh, sw) } else { (sw, sh) };
+            let px: Vec<[f32; 3]> = (0..w * h)
+                .map(|i| {
+                    let (x, y) = (i % w, i / w);
+                    let (sx, sy) = match o {
+                        2 => (sw - 1 - x, y),
+                        3 => (sw - 1 - x, sh - 1 - y),
+                        4 => (x, sh - 1 - y),
+                        5 => (y, x),
+                        6 => (sw - 1 - y, x),
+                        7 => (sw - 1 - y, sh - 1 - x),
+                        8 => (y, sh - 1 - x),
+                        _ => (x, y),
+                    };
+                    [if bright(sx, sy) { 0.5 } else { 0.0 }; 3]
+                })
+                .collect();
+            let turn = upright_turn(o);
+            let img = upright_small(&px, (w, h), turn, 1.0);
+            assert_eq!(img.dimensions(), (60, 40), "{o}");
+            // The mirrored values stay mirrored left to right, and nothing else.
+            let mirrored = matches!(o, 2 | 4 | 5 | 7);
+            for (x, y, p) in img.enumerate_pixels() {
+                let x = if mirrored { 59 - x } else { x };
+                let want = if bright(x as usize, y as usize) {
+                    255
+                } else {
+                    0
+                };
+                assert_eq!(p.0, [want; 3], "{o}: {x},{y}");
+            }
+            let [x0, y0, x1, y1] = upright_box;
+            let b = if mirrored {
+                [1.0 - x1, y0, 1.0 - x0, y1]
+            } else {
+                upright_box
+            };
+            let [x0, y0, x1, y1] = to_decode(b, turn);
+            let (fw, fh) = (w as f32, h as f32);
+            for (i, p) in px.iter().enumerate() {
+                let (x, y) = ((i % w) as f32 + 0.5, (i / w) as f32 + 0.5);
+                let inside = (x0 * fw..x1 * fw).contains(&x) && (y0 * fh..y1 * fh).contains(&y);
+                assert_eq!(p[0] > 0.0, inside, "{o}: {x},{y}");
+            }
+        }
+    }
+
+    /// S02-A85: small, unsure and much smaller faces are left out.
+    #[test]
+    fn s02_a85_main_faces() {
+        let face = |x: f32, side: f32, score| Face {
+            bbox: [x, 0.1, x + side, 0.1 + side],
+            score,
+            eyes: [(0.0, 0.0); 2],
+        };
+        let kept = |f: &[Face]| -> Vec<f32> {
+            main_boxes(f, (600.0, 600.0)).iter().map(|b| b[0]).collect()
+        };
+        let all = [
+            face(0.1, 0.10, 0.9),
+            face(0.3, 0.08, 0.9),
+            face(0.4, 0.06, 0.9),
+            face(0.5, 0.035, 0.9),
+            face(0.7, 0.2, 0.7),
+        ];
+        assert_eq!(kept(&all), [0.1, 0.3]);
+        assert_eq!(kept(&all[3..]), [0.5]);
+        assert!(kept(&[face(0.1, 0.02, 0.9)]).is_empty() && kept(&[]).is_empty());
+    }
 }
 
 /// `RAWFLOW_PREVIEWS="a.jpg b.jpg" cargo test -p rawflow-core --release real_faces -- --ignored --nocapture`
@@ -409,6 +602,7 @@ mod tests {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 fn real_faces() {
     let mut d = Detectors::load().unwrap();
+    d.follow_animals().unwrap();
     for p in std::env::var("RAWFLOW_PREVIEWS")
         .unwrap()
         .split_whitespace()

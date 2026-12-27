@@ -13,7 +13,16 @@ struct Tokens {
     func callAsFunction(_ token: Token) -> Color {
         guard let palette else { return Color(nsColor: .windowBackgroundColor) }
         let c = palette.color(token, in: variant)
-        return Color(.sRGB, red: Double(c.r) / 255, green: Double(c.g) / 255, blue: Double(c.b) / 255)
+        return Self.srgb(Int(c.r), Int(c.g), Int(c.b))
+    }
+
+    /// The colours of a slider's track (`PanelControl.track`): the one place a colour from data, not a token, is made.
+    static func track(_ stops: [[Int]]) -> [Color] {
+        stops.filter { $0.count == 3 }.map { srgb($0[0], $0[1], $0[2]) }
+    }
+
+    private static func srgb(_ r: Int, _ g: Int, _ b: Int) -> Color {
+        Color(.sRGB, red: Double(r) / 255, green: Double(g) / 255, blue: Double(b) / 255)
     }
 }
 

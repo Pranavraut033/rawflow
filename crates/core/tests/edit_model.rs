@@ -99,12 +99,15 @@ fn num_keys() -> Vec<(String, i64, i64)> {
             k.push((format!("basic.hsl.{h}.{c}"), -10000, 10000));
         }
     }
-    let more: [(&str, i64, i64); 16] = [
+    let more: [(&str, i64, i64); 19] = [
         ("basic.split_tone.shadow_hue", 0, 36000),
         ("basic.split_tone.highlight_hue", 0, 36000),
         ("basic.split_tone.shadow_sat", 0, 10000),
         ("basic.split_tone.highlight_sat", 0, 10000),
         ("basic.split_tone.balance", -10000, 10000),
+        ("basic.split_tone.midtone_hue", 0, 36000),
+        ("basic.split_tone.midtone_sat", 0, 10000),
+        ("optics.distortion_amount", -10000, 10000),
         ("detail.clarity", -10000, 10000),
         ("detail.sharpen.amount", 0, 10000),
         ("detail.sharpen.radius", 50, 300),
@@ -246,6 +249,8 @@ fn s01_a6_neutral_values_change_nothing() {
         ("basic.split_tone.shadow_hue", "0"),
         ("basic.split_tone.shadow_hue", "200"), // any hue while the saturation is 0
         ("basic.split_tone.highlight_hue", "200"),
+        ("basic.split_tone.midtone_hue", "200"),
+        ("basic.split_tone.midtone_sat", "0"),
         ("basic.split_tone.shadow_sat", "0"),
         ("basic.split_tone.highlight_sat", "0"),
         ("basic.split_tone.balance", "0"),
@@ -268,6 +273,7 @@ fn s01_a6_neutral_values_change_nothing() {
         // effects.grain.size: v1 `resolve` copies a photo size into `Params` even at amount 0
         // (the pixels do not change), so its debug string differs; checked at its absent default.
         ("optics.distortion", "true"),
+        ("optics.distortion_amount", "0"),
         ("geometry.rotate", "0"),
         ("geometry.flip_h", "false"),
         ("geometry.flip_v", "false"),
@@ -293,6 +299,7 @@ fn s01_a6_neutral_values_change_nothing() {
         "detail.sharpen.radius",
         "detail.sharpen.masking",
         "basic.split_tone.shadow_hue",
+        "basic.split_tone.midtone_hue",
         "basic.split_tone.highlight_hue",
     ];
     // radius 1 and masking 40 are explicit values and kept; the hues are kept unless 0.
@@ -378,10 +385,10 @@ fn s01_a8_v1_full_document_migrates() {
 
 #[test]
 fn s01_a9_newer_document_is_kept_byte_for_byte() {
-    let raw = "{\"v\":3, \"ops\":[{\"future\":{}}]}\n";
+    let raw = "{\"v\":4, \"ops\":[{\"future\":{}}]}\n";
     match EditDoc::parse(raw).unwrap() {
         Loaded::Newer { v, raw: kept } => {
-            assert_eq!(v, 3);
+            assert_eq!(v, 4);
             assert_eq!(kept, raw);
         }
         l => panic!("{l:?}"),
@@ -390,9 +397,9 @@ fn s01_a9_newer_document_is_kept_byte_for_byte() {
         EditDoc::parse(r#"{"v":99999999999}"#).unwrap(),
         Loaded::Newer { v: 99999999999, .. }
     ));
-    let e = EditError::DocNewer { v: 3 };
+    let e = EditError::DocNewer { v: 4 };
     assert_eq!(e.code(), "E_DOC_NEWER");
-    assert_eq!(e.detail()["v"], 3);
+    assert_eq!(e.detail()["v"], 4);
     assert_eq!(
         e.to_string(),
         "Edited in a newer rawflow. Update rawflow to edit or export this photo."
@@ -685,6 +692,7 @@ fn s01_a28_canonical_json_property() {
         if !e.ops.iter().any(|o| matches!(o, Op::Optics(_))) {
             e.ops.push(Op::Optics(Optics {
                 distortion: Some(true),
+                ..Default::default()
             }));
         }
         if !e.ops.iter().any(|o| matches!(o, Op::Curve(_))) {
@@ -1305,7 +1313,7 @@ fn s01_a9_newer_document_refuses_every_edit_call() {
     let r = rig("a9");
     let h = r.photo("a.jpg", 1);
     r.lib.commit(&h, &ev(0.1), Origin::Edit, None).unwrap();
-    let newer = r#"{"v":3,"ops":[{"future":{}}]}"#;
+    let newer = r#"{"v":4,"ops":[{"future":{}}]}"#;
     r.set_stored(&h, newer);
     let (revs, hist) = (r.revs(&h), r.history(&h));
     assert_eq!(
@@ -2080,8 +2088,9 @@ fn s10_a67_crop_fit_swap() {
 // ---------- S10-A61..A63: fine-tune values ----------
 
 /// The 0..100 add-fields: a photo's own value may be −100..100; the total is floored at 0.
-const EIGHT: [&str; 8] = [
+const ADD_FIELDS: [&str; 9] = [
     "basic.split_tone.shadow_sat",
+    "basic.split_tone.midtone_sat",
     "basic.split_tone.highlight_sat",
     "detail.sharpen.amount",
     "detail.nr.luma",
@@ -2101,7 +2110,7 @@ fn random_own(rng: &mut Lcg) -> Vec<(String, String)> {
         if p == "geometry.straighten" || rng.below(3) != 0 {
             continue;
         }
-        let (lo, hi) = if EIGHT.contains(&p.as_str()) {
+        let (lo, hi) = if ADD_FIELDS.contains(&p.as_str()) {
             (-10000, 10000)
         } else {
             (lo, hi)
@@ -2144,6 +2153,8 @@ fn pv(p: &look::Params, path: &str) -> f64 {
         let names = [
             "shadow_hue",
             "shadow_sat",
+            "midtone_hue",
+            "midtone_sat",
             "highlight_hue",
             "highlight_sat",
             "balance",
@@ -2268,7 +2279,7 @@ fn s10_a61_fine_tune_is_the_render_value() {
                     close(x.shown, shown, &what);
                     let on = o.unwrap_or(0.0);
                     let want = match x.blend {
-                        edit::Blend::Add if EIGHT.contains(&x.path.as_str()) => {
+                        edit::Blend::Add if ADD_FIELDS.contains(&x.path.as_str()) => {
                             close(x.base, x.offset.max(0.0), &what);
                             (x.offset + on).max(0.0)
                         }
@@ -2318,8 +2329,8 @@ fn s10_a62_fine_tune_covers_every_panel_field() {
         "basic.blacks",
         "basic.skew",
         "basic.temp",
-        "basic.vibrance",
         "basic.tint",
+        "basic.vibrance",
         "basic.saturation",
     ] {
         add(p, Add);
@@ -2332,6 +2343,8 @@ fn s10_a62_fine_tune_covers_every_panel_field() {
     for (p, b) in [
         ("basic.split_tone.shadow_hue", SplitHue),
         ("basic.split_tone.shadow_sat", Add),
+        ("basic.split_tone.midtone_hue", SplitHue),
+        ("basic.split_tone.midtone_sat", Add),
         ("basic.split_tone.highlight_hue", SplitHue),
         ("basic.split_tone.highlight_sat", Add),
         ("basic.split_tone.balance", Add),
@@ -2409,7 +2422,7 @@ fn s10_a63_fine_tune_drag_round_trip() {
             for x in f0.fields.iter().filter(|x| x.blend == edit::Blend::Add) {
                 let (lo, hi, step) = tracks[&x.path];
                 let (olo, ohi) = (x.own_lo, x.own_hi);
-                let want = if EIGHT.contains(&x.path.as_str()) {
+                let want = if ADD_FIELDS.contains(&x.path.as_str()) {
                     (-100.0, 100.0)
                 } else {
                     (lo, hi)
@@ -2441,7 +2454,7 @@ fn s10_a63_fine_tune_drag_round_trip() {
                 if a.blend != edit::Blend::Add {
                     continue;
                 }
-                if EIGHT.contains(&a.path.as_str()) {
+                if ADD_FIELDS.contains(&a.path.as_str()) {
                     close(b.shown, (b.offset + b.own.unwrap_or(0.0)).max(0.0), &a.path);
                 } else {
                     close(b.shown - a.shown, b.base - a.base, &a.path);
@@ -2890,7 +2903,7 @@ fn s01_a40_retouch_errors_name_the_spot() {
     assert_eq!(e.detail()["path"], "retouch.spots");
     // What serde refuses names the list.
     for spot in [
-        r#"{"kind":"clone","x":0.5,"y":0.5,"r":0.01}"#,
+        r#"{"kind":"smudge","x":0.5,"y":0.5,"r":0.01}"#,
         r#"{"kind":"red_eye","x":0.5,"y":0.5}"#,
         r#"{"kind":"red_eye","x":0.5,"y":0.5,"r":0.01,"angle":3}"#,
     ] {

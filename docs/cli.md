@@ -38,7 +38,7 @@ Fields are only ever added within `schema: 1`; renaming or removing one bumps `s
 ## Global options
 
 - `--json`: machine output, as above.
-- `--shoot NAME`: which shoot to use. The default is the shoot whose index changed last. For `import`, the default is `YYYY-MM-DD` taken from the oldest ARW's date.
+- `--shoot NAME`: which shoot to use. The default is the shoot whose index changed last. For `import`, the default is `YYYY-MM-DD` taken from the oldest RAW's date, or the oldest other photo's on a card without RAWs.
 - `--help` on any command lists its flags; `rawflow --version` prints the version.
 
 ## Naming a photo
@@ -62,16 +62,17 @@ imported, a bare file name is read as an `<id>` too, so write `./a.png`, not `a.
 | What | Default location | Override |
 |---|---|---|
 | Index (SQLite, one per shoot) | `~/Library/Application Support/rawflow/<shoot>.sqlite` | `RAWFLOW_DATA_DIR` |
-| Working copy (ARW + paired JPG) | `~/Library/Caches/rawflow/<shoot>/` (shoots imported before trips) | `RAWFLOW_CACHE_DIR` |
-| Trip folders (ARW + paired JPG) | `~/Pictures/rawflow/<trip>/` (the index's `meta dir`) | `trips import --root DIR`; `RAWFLOW_PHOTO_DIR` |
+| Working copy (photos + paired JPG) | `~/Library/Caches/rawflow/<shoot>/` (shoots imported before trips) | `RAWFLOW_CACHE_DIR` |
+| Trip folders (photos + paired JPG) | `~/Pictures/rawflow/<trip>/` (the index's `meta dir`) | `trips import --root DIR`; `RAWFLOW_PHOTO_DIR` |
 | Library (edits, ratings, flags, history) | `~/Library/Application Support/rawflow/library/library.db` | `RAWFLOW_DATA_DIR` |
+| Copies of the library | `backups/` beside `library.db`: `library-<date>.db`, one a day | `RAWFLOW_DATA_DIR` |
 | Exports | `--dest`; with `--shoot` and no folder, `~/Pictures/rawflow/Exports/<shoot>/` | `export --dest DIR`; `RAWFLOW_PHOTO_DIR` |
 
 ## Commands
 
 ### `rawflow import <folder>`
 
-Walks the folder recursively (for example a card's `DCIM/`). For each ARW it:
+Walks the folder recursively (for example a card's `DCIM/`). For each photo (RAW, JPEG, PNG, TIFF) it:
 
 1. copies the file to the cache while hashing it with BLAKE3;
 2. re-reads the copy and checks the hash matches;
@@ -79,12 +80,15 @@ Walks the folder recursively (for example a card's `DCIM/`). For each ARW it:
 
 The source is only opened for reading.
 
-- **Pairs:** a camera JPG with the same basename counts as part of the same photo and is copied alongside it.
+- **Pairs:** a camera JPG with the same basename beside a RAW counts as part of the same photo and is copied alongside it. Any other JPG is a photo of its own.
 - **Videos** (MP4/MTS/MOV) are counted and reported, not copied.
-- **Idempotent:** a photo already in the index with the same size is skipped. If the cache copy was purged, the photo is re-hashed and the cache refilled.
-- **Conflicts:** a file with the same name but different content (for example after a Sony counter reset) goes into `conflicts` and is not imported; the exit code is then 3. Content is compared by hash whenever the source path differs from the indexed one, because ARW sizes often repeat.
+- **Idempotent:** a photo already in the index is skipped. If the cache copy was purged, the cache is refilled.
+- **Names:** a photo's `<id>` is its file name without the extension. When another photo has that name (for example after a counter reset), it is `<name>-<8 hex>`, from the photo's content, so it never changes. Content is compared by hash whenever the source path differs from the indexed one, because RAW sizes often repeat.
+- **Conflicts:** when other files hold both names in the folder, the photo goes into `conflicts` and is not imported; the exit code is then 3.
+- **Left out:** `left_out` counts the files rawflow cannot import, by extension (`{"hif": 12}`). They stay on the card, and `free-card` never lists them. What the camera writes for itself (sidecars, video thumbnails, database files) is not counted.
+- **Space:** when the photos do not fit on the disk, the import fails with both sizes and writes nothing.
 
-JSON fields: `shoot`, `cache_dir`, `photos_found`, `imported`, `already_imported`, `jpeg_pairs`, `videos`, `video_bytes`, `bytes_copied`, `conflicts[]`, `cancelled`, `seconds`.
+JSON fields: `shoot`, `cache_dir`, `photos_found`, `imported`, `already_imported`, `jpeg_pairs`, `videos`, `video_bytes`, `bytes_copied`, `conflicts[]`, `cancelled`, `left_out`, `seconds`.
 
 ### `rawflow status`
 
@@ -115,8 +119,8 @@ rawflow edit set DSC01408 exposure_ev=0.3 contrast=10 hsl.orange.s=-20
 | `exposure_ev` | −3..3 |
 | `temp`, `tint`, `contrast`, `skew`, `highlights`, `shadows`, `whites`, `blacks`, `saturation`, `vibrance` | −100..100 |
 | `hsl.<hue>.h`, `.s`, `.l` | −100..100; hue is `red orange yellow green aqua blue purple magenta` |
-| `split_tone.shadow_hue`, `split_tone.highlight_hue` | 0..360 |
-| `split_tone.shadow_sat`, `split_tone.highlight_sat`, `split_tone.balance` | −100..100 |
+| `split_tone.shadow_hue`, `split_tone.midtone_hue`, `split_tone.highlight_hue` | 0..360 |
+| `split_tone.shadow_sat`, `split_tone.midtone_sat`, `split_tone.highlight_sat`, `split_tone.balance` | −100..100 |
 | `monochrome` | `true`, `false` |
 | `basic.wb_preset` | `as_shot daylight cloudy shade tungsten fluorescent flash` |
 | `basic.wb_pick` | `r,b` gains, each 0.25..4 |
@@ -127,6 +131,7 @@ rawflow edit set DSC01408 exposure_ev=0.3 contrast=10 hsl.orange.s=-20
 | `detail.sharpen.masking`, `detail.nr.detail` | 0..100 |
 | `grain.size` | 0.5..4 |
 | `optics.distortion` | `true`, `false` (lens distortion correction, on by default) |
+| `optics.distortion_amount` | −100..100 (distortion by hand, on any lens and on top of the correction above; above 0 straightens lines that bulge outward) |
 | `rotate` | 0, 90, 180 or 270 |
 | `straighten` | −45..45 degrees |
 | `crop` | `x,y,w,h` as fractions; `w` and `h` at least 0.05 |
@@ -137,6 +142,8 @@ rawflow edit set DSC01408 exposure_ev=0.3 contrast=10 hsl.orange.s=-20
 | `normalize.exposure_target_ev` | −2..2 |
 | `auto_wb` | `off`, `assist`, `full` |
 | `subject_lift` | EV −1..1.5 on people; `look auto` sets it, 0 turns it off |
+
+`split_tone` is colour grading: a hue and a strength (`_sat`) for the shadows, the midtones and the highlights.
 
 Every key also has a full path (`basic.contrast`, `detail.clarity`, `effects.fade`, `geometry.crop`, `normalize.auto_wb`), which is what
 errors and the stored edit use. Keys shown above with a leading `basic.`, `curve.`, `detail.`,
@@ -170,7 +177,7 @@ Copies groups of settings from one photo onto others, all in one go:
 rawflow edit paste --from DSC01408 --groups light,wb DSC01409 DSC01410
 ```
 
-`--groups` is a comma list without spaces: `preset`, `light`, `wb`, `colour`, `detail`, `effects`, `geometry`, `optics`, `normalize`, `retouch`.
+`--groups` is a comma list without spaces: `preset`, `light`, `wb`, `colour`, `detail`, `effects`, `geometry`, `optics`, `normalize`, `retouch`, `local`.
 A group replaces the target's values, so settings the source leaves at default are cleared. An unknown group or photo changes nothing (`E_ARG`).
 
 JSON fields: `changed[]` (`[hash, seq]`), `unchanged[]`, `skipped[]` (`[photo, code]`), `cancelled`. With several targets, a photo that cannot be edited is skipped and the exit code stays 0; a single
@@ -178,17 +185,44 @@ one that cannot be edited is an error.
 
 ### `rawflow edit retouch <photo> add | remove <index> | clear | list`
 
-Removes small spots (`heal`) and red eyes (`red-eye`), at most 64 per photo:
+Removes small spots (`heal`), copies one place over another (`clone`) and takes out red eyes (`red-eye`), at most 64 per photo:
 
 ```bash
 rawflow edit retouch DSC01408 add --kind heal --x 0.4 --y 0.3 --r 0.01
+rawflow edit retouch DSC01408 add --kind clone --x 0.4 --y 0.3 --r 0.02 --sx 0.5 --sy 0.3
 rawflow edit retouch DSC01408 add --kind red-eye --x 0.52 --y 0.41 --r 0.004
 ```
 
 `--x` and `--y` are fractions of the decoded frame (sensor orientation, before lens correction and crop). `--r` is the
-radius as a fraction of its width, 0.001 to 0.25. `--feather` is the soft share of the radius, 0 to 1 (0.5). `heal` copies from
-`--sx --sy`; leave both out and rawflow picks a place, which needs the original on disk
+radius as a fraction of its width, 0.001 to 0.25. `--feather` is the soft share of the radius, 0 to 1 (0.5). `heal` and `clone` copy from
+`--sx --sy`; `heal` matches the colour and light around the spot, `clone` copies as it is. For either, leave both out and rawflow picks a place, which needs the original on disk
 (`E_FILE_UNREADABLE` without it). `remove` takes the index shown by `list`, from 0.
+
+### `rawflow edit local <photo> <command>`
+
+Masks: changes to part of the photo, at most 8 per photo with 6 shapes each. Masks and shapes are named by their place in `list`, from 0.
+
+```bash
+rawflow edit local DSC01408 add linear
+rawflow edit local DSC01408 set 0 exposure_ev=-0.7 highlights=-30 y1=0.4
+rawflow edit local DSC01408 add radial --to 0 --subtract
+rawflow edit local DSC01408 paint --mask 0 --erase --r 0.03 0.4,0.3 0.5,0.35
+```
+
+| Command | What it does |
+|---|---|
+| `list` | Prints `masks[]` and `room`: how many masks, brush strokes and points still fit |
+| `add people\|sky\|linear\|radial [--to <mask> [--subtract]]` | Adds a mask with no slider moved, or one more shape to a mask. `linear` covers the top of the photo as it is shown, `radial` its centre. `sky` is a gradient kept to the brightness of the sky. Needs the original on disk |
+| `paint <x,y>… [--mask <mask>] [--erase] [--r 0.03] [--soft 0.5]` | One brush stroke through these places; a new mask without `--mask`. `--erase` takes away from what the mask covers |
+| `unpaint <mask>` | Takes back the newest stroke |
+| `set <mask> <key>=<value>… [--part 0]` | Sliders: `exposure_ev` (−3..3), `contrast`, `highlights`, `shadows`, `whites`, `blacks`, `temp`, `tint`, `saturation` (−100..100). The mask: `amount` (0..1), `invert`, `off`, `luma=a,b,c,d` (four rising brightness stops, 0..1), `colour=hue,width,soft` (degrees); `none` clears a range. The shape `--part`: `x0 y0 x1 y1`, or `x y rx ry angle feather` |
+| `reset <mask>` | Every slider to 0; the area stays |
+| `duplicate <mask>`, `remove <mask> [--part <n>]`, `clear` | Copy a mask, remove one or one of its shapes, remove all |
+
+Places are fractions of the decoded frame (sensor orientation, before lens correction and crop); radii are fractions of its
+width. A full photo is `E_MASK_LIMIT` and changes nothing.
+
+JSON fields: `hash`, `changed`, `masks[]`, `mask` and `part` (what was touched, or null), `room`, `counts`.
 
 ### `rawflow render <photo> --out x.jpg [--size N] [--preset ID]`
 
@@ -261,7 +295,7 @@ It then applies `presets/rules.json` and stores a **reason**, for example *"Mute
 
 ### `rawflow models status` and `rawflow models fetch clip|subject|animals [--yes]`
 
-`status` lists each model and whether it is `present`. `fetch` downloads one after asking; scripts, and any run with `--json`, need `--yes` (exit 2 without it). Each file is checked against a pinned size and BLAKE3 hash.
+`status` lists each model and whether it is `present`. `fetch` downloads one after asking; scripts, and any run with `--json`, need `--yes` (exit 2 without it). In a terminal it counts the megabytes. Each file is checked against a pinned size and BLAKE3 hash; a download that breaks off leaves nothing, so run it again. The Mac app offers the same downloads under Settings › Extras.
 
 | Name | Model | Size | Licence | Used for |
 |---|---|---|---|---|
@@ -285,7 +319,7 @@ out unless you name them, and `backup` leaves them out unless you pass `--reject
 
 ### `rawflow cull suggest [id…] [--jobs 4]`
 
-Stores a suggestion per photo (`--jobs` is how many are measured at once); `status --json` shows it. It never changes a flag. Each suggestion has a `tag`, a `reason` and the faces it counted:
+Stores a suggestion per RAW photo; `skipped` counts the others, which are not measured (`--jobs` is how many are measured at once); `status --json` shows it. It never changes a flag. Each suggestion has a `tag`, a `reason` and the faces it counted:
 
 | Tag | Meaning |
 |---|---|
@@ -316,8 +350,9 @@ A review page of the camera previews at full preview size, with ✓ Keep / ✗ R
 
 ### `rawflow backup (--remote R | --local DIR) [--rejects] [--videos] [--edits] [--exports] [--no-raws] [--folder ID]`
 
-- **Copies:** each photo's ARW and its camera JPG, from the cache.
+- **Copies:** each photo and its camera JPG, from the cache.
 - **Layout:** `<R>/<shoot>/`, with `rejects/` and `videos/` folders. Videos are read straight from the card.
+- **Names:** a file in the backup with other content is never replaced, except a damaged copy of the same photo. A video whose name is taken goes beside it as `<name>-<8 hex>.<ext>`; a photo fails.
 - **Hash check before upload:** every cache copy is re-hashed against the import BLAKE3 first.
 - **Verification on a remote, per file:**
   - `rclone check` when the remote has a hash type in common with the files;
@@ -338,7 +373,7 @@ A review page of the camera previews at full preview size, with ✓ Keep / ✗ R
 
 **Card layout:** each backup of the RAWs also stores what `card restore` needs, when the card root recorded at import is mounted. It reads the card read-only and writes `<dest>/<shoot>/layout/`:
 - **`manifest.tsv`:** `size<TAB>path` for every file on the card, with paths relative to the card root. It's merged with an earlier manifest, so photos freed from the card stay listed.
-- **`files/<path>`:** every card file that isn't backed up as a photo or video (XMP sidecars, `AVF_INFO/*`, `PRIVATE/M4ROOT/*.XML`, `PRIVATE/AVCHD/BDMV/*`, JPG-only shots), checked by hash like the photos.
+- **`files/<path>`:** every card file that isn't backed up as a photo or video (XMP sidecars, `AVF_INFO/*`, `PRIVATE/M4ROOT/*.XML`, `PRIVATE/AVCHD/BDMV/*`), and photos and videos whose backup has another name, checked by hash like the photos.
 
 If the card isn't mounted, or no file of the shoot is on it any more, `layout` in the output is `null` and the photo backup still runs.
 
@@ -426,7 +461,7 @@ Where the trip stands: photo, edit and export counts, what is backed up, what is
 Read-only: splits the card into trips (a gap of 3 or more days starts a new trip; a trip starting 0–2 days after an
 existing trip's last day joins it). Only files not imported yet make trips. `already` counts files a shoot already
 holds by file name and size (an estimate; `import` checks each by BLAKE3); those outside every listed trip are in the
-top-level `already`.
+top-level `already`. `left_out` counts the card's files that cannot be imported, by extension.
 
 ### `rawflow trips import <card> [--root DIR] --trip "<start>..<end>=<name>"…`
 
@@ -434,7 +469,8 @@ Copies each trip's files (capture day in `start..=end`, `YYYY-MM-DD`) into its s
 twice is one trip, and an existing trip's name adds to it in its own folder. New trips go to `<root>/<name>/`
 (default `~/Pictures/rawflow`; a relative `--root` is taken from the working directory; a root on the card is
 refused). A file another shoot already holds with the same BLAKE3 is skipped. Names are one path component, with no
-space at either end, and not `Exports`. Exit 3 when a file conflicts with a different file already in the folder.
+space at either end, and not `Exports`. Exit 3 when a file conflicts with a different file already in the folder. When
+the photos of all trips do not fit, nothing is written. `left_out` as in `trips plan`.
 
 ### `rawflow trips rename <old> <new>`
 
@@ -445,7 +481,7 @@ name is refused until then.
 ### `rawflow trips merge <from> <into> [--apply]`
 
 Without `--apply`, prints what would move; `E_TRIP_COLLISION` (with the names) when a photo id or a file name is in
-both trips. `--apply` moves every file and index row of `from` into `into`, then deletes `from`'s index and empty
+both trips, or when one card path stands for two files, such as two cards' `C0001.MP4`. `--apply` moves every file and index row of `from` into `into`, then deletes `from`'s index and empty
 folder. Nothing is ever overwritten; stopped part-way, `--apply` again finishes it.
 
 ## Photo and library (v2)
@@ -461,6 +497,8 @@ These work on the v2 library, not on a shoot's index. For `<photo>` see [Naming 
 | `rawflow library scan <folder> [--paired-jpegs]` | List a folder's files; `--paired-jpegs` also lists JPEGs paired with a RAW |
 | `rawflow library hash [--max 1000]` | Hash the files a scan listed, at most `--max` in this run |
 | `rawflow library query` | List photos; flags below |
+| `rawflow library backups` | The copies of the library, newest first: `{folder, copies: [{id, kind, date, bytes, photos, edits, problem}]}` |
+| `rawflow library restore <id> [--apply]` | Go back to a copy: prints the plan; `--apply` does it. See below |
 | `rawflow photo show <photo>` | Edit, rating, flag, look and paths |
 | `rawflow photo rate <photo> <0..5>` | Set the rating |
 | `rawflow photo flag <photo> none\|pick\|reject` | Set the flag |
@@ -475,6 +513,14 @@ These work on the v2 library, not on a shoot's index. For `<photo>` see [Naming 
 | `rawflow versions switch\|duplicate\|copy-from\|delete <photo> <slot>` | Open a version; copy it into a new one; put its edit into the open one; delete it (not undoable; the last one is refused) |
 | `rawflow versions rename <photo> <slot> <name>` | 1 to 40 characters, unique for the photo |
 | `rawflow export … --every-version` | Also write each other version of a photo, as `<file> <version name>.jpg` |
+
+**Copies of the library.** The first command (or the app) that opens the library on a day copies it, when something changed since the
+last copy. The 7 newest are kept, and one for each of the 6 months before. A copy that fails is a line on stderr; the command runs.
+`library restore <id>` checks the copy and prints it as `copy`, with `photos_now` and `edits_now` of the library as it is. `--apply`
+first copies the current library as `library-<date>-<time>-before-restore` (its id is `kept` in the answer; never removed by rawflow, and
+restorable too), then replaces it. Edits, ratings, flags and folders go back to how they were; no photo file is touched. Quit the app
+first: a library that is open elsewhere gives `E_LIBRARY_BUSY`. Both work when the library itself is damaged. The per-shoot
+indexes are not copied.
 
 `rawflow library query` flags:
 

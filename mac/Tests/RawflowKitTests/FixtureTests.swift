@@ -73,7 +73,7 @@ private func kindName(_ k: ControlKind) -> String {
 private let checks: [String: @Sendable (Data, String) throws -> Void] = [
     "panel.json": { data, name in
         let panel = try roundTrip(Panel.self, data, name)
-        #expect(panel.sections.map(\.id) == ["light", "colour", "detail", "effects", "geometry", "optics"])
+        #expect(panel.sections.map(\.id) == ["light", "wb", "colour", "detail", "effects", "geometry", "optics"])
         let controls = panel.sections.flatMap(\.controls) + [panel.strength]
         #expect(
             Set(controls.map { kindName($0.kind) })
@@ -111,14 +111,14 @@ private let checks: [String: @Sendable (Data, String) throws -> Void] = [
         let doc = try roundTrip(EditDoc.self, data, name)
         let held = try #require(StateDoc.current(doc).doc)
         #expect(canonical(held) == canonical(try JSONDecoder().decode(JSON.self, from: data)))
-        #expect(doc.ops?.count == 7)
+        #expect(doc.ops?.count == 8)
     },
     "history.json": { data, name in
         let entries = try roundTrip([HistoryEntry].self, data, name)
         let cases = entries.map { e -> String in
             switch e.document {
             case .current: "current"
-            case .newer(let raw, let v): v == 3 && raw == #"{"v":3}"# ? "newer" : "newer?"
+            case .newer(let raw, let v): v == 4 && raw == #"{"v":4}"# ? "newer" : "newer?"
             case .unreadable(let text): text == "{" ? "unreadable" : "unreadable?"
             }
         }
@@ -133,13 +133,13 @@ private let checks: [String: @Sendable (Data, String) throws -> Void] = [
         let f = try roundTrip(FineTune.self, data, name)
         let contrast = f.fields.first { $0.path == "basic.contrast" }
         #expect(contrast?.blend == .add && contrast?.ownLo == -100 && f.preset == "punchy@1.0.0")
-        // `shown` of every field is the helper's total; the eight 0..100 add-fields have a track that starts at 0.
-        let eight: Set<String> = [
-            "basic.split_tone.shadow_sat", "basic.split_tone.highlight_sat", "detail.sharpen.amount", "detail.nr.luma",
-            "detail.nr.color", "detail.dehaze", "effects.fade", "effects.grain.amount",
+        // `shown` of every field is the helper's total; the nine 0..100 add-fields have a track that starts at 0.
+        let nine: Set<String> = [
+            "basic.split_tone.shadow_sat", "basic.split_tone.midtone_sat", "basic.split_tone.highlight_sat",
+            "detail.sharpen.amount", "detail.nr.luma", "detail.nr.color", "detail.dehaze", "effects.fade", "effects.grain.amount",
         ]
         for field in f.fields {
-            let lo = eight.contains(field.path) ? 0 : -Double.infinity
+            let lo = nine.contains(field.path) ? 0 : -Double.infinity
             #expect(abs(field.shown(own: field.own, lo: lo) - field.shown) < 1e-4, "\(field.path)")
         }
     },

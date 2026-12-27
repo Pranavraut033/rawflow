@@ -67,6 +67,9 @@ Core has `fp_export`, `fp_library`, `fp_mechanisms`, `fp_mem`, `fp_migrate`, `fp
 
 ## Acceptance-case bookkeeping
 
+`common::tmp_dir` (and `common/temp.rs` `remove_at_end`, included by path elsewhere) removes a test's temp folder when the test ends, also when
+it fails; never use it for a folder several tests share.
+
 `crates/core/tests/cases.rs` checks that every spec acceptance case has a test home:
 
 ```bash

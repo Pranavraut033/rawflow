@@ -16,11 +16,37 @@ mod fine;
 pub use fine::{
     blend_of, fine_tune, fine_tune_ops, Blend, FineField, FineTune, PresetCurve, Seed, PHOTO_ONLY,
 };
+pub mod local;
+pub use local::{
+    HueRange, Local, LocalAdjust, LocalMask, MaskPart, MaskRange, MaskShape, MaskStroke, PartOp,
+};
+mod masks;
+pub use masks::{local_edit, LocalEdit, LocalOp, LocalRoom};
 
 /// The document of a photo that has none stored (S01 §2.4).
 pub const IMPLICIT_PRESET: &str = "true-natural@1.0.0";
-/// Largest document, in bytes (S01 §3.1).
+/// The newest document version this build reads and writes (S01 §2.7).
+pub const VERSION: u32 = 3;
+/// Largest version 2 document, in bytes (S01 §3.1).
 pub const MAX_BYTES: usize = 64 * 1024;
+/// Largest version 3 document, in bytes: one with every mask, stroke and point the limits of `local` allow fits.
+pub const MAX_BYTES_V3: usize = 160 * 1024;
+
+fn max_bytes(v: u32) -> usize {
+    if v < 3 {
+        MAX_BYTES
+    } else {
+        MAX_BYTES_V3
+    }
+}
+
+fn check_size(len: usize, v: u32) -> Result<(), EditError> {
+    let max = max_bytes(v);
+    if len > max {
+        return Err(invalid("$", &format!("over {} KiB", max / 1024)));
+    }
+    Ok(())
+}
 
 pub fn implicit() -> EditDoc {
     EditDoc {
@@ -61,6 +87,7 @@ pub enum Group {
     Optics,
     Normalize,
     Retouch,
+    Local,
 }
 
 impl Group {
@@ -78,7 +105,7 @@ impl Group {
     pub fn parse(name: &str) -> Result<Group, EditError> {
         serde_json::from_value(Value::String(name.to_string())).map_err(|_| EditError::Arg {
             name: name.to_string(),
-            why: "not a group; use preset, light, wb, colour, detail, effects, geometry, optics, normalize or retouch".to_string(),
+            why: "not a group; use preset, light, wb, colour, detail, effects, geometry, optics, normalize, retouch or local".to_string(),
         })
     }
 }
@@ -101,6 +128,7 @@ macro_rules! op_of {
             if v != <$ty>::default() {
                 d.ops.push(Op::$var(v));
             }
+            d.v = d.min_version();
         }
     };
 }
@@ -112,6 +140,7 @@ op_of!(effects_of, put_effects, Effects, Effects);
 op_of!(optics_of, put_optics, Optics, Optics);
 op_of!(geometry_of, put_geometry, Geometry, Geometry);
 op_of!(retouch_of, put_retouch, Retouch, Retouch);
+op_of!(local_of, put_local, Local, Local);
 
 /// For every field of group `g`, `dst` takes `src`'s value; a field absent in `src` becomes absent
 /// in `dst` (S05 §2.8). The one field-to-group table: paste and reset both use it.
@@ -158,6 +187,7 @@ pub(crate) fn copy_group(dst: &mut EditDoc, src: &EditDoc, g: Group) {
         Group::Geometry => put_geometry(dst, geometry_of(src)),
         Group::Optics => put_optics(dst, optics_of(src)),
         Group::Retouch => put_retouch(dst, retouch_of(src)),
+        Group::Local => put_local(dst, local_of(src)),
         Group::Normalize => {
             let mut n = dst.normalize.take().unwrap_or_default();
             let s = src.normalize.clone().unwrap_or_default();
@@ -172,8 +202,9 @@ pub(crate) fn copy_group(dst: &mut EditDoc, src: &EditDoc, g: Group) {
     dst.ops.sort_by_key(Op::rank);
 }
 
-/// `doc` with the fields of group `g` removed (S05 §2.4). Colour is the header of `wb` and `colour`
-/// together; `preset` and `normalize` are left to "Reset all" and come back unchanged.
+/// `doc` with the fields of group `g` removed (S05 §2.4). Colour takes `wb` with it (a panel header resets through
+/// `reset_section`); Light takes subject light, which is a Light control but is pasted with `normalize`. `preset` and
+/// the rest of `normalize` are left to "Reset all".
 pub fn reset_group(doc: &EditDoc, g: Group) -> EditDoc {
     let none = EditDoc::default();
     let mut out = doc.clone();
@@ -183,9 +214,44 @@ pub fn reset_group(doc: &EditDoc, g: Group) -> EditDoc {
             copy_group(&mut out, &none, Group::Wb);
             copy_group(&mut out, &none, Group::Colour);
         }
+        Group::Light => {
+            if let Some(n) = &mut out.normalize {
+                n.subject_lift = None;
+            }
+            // Drops a `normalize` left empty.
+            copy_group(&mut out, &none, Group::Light);
+        }
         g => copy_group(&mut out, &none, g),
     }
     out
+}
+
+/// The Reset of a panel section's header (S05 §2.4): `reset_group`, but Colour keeps white balance, which has a
+/// section of its own, and White balance keeps `auto_wb`: Auto sets it and no control shows it, so nothing in the
+/// section could bring it back.
+pub fn reset_section(doc: &EditDoc, g: Group) -> EditDoc {
+    if !matches!(g, Group::Colour | Group::Wb) {
+        return reset_group(doc, g);
+    }
+    let none = EditDoc {
+        normalize: doc.normalize.clone(),
+        ..Default::default()
+    };
+    let mut out = doc.clone();
+    copy_group(&mut out, &none, g);
+    out
+}
+
+/// The ids of the panel sections the photo has values of its own in: those whose header Reset would change it. So a
+/// curve and a photo-only value count, and a stored default or Auto's `auto_wb` does not.
+pub fn edited_sections(doc: &EditDoc) -> Vec<String> {
+    let canon = doc.canonical();
+    panel()
+        .sections
+        .into_iter()
+        .map(|s| s.id)
+        .filter(|id| Group::parse(id).is_ok_and(|g| reset_section(&canon, g).canonical() != canon))
+        .collect()
 }
 
 /// `doc` turned by `quarter_turns` × 90° clockwise (negative: anticlockwise), as the rotate buttons and ⌘[ / ⌘]
@@ -762,6 +828,8 @@ opt_struct!(SplitTone {
     highlight_hue: f64,
     highlight_sat: f64,
     balance: f64,
+    midtone_hue: f64,
+    midtone_sat: f64,
 });
 opt_struct!(
     /// Points `[x, y]`, 2–16, x increasing, first x 0, last x 1.
@@ -798,7 +866,13 @@ opt_struct!(Grain {
     amount: f64,
     size: f64,
 });
-opt_struct!(Optics { distortion: bool });
+opt_struct!(
+    /// `distortion` is the camera's own correction; `distortion_amount` one set by hand, on any lens.
+    Optics {
+        distortion: bool,
+        distortion_amount: f64,
+    }
+);
 opt_struct!(
     /// `crop` = [x, y, w, h] as fractions of the straightened image (after rotate, flips and straighten).
     Geometry {
@@ -822,6 +896,8 @@ pub enum SpotKind {
     Heal,
     /// Takes the red out of a pupil.
     RedEye,
+    /// Copies the source circle as it is.
+    Clone,
 }
 
 fn feather_default() -> f64 {
@@ -843,7 +919,7 @@ pub struct Spot {
     /// The share of the radius that is soft edge, 0..=1.
     #[serde(default = "feather_default")]
     pub feather: f64,
-    /// Centre of the circle `heal` copies from; `red_eye` has none.
+    /// Centre of the circle `heal` and `clone` copy from; `red_eye` has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub sx: Option<f64>,
@@ -874,7 +950,7 @@ opt_struct!(Normalize {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
-#[allow(clippy::large_enum_variant)] // ponytail: at most seven ops per photo; size is irrelevant
+#[allow(clippy::large_enum_variant)] // ponytail: at most eight ops per photo; size is irrelevant
 pub enum Op {
     Basic(Basic),
     Curve(Curve),
@@ -883,6 +959,7 @@ pub enum Op {
     Optics(Optics),
     Geometry(Geometry),
     Retouch(Retouch),
+    Local(Local),
 }
 
 impl Op {
@@ -896,6 +973,7 @@ impl Op {
             Op::Optics(_) => 4,
             Op::Geometry(_) => 5,
             Op::Retouch(_) => 6,
+            Op::Local(_) => 7,
         }
     }
 }
@@ -1004,8 +1082,16 @@ pub enum EditError {
     BatchStale,
     /// A photo has at most five versions (S05 §2.18).
     VersionLimit,
+    /// No room for another mask, shape or stroke (S01 §3.2.1); `why` is the whole sentence.
+    MaskLimit {
+        why: &'static str,
+    },
     /// The only version of a photo cannot be deleted.
     VersionLast,
+    /// A copy of the library could not be made or restored (S04 items 35-37); `why` is the whole sentence.
+    LibraryCopy {
+        why: String,
+    },
 }
 
 fn name_of(p: &str) -> String {
@@ -1038,6 +1124,8 @@ impl EditError {
             Self::BatchStale => "E_BATCH_STALE",
             Self::VersionLimit => "E_VERSION_LIMIT",
             Self::VersionLast => "E_VERSION_LAST",
+            Self::MaskLimit { .. } => "E_MASK_LIMIT",
+            Self::LibraryCopy { .. } => "E_LIBRARY_COPY",
         }
     }
 
@@ -1046,6 +1134,7 @@ impl EditError {
         match self {
             Self::LibraryNewer { version } => json!({ "version": version }),
             Self::LibraryIo { cause } => json!({ "cause": cause }),
+            Self::LibraryCopy { why } => json!({ "why": why }),
             Self::DocNewer { v } => json!({ "v": v }),
             Self::PresetMissing { r#ref } => json!({ "ref": r#ref }),
             Self::DocInvalid { path, why } => json!({ "path": path, "why": why }),
@@ -1070,6 +1159,7 @@ impl EditError {
             | Self::DocParse
             | Self::BatchStale
             | Self::VersionLimit
+            | Self::MaskLimit { .. }
             | Self::VersionLast => json!({}),
         }
     }
@@ -1134,6 +1224,8 @@ impl std::fmt::Display for EditError {
                 "A photo can have 5 versions. Delete one to add another."
             ),
             Self::VersionLast => write!(f, "This is the photo's only version; it cannot be deleted."),
+            Self::MaskLimit { why } => write!(f, "{why}"),
+            Self::LibraryCopy { why } => write!(f, "{why}"),
         }
     }
 }
@@ -1177,13 +1269,13 @@ enum Seg {
     Elem,
 }
 
-/// Why a v2 document value does not deserialise, with the full path of the offending field:
+/// Why a v2 or v3 document value does not deserialise, with the full path of the offending field:
 /// descend while a single child (alone, in its chain of parents) still fails.
 fn bad_doc(val: &Value, msg: &str) -> EditError {
     let (mut path, mut cur) = (Vec::<Seg>::new(), val);
     loop {
-        // A spot has required fields, so one of them alone never reads: stop at the list.
-        if matches!(path.last(), Some(Seg::Key(k)) if k == "spots") {
+        // A spot and a mask have required fields, so one of them alone never reads: stop at the list.
+        if matches!(path.last(), Some(Seg::Key(k)) if k == "spots" || k == "masks") {
             break;
         }
         let kids: Vec<(Seg, &Value)> = match cur {
@@ -1200,7 +1292,7 @@ fn bad_doc(val: &Value, msg: &str) -> EditError {
             });
             let mut root = alone;
             if let Value::Object(m) = &mut root {
-                m.insert("v".to_string(), json!(2));
+                m.insert("v".to_string(), json!(VERSION));
             }
             if serde_json::from_value::<EditDoc>(root).is_err() {
                 next = Some(v);
@@ -1237,8 +1329,11 @@ pub(crate) fn range(p: &str) -> (f64, f64) {
         "normalize.subject_lift" => (-1.0, 1.5),
         "normalize.exposure_target_ev" => (-2.0, 2.0),
         "basic.exposure_ev" => (-3.0, 3.0),
-        "basic.split_tone.shadow_hue" | "basic.split_tone.highlight_hue" => (0.0, 360.0),
+        "basic.split_tone.shadow_hue"
+        | "basic.split_tone.midtone_hue"
+        | "basic.split_tone.highlight_hue" => (0.0, 360.0),
         "basic.split_tone.shadow_sat"
+        | "basic.split_tone.midtone_sat"
         | "basic.split_tone.highlight_sat"
         | "detail.sharpen.amount"
         | "detail.sharpen.masking"
@@ -1261,8 +1356,9 @@ pub(crate) fn range(p: &str) -> (f64, f64) {
 
 /// The 0..100 add-fields: a photo's own value may go below zero, to lower a preset's value (owner 2026-12-14);
 /// presets keep `range`, and `resolve_ops` floors the total at 0 (the top stays as v1 summed it, so no render changes).
-const ADD_0_100: [&str; 8] = [
+const ADD_0_100: [&str; 9] = [
     "basic.split_tone.shadow_sat",
+    "basic.split_tone.midtone_sat",
     "basic.split_tone.highlight_sat",
     "detail.sharpen.amount",
     "detail.nr.luma",
@@ -1314,6 +1410,27 @@ fn check_ref(r: &str) -> Result<(), EditError> {
 }
 
 impl EditDoc {
+    /// The lowest version that can express the document (S01 §2.7): 3 when a field, op or enum value that came with
+    /// version 3 changes something, else 2.
+    pub(crate) fn min_version(&self) -> u32 {
+        let set = |v: Option<f64>| v.is_some_and(|v| v != 0.0);
+        let v3 = self.ops.iter().any(|op| match op {
+            Op::Basic(b) => b
+                .split_tone
+                .as_ref()
+                .is_some_and(|s| set(s.midtone_hue) || set(s.midtone_sat)),
+            Op::Optics(o) => set(o.distortion_amount),
+            Op::Retouch(r) => r.spots.iter().any(|s| s.kind == SpotKind::Clone),
+            Op::Local(l) => !l.masks.is_empty(),
+            Op::Curve(_) | Op::Detail(_) | Op::Effects(_) | Op::Geometry(_) => false,
+        });
+        if v3 {
+            VERSION
+        } else {
+            2
+        }
+    }
+
     /// Every numeric field present, with its full path.
     fn nums(&self) -> Nums {
         let mut o = Vec::new();
@@ -1366,6 +1483,8 @@ impl EditDoc {
                             ("highlight_hue", s.highlight_hue),
                             ("highlight_sat", s.highlight_sat),
                             ("balance", s.balance),
+                            ("midtone_hue", s.midtone_hue),
+                            ("midtone_sat", s.midtone_sat),
                         ];
                         for (k, v) in all {
                             n(&mut o, &format!("basic.split_tone.{k}"), v);
@@ -1407,8 +1526,9 @@ impl EditDoc {
                         n(&mut o, "effects.grain.size", g.size);
                     }
                 }
-                // Spots are checked by `check_spots`, which names the spot.
-                Op::Optics(_) | Op::Retouch(_) => {}
+                Op::Optics(x) => n(&mut o, "optics.distortion_amount", x.distortion_amount),
+                // `check_spots` and `Local::check` name the spot and the mask.
+                Op::Retouch(_) | Op::Local(_) => {}
                 Op::Geometry(g) => {
                     n(&mut o, "geometry.straighten", g.straighten);
                     n(&mut o, "geometry.vertical", g.vertical.map(f64::from));
@@ -1427,8 +1547,8 @@ impl EditDoc {
 
     /// Every rule of S01 §3.1–3.2. Runs on parse and `set`; callers run it on preset load, IPC and share code.
     pub fn validate(&self) -> Result<(), EditError> {
-        if self.v != 2 {
-            return Err(invalid("v", "must be 2"));
+        if !(2..=VERSION).contains(&self.v) {
+            return Err(invalid("v", "must be 2 or 3"));
         }
         if let Some(r) = &self.preset {
             check_ref(r)?;
@@ -1456,6 +1576,7 @@ impl EditDoc {
             match op {
                 Op::Curve(c) => check_curves(c)?,
                 Op::Retouch(x) => check_spots(&x.spots)?,
+                Op::Local(x) => x.check()?,
                 Op::Geometry(g) => {
                     if g.rotate.is_some_and(|r| ![0, 90, 180, 270].contains(&r)) {
                         return Err(invalid("geometry.rotate", "must be 0, 90, 180 or 270"));
@@ -1469,10 +1590,7 @@ impl EditDoc {
                 _ => {}
             }
         }
-        if self.to_canonical_json().len() > MAX_BYTES {
-            return Err(invalid("$", "over 64 KiB"));
-        }
-        Ok(())
+        check_size(self.to_canonical_json().len(), self.min_version())
     }
 
     /// Read a stored or supplied document (S01 §2.7); older versions are migrated (§3.6).
@@ -1485,29 +1603,29 @@ impl EditDoc {
             None => 1,
             Some(Value::Number(x)) => match x.as_u64() {
                 Some(x @ 1..) => x,
-                _ => return Err(invalid("v", "must be 1 or 2")),
+                _ => return Err(invalid("v", "must be 1, 2 or 3")),
             },
-            Some(_) => return Err(invalid("v", "must be 1 or 2")),
+            Some(_) => return Err(invalid("v", "must be 1, 2 or 3")),
         };
-        if ver > 2 {
+        let known = u32::try_from(ver).ok().filter(|v| *v <= VERSION);
+        let Some(known) = known else {
             return Ok(Loaded::Newer {
                 v: ver,
                 raw: s.to_string(),
             });
-        }
-        if s.len() > MAX_BYTES {
-            return Err(invalid("$", "over 64 KiB"));
-        }
-        let doc = if ver == 2 {
+        };
+        check_size(s.len(), known)?;
+        let mut doc: EditDoc = if known >= 2 {
             serde_json::from_value(val.clone()).map_err(|e| bad_doc(&val, &e.to_string()))?
         } else {
             from_v1(&v1::EditDoc::from_json(s).map_err(|e| bad(&e))?)?
         };
+        doc.v = doc.min_version();
         doc.validate()?;
         Ok(Loaded::Current(doc))
     }
 
-    /// Canonical JSON (S01 §3.1): ops in fixed order, defaults omitted, explicit `auto_wb`,
+    /// Canonical JSON (S01 §3.1): the lowest version that fits, ops in fixed order, defaults omitted, explicit `auto_wb`,
     /// `sharpen.radius`, `sharpen.masking`, `nr.detail` and `grain.size` kept. Equal edits give equal bytes.
     /// Callers validate first: a non-finite number has no JSON form (debug builds assert).
     pub fn to_canonical_json(&self) -> String {
@@ -1525,7 +1643,13 @@ impl EditDoc {
             "canonical form of a document with a non-finite number"
         );
         let mut d = self.clone();
+        d.v = d.min_version();
         d.ops.sort_by_key(Op::rank);
+        for op in &mut d.ops {
+            if let Op::Local(l) = op {
+                *l = l.rounded();
+            }
+        }
         // Cannot fail (derived `Serialize`, string keys); on a bug, return the document unpruned.
         let Ok(mut root) = serde_json::to_value(&d) else {
             debug_assert!(false, "document does not serialise");
@@ -1600,6 +1724,7 @@ impl EditDoc {
         }
         let mut new: EditDoc = serde_json::from_value(root).map_err(|e| arg(&e.to_string()))?;
         new.ops.sort_by_key(Op::rank);
+        new.v = new.min_version();
         new.validate()?;
         *self = new;
         Ok(())
@@ -1630,6 +1755,17 @@ impl EditDoc {
             .iter()
             .find_map(|o| match o {
                 Op::Retouch(x) => Some(x.spots.as_slice()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+
+    /// The masks, in the order the list shows.
+    pub fn masks(&self) -> &[LocalMask] {
+        self.ops
+            .iter()
+            .find_map(|o| match o {
+                Op::Local(x) => Some(x.masks.as_slice()),
                 _ => None,
             })
             .unwrap_or_default()
@@ -1713,6 +1849,7 @@ fn check_spots(spots: &[Spot]) -> Result<(), EditError> {
         for (field, v) in [("sx", s.sx), ("sy", s.sy)] {
             match (s.kind, v) {
                 (SpotKind::Heal, None) => return Err(at(field, "heal needs a source")),
+                (SpotKind::Clone, None) => return Err(at(field, "clone needs a source")),
                 (SpotKind::RedEye, Some(_)) => return Err(at(field, "red_eye has no source")),
                 _ => {}
             }
@@ -1744,7 +1881,7 @@ fn prune(v: &mut Value, path: &str) -> bool {
         "geometry.crop" => is(&[0.0, 0.0, 1.0, 1.0]),
         "basic.wb_pick" => is(&[1.0, 1.0]),
         "basic.wb_preset" => *v == "as_shot",
-        "retouch.spots" => v.as_array().is_some_and(Vec::is_empty),
+        "retouch.spots" | "local.masks" => v.as_array().is_some_and(Vec::is_empty),
         _ if path.starts_with("curve.") => v.as_array().is_some_and(|a| {
             a.len() == 2
                 && a.iter().zip([[0.0, 0.0], [1.0, 1.0]]).all(|(p, w)| {
@@ -1937,7 +2074,7 @@ fn look_for(doc: &EditDoc) -> Result<Look, EditError> {
 
 /// The v1 inputs that render `doc`: the preset's `Look` (neutral with no preset) and the v1 document.
 // ponytail: v1 cannot render `curve`, `detail.sharpen`, `detail.nr`, `detail.dehaze`, `basic.wb_preset`, `basic.wb_pick`,
-// `geometry.flip_h`, `geometry.flip_v` and `optics.distortion = false`; they are dropped here and
+// the split-tone midtones, `geometry.flip_h`, `geometry.flip_v`, `optics` and `local`; they are dropped here and
 // rendered from Phase 2 (S02).
 pub fn to_v1(doc: &EditDoc) -> Result<(Look, v1::EditDoc), EditError> {
     doc.validate()?;
@@ -1956,9 +2093,13 @@ pub fn to_v1(doc: &EditDoc) -> Result<(Look, v1::EditDoc), EditError> {
             Op::Detail(x) => d = x.clone(),
             Op::Effects(x) => e = x.clone(),
             Op::Geometry(x) => g = x.clone(),
-            Op::Curve(_) | Op::Optics(_) | Op::Retouch(_) => {}
+            Op::Curve(_) | Op::Optics(_) | Op::Retouch(_) | Op::Local(_) => {}
         }
     }
+    if let Some(s) = &mut b.split_tone {
+        (s.midtone_hue, s.midtone_sat) = (None, None);
+    }
+    b.split_tone = b.split_tone.filter(|s| *s != SplitTone::default());
     let mut bm = obj(&b);
     bm.remove("wb_preset");
     bm.remove("wb_pick");
@@ -2026,7 +2167,7 @@ impl Flat {
                 Op::Basic(x) => b = x.clone(),
                 Op::Detail(x) => d = x.clone(),
                 Op::Effects(x) => e = x.clone(),
-                Op::Curve(_) | Op::Optics(_) | Op::Geometry(_) | Op::Retouch(_) => {}
+                Op::Curve(_) | Op::Optics(_) | Op::Geometry(_) | Op::Retouch(_) | Op::Local(_) => {}
             }
         }
         let mut p = Params {
@@ -2066,6 +2207,8 @@ impl Flat {
             p.split = [
                 f(s.shadow_hue),
                 f(s.shadow_sat),
+                f(s.midtone_hue),
+                f(s.midtone_sat),
                 f(s.highlight_hue),
                 f(s.highlight_sat),
                 f(s.balance),
@@ -2149,7 +2292,7 @@ pub fn resolve_ops(
     ] {
         *v = v.max(0.0);
     }
-    for i in [1, 3] {
+    for i in [1, 3, 5] {
         if let Some(v) = p.split.get_mut(i) {
             *v = v.max(0.0);
         }
@@ -2178,6 +2321,11 @@ fn resolve_unclamped(
         _ => None,
     });
     let basic = basic.unwrap_or_default();
+    let optics = doc.ops.iter().find_map(|o| match o {
+        Op::Optics(x) => Some(x.clone()),
+        _ => None,
+    });
+    let optics = optics.unwrap_or_default();
     let mut p = Params {
         exposure_target_ev: (preset_normalize.exposure_target_ev * s as f64
             + norm.and_then(|n| n.exposure_target_ev).unwrap_or(0.0))
@@ -2242,16 +2390,11 @@ fn resolve_unclamped(
         wb_preset: basic.wb_preset.map_or(Default::default(), Into::into),
         curves_preset: curves(curve_of(preset_ops), f64::from(s.clamp(0.0, 1.0))),
         curves_photo: curves(curve_of(&doc.ops), 1.0),
-        distortion: doc
-            .ops
-            .iter()
-            .find_map(|o| match o {
-                Op::Optics(x) => x.distortion,
-                _ => None,
-            })
-            .unwrap_or(true),
+        distortion: optics.distortion.unwrap_or(true),
+        distortion_amount: optics.distortion_amount.unwrap_or(0.0) as f32,
         // The photo's own, never a preset's, so never scaled by strength.
         retouch: doc.spots().to_vec(),
+        local: doc.masks().to_vec(),
         ..Default::default()
     };
     for ((out, x), y) in p.hsl.iter_mut().zip(&a.hsl).zip(&b.hsl) {
@@ -2264,12 +2407,14 @@ fn resolve_unclamped(
         a.split[1] * s + b.split[1],
         pick(a.split[2], b.split[2], b.split[3]),
         a.split[3] * s + b.split[3],
-        a.split[4] * s + b.split[4],
+        pick(a.split[4], b.split[4], b.split[5]),
+        a.split[5] * s + b.split[5],
+        a.split[6] * s + b.split[6],
     ];
     p
 }
 
-/// A preset's op list holds no `geometry`, `optics`, `retouch`, `basic.wb_preset` or `basic.wb_pick` (S01 §2.8).
+/// A preset's op list holds no `geometry`, `optics`, `retouch`, `local`, `basic.wb_preset` or `basic.wb_pick` (S01 §2.8).
 pub fn validate_preset_ops(ops: &[Op]) -> Result<(), EditError> {
     const WHY: &str = "not allowed in a preset";
     for op in ops {
@@ -2277,6 +2422,7 @@ pub fn validate_preset_ops(ops: &[Op]) -> Result<(), EditError> {
             Op::Geometry(_) => return Err(invalid("geometry", WHY)),
             Op::Optics(_) => return Err(invalid("optics", WHY)),
             Op::Retouch(_) => return Err(invalid("retouch", WHY)),
+            Op::Local(_) => return Err(invalid("local", WHY)),
             Op::Basic(b) if b.wb_preset.is_some() => {
                 return Err(invalid("basic.wb_preset", WHY));
             }
@@ -2329,7 +2475,8 @@ pub struct Panel {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PanelSection {
-    /// `light`, `colour`, `detail`, `effects`, `geometry` or `optics`; for the tabs of the HSL control `h`, `s` or `l`.
+    /// `light`, `wb`, `colour`, `detail`, `effects`, `geometry` or `optics`, each a `Group` name; for the tabs of the HSL
+    /// control `h`, `s` or `l`.
     pub id: String,
     pub label: String,
     /// In S10 §2.2 order.
@@ -2353,10 +2500,16 @@ pub struct PanelControl {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub group: Option<String>,
-    /// The name shown under `group` ("Amount"); `label` stays the full name for VoiceOver, tooltips and help.
+    /// The name shown where the heading or tab above says the rest ("Amount", "Red"); `label` stays the full name for
+    /// VoiceOver, tooltips and help.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub short: Option<String>,
+    /// The colours of a slider's track as sRGB, evenly spaced from its low end to its high end: what the slider does,
+    /// not what it makes of this photo. None for a plain track.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub track: Option<Vec<[u8; 3]>>,
 }
 
 /// One value of a choice control and its visible name.
@@ -2395,16 +2548,77 @@ impl WbPreset {
     }
 }
 
-/// The five split-toning fields in panel order, with their labels.
-const SPLIT_FIELDS: [(&str, &str); 5] = [
+/// The colour-grading fields in panel order, which is also the order of `Params::split`, with their labels.
+const SPLIT_FIELDS: [(&str, &str); 7] = [
     ("shadow_hue", "Shadow hue"),
-    ("shadow_sat", "Shadow saturation"),
+    ("shadow_sat", "Shadow strength"),
+    ("midtone_hue", "Midtone hue"),
+    ("midtone_sat", "Midtone strength"),
     ("highlight_hue", "Highlight hue"),
-    ("highlight_sat", "Highlight saturation"),
+    ("highlight_sat", "Highlight strength"),
     ("balance", "Balance"),
 ];
 
-/// What a control is. HSL and split toning carry their child sliders; the other composites carry no data.
+/// The colours the HSL sliders are named after, in degrees and in `look::HUES` order: `HUE_CENTRES` in `render.rs`.
+const HUE_DEGREES: [f32; 8] = [0.0, 30.0, 60.0, 120.0, 180.0, 240.0, 270.0, 300.0];
+
+/// An HSV colour as sRGB bytes: `h` in degrees, `s` and `v` 0..1.
+fn track_colour(h: f32, s: f32, v: f32) -> [u8; 3] {
+    [5.0, 3.0, 1.0].map(|n| {
+        let k = (n + h.rem_euclid(360.0) / 60.0) % 6.0;
+        ((v - v * s * k.min(4.0 - k).clamp(0.0, 1.0)) * 255.0).round() as u8
+    })
+}
+
+/// The track of the slider at `path` (`PanelControl::track`). Mid tones only, so a track stands out from a light and
+/// from a dark panel, and the ends match what the render does: temperature warms and tint goes magenta to the right,
+/// an HSL hue moves 30 degrees either way.
+fn track_of(path: &str) -> Option<Vec<[u8; 3]>> {
+    let grey = track_colour(0.0, 0.0, 0.6);
+    // Once round the colour wheel, with the saturation of each of the seven stops.
+    let wheel = |s: fn(u8) -> f32| {
+        let stop = |i: u8| track_colour(f32::from(i) * 60.0, s(i), 0.6 + 0.3 * s(i));
+        (0..=6).map(stop).collect()
+    };
+    Some(match path {
+        "basic.temp" => vec![
+            track_colour(215.0, 0.7, 0.85),
+            grey,
+            track_colour(40.0, 0.75, 0.9),
+        ],
+        "basic.tint" => vec![
+            track_colour(120.0, 0.6, 0.7),
+            grey,
+            track_colour(300.0, 0.6, 0.85),
+        ],
+        "basic.vibrance" | "basic.saturation" => wheel(|i| f32::from(i) / 6.0 * 0.8),
+        "basic.split_tone.shadow_hue"
+        | "basic.split_tone.midtone_hue"
+        | "basic.split_tone.highlight_hue" => wheel(|_| 0.65),
+        _ => {
+            let (hue, ch) = path.strip_prefix("basic.hsl.")?.split_once('.')?;
+            let at = v1::HUES.iter().position(|h| *h == hue)?;
+            let h = *HUE_DEGREES.get(at)?;
+            match ch {
+                "h" => [-30.0, 0.0, 30.0]
+                    .map(|d| track_colour(h + d, 0.7, 0.85))
+                    .to_vec(),
+                "s" => vec![
+                    track_colour(h, 0.0, 0.6),
+                    track_colour(h, 0.45, 0.72),
+                    track_colour(h, 0.9, 0.85),
+                ],
+                _ => vec![
+                    track_colour(h, 0.7, 0.4),
+                    track_colour(h, 0.7, 0.7),
+                    track_colour(h, 0.45, 0.95),
+                ],
+            }
+        }
+    })
+}
+
+/// What a control is. HSL and colour grading carry their child sliders; the other composites carry no data.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -2429,7 +2643,7 @@ pub enum ControlKind {
     Hsl {
         tabs: Vec<PanelSection>,
     },
-    /// The five split-toning sliders in panel order.
+    /// The colour-grading sliders in panel order. `group` names the tones a slider colours; Balance, for all, has none.
     SplitTone {
         controls: Vec<PanelControl>,
     },
@@ -2452,6 +2666,7 @@ pub fn panel() -> Panel {
             fields,
             group: None,
             short: None,
+            track: track_of(id),
         };
     // A composite that owns just its own id.
     let own = |id: &str, label: &str, front: bool, kind: ControlKind| {
@@ -2502,13 +2717,15 @@ pub fn panel() -> Panel {
                         .next()
                         .map(|f| f.to_uppercase().chain(name).collect())
                         .unwrap_or_default();
-                    slider(
+                    let mut c = slider(
                         &format!("basic.hsl.{hue}.{t}"),
                         &format!("{cap} {}", tab_label.to_lowercase()),
                         false,
                         1.0,
                         zero,
-                    )
+                    );
+                    c.short = Some(cap);
+                    c
                 })
                 .collect();
             section(t, tab_label, controls)
@@ -2521,7 +2738,20 @@ pub fn panel() -> Panel {
         .collect();
     let split_controls: Vec<PanelControl> = SPLIT_FIELDS
         .iter()
-        .map(|(k, label)| slider(&format!("basic.split_tone.{k}"), label, false, 1.0, zero))
+        .map(|(k, label)| {
+            let mut c = slider(&format!("basic.split_tone.{k}"), label, false, 1.0, zero);
+            let (group, short) = match *k {
+                "shadow_hue" => (Some("Shadows"), Some("Hue")),
+                "shadow_sat" => (Some("Shadows"), Some("Strength")),
+                "midtone_hue" => (Some("Midtones"), Some("Hue")),
+                "midtone_sat" => (Some("Midtones"), Some("Strength")),
+                "highlight_hue" => (Some("Highlights"), Some("Hue")),
+                "highlight_sat" => (Some("Highlights"), Some("Strength")),
+                _ => (None, None),
+            };
+            (c.group, c.short) = (group.map(str::to_string), short.map(str::to_string));
+            c
+        })
         .collect();
     let split_fields = split_controls.iter().map(|c| c.id.clone()).collect();
     let mut panel = Panel {
@@ -2535,6 +2765,7 @@ pub fn panel() -> Panel {
                     slider("basic.contrast", "Contrast", true, 1.0, zero),
                     slider("basic.highlights", "Highlights", true, 1.0, zero),
                     slider("basic.shadows", "Shadows", true, 1.0, zero),
+                    slider("normalize.subject_lift", "Subject light", true, 0.05, zero),
                     slider("basic.whites", "Whites", false, 1.0, zero),
                     slider("basic.blacks", "Blacks", false, 1.0, zero),
                     slider("basic.skew", "Midtone balance", false, 1.0, zero),
@@ -2550,16 +2781,13 @@ pub fn panel() -> Panel {
                 ],
             ),
             section(
-                "colour",
-                "Colour",
+                "wb",
+                "White balance",
                 vec![
-                    slider("basic.temp", "Temperature", true, 1.0, zero),
-                    slider("basic.vibrance", "Vibrance", true, 1.0, zero),
-                    slider("basic.tint", "Tint", false, 1.0, zero),
                     own(
                         "basic.wb_preset",
                         "White balance",
-                        false,
+                        true,
                         ControlKind::Choice {
                             default: "as_shot".to_string(),
                             options: wb_options,
@@ -2568,11 +2796,20 @@ pub fn panel() -> Panel {
                     c(
                         "wb_picker",
                         "White balance picker",
-                        false,
+                        true,
                         ControlKind::WbPicker,
                         vec!["basic.wb_pick".to_string()],
                     ),
-                    slider("basic.saturation", "Saturation", false, 1.0, zero),
+                    slider("basic.temp", "Temperature", true, 1.0, zero),
+                    slider("basic.tint", "Tint", true, 1.0, zero),
+                ],
+            ),
+            section(
+                "colour",
+                "Colour",
+                vec![
+                    slider("basic.vibrance", "Vibrance", true, 1.0, zero),
+                    slider("basic.saturation", "Saturation", true, 1.0, zero),
                     c(
                         "basic.hsl",
                         "HSL",
@@ -2582,7 +2819,7 @@ pub fn panel() -> Panel {
                     ),
                     c(
                         "basic.split_tone",
-                        "Split toning",
+                        "Colour grading",
                         false,
                         ControlKind::SplitTone {
                             controls: split_controls,
@@ -2669,23 +2906,34 @@ pub fn panel() -> Panel {
             section(
                 "optics",
                 "Optics",
-                vec![switch("optics.distortion", "Distortion correction", true)],
+                vec![
+                    switch("optics.distortion", "Distortion correction", true),
+                    slider(
+                        "optics.distortion_amount",
+                        "Manual distortion",
+                        false,
+                        1.0,
+                        zero,
+                    ),
+                ],
             ),
         ],
         strength: slider("strength", "Strength", false, 0.01, Some(1.0)),
     };
-    // Sub-groups (owner 2026-12-14): the three sharpening and three noise reduction sliders under one heading each.
+    // Sub-groups (owner 2026-12-14): sliders of one tool under one heading. The section's heading names the preset row.
     for c in panel.sections.iter_mut().flat_map(|s| &mut s.controls) {
         let (group, short) = match c.id.as_str() {
-            "detail.sharpen.amount" => ("Sharpening", "Amount"),
-            "detail.sharpen.radius" => ("Sharpening", "Radius"),
-            "detail.sharpen.masking" => ("Sharpening", "Masking"),
-            "detail.nr.luma" => ("Noise reduction", "Luma"),
-            "detail.nr.color" => ("Noise reduction", "Colour"),
-            "detail.nr.detail" => ("Noise reduction", "Detail"),
+            "basic.wb_preset" => (None, Some("Preset")),
+            "detail.sharpen.amount" => (Some("Sharpening"), Some("Amount")),
+            "detail.sharpen.radius" => (Some("Sharpening"), Some("Radius")),
+            "detail.sharpen.masking" => (Some("Sharpening"), Some("Masking")),
+            "detail.nr.luma" => (Some("Noise reduction"), Some("Luma")),
+            "detail.nr.color" => (Some("Noise reduction"), Some("Colour")),
+            "detail.nr.detail" => (Some("Noise reduction"), Some("Detail")),
+            "detail.clarity" | "detail.dehaze" => (Some("Clarity and haze"), None),
             _ => continue,
         };
-        (c.group, c.short) = (Some(group.to_string()), Some(short.to_string()));
+        (c.group, c.short) = (group.map(str::to_string), short.map(str::to_string));
     }
     panel
 }
@@ -3053,10 +3301,10 @@ mod panel_tests {
         let ids: Vec<&str> = p.sections.iter().map(|s| s.id.as_str()).collect();
         assert_eq!(
             ids,
-            ["light", "colour", "detail", "effects", "geometry", "optics"]
+            ["light", "wb", "colour", "detail", "effects", "geometry", "optics"]
         );
 
-        // A control and the children of HSL and split toning.
+        // A control and the children of HSL and colour grading.
         fn walk(c: &PanelControl) -> Vec<&PanelControl> {
             let mut out = vec![c];
             match &c.kind {
@@ -3163,6 +3411,8 @@ mod panel_tests {
             [
                 "basic.split_tone.shadow_hue",
                 "basic.split_tone.shadow_sat",
+                "basic.split_tone.midtone_hue",
+                "basic.split_tone.midtone_sat",
                 "basic.split_tone.highlight_hue",
                 "basic.split_tone.highlight_sat",
                 "basic.split_tone.balance",
@@ -3200,17 +3450,17 @@ mod panel_tests {
     }
 
     /// The `ops` of the mac fixtures' full document (crates/api/tests/mac_fixtures.rs `FULL_DOC`).
-    const FULL_OPS: &str = r#"{"v":2,"ops":[
+    const FULL_OPS: &str = r#"{"v":2,"normalize":{"subject_lift":0.2},"ops":[
 {"basic":{"exposure_ev":0.5,"contrast":10,"highlights":-20,"shadows":15,"whites":5,"blacks":-5,"skew":3,
 "temp":12,"tint":-4,"vibrance":8,"saturation":-6,"wb_preset":"cloudy","wb_pick":[0.4,0.6],"monochrome":true,
 "hsl":{"red":{"h":5,"s":-10,"l":2},"orange":{"h":-3,"s":4,"l":1},"yellow":{"h":1,"s":2,"l":3},
 "green":{"h":-8,"s":-20,"l":0},"aqua":{"h":2,"s":0,"l":-4},"blue":{"h":-5,"s":12,"l":-6},
 "purple":{"h":0,"s":3,"l":5},"magenta":{"h":4,"s":-2,"l":1}},
-"split_tone":{"balance":10,"highlight_hue":40,"highlight_sat":20,"shadow_hue":220,"shadow_sat":15}}},
+"split_tone":{"balance":10,"highlight_hue":40,"highlight_sat":20,"midtone_hue":120,"midtone_sat":10,"shadow_hue":220,"shadow_sat":15}}},
 {"curve":{"luma":[[0,0],[0.5,0.55],[1,1]],"r":[[0,0],[1,0.95]],"g":[[0,0.02],[1,1]],"b":[[0,0],[1,1]]}},
 {"detail":{"clarity":12,"dehaze":30,"nr":{"luma":20,"color":25,"detail":60},"sharpen":{"amount":40,"radius":1.2,"masking":30}}},
 {"effects":{"fade":10,"vignette":-20,"grain":{"amount":15,"size":1.5}}},
-{"optics":{"distortion":false}},
+{"optics":{"distortion":false,"distortion_amount":-12}},
 {"geometry":{"crop":[0.1,0.1,0.8,0.8],"flip_h":true,"flip_v":false,"rotate":90,"straighten":2.5}},
 {"retouch":{"spots":[{"kind":"heal","x":0.5,"y":0.4,"r":0.01,"feather":0.5,"sx":0.6,"sy":0.4}]}}
 ]}"#;
@@ -3239,6 +3489,7 @@ mod panel_tests {
         let full: EditDoc = serde_json::from_str(FULL_OPS).unwrap();
         for (section, g) in [
             ("light", Group::Light),
+            ("wb", Group::Wb),
             ("colour", Group::Colour),
             ("detail", Group::Detail),
             ("effects", Group::Effects),
@@ -3246,7 +3497,7 @@ mod panel_tests {
             ("optics", Group::Optics),
         ] {
             let s = p.sections.iter().find(|s| s.id == section).unwrap();
-            let reset = reset_group(&full, g);
+            let reset = reset_section(&full, g);
             for f in s.controls.iter().flat_map(|c| &c.fields) {
                 assert!(full.get_value(f).is_some(), "{f}: absent in the full doc");
                 if f == "retouch.spots" {
@@ -3272,7 +3523,92 @@ mod panel_tests {
         for op in root["ops"].as_array().unwrap() {
             leaves("", op, &mut doc_leaves);
         }
+        leaves("normalize", &root["normalize"], &mut doc_leaves);
         assert_eq!(owned, doc_leaves);
+    }
+
+    /// S10-A69: an edited section is one whose Reset would change the photo: sliders, a curve and photo-only values; a
+    /// stored default is not an edit, and neither is what the preset sets or Auto's `auto_wb`.
+    #[test]
+    fn s10_a69_edited_sections() {
+        let of = |ops: Value, normalize: Value| {
+            let d =
+                json!({ "v": 2, "preset": "moody-dark@1.0.0", "ops": ops, "normalize": normalize });
+            let d: EditDoc = serde_json::from_value(d).unwrap();
+            assert_eq!(fine_tune(&d).unwrap().edited, edited_sections(&d));
+            edited_sections(&d)
+        };
+        let none: [&str; 0] = [];
+        assert_eq!(of(json!([]), json!({})), none);
+        let defaults = json!([
+            { "basic": { "contrast": 0, "wb_preset": "as_shot", "monochrome": false } },
+            { "curve": { "r": [[0, 0], [1, 1]] } },
+            { "optics": { "distortion": true } }
+        ]);
+        assert_eq!(of(defaults, json!({ "subject_lift": 0 })), none);
+        for (op, want) in [
+            (json!({ "basic": { "contrast": 1 } }), "light"),
+            (json!({ "curve": { "b": [[0, 0.1], [1, 1]] } }), "light"),
+            (json!({ "basic": { "wb_pick": [1.2, 0.9] } }), "wb"),
+            (json!({ "basic": { "wb_preset": "shade" } }), "wb"),
+            (
+                json!({ "basic": { "hsl": { "red": { "l": 3 } } } }),
+                "colour",
+            ),
+            (
+                json!({ "detail": { "sharpen": { "radius": 1.0 } } }),
+                "detail",
+            ),
+            (json!({ "effects": { "fade": -5 } }), "effects"),
+            (json!({ "optics": { "distortion": false } }), "optics"),
+        ] {
+            assert_eq!(of(json!([op]), json!({})), [want], "{op}");
+        }
+        assert_eq!(of(json!([]), json!({ "subject_lift": 0.2 })), ["light"]);
+        // Auto's, and no control shows it
+        assert_eq!(of(json!([]), json!({ "auto_wb": "off" })), none);
+        assert_eq!(of(json!([]), json!({ "exposure_target_ev": 1.0 })), none);
+        let full: EditDoc = serde_json::from_str(FULL_OPS).unwrap();
+        assert_eq!(edited_sections(&full).len(), panel().sections.len());
+    }
+
+    /// S10-A70: which sliders have colour stops, and that the ends go the way the render does.
+    #[test]
+    fn s10_a70_tracks() {
+        let p = panel();
+        let mut with = Vec::new();
+        for c in top_level(&p) {
+            let kids: Vec<&PanelControl> = match &c.kind {
+                ControlKind::Hsl { tabs } => tabs.iter().flat_map(|t| &t.controls).collect(),
+                ControlKind::SplitTone { controls } => controls.iter().collect(),
+                _ => vec![c],
+            };
+            with.extend(kids.into_iter().filter(|c| c.track.is_some()));
+        }
+        assert_eq!(with.len(), 4 + 24 + 3);
+        assert!(with.iter().all(|c| c.track.as_ref().unwrap().len() >= 3));
+        let ends = |id: &str| {
+            let t = with.iter().find(|c| c.id == id).unwrap().track.clone();
+            let t = t.unwrap();
+            (t[0], t[t.len() - 1])
+        };
+        let is_grey = |[r, g, b]: [u8; 3]| r == g && g == b;
+        // Temperature: blue to amber. Tint: green to magenta. Both grey in the middle, at 0.
+        let (cool, warm) = ends("basic.temp");
+        assert!(cool[2] > cool[0] && warm[0] > warm[2]);
+        let (green, magenta) = ends("basic.tint");
+        assert!(green[1] > green[0] && magenta[0] > magenta[1] && magenta[2] > magenta[1]);
+        for id in ["basic.vibrance", "basic.saturation", "basic.hsl.blue.s"] {
+            let (lo, hi) = ends(id);
+            assert!(is_grey(lo) && !is_grey(hi), "{id}");
+        }
+        // Red hue: 30 degrees either way, so pink to orange.
+        let (pink, orange) = ends("basic.hsl.red.h");
+        assert!(pink[2] > pink[1] && orange[1] > orange[2]);
+        let (dark, light) = ends("basic.hsl.green.l");
+        assert!(dark[1] < light[1]);
+        let (lo, hi) = ends("basic.split_tone.shadow_hue");
+        assert_eq!(lo, hi, "the wheel closes");
     }
 
     #[test]
@@ -3347,6 +3683,15 @@ mod panel_tests {
         assert_eq!(pair(0, 0), ("basic.hsl.red.h", "Red hue"));
         assert_eq!(pair(1, 1), ("basic.hsl.orange.s", "Orange saturation"));
         assert_eq!(pair(2, 7), ("basic.hsl.magenta.l", "Magenta luminance"));
+        for t in &tabs {
+            let short: Vec<_> = t
+                .controls
+                .iter()
+                .filter_map(|c| c.short.as_deref())
+                .collect();
+            let names = "Red Orange Yellow Green Aqua Blue Purple Magenta";
+            assert_eq!(short.join(" "), names);
+        }
         for c in tabs.iter().flat_map(|t| &t.controls) {
             assert_eq!(
                 c.kind,
@@ -3383,9 +3728,11 @@ mod panel_tests {
             got,
             [
                 ("basic.split_tone.shadow_hue", "Shadow hue", 0.0, 360.0),
+                ("basic.split_tone.shadow_sat", "Shadow strength", 0.0, 100.0),
+                ("basic.split_tone.midtone_hue", "Midtone hue", 0.0, 360.0),
                 (
-                    "basic.split_tone.shadow_sat",
-                    "Shadow saturation",
+                    "basic.split_tone.midtone_sat",
+                    "Midtone strength",
                     0.0,
                     100.0
                 ),
@@ -3397,7 +3744,7 @@ mod panel_tests {
                 ),
                 (
                     "basic.split_tone.highlight_sat",
-                    "Highlight saturation",
+                    "Highlight strength",
                     0.0,
                     100.0
                 ),

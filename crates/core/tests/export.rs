@@ -8,6 +8,7 @@ mod common;
 use rawflow_core::edit::EditDoc;
 use rawflow_core::export::*;
 use rawflow_core::library::*;
+use rawflow_core::render;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -19,6 +20,7 @@ fn tmp(tag: &str) -> PathBuf {
         N.fetch_add(1, Ordering::Relaxed)
     ));
     std::fs::create_dir_all(&p).unwrap();
+    common::remove_at_end(&p);
     p.canonicalize().unwrap()
 }
 
@@ -371,7 +373,7 @@ fn p1_unexportable_photos_are_skipped_with_their_codes() {
     let db = rusqlite::Connection::open(dest.parent().unwrap().join("data/library.db")).unwrap();
     db.execute(
         "UPDATE state SET doc_json=?2 WHERE hash=?1",
-        [&h(&newer), r#"{"v":3,"ops":[]}"#],
+        [&h(&newer), r#"{"v":4,"ops":[]}"#],
     )
     .unwrap();
     db.execute(
@@ -746,7 +748,7 @@ fn p1_run_does_not_trust_the_plan() {
 // ---- S08 cases with real renders (small synthetic originals, S02 item 10) ----
 
 use rawflow_core::exif;
-use rawflow_core::render::{self, Frame32};
+use rawflow_core::render::Frame32;
 use rawflow_core::tiff::Tiff;
 use std::io::Write;
 
@@ -962,6 +964,52 @@ fn s08_a5_a6_resize_rules() {
     assert_eq!(b3(&at_n), b3(&orig));
 }
 
+/// S08-A59: an export that shrank the photo is `resize` plus a mild sharpening; one at full size, or already small
+/// enough, is the frame itself.
+#[test]
+fn s08_a59_only_a_shrunk_export_is_sharpened() {
+    let (lib, photos, dest) = fresh("sharpen");
+    let path = photos.join("A.png");
+    let a = png_photo(&lib, &path, 600, 400, 1);
+    let look = rawflow_core::presets::find("true-natural").unwrap();
+    let seed = render::grain_seed(hex(&a));
+    let frame = || {
+        render::frame(&path, &look, &EditDoc::default(), seed)
+            .unwrap()
+            .0
+    };
+    let one = |resize: Resize, tag: &str| {
+        let d = dest.join(tag);
+        std::fs::create_dir_all(&d).unwrap();
+        let mut s = settings(&d);
+        s.resize = resize;
+        s.format = ExportFormat::Png16;
+        let (p, r) = export(&lib, std::slice::from_ref(&a), &s);
+        assert_eq!(r.written.len(), 1, "{r:?}");
+        image::open(&p.items[0].target_path).unwrap().into_rgb16()
+    };
+    let full = render::quantize16(&frame());
+    assert!(one(Resize::Original, "orig").as_raw() == &full);
+    assert!(one(Resize::LongEdge(600), "same").as_raw() == &full);
+
+    let plain = render::quantize16(&rawflow_core::geometry::resize(frame(), 256));
+    let got = one(Resize::LongEdge(256), "small");
+    assert_eq!(got.dimensions(), (256, 171));
+    // Mean step between neighbours in a row, and the mean value.
+    let measure = |px: &[u16]| {
+        let step: f64 = px
+            .windows(4)
+            .map(|p| (f64::from(p[0]) - f64::from(p[3])).abs())
+            .sum();
+        let mean: f64 = px.iter().map(|v| f64::from(*v)).sum();
+        (step / px.len() as f64, mean / px.len() as f64)
+    };
+    let ((s0, m0), (s1, m1)) = (measure(&plain), measure(got.as_raw()));
+    eprintln!("S08-A59 step {s0:.0} -> {s1:.0}, mean {m0:.0} -> {m1:.0}");
+    assert!(s1 > 1.1 * s0 && s1 < 1.4 * s0, "step {s0} -> {s1}");
+    assert!((m1 - m0).abs() < 65.0, "mean {m0} -> {m1}");
+}
+
 #[test]
 fn s08_a7_date_token_from_the_original_and_the_mtime() {
     let (lib, photos, dest) = fresh("datetok");
@@ -1065,7 +1113,7 @@ fn s08_a19_run_line_counts_written_and_skipped() {
     let db = rusqlite::Connection::open(dest.parent().unwrap().join("data/library.db")).unwrap();
     db.execute(
         "UPDATE state SET doc_json=?2 WHERE hash=?1",
-        [hex(&newer), r#"{"v":3,"ops":[]}"#],
+        [hex(&newer), r#"{"v":4,"ops":[]}"#],
     )
     .unwrap();
     db.execute(
@@ -1115,10 +1163,8 @@ fn s08_a20_a_file_cut_after_the_plan_fails_alone() {
     assert_eq!(r.written.len(), 2, "{r:?}");
     assert_eq!(r.failed.len(), 1);
     assert_eq!(r.failed[0].0, hex(&b));
-    assert!(
-        ["E_DECODE_CORRUPT", "E_DECODE_UNSUPPORTED"].contains(&r.failed[0].1.as_str()),
-        "{r:?}"
-    );
+    // S04 item 10a: a changed file is not this photo any more, so it is not even decoded
+    assert_eq!(r.failed[0].1, "E_FILE_UNREADABLE", "{r:?}");
     assert_eq!(files(&dest), ["A.jpg", "C.jpg"], "no tmp file");
 }
 

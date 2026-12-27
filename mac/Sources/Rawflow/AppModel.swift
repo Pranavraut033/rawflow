@@ -34,7 +34,10 @@ final class AppModel {
     var themeSetting = "system"
     var palette: ThemePalette?
     private(set) var router: KeyRouter?
-    private(set) var nav = Navigation(view: .library)
+    private(set) var nav = Navigation(view: .library) {
+        // Leaving Edit is Done for an open crop tool.
+        didSet { if oldValue.view == .edit, nav.view != .edit { edit.keepCrop() } }
+    }
     var items: [Item] = []
     var itemsError: String?
     /// The folder and filters a grid query is for.
@@ -56,15 +59,25 @@ final class AppModel {
     var gridSeen = false
     /// Ratings and flags shown but not saved yet, by photo and in the order pressed.
     var unsaved: [String: [(id: Int, mark: Mark)]] = [:]
+    /// The same photos with the rating and flag the library has.
+    @ObservationIgnored var savedItems: [String: Item] = [:]
     @ObservationIgnored var saving: Task<Void, Never>?
     @ObservationIgnored var saves = 0
+    /// The ratings and flags that were saved, for Undo in Library; those of another folder's photos are gone.
+    var marks = UndoStack<[MarkChange]>()
+    /// The toast whose Undo is for the newest of them.
+    @ObservationIgnored var marksToast: Int?
+    /// The toasts with a Retry, and the marks it sets; nil when it undoes or redoes a step. `show` drops the outdated ones.
+    @ObservationIgnored var retries: [(toast: Int, failed: [MarkChange]?)] = []
     var thumbs: [ItemKey: NSImage] = [:]
     /// The image before an edit's new thumbnail, shown until that arrives.
     var lastThumbs: [ItemKey: NSImage] = [:]
     var failedThumbs: Set<ItemKey> = []
     /// Library's view of the photos: chips, smart list and sort, and the folder (nil: all folders).
     var options = GridOptions.all
-    var folder: Int?
+    var folder: Int? {
+        didSet { if folder != oldValue { forgetMarks() } }
+    }
     var folders: [Folder] = []
     /// Every trip with its status, as of `tripsTurn` (`FlowModel.turn`).
     private(set) var trips: [Trip] = []
@@ -121,6 +134,8 @@ final class AppModel {
     var notice: Notice?
     /// Asks the window to open the keyboard shortcuts window (`help.shortcuts`).
     var shortcuts = false
+    /// When this app last asked for the day's copy of the library.
+    @ObservationIgnored var copyAsked: Date?
     /// The `--perf` record, nil without the flag (S14 §4).
     var perf: PerfLog? = CommandLine.arguments.contains("--perf") ? PerfLog() : nil
     private(set) var client: ServeClient?
@@ -135,6 +150,7 @@ final class AppModel {
     @ObservationIgnored private(set) lazy var export = ExportModel(app: self)
     @ObservationIgnored private(set) lazy var flow = FlowModel(app: self)
     @ObservationIgnored private(set) lazy var cloud = CloudModel(app: self)
+    @ObservationIgnored private(set) lazy var extras = ExtrasModel(app: self)
     @ObservationIgnored private(set) lazy var backUp = BackUpModel(app: self)
     @ObservationIgnored private(set) lazy var backups = BackupsModel(app: self)
 
@@ -192,6 +208,11 @@ final class AppModel {
         Task { [weak self] in
             for await event in client.events { self?.handle(event) }
         }
+        await openUp(client)
+    }
+
+    /// The library over a running serve: at the start, and again after a restore.
+    func openUp(_ client: ServeClient) async {
         do {
             if case .string(let theme)? = try await client.settingsGet()["theme"] { themeSetting = theme }
             phase = .loading("Bringing in your edits from rawflow 1…")
@@ -199,6 +220,7 @@ final class AppModel {
             let result = try await client.waitJob(try await client.libraryMigrateV1(MigrateReq(dryRun: false)))
             try await edit.load(client)
             if case .bool(let on)? = try await client.settingsGet()["learning_mode"] { learningMode = on }
+            await presetShelf.readLists()
             await openLibrary()
             // Nothing to say (no v1 data) goes straight in, as Tauri does.
             if case .migrate(let r)? = result, r.shoots > 0 || r.photos > 0 || !r.skipped.isEmpty {
@@ -206,6 +228,7 @@ final class AppModel {
             } else {
                 phase = .ready
             }
+            copyLibrary()
         } catch let ServeError.ipc(err) {
             // Busy library and a failed migration offer Retry; a newer library only Quit (S10 §4).
             phase = .failed(err.message, retry: err.code != .eLibraryNewer)
@@ -236,6 +259,32 @@ final class AppModel {
         let reopen = edit.detach()
         await start()
         if let reopen, phase == .ready { await edit.open(reopen) }
+    }
+
+    /// After a restore nothing shown, copied or waiting to be undone here is of the library there is now. The models start
+    /// anew, so nothing of the last library can be saved into this one.
+    func forgetLibrary() {
+        edit.stopped()
+        if let session = edit.session, let client {
+            Task { try? await client.previewClose(PreviewCloseReq(session: session)) }
+        }
+        edit = EditModel(app: self)
+        card = CardModel(app: self)
+        presetShelf = PresetsModel(app: self)
+        export = ExportModel(app: self)
+        flow = FlowModel(app: self)
+        backUp = BackUpModel(app: self)
+        backups = BackupsModel(app: self)
+        reloadTask?.cancel()
+        (itemsShown, tripsShown) = (itemsAsked, tripsAsked)  // an answer still on its way is dropped
+        (items, itemsError, answered) = ([], nil, nil)
+        (folder, folders, trips, tripsTurn) = (nil, [], [], -1)
+        forgetMarks()
+        (unsaved, savedItems, retries) = ([:], [:], [])
+        (thumbs, lastThumbs, failedThumbs) = ([:], [:], [])
+        selection = Selection()
+        (batch, editBatch, notice, toasts) = (nil, nil, nil, [])
+        (copied, clipboard, clipboardThumbs, clipboardError) = (nil, [], [:], nil)
     }
 
     /// Goes through the app delegate, which waits for serve's clean exit (`shutdown`).
@@ -290,7 +339,10 @@ final class AppModel {
             flow.changedSoon()
             edit.libraryChanged(c)
         case .serve(.settingsChanged(let changed)):
-            if changed.keys.contains(where: ["favourite_presets", "hidden_presets"].contains) { edit.requeryPresets() }
+            if changed.keys.contains(where: ["favourite_presets", "hidden_presets"].contains) {
+                edit.requeryPresets()
+                Task { await presetShelf.readLists() }
+            }
             if changed.keys.contains("theme"), let client {
                 Task {
                     if case .string(let t)? = try? await client.settingsGet()["theme"] { themeSetting = t }
@@ -401,6 +453,7 @@ final class AppModel {
     /// Reads the open view again: on window focus, and after a busy command later succeeds (S14 §2.12 item 3).
     func reread() async {
         guard phase == .ready else { return }
+        copyLibrary()
         flow.changed()  // a card or a drive may have come or gone
         await loadItems()
         if view == .edit { await edit.rereadPhoto() }
@@ -441,7 +494,14 @@ final class AppModel {
         guard phase == .ready else { return false }
         if Self.shellActions.contains(action) { return true }
         switch view {
-        case .edit: return EditModel.built.contains(action)
+        case .edit:
+            switch action {
+            // In the crop tool Undo is the tool's. A value being typed keeps its own ⌘Z, which comes through the menu.
+            case "edit.undo" where edit.cropping: return edit.canUndoCrop || edit.fieldEditing
+            case "edit.redo" where edit.cropping: return edit.cropSteps.canRedo || edit.fieldEditing
+            case "view.split": return !edit.toolOpen
+            default: return EditModel.built.contains(action)
+            }
         case .library: return Self.libraryActions.contains(action)
         case .presets: return action == "go.preset_search"
         default: return false
@@ -457,8 +517,12 @@ final class AppModel {
             if action == "select.extend", selection.cursor == nil { selection.focus(open.itemId) }
             return library(action, key: key)
         }
-        if view == .edit, ["photo.pick", "photo.reject", "photo.unflag"].contains(action) {
+        if view == .edit, ["photo.rate", "photo.pick", "photo.reject", "photo.unflag"].contains(action) {
             guard let open = edit.current else { return }
+            if action == "photo.rate" {
+                if let n = Int(key) { rate(n, targets: [open]) }
+                return
+            }
             let next: Flag =
                 switch action {
                 case "photo.pick": .pick
@@ -533,7 +597,8 @@ final class AppModel {
         let hit = router.route(
             combo, focus: effectiveFocus, modalOpen: modal,
             cropping: view == .edit && edit.cropping,
-            retouching: view == .edit && edit.retouching, at: .now)
+            retouching: view == .edit && edit.retouching,
+            masking: view == .edit && edit.masking, at: .now)
         self.router = router
         guard let hit, enabled(hit.action) else { return .ignored }
         perform(hit.action, key: hit.key)

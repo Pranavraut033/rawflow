@@ -111,10 +111,12 @@ A transition needs an animated change: use it with one of the first two. Where a
 
 **The slider:** a 4 pt track, the accent from the control's `origin` (its default: the centre on a ± slider, the low end
 on others), the preset's `tick` inside the track, a 14 pt knob with a halo on hover and press. A drag is never animated;
-with Option held it moves a tenth as far. The slider takes the focus when pressed, draws its own ring (no `Ringed`) and
+with Option held it moves a tenth as far. With `colours` (from `PanelControl.track`, made by `Tokens.track`) the track shows
+what the slider does; the fill is then only a notch at the origin, in `surface`. The slider takes the focus when pressed, draws its own ring (no `Ringed`) and
 handles no keys: the row does.
 
-**The row grid**, the same in every row, so the sliders line up:
+**The row grid**, the same in every row, so the sliders line up. Most sliders take two lines, the name and value over a
+slider as wide as the panel; a long list of alike ones (the mixer's eight colours) takes one line each, as here:
 
 | Label | Slider | Value | Reset | "?" | Row height |
 |---|---|---|---|---|---|
@@ -122,6 +124,9 @@ handles no keys: the row does.
 
 Keep the reset column while it is empty with `Color.clear`: an empty `Group` takes no space, whatever its frame. A changed
 value is in `text`, an unchanged one in `muted`.
+
+A closed section with changes of the photo's own says "Edited" at the right of its header, in `muted`; a Reset with nothing
+to reset is off.
 
 **Hierarchy:** section header 13 pt semibold in `text`, 12 pt above and 6 pt below, a hairline between sections;
 sub-header 12 pt semibold in `text`; control label 12 pt in `muted`.

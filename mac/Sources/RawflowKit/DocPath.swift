@@ -7,7 +7,7 @@ import RawflowProtocol
 
 public enum DocPath {
     /// S01 §3.1 canonical op order.
-    static let opOrder = ["basic", "curve", "detail", "effects", "optics", "geometry", "retouch"]
+    static let opOrder = ["basic", "curve", "detail", "effects", "optics", "geometry", "retouch", "local"]
 
     /// The body of an op from the document's `ops` list (e.g. `DocPath.op(doc, "curve")`).
     public static func op(_ doc: JSON, _ name: String) -> JSON? {
@@ -27,6 +27,9 @@ public enum DocPath {
         }
         return parts.dropFirst().reduce(Optional(op)) { $0?[$1] }
     }
+
+    /// A geometry field. Its controls are the crop tool's, never the Fine-tune panel's.
+    public static func isGeometry(_ path: String) -> Bool { path.hasPrefix("geometry.") }
 
     /// What the crop space depends on: every geometry field but the crop. It changes when the space must be asked again.
     public static func geometryKey(_ doc: JSON) -> String {

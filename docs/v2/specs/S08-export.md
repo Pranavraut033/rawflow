@@ -31,7 +31,9 @@ Pixel maths is S02; the edit and `exports` table are S01; item selection and `Ex
    change pixels: an export differs from the same export without it only by this segment. (Pixels themselves change
    once, with PIPELINE_VERSION 4, S02 §2.4.) (`S08-A53`)
 3. **Resize.** `Original` keeps the size after geometry (rotate, flip, straighten, crop). `LongEdge(n)` scales so the
-   long edge is `n` px and the short edge is `round(short × n / long)`, at least 1, with the `Triangle` filter (as v1).
+   long edge is `n` px and the short edge is `round(short × n / long)`, at least 1, with the `Triangle` filter in linear light (S02 §3.9).
+   **A photo this step made smaller is then sharpened a little**, with S02 §3.8 at amount 30, radius 0.6, no masking. There
+   is no setting. Filter and sharpening together never make a detail stronger than it was. (`S08-A59`)
    A photo whose long edge is `n` or less is not changed: never upscale. (`S08-A5`, `S08-A6`)
    **Enlarge hook (S12).** After resize and before quantise, an optional `enlarge` step (§3.1) hands the float frame
    to `upscale::enlarge(&Frame32, &EnlargeSpec) -> Result<Frame32, UpscaleError>` (S12 owns its rules, models and
@@ -123,6 +125,16 @@ Pixel maths is S02; the edit and `exports` table are S01; item selection and `Ex
     version's own file, so after a switch the photo reads as changed until it is exported again. Whether an extra file is
     out of date is not shown anywhere; the next run with the option on rewrites it. Renaming, deleting or opening a version leaves its
     old ` <name>` file on disk. `written` and `failed` hold the photo's hash once per file. (`S08-A56`–`S08-A58`)
+22. **Subject light without its model.** The render leaves the light out when the model that finds people is not installed.
+    Such a file is not made: the photo (or that version of it) goes to the plan's `skipped`, or to the report's `failed` when
+    the model went after the plan, with `E_MODEL_MISSING`, and stays pending. While a run with such a photo goes on the
+    model cannot be removed (S09 item 11). A file made with the light stays current when the model is removed later: its edit
+    did not change. `plan` and `run` check it themselves, for each version by its own edit, and items 5 and 21 hold: the photo
+    takes no `{seq}`, and one whose open version is skipped exports none of its versions. In a build without the `clip` feature the model is never there. (`S08-A60`)
+23. **A mask without its model** (S02 §3.3c) is item 22 again: `E_MODEL_MISSING`, nothing written, pending, and exported once
+    the model is there. Also when the document names another model than this build has, for every sky mask (no build has a model
+    for it yet), and when the model's file is there but gives no answer, which only the render finds out. A mask that is off or changes nothing asks for no
+    model. "No person found" is an answer: that photo is exported, without the mask. (`S08-A61`)
 
 **Speed (blueprint §3.6c).** Within one photo, resize and quantise run in parallel over rows, and stage 5 (S02) is
 parallel over rows, so the serial tail after the render uses all cores; `jobs` photos run at once on top. Changes
@@ -179,7 +191,7 @@ S04: `E_DOC_NEWER`, `E_DOC_PARSE` (a stored document that fails validation is S0
 `E_DECODE_CORRUPT`, `E_LUT_MISSING`, `E_RENDER_IO`, `E_RENDER_ENCODE`. From S12 (`UpscaleError`, when `enlarge` is
 set): `E_UPSCALE_TOO_LARGE` and `E_ARG` from `output_size` (`LongEdge` over 4× that photo's long edge) (plan, in
 `skipped`), `E_UPSCALE_MEMORY`, `E_UPSCALE_NO_MODEL` and `E_UPSCALE_HASH` (run, in `failed`); S12
-§4 gives their meaning. §4 gives each one's meaning.
+§4 gives their meaning. `E_MODEL_MISSING` is items 22's and 23's (plan: `skipped`; run: `failed`). §4 gives each one's meaning.
 
 ### 3.4 `exports` table (S01 §3.4), additive
 
@@ -235,6 +247,7 @@ remembered) uses the default `~/Pictures/rawflow/Exports/<shoot>` (S13 §2 item 
 | `E_DOC_NEWER` | document `v` above 2 (per photo) | S01's text | nothing written |
 | `E_DOC_PARSE` | stored document unreadable (per photo) | S01's text | nothing written |
 | `E_PRESET_MISSING` | the document's preset is not installed (per photo) | S01's text | nothing written; document unchanged |
+| `E_MODEL_MISSING` | the document has Subject light or a mask whose model is not here (per photo) | "its Subject light or mask needs the "Finding people" download; get it in Settings, or reset it in Edit" (Mac app); the CLI prints the code | nothing written; the photo stays pending |
 | `E_FILE_UNREADABLE` | a `Pending` key's file cannot be read or hashed at plan (per key, in `skipped`) | S04's text | nothing written for it; others go on |
 | `E_DECODE_UNSUPPORTED`, `E_DECODE_CORRUPT`, `E_LUT_MISSING`, `E_RENDER_IO`, `E_RENDER_ENCODE` (S02) | the render in `run` fails (per photo, in `failed`) | S02's text | nothing written for it; others go on |
 
@@ -264,7 +277,7 @@ RAW itself, all `Left`, in a read-write folder `/p`; `dest` is an empty folder `
 | S08-A17 | Export A, B, C; edit B; a `Pending` plan has 1 item (B, `Overwrite`) and `skipped` is empty. |
 | S08-A18 | After A17, a plan with scope `All` has 3 items, all `Overwrite`. |
 | S08-A19 | A offline, B newer document (`v` 3), C unreadable document, D preset not installed, E ok: the plan has 1 item (E) and `skipped` holds `E_EXPORT_OFFLINE`, `E_DOC_NEWER`, `E_DOC_PARSE`, `E_PRESET_MISSING`; after `run` the line is "Exported 1 photos. 4 skipped — show details." |
-| S08-A20 | A `Pending(path)` key of a file that cannot be hashed goes to `skipped` with `E_FILE_UNREADABLE`. B's file is cut to 100 bytes after the plan: `run` puts B in `failed` with `E_DECODE_CORRUPT` or `E_DECODE_UNSUPPORTED` (as S02-A48), writes A and C, and leaves no `tmp` file. |
+| S08-A20 | A `Pending(path)` key of a file that cannot be hashed goes to `skipped` with `E_FILE_UNREADABLE`. B's file is cut to 100 bytes after the plan: `run` puts B in `failed` with `E_FILE_UNREADABLE` (a changed file is not that photo any more, S04 item 10a), writes A and C, and leaves no `tmp` file. |
 | S08-A21 | `dest` that does not exist, and `dest` read-only: `plan` returns `E_EXPORT_DEST`. `dest` removed after the plan: `run` returns `E_EXPORT_DEST` and writes nothing. |
 | S08-A22 | A `writing` row whose `tmp` is `/d/x.jpg.1a2b3c4d.rawflow-tmp` (file present) and no target: when `run` starts the row and the tmp file are gone. For each photo the target appears by rename only (a hook that kills after the tmp write leaves the old target intact). |
 | S08-A23 | 10 photos, `jobs` 2, killed after 3 are written: at most 2 `tmp` files remain and no target is partial; a new `Pending` plan has 7 items (killed after the third rename but before its record: 8 items, the third file's `writing` row is repaired); after its `run` the 3 first files are byte-identical to before, no `tmp` file remains and `export_counts.left` is 0. |
@@ -303,10 +316,13 @@ RAW itself, all `Left`, in a read-write folder `/p`; `dest` is an empty folder `
 | S08-A56 | Three versions, the third open, name `a`: `every_version` writes `a.jpg`, `a Version 1.jpg`, `a B&W- 1-2.jpg` (from "B&W: 1/2"); a second run writes nothing; after a switch the state is `changed` and `a.jpg` is still the open version's target; a changed version is written over its own file; with `{seq}` the next photo is 0002. |
 | S08-A57 | A plan with versions, then a switch: both items fail with `E_EXPORT_PLAN`, nothing is written. |
 | S08-A58 | Versions "A/B" and "A-B" export to `a A-B.jpg` and `a A-B-2.jpg`; after an edit of the second only `a A-B-2.jpg` is written. "B-2" exported, then an equal version "B" added: `a B.jpg` is written. |
+| S08-A59 | A 16-bit PNG at `Original`, and at `LongEdge` = its own size, holds `quantize16` of the frame; at `LongEdge(256)` neighbouring pixels differ more than in the frame after `resize` alone and the mean is the same. Waves of 8 to 2.3 output pixels come out closer to their own strength than without the sharpening, and never above it. |
+| S08-A60 | A photo with Subject light and a plain one, no people model: the plan has the plain one, and the other in `skipped` with `E_MODEL_MISSING`; a run of a plan made before the model went writes the plain one and puts the other in `failed` with the same code, no file and no row. With the model there it is planned and exported. The model removed again: a `Pending` plan is empty. |
+| S08-A61 | An inverted people mask, a sky mask and a people mask that is off. With a file of the model's size that gives no answer: the first is planned and fails in the run, the second is skipped, the third is written. Without the file: both skipped, and a run of the earlier plan fails the first. Always `E_MODEL_MISSING`, no file, state `left`, and the `edited` thumbnail is `base`. With the real model the first is exported (skip `model`). |
 
 ## 6. Non-goals
 
-8-bit TIFF, 8-bit PNG and WebP output (tier N); watermark; output sharpening; before/after image; named export presets; colour spaces other
+8-bit TIFF, 8-bit PNG and WebP output (tier N); watermark; a setting for output sharpening (item 3 has a fixed one); before/after image; named export presets; colour spaces other
 than sRGB; uploading or sharing; exporting to the original's folder by default; the GPU path for export.
 
 ## 7. Open questions

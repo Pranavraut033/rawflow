@@ -96,7 +96,7 @@ struct SaveSheet: View {
 
     private static let groups: [(Group, String)] = [
         (.light, "Light (exposure, contrast, tone, curve)"),
-        (.colour, "Colour (saturation, vibrance, colour mixer, split tone, mono)"),
+        (.colour, "Colour (saturation, vibrance, colour mixer, colour grading, mono)"),
         (.detail, "Detail"), (.effects, "Effects"),
     ]
 
@@ -231,7 +231,7 @@ struct ImportSheet: View {
                     Text("Choose a .rawflowpreset file, or a PNG or JPEG image with a preset QR code.")
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
-                    Text("Paste a preset code. It begins with RF1.")
+                    Text("Paste a preset code. It begins with RF.")
                     TextEditor(text: $code)
                         .font(.scale(.body)).monospaced()
                         .scrollContentBackground(.hidden)

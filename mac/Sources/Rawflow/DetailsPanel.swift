@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The Edit column's Details tab (new, not in Tauri): the photo's description (title, caption, keywords, creator,
+// The Edit column's Details tab (new, not in Tauri): close-ups of the photo, its description (title, caption, keywords, creator,
 // copyright, stars, flag), edited in place, then its file and camera facts as the core lists them (`library_details`):
-// "Important", what the file does not record, and "All (A–Z)" under a filter field. A click on a fact copies it. Layout
+// "Important" (with the edit's exposure target), what the file does not record, and "All (A–Z)" under a filter field. A click on a fact copies it. Layout
 // and input only: the rows, their order, their text and every limit are the core's; the filter only hides rows on screen.
 import RawflowKit
 import struct RawflowProtocol.Detail2
@@ -55,6 +55,7 @@ struct DetailsPanel: View {
     @Environment(\.uiPolicy) private var policy
 
     // The groups and the rows that are not facts, as `EditModel.panelStops` names them.
+    static let closeups = "details.closeups"
     static let description = "details.description"
     static let important = "details.important"
     static let all = "details.all"
@@ -67,6 +68,7 @@ struct DetailsPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            CloseUpsFold(model: model, tokens: tokens)
             describe
                 .padding(.horizontal, PanelView.rowPadding)
                 .padding(.vertical, Scale.Space.s)
@@ -200,7 +202,7 @@ struct DetailsPanel: View {
                         }
                 }
                 VStack(spacing: 0) {
-                    rows(details.important, Self.important)
+                    rows(model.importantShown, Self.important)
                     ForEach(details.missing, id: \.self) { label in
                         DetailLine(label: label, tokens: tokens) {
                             Text("not recorded").foregroundStyle(tokens(.muted))
@@ -270,7 +272,7 @@ struct DetailsPanel: View {
         let described = model.info.map { info in
             InfoField.allCases.map { Detail2(label: $0.label, value: $0.text(info)) }.filter { !$0.value.isEmpty }
         }
-        let lines = ((described ?? []) + details.important + details.all).map { "\($0.label): \($0.value)" }
+        let lines = ((described ?? []) + model.importantShown + details.all).map { "\($0.label): \($0.value)" }
         copy(
             lines.joined(separator: "\n"), saying: "All details",
             at: PanelStop(section: Self.important, control: Self.copyAll))

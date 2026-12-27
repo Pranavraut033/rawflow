@@ -23,9 +23,12 @@ function that the CLI and the app call; the UI holds view state only (engineerin
 3. **Reset a field.** Double-click on a control sets that field to its S01 default (an absent field) in one commit,
    origin `edit`. On a field already at default nothing is written. (`S05-A8`)
 4. **Reset a group.** "Reset" on a header calls `edit::reset_group(&EditDoc, Group) -> EditDoc` (pure) and commits the
-   result in one commit, origin `edit`; other fields stay. Light resets `light`; Colour resets `wb` and `colour`;
-   Detail, Effects, Geometry, Optics reset their own group. `preset` and `normalize` are reset only by "Reset all".
-   (`S05-A9`, `S05-A37`)
+   result in one commit, origin `edit`; other fields stay. Light resets `light` and `normalize.subject_lift`, which is a
+   Light control but is pasted with `normalize` (§3.2); Colour resets `wb` and `colour`; Detail, Effects, Geometry, Optics
+   reset their own group. `preset` and the rest of `normalize` are reset only by "Reset all".
+   In a panel where White balance has a section of its own (the Mac app, S10 §2.2) the header calls `edit::reset_section`
+   instead: the same, but Colour keeps `wb`, which its own header resets, and that one keeps `normalize.auto_wb`: Auto set
+   it, and no control there could bring it back. (`S05-A9`, `S05-A37`)
 5. **Reset all** calls `Library::reset` (S01 §3.5). (`S05-A10`)
 6. **Copy** (Cmd+C) stores a copy of the active photo's `EditDoc` in the app clipboard: memory only, not the system
    clipboard, lost on quit. Later edits to the source do not change it. Copy from a photo whose document is newer or
@@ -123,6 +126,21 @@ function that the CLI and the app call; the UI holds view state only (engineerin
     - `look_source` and `reason` (S01) stay per photo, not per version. `preset_usage` counts the open edit only.
     - **Versions other than the open one are local**: they are not synced (S07) in this build.
     (`S05-A60`–`S05-A70`; export of every version: S08 item 21)
+19. **Masks** (the `local` op, S01 §3.2.1). Every change is one `LocalOp` through `edit::local_edit`, which is pure: it
+    returns the new document, the mask and shape to select, and how many masks, shapes, strokes and points still fit; or
+    an error, and the document stays as it was. Front ends never write the op themselves.
+    - **A new mask** comes from `Engine::local_new` (S03 §2.28): People, Sky, Linear or Radial, with every slider at 0. No
+      build has a sky model yet, so Sky adds the Linear mask with a brightness range. A brush mask starts with its
+      first stroke. Removing a mask selects the one in its place, else the last one, else none.
+    - **Strokes.** The core thins a stroke to the points that keep its line within an eighth of the brush radius. Erasing
+      means the area as it is shown, whatever the mask is made of. A mask that is one brush keeps painted and erased
+      strokes in it. Any other mask gets at its end one brush that adds and one that cuts out: erasing paints on the
+      second, and painting also erases there, so going back and forth never needs more shapes. With `invert` on, paint
+      and erase swap. `undo_stroke` takes back the newest of these steps; a mask with nothing left goes too.
+    - **Shapes.** `set_shape` keeps a dragged gradient or ellipse within what S01 can store. The only shape of a mask,
+      and one that the next shape is cut out of, cannot be removed alone.
+    - A front end commits once per stroke or drag, not per pointer move. Masks are not pasted by default; the picker
+      names the group "Masks". (`S05-A71`–`S05-A76`)
 
 ## 3. Data and API contract
 
@@ -152,9 +170,10 @@ function that the CLI and the app call; the UI holds view state only (engineerin
 | `geometry` | all of `geometry` | no |
 | `optics` | all of `optics` | no |
 | `retouch` | all of `retouch` | no |
+| `local` | all of `local` (S01 §3.2.1) | no |
 | `normalize` | `normalize.exposure_target_ev`, `normalize.subject_lift` | no |
 
-`Group` is an enum of these ten ids. Every field of S01 §3.1–3.2 is in exactly one group.
+`Group` is an enum of these eleven ids. Every field of S01 §3.1–3.2 is in exactly one group.
 
 ### 3.3 Functions
 
@@ -169,7 +188,9 @@ function that the CLI and the app call; the UI holds view state only (engineerin
 | `workflow::paste_batch(source: &EditDoc, groups: &[Group], targets: &[ItemKey], progress, cancel)`, `workflow::apply_preset_batch(preset_id: &str, targets: &[ItemKey], progress, cancel)`, `workflow::auto_batch(targets: &[ItemKey], progress, cancel)` | each `-> Result<BatchReport, EditError>`; resolve keys, read targets, build items, call `commit_batch`; cancel is checked only until `commit_batch` starts; a cancel before it returns with no photo changed; §2.9, §2.12, §2.13 |
 | `workflow::resolve_keys(&[ItemKey], progress, cancel) -> (Vec<Hash>, Vec<(ItemKey, code)>)` | removes duplicates (keeps the first; a `Pending` key that hashes to a hash already in the list collapses onto it); hashes pending keys through `Library::ensure_hashed` (S04) before the transaction, reporting one step per pending key hashed; the second list holds `E_FILE_UNREADABLE` skips; any other hashing error ends the batch |
 | `Library::history(hash) -> Result<Vec<HistoryEntry>, EditError>` | newest first |
-| `edit::reset_group(&EditDoc, Group) -> EditDoc`, `edit::before_doc(&EditDoc) -> EditDoc` | pure; the result passes `validate`; `reset_group` leaves `Preset` and `Normalize` as they are (only "Reset all" resets them) |
+| `edit::reset_group(&EditDoc, Group) -> EditDoc`, `edit::reset_section(&EditDoc, Group) -> EditDoc`, `edit::before_doc(&EditDoc) -> EditDoc` | pure; the result passes `validate`; `reset_group` leaves `Preset` and `Normalize` as they are (only "Reset all" resets them); `reset_section` differs for Colour and White balance only (§2.4) |
+| `edit::local_edit(&EditDoc, LocalOp) -> Result<LocalEdit, EditError>` | pure; item 19. `LocalOp` (tag `kind`): `read`, `add_mask`, `remove_mask`, `duplicate_mask`, `add_part`, `remove_part`, `set_shape`, `add_stroke`, `undo_stroke`, `set_slider`, `reset_sliders`, `set_range`, `set_amount`, `set_invert`, `set_off`, `clear`. `LocalEdit { doc, mask: Option<usize>, part: Option<usize>, room: LocalRoom { masks, parts, strokes, points } }`; `parts` is of the selected mask, 0 with none |
+| `edit::edited_sections(&EditDoc) -> Vec<String>` | pure; the panel section ids whose `reset_section` would change the canonical document |
 | `workflow::auto_one(&Library, hash) -> Result<AutoDoc, AutoError>` | the auto look for one photo, not saved (command `workflow_auto`, S09); `AutoError` is `EditError` or S02 `RenderError`, the codes `auto_batch` skips with |
 | `edit::origin_label(origin, label: Option<&str>, preset_name: Option<&str>, device_name: Option<&str>) -> String` | pure; §3.4 |
 | `Library::restore`, `undo`, `redo`, `reset`, `commit` | S01 §3.5, unchanged |
@@ -222,6 +243,7 @@ Codes are S01 §4 unless marked new or S04. "Help line" is the one-line status a
 | `E_DOC_PARSE` | commit, undo, redo, copy on an unreadable photo; `restore` of an `unreadable` entry; in a batch | S01 §4 text; copy: as above; restore: the tooltip of §2.15 | stored bytes untouched until "Reset"; clipboard unchanged; others committed |
 | `E_BATCH_STALE` (new) | `undo_batch`: the photo's cursor is no longer the `seq` the batch wrote; `commit_batch`: cursor differs from `expect_cursor` | "Changed since; not undone." (in "show details") | that photo untouched; others processed |
 | `E_VERSION_LIMIT` (new) | `version_add` or `version_duplicate` on a photo with 5 versions | "A photo can have 5 versions. Delete one to add another." | nothing written |
+| `E_MASK_LIMIT` (new) | a `LocalOp` would pass a limit of S01 §3.2.1 | "A photo can have 8 masks. Delete one to add another."; "A mask can have 6 shapes. Remove one to add another."; "This photo has no room for more brush strokes. Undo some or delete a brush mask." | nothing changed |
 | `E_VERSION_LAST` (new) | `version_delete` of a photo's only version | "This is the photo's only version; it cannot be deleted." | nothing written |
 | `E_ARG` (`slot`, `name`) | a slot the photo does not have; an empty, too long or taken version name | "`<name>`: `<why>`." | nothing written |
 | `E_FILE_UNREADABLE` (S04) | a pending file cannot be hashed: in a batch; on a single commit or paste | in a batch "show details"; single: S04's text | batch: item skipped, others committed; single: nothing written |
@@ -246,10 +268,10 @@ Codes are S01 §4 unless marked new or S04. "Help line" is the one-line status a
 | S05-A6 | Three commits, `set_rating(4)`, two undos, one redo: the document is the second commit, the rating is still 4, `rev_rating` did not move on undo. |
 | S05-A7 | `undo` on a photo with no history and `redo` at the newest entry return false, write nothing, and show "Nothing to undo" / "Nothing to redo". |
 | S05-A8 | Double-click on `basic.contrast` (25): the field is absent after one commit, origin `edit`; a second double-click commits nothing. |
-| S05-A9 | Photo with `exposure_ev` 1, `contrast` 20, a 3-point `curve.luma` and `detail.clarity` 10: "Reset" on Light leaves only `detail.clarity`, in one history entry. |
+| S05-A9 | Photo with `exposure_ev` 1, `contrast` 20, a 3-point `curve.luma`, `normalize.subject_lift` 0.4 and `detail.clarity` 10: "Reset" on Light leaves only `detail.clarity`, in one history entry. Pasting `light` alone onto that photo keeps its `subject_lift`. |
 | S05-A10 | "Reset all" on an edited photo gives the implicit document, origin `reset`; on an unedited photo it returns false and writes nothing. |
-| S05-A11 | For each of the ten groups: source has every field of the group at a non-default value, target has other values; `paste(target, source, [g])` gives the target all of the source's values for `g`. |
-| S05-A12 | For each of the ten groups: `paste(target, source, [every other group])` leaves every field of that group exactly as in the target. |
+| S05-A11 | For each of the eleven groups: source has every field of the group at a non-default value, target has other values; `paste(target, source, [g])` gives the target all of the source's values for `g`. |
+| S05-A12 | For each of the eleven groups: `paste(target, source, [every other group])` leaves every field of that group exactly as in the target. |
 | S05-A13 | The first Cmd+V pastes `preset, light, wb, colour, detail, effects`; target `geometry`, `optics`, `normalize.exposure_target_ev` and `normalize.subject_lift` are unchanged; `normalize.auto_wb` takes the source's value (`wb` group). |
 | S05-A14 | Source has no `basic.contrast`, target has 30: `paste(target, source, [light])` removes `basic.contrast` from the target; a source with no `geometry` and groups `[geometry]` removes the target's crop. |
 | S05-A15 | The picker with only `light` ticked, then Cmd+V on another photo pastes `light` only; after the app restarts Cmd+V still pastes `light` only. |
@@ -257,7 +279,7 @@ Codes are S01 §4 unless marked new or S04. "Help line" is the one-line status a
 | S05-A17 | Copy a photo, then set its `basic.contrast` to 50: pasting gives the target the contrast the source had at copy time. Copy, edit the source, then paste to 2 selected photos: both get the copy-time value. |
 | S05-A18 | Paste onto the active photo adds one entry with origin `paste`; pasting a document equal to its own adds none. |
 | S05-A19 | `commit_batch` of 3 photos, one already equal: `changed` has 2 `(hash, seq)` pairs, `unchanged` 1, `skipped` none, origin `paste`; `rev_edit` rose by 1 on the 2 changed only. |
-| S05-A20 | A batch of 5 photos where one holds `{"v":3,"ops":[{"future":{}}]}` and one holds `not json`: 3 changed, `skipped` has `E_DOC_NEWER` and `E_DOC_PARSE` for those two, their stored bytes are unchanged, the user sees "Pasted to 3 photos. 2 skipped — show details." |
+| S05-A20 | A batch of 5 photos where one holds `{"v":4,"ops":[{"future":{}}]}` and one holds `not json`: 3 changed, `skipped` has `E_DOC_NEWER` and `E_DOC_PARSE` for those two, their stored bytes are unchanged, the user sees "Pasted to 3 photos. 2 skipped — show details." |
 | S05-A21 | `commit_batch` of 5,000 items succeeds; of 5,001 returns `E_ARG` and no photo changes. |
 | S05-A22 | A `commit_batch` of 50 photos killed at failpoint `commit_batch.mid` (mechanism: S11) leaves every photo's document, cursor and revision as before. |
 | S05-A23 | Batch to 4 photos, then photo 3 edited again, then `undo_batch` of the 4 `changed` pairs: photos 1, 2, 4 return to their previous documents; photo 3 is in `skipped` with `E_BATCH_STALE` ("Changed since; not undone.") and keeps its newer edit. |
@@ -274,7 +296,7 @@ Codes are S01 §4 unless marked new or S04. "Help line" is the one-line status a
 | S05-A34 | An offline photo (every path deleted): a commit succeeds, no row is deleted, the preview shows the last thumbnail with the "Offline" badge. |
 | S05-A35 | A pending photo: its first commit hashes it, then writes one history entry under that hash. |
 | S05-A36 | `edit paste --from a --groups light,wb b c` gives the JSON of the same `BatchReport` as the core call; `--groups lite` gives `E_ARG` and writes nothing; `edit undo`, `redo`, `history`, `restore` return the core results as JSON. |
-| S05-A37 | "Reset" on Colour with `temp` 10, `saturation` 20, `exposure_ev` 1 and `preset` `moody@1.0.0` and `normalize.auto_wb` `full` removes `temp`, `saturation` and `auto_wb` only, in one entry; "Reset" on Light leaves `temp`; `preset` stays until "Reset all". |
+| S05-A37 | "Reset" on Colour with `temp` 10, `saturation` 20, `exposure_ev` 1 and `preset` `moody@1.0.0` and `normalize.auto_wb` `full` removes `temp`, `saturation` and `auto_wb` only, in one entry; "Reset" on Light leaves `temp`; `preset` stays until "Reset all". With `reset_section` (White balance in its own section) Colour removes `saturation` only, and White balance `temp` only: `auto_wb` stays. |
 | S05-A38 | Copy from a photo with a newer document returns `E_DOC_NEWER`, from one holding `not json` returns `E_DOC_PARSE`; both show "This photo's edit cannot be copied." and the clipboard keeps its earlier document. |
 | S05-A39 | `commit_batch` with 0 items returns `E_ARG` and writes nothing; the picker's Paste button is disabled while no group is ticked. |
 | S05-A40 | A selection of 2 hashed photos and 1 pending file: `resolve_keys` hashes the pending one first and the batch changes all 3; a pending file that cannot be read is `skipped` with `E_FILE_UNREADABLE` and the other two are committed. |
@@ -291,10 +313,10 @@ Codes are S01 §4 unless marked new or S04. "Help line" is the one-line status a
 | S05-A51 | `auto_batch` on 3 photos with ops set: each has `preset`, `strength`, `normalize` from the auto-look, its ops unchanged, origin `auto`, its own reason; a photo edited by another commit while the others are computed is `skipped` with `E_BATCH_STALE`. |
 | S05-A52 | `auto_batch` cancelled before the commit returns with no photo changed. |
 | S05-A53 | After a batch to 3 photos, `undo_batch` returns `changed` as (hash, seq now at the cursor) for 3 photos, `unchanged` empty, and `rev_edit` of each rose by 1; the app's last-batch list is then empty. |
-| S05-A54 | `undo_batch` where one photo's document is replaced by `{"v":3,"ops":[]}` and another's by `not json` after the batch: skipped with `E_DOC_NEWER` and `E_DOC_PARSE`; a third photo is undone. |
+| S05-A54 | `undo_batch` where one photo's document is replaced by `{"v":4,"ops":[]}` and another's by `not json` after the batch: skipped with `E_DOC_NEWER` and `E_DOC_PARSE`; a third photo is undone. |
 | S05-A55 | A photo with commits c1, c2, one undo (cursor c1, redo tail c2), then a batch, then `undo_batch`: the cursor is on c1, `redo` moves to the batch entry, a second `redo` returns false (c2 is gone). |
 | S05-A56 | A single commit on a pending file that cannot be hashed returns `E_FILE_UNREADABLE`; no `photos` or history row is written. |
-| S05-A57 | Paste (one target) onto a photo whose document is `{"v":3,"ops":[]}` returns `E_DOC_NEWER`; its bytes are unchanged. |
+| S05-A57 | Paste (one target) onto a photo whose document is `{"v":4,"ops":[]}` returns `E_DOC_NEWER`; its bytes are unchanged. |
 | S05-A58 | `origin_label(sync, None, None, Some("Studio Mac"))` is "Synced from Studio Mac"; `origin_label(snapshot, None, None, None)` is "Snapshot"; `snapshot` with label "Pre-crop" is "Pre-crop". |
 | S05-A59 | An `undo_batch` of 50 photos killed at failpoint `undo_batch.mid` (S11) leaves every photo's cursor and `rev_edit` as before. |
 | S05-A60 | A never-versioned photo lists one open "Version 1", its `Item.versions` is absent and no `versions` row exists, also after a switch to slot 1 (false) or to slot 2 (`E_ARG`). |
@@ -308,12 +330,18 @@ Codes are S01 §4 unless marked new or S04. "Help line" is the one-line status a
 | S05-A68 | The `library_version_*` commands answer the new list, and the photo's state only when its edit changed or another version opened; each sends `library_changed`. |
 | S05-A69 | `rawflow versions list\|add\|switch\|rename\|duplicate\|copy-from\|delete` print the list; `export --every-version --plan` has an item per version. |
 | S05-A70 | v1 at 10 then 11, v2 added and edited to 20 and 21, back on v1, undo to v1's 10. Then an edit of v1, or a switch at once: v2 opens with 21, undo gives v1 as it was, and further undos walk v2's 21 and 20. |
+| S05-A71 | `local_edit`: each op of the mask list gives the document, selection and room of item 19; removing the last mask gives back the document from before it, `v` 2; a mask, shape or slider that is not there is `E_ARG`, a value out of range `E_DOC_INVALID`. |
+| S05-A72 | A dragged ellipse at x 9, radius 0 and 190° is stored at 2, 0.001 and −170°. Another kind of shape is `E_ARG`, a gradient with equal ends `E_DOC_INVALID`; the gradient an ellipse is cut out of cannot be removed, the ellipse can. |
+| S05-A73 | Paint, erase, paint, erase, paint on a people mask, plain and inverted, uses two brushes; each undo gives exactly the document before that step. A brush alone keeps its strokes in one shape, and undoing its first stroke removes the mask. With the shape under the brushes gone every undo is still valid. |
+| S05-A74 | A drawn circle of 2,001 points is stored with 10 to 40, none of the drawn ones farther from the line than an eighth of the radius plus one grid step; a held click is one point; places off the photo go to its edge. |
+| S05-A75 | Every way past a limit (new, copied, painted, a seventh shape) gives `E_MASK_LIMIT` with the sentence of §4. |
+| S05-A76 | `rawflow edit local` with each of its commands stores what the core gives; a list of values with one bad key stores none; adding without the file is `E_FILE_UNREADABLE`. |
 
 ## 6. Non-goals
 
 - Named-snapshot UI (`Library::snapshot` exists in S01; v2 specifies no UI for it), match exposure or white balance to a
   reference, match look: tier N.
-- Local adjustments; a global multi-photo undo stack that survives restart; system-clipboard interchange.
+- Drawing masks (S01 §3.2.1 holds the format); a global multi-photo undo stack that survives restart; system-clipboard interchange.
 - Keyboard map and layout: S10. Selection model and hashing of pending photos: S04. Export: S08.
 
 ## 7. Open questions

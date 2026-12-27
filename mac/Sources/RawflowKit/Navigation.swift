@@ -62,9 +62,20 @@ public struct Navigation: Equatable, Sendable {
                 case .backupRestore: ("Restoring…", .backups)
                 case .exportRun: ("Exporting…", .export)
                 case .cloudAlbum: ("Adding to Google Photos…", .export)
+                case .modelFetch: ("Downloading…", .settings)
                 default: ("", view)
                 }
             return home == view ? nil : (label, p)
         }
     }
+
+    /// How far a job is: "3 of 40", and for a download, which counts bytes, "40 of 176 MB". `done` stands in for the
+    /// job's own.
+    public static func count(_ p: JobProgress, done: Int? = nil) -> String {
+        let now = done ?? p.done
+        return p.kind == .modelFetch ? "\(megabytes(now)) of \(megabytes(p.total)) MB" : "\(now) of \(p.total)"
+    }
+
+    /// Whole megabytes, as download sizes are given.
+    public static func megabytes(_ bytes: Int) -> Int { (bytes + 500_000) / 1_000_000 }
 }

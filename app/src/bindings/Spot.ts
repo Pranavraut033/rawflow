@@ -16,6 +16,6 @@ r: number,
  */
 feather: number, 
 /**
- * Centre of the circle `heal` copies from; `red_eye` has none.
+ * Centre of the circle `heal` and `clone` copy from; `red_eye` has none.
  */
 sx?: number, sy?: number, };

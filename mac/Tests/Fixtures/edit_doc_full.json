@@ -61,6 +61,8 @@
           "balance": 10.0,
           "highlight_hue": 40.0,
           "highlight_sat": 20.0,
+          "midtone_hue": 120.0,
+          "midtone_sat": 5.0,
           "shadow_hue": 220.0,
           "shadow_sat": 15.0
         },
@@ -149,7 +151,8 @@
     },
     {
       "optics": {
-        "distortion": false
+        "distortion": false,
+        "distortion_amount": -12.0
       }
     },
     {
@@ -177,6 +180,125 @@
             "sy": 0.4,
             "x": 0.5,
             "y": 0.4
+          },
+          {
+            "feather": 0.25,
+            "kind": "clone",
+            "r": 0.02,
+            "sx": 0.4,
+            "sy": 0.3,
+            "x": 0.2,
+            "y": 0.3
+          }
+        ]
+      }
+    },
+    {
+      "local": {
+        "masks": [
+          {
+            "adjust": {
+              "blacks": 5.0,
+              "contrast": 1.0,
+              "exposure_ev": -1.5,
+              "highlights": 2.0,
+              "saturation": 8.0,
+              "shadows": 3.0,
+              "temp": 6.0,
+              "tint": 7.0,
+              "whites": 4.0
+            },
+            "amount": 0.5,
+            "invert": true,
+            "off": true,
+            "parts": [
+              {
+                "shape": {
+                  "linear": {
+                    "x0": 0.0,
+                    "x1": 1.0,
+                    "y0": -0.5,
+                    "y1": 1.5
+                  }
+                }
+              },
+              {
+                "invert": true,
+                "op": "subtract",
+                "shape": {
+                  "radial": {
+                    "angle": -30.0,
+                    "feather": 0.5,
+                    "rx": 0.2,
+                    "ry": 0.1,
+                    "x": 0.5,
+                    "y": 0.5
+                  }
+                }
+              },
+              {
+                "shape": {
+                  "brush": {
+                    "strokes": [
+                      {
+                        "pts": [
+                          0,
+                          0,
+                          4095,
+                          4095
+                        ],
+                        "r": 0.02,
+                        "soft": 0.5
+                      },
+                      {
+                        "erase": true,
+                        "pts": [
+                          7,
+                          8
+                        ],
+                        "r": 0.01,
+                        "soft": 0.0
+                      }
+                    ]
+                  }
+                }
+              }
+            ],
+            "range": {
+              "colour": {
+                "hue": 210.0,
+                "soft": 15.0,
+                "width": 30.0
+              },
+              "luma": [
+                0.0,
+                0.25,
+                0.75,
+                1.0
+              ]
+            }
+          },
+          {
+            "parts": [
+              {
+                "shape": {
+                  "subject": {
+                    "model": "u2net-human-seg"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "parts": [
+              {
+                "shape": {
+                  "sky": {
+                    "model": "sky"
+                  }
+                }
+              }
+            ]
           }
         ]
       }
@@ -184,5 +306,5 @@
   ],
   "preset": "golden-hour@1.0.0",
   "strength": 0.8,
-  "v": 2
+  "v": 3
 }

@@ -308,7 +308,7 @@ fn put_remote(
 }
 
 /// `rclone copy` of the files `rels` from one root to another; rclone's last line when it failed.
-fn copy_listed(
+pub(super) fn copy_listed(
     from: &str,
     to: &str,
     rels: &[String],

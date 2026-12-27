@@ -314,3 +314,35 @@ func the_card_run_is_dropped_when_its_trip_left_the_library() async throws {
     #expect(o["key"] == .string("card_run") && o["value"] == JSON.null)
     await client.receive(Serve.ok(clear.id, "null"))
 }
+
+@MainActor
+@Test
+func a_card_opened_without_a_copy_joins_the_library_and_imports_nothing() async throws {
+    let (app, pipe, client, ring) = try await fakeApp()
+    defer { withExtendedLifetime(ring) {} }
+    app.card.src = "/Volumes/EOS"
+    app.card.openFromCard()
+    #expect(app.view == .library)
+    // Library reads other things as it opens; the card's own call is the folder.
+    var sent = try #require(await pipe.nextSent())
+    while sent.cmd != Command.libraryAddFolder.rawValue {
+        #expect(sent.cmd != Command.cardImportTrips.rawValue)
+        await client.receive(Serve.ok(sent.id, "null"))
+        sent = try #require(await pipe.nextSent())
+    }
+    guard case .object(let o) = sent.req else { Issue.record("not an object"); return }
+    #expect(o["path"] == .string("/Volumes/EOS"))
+}
+
+@MainActor
+@Test
+func the_chosen_import_folder_is_kept() async throws {
+    let (app, pipe, client, ring) = try await fakeApp()
+    defer { withExtendedLifetime(ring) {} }
+    app.card.setRoot("/Volumes/SSD/Photos")
+    #expect(app.card.root == "/Volumes/SSD/Photos")
+    let set = try await answer(pipe, client, .localSet, "null")
+    guard case .object(let o) = set else { Issue.record("not an object"); return }
+    #expect(o["key"] == .string("import_root"))
+    #expect(o["value"] == .string("/Volumes/SSD/Photos"))
+}

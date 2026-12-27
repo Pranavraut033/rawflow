@@ -3,6 +3,9 @@
 //! The plain command functions are called with a temp library and a recording `Emit`: no window.
 //! Temp dirs live under `std::env::temp_dir()`; data and cache dirs are passed to `Library::open_in`.
 
+#[path = "../../../crates/core/tests/common/temp.rs"]
+mod temp;
+
 use rawflow_app::commands::*;
 use rawflow_app::error::{guard, ErrorCode, IpcError};
 use rawflow_app::jobs::*;
@@ -10,6 +13,7 @@ use rawflow_app::registry::{self, Kind};
 use rawflow_core::edit::{EditDoc, EditError, Loaded};
 use rawflow_core::export::{self, ExportError, ExportPlan, ExportSettings, Resize};
 use rawflow_core::library::*;
+use rawflow_core::models::ModelError;
 use rawflow_core::preset::InstallOutcome;
 use rawflow_core::preview::{DocRequest, Engine, PreviewError, View, Zoom};
 use rawflow_core::render::{Linear, RenderError, WbPreset};
@@ -26,6 +30,7 @@ fn tmp(tag: &str) -> PathBuf {
     let n = N.fetch_add(1, Ordering::Relaxed);
     let p = std::env::temp_dir().join(format!("rawflow-app-{}-{n}-{tag}", std::process::id()));
     std::fs::create_dir_all(&p).unwrap();
+    temp::remove_at_end(&p);
     p.canonicalize().unwrap()
 }
 
@@ -378,6 +383,7 @@ const BUILT: &[&str] = &[
     "edit_crop_fit",
     "edit_crop_swap",
     "edit_curve",
+    "edit_local",
     "edit_before_doc",
     "edit_origin_label",
     "edit_panel",
@@ -394,6 +400,9 @@ const BUILT: &[&str] = &[
     "preview_retouch_point",
     "preview_retouch_source",
     "preview_retouch_marks",
+    "preview_local_new",
+    "preview_local_points",
+    "preview_local_marks",
     "preview_faces",
     "preview_look_thumbs",
     "auto_reason_parts",
@@ -435,6 +444,10 @@ const BUILT: &[&str] = &[
     "library_trip_rename",
     "library_trip_merge_plan",
     "library_trip_merge_apply",
+    "library_copies",
+    "library_copy_daily",
+    "library_copy_plan",
+    "library_copy_restore",
     "library_grid_query",
     "photo_notes",
     "photo_check",
@@ -459,8 +472,10 @@ const BUILT: &[&str] = &[
     "cloud_places",
     "edit_auto_light",
     "edit_auto_noise",
-    "edit_panel_suggested",
     "library_set_flags",
+    "model_fetch",
+    "model_remove",
+    "models_status",
     "preview_focus_map",
     "subject_model_available",
 ];
@@ -479,7 +494,6 @@ const NATIVE_FIRST: &[&str] = &[
     "cloud_places",
     "edit_auto_light",
     "edit_auto_noise",
-    "edit_panel_suggested",
     "library_set_flags",
     "preview_focus_map",
     "subject_model_available",
@@ -520,6 +534,9 @@ fn s09_a1_registry_equals_built_list() {
         "photo_check",
         "cloud_connect",
         "cloud_album",
+        "library_copy_daily",
+        "library_copy_restore",
+        "model_fetch",
     ];
     assert_eq!(jobs, want_jobs);
     let spec = std::fs::read_to_string(
@@ -869,10 +886,7 @@ fn s09_a1_preview_backend_open_close() {
         wb: WbPreset::AsShot,
     };
     let session = preview_open(&f.state, &*f.ev, req).unwrap();
-    assert_eq!(
-        session,
-        Engine::new(false).open(&png, WbPreset::AsShot).unwrap()
-    );
+    assert_eq!(session, Engine::new(false).open(&png).unwrap());
     preview_close(&f.state, &*f.ev, PreviewCloseReq { session }).unwrap();
     let req = PreviewHistogramReq {
         session,
@@ -899,7 +913,7 @@ fn synth(w: usize, h: usize) -> Linear {
         orientation: 1,
         raw: true,
         knots: None,
-        has_matrix: false,
+        cam: None,
     }
 }
 
@@ -949,6 +963,7 @@ fn s09_a17_frame_header_render_hover_histogram() {
         clip_shadows: false,
         dragging: false,
         uncropped: false,
+        show_mask: None,
     };
     let bytes = preview_render(&f.state, &*f.ev, req).unwrap();
     assert_eq!(bytes.len(), 32 + 6_828_800);
@@ -1148,8 +1163,8 @@ fn s09_a3_error_code_holds_every_section_3_4_code() {
     assert_eq!(ours, spec_codes());
     assert_eq!(
         JobKind::ALL.len(),
-        20,
-        "the Phase 4 job kinds, S13's four, photo_check, set_flags and the two cloud jobs"
+        23,
+        "the Phase 4 job kinds, S13's four, photo_check, set_flags, the two cloud jobs, the two library copy jobs and model_fetch"
     );
     for k in [
         "card_import",
@@ -1215,6 +1230,7 @@ fn edit_errors() -> Vec<EditError> {
             cause: s("c"),
         },
         EditError::FormatUnsupported { path: s("p") },
+        EditError::LibraryCopy { why: s("w") },
         EditError::BatchStale,
     ]
 }
@@ -1265,6 +1281,19 @@ fn s09_a7_every_core_variant_has_a_registered_code() {
         all.push((e.clone().into(), e.code()));
     }
     for e in export_errors() {
+        all.push((e.clone().into(), e.code()));
+    }
+    let model = [
+        ModelError::Unknown("m".into()),
+        ModelError::Unavailable,
+        ModelError::Busy,
+        ModelError::InUse,
+        ModelError::Offline,
+        ModelError::Broken("b".into()),
+        ModelError::Mismatch,
+        ModelError::Disk("d".into()),
+    ];
+    for e in model {
         all.push((e.clone().into(), e.code()));
     }
     for (ipc, code) in all {
@@ -1476,10 +1505,7 @@ fn s09_a1_preview_open() {
         wb: WbPreset::AsShot,
     };
     let got = preview_open(&f.state, &*f.ev, req).unwrap();
-    assert_eq!(
-        got,
-        Engine::new(false).open(&png, WbPreset::AsShot).unwrap()
-    );
+    assert_eq!(got, Engine::new(false).open(&png).unwrap());
     let missing = PreviewOpenReq {
         path: f.root.join("none.png"),
         wb: WbPreset::AsShot,
@@ -1520,6 +1546,7 @@ fn s09_a1_preview_render() {
         clip_shadows: false,
         dragging: false,
         uncropped: false,
+        show_mask: None,
     };
     let bytes = preview_render(&f.state, &*f.ev, req).unwrap();
     let core = Engine::new(false);
@@ -1536,6 +1563,7 @@ fn s09_a1_preview_render() {
                 clip_shadows: false,
                 dragging: false,
                 uncropped: false,
+                show_mask: None,
             },
         )
         .unwrap();
@@ -2166,6 +2194,86 @@ fn s09_a1_workflow_auto_batch_and_auto() {
     assert_eq!(e.code, ErrorCode::E_PHOTO_UNKNOWN);
 }
 
+/// S04 item 38: a restore runs alone, waits for commands that hold the library, and leaves it open again.
+#[test]
+fn s04_a79_library_copies_through_the_commands() {
+    let f = Fx::new("a79");
+    let daily = |f: &Fx| {
+        let job = library_copy_daily(&f.state, &f.ev, ()).unwrap();
+        let JobResult::LibraryCopyDaily(made) = f.rec.done(job).result else {
+            panic!("another job's result");
+        };
+        made
+    };
+    assert_eq!(daily(&f), None, "no photo yet");
+    let hash = f.photo("p");
+    f.rating(&hash, 2).unwrap();
+    let copy = daily(&f).unwrap();
+    assert_eq!(daily(&f), None, "once a day");
+    f.rating(&hash, 5).unwrap();
+    let list = library_copies(&f.state, &*f.ev, ()).unwrap();
+    assert_eq!(list, std::slice::from_ref(&copy));
+    let id = copy.id.clone();
+    let req = || LibraryCopyReq { id: id.clone() };
+    let plan = library_copy_plan(&f.state, &*f.ev, req()).unwrap();
+    assert_eq!((plan.copy, plan.photos_now), (copy.clone(), Some(1)));
+
+    // A running job (held at its first event) keeps the restore from starting, and the restore other jobs.
+    let folder = f.add_folder(&f.dir("many")).unwrap();
+    for i in 0..3 {
+        fake_raw(&f.root.join(format!("many/{i}.ARW")), i + 10);
+    }
+    let gate = f.rec.lock();
+    let scan = f.scan(folder).unwrap();
+    let e = library_copy_restore(&f.state, &f.ev, req()).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_JOB_BUSY);
+    assert!(e.message.contains("busy with something else"), "{e:?}");
+    drop(gate);
+    f.rec.done(scan);
+
+    // A command that holds the library for a moment is waited for; jobs are refused meanwhile.
+    let held = f.lib();
+    let job = library_copy_restore(&f.state, &f.ev, req()).unwrap();
+    assert_eq!(
+        f.state.jobs.hold_trip(&[]).err().unwrap().code,
+        ErrorCode::E_JOB_BUSY
+    );
+    assert!(!f.state.jobs.cancel(job));
+    std::thread::sleep(Duration::from_millis(50));
+    drop(held);
+    let JobResult::LibraryCopyRestore(done) = f.rec.done(job).result else {
+        panic!("another job's result");
+    };
+    assert_eq!(done.copy, copy);
+    assert_eq!(f.state_of(&hash).unwrap().rating, 2);
+    let all = Event::LibraryChanged(LibraryChanged {
+        hashes: vec![],
+        folders: true,
+    });
+    let events = f.rec.events();
+    assert_eq!(events[events.len() - 2], all, "sent before the job's end");
+
+    // One that never lets go: refused, and the library is the same one, still open.
+    let held = f.lib();
+    let kept = LibraryCopyReq {
+        id: done.kept.unwrap(),
+    };
+    let job = library_copy_restore(&f.state, &f.ev, kept.clone()).unwrap();
+    assert_eq!(f.rec.failed(job).error.code, ErrorCode::E_JOB_BUSY);
+    assert!(Arc::ptr_eq(&held, &f.lib()));
+    drop(held);
+    // a refused copy leaves the library open too
+    let none = LibraryCopyReq {
+        id: "library-2020-01-01".into(),
+    };
+    let job = library_copy_restore(&f.state, &f.ev, none).unwrap();
+    assert_eq!(f.rec.failed(job).error.code, ErrorCode::E_ARG);
+    assert_eq!(f.state_of(&hash).unwrap().rating, 2);
+    let job = library_copy_restore(&f.state, &f.ev, kept).unwrap();
+    f.rec.done(job);
+    assert_eq!(f.state_of(&hash).unwrap().rating, 5);
+}
+
 #[test]
 fn s09_a7_auto_error_maps_both_inner_errors() {
     use rawflow_core::workflow::AutoError;
@@ -2182,6 +2290,7 @@ fn s09_a1_edit_reset_group() {
     let req = ResetGroupReq {
         doc_json: DOC_A.into(),
         group: rawflow_core::edit::Group::Light,
+        section: false,
     };
     let got = edit_reset_group(&f.state, &*f.ev, req).unwrap();
     assert_eq!(
@@ -2191,6 +2300,7 @@ fn s09_a1_edit_reset_group() {
     let req = ResetGroupReq {
         doc_json: "not json".into(),
         group: rawflow_core::edit::Group::Light,
+        section: false,
     };
     let e = edit_reset_group(&f.state, &*f.ev, req).unwrap_err();
     assert_eq!(e.code, ErrorCode::E_DOC_PARSE);
@@ -2401,6 +2511,107 @@ fn s09_a1_preview_faces() {
     assert_eq!(e.code, ErrorCode::E_PREVIEW_SESSION);
 }
 
+/// S09-A49: the mask commands answer what the core does, and a frame says which masks are not in it.
+#[test]
+fn s09_a49_mask_commands_and_the_frame_header() {
+    use rawflow_core::edit::{local_edit, LocalOp};
+    use rawflow_core::local::{Skip, Skipped};
+    use rawflow_core::preview::{ExplainView, LocalKind};
+    let f = Fx::new("a49");
+    let session = f.state.engine.open_linear(synth(300, 200)).unwrap();
+    let engine = &f.state.engine;
+    let mut d = doc(DOC_A);
+    for shape in [LocalKind::Linear, LocalKind::Sky, LocalKind::Radial] {
+        let req = LocalNewReq {
+            session,
+            doc_json: d.to_canonical_json(),
+            shape,
+        };
+        let new = preview_local_new(&f.state, &*f.ev, req).unwrap();
+        assert_eq!(new, engine.local_new(session, &d, shape).unwrap());
+        let op = LocalOp::AddMask { new };
+        let req = LocalReq {
+            doc_json: d.to_canonical_json(),
+            op: op.clone(),
+        };
+        let got = edit_local(&f.state, &*f.ev, req).unwrap();
+        assert_eq!(got, local_edit(&d, op).unwrap());
+        d = got.doc;
+    }
+    let marks = RetouchMarksReq {
+        session,
+        doc_json: d.to_canonical_json(),
+        uncropped: false,
+    };
+    let got = preview_local_marks(&f.state, &*f.ev, marks).unwrap();
+    assert_eq!(got, engine.local_marks(session, &d, false).unwrap());
+    let at = vec![[0.5, 0.5], [1.5, 0.5]];
+    let points = LocalPointsReq {
+        session,
+        doc_json: d.to_canonical_json(),
+        at: at.clone(),
+        r: 0.1,
+        uncropped: false,
+    };
+    let got = preview_local_points(&f.state, &*f.ev, points).unwrap();
+    assert_eq!(
+        got,
+        engine.local_points(session, &d, &at, 0.1, false).unwrap()
+    );
+    let full =
+        serde_json::json!({ "v": 3, "ops": [{ "local": { "masks": vec![&d.masks()[0]; 8] } }] });
+    let req = LocalReq {
+        doc_json: full.to_string(),
+        op: LocalOp::DuplicateMask { mask: 0 },
+    };
+    let e = edit_local(&f.state, &*f.ev, req).unwrap_err();
+    assert_eq!(e.code, ErrorCode::E_MASK_LIMIT);
+    assert!(e.message.starts_with("A photo can have 8 masks."));
+
+    // A tint shows a mask that does nothing yet; one whose model no build has is named in byte 27.
+    let sky = serde_json::json!({ "parts": [{ "shape": { "sky": { "model": "m" } } }], "adjust": { "tint": 9 } });
+    let masks = serde_json::json!([d.masks()[0], sky]);
+    let text = serde_json::json!({ "v": 3, "ops": [{ "local": { "masks": masks } }] }).to_string();
+    let render = |request_id, show_mask| {
+        let req = PreviewRenderReq {
+            session,
+            request_id,
+            doc_json: text.clone(),
+            view: View {
+                zoom: Zoom::Fit,
+                center: (0.5, 0.5),
+                viewport: (300, 200),
+            },
+            before: false,
+            clip_highlights: false,
+            clip_shadows: false,
+            dragging: false,
+            uncropped: false,
+            show_mask,
+        };
+        preview_render(&f.state, &*f.ev, req).unwrap()
+    };
+    let (plain, tinted) = (render(1, None), render(2, Some(0)));
+    let h = header(&plain);
+    assert_eq!((h.embedded, h.pad), (0, 0b10));
+    assert_ne!(plain[32..], tinted[32..]);
+    let mut frame = engine
+        .explain_doc(session, 3, &d, ExplainView::Fit { w: 30, h: 20 })
+        .unwrap();
+    frame.skipped_masks = vec![
+        Skipped {
+            mask: 0,
+            why: Skip::NoPerson,
+        },
+        Skipped {
+            mask: 7,
+            why: Skip::NoModel,
+        },
+    ];
+    let h = header(&frame_bytes(frame));
+    assert_eq!((h.embedded, h.pad), (0b10, 0b1000_0001));
+}
+
 #[test]
 fn s09_a1_edit_curve() {
     use rawflow_core::edit::{CurveChannel, CurveOp};
@@ -2489,7 +2700,7 @@ fn patch_image() -> Linear {
         orientation: 1,
         raw: true,
         knots: None,
-        has_matrix: false,
+        cam: None,
     }
 }
 
@@ -3211,7 +3422,7 @@ fn s09_a1_settings_set_a23_refusals_and_change() {
     let before = all_settings(&f);
     let many = |n: usize| json!((0..n).map(|i| format!("p{i}@1")).collect::<Vec<_>>());
     let big = json!((0..300).map(|_| "x".repeat(300)).collect::<Vec<_>>());
-    let ten = json!(vec!["light"; 10]);
+    let twelve = json!(vec!["light"; 12]);
     let export_bad = {
         let bad = ExportSettings {
             quality: 0,
@@ -3225,7 +3436,7 @@ fn s09_a1_settings_set_a23_refusals_and_change() {
         ("show_paired_jpegs", json!("yes")),
         ("favourite_presets", many(301)),
         ("hidden_presets", big),
-        ("paste_groups", ten),
+        ("paste_groups", twelve),
         ("author_name", json!("")),
         ("author_name", json!("a".repeat(81))),
         ("author_name", json!("x\u{202E}y")),
@@ -3374,6 +3585,7 @@ fn s09_a13_a_third_job_waits_for_a_slot_while_quick_commands_answer() {
         clip_shadows: false,
         dragging: false,
         uncropped: false,
+        show_mask: None,
     };
     assert!(preview_render(&f.state, &*f.ev, req).is_ok());
     assert_eq!(f.state.jobs.running(), 3);

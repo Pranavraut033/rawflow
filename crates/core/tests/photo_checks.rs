@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The `photo_checks` cache: get, put, overwrite, many at once.
 
+#[path = "common/temp.rs"]
+mod temp;
+
 use rawflow_core::cull::{FaceNote, Suggestion};
 use rawflow_core::library::*;
 use std::path::PathBuf;
@@ -14,6 +17,7 @@ fn tmp(tag: &str) -> PathBuf {
         N.fetch_add(1, Ordering::Relaxed)
     ));
     std::fs::create_dir_all(&p).unwrap();
+    temp::remove_at_end(&p);
     p.canonicalize().unwrap()
 }
 

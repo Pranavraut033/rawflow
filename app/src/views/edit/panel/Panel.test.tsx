@@ -428,15 +428,15 @@ it("S10-A27 the context menu pins and unpins", async () => {
   expect(ids("Light").slice(0, 5)).toEqual(LIGHT_FRONT);
 });
 
-it("S10-A28 Show everything pins all 34 group controls; Undo on the notice restores the old layout", async () => {
+it("S10-A28 Show everything pins all 35 group controls; Undo on the notice restores the old layout", async () => {
   const before = layout({ pinned: ["basic.tint"], hidden: ["basic.contrast"] });
   const m = await mountPanel({ store: makeStore({ panel_layout: before }) });
   fireEvent.click(screen.getByRole("button", { name: "Panel menu" }));
   fireEvent.click(screen.getByRole("button", { name: "Show everything" }));
   await settle();
   const groupIds = CONTROLS.filter((c) => c.group !== null).map((c) => c.id);
-  expect(groupIds).toHaveLength(34);
-  expect(layoutOf(m).pinned).toHaveLength(34);
+  expect(groupIds).toHaveLength(35);
+  expect(layoutOf(m).pinned).toHaveLength(35);
   expect([...layoutOf(m).pinned].sort()).toEqual([...groupIds].sort());
   expect(layoutOf(m).pinned).not.toContain("strength");
   expect(layoutOf(m).hidden).toEqual([]);

@@ -148,22 +148,228 @@ func slider_steps_and_typed_values_keep_their_decimals() throws {
 @Test @MainActor
 func panel_stops_follow_what_the_panel_shows() throws {
     let model = try panelModel()
-    let light = try #require(model.panelStops.first)
-    #expect(light.id == "light")
+    // As drawn: the notes line, then the sections. Crop and Retouch have their own tools.
+    #expect(model.panelStops.map(\.id) == ["notes", "light", "wb", "colour", "detail", "effects", "optics"])
+    let light = model.panelStops[1]
     #expect(!light.controls.contains("auto"), "Auto is a button of the header")
     #expect(light.controls.last == SectionView.more)
     model.moreOpen.insert("light")
-    #expect(model.panelStops[0].controls.last == "curve")
+    #expect(model.panelStops[1].controls.last == "curve")
     // Only the open HSL tab's sliders are stops, after its tabs.
     model.moreOpen.insert("colour")
     let colour = try #require(model.panelStops.first { $0.id == "colour" }).controls
     let hsl = try #require(colour.firstIndex(of: "basic.hsl"))
     #expect(colour[hsl + 1] == "basic.hsl.red.h")
     #expect(!colour.contains("basic.hsl.red.s"))
+    // Without its model Subject light's place has the button to Settings, which is a stop too.
+    #expect(model.panelStops[1].controls.contains("normalize.subject_lift"))
+    model.subjectModelAvailable = true
+    #expect(model.panelStops[1].controls.contains("normalize.subject_lift"))
     // History is its own tab: its steps are the only stops there.
     model.panelTab = .history
     #expect(model.panelStops == [PanelStops(id: "history", controls: [])])
-    // Before its description and facts are read, Details has only the stars and the flag to stand on.
+    // Before its description and facts are read, Details has the close-ups' loupe switch, the stars and the flag.
     model.panelTab = .details
-    #expect(model.panelStops == [PanelStops(id: DetailsPanel.description, controls: ["rating", "flag"])])
+    let about = PanelStops(id: DetailsPanel.description, controls: ["rating", "flag"])
+    #expect(model.panelStops == [PanelStops(id: DetailsPanel.closeups, controls: ["loupe"]), about])
+    model.closeupsOpen = false
+    #expect(model.panelStops == [PanelStops(id: DetailsPanel.closeups, controls: []), about])
+}
+
+/// S10-A76: colour grading shows Hue and Strength of the chosen tones and Balance; only those are stops.
+@Test @MainActor
+func s10_a76_grading_shows_the_chosen_tones() throws {
+    let model = try panelModel()
+    model.moreOpen.insert("colour")
+    for (tone, name) in [("Shadows", "shadow"), ("Midtones", "midtone"), ("Highlights", "highlight")] {
+        model.gradeTone = tone
+        let stops = try #require(model.panelStops.first { $0.id == "colour" }).controls
+        let at = try #require(stops.firstIndex(of: "basic.split_tone"))
+        #expect(
+            stops[(at + 1)...].prefix { $0.hasPrefix("basic.split_tone.") }
+                == ["\(name)_hue", "\(name)_sat", "balance"].map { "basic.split_tone.\($0)" }[...])
+    }
+}
+
+/// S10-A77: in black and white the mixer shows Luminance alone, says when a hidden hue or saturation acts and clears it
+/// with Reset; the tab chosen before comes back with colour. A preset's black and white counts too, at full strength.
+@Test @MainActor
+func s10_a77_black_and_white_mix_is_the_mixers_luminance() throws {
+    let model = try panelModel()
+    model.moreOpen.insert("colour")
+    let hsl = try #require(model.panel?.sections.flatMap(\.controls).first { $0.id == "basic.hsl" })
+    guard case .hsl(let tabs) = hsl.kind else {
+        Issue.record("not hsl")
+        return
+    }
+    func stops() -> [String] {
+        model.panelStops.first { $0.id == "colour" }?.controls.filter { $0.hasPrefix("basic.hsl") } ?? []
+    }
+    model.hslTabId = "s"
+    #expect(stops().first == "basic.hsl" && stops().last == "basic.hsl.magenta.s")
+    #expect(model.mixer(hsl) == hsl)
+    model.doc = DocPath.set(model.doc, "basic.monochrome", .bool(true))
+    let mix = model.mixer(hsl)
+    let plain = model.mixNote(hsl)
+    #expect(mix.label == "Black and white mix" && mix.id == "basic.hsl")
+    #expect(stops() == tabs[2].controls.map(\.id) && !model.hasOwn(mix))
+    model.enter(tabs[2].controls[5], -60)
+    #expect(model.hasOwn(mix) && model.mixNote(hsl) == plain)
+    model.enter(tabs[2].controls[5], 0)
+    for hidden in tabs[...1] {
+        model.enter(hidden.controls[5], 40)
+        #expect(model.hasOwn(mix) && model.mixNote(hsl).contains("Reset clears them"), "\(hidden.id) acts unseen")
+        model.reset(mix)
+        #expect(!model.hasOwn(mix) && model.value(hidden.controls[5]) == 0 && model.mixNote(hsl) == plain)
+    }
+    model.doc = DocPath.set(model.doc, "basic.saturation", .number(-100))
+    #expect(model.mixNote(hsl) == "Raise Saturation to use the mix")
+    model.doc = DocPath.set(model.doc, "basic.monochrome", nil)
+    #expect(model.hslTabId == "s" && stops().first == "basic.hsl")
+    func preset(_ mono: Double) {
+        model.fine = [
+            "basic.monochrome": FineField(
+                base: mono, blend: .max, live: false, offset: 0, own: nil, ownHi: 1, ownLo: 0, path: "basic.monochrome",
+                seed: nil, shown: mono, unset: mono)
+        ]
+    }
+    preset(1)
+    #expect(stops() == tabs[2].controls.map(\.id))
+    preset(0.2)
+    #expect(stops().first == "basic.hsl" && model.mixer(hsl) == hsl, "mostly in colour")
+}
+
+/// S10-A71: Photo notes start closed and are met at their line; open, each "Go to" is a stop.
+@Test @MainActor
+func s10_a71_photo_notes_are_one_line_until_opened() throws {
+    let model = try panelModel()
+    func note(_ id: String, _ severity: Severity, _ control: String?) -> Note {
+        Note(control: control, id: id, severity: severity, text: id)
+    }
+    model.notes = PhotoNotes(
+        exposure: [note("dark", .info, "basic.exposure_ev"), note("clipped", .warn, "basic.highlights")],
+        focus: [note("soft", .warn, nil)])
+    #expect(model.notesShown.map(\.id) == ["clipped", "soft", "dark"], "warnings first")
+    for tab in [PanelTab.look, .fineTune] {
+        model.panelTab = tab
+        model.openSections.remove(PhotoNotesFold.section)
+        #expect(model.panelStops.first == PanelStops(id: "notes", controls: []))
+        #expect(PanelStops.control(from: nil, by: 1, in: model.panelStops) == PanelStop(section: "notes"))
+        model.openSections.insert(PhotoNotesFold.section)
+        #expect(model.panelStops.first == PanelStops(id: "notes", controls: ["clipped", "dark"]))
+    }
+}
+
+/// S10-A71: "Edited" and Reset follow the core's list, which is read whatever tab is open: Look and Details show it too.
+@Test @MainActor
+func s10_a71_edited_sections_and_preset_info_are_read_on_every_tab() async throws {
+    let (app, model, serve) = try await editing()
+    #expect(model.panelTab == .look)
+    #expect(!model.isEdited("light") && model.canReset(section: "light"), "an answer that never came takes no Reset away")
+    let fixture = try repoFile("mac/Tests/Fixtures/fine_tune.json")
+    serve.answers[.editFineTune] = String(decoding: fixture, as: UTF8.self)
+    model.refreshFine()
+    #expect(!model.canReset(section: "light"), "still reading")
+    await until("read") { model.fineMeta != nil }
+    #expect(["light", "wb", "colour", "detail"].filter(model.isEdited) == ["light", "colour"])
+    #expect(["light", "wb", "colour", "detail"].filter(model.canReset(section:)) == ["light", "colour"])
+    #expect(model.importantShown.map(\.value) == ["+0.0 EV"])
+    withExtendedLifetime(app) {}
+}
+
+/// S10-A71: close-ups render on the photo's own lane, so nothing is asked for while their fold is not on screen.
+@Test @MainActor
+func s10_a71_close_ups_are_asked_for_only_in_details() async throws {
+    let (app, model, serve) = try await editing()
+    model.session = 1
+    serve.answers[.previewFaces] = "[]"
+    model.closeupsSoon()
+    try await Task.sleep(for: .milliseconds(700))
+    #expect(serve.asked([.previewFaces]).isEmpty)
+    model.panelTab = .details
+    for _ in 0..<100 where !model.facesKnown { try await Task.sleep(for: .milliseconds(50)) }
+    #expect(serve.asked([.previewFaces]).count == 1)
+    // Retouch takes the panel's place: an edit made in it asks for nothing.
+    model.toggleRetouching()
+    model.doc = DocPath.set(model.doc, "geometry.straighten", .number(2))
+    model.docStamp += 1
+    try await Task.sleep(for: .milliseconds(700))
+    #expect(model.retouching && serve.asked([.previewFaces]).count == 1)
+    withExtendedLifetime(app) {}
+}
+
+/// S10-A27: White balance, Detail, Effects and Optics always show everything, so nothing in them is offered to pin; the
+/// last control before "More" is not offered to unpin.
+@Test @MainActor
+func pinning_is_offered_only_where_the_layout_can_change() throws {
+    let model = try panelModel()
+    let panel = try #require(model.panel)
+    #expect(panel.sections.filter(SectionView.adapts).map(\.id) == ["light", "colour"])
+    #expect(!model.canPin("basic.tint") && !model.canPin("basic.wb_preset"))
+    #expect(model.canPin("basic.whites") && model.canPin("basic.hsl"))
+    #expect(!model.canPin("detail.clarity") && !model.canPin("effects.fade") && !model.canPin("optics.distortion"))
+    func colour(_ front: [String], _ more: [String]) {
+        model.show(PanelState(notice: nil, sections: [SectionLayout(front: front, id: "colour", more: more)]))
+    }
+    colour(["basic.vibrance", "basic.saturation"], ["basic.hsl", "basic.split_tone", "basic.monochrome"])
+    #expect(model.canPin("basic.vibrance") && model.canPin("basic.saturation") && model.canPin("basic.hsl"))
+    colour(["basic.vibrance"], ["basic.saturation", "basic.hsl", "basic.split_tone", "basic.monochrome"])
+    #expect(!model.canPin("basic.vibrance") && model.canPin("basic.saturation"))
+}
+
+/// S10-A75: raising a split saturation also writes the preset's hue; a Reset, or 0, leaves neither. A drag through 0 does not
+/// lose the hue on its way.
+@Test @MainActor
+func s10_a75_a_split_saturation_back_at_zero_leaves_no_hue() async throws {
+    let (app, model, serve) = try await editing()
+    let panel = try JSONDecoder().decode(Panel.self, from: repoFile("mac/Tests/Fixtures/panel.json"))
+    let split = try #require(panel.sections.flatMap(\.controls).first { $0.id == "basic.split_tone" })
+    guard case .splitTone(let sliders) = split.kind else {
+        Issue.record("not colour grading")
+        return
+    }
+    let (hue, id) = ("basic.split_tone.shadow_hue", "basic.split_tone.shadow_sat")
+    let sat = try #require(sliders.first { $0.id == id })
+    let raised = FineField(
+        base: 0, blend: .add, live: true, offset: 0, own: nil, ownHi: 100, ownLo: -100, path: id,
+        seed: Seed(path: hue, value: 220), shown: 0, unset: 0)
+    for back in [{ model.reset(sat) }, { model.enter(sat, 0) }] {
+        model.doc = .object(["v": .int(2)])
+        model.fine = [id: raised]
+        model.enter(sat, 20)
+        #expect(DocPath.get(model.doc, hue)?.number == 220)
+        await model.commit()
+        #expect(DocPath.get(model.doc, hue)?.number == 220, "kept while it is used")
+        back()
+        await model.commit()
+        #expect(DocPath.get(model.doc, hue) == nil && !model.hasOwn(split))
+        #expect(serve.reqs(.libraryCommit).last?["doc_json"]?.string?.contains("shadow_hue") == false)
+    }
+    model.fine = [id: raised]
+    model.enter(sat, 20)
+    model.fine = [:]  // the photo has its own hue now: nothing would write it again
+    model.gesture(true)
+    model.change(sat, to: 0)
+    model.change(sat, to: 5)
+    #expect(DocPath.get(model.doc, hue)?.number == 220)
+    withExtendedLifetime(app) {}
+}
+
+/// A slider of a composite resets itself and leaves the others; the composite's own Reset takes them all.
+@Test @MainActor
+func a_composite_slider_resets_alone() throws {
+    let model = try panelModel()
+    let hsl = try #require(model.panel?.sections.flatMap(\.controls).first { $0.id == "basic.hsl" })
+    guard case .hsl(let tabs) = hsl.kind else {
+        Issue.record("not hsl")
+        return
+    }
+    let (red, orange) = (tabs[0].controls[0], tabs[0].controls[1])
+    #expect(!model.hasOwn(hsl))
+    model.enter(red, 12)
+    model.enter(orange, -7)
+    model.reset(red)
+    #expect(model.value(red) == 0 && model.value(orange) == -7 && model.hasOwn(hsl))
+    model.reset(hsl)
+    #expect(!model.hasOwn(hsl))
 }

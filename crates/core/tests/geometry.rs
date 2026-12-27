@@ -8,7 +8,7 @@ use rawflow_core::geometry::{
     apply, crop_space, output_size, output_to_source, resize, view_to_source, Mapper,
 };
 use rawflow_core::lens::max_shift;
-use rawflow_core::render::{quantize8, Frame32};
+use rawflow_core::render::{quantize8, srgb_encode, Frame32};
 
 /// 2, 4, 5, 7 (mirrored EXIF values) and rotate 45 are no-ops, as in v1.
 const ORIENTATIONS: [u16; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
@@ -406,6 +406,115 @@ fn whole_pixel_moves_equal_the_imageops_bytes_for_every_combination() {
     }
 }
 
+/// Hard black and white cells plus noise, with values outside 0..1.
+fn rough_frame(w: usize, h: usize) -> Frame32 {
+    let mut s = 7u32;
+    let mut px = Vec::with_capacity(w * h);
+    for i in 0..w * h {
+        let cell = ((i % w / 3 + i / w / 3) % 2) as f32;
+        px.push([0; 3].map(|_| {
+            s = s.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            cell + ((s >> 8) as f32 / 16_777_216.0 - 0.5) * 0.4
+        }));
+    }
+    Frame32 { px, w, h }
+}
+
+/// S02-A64, whole-pixel moves: every turn, flip and crop only copies values, bit for bit, on a frame where a
+/// weight on any other pixel would show.
+#[test]
+fn s02_a64_whole_pixel_moves_copy_the_values() {
+    let f = rough_frame(23, 17);
+    for (o, g) in all_whole_pixel_geometries() {
+        let out = apply(f.clone(), &g, o, None);
+        let m = Mapper::new(&g, o, None, (f.w, f.h));
+        for (i, p) in out.px.iter().enumerate() {
+            let (x, y) = m.map((i % out.w) as f32, (i / out.w) as f32);
+            assert_eq!((x.fract(), y.fract()), (0.0, 0.0));
+            let want = f.px[y as usize * f.w + x as usize];
+            assert_eq!(p.map(f32::to_bits), want.map(f32::to_bits), "{o} {g:?}");
+        }
+    }
+}
+
+/// S02-A64, no halo: with straighten, perspective and a lens every value lies within the four source pixels around
+/// its position (indices clamped to the frame).
+#[test]
+fn s02_a64_no_value_leaves_the_four_pixels_around_it() {
+    let f = rough_frame(61, 47);
+    let knots = [1.0f32, 1.03, 1.08];
+    let g = |straighten, vertical, horizontal| Geometry {
+        straighten,
+        vertical,
+        horizontal,
+        ..Geometry::default()
+    };
+    let cases = [
+        (g(4.0, 0.0, 0.0), None),
+        (g(0.0, 35.0, -20.0), None),
+        (g(0.0, 0.0, 0.0), Some(&knots[..])),
+        (g(-3.0, 15.0, 10.0), Some(&knots[..])),
+    ];
+    for (g, k) in cases {
+        let out = apply(f.clone(), &g, 1, k);
+        let m = Mapper::new(&g, 1, k, (f.w, f.h));
+        for (i, p) in out.px.iter().enumerate() {
+            let (x, y) = m.map((i % out.w) as f32, (i / out.w) as f32);
+            let at = |dx: i64, dy: i64| {
+                let xx = (x.floor() as i64 + dx).clamp(0, f.w as i64 - 1) as usize;
+                let yy = (y.floor() as i64 + dy).clamp(0, f.h as i64 - 1) as usize;
+                f.px[yy * f.w + xx]
+            };
+            let near = [at(0, 0), at(1, 0), at(0, 1), at(1, 1)];
+            for (c, v) in p.iter().enumerate() {
+                let lo = near.iter().map(|n| n[c]).fold(f32::MAX, f32::min);
+                let hi = near.iter().map(|n| n[c]).fold(f32::MIN, f32::max);
+                assert!(
+                    (lo..=hi).contains(v),
+                    "{g:?} pixel {i}: {v} not in {lo}..={hi}"
+                );
+            }
+        }
+    }
+}
+
+/// S02-A64, sharper: a fine diagonal wave, straightened, stays closer to the true wave than bilinear leaves it.
+#[test]
+fn s02_a64_fine_detail_survives_a_straighten() {
+    let (w, h) = (160usize, 120usize);
+    let wave = |x: f32, y: f32| 0.5 + 0.4 * (x * 1.1 + y * 0.6).sin();
+    let f = Frame32 {
+        px: (0..w * h)
+            .map(|i| [wave((i % w) as f32, (i / w) as f32); 3])
+            .collect(),
+        w,
+        h,
+    };
+    let g = Geometry {
+        straighten: 3.0,
+        ..Geometry::default()
+    };
+    let out = apply(f.clone(), &g, 1, None);
+    let m = Mapper::new(&g, 1, None, (w, h));
+    let (mut new, mut old) = (0f64, 0f64);
+    for (i, p) in out.px.iter().enumerate() {
+        let (x, y) = m.map((i % out.w) as f32, (i / out.w) as f32);
+        let (x0, y0) = (x.floor(), y.floor());
+        let (fx, fy) = (x - x0, y - y0);
+        let at = |dx: usize, dy: usize| {
+            f.px[(y0 as usize + dy).min(h - 1) * w + (x0 as usize + dx).min(w - 1)][0]
+        };
+        let bilinear = (at(0, 0) * (1.0 - fx) + at(1, 0) * fx) * (1.0 - fy)
+            + (at(0, 1) * (1.0 - fx) + at(1, 1) * fx) * fy;
+        new += f64::from(p[0] - wave(x, y)).powi(2);
+        old += f64::from(bilinear - wave(x, y)).powi(2);
+    }
+    let n = out.px.len() as f64;
+    let (new, old) = ((new / n).sqrt(), (old / n).sqrt());
+    eprintln!("S02-A64 error against the true wave: Catmull-Rom {new:.4}, bilinear {old:.4}");
+    assert!(new < 0.6 * old, "{new} against {old}");
+}
+
 fn smooth_frame(w: usize, h: usize) -> Frame32 {
     Frame32 {
         px: (0..w * h)
@@ -530,10 +639,41 @@ fn resize_leaves_a_small_frame_alone_and_is_thread_independent() {
     assert_eq!(bits(&one), bits(&eight));
 }
 
+/// The sRGB curve backwards (IEC 61966-2-1).
+fn decode(c: f32) -> f32 {
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// S02-A65: the shrink averages light. A black and white pattern finer than the small picture becomes the grey
+/// that lets through half the light (0.735 encoded, not 0.5), and values above 1 count as white.
 #[test]
-fn resize_matches_image_triangle_on_a_float_frame() {
+fn s02_a65_a_fine_pattern_shrinks_to_its_mean_light() {
+    for white in [1.0f32, 1.8] {
+        let (w, h) = (400usize, 300usize);
+        let f = Frame32 {
+            px: (0..w * h)
+                .map(|i| [((i % w + i / w) % 2) as f32 * white; 3])
+                .collect(),
+            w,
+            h,
+        };
+        let out = resize(f, 50);
+        let want = srgb_encode(0.5);
+        for v in out.px.iter().flatten() {
+            assert!((v - want).abs() < 0.01, "{v} against {want}");
+        }
+    }
+}
+
+/// S02-A65: apart from the light it is `image`'s Triangle filter.
+#[test]
+fn resize_matches_image_triangle_in_linear_light() {
     let f = smooth_frame(300, 200);
-    let flat: Vec<f32> = f.px.iter().flatten().copied().collect();
+    let flat: Vec<f32> = f.px.iter().flatten().map(|v| decode(*v)).collect();
     let img = image::Rgb32FImage::from_raw(300, 200, flat).unwrap();
     let want = DynamicImage::ImageRgb32F(img)
         .resize(64, 64, FilterType::Triangle)
@@ -545,9 +685,9 @@ fn resize_matches_image_triangle_on_a_float_frame() {
         .iter()
         .flatten()
         .zip(want.as_raw())
-        .map(|(a, b)| (a - b).abs())
+        .map(|(a, b)| (a - srgb_encode(*b)).abs())
         .fold(0.0f32, f32::max);
-    assert!(worst < 1e-6, "worst difference {worst}");
+    assert!(worst < 2e-6, "worst difference {worst}");
 }
 
 #[test]

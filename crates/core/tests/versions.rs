@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Versions of one photo (S05 item 18) and their export (S08 item 21).
 
+#[path = "common/temp.rs"]
+mod temp;
+
 use rawflow_core::edit::{self, EditError};
 use rawflow_core::export::{plan, run, ExportPlan, ExportReport, ExportSettings, Scope};
 use rawflow_core::library::*;
@@ -17,6 +20,7 @@ struct Rig {
 fn rig(tag: &str) -> Rig {
     let root = std::env::temp_dir().join(format!("rawflow-versions-{}-{tag}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
+    temp::remove_at_end(&root);
     std::fs::create_dir_all(root.join("photos")).unwrap();
     std::fs::create_dir_all(root.join("dest")).unwrap();
     let root = root.canonicalize().unwrap();

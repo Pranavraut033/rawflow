@@ -96,7 +96,30 @@ public enum RetouchLayout {
         }
     }
 
-    public static func title(_ kind: SpotKind) -> String { kind == .heal ? "Heal" : "Red-eye" }
+    public static func title(_ kind: SpotKind) -> String {
+        switch kind {
+        case .heal: "Heal"
+        case .redEye: "Red-eye"
+        case .clone: "Clone"
+        }
+    }
+
+    /// The tool's modes, in the order of its tabs.
+    public static let modes: [SpotKind] = [.heal, .clone, .redEye]
+
+    /// The mode `by` tabs further along, or the last one there is.
+    public static func mode(_ kind: SpotKind, by: Int) -> SpotKind {
+        modes[min(modes.count - 1, max(0, (modes.firstIndex(of: kind) ?? 0) + by))]
+    }
+
+    /// The tooltip of a mode's tab.
+    public static func help(_ kind: SpotKind) -> String {
+        switch kind {
+        case .heal: "Cover a blemish with a clean part of the photo, matched to the colour and light around it"
+        case .clone: "Copy a part of the photo exactly as it is. Unlike Heal, it does not match colour or light"
+        case .redEye: "Take the red out of an eye"
+        }
+    }
 
     /// `spot` with one circle at `p`. A target takes its source along by the same distance; the source stays on the photo.
     public static func moved(_ spot: Spot, _ part: Part, to p: RetouchPoint) -> Spot {

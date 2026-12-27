@@ -48,7 +48,11 @@ Pixel maths is S02; edit storage is S01; sync is S07; grid layout and keys are S
    `query` with `folder = None` as an offline item named from that row.
 10. A folder whose path does not exist now (unplugged drive) is shown offline with its last known contents; `scan` returns
     `E_FOLDER_MISSING`; nothing is deleted. When the path exists again, the next `scan` finds the files known.
-    (`S04-A17`, `S04-A33`)
+    (`S04-A17`, `S04-A33`) Its unread photos stay listed too. (`S04-A83`)
+10a. **A card swapped for another** (same mount path, same file names): a path stands for a photo only while its size and mtime
+    equal the `paths` row; else the photo is offline there, `preview_open` refuses the path (`Library::is_replaced`), and a scan
+    sorts it out. A photo with several paths uses one that holds it now. The Mac app scans a folder when it is chosen while
+    photos in it are offline or unread. (`S04-A82`, `S04-A84`)
 
 **Identity before the hash is known**
 11. S01 keys everything by hash. Until a file is hashed it is a **pending photo**, keyed by its path. UI item key:
@@ -93,8 +97,9 @@ Pixel maths is S02; edit storage is S01; sync is S07; grid layout and keys are S
 20. `show_paired_jpegs` is a UI setting (key `show_paired_jpegs` in the settings object S07 syncs). `scan` takes it only to
     decide whether paired JPEGs get `pending_files` rows; `query` hides a JPEG that has a `pairs` row unless
     `Query.show_paired_jpegs` is true, so the setting acts at once. Turning it on makes the app run a scan. An unpaired JPEG
-    is always an ordinary photo. (`S04-A20`, `S04-A50`) The v1 card workflow (import, backup, free-card) keeps its own JPEG
-    handling in the v1 index, unchanged.
+    is always an ordinary photo. (`S04-A20`, `S04-A50`) The card import pairs by the rule of item 19 too
+    (`library::camera_jpegs`), but keeps one JPEG per RAW in the v1 index, for backup and free-card; any other JPEG is a
+    photo of its own there (S13 §3.2 item 4).
 
 **Ratings, flags, sort, filter**
 21. Rating and flag are set only through S01 `Library::set_rating` and `set_flag`. Colour labels are tier N, not specified.
@@ -127,7 +132,9 @@ Pixel maths is S02; edit storage is S01; sync is S07; grid layout and keys are S
     back to `base` when the document is newer, unreadable, its preset missing, or the render fails (Phase 4 run). A RAW with no embedded preview gets its `base` from a half-size decode made in the background; a
     neutral placeholder tile shows until then. A thumbnail that is not cached is decoded or rendered under a background
     decode permit (`mem` gate, S08 item 18), and the cache is checked again once the permit is held.
-    (`S04-A26`, `S04-A27`, `S04-A42`, `S04-A59`)
+    An `edited` one rendered without its Subject light, because the model that finds people is not installed, has a file key of
+    its own, so it is made again once the model is there. One that would lack a mask for want of a model is not made: `base` shows
+    until the model is there (S02 §3.3c, `S08-A61`). (`S04-A26`, `S04-A27`, `S04-A42`, `S04-A59`, `S04-A81`)
 26. A missing or corrupt thumbnail is regenerated and is never an error to the user. (`S04-A28`)
 27. Cache cap 2 GiB; least-recently-used files are removed first. Recency is the thumbnail file's mtime, touched on read at
     most once an hour; the cap is enforced after each batch of writes and at app start. (`S04-A29`)
@@ -170,6 +177,31 @@ Pixel maths is S02; edit storage is S01; sync is S07; grid layout and keys are S
 34. `details` lists in `missing` the standard labels the file does not record, in panel order: Dimensions, Captured, Camera,
     Lens, Focal length, Aperture, Shutter, ISO, then for a RAW whose EXIF was read Exposure bias, Flash, Metering, Exposure
     program, White balance, then GPS. (`S04-A65`)
+
+**Copies of the library** (`library/copies.rs`, owner 2026-12-26: `library.db` holds every edit, rating and history there is)
+35. `copy_daily` writes `<library>/backups/library-YYYY-MM-DD.db` (local date) on its first call of a day: `VACUUM INTO` a temp
+    name from a connection of its own, `integrity_check`, fsync, rename, fsync of the folder. Before it: nothing is written when the
+    day has its copy, when neither `library.db` nor a non-empty WAL is newer than the newest copy (or the new copy has the same
+    bytes; a copy with a time in the future, from when the clock was wrong, is not counted), or when the library
+    knows no photo; then `shoot::check_space`. Every front end calls it after the library opened, never in its way: the app as a job once a day, the CLI before a library command. A failure is shown and stops nothing.
+    (`S04-A68`, `S04-A69`, `S04-A75`)
+36. Kept: the 7 newest daily copies, and the newest of each of the 6 months before this one. Only a file in `backups` whose whole
+    name has that pattern is removed, and `<copy>.<8 hex>.tmp` files more than a day old. `copies` lists them newest first with
+    date, size, photos and photos with an edit; one that cannot be read keeps its row, with the reason in `problem`.
+    (`S04-A70`, `S04-A71`)
+37. `copy_plan` checks a copy in full (it opens, `integrity_check`, a `schema_version` this rawflow knows) and writes nothing.
+    `restore_copy` checks it again, then: takes `library.lock` for itself; checks the free space; makes `library.db.restore` from
+    the copy; writes the library as it is now, WAL included, to `backups/library-YYYY-MM-DD-HHMMSS-before-restore.db` (listed and
+    restorable like any copy, never removed by rawflow); renames `library.db.restore` over `library.db`. The rename is the only
+    change, so a crash leaves the old library or the restored one. A current library too damaged to copy has its files kept as
+    `…-damaged.db`; the WAL left by a missing one is moved there too, never read into the restored file. Every open `Library` holds `library.lock` shared; one still open after 5 s makes the restore `E_LIBRARY_BUSY`.
+    A deleted preset that was installed again since stays installed. No photo is read or written.
+    (`S04-A72`, `S04-A73`, `S04-A74`, `S04-A75`, `S04-A76`, `S04-A77`)
+38. The app's restore job runs alone; it closes the library, restores and opens it again. The Mac app saves what waits first,
+    asks in plain words, and afterwards starts every view anew: no photo open, folders read again, undo and clipboard empty.
+    `plan` and `restore` need no library that opens. (`S04-A78`, `S04-A79`, `S04-A80`)
+    The per-shoot indexes (`<trip>.sqlite`) are not copied: edits, ratings and history are in the library, and an old index would
+    claim card and backup states that are no longer true.
 
 **Targets** (recorded as measured in Phase 4, not asserted): a 300-photo folder lists all names within 1 s of `scan` starting;
 1,000 files on an external drive are listed without any file hashed (`S04-A4` asserts only the no-hash part); scrolling frame time.
@@ -223,6 +255,8 @@ Pixel maths is S02; edit storage is S01; sync is S07; grid layout and keys are S
 | `thumbnail(key, kind) -> Result<PathBuf, EditError>` | path of a thumbnail file; `kind` = `base` \| `edited`; regenerates a missing or corrupt one |
 | `folders() -> Result<Vec<Folder>, EditError>` | every added folder, in path order: `Folder { id: FolderId, path: PathBuf, offline: bool, photos: u64, pending: u64 }`; `offline` = the path does not exist now; added for S09 (`library_folders`) |
 | `export_state(hash) -> Result<ExportState, EditError>` | `ExportState { Left, Changed, Exported }`, same meaning as S01 `export_counts`; unknown hash → `E_PHOTO_UNKNOWN` |
+| `copy_daily() -> Result<Option<LibraryCopy>, EditError>` | item 35; `None` when no copy was needed |
+| `copies(dir) -> Result<Vec<LibraryCopy>, EditError>`; `copy_plan(dir, id) -> Result<CopyPlan, EditError>`; `restore_copy(dir, id) -> Result<CopyRestored, EditError>` | items 36–37, free functions on the library's folder; `LibraryCopy { id, kind: daily \| before_restore, date, bytes, photos, edits, problem }`, `CopyPlan { copy, photos_now, edits_now }`, `CopyRestored { copy, kept, damaged }` |
 | `info_get(hash) -> Result<PhotoInfo, EditError>`; `info_set(hash, &PhotoInfo) -> Result<(), EditError>` | items 31–32; `PhotoInfo { title, caption, keywords: Vec<String>, creator, copyright }`, every field required in JSON |
 
 Types: `Hash` = 64 lower-case hex string; `FolderId` = i64; `Flag` = `None | Pick | Reject` (S01 `flag` column `''`, `pick`,
@@ -258,7 +292,8 @@ left,changed,exported] [--kind raw,jpeg,png,tiff] [--offline true|false] [--pair
 sets `Query.show_paired_jpegs`; `--flag none` = `Flag::None`); `photo export-state <photo>` →
 `export_state`; `photo thumbnail <photo> [--edited]` → `thumbnail` (prints the path); `photo exif <path>` →
 `exif::read`. (`S04-A58`) `info get <photo>` → `info_get`; `info set <photo> [--title t] [--caption t] [--keyword k]…
-[--creator t] [--copyright t]` → `info_get`, the named fields replaced, `info_set`; both print the stored record. (`S04-A66`)
+[--creator t] [--copyright t]` → `info_get`, the named fields replaced, `info_set`; both print the stored record. (`S04-A66`) `library backups` → `copies`
+(with the folder); `library restore <id>` → `copy_plan`, and with `--apply` `restore_copy`. (`S04-A78`)
 
 ## 4. Failure modes
 
@@ -274,6 +309,8 @@ New `EditError` variants; S01 §4 codes (`E_LIBRARY_IO`, `E_ARG`, `E_PHOTO_UNKNO
 | `E_ARG` (name, why) | filter rating above 5; `remove_folder` with an unknown id; `hash_pending` with `max_files` 0; `ensure_hashed` on a missing path or one outside every added folder; `info_set` with a field outside item 31 | "`<name>`: `<why>`." | nothing written |
 | `E_PHOTO_UNKNOWN` (hash) | `thumbnail` with a `Hash` key not in `photos` | "No such photo." | none |
 | `E_LIBRARY_IO` (cause) | a database migration (item 28) fails, or the database cannot be read | "The library could not be read: `<cause>`. Your photos are not affected." | old database file in place, no partial write |
+| `E_LIBRARY_COPY` (why) | the daily copy fails (no space, disk error), or a copy is damaged, no rawflow library or a newer rawflow's (items 35–37) | "The library could not be copied: `<cause>`" or "This copy cannot be restored: `<why>`." | library as it was; no half file under a copy's name |
+| `E_LIBRARY_BUSY` | a restore while something else has the library open for 5 s (item 37) | S01 §4's text | library as it was |
 
 ## 5. Acceptance cases
 
@@ -317,7 +354,7 @@ New `EditError` variants; S01 §4 codes (`E_LIBRARY_IO`, `E_ARG`, `E_PHOTO_UNKNO
 | S04-A45 | Hash 3 files, `remove_folder`, `add_folder`, `scan`: `known` = 3, no file is read, `paths.folder_id` is set, `present = 1`, `seen_at` is newer, `query` returns the 3. A file deleted (`present = 0` after `scan`) and restored gives `present = 1` after the next `scan`. |
 | S04-A47 | Pending `bad.ARW` (read permission removed) ahead of `g1.ARW` and `g2.ARW`: `hash_pending(3, …)` gives `hashed` = 2, `failed` = [`bad.ARW`, `E_FILE_UNREADABLE`], its `fail_count` = 1; at `fail_count` 3 it is tried after newly pending files; a pending file deleted from disk has its row deleted. |
 | S04-A48 | A document with preset `gone@1.0.0` (not installed): `export_state` is `Changed` with one `exports` row and `Left` with none; the `export` filter matches the same way. |
-| S04-A49 | Stored `{"v":3,"ops":[{"future":{}}]}` and stored `not json`: `edited` filter yes returns both; `export_state` is `Changed` with an `exports` row, `Left` without. |
+| S04-A49 | Stored `{"v":4,"ops":[{"future":{}}]}` and stored `not json`: `edited` filter yes returns both; `export_state` is `Changed` with an `exports` row, `Left` without. |
 | S04-A50 | `scan(…, true)` then `Query.show_paired_jpegs` true lists the JPEG; with it false the JPEG is hidden again and its `pending_files` or `paths` rows and its `pairs` row are kept. |
 | S04-A51 | Kill at failpoint `remove_folder.mid`, and at `merge_folders.mid` (`add_folder("/p")` over `/p/a`, `/p/b`): every row equals its state before the call; re-running completes. |
 | S04-A52 | A pending file deleted from disk: `scan` deletes its row, `vanished` = 1, `pending` equals the remaining rows. A cancelled `scan`, or one with an unreadable subfolder `sub/`, leaves every `paths.present` and every `pending_files` row as it was. |
@@ -336,6 +373,23 @@ New `EditError` variants; S01 §4 codes (`E_LIBRARY_IO`, `E_ARG`, `E_PHOTO_UNKNO
 | S04-A65 | `details` of a PNG without EXIF: `missing` = Captured, Camera, Lens, Focal length, Aperture, Shutter, ISO, GPS. |
 | S04-A66 | `info set <path> --title T --keyword a --keyword b`, then `info set <hash> --title "" --creator Me`: `info get` prints the core's record (title empty, both keywords, creator `Me`); a 201-character title gives `E_ARG`. |
 | S04-A67 | A `writing` row over a whole file, then `info_set`, then the next exports: the same file holds the new text. `info_set` during a render whose old file is kept: the old file's restored row has no edit hash if it is a JPEG with metadata (also when the new output has none), and keeps its hash if not. |
+| S04-A68 | The first `copy_daily` of a day writes one file that opens with a rating still in the WAL; a second call that day writes nothing; the next day after a change writes another. |
+| S04-A69 | No copy when nothing changed since the newest one, when a rewrite left the same bytes, or when the library knows no photo. |
+| S04-A70 | Copies made every day of a year leave the 7 newest and one for each of the 6 months before; other files in `backups` stay, whatever their names; an old temp file goes, a fresh one stays. |
+| S04-A71 | `copies` is newest first with date, size, photos and edits; a damaged copy keeps its row with a `problem`; no other name is a copy. |
+| S04-A72 | `copy_plan` and `restore_copy` refuse a damaged copy, one of a newer schema (`E_LIBRARY_COPY`) and an unknown id or one with a path in it (`E_ARG`); `library.db` and `backups` stay as they were. |
+| S04-A73 | Restore, then restore the copy kept by it: edits, ratings and history are back each time, those that were only in the WAL included; the originals' bytes are unchanged. |
+| S04-A74 | A restore while another `Library` is open is `E_LIBRARY_BUSY` and changes nothing; so is one while a plain SQLite connection (a rawflow from before `library.lock`) is open. |
+| S04-A75 | Killed before the rename, the daily copy leaves no file under a copy's name; a restore killed or failing before the swap leaves the old library, one killed after it the restored one. |
+| S04-A76 | A `library.db` that cannot be read is replaced by the copy, and its files are kept as `…-damaged.db`; a WAL left beside a missing `library.db` is kept there and changes nothing in the restored one. |
+| S04-A77 | A preset deleted before the copy was made and installed again since is still there after the restore and an open. |
+| S04-A78 | `library backups` lists the copy an earlier command made; `library restore <id>` prints the plan and changes nothing; `--apply` restores it; `library restore nope` is `E_ARG`. |
+| S04-A79 | Through the commands: `library_copy_daily` once a day; plan; a restore is `E_JOB_BUSY` while a job runs; after it `library_state` gives the old rating and `library_changed` was sent. |
+| S04-A80 | Mac app: a restore saves the waiting edit first, then no photo is open and folder, selection, undo, clipboard and toasts of the old library are gone; a refused one changes nothing; a failed daily copy shows its reason and the library opens. |
+| S04-A81 | A photo with Subject light: its `edited` thumbnail made without the people model is another file than the one made after the model came; when the model is removed again the one made with it still shows. |
+| S04-A82 | Another file at a hashed photo's path, before a scan: the photo is offline with its rating and has no original; after a scan it is a new photo without that rating; the first file back brings its photo back. |
+| S04-A83 | A folder gone before its photos were hashed keeps them pending and offline, and they hash when it is back; a file gone from a folder that is there is dropped; `M4ROOT/THMBNL` is not listed. |
+| S04-A84 | A photo on a card and in a copy: with the card gone, the card's folder shows it from the copy, online. |
 
 ## 6. Non-goals
 

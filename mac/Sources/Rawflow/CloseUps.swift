@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The "Close-ups" fold at the top of the Edit column (new, not in Tauri): a 1:1 loupe of the edited photo around the
+// The "Close-ups" fold at the top of the Details tab (new, not in Tauri): a 1:1 loupe of the edited photo around the
 // pointer, and a small crop of each face the core finds; a click on one zooms the photo to it. The renders, the face
 // boxes and the zoom are `EditModel`'s; both rows keep their height, so nothing jumps when an image arrives.
 import RawflowKit
@@ -11,6 +11,10 @@ struct CloseUpsFold: View {
     @Environment(\.displayScale) private var scale
     @Environment(\.uiPolicy) private var policy
 
+    // The stops of its rows (`EditModel.panelStops`).
+    static let loupe = "loupe"
+    static func face(_ id: Int) -> String { "face.\(id)" }
+
     /// The faces of a photo that can be looked at have not been answered yet.
     private var looking: Bool {
         !model.facesKnown && !model.facesFailed && (model.opening || model.disabled == nil)
@@ -18,10 +22,12 @@ struct CloseUpsFold: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Scale.Space.xs) {
-            Disclosure(title: "Close-ups", open: $model.closeupsOpen, tokens: tokens)
+            Disclosure(title: "Close-ups", open: $model.closeupsOpen, tokens: tokens).panelStop(nil)
             if model.closeupsOpen {
                 VStack(alignment: .leading, spacing: Scale.Space.s) {
                     Toggle("Loupe", isOn: loupeOn).toggleStyle(.switch).controlSize(.mini)
+                        .panelStop(Self.loupe, ring: tokens)
+                        .foldKeys(loupeOn)
                     if model.loupeOn { loupe.transition(policy.fade) }
                     faces
                 }
@@ -30,6 +36,8 @@ struct CloseUpsFold: View {
             }
         }
         .panelFold(tokens)
+        .environment(\.panelSection, DetailsPanel.closeups)
+        .onAppear { model.closeupsSoon() }  // a tool that stood in the panel's place has closed
     }
 
     /// A click on the switch eases the loupe in and out; a key does it at once.
@@ -62,6 +70,11 @@ struct CloseUpsFold: View {
             ForEach(model.faces) { face in
                 Button { model.zoomToFace(face.id) } label: { tile(face) }
                     .ringButton(tokens, cornerRadius: Scale.Radius.medium)
+                    .panelStop(Self.face(face.id), ring: tokens)
+                    .onPanelKey {
+                        if $0 == .enter { model.zoomToFace(face.id) }
+                        return $0 == .enter
+                    }
                     .disabled(!model.canZoom)
                     .help("Zoom to this face")
                     .accessibilityLabel(Text(verbatim: "Face \(face.id + 1), zoom to it"))

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Preset schema 2 (spec S06 §2.1–2.3, §2.5–2.6, §3.1–3.5): the types, `parse` (schema 1 by migration,
-//! schema 2 strict), `validate`, canonical JSON, `fingerprint`, `same` and `slug`, and the
+//! Preset schema 2 and 3 (spec S06 §2.1–2.3, §2.5–2.6, §3.1–3.5): the types, `parse` (schema 1 by migration,
+//! schema 2 and 3 strict), `validate`, canonical JSON, `fingerprint`, `same` and `slug`, and the
 //! `PresetError` enum of the whole preset and share feature (§4).
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
@@ -411,7 +411,7 @@ pub struct Attribution {
     pub derived_from: Vec<DerivedFrom>,
 }
 
-/// A preset of schema 2, fields in the order of S06 §3.1 (which is the canonical key order).
+/// A preset of schema 2 or 3, fields in the order of S06 §3.1 (which is the canonical key order).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Preset {
     pub schema: u32,
@@ -456,7 +456,8 @@ fn is_utility(v: &Category) -> bool {
 // ---------- parse ----------
 
 /// Read a preset from a user folder, an import, a code or a file (S06 §2.3, §2.5): schema 1 by
-/// migration (§3.2), schema 2 strictly. The result is schema 2, valid, and `verified` is false.
+/// migration (§3.2), schema 2 and 3 strictly. The result has the lowest schema that fits, is valid, and `verified` is
+/// false.
 pub fn parse(s: &str) -> Result<Preset, PresetError> {
     read(s, false)
 }
@@ -481,9 +482,9 @@ fn read(s: &str, builtin: bool) -> Result<Preset, PresetError> {
     };
     let mut p = match schema {
         Some(1) => migrate(m)?,
-        Some(2) => from_map(m)?,
-        Some(n) if n > 2 => return Err(PresetError::Newer { schema: n }),
-        _ => return Err(invalid("schema", "must be 1 or 2")),
+        Some(2 | 3) => from_map(m)?,
+        Some(n) if n > 3 => return Err(PresetError::Newer { schema: n }),
+        _ => return Err(invalid("schema", "must be 1, 2 or 3")),
     };
     if !builtin {
         p.attribution.verified = false;
@@ -510,6 +511,15 @@ fn need<T: serde::de::DeserializeOwned>(
     key: &str,
 ) -> Result<T, PresetError> {
     take(m, key)?.ok_or_else(|| invalid(key, "missing field"))
+}
+
+/// The lowest schema that can express `ops`: 3 for a field that came with document version 3 (S06 §2.3).
+pub(crate) fn schema_of(ops: &[Op]) -> u32 {
+    EditDoc {
+        ops: ops.to_vec(),
+        ..Default::default()
+    }
+    .min_version()
 }
 
 fn from_map(mut m: Map<String, Value>) -> Result<Preset, PresetError> {
@@ -553,7 +563,7 @@ fn from_map(mut m: Map<String, Value>) -> Result<Preset, PresetError> {
         return Err(invalid(k, "unknown field"));
     }
     Ok(Preset {
-        schema: 2,
+        schema: schema_of(&look.ops),
         id,
         name,
         version,
@@ -784,8 +794,8 @@ fn within(path: &str, v: f64, lo: f64, hi: f64) -> Result<(), PresetError> {
 
 /// Every rule of S06 §3.1 and §3.3, and S01 §3.2 for `look.ops` (S06 §2.2).
 pub fn validate(p: &Preset) -> Result<(), PresetError> {
-    if p.schema != 2 {
-        return Err(invalid("schema", "must be 2"));
+    if !matches!(p.schema, 2 | 3) {
+        return Err(invalid("schema", "must be 2 or 3"));
     }
     if !id_ok(&p.id) {
         return Err(invalid(
@@ -829,7 +839,7 @@ pub fn validate(p: &Preset) -> Result<(), PresetError> {
         edit::validate_preset_ops(std::slice::from_ref(op)).map_err(|e| match e {
             // An excluded op is named by its position; an excluded field by its path inside it.
             EditError::DocInvalid { path, why }
-                if matches!(path.as_str(), "geometry" | "optics" | "retouch") =>
+                if matches!(path.as_str(), "geometry" | "optics" | "retouch" | "local") =>
             {
                 invalid(&at, &why)
             }
@@ -915,10 +925,10 @@ fn attribution(a: &Attribution) -> Result<(), PresetError> {
 
 // ---------- canonical JSON, fingerprint, same, slug ----------
 
-/// `p` as it is written: schema 2 and `look.ops` in canonical order with defaults left out.
+/// `p` as it is written: the lowest schema that fits and `look.ops` in canonical order with defaults left out.
 fn canonical(p: &Preset) -> Preset {
     let mut c = p.clone();
-    c.schema = 2;
+    c.schema = schema_of(&p.look.ops);
     c.look.ops = EditDoc {
         ops: p.look.ops.clone(),
         ..Default::default()
@@ -1034,7 +1044,7 @@ fn io(e: impl std::fmt::Display) -> PresetError {
 /// What a file of the user folder is.
 pub(crate) enum UserKind {
     Ok(Box<Preset>),
-    /// `schema` above 2: listed greyed, never read further and never modified.
+    /// `schema` above 3: listed greyed, never read further and never modified.
     Newer,
     Problem(PresetError),
 }
@@ -1047,6 +1057,12 @@ pub(crate) struct UserFile {
 /// `<id>.json` in the user folder; `None` for a string that is not an id.
 fn user_json(id: &str) -> Option<PathBuf> {
     id_ok(id).then(|| user_dir().join(format!("{id}.json")))
+}
+
+/// A file of the user preset `id` is there: its JSON or its LUT (what `finish_deletes` removes).
+pub(crate) fn installed(id: &str) -> bool {
+    let cube = || user_dir().join(format!("luts/{id}.cube"));
+    user_json(id).is_some_and(|p| p.exists() || cube().exists())
 }
 
 /// Every `*.json` file of the user folder, by file name, read with `parse`: a file that fails, or
@@ -1096,7 +1112,7 @@ fn read_user_file(path: &Path, file: &str, reserved: &HashSet<String>) -> UserKi
 }
 
 /// S06 §3.5: the built-in presets, then the user presets, a file that does not load as a `Problem`
-/// row whose id is its file name. `schema` above 2 is `NeedsNewer`; a user file with a built-in id is
+/// row whose id is its file name. `schema` above 3 is `NeedsNewer`; a user file with a built-in id is
 /// `Problem(E_PRESET_RESERVED_ID)`.
 pub fn list(_lib: &Library) -> Vec<PresetEntry> {
     let mut out = presets::list();

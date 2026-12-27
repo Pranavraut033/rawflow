@@ -45,7 +45,7 @@ user go in, and v1 "never" rules give way):
 |---|---|
 | §2a "Not a gallery… never a browsing UI" | v2 has a Library view (folders, filmstrip, grid, ratings, filters). Still out: albums-as-social, sharing feeds, face search, timelines. |
 | §2a feature test "only if it shortens card → done" | Replaced by: useful to a beginner-to-intermediate editor, and inside the tiers of §3.1. |
-| §4 "advanced mode (curves…) out of scope" | Tone curve is must-have. Spot heal and red-eye are in v2 (owner, 2026-12-23). Masks and brush stay later. |
+| §4 "advanced mode (curves…) out of scope" | Tone curve is must-have. Spot heal and red-eye are in v2 (owner, 2026-12-23), and so are masks and brush (owner, 2026-12-25). |
 | §4 "GPU acceleration out" | **GPU preview** (`wgpu`; Metal on macOS). The CPU pipeline stays the reference for export, CLI, goldens and CI (§3.6). (Owner, 2026-12-07.) |
 | §3 "one-way backup" | Two-way sync (§3.4). One-way backup stays as a mode. |
 | §3 "Working copy" in a purgeable cache, one SQLite index per shoot | v2 edits photos **in place** in folders the user opens (referenced, never moved or copied by the editor) and keeps **one library database** in app data; v1 per-shoot indexes are migrated. Importing from a card copies to a folder the user chooses, not to a purgeable cache. (Owner, 2026-12-07.) |
@@ -56,7 +56,7 @@ user go in, and v1 "never" rules give way):
 
 **Non-goals for v2:** mobile; Windows and Linux builds (keep the code portable, do not ship; the
 Tauri app is kept buildable and its tests pass, but it is not shipped, owner 2026-12-12);
-hosted community gallery (placeholder only); masks, brush, AI masks, AI denoise; HEIC;
+hosted community gallery (placeholder only); AI denoise; HEIC;
 display colour management beyond sRGB; plugins or scripting; tethering, HDR, panorama, stacking;
 video.
 
@@ -74,15 +74,15 @@ allows, in this order. L = later; the design must not block it.**
 | Colour | WB temp/tint (have), **WB presets, grey-point picker**, saturation, vibrance, HSL (have) | 3-way colour grading, B&W mix | — |
 | Detail | **sharpening, noise reduction** (luma, colour), clarity (have) | texture, dehaze | AI denoise |
 | Effects | vignette, grain, fade, LUT (have) | glow | borders |
-| Optics | Sony distortion (have) | Lensfun profiles | defringe |
-| Retouch / local | **spot heal, red-eye** (owner, 2026-12-23) | — | gradients, brush, AI masks |
+| Optics | Sony distortion, manual distortion (have) | Lensfun profiles | defringe |
+| Retouch / local | **spot heal, red-eye** (owner, 2026-12-23), clone spots | gradients, brush, subject and sky masks (owner, 2026-12-25; the edit format holds them, S01 §3.2.1) | — |
 | Viewing | zoom/pan/1:1, before/after (hold + split), **histogram, clipping warnings**, EXIF panel | — | soft proof |
 | Editing workflow | **undo/redo + history**, reset per slider/all, **copy/paste edits with a picker**, apply to selected | named snapshots, match exposure/WB to a reference, match look | — |
 | Library | open folder, filmstrip, grid, ratings 0–5, pick/reject, sort, filter, **JPEG/PNG/TIFF input** | colour labels | HEIC |
 | Presets | 50+ built in, hover preview, strength, favourites, search, save own, **share by file / code / QR**, remix lineage and credit, "Community — coming soon" | recipe-card image | community gallery |
 | Sync | two-way sync of edits, ratings, presets and originals; Google Drive, OneDrive Personal; any existing rclone remote | — | OneDrive Business (sync) |
 | Upscale | enlarge with Standard or a downloaded local model, with model cards (§3.6b) | — | AI denoise, face restoration |
-| Export | JPEG, quality, resize, naming, metadata/GPS strip, only-what-changed, **16-bit TIFF and 16-bit PNG** (§3.6a) | 8-bit TIFF/PNG/WebP, watermark, output sharpening, before/after image | — |
+| Export | JPEG, quality, resize, naming, metadata/GPS strip, only-what-changed, **16-bit TIFF and 16-bit PNG** (§3.6a) | 8-bit TIFF/PNG/WebP, watermark, a choice of output sharpening (a mild fixed one is built), before/after image | — |
 | Guidance | explained auto (have), essentials-first panel with "More", adaptive panel with reset, learning mode (§3.2a), shortcut map | histogram coaching, colour-blind aids | — |
 | v1 workflow | import from card, cull suggestions, backup (RAWs, edits, exports), free-card stay available as app screens over the existing core; trips with one next step, past backups and restore to this computer (S13 §3.8–3.11; owner, 2026-12-23) | — | restore to a card in the app |
 
@@ -136,9 +136,9 @@ Today: `EditDoc { v, strength, normalize, ops: [Basic | Geometry] }`, `deny_unkn
 (`crates/core/src/look.rs`). v2 keeps the shape and extends it. Rules to be fixed in spec sheet S01:
 
 1. **One versioned document per photo**, keyed by the original's BLAKE3 hash, never by path.
-2. **Ops are typed and independent** (`basic`, `curve`, `detail`, `geometry`, `optics`, `effects`, `retouch`;
+2. **Ops are typed and independent** (`basic`, `curve`, `detail`, `geometry`, `optics`, `effects`, `retouch`, `local`;
    reserved names for `heal`, `mask`). Pipeline order is fixed by the core, not by list order,
-   except inside `retouch`, whose spots apply in list order (and future local ops).
+   except inside `retouch`, whose spots apply in list order. The masks of `local` add up, in any order.
 3. **Version rule:** a document carries the schema version it needs. The app reads every older
    version (migration + fixture test per version). A newer document than the app understands is
    shown read-only with "update rawflow", never silently truncated. Same rule for presets and

@@ -166,6 +166,10 @@ public struct KeyRouter: Sendable {
     public static let retouchDone = "retouch.done"
     public static let retouchCancel = "retouch.cancel"
     public static let retouchRemove = "retouch.remove"
+    /// The Masks tool's, from the same keys.
+    public static let masksDone = "masks.done"
+    public static let masksCancel = "masks.cancel"
+    public static let masksRemove = "masks.remove"
 
     /// Every row, for the menus and the shortcut sheet: the routed `keys`, then the right panel's own (`PanelKey`), which
     /// reuse keys of the photo and are never routed.
@@ -213,12 +217,14 @@ public struct KeyRouter: Sendable {
     /// - in a text field bare keys type, and ⌘Z, ⇧⌘Z, ⌘A, ⌘C, ⌘V and ⌘X stay with the field (S10-A32);
     /// - while `cropping` is true, bare Esc cancels (`cropCancel`) and bare Enter confirms (`cropConfirm`) from any
     ///   non-text-field focus; while `retouching`, those two end that tool and bare Backspace removes a spot;
+    ///   while `masking`, the same for a mask;
     /// - every other key without ⌘ acts only on the canvas, the filmstrip or Library's grid, where the app handles
     ///   it with `.onKeyPress` (S14 §2.13 item 5). So a focused slider keeps its keys (`PanelKey`; S14 §2.13
     ///   item 6);
     /// - a key and its menu item within `samePress` run once.
     public mutating func route(
         _ press: KeyCombo, focus: KeyFocus, modalOpen: Bool, cropping: Bool = false, retouching: Bool = false,
+        masking: Bool = false,
         at now: ContinuousClock.Instant
     ) -> KeyHit? {
         if modalOpen { return nil }
@@ -237,8 +243,11 @@ public struct KeyRouter: Sendable {
                     ? KeyHit(action: Self.cropConfirm, key: "Enter") : nil
             }
         }
-        if retouching, !press.command, !press.option, !press.shift {
-            let own = ["Escape": Self.retouchCancel, "Enter": Self.retouchDone, "Backspace": Self.retouchRemove]
+        if retouching || masking, !press.command, !press.option, !press.shift {
+            let own =
+                masking
+                ? ["Escape": Self.masksCancel, "Enter": Self.masksDone, "Backspace": Self.masksRemove]
+                : ["Escape": Self.retouchCancel, "Enter": Self.retouchDone, "Backspace": Self.retouchRemove]
             if let action = own[press.key] {
                 return fresh(action, viaMenu: false, at: now) ? KeyHit(action: action, key: press.key) : nil
             }
@@ -282,10 +291,16 @@ public struct KeyRouter: Sendable {
 }
 
 extension KeyMenuItem {
+    /// What the mouse does in Edit and no menu shows. For the shortcut sheet only: these are not keys.
+    public static let mouse = [
+        ("mouse.zoom", "Double-click", "On the photo: 100 % at that point, and back to Fit"),
+        ("mouse.favourite", "Right-click", "On a preset: add to or remove from favourites"),
+    ].map { KeyMenuItem(action: $0, label: $2, menu: "", shown: [$1], keyEquivalent: nil) }
+
     /// A `keys.json` key as people read it: "Shift+Cmd+Z" as "⇧⌘Z", "ArrowLeft" as "←" (Tauri `showKey`).
     public static func symbols(_ key: String) -> String {
-        [("Ctrl+", "⌃"), ("Shift+", "⇧"), ("Alt+", "⌥"), ("Cmd+", "⌘"), ("Plus", "+"), ("Arrow", ""), ("Left", "←"),
-         ("Right", "→"), ("Up", "↑"), ("Down", "↓")]
+        [("Ctrl+", "⌃"), ("Shift+", "⇧"), ("Alt+", "⌥"), ("Cmd+", "⌘"), ("Plus", "+"), ("ArrowLeft", "←"),
+         ("ArrowRight", "→"), ("ArrowUp", "↑"), ("ArrowDown", "↓")]
             .reduce(key) { $0.replacingOccurrences(of: $1.0, with: $1.1) }
     }
 }

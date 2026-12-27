@@ -111,7 +111,7 @@ holds only the text for each `auto.*` key. No change to `decide`.
    quantise; in `run_file` the output of `render::frame`. Every step below works in that domain; nothing converts to
    linear.
 6. **Standard.** Lanczos-3 resample (separable, `sinc(x)·sinc(x/3)` for `|x| < 3`, coordinates clamped, taps summed in a
-   fixed order) of the encoded float frame to the output size (as S02's resize works on it), then unsharp mask on
+   fixed order) of the encoded float frame to the output size (unlike S02's resize, which works in linear light), then unsharp mask on
    encoded luma `Y` (S02 §3.1): radius (Gaussian σ) 0.8 × factor px (`LongEdge`: factor = output long / input long),
    `D = Y − blur(Y)`, `v += 0.8·D` on R, G, B where `|D| > 3/255`, else unchanged; result clamped 0..1. Always
    available, no download.
@@ -133,7 +133,7 @@ holds only the text for each `auto.*` key. No change to `decide`.
 9. **Models.** A manifest `models/upscale.json` (§3.4) shipped with the app. The first use of a role whose file is not
    in app data (`<data_dir>/models/upscale/<name>.onnx`) shows its size and licence (with a link to `licence_url`),
    both from `models()`, and asks; nothing downloads without a yes (CLI: `--yes`, as `rawflow models fetch`). The
-   download reuses the `scene::fetch_model` pattern (`.part` file, hash while streaming, size and hash check, rename)
+   download reuses the `models::fetch` pattern (`.part` file, hash while streaming, size and hash check, rename)
    but checks SHA-256, as the manifest gives. The file is SHA-256-checked again when first loaded in a run. A build
    without ONNX Runtime (the `clip` feature today) can only run Standard: model methods show `upscale.no_runtime`
    ("This build has no AI models. Choose Standard.") and `upscale_fetch` returns `E_UPSCALE_NO_MODEL` before any
@@ -154,8 +154,8 @@ name is used; where the owning sheet gives no name, the name is `OPEN`.
 
 1. **Auto-level** — finds the horizon or main vertical lines and sets `geometry.straighten` (S01, S02 §3.9); no new field, a core function `geometry::auto_level(linear) -> f32` (reserved). Rule: it only writes the existing field, within −45..45.
 2. **Perspective** — corrects converging verticals and horizontals; extends S02 stage 5. Reserved fields `geometry.perspective_v`, `.perspective_h` (−100..100, default 0). Rule: stage 5 keeps one resample through `output_to_source`, so a perspective term is one more composed map.
-3. **3-way colour grading** — separate colour wheels for shadows, midtones and highlights; extends `basic.split_tone` (S02 §3.6). Reserved op `grading` with `shadows`, `midtones`, `highlights`, each `{hue, sat, lum}`. Rule: split tone stays as it is; grading is a new stage-4 step skipped at neutral.
-4. **B&W mix** — sets how bright each colour becomes in black and white; extends `basic.monochrome` (S02 §3.3). Reserved field `basic.bw_mix.<hue>` (S01's eight hues, −100..100). Rule: the v1 mix (`0.35R + 0.5G + 0.15B`) stays the neutral, so v1 bytes hold.
+3. **3-way colour grading** — built 2026-12-26 as `basic.split_tone.midtone_hue` and `.midtone_sat` (S02 §3.6, S10 §2.2), without wheels or a brightness per tone.
+4. **B&W mix** — built 2026-12-26 without a new field: the HSL Luminance values, which act before the grey mix (S10 §2.2, `S02-A82`).
 5. **Texture** — contrast in fine detail only, between sharpening and clarity; extends `detail` (S02 stage 4). Reserved field `detail.texture` (−100..100). Rule: new kernels follow S02 §2 item 6 (scaled, skipped below 0.3 px).
 6. **Dehaze** — removes or adds haze by estimating its colour and depth; stage 2 or 3 of S02, `OPEN` which. Reserved field `detail.dehaze` (−100..100). Rule: the working space of each stage is stated in S02 §2 item 7, so placing it later changes no op.
 7. **Glow** — a soft bloom around bright areas; extends `effects` (S02 stage 4). Reserved field `effects.glow` (0..100). Rule: skipped at neutral, no `PIPELINE_VERSION` rise (S02 §2 item 4).
@@ -167,7 +167,7 @@ name is used; where the owning sheet gives no name, the name is `OPEN`.
 13. **Recipe-card image** — a shareable picture of a preset's settings with a thumbnail; extends S06 sharing. Name `OPEN` (S06). Rule: built from the S06 share code, so the card always matches the preset.
 14. **8-bit TIFF/PNG and WebP export** — extends S08's `format` (S08 §6 lists them as tier N; S08-A51 refuses `--format webp` and `tiff8` today). Value names `OPEN` (S08 owns `format`); the CLI words `tiff8`, `png8`, `webp` fit S08-A51. Rule: S08's quantise-once rule; `quantize8` already exists.
 15. **Watermark** — text or image stamped on exports; extends `ExportSettings` (S08 §3.1). Name `OPEN` (S08 owns the settings). Rule: applied after the Enlarge hook, before quantise, never to the edit document.
-16. **Output sharpening** — sharpening for screen or print on export; extends S08. Name `OPEN` (S08). Rule: works in the same encoded domain as Standard (§2.3) and reuses its unsharp mask.
+16. **Output sharpening** — a choice of sharpening for screen or print on export; extends S08 (§2.3 has one fixed, mild sharpening for shrunk photos). Name `OPEN` (S08). Rule: works in the same encoded domain as Standard (§2.3) and reuses its unsharp mask.
 17. **Before/after image** — exports one image with the original and the edit side by side; extends S08 with a second `render::frame` of the empty document. Name `OPEN` (S08). Rule: a new file name suffix, never replacing a normal export.
 18. **Histogram coaching** — explains the histogram in one line ("most of the photo is dark"); extends this sheet's tips with `tip.*` ids on the same S03 histogram. Rule: new tips obey the caps of §2.1 item 4.
 19. **Colour-blind aids** — clipping overlays and badges that do not rely on red versus green; extends S03 §2 item 20 (today fixed red (255, 0, 0) for highlights and blue (0, 0, 255) for shadows) and S10. Name `OPEN` (S03, S10). Rule: the overlay is never part of an export or the histogram (S03-A24), so changing its colours or adding a pattern changes no output bytes.
@@ -315,4 +315,4 @@ tips that change the edit by themselves, building any N-tier item in v2's first 
 | Q3 | The skeleton hides "the help line" with learning mode off, but S05 item 13 (Auto reason) and S09 §3.4 (errors) use it as a surface | only control text, "?" and tips hide | owner at review |
 | Q4 | `run_file` when `LongEdge(L)` ≤ the input long edge: what it returns | decided (orchestrator, STATE default): nothing written, `Done(source path)`, dialog says "already large enough" | — |
 | Q5 | Measured speed is kept for the app run only; keeping it needs a new local setting | run only | owner at review |
-| Q6 | Download uses SHA-256 while `scene::fetch_model` uses BLAKE3: a SHA-256 hasher is a new dependency | add it in Phase 7 | owner at review |
+| Q6 | Download uses SHA-256 while `models::fetch` uses BLAKE3: a SHA-256 hasher is a new dependency | add it in Phase 7 | owner at review |

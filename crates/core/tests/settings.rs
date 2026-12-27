@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! S09 §3.7 settings store, core halves (no events here): refusals, defaults on open, remote apply.
 
+#[path = "common/temp.rs"]
+mod temp;
+
 use rawflow_core::edit::Group;
 use rawflow_core::export::ExportSettings;
 use rawflow_core::library::*;
@@ -18,6 +21,7 @@ fn tmp(tag: &str) -> PathBuf {
         N.fetch_add(1, Ordering::Relaxed)
     ));
     std::fs::create_dir_all(&p).unwrap();
+    temp::remove_at_end(&p);
     p.canonicalize().unwrap()
 }
 
@@ -78,9 +82,9 @@ fn s09_a23_refusals_write_nothing_and_a_change_raises_rev() {
     let root = tmp("a23");
     let lib = open(&root);
     let before = stored(&root);
-    let ten = vec![Group::Preset; 10];
+    let twelve = vec![Group::Preset; 12];
     let refused: Vec<(&str, Setting)> = vec![
-        ("paste_groups 10", Setting::PasteGroups(ten)),
+        ("paste_groups 12", Setting::PasteGroups(twelve)),
         (
             "301 favourites",
             Setting::FavouritePresets(vec!["a".into(); 301]),
@@ -447,11 +451,13 @@ fn s10_a22_panel_run() {
         ..PanelLayout::default()
     }))
     .unwrap();
-    let (st, _) = run
-        .change(&lib, PanelChange::Pin, "detail.clarity")
-        .unwrap();
-    assert_eq!(layout(&lib).pinned, ids(&["remote.id", "detail.clarity"]));
-    assert_eq!(st.sections[2].front, ids(&["detail.clarity"]));
+    let (st, _) = run.change(&lib, PanelChange::Pin, "basic.hsl").unwrap();
+    assert_eq!(layout(&lib).pinned, ids(&["remote.id", "basic.hsl"]));
+    assert_eq!(st.sections[2].id, "colour");
+    assert_eq!(
+        st.sections[2].front,
+        ids(&["basic.vibrance", "basic.saturation", "basic.hsl"])
+    );
 }
 
 /// S10-A24/A26 undo of a promotion hides the control for good; A46 the notice survives a first
@@ -485,7 +491,7 @@ fn s10_a24_panel_run_undo_and_notice() {
     let mut run = PanelRun::default();
     let (before, _) = run.state(&lib).unwrap();
     lib.set_setting(Setting::PanelLayout(PanelLayout {
-        pinned: ids(&["effects.fade"]),
+        pinned: ids(&["basic.skew"]),
         ..layout(&lib)
     }))
     .unwrap();

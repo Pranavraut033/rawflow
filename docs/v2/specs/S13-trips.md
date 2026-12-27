@@ -27,7 +27,7 @@ backup script's (`~/.claude/commands/scripts/backup_sdcard.sh`), so the local tr
 ## 3. Behaviour
 
 ### 3.1 The trip rule (pure, unit-tested)
-1. Capture day of a file = the first 10 chars of EXIF `captured_at` (`exif::read`, camera-local time); a file without
+1. Capture day of a file = the first 10 chars of EXIF `captured_at` (`exif::captured_at`, camera-local time, from the start of the file); a file without
    it (videos, unreadable) uses its mtime day (`civil_date`, UTC). `ponytail:` mtime is UTC, EXIF is local; a video
    shot after local midnight may land a day early. Upgrade: read the video's own creation time.
 2. Files sorted by day. A gap of **3 or more days** from the current group's last day starts a new group.
@@ -56,6 +56,27 @@ backup script's (`~/.claude/commands/scripts/backup_sdcard.sh`), so the local tr
    one trip. Each shoot index gets `meta dir` and `meta last_day`. It is `shoot::import_with` with a destination dir
    and a file filter (refactor, not a copy of it); `import_with` keeps its behaviour for the old commands.
 3. Cancel: what was copied stays (as `import_with`); the report says which trips are complete.
+4. **Formats:** every photo S04 item 1 knows (RAW, JPEG, PNG, TIFF) and MP4, MTS, MOV videos. The copy keeps the card file's
+   extension and its case. A JPEG with a RAW of the same stem beside it is that RAW's camera JPEG by the rule of S04 item 19
+   (`library::camera_jpegs`, shared with `scan`), one per RAW; any other JPEG is a photo of its own.
+5. **Ids:** a photo's id in its trip is its file stem. When another photo of the trip or another file in the folder has that name (any
+   case), it is `<stem>-<first 8 hex of its BLAKE3>`, and its camera JPEG goes with it. The id depends only on the content, so a
+   re-import gives the same ones; the same content under the same stem is already imported, whatever its folder. Nothing is overwritten:
+   when both names are taken by other files, the photo is a `conflict` and is not imported.
+6. **Another card at the same path:** backup rows are kept by card path. When a different file is imported at a path the index
+   knows, the known photo's rows move to `<folder>/.rawflow-replaced-<BLAKE3>/<file>` first, so its backup never counts for the new
+   file. The next import of its own card moves them back. Videos too: they have no copy in the trip, so a clip that a backup has hashed
+   is hashed again on each import, and one that no backup read is told apart by its size only.
+7. **Left out:** files of any other format are counted by lower-case extension in `left_out` (`TripPlan`, `TripsReport` and the
+   `ImportReport` of a single import; per-trip reports leave it empty). Not counted: dot files and what the camera writes for itself
+   (`card::is_housekeeping`, at any depth: the thumbnails in `M4ROOT/THMBNL`; XMP, THM, CTG, DAT, DSC, LRV files; and below `PRIVATE`,
+   `AVF_INFO` or `MISC` the database files XML, BIN, IND, BNP, INP, INT, BDM, CPI, MPL, TDT, TID, MRK). Any other photo in those
+   folders is imported like the rest. Free card lists only files the index knows, so nothing left out is ever offered for deletion.
+8. **Space:** before anything is written, the bytes still to copy are compared with the free space (`df`) of each volume they go to. When
+   that is too little, macOS is asked for the figure with the space it can purge, and the larger one counts. Too little is `E_V1` with
+   both numbers. When `df` does not answer or gives a size of 0, the import goes on.
+9. **Camera JPEG of a known photo:** when the index has none for it, one is recorded only from beside the RAW's own card file, never from
+   another folder with the same RAW, because free card deletes the recorded file.
 
 ### 3.3 Rename a trip
 `trips::rename(lib, old, new)`: refuse (`E_TRIP_EXISTS`) when `new` is taken (index or folder); move the folder
@@ -67,23 +88,27 @@ folder move fails nothing else changes; if a later step fails, the folder is mov
 
 ### 3.4 Merge a trip into another
 `trips::merge(lib, from, into)`: two steps like every destructive command — `merge_plan` lists the files that move and
-**refuses** with `E_TRIP_COLLISION` (listing names) when any `photos.id` or any file name exists in both; nothing is
+**refuses** with `E_TRIP_COLLISION` (listing names) when any `photos.id` or any file name exists in both, or when one card
+path stands for two files (videos included: size and hash are compared); nothing is
 ever overwritten. `merge_apply` moves every file of `from`'s folder into `into`'s (`fs::rename`; across volumes
 copy, verify the BLAKE3 against the index, then delete the source), copies `from`'s index rows into `into`'s with
 `cache_path` rewritten (every table that holds per-photo or per-card-file rows: photos, card files, backups, scenes,
 videos — read the schema in `index.rs`, carry backup rows unchanged), sets `into`'s `last_day` to the later one,
 deletes `from`'s index, its now-empty folder and its saved plans, then removes `from`'s library folder and rescans
 `into`'s. A failure part-way leaves every file in exactly one of the two folders and both indexes readable; re-running
-the apply finishes it.
+the apply finishes it, also when a backup of one of the two trips has hashed a video since.
 
 ### 3.5 Card steps over several trips
 The `card_cull`, `card_backup_plan` / `_apply`, `card_free_plan` / `_apply` requests gain `shoots: Vec<String>`
 (`#[serde(default)]`; empty = the old `shoot` field's meaning). The loop over shoots lives in core functions
 (`trips::cull_all`, `trips::backup_plan_all` / `backup_all`, `trips::free_plan_all` / `free_apply_all`) that call the
-existing per-shoot ones and concatenate or sum their reports. Free card: one saved plan per shoot, returned as one
+existing per-shoot ones and concatenate or sum their reports. The cull measures RAW only: other photos are counted in `skipped`
+and get no suggestion. Free card: one saved plan per shoot, returned as one
 plan whose id lists them; apply runs each (precheck inside each, as today). Card layout backup (`backup_layout`) runs
 once per card, not per trip, and counts as tracked the card files of **every** shoot whose `card_root` is that card
-(today it counts only this shoot's, so other trips' RAWs would upload as "extras").
+(today it counts only this shoot's, so other trips' RAWs would upload as "extras"). `card restore` finds a flat copy by the card
+file's name, so two kinds of file go to `layout/files/` as well: a photo or video whose copy has another name (§3.2 item 5, §3.9), and
+one of another trip that has the name of a copy in this trip.
 
 ### 3.6 Commands (S09)
 | Kind | Command | Core |
@@ -103,6 +128,11 @@ CLI: `rawflow trips plan <src>`, `rawflow trips import <src> --root <dir> --trip
    include checkbox, editable name, a tag ("adds to existing trip" / "new trip" / "already imported" when everything is
    already in), the photo count, and "Merge with next" (icon button, labelled). Under it: `Into: <root>` with
    "Change…" (folder picker) and the primary "Import N trips". Empty name or a name used twice → inline error, no import.
+   The folder chosen is kept (local `import_root`) and offered for the next card while it is there. (`S13-A21`)
+   **Without a copy (owner, 2026-12-27):** the checkbox "Copy the photos to a folder" (on for each start of the app) hides
+   the trips when off; "Open from the card" adds the card's folder to the library and scans it. Edits stay in the library,
+   keyed by content (S04 items 10 and 11), nothing is written to the card, and no trip is made, so Free card never offers
+   those files.
 2. **Card header:** "Shoot: X" becomes "Trips: X, Y" (or the one name); Cull, Back up and Free card send `shoots`.
 3. **Library rail:** a folder that is a trip has a ⋯ button (and the context menu): "Rename…" (inline text field;
    Enter saves, Esc cancels) and "Merge into…" (a dialog with a trip select, the merge plan's count, the note "Edits,
@@ -114,7 +144,8 @@ Import → Cull → Edit → Export → Back up → Free card. `trips::status(li
 its next step; `trips::list_status` does it for every trip. The front ends only show it, never work it out.
 
 `TripStatus`: `photos`, `rejects`, then over the photos that are not rejects ("kept") `edited`, `exported`, `changed`
-(edited after the export) and `never_exported`; `culled` (a photo has a flag, or suggestions were made); `backup` with
+(edited after the export) and `never_exported`; `culled` (a photo has a flag, suggestions were made, or the trip has no RAW: the cull
+measures only those); `backup` with
 `files` and `saved` of RAWs (camera JPEGs included), videos, edits and exports, `raw_dests` (destinations holding every
 kept RAW) and `last_run`; `exports_dirs`, the folders its exported
 files are in now, latest export first; `card` with `present`, `on_card`, `freeable`, `freeable_bytes`, `freed`. A file is `saved` when
@@ -151,7 +182,8 @@ freed". Cards freed before this note existed read as not freed.
 1. **raws**: `backup_all` as in §3.5. The card layout is written to folder destinations too, and
    only when a file of the trip is still on the mounted card with its import hash: another card can have the same path. In a folder
    a layout file that changed goes beside the first one, which `card restore` uses. An original is never its own backup: when the destination
-   path is the source file, that file fails.
+   path is the source file, that file fails. A file with other content is never replaced, except the damaged copy of the same photo
+   (§3.10): a video whose name is taken goes beside it as `<stem>-<8 hex>.<ext>`, a photo fails.
 2. **edits**: one JSON per photo that has an edit, a rating, a flag or info, in `<dest>/<trip>/edits/<name>-<12 hex of
    its BLAKE3>.json`: `{ schema: 1, photo, name, rating, flag, info, doc, versions }`, documents as the library stores them.
 3. **exports**: the exported files that are still there, in `<exports dest>/<trip>/exports/`. `exports_dest` None = `dest`.
@@ -220,3 +252,8 @@ status [trip | --folder <id>]`, `rawflow backup … [--folder <id>]`, `rawflow b
 | S13-A14 | backup, check and restore through rclone; nothing on the remote is overwritten. |
 | S13-A15 | a `library.db` from before `backup_runs` opens unchanged and logs a backup. |
 | S13-A16 | the app commands give the core's results. |
+| S13-A17 | mixed formats on one card: each photo imported with its own extension, pairs kept, `left_out` counted; a re-import copies nothing. |
+| S13-A18 | one name in two folders, a lone JPEG beside a RAW's name, two cards at one path: ids do not change on a re-import, each photo has its own backup, and a changed card file is not freed. |
+| S13-A19 | an import larger than the free space fails with both numbers and creates nothing. |
+| S13-A20 | the date that sorts a card into trips is read from the start of the file and equals `exif::read`'s on the real samples. |
+| S13-A21 | the plan offers the import folder chosen last time while it exists, else the default. |

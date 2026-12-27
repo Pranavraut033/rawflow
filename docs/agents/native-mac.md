@@ -37,10 +37,11 @@ What N1 left out is listed in `docs/v2/N1-skipped.md`.
 | `mac/Sources/RawflowKit/FrameRing.swift` | Reads frames from the shared ring (atomics in `RawflowAtomic`) |
 | `mac/Sources/Rawflow/AppModel.swift`, `Shell.swift` | State above every view (serve client, its one event loop, start-up, job tray) and the window around them |
 | `mac/Sources/Rawflow/AppModel+<View>.swift`, `<View>View.swift` | One pair per view: state and serve calls, then layout (Library, Card, Export, Presets, Settings) |
-| `mac/Sources/Rawflow/EditModel.swift`, `EditView.swift` | The Edit view; its panels are their own files (`LookPanel`, `Composites`, `CurveEditor`, `CropOverlay`, `RetouchTool`, `LevelJoystick`, `CloseUps`, `PhotoNotes`, `DetailsPanel`, `PasteSheet`, `VersionStrip`) |
+| `mac/Sources/Rawflow/EditModel.swift`, `EditModel+*.swift`, `EditView.swift` | The Edit view. `EditModel.swift` holds the state and load, render and commit; each topic is an extension file. The view's parts are their own files (`CanvasView`, `FilmstripView`, `PanelView`, `SectionView`, `PanelRows`, `PanelKeys`, `HistogramPanel`, `HistoryPanel`, `LookPanel`, `Composites`, `CurveEditor`, `CropOverlay`, `RetouchTool`, `MasksTool`, `LevelJoystick`, `CloseUps`, `PhotoNotes`, `DetailsPanel`, `PasteSheet`, `VersionStrip`) |
 | `mac/Sources/Rawflow/AppModel+Cloud.swift`, `CloudViews.swift` | Cloud accounts and the Google Photos upload after an export (`CloudModel`), shown in Settings, Back up and Export |
+| `mac/Sources/Rawflow/AppModel+Extras.swift`, `ExtrasViews.swift` | Settings › Extras: the optional model downloads (`ExtrasModel`, kept by `AppModel` so a download outlives the view) |
 | `mac/Sources/Rawflow/Chrome.swift` | The one file where glass and material appear (S14 §2.12) |
-| `mac/Sources/RawflowKit/` | View-free state machines and input maths, so tests run them without a window: `KeyRouter`, `Selection`, `Schedule`, `NudgeQueue`, `EditEpoch`, `FineInput`, `ViewMath`, `CropLayout`, `RetouchLayout`, `VersionTabs` |
+| `mac/Sources/RawflowKit/` | View-free state machines and input maths, so tests run them without a window: `KeyRouter`, `Selection`, `Schedule`, `NudgeQueue`, `UndoStack`, `EditEpoch`, `FineInput`, `ViewMath`, `CropLayout`, `RetouchLayout`, `MaskLayout`, `VersionTabs` |
 | `mac/schema/rawflow.schema.json` | Generated schema, committed |
 | `mac/tools/gen.sh` | Schema → Swift types (runs `rawflow serve --schema`, then quicktype via `mac/tools/`) |
 | `mac/scripts/bundle.sh` | Builds `Rawflow.app` with the serve binary inside |
@@ -54,6 +55,8 @@ What N1 left out is listed in `docs/v2/N1-skipped.md`.
   never changes, so its value is fetched once and goes stale without an error. For the crop space use `DocPath.geometryKey`.
 - **Save before undo, redo, reset or restore.** A slider move waits before it is stored, and the core only sees stored
   edits. `EditModel.history` runs `flush()` first; new whole-edit commands must too.
+- **A restored library starts every model anew** (`AppModel.forgetLibrary`, then `openUp`). New state in `AppModel` that comes from the
+  library must be cleared there; a view that keeps an `EditModel` outside the shell must read `app.edit` in its body.
 - **Check the photo again after an `await`.** The owner may have moved on: compare `self.hash` with the hash you started
   with before applying a reply.
 - **The app needs the macOS 26 SDK (Xcode 26) to build**, though it runs on macOS 15: `Chrome.swift` uses
@@ -76,18 +79,43 @@ status into marks and button words; `TripBar` (`KitFlow.swift`) shows it in Libr
 - **`edited` counts auto looks**, so the bar shows no count on Edit until the core is past it.
 - **Card, Free card and Back up act on one trip** (`CardModel.trip`, `BackUpModel.trip`); neither changes it while a job runs. A change of trip clears every choice that deletes (`freeRejects`) and drops a free plan still on its way.
 
+## Crop tool
+
+`EditModel+Crop.swift` holds the state and serve calls, `CropOverlay.swift` draws it. Behaviour: S10 §2.7.3.
+
+- **It has its own undo.** `cropSteps` is an `UndoStack` (kit; also behind Library's undo of ratings and flags) of `CropStep`s; `undo()`
+  and `redo()` go there while `cropping`, never to the library. `noteCropStep()` closes a step, so call it before a new change.
+- **`cropEntry` is the document as the library has it.** Closing the tool commits once if the result differs. Any other edit
+  that lands under the open tool is saved at once, without the crop (`savedDoc`).
+- **Commits go one after the other** through `commitTask`. Send another command's own commit with `inTurn`.
+
 ## Retouch tool
 
 `RetouchTool.swift` draws the rings and the panel, `EditModel` ("MARK: Retouch") holds the state and serve calls, and
 `RetouchLayout.swift` has the maths. Behaviour: S10 §2.7.3.
 
-- **It commits as it goes, Crop does not.** `run(.commit)` skips commits only while cropping. So Cancel writes the `retouch`
+- **It commits as it goes, Crop does not.** `sendCommit` leaves the crop out while the tool is open. So Retouch's Cancel writes the `retouch`
   op from when the tool opened as one more step, and Undo after Cancel brings the spots back.
 - **Two widths.** `Spot.r` is a fraction of the decoded width, `RetouchMark.r` of the shown one. `fetchMarks` adds a probe
   spot to its request to learn the ratio, which sizes the brush.
 - **A drag asks `preview_retouch_point` for each place** (one request at a time, the newest waits), because a move on
   screen is not the same move in the file once the photo is turned. The rings move at once.
 - **Below Fit the canvas draws the photo at Fit size** (`scaledToFit` on a smaller frame), so `RetouchMap` does too.
+
+## Masks tool
+
+`MasksTool.swift` draws the handles, the brush and the panel, `EditModel+Masks.swift` holds the state and serve calls, and
+`MaskLayout.swift` has the maths and words. Behaviour: S10 §2.7.3; rules: S05 item 19.
+
+- **One ask at a time (`askMask`).** An ask is a closure that makes its `LocalOp` when its turn comes, from the document as it
+  is then. A named ask (a drag or a slider) replaces a waiting one of the same name; one without a name is a step of its own.
+  Of the answer only the `local` op and a higher `v` are taken (the core allows a v2 text just 64 KiB); if the op changed
+  meanwhile the ask goes again.
+- **Letting go does not end the gesture at once.** `maskReleased` waits for the last answer, or the commit would miss it.
+  `flush`, `open` and `versionStep` wait in `masksEnded`, about 10 s at most. `resetTools` drops what is still pending, so
+  wait before it.
+- **Adding People without the model must stay blocked.** A photo with a mask that cannot be drawn cannot be exported.
+- **`skippedMasks` covers only the masks the core looked at**: those that change something or are shown.
 
 ## Versions strip
 

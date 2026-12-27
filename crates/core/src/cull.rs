@@ -594,7 +594,7 @@ pub fn measure(id: &str, arw: &Path, t: &Tuning) -> Result<Measure, String> {
         .reduce(f32::min);
     if m.subject.is_some() {
         m.subject_kind = Some("faces");
-    } else if det.has_animals() {
+    } else if det.follow_animals()? {
         let animals = det.animals(&img)?;
         m.animals = animals.len();
         // Only an animal the camera focused on: a kite festival is full of animal-shaped
@@ -791,13 +791,20 @@ pub struct SuggestReport {
     /// Cancel was requested: nothing was decided or stored (`photos` is empty, `tags` and
     /// `bursts` are empty/0); `measured` is how many photos were measured before it stopped.
     pub cancelled: bool,
+    /// Photos left out because they are not RAW: the sharpness limits are tuned on RAW data.
+    pub skipped: u64,
 }
 
 fn locked<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Measure photos (all, or `ids`) on `jobs` threads, group bursts, store the suggestions.
+/// Whether `suggest` can measure this photo (a JPEG, PNG or TIFF is skipped).
+pub(crate) fn measurable(p: &crate::index::Photo) -> bool {
+    !crate::render::is_raster(std::path::Path::new(&p.cache_path))
+}
+
+/// Measure RAW photos (all, or `ids`) on `jobs` threads, group bursts, store the suggestions.
 /// Progress per photo; cancel stops taking new photos (a photo being measured finishes first).
 /// Cancelled → `Ok` with `cancelled: true`, nothing decided or stored. Without the `clip`
 /// feature every photo fails (same message as ever).
@@ -816,6 +823,8 @@ pub fn suggest(
             .map(|id| -> Result<_, Error> { ix.get(id)?.ok_or_else(|| Error::NoPhoto(id.clone())) })
             .collect::<Result<Vec<_>, Error>>()?
     };
+    let (photos, other): (Vec<_>, Vec<_>) = photos.into_iter().partition(measurable);
+    let skipped = other.len() as u64;
     let hashes: std::collections::HashMap<&str, (&str, &str)> = photos
         .iter()
         .map(|p| (p.id.as_str(), (p.blake3.as_str(), p.cache_path.as_str())))
@@ -892,6 +901,7 @@ pub fn suggest(
             tuning: t,
             photos: Vec::new(),
             cancelled,
+            skipped,
         });
     }
     let sugg = decide(&ms, &t);
@@ -923,6 +933,7 @@ pub fn suggest(
         tuning: t,
         photos: per,
         cancelled,
+        skipped,
     })
 }
 

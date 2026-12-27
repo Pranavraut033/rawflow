@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Sharing a preset (spec S06 §2 items 10–13, §3.5, §4): a `.rawflowpreset` file (JSON, or a zip with
-//! a LUT), a text code `RF1.…`, a QR code, the credit view and the path-level import and export. Every
+//! a LUT), a text code `RF1.…` or `RF2.…`, a QR code, the credit view and the path-level import and export. Every
 //! `from_*` reads data only: nothing is installed and nothing is executed.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
@@ -280,7 +280,8 @@ fn inflate(input: &[u8], cap: usize) -> Inflated {
 
 // ---------- code (S06 §2.11) ----------
 
-/// `p` as a text code `RF1.…`; a preset with a LUT is `E_SHARE_LUT`.
+/// `p` as a text code; a preset with a LUT is `E_SHARE_LUT`. `RF1.…` holds schema 2 and `RF2.…` schema 3: a build
+/// that reads only schema 2 calls anything else in an `RF1.` damaged, but an `RF2.` made by a newer rawflow.
 pub fn to_code(p: &Preset) -> Result<String, PresetError> {
     if p.lut.is_some() {
         return Err(PresetError::ShareLut);
@@ -289,7 +290,12 @@ pub fn to_code(p: &Preset) -> Result<String, PresetError> {
     let json = preset::to_canonical_json(&plain(p));
     let mut body = miniz_oxide::deflate::compress_to_vec(json.as_bytes(), 6);
     body.extend_from_slice(&crc32fast::hash(json.as_bytes()).to_be_bytes());
-    let code = format!("RF1.{}", B64.encode(body));
+    let n = if preset::schema_of(&p.look.ops) > 2 {
+        2
+    } else {
+        1
+    };
+    let code = format!("RF{n}.{}", B64.encode(body));
     if code.len() > MAX_CODE {
         return Err(PresetError::ShareTooLarge);
     }
@@ -319,7 +325,7 @@ pub fn from_code(s: &str) -> Result<Preset, PresetError> {
         return Err(corrupt());
     }
     match num.parse::<u32>().map_err(|_| corrupt())? {
-        1 => {}
+        1 | 2 => {}
         _ => return Err(PresetError::ShareNewer),
     }
     // (e)
@@ -341,7 +347,8 @@ pub fn from_code(s: &str) -> Result<Preset, PresetError> {
     }
     // (g)
     let v: Value = serde_json::from_slice(&json).map_err(|_| corrupt())?;
-    if v.get("schema").and_then(Value::as_u64) != Some(2) || v.get("lut").is_some() {
+    // Schema 1 is never written to a code; above 3 is `parse`'s to name.
+    if !matches!(v.get("schema").and_then(Value::as_u64), Some(2..)) || v.get("lut").is_some() {
         return Err(corrupt());
     }
     let text = std::str::from_utf8(&json).map_err(|_| corrupt())?;

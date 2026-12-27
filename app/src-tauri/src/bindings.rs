@@ -11,17 +11,19 @@ use rawflow_core::cloud::CloudPlaces;
 use rawflow_core::details::{Detail, Details};
 use rawflow_core::edit::{
     ChoiceOption, ControlKind, CropHandle, CropNudge, CropRatio, CropSwap, CurveChannel, CurveEdit,
-    CurveOp, EditDoc, ExplainPlan, FineTune, HslTab, Panel, PanelControl, PanelSection,
+    CurveOp, EditDoc, ExplainPlan, FineTune, HslTab, LocalEdit, LocalOp, LocalRoom, Panel,
+    PanelControl, PanelSection,
 };
 use rawflow_core::export::{ExportPlan, ExportReport};
 use rawflow_core::library::*;
 use rawflow_core::migrate::MigrationReport;
+use rawflow_core::models::ModelInfo;
 use rawflow_core::notes::{Note, Severity};
 use rawflow_core::preset::InstallOutcome;
 use rawflow_core::presets::{PresetEntry, PresetShelves};
 use rawflow_core::preview::{
-    Backend, CropFrame, Histogram, RetouchMark, RetouchMarks, RetouchPoint, RetouchSource,
-    SessionId,
+    Backend, CropFrame, Histogram, LocalKind, LocalMark, LocalMarks, LocalPoint, LocalPoints,
+    RetouchMark, RetouchMarks, RetouchPoint, RetouchSource, SessionId,
 };
 use rawflow_core::share::Credit;
 use rawflow_core::trips::{
@@ -113,6 +115,8 @@ fn export_types(dir: &Path) -> Result<(), String> {
     export::<RetouchPointReq>(dir)?;
     export::<RetouchSourceReq>(dir)?;
     export::<RetouchMarksReq>(dir)?;
+    export::<LocalNewReq>(dir)?;
+    export::<LocalPointsReq>(dir)?;
     export::<ReasonPartsReq>(dir)?;
     export::<SettingsSetReq>(dir)?;
     export::<LocalGetReq>(dir)?;
@@ -143,6 +147,10 @@ fn export_types(dir: &Path) -> Result<(), String> {
     export::<CloudPlaces>(dir)?;
     export::<CloudConnectReq>(dir)?;
     export::<CloudAlbumReq>(dir)?;
+    export::<LibraryCopyReq>(dir)?;
+    export::<CopyPlan>(dir)?;
+    export::<ModelReq>(dir)?;
+    export::<ModelInfo>(dir)?;
     export::<TripRenameReq>(dir)?;
     export::<TripMergeReq>(dir)?;
     export::<GridQueryReq>(dir)?;
@@ -195,6 +203,15 @@ fn export_types(dir: &Path) -> Result<(), String> {
     export::<RetouchSource>(dir)?;
     export::<RetouchMarks>(dir)?;
     export::<RetouchMark>(dir)?;
+    export::<LocalKind>(dir)?;
+    export::<LocalPoint>(dir)?;
+    export::<LocalPoints>(dir)?;
+    export::<LocalMark>(dir)?;
+    export::<LocalMarks>(dir)?;
+    export::<LocalReq>(dir)?;
+    export::<LocalOp>(dir)?;
+    export::<LocalRoom>(dir)?;
+    export::<LocalEdit>(dir)?;
     export::<CurveReq>(dir)?;
     export::<CropHandle>(dir)?;
     export::<CurveChannel>(dir)?;

@@ -145,7 +145,10 @@ fn encode(bytes: &[u8]) -> String {
 }
 
 fn body(code: &str) -> &str {
-    code.strip_prefix("RF1.").unwrap()
+    let rest = code
+        .strip_prefix("RF1.")
+        .or_else(|| code.strip_prefix("RF2."));
+    rest.unwrap()
 }
 
 fn decode(code: &str) -> Vec<u8> {
@@ -606,11 +609,27 @@ fn s06_a34_a_wrong_prefix_is_corrupt() {
 #[test]
 fn s06_a35_a_newer_code_is_newer() {
     let b = body(&valid_code()).to_string();
-    for n in ["2", "99"] {
+    for n in ["3", "99"] {
         assert_eq!(
             code_of(share::from_code(&format!("RF{n}.{b}"))),
             "E_SHARE_NEWER"
         );
+    }
+}
+
+/// S06-A35: a preset that needs schema 3 is an `RF2.` code, which a build that reads only schema 2 answers with
+/// "newer" instead of "damaged"; both numbers are read.
+#[test]
+fn s06_a35_schema_3_is_an_rf2_code() {
+    let old = simple("t-code", 20.0);
+    let mut new = serde_json::to_value(&old).unwrap();
+    new["look"]["ops"] = json!([{ "basic": { "split_tone": { "midtone_sat": 20 } } }]);
+    let new = parsed(&new);
+    assert_eq!((old.schema, new.schema), (2, 3));
+    for (p, prefix) in [(old, "RF1."), (new, "RF2.")] {
+        let code = share::to_code(&p).unwrap();
+        assert!(code.starts_with(prefix), "{code}");
+        assert_eq!(share::from_code(&code).unwrap(), p);
     }
 }
 

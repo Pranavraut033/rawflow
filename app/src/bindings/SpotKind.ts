@@ -4,4 +4,4 @@
 /**
  * What a retouch spot does.
  */
-export type SpotKind = "heal" | "red_eye";
+export type SpotKind = "heal" | "red_eye" | "clone";

@@ -24,6 +24,9 @@ const FAILPOINTS: &[&str] = &[
     "scan.after_row",
     "hash_pending.before_move",
     "hash_pending.mid_stat",
+    "library_copy.before_rename",
+    "library_restore.before_swap",
+    "library_restore.after_swap",
     "install.after_cube",
     "delete.after_tombstone",
     "delete.after_json",
@@ -167,6 +170,19 @@ fn ab_compare(a: &Path, b: &Path) -> (bool, String) {
         String::from_utf8_lossy(&out.stderr)
     );
     (out.status.success(), text)
+}
+
+#[test]
+fn a_test_leaves_no_temp_folder_behind_when_it_fails() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let failed = std::thread::spawn(move || {
+        let dir = common::tmp_dir("gone");
+        std::fs::write(dir.join("a"), b"a").unwrap();
+        tx.send(dir).unwrap();
+        std::panic::resume_unwind(Box::new("a failing test"));
+    });
+    assert!(failed.join().is_err());
+    assert!(!rx.recv().unwrap().exists());
 }
 
 #[test]

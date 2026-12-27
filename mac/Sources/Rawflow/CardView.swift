@@ -182,7 +182,7 @@ private struct ImportPane: View {
                 tokens: tokens, icon: "sdcard", title: "Insert the card",
                 message: "Then choose its folder, usually the card itself with a DCIM folder inside.",
                 action: KitAction("Choose card folder…") { m.chooseCard() })
-            Text("rawflow splits the card into trips by date. You name them, then the photos are copied into one folder per trip, checked by hash, and appear in Library. The card is not changed.")
+            Text("rawflow splits the card into trips by date. You name them, then the photos are copied into one folder per trip, checked by hash, and appear in Library. Or open them straight from the card, without a copy. The card is not changed.")
                 .muted(tokens)
         case .checking: EmptyView()
         case .failed(let text):
@@ -198,9 +198,10 @@ private struct ImportPane: View {
                 StateCard(
                     tokens: tokens, icon: already > 0 ? "checkmark.circle" : "photo.on.rectangle",
                     title: already > 0 ? "Nothing new on this card" : "No photos here",
-                    message: already > 0
-                        ? "Everything on it is already imported (\(CardModel.plural(already, "file")))."
-                        : "No photos or videos were found in \(m.src ?? "").",
+                    message: (already > 0
+                        ? "\(m.leftOut.isEmpty ? "Everything on it" : "Every photo and video rawflow can read") is already imported (\(CardModel.plural(already, "file")))."
+                        : "No photos or videos rawflow can read were found in \(m.src ?? "").")
+                        + (CardModel.leftOutText(m.leftOut).map { " \($0)" } ?? ""),
                     action: KitAction("Choose another folder…") { m.chooseCard() })
             } else {
                 trips(already)
@@ -217,6 +218,24 @@ private struct ImportPane: View {
                 Text(verbatim: "\(CardModel.plural(already, "file")) already imported").muted(tokens)
             }
         }
+        Toggle("Copy the photos to a folder", isOn: $m.copies).disabled(m.importing)
+        if m.copies { copyPlan } else { openInPlace }
+    }
+
+    @ViewBuilder private var openInPlace: some View {
+        Text("Edit straight from the card. Your edits are kept on this Mac, and the card is not changed.")
+            .muted(tokens)
+        AlertLine(
+            tokens: tokens, kind: .warning,
+            text: "The card stays the only place these photos are. Keep it in while you edit, and don't erase it before you have copied them.")
+        HStack(spacing: Scale.Space.s) {
+            Button("Open from the card") { m.openFromCard() }.kitButton(.primary, tokens)
+            chooseAnother
+        }
+    }
+
+    @ViewBuilder private var copyPlan: some View {
+        if let text = CardModel.leftOutText(m.leftOut) { AlertLine(tokens: tokens, kind: .warning, text: text) }
         VStack(spacing: 0) {
             ForEach(m.rows) { r in
                 VStack(spacing: 0) {
@@ -356,6 +375,7 @@ private struct ImportResult: View {
                 Text(verbatim: "Auto look: \(CardModel.plural(a.decided, "photo"))" + (a.failed > 0 ? ", \(a.failed) failed" : ""))
                     .muted(tokens)
             }
+            if let text = CardModel.leftOutText(rep.leftOut) { AlertLine(tokens: tokens, kind: .warning, text: text) }
             ForEach(rep.trips, id: \.name) { trip($0) }
             if rep.cancelled, let sent = m.sent {
                 Button("Import again") { Task { await m.copy(sent) } }.kitButton(.primary, tokens)
@@ -464,7 +484,11 @@ private struct CullPane: View {
                 Button("Try again") { Task { await m.suggest() } }.kitButton(.secondary, tokens)
             }
         }
-        if m.list.isEmpty && rep.failed.isEmpty {
+        if rep.skipped > 0 {
+            NoticeLine(
+                .info, "\(CardModel.plural(rep.skipped, "photo")) not looked at: only RAW photos can be checked for sharpness.", tokens)
+        }
+        if m.list.isEmpty && rep.failed.isEmpty && rep.measured > 0 {
             SuccessLine(tokens: tokens, text: "No photo looks soft or blurry. Every photo is kept.", draws: ran)
         }
     }

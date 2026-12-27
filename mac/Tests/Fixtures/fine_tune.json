@@ -6,6 +6,10 @@
     "luma": null,
     "r": null
   },
+  "edited": [
+    "light",
+    "colour"
+  ],
   "fields": [
     {
       "base": 0.0,
@@ -98,6 +102,17 @@
       "unset": 0.0
     },
     {
+      "base": 0.0,
+      "blend": "add",
+      "live": true,
+      "offset": 0.0,
+      "own_hi": 100.0,
+      "own_lo": -100.0,
+      "path": "basic.tint",
+      "shown": 0.0,
+      "unset": 0.0
+    },
+    {
       "base": 14.0,
       "blend": "add",
       "live": true,
@@ -108,17 +123,6 @@
       "path": "basic.vibrance",
       "shown": 4.0,
       "unset": 14.0
-    },
-    {
-      "base": 0.0,
-      "blend": "add",
-      "live": true,
-      "offset": 0.0,
-      "own_hi": 100.0,
-      "own_lo": -100.0,
-      "path": "basic.tint",
-      "shown": 0.0,
-      "unset": 0.0
     },
     {
       "base": 3.5,
@@ -416,6 +420,32 @@
       "path": "basic.split_tone.shadow_sat",
       "seed": {
         "path": "basic.split_tone.shadow_hue",
+        "value": 0.0
+      },
+      "shown": 0.0,
+      "unset": 0.0
+    },
+    {
+      "base": 0.0,
+      "blend": "split_hue",
+      "live": false,
+      "offset": 0.0,
+      "own_hi": 360.0,
+      "own_lo": 0.0,
+      "path": "basic.split_tone.midtone_hue",
+      "shown": 0.0,
+      "unset": 0.0
+    },
+    {
+      "base": 0.0,
+      "blend": "add",
+      "live": true,
+      "offset": 0.0,
+      "own_hi": 100.0,
+      "own_lo": -100.0,
+      "path": "basic.split_tone.midtone_sat",
+      "seed": {
+        "path": "basic.split_tone.midtone_hue",
         "value": 0.0
       },
       "shown": 0.0,

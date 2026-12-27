@@ -5,4 +5,8 @@ import type { TripImport } from "./TripImport";
 /**
  * `trips::TripsReport`.
  */
-export type TripsReport = { trips: Array<TripImport>, cancelled: boolean, };
+export type TripsReport = { trips: Array<TripImport>, cancelled: boolean, 
+/**
+ * Files on the card not imported because their format is not supported, by extension.
+ */
+left_out: Record<string, number>, };

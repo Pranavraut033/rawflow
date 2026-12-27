@@ -16,32 +16,36 @@ use crate::jobs::{JobKind, JobTable};
 use rawflow_core::details::{self, Details};
 use rawflow_core::edit::{
     self, CropHandle, CropNudge, CropSwap, CurveChannel, CurveEdit, CurveOp, EditDoc, EditError,
-    ExplainPlan, FineTune, Group, HslTab, Loaded,
+    ExplainPlan, FineTune, Group, HslTab, Loaded, LocalEdit, LocalMask, LocalOp,
 };
 use rawflow_core::exif;
 use rawflow_core::export::{self, ExportPlan, ExportSettings};
 use rawflow_core::library::{
-    BatchReport, Counts, ExportState, Flag, Folder, FolderId, GridOptions, Hash, HistoryEntry,
-    Item, ItemKey, Library, Meta, Origin, PanelChange, PanelRun, PanelState, PhotoInfo, PhotoState,
-    PhotoVersions, Progress, Query, Setting, ThumbKind,
+    BatchReport, CopyPlan, CopyRestored, Counts, ExportState, Flag, Folder, FolderId, GridOptions,
+    Hash, HistoryEntry, Item, ItemKey, Library, LibraryCopy, Meta, Origin, PanelChange, PanelRun,
+    PanelState, PhotoInfo, PhotoState, PhotoVersions, Progress, Query, Setting, ThumbKind,
 };
+use rawflow_core::local::Skip;
 use rawflow_core::preset::{self, InstallOutcome};
 use rawflow_core::presets::{self, PresetEntry, PresetShelves};
 use rawflow_core::preview::{
-    Backend, CropFrame, DocRequest, Engine, ExplainView, Frame, FrameKind, Histogram, RetouchMarks,
-    RetouchPoint, RetouchSource, SessionId, View, FRAME_HEADER,
+    Backend, CropFrame, DocRequest, Engine, ExplainView, Frame, FrameKind, Histogram, LocalKind,
+    LocalMarks, LocalPoints, RetouchMarks, RetouchPoint, RetouchSource, SessionId, View,
+    FRAME_HEADER,
 };
 use rawflow_core::render::WbPreset;
 use rawflow_core::share::{self, Credit, ExportKind};
 use rawflow_core::workflow::{self, AutoDoc};
-use rawflow_core::{auto, shoot};
+use rawflow_core::{auto, library, shoot};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 pub use crate::card::*;
+pub use crate::models::*;
 pub use rawflow_core::library::ClipboardEntry;
 pub use rawflow_core::preview::FocusMap;
 
@@ -54,7 +58,7 @@ type UrlOpener = Box<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
 /// error, and only `E_LIBRARY_BUSY` is tried again (by the next command).
 pub struct AppState {
     library: Mutex<Result<Arc<Library>, IpcError>>,
-    opener: Option<Opener>,
+    opener: Opener,
     url_opener: OnceLock<UrlOpener>,
     pub engine: Engine,
     pub jobs: JobTable,
@@ -64,9 +68,13 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(library: Library, engine: Engine) -> Self {
+        let (dir, cache) = (
+            library.dir().to_path_buf(),
+            library.cache_dir().to_path_buf(),
+        );
         Self {
             library: Mutex::new(Ok(Arc::new(library))),
-            opener: None,
+            opener: Box::new(move || Library::open_in(&dir, &cache)),
             url_opener: OnceLock::new(),
             engine,
             jobs: JobTable::default(),
@@ -94,7 +102,7 @@ impl AppState {
         }
         Self {
             library: Mutex::new(first),
-            opener: Some(Box::new(open)),
+            opener: Box::new(open),
             url_opener: OnceLock::new(),
             engine,
             jobs: JobTable::default(),
@@ -111,9 +119,9 @@ impl AppState {
     pub fn library(&self) -> Result<Arc<Library>, IpcError> {
         let mut slot = self.library.lock().unwrap_or_else(|p| p.into_inner());
         let busy = matches!(&*slot, Err(e) if e.code == crate::error::ErrorCode::E_LIBRARY_BUSY);
-        if let (true, Some(open)) = (busy, &self.opener) {
+        if busy {
             ::log::info!("library open: E_LIBRARY_BUSY before, trying again");
-            *slot = open().map(Arc::new).map_err(IpcError::from);
+            *slot = (self.opener)().map(Arc::new).map_err(IpcError::from);
             match &*slot {
                 Ok(lib) => {
                     hide_folders(lib);
@@ -124,7 +132,50 @@ impl AppState {
         }
         slot.clone()
     }
+
+    fn library_dir(&self) -> PathBuf {
+        library_dir(&self.library.lock().unwrap_or_else(|p| p.into_inner()))
+    }
+
+    /// Goes back to the copy `id` (S04 item 38): closes the library, restores and opens it again. Commands wait
+    /// meanwhile; one that still holds the library after `RESTORE_WAIT` makes this busy.
+    fn restore_library(&self, id: &str) -> Result<CopyRestored, IpcError> {
+        let mut slot = self.library.lock().unwrap_or_else(|p| p.into_inner());
+        let dir = library_dir(&slot);
+        // Until it is open again the slot is "busy", so that the next command opens it should this one panic.
+        let closed = Err(IpcError::from(EditError::LibraryBusy));
+        if let Ok(mut lib) = std::mem::replace(&mut *slot, closed) {
+            let until = Instant::now() + RESTORE_WAIT;
+            while let Err(held) = Arc::try_unwrap(lib).map(drop) {
+                if Instant::now() >= until {
+                    *slot = Ok(held);
+                    return Err(IpcError::busy_elsewhere());
+                }
+                lib = held;
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        let done = library::restore_copy(&dir, id);
+        *slot = (self.opener)().map(Arc::new).map_err(IpcError::from);
+        match &*slot {
+            Ok(lib) => hide_folders(lib),
+            Err(e) => crate::log::error("library_open", e),
+        }
+        *self.panel.lock().unwrap_or_else(|p| p.into_inner()) = PanelRun::default();
+        Ok(done?)
+    }
 }
+
+/// The folder of `library.db`, also when the library did not open.
+fn library_dir(open: &Result<Arc<Library>, IpcError>) -> PathBuf {
+    match open {
+        Ok(lib) => lib.dir().to_path_buf(),
+        Err(_) => shoot::data_dir().join("library"),
+    }
+}
+
+/// How long a restore waits for commands that still use the library.
+const RESTORE_WAIT: Duration = Duration::from_secs(5);
 
 /// The log never holds the full path of an added folder (S09 §2 item 12).
 fn hide_folders(lib: &Library) {
@@ -300,6 +351,7 @@ pub struct ExportRunReq {
 #[serde(deny_unknown_fields)]
 pub struct PreviewOpenReq {
     pub path: PathBuf,
+    // Not read: every decode is as shot and `wb_preset` acts in the render. Clients still send it.
     pub wb: WbPreset,
 }
 
@@ -329,6 +381,10 @@ pub struct PreviewRenderReq {
     /// The whole turned picture on its bounding canvas, crop ignored (S03 §3.1).
     #[serde(default)]
     pub uncropped: bool,
+    /// Tints what this mask of the document covers, its place in the list from 0 (S03 §2.27).
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub show_mask: Option<u32>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -476,6 +532,9 @@ pub struct AutoBatchReq {
 pub struct ResetGroupReq {
     pub doc_json: String,
     pub group: Group,
+    /// The Reset of that group's panel header: Colour then keeps white balance, which has a header of its own.
+    #[serde(default)]
+    pub section: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -561,6 +620,15 @@ pub struct CurveReq {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+pub struct LocalReq {
+    pub doc_json: String,
+    pub op: LocalOp,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct BeforeDocReq {
     pub doc_json: String,
 }
@@ -635,7 +703,7 @@ pub struct RetouchPointReq {
 pub struct RetouchSourceReq {
     pub session: SessionId,
     pub doc_json: String,
-    /// The heal spot's centre and radius, as `Spot` stores them.
+    /// The spot's centre and radius, as `Spot` stores them.
     pub x: f64,
     pub y: f64,
     pub r: f64,
@@ -649,6 +717,33 @@ pub struct RetouchMarksReq {
     pub session: SessionId,
     pub doc_json: String,
     /// As `PreviewRenderReq.uncropped` of the frame the marks are drawn on.
+    #[serde(default)]
+    pub uncropped: bool,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct LocalNewReq {
+    pub session: SessionId,
+    pub doc_json: String,
+    pub shape: LocalKind,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct LocalPointsReq {
+    pub session: SessionId,
+    pub doc_json: String,
+    /// `[u, v]` each, 0..1 of the shown frame; places beside it count too.
+    pub at: Vec<[f64; 2]>,
+    /// A brush radius to convert, as a fraction of the shown frame's width; 0 for none.
+    #[serde(default)]
+    pub r: f64,
+    /// As `PreviewRenderReq.uncropped` of the frame the places are on.
     #[serde(default)]
     pub uncropped: bool,
 }
@@ -1110,7 +1205,8 @@ pub fn export_plan(
     _events: &dyn Emit,
     req: ExportPlanReq,
 ) -> Result<ExportPlan, IpcError> {
-    Ok(export::plan(&*state.library()?, &req.keys, &req.settings)?)
+    let lib = state.library()?;
+    Ok(export::plan(&lib, &req.keys, &req.settings)?)
 }
 
 // ---------- edit, auto, presets, settings: quick ----------
@@ -1120,7 +1216,12 @@ pub fn edit_reset_group(
     _events: &dyn Emit,
     req: ResetGroupReq,
 ) -> Result<EditDoc, IpcError> {
-    Ok(edit::reset_group(&parse_doc(&req.doc_json)?, req.group))
+    let doc = parse_doc(&req.doc_json)?;
+    Ok(if req.section {
+        edit::reset_section(&doc, req.group)
+    } else {
+        edit::reset_group(&doc, req.group)
+    })
 }
 
 pub fn edit_rotate(
@@ -1187,6 +1288,15 @@ pub fn edit_curve(
     )?)
 }
 
+/// One change of the photo's masks; when it does not fit, an error and no document.
+pub fn edit_local(
+    _state: &AppState,
+    _events: &dyn Emit,
+    req: LocalReq,
+) -> Result<LocalEdit, IpcError> {
+    Ok(edit::local_edit(&parse_doc(&req.doc_json)?, req.op)?)
+}
+
 /// A newer or unreadable `doc_json` gives the implicit document's before, not an error (S05-A42).
 pub fn edit_before_doc(
     _state: &AppState,
@@ -1239,15 +1349,6 @@ pub struct PanelChangeReq {
 pub struct PanelUsedReq {
     /// Controls changed through the panel in one commit.
     pub ids: Vec<String>,
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct PanelSuggestedReq {
-    /// Trip folder id, or `None` to fall back directly to device-wide control usage.
-    pub folder: Option<FolderId>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -1338,15 +1439,6 @@ pub fn edit_panel_used(
     let keys = panel_run(state).used(&lib, &req.ids)?;
     panel_emit(events, keys);
     Ok(())
-}
-
-/// Top 4 suggested controls for a trip folder, falling back to device-wide usage.
-pub fn edit_panel_suggested(
-    state: &AppState,
-    _events: &dyn Emit,
-    req: PanelSuggestedReq,
-) -> Result<Vec<String>, IpcError> {
-    Ok(state.library()?.panel_suggested(req.folder)?)
 }
 
 /// Whether the subject segmentation model is installed and available for Subject light.
@@ -1753,6 +1845,61 @@ pub fn clipboard_remove(
 
 // ---------- library, export and batches: jobs ----------
 
+/// A copy of the library by its id (`library_copies`).
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct LibraryCopyReq {
+    pub id: String,
+}
+
+/// The copies of the library, newest first; answers when the library itself does not open, too.
+pub fn library_copies(
+    state: &AppState,
+    _events: &dyn Emit,
+    _req: (),
+) -> Result<Vec<LibraryCopy>, IpcError> {
+    Ok(library::copies(&state.library_dir())?)
+}
+
+/// Today's copy of the library, when it needs one: a front end sends this once it is up.
+pub fn library_copy_daily(
+    state: &Arc<AppState>,
+    events: &Arc<dyn Emit>,
+    _req: (),
+) -> Result<JobId, IpcError> {
+    let lib = state.library()?;
+    spawn(state, events, JobKind::LibraryCopyDaily, None, move |_| {
+        Ok((JobResult::LibraryCopyDaily(lib.copy_daily()?), None))
+    })
+}
+
+pub fn library_copy_plan(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: LibraryCopyReq,
+) -> Result<CopyPlan, IpcError> {
+    Ok(library::copy_plan(&state.library_dir(), &req.id)?)
+}
+
+/// Goes back to a copy; refused while any other job runs. Everything the front end shows is old after it.
+pub fn library_copy_restore(
+    state: &Arc<AppState>,
+    events: &Arc<dyn Emit>,
+    req: LibraryCopyReq,
+) -> Result<JobId, IpcError> {
+    let kind = JobKind::LibraryCopyRestore;
+    spawn(state, events, kind, None, move |job| {
+        let done = job.state.restore_library(&req.id)?;
+        let ch = LibraryChanged {
+            hashes: vec![],
+            folders: true,
+        };
+        Ok((JobResult::LibraryCopyRestore(done), Some(ch)))
+    })
+}
+
 pub fn library_scan(
     state: &Arc<AppState>,
     events: &Arc<dyn Emit>,
@@ -1916,7 +2063,8 @@ pub fn export_run(
         Err(_) => None,
     };
     spawn(state, events, JobKind::ExportRun, None, move |job| {
-        let rep = export::run_locked(&lib, &req.plan, lock, &|p| job.progress(p), &job.cancel)?;
+        let progress = |p| job.progress(p);
+        let rep = export::run_locked(&lib, &req.plan, lock, &progress, &job.cancel)?;
         let ch = (!rep.written.is_empty()).then(|| LibraryChanged {
             hashes: rep.written.clone(),
             folders: false,
@@ -2052,7 +2200,16 @@ pub fn preview_open(
     _events: &dyn Emit,
     req: PreviewOpenReq,
 ) -> Result<SessionId, IpcError> {
-    Ok(state.engine.open(&req.path, req.wb)?)
+    let library = state.library().ok();
+    if library.is_some_and(|lib| lib.is_replaced(&req.path).unwrap_or(false)) {
+        return Err(EditError::FileUnreadable {
+            path: req.path.to_string_lossy().into_owned(),
+            cause: "another file is there now, for example from another card; scan its folder in Library"
+                .to_string(),
+        }
+        .into());
+    }
+    Ok(state.engine.open(&req.path)?)
 }
 
 pub fn preview_close(
@@ -2081,8 +2238,11 @@ pub fn frame_bytes(f: Frame) -> Vec<u8> {
         Backend::Gpu { .. } => 0,
         Backend::Cpu { .. } => 1,
     });
-    v.push(u8::from(f.embedded));
-    v.push(0);
+    let nobody = f.skipped_masks.iter().any(|s| s.why == Skip::NoPerson);
+    v.push(u8::from(f.embedded) | u8::from(nobody) << 1);
+    let bit = |i: usize| u32::try_from(i).ok().and_then(|i| 1u8.checked_shl(i));
+    let skipped = f.skipped_masks.iter().filter_map(|s| bit(s.mask));
+    v.push(skipped.fold(0, |all, b| all | b));
     v.extend(f.ms.to_le_bytes());
     // The pixels move up 32 B inside their own buffer, which the core allocates with
     // `FRAME_HEADER` bytes to spare; no second buffer.
@@ -2120,6 +2280,7 @@ pub fn preview_render(
             clip_shadows: req.clip_shadows,
             dragging: req.dragging,
             uncropped: req.uncropped,
+            show_mask: req.show_mask,
         },
     );
     notice(state, events);
@@ -2223,7 +2384,7 @@ pub fn preview_retouch_point(
         .retouch_point(req.session, &doc, req.u, req.v, req.uncropped)?)
 }
 
-/// Where a new heal spot should copy from.
+/// Where a new heal or clone spot should copy from.
 pub fn preview_retouch_source(
     state: &AppState,
     _events: &dyn Emit,
@@ -2245,6 +2406,38 @@ pub fn preview_retouch_marks(
     Ok(state
         .engine
         .retouch_marks(req.session, &doc, req.uncropped)?)
+}
+
+/// The mask a button of the Masks tool adds, placed on the photo as it is shown (then `edit_local` `add_mask`).
+pub fn preview_local_new(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: LocalNewReq,
+) -> Result<LocalMask, IpcError> {
+    let doc = parse_doc(&req.doc_json)?;
+    Ok(state.engine.local_new(req.session, &doc, req.shape)?)
+}
+
+/// What a mask stores for places on the shown frame, and what a range reads there.
+pub fn preview_local_points(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: LocalPointsReq,
+) -> Result<LocalPoints, IpcError> {
+    let doc = parse_doc(&req.doc_json)?;
+    Ok(state
+        .engine
+        .local_points(req.session, &doc, &req.at, req.r, req.uncropped)?)
+}
+
+/// Handles and outlines of the document's masks on the shown frame.
+pub fn preview_local_marks(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: RetouchMarksReq,
+) -> Result<LocalMarks, IpcError> {
+    let doc = parse_doc(&req.doc_json)?;
+    Ok(state.engine.local_marks(req.session, &doc, req.uncropped)?)
 }
 
 /// Face boxes of the photo as `doc` renders it, largest first, at most 12; empty without the
@@ -2328,9 +2521,7 @@ pub struct PhotoNotes {
 fn notes_meta(lib: &Library, hash: &str) -> Result<Meta, IpcError> {
     let st = lib.state(hash)?;
     Ok(st
-        .paths
-        .iter()
-        .find(|p| p.is_file())
+        .original()
         .and_then(|p| exif::read(p).ok())
         .unwrap_or_default())
 }

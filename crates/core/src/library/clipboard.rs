@@ -69,13 +69,6 @@ pub fn clipboard_label(doc: &EditDoc, photo_name: &str) -> String {
         .find(|c| c.fields.iter().any(|f| canon.get_value(f).is_some()))
     {
         ctrl.label.clone()
-    } else if canon
-        .normalize
-        .as_ref()
-        .and_then(|n| n.subject_lift)
-        .is_some_and(|v| v != 0.0)
-    {
-        "Subject light".to_string()
     } else if let Some(r) = doc.preset.as_deref() {
         preset_name(r)
     } else {

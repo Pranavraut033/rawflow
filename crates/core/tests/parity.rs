@@ -6,9 +6,10 @@
 mod common;
 
 use rawflow_core::geometry;
+use rawflow_core::lens;
 use rawflow_core::look::{self, Params};
 use rawflow_core::preview::{Backend, Engine, Frame, RenderRequest, View, Zoom};
-use rawflow_core::render::{self, Linear};
+use rawflow_core::render::{self, Linear, WbPreset};
 use std::sync::Mutex;
 
 /// `RAWFLOW_NO_GPU` is process-wide: every engine of this file is made under this lock.
@@ -59,7 +60,7 @@ fn synth(w: usize, h: usize) -> Linear {
         orientation: 1,
         raw: true,
         knots: None,
-        has_matrix: false,
+        cam: None,
     }
 }
 
@@ -77,6 +78,7 @@ fn fit(id: u64, viewport: (u32, u32)) -> RenderRequest {
         dragging: false,
         clip_highlights: false,
         clip_shadows: false,
+        show_mask: None,
     }
 }
 
@@ -228,7 +230,7 @@ fn s03_slider_sweep_parity() {
             highlights: v,
             shadows: -v,
             hsl,
-            split: [200.0, v.abs() * 0.5, 40.0, v.abs() * 0.4, v * 0.3],
+            split: [200.0, v.abs() * 0.5, 0.0, 0.0, 40.0, v.abs() * 0.4, v * 0.3],
             ..Default::default()
         };
         let (fc, fg) = (cpu.render(c, &r).unwrap(), gpu.render(g, &r).unwrap());
@@ -309,7 +311,7 @@ fn chart() -> Linear {
         orientation: 1,
         raw: true,
         knots: None,
-        has_matrix: false,
+        cam: None,
     }
 }
 
@@ -355,10 +357,42 @@ fn params() -> Params {
 /// The export's pixels of `lin` under `p`: `develop` then the float stage 5, `quantize8`.
 fn reference(lin: &Linear, p: &Params) -> image::RgbImage {
     let mut px = lin.px.clone();
-    let auto_ev = render::auto_exposure_ev(&lin.px) + p.exposure_target_ev;
-    let f = render::develop(&mut px, lin.w, lin.h, auto_ev, p, None, 0, None, 1.0);
-    let knots = lin.knots.as_deref().filter(|_| p.distortion);
-    render::quantize8(&geometry::apply(f, &p.geometry, lin.orientation, knots))
+    let auto_ev = match &p.wb_cam {
+        // Measured at the preset's white balance.
+        Some(c) => {
+            let px: Vec<_> = lin.px.iter().map(|v| c.apply(*v)).collect();
+            render::auto_exposure_ev(&px)
+        }
+        None => render::auto_exposure_ev(&lin.px),
+    } + p.exposure_target_ev;
+    let (w, h) = (lin.w, lin.h);
+    let full = (w as u32, h as u32);
+    let desat = lin.fades();
+    let mut p = p.clone();
+    let shot = render::auto_exposure_ev(&lin.px);
+    p.local_layers = rawflow_core::local::layers(&p.local, &lin.px, w, h, shot, None).on;
+    let p = &p;
+    let f = render::develop_region(
+        &mut px,
+        w,
+        h,
+        (0, 0),
+        full,
+        auto_ev,
+        p,
+        None,
+        0,
+        None,
+        1.0,
+        desat,
+    );
+    let knots = lens::in_use(lin.knots.as_deref(), p, (lin.w, lin.h));
+    render::quantize8(&geometry::apply(
+        f,
+        &p.geometry,
+        lin.orientation,
+        knots.as_deref(),
+    ))
 }
 
 /// `(max, mean)` of the frame against an 8-bit image of the same size.
@@ -429,6 +463,188 @@ fn curves(luma: &[[f32; 2]], r: &[[f32; 2]], g: &[[f32; 2]], b: &[[f32; 2]]) -> 
         g: g.to_vec(),
         b: b.to_vec(),
     }
+}
+
+/// S02-A60: a frame whose highlights were rebuilt at decode (`Linear::cam`, values far above 1) gets no fade on
+/// either backend, with and without `nr` (which has its own first pass); without a matrix both still fade it.
+#[test]
+fn s02_a60_rebuilt_highlights_parity() {
+    let Some(gpu) = gpu() else {
+        return common::skip("gpu", "no adapter; S02-A60");
+    };
+    let cpu = engine(false, false);
+    let mut lin = noisy_chart();
+    for (i, p) in lin.px.iter_mut().enumerate() {
+        // Rows 32..64: warm to neutral, up to 3.3; the values a rebuilt sky or lamp has.
+        if (32..64).contains(&(i / lin.w)) {
+            let t = (i % lin.w) as f32 / (lin.w - 1) as f32;
+            *p = [0.8 + 2.5 * t, 0.6 + 2.7 * t, 0.4 + 2.9 * t];
+        }
+    }
+    let faded = lin.clone();
+    lin.cam = Some(common::sony_cam([2.6, 1.0, 1.8]));
+    assert!(faded.fades() && !lin.fades());
+    let mut bad = Vec::new();
+    let nr = Params {
+        nr_luma: 60.0,
+        nr_color: 60.0,
+        ..params()
+    };
+    let dark = Params {
+        exposure_ev: -2.0,
+        ..params()
+    };
+    // 3.3 · 2^3 is past 16, where the CPU's sigmoid table ends and the formula takes over.
+    let bright = Params {
+        exposure_ev: 3.0 - render::auto_exposure_ev(&lin.px),
+        ..params()
+    };
+    for (name, p) in [
+        ("plain", params()),
+        ("dark", dark),
+        ("bright", bright),
+        ("nr", nr),
+    ] {
+        bad.extend(case(&format!("rebuilt_{name}"), &gpu, &cpu, &lin, &p, None));
+        bad.extend(case(&format!("faded_{name}"), &gpu, &cpu, &faded, &p, None));
+        let (a, b) = (reference(&lin, &p), reference(&faded, &p));
+        assert_ne!(a, b, "{name}: the fade makes no difference");
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+
+/// S02-A63: the tone limit and `wb_preset`, the GPU against the CPU: totals the limit acts on, and a preset alone,
+/// with `nr`, with `dehaze` and with both, on a RAW with negative and blown pixels, at `Fit` and off centre at 1:1.
+#[test]
+fn s02_a63_tone_limit_and_wb_preset_parity() {
+    let Some(gpu) = gpu() else {
+        return common::skip("gpu", "no adapter; S02-A63");
+    };
+    let cpu = engine(false, false);
+    let mut bad = Vec::new();
+    let tones = |[shadows, highlights, blacks, whites]: [f32; 4]| Params {
+        shadows,
+        highlights,
+        blacks,
+        whites,
+        ..params()
+    };
+    let plain = chart();
+    for t in [
+        [0.0, -100.0, 0.0, 0.0],
+        [0.0, -100.0, 0.0, -100.0],
+        [100.0, -100.0, 0.0, 0.0],
+        [100.0, -100.0, 100.0, -100.0],
+        [250.0, -250.0, 130.0, -250.0],
+        [-250.0, 250.0, 250.0, -90.0],
+        [-37.0, -180.0, 211.0, 64.0],
+    ] {
+        let name = format!("tone_{t:?}");
+        assert_ne!(render::tone_limits(t), t, "{name}: the limit does nothing");
+        bad.extend(case(&name, &gpu, &cpu, &plain, &tones(t), Some(&params())));
+    }
+
+    // The noisy chart in camera RGB, rows 32..64 a coloured light through clipping, as a decode would hold it.
+    let mut lin = noisy_chart();
+    lin.raw = true;
+    lin.cam = Some(render::CamColor {
+        top: [1.0, 1.02, 1.07],
+        ..common::sony_cam([2.6, 1.0, 1.8])
+    });
+    for (i, p) in lin.px.iter_mut().enumerate() {
+        let t = (i % lin.w) as f32 / (lin.w - 1) as f32;
+        if (32..64).contains(&(i / lin.w)) {
+            *p = [0.3 + 2.4 * t, 0.2 + 2.0 * t, 0.5 + 2.6 * t];
+        } else if i % 3 == 0 {
+            *p = [p[0], p[1], p[2] - 0.15];
+        }
+    }
+    assert!(lin.px.iter().flatten().any(|c| *c < 0.0));
+    let shot = params();
+    let mut low = lin.clone();
+    if let Some(c) = &mut low.cam {
+        c.top = [0.93, 0.93, 0.92]; // a sensor that stops under its white level (S02-A68)
+    }
+    for (lin, wb_preset) in [
+        (&lin, WbPreset::Tungsten),
+        (&lin, WbPreset::Daylight),
+        (&lin, WbPreset::Shade),
+        (&low, WbPreset::Tungsten),
+        (&low, WbPreset::Daylight),
+    ] {
+        let c = render::CamWb::new(lin, wb_preset).unwrap();
+        assert!(lin.px.iter().any(|p| c.cam(*p).iter().all(|k| *k > 0.98)));
+        let base = Params {
+            wb_preset,
+            wb_cam: Some(c),
+            ..params()
+        };
+        let nr = Params {
+            nr_luma: 60.0,
+            nr_color: 60.0,
+            ..base.clone()
+        };
+        let all = Params {
+            dehaze: 60.0,
+            highlights: -100.0,
+            shadows: 60.0,
+            ..nr.clone()
+        };
+        let haze = Params {
+            dehaze: 60.0,
+            ..base.clone()
+        };
+        for (name, p) in [("plain", base), ("nr", nr), ("dehaze", haze), ("all", all)] {
+            let name = format!("wb_{wb_preset:?}_{name}");
+            bad.extend(case(&name, &gpu, &cpu, lin, &p, Some(&shot)));
+            let mut r = fit(1, (128, 96));
+            r.view.zoom = Zoom::Ratio(1.0);
+            r.view.center = (0.4, 0.35);
+            r.params = p;
+            let ids = (
+                cpu.open_linear(lin.clone()).unwrap(),
+                gpu.open_linear(lin.clone()).unwrap(),
+            );
+            let (a, b) = (
+                cpu.render(ids.0, &r).unwrap(),
+                gpu.render(ids.1, &r).unwrap(),
+            );
+            assert!(matches!(b.backend, Backend::Gpu { .. }));
+            let d = diff(&a, &b);
+            if !within(d) {
+                bad.push(format!("{name} at 1:1: max {} mean {:.4}", d.0, d.1));
+            }
+        }
+    }
+
+    // One open photo from preset to preset with dehaze on: each has its own haze map, none is left from the last.
+    let ids = (
+        cpu.open_linear(lin.clone()).unwrap(),
+        gpu.open_linear(lin.clone()).unwrap(),
+    );
+    let presets = [WbPreset::Tungsten, WbPreset::Shade, WbPreset::AsShot];
+    for (i, wb_preset) in presets.into_iter().cycle().take(5).enumerate() {
+        let mut r = fit(1 + i as u64, (128, 96));
+        r.params = Params {
+            wb_preset,
+            dehaze: 60.0,
+            ..params()
+        };
+        let fresh = cpu.open_linear(lin.clone()).unwrap();
+        let want = cpu.render(fresh, &r).unwrap();
+        cpu.close(fresh);
+        let (a, b) = (
+            cpu.render(ids.0, &r).unwrap(),
+            gpu.render(ids.1, &r).unwrap(),
+        );
+        assert!(matches!(b.backend, Backend::Gpu { .. }));
+        assert!(a.rgba == want.rgba, "{wb_preset:?}: another preset's haze");
+        let d = diff(&want, &b);
+        if !within(d) {
+            bad.push(format!("switch to {wb_preset:?}: {} {:.4}", d.0, d.1));
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
 }
 
 /// S02-A34: every new op, the GPU against the CPU, on the chart (`detail_chart` for `nr` and
@@ -711,7 +927,7 @@ fn s02_a34_v1_slider_parity() {
         (
             "split",
             Params {
-                split: [30.0, 40.0, 210.0, 40.0, 20.0],
+                split: [30.0, 40.0, 0.0, 0.0, 210.0, 40.0, 20.0],
                 ..params()
             },
         ),
@@ -869,6 +1085,114 @@ fn s02_a3_neutral_params_gpu_bytes() {
     );
 }
 
+/// S02-A81: colour grading with midtones, alone and with all three, GPU against CPU, without a pass of its own.
+#[test]
+fn s02_a81_grading_parity() {
+    let Some(gpu) = gpu() else {
+        return common::skip("gpu", "no adapter; S02-A81");
+    };
+    let cpu = engine(false, false);
+    let lin = chart();
+    let mut bad = Vec::new();
+    for split in [
+        [0.0, 0.0, 120.0, 80.0, 0.0, 0.0, 0.0],
+        [220.0, 60.0, 120.0, 70.0, 40.0, 60.0, -35.0],
+    ] {
+        let p = Params { split, ..params() };
+        let name = format!("grading_{split:?}");
+        bad.extend(case(&name, &gpu, &cpu, &lin, &p, Some(&params())));
+        assert_eq!(gpu.gpu_last_passes(), Some(2), "{name}: scene, display");
+    }
+    assert!(bad.is_empty(), "S02-A81:\n{}", bad.join("\n"));
+}
+
+/// S02-A82: the black and white mix (the mixer's Luminance with Black and white on), GPU against CPU.
+#[test]
+fn s02_a82_black_and_white_mix_parity() {
+    let Some(gpu) = gpu() else {
+        return common::skip("gpu", "no adapter; S02-A82");
+    };
+    let cpu = engine(false, false);
+    let mono = Params {
+        mono: 1.0,
+        ..params()
+    };
+    let mut p = mono.clone();
+    for (k, h) in p.hsl.iter_mut().enumerate() {
+        h[2] = if k % 2 == 0 { 80.0 } else { -80.0 };
+    }
+    let bad = case("bw_mix", &gpu, &cpu, &chart(), &p, Some(&mono));
+    assert!(bad.is_empty(), "S02-A82:\n{}", bad.join("\n"));
+}
+
+/// S02-A80: the `nr` passes run again only when their input changes, and a frame drawn from the kept planes has the
+/// bytes of one that ran them.
+#[test]
+fn s02_a80_nr_passes_are_kept_while_their_input_is() {
+    let Some(gpu) = gpu() else {
+        return common::skip("gpu", "no adapter; S02-A80");
+    };
+    let mut lin = noisy_chart();
+    lin.raw = true;
+    lin.cam = Some(common::sony_cam([2.6, 1.0, 1.8]));
+    let id = gpu.open_linear(lin.clone()).unwrap();
+    let nr = |f: fn(&mut Params)| {
+        let mut p = Params {
+            nr_luma: 60.0,
+            nr_color: 40.0,
+            ..params()
+        };
+        f(&mut p);
+        p
+    };
+    // (what changed since the frame before, passes: 6 of `nr`, then scene and display)
+    let steps: [(&str, Params, usize); 10] = [
+        ("first", nr(|_| {}), 8),
+        ("exposure", nr(|p| p.exposure_ev = 0.4), 2),
+        (
+            "contrast, colour",
+            nr(|p| (p.contrast, p.temp) = (30.0, 25.0)),
+            2,
+        ),
+        ("nr luma", nr(|p| p.nr_luma = 61.0), 8),
+        (
+            "nr detail",
+            nr(|p| (p.nr_luma, p.nr_detail) = (61.0, 20.0)),
+            8,
+        ),
+        (
+            "wb preset: signed",
+            nr(|p| p.wb_preset = WbPreset::Tungsten),
+            8,
+        ),
+        (
+            "exposure over it",
+            nr(|p| (p.wb_preset, p.exposure_ev) = (WbPreset::Tungsten, 0.3)),
+            2,
+        ),
+        ("as shot again", nr(|_| {}), 8),
+        ("nr off", params(), 2),
+        ("nr on again", nr(|_| {}), 2),
+    ];
+    let mut bad = Vec::new();
+    for (i, (name, p, passes)) in steps.into_iter().enumerate() {
+        let mut r = fit(i as u64 + 1, (1600, 1000));
+        r.params = p;
+        let kept = gpu.render(id, &r).unwrap();
+        let got = gpu.gpu_last_passes();
+        if got != Some(passes) {
+            bad.push(format!("{name}: {got:?} passes, not {passes}"));
+        }
+        // A new engine has nothing kept.
+        let fresh = engine(true, false);
+        let other = fresh.open_linear(lin.clone()).unwrap();
+        if fresh.render(other, &r).unwrap().rgba != kept.rgba {
+            bad.push(format!("{name}: not the bytes of a new render"));
+        }
+    }
+    assert!(bad.is_empty(), "S02-A80:\n{}", bad.join("\n"));
+}
+
 fn geo(f: impl FnOnce(&mut geometry::Geometry)) -> geometry::Geometry {
     let mut g = geometry::Geometry::default();
     f(&mut g);
@@ -929,6 +1253,29 @@ fn s02_a55_geometry_parity() {
             },
         ),
         (
+            "perspective",
+            detail_chart(),
+            Params {
+                geometry: geo(|g| {
+                    g.vertical = 40.0;
+                    g.horizontal = -25.0;
+                }),
+                ..params()
+            },
+        ),
+        (
+            "straighten + perspective + lens",
+            lens(detail_chart()),
+            Params {
+                geometry: geo(|g| {
+                    g.straighten = -4.0;
+                    g.vertical = -30.0;
+                    g.horizontal = 15.0;
+                }),
+                ..params()
+            },
+        ),
+        (
             "crop",
             detail_chart(),
             Params {
@@ -983,21 +1330,112 @@ fn s02_a55_geometry_parity() {
     assert!(bad.is_empty(), "S02-A55:\n{}", bad.join("\n"));
 }
 
+/// S02-A84: a clone spot shows on the GPU as on the CPU, without a pass of its own.
+#[test]
+fn s02_a84_clone_parity() {
+    let Some(gpu) = gpu() else {
+        return common::skip("gpu", "no adapter; S02-A84");
+    };
+    let cpu = engine(false, false);
+    let mut r = fit(1, (1600, 1000));
+    let shot = |e: &Engine, r: &RenderRequest| {
+        let id = e.open_linear(chart()).unwrap();
+        e.render(id, r).unwrap()
+    };
+    let plain = shot(&cpu, &r);
+    r.params.retouch = vec![rawflow_core::edit::Spot {
+        kind: rawflow_core::edit::SpotKind::Clone,
+        x: 0.25,
+        y: 0.4,
+        r: 0.1,
+        feather: 0.3,
+        sx: Some(0.75),
+        sy: Some(0.6),
+    }];
+    let (c, g) = (shot(&cpu, &r), shot(&gpu, &r));
+    assert!(matches!(g.backend, Backend::Gpu { .. }));
+    assert_eq!(gpu.gpu_last_passes(), Some(2), "scene, display");
+    let d = diff(&c, &g);
+    assert!(within(d), "{d:?}");
+    assert!(diff(&c, &plain).0 > 3);
+}
+
+/// S02-A83: manual distortion alone (a JPEG too), over the camera's knots and with them off, GPU against CPU, preview
+/// against export; amount 0 adds no pass, and a frame after another amount has the bytes of a new engine's.
+#[test]
+fn s02_a83_manual_distortion_parity() {
+    let Some(gpu) = gpu() else {
+        return common::skip("gpu", "no adapter; S02-A83");
+    };
+    let cpu = engine(false, false);
+    let mut camera = detail_chart();
+    camera.raw = true;
+    camera.knots = Some(vec![1.0, 1.04, 1.12]);
+    let at = |distortion_amount: f32, distortion: bool| Params {
+        distortion_amount,
+        distortion,
+        ..params()
+    };
+    let mut bad = Vec::new();
+    for (name, lin, p) in [
+        ("no knots 70", &detail_chart(), at(70.0, true)),
+        ("no knots -70", &detail_chart(), at(-70.0, false)),
+        ("camera 70", &camera, at(70.0, true)),
+        ("camera off 70", &camera, at(70.0, false)),
+    ] {
+        let name = format!("manual distortion, {name}");
+        bad.extend(case(&name, &gpu, &cpu, lin, &p, Some(&at(0.0, true))));
+    }
+    case("neutral", &gpu, &cpu, &detail_chart(), &params(), None);
+    assert_eq!(gpu.gpu_last_passes(), Some(2), "scene, display");
+
+    let id = gpu.open_linear(camera.clone()).unwrap();
+    for (i, p) in [
+        at(40.0, true),
+        at(41.0, true),
+        at(41.0, false),
+        at(0.0, true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut r = fit(i as u64 + 1, (1600, 1000));
+        r.params = p;
+        let kept = gpu.render(id, &r).unwrap();
+        let fresh = engine(true, false);
+        let other = fresh.open_linear(camera.clone()).unwrap();
+        if fresh.render(other, &r).unwrap().rgba != kept.rgba {
+            bad.push(format!("step {i}: the map of another amount"));
+        }
+    }
+    assert!(bad.is_empty(), "S02-A83:\n{}", bad.join("\n"));
+}
+
 /// S03-A35 (the region half): a 1:1 frame off centre of a larger image with lens, rotate,
-/// `flip_h` and straighten, on both backends, against the same rectangle of the export.
+/// `flip_h` and straighten (and the same with perspective), on both backends, against the same rectangle of the
+/// export. The neighbourhood steps are on, so a margin one pixel short would show at the frame's edge.
 #[test]
 fn s03_a35_geometry_region_parity() {
     let Some(gpu) = gpu() else {
         return common::skip("gpu", "no adapter; S03-A35 region parity");
     };
+    for (vertical, horizontal, amount) in [(0.0, 0.0, 0.0), (30.0, -20.0, 0.0), (0.0, 0.0, 80.0)] {
+        region_parity(&gpu, vertical, horizontal, amount);
+    }
+}
+
+fn region_parity(gpu: &Engine, vertical: f32, horizontal: f32, distortion_amount: f32) {
     let cpu = engine(false, false);
     let mut lin = synth(2000, 1500);
     lin.knots = Some(vec![1.0, 1.03, 1.1]);
     let p = Params {
+        distortion_amount,
         geometry: geo(|g| {
             g.rotate = 90;
             g.flip_h = true;
             g.straighten = 5.0;
+            g.vertical = vertical;
+            g.horizontal = horizontal;
         }),
         sharpen_amount: 60.0,
         clarity: 30.0,
@@ -1432,7 +1870,7 @@ fn s03_a18_108_megapixel_texture_is_bounded() {
         orientation: 1,
         raw: true,
         knots: None,
-        has_matrix: false,
+        cam: None,
     };
     // The spec's 1.5 GiB (16 GiB of RAM), not this machine's RAM-sized default: the decode is 1.3 GB.
     gpu.set_budget(3 << 29);
@@ -1447,4 +1885,267 @@ fn s03_a18_108_megapixel_texture_is_bounded() {
     eprintln!("S03-A18 texture {tw}×{th}");
     let bound = 1600 + 1000 + 2 * (60 + 13 + 62);
     assert!(tw <= bound && th <= bound, "{tw}×{th} above {bound}");
+}
+
+// ---------- masks ----------
+
+fn masks(v: serde_json::Value) -> Vec<rawflow_core::edit::LocalMask> {
+    serde_json::from_value(v).unwrap()
+}
+
+fn mask_shapes() -> [(&'static str, serde_json::Value); 4] {
+    use serde_json::json;
+    [
+        (
+            "linear",
+            json!({ "linear": { "x0": 0.1, "y0": 0.2, "x1": 0.8, "y1": 0.9 } }),
+        ),
+        (
+            "radial",
+            json!({ "radial": { "x": 0.55, "y": 0.5, "rx": 0.35, "ry": 0.2, "angle": 25, "feather": 0.6 } }),
+        ),
+        (
+            "brush",
+            json!({ "brush": { "strokes": [
+                { "r": 0.12, "soft": 0.7, "pts": [300, 600, 2000, 3000, 3900, 1500] },
+                { "r": 0.05, "soft": 0.4, "erase": true, "pts": [2000, 0, 2000, 4095] }
+            ] } }),
+        ),
+        (
+            "whole",
+            json!({ "linear": { "x0": 1.5, "y0": 0, "x1": 2, "y1": 0 } }),
+        ),
+    ]
+}
+
+/// Eight masks on top of each other: every shape twice, with ranges, inverted and with a part taken away.
+fn eight_masks() -> serde_json::Value {
+    use serde_json::json;
+    let s = mask_shapes().map(|s| s.1);
+    let one = |i: usize, k: f64| {
+        json!({ "parts": [{ "shape": s[i % 4] }], "amount": 0.8, "adjust": {
+            "exposure_ev": 0.6 * k, "contrast": -25.0 * k, "highlights": -40.0 * k, "shadows": 35.0 * k,
+            "whites": 20.0 * k, "blacks": -20.0 * k, "temp": 25.0 * k, "tint": -20.0 * k, "saturation": 30.0 * k } })
+    };
+    let mut all: Vec<_> = (0..8)
+        .map(|i| one(i, if i % 3 == 0 { 1.0 } else { -0.7 }))
+        .collect();
+    all[1]["invert"] = json!(true);
+    all[3]["range"] = json!({ "luma": [0.1, 0.3, 0.6, 0.8] });
+    all[7]["range"] = json!({ "colour": { "hue": 200, "width": 60, "soft": 30 } });
+    all[4]["parts"] = json!([{ "shape": s[0] }, { "op": "subtract", "shape": s[1] }]);
+    json!(all)
+}
+
+/// S03-A61: masks on the GPU against the CPU preview, and that against the export: every shape and range, every
+/// slider both ways on top of the photo's own, eight at once, with noise reduction, a `wb_preset` and a turn.
+#[test]
+fn s03_a61_mask_parity() {
+    use serde_json::json;
+    let Some(gpu) = gpu() else {
+        return common::skip("gpu", "no adapter; S03-A61");
+    };
+    let cpu = engine(false, false);
+    let (chart, noisy) = (chart(), noisy_chart());
+    let mut bad = Vec::new();
+    let with = |v: serde_json::Value, p: Params| Params {
+        local: masks(v),
+        ..p
+    };
+    let strong = json!({ "exposure_ev": 1.2, "shadows": 50, "temp": 40, "saturation": -40 });
+    for (name, shape) in mask_shapes() {
+        let p = with(
+            json!([{ "parts": [{ "shape": shape }], "adjust": strong }]),
+            params(),
+        );
+        let name = format!("mask_{name}");
+        bad.extend(case(&name, &gpu, &cpu, &chart, &p, Some(&params())));
+    }
+    let whole = mask_shapes()[3].1.clone();
+    for (name, range) in [
+        ("luma", json!({ "luma": [0.2, 0.4, 0.6, 0.8] })),
+        (
+            "colour",
+            json!({ "colour": { "hue": 30, "width": 40, "soft": 30 } }),
+        ),
+    ] {
+        let p = with(
+            json!([{ "parts": [{ "shape": whole }], "range": range, "adjust": strong }]),
+            params(),
+        );
+        let name = format!("mask_{name}");
+        bad.extend(case(&name, &gpu, &cpu, &chart, &p, Some(&params())));
+    }
+    let own = Params {
+        contrast: 20.0,
+        shadows: 30.0,
+        highlights: -20.0,
+        whites: 10.0,
+        blacks: -10.0,
+        temp: 15.0,
+        tint: 10.0,
+        saturation: -15.0,
+        ..params()
+    };
+    let oval = mask_shapes()[1].1.clone();
+    for slider in [
+        "exposure_ev",
+        "contrast",
+        "highlights",
+        "shadows",
+        "whites",
+        "blacks",
+        "temp",
+        "tint",
+        "saturation",
+    ] {
+        for sign in [1.0, -1.0] {
+            let v = sign * if slider == "exposure_ev" { 3.0 } else { 100.0 };
+            // Inverted: full in the corners, where the chart is darkest and brightest.
+            let m =
+                json!([{ "parts": [{ "shape": oval }], "invert": true, "adjust": { slider: v } }]);
+            let name = format!("mask_{slider}_{v}");
+            let p = with(m, own.clone());
+            bad.extend(case(&name, &gpu, &cpu, &chart, &p, Some(&own)));
+        }
+    }
+    let nr = Params {
+        nr_luma: 60.0,
+        nr_color: 60.0,
+        ..own.clone()
+    };
+    let turned = Params {
+        geometry: geo(|g| g.straighten = 5.0),
+        ..own.clone()
+    };
+    for (name, lin, p) in [
+        ("eight", &chart, own.clone()),
+        ("eight_nr", &noisy, nr),
+        ("eight_straightened", &chart, turned),
+    ] {
+        let p8 = with(eight_masks(), p.clone());
+        bad.extend(case(
+            &format!("mask_{name}"),
+            &gpu,
+            &cpu,
+            lin,
+            &p8,
+            Some(&p),
+        ));
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+
+/// S03-A61, the views: eight masks at `Fit`, off centre at 1:1 and straightened with the lens on, with noise reduction and
+/// `show_mask`, on a photo larger than a grid.
+#[test]
+fn s03_a61_mask_views_parity() {
+    let Some(gpu) = gpu() else {
+        return common::skip("gpu", "no adapter; S03-A61 views");
+    };
+    let cpu = engine(false, false);
+    let mut lin = synth(3000, 2000);
+    lin.knots = Some(vec![1.0, 1.02, 1.05]);
+    let (c, g) = (
+        cpu.open_linear(lin.clone()).unwrap(),
+        gpu.open_linear(lin).unwrap(),
+    );
+    let base = Params {
+        nr_luma: 40.0,
+        nr_color: 40.0,
+        local: masks(eight_masks()),
+        distortion: false,
+        ..params()
+    };
+    let turned = Params {
+        geometry: geo(|g| {
+            g.straighten = 5.0;
+            g.rotate = 90;
+        }),
+        distortion: true,
+        ..base.clone()
+    };
+    let mut bad = Vec::new();
+    let mut n = 0;
+    for (what, p) in [("plain", &base), ("turned", &turned)] {
+        for zoom in [Zoom::Fit, Zoom::Ratio(1.0)] {
+            for show_mask in [None, Some(4)] {
+                n += 1;
+                let mut r = req_at(n, zoom, (0.3, 0.6), (1200, 800));
+                r.params = p.clone();
+                r.show_mask = show_mask;
+                let (fc, fg) = (cpu.render(c, &r).unwrap(), gpu.render(g, &r).unwrap());
+                assert!(matches!(fg.backend, Backend::Gpu { .. }));
+                let d = diff(&fc, &fg);
+                eprintln!(
+                    "PARITY masks {what} {zoom:?} {show_mask:?}: max {} mean {:.4}",
+                    d.0, d.1
+                );
+                if !within(d) {
+                    bad.push(format!("{what} {zoom:?} {show_mask:?}: {d:?}"));
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+
+/// S03-A62: what a render sends to the GPU: a slider nothing, a changed shape its one grid (also when it now sorts
+/// elsewhere), no mask holds no texture and runs no pass more.
+#[test]
+fn s03_a62_only_a_changed_shape_is_sent() {
+    let Some(gpu) = gpu() else {
+        return common::skip("gpu", "no adapter; S03-A62");
+    };
+    let s = gpu.open_linear(synth(1200, 800)).unwrap();
+    let mut n = 0;
+    let mut go = |local: &[rawflow_core::edit::LocalMask]| {
+        n += 1;
+        let mut r = fit(n, (1200, 800));
+        r.params.local = local.to_vec();
+        let f = gpu.render(s, &r).unwrap();
+        assert!(matches!(f.backend, Backend::Gpu { .. }));
+        let (sent, bytes) = gpu.gpu_masks().unwrap();
+        (sent, bytes, gpu.gpu_last_passes().unwrap(), f.rgba)
+    };
+    let grid = 1200 * 800 * 2;
+    let none = go(&[]);
+    assert_eq!((none.0, none.1), (0, 0));
+    let mut m = masks(eight_masks());
+    // The eight have shapes in common, but none twice with the same range.
+    m[5].invert = false;
+    m[6].invert = true;
+    m[0].invert = true;
+    let first = go(&m);
+    assert_eq!((first.0, first.1), (8, 8 * grid));
+    assert_eq!(first.2, none.2, "no extra pass");
+    m[3].adjust.exposure_ev = -2.0;
+    m[2].amount = 0.3;
+    let slid = go(&m);
+    assert_eq!(slid.0, 8);
+    assert_ne!(slid.3, first.3);
+    // Its own first number decides where a gradient sorts: from the first of them to the last.
+    let shape = |x0: f64| rawflow_core::edit::MaskShape::Linear {
+        x0,
+        y0: 0.2,
+        x1: 0.8,
+        y1: 0.9,
+    };
+    for (k, x0) in [0.01, 0.9, 0.3].into_iter().enumerate() {
+        m[0].parts[0].shape = shape(x0);
+        assert_eq!(go(&m).0, 9 + k as u64);
+    }
+    let fresh = {
+        let s = gpu.open_linear(synth(1200, 800)).unwrap();
+        let mut r = fit(1, (1200, 800));
+        r.params.local = m.clone();
+        gpu.render(s, &r).unwrap().rgba
+    };
+    let sent = gpu.gpu_masks().unwrap().0;
+    let again = go(&m);
+    assert!(again.3 == fresh, "a grid is in the wrong place");
+    assert_eq!(again.0, sent + 8, "another photo's grids were there");
+    let last = go(&[]);
+    assert_eq!((last.1, last.2), (0, none.2));
+    assert!(last.3 == none.3);
 }

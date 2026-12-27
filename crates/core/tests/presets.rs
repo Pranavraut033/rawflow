@@ -157,6 +157,8 @@ fn s06_a3_excluded_ops_are_refused_at_their_position() {
         json!({ "optics": { "distortion": false } }),
         json!({ "retouch": { "spots": [{ "kind": "red_eye", "x": 0.5, "y": 0.5, "r": 0.01 }] } }),
         json!({ "retouch": { "spots": [] } }),
+        json!({ "local": { "masks": [] } }),
+        json!({ "local": { "masks": [{ "parts": [{ "shape": { "subject": { "model": "m" } } }] }] } }),
         json!({ "heal": {} }),
         json!({ "mask": {} }),
     ] {
@@ -394,10 +396,10 @@ fn s06_a5_builtin_files_are_schema_2_with_their_category() {
 
 #[test]
 fn s06_a6_newer_schema_is_never_partly_read() {
-    let e = preset::parse(r#"{"schema":3,"future":1}"#).unwrap_err();
-    assert_eq!(e, PresetError::Newer { schema: 3 });
+    let e = preset::parse(r#"{"schema":4,"future":1}"#).unwrap_err();
+    assert_eq!(e, PresetError::Newer { schema: 4 });
     assert_eq!(e.code(), "E_PRESET_NEWER");
-    assert_eq!(e.detail()["schema"], 3);
+    assert_eq!(e.detail()["schema"], 4);
     assert_eq!(
         e.to_string(),
         "This preset was made by a newer rawflow. Update rawflow to use it."
@@ -1154,6 +1156,7 @@ fn s06_a16_from_edit_never_saves_wb_geometry_optics_or_subject_lift() {
             }),
             Op::Optics(edit::Optics {
                 distortion: Some(false),
+                ..Default::default()
             }),
             Op::Geometry(edit::Geometry {
                 rotate: Some(90),
@@ -1653,12 +1656,43 @@ fn s06_a58_delete_writes_the_tombstone_and_keeps_a_lut_another_preset_uses() {
     assert!(!lut.exists());
 }
 
+/// A copy made while a preset was deleted, restored after it was installed again: opening it must not finish that
+/// old delete.
+#[test]
+fn s04_a77_a_restored_library_deletes_no_preset_installed_since() {
+    use rawflow_core::library::restore_copy;
+    let env = Env::new("s04-a77");
+    let lib = env.lib();
+    let dir = lib.dir().to_path_buf();
+    let photo = env.root.join("a77.png");
+    image::RgbImage::from_pixel(8, 8, image::Rgb([9, 9, 9]))
+        .save(&photo)
+        .unwrap();
+    lib.add_folder(&env.root).unwrap();
+    lib.ensure_hashed(&photo).unwrap();
+    preset::install(&lib, user_preset("mine-a77", 20.0), None).unwrap();
+    preset::install(&lib, user_preset("gone-a77", 20.0), None).unwrap();
+    preset::delete(&lib, "mine-a77").unwrap();
+    preset::delete(&lib, "gone-a77").unwrap();
+    lib.copy_daily_on("2026-12-20").unwrap().unwrap();
+    preset::install(&lib, user_preset("mine-a77", 30.0), None).unwrap();
+    drop(lib);
+    restore_copy(&dir, "library-2026-12-20").unwrap();
+    let _lib = env.lib();
+    assert!(env.json("mine-a77").exists());
+    let db = rusqlite::Connection::open(dir.join("library.db")).unwrap();
+    let left: String = db
+        .query_row("SELECT group_concat(key) FROM tombstones", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(left, "gone-a77", "a delete still true stays known");
+}
+
 #[test]
 fn s06_a59_a_newer_schema_file_is_listed_greyed_and_never_modified() {
     let env = Env::new("s06-a59");
     let lib = env.lib();
     std::fs::create_dir_all(env.user()).unwrap();
-    let future = br#"{"schema":3,"id":"future-a59","future":true}"#;
+    let future = br#"{"schema":4,"id":"future-a59","future":true}"#;
     std::fs::write(env.json("future-a59"), future).unwrap();
     presets::invalidate();
     let rows = preset::list(&lib);
@@ -1814,7 +1848,7 @@ fn s06_a80_list_states_and_update_with_another_id() {
     let env = Env::new("s06-a80");
     let lib = env.lib();
     preset::install(&lib, user_preset("a", 1.0), None).unwrap();
-    std::fs::write(env.json("future"), br#"{"schema":3}"#).unwrap();
+    std::fs::write(env.json("future"), br#"{"schema":4}"#).unwrap();
     std::fs::write(
         env.json("true-natural"),
         preset::to_canonical_json(&user_preset("true-natural", 5.0)),

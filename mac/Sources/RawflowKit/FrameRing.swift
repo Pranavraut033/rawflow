@@ -28,6 +28,10 @@ public struct RingFrame: Equatable, Sendable {
     public let kind: UInt8
     public let backend: UInt8
     public let embedded: Bool
+    /// Bit `i`: mask `i` of the document is not in the picture. Because nobody was found when the mask looks for people
+    /// and `nobodyFound` is set, else because its model is missing.
+    public let skippedMasks: UInt8
+    public let nobodyFound: Bool
     public let ms: Float
     /// Byte offset of the first pixel in `CopiedFrames.bytes`; the pixels are `width × height × 4` bytes.
     public let pixelOffset: Int
@@ -166,7 +170,9 @@ public final class FrameRing {
                     height: Int(UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: at + 20, as: UInt32.self))),
                     kind: raw[at + 24],
                     backend: raw[at + 25],
-                    embedded: raw[at + 26] != 0,
+                    embedded: raw[at + 26] & 1 != 0,
+                    skippedMasks: raw[at + 27],
+                    nobodyFound: raw[at + 26] & 2 != 0,
                     ms: Float(
                         bitPattern: UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: at + 28, as: UInt32.self))),
                     pixelOffset: at + Self.frameHeader)

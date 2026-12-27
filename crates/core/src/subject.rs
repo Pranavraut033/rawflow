@@ -63,11 +63,20 @@ pub fn feather_radius(mask: &[f32], n: usize) -> usize {
     ((side * 0.015).round() as usize).clamp(1, (n / 32).max(1))
 }
 
-/// Refined mask: guided filter, feathered by subject size, then fade out where the guide is far
+/// Guided filter, feathered by subject size.
+fn snapped(p: &[f32], i: &[f32], n: usize) -> Vec<f32> {
+    let q = guided(p, i, n, 8, 1e-3);
+    match feather_radius(p, n) {
+        0 => q,
+        r => crate::render::box_blur(&q, n, n, r),
+    }
+}
+
+/// The lift's mask: `snapped`, then fade out where the guide is far
 /// brighter than the subject's own median (sky right behind a backlit person, which the filter
 /// alone leaves ~40% lifted). Relative to the subject, so its highlights keep the full lift.
 pub fn refine(p: &[f32], i: &[f32], n: usize) -> Vec<f32> {
-    let q = guided(p, i, n, 8, 1e-3);
+    let q = snapped(p, i, n);
     let mut inside: Vec<f32> = i
         .iter()
         .zip(p)
@@ -77,12 +86,6 @@ pub fn refine(p: &[f32], i: &[f32], n: usize) -> Vec<f32> {
     if inside.is_empty() {
         return q;
     }
-    let fr = feather_radius(p, n);
-    let q = if fr > 0 {
-        crate::render::box_blur(&q, n, n, fr)
-    } else {
-        q
-    };
     inside.sort_unstable_by(f32::total_cmp);
     let Some(&mid) = inside.get(inside.len() / 2) else {
         return q;
@@ -227,6 +230,93 @@ pub fn sample(mask: &[f32], u: f32, v: f32) -> f32 {
         + (at(x0, y1) * (1.0 - fx) + at(x1, y1) * fx) * fy
 }
 
+/// The lowest `raw_max` that counts as a person for a mask (S02 §3.3b): the model's own middle value.
+/// Measured on 37 photos (docs/spikes.md, Masks): people 0.98 and up, most photos without any under 0.25.
+pub const FOUND_MIN: f32 = 0.5;
+
+/// What the model says of one photo, before any use of it (S02 §3.3b). Both grids are REFINED².
+pub struct People {
+    /// The model's mask, stretched to 0..1.
+    pub px: Vec<f32>,
+    /// The photo's perceptual luminance, which the mask's edges are snapped to.
+    pub guide: Vec<f32>,
+    /// `Mask::raw_max`.
+    pub raw_max: f32,
+}
+
+impl People {
+    /// The weights of a people mask; `None` = no person found, where `px` is only stretched noise.
+    pub fn weights(&self) -> Option<Vec<f32>> {
+        // Without the lift's fade in bright places, which would leave a hole in a white scarf.
+        (self.raw_max >= FOUND_MIN).then(|| snapped(&self.px, &self.guide, REFINED))
+    }
+}
+
+/// Runs the model on the decode `px` as shot at `seen_ev`, the measured auto exposure as shot (0 for a non-RAW): what
+/// it finds depends on the photo alone. `None` = the model is not here, or failed.
+#[cfg(feature = "clip")]
+pub fn find(px: &[[f32; 3]], w: usize, h: usize, seen_ev: f32) -> Option<People> {
+    use crate::render::{luma, srgb_encode, to_u8};
+    if !model_present() {
+        return None;
+    }
+    let gain = seen_ev.exp2();
+    let small = image::RgbImage::from_fn(SIZE as u32, SIZE as u32, |x, y| {
+        let at = (y as usize * h / SIZE) * w + x as usize * w / SIZE;
+        let c = px
+            .get(at)
+            .copied()
+            .unwrap_or_default()
+            .map(|v| (v * gain).max(0.0));
+        image::Rgb(c.map(|v| to_u8(srgb_encode(v.min(1.0)))))
+    });
+    // Borrowed from the shared pool: loading it per photo made a 259-photo run take 25 min, and
+    // one per worker thread held a 200–300 MB session per thread.
+    let mask = crate::mem::SUBJECT
+        .get(SubjectModel::load)
+        .ok()?
+        .mask(&small)
+        .ok()?;
+    // For the edge-aware refinement on a finer grid, guided by the image's own (perceptual) luminance.
+    let n = REFINED;
+    let guide: Vec<f32> = (0..n * n)
+        .map(|k| {
+            let (x, y) = ((k % n) * w / n, (k / n) * h / n);
+            let p = px.get(y * w + x).copied().unwrap_or_default();
+            (luma(&p.map(|c| c.max(0.0))) * gain).clamp(0.0, 1.0).sqrt()
+        })
+        .collect();
+    let up: Vec<f32> = (0..n * n)
+        .map(|k| {
+            let (u, v) = (
+                (k % n) as f32 / (n - 1) as f32,
+                (k / n) as f32 / (n - 1) as f32,
+            );
+            sample(&mask.px, u, v)
+        })
+        .collect();
+    Some(People {
+        px: up,
+        guide,
+        raw_max: mask.raw_max,
+    })
+}
+
+#[cfg(not(feature = "clip"))]
+pub fn find(_: &[[f32; 3]], _: usize, _: usize, _: f32) -> Option<People> {
+    None
+}
+
+/// What the model found.
+#[cfg(feature = "clip")]
+pub struct Mask {
+    /// SIZE × SIZE, stretched so that its lowest value is 0 and its highest 1; all 0 when the model gave 0.
+    pub px: Vec<f32>,
+    /// The model's highest value before the stretch, 0..1: how sure it is that a person is in the picture. Near 0
+    /// there is none, and `px` is then only stretched noise.
+    pub raw_max: f32,
+}
+
 #[cfg(feature = "clip")]
 pub struct SubjectModel {
     session: ort::session::Session,
@@ -241,17 +331,21 @@ impl SubjectModel {
                 MODEL_BYTES / 1_000_000
             ));
         }
+        // CoreML (ort's macOS default) compiles this model for about 14 s in every process that loads it.
         let session = ort::session::Session::builder(crate::scene::ort_env()?)
-            .and_then(|mut b| b.commit_from_file(model_path()))
+            .map_err(|e| format!("loading subject model: {e}"))?
+            .with_auto_device(ort::session::builder::AutoDevicePolicy::PreferCPU)
+            .map_err(|e| format!("loading subject model: {e}"))?
+            .commit_from_file(model_path())
             .map_err(|e| format!("loading subject model: {e}"))?;
         Ok(Self { session })
     }
 
-    /// Person mask, SIZE×SIZE, normalised to 0..1.
+    /// The people in `img`.
     // proven: out[0] is the fused mask of the pinned U-2-Net (its BLAKE3 is checked at fetch);
     // the length check below makes the SIZE² contract that feather and sample rely on hold.
     #[allow(clippy::indexing_slicing)]
-    pub fn mask(&mut self, img: &image::RgbImage) -> Result<Vec<f32>, String> {
+    pub fn mask(&mut self, img: &image::RgbImage) -> Result<Mask, String> {
         let input = ort::value::Tensor::from_array(([1usize, 3, SIZE, SIZE], preprocess(img)))
             .map_err(|e| e.to_string())?;
         let out = self
@@ -271,7 +365,10 @@ impl SubjectModel {
         let (lo, hi) = m
             .iter()
             .fold((f32::MAX, f32::MIN), |(a, b), &x| (a.min(x), b.max(x)));
-        Ok(m.iter().map(|x| (x - lo) / (hi - lo).max(1e-8)).collect())
+        Ok(Mask {
+            px: m.iter().map(|x| (x - lo) / (hi - lo).max(1e-8)).collect(),
+            raw_max: hi,
+        })
     }
 }
 

@@ -11,7 +11,7 @@ mod serve;
 
 use clap::{Args, Parser, Subcommand};
 use rawflow_core::backup::{BackupParts, Dest};
-use rawflow_core::edit::{self, EditError, Spot, SpotKind};
+use rawflow_core::edit::{self, EditError, HueRange, LocalEdit, LocalOp, PartOp, Spot, SpotKind};
 use rawflow_core::export::{
     self, ExportError, ExportFormat, ExportSettings, MetadataMode, Resize, Scope,
 };
@@ -22,7 +22,7 @@ use rawflow_core::look::EditDoc;
 use rawflow_core::lut::Lut;
 use rawflow_core::preset::{self, PresetError};
 use rawflow_core::presets::{self, PresetState};
-use rawflow_core::preview::{Engine, PreviewError};
+use rawflow_core::preview::{Engine, LocalKind, PreviewError};
 use rawflow_core::render;
 use rawflow_core::share::{self, ExportKind};
 use rawflow_core::shoot;
@@ -49,7 +49,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Copy every ARW under a card or folder into the cache and index it (never modifies the source).
+    /// Copy every photo (RAW, JPEG, PNG, TIFF) under a card or folder into the cache and index it (never modifies the source).
     Import { src: PathBuf },
     /// Counts (total / exported / left / changed); per-photo list with --json.
     Status,
@@ -420,7 +420,7 @@ enum EditCmd {
         /// The photo the edit is taken from.
         #[arg(long)]
         from: String,
-        /// Comma-separated: preset, light, wb, colour, detail, effects, geometry, optics, normalize, retouch.
+        /// Comma-separated: preset, light, wb, colour, detail, effects, geometry, optics, normalize, retouch, local.
         #[arg(long)]
         groups: String,
         #[arg(required = true)]
@@ -444,6 +444,76 @@ enum EditCmd {
         #[command(subcommand)]
         cmd: RetouchCmd,
     },
+    /// Masks that change part of the photo: `rawflow edit local DSC01408 add linear`
+    Local {
+        photo: String,
+        #[command(subcommand)]
+        cmd: LocalCmd,
+    },
+}
+
+/// Masks and shapes are named by their place in `list`, from 0.
+#[derive(Subcommand)]
+enum LocalCmd {
+    /// The photo's masks and how much more fits.
+    List,
+    /// Add a mask where the Masks tool puts it (reads the photo).
+    Add {
+        shape: LocalArg,
+        /// Add the shape to this mask instead.
+        #[arg(long)]
+        to: Option<usize>,
+        /// Cut the shape out of the mask.
+        #[arg(long, requires = "to")]
+        subtract: bool,
+    },
+    /// One brush stroke through places `x,y`, fractions of the decoded frame; without --mask it starts a new mask.
+    Paint {
+        #[arg(long)]
+        mask: Option<usize>,
+        /// Radius as a fraction of the frame's width, 0.001 to 0.25.
+        #[arg(long, default_value_t = 0.03)]
+        r: f64,
+        /// Share of the radius that is soft edge, 0 to 1.
+        #[arg(long, default_value_t = 0.5)]
+        soft: f64,
+        /// Take away from the mask, whatever its shape.
+        #[arg(long)]
+        erase: bool,
+        #[arg(required = true, allow_hyphen_values = true)]
+        places: Vec<String>,
+    },
+    /// Take back the newest brush stroke of a mask.
+    Unpaint { mask: usize },
+    /// `set 0 exposure_ev=-1 amount=0.8 invert=true luma=0.2,0.4,1,1 y1=0.4`
+    Set {
+        mask: usize,
+        /// The shape that numbers such as `y1` or `feather` belong to.
+        #[arg(long, default_value_t = 0)]
+        part: usize,
+        #[arg(required = true)]
+        kv: Vec<String>,
+    },
+    /// Every slider of a mask to 0; its area stays.
+    Reset { mask: usize },
+    /// Copy a mask, with its sliders.
+    Duplicate { mask: usize },
+    /// Remove a mask, or with --part one of its shapes.
+    Remove {
+        mask: usize,
+        #[arg(long)]
+        part: Option<usize>,
+    },
+    /// Remove every mask.
+    Clear,
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum LocalArg {
+    People,
+    Sky,
+    Linear,
+    Radial,
 }
 
 #[derive(Subcommand)]
@@ -459,7 +529,7 @@ enum RetouchCmd {
         /// Radius as a fraction of the frame's width, 0.001 to 0.25.
         #[arg(long)]
         r: f64,
-        /// Where heal copies from; left out, rawflow picks a place.
+        /// Where heal and clone copy from; left out, rawflow picks a place.
         #[arg(long, requires = "sy")]
         sx: Option<f64>,
         #[arg(long, requires = "sx")]
@@ -478,7 +548,10 @@ enum RetouchCmd {
 
 #[derive(Clone, Copy, clap::ValueEnum)]
 enum SpotArg {
+    /// Covers a blemish, matched to the colour and light around it.
     Heal,
+    /// Copies another place exactly as it is.
+    Clone,
     RedEye,
 }
 
@@ -582,6 +655,15 @@ enum LibraryCmd {
     },
     /// List photos.
     Query(QueryArgs),
+    /// The copies rawflow keeps of the library (edits, ratings, history), newest first.
+    Backups,
+    /// Go back to a copy: prints the plan; `--apply` does it, after a copy of the library as it is now.
+    Restore {
+        /// A copy's id from `library backups`.
+        id: String,
+        #[arg(long)]
+        apply: bool,
+    },
 }
 
 #[derive(Args)]
@@ -682,6 +764,19 @@ impl From<EditError> for Coded {
     }
 }
 
+impl From<PreviewError> for Coded {
+    fn from(e: PreviewError) -> Self {
+        Coded {
+            code: Some(e.code()),
+            msg: e.to_string(),
+            detail: match &e {
+                PreviewError::Edit(e) => e.detail(),
+                _ => json!({}),
+            },
+        }
+    }
+}
+
 impl From<ExportError> for Coded {
     fn from(e: ExportError) -> Self {
         match e {
@@ -778,9 +873,13 @@ fn finish(r: Done) -> Result<(u8, Value), Fail> {
     }
 }
 
-/// The library, migrated first (S01 §3.6), as every library-backed command starts.
+/// The library, with today's copy of it made (S04 item 35) and migrated (S01 §3.6), as every library-backed command
+/// starts. A copy that fails stops no command.
 fn open_lib() -> Result<Library, Coded> {
     let lib = Library::open_default()?;
+    if let Err(e) = lib.copy_daily() {
+        eprintln!("rawflow: {e}");
+    }
     lib.migrate_v1(false)?;
     Ok(lib)
 }
@@ -864,6 +963,9 @@ fn command_name(c: &Cmd) -> &'static str {
         Cmd::Edit {
             cmd: EditCmd::Retouch { .. },
         } => "edit retouch",
+        Cmd::Edit {
+            cmd: EditCmd::Local { .. },
+        } => "edit local",
         Cmd::Photo { cmd } => match cmd {
             PhotoCmd::Show { .. } => "photo show",
             PhotoCmd::Rate { .. } => "photo rate",
@@ -895,6 +997,9 @@ fn command_name(c: &Cmd) -> &'static str {
             LibraryCmd::Scan { .. } => "library scan",
             LibraryCmd::Hash { .. } => "library hash",
             LibraryCmd::Query(_) => "library query",
+            LibraryCmd::Backups => "library backups",
+            LibraryCmd::Restore { apply: false, .. } => "library restore plan",
+            LibraryCmd::Restore { apply: true, .. } => "library restore apply",
         },
         Cmd::Render { .. } => "render",
         Cmd::Export(_) => "export",
@@ -1273,96 +1378,62 @@ fn presets_import(arg: &str, yes: bool) -> Done {
 }
 
 fn models(cli: &Cli, cmd: &ModelsCmd) -> Result<(u8, Value), Fail> {
-    use rawflow_core::{faces, scene, subject};
-    // (name, purpose, id, url, bytes, blake3, licence, path)
-    let all = [
-        (
-            "clip",
-            "scene detection for look auto",
-            scene::MODEL_ID,
-            scene::MODEL_URL,
-            scene::MODEL_BYTES,
-            scene::MODEL_BLAKE3,
-            scene::MODEL_LICENSE,
-            scene::model_path(),
-        ),
-        (
-            "subject",
-            "finds people to lift dark subjects",
-            subject::MODEL_ID,
-            subject::MODEL_URL,
-            subject::MODEL_BYTES,
-            subject::MODEL_BLAKE3,
-            subject::MODEL_LICENSE,
-            subject::model_path(),
-        ),
-        (
-            "animals",
-            "finds animals for cull suggest (faces and eyes need no download)",
-            faces::YOLOX_ID,
-            faces::YOLOX_URL,
-            faces::YOLOX_BYTES,
-            faces::YOLOX_BLAKE3,
-            faces::YOLOX_LICENSE,
-            faces::yolox_path(),
-        ),
-    ];
-    let info = |m: &(&str, &str, &str, &str, u64, &str, &str, PathBuf)| {
-        json!({ "name": m.0, "purpose": m.1, "model": m.2, "file": m.7, "bytes": m.4, "license": m.6,
-                "present": std::fs::metadata(&m.7).is_ok_and(|x| x.len() == m.4) })
-    };
+    use rawflow_core::models;
     match cmd {
-        ModelsCmd::Status => Ok((
-            0,
-            json!({ "models": all.iter().map(info).collect::<Vec<_>>() }),
-        )),
-        ModelsCmd::Fetch { name, yes } => {
-            let m = all
+        ModelsCmd::Status => {
+            let rows: Vec<Value> = models::all()
                 .iter()
-                .find(|m| m.0 == name)
-                .ok_or((2, format!("unknown model {name}")))?;
-            #[cfg(not(feature = "clip"))]
-            {
-                let _ = (yes, cli, m);
-                Err((
-                    1,
-                    "this build has no ONNX models (built without the `clip` feature)".into(),
-                ))
-            }
-            #[cfg(feature = "clip")]
-            {
-                use std::io::IsTerminal;
-                let present = std::fs::metadata(&m.7).is_ok_and(|x| x.len() == m.4);
-                if !present && !yes {
-                    if cli.json || !std::io::stdin().is_terminal() {
-                        return Err((
-                            2,
-                            format!(
-                                "downloading {} MB needs consent: pass --yes",
-                                m.4 / 1_000_000
-                            ),
-                        ));
-                    }
-                    eprint!(
-                        "Download the {} model ({}; {} MB, {}) to {}? [y/N] ",
-                        m.0,
-                        m.1,
-                        m.4 / 1_000_000,
-                        m.6,
-                        m.7.display()
-                    );
-                    let mut a = String::new();
-                    std::io::stdin().read_line(&mut a).map_err(err(1))?;
-                    if !a.trim().eq_ignore_ascii_case("y") {
-                        return Err((2, "not downloaded".into()));
-                    }
+                .map(|m| {
+                    json!({ "name": m.id, "purpose": m.purpose, "model": m.version, "file": m.path,
+                            "bytes": m.bytes, "license": m.license, "present": m.present() })
+                })
+                .collect();
+            Ok((0, json!({ "models": rows })))
+        }
+        ModelsCmd::Fetch { name, yes } => {
+            use std::io::{IsTerminal, Write};
+            let m = models::find(name).map_err(err(2))?;
+            let mb = |n: u64| n / 1_000_000;
+            // A build that cannot run models says so before it asks.
+            if m.state() != models::ModelState::Unavailable && !m.present() && !yes {
+                if cli.json || !std::io::stdin().is_terminal() {
+                    return Err((
+                        2,
+                        format!("downloading {} MB needs consent: pass --yes", mb(m.bytes)),
+                    ));
                 }
-                let p = scene::fetch_model(m.3, m.4, m.5, &m.7).map_err(err(1))?;
-                Ok((
-                    0,
-                    json!({ "name": m.0, "path": p, "verified": true, "model": m.2 }),
-                ))
+                eprint!(
+                    "Download the {} model ({} {} MB, {}) to {}? [y/N] ",
+                    m.id,
+                    m.purpose,
+                    mb(m.bytes),
+                    m.license,
+                    m.path.display()
+                );
+                let mut a = String::new();
+                std::io::stdin().read_line(&mut a).map_err(err(1))?;
+                if !a.trim().eq_ignore_ascii_case("y") {
+                    return Err((2, "not downloaded".into()));
+                }
             }
+            let show = !cli.json && std::io::stderr().is_terminal();
+            let last = std::sync::atomic::AtomicU64::new(u64::MAX);
+            let progress = |p: rawflow_core::library::Progress| {
+                let n = mb(p.done);
+                if show && last.swap(n, std::sync::atomic::Ordering::Relaxed) != n {
+                    eprint!("\r{n} of {} MB", mb(p.total));
+                    let _ = std::io::stderr().flush();
+                }
+            };
+            let r = models::fetch(&m, &progress, &AtomicBool::new(false));
+            if show && last.into_inner() != u64::MAX {
+                eprintln!();
+            }
+            r.map_err(err(1))?;
+            Ok((
+                0,
+                json!({ "name": m.id, "path": m.path, "verified": true, "model": m.version }),
+            ))
         }
     }
 }
@@ -1638,10 +1709,11 @@ fn edit_cmd(cli: &Cli, cmd: &EditCmd) -> Result<Value, Coded> {
                 } => {
                     let kind = match kind {
                         SpotArg::Heal => SpotKind::Heal,
+                        SpotArg::Clone => SpotKind::Clone,
                         SpotArg::RedEye => SpotKind::RedEye,
                     };
                     let (mut sx, mut sy) = (*sx, *sy);
-                    if kind == SpotKind::Heal && sx.is_none() {
+                    if kind != SpotKind::RedEye && sx.is_none() {
                         // Refused with the spot's own index, before the photo is read (`x`, `y` stand in for the source).
                         doc.clone().add_spot(Spot {
                             kind,
@@ -1653,16 +1725,7 @@ fn edit_cmd(cli: &Cli, cmd: &EditCmd) -> Result<Value, Coded> {
                             sy: Some(*y),
                         })?;
                         let file = on_disk(&lib, &hash)?;
-                        let s = Engine::new(false)
-                            .retouch_source_path(&file, &doc, *x, *y, *r)
-                            .map_err(|e| Coded {
-                                code: Some(e.code()),
-                                msg: e.to_string(),
-                                detail: match &e {
-                                    PreviewError::Edit(e) => e.detail(),
-                                    _ => json!({}),
-                                },
-                            })?;
+                        let s = Engine::new(false).retouch_source_path(&file, &doc, *x, *y, *r)?;
                         (sx, sy) = (Some(s.sx), Some(s.sy));
                     }
                     doc.add_spot(Spot {
@@ -1686,16 +1749,170 @@ fn edit_cmd(cli: &Cli, cmd: &EditCmd) -> Result<Value, Coded> {
                 "counts": lib.export_counts()?,
             }))
         }
+        EditCmd::Local { photo, cmd } => {
+            let hash = lib.resolve_photo(photo, shoot_arg)?;
+            let done = local_cmd(&lib, &hash, &current_doc(&lib, &hash)?, cmd)?;
+            if matches!(cmd, LocalCmd::List) {
+                return Ok(json!({ "hash": hash, "masks": done.doc.masks(), "room": done.room }));
+            }
+            let changed = lib.commit(&hash, &done.doc, Origin::Edit, None)?;
+            Ok(json!({
+                "hash": hash, "changed": changed, "masks": done.doc.masks(), "mask": done.mask,
+                "part": done.part, "room": done.room, "counts": lib.export_counts()?,
+            }))
+        }
     }
+}
+
+/// One `edit local` command as core edits of `doc`.
+fn local_cmd(
+    lib: &Library,
+    hash: &str,
+    doc: &edit::EditDoc,
+    cmd: &LocalCmd,
+) -> Result<LocalEdit, Coded> {
+    let op = match cmd {
+        LocalCmd::List => LocalOp::Read { mask: None },
+        LocalCmd::Add {
+            shape,
+            to,
+            subtract,
+        } => {
+            // A mask that is not there, before the photo is read.
+            edit::local_edit(doc, LocalOp::Read { mask: *to })?;
+            let kind = match shape {
+                LocalArg::People => LocalKind::People,
+                LocalArg::Sky => LocalKind::Sky,
+                LocalArg::Linear => LocalKind::Linear,
+                LocalArg::Radial => LocalKind::Radial,
+            };
+            let mut new = Engine::new(false).local_new_path(&on_disk(lib, hash)?, doc, kind)?;
+            match (to, new.parts.pop()) {
+                (Some(mask), Some(mut new)) => {
+                    if *subtract {
+                        new.op = PartOp::Subtract;
+                    }
+                    LocalOp::AddPart { mask: *mask, new }
+                }
+                (_, part) => {
+                    new.parts.extend(part);
+                    LocalOp::AddMask { new }
+                }
+            }
+        }
+        LocalCmd::Paint {
+            mask,
+            r,
+            soft,
+            erase,
+            places,
+        } => LocalOp::AddStroke {
+            mask: *mask,
+            r: *r,
+            soft: *soft,
+            erase: *erase,
+            pts: places
+                .iter()
+                .map(|p| numbers("places", p))
+                .collect::<Result<_, _>>()?,
+            // The typed places are as few as they need to be, so the frame's true shape does not matter.
+            aspect: 1.0,
+        },
+        LocalCmd::Unpaint { mask } => LocalOp::UndoStroke { mask: *mask },
+        LocalCmd::Set { mask, part, kv } => {
+            let mask = *mask;
+            let mut done = edit::local_edit(doc, LocalOp::Read { mask: Some(mask) })?;
+            for pair in kv {
+                let (key, v) = pair
+                    .split_once('=')
+                    .ok_or_else(|| arg(pair, "write it as key=value"))?;
+                let now = done.doc.masks().get(mask);
+                let shape = now
+                    .and_then(|m| m.parts.get(*part))
+                    .map(|p| p.shape.clone());
+                let mut range = now.map(|m| m.range.clone()).unwrap_or_default();
+                let op = match key {
+                    "amount" => LocalOp::SetAmount {
+                        mask,
+                        amount: dec(key, v)?,
+                    },
+                    "invert" => LocalOp::SetInvert {
+                        mask,
+                        invert: truth(key, v)?,
+                    },
+                    "off" => LocalOp::SetOff {
+                        mask,
+                        off: truth(key, v)?,
+                    },
+                    "luma" | "colour" => {
+                        let on = v != "none";
+                        if key == "luma" {
+                            range.luma = on.then(|| numbers(key, v)).transpose()?;
+                        } else {
+                            range.colour = on
+                                .then(|| numbers(key, v))
+                                .transpose()?
+                                .map(|[hue, width, soft]| HueRange { hue, width, soft });
+                        }
+                        LocalOp::SetRange { mask, range }
+                    }
+                    "x" | "y" | "x0" | "y0" | "x1" | "y1" | "rx" | "ry" | "angle" | "feather" => {
+                        let mut shape =
+                            shape.ok_or_else(|| arg("part", &format!("no part {part}")))?;
+                        shape.set(key, dec(key, v)?)?;
+                        LocalOp::SetShape {
+                            mask,
+                            part: *part,
+                            shape,
+                        }
+                    }
+                    _ => LocalOp::SetSlider {
+                        mask,
+                        slider: key.to_string(),
+                        value: dec(key, v)?,
+                    },
+                };
+                done = edit::local_edit(&done.doc, op)?;
+            }
+            return Ok(done);
+        }
+        LocalCmd::Reset { mask } => LocalOp::ResetSliders { mask: *mask },
+        LocalCmd::Duplicate { mask } => LocalOp::DuplicateMask { mask: *mask },
+        LocalCmd::Remove { mask, part: None } => LocalOp::RemoveMask { mask: *mask },
+        LocalCmd::Remove {
+            mask,
+            part: Some(part),
+        } => LocalOp::RemovePart {
+            mask: *mask,
+            part: *part,
+        },
+        LocalCmd::Clear => LocalOp::Clear,
+    };
+    Ok(edit::local_edit(doc, op)?)
+}
+
+/// `N` numbers with commas between them.
+fn numbers<const N: usize>(name: &str, text: &str) -> Result<[f64; N], Coded> {
+    let all = text
+        .split(',')
+        .map(|v| dec(name, v))
+        .collect::<Result<Vec<_>, _>>()?;
+    all.try_into()
+        .map_err(|_| arg(name, &format!("needs {N} numbers with commas between them")))
+}
+
+fn dec(name: &str, v: &str) -> Result<f64, Coded> {
+    v.trim().parse().map_err(|_| arg(name, "not a number"))
 }
 
 /// The first of the photo's originals that is on disk; `E_FILE_UNREADABLE` when none is.
 fn on_disk(lib: &Library, hash: &str) -> Result<PathBuf, Coded> {
-    let paths = lib.state(hash)?.paths;
-    match paths.iter().find(|p| p.exists()) {
+    let st = lib.state(hash)?;
+    match st.original() {
         Some(p) => Ok(p.clone()),
         None => Err(EditError::FileUnreadable {
-            path: paths
+            path: st
+                .paths
                 .first()
                 .map_or_else(|| hash.to_string(), |p| p.to_string_lossy().into_owned()),
             cause: "the original is not on disk".to_string(),
@@ -1878,28 +2095,30 @@ fn versions_cmd(cli: &Cli, cmd: &VersionsCmd) -> Result<Value, Coded> {
 
 /// `library add|folders|scan|hash|query`: one library call each.
 fn library_cmd(cmd: &LibraryCmd) -> Result<Value, Coded> {
-    let lib = open_lib()?;
+    let lib = open_lib;
+    // The copies are files: a library that does not open can still be restored.
+    let dir = shoot::data_dir().join("library");
     let no_cancel = AtomicBool::new(false);
     match cmd {
-        LibraryCmd::Add { dir } => Ok(json!({ "folder": lib.add_folder(dir)? })),
+        LibraryCmd::Add { dir } => Ok(json!({ "folder": lib()?.add_folder(dir)? })),
         LibraryCmd::Remove { folder } => {
             let id: i64 = num("folder", folder)?;
-            lib.remove_folder(id)?;
+            lib()?.remove_folder(id)?;
             Ok(json!({ "folder": id }))
         }
-        LibraryCmd::Folders => Ok(json!({ "folders": lib.folders()? })),
+        LibraryCmd::Folders => Ok(json!({ "folders": lib()?.folders()? })),
         LibraryCmd::Scan {
             folder,
             paired_jpegs,
         } => {
             let id: i64 = num("folder", folder)?;
             // ponytail: the stored `show_paired_jpegs` setting has no core home yet; absent = false.
-            let report = lib.scan(id, *paired_jpegs, &|_| {}, &no_cancel)?;
+            let report = lib()?.scan(id, *paired_jpegs, &|_| {}, &no_cancel)?;
             Ok(json!({ "folder": id, "report": report }))
         }
         LibraryCmd::Hash { max } => {
             let n: usize = num("max", max)?;
-            let report = lib.hash_pending(n, &[], &|_, _| {}, &|_| {}, &no_cancel)?;
+            let report = lib()?.hash_pending(n, &[], &|_, _| {}, &|_| {}, &no_cancel)?;
             Ok(json!({ "report": report }))
         }
         LibraryCmd::Query(a) => {
@@ -1954,7 +2173,18 @@ fn library_cmd(cmd: &LibraryCmd) -> Result<Value, Coded> {
             if let Some(v) = &a.offline {
                 q.filter.offline = Some(truth("offline", v)?);
             }
-            Ok(json!({ "items": lib.query(&q)? }))
+            Ok(json!({ "items": lib()?.query(&q)? }))
+        }
+        LibraryCmd::Backups => Ok(json!({
+            "folder": dir.join("backups"), "copies": rawflow_core::library::copies(&dir)?
+        })),
+        LibraryCmd::Restore { id, apply: false } => {
+            let mut v = json!(rawflow_core::library::copy_plan(&dir, id)?);
+            v["next"] = json!(format!("rawflow library restore {id} --apply"));
+            Ok(v)
+        }
+        LibraryCmd::Restore { id, apply: true } => {
+            Ok(json!(rawflow_core::library::restore_copy(&dir, id)?))
         }
     }
 }
@@ -2110,7 +2340,7 @@ fn cull_suggest(cli: &Cli, ids: &[String], jobs: usize) -> Result<(u8, Value), F
     })?;
     let code = if r.failed.is_empty() { 0 } else { 3 };
     let mut v = json!({
-        "shoot": name, "measured": r.measured, "failed": r.failed, "tags": r.tags,
+        "shoot": name, "measured": r.measured, "skipped": r.skipped, "failed": r.failed, "tags": r.tags,
         "bursts": r.bursts,
         "animals_model": r.animals_model, "tuning": r.tuning, "seconds": round2(start.elapsed().as_secs_f64()),
     });

@@ -2,6 +2,9 @@
 //! S13 §3.8-3.11 (A8-A15): a trip's status, a backup of RAWs, edits and exports, the run log, and a restore. A
 //! folder stands in for the card and for every destination; rclone sees an empty config. Nothing real is touched.
 
+#[path = "common/temp.rs"]
+mod temp;
+
 use rawflow_core::backup::{self, BackupParts, BackupRun, Dest, Opts, Report, RunState};
 use rawflow_core::edit;
 use rawflow_core::library::{Flag, Library, Origin, PhotoInfo};
@@ -53,6 +56,7 @@ fn rig(name: &str) -> Rig {
     let root = std::env::temp_dir().join(format!("rawflow-flow-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root); // our own temp dir from an earlier run
     std::fs::create_dir_all(&root).unwrap();
+    temp::remove_at_end(&root);
     let root = root.canonicalize().unwrap();
     std::fs::write(root.join("empty.conf"), b"").unwrap();
     point_env_at(&root);

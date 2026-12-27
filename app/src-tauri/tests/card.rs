@@ -4,6 +4,9 @@
 //! (and `RCLONE_CONFIG` at an empty file), so no real shoot, card or rclone remote is ever touched. Backups
 //! go to a local temp folder only. Every test holds `ENV`, since the environment is the process's.
 
+#[path = "../../../crates/core/tests/common/temp.rs"]
+mod temp;
+
 use rawflow_app::card::*;
 use rawflow_app::commands::*;
 use rawflow_app::error::ErrorCode;
@@ -28,6 +31,7 @@ fn env(name: &str) -> Env {
     let root = std::env::temp_dir().join(format!("rawflow-appcard-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root); // our own temp dir from an earlier run
     std::fs::create_dir_all(&root).unwrap();
+    temp::remove_at_end(&root);
     std::fs::write(root.join("empty.conf"), b"").unwrap();
     // SAFETY: every test in this binary holds ENV while it touches the environment.
     unsafe {
@@ -791,6 +795,7 @@ fn s09_a1_card_mirrors_keep_every_key_of_the_core_reports() {
         bytes_copied: 7,
         conflicts: vec!["x".into()],
         cancelled: true,
+        left_out: [("hif".to_string(), 8)].into(),
     });
     keeps::<BackupPlan>(&backup::BackupPlan {
         dest: "d".into(),
@@ -835,6 +840,7 @@ fn s09_a1_card_mirrors_keep_every_key_of_the_core_reports() {
             complete: true,
         }],
         cancelled: true,
+        left_out: [("hif".to_string(), 8)].into(),
     });
     // `suggested` is filled by the api, not the core report: it is `[]` after the round trip.
     let mut cull_json = serde_json::to_value(cull::SuggestReport {
@@ -851,6 +857,7 @@ fn s09_a1_card_mirrors_keep_every_key_of_the_core_reports() {
             suggestion: cull::Suggestion::default(),
         }],
         cancelled: true,
+        skipped: 1,
     })
     .unwrap();
     cull_json["suggested"] = serde_json::json!([]);
@@ -1046,6 +1053,7 @@ fn s13_card_import_trips_inside_an_added_root_scans_the_root() {
     let f = Fx::new("trips-nested");
     let root = rawflow_core::trips::default_root();
     std::fs::create_dir_all(&root).unwrap();
+    temp::remove_at_end(&root);
     let parent = f.state.library().unwrap().add_folder(&root).unwrap();
     let (_, r) = f.two_trips();
     assert_eq!(

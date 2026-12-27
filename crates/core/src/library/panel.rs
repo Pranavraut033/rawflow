@@ -2,10 +2,8 @@
 //! The adaptive edit panel (S10 §2.4): which controls show before "More", pin and unpin, promotion
 //! of often-used controls, and one app run's state. Ids this version does not know are kept.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
-use super::{FolderId, Library, PanelLayout, Setting};
-use crate::edit::{
-    implicit, panel, ControlKind, EditDoc, EditError, Loaded, PanelControl, PanelSection,
-};
+use super::{Library, PanelLayout, Setting};
+use crate::edit::{panel, ControlKind, PanelControl, PanelSection};
 use crate::export::ExportError;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -14,32 +12,43 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Promotion: a count of at least this, at most this many controls per run.
 pub const PROMOTE_AT: u64 = 3;
 pub const PROMOTE_MAX: usize = 2;
-/// Suggested controls at the top of Fine-tune: top 4, falling back to device-wide usage below 5 edited photos.
-pub const SUGGESTED_MAX: usize = 4;
-pub const SUGGESTED_MIN_EDITED: usize = 5;
 
 /// Per-control use counts, one per device (local key `control_usage`).
 pub type UsageCounts = BTreeMap<String, u64>;
 
-/// False for the retouch spots: their own tool edits them, so the panel never shows, pins, counts or suggests them.
+/// False for the retouch spots and the geometry controls: the retouch and crop tools edit them, so the panel never
+/// shows, pins or counts them. `edit::panel()` still lists them, because the tools read their labels and ranges there.
 fn in_panel(c: &PanelControl) -> bool {
-    !matches!(c.kind, ControlKind::Retouch)
+    !matches!(c.kind, ControlKind::Retouch) && !c.id.starts_with("geometry.")
 }
 
-/// Every group control (not `strength`) in table order, with its label and default `front`.
-fn table() -> Vec<(String, String, bool)> {
+/// Whether pins, "More" and promotion apply to a section: only when it has default front controls and others. White
+/// balance, Detail, Effects and Optics always show everything, and a pin stored for one of their controls is kept and
+/// ignored.
+fn adapts(section: &PanelSection) -> bool {
+    let has = |front| {
+        section
+            .controls
+            .iter()
+            .any(|c| in_panel(c) && c.front == front)
+    };
+    has(true) && has(false)
+}
+
+/// Every group control (not `strength`) in table order, with its label.
+fn table() -> Vec<(String, String)> {
     panel()
         .sections
         .into_iter()
         .flat_map(|s| s.controls)
         .filter(in_panel)
-        .map(|c| (c.id, c.label, c.front))
+        .map(|c| (c.id, c.label))
         .collect()
 }
 
 /// The top-level control that owns `id`: the control itself, or the one whose `fields` list it
 /// (`basic.hsl.red.h` → `basic.hsl`, `basic.wb_pick` → `wb_picker`). `strength`, the retouch
-/// spots and unknown ids have none.
+/// spots, geometry and unknown ids have none.
 fn owner(id: &str) -> Option<String> {
     panel()
         .sections
@@ -74,7 +83,10 @@ pub fn front_ids(section: &PanelSection, l: &PanelLayout) -> Vec<String> {
         .map(|c| c.id.clone())
         .collect();
     for id in &l.pinned {
-        let extra = section.controls.iter().any(|c| &c.id == id && !c.front);
+        let extra = section
+            .controls
+            .iter()
+            .any(|c| in_panel(c) && &c.id == id && !c.front);
         if extra && !out.contains(id) {
             out.push(id.clone());
         }
@@ -96,7 +108,12 @@ pub fn more_ids(section: &PanelSection, l: &PanelLayout) -> Vec<String> {
 
 /// A section's display lists. "More" is a second fold, so it only appears when it hides two or more
 /// controls behind at least one front control; otherwise the whole section is at the front (owner, 2026-12-14).
+/// A section that does not adapt is all front, in table order; one with every front control hidden has its default ones,
+/// so there is always something to unpin and to pin again.
 pub fn section_layout(section: &PanelSection, l: &PanelLayout) -> SectionLayout {
+    let none = PanelLayout::default();
+    let adapted = adapts(section) && !front_ids(section, l).is_empty();
+    let l = if adapted { l } else { &none };
     let mut front = front_ids(section, l);
     let mut more = more_ids(section, l);
     if more.len() == 1 || front.is_empty() {
@@ -129,7 +146,7 @@ pub fn unpin(l: &PanelLayout, id: &str) -> PanelLayout {
 
 /// Every group control is pinned and nothing is hidden.
 pub fn show_everything(l: &PanelLayout) -> PanelLayout {
-    let ids: Vec<String> = table().into_iter().map(|(id, _, _)| id).collect();
+    let ids: Vec<String> = table().into_iter().map(|(id, _)| id).collect();
     PanelLayout {
         pinned: append(&l.pinned, &ids),
         hidden: vec![],
@@ -165,17 +182,21 @@ pub fn undo_promotion(l: &PanelLayout, ids: &[String]) -> PanelLayout {
     }
 }
 
-/// The More controls to promote: count >= 3, not hidden, pinned or promoted before; highest count
-/// first, ties in table order, at most two.
+/// The More controls to promote, in the sections that adapt: count >= 3, not hidden, pinned or promoted before; highest
+/// count first, ties in table order, at most two.
 pub fn to_promote(l: &PanelLayout, counts: &UsageCounts) -> Vec<String> {
-    let mut rows: Vec<(u64, usize, String)> = table()
+    let mut rows: Vec<(u64, usize, String)> = panel()
+        .sections
         .into_iter()
+        .filter(adapts)
+        .flat_map(|s| s.controls)
+        .filter(|c| in_panel(c) && !c.front)
         .enumerate()
-        .filter_map(|(order, (id, _, front))| {
+        .filter_map(|(order, PanelControl { id, .. })| {
             let n = counts.get(&id).copied().unwrap_or(0);
             let known =
                 l.hidden.contains(&id) || l.pinned.contains(&id) || l.promoted.contains(&id);
-            (!front && n >= PROMOTE_AT && !known).then_some((n, order, id))
+            (n >= PROMOTE_AT && !known).then_some((n, order, id))
         })
         .collect();
     rows.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
@@ -190,8 +211,8 @@ pub fn promotion_text(ids: &[String]) -> String {
         .map(|id| {
             table
                 .iter()
-                .find(|(t, _, _)| t == id)
-                .map_or(id.as_str(), |(_, label, _)| label.as_str())
+                .find(|(t, _)| t == id)
+                .map_or(id.as_str(), |(_, label)| label.as_str())
         })
         .collect();
     let them = if names.len() == 1 { "it" } else { "them" };
@@ -199,102 +220,6 @@ pub fn promotion_text(ids: &[String]) -> String {
         "Added {} to the panel because you use {them} often.",
         names.join(" and ")
     )
-}
-
-/// Rank panel controls by descending count, breaking ties by panel table order, capped at `SUGGESTED_MAX`.
-pub fn rank_suggested(counts: &UsageCounts) -> Vec<String> {
-    let mut rows: Vec<(u64, usize, String)> = table()
-        .into_iter()
-        .enumerate()
-        .filter_map(|(order, (id, _, _))| {
-            if id == "auto" {
-                return None;
-            }
-            let n = counts.get(&id).copied().unwrap_or(0);
-            (n > 0).then_some((n, order, id))
-        })
-        .collect();
-    rows.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-    rows.into_iter().take(SUGGESTED_MAX).map(|r| r.2).collect()
-}
-
-fn collect_leaves(prefix: &str, v: &Value, out: &mut Vec<String>) {
-    match v {
-        Value::Object(m) => {
-            for (k, x) in m {
-                let p = if prefix.is_empty() {
-                    k.clone()
-                } else {
-                    format!("{prefix}.{k}")
-                };
-                collect_leaves(&p, x, out);
-            }
-        }
-        _ => out.push(prefix.to_string()),
-    }
-}
-
-/// Top-level panel control ids set in `doc` (after canonical pruning, once per control).
-fn doc_controls(doc: &EditDoc) -> BTreeSet<String> {
-    let canon = doc.canonical();
-    let Ok(root) = serde_json::to_value(&canon) else {
-        return BTreeSet::new();
-    };
-    let mut leaves = Vec::new();
-    if let Some(ops) = root.get("ops").and_then(Value::as_array) {
-        for op in ops {
-            collect_leaves("", op, &mut leaves);
-        }
-    }
-    leaves.iter().filter_map(|leaf| owner(leaf)).collect()
-}
-
-/// Top 4 suggested controls for a trip folder: counts controls set across the folder's edited
-/// photos, falling back to device-wide `control_usage` when fewer than `SUGGESTED_MIN_EDITED`
-/// photos are edited (or when `folder` is `None` / no op controls are set).
-pub fn panel_suggested(lib: &Library, folder: Option<FolderId>) -> Result<Vec<String>, EditError> {
-    if let Some(fid) = folder {
-        let docs: Vec<String> = lib.with(|c| {
-            let mut stmt = c.prepare(
-                "SELECT DISTINCT s.hash, s.doc_json
-                 FROM paths p
-                 JOIN state s ON s.hash = p.hash
-                 WHERE p.folder_id = ?1 AND s.doc_json IS NOT NULL",
-            )?;
-            let rows = stmt
-                .query_map([fid], |r| r.get::<_, String>(1))?
-                .collect::<Result<Vec<_>, _>>()?;
-            Ok(rows)
-        })?;
-        let implicit_json = implicit().to_canonical_json();
-        let mut edited = 0usize;
-        let mut trip_counts = UsageCounts::new();
-        for raw in &docs {
-            if let Ok(Loaded::Current(doc)) = EditDoc::parse(raw) {
-                if doc.to_canonical_json() != implicit_json {
-                    edited += 1;
-                    for ctrl in doc_controls(&doc) {
-                        *trip_counts.entry(ctrl).or_insert(0) += 1;
-                    }
-                }
-            }
-        }
-        if edited >= SUGGESTED_MIN_EDITED && !trip_counts.is_empty() {
-            return Ok(rank_suggested(&trip_counts));
-        }
-    }
-    let counts: UsageCounts = lib
-        .local_setting("control_usage")?
-        .and_then(|v| serde_json::from_value(v).ok())
-        .unwrap_or_default();
-    Ok(rank_suggested(&counts))
-}
-
-impl Library {
-    /// Top 4 suggested controls for a trip folder, falling back to device-wide `control_usage`.
-    pub fn panel_suggested(&self, folder: Option<FolderId>) -> Result<Vec<String>, EditError> {
-        panel_suggested(self, folder)
-    }
 }
 
 /// One section's layout: front ids, then More ids, both in display order.
@@ -551,8 +476,19 @@ mod tests {
                 "basic.exposure_ev",
                 "basic.contrast",
                 "basic.highlights",
-                "basic.shadows"
+                "basic.shadows",
+                "normalize.subject_lift"
             ])
+        );
+        let wb = section_layout(&section("wb"), &l);
+        assert_eq!(
+            wb.front,
+            s(&["basic.wb_preset", "wb_picker", "basic.temp", "basic.tint"])
+        );
+        assert!(wb.more.is_empty());
+        assert_eq!(
+            front_ids(&section("colour"), &l),
+            s(&["basic.vibrance", "basic.saturation"])
         );
         assert!(front_ids(&section("detail"), &l).is_empty());
         let l = pin(&pin(&unpin(&l, "basic.contrast"), "zzz"), "basic.blacks");
@@ -565,6 +501,7 @@ mod tests {
                 "basic.contrast",
                 "basic.highlights",
                 "basic.shadows",
+                "normalize.subject_lift",
                 "basic.blacks",
                 "basic.whites"
             ])
@@ -596,30 +533,69 @@ mod tests {
         assert_eq!(lay.front.len(), section("detail").controls.len());
     }
 
-    /// S10 §2.2: the retouch tool owns the spots, so no layout, pin, count or suggestion holds them.
+    /// S10 §2.2: the retouch and crop tools own the spots and geometry, so no layout, pin or count holds
+    /// them; a pin stored before that is ignored.
     #[test]
-    fn s10_a20_retouch_is_not_a_panel_control() {
-        let id = "retouch.spots";
-        let l = PanelLayout::default();
+    fn s10_a20_a28_tool_controls_are_not_in_the_panel() {
+        let geo = section("geometry");
+        let mut ids: Vec<String> = geo.controls.iter().map(|c| c.id.clone()).collect();
+        assert!(ids.contains(&"geometry.flip_h".to_string())); // the crop tool still reads them
+        ids.push("retouch.spots".into());
+        let old = PanelLayout {
+            pinned: ids.clone(),
+            ..Default::default()
+        };
+        for l in [&PanelLayout::default(), &old] {
+            assert!(front_ids(&geo, l).is_empty() && more_ids(&geo, l).is_empty());
+        }
+        let all = show_everything(&PanelLayout::default()).pinned;
+        assert!(!all.is_empty() && ids.iter().all(|id| !all.contains(id)));
+        let counts: UsageCounts = ids.iter().map(|id| (id.clone(), 9)).collect();
+        assert!(to_promote(&PanelLayout::default(), &counts).is_empty());
+        assert!(ids.iter().all(|id| owner(id).is_none()));
+    }
+
+    /// S10-A27: with every front control of Colour hidden, by an older rawflow or another device, the default ones show,
+    /// and pinning one of the others leaves it alone in front.
+    #[test]
+    fn s10_a27_a_section_never_loses_its_front() {
+        let sec = section("colour");
+        let one = unpin(&PanelLayout::default(), "basic.vibrance");
+        assert_eq!(section_layout(&sec, &one).front, s(&["basic.saturation"]));
+        let none = unpin(&one, "basic.saturation");
         assert_eq!(
-            front_ids(&section("geometry"), &l),
-            s(&["geometry.crop", "geometry.rotate"])
+            section_layout(&sec, &none),
+            section_layout(&sec, &PanelLayout::default())
         );
-        assert!(!more_ids(&section("geometry"), &l).contains(&id.to_string()));
-        assert!(!show_everything(&l).pinned.contains(&id.to_string()));
-        assert!(rank_suggested(&[(id.to_string(), 9)].into()).is_empty());
-        let mut d = EditDoc::default();
-        d.add_spot(crate::edit::Spot {
-            kind: crate::edit::SpotKind::RedEye,
-            x: 0.5,
-            y: 0.5,
-            r: 0.01,
-            feather: 0.5,
-            sx: None,
-            sy: None,
-        })
-        .unwrap();
-        assert!(doc_controls(&d).is_empty());
+        let hsl = section_layout(&sec, &pin(&none, "basic.hsl"));
+        assert_eq!((hsl.front, hsl.more.len()), (s(&["basic.hsl"]), 4));
+    }
+
+    /// S10-A20, A27: a section without default front controls, or with nothing but them, shows everything in table order
+    /// whatever is pinned or hidden, and nothing in it is promoted. The stored pins stay.
+    #[test]
+    fn s10_a20_a27_fixed_sections_ignore_pins() {
+        let old = PanelLayout {
+            pinned: s(&["detail.clarity", "effects.fade"]),
+            hidden: s(&["detail.sharpen.amount", "basic.tint"]),
+            ..Default::default()
+        };
+        for id in ["wb", "detail", "effects", "optics"] {
+            let sec = section(id);
+            let lay = section_layout(&sec, &old);
+            let all: Vec<String> = sec.controls.iter().map(|c| c.id.clone()).collect();
+            assert_eq!((lay.front, lay.more), (all, vec![]), "{id}");
+        }
+        let counts: UsageCounts = ["detail.dehaze", "effects.vignette", "optics.distortion"]
+            .map(|id| (id.to_string(), 9))
+            .into();
+        assert!(to_promote(&old, &counts).is_empty());
+        let next = pin(&old, "basic.whites");
+        assert_eq!(
+            next.pinned,
+            s(&["detail.clarity", "effects.fade", "basic.whites"])
+        );
+        assert_eq!(next.hidden, old.hidden);
     }
 
     /// S10-A23..A26: count >= 3, at most two, highest first then table order; undo hides them.
@@ -627,7 +603,8 @@ mod tests {
     fn s10_a23_promotion() {
         let l = PanelLayout::default();
         let counts: UsageCounts = [
-            ("detail.clarity", 5),
+            ("detail.clarity", 9),
+            ("basic.hsl", 5),
             ("basic.whites", 5),
             ("basic.blacks", 9),
             ("basic.exposure_ev", 9),
@@ -647,11 +624,11 @@ mod tests {
             "Added Blacks to the panel because you use it often."
         );
         let p = promote(&l, &ids);
-        assert_eq!(to_promote(&p, &counts), s(&["detail.clarity"]));
+        assert_eq!(to_promote(&p, &counts), s(&["basic.hsl"]));
         let u = undo_promotion(&p, &ids);
         assert_eq!(u.hidden, ids);
         assert!(u.pinned.is_empty() && u.promoted.is_empty());
-        assert_eq!(to_promote(&u, &counts), s(&["detail.clarity"]));
+        assert_eq!(to_promote(&u, &counts), s(&["basic.hsl"]));
     }
 
     #[test]
@@ -663,120 +640,5 @@ mod tests {
         assert!(!all.pinned.contains(&"strength".to_string()));
         let r = reset_layout(&all);
         assert_eq!((r.pinned.len(), r.reset_gen), (0, 1));
-    }
-
-    #[test]
-    fn panel_suggested_trip_and_fallback() {
-        use super::super::Origin;
-        use std::sync::atomic::AtomicBool;
-
-        let root =
-            std::env::temp_dir().join(format!("rawflow-panel-suggested-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        let trip_a = root.join("trip_a");
-        let trip_b = root.join("trip_b");
-        std::fs::create_dir_all(&trip_a).unwrap();
-        std::fs::create_dir_all(&trip_b).unwrap();
-        for i in 0..6 {
-            std::fs::write(trip_a.join(format!("A{i}.ARW")), format!("raw-a-{i}")).unwrap();
-        }
-        std::fs::write(trip_b.join("B0.ARW"), b"raw-b-0").unwrap();
-
-        let lib = Library::open_in(&root.join("data"), &root.join("cache")).unwrap();
-        let fid_a = lib.add_folder(&trip_a).unwrap();
-        let fid_b = lib.add_folder(&trip_b).unwrap();
-        lib.scan(fid_a, false, &|_| {}, &AtomicBool::new(false))
-            .unwrap();
-        lib.scan(fid_b, false, &|_| {}, &AtomicBool::new(false))
-            .unwrap();
-        lib.hash_pending(20, &[], &|_, _| {}, &|_| {}, &AtomicBool::new(false))
-            .unwrap();
-
-        // Seed device-wide control_usage for fallback verification.
-        lib.set_local_setting(
-            "control_usage",
-            &json!({
-                "effects.vignette": 10,
-                "effects.fade": 8,
-                "detail.dehaze": 6,
-                "basic.blacks": 4,
-                "basic.whites": 2,
-            }),
-        )
-        .unwrap();
-
-        let hashes: Vec<String> = (0..6)
-            .map(|i| {
-                lib.ensure_hashed(&trip_a.join(format!("A{i}.ARW")))
-                    .unwrap()
-            })
-            .collect();
-
-        // Fewer than 5 edited photos in trip_a -> falls back to device-wide control_usage.
-        for (idx, h) in hashes.iter().take(4).enumerate() {
-            let mut d = implicit();
-            d.set("basic.exposure_ev", "0.5").unwrap();
-            if idx < 3 {
-                d.set("basic.shadows", "20").unwrap();
-            }
-            if idx < 2 {
-                d.set("detail.clarity", "15").unwrap();
-            }
-            if idx < 1 {
-                d.set("basic.temp", "10").unwrap();
-            }
-            lib.commit(h, &d, Origin::Edit, None).unwrap();
-        }
-        assert_eq!(
-            lib.panel_suggested(Some(fid_a)).unwrap(),
-            s(&[
-                "effects.vignette",
-                "effects.fade",
-                "detail.dehaze",
-                "basic.blacks"
-            ])
-        );
-
-        // 5th edited photo crosses the threshold -> uses trip_a's top 4 controls.
-        let mut d5 = implicit();
-        d5.set("basic.exposure_ev", "-0.3").unwrap();
-        d5.set("basic.shadows", "10").unwrap();
-        d5.set("detail.clarity", "20").unwrap();
-        d5.set("basic.temp", "-5").unwrap();
-        d5.set("basic.contrast", "12").unwrap();
-        lib.commit(&hashes[4], &d5, Origin::Edit, None).unwrap();
-
-        // Counts in trip_a: exposure_ev=5, shadows=4, clarity=3, temp=2, contrast=1.
-        assert_eq!(
-            lib.panel_suggested(Some(fid_a)).unwrap(),
-            s(&[
-                "basic.exposure_ev",
-                "basic.shadows",
-                "detail.clarity",
-                "basic.temp"
-            ])
-        );
-
-        // Other trip folder and None still fall back to device-wide control_usage.
-        assert_eq!(
-            lib.panel_suggested(Some(fid_b)).unwrap(),
-            s(&[
-                "effects.vignette",
-                "effects.fade",
-                "detail.dehaze",
-                "basic.blacks"
-            ])
-        );
-        assert_eq!(
-            lib.panel_suggested(None).unwrap(),
-            s(&[
-                "effects.vignette",
-                "effects.fade",
-                "detail.dehaze",
-                "basic.blacks"
-            ])
-        );
-
-        let _ = std::fs::remove_dir_all(&root);
     }
 }

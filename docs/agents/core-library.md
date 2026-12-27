@@ -23,6 +23,8 @@ S13 (trips) in `docs/v2/specs/`. File locations for users: the "Where files live
 
 - **BLAKE3 content hash is the photo's identity** (`shoot::hash_file`). Paths change; hashes don't.
   A pending item becomes `ItemKey::Hash` in place once hashed.
+- **A path stands for a photo only while its size and mtime equal its `paths` row** (S04 item 10a): two cards mount at one path with the
+  same file names. Use `PhotoState::original()`, never `paths.iter().find(|p| p.exists())`.
 - **The index/library is the edit store.** The cache copy of the RAWs is disposable; never treat it as
   the only copy.
 - v1 export state comes from two hashes per photo: `edit_hash` (now) vs `exported_hash` (at last export).
@@ -30,6 +32,12 @@ S13 (trips) in `docs/v2/specs/`. File locations for users: the "Where files live
 - A batch edit is one transaction: `Library::commit_batch`.
 - Library schema upgrades back up `library.db` to `library.db.bak-v<n>` first (newest two kept) and a
   failed step leaves the database as it was.
+- `library/copies.rs` (S04 items 35-38) copies `library.db` to `library/backups/` once a day and restores a copy. Front ends call
+  `copy_daily` after an open; `Library::open` never does. Every `Library` holds `library.lock` shared: open `library.db` only through
+  `Library` or under that lock, or a restore can swap the file under your connection. Only names `parse` knows are ever removed.
+- The library is the only thing copied: a new store for edits, ratings or history must go into `library.db`. `<trip>.sqlite` is not covered.
+- A restore brings old rows back, `tombstones` included, and revisions go back: state on disk that follows a row (preset files today)
+  needs a look in `copies::stage`.
 - `local_settings` are never synced or sent; `ui_settings` are synced (S07) as `settings/ui.json`.
 - **Cull only suggests.** `cull.rs` never changes the human flag (`cull set` does). Sharpness is judged
   within a burst, at the focus point and on faces from `faces.rs` ([core-auto.md](core-auto.md)).
@@ -57,6 +65,13 @@ S13 (trips) in `docs/v2/specs/`. File locations for users: the "Where files live
 - Trip grouping (`trips::group`) is a pure function over `(file, day)` pairs; test it without disk.
 - Tests redirect everything with `RAWFLOW_DATA_DIR`, `RAWFLOW_CACHE_DIR` and `RAWFLOW_PHOTO_DIR`; never
   let a test touch the real app data.
+- Card import takes every format of `kind_of` (`shoot::list_card`) and pairs JPEGs with `camera_jpegs`, the rule `scan` uses. A photo's v1
+  id is its file stem, or `<stem>-<8 hex>` when that is taken, so never rebuild a card file name from an id. The camera JPEG's copy is
+  `Photo::jpg_path()`: its name is in `photos.jpg_name` (null in older indexes, where it is `<id>.JPG`).
+- `shoot::check_space` asks `df` before an import writes anything.
+- `cull::suggest` skips photos that are not RAW and counts them.
+- `panel.rs` `in_panel` keeps the retouch and geometry controls out of the adaptive panel. `edit::panel()` still lists them for their tools.
+  A section with no default front control (Detail, Effects, Optics) does not adapt: always everything, no pins, no promotion.
 
 ## Files
 
@@ -64,6 +79,7 @@ S13 (trips) in `docs/v2/specs/`. File locations for users: the "Where files live
 |---|---|
 | `crates/core/src/library.rs` | v2 `Library`: folders, scan, hashing, query, thumbnails, state, history, exports |
 | `crates/core/src/library/settings.rs` | UI (synced) and local (never synced) settings |
+| `crates/core/src/library/copies.rs` | Daily copies of `library.db`, the list, plan and restore |
 | `crates/core/src/library/checks.rs` | Focus checks cached per photo hash (`photo_checks`) |
 | `crates/core/src/library/info.rs` | Title, caption, keywords, creator, copyright per photo hash (`photo_info`) |
 | `crates/core/src/library/versions.rs` | Up to five named edits per photo hash (`versions`) |
@@ -86,6 +102,7 @@ trips in `~/Pictures/rawflow/`. Check `shoot.rs` and `trips.rs` before stating a
 
 ```bash
 cargo test -p rawflow-core --test library
+cargo test -p rawflow-core --test copies
 cargo test -p rawflow-core --test trips
 cargo test -p rawflow-core --test trip_flow
 cargo test -p rawflow-core --test settings

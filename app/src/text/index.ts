@@ -44,6 +44,8 @@ const TIPS = [
   "tip.dont_show_again",
   "tip.show_it",
 ];
+// Controls of the Mac app's panel that this app's `CONTROLS` does not have yet.
+const MAC_ONLY = ["normalize.subject_lift", "detail.nr.detail", "detail.dehaze"];
 const HELP = ["help.no_change", "help.updating"];
 const METHODS = ["standard", "fast", "detailed", "faithful"];
 const UPSCALE_TEXT = [
@@ -54,8 +56,10 @@ const UPSCALE_TEXT = [
 ];
 const SPLIT_TONE_RANGES: Record<string, [number, number]> = {
   shadow_hue: [0, 360],
+  midtone_hue: [0, 360],
   highlight_hue: [0, 360],
   shadow_sat: [0, 100],
+  midtone_sat: [0, 100],
   highlight_sat: [0, 100],
   balance: [-100, 100],
 };
@@ -80,6 +84,7 @@ function known(key: string): boolean {
   return (
     CONTROLS.some((c) => c.id === key) ||
     HSL_TABS.includes(key) ||
+    MAC_ONLY.includes(key) ||
     TIPS.includes(key) ||
     HELP.includes(key) ||
     UPSCALE_TEXT.includes(key) ||

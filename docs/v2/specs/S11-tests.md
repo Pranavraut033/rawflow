@@ -4,7 +4,7 @@
 
 ## 1. Purpose
 
-Say where every acceptance case lives (an automated test or a manual row), and define the shared mechanisms the other sheets use: failpoints, the byte-equal A/B harness, the "invisible" check, per-stage timers, skip notices and the benchmark gates of blueprint §3.6c. Counts today (grep of each sheet): S01 38, S02 55, S03 47, S04 57, S05 59, S06 81, S07 29, S08 54, S09 45, S10 56, S11 18, S12 40, S14 40.
+Say where every acceptance case lives (an automated test or a manual row), and define the shared mechanisms the other sheets use: failpoints, the byte-equal A/B harness, the "invisible" check, per-stage timers, skip notices and the benchmark gates of blueprint §3.6c. Counts today (grep of each sheet): S01 38, S02 55, S03 47, S04 70, S05 59, S06 81, S07 29, S08 54, S09 45, S10 56, S11 18, S12 40, S14 40.
 
 ## 2. Behaviour
 
@@ -52,8 +52,9 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 |---|---|---|---|
 | S01-A1–A7, S01-A9–A21, S01-A28, S01-A30–A33, S01-A35 | `edit_model.rs` | 2 | A6, A28 property |
 | S01-A39 | `edit.rs` unit tests | 2 | own range and the floor |
+| S01-A40 | `edit_model.rs`; CLI in `crates/cli/tests/cli.rs` | 2 | retouch list |
+| S01-A41–A44, S06-A82 | `doc_v3.rs` | 2 | document version 3, preset schema 3 |
 | S01-A38 | `crates/cli/tests/cli.rs` | 2 | CLI JSON |
-| S01-A40 | `edit_model.rs` | 2 | retouch spots; CLI wrappers in `crates/cli/tests/cli.rs` |
 | S01-A8, S01-A22–A25, S01-A27, S01-A34, S01-A37 | `migrate.rs` | 2 | A8, A22 exact v1 hashes |
 | S01-A26, S01-A29, S01-A36 | `fp_migrate.rs` | 2 | kill/resume |
 | S02-A2, S02-A5, S02-A21, S02-A27, S02-A31, S02-A33, S02-A47, S02-A51–A52 | `golden.rs` | 2 | A2 first; A52 owner look: §5a |
@@ -62,7 +63,7 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S02-A1, S02-A34–A35, S02-A55 | `parity.rs` | 2 | GPU halves of A1; A3's GPU half also here |
 | S02-A23 | `samples.rs` | 2 | sample set |
 | S03-A2–A4, S03-A6–A7, S03-A9, S03-A12–A14, S03-A29–A30, S03-A32, S03-A39–A43 | `preview.rs` | 1 | CPU path; A3 and A13's GPU clause in `parity.rs` (GPU halves) |
-| S03-A8, S03-A37 | `preview.rs` | 2 | `wb_preset` re-decode (needs S02's Phase 2 `wb_preset`) |
+| S03-A8, S03-A37 | `preview.rs` | 2 | `wb_preset` in a session: no decode, no file read (RAW halves need the sample set) |
 | S03-A20, S03-A31 | `fp_preview.rs` | 1 | failpoint; A20 needs a GPU (skip `gpu`, §4) |
 | S03-A1, S03-A10 | `parity.rs` | 1 | GPU parity |
 | S03-A27 | `parity.rs` | 2 | GPU parity |
@@ -78,20 +79,25 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S04-A6, S04-A10, S04-A39–A40, S04-A43–A44, S04-A51 | `fp_library.rs` | 4 | kill/failpoint; A39–A40 non-kill part in `library.rs` |
 | S04-A58 | `crates/cli/tests/cli.rs` | 4 | CLI JSON |
 | S04-A59 | `fp_library.rs` | 4 | memory bounds; `mem.decode_held` Count |
-| S04-A60 | `library/info.rs` unit tests | 4 | property and exact limits |
-| S04-A61–A64, S04-A67 | `photo_info.rs` | 4 | |
-| S04-A65 | `details.rs` | 4 | also a unit test in `crates/core/src/details.rs` |
-| S04-A66 | `crates/cli/tests/cli.rs` | 4 | CLI JSON |
-| S05-A6, S05-A9–A21, S05-A23–A26, S05-A28–A32, S05-A34–A35, S05-A37–A44, S05-A47–A58 | `workflow.rs` | 3 | |
+| S04-A60–A67 | `library/info.rs` unit tests (A60), `photo_info.rs` (A61–A64, A67), `details.rs` unit tests (A65), `crates/cli/tests/cli.rs` (A66) | 4 | photo details |
+| S04-A68–A74, S04-A76 | `copies.rs`; unit tests in `library/copies.rs` (A70, A71) | 5.5 | copies of the library |
+| S04-A75 | `fp_library.rs` | 5.5 | kill/failpoint |
+| S04-A77–A79 | `presets.rs` (A77), `crates/cli/tests/cli.rs` (A78), `app/src-tauri/tests/commands.rs` (A79) | 5.5 | |
+| S04-A80 | `mac/Tests/RawflowKitTests/LibraryCopyTests.swift` | 5.5 | Swift, `FakeTransport` |
+| S04-A82–A84 | `crates/core/tests/library.rs` | 5.5 | cards and drives swapped or pulled out |
+| S05-A6, S05-A9–A21, S05-A23–A26, S05-A28–A32, S05-A34–A35, S05-A37–A44, S05-A47–A58 | `workflow.rs` | 3 | A9 and A37 cover `reset_group` and the panel header's `reset_section` |
 | S05-A1–A5, S05-A7–A8, S05-A27, S05-A33, S05-A45–A46 | `app/src/**/*.test.tsx` | 3 | UI clauses of A20, A25, A30, A41 too |
 | S05-A22, S05-A59 | `fp_workflow.rs` | 3 | kill/failpoint |
 | S05-A36 | `crates/cli/tests/cli.rs` | 3 | |
 | S05-A60–A67, S05-A70 | `versions.rs` | 3 | versions of one photo |
 | S05-A68 | `app/src-tauri/tests/commands.rs` | 3 | |
 | S05-A69 | `crates/cli/tests/cli.rs` | 3 | |
+| S05-A71–A75 | `crates/core/src/edit/masks.rs` | 5.5 | `local_edit`: the list, shapes, strokes, limits |
+| S05-A76 | `crates/cli/tests/cli.rs` | 5.5 | `edit local` |
 | S06-A1–A4, S06-A6–A13, S06-A15–A23, S06-A25, S06-A45, S06-A48, S06-A51–A57, S06-A59–A60, S06-A63, S06-A66, S06-A69, S06-A76–A79, S06-A81 | `presets.rs` | 5 | A81 two threads |
 | S06-A14, S06-A58 | `fp_presets.rs` | 5 | kill/resume |
 | S06-A27–A43, S06-A61–A62, S06-A67–A68, S06-A70–A75 | `share.rs` | 5 | A27, A32 property |
+| S06-A83 | `crates/core/src/presets.rs` | 5.5 | the neutral look first |
 | S06-A5, S06-A47 | `golden.rs` | 5 | A47 owner approval: §5a |
 | S06-A49–A50, S06-A64–A65, S06-A80 | `crates/cli/tests/cli.rs` | 5 | |
 | S06-A24, S06-A26, S06-A44, S06-A46 | `app/src/**/*.test.tsx` | 5 | UI clauses of A22, A41, A43; A44, A46 also §5a |
@@ -106,16 +112,20 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S08-A54 | `export.rs` | 7 | Enlarge hook (§7 item 4) |
 | S08-A55 | `fp_export.rs` | 2 | memory bounds; `mem.decode_held` Count |
 | S08-A56–A58 | `versions.rs` | 2 | export of every version |
+| S08-A59 | `export.rs`, `crates/core/src/render.rs` | 5.5 | Sharpening after a shrink |
+| S08-A60–A61, S04-A81 | `crates/core/tests/models.rs` | 5.5 | feature `clip`; one test with a data folder of its own; a file of the model's size stands in for the model; the last part of A61 needs the real one (skip `model`) |
 | S09-A1–A3, S09-A8, S09-A17, S09-A34 | `app/src-tauri/tests/commands.rs` | 1 | A3 is a lint step; A1 and A3 check the commands and job kinds built up to `exited_phase` (card at 4, upscale at 7); the full set is checked at Phase 7 |
 | S09-A4–A5, S09-A7, S09-A9–A14, S09-A23–A24, S09-A26, S09-A32–A33, S09-A36, S09-A38, S09-A40, S09-A43–A46 | `app/src-tauri/tests/commands.rs` | 3 | A7 covers six enums at Phase 3; `UpscaleError` joins its test in Phase 7; A43 paste-batch clause; its `sync_setup` clause is §5a and Phase 6. Clauses that need a module not yet built join their case's test in that module's phase (Phase 3 run, STATE entry 62): A10 `sync_download_original` and A12 `sync_run`, A24 "uploaded `settings/ui.json`" at 6; A12 `upscale_run` at 7 |
 | S09-A41 | `app/src-tauri/tests/commands.rs` | 4 | `library_remove_folder` needs S04's `remove_folder` (Phase 4) (STATE entry 72) |
+| S09-A47, S09-A48 | `crates/core/src/models.rs` (A47), `crates/api/src/models.rs` (A48) | 5.5 | feature `clip`; a small server on this computer, never a real model |
+| S09-A49 | `app/src-tauri/tests/commands.rs` | 5.5 | mask commands, frame header |
 | S09-A28, S09-A37 | `app/src-tauri/tests/commands.rs` | 5 | share and `open_external` (S06), with the opener plugin's capability (STATE entry 62) |
 | S09-A16 | `app/src-tauri/tests/commands.rs` | 6 | `sync_status` events (S07) (STATE entry 62) |
 | S09-A6, S09-A21 | `app/src-tauri/tests/fp_commands.rs` | 3 | §7 item 5 |
 | S09-A15, S09-A18–A20, S09-A22, S09-A30, S09-A39 | `app/src/**/*.test.tsx` | 3 | UI clauses of A4, A7, A21, A26 too (A21's screens with a mocked `library_migrate_v1` job and its `E_LIBRARY_IO` failure) |
 | S09-A25, S09-A27, S09-A29, S09-A31, S09-A42 | §5a | 3 | manual |
 | S09-A35 | §5a | 7 | manual |
-| S10-A1–A5, S10-A8, S10-A10–A12, S10-A15–A16, S10-A19–A32, S10-A34–A39, S10-A42–A48, S10-A51, S10-A56 | `app/src/**/*.test.tsx` | 3 | Edit, Start, Export, adaptive panel, keys; A19's no-flash part and A39's real-window focus pass are §5a rows; A36's Sync and Presets clauses are checked when those views are built (Phases 6 and 5) |
+| S10-A1–A5, S10-A8, S10-A10–A12, S10-A15–A16, S10-A19–A32, S10-A34–A39, S10-A42–A48, S10-A51, S10-A56 | `app/src/**/*.test.tsx` | 3 | Edit, Start, Export, adaptive panel, keys; A19's no-flash part and A39's real-window focus pass are §5a rows; A36's Sync and Presets clauses are checked when those views are built (Phases 6 and 5). The Mac app's table and rules (white balance as a section, Subject light, sections that always show everything: A20, A23–A29, A43–A45) are checked in `crates/core/src/library/panel.rs` and `mac/Tests/RawflowKitTests/PanelKeyTests.swift`; the app tests hold the Tauri app's older table (S10 §2.2) |
 | S10-A6–A7, S10-A9, S10-A33, S10-A49–A50, S10-A52 | `app/src/**/*.test.tsx` | 4 | Library, selection, pending photos |
 | S10-A13–A14 | `app/src/**/*.test.tsx` | 5 | Presets view |
 | S10-A17–A18, S10-A53–A55 | `app/src/**/*.test.tsx` | 6 | Sync view |
@@ -123,10 +133,50 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S10-A64 | §5a | 5.5 | manual: Look / Fine-tune tabs, judged by the owner |
 | S10-A65–A67 | `crates/core/src/edit.rs`, `crates/core/tests/edit_model.rs` | 5.5 | Crop corners, ratio lock, fit, swap and the ratio menu in core |
 | S10-A68 | §5a | 5.5 | manual: Crop and Level in the real window, judged by the owner |
+| S10-A69–A70 | `crates/core/src/edit.rs` | 5.5 | Edited sections and colour tracks; how the tracks look is judged by the owner |
+| S10-A71 | `mac/Tests/RawflowKitTests/PanelKeyTests.swift` | 5.5 | Fine-tune's order, stops, Edited marks and what is read when; the layout is judged by the owner |
+| S10-A72 | `mac/Tests/RawflowKitTests/CanvasZoomTests.swift` | 5.5 | the arithmetic and the model; the click itself in the real window is the owner's |
+| S10-A73 | `mac/Tests/RawflowKitTests/LookTabTests.swift` | 5.5 | Look's stops and favourites; the layout is judged by the owner |
+| S10-A74 | `mac/Tests/RawflowKitTests/ExtrasTests.swift` | 5.5 | Swift, `FakeTransport`; the layout is judged by the owner |
+| S10-A75 | `mac/Tests/RawflowKitTests/PanelKeyTests.swift` | 5.5 | Swift, `FakeTransport` |
+| S10-A76 | `mac/Tests/RawflowKitTests/PanelKeyTests.swift` | 5.5 | the layout is judged by the owner |
+| S10-A77 | `mac/Tests/RawflowKitTests/PanelKeyTests.swift` | 5.5 | the layout is judged by the owner |
+| S10-A78 | `mac/Tests/RawflowKitTests/RetouchTests.swift` | 5.5 | the layout is judged by the owner |
+| S10-A79–A81 | `mac/Tests/RawflowKitTests/MaskToolTests.swift` | 5.5 | Swift, `FakeTransport`; the layout is judged by the owner |
 | S02-A56–A57 | `geometry.rs` | 5.5 | Uncropped canvas and `crop_space` |
+| S02-A58–A59 | `decode.rs`, `samples.rs` | 5.5 | Blown highlights; A59's real files in `samples.rs` |
+| S02-A60 | `parity.rs` | 5.5 | Rebuilt highlights, GPU against CPU |
+| S02-A61 | `pipeline.rs` | 5.5 | Tone sliders never invert tones |
+| S02-A62 | `decode.rs` | 5.5 | `wb_preset` against a decode at its coefficients |
+| S02-A63 | `parity.rs` | 5.5 | Tone limit and `wb_preset`, GPU against CPU |
+| S02-A64–A65 | `geometry.rs` | 5.5 | Catmull-Rom sample; resize in linear light |
+| S02-A66 | `pipeline.rs` | 5.5 | Raw maximum of the subject mask (skip `model`, `samples`) |
+| S02-A67 | `golden.rs` | 5.5 | Goldens of the highlight rebuild and the tone limit |
+| S02-A68 | `decode.rs`, `samples.rs` | 5.5 | Sensors that stop below the white level; real files in `samples.rs` (skip `samples`) |
+| S02-A69–A71 | `crates/core/src/local.rs` | 5.5 | Mask shapes, parts and ranges, skipped masks |
+| S02-A72 | `golden.rs` | 5.5 | Goldens of the masks |
+| S02-A73–A77 | `masks.rs` | 5.5 | Masks in the pipeline |
+| S02-A80 | `parity.rs` | 5.5 | `nr` planes kept on the GPU while their input is the same (skip `gpu`) |
+| S02-A81 | `golden.rs`, `parity.rs` | 5.5 | Colour grading with midtones; GPU half in `parity.rs` (skip `gpu`) |
+| S02-A82 | `golden.rs`, `parity.rs` | 5.5 | Black and white mix; GPU half in `parity.rs` (skip `gpu`) |
+| S02-A83 | unit test in `lens.rs`; `golden.rs`, `parity.rs` | 5.5 | Manual distortion; GPU half in `parity.rs` (skip `gpu`) |
+| S02-A84 | unit test in `retouch.rs`; `golden.rs`, `parity.rs` | 5.5 | Clone spots; GPU half in `parity.rs` (skip `gpu`) |
+| S02-A85 | unit tests in `render.rs` and `faces.rs` | 5.5 | Automatic exposure held back for faces |
 | S03-A52 | `preview.rs` | 5.5 | Uncropped frame; GPU half in `parity.rs` (skip `gpu`) |
 | S03-A53 | `preview.rs` | 5.5 | `Engine::crop_frame` |
 | S03-A54 | `preview.rs` | 5.5 | `Engine::faces` |
+| S03-A55 | `preview.rs` | 5.5 | Negative decoded values never show as shot |
+| S03-A56–A57 | `preview.rs` | 5.5 | Subject mask independent of the edit; model installed later (skip `model`, `samples`) |
+| S03-A58 | `fp_preview.rs` | 5.5 | failpoint: a failed re-decode is remembered |
+| S03-A59 | unit test in `preview.rs` (`src`) | 5.5 | Places on the photo follow the manual distortion |
+| S03-A60 | `crates/core/src/local.rs` | 5.5 | Kept mask grids equal fresh ones |
+| S03-A61–A62 | `parity.rs` | 5.5 | Masks on the GPU, and what is sent there (skip `gpu`) |
+| S03-A63–A65 | `preview.rs` | 5.5 | Masks: preview equals export, `show_mask`, a missing model |
+| S03-A66 | `crates/core/src/preview.rs` (`mod mask_tests`) | 5.5 | People masks with a made-up answer, memory |
+| S03-A67 | `fp_preview.rs` | 5.5 | failpoint, feature `clip`: the model runs outside the render lock |
+| S03-A68–A70 | `crates/core/src/preview/masks.rs` | 5.5 | New masks, points and marks on the shown frame |
+| S03-A71 | `crates/core/src/preview.rs` (`mod face_tests`) | 5.5 | The same with a made-up answer, preview against export |
+| S03-A72 | `preview.rs` | 5.5 | The same on real photos, feature `clip` (skip `samples`) |
 | S10-A40 | §5a | 3 | manual: contrast in the four theme modes |
 | S10-A41 | §5a | 4 | manual: 1,000-photo scroll gate on the owner's Mac; component clause (visible + 40 tiles) in `app/src/**/*.test.tsx` |
 | S12-A1–A19 | `crates/core/tests/*.rs` (A18–A19), `app/src/text/en.test.ts` (A1–A2), `app/src/**/*.test.tsx` (the rest); the core halves of A1 and A13–A16 (explain plan and pair) are in `crates/core/src/edit.rs` `explain_tests`, `crates/core/tests/preview.rs` and `app/src-tauri/tests/commands.rs` | 3 | text file, tips, help line, "?" renders, explained Auto; A17's 1 s fill is also a §5a row |
@@ -135,6 +185,8 @@ Suite files are in `crates/core/tests/` unless a path is given. Ids are single i
 | S13-A7 | `app/src/**/*.test.tsx` | 5 | trips screen and rail menu |
 | S13-A8–A15 | `crates/core/tests/trip_flow.rs`; the table of A8 also in `crates/core/src/trips/flow.rs` | 5.5 | status, backup parts, run log, restore; A12's stop needs `--features failpoints`; A14 needs rclone |
 | S13-A16 | `app/src-tauri/tests/card.rs` | 5.5 | the commands |
+| S13-A17–A19 | `crates/core/tests/card_flow.rs` | 5.5 | every photo format, clashing names, not enough space |
+| S13-A20–A21 | `crates/core/src/exif.rs` and `crates/core/tests/samples.rs` (A20), `crates/api/tests/trips_rows.rs` (A21) | 5.5 | dates from the start of a file, the import folder kept |
 | S11-A1–A8, S11-A10–A12, S11-A16–A17 | `mechanisms.rs` (failpoint cases A2–A8 in `fp_mechanisms.rs`) | 1 | |
 | S11-A14–A15 | `cases.rs` | 1 | |
 | S11-A9 | `mechanisms.rs` | 2 | owner's Mac only; CI skips `slow` (§4) |
@@ -178,6 +230,9 @@ Phase 3 slice: S09-A10, A12, A16, A24, A28, A37, A43 and A45 call S06 share (S09
 | `scan.after_row` | S04-A6 | after each `pending_files` row is committed | Abort (`@400`) | S11 |
 | `hash_pending.before_move` | S04-A10, A44 | after the hash is computed, before the row move | Abort (A10); Call (A44 removes the folder) | S11 |
 | `hash_pending.mid_stat` | S04-A43 | between the first and second `stat` | Call (rewrite the file) | S11 |
+| `library_copy.before_rename` | S04-A75 | `copy_daily`, after the checked temp file, before its rename | Abort | S11 |
+| `library_restore.before_swap` | S04-A75 | `restore_copy`, with both files ready, before the rename | Abort; Error | S11 |
+| `library_restore.after_swap` | S04-A75 | `restore_copy`, after the rename, before the folder is synced | Abort | S11 |
 | `install.after_cube` | S06-A14 | after the `.cube` is written, before the JSON | Abort | S11 |
 | `delete.after_tombstone` | S06-A58 | `preset::delete`, after the tombstone, before the JSON goes | Abort | S11 |
 | `delete.after_json` | S06-A58 | `preset::delete`, after the JSON is gone, before the LUT goes | Abort | S11 |
@@ -194,7 +249,8 @@ Phase 3 slice: S09-A10, A12, A16, A24, A28, A37, A43 and A45 call S06 share (S09
 | `export.before_render` | S08-A4 | at the start of each render | Count | S11 |
 | `mem.decode_held` | memory bounds (decode gate) | after a real decode permit is taken, while it is held (not on a nested acquire) | Count, Call (park the holder) or Panic (the permit is still freed). Tests size the gate with `mem::set_decode_permits(total)`, where `total` counts the reserved interactive permit (`total` 2 = 1 background + 1 reserved; 1 = one shared permit; 0 panics) | S11 |
 | `mem.pool_load` | memory bounds (model pools) | in `mem::Pool::get`, after a load slot is taken and before the model loads (outside the pool lock) | Count (loads; `auto_one` twice loads the scene and subject models once) or Panic (the slot is freed, nothing is kept) | S11 |
-| `preview.decode` | S03-A48–A49 | `Engine::open` and the re-decode, under the interactive decode permit after room is made, before `render::decode` | Call (read `stats().held`) | S11 |
+| `preview.decode` | S03-A48–A49, S03-A58 | `Engine::open` and the re-decode, under the interactive decode permit after room is made, before `render::decode` | Call (read `stats().held`) or Error (`E_DECODE_CORRUPT`) | S11 |
+| `preview.find_people` | S03-A67 | `Decoded::people`, before the model runs, without the session's render lock | Call (blocks) | S11 |
 | `record_export.before_row` | S08-A44 | `record_export` for A, after its file is written | Error (library code) | S11 |
 | `app_command.before_call` | S09-A6 | a test-only command wrapper | Panic | S11 |
 | `app_job.before_body` | S09-A6 | a test-only job body | Panic | S11 |
@@ -237,7 +293,7 @@ Items 9–10, and 11 if adopted (S08 §7), ship with the float-geometry change u
 | Fixture | Made by | Committed |
 |---|---|---|
 | `crates/core/tests/golden/*.png` (41 today: 19 `preset-*`, 22 `slider-*`) | `RAWFLOW_BLESS=1 cargo test -p rawflow-core --test golden` after an intended look change | yes |
-| New goldens (S02 §3.12: `curve_luma`, `curve_luma_lift`, `curve_rgb`, `flip_h`, `flip_v`, `wb_pick`, `nonraw_<edit>`, `nr_luma`, `nr_color`, `sharpen`, `sharpen_masking`; S06: one per new preset) | same command; blessed in Phase 2 after the owner's contact sheet, in Phase 5 after preset approval | yes |
+| New goldens (S02 §3.12: `curve_luma`, `curve_luma_lift`, `curve_rgb`, `flip_h`, `flip_v`, `wb_pick`, `tone_limit`, `blown_as_shot`, `blown_tungsten`, `nonraw_<edit>`, `nr_luma`, `nr_color`, `sharpen`, `sharpen_masking`; S06: one per new preset) | same command; blessed in Phase 2 after the owner's contact sheet, in Phase 5 after preset approval | yes |
 | `crates/core/tests/golden/v1-hashes.json` | one-off recorder run on the unmodified v1 build (first task of Phase 1): BLAKE3 of every old golden render, every S01 migration fixture render, and v1 `apply_geometry` of `chart` (rotate 90; crop `[0.25,0.25,0.5,0.5]`). Never regenerated | yes |
 | `edit-p1-flat.json`, `edit-v1-full.json`, the `{}` document (S01-A7, A8) | written by hand from the v1 format; folder `crates/core/tests/fixtures/` (§7 item 1) | yes |
 | v1 index files for S01-A22, A25, A26, A36 | built in a temp dir at run time through the v1 index code; their BLAKE3 is taken in the test | no |

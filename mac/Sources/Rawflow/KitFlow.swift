@@ -286,7 +286,7 @@ struct RunningLine: View {
                 Text(verbatim: label).lineLimit(1).truncationMode(.middle).help(Text(verbatim: label))
                 Spacer()
                 if let progress {
-                    Text(verbatim: "\(progress.done) of \(progress.total)\(unit)").numberRoll(progress.done).muted(tokens)
+                    Text(verbatim: Navigation.count(progress) + unit).numberRoll(progress.done).muted(tokens)
                 }
                 Button("Cancel", action: cancel).kitButton(.secondary, tokens, busy: job == nil || stopping)
             }

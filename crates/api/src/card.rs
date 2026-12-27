@@ -255,6 +255,9 @@ pub struct ImportReport {
     pub bytes_copied: u64,
     pub conflicts: Vec<String>,
     pub cancelled: bool,
+    /// Files not imported because their format is not supported, by extension.
+    #[cfg_attr(feature = "ts", ts(type = "Record<string, number>"))]
+    pub left_out: BTreeMap<String, u64>,
 }
 
 /// Result of `card_import`: the report, the shoot's name and the library folder that shows it
@@ -287,6 +290,9 @@ pub struct TripImport {
 pub struct TripsReport {
     pub trips: Vec<TripImport>,
     pub cancelled: bool,
+    /// Files on the card not imported because their format is not supported, by extension.
+    #[cfg_attr(feature = "ts", ts(type = "Record<string, number>"))]
+    pub left_out: BTreeMap<String, u64>,
 }
 
 /// A trip of a `card_import_trips` and the library folder that shows it (none when nothing of it was
@@ -356,6 +362,8 @@ pub struct CullReport {
     pub tuning: Value,
     pub photos: Vec<CullPhoto>,
     pub cancelled: bool,
+    /// Photos that are not RAW, which the cull does not measure.
+    pub skipped: u64,
     #[serde(default)]
     pub suggested: Vec<CullSuggested>,
 }
@@ -923,13 +931,23 @@ pub fn card_free_apply(
 
 // ---------- trips (S13 §3.6) ----------
 
-/// The trips the card holds, read only (S13 §3.2 item 1).
+/// The trips the card holds, read only (S13 §3.2 item 1). `default_root` is the folder chosen last time
+/// (local `import_root`) while it is there.
 pub fn card_trips_plan(
-    _state: &AppState,
+    state: &AppState,
     _events: &dyn Emit,
     req: CardTripsPlanReq,
 ) -> Result<TripPlan, IpcError> {
-    Ok(trips::plan(&req.src)?)
+    let mut plan = trips::plan(&req.src)?;
+    let chosen = state
+        .library()
+        .ok()
+        .and_then(|lib| lib.local_setting("import_root").ok().flatten())
+        .and_then(|v| v.as_str().map(PathBuf::from));
+    if let Some(root) = chosen.filter(|p| p.is_dir()) {
+        plan.default_root = root;
+    }
+    Ok(plan)
 }
 
 /// Tags, problem and selection of the rows. The library's trip names are the existing ones; no

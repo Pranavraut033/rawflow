@@ -82,6 +82,7 @@ const step = (n: number, label: string) => screen.getByRole("button", { name: ne
 const alertWith = (text: string) => screen.findByText((_, el) => el?.getAttribute("role") === "alert" && el.textContent === `⚠ ${text}`);
 
 const report = (over: Partial<ImportReport> = {}): ImportReport => ({
+  left_out: {},
   shoot: "2026-12-09 Lisbon",
   cache_dir: "/cache",
   photos_found: 252,
@@ -108,6 +109,7 @@ const trip = (name: string, start: string, end: string, photos: number, over: Pa
 });
 /** Three trips: the first joins a trip already in the library, the last is already imported in full. */
 const PLAN: TripPlan = {
+  left_out: {},
   src: "/card",
   already: 0,
   default_root: "/Users/me/Pictures/rawflow",
@@ -122,6 +124,7 @@ const imported = (names: string[], over: Partial<ImportReport> = {}, complete = 
   report: {
     trips: names.map((name) => ({ name, dir: `/Users/me/Pictures/rawflow/${name}`, report: report({ shoot: name, ...over }), complete })),
     cancelled: over.cancelled ?? false,
+    left_out: {},
   },
   trips: names.map((name, i) => ({ name, folder: 7 + i })),
   auto: null,
@@ -404,6 +407,7 @@ it("S13-A7 after a trip-wise import the header names the trips and Cull, Back up
 
 const tag = (id: string, hash: string, t: string, reason = "") => ({ id, blake3: hash, path: `/cache/${id}.ARW`, suggestion: { tag: t, reason } });
 const culled = (over: Partial<CullReport> = {}): CullReport => ({
+  skipped: 0,
   measured: 4,
   failed: [],
   tags: {},

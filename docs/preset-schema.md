@@ -40,8 +40,8 @@ Every `adjust` field is optional; leave out what you don't change. Unknown field
 | `highlights`, `shadows`, `whites`, `blacks` | −100..100 | Luminance-zoned exposure. |
 | `saturation`, `vibrance` | −100..100 | `vibrance` mostly affects colours that are not yet saturated. |
 | `hsl.<hue>.h/s/l` | −100..100 | `<hue>` is one of `red orange yellow green aqua blue purple magenta`. `h` ±100 shifts the hue by ±30°. |
-| `split_tone.shadow_hue`, `split_tone.highlight_hue` | 0..360 | |
-| `split_tone.shadow_sat`, `split_tone.highlight_sat` | 0..100 | |
+| `split_tone.shadow_hue`, `split_tone.midtone_hue`, `split_tone.highlight_hue` | 0..360 | Colour grading. The midtone fields need schema 3. |
+| `split_tone.shadow_sat`, `split_tone.midtone_sat`, `split_tone.highlight_sat` | 0..100 | |
 | `split_tone.balance` | −100..100 | |
 | `clarity`, `vignette` | −100..100 | Negative vignette darkens the corners. |
 | `fade` | 0..100 | Lifts the blacks. |

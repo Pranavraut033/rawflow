@@ -154,7 +154,7 @@ fn is_bidi(c: char) -> bool {
 fn check(key: &str, v: &Value) -> Result<(), ExportError> {
     match key {
         "paste_groups" => {
-            id_list(key, v, 9)?;
+            id_list(key, v, 11)?;
             serde_json::from_value::<Vec<Group>>(v.clone())
                 .map_err(|_| bad(key, "not a group id"))?;
         }
@@ -357,11 +357,12 @@ fn remote_inner(
     Ok(wins)
 }
 
-const LOCAL_KEYS: [&str; 13] = [
+const LOCAL_KEYS: [&str; 14] = [
     "control_usage",
     "control_usage_gen",
     "tips_dismissed",
     "export_dest",
+    "import_root",
     "backup_dest",
     "backup_dest_exports",
     "google_photos",
@@ -383,7 +384,7 @@ fn check_local(key: &str, v: &Value) -> Result<(), EditError> {
         "tips_dismissed" => v
             .as_array()
             .is_some_and(|a| a.len() <= 100 && a.iter().all(Value::is_string)),
-        "export_dest" => v
+        "export_dest" | "import_root" => v
             .as_str()
             .is_some_and(|s| std::path::Path::new(s).is_absolute()),
         "backup_dest" | "backup_dest_exports" => v.as_object().is_some_and(|o| {

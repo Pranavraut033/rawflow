@@ -36,7 +36,7 @@ export const CONTROLS: readonly Control[] = [
   { id: "wb_picker", label: "White balance picker", group: "colour", front: false, kind: "wb_picker" },
   { id: "basic.saturation", label: "Saturation", group: "colour", front: false, range: [-100, 100], default: 0, step: 1 },
   { id: "basic.hsl", label: "HSL", group: "colour", front: false, kind: "hsl" },
-  { id: "basic.split_tone", label: "Split toning", group: "colour", front: false, kind: "split_tone" },
+  { id: "basic.split_tone", label: "Colour grading", group: "colour", front: false, kind: "split_tone" },
   { id: "basic.monochrome", label: "Black and white", group: "colour", front: false, default: false },
   { id: "detail.sharpen.amount", label: "Sharpening amount", group: "detail", front: false, range: [0, 100], default: 0, step: 1 },
   { id: "detail.sharpen.radius", label: "Sharpening radius", group: "detail", front: false, range: [0.5, 3], default: null, step: 0.1 },
@@ -54,5 +54,6 @@ export const CONTROLS: readonly Control[] = [
   { id: "geometry.flip_v", label: "Flip vertical", group: "geometry", front: false, default: false },
   { id: "geometry.straighten", label: "Straighten", group: "geometry", front: false, range: [-45, 45], default: 0, step: 0.1 },
   { id: "optics.distortion", label: "Distortion correction", group: "optics", front: false, default: true },
+  { id: "optics.distortion_amount", label: "Manual distortion", group: "optics", front: false, range: [-100, 100], default: 0, step: 1 },
   { id: "strength", label: "Strength", group: null, front: false, range: [0, 1.5], default: 1, step: 0.01 },
 ];

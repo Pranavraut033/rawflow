@@ -18,17 +18,21 @@ use crate::jobs::{Emit, JobId};
 use rawflow_core::backup::{BackupRun, RestorePlan};
 use rawflow_core::cloud::CloudPlaces;
 use rawflow_core::details::Details;
-use rawflow_core::edit::{CropNudge, CropSwap, CurveEdit, EditDoc, ExplainPlan, FineTune, Panel};
+use rawflow_core::edit::{
+    CropNudge, CropSwap, CurveEdit, EditDoc, ExplainPlan, FineTune, LocalEdit, LocalMask, Panel,
+};
 use rawflow_core::export::ExportPlan;
 use rawflow_core::library::{
-    BatchReport, Counts, ExportState, Folder, FolderId, HistoryEntry, Item, Meta, PanelState,
-    PhotoInfo, PhotoState, PhotoVersions, Query,
+    BatchReport, CopyPlan, Counts, ExportState, Folder, FolderId, HistoryEntry, Item, LibraryCopy,
+    Meta, PanelState, PhotoInfo, PhotoState, PhotoVersions, Query,
 };
+use rawflow_core::models::ModelInfo;
 use rawflow_core::notes::Severity;
 use rawflow_core::preset::InstallOutcome;
 use rawflow_core::presets::{PresetEntry, PresetShelves};
 use rawflow_core::preview::{
-    Backend, CropFrame, Histogram, RetouchMarks, RetouchPoint, RetouchSource, SessionId,
+    Backend, CropFrame, Histogram, LocalMarks, LocalPoints, RetouchMarks, RetouchPoint,
+    RetouchSource, SessionId,
 };
 use rawflow_core::share::Credit;
 use rawflow_core::trips::{MergePlan, Trip, TripPlan, TripStatus};
@@ -95,6 +99,7 @@ macro_rules! for_each_command {
             edit_crop_fit (CropFitReq => [f64; 4]) Quick;
             edit_crop_swap (CropSwapReq => CropSwap) Quick;
             edit_curve (CurveReq => CurveEdit) Quick;
+            edit_local (LocalReq => LocalEdit) Quick;
             edit_before_doc (BeforeDocReq => EditDoc) Quick;
             edit_origin_label (OriginLabelReq => String) Quick;
             edit_panel (() => Panel) Quick;
@@ -117,6 +122,9 @@ macro_rules! for_each_command {
             preview_retouch_point (RetouchPointReq => RetouchPoint) Quick;
             preview_retouch_source (RetouchSourceReq => RetouchSource) Quick;
             preview_retouch_marks (RetouchMarksReq => RetouchMarks) Quick;
+            preview_local_new (LocalNewReq => LocalMask) Quick;
+            preview_local_points (LocalPointsReq => LocalPoints) Quick;
+            preview_local_marks (RetouchMarksReq => LocalMarks) Quick;
             preview_faces (PreviewHistogramReq => Vec<[f64; 4]>) Quick;
             preview_focus_map (PreviewHistogramReq => FocusMap) Quick;
             auto_reason_parts (ReasonPartsReq => Vec<(String, Vec<String>)>) Quick;
@@ -169,7 +177,6 @@ macro_rules! for_each_command {
             edit_auto_light (HashReq => EditDoc) Quick;
             edit_auto_noise (HashReq => EditDoc) Quick;
             subject_model_available (() => bool) Quick;
-            edit_panel_suggested (PanelSuggestedReq => Vec<String>) Quick;
             clipboard_list (() => Vec<ClipboardEntry>) Quick;
             clipboard_add (ClipboardAddReq => Vec<ClipboardEntry>) Quick;
             clipboard_pin (ClipboardIndexReq => Vec<ClipboardEntry>) Quick;
@@ -178,6 +185,13 @@ macro_rules! for_each_command {
             cloud_places (() => CloudPlaces) Quick;
             cloud_connect (CloudConnectReq => JobId) Job;
             cloud_album (CloudAlbumReq => JobId) Job;
+            library_copies (() => Vec<LibraryCopy>) Quick;
+            library_copy_daily (() => JobId) Job;
+            library_copy_plan (LibraryCopyReq => CopyPlan) Quick;
+            library_copy_restore (LibraryCopyReq => JobId) Job;
+            models_status (() => Vec<ModelInfo>) Quick;
+            model_fetch (ModelReq => JobId) Job;
+            model_remove (ModelReq => ModelInfo) Quick;
         }
     };
 }
@@ -288,10 +302,7 @@ fn ts_req<T: ts_rs::TS + 'static>() -> Option<String> {
     use std::any::TypeId;
     let cfg = ts_rs::Config::default();
     let tid = TypeId::of::<T>();
-    if tid == TypeId::of::<PanelSuggestedReq>()
-        || tid == TypeId::of::<ClipboardAddReq>()
-        || tid == TypeId::of::<ClipboardIndexReq>()
-    {
+    if tid == TypeId::of::<ClipboardAddReq>() || tid == TypeId::of::<ClipboardIndexReq>() {
         return Some(T::inline(&cfg));
     }
     let n = ts_name::<T>();

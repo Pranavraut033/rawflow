@@ -33,6 +33,7 @@ import type { CloudAlbumReq } from "./CloudAlbumReq";
 import type { CloudConnectReq } from "./CloudConnectReq";
 import type { CloudPlaces } from "./CloudPlaces";
 import type { CommitReq } from "./CommitReq";
+import type { CopyPlan } from "./CopyPlan";
 import type { Counts } from "./Counts";
 import type { Credit } from "./Credit";
 import type { CropFitReq } from "./CropFitReq";
@@ -73,14 +74,25 @@ import type { JobFailed } from "./JobFailed";
 import type { JobId } from "./JobId";
 import type { JobProgress } from "./JobProgress";
 import type { LibraryChanged } from "./LibraryChanged";
+import type { LibraryCopy } from "./LibraryCopy";
+import type { LibraryCopyReq } from "./LibraryCopyReq";
 import type { LibraryNotesSummaryReq } from "./LibraryNotesSummaryReq";
+import type { LocalEdit } from "./LocalEdit";
 import type { LocalGetReq } from "./LocalGetReq";
+import type { LocalMarks } from "./LocalMarks";
+import type { LocalMask } from "./LocalMask";
+import type { LocalNewReq } from "./LocalNewReq";
+import type { LocalPoints } from "./LocalPoints";
+import type { LocalPointsReq } from "./LocalPointsReq";
+import type { LocalReq } from "./LocalReq";
 import type { LocalSetReq } from "./LocalSetReq";
 import type { MenuAction } from "./MenuAction";
 import type { MergePlan } from "./MergePlan";
 import type { Meta } from "./Meta";
 import type { MetadataReq } from "./MetadataReq";
 import type { MigrateReq } from "./MigrateReq";
+import type { ModelInfo } from "./ModelInfo";
+import type { ModelReq } from "./ModelReq";
 import type { OpenExternalReq } from "./OpenExternalReq";
 import type { OriginLabelReq } from "./OriginLabelReq";
 import type { Panel } from "./Panel";
@@ -387,6 +399,11 @@ export function editCurve(req: CurveReq): Promise<CurveEdit> {
   return invoke<CurveEdit>("edit_curve", { req });
 }
 
+/** `edit_local` (quick) */
+export function editLocal(req: LocalReq): Promise<LocalEdit> {
+  return invoke<LocalEdit>("edit_local", { req });
+}
+
 /** `edit_before_doc` (quick) */
 export function editBeforeDoc(req: BeforeDocReq): Promise<EditDoc> {
   return invoke<EditDoc>("edit_before_doc", { req });
@@ -495,6 +512,21 @@ export function previewRetouchSource(req: RetouchSourceReq): Promise<RetouchSour
 /** `preview_retouch_marks` (quick) */
 export function previewRetouchMarks(req: RetouchMarksReq): Promise<RetouchMarks> {
   return invoke<RetouchMarks>("preview_retouch_marks", { req });
+}
+
+/** `preview_local_new` (quick) */
+export function previewLocalNew(req: LocalNewReq): Promise<LocalMask> {
+  return invoke<LocalMask>("preview_local_new", { req });
+}
+
+/** `preview_local_points` (quick) */
+export function previewLocalPoints(req: LocalPointsReq): Promise<LocalPoints> {
+  return invoke<LocalPoints>("preview_local_points", { req });
+}
+
+/** `preview_local_marks` (quick) */
+export function previewLocalMarks(req: RetouchMarksReq): Promise<LocalMarks> {
+  return invoke<LocalMarks>("preview_local_marks", { req });
 }
 
 /** `preview_faces` (quick) */
@@ -767,15 +799,6 @@ export function subjectModelAvailable(): Promise<boolean> {
   return invoke<boolean>("subject_model_available", { req: null });
 }
 
-/** `edit_panel_suggested` (quick) */
-export function editPanelSuggested(req: { 
-/**
- * Trip folder id, or `None` to fall back directly to device-wide control usage.
- */
-folder: number | null, }): Promise<Array<string>> {
-  return invoke<Array<string>>("edit_panel_suggested", { req });
-}
-
 /** `clipboard_list` (quick) */
 export function clipboardList(): Promise<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, source?: string, }>> {
   return invoke<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, source?: string, }>>("clipboard_list", { req: null });
@@ -814,6 +837,41 @@ export function cloudConnect(req: CloudConnectReq): Promise<JobId> {
 /** `cloud_album` (job, answers a JobId; progress and result arrive as events) */
 export function cloudAlbum(req: CloudAlbumReq): Promise<JobId> {
   return invoke<JobId>("cloud_album", { req });
+}
+
+/** `library_copies` (quick) */
+export function libraryCopies(): Promise<Array<LibraryCopy>> {
+  return invoke<Array<LibraryCopy>>("library_copies", { req: null });
+}
+
+/** `library_copy_daily` (job, answers a JobId; progress and result arrive as events) */
+export function libraryCopyDaily(): Promise<JobId> {
+  return invoke<JobId>("library_copy_daily", { req: null });
+}
+
+/** `library_copy_plan` (quick) */
+export function libraryCopyPlan(req: LibraryCopyReq): Promise<CopyPlan> {
+  return invoke<CopyPlan>("library_copy_plan", { req });
+}
+
+/** `library_copy_restore` (job, answers a JobId; progress and result arrive as events) */
+export function libraryCopyRestore(req: LibraryCopyReq): Promise<JobId> {
+  return invoke<JobId>("library_copy_restore", { req });
+}
+
+/** `models_status` (quick) */
+export function modelsStatus(): Promise<Array<ModelInfo>> {
+  return invoke<Array<ModelInfo>>("models_status", { req: null });
+}
+
+/** `model_fetch` (job, answers a JobId; progress and result arrive as events) */
+export function modelFetch(req: ModelReq): Promise<JobId> {
+  return invoke<JobId>("model_fetch", { req });
+}
+
+/** `model_remove` (quick) */
+export function modelRemove(req: ModelReq): Promise<ModelInfo> {
+  return invoke<ModelInfo>("model_remove", { req });
 }
 
 /** All commands as one object, so tests can swap it (`src/ipc/mock.ts`). */
@@ -865,6 +923,7 @@ export interface Commands {
   editCropFit(req: CropFitReq): Promise<[number, number, number, number]>;
   editCropSwap(req: CropSwapReq): Promise<CropSwap>;
   editCurve(req: CurveReq): Promise<CurveEdit>;
+  editLocal(req: LocalReq): Promise<LocalEdit>;
   editBeforeDoc(req: BeforeDocReq): Promise<EditDoc>;
   editOriginLabel(req: OriginLabelReq): Promise<string>;
   editPanel(): Promise<Panel>;
@@ -887,6 +946,9 @@ export interface Commands {
   previewRetouchPoint(req: RetouchPointReq): Promise<RetouchPoint>;
   previewRetouchSource(req: RetouchSourceReq): Promise<RetouchSource>;
   previewRetouchMarks(req: RetouchMarksReq): Promise<RetouchMarks>;
+  previewLocalNew(req: LocalNewReq): Promise<LocalMask>;
+  previewLocalPoints(req: LocalPointsReq): Promise<LocalPoints>;
+  previewLocalMarks(req: RetouchMarksReq): Promise<LocalMarks>;
   previewFaces(req: PreviewHistogramReq): Promise<Array<[number, number, number, number]>>;
   previewFocusMap(req: PreviewHistogramReq): Promise<{ cols: number, rows: number, scores: Array<number>, 
 /**
@@ -944,11 +1006,6 @@ sharp: number, }>;
   editAutoLight(req: HashReq): Promise<EditDoc>;
   editAutoNoise(req: HashReq): Promise<EditDoc>;
   subjectModelAvailable(): Promise<boolean>;
-  editPanelSuggested(req: { 
-/**
- * Trip folder id, or `None` to fall back directly to device-wide control usage.
- */
-folder: number | null, }): Promise<Array<string>>;
   clipboardList(): Promise<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, source?: string, }>>;
   clipboardAdd(req: { doc_json: string, label?: string, photo_name?: string, source_hash?: string, }): Promise<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, source?: string, }>>;
   clipboardPin(req: { index: number, }): Promise<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, source?: string, }>>;
@@ -957,6 +1014,13 @@ folder: number | null, }): Promise<Array<string>>;
   cloudPlaces(): Promise<CloudPlaces>;
   cloudConnect(req: CloudConnectReq): Promise<JobId>;
   cloudAlbum(req: CloudAlbumReq): Promise<JobId>;
+  libraryCopies(): Promise<Array<LibraryCopy>>;
+  libraryCopyDaily(): Promise<JobId>;
+  libraryCopyPlan(req: LibraryCopyReq): Promise<CopyPlan>;
+  libraryCopyRestore(req: LibraryCopyReq): Promise<JobId>;
+  modelsStatus(): Promise<Array<ModelInfo>>;
+  modelFetch(req: ModelReq): Promise<JobId>;
+  modelRemove(req: ModelReq): Promise<ModelInfo>;
 }
 
 export const commands: Commands = {
@@ -1007,6 +1071,7 @@ export const commands: Commands = {
   editCropFit,
   editCropSwap,
   editCurve,
+  editLocal,
   editBeforeDoc,
   editOriginLabel,
   editPanel,
@@ -1029,6 +1094,9 @@ export const commands: Commands = {
   previewRetouchPoint,
   previewRetouchSource,
   previewRetouchMarks,
+  previewLocalNew,
+  previewLocalPoints,
+  previewLocalMarks,
   previewFaces,
   previewFocusMap,
   autoReasonParts,
@@ -1081,7 +1149,6 @@ export const commands: Commands = {
   editAutoLight,
   editAutoNoise,
   subjectModelAvailable,
-  editPanelSuggested,
   clipboardList,
   clipboardAdd,
   clipboardPin,
@@ -1090,6 +1157,13 @@ export const commands: Commands = {
   cloudPlaces,
   cloudConnect,
   cloudAlbum,
+  libraryCopies,
+  libraryCopyDaily,
+  libraryCopyPlan,
+  libraryCopyRestore,
+  modelsStatus,
+  modelFetch,
+  modelRemove,
 };
 
 /** Event payloads by event name (S09 §3.5). */

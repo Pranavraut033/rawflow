@@ -188,6 +188,10 @@
     "kind": "quick"
   },
   {
+    "name": "edit_local",
+    "kind": "quick"
+  },
+  {
     "name": "edit_before_doc",
     "kind": "quick"
   },
@@ -273,6 +277,18 @@
   },
   {
     "name": "preview_retouch_marks",
+    "kind": "quick"
+  },
+  {
+    "name": "preview_local_new",
+    "kind": "quick"
+  },
+  {
+    "name": "preview_local_points",
+    "kind": "quick"
+  },
+  {
+    "name": "preview_local_marks",
     "kind": "quick"
   },
   {
@@ -484,10 +500,6 @@
     "kind": "quick"
   },
   {
-    "name": "edit_panel_suggested",
-    "kind": "quick"
-  },
-  {
     "name": "clipboard_list",
     "kind": "quick"
   },
@@ -518,5 +530,33 @@
   {
     "name": "cloud_album",
     "kind": "job"
+  },
+  {
+    "name": "library_copies",
+    "kind": "quick"
+  },
+  {
+    "name": "library_copy_daily",
+    "kind": "job"
+  },
+  {
+    "name": "library_copy_plan",
+    "kind": "quick"
+  },
+  {
+    "name": "library_copy_restore",
+    "kind": "job"
+  },
+  {
+    "name": "models_status",
+    "kind": "quick"
+  },
+  {
+    "name": "model_fetch",
+    "kind": "job"
+  },
+  {
+    "name": "model_remove",
+    "kind": "quick"
   }
 ]

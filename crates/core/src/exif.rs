@@ -51,6 +51,34 @@ fn exif_of_iso(s: &str) -> String {
     }
 }
 
+/// Enough for the metadata at the start of a RAW, and for any JPEG metadata segment (64 KiB at most).
+const HEAD: u64 = 128 * 1024;
+
+/// `Meta::captured_at` alone, from the start of the file. rawler loads a whole RAW to read one tag, which takes
+/// minutes for a card. A file whose date is not found there is read in full.
+// shortcut: RAF and CR3 are not TIFF, so they are still read in full; parse their headers when a slow card shows up.
+pub fn captured_at(path: &Path) -> Option<String> {
+    captured_in_head(path).or_else(|| read(path).ok()?.captured_at)
+}
+
+fn captured_in_head(path: &Path) -> Option<String> {
+    use std::io::Read;
+    let kind = kind_of(path)?;
+    let mut head = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(HEAD)
+        .read_to_end(&mut head)
+        .ok()?;
+    let mut meta = Meta::default();
+    match kind {
+        FileKind::Raw => parse_tiff(&head, &mut meta),
+        FileKind::Jpeg => parse_tiff(jpeg_exif(&head)?, &mut meta),
+        _ => return None,
+    }
+    meta.captured_at
+}
+
 fn read_raw(path: &Path) -> Result<Meta, EditError> {
     use rawler::decoders::RawDecodeParams;
     let src = rawler::rawsource::RawSource::new(path).map_err(|e| unreadable(path, e))?;
@@ -591,6 +619,26 @@ mod tests {
             }),
             ..Meta::default()
         }
+    }
+
+    /// The date comes from the start of the file: neither file here is one `read` can open.
+    #[test]
+    fn s13_a20_the_date_is_read_from_the_start_of_the_file() {
+        let dir = std::env::temp_dir().join(format!("rawflow-exif-head-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let seg = app1(&sample(), MetadataMode::All);
+        let raw = dir.join("a.arw");
+        std::fs::write(&raw, seg.get(10..).unwrap()).unwrap();
+        let jpg = dir.join("a.jpg");
+        std::fs::write(&jpg, [&[0xFF, 0xD8], seg.as_slice()].concat()).unwrap();
+        let none = dir.join("b.arw");
+        std::fs::write(&none, b"II*\0 not a photo").unwrap();
+        for p in [&raw, &jpg] {
+            assert!(read(p).is_err());
+            assert_eq!(captured_at(p), sample().captured_at);
+        }
+        assert_eq!(captured_at(&none), None);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     fn parsed(seg: &[u8]) -> Meta {

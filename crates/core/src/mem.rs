@@ -10,8 +10,8 @@
 //! photo in the editor), so a saturated export never blocks the photo the user is looking at.
 //! A [`Permit`] gives its slot back on drop, also when the holder panics.
 //!
-//! [`Pool`] shares loaded ONNX models across threads: `SUBJECT` (2), `SCENE` (1) and
-//! `DETECTORS` (2) hold at most that many sessions each for the life of the process, where
+//! [`Pool`] shares loaded ONNX models across threads: `SUBJECT` (2), `SCENE` (1),
+//! `DETECTORS` (2) and `EXPOSURE_FACES` (1) hold at most that many sessions each for the life of the process, where
 //! there was one per worker thread or one per run.
 //!
 //! Lock order: decode permit, then model pool, then preview `held`, then `levels`. Nothing that
@@ -417,6 +417,9 @@ pub static SCENE: Pool<crate::scene::SceneModel> = Pool::new(1);
 /// Face, eye and animal detectors (cull).
 #[cfg(feature = "clip")]
 pub static DETECTORS: Pool<crate::faces::Detectors> = Pool::new(2);
+/// Faces for the automatic exposure (export and preview): its own, so that the photo being opened never queues behind a cull.
+#[cfg(feature = "clip")]
+pub static EXPOSURE_FACES: Pool<crate::faces::Detectors> = Pool::new(1);
 
 #[cfg(test)]
 mod tests {

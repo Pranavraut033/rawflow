@@ -5,6 +5,7 @@
 //!
 //! - `commands`: the plain command functions and `AppState`
 //! - `card`: the v1 card commands (import, cull, back up, free the card), re-exported by `commands`
+//! - `models`: the optional model downloads, re-exported by `commands`
 //! - `registry`: the one command table (`commands()`, `dispatch`, the table macro for the Tauri wrappers)
 //! - `jobs`: `JobTable`, jobs, events; `error`: `IpcError` and the code registry
 //! - `log`: the rotating log file
@@ -18,6 +19,7 @@ pub mod commands;
 pub mod error;
 pub mod jobs;
 pub mod log;
+pub mod models;
 pub mod registry;
 #[cfg(feature = "serve")]
 pub mod serve;

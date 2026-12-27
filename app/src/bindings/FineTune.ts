@@ -28,4 +28,8 @@ target_ev: number,
 /**
  * The resolved `normalize.auto_wb` (read-only info line).
  */
-auto_wb: AutoWb, };
+auto_wb: AutoWb, 
+/**
+ * The panel sections this photo has values of its own in (`edited_sections`).
+ */
+edited: Array<string>, };

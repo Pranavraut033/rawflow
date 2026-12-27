@@ -7,9 +7,15 @@ import enum RawflowProtocol.SpotKind
 import SwiftUI
 
 extension SpotKind {
-    fileprivate var symbol: String { self == .heal ? "bandage" : "eye" }
-    /// The ring's colour; the kinds differ in shape too, as only a heal spot has a second ring.
-    fileprivate var token: Token { self == .heal ? .accent : .info }
+    fileprivate var symbol: String {
+        switch self {
+        case .heal: "bandage"
+        case .redEye: "eye"
+        case .clone: "plus.square.on.square"
+        }
+    }
+    /// The ring's colour; the kinds differ in shape too, as a red-eye spot has no second ring.
+    fileprivate var token: Token { self == .redEye ? .info : .accent }
 }
 
 /// Over the whole canvas while the tool is on. A click on empty photo adds a spot and a click on a ring selects it; a drag
@@ -107,7 +113,7 @@ struct RetouchOverlay: View {
                 var line = Path()
                 line.move(to: CGPoint(x: at.x + dx, y: at.y + dy))
                 line.addLine(to: CGPoint(x: from.x - dx, y: from.y - dy))
-                stroke(line, colour, StrokeStyle(lineWidth: 1), ctx)
+                ctx.outlined(line, colour, StrokeStyle(lineWidth: 1), tokens)
             }
             ring(from, radius, colour, width: width, dash: [5, 4], ctx)
         }
@@ -118,15 +124,17 @@ struct RetouchOverlay: View {
         _ c: CGPoint, _ radius: CGFloat, _ colour: Color, width: CGFloat, dash: [CGFloat] = [], _ ctx: GraphicsContext
     ) {
         let circle = Path(ellipseIn: CGRect(x: c.x - radius, y: c.y - radius, width: 2 * radius, height: 2 * radius))
-        stroke(circle, colour, StrokeStyle(lineWidth: width, dash: dash), ctx)
+        ctx.outlined(circle, colour, StrokeStyle(lineWidth: width, dash: dash), tokens)
     }
+}
 
+extension GraphicsContext {
     /// The colour on a wider line of the background's, so it shows on any photo.
-    private func stroke(_ path: Path, _ colour: Color, _ style: StrokeStyle, _ ctx: GraphicsContext) {
+    func outlined(_ path: Path, _ colour: Color, _ style: StrokeStyle, _ tokens: Tokens) {
         var under = style
         under.lineWidth += 2
-        ctx.stroke(path, with: .color(tokens(.bg).opacity(0.5)), style: under)
-        ctx.stroke(path, with: .color(colour), style: style)
+        stroke(path, with: .color(tokens(.bg).opacity(0.5)), style: under)
+        stroke(path, with: .color(colour), style: style)
     }
 }
 
@@ -190,22 +198,24 @@ struct RetouchPanel: View {
     // MARK: Groups
 
     private var mode: some View {
-        let modes: [SpotKind] = [.heal, .redEye]
+        let modes = RetouchLayout.modes
         let lesson =
-            model.retouchMode == .heal
-            ? "Click a blemish. The dashed circle is where it copies from; drag it if the patch looks wrong."
-            : "Click the red part of each eye."
+            switch model.retouchMode {
+            case .heal: "Click a blemish. The dashed circle is where it copies from; drag it if the patch looks wrong."
+            case .clone: "Click what you want to cover. Drag the dashed circle to the part you want copied there."
+            case .redEye: "Click the red part of each eye."
+            }
         return VStack(alignment: .leading, spacing: Scale.Space.s) {
             SlidingTabs(
                 items: modes, selection: Binding(get: { model.retouchMode }, set: { model.setRetouchMode($0) }),
                 look: .pill, tokens: tokens,
-                help: { $0 == .heal ? "Cover a blemish with a clean part of the photo" : "Take the red out of an eye" },
+                help: RetouchLayout.help,
                 title: RetouchLayout.title
             )
             .accessibilityLabel("Retouch mode")
             .rowFocus($focus, equals: .mode, tokens: tokens)
             .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
-                model.setRetouchMode(press.key == .leftArrow ? .heal : .redEye)
+                model.setRetouchMode(RetouchLayout.mode(model.retouchMode, by: press.key == .leftArrow ? -1 : 1))
                 return .handled
             }
             .onKeyPress(.return) {
@@ -231,19 +241,10 @@ struct RetouchPanel: View {
     }
 
     private var show: some View {
-        HStack {
-            Text("Show spots").foregroundStyle(tokens(.muted)).accessibilityHidden(true)
-            Spacer(minLength: 0)
-            Toggle("Show spots", isOn: $model.retouchShown)
-                .labelsHidden().toggleStyle(.switch).controlSize(.mini)
-        }
-        .frame(height: PanelGrid.rowHeight)
-        .help(Text(verbatim: EditView.tip("Show the spots on the photo", "retouch.show_spots", model.app.router)))
-        .rowFocus($focus, equals: .show, tokens: tokens)
-        .onKeyPress(keys: [.space, .return]) { press in
-            if press.phase == .down { model.retouchShown.toggle() }
-            return .handled
-        }
+        ToolSwitch(
+            name: "Show spots", on: $model.retouchShown,
+            help: EditView.tip("Show the spots on the photo", "retouch.show_spots", model.app.router), tokens: tokens,
+            focus: $focus, stop: .show)
     }
 
     private func list(_ kinds: [SpotKind]) -> some View {
@@ -286,48 +287,17 @@ struct RetouchPanel: View {
     }
 
     private var footer: some View {
-        HStack(spacing: Scale.Space.s) {
-            Spacer(minLength: 0)
-            Button("Cancel", action: model.cancelRetouch)
-                .kitButton(.secondary, tokens)
-                .help("Cancel (Esc)")
-                .pressStop($focus, equals: .cancel, tokens: tokens, press: model.cancelRetouch)
-            Button("Done", action: model.confirmRetouch)
-                .kitButton(.primary, tokens)
-                .help("Done (Return)")
-                .pressStop($focus, equals: .done, tokens: tokens, press: model.confirmRetouch)
-        }
-        .padding(Scale.Space.m)
-        .overlay(alignment: .top) { Rectangle().fill(tokens(.line)).frame(height: 1).accessibilityHidden(true) }
+        ToolFooter(
+            tokens: tokens, focus: $focus, stops: (.cancel, .done), cancel: model.cancelRetouch, done: model.confirmRetouch)
     }
 
-    /// A slider's two lines, as `SliderRow`: the name and value, then the slider across the row.
     private func slider(
         _ stop: RetouchStop, _ name: String, _ value: Double, _ range: ClosedRange<Double>, help: String,
         _ set: @escaping (Double) -> Void
     ) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text(verbatim: name).foregroundStyle(tokens(.muted))
-                Spacer(minLength: 0)
-                Text(verbatim: "\(Int(value))").monospacedDigit().foregroundStyle(tokens(.text))
-            }
-            .frame(height: PanelGrid.rowHeight)
-            .accessibilityHidden(true)
-            KitSlider(value: value, range: range, label: name, tokens: tokens, set: set, onEditingChanged: model.gesture)
-                .accessibilityValue(Text(verbatim: "\(Int(value))"))
-                .accessibilityAdjustableAction { set(value + ($0 == .increment ? 1 : -1)) }
-                .focused($focus, equals: stop)
-                .onPanelKey { key in
-                    switch key {
-                    case .step(let by) where abs(by) >= 1: set(min(range.upperBound, max(range.lowerBound, value + by)))
-                    case .enter: model.confirmRetouch()
-                    default: return false
-                    }
-                    return true
-                }
-        }
-        .help(Text(verbatim: help))
+        ToolSlider(
+            name: name, value: value, range: range, help: help, tokens: tokens, focus: $focus, stop: stop, set: set,
+            hold: model.gesture, done: model.confirmRetouch)
     }
 
     // MARK: Focus

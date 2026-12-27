@@ -4,6 +4,9 @@
 //! leaves behind with what the core calls give on their own. Cases: S01-A34, A37, A38, S04-A58,
 //! S08-A32, A51.
 
+#[path = "../../core/tests/common/temp.rs"]
+mod temp;
+
 use rawflow_core::edit::implicit;
 use rawflow_core::export::{ExportSettings, MetadataMode, Resize, Scope};
 use rawflow_core::index::Index;
@@ -32,6 +35,7 @@ impl Env {
             std::process::id(),
             NEXT.fetch_add(1, Ordering::SeqCst)
         ));
+        temp::remove_at_end(&root);
         let e = Env {
             data: root.join("data"),
             cache: root.join("cache"),
@@ -510,6 +514,54 @@ fn s04_a58_photo_exif() {
     );
     let want = rawflow_core::exif::read(&f).unwrap();
     assert_eq!(v["meta"], serde_json::to_value(want).unwrap());
+}
+
+#[test]
+fn s04_a78_library_backups_and_restore() {
+    let e = Env::new("a78");
+    let dir = originals(&e);
+    assert_eq!(e.ok(&["library", "backups"])["copies"], json!([]));
+    e.ok(&["library", "add", dir.to_str().unwrap()]);
+    let h = e.lib().ensure_hashed(&dir.join("A.ARW")).unwrap();
+    e.lib().set_rating(&h, 2).unwrap();
+    // the first command of the day that finds a photo makes the copy, before it does its own work
+    e.ok(&["edit", "set", &h, "contrast=20"]);
+    e.ok(&["library", "folders"]);
+    let v = e.ok(&["library", "backups"]);
+    let core = rawflow_core::library::copies(&e.data.join("library")).unwrap();
+    assert_eq!(core.len(), 1);
+    assert_eq!(v["copies"], serde_json::to_value(&core).unwrap());
+    assert_eq!((core[0].photos, core[0].edits), (Some(1), Some(0)));
+    let id = core[0].id.as_str();
+
+    // the plan changes nothing; a library that does not open is restored all the same
+    let v = e.ok(&["library", "restore", id]);
+    assert_eq!(v["command"], json!("library restore plan"));
+    assert_eq!((&v["photos_now"], &v["edits_now"]), (&json!(1), &json!(1)));
+    let next = v["next"].as_str().unwrap();
+    assert_eq!(next, format!("rawflow library restore {id} --apply"));
+    let v = e.ok(&["library", "restore", id, "--apply"]);
+    assert_eq!(v["command"], json!("library restore apply"));
+    let kept = v["kept"].as_str().unwrap();
+    assert_eq!(e.lib().history(&h).unwrap().len(), 0, "the edit is gone");
+    assert_eq!(e.lib().state(&h).unwrap().rating, 2);
+    std::fs::write(e.data.join("library/library.db"), "broken").unwrap();
+    e.fails(&["library", "folders"], "E_LIBRARY_IO");
+    let v = e.ok(&["library", "restore", kept, "--apply"]);
+    assert!(v["damaged"].as_str().unwrap().contains("-damaged.db"));
+    assert!(!e.lib().history(&h).unwrap().is_empty(), "and here again");
+
+    e.fails(&["library", "restore", "../library"], "E_ARG");
+    std::fs::write(
+        e.data.join("library/backups/library-2026-01-01.db"),
+        [7u8; 9000],
+    )
+    .unwrap();
+    let v = e.fails(
+        &["library", "restore", "library-2026-01-01"],
+        "E_LIBRARY_COPY",
+    );
+    assert!(v["error"].as_str().unwrap().contains("damaged"), "{v}");
 }
 
 #[test]
@@ -1351,6 +1403,117 @@ fn s13_trips_commands_print_the_core_results() {
     );
 }
 
+/// S05-A76: `edit local` makes the core's edits and stores them.
+#[test]
+fn s05_a76_edit_local() {
+    let e = Env::new("local");
+    let dir = e.root.join("pngs");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("grey.png");
+    image::RgbImage::from_pixel(120, 80, image::Rgb([120, 120, 120]))
+        .save(&file)
+        .unwrap();
+    let folder = e.ok(&["library", "add", dir.to_str().unwrap()])["folder"].to_string();
+    e.ok(&["library", "scan", &folder]);
+    e.ok(&["library", "hash"]);
+    let h = e.hash(file.to_str().unwrap());
+    let line = |args: &str| -> Vec<String> {
+        let all = format!("edit local {h} {args}");
+        all.split(' ').map(String::from).collect()
+    };
+    let ok = |args: &str| e.ok(&line(args).iter().map(String::as_str).collect::<Vec<_>>());
+    let no = |args: &str, code| {
+        e.fails(
+            &line(args).iter().map(String::as_str).collect::<Vec<_>>(),
+            code,
+        )
+    };
+
+    let v = ok("add linear");
+    assert_eq!(
+        (&v["command"], &v["changed"]),
+        (&json!("edit local"), &json!(true))
+    );
+    let shape = &v["masks"][0]["parts"][0]["shape"]["linear"];
+    assert_eq!(
+        shape,
+        &json!({ "x0": 0.5, "y0": 0.0, "x1": 0.5, "y1": 0.5 })
+    );
+    ok("add radial --to 0 --subtract");
+    ok("set 0 exposure_ev=-1 amount=0.8 invert=true luma=0.2,0.4,1,1 colour=210,30,15 y1=0.4");
+    ok("set 0 --part 1 feather=0.25 colour=none");
+    let v = ok("list");
+    let m = &v["masks"][0];
+    assert_eq!(m["parts"][0]["shape"]["linear"]["y1"], json!(0.4));
+    assert_eq!(m["parts"][1]["op"], json!("subtract"));
+    assert_eq!(m["parts"][1]["shape"]["radial"]["feather"], json!(0.25));
+    assert_eq!(m["range"], json!({ "luma": [0.2, 0.4, 1.0, 1.0] }));
+    assert_eq!((&m["amount"], &m["invert"]), (&json!(0.8), &json!(true)));
+    assert_eq!(m["adjust"], json!({ "exposure_ev": -1.0 }));
+    assert_eq!(
+        v["room"],
+        json!({ "masks": 7, "parts": 0, "strokes": 400, "points": 8000 })
+    );
+    let StateDoc::Current(doc) = e.lib().state(&h).unwrap().document else {
+        panic!("not a current document");
+    };
+    assert_eq!(serde_json::to_value(doc.masks()).unwrap(), v["masks"]);
+
+    let v = ok("paint --r 0.05 0.1,0.1 0.9,0.9");
+    assert_eq!((&v["mask"], &v["part"]), (&json!(1), &json!(0)));
+    assert_eq!(
+        ok("paint --mask 1 --erase 0.5,0.5")["room"]["strokes"],
+        json!(398)
+    );
+    assert_eq!(ok("unpaint 1")["room"]["strokes"], json!(399));
+    assert_eq!(ok("duplicate 0")["mask"], json!(1));
+    assert_eq!(ok("reset 1")["masks"][1]["adjust"], json!(null));
+    assert_eq!(
+        ok("remove 0 --part 1")["masks"][0]["parts"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(ok("remove 1")["masks"].as_array().unwrap().len(), 2);
+    let sky = ok("add sky");
+    assert!(sky["masks"][2]["range"]["luma"].is_array());
+    let people = ok("add people");
+    assert!(people["masks"][3]["parts"][0]["shape"]["subject"]["model"].is_string());
+    for _ in 4..8 {
+        ok("duplicate 0");
+    }
+    let full = no("duplicate 0", "E_MASK_LIMIT");
+    assert_eq!(
+        full["error"],
+        json!("A photo can have 8 masks. Delete one to add another.")
+    );
+    for args in [
+        "add linear --to 9",
+        "remove 8",
+        "set 0 warmth=1",
+        "set 0 rx=0.1",
+        "set 0 luma=1,2",
+        "set 0 off=maybe",
+        "set 0 tint",
+        "paint --mask 0 0.5",
+        "unpaint 0",
+    ] {
+        no(args, "E_ARG");
+    }
+    no("set 0 exposure_ev=-9", "E_DOC_INVALID");
+    // A list of values is all or nothing.
+    no("set 0 tint=5 warmth=1", "E_ARG");
+    assert_eq!(
+        ok("list")["masks"][0]["adjust"],
+        json!({ "exposure_ev": -1.0 })
+    );
+    assert_eq!(ok("clear")["masks"], json!([]));
+    assert_eq!(ok("clear")["changed"], json!(false));
+    std::fs::remove_file(&file).unwrap();
+    no("add linear", "E_FILE_UNREADABLE");
+}
+
 #[test]
 fn s01_a40_edit_retouch_wrappers() {
     let e = Env::new("retouch");
@@ -1419,6 +1582,13 @@ fn s01_a40_edit_retouch_wrappers() {
             "0.05",
         ]
     };
+    let mut clone = pick("0.5");
+    clone[5] = "clone";
+    let v = e.ok(&clone);
+    let s = &v["spots"][0];
+    assert_eq!(s["kind"], json!("clone"));
+    assert!(s["sx"].is_f64() && s["sy"].is_f64(), "{v}");
+    e.ok(&["edit", "retouch", &photo, "clear"]);
     let v = e.ok(&pick("0.5"));
     let s = &v["spots"][0];
     assert!(s["sx"].is_f64() && s["sy"].is_f64(), "{v}");

@@ -4,7 +4,8 @@
 // the reply of whatever is in flight stale, and `done` says so.
 
 /// The crop frame's asks (S14 `edit_crop_nudge`): keys on one handle add up, a drag's latest cumulative delta replaces
-/// the one before, one request is in flight, and Confirm waits until nothing is in flight or queued.
+/// the one before, one request is in flight, and Confirm waits until nothing is in flight or queued, nor any other
+/// request the frame depends on (`hold`: a turn, a flip, a ratio).
 public struct NudgeQueue<Handle: Equatable & Sendable>: Sendable {
     public struct Ask: Equatable, Sendable {
         public var handle: Handle
@@ -19,11 +20,27 @@ public struct NudgeQueue<Handle: Equatable & Sendable>: Sendable {
     /// Confirm was pressed while an ask was pending or in flight; `takeConfirm` says when it may go.
     public private(set) var confirming = false
     private var generation = 0
+    /// The other requests on their way, and the visit they belong to.
+    private var held = 0
+    private var visit = 0
 
     public init() {}
 
     /// Nothing in flight and nothing queued: the draft is what the core last answered.
-    public var settled: Bool { !busy && pending == nil }
+    public var settled: Bool { !busy && pending == nil && held == 0 }
+
+    /// Another request that will change the frame goes out; its reply hands the token to `release`.
+    public mutating func hold() -> Int {
+        held += 1
+        return visit
+    }
+
+    /// The reply (or failure) of a held request. False when a `reset` came meanwhile: drop the reply.
+    public mutating func release(_ token: Int) -> Bool {
+        guard token == visit else { return false }
+        held -= 1
+        return true
+    }
 
     public mutating func add(_ handle: Handle, dx: Double, dy: Double, from: [Double]? = nil) {
         var ask = Ask(handle: handle, from: from, dx: dx, dy: dy)
@@ -63,13 +80,20 @@ public struct NudgeQueue<Handle: Equatable & Sendable>: Sendable {
         return true
     }
 
-    /// The frame ends (Cancel, Confirm, another photo): asks and a waiting Confirm are dropped, and a reply still on
-    /// its way is stale.
-    public mutating func reset() {
+    /// The frame was replaced: nudges asked of the old one are dropped. A waiting Confirm still waits.
+    public mutating func forget() {
         pending = nil
         busy = false
-        confirming = false
         generation += 1
+    }
+
+    /// The frame ends (Cancel, Confirm, another photo, an undo): asks and a waiting Confirm are dropped, and a reply
+    /// still on its way is stale.
+    public mutating func reset() {
+        forget()
+        confirming = false
+        held = 0
+        visit += 1
     }
 }
 

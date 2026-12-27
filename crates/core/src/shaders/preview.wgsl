@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Preview passes (S03 §2.12): S02 stages 2–5 with the formulas, order and skip rules of
 // render.rs `develop_region`. fs_nr_in, fs_nr_level: the `nr` wavelet levels (rgba32float,
-// LEVEL an override constant). fs_scene: stages 2–3 per pixel (the `nr` inverse, dehaze, curve included). fs_blur_h /
+// LEVEL an override constant). fs_scene: stages 2–3 per pixel (the `nr` inverse, `wb_preset`, dehaze, curve included). fs_blur_h /
 // fs_blur_v: the clarity box blur of luma. fs_display: stage 4 per pixel; fs_style, fs_sh_h,
 // fs_sh_v, fs_final: the same with sharpen between the vignette and the grain. fs_geo: stage 5,
-// one bilinear resample of the float frame through a map of source positions built from
+// one Catmull-Rom resample of the float frame through a map of source positions built from
 // `geometry::Mapper` (the same maths as the CPU), written as rgba8unorm.
 
 struct U {
@@ -16,16 +16,29 @@ struct U {
     disp: vec4<f32>,   // clarity k, LUT strength, fade, vignette
     sh: vec4<f32>,     // split-tone shadow tint, balance
     hi: vec4<f32>,     // split-tone highlight tint, split on
+    mi: vec4<f32>,     // split-tone midtone tint, midtones on
     geo: vec4<f32>,    // origin x, origin y, full w, full h
     grain: vec4<f32>,  // amount
     dims: vec4<i32>,   // rectangle w, h, clarity radius (0 = off), LUT size
     seed: vec4<u32>,   // seed low, seed high, has mask, probe mode
     nrv: vec4<f32>,    // nr: variance added back to R, G, B; on
     nrt: array<vec4<f32>, 5>, // nr per level: thresholds of Y, C1, C2; hole step
-    ex: vec4<f32>,     // sharpen amount, masking threshold, half-width k, raw (desaturate)
+    ex: vec4<f32>,     // sharpen amount, masking threshold, half-width k, highlight fade on
     kern: array<vec4<f32>, 5>, // sharpen taps, 2k+1 of them
     cm: vec4<u32>,     // curve mask: bit set*4 + (luma, r, g, b)
     hz: vec4<f32>,     // dehaze: airlight R, G, B; strength (0 = off)
+    cam: array<vec4<f32>, 3>, // wb_preset: linear sRGB to camera RGB; coefficient
+    rgb: array<vec4<f32>, 3>, // wb_preset: balanced camera RGB to linear sRGB; where a blown one stops (0 = off)
+    tn: array<vec4<f32>, 12>, // tone sliders: minus the slope of one unit at 12 brightnesses
+    lw: vec4<f32>,     // masks: white balance at temp and tint 0; how many masks
+    own: vec4<f32>,    // the photo's temp, tint, contrast, saturation
+    loc: array<Mask, 8>,
+};
+// What a mask adds where its weight is 1.
+struct Mask {
+    tone: vec4<f32>,   // as U.tone
+    more: vec4<f32>,   // as U.own
+    ev: vec4<f32>,     // exposure, its layer in `grids`
 };
 
 @group(0) @binding(0) var<uniform> u: U;
@@ -37,6 +50,7 @@ struct U {
 @group(0) @binding(6) var curves: texture_2d<f32>;
 @group(0) @binding(7) var t2: texture_2d<f32>;
 @group(0) @binding(8) var haze: texture_2d<f32>;
+@group(0) @binding(9) var grids: texture_2d_array<f32>;
 
 override LEVEL: u32 = 0u;
 
@@ -109,23 +123,104 @@ fn dehaze(v: vec3<f32>, p: vec2<i32>) -> vec3<f32> {
     return max((v - u.hz.rgb * (1.0 - t)) / t, vec3<f32>(0.0));
 }
 
+// ---------- wb_preset: render.rs `CamWb`, `rebuild_highlights`, `cam_to_srgb` ----------
+
+fn to_cam(v: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(dot(u.cam[0].xyz, v), dot(u.cam[1].xyz, v), dot(u.cam[2].xyz, v));
+}
+// What channels `a` and `b`, clipped by `ta` and `tb`, say of the third.
+fn cam_est(a: f32, ta: f32, b: f32, tb: f32) -> f32 {
+    return max(max(sqrt(max(a * b, 0.0)), tb * a), ta * b);
+}
+fn cam_wb(v: vec3<f32>) -> vec3<f32> {
+    let seen = to_cam(v);
+    let s = clamp((seen - 0.90) / 0.08, vec3<f32>(0.0), vec3<f32>(1.0));
+    let t = s * s * (3.0 - 2.0 * s);
+    let top = vec3<f32>(u.rgb[0].w, u.rgb[1].w, u.rgb[2].w);
+    let c = seen * top / max(seen, top) * vec3<f32>(u.cam[0].w, u.cam[1].w, u.cam[2].w);
+    let er = cam_est(c.g, t.g, c.b, t.b);
+    let eg = cam_est(c.r, t.r, c.b, t.b);
+    let eb = cam_est(c.r, t.r, c.g, t.g);
+    let mr = min(er, c.g);
+    let mb = min(eb, c.g);
+    let e = vec3<f32>(mr + t.g * (er - mr), eg, mb + t.g * (eb - mb));
+    let q = c + t * max(e - c, vec3<f32>(0.0));
+    var o = vec3<f32>(dot(u.rgb[0].xyz, q), dot(u.rgb[1].xyz, q), dot(u.rgb[2].xyz, q));
+    if (t.g > 0.0) { o.g = max(o.g, t.g * min(o.r, o.b)); }
+    return max(o, vec3<f32>(0.0));
+}
+
 fn bump(z: f32, c: f32, s: f32) -> f32 {
     let d = (z - c) / s;
     return exp(-(d * d));
 }
-fn tone_regions(v: vec3<f32>) -> vec3<f32> {
+fn tone_ease(r: f32) -> f32 {
+    if (r <= 0.91) { return 1.0; }
+    return (0.91 + 0.09 * (1.0 - exp(-(r - 0.91) / 0.09))) / r;
+}
+// The totals (shadows, highlights, blacks, whites) of one pixel, scaled so that tones never invert (render.rs).
+fn tone_limits(t: vec4<f32>) -> vec4<f32> {
+    var r = 0.0;
+    for (var k = 0; k < 12; k++) {
+        let f = max(t * u.tn[k], vec4<f32>(0.0));
+        r = max(r, (f.x + f.z) / 0.88);
+    }
+    let low = tone_ease(r);
+    r = 0.0;
+    for (var k = 0; k < 12; k++) {
+        let f = max(t * u.tn[k], vec4<f32>(0.0));
+        r = max(r, (f.y + f.w) / (0.95 - low * (f.x + f.z)));
+    }
+    let high = tone_ease(r);
+    return t * vec4<f32>(low, high, low, high);
+}
+fn tone_regions(v: vec3<f32>, t: vec4<f32>) -> vec3<f32> {
     let z = log2(max(luma(v), 1e-6) / 0.18);
-    let ev = (u.tone.x * bump(z, -2.0, 1.5) + u.tone.y * bump(z, 1.5, 1.2)) * 0.015
-        + (u.tone.z * bump(z, -4.5, 1.5) + u.tone.w * bump(z, 2.8, 1.0)) * 0.01;
+    let ev = (t.x * bump(z, -2.0, 1.5) + t.y * bump(z, 1.5, 1.2)) * 0.015
+        + (t.z * bump(z, -4.5, 1.5) + t.w * bump(z, 2.8, 1.0)) * 0.01;
     return v * exp2(ev);
 }
 
-fn sat_vibrance(v: vec3<f32>) -> vec3<f32> {
+// ---------- masks: local.rs `totals`, render.rs `with_local`, `contrast_power`, `wb_gains` ----------
+
+struct Totals { tone: vec4<f32>, more: vec4<f32>, ev: f32, on: bool };
+
+fn mask_totals(p: vec2<i32>) -> Totals {
+    var t = Totals(vec4<f32>(0.0), vec4<f32>(0.0), 0.0, false);
+    let dim = vec2<f32>(textureDimensions(grids));
+    let x = clamp((u.geo.xy + vec2<f32>(p) + 0.5) / u.geo.zw * dim - 0.5, vec2<f32>(0.0), dim - 1.0);
+    let a = vec2<i32>(x);
+    let b = min(a + 1, vec2<i32>(dim) - 1);
+    let f = x - vec2<f32>(a);
+    for (var k = 0; k < i32(u.lw.w); k++) {
+        let l = i32(u.loc[k].ev.y);
+        let top = mix(textureLoad(grids, a, l, 0).r, textureLoad(grids, vec2<i32>(b.x, a.y), l, 0).r, f.x);
+        let bot = mix(textureLoad(grids, vec2<i32>(a.x, b.y), l, 0).r, textureLoad(grids, b, l, 0).r, f.x);
+        let w = mix(top, bot, f.y);
+        if (w > 0.0) {
+            t.tone += w * u.loc[k].tone;
+            t.more += w * u.loc[k].more;
+            t.ev += w * u.loc[k].ev.x;
+            t.on = true;
+        }
+    }
+    return t;
+}
+fn with_local(own: vec4<f32>, add: vec4<f32>) -> vec4<f32> {
+    return clamp(own + add, min(own, vec4<f32>(-100.0)), max(own, vec4<f32>(100.0)));
+}
+fn wb_at(temp: f32, tint: f32) -> vec3<f32> {
+    let g = exp2(vec3<f32>(temp * 0.35, -tint * 0.25, -temp * 0.35) / 100.0);
+    return u.lw.rgb * g / luma(g);
+}
+fn sig_slope(c: f32) -> f32 { return max(1.0 + c / 200.0, 0.05); }
+
+fn sat_vibrance(v: vec3<f32>, sat: f32) -> vec3<f32> {
     let l = luma(v);
     let mx = max3(v);
     var cur = 0.0;
     if (mx > 1e-6) { cur = (mx - min3(v)) / mx; }
-    let f = (1.0 + u.sv.x / 100.0) * (1.0 + u.sv.y / 100.0 * (1.0 - cur));
+    let f = (1.0 + sat / 100.0) * (1.0 + u.sv.y / 100.0 * (1.0 - cur));
     return max(l + (v - l) * f, vec3<f32>(0.0));
 }
 
@@ -195,8 +290,9 @@ fn enc(c: f32) -> f32 {
     return 1.055 * pow(c, 1.0 / 2.4) - 0.055;
 }
 
-// The clamped, desaturated pixel `nr` and the gain step read (render.rs `clamp_desat`).
+// The clamped, desaturated pixel `nr` and the gain step read (render.rs `clamp_desat`); signed until `wb_preset` ran.
 fn src_px(p: vec2<i32>) -> vec3<f32> {
+    if (u.rgb[0].w != 0.0) { return ld(t0, p).rgb; }
     let v = max(ld(t0, p).rgb, vec3<f32>(0.0));
     if (u.ex.w != 0.0) { return desaturate(v); }
     return v;
@@ -208,7 +304,8 @@ const B3 = array<f32, 5>(1.0 / 16.0, 4.0 / 16.0, 6.0 / 16.0, 4.0 / 16.0, 1.0 / 1
 
 // √ of the clamped, desaturated pixel in the opponent planes Y, C1, C2 (render.rs `nr_opp`).
 @fragment fn fs_nr_in(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
-    let q = sqrt(max(src_px(vec2<i32>(pos.xy)), vec3<f32>(0.0)));
+    let v = src_px(vec2<i32>(pos.xy));
+    let q = sign(v) * sqrt(abs(v)); // `v` is not negative without a `wb_preset`
     return vec4<f32>((q.r + q.g + q.b) / 3.0, (q.r - q.b) / 2.0, (2.0 * q.g - q.r - q.b) / 4.0, 0.0);
 }
 
@@ -246,6 +343,7 @@ fn soft(d: vec3<f32>, t: vec3<f32>) -> vec3<f32> {
 fn nr_back(p: vec2<i32>) -> vec3<f32> {
     let o = ld(t0, p).rgb + textureLoad(t2, clamp(p, vec2<i32>(0, 0), vec2<i32>(u.dims.x - 1, u.dims.y - 1)), 0).rgb;
     let q = vec3<f32>(o.x + o.y - 2.0 * o.z / 3.0, o.x + 4.0 * o.z / 3.0, o.x - o.y - 2.0 * o.z / 3.0);
+    if (u.rgb[0].w != 0.0) { return q * abs(q) + u.nrv.rgb; }
     let m = max(q, vec3<f32>(0.0));
     return m * m + u.nrv.rgb;
 }
@@ -278,19 +376,36 @@ fn curve_set(which: i32, v0: vec3<f32>) -> vec3<f32> {
     let p = vec2<i32>(pos.xy);
     var v: vec3<f32>;
     if (u.nrv.w != 0.0) { v = nr_back(p); } else { v = src_px(p); }
+    if (u.rgb[0].w != 0.0) { v = cam_wb(v); }
     if (u.hz.w > 0.0) { v = dehaze(v, p); }
     var lift = 0.0;
     if (u.seed.z != 0u) {
         lift = u.a.y * mask_sample((u.geo.x + f32(p.x)) / u.geo.z, (u.geo.y + f32(p.y)) / u.geo.w);
     }
-    let g = u.a.x * exp2(lift);
-    v = v * g * u.wb.rgb;
+    var g = u.a.x * exp2(lift);
+    var wb = u.wb.rgb;
+    var tone = u.tone;
+    var sat = u.sv.x;
+    var power = 1.0;
+    if (u.lw.w > 0.0) {
+        let t = mask_totals(p);
+        if (t.on) {
+            let own = with_local(u.own, t.more);
+            g *= exp2(clamp(t.ev, -4.0, 4.0));
+            wb = wb_at(own.x, own.y);
+            tone = with_local(u.tone, t.tone);
+            power = clamp(sig_slope(own.z) / sig_slope(u.own.z), 1.0 / 3.0, 3.0);
+            sat = own.w;
+        }
+    }
+    v = v * g * wb;
     if (lift > 0.0) {
         let l = luma(v);
         v = max(l + (v - l) * (1.0 + 0.15 * lift), vec3<f32>(0.0));
     }
-    if (any(u.tone != vec4<f32>(0.0))) { v = tone_regions(v); }
-    if (u.sv.x != 0.0 || u.sv.y != 0.0) { v = sat_vibrance(v); }
+    if (power != 1.0) { v = v * pow(max(luma(v), 1e-6) / 0.18, power - 1.0); }
+    if (any(tone != vec4<f32>(0.0))) { v = tone_regions(v, tone_limits(tone)); }
+    if (sat != 0.0 || u.sv.y != 0.0) { v = sat_vibrance(v, sat); }
     if (u.a.w != 0.0) { v = hsl(v); }
     if (u.a.z > 0.0) {
         let m = 0.35 * v.r + 0.5 * v.g + 0.15 * v.b;
@@ -420,6 +535,7 @@ fn style(p: vec2<i32>) -> vec3<f32> {
         let ws = (1.0 - l) * (1.0 - l) * clamp(1.0 - u.sh.w, 0.0, 2.0);
         let wh = l * l * clamp(1.0 + u.sh.w, 0.0, 2.0);
         v = v + u.sh.rgb * ws + u.hi.rgb * wh;
+        if (u.mi.w != 0.0) { v = v + u.mi.rgb * (2.0 * l * (1.0 - l)); }
     }
     if (u.disp.z > 0.0) { v = u.disp.z + v * (1.0 - u.disp.z); }
     if (u.disp.w != 0.0) {
@@ -479,7 +595,16 @@ fn smooth_step(a: f32, b: f32, x: f32) -> f32 {
     return vec4<f32>(grain(p, s), 1.0);
 }
 
-// ---------- stage 5: one bilinear resample (geometry.rs `bilinear`) ----------
+// ---------- stage 5: one Catmull-Rom resample (geometry.rs `bicubic`) ----------
+
+fn catmull_rom(t: f32) -> vec4<f32> {
+    return vec4<f32>(
+        t * (-0.5 + t * (1.0 - 0.5 * t)),
+        1.0 + t * t * (1.5 * t - 2.5),
+        t * (0.5 + t * (2.0 - 1.5 * t)),
+        t * t * (0.5 * t - 0.5),
+    );
+}
 
 // t0 = the float frame of the rectangle, t1 = source position of each output pixel in level
 // coordinates (`geometry::Mapper`), `geo.xy` = the rectangle's origin.
@@ -494,8 +619,23 @@ fn smooth_step(a: f32, b: f32, x: f32) -> f32 {
     let f0 = floor(m);
     let f = m - f0;
     let lim = vec2<f32>(f32(u.dims.x), f32(u.dims.y));
-    let i0 = vec2<i32>(clamp(f0, vec2<f32>(-1.0), lim));
-    let top = ld(t0, i0).rgb * (1.0 - f.x) + ld(t0, i0 + vec2<i32>(1, 0)).rgb * f.x;
-    let bot = ld(t0, i0 + vec2<i32>(0, 1)).rgb * (1.0 - f.x) + ld(t0, i0 + vec2<i32>(1, 1)).rgb * f.x;
-    return vec4<f32>(top * (1.0 - f.y) + bot * f.y, 1.0);
+    // From -2 on, all four pixels of a row or column are the edge pixel, however far off the position is.
+    let i0 = vec2<i32>(clamp(f0, vec2<f32>(-2.0), lim));
+    let wx = catmull_rom(f.x);
+    let wy = catmull_rom(f.y);
+    var v = vec3<f32>(0.0);
+    var lo = vec3<f32>(1.0e9);
+    var hi = vec3<f32>(-1.0e9);
+    for (var j = 0; j < 4; j++) {
+        let a = ld(t0, i0 + vec2<i32>(-1, j - 1)).rgb;
+        let b = ld(t0, i0 + vec2<i32>(0, j - 1)).rgb;
+        let c = ld(t0, i0 + vec2<i32>(1, j - 1)).rgb;
+        let d = ld(t0, i0 + vec2<i32>(2, j - 1)).rgb;
+        v += (a * wx.x + b * wx.y + c * wx.z + d * wx.w) * wy[j];
+        if (j == 1 || j == 2) {
+            lo = min(lo, min(b, c));
+            hi = max(hi, max(b, c));
+        }
+    }
+    return vec4<f32>(clamp(v, lo, hi), 1.0);
 }

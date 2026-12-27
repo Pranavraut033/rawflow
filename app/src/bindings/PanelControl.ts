@@ -21,6 +21,12 @@ fields: Array<string>,
  */
 group?: string, 
 /**
- * The name shown under `group` ("Amount"); `label` stays the full name for VoiceOver, tooltips and help.
+ * The name shown where the heading or tab above says the rest ("Amount", "Red"); `label` stays the full name for
+ * VoiceOver, tooltips and help.
  */
-short?: string, };
+short?: string, 
+/**
+ * The colours of a slider's track as sRGB, evenly spaced from its low end to its high end: what the slider does,
+ * not what it makes of this photo. None for a plain track.
+ */
+track?: Array<[number, number, number]>, };

@@ -106,8 +106,7 @@ public enum PanelTab: String, CaseIterable, Sendable {
     }
 }
 
-/// A place the keyboard can stand in the right panel. A control may show in two sections (Suggested), so the section is
-/// part of it; no control is the section's header.
+/// A place the keyboard can stand in the right panel; no control is the section's header.
 public struct PanelStop: Hashable, Sendable {
     public let section: String
     public let control: String?

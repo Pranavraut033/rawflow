@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The Details text of one original (S10 Edit view): fixed `important` rows, sorted `all`.
 
+#[path = "common/temp.rs"]
+mod temp;
+
 use rawflow_core::details::details;
 
 fn tmp_png() -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("rawflow-details-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
+    temp::remove_at_end(&dir);
     let p = dir.join("tiny.png");
     image::RgbImage::new(8, 4).save(&p).unwrap();
     p

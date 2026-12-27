@@ -142,26 +142,37 @@ fn arws(dir: &Path) -> Vec<PathBuf> {
     v
 }
 
-/// What v1's `decode` made of an ARW: rawler's linear develop, as-shot white balance.
+/// What v1's `decode` made of a RAW: rawler's linear develop, as-shot white balance.
 fn v1_decode(p: &Path) -> Vec<[f32; 3]> {
-    use rawler::decoders::RawDecodeParams;
-    use rawler::imgop::develop::{Intermediate, ProcessingStep, RawDevelop};
-    use rawler::rawsource::RawSource;
-    let src = RawSource::new(p).unwrap();
+    rawler_px(p, true)
+}
+
+/// The sensor data of `p`.
+fn sensor(p: &Path) -> rawler::RawImage {
+    let src = rawler::rawsource::RawSource::new(p).unwrap();
     let dec = rawler::get_decoder(&src).unwrap();
-    let raw = dec
-        .raw_image(&src, &RawDecodeParams::default(), false)
-        .unwrap();
-    let steps = [
+    let params = rawler::decoders::RawDecodeParams::default();
+    dec.raw_image(&src, &params, false).unwrap()
+}
+
+/// rawler's linear develop of `p`, or with `calibrated` false the camera RGB it starts from.
+fn rawler_px(p: &Path, calibrated: bool) -> Vec<[f32; 3]> {
+    develop_px(&sensor(p), calibrated)
+}
+
+fn develop_px(raw: &rawler::RawImage, calibrated: bool) -> Vec<[f32; 3]> {
+    use rawler::imgop::develop::{Intermediate, ProcessingStep, RawDevelop};
+    let mut steps = vec![
         ProcessingStep::Rescale,
         ProcessingStep::Demosaic,
         ProcessingStep::CropActiveArea,
-        ProcessingStep::WhiteBalance,
-        ProcessingStep::Calibrate,
         ProcessingStep::CropDefault,
     ];
+    if calibrated {
+        steps.extend([ProcessingStep::WhiteBalance, ProcessingStep::Calibrate]);
+    }
     match RawDevelop::new_with(&steps)
-        .develop_intermediate(&raw)
+        .develop_intermediate(raw)
         .unwrap()
     {
         Intermediate::ThreeColor(img) => img.data,
@@ -176,20 +187,151 @@ fn mean_rb(px: &[[f32; 3]]) -> f64 {
     r / b
 }
 
-/// S02-A23: `as_shot` is v1's decode; the presets are ordered by colour temperature and repeatable.
+/// Every pixel of `new` (the decode of `f`) is v1's, bit for bit, unless a camera channel is above 0.90 (where
+/// rebuilding starts) or the result is above 1.0 (where rawler compressed it). Returns how many are.
+fn assert_v1_below_clipping(f: &Path, new: &[[f32; 3]], v1: &[[f32; 3]]) -> usize {
+    let cam = rawler_px(f, false);
+    assert_eq!((new.len(), cam.len()), (v1.len(), v1.len()), "{f:?}");
+    let mut above = 0;
+    for (i, ((n, o), c)) in new.iter().zip(v1).zip(&cam).enumerate() {
+        if n.iter().any(|&v| v > 1.0) || c.iter().any(|&v| v > 0.9) {
+            above += 1;
+        } else {
+            // rawler clamped at 0; the decode keeps what is below for `wb_preset`, and stage 2 clamps it.
+            assert_eq!(n.map(|c| c.max(0.0)), *o, "{f:?}: pixel {i}");
+        }
+    }
+    above
+}
+
+/// The other makers' samples, and three ARWs (from the second, which clips nothing) or, in a release build, all of
+/// them: several decodes a file are slow in debug.
+fn some_raws(dir: &Path) -> Vec<PathBuf> {
+    let step = if cfg!(debug_assertions) { 11 } else { 1 };
+    let mut files: Vec<PathBuf> = arws(dir).into_iter().skip(1 % step).step_by(step).collect();
+    if let Some(m) = std::env::var_os("RAWFLOW_SAMPLES_MAKERS").map(PathBuf::from) {
+        let raws = ["cr2", "nef", "orf", "rw2", "pef"];
+        let all = std::fs::read_dir(m).into_iter().flatten().flatten();
+        files.extend(
+            all.map(|e| e.path())
+                .filter(|p| raws.contains(&ext(p).as_str())),
+        );
+    }
+    files
+}
+
+/// S02-A59 on real files: v1's decode below clipping, and at least one whole file with nothing above it.
+/// Prints auto EV before and after (docs/spikes.md).
 #[test]
-fn s02_a23_wb_presets_decode() {
+fn s02_a59_samples_decode_as_before_below_clipping() {
+    let _g = lock();
+    let Some(dir) = samples_or_skip() else { return };
+    let files = some_raws(&dir);
+    let mut same = 0;
+    for f in &files {
+        let name = f.file_name().unwrap().to_string_lossy().into_owned();
+        let (new, v1) = (render::decode(f).unwrap().px, v1_decode(f));
+        let above = assert_v1_below_clipping(f, &new, &v1);
+        same += usize::from(
+            new.iter()
+                .zip(&v1)
+                .all(|(n, o)| n.map(|c| c.max(0.0)) == *o),
+        );
+        println!(
+            "S02-A59 {name}: {:.3} % at or near clipping, auto EV {:+.3} -> {:+.3}",
+            100.0 * above as f64 / new.len() as f64,
+            render::auto_exposure_ev(&v1),
+            render::auto_exposure_ev(&new)
+        );
+    }
+    println!("S02-A59: {same} of {} files are v1's bytes", files.len());
+    assert!(same > 0, "no sample decodes exactly as v1");
+}
+
+/// S02-A68 on real files: a photo that clips nothing has no level of its own, not even with its brightest value just
+/// under the white level. And with the white level of a clipped photo raised, so that its sensor stops at 0.90, 0.93 or
+/// 0.95 of it, the level is found and what is blown stays neutral, as shot and under a preset.
+#[test]
+fn s02_a68_samples_that_stop_below_the_white_level() {
+    let _g = lock();
+    let Some(dir) = samples_or_skip() else { return };
+    let (mut clipped, mut clean) = (0, 0);
+    for f in &some_raws(&dir) {
+        let name = f.file_name().unwrap().to_string_lossy().into_owned();
+        let raw = sensor(f);
+        let cam = develop_px(&raw, false);
+        let mut all: Vec<f32> = cam.iter().map(|p| p[0].max(p[1]).max(p[2])).collect();
+        let at = all.len() - 1 - all.len() / 20_000;
+        let end = *all.select_nth_unstable_by(at, f32::total_cmp).1;
+        let top = render::linear_from_raw(&raw).unwrap().cam.unwrap().top;
+        // rawler's white level moved so that `from` lands on `to`.
+        let moved = |from: f32, to: f32| {
+            let mut raw = raw.clone();
+            let black = raw.blacklevel.as_bayer_array()[0];
+            for w in &mut raw.whitelevel.0 {
+                *w = (black + (*w as f32 - black) * from / to).round() as u32;
+            }
+            raw
+        };
+        assert!(top.iter().all(|t| *t >= 1.0), "{name}: {top:?}");
+        if end < 0.98 {
+            clean += 1;
+            assert_eq!(top, [1.0; 3], "{name}");
+            for to in [0.90, 0.95] {
+                let lin = render::linear_from_raw(&moved(end, to)).unwrap();
+                assert_eq!(lin.cam.unwrap().top, [1.0; 3], "{name}, ends at {to}");
+            }
+            println!("S02-A68 {name}: ends at {end:.3}, not clipped");
+            continue;
+        }
+        if top == [1.0; 3] {
+            continue; // stops at the white level itself, or too few pixels say where
+        }
+        clipped += 1;
+        for to in [0.90, 0.93, 0.95] {
+            let raw = moved(top[1], to);
+            let lin = render::linear_from_raw(&raw).unwrap();
+            let found = lin.cam.unwrap().top;
+            assert!(
+                found.iter().all(|t| (t - to).abs() < 0.004),
+                "{name} at {to}: {found:?}"
+            );
+            let cam = develop_px(&raw, false);
+            let day = render::CamWb::new(&lin, WbPreset::Daylight).unwrap();
+            // Every channel at the level: blown, so neutral. Green alone at it: never the lowest, which reads as magenta.
+            let (mut n, mut tint, mut magenta) = (0, 0f32, 0f32);
+            for (p, c) in lin.px.iter().zip(&cam).filter(|(_, c)| c[1] >= 0.99 * to) {
+                let blown = c.iter().all(|v| *v >= 0.99 * to);
+                n += usize::from(blown);
+                for [r, g, b] in [*p, day.apply(*p)] {
+                    magenta = magenta.max(r.min(b) - g);
+                    if blown {
+                        let hi = r.max(g).max(b);
+                        tint = tint.max((hi - r.min(g).min(b)) / hi);
+                    }
+                }
+            }
+            println!(
+                "S02-A68 {name} at {to}: found {found:.3?}, {n} blown pixels, tint {tint:.4}, magenta {magenta:.4}"
+            );
+            assert!(tint < 0.01 && magenta < 0.001, "{name} at {to}");
+        }
+    }
+    println!("S02-A68: {clipped} clipped files, {clean} clean ones");
+    assert!(clipped > 0 && clean > 0);
+}
+
+/// S02-A23: `as_shot` is v1's decode below clipping; the presets are ordered by colour temperature and repeatable.
+#[test]
+fn s02_a23_wb_presets_are_ordered() {
     let _g = lock();
     let Some(dir) = samples_or_skip() else { return };
     let Some(arw) = arws(&dir).into_iter().next() else {
         return common::skip("samples", "no ARW in RAWFLOW_SAMPLES; S02-A23");
     };
-    let as_shot = render::decode(&arw, WbPreset::AsShot).unwrap();
-    assert!(
-        as_shot.px == v1_decode(&arw),
-        "as_shot differs from the v1 decode"
-    );
-    assert!(as_shot.raw && as_shot.has_matrix);
+    let mut as_shot = render::decode(&arw).unwrap();
+    assert_v1_below_clipping(&arw, &as_shot.px, &v1_decode(&arw));
+    assert!(as_shot.raw && as_shot.cam.is_some());
     // Tungsten 2850 K, fluorescent 3800 K, daylight 5500 K, flash 6000 K, cloudy 6500 K, shade 7500 K.
     let order = [
         WbPreset::Tungsten,
@@ -200,11 +342,13 @@ fn s02_a23_wb_presets_decode() {
         WbPreset::Shade,
     ];
     let mut means = Vec::new();
+    let px = std::mem::take(&mut as_shot.px);
     for wb in order {
-        let a = render::decode(&arw, wb).unwrap();
-        let b = render::decode(&arw, wb).unwrap();
-        assert!(a.px == b.px, "{wb:?} decodes differently on a second run");
-        means.push(mean_rb(&a.px));
+        let cam = render::CamWb::new(&as_shot, wb).unwrap();
+        let on = || -> Vec<[f32; 3]> { px.iter().map(|p| cam.apply(*p)).collect() };
+        let a = on();
+        assert!(a == on(), "{wb:?} renders differently on a second run");
+        means.push(mean_rb(&a));
     }
     println!("S02-A23 mean R/B tungsten→shade: {means:.4?}");
     // S02 §5 A23 words this as "falls"; measured, it rises (warm light is neutralised by less red, so the
@@ -231,7 +375,7 @@ fn s02_a48_truncated_arw() {
         .unwrap();
     let cut = common::tmp_dir("a48").join("cut.arw");
     std::fs::write(&cut, &head).unwrap();
-    let e = render::decode(&cut, WbPreset::AsShot).unwrap_err();
+    let e = render::decode(&cut).unwrap_err();
     println!("S02-A48 truncated ARW (4096 bytes): {}", e.code());
     // Recorded on the first run: rawler finds no decoder for 4096 bytes of a Sony file.
     assert_eq!(e.code(), "E_DECODE_UNSUPPORTED");
@@ -423,7 +567,7 @@ fn mem_preview_burst() {
         for _ in 0..8 {
             s.spawn(|| {
                 while let Some(f) = files.get(next.fetch_add(1, Ordering::SeqCst)) {
-                    let Ok(sess) = engine.open(f, WbPreset::AsShot) else {
+                    let Ok(sess) = engine.open(f) else {
                         continue;
                     };
                     let req = DocRequest {
@@ -439,6 +583,7 @@ fn mem_preview_burst() {
                         clip_shadows: false,
                         dragging: false,
                         uncropped: false,
+                        show_mask: None,
                     };
                     if engine.render_doc(sess, &req).is_ok() {
                         drawn.fetch_add(1, Ordering::SeqCst);
@@ -462,4 +607,37 @@ fn mem_preview_burst() {
         engine.backend()
     );
     assert!(drawn.load(Ordering::SeqCst) > 0);
+}
+
+/// S13-A20: the date that sorts a card into trips. The copy holds only the start of the file, so a date that needs
+/// the rest of it fails here.
+#[test]
+fn s13_a20_the_start_of_a_file_gives_the_date_the_whole_file_gives() {
+    let Some(dir) = common::samples_dir().unwrap() else {
+        return common::skip("samples", "RAWFLOW_SAMPLES unset or not a folder");
+    };
+    let makers = std::env::var_os("RAWFLOW_SAMPLES_MAKERS").map(PathBuf::from);
+    let tmp = common::tmp_dir("a20-head");
+    let mut seen = 0;
+    for f in [Some(dir), makers]
+        .into_iter()
+        .flatten()
+        .filter_map(|d| std::fs::read_dir(d).ok())
+        .flatten()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            ["arw", "cr2", "nef", "orf", "rw2", "pef", "dng", "jpg"].contains(&ext(p).as_str())
+        })
+    {
+        let Ok(want) = rawflow_core::exif::read(&f) else {
+            continue;
+        };
+        let copy = tmp.join(f.file_name().unwrap());
+        let bytes = std::fs::read(&f).unwrap();
+        std::fs::write(&copy, &bytes[..bytes.len().min(128 * 1024)]).unwrap();
+        let got = rawflow_core::exif::captured_at(&copy);
+        assert_eq!(got, want.captured_at, "{}", f.display());
+        seen += 1;
+    }
+    assert!(seen > 0, "no sample could be read");
 }

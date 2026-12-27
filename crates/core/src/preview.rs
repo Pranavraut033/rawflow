@@ -3,7 +3,7 @@
 //! the GPU (feature `gpu`) or the CPU, latest request wins. Never exported: export, CLI and
 //! goldens use S02's CPU reference.
 //!
-//! Stage 5 (S02 §3.9, S03 §2.13) is one bilinear resample of the display-encoded float frame:
+//! Stage 5 (S02 §3.9, S03 §2.13) is one Catmull-Rom resample of the display-encoded float frame:
 //! each frame pixel's source position comes from `geometry::Mapper` (lens, orientation, rotate,
 //! flips, straighten, crop), on the CPU path and on the GPU (the same positions, uploaded as a map).
 //! A geometry that moves no pixel (at most a crop) adds no pass and no resample.
@@ -14,16 +14,22 @@
 
 #[cfg(feature = "gpu")]
 mod gpu;
+mod masks;
+pub use masks::{LocalKind, LocalMark, LocalMarks, LocalPoint, LocalPoints};
 
 pub use crate::cull::FocusMap;
 use crate::edit::{self, EditDoc, EditError, HslTab, Spot, SpotKind};
 use crate::geometry::{self, Mapper};
+use crate::lens::Undistort;
+use crate::local::{self, Grid, Skipped};
 use crate::look::{AutoWb, Params};
 use crate::lut::Lut;
-use crate::render::{self, Frame32, Linear, Look, RenderError, WbPreset};
+use crate::render::{self, CamWb, Frame32, Linear, Look, RenderError};
 use crate::retouch::{to_frac, to_px};
+use crate::subject::{self, People};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -95,6 +101,8 @@ pub struct RenderRequest {
     pub dragging: bool,
     pub clip_highlights: bool,
     pub clip_shadows: bool,
+    /// Tints what this mask of `params.local` covers (its place in the list, from 0), also when it does not act.
+    pub show_mask: Option<u32>,
 }
 
 /// What the UI sends (S03 §3.1): a document, not `Params`; fields as `RenderRequest`.
@@ -112,6 +120,9 @@ pub struct DocRequest {
     /// The whole turned picture on its bounding canvas, crop ignored, alpha 0 outside the picture (S03 §2.26).
     #[serde(default)]
     pub uncropped: bool,
+    /// Tints what this mask of the document covers, its place in the list from 0 (S03 §2.27).
+    #[serde(default)]
+    pub show_mask: Option<u32>,
 }
 
 /// The crop tool's frame of reference (S03 §3.1 `crop_frame`).
@@ -135,7 +146,7 @@ pub struct RetouchPoint {
     pub y: f64,
 }
 
-/// The source the core proposes for a heal spot, in the fractions a `Spot` stores (S03 §3.1 `retouch_source`).
+/// The source the core proposes for a heal or clone spot, in the fractions a `Spot` stores (S03 §3.1 `retouch_source`).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -153,7 +164,7 @@ pub struct RetouchMark {
     pub v: f64,
     /// Radius as a fraction of the shown frame's width.
     pub r: f64,
-    /// The source circle's centre; only `heal` has one. Its radius is `r`.
+    /// The source circle's centre; `red_eye` has none. Its radius is `r`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub su: Option<f64>,
@@ -229,6 +240,8 @@ pub struct Frame {
     pub ms: f32,
     /// True only for the camera's embedded JPEG (S03 §2.22).
     pub embedded: bool,
+    /// Masks that are not in a `Main` frame, and why (S02 §3.3c).
+    pub skipped_masks: Vec<Skipped>,
 }
 
 /// 256 bins each (S03 §2.19). `Vec` rather than `[u32; 256]`: serde has no impl for arrays
@@ -317,12 +330,30 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-/// The auto white-balance gains of the decode for `p.auto_wb` (measured at decode time).
-fn auto_gains(p: &Params, dec: &Decoded) -> Option<[f32; 3]> {
-    match p.auto_wb {
-        AutoWb::Off => None,
-        AutoWb::Assist => dec.wb_assist,
-        AutoWb::Full => dec.wb_full,
+/// What stage 2 needs from the whole decode at one white balance (S03 §2.5).
+#[derive(Debug, Clone, Copy)]
+struct Measured {
+    auto_ev: f32,
+    wb_assist: Option<[f32; 3]>,
+    wb_full: Option<[f32; 3]>,
+}
+
+impl Measured {
+    fn new(px: &[[f32; 3]], cam: Option<&CamWb>) -> Self {
+        Self {
+            auto_ev: render::auto_ev_balanced(px, cam),
+            wb_assist: render::wb_assist(px, AutoWb::Assist, cam),
+            wb_full: render::wb_assist(px, AutoWb::Full, cam),
+        }
+    }
+
+    /// The auto white-balance gains for `mode`.
+    fn gains(&self, mode: AutoWb) -> Option<[f32; 3]> {
+        match mode {
+            AutoWb::Off => None,
+            AutoWb::Assist => self.wb_assist,
+            AutoWb::Full => self.wb_full,
+        }
     }
 }
 
@@ -371,13 +402,10 @@ struct Session {
     id: SessionId,
     /// File and its size/mtime at `open`; `None` for `open_linear` (cannot be decoded again).
     source: Option<(PathBuf, Stamp)>,
-    /// The `wb_preset` of the held decode (S03 §2.6).
-    wb: Mutex<WbPreset>,
     /// Grain seed (export's, from the file's BLAKE3).
     seed: u64,
-    /// A `wb_preset` whose decode failed and its error: not tried again until `wb_preset`
-    /// changes (S03 §2.6).
-    failed: Mutex<Option<(WbPreset, RenderError)>>,
+    /// The error of a failed re-decode: not tried again (S03 §2.6).
+    failed: Mutex<Option<RenderError>>,
     /// Serialises renders on this session.
     work: Mutex<()>,
     lanes: Mutex<Lanes>,
@@ -439,17 +467,19 @@ struct Level {
     w: usize,
     h: usize,
     fit: bool,
-    /// `spots_key` of the retouch it was made with.
-    spots: u64,
+    /// `base_key` of the pixels it was made from.
+    base: u64,
     px: Arc<Vec<[f32; 3]>>,
 }
 
-/// The identity of a spot list for the caches; 0 for none.
-fn spots_key(spots: &[Spot]) -> u64 {
-    if spots.is_empty() {
+/// The identity, for the caches, of the full-size pixels a render starts from: the spot list, and whether negative
+/// values are kept (`signed`, for a `wb_preset`); 0 for the plain decode.
+fn base_key(spots: &[Spot], signed: bool) -> u64 {
+    if spots.is_empty() && !signed {
         return 0;
     }
     let mut h = DefaultHasher::new();
+    signed.hash(&mut h);
     for s in spots {
         s.kind.hash(&mut h);
         [s.x, s.y, s.r, s.feather].map(f64::to_bits).hash(&mut h);
@@ -463,40 +493,130 @@ struct Decoded {
     lin: Linear,
     /// Unique per decode (GPU upload key).
     gen: u64,
-    auto_ev: f32,
-    wb_assist: Option<[f32; 3]>,
-    wb_full: Option<[f32; 3]>,
-    subject: OnceLock<Option<Vec<f32>>>,
+    measured: Measured,
+    /// `measured` at the last `wb_preset` used, if any.
+    measured_wb: Mutex<Option<(CamWb, Measured)>>,
+    /// The main faces, looked for on the first render that brightens the photo; empty when the detector failed.
+    faces: OnceLock<Vec<[f32; 4]>>,
+    /// The last `auto_ev` and the `wb_preset` it was measured at.
+    face_ev: Mutex<Option<(Option<CamWb>, f32)>>,
+    /// The model's answer, asked for on the first render with a lift or a people mask; `None` when the model failed.
+    /// Not set while the model is not installed, so a download works without reopening the photo.
+    people: OnceLock<Option<People>>,
+    /// The weights of the subject lift, from `people`.
+    lift: OnceLock<Vec<f32>>,
+    /// The grids of the masks.
+    masks: Mutex<local::Kept>,
+    /// Bytes in `masks`, kept as `level_px` is.
+    mask_bytes: AtomicU64,
     /// `detail.nr` noise σ of the full decode, measured on the first render with NR on.
     nr_sigma: OnceLock<[f32; 3]>,
-    /// `detail.dehaze` map of the full decode, made on the first render with dehaze on.
-    haze: OnceLock<Option<Arc<render::HazeMap>>>,
+    /// The last `detail.dehaze` map and the `wb_preset` it was measured at, made on the first render with dehaze on.
+    haze: Mutex<Option<HazeAt>>,
     levels: Mutex<Vec<Level>>,
     /// Pixels in `levels`, set under its lock whenever it changes, so `bytes` (called under
     /// `held`) never waits for a render that holds `levels`.
     level_px: AtomicU64,
-    /// The full-resolution decode with the retouch spots applied, and their `spots_key`; none without spots.
+    /// The full-resolution decode with the retouch spots applied, and its `base_key`; none without spots.
     patched: Mutex<Option<(u64, Pixels)>>,
     /// Pixels in `patched`, kept as `level_px` is.
     patched_px: AtomicU64,
 }
 
 type Pixels = Arc<Vec<[f32; 3]>>;
+type HazeAt = (Option<CamWb>, Option<Arc<render::HazeMap>>);
 
 impl Decoded {
-    /// The decode, its retouched copy and its kept levels; its GPU uploads are counted apart (`Engine::gpu_bytes`).
+    /// The decode, its retouched copy, its kept levels and mask grids; its GPU uploads are counted apart (`Engine::gpu_bytes`).
     fn bytes(&self) -> u64 {
         let px = (self.lin.px.len() as u64)
             .saturating_add(self.level_px.load(Ordering::SeqCst))
             .saturating_add(self.patched_px.load(Ordering::SeqCst));
         px.saturating_mul(std::mem::size_of::<[f32; 3]>() as u64)
+            .saturating_add(self.mask_bytes.load(Ordering::SeqCst))
+    }
+
+    /// The auto exposure the finders and the masks see: as shot, not held back for faces, without target or slider, as export.
+    fn seen_ev(&self) -> f32 {
+        if self.lin.raw {
+            self.measured.auto_ev
+        } else {
+            0.0
+        }
+    }
+
+    /// Who is in the photo; the first call runs the model, which takes seconds.
+    fn people(&self) -> Option<&People> {
+        let find = || {
+            crate::failpoint!("preview.find_people");
+            let lin = &self.lin;
+            let found = subject::find(&lin.px, lin.w, lin.h, self.seen_ev());
+            if found.is_none() {
+                eprintln!("preview: the subject model failed; no lift and no people mask");
+            }
+            found
+        };
+        self.people.get_or_init(find).as_ref()
+    }
+
+    /// `measured` at the white balance of `cam`, kept until another one is asked for.
+    fn measured_at(&self, cam: Option<&CamWb>) -> Measured {
+        let Some(cam) = cam else {
+            return self.measured;
+        };
+        let mut slot = lock(&self.measured_wb);
+        match slot.as_ref() {
+            Some((c, m)) if c == cam => *m,
+            _ => {
+                let m = Measured::new(&self.lin.px, Some(cam));
+                *slot = Some((*cam, m));
+                m
+            }
+        }
+    }
+
+    /// The measured exposure at the white balance of `cam`, held back for faces as export does; kept until another balance
+    /// is asked for. The first call that brightens the photo looks for faces.
+    fn auto_ev(&self, cam: Option<&CamWb>) -> f32 {
+        let (ev, lin) = (self.measured_at(cam).auto_ev, &self.lin);
+        if !lin.raw || ev <= 0.0 {
+            return ev;
+        }
+        let mut slot = lock(&self.face_ev);
+        match slot.as_ref() {
+            Some((c, ev)) if c.as_ref() == cam => *ev,
+            _ => {
+                let size = (lin.w, lin.h);
+                let find =
+                    || crate::faces::in_decode(&lin.px, size, lin.orientation, self.seen_ev());
+                let faces = self.faces.get_or_init(find);
+                let ev = render::spare_faces(ev, &lin.px, size, cam, faces);
+                *slot = Some((cam.copied(), ev));
+                ev
+            }
+        }
+    }
+
+    /// The dehaze map at the white balance of `cam`, kept until another one is asked for.
+    fn haze_at(&self, cam: Option<&CamWb>) -> Option<Arc<render::HazeMap>> {
+        let mut slot = lock(&self.haze);
+        match slot.as_ref() {
+            Some((c, m)) if c.as_ref() == cam => m.clone(),
+            _ => {
+                let lin = &self.lin;
+                let m = render::haze_map(&lin.px, lin.w, lin.h, cam).map(Arc::new);
+                *slot = Some((cam.copied(), m.clone()));
+                m
+            }
+        }
     }
 
     /// The pixels a render reads for `spots`: a patched copy, made when the list changes and dropped when it is
-    /// empty. `None` means the decode itself. Measurements always read the decode.
-    fn retouched(&self, spots: &[Spot]) -> Result<Option<Pixels>, PreviewError> {
+    /// empty. `None` means the decode itself. Measurements always read the decode. Negative values are clamped
+    /// before the patch unless `signed`, as export does.
+    fn retouched(&self, spots: &[Spot], signed: bool) -> Result<Option<Pixels>, PreviewError> {
         let mut slot = lock(&self.patched);
-        let key = spots_key(spots);
+        let key = base_key(spots, signed);
         if let Some((k, px)) = slot.as_ref() {
             if *k == key {
                 return Ok(Some(px.clone()));
@@ -511,6 +631,9 @@ impl Decoded {
         let mut px = Vec::new();
         reserve(&mut px, self.lin.px.len(), "level")?;
         px.extend_from_slice(&self.lin.px);
+        if !signed {
+            px.par_iter_mut().for_each(|c| *c = c.map(|x| x.max(0.0)));
+        }
         crate::retouch::apply(&mut px, self.lin.w, self.lin.h, spots);
         let px = Arc::new(px);
         self.patched_px.store(px.len() as u64, Ordering::SeqCst);
@@ -542,23 +665,19 @@ fn estimate(path: &Path) -> u64 {
 
 type Held = (SessionId, Arc<Decoded>);
 
-/// Drop least recently used decodes other than `keep`'s while more than `max` are counted or the
-/// counted bytes plus `extra` exceed `room` (S03 §2.7). `keep`'s own decode is counted only when
-/// `count_keep`. Returns the generations of the dropped decodes (their GPU uploads go too).
+/// Drop least recently used decodes other than `keep`'s while more than `max` are held or their
+/// bytes plus `extra` exceed `room` (S03 §2.7). Returns the generations of the dropped decodes (their GPU uploads go too).
 fn evict(
     held: &mut Vec<Held>,
     keep: Option<SessionId>,
-    count_keep: bool,
     max: usize,
     extra: u64,
     room: u64,
 ) -> Vec<u64> {
-    let counted = |i: &SessionId| count_keep || Some(*i) != keep;
     let mut gone = Vec::new();
     loop {
         let (n, total) = held
             .iter()
-            .filter(|(i, _)| counted(i))
             .fold((0usize, 0u64), |(n, t), (_, d)| (n + 1, t + d.bytes()));
         if n <= max && total.saturating_add(extra) <= room {
             break;
@@ -607,9 +726,9 @@ struct Plan {
     grow: Rect,
 }
 
-/// The lens knots in use: the photo's, when `optics.distortion` is on.
-fn lens_knots<'a>(lin: &'a Linear, p: &Params) -> Option<&'a [f32]> {
-    lin.knots.as_deref().filter(|_| p.distortion)
+/// The lens knots in use: the photo's and its manual amount (`lens::in_use`), from the full size at every level.
+fn lens_knots<'a>(lin: &'a Linear, p: &Params) -> Option<Cow<'a, [f32]>> {
+    crate::lens::in_use(lin.knots.as_deref(), p, (lin.w, lin.h))
 }
 
 /// Does stage 5 move pixels other than by a crop (S02 §3.9 "identity", "whole-pixel moves")?
@@ -630,7 +749,8 @@ const OUTSIDE: f32 = -1.0e9;
 /// The source position of every pixel of the plan's frame, in level coordinates (S02 §3.13
 /// `output_to_source`); the CPU resample and the GPU's map texture read the same values.
 fn source_map(lin: &Linear, p: &Params, pl: &Plan) -> Vec<[f32; 2]> {
-    let mapper = Mapper::new(&p.geometry, lin.orientation, lens_knots(lin, p), pl.level);
+    let knots = lens_knots(lin, p);
+    let mapper = Mapper::new(&p.geometry, lin.orientation, knots.as_deref(), pl.level);
     let uncropped = p.geometry.uncropped;
     let f = pl.frame;
     let mut map = vec![[0f32; 2]; f.w * f.h];
@@ -663,7 +783,6 @@ fn map_key(gen: u64, lin: &Linear, p: &Params, pl: &Plan) -> Vec<u64> {
         pl.frame.w as u64,
         pl.frame.h as u64,
         u64::from(lin.orientation),
-        u64::from(lens_knots(lin, p).is_some()),
         u64::from(g.rotate),
         u64::from(g.flip_h),
         u64::from(g.flip_v),
@@ -673,14 +792,21 @@ fn map_key(gen: u64, lin: &Linear, p: &Params, pl: &Plan) -> Vec<u64> {
         u64::from(g.uncropped),
     ];
     key.extend(g.crop.iter().map(|c| c.to_bits()));
+    // Last, as their number varies.
+    key.extend(
+        lens_knots(lin, p)
+            .iter()
+            .flat_map(|k| k.iter())
+            .map(|k| u64::from(k.to_bits())),
+    );
     key
 }
 
-/// Stage 5 on the CPU path: the frame's pixels as bilinear samples of the developed rectangle `r`.
+/// Stage 5 on the CPU path: the frame's pixels as samples of the developed rectangle `r`.
 fn resample(f: &Frame32, r: Rect, map: &[[f32; 2]], (w, h): (usize, usize)) -> Frame32 {
     let mut px = vec![[0f32; 3]; w * h];
     px.par_iter_mut().zip(map.par_iter()).for_each(|(o, m)| {
-        *o = geometry::bilinear(f, m[0] - r.x as f32, m[1] - r.y as f32);
+        *o = geometry::bicubic(f, m[0] - r.x as f32, m[1] - r.y as f32);
     });
     Frame32 { px, w, h }
 }
@@ -702,6 +828,7 @@ fn target_size((vw, vh): (u32, u32)) -> (f32, f32) {
 fn plan(lin: &Linear, p: &Params, target: Target, cpu: bool) -> Plan {
     let g = &p.geometry;
     let knots = lens_knots(lin, p);
+    let knots = knots.as_deref();
     let out = geometry::output_size(g, lin.orientation, (lin.w, lin.h));
     let (ow, oh) = (out.0 as f32, out.1 as f32);
     let (s, region, center) = match target {
@@ -757,8 +884,9 @@ fn plan(lin: &Linear, p: &Params, target: Target, cpu: bool) -> Plan {
         h: level.1,
     };
     let need = if resample {
-        // The bounding box of the frame's edge mapped through the geometry, one pixel more for the
-        // bilinear neighbours (the lens shift is in the margin below).
+        // The bounding box of the frame's edge mapped through the geometry, plus what `geometry::bicubic` reads
+        // around a position: `floor − 1` to `floor + 2`. The end is exclusive, so `ceil + 2` covers `floor + 2`
+        // for a fraction above 0, and at 0 that pixel has weight 0. (The lens shift is in the margin below.)
         let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
         let steps = 32;
         for k in 0..=steps {
@@ -830,13 +958,15 @@ fn plan(lin: &Linear, p: &Params, target: Target, cpu: bool) -> Plan {
 }
 
 /// Box downscale of the `w × h` image to `lw × lh`, only the pixels of `r` (S03 §2.10). At
-/// `lw = w` each output pixel is one source pixel, copied exactly.
+/// `lw = w` each output pixel is one source pixel, copied exactly. Unless `signed`, negative values count as 0.
 fn box_rect(
     src: &[[f32; 3]],
     (w, h): (usize, usize),
     (lw, lh): (usize, usize),
     r: Rect,
+    signed: bool,
 ) -> Result<Vec<[f32; 3]>, PreviewError> {
+    let floor = if signed { f32::MIN } else { 0.0 };
     let mut out = Vec::new();
     reserve(&mut out, r.w * r.h, "level")?;
     out.resize(r.w * r.h, [0.0; 3]);
@@ -854,7 +984,7 @@ fn box_rect(
                 for yy in y0..y1 {
                     for p in src.get(yy * w + x0..yy * w + x1).unwrap_or_default() {
                         for (a, v) in acc.iter_mut().zip(p) {
-                            *a += v;
+                            *a += v.max(floor);
                         }
                     }
                 }
@@ -871,19 +1001,20 @@ fn region(dec: &Decoded, j: &Job) -> Result<Vec<[f32; 3]>, PreviewError> {
     let (level, r, fit, keep) = (j.pl.level, j.pl.grow, j.fit, j.keep);
     let base = j.patched.as_deref().unwrap_or(&dec.lin.px);
     let full = (dec.lin.w, dec.lin.h);
+    let signed = j.p.wb_cam.is_some();
     if level == full || level.0.max(level.1) > LEVEL_MAX {
-        return box_rect(base, full, level, r);
+        return box_rect(base, full, level, r, signed);
     }
     let px = {
         let mut levels = lock(&dec.levels);
         match levels
             .iter()
-            .find(|l| (l.w, l.h) == level && l.spots == j.spots)
+            .find(|l| (l.w, l.h) == level && l.base == j.base)
         {
             Some(l) => l.px.clone(),
             // Not retained (explain, whole-output renders; S03 §2.10, §3.1): computed from the
             // decode, the levels untouched.
-            None if !keep => return box_rect(base, full, level, r),
+            None if !keep => return box_rect(base, full, level, r, signed),
             None => {
                 let whole = Rect {
                     x: 0,
@@ -891,13 +1022,13 @@ fn region(dec: &Decoded, j: &Job) -> Result<Vec<[f32; 3]>, PreviewError> {
                     w: level.0,
                     h: level.1,
                 };
-                let px = Arc::new(box_rect(base, full, level, whole)?);
+                let px = Arc::new(box_rect(base, full, level, whole, signed)?);
                 // At most two per session: the Fit level and the current zoom level.
                 let new = Level {
                     w: level.0,
                     h: level.1,
                     fit,
-                    spots: j.spots,
+                    base: j.base,
                     px: px.clone(),
                 };
                 dec.set_levels(&mut levels, |l| l.fit != fit, Some(new));
@@ -905,15 +1036,19 @@ fn region(dec: &Decoded, j: &Job) -> Result<Vec<[f32; 3]>, PreviewError> {
             }
         }
     };
-    box_rect(&px, level, level, r)
+    box_rect(&px, level, level, r, signed)
 }
 
-/// Clipping overlay (S03 §2.20); highlights win.
-fn overlay(rgba: &mut [u8], highlights: bool, shadows: bool) {
-    if !highlights && !shadows {
+/// The tint of `show_mask` (S03 §2.27): neither clipping colour, and half see-through at weight 1.
+const TINT: [f32; 3] = [0.0, 255.0, 128.0];
+const TINT_MAX: f32 = 0.5;
+
+/// Clipping overlay (S03 §2.20), highlights win; under it the tint of a mask with the weights `shown`, one per pixel.
+fn overlay(rgba: &mut [u8], highlights: bool, shadows: bool, shown: Option<&[f32]>) {
+    if !highlights && !shadows && shown.is_none() {
         return;
     }
-    for px in rgba.chunks_exact_mut(4) {
+    for (i, px) in rgba.chunks_exact_mut(4).enumerate() {
         // Off the picture (uncropped mode): alpha 0 stays.
         if px.get(3) == Some(&0) {
             continue;
@@ -923,8 +1058,28 @@ fn overlay(rgba: &mut [u8], highlights: bool, shadows: bool) {
             px.copy_from_slice(&[255, 0, 0, 255]);
         } else if shadows && rgb.clone().all(|&c| c <= 1) {
             px.copy_from_slice(&[0, 0, 255, 255]);
+        } else if let Some(w) = shown.and_then(|s| s.get(i)).filter(|w| **w > 0.0) {
+            for (c, t) in px.iter_mut().zip(TINT) {
+                let v = f32::from(*c);
+                *c = (v + (t - v) * w * TINT_MAX).round() as u8;
+            }
         }
     }
+}
+
+/// The weight of `g` at every pixel of the plan's frame (any value off the picture).
+fn frame_weights(g: &Grid, lin: &Linear, p: &Params, pl: &Plan) -> Vec<f32> {
+    let (w, h) = (pl.level.0 as f32, pl.level.1 as f32);
+    let at = |x: f32, y: f32| g.at((x + 0.5) / w, (y + 0.5) / h);
+    if pl.resample {
+        let map = source_map(lin, p, pl);
+        return map.par_iter().map(|m| at(m[0], m[1])).collect();
+    }
+    let n = pl.need;
+    (0..n.w * n.h)
+        .into_par_iter()
+        .map(|i| at((n.x + i % n.w) as f32, (n.y + i / n.w) as f32))
+        .collect()
 }
 
 /// What one render needs from the request and the session.
@@ -936,8 +1091,8 @@ struct Job<'a> {
     /// The LUT and its identity (preset key and LUT file), the GPU's bake cache key.
     lut: Option<(String, &'a Lut)>,
     subject: Option<(&'a [f32], f32)>,
-    /// `spots_key` of the photo's spots and the decode with them applied (`None` without spots).
-    spots: u64,
+    /// `base_key` of the pixels the render starts from, and the decode with the spots applied (`None` without spots).
+    base: u64,
     patched: Option<Pixels>,
     pl: Plan,
     fit: bool,
@@ -1038,18 +1193,18 @@ impl Engine {
     }
 
     /// Decode once and measure (S03 §2.5), room made first (S03 §2.7).
-    pub fn open(&self, path: &Path, wb: WbPreset) -> Result<SessionId, PreviewError> {
+    pub fn open(&self, path: &Path) -> Result<SessionId, PreviewError> {
         let st = stamp(path);
-        let lin = self.decode_in_room(None, || estimate(path), path, wb);
+        let lin = self.decode_in_room(|| estimate(path), path);
         // A failed decode counts too (S03 §3.2).
         self.decodes.fetch_add(1, Ordering::SeqCst);
-        self.start(lin?, Some((path.to_path_buf(), st)), wb, file_seed(path))
+        self.start(lin?, Some((path.to_path_buf(), st)), file_seed(path))
     }
 
     /// A session on an already decoded image (tests; it cannot be decoded again once dropped).
     #[doc(hidden)]
     pub fn open_linear(&self, lin: Linear) -> Result<SessionId, PreviewError> {
-        self.start(lin, None, WbPreset::AsShot, SEED)
+        self.start(lin, None, SEED)
     }
 
     /// Test stat: the passes the GPU ran for the last frame (`None` without a GPU).
@@ -1057,6 +1212,13 @@ impl Engine {
     #[doc(hidden)]
     pub fn gpu_last_passes(&self) -> Option<usize> {
         lock(&self.gpu).as_ref().map(|g| g.last_passes())
+    }
+
+    /// Test stat: `(mask grids sent to the GPU so far, bytes of the texture that holds them now)`.
+    #[cfg(feature = "gpu")]
+    #[doc(hidden)]
+    pub fn gpu_masks(&self) -> Option<(u64, u64)> {
+        lock(&self.gpu).as_ref().map(|g| g.masks())
     }
 
     /// Test stat: `(w, h)` of the rectangle (source plus margin) the last frame developed; on the
@@ -1077,7 +1239,7 @@ impl Engine {
         levels.iter().map(|l| (l.w, l.h)).collect()
     }
 
-    /// Test stat: what `open` measured on the full decode, `(auto_ev, assist gains, full gains)`
+    /// Test stat: what is measured on the full decode as shot, `(auto_ev held back for faces, assist gains, full gains)`
     /// (S03 §2.5, S03-A34).
     #[doc(hidden)]
     #[allow(clippy::type_complexity)]
@@ -1085,9 +1247,12 @@ impl Engine {
         &self,
         session: SessionId,
     ) -> Option<(f32, Option<[f32; 3]>, Option<[f32; 3]>)> {
-        let held = lock(&self.held);
-        let (_, d) = held.iter().find(|(i, _)| *i == session)?;
-        Some((d.auto_ev, d.wb_assist, d.wb_full))
+        let d = {
+            let held = lock(&self.held);
+            held.iter().find(|(i, _)| *i == session)?.1.clone()
+        };
+        let m = d.measured;
+        Some((d.auto_ev(None), m.wb_assist, m.wb_full))
     }
 
     /// Test hook: the byte budget of held decodes (default `mem::limits().preview_budget`).
@@ -1155,7 +1320,6 @@ impl Engine {
         &self,
         lin: Linear,
         source: Option<(PathBuf, Stamp)>,
-        wb: WbPreset,
         seed: u64,
     ) -> Result<SessionId, PreviewError> {
         let id = SessionId(self.next.fetch_add(1, Ordering::SeqCst));
@@ -1166,7 +1330,6 @@ impl Engine {
                 id,
                 source,
                 seed,
-                wb: Mutex::new(wb),
                 failed: Mutex::new(None),
                 work: Mutex::new(()),
                 lanes: Mutex::default(),
@@ -1204,28 +1367,24 @@ impl Engine {
     /// make room against the same `held` and then decode at once. Lock order: permit, `held`.
     fn decode_in_room(
         &self,
-        keep: Option<SessionId>,
         est: impl FnOnce() -> u64,
         path: &Path,
-        wb: WbPreset,
     ) -> Result<Linear, RenderError> {
         let _permit = crate::mem::acquire(crate::mem::Class::Interactive);
-        self.make_room(keep, est());
-        crate::failpoint!("preview.decode");
-        render::decode(path, wb)
+        self.make_room(est());
+        crate::failpoint!("preview.decode", RenderError::DecodeCorrupt);
+        render::decode(path)
     }
 
-    /// Evict before decoding (S03 §2.7): drop least recently used decodes, never `keep`'s, until
-    /// the others number at most `MAX_HELD − 1` and their bytes leave room for `est` more.
-    /// `keep`'s own decode is not counted: a re-decode replaces it, and the old decode stays
-    /// until the new one is held (one decode over the bound meanwhile).
-    fn make_room(&self, keep: Option<SessionId>, est: u64) {
+    /// Evict before decoding (S03 §2.7): drop least recently used decodes until they number at most
+    /// `MAX_HELD − 1` and their bytes leave room for `est` more.
+    fn make_room(&self, est: u64) {
         // A decode over the whole budget fails in `hold` (`E_PREVIEW_MEMORY`); drop nothing for it.
         if est > self.budget.load(Ordering::SeqCst) {
             return;
         }
         let room = self.room();
-        let gone = evict(&mut lock(&self.held), keep, false, MAX_HELD - 1, est, room);
+        let gone = evict(&mut lock(&self.held), None, MAX_HELD - 1, est, room);
         self.forget_gpu(&gone);
     }
 
@@ -1236,7 +1395,7 @@ impl Engine {
         let room = self.room();
         let (gone, over) = {
             let mut held = lock(&self.held);
-            let gone = evict(&mut held, Some(keep), true, MAX_HELD, 0, room);
+            let gone = evict(&mut held, Some(keep), MAX_HELD, 0, room);
             let total: u64 = held.iter().map(|(_, d)| d.bytes()).sum();
             let over = (total > room)
                 .then(|| {
@@ -1271,12 +1430,16 @@ impl Engine {
         }
         let d = Arc::new(Decoded {
             gen: self.next.fetch_add(1, Ordering::SeqCst),
-            auto_ev: render::auto_exposure_ev(&lin.px),
-            wb_assist: render::wb_assist(&lin.px, AutoWb::Assist),
-            wb_full: render::wb_assist(&lin.px, AutoWb::Full),
-            subject: OnceLock::new(),
+            measured: Measured::new(&lin.px, None),
+            measured_wb: Mutex::default(),
+            faces: OnceLock::new(),
+            face_ev: Mutex::default(),
+            people: OnceLock::new(),
+            lift: OnceLock::new(),
+            masks: Mutex::default(),
+            mask_bytes: AtomicU64::new(0),
             nr_sigma: OnceLock::new(),
-            haze: OnceLock::new(),
+            haze: Mutex::default(),
             levels: Mutex::default(),
             level_px: AtomicU64::new(0),
             patched: Mutex::default(),
@@ -1291,66 +1454,37 @@ impl Engine {
         }
         held.retain(|(i, _)| *i != id);
         held.push((id, d.clone()));
-        let gone = evict(&mut held, Some(id), true, MAX_HELD, 0, room);
+        let gone = evict(&mut held, Some(id), MAX_HELD, 0, room);
         drop(held);
         self.forget_gpu(&gone);
         Ok(d)
     }
 
-    /// The session's decode for `wb_preset = want`: the held one, decoding again if it was dropped
-    /// (S03 §2.7) or if `want` is not the preset it was decoded with (S03 §2.6; no stamp check,
-    /// the file is read as it is now). A failed decode is remembered per preset and not retried,
-    /// the old decode stays. A session without a file keeps its image whatever `want` is.
-    fn decoded(&self, sess: &Session, want: WbPreset) -> Result<Arc<Decoded>, PreviewError> {
-        let held = {
+    /// The session's decode: the held one, decoding again if it was dropped (S03 §2.7). A failed decode is
+    /// remembered and not retried.
+    fn decoded(&self, sess: &Session) -> Result<Arc<Decoded>, PreviewError> {
+        {
             let mut held = lock(&self.held);
-            held.iter()
-                .position(|(id, _)| *id == sess.id)
-                .map(|i| held.remove(i))
-                .map(|e| {
-                    let d = e.1.clone();
-                    held.push(e);
-                    d
-                })
-        };
-        let cur = *lock(&sess.wb);
-        let want = if sess.source.is_some() { want } else { cur };
-        // `wb_preset` is ignored for a non-RAW and for a RAW without a camera matrix (S02 §2.10).
-        let ignored = |d: &Decoded| !d.lin.raw || !d.lin.has_matrix;
-        if let Some(d) = held.as_ref().filter(|d| want == cur || ignored(d)) {
-            return Ok(d.clone());
+            if let Some(i) = held.iter().position(|(id, _)| *id == sess.id) {
+                let e = held.remove(i);
+                let d = e.1.clone();
+                held.push(e);
+                return Ok(d);
+            }
         }
         let Some((path, st)) = &sess.source else {
             return Err(PreviewError::Session);
         };
-        {
-            let mut failed = lock(&sess.failed);
-            match failed.as_ref() {
-                Some((w, e)) if *w == want => return Err(e.clone().into()),
-                Some(_) => *failed = None,
-                None => {}
-            }
+        if let Some(e) = lock(&sess.failed).as_ref() {
+            return Err(e.clone().into());
         }
-        if held.is_none() && stamp(path) != *st {
+        if stamp(path) != *st {
             return Err(PreviewError::Session);
         }
-        // Evict before decoding (S03 §2.7); the old decode stays until the new one is held, so a
-        // re-decode briefly holds one decode over the bound.
-        let est = || {
-            held.as_ref().map_or_else(
-                || estimate(path),
-                |d| (d.lin.px.len() * std::mem::size_of::<[f32; 3]>()) as u64,
-            )
-        };
-        let lin = self.decode_in_room(Some(sess.id), est, path, want);
+        let lin = self.decode_in_room(|| estimate(path), path);
         self.decodes.fetch_add(1, Ordering::SeqCst);
-        let lin = lin.inspect_err(|e| *lock(&sess.failed) = Some((want, e.clone())))?;
-        let d = self.hold(sess.id, lin, true)?;
-        *lock(&sess.wb) = want;
-        if let Some(old) = &held {
-            self.forget_gpu(&[old.gen]);
-        }
-        Ok(d)
+        let lin = lin.inspect_err(|e| *lock(&sess.failed) = Some(e.clone()))?;
+        self.hold(sess.id, lin, true)
     }
 
     fn session(&self, id: SessionId) -> Result<Arc<Session>, PreviewError> {
@@ -1399,16 +1533,23 @@ impl Engine {
             view: req.view,
             dragging: req.dragging,
         };
-        let (img, backend) = self.draw(
+        let (img, backend, masks) = self.draw_masks(
             &sess,
             &req.params,
             req.look.as_ref(),
             target,
             false,
             req.before,
+            req.show_mask.map(|i| i as usize),
         )?;
         let mut f = frame(img, backend);
-        overlay(&mut f.rgba, req.clip_highlights, req.clip_shadows);
+        overlay(
+            &mut f.rgba,
+            req.clip_highlights,
+            req.clip_shadows,
+            masks.shown.as_deref(),
+        );
+        f.skipped_masks = masks.skipped;
         Ok(f.done(req.request_id, session, FrameKind::Main, t0))
     }
 
@@ -1483,6 +1624,7 @@ impl Engine {
                 dragging: req.dragging,
                 clip_highlights: req.clip_highlights,
                 clip_shadows: req.clip_shadows,
+                show_mask: req.show_mask,
             },
         )
     }
@@ -1506,8 +1648,8 @@ impl Engine {
                 other => return other,
             }
         }
-        let (_, p) = resolve_doc(doc)?;
-        let id = self.open(path, p.wb_preset)?;
+        resolve_doc(doc)?;
+        let id = self.open(path)?;
         let res = self.histogram_doc(id, doc);
         self.close(id);
         res
@@ -1547,11 +1689,11 @@ impl Engine {
         self.focus_map(session, &params, Some(&look))
     }
 
-    /// `render::nr_sigma` of `session`'s decode for `wb`, cached on the held decode.
-    pub fn nr_sigma(&self, session: SessionId, wb: WbPreset) -> Result<[f32; 3], PreviewError> {
+    /// `render::nr_sigma` of `session`'s decode, cached on the held decode.
+    pub fn nr_sigma(&self, session: SessionId) -> Result<[f32; 3], PreviewError> {
         let sess = self.session(session)?;
         let _work = lock(&sess.work);
-        let dec = self.decoded(&sess, wb)?;
+        let dec = self.decoded(&sess)?;
         let lin = &dec.lin;
         Ok(*dec
             .nr_sigma
@@ -1560,16 +1702,15 @@ impl Engine {
 
     /// `render::nr_sigma` for the file at `path`: reuses an open session on `path` when there is
     /// one, else decodes in a temporary session that is closed on return.
-    pub fn nr_sigma_path(&self, path: &Path, doc: &EditDoc) -> Result<[f32; 3], PreviewError> {
-        let wb = resolve_doc(doc).map_or(WbPreset::AsShot, |(_, p)| p.wb_preset);
+    pub fn nr_sigma_path(&self, path: &Path) -> Result<[f32; 3], PreviewError> {
         if let Some(id) = self.session_for_path(path) {
-            match self.nr_sigma(id, wb) {
+            match self.nr_sigma(id) {
                 Err(PreviewError::Session) => {}
                 other => return other,
             }
         }
-        let id = self.open(path, wb)?;
-        let res = self.nr_sigma(id, wb);
+        let id = self.open(path)?;
+        let res = self.nr_sigma(id);
         self.close(id);
         res
     }
@@ -1691,7 +1832,7 @@ impl Engine {
     }
 
     /// The grey-point picker (S03 §3.1): `(u, v)` in 0..1 of the displayed image, mapped to the
-    /// decoded image with `geometry::view_to_source`, then S02's `pick_white`.
+    /// decoded image with `geometry::view_to_source` and the lens, then S02's `pick_white`.
     pub fn pick_white(
         &self,
         session: SessionId,
@@ -1702,10 +1843,19 @@ impl Engine {
         let (_, mut p) = resolve_doc(doc)?;
         let sess = self.session(session)?;
         let _work = lock(&sess.work);
-        let dec = self.decoded(&sess, p.wb_preset)?;
-        p.wb_auto = auto_gains(&p, &dec);
+        let dec = self.decoded(&sess)?;
         let lin = &dec.lin;
-        let (su, sv) = geometry::view_to_source(u, v, &p.geometry, lin.orientation, lin.w, lin.h);
+        p.wb_auto = dec
+            .measured_at(CamWb::new(lin, p.wb_preset).as_ref())
+            .gains(p.auto_wb);
+        let (mut su, mut sv) =
+            geometry::view_to_source(u, v, &p.geometry, lin.orientation, lin.w, lin.h);
+        let (w, h) = (lin.w as f32, lin.h as f32);
+        let knots = lens_knots(lin, &p);
+        if let Some(l) = knots.as_deref().and_then(|k| Undistort::new(k, w, h)) {
+            let (x, y) = l.map(su * w - 0.5, sv * h - 0.5);
+            (su, sv) = ((x + 0.5) / w, (y + 0.5) / h);
+        }
         Ok(render::pick_white(lin, &p, su, sv)?)
     }
 
@@ -1715,7 +1865,7 @@ impl Engine {
         let (_, p) = resolve_doc(doc)?;
         let sess = self.session(session)?;
         let _work = lock(&sess.work);
-        let dec = self.decoded(&sess, p.wb_preset)?;
+        let dec = self.decoded(&sess)?;
         let lin = &dec.lin;
         let (inscribed, aspect) =
             geometry::crop_space(&p.geometry, lin.orientation, (lin.w, lin.h));
@@ -1736,7 +1886,8 @@ impl Engine {
         v: f64,
         uncropped: bool,
     ) -> Result<RetouchPoint, PreviewError> {
-        self.mapped(session, doc, uncropped, |m, lin, (ow, oh)| {
+        self.mapped(session, doc, uncropped, |m, dec, (ow, oh)| {
+            let lin = &dec.lin;
             let (x, y) = m.map(to_px(u, ow), to_px(v, oh));
             // Past a perspective's horizon there is no place: the corner, not a NaN.
             let unit = |v: f64| if v.is_nan() { 0.0 } else { v.clamp(0.0, 1.0) };
@@ -1747,7 +1898,7 @@ impl Engine {
         })
     }
 
-    /// Where a heal spot at (`x`, `y`) with radius `r` should copy from: `retouch::suggest_source` on the decode,
+    /// Where a heal or clone spot at (`x`, `y`) with radius `r` should copy from: `retouch::suggest_source` on the decode,
     /// without the photo's other spots.
     pub fn retouch_source(
         &self,
@@ -1767,7 +1918,8 @@ impl Engine {
             sx: Some(x),
             sy: Some(y),
         })?;
-        self.mapped(session, doc, false, |_, lin, _| {
+        self.mapped(session, doc, false, |_, dec, _| {
+            let lin = &dec.lin;
             let (sx, sy) = crate::retouch::suggest_source(&lin.px, lin.w, lin.h, x, y, r);
             RetouchSource { sx, sy }
         })
@@ -1782,7 +1934,8 @@ impl Engine {
         y: f64,
         r: f64,
     ) -> Result<RetouchSource, PreviewError> {
-        let id = self.open(path, resolve_doc(doc)?.1.wb_preset)?;
+        resolve_doc(doc)?;
+        let id = self.open(path)?;
         let res = self.retouch_source(id, doc, x, y, r);
         self.close(id);
         res
@@ -1795,7 +1948,8 @@ impl Engine {
         doc: &EditDoc,
         uncropped: bool,
     ) -> Result<RetouchMarks, PreviewError> {
-        self.mapped(session, doc, uncropped, |m, lin, (ow, oh)| {
+        self.mapped(session, doc, uncropped, |m, dec, (ow, oh)| {
+            let lin = &dec.lin;
             // Past a strong perspective's horizon there is no place: well off the frame instead of a NaN.
             let place = |x: f32, y: f32| {
                 let (px, py) = m.unmap(x, y);
@@ -1808,14 +1962,19 @@ impl Engine {
             let marks = doc.spots().iter().map(|s| {
                 let (x, y) = (to_px(s.x, lin.w), to_px(s.y, lin.h));
                 let (cx, cy) = place(x, y);
-                let (ex, ey) = place(x + (s.r * lin.w as f64) as f32, y);
+                let r = (s.r * lin.w as f64) as f32;
+                let ((ax, ay), (bx, by)) = (place(x + r, y), place(x, y + r));
+                // The lens and perspective make the circle an ellipse: the ring is the circle with its area.
+                // shortcut: still a circle, up to about 30 % off along one axis at the strongest distortion; return
+                // the ellipse if spots near the edge are hard to place.
+                let area = (ax - cx) * (by - cy) - (ay - cy) * (bx - cx);
                 let source =
                     s.sx.zip(s.sy)
                         .map(|(sx, sy)| place(to_px(sx, lin.w), to_px(sy, lin.h)));
                 RetouchMark {
                     u: to_frac(cx, ow),
                     v: to_frac(cy, oh),
-                    r: f64::from((ex - cx).hypot(ey - cy)) / ow as f64,
+                    r: f64::from(area.abs().sqrt()) / ow as f64,
                     su: source.map(|(x, _)| to_frac(x, ow)),
                     sv: source.map(|(_, y)| to_frac(y, oh)),
                 }
@@ -1834,18 +1993,19 @@ impl Engine {
         session: SessionId,
         doc: &EditDoc,
         uncropped: bool,
-        f: impl FnOnce(&Mapper, &Linear, (usize, usize)) -> T,
+        f: impl FnOnce(&Mapper, &Decoded, (usize, usize)) -> T,
     ) -> Result<T, PreviewError> {
         let (_, mut p) = resolve_doc(doc)?;
         p.geometry.uncropped = uncropped;
         let sess = self.session(session)?;
         let _work = lock(&sess.work);
-        let dec = self.decoded(&sess, p.wb_preset)?;
+        let dec = self.decoded(&sess)?;
         let lin = &dec.lin;
         let full = (lin.w, lin.h);
-        let mapper = Mapper::new(&p.geometry, lin.orientation, lens_knots(lin, &p), full);
+        let knots = lens_knots(lin, &p);
+        let mapper = Mapper::new(&p.geometry, lin.orientation, knots.as_deref(), full);
         let out = geometry::output_size(&p.geometry, lin.orientation, full);
-        Ok(f(&mapper, lin, out))
+        Ok(f(&mapper, &dec, out))
     }
 
     /// Face boxes `[x0, y0, x1, y1]` in 0..1 of the photo as `doc` renders it (the space of a
@@ -1943,16 +2103,50 @@ impl Engine {
         explain: bool,
         before: bool,
     ) -> Result<(Rgba, Backend), PreviewError> {
+        let (img, backend, _) = self.draw_masks(sess, p, look, target, explain, before, None)?;
+        Ok((img, backend))
+    }
+
+    /// `draw`, with what it left out and, for `show_mask`, the weights of mask `show`.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_masks(
+        &self,
+        sess: &Session,
+        p: &Params,
+        look: Option<&Look>,
+        target: Target,
+        explain: bool,
+        before: bool,
+        show: Option<usize>,
+    ) -> Result<(Rgba, Backend, MaskInfo), PreviewError> {
         if let Some(l) = look {
             if l.preset.lut.is_some() && l.lut.is_none() {
                 return Err(RenderError::LutMissing(l.preset.key()).into());
             }
         }
         let _gate = self.gate.read().unwrap_or_else(|p| p.into_inner());
+        let people = p.subject_lift != 0.0
+            || p.local
+                .iter()
+                .enumerate()
+                .any(|(i, m)| local::needs_people(m) || (show == Some(i) && local::has_people(m)));
+        {
+            // The models run without `work`, so that clicks, marks and the crop frame of this photo do not wait for them.
+            let dec = {
+                let _work = lock(&sess.work);
+                self.decoded(sess)?
+            };
+            dec.auto_ev(CamWb::new(&dec.lin, p.wb_preset).as_ref());
+            if people && dec.people.get().is_none() && subject::available() {
+                dec.people();
+            }
+        }
         let _work = lock(&sess.work);
-        let dec = self.decoded(sess, p.wb_preset)?;
+        let dec = self.decoded(sess)?;
         let mut p = p.clone();
-        p.wb_auto = auto_gains(&p, &dec);
+        p.wb_cam = CamWb::new(&dec.lin, p.wb_preset);
+        let measured = dec.measured_at(p.wb_cam.as_ref());
+        p.wb_auto = measured.gains(p.auto_wb);
         if p.nr_luma > 0.0 || p.nr_color > 0.0 {
             let lin = &dec.lin;
             p.nr_sigma = Some(
@@ -1961,33 +2155,38 @@ impl Engine {
             );
         }
         if p.dehaze > 0.0 {
-            let lin = &dec.lin;
-            p.haze = dec
-                .haze
-                .get_or_init(|| render::haze_map(&lin.px, lin.w, lin.h).map(Arc::new))
-                .clone();
+            p.haze = dec.haze_at(p.wb_cam.as_ref());
         }
         // Non-RAW: no auto exposure and no target (S02 §2.10), as export.
         let auto_ev = if dec.lin.raw {
-            dec.auto_ev + p.exposure_target_ev
+            dec.auto_ev(p.wb_cam.as_ref()) + p.exposure_target_ev
         } else {
             0.0
         };
-        let mask = if p.subject_lift != 0.0 {
-            dec.subject
-                .get_or_init(|| {
-                    let lin = &dec.lin;
-                    let gain = (auto_ev + p.exposure_ev).exp2();
-                    let m = render::subject_mask(&lin.px, lin.w, lin.h, gain, p.subject_lift);
-                    if m.is_none() {
-                        eprintln!("preview: no subject mask (model absent or failed); no lift");
-                    }
-                    m.map(|(m, _)| m)
-                })
-                .as_deref()
-        } else {
+        let people = if !people {
             None
+        } else if dec.people.get().is_none() && !subject::available() {
+            static ONCE: std::sync::Once = std::sync::Once::new();
+            ONCE.call_once(|| eprintln!("preview: no subject model; no lift and no people mask"));
+            None
+        } else {
+            dec.people()
         };
+        let mask = people
+            .filter(|_| p.subject_lift != 0.0)
+            .map(|f| dec.lift.get_or_init(|| render::lift_mask(f)).as_slice());
+        // A "before" frame has no masks, but the photo still does: their grids stay for the next one.
+        let masks = if before && p.local.is_empty() {
+            local::Layers::default()
+        } else {
+            let lin = &dec.lin;
+            let mut kept = lock(&dec.masks);
+            let from = (lin.px.as_slice(), lin.w, lin.h);
+            let l = kept.layers(&p.local, show, from, dec.seen_ev(), people);
+            dec.mask_bytes.store(kept.bytes(), Ordering::SeqCst);
+            l
+        };
+        p.local_layers = masks.on;
         let cpu_only = explain || matches!(target, Target::Crop(..));
         let gpu_on = matches!(self.backend(), Backend::Gpu { .. }) && !cpu_only;
         let fit = matches!(
@@ -2014,11 +2213,11 @@ impl Engine {
             }),
             auto_ev,
             seed: sess.seed,
-            spots: spots_key(&p.retouch),
+            base: base_key(&p.retouch, p.wb_cam.is_some()),
             patched: if hold {
                 None
             } else {
-                dec.retouched(&p.retouch)?
+                dec.retouched(&p.retouch, p.wb_cam.is_some())?
             },
             fit,
             cpu_only,
@@ -2026,9 +2225,14 @@ impl Engine {
             p,
         };
         let out = self.develop(&dec, &job);
+        let shown = masks
+            .shown
+            .map(|g| frame_weights(&g, &dec.lin, &job.p, &job.pl));
         // After the develop, so no `levels` lock is held (lock order: `held`, then `levels`).
         self.trim_held(sess.id);
-        out
+        let (img, backend) = out?;
+        let skipped = masks.skipped;
+        Ok((img, backend, MaskInfo { skipped, shown }))
     }
 
     /// Stages 2–5 of `job.pl.grow`: the frame, on the GPU when there is one.
@@ -2051,7 +2255,7 @@ impl Engine {
             j.seed,
             j.subject,
             j.pl.s,
-            dec.lin.raw,
+            dec.lin.fades(),
         );
         let backend = match self.backend() {
             // ponytail: a rectangle above the adapter's texture limit or `gpu_cap` renders on the
@@ -2100,7 +2304,7 @@ impl Engine {
             );
             return Ok(None);
         }
-        let key = (dec.gen, j.spots, [lw, lh, r.x, r.y, r.w, r.h]);
+        let key = (dec.gen, j.base, [lw, lh, r.x, r.y, r.w, r.h]);
         if !g.has(&key) {
             let px = region(dec, j)?;
             g.upload(key, &px, r.w, r.h);
@@ -2116,6 +2320,7 @@ impl Engine {
             (grain_cells(r.x, r.w, size), grain_cells(r.y, r.h, size))
         });
         let curves = gpu::CurveTex::new(&j.p.curves_preset, &j.p.curves_photo);
+        let layers = g.set_layers(dec.gen, &j.p.local_layers);
         let uni = gpu::Uni::new(&gpu::UniIn {
             p: &j.p,
             auto_ev: j.auto_ev,
@@ -2128,7 +2333,8 @@ impl Engine {
             seed: j.seed,
             scale: j.pl.s,
             curves: curves.as_ref(),
-            raw: dec.lin.raw,
+            desat: dec.lin.fades(),
+            layers: &layers,
         });
         let cells = cells.as_ref().map(|(x, y)| (x.as_slice(), y.as_slice()));
         let lut = j.lut.as_ref().map(|(k, l)| (k.as_str(), *l));
@@ -2147,7 +2353,7 @@ impl Engine {
             haze: j
                 .p
                 .haze
-                .as_deref()
+                .as_ref()
                 .filter(|_| j.p.dehaze > 0.0)
                 .map(|m| (dec.gen, m)),
             cells,
@@ -2200,6 +2406,12 @@ impl Engine {
 /// which the GPU reads from a texture and never computes.
 fn grain_cells(o: usize, n: usize, size: f32) -> Vec<u32> {
     (o..o + n).map(|x| (x as f32 / size) as u32).collect()
+}
+
+/// What a frame says of the masks: those left out, and the weights to tint, one per pixel.
+struct MaskInfo {
+    skipped: Vec<Skipped>,
+    shown: Option<Vec<f32>>,
 }
 
 /// An 8-bit RGBA image row-major, `w·h·4` bytes with [`FRAME_HEADER`] spare capacity.
@@ -2262,6 +2474,7 @@ fn frame(img: Rgba, backend: Backend) -> Frame {
         backend,
         ms: 0.0,
         embedded: false,
+        skipped_masks: Vec::new(),
     }
 }
 
@@ -2346,7 +2559,7 @@ mod explain_tests {
                 orientation: 1,
                 raw: false,
                 knots: None,
-                has_matrix: false,
+                cam: None,
             })
             .unwrap_or(SessionId(0));
         let map = eng.focus_map_doc(sess, &EditDoc::default());
@@ -2398,7 +2611,11 @@ mod retouch_tests {
             orientation,
             raw: true,
             knots,
-            has_matrix: true,
+            cam: Some(render::CamColor {
+                xyz2cam: rawler::imgop::xyz::SRGB_TO_XYZ_D65,
+                wb: [2.0, 1.0, 1.5],
+                top: [1.0; 3],
+            }),
         })
         .unwrap()
     }
@@ -2441,6 +2658,7 @@ mod retouch_tests {
                 clip_shadows: false,
                 dragging: false,
                 uncropped: false,
+                show_mask: None,
             },
         )
         .unwrap()
@@ -2534,6 +2752,7 @@ mod retouch_tests {
                     clip_shadows: false,
                     dragging: false,
                     uncropped: false,
+                    show_mask: None,
                 },
             )
             .unwrap();
@@ -2552,8 +2771,9 @@ mod retouch_tests {
         d.set("detail.nr.luma", "40").unwrap();
         d.set("detail.dehaze", "30").unwrap();
         d.set("optics.distortion", "false").unwrap();
+        d.set("optics.distortion_amount", "35").unwrap();
         let e = Engine::new(false);
-        let s = session(&e, 1, None);
+        let s = session(&e, 1, Some(vec![1.0, 0.98, 0.93]));
         let shown = e
             .explain_doc(s, 1, &d, ExplainView::Crop1to1 { w: 1200, h: 800 })
             .unwrap();
@@ -2607,5 +2827,300 @@ mod retouch_tests {
         let p = e.retouch_point(s, &d, 0.0, 0.0, true).unwrap();
         assert!((0.0..=1.0).contains(&p.x) && (0.0..=1.0).contains(&p.y));
         assert!(e.retouch_source(s, &d, 0.5, 0.5, 0.5).is_err());
+    }
+
+    /// S03-A59: a place of the decoded frame is where its mark says while the manual distortion changes, with and
+    /// without a camera's knots and a crop; a click there and the white balance picker find the same place.
+    #[test]
+    fn s03_a59_places_follow_the_manual_distortion() {
+        // A patch far from the centre, where the lens moves it.
+        let (x, y) = (300usize, 220usize);
+        let px = (0..W * H).map(|i| {
+            if (i % W).abs_diff(x) <= 6 && (i / W).abs_diff(y) <= 6 {
+                [0.5, 0.4, 0.3]
+            } else {
+                [0.02, 0.02, 0.05]
+            }
+        });
+        let px: Vec<_> = px.collect();
+        let place = Spot {
+            x: to_frac(x as f32, W),
+            y: to_frac(y as f32, H),
+            r: 0.01,
+            ..spot()
+        };
+        let mut seen = Vec::new();
+        for knots in [None, Some(vec![1.0, 0.98, 0.93])] {
+            let e = Engine::new(false);
+            let s = e
+                .open_linear(Linear {
+                    px: px.clone(),
+                    w: W,
+                    h: H,
+                    orientation: 1,
+                    raw: false,
+                    knots,
+                    cam: None,
+                })
+                .unwrap();
+            let mut white = None;
+            for (amount, crop) in ["-100", "-40", "0", "40", "100"]
+                .into_iter()
+                .flat_map(|a| [(a, "0,0,1,1"), (a, "0.1,0.1,0.6,0.7")])
+            {
+                let mut d = doc(&[]);
+                d.set("optics.distortion_amount", amount).unwrap();
+                d.set("geometry.crop", crop).unwrap();
+                let mut with = d.clone();
+                with.add_spot(place.clone()).unwrap();
+                let m = e.retouch_marks(s, &with, false).unwrap();
+                let (u, v) = (m.marks[0].u, m.marks[0].v);
+
+                let f = e
+                    .explain_doc(s, 1, &d, ExplainView::Crop1to1 { w: m.ow, h: m.oh })
+                    .unwrap();
+                let (mut n, mut sx, mut sy) = (0.0, 0.0, 0.0);
+                for (i, p) in f.rgba.chunks_exact(4).enumerate() {
+                    if p[0] > 110 {
+                        n += 1.0;
+                        sx += (i % f.width as usize) as f64;
+                        sy += (i / f.width as usize) as f64;
+                    }
+                }
+                let what = format!("{amount} {crop}");
+                let at = (u * f64::from(m.ow) - 0.5, v * f64::from(m.oh) - 0.5);
+                let off = (sx / n - at.0).hypot(sy / n - at.1);
+                assert!(off < 1.0, "{what}: the patch is {off} px from its mark");
+
+                let back = e.retouch_point(s, &d, u, v, false).unwrap();
+                let off = ((back.x - place.x) * W as f64).hypot((back.y - place.y) * H as f64);
+                assert!(off < 0.5, "{what}: {off}");
+                let got = e.pick_white(s, &d, u as f32, v as f32).unwrap();
+                assert_eq!(got, *white.get_or_insert(got), "{what}");
+                seen.push(u);
+            }
+        }
+        assert!((seen[0] - seen[8]).abs() * W as f64 > 20.0, "{seen:?}");
+
+        // The ring has the area the spot covers, wherever round the centre it lies.
+        let e = Engine::new(false);
+        let s = session(&e, 1, None);
+        for amount in ["-100", "0", "100"] {
+            for (x, y) in [(1100.0f32, 400.0f32), (600.0, 60.0), (1000.0, 700.0)] {
+                let mut d = doc(&[]);
+                d.set("optics.distortion_amount", amount).unwrap();
+                let mut with = d.clone();
+                let at = Spot {
+                    x: to_frac(x, W),
+                    y: to_frac(y, H),
+                    ..place.clone()
+                };
+                with.add_spot(at).unwrap();
+                let m = e.retouch_marks(s, &with, false).unwrap();
+                let inside = |m: &Mapper, _: &Decoded, (ow, oh): (usize, usize)| {
+                    let spot = (0..ow * oh).filter(|i| {
+                        let (px, py) = m.map((i % ow) as f32, (i / ow) as f32);
+                        (px - x).hypot(py - y) <= 0.01 * W as f32
+                    });
+                    spot.count() as f64
+                };
+                let covered = e.mapped(s, &d, false, inside).unwrap();
+                let ring = std::f64::consts::PI * (m.marks[0].r * f64::from(m.ow)).powi(2);
+                let what = format!("{amount} {x},{y}: ring {ring}, spot {covered}");
+                assert!((ring / covered - 1.0).abs() < 0.05, "{what}");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+mod mask_tests {
+    use super::*;
+    use serde_json::json;
+
+    /// S03-A66: a people mask, with a made-up answer of the model: the GPU against the CPU, "no person found" named,
+    /// the grids counted while they are held, and kept over a "before" frame.
+    #[test]
+    fn s03_a66_people_masks_and_their_memory() {
+        let (w, h) = (600usize, 400usize);
+        let px = (0..w * h).map(|i| [0.05 + 0.3 * (i % w) as f32 / w as f32, 0.2, 0.15]);
+        let lin = Linear {
+            px: px.collect(),
+            w,
+            h,
+            orientation: 1,
+            raw: true,
+            knots: None,
+            cam: None,
+        };
+        let people = |raw_max| {
+            let n = subject::REFINED;
+            let inside = |i: usize| (n / 4..n / 2).contains(&(i % n)) && i / n > n / 3;
+            People {
+                px: (0..n * n).map(|i| f32::from(u8::from(inside(i)))).collect(),
+                guide: vec![0.5; n * n],
+                raw_max,
+            }
+        };
+        let person = json!({ "parts": [{ "shape": { "subject": { "model": subject::MODEL_ID } } }],
+            "adjust": { "exposure_ev": 1.5, "saturation": -50 } });
+        let brush = json!({ "parts": [{ "shape": { "brush": { "strokes": [
+            { "r": 0.1, "soft": 0.5, "pts": [500, 500, 3000, 3000] }, { "r": 0.1, "soft": 0.5, "pts": [3000, 500] }
+        ] } } }], "range": { "luma": [0.1, 0.2, 0.8, 0.9] }, "adjust": { "exposure_ev": -1 } });
+        let render = |e: &Engine, s, id, masks: serde_json::Value, before| {
+            let doc = json!({ "v": 3, "ops": [{ "local": { "masks": masks } }] }).to_string();
+            let edit::Loaded::Current(doc) = EditDoc::parse(&doc).unwrap() else {
+                panic!("newer");
+            };
+            let view = View {
+                zoom: Zoom::Fit,
+                center: (0.5, 0.5),
+                viewport: (600, 400),
+            };
+            let req = DocRequest {
+                request_id: id,
+                doc,
+                view,
+                before,
+                clip_highlights: false,
+                clip_shadows: false,
+                dragging: false,
+                uncropped: false,
+                show_mask: None,
+            };
+            e.render_doc(s, &req).unwrap()
+        };
+        let open = |e: &Engine, raw_max| {
+            let s = e.open_linear(lin.clone()).unwrap();
+            assert!(lock(&e.held)
+                .last()
+                .unwrap()
+                .1
+                .people
+                .set(Some(people(raw_max)))
+                .is_ok());
+            s
+        };
+        let (cpu, any) = (Engine::new(false), Engine::new(true));
+        let (c, g) = (open(&cpu, 0.99), open(&any, 0.99));
+        let a = render(&cpu, c, 1, json!([person, brush]), false);
+        let b = render(&any, g, 1, json!([person, brush]), false);
+        assert!(a.skipped_masks.is_empty());
+        assert!(max_channel_diff(&a.rgba, &b.rgba).unwrap() <= 2);
+        let without = render(&cpu, c, 2, json!([brush]), false);
+        assert!(max_channel_diff(&a.rgba, &without.rgba).unwrap() > 20);
+
+        let held = |e: &Engine| lock(&e.held).last().unwrap().1.bytes();
+        let decode = (w * h * 12) as u64;
+        let cells = (w * h * 4) as u64;
+        // The frame is at full size, so no level is kept: grid, brush without its newest stroke, tones, people.
+        let found = (subject::REFINED * subject::REFINED * 4) as u64;
+        assert_eq!(held(&cpu), decode + 5 * cells + found);
+        assert_eq!(held(&any), decode + 6 * cells + found);
+        render(&cpu, c, 3, json!([brush]), true);
+        assert_eq!(held(&cpu), decode + 5 * cells + found);
+        render(&cpu, c, 4, json!([]), false);
+        assert_eq!(held(&cpu), decode + found);
+
+        let nobody = open(&cpu, subject::FOUND_MIN - 0.01);
+        let f = render(&cpu, nobody, 1, json!([person, brush]), false);
+        let why = local::Skip::NoPerson;
+        assert_eq!(f.skipped_masks, [Skipped { mask: 0, why }]);
+        assert!(f.rgba == without.rgba);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+mod face_tests {
+    use super::*;
+    use serde_json::json;
+
+    /// S03-A71: with a made-up answer of the face detector, the preview develops at the export's exposure, as shot and at a
+    /// `wb_preset`, held back by the face, with the target and the slider on top. The masks' exposure is not held back.
+    #[test]
+    fn s03_a71_faces_hold_back_preview_and_export_alike() {
+        let (w, h) = (300usize, 200usize);
+        let face = [0.3f32, 0.2, 0.5, 0.5];
+        let px = (0..w * h).map(|i| {
+            let (x, y) = ((i % w) as f32 / w as f32, (i / w) as f32 / h as f32);
+            let skin = (face[0]..face[2]).contains(&x) && (face[1]..face[3]).contains(&y);
+            if skin {
+                [0.2, 0.13, 0.09]
+            } else {
+                [0.02 + 0.02 * x, 0.03, 0.02]
+            }
+        });
+        let lin = Linear {
+            px: px.collect(),
+            w,
+            h,
+            orientation: 1,
+            raw: true,
+            knots: None,
+            cam: Some(render::CamColor {
+                xyz2cam: [
+                    [0.7374, -0.2389, -0.0551],
+                    [-0.5435, 1.3162, 0.2519],
+                    [-0.1006, 0.1795, 0.6552],
+                ],
+                wb: [2.6, 1.0, 1.8],
+                top: [1.0; 3],
+            }),
+        };
+        let e = Engine::new(false);
+        let mut seen = Vec::new();
+        for (i, wb) in ["as_shot", "tungsten"].into_iter().enumerate() {
+            let doc =
+                json!({ "v": 3, "ops": [{ "basic": { "wb_preset": wb, "exposure_ev": 0.3 } }] });
+            let edit::Loaded::Current(doc) = EditDoc::parse(&doc.to_string()).unwrap() else {
+                panic!("newer");
+            };
+            let (look, _) = resolve_doc(&doc).unwrap();
+            for faces in [vec![face], vec![]] {
+                let s = e.open_linear(lin.clone()).unwrap();
+                let dec = lock(&e.held).last().unwrap().1.clone();
+                dec.faces.set(faces.clone()).unwrap();
+                let view = View {
+                    zoom: Zoom::Fit,
+                    center: (0.5, 0.5),
+                    viewport: (600, 400),
+                };
+                let req = DocRequest {
+                    request_id: 1,
+                    doc: doc.clone(),
+                    view,
+                    before: false,
+                    clip_highlights: false,
+                    clip_shadows: false,
+                    dragging: false,
+                    uncropped: false,
+                    show_mask: None,
+                };
+                let f = e.render_doc(s, &req).unwrap();
+                let st = render::stages_with(lin.clone(), &look, &doc, 0, |_, size, o, ev| {
+                    assert_eq!((size, o, ev), ((w, h), 1, dec.seen_ev()));
+                    faces.clone()
+                });
+                let want = render::quantize8(&st.frame);
+                let rgb: Vec<u8> = f
+                    .rgba
+                    .chunks_exact(4)
+                    .flat_map(|p| p[..3].to_vec())
+                    .collect();
+                assert!(max_channel_diff(&rgb, want.as_raw()).unwrap() <= 1, "{wb}");
+                let p = edit::resolve(&look.preset, &doc);
+                let cam = CamWb::new(&lin, p.wb_preset);
+                let ev = dec.auto_ev(cam.as_ref());
+                assert_eq!(st.info.auto_ev, ev + p.exposure_target_ev, "{wb}");
+                let free = dec.measured_at(cam.as_ref()).auto_ev;
+                assert_eq!(ev < free - 0.3, !faces.is_empty(), "{wb}: {ev} {free}");
+                assert_eq!(dec.seen_ev(), render::auto_exposure_ev(&lin.px));
+                seen.push(((i, faces.len()), ev));
+            }
+        }
+        // The skin is measured at the balance in use.
+        assert!((seen[0].1 - seen[2].1).abs() > 0.05, "{seen:?}");
     }
 }

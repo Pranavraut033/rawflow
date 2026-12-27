@@ -125,7 +125,8 @@ struct LookPresetsView: View {
     }
 }
 
-/// One preset drawn on this photo. The pointer on it previews it on the canvas; a click applies it.
+/// One preset drawn on this photo. The pointer on it previews it on the canvas; a click applies it; its menu makes it a
+/// favourite, as the star in the Presets view does.
 private struct PresetCard: View {
     let model: EditModel
     let entry: PresetEntry
@@ -183,7 +184,13 @@ private struct PresetCard: View {
         .kitButton(.tile, tokens)
         .tileRing(tokens, outset: 3)
         .disabled(!ok)
-        .help(ok ? entry.name : "This preset cannot be used.")
+        .contextMenu {
+            let presets = model.app.presetShelf
+            if ok {
+                Button(presets.isFav(entry) ? "Remove from favourites" : "Add to favourites") { presets.toggleFavourite(entry) }
+            }
+        }
+        .help(ok ? "\(entry.name) · right-click for favourites" : "This preset cannot be used.")
         .onHover { model.hover(ok && $0 ? entry.id : nil) }
         .onChange(of: image) { _, new in
             // The model drops the images on every photo switch: the old one stays until the new one is drawn.
@@ -223,7 +230,62 @@ extension View {
     }
 }
 
-/// The Look tab: Auto with its reason, the presets, Strength, then Save / Share / Import.
+/// The top of the Look tab, which does not scroll: the preset this photo uses and its Strength, so both are in sight
+/// however far down the picked card is.
+struct PinnedLook: View {
+    let model: EditModel
+    let tokens: Tokens
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            PresetInfo(model: model, tokens: tokens)
+            if let panel = model.panel {
+                StrengthRow(model: model, control: panel.strength, tokens: tokens).disabled(model.controlsOff)
+            }
+        }
+        .allowsHitTesting(!model.opening)  // as `LookPanel`
+        .pinnedTop(tokens)
+    }
+}
+
+/// The preset this photo uses and, at the right, its colour table (S10 §2.2a info line). Its own view: it reads the
+/// document. Always one line, so nothing under it moves when a card is picked.
+private struct PresetInfo: View {
+    let model: EditModel
+    let tokens: Tokens
+
+    var body: some View {
+        let (name, table) = text
+        HStack(spacing: Scale.Space.s) {
+            Text(verbatim: name).truncationMode(.tail).help(Text(verbatim: name))
+            Spacer(minLength: 0)
+            if let table {
+                Text(verbatim: table).font(.scale(.caption)).foregroundStyle(tokens(.muted)).fixedSize()
+            }
+        }
+        .lineLimit(1)
+        .frame(minHeight: UIPolicy.minimumTarget)
+        .accessibilityElement(children: .combine)
+        .loading(model.fineMeta == nil && (model.opening || model.fineBusy), label: "Reading the preset…") {
+            SkeletonText(tokens: tokens)
+        }
+    }
+
+    private var text: (name: String, table: String?) {
+        guard let preset = DocPath.get(model.doc, "preset")?.string else { return ("No preset", nil) }
+        // The core's answer about the preset before this one says nothing of this one.
+        let meta = model.fineMeta.flatMap { $0.preset == preset ? $0 : nil }
+        if meta?.presetMissing == true { return ("This photo's preset is not installed.", nil) }
+        // `app.presets` has the name when the shelf or the search hides the card.
+        let name = ((model.shelves?.shown ?? []) + model.app.presets).first { $0.id == preset }?.name
+        return (
+            "Preset: \(name ?? PresetsModel.bareId(preset))",
+            meta?.lut.map { "Colour table, \(Int(($0 * 100).rounded()))%" }
+        )
+    }
+}
+
+/// The Look tab under `PinnedLook`: Auto with its reason, the copied edits, the presets, then Save / Share / Import.
 struct LookPanel: View {
     @Bindable var model: EditModel
     let tokens: Tokens
@@ -256,19 +318,22 @@ struct LookPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Scale.Space.m) {
             auto.disabled(model.controlsOff)
-            CopiedEdits(model: model, tokens: tokens)
+            if !model.app.clipboard.isEmpty { CopiedEdits(model: model, tokens: tokens) }
             // Retry must work without a photo too.
             LookPresetsView(model: model, tokens: tokens).disabled(model.controlsOff && !model.shelvesFailed)
-            if let panel = model.panel {
-                StrengthRow(model: model, control: panel.strength, tokens: tokens).disabled(model.controlsOff)
-            }
             actions.disabled(model.controlsOff)
         }
         // As the Fine-tune tab: a photo that opens fast does not grey the panel. Until it is open nothing takes a click
         // here, and the model and `SliderRow` refuse the keys.
         .allowsHitTesting(!model.opening)
         .padding(PanelView.rowPadding)
-        .sheet(item: $sheet, onDismiss: { model.requeryPresets() }) { sheet in
+        .sheet(
+            item: $sheet,
+            onDismiss: {
+                model.requeryPresets()
+                model.refreshFine()  // an import may have brought the preset that was not installed
+            }
+        ) { sheet in
             switch sheet {
             case .save(let docJson, let activeId):
                 SaveSheet(model: model.app.presetShelf, tokens: tokens, docJson: docJson, activeId: activeId)
@@ -352,7 +417,7 @@ struct LookPanel: View {
 
 /// "Copied edits": the clipboard history in sight (pinned first, then the most recent), each with the photo it came
 /// from. A click pastes that entry into the open photo with the groups last chosen, as ⌘V does; the menu pins and
-/// removes. "Paste edits…" still chooses the groups.
+/// removes. "Paste edits…" still chooses the groups. Not shown while nothing is copied.
 private struct CopiedEdits: View {
     let model: EditModel
     let tokens: Tokens
@@ -363,21 +428,15 @@ private struct CopiedEdits: View {
         let app = model.app
         VStack(alignment: .leading, spacing: Scale.Space.xs) {
             PanelSubheader(title: "Copied edits", tokens: tokens)
-            if app.clipboard.isEmpty {
-                Text("Copy a photo's edits (⌘C) and they stay here, one click from the next photo.")
-                    .font(.scale(.caption)).foregroundStyle(tokens(.muted))
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: Scale.Space.xs) {
-                        ForEach(Array(app.clipboard.enumerated()), id: \.offset) { index, entry in
-                            tile(entry, at: index)
-                        }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: Scale.Space.xs) {
+                    ForEach(Array(app.clipboard.enumerated()), id: \.offset) { index, entry in
+                        tile(entry, at: index)
                     }
                 }
-                .disabled(model.controlsOff || app.batchRunning)
-                if let error = app.clipboardError { NoticeLine(.error, error, tokens) }
             }
+            .disabled(model.controlsOff || app.batchRunning)
+            if let error = app.clipboardError { NoticeLine(.error, error, tokens) }
         }
     }
 

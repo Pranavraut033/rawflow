@@ -30,7 +30,7 @@ a core function (ENGINEERING §2.2). View layout, menus and shortcuts are S10.
 3. **Typed contract** (§3.9). Requests and responses are the core's Rust types; `ts-rs` generates TypeScript into
    `app/src/bindings/` by `cargo test -p rawflow-app export_bindings`; CI fails when they differ from the committed
    files. The UI calls commands only through the generated wrappers. The one sanctioned string payload is an edit
-   document: a JSON string passed to `EditDoc::parse`, so S01's parser and codes are the boundary. (`S09-A2`, `S09-A3`, `S09-A5`)
+   document: a JSON string passed to `EditDoc::parse`, so S01's parser and codes are the boundary. (`S09-A2`, `S09-A3`, `S09-A5`, `S09-A49`)
 4. **Errors.** Every command returns `Result<T, IpcError>` (§3.3); the UI shows `message` on its §3.4 surface and never
    writes its own text for a core error. A panic in a command or job is caught at its boundary (`E_INTERNAL`); the
    `Library` mutex poisoned by it is cleared (the transaction rolled back), so later commands work. (`S09-A4`–`S09-A7`)
@@ -67,9 +67,13 @@ a core function (ENGINEERING §2.2). View layout, menus and shortcuts are S10.
     `E_LIBRARY_BUSY`, `E_SYNC_BUSY`, `E_EXPORT_BUSY`. Quit with jobs running sets every cancel flag, waits up to 10 s
     (each core function stops between items), then exits; a job still running is abandoned and its next run resumes
     (S04, S07, S08 runs are resumable). (`S09-A25`, `S09-A26`, `S09-A42`)
-11. **Security** (§3.8): only the bundled UI loads; the UI has no file-system, shell or HTTP capability; the app makes no
-    network request of its own; rclone, started only by the core, is the only network activity. (`S09-A27`–`S09-A31`,
-    `S09-A37`)
+11. **Security** (§3.8): only the bundled UI loads; the UI has no file-system, shell or HTTP capability; the
+    app makes no network request that the person did not ask for. There are two kinds, both made by the core: rclone, and
+    the download of an optional model after a click (`models.rs`: scene recognition, finding people, finding animals).
+    A download is written to `<name>.part`, checked against the pinned size and BLAKE3, then renamed; a stopped or broken
+    one leaves no file, and one model is downloaded once at a time, also between the app and the CLI. A removal is refused
+    while the model is downloaded and while an export that needs it runs (S08 item 22). (`S09-A27`–`S09-A31`,
+    `S09-A37`, `S09-A47`, `S09-A48`)
 12. **Logging.** `<data_dir>/logs/rawflow.log`, rotated at 2 MiB, 5 files kept; errors with code and context; no photo
     content, no file name beyond the last path component, no tokens. (`S09-A32`, `S09-A33`)
 13. **Testing.** Command wrappers are tested in Rust by calling the command functions with a temp library, no window; UI
@@ -91,8 +95,8 @@ Request fields are the core function's arguments by name, with the owning sheet'
 | S01 | `library_undo`, `library_redo`, `library_reset` | `Library::undo`, `redo`, `reset` | `hash` | `bool` | Q |
 | S01 | `library_restore`, `library_snapshot`, `library_set_rating`, `library_set_flag` | `Library::restore`, `snapshot`, `set_rating`, `set_flag` | `hash` + `seq`; `label`; `rating: u8`; `flag: Flag` | as S01 §3.5 | Q |
 | S01 | `library_export_counts`; `library_migrate_v1` | `Library::export_counts`; `migrate_v1` | —; `dry_run` | `Counts`; `MigrationReport` | Q; J |
-| S03 | `preview_backend`, `preview_open`, `preview_close` | `preview::Engine::backend`, `open`, `close` | —; `path`, `wb: WbPreset`; `session` | `Backend`; `SessionId`; `()` | Q |
-| S03 | `preview_render` | `preview::Engine::render_doc` | `session`, `DocRequest` (S03 §3; its document as `doc_json`; `uncropped` defaults to false) | raw bytes, §3.6 | Q |
+| S03 | `preview_backend`, `preview_open`, `preview_close` | `preview::Engine::backend`, `open`, `close` | —; `path`, `wb: WbPreset` (not read since 2026-12-26: the decode is always as shot); `session` | `Backend`; `SessionId`; `()` | Q |
+| S03 | `preview_render` | `preview::Engine::render_doc` | `session`, `DocRequest` (S03 §3; its document as `doc_json`; `uncropped` defaults to false, `show_mask` to none) | raw bytes, §3.6 | Q |
 | S03 | `preview_hover` | `preview::Engine::hover_doc` | `session`, `request_id`, `doc_json`, `preset_id`, `view: Option<View>` (when set, the frame is that view as a main render would draw it, so a zoomed hover lines up with the main frame; absent: the whole picture at long edge 320) | raw bytes, §3.6 | Q |
 | S03 | `preview_look_thumbs` | `preview::Engine::look_thumbs_doc` | `session`, `request_id`, `doc_json`, `preset_ids`, `long_edge` | raw bytes, §3.6 frames back to back, `kind` 3 | Q |
 | S03 | `preview_histogram` | `preview::Engine::histogram_doc` | `session` and S03 §3's arguments, document as `doc_json` | `Histogram` | Q |
@@ -103,6 +107,9 @@ Request fields are the core function's arguments by name, with the owning sheet'
 | S03 | `preview_retouch_point` | `preview::Engine::retouch_point` | `session`, `doc_json`, `u`, `v`, `uncropped` (default false) | `RetouchPoint` | Q |
 | S03 | `preview_retouch_source` | `preview::Engine::retouch_source` | `session`, `doc_json`, `x`, `y`, `r` | `RetouchSource` | Q |
 | S03 | `preview_retouch_marks` | `preview::Engine::retouch_marks` | `session`, `doc_json`, `uncropped` (default false) | `RetouchMarks` | Q |
+| S03 | `preview_local_new` | `preview::Engine::local_new` | `session`, `doc_json`, `shape: LocalKind` | `LocalMask` | Q |
+| S03 | `preview_local_points` | `preview::Engine::local_points` | `session`, `doc_json`, `at: Vec<[f64; 2]>`, `r` (default 0), `uncropped` (default false) | `LocalPoints` | Q |
+| S03 | `preview_local_marks` | `preview::Engine::local_marks` | `session`, `doc_json`, `uncropped` (default false) | `LocalMarks` | Q |
 | S03 | `preview_faces` | `preview::Engine::faces` | `session`, `doc_json` | `Vec<[f64; 4]>` | Q |
 | S04 | `library_add_folder`; `library_remove_folder`; `library_folders` | `Library::add_folder`; `remove_folder`; `folders` | `path`; `FolderId`; — | `FolderId`; `()`; `Vec<Folder>` | Q |
 | S04 | `library_scan`; `library_hash_pending` | `Library::scan`; `hash_pending` | `FolderId`, `show_paired_jpegs`; `max_files`, `visible: Vec<PathBuf>` | `ScanReport`; `HashReport` | J |
@@ -113,13 +120,14 @@ Request fields are the core function's arguments by name, with the owning sheet'
 | S05 | `workflow_paste_batch` | `workflow::paste_batch` | `doc_json` (the clipboard document), `groups: Vec<Group>`, `targets: Vec<ItemKey>` | `BatchReport` | J |
 | S05 | `workflow_apply_preset_batch`; `workflow_auto_batch` | `workflow::apply_preset_batch`; `auto_batch` | `preset_id`, `targets`; `targets` | `BatchReport` | J |
 | S05 | `workflow_auto` | `workflow::auto_one(&Library, hash) -> Result<AutoDoc, AutoError>` (`AutoDoc { doc, reason, expect_cursor }`; a scene-model error falls back to rules only) | `hash` | `AutoDoc` (the UI commits it with origin `auto`) | Q |
-| S05 | `edit_reset_group`, `edit_before_doc` | `edit::reset_group`, `before_doc` | `doc_json` (+ `group: Group`) | `EditDoc` | Q |
+| S05 | `edit_reset_group`, `edit_before_doc` | `edit::reset_group`, `before_doc` | `doc_json` (+ `group: Group`, `section: bool` = false: the panel header's reset, `edit::reset_section`) | `EditDoc` | Q |
 | S10 | `edit_rotate`; `edit_crop_nudge` | `edit::rotate_by`; `edit::crop_nudge`, or `edit::crop_nudge_lock` with `ratio` | `doc_json`, `quarter_turns`; `rect`, `handle: CropHandle`, `dx`, `dy`, `ratio: Option<f64>` | `EditDoc`; `[f64; 4]` | Q |
 | S10 | `edit_flip` | `edit::flip_by` (toggles `geometry.flip_h` or `flip_v`; the crop mirrors with the picture) | `doc_json`, `horizontal: bool` | `EditDoc` | Q |
 | S10 | `edit_crop_snap` | `edit::crop_nudge_snap` (a drag within 2% of a menu ratio snaps to it, far edge kept; `snap: false` is `crop_nudge`) | `rect`, `handle: CropHandle`, `dx`, `dy`, `aspect`, `snap: bool` | `CropNudge { rect, ratio: Option<String> }` (`ratio` = the snapped or matching menu id, `edit::crop_ratio_of`) | Q |
 | S10 | `edit_crop_fit` | `edit::crop_fit` | `rect`, `frac` | `[f64; 4]` | Q |
 | S10 | `edit_crop_swap` | `edit::crop_swap` | `rect`, `ratio`, `aspect` | `CropSwap` | Q |
 | S10 | `edit_curve` | `edit::curve_edit` | `doc_json`, `channel: CurveChannel`, `op: CurveOp` | `CurveEdit` | Q |
+| S05 | `edit_local` | `edit::local_edit` | `doc_json`, `op: LocalOp` | `LocalEdit` | Q |
 | S05 | `edit_origin_label` | `edit::origin_label` | `origin`, `label`, `preset_name`, `device_name` | `String` | Q |
 | S14 | `edit_panel` | `edit::panel` | — | `Panel` (S14 §3.4) | Q |
 | S10 §2.4 | `edit_panel_state`; `edit_panel_change`; `edit_panel_used` | `PanelRun::state`; `change`; `used` (run in `AppState`) | —; `change`, `id`; `ids` | `PanelState`; `PanelState`; — | Q |
@@ -140,7 +148,7 @@ Request fields are the core function's arguments by name, with the owning sheet'
 | S07 | `sync_run`; `sync_download_original` | `sync::run`; `download_original` | —; `hash` | `SyncReport`; `PathBuf` | J |
 | S07 | `sync_set_folder_originals`, `sync_set_mode` | `sync::set_folder_originals`, `set_mode` | `folder`, `on: bool`; `mode` | `()` | Q |
 | S07 | `sync_list` | `sync::list` | `kind` (`Proposals` \| `CloudOnly` \| `Trash` \| `Conflicts`) | `Vec<SyncListItem>` | Q |
-| S08 | `export_plan`; `export_run` | `export::plan`; `run` | `keys: Vec<ItemKey>`, `settings: ExportSettings`; `plan: ExportPlan` | `ExportPlan`; `ExportReport` | Q; J |
+| S08 | `export_plan`; `export_run` | `export::plan`; `export::run_locked` | `keys: Vec<ItemKey>`, `settings: ExportSettings`; `plan: ExportPlan` | `ExportPlan`; `ExportReport` | Q; J |
 | S04 | `library_metadata` | `exif::read` (S04 item 30) | `path` | `Meta` | Q |
 | S04 | `library_details` | `details::details` (the Edit view's Details tab: `important` rows in a fixed order, `all` = the rest of rawler's EXIF fields for a RAW, sorted by label, `missing` = the standard labels the file does not record, S04 item 34) | `path`, `hash: Option<String>` | `Details { important: Vec<Detail>, all: Vec<Detail>, missing: Vec<String> }`, `Detail { label, value }` | Q |
 | S04 | `library_info_get`; `library_info_set` | `Library::info_get`; `info_set` (S04 items 31–32; set replaces the whole record and sends `library_changed`) | `hash`; `hash`, `info: PhotoInfo` | `PhotoInfo { title, caption, keywords, creator, copyright }`; `()` | Q |
@@ -158,11 +166,14 @@ Request fields are the core function's arguments by name, with the owning sheet'
 | S13 | `backup_runs`; `backup_check` | `backup::runs`; `backup::check` (S13 §3.10) | —; `runs: Vec<i64>` (empty: all) | `Vec<BackupRun>` (both) | Q; J |
 | S13 | `backup_restore_plan`; `backup_restore_apply` | `backup::restore_plan`; `backup::restore_apply` (S13 §3.11) | `run`, `target`; `plan_id` | `RestorePlan`; `RestoreReport` | Q; J (sends `library_changed` with `folders`) |
 | S13 | `library_trip_merge_plan`; `library_trip_merge_apply` | `trips::merge_plan`; `trips::merge_apply` | `from`, `into` | `MergePlan`; `MergeReport` | Q; J (not cancellable; progress 0 of 1, 1 of 1) |
+| S04 | `library_copies`; `library_copy_plan` | `library::copies`; `library::copy_plan` (S04 items 36–37); both answer when the library does not open | —; `id` | `Vec<LibraryCopy>`; `CopyPlan` | Q |
+| S04 | `library_copy_daily`; `library_copy_restore` | `Library::copy_daily`; `library::restore_copy` between closing and opening the library (S04 item 38) | —; `id` | `Option<LibraryCopy>`; `CopyRestored` | J, not cancellable (restore sends `library_changed` with `folders`) |
 | S10 | `library_grid_query` | `GridOptions::query`, `Library::query` | `folder`, `options` | `Vec<Item>` | Q |
 | S06 | `preset_shelf_query` | `presets::shelf_query` (favourites and hidden from `settings`) | `shelf`, `query`, `doc_preset` | `PresetShelves` | Q |
 | S06 | `library_apply_preset` | `workflow::apply_preset_batch` for one photo, then `Library::state` (sends `library_changed` when it wrote) | `hash`, `preset_id` | `PhotoState` | Q |
 | S12 (Phase 7) | `upscale_models`; `upscale_fetch`; `upscale_run`; `upscale_output_size` | S12 §3 | S12 §3 | S12 §3 | Q; J; J; Q |
 | S12 | `auto_reason_parts` | `auto::reason_parts` | `reason: String` | `Vec<(String, Vec<String>)>` | Q |
+| S09 | `models_status`; `model_fetch`; `model_remove` | `models::status`; `models::fetch`; `models::remove` (item 11) | —; `id`; `id` (`clip`, `subject`, `animals`; another one → `E_ARG`) | `Vec<ModelInfo>`; `ModelInfo`; `ModelInfo` (`{ id, name, purpose, bytes, license, source, state }`, `state`: `not_installed`, `downloading`, `installed`, `unavailable` in a build without `clip`) | Q; J; Q |
 | S09 | `job_cancel` | sets the job's cancel flag | `job: JobId` | `bool` (§3.2) | Q |
 | S09 | `settings_get`, `settings_set`, `local_get`, `local_set` | `Library::settings`, `set_setting`, `local_setting`, `set_local_setting` (§3.7) | —; `Setting`; `key`; `key`, `value` | JSON object; `()`; JSON value or null; `()` | Q |
 | — | no command | `EditDoc::parse`, `set`, `to_canonical_json`, `validate`; `Library::open` and `preview::Engine::new` (start only), `mark_exported`, `record_export`, `delete_export`, `commit_batch`, `sidecar`, `apply_remote`, `apply_remote_settings`; `workflow::resolve_keys`, `paste`; `render::decode`, `develop`, `develop_region`, `render`, `frame`, `quantize8`, `quantize16`, `exact_math`, `pick_white`, `cct_to_xy`, `wb_preset_coeffs`; `geometry::view_to_source`, `output_to_source`; `preview::Engine::render`, `histogram`, `hover`, `stats`; `lens::max_shift`; `preset::parse`, `validate`, `same`, `fingerprint`, `slug`; `share::to_file`, `from_file`, `from_qr_image`; `upscale::enlarge` (S12; called by export and `upscale_run`); S07 merge functions | — | — | — |
@@ -174,19 +185,19 @@ Every command that takes a document passes `doc_json` to `EditDoc::parse`, so `E
 
 | Item | Contract |
 |---|---|
-| Job commands (`JobKind`) | `library_scan` (scan), `library_hash_pending` (hash_pending), `library_migrate_v1` (migrate), `library_ensure_hashed` (ensure_hashed), `workflow_paste_batch` (paste_batch), `workflow_apply_preset_batch` (apply_preset_batch), `workflow_auto_batch` (auto_batch), `export_run` (export_run), `sync_run` (sync_run), `sync_setup` (sync_setup), `sync_download_original` (download_original), `sync_remove_from_cloud_apply` (remove_from_cloud), `sync_empty_trash_apply` (empty_trash), `card_import` (card_import), `card_cull` (card_cull), `card_backup_apply` (card_backup), `card_free_apply` (card_free), `card_import_trips` (card_import_trips), `library_trip_merge_apply` (trip_merge), `backup_check` (backup_check), `backup_restore_apply` (backup_restore), `upscale_fetch` (upscale_fetch), `upscale_run` (upscale_run), `photo_check` (photo_check) |
+| Job commands (`JobKind`) | `library_scan` (scan), `library_hash_pending` (hash_pending), `library_migrate_v1` (migrate), `library_ensure_hashed` (ensure_hashed), `workflow_paste_batch` (paste_batch), `workflow_apply_preset_batch` (apply_preset_batch), `workflow_auto_batch` (auto_batch), `export_run` (export_run), `sync_run` (sync_run), `sync_setup` (sync_setup), `sync_download_original` (download_original), `sync_remove_from_cloud_apply` (remove_from_cloud), `sync_empty_trash_apply` (empty_trash), `card_import` (card_import), `card_cull` (card_cull), `card_backup_apply` (card_backup), `card_free_apply` (card_free), `card_import_trips` (card_import_trips), `library_trip_merge_apply` (trip_merge), `backup_check` (backup_check), `backup_restore_apply` (backup_restore), `upscale_fetch` (upscale_fetch), `upscale_run` (upscale_run), `photo_check` (photo_check), `model_fetch` (model_fetch), `library_copy_daily` (library_copy_daily), `library_copy_restore` (library_copy_restore) |
 | Answer | a `JobId` at once; `JobTable` holds each running job's kind, folder (scan) and cancel flag |
 | Pool | `max(2, cores − 2)` threads for jobs; 2 threads reserved for quick commands |
-| Progress | core `Progress { done, total, current }` (S04 §3.2) → `job_progress`, at most 10 per second per job. Paste and apply-preset batches report the hashing step of `resolve_keys`; the auto batch reports that step, then one step per photo whose auto-look is computed (total = pending keys hashed + photos). Migrate, ensure_hashed, sync_setup, download_original, remove_from_cloud and empty_trash send two: 0 of 1 at start, 1 of 1 at the end. The four card_* jobs report the core's progress per file (Phase 4 run, STATE entry 105) |
+| Progress | core `Progress { done, total, current }` (S04 §3.2) → `job_progress`, at most 10 per second per job. Paste and apply-preset batches report the hashing step of `resolve_keys`; the auto batch reports that step, then one step per photo whose auto-look is computed (total = pending keys hashed + photos). Migrate, ensure_hashed, sync_setup, download_original, remove_from_cloud and empty_trash send two: 0 of 1 at start, 1 of 1 at the end. `model_fetch` counts bytes. The four card_* jobs report the core's progress per file (Phase 4 run, STATE entry 105) |
 | End | `Ok(result)` → `job_done { kind, job, result }`; `Err(e)` or a caught panic → `job_failed { kind, job, error }` (panic: `E_INTERNAL`); a job that changed library state sends `library_changed` first; the job then leaves `JobTable` |
-| Cancel | `job_cancel(job)` sets the cancel flag and returns true; the result says so (the `cancelled` field of `ScanReport`, `HashReport`, `BatchReport`, `ExportReport`, `SyncReport`; `RunOutcome::Cancelled` for S12). Paste, apply-preset and auto batches can be cancelled only before their commit transaction (one transaction: after it nothing is undone). `sync_setup`: the core kills the rclone OAuth process; nothing written. Returns false for a job that is unknown, ended or not cancellable (migrate, ensure_hashed, download_original, remove_from_cloud, empty_trash, a batch in its commit). The card jobs stop between files; what was copied, checked or deleted stays and a re-run does only the rest (entry 105) |
-| Single-flight | a second job of a running kind, or a second `library_scan` of a folder being scanned → `E_JOB_BUSY`, nothing started. `library_remove_folder` during that folder's scan cancels the scan, waits for it to stop, then removes. S13: `library_trip_rename` and `library_trip_merge_apply` → `E_JOB_BUSY` while a card job (card_import, card_import_trips, card_cull, card_backup, card_free, backup_check, backup_restore), another trip rename or merge, or a scan of a library folder that is or holds either trip's folder runs; while one runs, card jobs and scans of those folders → `E_JOB_BUSY` |
-| Busy (core) | `library_migrate_v1` while the CLI holds the lock → `E_LIBRARY_BUSY`; `sync_run` → `E_SYNC_BUSY`; `export_run` to a `dest` in use → `E_EXPORT_BUSY`; `upscale_run` to a `dest_dir` whose export lock is held → `E_EXPORT_BUSY`, and while another process holds the library → `E_LIBRARY_BUSY`. Busy codes are the command's own error: no job, no job event |
+| Cancel | `job_cancel(job)` sets the cancel flag and returns true; the result says so (the `cancelled` field of `ScanReport`, `HashReport`, `BatchReport`, `ExportReport`, `SyncReport`; `RunOutcome::Cancelled` for S12; `model_fetch` answers the model as `not_installed`). Paste, apply-preset and auto batches can be cancelled only before their commit transaction (one transaction: after it nothing is undone). `sync_setup`: the core kills the rclone OAuth process; nothing written. Returns false for a job that is unknown, ended or not cancellable (migrate, ensure_hashed, download_original, remove_from_cloud, empty_trash, a batch in its commit). The card jobs stop between files; what was copied, checked or deleted stays and a re-run does only the rest (entry 105) |
+| Single-flight | a second job of a running kind, or a second `library_scan` of a folder being scanned → `E_JOB_BUSY`, nothing started. `library_remove_folder` during that folder's scan cancels the scan, waits for it to stop, then removes. S13: `library_trip_rename` and `library_trip_merge_apply` → `E_JOB_BUSY` while a card job (card_import, card_import_trips, card_cull, card_backup, card_free, backup_check, backup_restore), another trip rename or merge, or a scan of a library folder that is or holds either trip's folder runs; while one runs, card jobs and scans of those folders → `E_JOB_BUSY`. S04: `library_copy_restore` runs alone: `E_JOB_BUSY` while any job or trip rename runs, and every other job and trip rename is refused while it does |
+| Busy (core) | `library_migrate_v1` while the CLI holds the lock → `E_LIBRARY_BUSY`; `sync_run` → `E_SYNC_BUSY`; `export_run` to a `dest` in use → `E_EXPORT_BUSY`; `model_fetch` of a model the CLI downloads, and `model_remove` while one of the two downloads it or an export that needs it runs → `E_JOB_BUSY`; `upscale_run` to a `dest_dir` whose export lock is held → `E_EXPORT_BUSY`, and while another process holds the library → `E_LIBRARY_BUSY`. Busy codes are the command's own error: no job, no job event (`model_fetch` against the CLI: `job_failed`) |
 
 ### 3.3 `IpcError`
 
 `IpcError { code: ErrorCode, message: String, detail: Option<JSON> }`. `code` is the stable `E_*` code of the core error
-(`EditError`, `RenderError`, `PreviewError`, `PresetError`, `SyncError`, `ExportError`, and S12's `UpscaleError`) or a shell code below.
+(`EditError`, `RenderError`, `PreviewError`, `PresetError`, `SyncError`, `ExportError`, `ModelError`, and S12's `UpscaleError`) or a shell code below.
 `message` is the one sentence the owning sheet defines, with its named data filled in; it may depend on the error's own
 data (`E_PREVIEW_MEMORY` has `context: open | level`, with S03's two texts). A code never shown has `message = ""`.
 `detail` is a JSON object of the named data, keyed by the owning sheet's names (`E_DOC_RANGE` → `{path, value, lo, hi}`).
@@ -195,7 +206,7 @@ data (`E_PREVIEW_MEMORY` has `context: open | level`, with S03's two texts). A c
 |---|---|---|---|
 | `E_IPC_ARG` | the non-document parts of a request do not deserialise into the request type | yes, as a bug | toast "Something went wrong. Please try again." |
 | `E_INTERNAL` | a panic caught in a command or at a job's boundary | yes, with a backtrace | the same toast; the app stays open |
-| `E_JOB_BUSY` | single-flight refusal (§3.2) | no | toast "This is already running." |
+| `E_JOB_BUSY` | single-flight refusal (§3.2); a model that is being downloaded or used (item 11), with the core's sentence | no | toast "This is already running."; for a model S10 §2.7 |
 | `E_V1` | a v1 card command (§3.1, v1 row) fails; `message` is v1's error text, `detail` absent (v1 errors carry no code) | yes | the Card step's error area |
 
 ### 3.4 Error registry (codes are unique across sheets; surface = where the UI shows `message`; S10 may move one)
@@ -213,7 +224,8 @@ data (`E_PREVIEW_MEMORY` has `context: open | level`, with S03's two texts). A c
 | S04 (`EditError`) | `E_FOLDER_MISSING`, `E_FOLDER_DENIED`, `E_FOLDER_NESTED` | dialog |
 | S04 | `E_FILE_UNREADABLE`; `E_FORMAT_UNSUPPORTED` | grid: S04's "cannot open" tile, Edit: banner on the photo, batch: "show details" dialog; toast |
 | S05 (`EditError`) | `E_BATCH_STALE` | "show details" dialog (S05) |
-| S05 (`EditError`) | `E_VERSION_LIMIT`, `E_VERSION_LAST` | help line |
+| S04 (`EditError`) | `E_LIBRARY_COPY` | beside the list of copies |
+| S05 (`EditError`) | `E_VERSION_LIMIT`, `E_VERSION_LAST`, `E_MASK_LIMIT` | help line |
 | S06 (`PresetError`) | `E_PRESET_INVALID`, `E_PRESET_NEWER`, `E_SHARE_CORRUPT`, `E_SHARE_NEWER`, `E_SHARE_TOO_LARGE`, `E_SHARE_ARCHIVE`, `E_QR_NOT_FOUND` | import dialog |
 | S06 | `E_SHARE_QR_TOO_LONG`, `E_SHARE_LUT`; `E_PRESET_RESERVED_ID` | share dialog (S06-A41); "Presets with problems" list (S06) in a dialog |
 | S06 | `E_PRESET_BUILTIN`, `E_PRESET_UNKNOWN`, `E_PRESET_IO` | toast (`E_PRESET_IO` with `why: "exists"`: the UI asks to replace, §3.8) |
@@ -225,6 +237,7 @@ data (`E_PREVIEW_MEMORY` has `context: open | level`, with S03's two texts). A c
 | S08 | `E_EXPORT_WOULD_OVERWRITE`, `E_EXPORT_OFFLINE`, `E_EXPORT_PLAN` | "show details" dialog after the run (S08 §3.2) |
 | S12 (`UpscaleError`) | `E_UPSCALE_NO_MODEL`, `E_UPSCALE_DOWNLOAD`, `E_UPSCALE_HASH`, `E_UPSCALE_MEMORY`, `E_UPSCALE_TOO_LARGE` | per S12 §4 (inline by the method or size control; toast; dialog; export: "show details" / plan `skipped`) |
 | S13 (`TripError`) | `E_TRIP_EXISTS`, `E_TRIP_UNKNOWN`; `E_TRIP_COLLISION` (`detail.names`) | inline by the trip name field (Import step, rail rename); the merge dialog (names listed, Merge disabled). A trip `E_IPC_ARG` carries the core's sentence as `message` |
+| S09 (`ModelError`) | `E_MODEL_OFFLINE`, `E_MODEL_DOWNLOAD`, `E_MODEL_HASH`, `E_MODEL_DISK`; `E_MODEL_MISSING` | in the model's row in Settings, a toast elsewhere; the plan's `skipped` and the report's `failed` (S08 item 22) |
 | S09 | `E_IPC_ARG`, `E_INTERNAL`, `E_JOB_BUSY`; `E_V1` | toast; the Card step's error area (S10 §2.7.8) |
 
 S08 cites S01's text for `E_DOC_PARSE` and `E_PRESET_MISSING` and S04's for `E_FILE_UNREADABLE`. The code grep over
@@ -246,7 +259,7 @@ S01–S08 also prints `E_DIR` and `E_VERSION`: not codes, but tails of `RAWFLOW_
 | Bytes | Content |
 |---|---|
 | 0–7; 8–15; 16–19; 20–23 | `request_id` u64; `session` u64; `width` u32; `height` u32 |
-| 24; 25; 26; 27; 28–31 | `kind` u8 (0 main, 1 hover, 2 explain); `backend` u8 (0 GPU, 1 CPU); `embedded` u8 (0/1); 1 zero byte; `ms` f32 (S03 `Frame.ms`) |
+| 24; 25; 26; 27; 28–31 | `kind` u8 (0 main, 1 hover, 2 explain); `backend` u8 (0 GPU, 1 CPU); bit 0 of a u8: `embedded`, bit 1: nobody was found in the photo; u8 with bit `i` set when mask `i` of the document is not in the picture (S03 `Frame.skipped_masks`), because nobody was found when the mask looks for people and bit 1 is set, else because its model is missing; `ms` f32 (S03 `Frame.ms`) |
 | 32 to 32 + `width` × `height` × 4 − 1 | RGBA, 8 bits per channel (S03 `Frame.rgba`) |
 
 K2 (`docs/spikes.md`, 1600×1067 RGBA8 buffer, 6.8 MB, 100 frames): raw IPC response fetch min / median / p95 / max
@@ -266,7 +279,7 @@ K2 (`docs/spikes.md`, 1600×1067 RGBA8 buffer, 6.8 MB, 100 frames): raw IPC resp
 
 | Store | Key (owner) | JSON type and limits | Default |
 |---|---|---|---|
-| synced | `paste_groups` (S05) | array of `Group` id strings, ≤ 9 | the six "yes" groups |
+| synced | `paste_groups` (S05) | array of `Group` id strings, ≤ 11 | the six "yes" groups |
 | synced | `show_paired_jpegs` (S04) | boolean | false |
 | synced | `favourite_presets`, `hidden_presets` (S06) | array of preset id strings, ≤ 300 each | `[]` |
 | synced | `author_name` (S06) | string, 1–80 characters, no control or bidirectional characters (S06 rules) | "Me" |
@@ -278,6 +291,7 @@ K2 (`docs/spikes.md`, 1600×1067 RGBA8 buffer, 6.8 MB, 100 frames): raw IPC resp
 | local | `control_usage_gen` (S10 §2.4) | integer ≥ 0 | 0 |
 | local | `tips_dismissed` (S12 §2.1) | array of tip id strings, ≤ 100 | `[]` |
 | local | `export_dest` (S08) | absolute path string | unset |
+| local | `import_root` (S13 §3.7) | absolute path string: the folder card imports go into, as last chosen | unset |
 | local | `google_photos` | the Google Photos account whose album gets every JPEG export; null: off | unset |
 | local | `backup_dest_exports` (S13 §3.9) | the exports backup destination last chosen, same form as the RAW one | unset |
 | local | `window` (S09); `last_folder` (S09) | object `{x, y, w, h}` of integers; integer `FolderId` | unset |
@@ -295,7 +309,7 @@ K2 (`docs/spikes.md`, 1600×1067 RGBA8 buffer, 6.8 MB, 100 frames): raw IPC resp
 | Upscale output | `upscale_run` writes only into a `dest_dir` the user chose in the dialog plugin (default: the local `export_dest`); a `dest_dir` inside `<data_dir>` → `E_ARG`; it never replaces a file (S12 §2.3) |
 | External links | `open_external(credit, author, link)` → `share::open_link`: the link `credit.authors[author].links[link]` is taken from a `Credit` the core built, never as a URL from the UI; the core re-checks `clickable` (else `E_ARG`) and opens it through the opener plugin. The confirm dialog with the full URL is the UI's |
 | Text | preset text, file names and sync text are rendered as text, never as HTML |
-| Network | no request of the app's own (no telemetry, no update check); rclone, started only by the core, during sync |
+| Network | no telemetry, no update check. Only the core reaches the network: rclone during sync, backup and albums, and a model the person asked for (`model_fetch`, from the address pinned in the core) |
 
 ### 3.9 Generated types
 
@@ -331,7 +345,7 @@ variant per §3.7 key with its typed value), `ErrorCode` (a string-literal union
 | S09-A4 | `library_set_rating` with rating 6 returns `{ code: "E_ARG", message: S01's sentence with name and why, detail: {name, why} }`; the component shows that `message` inline. |
 | S09-A5 | `library_commit` with `doc_json` `{"v":2,"ops":[{"basic":{"exposure_ev":99}}]}` returns `E_DOC_RANGE` with `detail` `{path, value: 99, lo: -3, hi: 3}`; `{"v":2,"bogus":1}` returns `E_DOC_INVALID`; `not json` returns `E_DOC_PARSE`; nothing is written. |
 | S09-A6 | A command made to panic returns `E_INTERNAL` with a backtrace in the log; a `library_scan` job made to panic ends with `job_failed` `E_INTERNAL`; after each, `library_state` succeeds and the window stays open. |
-| S09-A7 | `library_state` with `hash: 5` returns `E_IPC_ARG` and the UI shows "Something went wrong. Please try again."; a test over every variant of the seven error enums (S12 adds `UpscaleError`) finds each code in §3.4, with `message` "" exactly for `E_PREVIEW_SESSION`, `E_PREVIEW_SUPERSEDED`, `E_SYNC_BUSY`. |
+| S09-A7 | `library_state` with `hash: 5` returns `E_IPC_ARG` and the UI shows "Something went wrong. Please try again."; a test over every variant of the eight error enums (`ModelError` among them; S12 adds `UpscaleError`) finds each code in §3.4, with `message` "" exactly for `E_PREVIEW_SESSION`, `E_PREVIEW_SUPERSEDED`, `E_SYNC_BUSY`. |
 | S09-A8 | `library_scan` on a folder of 1,000 files returns a `JobId` before the first `job_progress`; `job_done` carries `kind` `scan` and the `ScanReport`. |
 | S09-A9 | A job whose core function reports progress 1,000 times within 1 s sends at most 10 `job_progress` events in any 1 s window; `library_migrate_v1` sends exactly two: 0 of 1, then 1 of 1. |
 | S09-A10 | `job_cancel` during `library_scan` returns true and gives `ScanReport.cancelled` true; during `export_run`, `ExportReport.cancelled` true and no `.rawflow-tmp` left; on a running `sync_download_original`, an ended job or an unknown id it returns false. |
@@ -347,7 +361,7 @@ variant per §3.7 key with its typed value), `ErrorCode` (a string-literal union
 | S09-A20 | Another process holding the library lock gives the start screen with S01's `E_LIBRARY_BUSY` text, Retry and Quit; Retry after the lock is released opens the workspace. A `library.db` of random bytes gives S01's `E_LIBRARY_IO` text; nothing written in either case. |
 | S09-A21 | With one v1 index present, start runs `library_migrate_v1` as a job, shows the progress screen, then "Imported edits from N shoots (M photos). K skipped — show details." With a failpoint making `migrate_v1` fail with `E_LIBRARY_IO`, the start screen shows that text with Retry and Quit and no workspace opens. |
 | S09-A22 | With `last_folder` set to an added folder, start shows that folder; with it unset, the Library workspace's empty state; with its path unplugged, "All folders" with that folder shown offline; with it naming a removed folder, "All folders". |
-| S09-A23 | `settings_set` of an unknown key, `show_paired_jpegs` = `"yes"`, 301 `favourite_presets`, a value that would make `ui_settings.value` exceed 64 KiB, 10 `paste_groups`, `author_name` "" or 81 characters or holding U+202E, and `local_set("window", 5)` each return `E_ARG`; `export_settings` with `quality` 0 returns `E_EXPORT_SETTING`; none writes. `settings_set` of `author_name` "Ana" raises `rev` by 1, sets `device` to this device and sends `settings_changed { keys: ["author_name"] }`. |
+| S09-A23 | `settings_set` of an unknown key, `show_paired_jpegs` = `"yes"`, 301 `favourite_presets`, a value that would make `ui_settings.value` exceed 64 KiB, 12 `paste_groups`, `author_name` "" or 81 characters or holding U+202E, and `local_set("window", 5)` each return `E_ARG`; `export_settings` with `quality` 0 returns `E_EXPORT_SETTING`; none writes. `settings_set` of `author_name` "Ana" raises `rev` by 1, sets `device` to this device and sends `settings_changed { keys: ["author_name"] }`. |
 | S09-A24 | After `local_set` of `control_usage` and `window`, neither appears in `settings_get()` nor in the uploaded `settings/ui.json`. |
 | S09-A25 | A second launch focuses the first window; one process and one window remain; the window cannot be resized below 1100 × 700 logical pixels. |
 | S09-A26 | While the CLI holds the library lock, `library_commit` returns `E_LIBRARY_BUSY` and the UI shows S01's text; when the next command succeeds, the open view is read again. Focusing the window reads the open view again. |
@@ -371,6 +385,9 @@ variant per §3.7 key with its typed value), `ErrorCode` (a string-literal union
 | S09-A44 | A library created without `ui_settings` and `local_settings` gets both on open, `settings_get()` returns every §3.7 default (`theme` `"system"`, `learning_mode` true, `panel_layout` arrays empty and `reset_gen` 0), and `schema_version` stays 1. |
 | S09-A45 | A `ui_settings.value` of `not json` is replaced by the defaults on open and the log holds the old text; `apply_remote_settings` with a higher `(rev, device)` and an extra key `zzz` applies the known keys, keeps `zzz` in `ui_settings.value`, `settings_get()` does not return it, returns true and sends `settings_changed`, and the next run transfers nothing; with a lower pair it returns false, leaves `value`, `rev` and `device` unchanged, sends no `settings_changed`, and stores the entry-wise maximum `vv`. |
 | S09-A46 | With 4 × cores `library_thumbnail` calls parked on the decode gate (its one background permit held), each spawned on the async runtime as the registry's wrappers spawn it, all of them start and `preview_backend` answers in under 50 ms. |
+| S09-A47 | Model download (core `models::fetch`) against a server on this computer: the right file is checked and renamed, progress ends at its size, and a second call asks nothing of the network. Other bytes, too many, too few, a connection that breaks and a 404 each fail, leave neither the model nor its `.part`, and the next try works; so does a try over a `.part` left by a crash. Nobody listening is "You're offline, …". A cancel ends a download whose server says nothing; while it ran the state was `downloading` and a second download or a removal was refused with `E_JOB_BUSY`. While an export holds the model a removal is refused with the same code and the model stays `installed`. |
+| S09-A48 | The `model_fetch` job: cancelled, it ends with `job_done` and the model `not_installed`; with a wrong file, with `job_failed`, `E_MODEL_HASH` and the core's words. A second one meanwhile is `E_JOB_BUSY`. |
+| S09-A49 | `edit_local` and the three `preview_local_*` commands answer what the core does; a ninth mask is `E_MASK_LIMIT`. `show_mask` changes a frame whose masks have every slider at 0; a sky mask second in the list gives byte 27 = 2; nobody found for mask 0 and no model for mask 7 give byte 26 = 2 and byte 27 = 129. |
 
 ## 6. Non-goals
 

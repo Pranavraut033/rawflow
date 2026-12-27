@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Kill and failpoint cases of S04 (S11 §3.4): `scan.after_row` (A6, A7), `hash_pending.before_move`
 //! (A10, A44), `hash_pending.mid_stat` (A43), `remove_folder.mid` and `merge_folders.mid` (A39–A40,
-//! A51), and the migration runner (A30, A55) through `open_with_migrations`. A kill test re-runs
+//! A51), the copies of the library (A75), and the migration runner (A30, A55) through `open_with_migrations`. A kill test re-runs
 //! itself as a child that aborts at the point (`common::kill_rerun`), then the parent opens what
 //! the child left. Layout: `<dir>/data/library/` is the library, `<dir>/photos/` the folder.
 #![cfg(feature = "failpoints")]
@@ -662,4 +662,107 @@ fn s04_a59_thumbnail_burst_shares_the_decode_gate() {
         2,
         "background permits only"
     );
+}
+
+/// `<dir>` with a photo rated 2 in a copy of 2026-12-20, and rated 5 since. Returns its hash.
+fn copied(dir: &Path) -> String {
+    let photo = dir.join("photos/a.jpg");
+    jpeg(&photo, 1);
+    let lib = open(dir);
+    lib.add_folder(&dir.join("photos")).unwrap();
+    let hash = lib.ensure_hashed(&photo).unwrap();
+    lib.set_rating(&hash, 2).unwrap();
+    lib.copy_daily_on("2026-12-20").unwrap().unwrap();
+    lib.set_rating(&hash, 5).unwrap();
+    hash
+}
+
+fn backup_files(dir: &Path) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(dir.join("data/library/backups"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    v.sort();
+    v
+}
+
+#[test]
+fn s04_a75_a_killed_daily_copy_leaves_no_half_file_under_a_real_name() {
+    if let Some(dir) = common::kill_child() {
+        jpeg(&dir.join("photos/a.jpg"), 1);
+        let lib = open(&dir);
+        lib.add_folder(&dir.join("photos")).unwrap();
+        lib.ensure_hashed(&dir.join("photos/a.jpg")).unwrap();
+        let _ = lib.copy_daily_on("2026-12-20");
+        return;
+    }
+    let dir = common::kill_rerun(
+        "s04_a75_a_killed_daily_copy_leaves_no_half_file_under_a_real_name",
+        "library_copy.before_rename",
+    );
+    let left = backup_files(&dir);
+    assert!(left.len() == 1 && left[0].ends_with(".tmp"), "{left:?}");
+    let lib = open(&dir);
+    assert!(rawflow_core::library::copies(lib.dir()).unwrap().is_empty());
+    // the same day is tried again; the temp file goes once it is a day old
+    let tmp = dir.join("data/library/backups").join(&left[0]);
+    set_mtime(&tmp, SystemTime::now() - Duration::from_secs(25 * 3600));
+    assert!(lib.copy_daily_on("2026-12-20").unwrap().is_some());
+    assert_eq!(backup_files(&dir), ["library-2026-12-20.db"]);
+}
+
+/// The kill half of A75: `point` aborts the restore, and the library opens with `rating`.
+fn killed_restore(test: &str, point: &str, rating: u8) {
+    use rawflow_core::library::{copies, restore_copy};
+    if let Some(dir) = common::kill_child() {
+        copied(&dir);
+        let _ = restore_copy(&dir.join("data/library"), "library-2026-12-20");
+        return;
+    }
+    let dir = common::kill_rerun(test, point);
+    let lib = open(&dir);
+    let hash = lib.ensure_hashed(&dir.join("photos/a.jpg")).unwrap();
+    assert_eq!(lib.state(&hash).unwrap().rating, rating);
+    let all = copies(lib.dir()).unwrap();
+    assert_eq!(all.len(), 2, "the copy and the library as it was before");
+    drop(lib);
+    // the library as it was can be restored whichever way it ended, and a re-run completes
+    let data = dir.join("data/library");
+    restore_copy(&data, &all[0].id).unwrap();
+    assert_eq!(open(&dir).state(&hash).unwrap().rating, 5);
+    restore_copy(&data, "library-2026-12-20").unwrap();
+    assert_eq!(open(&dir).state(&hash).unwrap().rating, 2);
+    assert!(!data.join("library.db.restore").exists());
+}
+
+#[test]
+fn s04_a75_a_restore_killed_before_the_swap_leaves_the_library_as_it_was() {
+    killed_restore(
+        "s04_a75_a_restore_killed_before_the_swap_leaves_the_library_as_it_was",
+        "library_restore.before_swap",
+        5,
+    );
+}
+
+#[test]
+fn s04_a75_a_restore_killed_after_the_swap_leaves_the_restored_library() {
+    killed_restore(
+        "s04_a75_a_restore_killed_after_the_swap_leaves_the_restored_library",
+        "library_restore.after_swap",
+        2,
+    );
+}
+
+#[test]
+fn s04_a75_a_restore_that_fails_half_way_leaves_the_library_as_it_was() {
+    let _g = Guard::new();
+    let dir = common::tmp_dir("a75");
+    let hash = copied(&dir);
+    let data = dir.join("data/library");
+    failpoint::set("library_restore.before_swap", Action::Error);
+    let e = rawflow_core::library::restore_copy(&data, "library-2026-12-20").unwrap_err();
+    assert_eq!(e.code(), "E_LIBRARY_COPY");
+    failpoint::clear();
+    assert!(!data.join("library.db.restore").exists());
+    assert_eq!(open(&dir).state(&hash).unwrap().rating, 5);
 }

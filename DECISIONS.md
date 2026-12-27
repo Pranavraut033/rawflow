@@ -144,3 +144,134 @@ Goal: the approved plan (toast pile; trip status, backup of RAWs + edits + expor
 - Left: the step bar is outside Edit's Tab order (S14 §2.13 fixes that order; accessibility pass is last)
 - Swift still derives kept count and per-step "done" from status facts; the core should return them (open)
 - Owner (2026-12-24): follow the table — a part-exported trip keeps Export first even when RAWs are saved and the card can be freed; Free card stays reachable from the step bar (reversible: yes)
+
+## 2026-12-26 — Edit document version 3: the format for masks, midtones, manual distortion and clone spots
+
+Goal: one format change for the next phases; nothing on screen changes. Done = old documents keep their bytes and hashes, new fields round-trip, checks green, committed.
+
+- Masks and brush are in v2 — owner, 2026-12-25; blueprint and S01/S05/S06 updated
+- `v` 3 is written only when a document uses something new, else `v` 2 as before; same for preset `schema` (midtones only) (reversible: no, once released)
+- v2 is closed now instead of at the first release; v3 may grow until then — builder's choice, owner to confirm (reversible: yes)
+- No mask name and no stored mask picture; `subject` and `sky` hold the model's id, and a mask whose model is missing is skipped whole (reversible: yes)
+- 400 strokes and 8,000 points per photo instead of 160 and 2,400: outlines traced from the 37 sample photos took 10 to 126 points per stroke. Largest document 123,254 bytes, so v3 may be 160 KiB; v2 stays at 64 KiB (reversible: yes)
+- `paste_groups` takes up to 11 groups; the old limit of 9 was already short of the ten that existed (reversible: yes)
+- CLI `edit retouch add --kind clone` waits until clone spots are drawn (reversible: yes)
+
+### Open
+- The new fields are stored but not drawn, so an export of a photo that uses them counts as current. The commit that draws one must raise `PIPELINE_VERSION`.
+- History keeps 200 copies per photo: about 32 MB at worst for a photo at every limit.
+- The brush limits come from traced outlines, not recorded strokes; check them with the real brush.
+- The paste pickers have no "Local" entry yet.
+
+## 2026-12-26 — Blown highlights are rebuilt at decode
+
+Goal: skies and lamps keep the detail of the channels that did not clip. Done = both paths tested through clipping, CPU and GPU agree, unclipped pixels decode to the same bytes.
+
+- The rebuild and the fade of fully blown pixels both happen in the decode, on camera values: only there is it known which channel clipped. The stage-2 fade is off for these files, on CPU and GPU (reversible: yes)
+- Each pixel is rebuilt from its own other channels (geometric mean), not with darktable's "opposed" method, which needs a colour average over the whole photo (reversible: yes)
+- "Clipped" ramps from 0.90 to 0.98 of the white level, from where the sample files of five makers saturate (reversible: yes)
+- Files without a D65 matrix, and four-colour sensors, are unchanged (reversible: yes)
+- Bright but unclipped colours (0.75 to 1.0) also render differently: the old fade paled them and no longer runs here
+- `PIPELINE_VERSION` is not raised here; raised to 6 by the review fixes below
+
+### Open
+- Auto exposure ignores blown pixels, and more pixels now count as blown: one of 38 samples (DSC02883) gets 0.80 EV brighter. Table in `docs/spikes.md`. Owner to judge.
+- Auto white balance `assist` switches off on two samples (DSC02720, Nikon D750) that were just inside its limit.
+- Fuji X-Trans files with a D65 matrix take the new path too, but no sample exists to check one.
+
+## 2026-12-26 — Tone sliders never invert, and white balance presets need no second decode
+
+Goal: no slider or mask can turn a brighter pixel darker than its neighbour, and a white balance preset is as fast as any slider. Done = lowest slope above 0 for any totals, presets equal the old decode on unclipped pixels, CPU and GPU agree, no golden moves.
+
+- Tones: today's four bumps stay; the totals of a pixel are scaled down only where together they would flatten or invert it (closed form, no table, so a mask can add its own per pixel) (reversible: yes)
+- Shadows and blacks have priority over highlights and whites, so a highlight mask never changes how strong Shadows is (reversible: yes)
+- The decode is always as shot and keeps negative colours; the preset goes back to camera values and runs the decode's own highlight rebuild again, so blown skies stay white instead of taking the preset's tint (reversible: yes)
+- Auto exposure and auto white balance are measured at the preset's balance. The design said every measurement stays as shot, but Tungsten would then come out 0.3 to 0.6 EV different from today (reversible: yes)
+- `preview_open` still takes `wb` on the wire and ignores it, so no client changes; remove it with the next protocol change
+- `PIPELINE_VERSION` is not raised here; raised to 6 by the review fixes below
+
+### Open
+- Extreme mixes look different: Shadows +100 with Highlights −100 by up to 0.43 EV, Highlights −100 alone 0.18. Owner to judge.
+- Highlights past −100 (a mask on top of the slider) does almost nothing more. A wider recovery curve would be a new design.
+- Partly blown pixels under a preset are close to the old decode, not equal (at most 1.8 % of a sample frame off by more than 8/255). Numbers in `docs/spikes.md`.
+- A photo taken as shot under lamps with a blown blue sky is the exception: under a preset the sky turns white much earlier than a new decode would make it (synthetic test only; at most 0.017 % of a sample frame).
+- Noise reduction and the subject mask now read the as-shot pixels under a preset, where they read the preset's before. Edits that combine them will shift; not measured.
+
+## 2026-12-26 — Sharper geometry, resize in linear light, a subject mask that stays put
+
+Goal: straightened, corrected and shrunk photos keep their detail, and no preset or slider moves the person mask. Done = whole-pixel turns and crops keep their bytes, CPU and GPU agree, nothing blessed, no version bump.
+
+- Catmull-Rom limited to the 2 × 2 pixels around the position, not the 4 × 4: no halo at all, and it costs almost no detail (reversible: yes)
+- The preview's source rectangle did not grow: one pixel before and two after was already what Catmull-Rom reads (reversible: yes)
+- The linear resize clamps to 0..1 first, so a small picture averages what the large one shows (reversible: yes)
+- Export sharpening is amount 30, radius 0.6: chosen so that shrinking and sharpening together never make a detail stronger than it was. `render --size` and thumbnails are not sharpened (reversible: yes)
+- The person finder sees the exposure measured as shot. The render's auto exposure also moves with `wb_preset`, so it could not be used (reversible: yes)
+- A missing model is not remembered; a model that fails is, per open photo, so a slider does not load it again each time (reversible: yes)
+
+### Open
+- `subject::Mask.raw_max` stops at the model: `render::subject_mask` does not pass it on yet. Phase 4 needs that.
+
+## 2026-12-26 — Fixes from the review of the pixel branch
+
+Goal: nothing the review found can reach main unnoticed. Done = each finding fixed with a test or listed under Open.
+
+- `PIPELINE_VERSION` is 6 now, not at the end of the batch. Later pixel commits on this branch may share it until it merges; after that each look change needs its own (reversible: no, once merged)
+- A v1 shoot that v1 never reopened after a version change keeps two old, equal hashes, so migration compared nothing. It now works out today's hash itself (reversible: yes)
+- Dehaze runs after `wb_preset`, as it did when the preset was part of the decode; its grey haze was a blue cast otherwise (reversible: yes)
+- The level a sensor stops at is read from each file, per channel, as the pile-up of values at the top of the sensor data. Under 0.98 of the white level it moves the "clipped" ramp down, so such a body shows no magenta (reversible: yes)
+- Where the pile-up is weak the same rebuild runs as the safety net, not the old fade: that one would also pale bright colours, and it would take a preset's tint (reversible: yes)
+- That level also replaces the top 1 in 10,000 rule for `wb_preset`. Measured on 14 clipped samples, the rule left 1.7 times as many pixels off by more than 2/255 and 3.1 times as many by more than 8/255 (reversible: yes)
+- Schema 3 presets are shared as `RF2.` codes, so a build from before schema 3 says "newer", not "damaged" (reversible: no, once released)
+
+### Open
+- No sample file really stops below 0.99 of the white level. The rule was checked on synthetic files and on samples with their white level raised.
+- An even surface that is not clipped, fills the top of the range and has under about 1 % noise cannot be told from a clipped one. The rebuild then moves it by its own noise at most.
+- Fewer than 1 in 100,000 blown sensor values on such a body are not noticed and keep a tint.
+
+## 2026-12-26 — Build the approved plan "professional tools, friendly for amateurs"
+Goal: finish the approved plan (`~/.claude/plans/pasted-content-id-b60b-…d1.md`), Phases 1 to 6, on `feat/pro-tools`.
+Done means: each phase built, its checks passed in this worktree's own build folder, committed on `feat/pro-tools`; one critical review and at most one re-check per phase, open items listed. Not pushed, not merged into `main` (the owner's call). Items that need the owner (contact sheets, sky masks, sample RAWs, hosting) are left ready and logged under Blocked.
+- Commits on `feat/pro-tools` are allowed — the plan and the owner's standing rule ask for one per checked cluster (reversible: yes)
+- This worktree builds to `/Volumes/ExtSSD/rawflow/target-pro` — sharing the target folder ran stale code from another worktree (reversible: yes)
+- Version strip works while Crop is open; Copy, Paste, Auto and presets close Crop and keep it — follows the owner's rule that leaving Crop keeps the crop (reversible: yes)
+- The cloud-providers worktree stays until the owner answers; its session is still open in it (reversible: yes)
+- Phase 2 and the Phase 3 pixel lane run in a second worktree (`feat/pro-tools-pixels`) beside the end of Phase 1 — different files, saves hours (reversible: yes)
+- Texture is left out of the edit-format commit and is added with its renderer in Phase 5 — it is the first thing to drop, and v3 may grow until a release (reversible: yes)
+- X-Trans demosaic is skipped — no RAF sample on the SSD (reversible: yes)
+- Test temp folders and Swift builds go to the SSD (`TMPDIR=/Volumes/ExtSSD/rawflow/tmp/t`, `--scratch-path`) — the internal disk fell to 1 GB while two lanes built and swapped (reversible: yes)
+- From here only one heavy build at a time across both worktrees where I control it — 16 GB of memory, 6.6 GB of swap in use (reversible: yes)
+- Phase 1 is closed: its one review and one re-check are used, all five re-check findings are fixed in `20fa864` (reversible: yes)
+- Only the edit-format commit is merged from the pixel branch for now, so the Edit panel work can start; the image changes wait on that branch (reversible: yes)
+- Phase 3 has two parts with one review each (pixel lane; Edit panel and downloads) and no re-check — stays within two reviews per phase (reversible: yes)
+- Builds wait for the SSD instead of moving to the internal disk — it has 2.5 GB free, too little for a build folder; macOS most likely waits for an answer to a removable-volume prompt, which only the owner may give (reversible: yes)
+- Masks and the other new tools do not raise `PIPELINE_VERSION` again — no build the owner used could store them before the one planned bump (reversible: yes)
+- Sky model for Phase 6: DETR-R50 panoptic, fp16 ONNX (Xenova, 86,559,030 bytes, sha256 `afd9f02d…34a`, revision `ea24b2d4`), read at the source 2026-12-26: Apache-2.0 on Facebook's model card and code; the ONNX conversion states no licence of its own. EoMT-Small is MIT but has no ONNX, so the owner would have to export and host it (reversible: yes, the model id is stored per mask)
+- The sky class number must be measured on real photos, not read from the config: the config says 157, raw COCO panoptic numbering says 187 (reversible: yes)
+- Working files (designs, workflow scripts, the `migrate-old-exports.patch`) are copied to `~/.claude/plans/rawflow-pro-tools-work/` — a restart would clear the scratch folder (reversible: yes)
+- Texture slider dropped by its own stop rule — with it on, a 1:1 preview frame costs 76 % more GPU time (4.8 to 8.4 ms), over the 30 % limit set in the design; the work is kept as a patch in `~/.claude/plans/rawflow-pro-tools-work/texture-dropped.patch`. 8.4 ms is still inside the 16 ms goal for a slider, so the owner may waive the limit (reversible: yes)
+- Manual distortion moves the picture under a fixed crop — moving the crop too would let a slider rewrite it and lose the original at the frame's edge; owner may choose the other way (reversible: yes)
+- Whole-photo tools and masks merged on `feat/pro-tools-merge` while the mask commands and Mac tool are still being built — the shared core files are finished on both sides, so the conflicts could be settled early (reversible: yes)
+- Automatic sky uses DETR-R50 (Apache-2.0, an optional 87 MB download), not EoMT-Small — it is already published as ONNX, the other would need the owner to export and host it (reversible: yes)
+- 2026-12-26, owner: "wrap up quickly", "focus only of big stuff", regarding the plan — automatic sky selection (stopped before it measured anything; `wf-6.js`), Texture, colour range picker, mask rename and reorder, and doc gaps are out of this round (reversible: yes)
+- Still to build: the Masks screen in the Mac app, as one step with one review. The engine, GPU preview, export, CLI and app commands are done on `feat/pro-tools`; the brief is `~/.claude/plans/rawflow-pro-tools-work/wf-7.js`. Stopped here because the usage limit was reached. After it: merge `main` (one new commit, `9a71f27`), final checks, try the build on a copied library, devlog (reversible: yes)
+- Masks: a brightness range narrows the mask's shapes before Invert, and a brush painted onto another shape ignores the range — otherwise Invert on a Sky mask and "Add with brush" on dark places did not do what they say. Free to change only until masks are saved in real use, so the owner should confirm it before `main` (reversible: yes, until then)
+- One narrow re-check of the mask fixes was used; it found two rare ways to lose mask work, both fixed (reversible: yes)
+- The people model runs on the CPU instead of CoreML — CoreML compiled it for about 14 s in every process; the picture differs by 55 dB PSNR. A long batch was not timed (reversible: yes)
+- 2026-12-26: the plan's big pieces are built and checked on `feat/pro-tools`. Waiting for the owner: verdict on the before and after sheets, a try of the app, whether Invert and brush on masks may keep their new meaning, whether a crop follows manual distortion, then the merge into `main`
+- Automatic exposure stops where the main face's skin reaches 0.30 in linear light, about what the camera's own JPEGs give (0.27 to 0.33). It only holds brightening back; a face under 0.06 of the long side counts less. Always on, no setting, `PIPELINE_VERSION` stays 6 because it is not released (reversible: yes)
+- The face detectors run on the CPU instead of CoreML, which took 4.6 s to load them in every process. Cull uses them too: face boxes match, blink results were not compared (reversible: yes)
+- 2026-12-26, owner, on the night portraits after the face fix (DSC02773, 02504, 02477, 02639): "They look right". The verdict on the rest of the look change is still open (reversible: yes)
+- 2026-12-27, owner: Import gets a "Copy the photos to a folder" checkbox; off opens the photos from the card, with the edits in the library on the internal disk. It is on at each start, because a card is the only copy of its photos (reversible: yes)
+- The import folder last chosen is kept (`import_root`) and offered while it exists, else `~/Pictures/rawflow` (reversible: yes)
+- A photo whose file changed size or date is offline until a scan, everywhere (view, edit, export, auto) — another card at the same path has the same file names, and an edit or export could land on the wrong photo (reversible: yes)
+- 2026-12-27: `feat/pro-tools` is merged into the local `main`, not pushed — the owner tried the app, said it works and asked for the merge (reversible: yes, until pushed)
+
+### Blocked
+- 2026-12-26 03:28: macOS stopped answering file-access requests for removable volumes (`kTCCServiceSystemPolicyRemovableVolumes` approvals time out for every program), so nothing on `/Volumes/ExtSSD` can be read: no build, test or sample photo. Options: (1) answer a permission prompt if one shows; (2) log out and in, or restart; (3) free 15 GB or more on the internal disk and build there. Recommendation: 1, then 2. Not tried: restarting the permission service, remounting the drive, or getting round the permission — those are the owner's.
+  - Waiting on it, written but not compiled: model downloads (staged) and the panel review fixes (unstaged) in `pro-tools`; resampling, subject reference and export sharpening in `pro-pixels`. Commit `5f55cb9` was made before its checks could run.
+  - 06:44: still blocked. Both lanes have ended with their work written but not compiled. `~/.claude/plans/rawflow-pro-tools-work/wf-resume.js` finishes both as soon as the SSD answers, then masks (`wf-4.js`) and the other tools (`wf-5.js`) follow.
+  - 2026-12-26 09:11: cause narrowed down. The kernel's permission requests expire unanswered for every program and every kind (removable volumes, Documents, Photos, app bundles), so it is macOS's permission service and not the drive, the cable or one app. Only a restart of the Mac is left to try, and that is the owner's to do. The workflow scripts now read the designs from `~/.claude/plans/rawflow-pro-tools-work`, so a restart loses nothing.
+  - 2026-12-26 12:02: unblocked. The owner restarted the Mac and the SSD reads and writes again; `wf-resume.js` is running.
+  - 2026-12-26 12:50: closed. The panel lane (`bfb1cad`) and the pixel lane (`06e51ee`) are checked and committed.
+- The pixel branch is merged into `feat/pro-tools` before the owner has seen the before/after sheets — it holds up masks and the other tools, and `main` stays untouched until the owner has judged them (reversible: yes, before the merge into `main`)
+- Phase 5 runs beside Phase 4 in a third worktree (`feat/pro-tools-whole`, build folder `target-whole`) and is merged after the masks — the owner asked to save time (reversible: yes)

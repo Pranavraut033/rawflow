@@ -10,8 +10,9 @@ use crate::library::{
     iso_utc, kind_of, ExportMeta, ExportRow, ExportRowState, FileKind, ItemKey, Library, Meta,
     PhotoInfo, PhotoVersion, Progress, StateDoc,
 };
+use crate::local::Skip;
 use crate::render::{self, Frame32, Look, RenderError};
-use crate::{exif, shoot};
+use crate::{exif, models, shoot};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
@@ -745,7 +746,7 @@ fn plan_one(c: &Ctx, used: &HashSet<String>, hash: &str) -> Result<Outcome, Expo
         Err(e) => return Ok(Outcome::Skip(e.code().to_string())),
     };
     let skip = |code: &str| Ok(Outcome::Skip(code.to_string()));
-    let doc = match st.document {
+    let doc = match st.document.clone() {
         StateDoc::Current(d) => d,
         StateDoc::Newer { .. } => return skip("E_DOC_NEWER"),
         StateDoc::Unreadable { .. } => return skip("E_DOC_PARSE"),
@@ -761,9 +762,7 @@ fn plan_one(c: &Ctx, used: &HashSet<String>, hash: &str) -> Result<Outcome, Expo
             && r.meta.slot.is_none()
     };
     let raw = st
-        .paths
-        .iter()
-        .find(|p| p.exists())
+        .original()
         .is_some_and(|p| kind_of(p) == Some(FileKind::Raw));
     if s.scope == Scope::Pending {
         let current = rows
@@ -774,7 +773,10 @@ fn plan_one(c: &Ctx, used: &HashSet<String>, hash: &str) -> Result<Outcome, Expo
             return Ok(Outcome::Drop(r.path.clone()));
         }
     }
-    let Some(source) = st.paths.iter().find(|p| p.exists()) else {
+    if models::lacks_model(&doc, crate::subject::available()) {
+        return skip(models::MISSING);
+    }
+    let Some(source) = st.original() else {
         return skip("E_EXPORT_OFFLINE");
     };
     if kind_of(source).is_none() {
@@ -890,8 +892,8 @@ fn plan_version(
         return skip("E_EXPORT_NAME");
     }
     let rows: &[ExportRow] = c.by_hash.get(hash).map_or(&[], Vec::as_slice);
-    let paths = lib.state(hash)?.paths;
-    let source = paths.iter().find(|p| p.exists());
+    let st = lib.state(hash)?;
+    let source = st.original();
     let raw = source.is_some_and(|p| kind_of(p) == Some(FileKind::Raw));
     // `<base>` or `<base>-<n>`, as `pick_target` names files
     let named = |p: &Path| {
@@ -916,6 +918,9 @@ fn plan_version(
         if let Some(r) = current {
             return Ok(Outcome::Drop(r.path.clone()));
         }
+    }
+    if models::lacks_model(&doc, crate::subject::available()) {
+        return skip(models::MISSING);
     }
     let Some(source) = source else {
         return skip("E_EXPORT_OFFLINE");
@@ -1253,6 +1258,8 @@ fn run_inner(
     // preset fingerprints are read once for the run: a preset edited after this point is the next run's
     let fps = crate::presets::fingerprints();
     repair(lib, &dest_canon)?;
+    // For the whole run: the model may be asked for removal while it goes on.
+    let people = models::hold_people(lib, plan);
     let run_id = new_run_id();
     let names: HashSet<String> = plan
         .items
@@ -1277,7 +1284,17 @@ fn run_inner(
         }
         let i = next.fetch_add(1, Ordering::SeqCst);
         let Some(item) = plan.items.get(i) else { break };
-        let r = run_one(lib, s, item, &names, &run_id, &dest_canon, &fps, render);
+        let r = run_one(
+            lib,
+            s,
+            item,
+            &names,
+            &run_id,
+            &dest_canon,
+            &fps,
+            people.is_some(),
+            render,
+        );
         if tx.send((worker, i, r)).is_err() {
             break;
         }
@@ -1462,7 +1479,8 @@ pub fn encode_frame(
     }
 }
 
-/// Stage 1–5, resize, quantise, encode (EXIF for a JPEG); returns the file bytes and their size.
+/// Stage 1–5, resize (then sharpen, when that shrank the photo), quantise, encode (EXIF for a JPEG); returns the
+/// file bytes and their size.
 fn produce(
     source: &Path,
     look: &Look,
@@ -1474,11 +1492,22 @@ fn produce(
     // Held through the encode, which keeps its own copies of the frame (S08 item 18): at most
     // `mem::limits().background` full-resolution renders exist at once, whatever `jobs` is.
     let _permit = crate::mem::acquire(crate::mem::Class::Background);
-    let (frame, _) = render::frame(source, look, doc, seed).map_err(|e| render_fail(&e))?;
+    let (frame, done) = render::frame(source, look, doc, seed).map_err(|e| render_fail(&e))?;
+    // The model's file was there but gave no answer: as without it, no file may count as this photo's.
+    if done.skipped_masks.iter().any(|m| m.why == Skip::NoModel) {
+        return Err(Fail::Photo(models::MISSING.to_string()));
+    }
     let t = render::timing::start();
     let frame = match s.resize {
         Resize::Original => frame,
-        Resize::LongEdge(n) => geometry::resize(frame, n),
+        Resize::LongEdge(n) => {
+            let full = (frame.w, frame.h);
+            let mut small = geometry::resize(frame, n);
+            if (small.w, small.h) != full {
+                render::sharpen_shrunk(&mut small);
+            }
+            small
+        }
     };
     render::timing::add("resize", t);
     let app1 = (s.format == ExportFormat::Jpeg).then(|| {
@@ -1509,6 +1538,7 @@ fn run_one(
     run_id: &str,
     dest_canon: &Path,
     fps: &HashMap<String, String>,
+    people: bool,
     render: Option<RenderFn>,
 ) -> Result<bool, Fail> {
     let dest = dest_canon;
@@ -1518,7 +1548,7 @@ fn run_one(
     }
     let st = lib.state(&item.hash).map_err(lib_fail)?;
     let document = match item.version {
-        None => st.document,
+        None => st.document.clone(),
         // deleted, or opened since the plan: this file is no longer the one to write
         Some(slot) => lib
             .other_versions(&item.hash)
@@ -1540,6 +1570,10 @@ fn run_one(
     if edit_hash != item.edit_hash {
         return Err(plan_fail());
     }
+    // The model may have been removed since the plan.
+    if models::lacks_model(&doc, people) {
+        return Err(Fail::Photo(models::MISSING.to_string()));
+    }
     failpoint!("export.after_hash");
     let (look, _) = edit::to_v1(&doc).map_err(|e| {
         // a preset that is installed but whose LUT file is gone fails to load: E_LUT_MISSING, no fallback
@@ -1554,8 +1588,16 @@ fn run_one(
         }
         Fail::Photo(e.code().to_string())
     })?;
-    let Some(source) = st.paths.iter().find(|p| p.is_file()) else {
-        return Err(Fail::Photo(ExportError::Offline.code().to_string()));
+    let Some(source) = st.original() else {
+        // a file is there, but changed since the photo was read (cut short, or another card's): never exported as it
+        let changed = st.paths.iter().any(|p| p.is_file());
+        let offline = ExportError::Offline.code();
+        let code = if changed {
+            "E_FILE_UNREADABLE"
+        } else {
+            offline
+        };
+        return Err(Fail::Photo(code.to_string()));
     };
     if *source != item.source_path {
         return Err(plan_fail());

@@ -8,7 +8,8 @@ mod common;
 
 use rawflow_core::edit::{
     self, AutoWb, Basic, Curve, Detail, EditDoc, EditError, Effects, Geometry, Grain, Group, Hsl,
-    HslAdj, Normalize, Nr, Op, Optics, Retouch, Sharpen, SplitTone, Spot, SpotKind, WbPreset,
+    HslAdj, Local, LocalAdjust, LocalMask, MaskPart, MaskRange, MaskShape, Normalize, Nr, Op,
+    Optics, PartOp, Retouch, Sharpen, SplitTone, Spot, SpotKind, WbPreset,
 };
 use rawflow_core::library::{
     BatchItem, BatchReport, HistoryEntry, ItemKey, Library, Origin, Progress, StateDoc,
@@ -206,6 +207,8 @@ fn full(k: u32) -> EditDoc {
                     highlight_hue: Some(200.0 / f),
                     highlight_sat: Some(20.0 * f),
                     balance: Some(5.0 * f),
+                    midtone_hue: Some(60.0 * f),
+                    midtone_sat: Some(15.0 * f),
                 }),
                 monochrome: Some(k == 1),
                 wb_preset: Some(if k == 1 {
@@ -246,6 +249,7 @@ fn full(k: u32) -> EditDoc {
             }),
             Op::Optics(Optics {
                 distortion: Some(k != 1),
+                distortion_amount: Some(12.0 * f),
             }),
             Op::Geometry(Geometry {
                 rotate: Some(90 * k),
@@ -267,11 +271,30 @@ fn full(k: u32) -> EditDoc {
                     sy: None,
                 }],
             }),
+            Op::Local(Local {
+                masks: vec![LocalMask {
+                    parts: vec![MaskPart {
+                        op: PartOp::Add,
+                        invert: k == 1,
+                        shape: MaskShape::Subject {
+                            model: format!("model-{k}"),
+                        },
+                    }],
+                    invert: false,
+                    off: false,
+                    amount: 0.25 * f,
+                    range: MaskRange::default(),
+                    adjust: LocalAdjust {
+                        exposure_ev: 0.5 * f,
+                        ..Default::default()
+                    },
+                }],
+            }),
         ],
     }
 }
 
-const ALL: [Group; 10] = [
+const ALL: [Group; 11] = [
     Group::Preset,
     Group::Light,
     Group::Wb,
@@ -282,6 +305,7 @@ const ALL: [Group; 10] = [
     Group::Optics,
     Group::Normalize,
     Group::Retouch,
+    Group::Local,
 ];
 
 /// The values of the fields of group `g`, from the S05 §3.2 table written out again here
@@ -335,6 +359,7 @@ fn view(doc: &EditDoc, g: Group) -> Value {
         Group::Optics => op("optics"),
         Group::Normalize => pick(&norm, &["exposure_target_ev", "subject_lift"]),
         Group::Retouch => op("retouch"),
+        Group::Local => op("local"),
     }
 }
 
@@ -359,6 +384,7 @@ fn kinds(doc: &EditDoc) -> Vec<&'static str> {
             Op::Optics(_) => "optics",
             Op::Geometry(_) => "geometry",
             Op::Retouch(_) => "retouch",
+            Op::Local(_) => "local",
         })
         .collect()
 }
@@ -440,8 +466,12 @@ fn s05_a9_a37_reset_group() {
         ("contrast", "20"),
         ("curve.luma", "0,0;0.5,0.6;1,1"),
         ("clarity", "10"),
+        ("subject_lift", "0.4"),
     ]);
     assert!(r.lib.commit(&h, &doc, Origin::Edit, None).unwrap());
+    // Light's Reset takes subject light too; pasting Light leaves the target's alone (`normalize`, not `light`).
+    let pasted = paste(&doc, &edit::implicit(), &[Group::Light]);
+    assert_eq!(pasted.normalize.unwrap().subject_lift, Some(0.4));
     let after = edit::reset_group(&doc, Group::Light);
     after.validate().unwrap();
     assert_eq!(canon(&after), canon(&d(&[("clarity", "10")])));
@@ -464,6 +494,23 @@ fn s05_a9_a37_reset_group() {
     colour.validate().unwrap();
     let keep = d(&[("preset", "moody-dark@1.0.0"), ("exposure_ev", "1")]);
     assert_eq!(canon(&colour), canon(&keep));
+    // The panel's two headers each reset their own part; the other headers are their group's reset.
+    let header = edit::reset_section(&doc, Group::Colour);
+    let mut keep = doc.clone();
+    keep.set("saturation", "0").unwrap();
+    assert_eq!(canon(&header), canon(&keep));
+    let wb = edit::reset_section(&doc, Group::Wb);
+    let keep = d(&[
+        ("preset", "moody-dark@1.0.0"),
+        ("saturation", "20"),
+        ("exposure_ev", "1"),
+        ("auto_wb", "full"),
+    ]);
+    assert_eq!(canon(&wb), canon(&keep), "Auto's `auto_wb` has no control");
+    assert_eq!(
+        edit::reset_section(&doc, Group::Light),
+        edit::reset_group(&doc, Group::Light)
+    );
     let light = edit::reset_group(&doc, Group::Light);
     assert_eq!(basic(&light).temp, Some(10.0));
     assert_eq!(basic(&light).exposure_ev, None);
@@ -533,6 +580,7 @@ fn s05_a13_first_paste_takes_the_default_groups() {
         Group::Optics,
         Group::Normalize,
         Group::Retouch,
+        Group::Local,
     ] {
         assert_eq!(view(&out, g), view(&b, g), "{g:?}");
     }
@@ -630,7 +678,7 @@ fn s05_a19_commit_batch_counts() {
 fn s05_a20_newer_and_unreadable_are_skipped() {
     let r = rig("a20");
     let hs: Vec<String> = (1..=5).map(|i| r.photo(&format!("{i}.jpg"), i)).collect();
-    let newer = r#"{"v":3,"ops":[{"future":{}}]}"#;
+    let newer = r#"{"v":4,"ops":[{"future":{}}]}"#;
     r.set_stored(&hs[3], newer);
     r.set_stored(&hs[4], "not json");
     let items = batch_of(&hs.iter().collect::<Vec<_>>(), &d(&[("contrast", "20")]));
@@ -817,7 +865,7 @@ fn s05_a54_undo_batch_skips_a_newer_and_an_unreadable_document() {
             Origin::Paste,
         )
         .unwrap();
-    r.set_stored(&hs[0], r#"{"v":3,"ops":[]}"#);
+    r.set_stored(&hs[0], r#"{"v":4,"ops":[]}"#);
     r.set_stored(&hs[1], "not json");
     let undone = r.lib.undo_batch(&rep.changed).unwrap();
     assert_eq!(
@@ -1190,7 +1238,7 @@ fn s05_a43_restore_of_the_cursor_writes_nothing() {
 fn s05_a31_newer_document() {
     let r = rig("a31");
     let h = r.photo("a.jpg", 1);
-    let newer = r#"{"v":3,"ops":[]}"#;
+    let newer = r#"{"v":4,"ops":[]}"#;
     r.set_stored(&h, newer);
     assert_eq!(
         code(r.lib.commit(&h, &d(&[]), Origin::Edit, None)),
@@ -1274,7 +1322,7 @@ fn s05_a57_paste_onto_a_newer_document() {
     let r = rig("a57");
     let (src, h) = (r.photo("s.jpg", 1), r.photo("t.jpg", 2));
     r.edit(&src, &[("contrast", "10")]);
-    let newer = r#"{"v":3,"ops":[]}"#;
+    let newer = r#"{"v":4,"ops":[]}"#;
     r.set_stored(&h, newer);
     // the single-photo path reads the target first, then commits
     assert_eq!(code(workflow::current_doc(&r.lib, &h)), "E_DOC_NEWER");
@@ -1316,12 +1364,12 @@ fn s05_a38_copy_is_refused_for_a_newer_or_unreadable_photo() {
         r.photo("b.jpg", 2),
         r.photo("c.jpg", 3),
     );
-    r.set_stored(&a, r#"{"v":3,"ops":[]}"#);
+    r.set_stored(&a, r#"{"v":4,"ops":[]}"#);
     r.set_stored(&b, "not json");
     r.edit(&ok, &[("contrast", "10")]);
     let clipboard = workflow::current_doc(&r.lib, &ok).unwrap();
     let e = workflow::current_doc(&r.lib, &a).unwrap_err();
-    assert_eq!((e.code(), e.detail()), ("E_DOC_NEWER", json!({ "v": 3 })));
+    assert_eq!((e.code(), e.detail()), ("E_DOC_NEWER", json!({ "v": 4 })));
     assert_eq!(code(workflow::current_doc(&r.lib, &b)), "E_DOC_PARSE");
     assert_eq!(clipboard, r.doc(&ok), "the earlier copy is unchanged");
 }

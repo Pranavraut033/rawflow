@@ -5,6 +5,10 @@
 use std::io::Write;
 use std::path::PathBuf;
 
+#[path = "temp.rs"]
+mod temp;
+pub use temp::remove_at_end;
+
 /// Skip kinds of S11 §4.
 const KINDS: &[&str] = &[
     "gpu",
@@ -93,8 +97,7 @@ pub fn samples_dir_from(var: Option<&str>) -> Result<Option<PathBuf>, String> {
     Ok(p.is_dir().then_some(p))
 }
 
-/// A fresh temp dir. ponytail: std only (pid + counter + nanos), no `tempfile` dependency;
-/// the caller removes it, or leaves it to the OS temp cleaner.
+/// A fresh temp dir, removed when the test ends. ponytail: std only (pid + counter + nanos), no `tempfile` dependency.
 pub fn tmp_dir(tag: &str) -> PathBuf {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let nanos = std::time::SystemTime::now()
@@ -104,6 +107,7 @@ pub fn tmp_dir(tag: &str) -> PathBuf {
     let dir =
         std::env::temp_dir().join(format!("rawflow-{tag}-{}-{n}-{nanos}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("create temp dir");
+    remove_at_end(&dir);
     dir
 }
 
@@ -208,4 +212,40 @@ pub fn sweep(
             Ok(max)
         })
         .try_reduce(|| 0f32, |a, b| Ok(a.max(b)))
+}
+
+/// Sony A6100's colour with the as-shot coefficients `wb`.
+pub fn sony_cam(wb: [f32; 3]) -> rawflow_core::render::CamColor {
+    rawflow_core::render::CamColor {
+        xyz2cam: [
+            [0.7657, -0.2847, -0.0607],
+            [-0.4083, 1.1966, 0.2389],
+            [-0.0684, 0.1418, 0.5844],
+        ],
+        wb,
+        top: [1.0; 3],
+    }
+}
+
+/// A one-row Sony A6100 RAW of camera RGB pixels (1.0 = white level). Without `d65` its matrix is for illuminant A.
+pub fn raw_row(px: &[[f32; 3]], wb: [f32; 3], d65: bool) -> rawler::RawImage {
+    use rawler::imgop::xyz::Illuminant;
+    use rawler::rawimage::{BlackLevel, RawImageData, RawPhotometricInterpretation, WhiteLevel};
+    let illu = if d65 { Illuminant::D65 } else { Illuminant::A };
+    let cam = rawler::decoders::Camera {
+        color_matrix: [(illu, sony_cam(wb).xyz2cam.concat())].into(),
+        ..Default::default()
+    };
+    rawler::RawImage::new_with_data(
+        cam,
+        RawImageData::Float(px.concat()),
+        px.len() * 3,
+        1,
+        3,
+        [wb[0], wb[1], wb[2], f32::NAN],
+        RawPhotometricInterpretation::LinearRaw,
+        Some(BlackLevel::zero(1, 1, 3)),
+        Some(WhiteLevel(vec![1; 3])),
+        false,
+    )
 }
