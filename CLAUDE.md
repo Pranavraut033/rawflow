@@ -105,11 +105,4 @@ Detail lives in `docs/agents/`, one file per area. Read the one you need; don't 
 - Record measured numbers as measured (`docs/spikes.md`, phase exit checks); do not trim them to fit a target.
 - Publishing the repo, releases, OAuth clients and pushing CI are owner-only.
 
-## Learning mode
-<!-- learn-mode -->
-The owner is learning Rust, Tauri and RAW image processing while building this. Before
-starting or pitching a phase or cluster, read `.claude/learning.md` and name the 1–3
-concepts it uses. Claude writes all the code (no `TODO(owner)` pieces). Remind the
-owner to run `/learn-log` at the end of a phase or session.
-
 <!-- last-sync-docs: 1b38588b4a4efc234e5d18f97c11fc57f765dbbd -->
