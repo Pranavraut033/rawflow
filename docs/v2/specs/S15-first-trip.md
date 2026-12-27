@@ -235,3 +235,9 @@ Steps 5 and 6 are the only new tools. If one is not reliable, it waits; the rele
 1. The master Auto: corrections only, or a look as well? And does it keep what was set by hand (§3.4)?
 2. Tools on the right edge, with names. Right, or on top of the panel?
 3. Smart lasso: may it need a download of about 43 MB if our own method is not good enough?
+4. Draw the drying cupboard for big cards next? The rail holds about 240 photos and the owner's last trip had 752. Suggested: a longer rail that slides to the strip being copied.
+5. How "Apply to the rest" starts: [first-launch.md](../first-launch.md) §6, question 10.
+6. The remaining [P] items.
+
+**Not drawn yet:** the sliding rail, import errors, portrait photos. **Not tried:** Safari, a real trackpad pinch, a new user. The sketch does not meet E6 when the
+number of columns changes.
