@@ -13,11 +13,12 @@
   <h1>First trip: try these pages</h1>
   <p>Wireframes for spec S15. Nothing here is built in the app. Pictures are drawn by code, and all numbers are examples.</p>
   <nav aria-label="Pages">
-    <a href="#edit">Edit</a><a href="#library">Library</a><a href="#import">Import, 3 versions</a><a href="#backup">Back up</a><a href="#export">Export</a><a href="#settings">Settings</a>
+    <a href="#edit">Edit</a><a href="#library">Library</a><a href="#import">Import</a><a href="#backup">Back up</a><a href="#export">Export</a><a href="#settings">Settings</a>
   </nav>
   <div class="opts">
     <fieldset><legend>Theme</legend><label><input type="radio" name="theme" value="light" checked> Light</label><label><input type="radio" name="theme" value="dark"> Dark</label></fieldset>
     <fieldset><legend>Edit tools</legend><label><input type="radio" name="tools" value="edge" checked> On the right edge</label><label><input type="radio" name="tools" value="top"> On top of the panel</label></fieldset>
+    <fieldset><legend>Import style</legend><label><input type="radio" name="imp" value="0" checked> Drying cupboard</label><label><input type="radio" name="imp" value="1"> Light table</label></fieldset>
   </div>
 </header>
 
@@ -85,47 +86,25 @@
 </section>
 
 <section id="import" aria-labelledby="h-imp">
-  <h2 id="h-imp">3. Import: three versions of one moment</h2>
-  <p class="lead">The moment: 241 photos are coming off the card. Each is <b>copied</b>, then <b>checked</b> against the card. Press Start in each one. They differ in how much of a place they are.</p>
-
-  <article class="pitch" data-imp="place">
-    <h3>A. The drying cupboard <span>a place</span></h3>
-    <p class="do">Brush your pointer across the strips. Click one to hold it up to the light.</p>
-    <div class="scene"><canvas width="1200" height="520" aria-hidden="true"></canvas><div class="held" hidden></div></div>
+  <h2 id="h-imp">3. Import</h2>
+  <p class="lead">241 photos are coming off the card. Dark film is waiting, milky is <b>copied</b>, clear is <b>checked</b> against the card. The drying cupboard is what everyone gets first. The light table is the other style, chosen in <a href="#settings">Settings</a>; changing it half way loses nothing.</p>
+  <div class="win plain" id="iw">
+    <div data-imp="place">
+      <p class="do">Brush your pointer across the strips. Click one to hold it up to the light.</p>
+      <div class="scene"><canvas width="1200" height="520" aria-hidden="true"></canvas><div class="held" hidden></div></div>
+    </div>
+    <div data-imp="thing" hidden>
+      <p class="do">Push the glass over the film and let go. Click through it to keep a photo.</p>
+      <div class="scene"><canvas width="1200" height="520" tabindex="0" role="application" aria-label="Light table. Arrow keys move the glass, K keeps the photo under it."></canvas></div>
+    </div>
     <div class="ctl"></div>
-    <dl><dt>Seen where</dt><dd>Film hung in a warm cupboard. The milky look cleared from the top, the foot dried last, and the weights went on turning after the door was shut.</dd>
-      <dt>What it tells</dt><dd>Dark film is waiting, milky is copied, clear is checked. The strips stir only while work goes on. One group of strips is one day.</dd>
-      <dt>Costs</dt><dd>Most work of the three. With 2,000 photos the frames become too small to tell apart. Annoys someone who imports every day.</dd>
-      <dt>Left out</dt><dd>Real pictures in the frames, errors, very large cards.</dd></dl>
-  </article>
-
-  <article class="pitch" data-imp="thing">
-    <h3>B. The light table <span>a thing</span></h3>
-    <p class="do">Push the glass over the film and let go. Click through it to keep a photo.</p>
-    <div class="scene"><canvas width="1200" height="520" tabindex="0" role="application" aria-label="Light table. Arrow keys move the glass, K keeps the photo under it."></canvas></div>
-    <div class="ctl"></div>
-    <dl><dt>Seen where</dt><dd>A glass slid across strips on a lit table, which had one tube a little pinker than the rest.</dd>
-      <dt>What it tells</dt><dd>The same three states. And the wait becomes useful: you can choose photos that are already checked while the rest arrive.</dd>
-      <dt>Costs</dt><dd>Middle. It needs a real thumbnail for each photo early on. Annoys if you only want to walk away; then it simply waits.</dd>
-      <dt>Left out</dt><dd>Turning portrait photos, bursts, scrolling for large cards.</dd></dl>
-  </article>
-
-  <article class="pitch" data-imp="touch">
-    <h3>C. The bead <span>a touch</span></h3>
-    <p class="do">Watch the drop. Press a day to see its photos.</p>
-    <div class="beads"></div>
-    <div class="ctl"></div>
-    <dl><dt>Seen where</dt><dd>A drop of water ran down the film, stopped for no reason, then went on.</dd>
-      <dt>What it tells</dt><dd>The drop is the photo being copied; it stops when the card does. The line behind it is thin once copied and solid once checked.</dd>
-      <dt>Costs</dt><dd>Least. It fits any number of photos and never gets in the way. Nobody will talk about it.</dd>
-      <dt>Left out</dt><dd>Errors, naming the trips.</dd></dl>
-  </article>
-  <p class="pick"><b>My pick: B, the light table.</b> It is the only one where the waiting time is worth something, and choosing photos is what comes next anyway. C is the safe choice if you want less to build.</p>
+  </div>
+  <p class="note">Not drawn yet: errors, portrait photos, and cards with many more photos than fit on one rail.</p>
 </section>
 
 <section id="backup" aria-labelledby="h-bak">
   <h2 id="h-bak">4. Back up</h2>
-  <p class="lead">Every photo has a twin on the drive, like the two matching stickers on a film and its envelope. A twin that is missing or changed curls up. <b>Press and hold</b> a curled one to copy it again.</p>
+  <p class="lead">Every photo has a twin on the drive: two matching frames of film. A frame that is missing or changed curls up. <b>Press and hold</b> a curled one to copy it again.</p>
   <div class="win plain"><div class="twins" id="twins"></div><p class="line" id="twl" aria-live="polite"></p>
     <button id="twall">Copy all three again</button> <button id="twre">Start over</button></div>
 </section>
@@ -134,6 +113,7 @@
   <h2 id="h-exp">5. Export</h2>
   <p class="lead">One photo shows what you will really get. The envelope closes only when the last file is written. Try <b>Stop</b> half way.</p>
   <div class="win plain exp">
+    <div class="xfilm" id="xfilm" aria-hidden="true"></div>
     <figure><img id="xp" alt="The photo at the chosen size and quality"><figcaption id="xw"></figcaption></figure>
     <div>
       <p class="line big" id="xs">JPEG, full size, to Pictures</p>

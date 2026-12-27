@@ -54,6 +54,18 @@ it to the kit; do not type numbers in the view.
 .font(.scale(.label)).padding(Scale.Space.m).clipShape(.rect(cornerRadius: Scale.Radius.medium))
 ```
 
+## Film strip (decided 2026-12-27, not built yet)
+
+Photos in a row look like a strip of negatives: this is the brand's mark inside the app. Spec: S15 §5.2a. Tried in
+`wireframes/v2-first-trip.html`; the numbers below are the wireframe's.
+
+- Frames touch; 4 pt of film between photos and each side, 10 pt above, 17 pt below. Rows of a grid stand 10 pt apart.
+- Holes are about 5 × 4 pt, 11 pt apart, in the colour of what lies behind the strip. Fit a whole number to each frame.
+- Film is neutral grey: `#1a1a1a` in light, `#333333` in dark, where black film would hide its own holes.
+- The photo's number is `.caption` on the lower edge, in `#d0d0d0`; white and semibold on the chosen photo.
+- Selection is a 3 pt `accent` outline on the photo, not on the film. The film itself never moves for decoration.
+- Not on buttons, sliders, tabs or panels, and not around the large photo in Edit.
+
 ## Motion (`UIPolicy.swift`, `Rawflow/Motion.swift`)
 
 | Tier | Time | Curve | Use |

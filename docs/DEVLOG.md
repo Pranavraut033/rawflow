@@ -9,11 +9,14 @@ Newest first. This log starts with the pro tools build; earlier work is in `CHAN
 
 ### 2026-12-27: First trip, wireframes and a shorter blueprint
 
-- A page to try the new Edit, Library, Import (three versions), Back up, Export and Settings: `design/wireframes/v2-first-trip.html`.
+- A page to try the new Edit, Library, Import, Back up, Export and Settings: `design/wireframes/v2-first-trip.html`.
   Spec S15 is a draft; no app code was written.
 - `BLUEPRINT.md` went from 664 to about 240 lines. It still said "nothing in v2 is built". Its history is in `blueprint-history.md`.
-- **Checks:** 50 scripted checks on the page, the `cases` test, and every section number that other files cite still exists.
-- **Trouble:** two of the links in a study of LightCraft's issues did not say what the study claimed; found by opening them.
+- The owner chose for Import: the drying cupboard as the default, the light table as a second style in Settings; the third version went.
+  Rows of photos now look like film strips, as the brand's look; the red stays.
+- **Checks:** 59 scripted checks on the page, the `cases` test, and every section number that other files cite still exists.
+- **Trouble:** two of the links in a study of LightCraft's issues did not say what the study claimed; found by opening them. The app's browser pane showed the page without its
+  script, so without pictures; it is now served by a local server.
 - **Not tried:** the page in Safari, on a real trackpad pinch, or by a person new to the app.
 
 ### 2026-12-27: Pro tools, cards

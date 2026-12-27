@@ -163,14 +163,24 @@ says what is left.
 
 | Page | Memory | What it tells |
 |---|---|---|
-| **Import, a place:** the drying cupboard | Film hung in strips. The milky look cleared from the top, and the foot dried last | A frame is dark until copied, milky once copied, clear once its copy is **checked**. The strips stir while work goes on |
-| **Import, a thing:** the light table | A glass you slid over the strips, on a table with one pinker tube | The same three states, and you can already choose photos while the rest arrive |
-| **Import, a touch:** the bead | A drop ran down the film, stopped, then went on | A plain list. The drop is where copying is; the line behind it turns solid once checked |
-| **Backup** | Two matching stickers, one on the film and one on the envelope. A curled corner was the frightening thing | Every photo has a twin. A pair that matches lies flat; a missing or changed copy curls up and is named |
+| **Import, the default:** the drying cupboard [O] | Film hung in strips. The milky look cleared from the top, and the foot dried last | A frame is dark until copied, milky once copied, clear once its copy is **checked**. The strips stir while work goes on |
+| **Import, the other style:** the light table [O] | A glass you slid over the strips, on a table with one pinker tube | The same three states, and you can already choose photos while the rest arrive |
+| **Backup** | Two matching stickers, one on the film and one on the envelope. A curled corner was the frightening thing | Every photo has a twin, shown as two frames of film. A pair that matches lies flat; a missing or changed copy curls up and is named |
 | **Export** | Two fingers stayed on the envelope until the customer had it | One real photo at the chosen size and quality, with the total weight. The envelope closes only after the last file is written |
 | **Settings** | The lens was set by clicks, without looking | Few choices, each shown as what it does on a small sample. No engine words |
 
-The owner tries the three Import versions in the wireframe and picks one, and the other pages follow its strength.
+**Import has two styles** [O]: everyone starts with the drying cupboard, and Settings, "Import page", offers the light table. Both draw the same import, so
+changing the style half way keeps what was copied and checked. The plain list with the bead is dropped.
+**Large cards** [P]: one rail holds about 240 photos. A bigger card needs a longer rail that slides along to the strip being copied. Not drawn yet.
+
+### 5.2a The film strip is the brand's look [O]
+
+Wherever photos stand in a row, the row looks like a strip of negatives: Edit's small photos, Library, a strip held up in Import, Export and Back up.
+
+- **What it is:** a dark edge above and below, small holes that show what lies behind, and the photo's number on the lower edge.
+- **How far:** quietly, in the whole app. Buttons, sliders, tabs, panels and text stay plain, and nothing is drawn around the large photo in Edit.
+- **Colours do not change:** Darkroom's grey and safelight red stay. The film is neutral grey, so it never tints a photo. Pictures are shown as positives.
+- A chosen photo has the red outline, and its number turns white and bold. Rules for drawing it: [BRAND.md](../../../design/BRAND.md), "Film strip".
 
 **Export remembers.** The first screen is one line, "JPEG, full size, to Pictures", one button and "Change". GPS location is taken out unless the person keeps it. [P: today's default keeps it]
 
@@ -218,10 +228,10 @@ Steps 5 and 6 are the only new tools. If one is not reliable, it waits; the rele
 | E12 | A person new to the app opens a folder, improves one photo by hand and exports it without help. The owner watches three people |
 | E13 | A dark, a bright and a warm-lit photo get different values from Auto, and one already good stays nearly as it was |
 | E14 | Straightening turns the photo under a still frame, never the frame |
+| E15 | Import opens in the drying cupboard until Settings says otherwise; changing the style during an import neither restarts nor skips a photo |
 
 ## 8. Open, for the owner
 
-1. Import: which of the three versions?
-2. The master Auto: corrections only, or a look as well? And does it keep what was set by hand (§3.4)?
-3. Tools on the right edge, with names. Right, or on top of the panel?
-4. Smart lasso: may it need a download of about 43 MB if our own method is not good enough?
+1. The master Auto: corrections only, or a look as well? And does it keep what was set by hand (§3.4)?
+2. Tools on the right edge, with names. Right, or on top of the panel?
+3. Smart lasso: may it need a download of about 43 MB if our own method is not good enough?
