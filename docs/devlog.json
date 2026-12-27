@@ -381,18 +381,20 @@
    "tool_calls": 2823
   },
   "2026-12-27": {
-   "agent_seconds": 287,
+   "agent_seconds": 1605,
    "agents": {
-    "opus": 1
+    "opus": 1,
+    "sonnet": 3
    },
-   "messages": 1,
-   "replies": 45,
-   "sessions": 1,
+   "messages": 49,
+   "replies": 352,
+   "sessions": 9,
    "tokens_out": {
-    "opus": 60265
+    "opus": 373734,
+    "sonnet": 60390
    },
-   "tokens_read": 10970316,
-   "tool_calls": 76
+   "tokens_read": 72781224,
+   "tool_calls": 651
   }
  },
  "workflows": {

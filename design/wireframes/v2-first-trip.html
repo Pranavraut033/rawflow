@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Wireframes for docs/v2/specs/S15-first-trip.md. Every picture is drawn by code; no real photo is used. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rawflow: first trip wireframes</title>
+<link rel="stylesheet" href="v2-first-trip.css">
+</head>
+<body>
+<header class="page">
+  <h1>First trip: try these pages</h1>
+  <p>Wireframes for spec S15. Nothing here is built in the app. Pictures are drawn by code, and all numbers are examples.</p>
+  <nav aria-label="Pages">
+    <a href="#edit">Edit</a><a href="#library">Library</a><a href="#import">Import, 3 versions</a><a href="#backup">Back up</a><a href="#export">Export</a><a href="#settings">Settings</a>
+  </nav>
+  <div class="opts">
+    <fieldset><legend>Theme</legend><label><input type="radio" name="theme" value="light" checked> Light</label><label><input type="radio" name="theme" value="dark"> Dark</label></fieldset>
+    <fieldset><legend>Edit tools</legend><label><input type="radio" name="tools" value="edge" checked> On the right edge</label><label><input type="radio" name="tools" value="top"> On top of the panel</label></fieldset>
+  </div>
+</header>
+
+<section id="edit" aria-labelledby="h-edit">
+  <h2 id="h-edit">1. Edit</h2>
+  <ul class="try">
+    <li>Hold the mouse down on the photo to see Before. Double-click to zoom.</li>
+    <li>Press <b>Auto</b>, then open Crop. Try photos 1, 2 and 3: each gets different values.</li>
+    <li>In Crop, use <b>Draw a line</b> on the shore, or <b>Guided</b> on the two walls of the house.</li>
+    <li>In Masks, draw loosely around the house, the tree or the sun.</li>
+  </ul>
+  <div class="win edit" id="ew" tabindex="-1">
+    <div class="bar">
+      <div class="tabs"><a href="#library">Library</a><a href="#edit" aria-current="page">Edit</a></div>
+      <button class="ic" id="flag" aria-pressed="false"></button>
+      <span class="fname" id="fname"></span>
+      <div class="menu"><button id="verb" aria-expanded="false" aria-haspopup="true">Version: <b id="vername">Original</b> <span aria-hidden="true">▾</span></button>
+        <div class="pop" id="verp" hidden></div></div>
+      <span class="grow"></span>
+      <button class="ic" id="undo"></button><button class="ic" id="redo"></button>
+      <button id="before" aria-pressed="false">Before</button>
+      <button id="zoom">Fit</button>
+      <a class="btn primary" href="#export">Export</a>
+    </div>
+    <div class="stage" id="stage">
+      <div id="fr"><div id="ph"><canvas id="cv"></canvas><canvas id="lc"></canvas><canvas id="nz"></canvas><div id="vg"></div><svg id="mk" aria-hidden="true"></svg></div></div>
+      <div id="grid" aria-hidden="true"></div>
+      <svg id="ov" aria-hidden="true"></svg>
+      <span class="tag" id="btag" hidden>Before</span>
+      <span class="tag hint" id="hint" hidden></span>
+      <div id="pair" hidden></div>
+    </div>
+    <div class="side">
+      <div class="master">
+        <button class="wide" id="auto"></button>
+        <label class="sw"><input type="checkbox" id="alook"> Also pick a look <em>(open question)</em></label>
+        <div id="res" aria-live="polite"></div>
+      </div>
+      <div class="panel" id="panel"></div>
+    </div>
+    <div class="tools" id="tools" role="tablist" aria-label="Edit tools"></div>
+    <div class="film"><div class="fsel" id="fsel"></div><div class="frow" id="frow"></div></div>
+  </div>
+</section>
+
+<section id="library" aria-labelledby="h-lib">
+  <h2 id="h-lib">2. Library</h2>
+  <ul class="try">
+    <li>Pinch on the photos to change their size (or hold Ctrl and scroll).</li>
+    <li>Click one photo, or several with Cmd or Shift, and change them at the right.</li>
+    <li>Double-click, <kbd>E</kbd> or <kbd>Enter</kbd> opens the photo in Edit above.</li>
+  </ul>
+  <div class="win lib" id="lw">
+    <div class="bar">
+      <div class="tabs"><a href="#library" aria-current="page">Library</a><a href="#edit">Edit</a></div>
+      <span class="grow"></span>
+      <label class="size">Size <input type="range" id="lsize" min="96" max="320" value="150"></label>
+      <a class="btn" href="#import">Import</a>
+    </div>
+    <div class="steps">Lake weekend <span>Edit <b id="left"></b></span><span>Export <b>0/24</b></span><span>Back up</span></div>
+    <div class="trips"><b>Trips</b><button aria-current="true">Lake weekend<small>24 photos</small></button><button disabled>Old town<small>131 photos</small></button><button disabled>First snow<small>62 photos</small></button></div>
+    <div class="lgrid" id="lgrid" role="listbox" aria-multiselectable="true" aria-label="Photos"></div>
+    <div class="side"><div class="panel" id="qpanel"></div></div>
+  </div>
+</section>
+
+<section id="import" aria-labelledby="h-imp">
+  <h2 id="h-imp">3. Import: three versions of one moment</h2>
+  <p class="lead">The moment: 241 photos are coming off the card. Each is <b>copied</b>, then <b>checked</b> against the card. Press Start in each one. They differ in how much of a place they are.</p>
+
+  <article class="pitch" data-imp="place">
+    <h3>A. The drying cupboard <span>a place</span></h3>
+    <p class="do">Brush your pointer across the strips. Click one to hold it up to the light.</p>
+    <div class="scene"><canvas width="1200" height="520" aria-hidden="true"></canvas><div class="held" hidden></div></div>
+    <div class="ctl"></div>
+    <dl><dt>Seen where</dt><dd>Film hung in a warm cupboard. The milky look cleared from the top, the foot dried last, and the weights went on turning after the door was shut.</dd>
+      <dt>What it tells</dt><dd>Dark film is waiting, milky is copied, clear is checked. The strips stir only while work goes on. One group of strips is one day.</dd>
+      <dt>Costs</dt><dd>Most work of the three. With 2,000 photos the frames become too small to tell apart. Annoys someone who imports every day.</dd>
+      <dt>Left out</dt><dd>Real pictures in the frames, errors, very large cards.</dd></dl>
+  </article>
+
+  <article class="pitch" data-imp="thing">
+    <h3>B. The light table <span>a thing</span></h3>
+    <p class="do">Push the glass over the film and let go. Click through it to keep a photo.</p>
+    <div class="scene"><canvas width="1200" height="520" tabindex="0" role="application" aria-label="Light table. Arrow keys move the glass, K keeps the photo under it."></canvas></div>
+    <div class="ctl"></div>
+    <dl><dt>Seen where</dt><dd>A glass slid across strips on a lit table, which had one tube a little pinker than the rest.</dd>
+      <dt>What it tells</dt><dd>The same three states. And the wait becomes useful: you can choose photos that are already checked while the rest arrive.</dd>
+      <dt>Costs</dt><dd>Middle. It needs a real thumbnail for each photo early on. Annoys if you only want to walk away; then it simply waits.</dd>
+      <dt>Left out</dt><dd>Turning portrait photos, bursts, scrolling for large cards.</dd></dl>
+  </article>
+
+  <article class="pitch" data-imp="touch">
+    <h3>C. The bead <span>a touch</span></h3>
+    <p class="do">Watch the drop. Press a day to see its photos.</p>
+    <div class="beads"></div>
+    <div class="ctl"></div>
+    <dl><dt>Seen where</dt><dd>A drop of water ran down the film, stopped for no reason, then went on.</dd>
+      <dt>What it tells</dt><dd>The drop is the photo being copied; it stops when the card does. The line behind it is thin once copied and solid once checked.</dd>
+      <dt>Costs</dt><dd>Least. It fits any number of photos and never gets in the way. Nobody will talk about it.</dd>
+      <dt>Left out</dt><dd>Errors, naming the trips.</dd></dl>
+  </article>
+  <p class="pick"><b>My pick: B, the light table.</b> It is the only one where the waiting time is worth something, and choosing photos is what comes next anyway. C is the safe choice if you want less to build.</p>
+</section>
+
+<section id="backup" aria-labelledby="h-bak">
+  <h2 id="h-bak">4. Back up</h2>
+  <p class="lead">Every photo has a twin on the drive, like the two matching stickers on a film and its envelope. A twin that is missing or changed curls up. <b>Press and hold</b> a curled one to copy it again.</p>
+  <div class="win plain"><div class="twins" id="twins"></div><p class="line" id="twl" aria-live="polite"></p>
+    <button id="twall">Copy all three again</button> <button id="twre">Start over</button></div>
+</section>
+
+<section id="export" aria-labelledby="h-exp">
+  <h2 id="h-exp">5. Export</h2>
+  <p class="lead">One photo shows what you will really get. The envelope closes only when the last file is written. Try <b>Stop</b> half way.</p>
+  <div class="win plain exp">
+    <figure><img id="xp" alt="The photo at the chosen size and quality"><figcaption id="xw"></figcaption></figure>
+    <div>
+      <p class="line big" id="xs">JPEG, full size, to Pictures</p>
+      <details><summary>Change</summary>
+        <label>Quality <input type="range" id="xq" min="10" max="100" value="90"><output id="xqo">90%</output></label>
+        <fieldset><legend>Size</legend><label><input type="radio" name="xz" value="1" checked> Full size</label><label><input type="radio" name="xz" value=".34"> For messages (2048 px)</label></fieldset>
+        <label class="sw"><input type="checkbox" id="xg"> Keep the location in the files</label>
+      </details>
+      <div class="env" id="env" aria-hidden="true"><i class="back"></i><div class="prints"></div><i class="front"></i><i class="flap"></i></div>
+      <p class="line" id="xl" aria-live="polite">12 photos are ready.</p>
+      <button class="primary swap" id="xgo"><span>Export 12 photos</span><span>Stop</span><span>Export the rest</span><span>Open folder</span></button>
+      <button id="xre">Start over</button>
+    </div>
+  </div>
+</section>
+
+<section id="settings" aria-labelledby="h-set">
+  <h2 id="h-set">6. Settings</h2>
+  <p class="lead">Few choices, each with a small number of stops, like the clicks of a lens. The little window shows what a choice does. Drag a ring, or use the arrow keys.</p>
+  <div class="win plain sets"><div id="rings"></div><div class="mini" id="mini" aria-hidden="true"></div></div>
+</section>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs id="defs"></defs></svg>
+<script src="v2-first-trip.js"></script>
+</body>
+</html>

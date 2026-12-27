@@ -1,0 +1,227 @@
+# S15 — First trip: a calmer app that is easy to start with
+
+> Status: **draft, part 1 of 2** (2026-12-27). Nothing here is built. Part 1 is what a person sees and does. Part 2, how matching and
+> levelling decide, waits for the tests in [first-launch.md](../first-launch.md) §5 Phase 1.
+> Where this sheet and S10 or S14 disagree on layout, this one wins **once accepted**. Until then they stand.
+> Marks: **[O]** asked for or decided by the owner on 2026-12-27 · **[P]** proposal, needs the owner's OK · **[X]** exists today, checked in the code.
+> Wireframes: [v2-first-trip.html](../../../design/wireframes/v2-first-trip.html). No view is built before the owner approves its wireframe.
+
+## 1. What it is for
+
+**A beginner-friendly photo editor to get started, and powerful enough to stay.** [O]
+
+1. **Your hands first.** Everything can be done by hand. Automation is offered, never needed. [O]
+2. **Automatic means predictable.** The same photo and the same button give the same result, with no agent involved. It writes ordinary
+   edits: every value can be seen, changed and undone. [O]
+3. **Fewer things that always work** beat more features. [O] A tool that is not reliable stays out of the release.
+4. **One place to change the photo.** Tools and controls are not spread around the window. [O]
+5. **Nothing to learn first.** Plain words, a visible name on every main tool, one clear next step. [P]
+
+Agents keep the CLI. They are not shown in the main flow.
+
+## 2. Library
+
+| # | Behaviour | Today |
+|---|---|---|
+| L1 | Pinch makes the thumbnails larger or smaller, around the photo under the fingers. [O] | Size slider only (96 to 320 pt) |
+| L2 | Double-click, E or Enter opens the photo in Edit. [O] | [X] |
+| L3 | **Quick edit:** with one or more photos selected, the side panel shows Auto, Look, Exposure, Warmth, Contrast and Straighten. A change shows on the thumbnail. With several selected, it applies to all, says how many, and is one undo. [O] | Preset, Paste and Auto look only |
+| L4 | **Library and Edit look like tabs, not buttons:** plain words with a line under the open one, in the same place in both views. [O] | A segmented control |
+| L5 | The step bar and the trips' chips stay as they are. [O] | [X] |
+
+With several photos selected, Exposure and Warmth **add** to what each photo has. Straighten is off, because an angle belongs to one photo. [P]
+
+## 3. Edit page
+
+### 3.1 One place [O]
+
+Today a photo is changed from the tool rail on the left, the panel on the right and the floating bar at the bottom, with a version strip and
+a trip bar above.
+
+| Part | Goes to |
+|---|---|
+| Tool rail (left) | A column of tools **with names** on the right edge; its panel opens beside it [P] |
+| Floating bar over the photo | Undo and redo: top bar. Zoom: top bar, beside Before. Copy and paste: top of the panel, menu and keys. Flag: under the photo's name and in the filmstrip [P] |
+| Version strip with a bare "+" | One menu in the top bar, "Version: Original". Its last row reads **"Try another version. Keeps this edit and starts a copy."** [O: needs a hint] [P: menu] |
+| Trip bar (Edit, Export, Back up) | Removed from Edit only; Library, Card and Back up keep it. [O] Export is a button in Edit's top bar |
+| Filmstrip | Stays. With several photos selected, one line above it says "12 selected" with Apply edits and Auto [P] |
+
+The rule: **the right side changes the photo, the top bar changes the view, and nothing lies on the photo** except the handles of the open tool.
+
+Tools, top to bottom [P]: **Fine-tune, Look, Crop, Masks, Retouch, History, Details.** The names of today stay. The white balance picker moves into its section. Close-ups
+and Before/after are view controls in the top bar.
+
+### 3.2 Control rows [O]
+
+| # | Change |
+|---|---|
+| R1 | An icon before each section title in Fine-tune |
+| R2 | The reset arrow sits next to the control's name, shown only when the value was changed. Its place is always kept, so nothing shifts |
+| R3 | **No empty space to the right of the number:** it ends at the panel's edge. Today the arrows and an always-kept reset column stand there. Reset moves beside the name (R2); the arrows go, because the number can be typed, dragged and stepped with the arrow keys [P: arrows go] |
+| R4 | Double-click on the name or the slider also resets. [X] on the slider |
+
+### 3.3 Before [O]
+
+- **Press and hold the photo** to see it before your edits; let go to come back. "Before" shows in the corner meanwhile.
+- It starts after 180 ms *(proposed)*, so a double-click still zooms. A drag of more than 4 pt is a pan, never Before.
+- Zoomed in, or with a tool open, holding on the photo keeps its present meaning. The **Before** button and `\` work everywhere.
+- It is a hard cut, as in BRAND.md principle 5.
+
+### 3.4 Auto: one for everything, one for each section [O]
+
+Three sizes of the same button. Each measures **this photo**. Whether the master also picks a look is **[open]** (§8); the other two never do.
+
+| Button | Where | What it runs |
+|---|---|---|
+| **Auto** (master) | Top of the right side, above every tool [P]; key A [P] | Everything below, straighten included |
+| **Auto for Fine-tune** | Heading of Fine-tune | Every section of Fine-tune: light, white balance, detail. Not straighten |
+| **Auto for one section** | In that section's heading | That section only |
+
+| Section | Auto | Today |
+|---|---|---|
+| Light | Yes | [X] `edit_auto_light` |
+| Detail (noise) | Yes | [X] `edit_auto_noise` |
+| Detail (sharpening) | [open] whether the strength can be measured | Not built |
+| White balance | Yes | The correction exists as `normalize.auto_wb` (off, gentle, full) and shows only as a line of text. Needs a button and a way to read the result |
+| Straighten (in Crop) | Yes | Not built. Waits for test 1c; until it passes, there is no button and the master leaves it out |
+| Lens | Yes, when the lens is known | *Not checked* what runs on its own already |
+| Vertical and horizontal (in Crop) | Its own button only, "Upright" (§3.5). Never in the master, because it reshapes the photo [P] | Not built |
+| Curve, colour mixer, colour grading, effects | No: these are taste, and there is nothing to measure [P] | |
+
+- After any of them, a short list shows each part and its result: "Light +0.4", "White balance cooler", "Noise 18", "Straighten 1.2°". A click on one takes only that part back.
+- A part with nothing to do, or not sure, says so ("Straighten: not sure, left alone") and changes nothing.
+- The master and Fine-tune buttons keep a value set by hand. A section's own button replaces it, because the person asked for that section. [P]
+- One history step, one undo. Pressing twice gives the same result as once.
+- "Auto" on key A picks a **look** today. It is renamed "Suggest a look" and moves to Look. [P]
+- LightCraft's Auto gave two very different photos the same settings ([study](../competitor-study.md)). Case E13 guards against it.
+
+### 3.5 Straighten and Transform [O]
+
+| Tool | What it does | Today |
+|---|---|---|
+| **Auto** (straighten) | Turns the photo so near-level and near-upright lines are straight | Not built (test 1c) |
+| **Draw a line** | Drag along anything that should be level or upright; the photo turns to it | Not found in the crop panel |
+| **Guided** | Draw two to four lines along edges that should be straight, such as walls. The photo corrects when the second is drawn. A magnifier helps to place the ends | Not built |
+| **Upright** | Straightens leaning buildings in one click; says so when it finds no clear lines | Not built |
+| Vertical, Horizontal | Sliders, with a grid while they move | [X], without a grid |
+| Fill the frame | Crops the empty corners; on by default | *Not checked* for Vertical and Horizontal |
+
+Guided and Upright write `vertical`, `horizontal` and `straighten`, so no new stored field is needed if those three can express the result. **To check first:** two free guides may need more.
+
+### 3.6 Masks: smart lasso [O]
+
+- Draw loosely around something. On letting go, the line pulls in to its edge. Add and Subtract take another loop. A plain lasso (Option held) keeps the line as drawn.
+- The drawn loop is always kept, so the mask can be made again.
+- **It needs a new mask shape**, which is a stored-format change: S01, `edit/local.rs`, migration and an old-file test.
+- **How the edge is found [open]:** our own colour-and-edge method (no download, weaker on busy backgrounds), or a small model as an optional download. MobileSAM is listed as Apache-2.0 with about 43 MB of ONNX files.
+  Its licence must be read at the primary source, and lasso input tested in a spike, before either is chosen.
+- **Sky** is offered today as a gradient limited by brightness; no sky model exists. It keeps a name that does not promise more.
+
+### 3.7 History [O]
+
+Built as approved in [competitor-study.md](../competitor-study.md) §3: what changed from what to what, one row per intention, the time, the reason, hover to preview,
+click to go there. Added here:
+
+- The icon of the changed section leads each row, so the list can be scanned. [P]
+- A step is named and pinned with one click on its bookmark; named steps stay at the top. [P]
+
+### 3.8 Details, redesigned with icons [O]
+
+- Icons instead of a list of labels: camera, lens, aperture, shutter, ISO, focal length, date, place, file.
+- The four exposure numbers are one line at the top, large, as on a camera's display.
+- Each icon has its name as text or tooltip, and for VoiceOver. A click copies the value.
+- The full list, with its search, is under "All details". Nothing is lost.
+
+## 4. Apply to the rest: optional and predictable [O]
+
+By hand is the normal way. This is an offer, never a mode to choose at the start.
+
+1. After the person has edited **three** photos of a trip *(proposed)*, a quiet line above the filmstrip offers "Use these edits on the rest of the trip". Dismissed once, it does not come back for that trip; the command stays in the Photo menu.
+2. The app then says **what it will do before it does it**: how many photos, from which of your photos, and what it will not touch.
+3. A few photos show the result first. The person goes on or stops.
+4. The result is two piles, **Ready** and **Please check** with a reason each (first-launch.md §3.5).
+5. One undo. Photos edited by hand are never changed.
+6. The same edits and the same photos give the same result every time.
+
+If matching fails its test, step 2 offers "one look on all, light fitted for each photo" instead. The screens stay the same.
+
+**"Which do you prefer?"** is in the first version [O]: on the first photo only, two versions of the person's own photo, one click, at most 5 pairs, always skippable. It writes an
+ordinary edit.
+
+## 5. Import, Export, Backup, Settings [O: more character, less basic]
+
+One idea runs through all four, taken from how a small photo lab worked, not from other apps. It must **say something true** each time, or it goes.
+The words, numbers and buttons are ordinary text and work without it. Edit stays plain: nothing there competes with the photo.
+
+### 5.1 The envelope: on the Export page [P]
+
+In a lab, a finished order had its flap tucked in; a flap standing up was unfinished, whatever anyone said. On the Export page the envelope stays open until the
+last file is written, and stays open when the export was stopped or a file failed. The same is always written beside it. It is not used in Library, where the step bar already
+says what is left.
+
+### 5.2 The pages [P]
+
+| Page | Memory | What it tells |
+|---|---|---|
+| **Import, a place:** the drying cupboard | Film hung in strips. The milky look cleared from the top, and the foot dried last | A frame is dark until copied, milky once copied, clear once its copy is **checked**. The strips stir while work goes on |
+| **Import, a thing:** the light table | A glass you slid over the strips, on a table with one pinker tube | The same three states, and you can already choose photos while the rest arrive |
+| **Import, a touch:** the bead | A drop ran down the film, stopped, then went on | A plain list. The drop is where copying is; the line behind it turns solid once checked |
+| **Backup** | Two matching stickers, one on the film and one on the envelope. A curled corner was the frightening thing | Every photo has a twin. A pair that matches lies flat; a missing or changed copy curls up and is named |
+| **Export** | Two fingers stayed on the envelope until the customer had it | One real photo at the chosen size and quality, with the total weight. The envelope closes only after the last file is written |
+| **Settings** | The lens was set by clicks, without looking | Few choices, each shown as what it does on a small sample. No engine words |
+
+The owner tries the three Import versions in the wireframe and picks one, and the other pages follow its strength.
+
+**Export remembers.** The first screen is one line, "JPEG, full size, to Pictures", one button and "Change". GPS location is taken out unless the person keeps it. [P: today's default keeps it]
+
+**Backup and clearing the card do not lead** (owner, 2026-12-26). They stay hidden behind one setting at launch, as first-launch.md §3.7 says, but are designed now so nothing unfinished shows.
+
+### 5.3 How controls respond
+
+For every page here, from the fix-the-feel list and BRAND.md:
+
+- Every control shows a press. A button keeps its size while it works and cannot fire twice.
+- Nothing jumps: a message has its line reserved, and a removed row fades before the others close up.
+- Anything that can be undone is done at once, with Undo. Only what deletes files asks first.
+- A wait names what it is doing and ends in done, failed or stopped. Stop really stops, and says what was kept.
+- Reduce Motion shows the same states without movement. Colour is never the only sign.
+
+## 6. Order of building [P]
+
+Each step is useful alone, and can ship without the next.
+
+1. **Tidy Edit:** one place, tabs, control rows, version menu, trip bar gone, press for Before. *No core change expected.*
+2. **History and Details.** History needs its labels from the core.
+3. **Auto**, all three sizes, with light, white balance and noise, then **Library** pinch and quick edit.
+4. **The four pages.**
+5. **Draw a line, Guided, Upright, Auto straighten** as each passes its test.
+6. **Smart lasso**, after its spike.
+7. **Apply to the rest**, after Phase 1.
+
+Steps 5 and 6 are the only new tools. If one is not reliable, it waits; the release does not.
+
+## 7. Acceptance cases (draft; numbered as S15 cases, with rows in S11, on acceptance)
+
+| Case | Expected |
+|---|---|
+| E1 | In Edit, every control that changes the photo is in the right side or a menu; nothing but tool handles is drawn over the photo |
+| E2 | Hold on the photo at Fit shows Before after 180 ms and returns on release; a double-click still zooms; no history step is written |
+| E3 | Changing and resetting a value moves nothing else in its row |
+| E4 | At each of the three sizes, Auto twice equals Auto once, byte for byte in the stored edit; taking back one part leaves the others |
+| E5 | The master Auto keeps a value set by hand and says so; a section's own Auto replaces it |
+| E6 | Pinch in Library keeps the photo under the fingers in place, and stops at the slider's limits |
+| E7 | Quick edit on 12 photos is one undo, and photos not selected are unchanged |
+| E8 | "Apply to the rest" run twice on the same library copy gives the same documents; hand-edited photos are unchanged |
+| E9 | A frame on the import page is never shown clear before its copy passed the hash check |
+| E10 | The export envelope is closed only when every file was written; after Stop or a failure it is open and the text says how many are missing |
+| E11 | Every page can be used with the keyboard alone and with Reduce Motion on |
+| E12 | A person new to the app opens a folder, improves one photo by hand and exports it without help. The owner watches three people |
+| E13 | A dark, a bright and a warm-lit photo get different values from Auto, and one already good stays nearly as it was |
+| E14 | Straightening turns the photo under a still frame, never the frame |
+
+## 8. Open, for the owner
+
+1. Import: which of the three versions?
+2. The master Auto: corrections only, or a look as well? And does it keep what was set by hand (§3.4)?
+3. Tools on the right edge, with names. Right, or on top of the panel?
+4. Smart lasso: may it need a download of about 43 MB if our own method is not good enough?

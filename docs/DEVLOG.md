@@ -7,6 +7,15 @@ Refresh the counts with `python3 tools/devlog.py`. Decisions and their reasons a
 
 Newest first. This log starts with the pro tools build; earlier work is in `CHANGELOG.md` and git, and in the counts below.
 
+### 2026-12-27: First trip, wireframes and a shorter blueprint
+
+- A page to try the new Edit, Library, Import (three versions), Back up, Export and Settings: `design/wireframes/v2-first-trip.html`.
+  Spec S15 is a draft; no app code was written.
+- `BLUEPRINT.md` went from 664 to about 240 lines. It still said "nothing in v2 is built". Its history is in `blueprint-history.md`.
+- **Checks:** 50 scripted checks on the page, the `cases` test, and every section number that other files cite still exists.
+- **Trouble:** two of the links in a study of LightCraft's issues did not say what the study claimed; found by opening them.
+- **Not tried:** the page in Safari, on a real trackpad pinch, or by a person new to the app.
+
 ### 2026-12-27: Pro tools, cards
 
 - The owner tried the app with a real card, and "Reading the card" looked stuck. It read each 25 MB RAW in full for one date, about
@@ -86,29 +95,29 @@ Newest first. This log starts with the pro tools build; earlier work is in `CHAN
 ## Stats
 
 <!-- stats:start -->
-Counted on 2026-12-27 00:42 by `tools/devlog.py`. Don't edit this part by hand.
+Counted on 2026-12-27 17:12 by `tools/devlog.py`. Don't edit this part by hand.
 
 ### Whole project
 
 | | |
 |---|---|
-| Messages from the owner | 523 |
-| Agents started | 760 (Opus 432, Sonnet 291, Haiku 23, Fable 14) |
-| Agent running time, added up | 106.9 h |
+| Messages from the owner | 571 |
+| Agents started | 763 (Opus 432, Sonnet 294, Haiku 23, Fable 14) |
+| Agent running time, added up | 107.3 h |
 | Workflow runs | 80 |
-| Tool calls | 30,199 |
-| Tokens written | 22.5 M (Opus 13.6 M, Sonnet 7.6 M, Fable 1.0 M, Haiku 308 k) |
-| Tokens read, mostly from cache | 3.61 B |
-| Commits, merges left out | 295 |
-| Lines changed, lock files left out | +420,797 / −23,426 |
-| Code on this branch | Rust 105,858 lines, Swift 40,401, TypeScript 21,003 |
-| Tests on this branch | Rust 1,167, Swift 215 |
+| Tool calls | 30,774 |
+| Tokens written | 22.9 M (Opus 14.0 M, Sonnet 7.6 M, Fable 1.0 M, Haiku 308 k) |
+| Tokens read, mostly from cache | 3.67 B |
+| Commits, merges left out | 301 |
+| Lines changed, lock files left out | +421,221 / −23,533 |
+| Code on this branch | Rust 106,051 lines, Swift 40,483, TypeScript 21,003 |
+| Tests on this branch | Rust 1,171, Swift 217 |
 
 ### By day
 
 | Day | Owner messages | Agents | Agent time | Tool calls | Tokens written | Commits | Lines |
 |---|--:|--:|--:|--:|--:|--:|--:|
-| 2026-12-27 | 1 | 1 | 0.1 h | 76 | 60 k | 0 | +0 / −0 |
+| 2026-12-27 | 49 | 4 | 0.4 h | 651 | 434 k | 6 | +424 / −107 |
 | 2026-12-26 | 36 | 60 | 19.8 h | 2,823 | 2.5 M | 43 | +28,756 / −4,094 |
 | 2026-12-25 | 20 | 30 | 9.2 h | 1,235 | 1.1 M | 2 | +6,410 / −4,383 |
 | 2026-12-24 | 34 | 16 | 2.2 h | 534 | 469 k | 6 | +9,044 / −1,018 |
