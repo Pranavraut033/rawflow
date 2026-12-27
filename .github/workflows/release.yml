@@ -110,8 +110,11 @@ jobs:
         run: echo "::warning::Signing secrets missing; Rawflow.app ships ad-hoc signed (right-click > Open on first launch)."
       - name: Package
         run: |
-          mkdir -p dist
-          ditto -c -k --keepParent mac/build/Rawflow.app "dist/Rawflow-${GITHUB_REF_NAME}-macos-arm64.zip"
+          mkdir -p dist dmg
+          ditto mac/build/Rawflow.app dmg/Rawflow.app
+          ln -s /Applications dmg/Applications
+          # The website's download button takes the newest release file ending in .dmg.
+          hdiutil create -volname rawflow -srcfolder dmg -format UDZO "dist/Rawflow-${GITHUB_REF_NAME}-macos-arm64.dmg"
           ls -la dist/
       - uses: actions/upload-artifact@v4
         with:
