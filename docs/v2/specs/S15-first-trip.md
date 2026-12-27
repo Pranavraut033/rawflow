@@ -176,6 +176,9 @@ changing the style half way keeps what was copied and checked. The plain list wi
 **Large cards** [O]: the page scrolls sideways and the photos keep a recognisable size, however many there are. A bigger card makes the rail longer, never the photos smaller.
 Details [P], drawn with 752 photos: the view slides along with the copying; scrolling by hand stops that, and "Back to the copying" returns; a row of days above jumps to a day and shows
 its count; the light table lays film out in sheets of six strips of six. Smallest photo on the page: about 60 pt wide.
+**A light behind the film** [O: the idea]: clicking a strip in the drying cupboard puts a light behind it and shows its photos large, the way a negative is looked at. Details [P]: the room
+goes dark, the light crosses the strip in about one second, and each dark negative turns into its photo as the light passes. A frame that is not checked yet stays dark or milky. The rail waits
+while a strip is lit; a second click puts it back. With Reduce Motion the photos are there at once.
 
 ### 5.2a The film strip is the brand's look [O]
 
@@ -183,7 +186,7 @@ Wherever photos stand in a row, the row looks like a strip of negatives: Edit's 
 
 - **What it is:** a dark edge above and below, small holes that show what lies behind, and the photo's number on the lower edge.
 - **How far:** quietly, in the whole app. Buttons, sliders, tabs, panels and text stay plain, and nothing is drawn around the large photo in Edit.
-- **Colours do not change:** Darkroom's grey and safelight red stay. The film is neutral grey, so it never tints a photo. Pictures are shown as positives.
+- **Colours do not change:** Darkroom's grey and safelight red stay. The film is neutral grey, so it never tints a photo. Pictures are shown as positives, except for the moment before the light reaches a strip in Import (§5.2).
 - A chosen photo has the red outline, and its number turns white and bold. Rules for drawing it: [BRAND.md](../../../design/BRAND.md), "Film strip".
 
 **Export remembers.** The first screen is one line, "JPEG, full size, to Pictures", one button and "Change". GPS location is taken out unless the person keeps it. [P: today's default keeps it]
