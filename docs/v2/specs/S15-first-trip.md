@@ -144,8 +144,8 @@ Two plain tools, and nothing that decides by itself:
 Each is one undo for the whole selection. "Apply to the rest" with its two piles is **dropped for now** [O]: nothing shows that it would work. It is kept in
 [finish-the-trip.md](../finish-the-trip.md).
 
-**[open]** The owner wrote "all photos are auto corrected to same value". Is every photo brought to the same **brightness**, so each gets its own Exposure value (what this
-sheet and the sketch do), or do all get the same **slider values**, measured once?
+Auto brings every photo to the same **brightness** [O]: each is measured on its own, so a dark photo gets more exposure than a bright one. Copy and paste is the way to give all
+photos the same slider values.
 
 **"Which do you prefer?"** is in the first version [O]: on the first photo only, two versions of the person's own photo, one click, at most 5 pairs, always skippable. It writes an
 ordinary edit.
@@ -241,8 +241,7 @@ Only what the owner typed is decided. For the first three the owner wrote "rest 
 1. The master Auto corrects the photo and never chooses a look.
 2. Edit tools stand on the right edge, with names.
 3. The smart lasso uses our own method. A download of about 43 MB is only an optional extra, if ours is not good enough.
-4. Auto on several photos: same brightness, or same slider values (§4)?
-5. The remaining [P] items.
+4. The remaining [P] items.
 
 **Not drawn yet:** import errors, portrait photos. **Not tried:** Safari, a real trackpad pinch, a new user. The sketch does not meet E6 when the
 number of columns changes.

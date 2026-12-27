@@ -215,12 +215,11 @@ report of lost work, wrong colour or a failed first launch is open.
 
 **Open, for the owner** (ask one at a time)
 
-1. "All photos auto corrected to same value": the same brightness, or the same slider values? S15 §4. (before Phase 2)
-2. Preset sharing: fix or hide? Suggested: hide, fix right after launch. (before Phase 4)
-3. Can agents, RapidRes, AI denoise, cull improvements, shake reduction and negatives wait? Suggested: yes. (before Phase 2)
-4. Which 12 to 15 photos can be the sample trip? No recognisable people, GPS removed. (before Phase 4)
-5. Who lends photos from Canon, Nikon and Fujifilm cameras, to judge the colour? (before Phase 4)
-6. The public name. Femtograph was the latest idea; no trademark search was done. (before Phase 5)
+1. Preset sharing: fix or hide? Suggested: hide, fix right after launch. (before Phase 4)
+2. Can agents, RapidRes, AI denoise, cull improvements, shake reduction and negatives wait? Suggested: yes. (before Phase 2)
+3. Which 12 to 15 photos can be the sample trip? No recognisable people, GPS removed. (before Phase 4)
+4. Who lends photos from Canon, Nikon and Fujifilm cameras, to judge the colour? (before Phase 4)
+5. The public name. Femtograph was the latest idea; no trademark search was done. (before Phase 5)
 
 ## 7. Handoff notes for the build session
 
@@ -270,7 +269,7 @@ Each was exported at 1600 px with a release build older than the branch. **46 op
 | Owner's usage numbers (413 of 861, 414 of 606) | Verified once | Read from a copy of the library | |
 | Levelling can be reliable | **Unknown** | Test 1c | Phase 2 |
 | The branch look gets approved and merged | Assumed | The owner's verdict on the before/after sheets | Phase 1 |
-| Someone lends trips from other brands | Assumed | Ask (§6, question 5) | Phase 4 |
+| Someone lends trips from other brands | Assumed | Ask (§6, question 4) | Phase 4 |
 | Colour is good on cameras other than Sony | **Unknown** | Owner looks at the 46 files that open beside each camera's own JPEG | Phase 4 |
 | The branch opens the same 46 files | Assumed | Repeat the export after the merge | Phase 0 |
 | GitHub Releases can host the sample trip | Size verified: under 2 GiB per file | Terms not checked | Phase 4 |
@@ -295,6 +294,7 @@ Each was exported at 1600 px with a release build older than the branch. **46 op
 | 2026-12-27 | "Which do you prefer?" is in the first version (owner) | |
 | 2026-12-27 | "Finish the trip" is dropped for now; Auto and copy and paste cover many photos (owner). Replaces the 2026-12-26 row "The app picks distinct photos" | No evidence that it works |
 | 2026-12-27 | Auto replaces values set by hand; a small badge and a tooltip warn first (owner) | People should know what they lose |
+| 2026-12-27 | Auto on many photos aims for the same brightness, each photo measured on its own (owner) | S15 §4 |
 | 2026-12-27 | Import scrolls sideways and photos keep a recognisable size (owner) | |
 | 2026-12-27 | Edit gets one place for its controls, without the trip bar; Import, Export, Backup and Settings get more character (owner) | S15 |
 
