@@ -76,6 +76,27 @@ Screenshots, local only and never committed (they show the owner's photos): `out
   differences, but they do not go into the main line (owner, 2026-12-27).
 - **Name:** our default colour theme is called "Darkroom". Rename it before launch *(proposed)*.
 
+**Darkroom's screens** (owner's screenshots, 2026-12-27; rawflow checked in the code; nobody compared how the results look)
+
+| Darkroom | rawflow today | Gap |
+|---|---|---|
+| Colour grading: a wheel each for Global, Highlights, Midtones and at least one more, with an arc slider on each side | Shadows, Midtones, Highlights as Hue and Strength sliders, plus Balance (`Composites.swift` `SplitToneRow`) | No wheels, no Global, no brightness per range (one of the arcs looks like brightness) |
+| RGB, Red, Green, Blue curves: five named points (Blacks to Whites) on upright lines, histogram behind | Luma, R, G, B curves with up to 16 free points, histogram behind | We allow more, but the points have no names |
+| Colour of the lines in the Red, Green and Blue curves shows where a drag leads: green up, magenta down | No such hint | Small, and it teaches |
+| Hue vs. Hue, Hue vs. Saturation, Hue vs. Luminance: 8 colours on one graph | The colour mixer: the same three jobs, 8 colours, as sliders | A different control, not a missing job |
+| Saturation vs. Saturation, Luminance vs. Saturation | None | Missing. For people who already know grading |
+| Eye next to a panel's name (looks like: hide this panel's changes) | Reset only | Missing: see one panel's effect without losing it |
+| Tool icons turn red (looks like: this tool has changes) | The word "Edited" next to a section's name (`SectionView.swift`) | Same idea |
+| Before/after: side by side, or one photo cut across the middle | Hold for before, or a divider that moves left and right | No side by side |
+| Watermark: text or picture, 9 places, colour, size, offset, opacity | None; listed for later in S12 item 15 | Missing |
+| Paid tools can be tried, with a "Try Free" bar over the photo; Watermark shows "Unlock" | Nothing is locked | |
+| **Photos in iCloud can be edited right there** (owner) | Works on folders and cards; no Apple Photos support | Missing, and large: someone whose photos live in Apple Photos must export them first |
+
+- **Ideas to take** *(proposed, none decided)*: the eye on each panel; colour hints and names on the curve; wheels for grading, with the sliders kept for exact values and the keyboard.
+- **Leave** *(proposed)*: the two extra saturation curves and more places to do what the mixer does. Eight curves in one list is a lot for a beginner.
+- **Apple Photos** *(open)*: would be a second source next to folders, through Apple's PhotoKit. rawflow also refuses HEIC today
+  (`crates/core/tests/decode.rs`), the format iPhones normally save, so reading HEIC comes first. How RAW originals, downloads and saving back would work is *not checked*.
+
 **RedLnx's setup and Settings** (all 6 setup steps and 13 Settings pages seen; nothing saved or switched)
 
 | Seen | Lesson for rawflow |
