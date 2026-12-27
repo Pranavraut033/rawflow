@@ -51,7 +51,7 @@ Screenshots, local only and never committed (they show the owner's photos): `out
 | Film looks preview the open photo; Essentials show stock photos | Always preview on the user's own photo |
 | No screen says what is done, what is left or what to check | This is where Ready / Please check belongs |
 
-**Darkroom, read 2026-12-27** (its site, help pages, request board and App Store entry; the app itself was not opened)
+**Darkroom, read 2026-12-27** (its site, help pages, request board and App Store entry; the app is covered below, from the owner's screenshots and recording)
 
 - **Its limit is ours to use.** Its [help](https://darkroom.co/help/manage/icloud-library) says it does not support folder-based libraries: photos from a camera must first go into Apple Photos.
 - **Its users vote in public** on [what is missing](https://darkroom.co/suggest). Votes are from its users, mostly phone users by its own pitch, so they show what is wanted, not what our users want.
@@ -86,16 +86,46 @@ Screenshots, local only and never committed (they show the owner's photos): `out
 | Hue vs. Hue, Hue vs. Saturation, Hue vs. Luminance: 8 colours on one graph | The colour mixer: the same three jobs, 8 colours, as sliders | A different control, not a missing job |
 | Saturation vs. Saturation, Luminance vs. Saturation | None | Missing. For people who already know grading |
 | Eye next to a panel's name (looks like: hide this panel's changes) | Reset only | Missing: see one panel's effect without losing it |
-| Tool icons turn red (looks like: this tool has changes) | The word "Edited" next to a section's name (`SectionView.swift`) | Same idea |
+| Red tool icons mark the **paid** tools (Curves, Color, Color Grading; Masks, Bloom and Halation are red too). They stay red after "Reset Edits" | Nothing is paid | |
 | Before/after: side by side, or one photo cut across the middle | Hold for before, or a divider that moves left and right | No side by side |
 | Watermark: text or picture, 9 places, colour, size, offset, opacity | None; listed for later in S12 item 15 | Missing |
 | Paid tools can be tried, with a "Try Free" bar over the photo; Watermark shows "Unlock" | Nothing is locked | |
 | **Photos in iCloud can be edited right there** (owner) | Works on folders and cards; no Apple Photos support | Missing, and large: someone whose photos live in Apple Photos must export them first |
 
+- **Presentation is what Darkroom won its award for and what people like it for** (owner, 2026-12-27). So "we have that as sliders" is not
+  an answer: how a tool looks and feels counts as much as having it.
 - **Ideas to take** *(proposed, none decided)*: the eye on each panel; colour hints and names on the curve; wheels for grading, with the sliders kept for exact values and the keyboard.
 - **Leave** *(proposed)*: the two extra saturation curves and more places to do what the mixer does. Eight curves in one list is a lot for a beginner.
 - **Apple Photos** *(open)*: would be a second source next to folders, through Apple's PhotoKit. rawflow also refuses HEIC today
   (`crates/core/tests/decode.rs`), the format iPhones normally save, so reading HEIC comes first. How RAW originals, downloads and saving back would work is *not checked*.
+
+**Darkroom and LightCraft in use** (owner's two screen recordings, 2026-12-27, read as still frames: one every 3 s, closer at five moments.
+How smooth the movement feels cannot be judged this way)
+
+| Darkroom does | Why it works | rawflow today |
+|---|---|---|
+| One slim column of tools; closing the panel lets the photo grow into the space | The photo is the biggest thing on the screen | S15 draws tools on the right edge |
+| Crop shapes say what they are for: "4:5 Instagram", "9:16 Story", "5:7 Print" | Nobody has to know what 4:5 is | Numbers only (`edit.rs`) |
+| Frames: a coloured border; the first colours look picked from the photo itself | Ready to post, and it always matches | None |
+| Before/after keeps the crop and frame on both sides | Only the colours differ, so the edit is easy to see | *Not checked* |
+| "Reset Edits" in one click, then Undo brings everything back | Safe to try | Undo exists; reset of all *not checked* |
+
+Its weak spots: the tool icons have no names; from the first paid tool on, a "Try Free" bar lies over the bottom of the photo; the price sheet
+covered the screen (₹519 a month, or ₹1,399 for the first year, then ₹1,999); the library is all of Apple Photos, so screenshots, QR codes
+and videos sit between the photos.
+
+| LightCraft 0.24.0 does | Lesson for us |
+|---|---|
+| A tour of several pages, then a question about downloading lens data, before the first edit | First run: straight to a photo |
+| 24 sample pictures are there at once | Good: something to try without own photos. Ours should be real photos; these are drawn |
+| "Auto" and "Auto Fix" next to each other; on the first picture the main light sliders ended the same (Exposure −0.78, Contrast 68, Highlights −66, Shadows 52) and a pink sunset came out darker and grey-green | One Auto button. Test it on sunsets: it must not take the mood away |
+| The progress box lies over the photo, and over the map's own controls | Progress never covers the photo |
+| "Preparing photos" went from 1 to 10 of 24 in about 33 s, stopped, and began again at 0 | Keep what is done; never start again from zero |
+| One photo (LC01354) is dark and grey in the grid, the strip and Compare, and bright when opened alone | The same photo must look the same everywhere |
+| Clicking "Edit" said "Edit On" while the panel stayed folded | A click must show its result, not only say it |
+| About ten small icons without names below the photo and a dozen to its right; presets are a list of names | Fewer, named; show a look as a picture |
+
+**Side by side:** LightCraft shows more tools, Darkroom shows more photo. For a beginner's editor Darkroom is the one to learn from *(Claude's reading)*.
 
 **RedLnx's setup and Settings** (all 6 setup steps and 13 Settings pages seen; nothing saved or switched)
 
