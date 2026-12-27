@@ -175,19 +175,24 @@ Replaces the envelope, which the owner turned down (2026-12-27). It pairs with I
 
 - Each photo lies in a tray under a red light as a **negative of the original**, the photo before any edit. [O]
 - Once its file is saved, the negative **fades into the edited photo**, which is then put aside: hung on a line to dry. [O] [P: the line as the place]
-- **A calm pace.** There is a delay between photos, so the page is never overloaded when the export is fast. [O]
+- **One fixed beat.** The tray keeps the same time however fast the export is; all photos finished in that time are shown together. [O]
+- **It sleeps in a long export:** after a while the tray goes to sleep with a "still working" picture. [O]
+- **The pointer wakes it,** and it goes back to sleep, after a shorter time each time. [O]
 - The page is done when the last photo hangs on the line. A photo that fails never turns into its edit, and plain words say why. [O]
 
 Details [P], drawn in the sketch:
 
-- **Two clocks.** Saving is never slowed down for the picture. The words and the count follow the files; the tray shows one photo at a time, about a second and a half each
-  (negative 0.45 s, fade 0.7 s, rest 0.3 s). Photos saved meanwhile go up on the line together with it, 60 ms apart, so the picture is never more than about one photo behind.
+- **Two clocks.** Saving is never slowed down for the picture. The words and the count follow the files; the beat is 1.5 s (negative 0.6 s, fade 0.7 s, rest 0.2 s).
+  Up to six photos lie in the tray; with more, it says "and 24 more". If nothing finished in a beat, the negatives simply wait.
+- **Sleep:** after 9 s, and only with more than 12 photos. The light dims, the tray rocks slowly over one negative, and the words say "Still working: 210 of 750 saved, about 30 seconds left".
+  The line still changes, quietly and less often. An export needs the computer's power more than the picture does.
+- **Waking:** the pointer wakes it at once, for 6 s, then 4.5 s, then 3 s each time. A failed photo wakes it for two beats. The end wakes it for good, so the last print and the light going off are always seen.
 - The fade starts only after the file is written. After Stop, a photo not saved yet stays a negative in the tray, and no half-written file is left.
 - The red light stays on until every photo is saved and hung, also after Stop or a failure. Then it goes off and the room is light. The words beside it say how it stands.
 - A failed photo hangs in its own place, still a negative and marked "Not saved"; the button becomes "Try photo 8 again".
 - The red light fades from the tray while the edit appears and never falls on the line or the large sample photo, because edited colours must be true.
-- With Reduce Motion the edit replaces the negative at once, without the fade.
-- **Not drawn:** hundreds of photos. The line then slides along and shows the latest prints, with failed ones kept in view.
+- With Reduce Motion the edit replaces the negative at once, without the fade, and the sleeping tray does not rock. VoiceOver hears the start, a failure, a stop and the end, not every photo.
+- **Many photos:** the line shows the latest 12, in order from left to right. A failed photo keeps its peg (up to four of them); the words name every one.
 
 ### 5.2 The pages [P]
 
@@ -266,7 +271,7 @@ Steps 5 and 6 are the only new tools. If one is not reliable, it waits; the rele
 | E7 | Quick edit on 12 photos is one undo, and photos not selected are unchanged |
 | E8 | Paste on 12 photos gives all the same values, leaves crop and straighten alone, and is one undo |
 | E9 | A frame on the import page is never shown clear before its copy passed the hash check |
-| E10 | A print hangs on the line only when its file was written; with 200 files saved in 10 seconds the count follows the files and the tray still shows one photo at a time; the red light goes off only when every file was written; after Stop or a failure it stays on and the text says how many are missing and why |
+| E10 | A print hangs on the line only when its file was written; with 200 files saved in 10 seconds the count follows the files and the tray keeps its beat; the red light goes off only when every file was written; after Stop or a failure it stays on and the text says how many are missing and why |
 | E11 | Every page can be used with the keyboard alone and with Reduce Motion on |
 | E12 | A person new to the app opens a folder, improves one photo by hand and exports it without help. The owner watches three people |
 | E13 | A dark, a bright and a warm-lit photo get different values from Auto, and one already good stays nearly as it was |
@@ -275,6 +280,7 @@ Steps 5 and 6 are the only new tools. If one is not reliable, it waits; the rele
 | E16 | With 750 photos on the card, no photo on the import page is drawn narrower than 60 pt, and every one can be reached by sideways scrolling |
 | E17 | The curve shows all five names at the panel's narrowest width, none covered by a point or the line; opening the curve and touching nothing leaves the photo and its history unchanged |
 | E18 | An export preset sets format, quality, size, location and folder at once; a changed one is never overwritten on its own; the app and the CLI give the same files for the same preset |
+| E19 | With 750 photos the tray sleeps after 9 s and saving goes on; pointing at it, a failure and the end wake it; the 750 files take no longer than with the page closed (within 5%) |
 
 ## 8. Open, for the owner
 

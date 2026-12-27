@@ -111,9 +111,9 @@
 
 <section id="export" aria-labelledby="h-exp">
   <h2 id="h-exp">5. Export</h2>
-  <p class="lead">Each photo lies in the tray as a negative of the original. Once its file is saved it turns into your edited photo and goes up on the line. The red light goes off when all are saved. In this sketch photo 8 fails the first time. Try <b>Stop</b>, and try <b>Very fast export</b>: the tray keeps its calm pace. Pick a <b>preset</b>, or change something and save it as your own.</p>
+  <p class="lead">Photos lie in the tray as negatives of the originals. The tray keeps one fixed beat: whatever was saved in that time turns into your edited photos together and goes up on the line. In a long export the tray goes to sleep after a while and wakes when a photo fails, when you point at it, or when the end comes. The red light goes off when all are saved. Try <b>750 photos</b>, <b>Very fast export</b> and <b>Stop</b>. Photo 8 fails the first time. Pick a <b>preset</b>, or change something and save it as your own.</p>
   <div class="win plain exp">
-    <div class="room" id="room" aria-hidden="true"><div class="hang" id="hang"></div><div class="tray"><div class="sheet" id="sheet"></div></div></div>
+    <div class="room" id="room" aria-hidden="true"><div class="hang" id="hang"></div><div class="rock"><div class="tray"><div class="sheets" id="sheet"></div></div></div><p class="zz" id="xzz"></p></div>
     <figure><img id="xp" alt="The photo at the chosen size and quality"><figcaption id="xw"></figcaption></figure>
     <div>
       <div class="xpre" id="xpre" role="group" aria-label="Export presets"></div>
@@ -126,10 +126,12 @@
         <button id="xdel" hidden></button>
       </details>
       <form class="xsave" id="xsave" hidden><label>Save as a preset <input id="xname" placeholder="Name, such as Family album" maxlength="24" required></label><button>Save</button></form>
-      <p class="line" id="xl" aria-live="polite">12 photos are ready.</p>
-      <button class="primary swap" id="xgo"><span>Export 12 photos</span><span>Stop</span><span>Export the rest</span><span>Try photo 8 again</span><span>Open folder</span></button>
+      <p class="line" id="xl">12 photos are ready.</p>
+      <button class="primary swap" id="xgo"><span>Export 12 photos</span><span>Stop</span><span>Export the rest</span><span id="xtryt">Try photo 8 again</span><span>Open folder</span></button>
       <button id="xre">Start over</button>
-      <label class="sw"><input type="checkbox" id="xfast"> Very fast export (only in this sketch)</label>
+      <span class="only-sr" id="xsr" aria-live="polite"></span>
+      <fieldset><legend>Only in this sketch</legend><label><input type="radio" name="xcount" value="12" checked> 12 photos</label><label><input type="radio" name="xcount" value="750"> 750 photos</label></fieldset>
+      <label class="sw"><input type="checkbox" id="xfast"> Very fast export</label>
     </div>
   </div>
 </section>

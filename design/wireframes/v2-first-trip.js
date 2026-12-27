@@ -444,7 +444,7 @@ function twins(all) { if (all) bad = { ...BAD }; const w = $('#twins'); if (!w.c
 $('#twall').onclick = () => { bad = {}; twins(); $('#twre').focus(); }; $('#twre').onclick = () => twins(true); twins(true);
 
 // ---------- Export
-const big = document.createElement('canvas'); draw(big, SCENES[5], 1500); let xn = 0, xt = 0, xurl; const XN = 12;
+const big = document.createElement('canvas'); draw(big, SCENES[5], 1500); let xn = 0, xt = 0, xurl, XN = 12;
 async function weigh() { const q = +$('#xq').value, z = +$('[name=xz]:checked').value; $('#xqo').textContent = q + '%'; const b = await new Promise(r => big.toBlob(r, 'image/jpeg', q / 100)); if (q !== +$('#xq').value) return; URL.revokeObjectURL(xurl); $('#xp').src = xurl = URL.createObjectURL(b); const mb = b.size / 1e6 * 16 * z * z; $('#xw').textContent = `About ${mb.toFixed(1)} MB each, ${Math.round(mb * XN)} MB for all ${XN} (example, from this drawing)`; $('#xs').textContent = `JPEG, ${z < 1 ? '2048 px' : 'full size'}, ${$('#xg').checked ? 'with location' : 'no location'}, to ${$('#xd').value || 'Pictures'}`; }
 // Export presets: a name for a set of choices. The three that come with the app cannot be removed; a changed one is offered as a new preset, never overwritten.
 let XP = [{ n: 'Full size', q: 90, z: 1, g: false, d: 'Pictures' }, { n: 'Messages', q: 80, z: .34, g: false, d: 'Pictures/Messages' }, { n: 'Print', q: 100, z: 1, g: false, d: 'Pictures/Print' }], xpn = 0;
@@ -453,30 +453,52 @@ function xpre() { const same = xsame(XP[xpn]); $('#xpre').replaceChildren(...XP.
 $('#xsave').onsubmit = e => { e.preventDefault(); const n = $('#xname').value.trim(), f = $('#xname'); f.setCustomValidity(!n ? 'Give it a name.' : XP.some(p => p.n.toLowerCase() === n.toLowerCase()) ? 'There is already a preset with this name.' : ''); if (!f.reportValidity()) return; XP.push({ n, ...xset(), own: 1 }); xpn = XP.length - 1; f.value = ''; xpre(); $$('#xpre button')[xpn].focus(); }; $('#xname').oninput = e => e.target.setCustomValidity('');
 $('#xdel').onclick = () => { XP.splice(xpn, 1); xpn = 0; xpre(); $$('#xpre button')[0].click(); };
 $$('#xq,#xg,#xd,[name=xz]').forEach(x => x.oninput = () => { xpre(); weigh(); }); xpre(); weigh();
-// Two clocks. Saving (xst: wait, ok, bad) runs as fast as it can and is what the words count. The tray shows one photo at a time at a calm pace;
-// photos saved meanwhile go up on the line together with it, so the picture is never more than one photo behind.
-let xst = Array(XN).fill('wait'), xup = Array(XN).fill(''), xtry = 0, xtray = -1, xbeat = 0; const XFAIL = 7, XNEG = 450, XFADE = 700, XHOLD = 300;
+// Two clocks. Saving (xst: wait, ok, bad) runs as fast as it can; the words count it. The tray keeps one fixed beat: everything saved in that time is shown together.
+// In a long export it sleeps after XAWAKE ms: the tray only rocks, the line changes quietly. A failure or the pointer wakes it for a moment, the pointer for a shorter one each time; the end wakes it for good.
+const XNEG = 600, XFADE = 700, XHOLD = 200, XBEAT = XNEG + XFADE + XHOLD, XAWAKE = 9000, XSHOW = 6, PEGS = 12, XNAP = [6000, 4500, 3000];
+let xst, xhung, xtry = 0, xtray = [], xbeat = 0, xwake = 0, xorder = [], xnaps = 0, xlast = 1, xt0 = 0, xn0 = 0, xsaid = -1, xquiet = 0; const xfails = () => XN > 12 ? [7, 499] : [7];
 const xpic = i => (i + 1) % 6, xedit = i => { const k = xpic(i), m = MEASURE[k]; return filt('x' + k, { ...ZERO, ...PARTS.light.run(m), ...PARTS.wb.run(m), con: 12, vib: 25 }); };
 const xneg = i => el('img', { className: 'neg', src: small[xpic(i)].url, alt: '' }), xpos = i => el('img', { className: 'pos', src: small[xpic(i)].url, alt: '', style: `filter:${xedit(i)}` });
-$('#hang').append(...xst.map((_, i) => el('div', { className: 'peg' }, el('div', { className: 'print' }), el('small', { textContent: i + 1 }))));
+$('#hang').append(...Array.from({ length: PEGS }, () => el('div', { className: 'peg' }, el('div', { className: 'print' }), el('small'))));
+const xbadl = () => xst.flatMap((s, i) => s === 'bad' ? [i + 1] : []), xasleep = () => $('#room').classList.contains('sleep');
+function xhang(ids, quiet) { // up to 12 photos each has its own peg; with more, the line shows the latest, in order, and a failed one keeps its peg
+  const P = $$('#hang .peg'), slot = Array(PEGS).fill(-1); for (const i of ids) { xhung[i] = 1; xorder.push(i); }
+  if (XN <= PEGS) ids.forEach(i => slot[i] = i);
+  else { const on = P.map(q => q.dataset.i === undefined ? -1 : +q.dataset.i), B = xorder.filter(i => xst[i] === 'bad').slice(-4), ok = xorder.filter(i => xst[i] === 'ok').slice(B.length - PEGS).sort((x, y) => x - y);
+    B.forEach(i => { let at = on.indexOf(i); if (at < 0) { at = Math.min(PEGS - 1, ok.filter(x => x < i).length); while (slot[at] >= 0 || (B.includes(on[at]) && on[at] !== i)) at = (at + PEGS - 1) % PEGS; } slot[at] = i; }); for (let k = 0; k < PEGS && ok.length; k++) if (slot[k] < 0) slot[k] = ok.shift(); }
+  let d = 0; slot.forEach((i, k) => { const q = P[k]; if (i < 0 || (q.dataset.i === `${i}` && q.firstChild.dataset.s === xst[i])) return; q.dataset.i = i; const r = el('div', { className: `print${quiet || !ids.includes(i) ? ' still' : ''}` }, xst[i] === 'ok' ? xpos(i) : xneg(i)); r.dataset.s = xst[i]; if (xst[i] === 'bad') r.append(el('b', { textContent: 'Not saved' })); r.style.setProperty('--d', `${60 * d++}ms`); q.firstChild.replaceWith(r); q.lastChild.textContent = i + 1; });
+}
+function xlay(ids, more = 0) { xtray = ids; $('#sheet').className = `sheets${ids.length > 1 ? ' many' : ''}`; $('#sheet').replaceChildren(...ids.map(i => { const s = el('div', { className: 'sheet' }, xneg(i), xpos(i)); s.dataset.i = i; return s; }), ...(more > 0 ? [el('span', { className: 'more', textContent: `and ${more} more` })] : [])); }
+const xnextup = () => { const o = []; for (let i = 0; i < XN && o.length < Math.min(XSHOW, xlast); i++) if (!xhung[i]) o.push(i); return o; };
+function xwords() {
+  let bad = xbadl(); xn = xst.filter(s => s === 'ok').length; const left = XN - xn - bad.length, k = xn === XN ? 4 : xt ? 1 : left === XN ? 0 : left ? 2 : 3;
+  const why = !bad.length ? '' : bad.length === 1 ? ` Photo ${bad[0]} was not saved: its original file is missing.` : ` Photos ${list(bad.map(String))} were not saved: their original files are missing.`, d = $('#xd').value || 'Pictures';
+  $('#xl').textContent = k === 4 ? `All ${XN} photos are in ${d}.` : k === 1 ? `${xn} of ${XN} saved.${why}` : k === 0 ? `${XN} photos are ready.` : k === 2 ? `Stopped. ${xn} saved, ${left} not yet.${why}` : `${xn} of ${XN} photos are in ${d}.${why}`;
+  const sec = xt && xn > xn0 ? (performance.now() - xt0) / (xn - xn0) * left / 1000 : 0; $('#xzz').textContent = xasleep() ? `Still working: ${xn} of ${XN} saved${sec > 60 ? `, about ${Math.round(sec / 60)} min left` : sec > 5 ? `, about ${Math.ceil(sec / 10) * 10} seconds left` : ''}` : '';
+  if (k * 100 + bad.length !== xsaid) { xsaid = k * 100 + bad.length; $('#xsr').textContent = $('#xl').textContent; } return k; // read aloud only when something changes, not at every photo
+}
 function xshow() {
-  xn = xst.filter(s => s === 'ok').length; const bad = xst.filter(s => s === 'bad').length, left = XN - xn - bad;
-  let d = 0; $$('#hang .print').forEach((p, i) => { const s = xup[i]; if ((p.dataset.s ?? '') === s) return; p.dataset.s = s; p.style.setProperty('--d', `${s ? 60 * d++ : 0}ms`); p.replaceChildren(...(s === 'ok' ? [xpos(i)] : s === 'bad' ? [xneg(i), el('b', { textContent: 'Not saved' })] : [])); });
-  $('#room').classList.toggle('done', xup.every(s => s === 'ok')); $('#room').classList.toggle('work', !!xt || !!xbeat);
-  const k = xn === XN ? 4 : xt ? 1 : left === XN ? 0 : left ? 2 : 3; $$('#xgo span').forEach((s, i) => s.classList.toggle('on', i === k));
-  const why = bad ? ' Photo 8 was not saved: its original file is missing.' : ''; $('#xl').textContent = xn === XN ? `All ${XN} photos are in ${$('#xd').value || 'Pictures'}.` : xt ? `${xn} of ${XN} saved.${why}` : left === XN ? `${XN} photos are ready.` : left ? `Stopped. ${xn} saved, ${left} not yet.${why}` : `${xn} of ${XN} photos are in ${$('#xd').value || 'Pictures'}.${why}`;
-  $$('#export details input').forEach(x => x.disabled = !!xt); if ($('#xpre').dataset.busy !== `${!!xt}`) { $('#xpre').dataset.busy = !!xt; xpre(); } $('#xdel').disabled = !!xt;
+  const k = xwords(), bad = xbadl(); $('#room').classList.toggle('done', xst.every((s, i) => s === 'ok' && xhung[i])); $('#room').classList.toggle('work', !!xt || !!xbeat);
+  $$('#xgo span')[0].textContent = `Export ${XN} photos`; $('#xtryt').textContent = bad.length > 1 ? `Try ${bad.length} again` : `Try photo ${bad[0] ?? 8} again`; $$('#xgo span').forEach((s, i) => s.classList.toggle('on', i === k));
+  $$('#export details input, [name=xcount]').forEach(x => x.disabled = !!xt || (x.name === 'xcount' && !!xbeat)); if ($('#xpre').dataset.busy !== `${!!xt}`) { $('#xpre').dataset.busy = !!xt; xpre(); } $('#xdel').disabled = !!xt;
 }
-function xlay(i) { xtray = i; $('#sheet').classList.toggle('empty', i < 0); $('#sheet').classList.remove('up'); $('#sheet').replaceChildren(...(i < 0 ? [] : [xneg(i), xpos(i)])); }
-function xcalm() { // the tray's own clock: negative, wait until saved, fade, hold, hang
-  clearTimeout(xbeat); if (xtray < 0) { xbeat = 0; return xshow(); }
-  const i = xtray, s = xst[i]; if (s === 'wait') { xbeat = xt ? setTimeout(xcalm, 60) : 0; return xshow(); }
-  if (s === 'ok') $('#sheet').classList.add('up');
-  xbeat = setTimeout(() => { xup = xst.map(q => q === 'wait' ? '' : q); xlay(xst.indexOf('wait')); xbeat = setTimeout(xcalm, XNEG); xshow(); }, s === 'ok' ? XFADE + XHOLD : XHOLD); xshow();
+function xsleep(on) { if (xasleep() === on) return; $('#room').classList.toggle('sleep', on); if (on) xlay(xnextup().slice(0, 1)); xwords(); }
+function xtick() { // once per beat, after the negatives have been seen
+  const B = xst.flatMap((s, i) => s !== 'wait' && !xhung[i] ? [i] : []), more = xst.includes('wait'), end = () => { xbeat = 0; xsleep(false); xlay(xnextup().slice(0, more ? 1 : 0)); xshow(); };
+  if (!B.length) { if (!xt) return end(); xbeat = setTimeout(xtick, 150); return; }
+  if (B.some(i => xst[i] === 'bad')) xwake = Math.max(xwake, performance.now() + 2 * XBEAT);
+  if (xt && XN > 12 && performance.now() > xwake) { xsleep(true); if (++xquiet % 3 === 0) xhang(B, true); xbeat = setTimeout(xtick, XBEAT); return; }
+  xsleep(false); xlast = B.length; const show = [...B.filter(i => xst[i] === 'bad'), ...B.filter(i => xst[i] === 'ok')].slice(0, XSHOW).sort((a, b) => a - b); if (`${show}` !== `${xtray}` || B.length > XSHOW) xlay(show, B.length - show.length);
+  requestAnimationFrame(() => requestAnimationFrame(() => $$('#sheet .sheet').forEach(s => s.classList.toggle('up', xst[s.dataset.i] === 'ok'))));
+  xbeat = setTimeout(() => { xhang(B); if (!xst.includes('wait') && xhung.every(Boolean)) return end(); xlay(xnextup()); xbeat = setTimeout(xtick, XNEG); xshow(); }, XFADE + XHOLD); xshow();
 }
-function xsave() { const i = xst.indexOf('wait'); if (i < 0) { xt = 0; return xshow(); } xt = setTimeout(() => { xst[i] = i === XFAIL && !xtry ? 'bad' : 'ok'; xsave(); }, $('#xfast').checked ? 90 : 1500); xshow(); }
-$('#xgo').onclick = e => { if (e.detail > 1 || xn === XN) return; if (xt) { clearTimeout(xt); xt = 0; return xshow(); } if (!xst.includes('wait')) { xtry = 1; xst = xst.map(s => s === 'bad' ? 'wait' : s); xup = xup.map(s => s === 'bad' ? '' : s); } if (!xbeat) { xlay(xst.indexOf('wait')); xbeat = setTimeout(xcalm, XNEG); } xsave(); };
-$('#xre').onclick = () => { clearTimeout(xt); clearTimeout(xbeat); xt = xtry = xbeat = 0; xst.fill('wait'); xup.fill(''); xlay(0); xshow(); }; xlay(0); xshow();
+function xsave() { const i = xst.indexOf('wait'); if (i < 0) { xt = 0; return xshow(); } xt = setTimeout(() => { xst[i] = xfails().includes(i) && !xtry ? 'bad' : 'ok'; xsave(); }, XN > 12 ? ($('#xfast').checked ? 4 : 50) : $('#xfast').checked ? 90 : 1500); xwords(); }
+function xreset() { clearTimeout(xt); clearTimeout(xbeat); XN = +$('[name=xcount]:checked').value; xt = xtry = xbeat = xnaps = xn = xquiet = 0; xorder = []; xlast = 1; xst = Array(XN).fill('wait'); xhung = Array(XN).fill(0); $('#room').classList.remove('sleep'); $$('#hang .peg').forEach((p, i) => { delete p.dataset.i; p.firstChild.replaceWith(el('div', { className: 'print' })); p.lastChild.textContent = XN > 12 ? '\u00a0' : i + 1; }); xlay([0]); xshow(); weigh(); }
+$('#xgo').onclick = e => { if (e.detail > 1 || xn === XN) return; if (xt) { clearTimeout(xt); xt = 0; return xshow(); }
+  if (!xst.includes('wait')) { xtry = 1; xst = xst.map((s, i) => { if (s === 'bad') { xhung[i] = 0; xorder = xorder.filter(o => o !== i); } return s === 'bad' ? 'wait' : s; }); xlast = 1; }
+  xt0 = performance.now(); xn0 = xn; xwake = xt0 + XAWAKE; xnaps = 0; if (!xbeat) { xlay(xnextup()); xbeat = setTimeout(xtick, XNEG); } xsave(); xshow(); };
+$('#room').onpointerenter = () => { if (!xasleep()) return; xwake = performance.now() + XNAP[Math.min(xnaps++, XNAP.length - 1)]; clearTimeout(xbeat); xtick(); };
+$('#xre').onclick = xreset; $$('[name=xcount]').forEach(r => r.onchange = xreset); xreset();
 
 // ---------- Settings: rings with stops
 const theme = t => { document.documentElement.dataset.theme = t; $$('[name=theme]').forEach(r => r.checked = r.value === t); };
