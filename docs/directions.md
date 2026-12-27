@@ -13,7 +13,7 @@ Brainstorm of 2026-12-26. No direction is chosen yet, and demand is untested.
 | 4 | **Learn by editing** | The app explains your own photos in plain English | Suits beginners and the YouTube channel | Slower growth; people may outgrow it |
 | 5 | **Empty card, safe photos** | Everything backed up, card cleared | Builds trust | Rarely something people show off |
 
-**Suggested mix (Claude's, not decided):** 1 leads. 2 and 3 already exist in part and follow once their gaps are closed.
+**Suggested mix (Claude's, before direction 1 was parked on 2026-12-27):** 1 leads. 2 and 3 already exist in part and follow once their gaps are closed.
 5 is a useful extra. 4 is the fallback if 1 isn't good enough.
 
 ## Decided by the owner
@@ -43,7 +43,14 @@ Added 2026-12-27:
 - "Which do you prefer?" is in the first version.
 - Screens: [S15](v2/specs/S15-first-trip.md), a draft. The public name is still open.
 
-## First launch: "Finish the trip" (proposed, not decided)
+- "Finish the trip" is dropped for now: nothing shows that it works. Auto, and copying and pasting edits, cover many photos.
+- Auto replaces values set by hand. A small badge and a tooltip on the button warn first.
+- Import scrolls sideways, with photos large enough to recognise.
+- Only what the owner typed is decided. One question at a time.
+
+## "Finish the trip" (parked 2026-12-27)
+
+The current plan is [first-launch.md](v2/first-launch.md). What follows is the parked idea, except the "Ready before strangers get it" list, which mostly still holds.
 
 > Edit a few photos. rawflow brings the rest close, levels the clear ones, and shows you which to check.
 
@@ -76,7 +83,7 @@ Ours would be free, on your own Mac, from a few edits on one trip, with reasons 
 0.685 with no change, 0.718 copying one edit to all. That used time only, random picks and one trip.
 Repeat it on the branch, which changes automatic exposure on some photos.
 
-The three tests, and the timed one after the first working slice, are in [first-launch.md](v2/first-launch.md) §5.
+The three tests, and the timed one after the first working slice, are in [finish-the-trip.md](v2/finish-the-trip.md).
 
 If matching doesn't clearly win, promise less: pick one look, and rawflow fits the light and levels the clear ones.
 If levelling fails too, it only suggests angles.
@@ -152,9 +159,7 @@ test notes, on the rawflow site. No agent counts as the headline, no attacks on 
 
 - Whether the later tools in the table can wait until after launch.
 - Whether the new look on the branch is approved; the merge and the proof test wait for it.
-- Whether "Finish the trip" leads, and whether the smaller promise is acceptable if the test fails.
 - Whether agents can wait for a second launch, although the CLI is a main feature.
-- Whether clear tilts are levelled automatically or only suggested at first.
 - Whether preset sharing is fixed or hidden for launch.
 - Which photos the sample trip can use, and who can lend trips from other cameras.
 

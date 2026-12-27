@@ -1,7 +1,7 @@
 # S15 — First trip: a calmer app that is easy to start with
 
-> Status: **draft, part 1 of 2** (2026-12-27). Nothing here is built. Part 1 is what a person sees and does. Part 2, how matching and
-> levelling decide, waits for the tests in [first-launch.md](../first-launch.md) §5 Phase 1.
+> Status: **draft, part 1 of 2** (2026-12-27). Nothing here is built. Part 1 is what a person sees and does. Part 2, how
+> levelling decides, waits for its test in [first-launch.md](../first-launch.md) §5 Phase 1.
 > Where this sheet and S10 or S14 disagree on layout, this one wins **once accepted**. Until then they stand.
 > Marks: **[O]** asked for or decided by the owner on 2026-12-27 · **[P]** proposal, needs the owner's OK · **[X]** exists today, checked in the code.
 > Wireframes: [v2-first-trip.html](../../../design/wireframes/v2-first-trip.html). No view is built before the owner approves its wireframe.
@@ -69,7 +69,7 @@ and Before/after are view controls in the top bar.
 
 ### 3.4 Auto: one for everything, one for each section [O]
 
-Three sizes of the same button. Each measures **this photo**. Whether the master also picks a look is **[open]** (§8); the other two never do.
+Three sizes of the same button. Each measures **this photo**. None of them picks a look [P] (§8).
 
 | Button | Where | What it runs |
 |---|---|---|
@@ -90,7 +90,9 @@ Three sizes of the same button. Each measures **this photo**. Whether the master
 
 - After any of them, a short list shows each part and its result: "Light +0.4", "White balance cooler", "Noise 18", "Straighten 1.2°". A click on one takes only that part back.
 - A part with nothing to do, or not sure, says so ("Straighten: not sure, left alone") and changes nothing.
-- The master and Fine-tune buttons keep a value set by hand. A section's own button replaces it, because the person asked for that section. [P]
+- **Auto replaces values set by hand, and warns first.** [O] A small badge sits on every Auto button that would replace one, and its tooltip says which: "You set Exposure by hand.
+  Auto will replace it. Undo brings it back." With several photos selected it says how many of them. No dialog. No badge when nothing would change, or when the value was reset. [P: these details]
+- The badge has its own shape, not only a colour, and VoiceOver reads the same sentence. Taking one part back also brings back the hand-set value.
 - One history step, one undo. Pressing twice gives the same result as once.
 - "Auto" on key A picks a **look** today. It is renamed "Suggest a look" and moves to Look. [P]
 - LightCraft's Auto gave two very different photos the same settings ([study](../competitor-study.md)). Case E13 guards against it.
@@ -132,18 +134,18 @@ click to go there. Added here:
 - Each icon has its name as text or tooltip, and for VoiceOver. A click copies the value.
 - The full list, with its search, is under "All details". Nothing is lost.
 
-## 4. Apply to the rest: optional and predictable [O]
+## 4. Several photos at once [O]
 
-By hand is the normal way. This is an offer, never a mode to choose at the start.
+Two plain tools, and nothing that decides by itself:
 
-1. After the person has edited **three** photos of a trip *(proposed)*, a quiet line above the filmstrip offers "Use these edits on the rest of the trip". Dismissed once, it does not come back for that trip; the command stays in the Photo menu.
-2. The app then says **what it will do before it does it**: how many photos, from which of your photos, and what it will not touch.
-3. A few photos show the result first. The person goes on or stops.
-4. The result is two piles, **Ready** and **Please check** with a reason each (first-launch.md §3.5).
-5. One undo. Photos edited by hand are never changed.
-6. The same edits and the same photos give the same result every time.
+- **Auto** on the selected photos.
+- **Copy and paste edits**, which exist today: the same values on every photo. Crop and straighten stay with their own photo.
 
-If matching fails its test, step 2 offers "one look on all, light fitted for each photo" instead. The screens stay the same.
+Each is one undo for the whole selection. "Apply to the rest" with its two piles is **dropped for now** [O]: nothing shows that it would work. It is kept in
+[finish-the-trip.md](../finish-the-trip.md).
+
+**[open]** The owner wrote "all photos are auto corrected to same value". Is every photo brought to the same **brightness**, so each gets its own Exposure value (what this
+sheet and the sketch do), or do all get the same **slider values**, measured once?
 
 **"Which do you prefer?"** is in the first version [O]: on the first photo only, two versions of the person's own photo, one click, at most 5 pairs, always skippable. It writes an
 ordinary edit.
@@ -171,7 +173,9 @@ says what is left.
 
 **Import has two styles** [O]: everyone starts with the drying cupboard, and Settings, "Import page", offers the light table. Both draw the same import, so
 changing the style half way keeps what was copied and checked. The plain list with the bead is dropped.
-**Large cards** [P]: one rail holds about 240 photos. A bigger card needs a longer rail that slides along to the strip being copied. Not drawn yet.
+**Large cards** [O]: the page scrolls sideways and the photos keep a recognisable size, however many there are. A bigger card makes the rail longer, never the photos smaller.
+Details [P], drawn with 752 photos: the view slides along with the copying; scrolling by hand stops that, and "Back to the copying" returns; a row of days above jumps to a day and shows
+its count; the light table lays film out in sheets of six strips of six. Smallest photo on the page: about 60 pt wide.
 
 ### 5.2a The film strip is the brand's look [O]
 
@@ -206,7 +210,6 @@ Each step is useful alone, and can ship without the next.
 4. **The four pages.**
 5. **Draw a line, Guided, Upright, Auto straighten** as each passes its test.
 6. **Smart lasso**, after its spike.
-7. **Apply to the rest**, after Phase 1.
 
 Steps 5 and 6 are the only new tools. If one is not reliable, it waits; the release does not.
 
@@ -218,10 +221,10 @@ Steps 5 and 6 are the only new tools. If one is not reliable, it waits; the rele
 | E2 | Hold on the photo at Fit shows Before after 180 ms and returns on release; a double-click still zooms; no history step is written |
 | E3 | Changing and resetting a value moves nothing else in its row |
 | E4 | At each of the three sizes, Auto twice equals Auto once, byte for byte in the stored edit; taking back one part leaves the others |
-| E5 | The master Auto keeps a value set by hand and says so; a section's own Auto replaces it |
+| E5 | An Auto button that would replace a hand-set value shows the badge, and its tooltip names the value; after Auto the badge is gone; one undo brings back the value and the badge |
 | E6 | Pinch in Library keeps the photo under the fingers in place, and stops at the slider's limits |
 | E7 | Quick edit on 12 photos is one undo, and photos not selected are unchanged |
-| E8 | "Apply to the rest" run twice on the same library copy gives the same documents; hand-edited photos are unchanged |
+| E8 | Paste on 12 photos gives all the same values, leaves crop and straighten alone, and is one undo |
 | E9 | A frame on the import page is never shown clear before its copy passed the hash check |
 | E10 | The export envelope is closed only when every file was written; after Stop or a failure it is open and the text says how many are missing |
 | E11 | Every page can be used with the keyboard alone and with Reduce Motion on |
@@ -229,15 +232,17 @@ Steps 5 and 6 are the only new tools. If one is not reliable, it waits; the rele
 | E13 | A dark, a bright and a warm-lit photo get different values from Auto, and one already good stays nearly as it was |
 | E14 | Straightening turns the photo under a still frame, never the frame |
 | E15 | Import opens in the drying cupboard until Settings says otherwise; changing the style during an import neither restarts nor skips a photo |
+| E16 | With 750 photos on the card, no photo on the import page is drawn narrower than 60 pt, and every one can be reached by sideways scrolling |
 
 ## 8. Open, for the owner
 
-1. The master Auto: corrections only, or a look as well? And does it keep what was set by hand (§3.4)?
-2. Tools on the right edge, with names. Right, or on top of the panel?
-3. Smart lasso: may it need a download of about 43 MB if our own method is not good enough?
-4. Draw the drying cupboard for big cards next? The rail holds about 240 photos and the owner's last trip had 752. Suggested: a longer rail that slides to the strip being copied.
-5. How "Apply to the rest" starts: [first-launch.md](../first-launch.md) §6, question 10.
-6. The remaining [P] items.
+Only what the owner typed is decided. For the first three the owner wrote "rest your pick" (2026-12-27): these are Claude's picks, used until the owner says otherwise.
 
-**Not drawn yet:** the sliding rail, import errors, portrait photos. **Not tried:** Safari, a real trackpad pinch, a new user. The sketch does not meet E6 when the
+1. The master Auto corrects the photo and never chooses a look.
+2. Edit tools stand on the right edge, with names.
+3. The smart lasso uses our own method. A download of about 43 MB is only an optional extra, if ours is not good enough.
+4. Auto on several photos: same brightness, or same slider values (§4)?
+5. The remaining [P] items.
+
+**Not drawn yet:** import errors, portrait photos. **Not tried:** Safari, a real trackpad pinch, a new user. The sketch does not meet E6 when the
 number of columns changes.

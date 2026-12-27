@@ -164,7 +164,7 @@ function commit(p, ic, t, w, key) {
   if (key && last.key === key) { row.from = last.from; if (row.from !== undefined) row.t = `${ROW[key].n} ${fmt(ROW[key], row.from)} to ${fmt(ROW[key], v.s[key])}`; v.hist[v.at] = row; } else { if (key) row.from = last.s[key]; v.hist.push(row); v.at++; }
 }
 function goTo(n) { const v = V(cur); if (!v.hist[n]) return; v.at = n; const h = v.hist[n]; v.s = { ...h.s }; v.hand = { ...h.hand }; v.loops = [...h.loops]; v.res = null; peek = null; refresh(); }
-function setBy(p, k, val) { const v = V(p), from = v.s[k]; if (val === from) return; v.s[k] = val; v.hand[k] = 1; const h = v.hist[v.at], f = h.key === k ? h.from : h.s[k]; commit(p, SECOF[k] in ICON ? SECOF[k] : 'fine', `${ROW[k].n} ${fmt(ROW[k], f)} to ${fmt(ROW[k], val)}`, 'By hand', k); }
+function setBy(p, k, val) { const v = V(p), from = v.s[k]; if (val === from) return; v.s[k] = val; if (val === ZERO[k]) delete v.hand[k]; else v.hand[k] = 1; const h = v.hist[v.at], f = h.key === k ? h.from : h.s[k]; commit(p, SECOF[k] in ICON ? SECOF[k] : 'fine', `${ROW[k].n} ${fmt(ROW[k], f)} to ${fmt(ROW[k], val)}`, 'By hand', k); }
 
 // ---------- Auto, in three sizes
 const PARTS = {
@@ -174,26 +174,37 @@ const PARTS = {
   rot: { n: 'Straighten', keys: ['rot'], run: (m, s) => m.fog ? null : ({ rot: solve([shore(SCENES[m.i])], { ...s, v: s.v, h: s.h }, ['rot']).rot }), say: s => s.rot ? `Straighten ${fmt(ROW.rot, s.rot)}` : 'Straighten: already level' },
 };
 MEASURE.forEach((m, i) => m.i = i);
-function auto(p, which, label, own = false) {
+function auto(p, which, label) { // replaces values set by hand; the badge on the button says so first
   const v = V(p), m = MEASURE[p.sc], was = snap(v), res = [];
   for (const id of which) {
     const P = PARTS[id], got = P.run(m, v.s); if (!got) { res.push({ t: `${P.n}: not sure, left alone` }); continue; }
-    const kept = own ? [] : P.keys.filter(k => v.hand[k]), prev = {};
-    for (const k of P.keys) if (!kept.includes(k)) { prev[k] = v.s[k]; v.s[k] = got[k]; delete v.hand[k]; }
-    if (kept.length < P.keys.length || !kept.length) res.push({ n: P.n, t: P.say(v.s), prev: Object.keys(prev).some(k => prev[k] !== v.s[k]) ? prev : null });
-    if (kept.length) res.push({ t: `${kept.map(k => ROW[k].n).join(', ')}: kept yours` });
+    const prev = {}, hand = {};
+    for (const k of P.keys) { prev[k] = v.s[k]; if (v.hand[k]) hand[k] = 1; v.s[k] = got[k]; delete v.hand[k]; }
+    res.push({ n: P.n, t: P.say(v.s), hand, prev: P.keys.some(k => prev[k] !== v.s[k]) ? prev : null });
   }
-  if (which.length === 4 && $('#alook').checked) { const l = m.l < 60 ? 'Cool Morning' : m.rb > .2 ? 'Warm Negative' : 'Pastel'; if (v.hand.look) res.push({ t: 'Look: kept yours' }); else { res.push({ n: 'Look', t: `Look: ${l}`, prev: v.s.look === l ? null : { look: v.s.look } }); v.s.look = l; } }
   if (JSON.stringify(v.s) === JSON.stringify(was.s)) { v.res ??= res; return false; } // pressing twice changes nothing
   v.res = res; commit(p, 'auto', label, res.filter(r => r.prev).map(r => r.t).join(', ')); return true;
 }
+const mine = (p, which) => which.flatMap(id => { const v = V(p), got = PARTS[id].run(MEASURE[p.sc], v.s); return got ? PARTS[id].keys.filter(k => v.hand[k] && got[k] !== v.s[k]) : []; });
+const list = a => a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a.at(-1)}`;
+function warn(b, L, which, plain) {
+  const per = L.map(p => mine(p, which)).filter(k => k.length), names = [...new Set(per.flat())].map(k => ROW[k].n);
+  const t = !per.length ? '' : L.length > 1 ? `You edited ${per.length} of these ${L.length} photos by hand. Auto will replace ${list(names)} there. Undo brings them back.` : `You set ${list(names)} by hand. Auto will replace ${names.length > 1 ? 'them' : 'it'}. Undo brings ${names.length > 1 ? 'them' : 'it'} back.`;
+  $('.warn', b)?.remove(); if (t) b.append(el('span', { className: 'warn', textContent: '!', ariaHidden: 'true' }));
+  b.dataset.tip = t || plain; b.setAttribute('aria-description', t || plain); return b;
+}
+{ const tip = el('div', { className: 'tip', hidden: true }); tip.setAttribute('role', 'tooltip'); document.body.append(tip); let on = null;
+  const show = e => { const b = e.target.closest?.('[data-tip]'); if (b === on) return; on = b; tip.hidden = !b; if (!b) return; tip.textContent = b.dataset.tip; const q = b.getBoundingClientRect(); tip.style.left = clamp(q.right - tip.offsetWidth, 8, innerWidth - tip.offsetWidth - 8) + 'px'; tip.style.top = q.bottom + 6 + 'px'; };
+  const off = () => { on = null; tip.hidden = true; };
+  document.addEventListener('pointerover', show); document.addEventListener('focusin', e => { off(); if (e.target.matches(':focus-visible')) show(e); }); for (const n of ['pointerdown', 'focusout']) document.addEventListener(n, off); addEventListener('scroll', off, true); addEventListener('keydown', e => e.key === 'Escape' && off()); }
 const ALL = ['light', 'wb', 'detail', 'rot'], FINE = ['light', 'wb', 'detail'];
 function results() {
+  warn($('#auto'), [cur], ALL, 'Light, white balance, noise and straighten (A)'); $$('#panel button').forEach(b => b.which && warn(b, [cur], b.which, b.ariaLabel));
   const v = V(cur), b = $('#res'); b.replaceChildren(); if (!v.res) return;
   for (const r of v.res) {
     if (!r.prev) { b.append(el('p', { textContent: r.t })); continue; }
     const x = el('button', { title: 'Take back only this part' }, r.t, el('span', { textContent: 'Take back' }));
-    x.onclick = () => { const n = v.res.indexOf(r); Object.assign(v.s, r.prev); r.prev = null; r.t = `${r.n}: taken back`; commit(cur, 'undo', r.t, 'The other parts stay'); refresh(); ($$('#res > *')[n + 1] ?? $('#auto')).focus?.(); }; b.append(x);
+    x.onclick = () => { const n = v.res.indexOf(r); Object.assign(v.s, r.prev); Object.assign(v.hand, r.hand); r.prev = null; r.t = `${r.n}: taken back`; commit(cur, 'undo', r.t, 'The other parts stay'); refresh(); ($$('#res > *')[n + 1] ?? $('#auto')).focus?.(); }; b.append(x);
   }
 }
 
@@ -211,12 +222,12 @@ function row(r, get, set, done) {
 const live = [];
 const erow = r => { const x = row(r, () => V(cur).s[r.k], (val, end) => { const v = V(cur); if (end) { const base = v.hist[v.at].s[r.k]; v.s[r.k] = base; setBy(cur, r.k, val); v.s[r.k] = val; chrome(); } else v.s[r.k] = val; paint(); if (GEO.includes(r)) $('#grid').classList.toggle('on', !end); }); live.push(x); return x; };
 const head = (t, ic, ...k) => { const h = el('div', { className: 'ph' }, t, ...k); return h; };
-const autoB = (label, fn) => { const b = el('button', { textContent: 'Auto' }); b.setAttribute('aria-label', label); b.title = label; b.onclick = () => { fn(); refresh(); $(`#panel [aria-label="${label}"]`)?.focus({ preventScroll: true }); }; return b; };
+const autoB = (label, which) => { const b = el('button', { textContent: 'Auto' }); b.setAttribute('aria-label', label); b.which = which; warn(b, [cur], which, label); b.onclick = () => { auto(cur, which, label); refresh(); $(`#panel [aria-label="${label}"]`)?.focus({ preventScroll: true }); }; return b; };
 
 const PANEL = {
   fine: ['Fine-tune', b => {
-    b.append(head('Fine-tune', '', autoB('Auto for all of Fine-tune', () => auto(cur, FINE, 'Auto, Fine-tune'))));
-    for (const s of SEC) { const h = el('h4', { innerHTML: icon(s.id) + s.n }); if (s.auto) h.append(autoB(`Auto ${s.n}`, () => auto(cur, [s.id], `Auto ${s.n}`, true))); b.append(el('div', { className: 'sec' }, h, ...s.rows.map(erow))); }
+    b.append(head('Fine-tune', '', autoB('Auto for all of Fine-tune', FINE)));
+    for (const s of SEC) { const h = el('h4', { innerHTML: icon(s.id) + s.n }); if (s.auto) h.append(autoB(`Auto ${s.n}`, [s.id])); b.append(el('div', { className: 'sec' }, h, ...s.rows.map(erow))); }
   }],
   look: ['Look', b => {
     b.append(head('Look')); const pr = el('button', { className: 'wide', textContent: 'Which do you prefer?' }); pr.onclick = pair; b.append(pr, el('p', { className: 'note', textContent: 'Five quick choices on your own photo find a starting point.' }));
@@ -224,7 +235,7 @@ const PANEL = {
     const st = erow(STR); if (!V(cur).s.look) $$('input,button', st).forEach(x => x.disabled = true); b.append(el('div', { className: 'sec' }, st), g);
   }],
   crop: ['Crop', b => {
-    b.append(head('Crop', '', autoB('Auto Straighten', () => auto(cur, ['rot'], 'Auto Straighten', true))));
+    b.append(head('Crop', '', autoB('Auto Straighten', ['rot'])));
     const as = el('div', { className: 'btns' }); for (const a of ['3:2', '4:3', '1:1', '16:9']) { const x = el('button', { textContent: a }); x.setAttribute('aria-pressed', V(cur).s.asp === a); x.onclick = () => { if (V(cur).s.asp === a) return; V(cur).s.asp = a; commit(cur, 'crop', `Shape ${a}`, 'By hand'); refresh(); }; as.append(x); }
     const t = el('div', { className: 'btns' }); const mk = (id, n, tip) => { const x = el('button', { textContent: n, title: tip }); x.setAttribute('aria-pressed', mode === id); x.onclick = () => { mode = mode === id ? null : id; guides = []; refresh(); }; return x; };
     const up = el('button', { textContent: 'Upright', title: 'Straightens leaning buildings' }); up.onclick = () => { if (SCENES[cur.sc].fog) return say('No clear lines found. Nothing was changed.'); const q = solve(walls(SCENES[cur.sc]), V(cur).s, ['rot', 'v']); geo(q, 'Upright', 'Lines found on their own'); };
@@ -261,14 +272,14 @@ function chrome() { // the parts around the photo that follow the edit
   const v = V(cur); $('#undo').disabled = v.at < 1; $('#redo').disabled = v.at >= v.hist.length - 1; $('#fname').textContent = NAMES(cur.i); $('#vername').textContent = v.name; $('#flag').setAttribute('aria-pressed', v.flag); $('#flag').title = v.flag ? 'Remove the flag (P)' : 'Keep this photo (P)'; $('#flag').setAttribute('aria-label', $('#flag').title);
   results(); $('#left').textContent = `${photos.filter(p => p.vers.some(x => x.at > 0)).length}/24`;
   $$('#frow button').forEach(b => { const i = +b.dataset.i; b.classList.toggle('cur', i === cur.i); b.setAttribute('aria-selected', sel.has(i)); let d = $('.dot', b); const on = photos[i].vers.some(x => x.at > 0); if (on && !d) b.append(el('span', { className: 'dot', title: 'Edited' })); else if (!on) d?.remove(); });
-  const f = $('#fsel'); if (sel.size < 2) f.replaceChildren('24 photos. Cmd-click or Shift-click selects several.'); else { const a = el('button', { textContent: 'Apply these edits' }), b = el('button', { textContent: 'Auto' }); a.onclick = () => { const src = V(cur).s; sel.forEach(i => { if (i === cur.i) return; const p = photos[i]; for (const k in ZERO) if (!['rot', 'v', 'h', 'asp', 'lexp'].includes(k)) V(p).s[k] = src[k]; commit(p, 'look', `Edits from ${NAMES(cur.i)}`, 'Crop and straighten left alone'); }); thumbs(); refresh(); say(`Applied to ${sel.size - 1} photos. Crop and straighten were left alone.`); }; b.onclick = () => { sel.forEach(i => auto(photos[i], ALL, 'Auto')); thumbs(); refresh(); say(`${sel.size} photos corrected, each on its own.`); }; f.replaceChildren(`${sel.size} selected`, a, b); }
+  const f = $('#fsel'); if (sel.size < 2) f.replaceChildren('24 photos. Cmd-click or Shift-click selects several.'); else { const a = el('button', { textContent: 'Apply these edits' }), b = el('button', { textContent: 'Auto' }); a.onclick = () => { const src = V(cur).s; sel.forEach(i => { if (i === cur.i) return; const p = photos[i]; for (const k in ZERO) if (!['rot', 'v', 'h', 'asp', 'lexp'].includes(k)) { V(p).s[k] = src[k]; if (V(cur).hand[k]) V(p).hand[k] = 1; else delete V(p).hand[k]; } commit(p, 'look', `Edits from ${NAMES(cur.i)}`, 'Crop and straighten left alone'); }); thumbs(); refresh(); say(`Applied to ${sel.size - 1} photos. Crop and straighten were left alone.`); }; b.onclick = () => { sel.forEach(i => auto(photos[i], ALL, 'Auto')); thumbs(); refresh(); say(`${sel.size} photos corrected, each on its own.`); }; warn(b, [...sel].map(i => photos[i]), ALL, 'Measures each photo and corrects it on its own'); f.replaceChildren(`${sel.size} selected`, a, b); }
 }
 function refresh(top) { const b = $('#panel'), y = b.scrollTop; live.length = 0; b.replaceChildren(); $$('#tools button').forEach(t => { const on = t.dataset.t === tool; t.setAttribute('aria-selected', on); t.tabIndex = on ? 0 : -1; }); PANEL[tool][1](b); b.scrollTop = top === true ? 0 : y; $('#hint').hidden = !(mode || tool === 'masks'); $('#hint').textContent = mode === 'line' ? 'Drag along something that should be level or upright' : mode === 'guided' ? `Draw along a straight edge · ${guides.length} of 2` : 'Draw loosely around something'; chrome(); paint(); drawGuides(); }
 let sayT; function say(t) { const h = $('#hint'); h.textContent = t; h.hidden = false; clearTimeout(sayT); sayT = setTimeout(() => { h.hidden = !(mode || tool === 'masks'); }, 4000); }
 function thumbs() { const f = $('#frow'); if (!f.children.length) for (const p of photos.slice(0, 14)) { const b = el('button', { title: NAMES(p.i) }, thumb(p)); b.dataset.i = p.i; b.dataset.n = p.i + 1; b.setAttribute('aria-label', NAMES(p.i)); b.setAttribute('role', 'option'); b.onclick = e => { if (e.metaKey || e.ctrlKey) sel.has(p.i) && sel.size > 1 ? sel.delete(p.i) : sel.add(p.i); else if (e.shiftKey) { const [a, z] = [cur.i, p.i].sort((x, y) => x - y); for (let i = a; i <= z; i++) sel.add(i); } else return open(p); chrome(); }; f.append(b); } else photos.forEach(p => filt('t' + p.i, V(p).s)); }
 function open(p) { cur = p; sel = new Set([p.i]); zoom = 1; pan = [0, 0]; mode = null; guides = []; peek = null; refresh(); lib(); }
 
-$('#auto').innerHTML = icon('auto') + 'Auto'; $('#auto').title = 'Light, white balance, noise and straighten (A)'; $('#auto').onclick = () => { auto(cur, ALL, 'Auto'); refresh(); };
+$('#auto').innerHTML = icon('auto') + 'Auto'; $('#auto').onclick = () => { auto(cur, ALL, 'Auto'); refresh(); };
 $('#undo').innerHTML = icon('undo'); $('#undo').setAttribute('aria-label', 'Undo'); $('#undo').title = 'Undo'; $('#undo').onclick = () => goTo(V(cur).at - 1); $('#redo').innerHTML = icon('redo'); $('#redo').setAttribute('aria-label', 'Redo'); $('#redo').title = 'Redo'; $('#redo').onclick = () => goTo(V(cur).at + 1);
 $('#flag').innerHTML = icon('flag'); $('#flag').onclick = () => { V(cur).flag = !V(cur).flag; chrome(); }; $('#before').onclick = () => { holding = !holding; paint(); }; $('#zoom').onclick = () => { zoom = zoom > 1 ? 1 : 2; pan = [0, 0]; paint(); };
 $('#verb').onclick = () => { const p = $('#verp'); if (!p.hidden) return shutV(); p.replaceChildren(...cur.vers.map((v, i) => { const b = el('button', { textContent: (i === cur.ver ? '✓ ' : '\u2003 ') + v.name }); b.onclick = () => { cur.ver = i; shutV(true); refresh(); }; return b; }));
@@ -331,7 +342,7 @@ const QUICK = ['exp', 'temp', 'con'];
 function lib() {
   $$('.cell', lg).forEach(c => { const i = +c.dataset.i; c.setAttribute('aria-selected', sel.has(i)); c.tabIndex = i === cur.i ? 0 : -1; const on = photos[i].vers.some(x => x.at > 0), d = $('.dot', c); if (on && !d) c.append(el('span', { className: 'dot', title: 'Edited' })); else if (!on) d?.remove(); });
   const b = $('#qpanel'), many = sel.size > 1, L = [...sel].map(i => photos[i]); b.replaceChildren(head(many ? `${sel.size} photos` : NAMES(cur.i)));
-  const a = el('button', { className: 'wide', innerHTML: icon('auto') + 'Auto' }); a.id = 'qauto'; a.onclick = () => { const n = L.filter(p => auto(p, ALL, 'Auto')).length; L.forEach(p => filt('t' + p.i, V(p).s)); refresh(); lib(); note(n ? `Corrected ${n} ${n > 1 ? 'photos, each on its own' : 'photo'}.` : 'Nothing left to correct.', n); $('#qauto').focus(); };
+  const a = el('button', { className: 'wide', innerHTML: icon('auto') + 'Auto' }); a.id = 'qauto'; warn(a, L, ALL, many ? 'Measures each photo and corrects it on its own' : 'Light, white balance, noise and straighten'); a.onclick = () => { const n = L.filter(p => auto(p, ALL, 'Auto')).length; L.forEach(p => filt('t' + p.i, V(p).s)); refresh(); lib(); note(n ? `Corrected ${n} ${n > 1 ? 'photos, each on its own' : 'photo'}.` : 'Nothing left to correct.', n); $('#qauto').focus(); };
   const lk = el('select', {}, ...['', ...Object.keys(LOOKS)].map(n => el('option', { value: n, textContent: n || 'No look' }))); lk.setAttribute('aria-label', 'Look'); lk.value = V(cur).s.look; lk.onchange = () => { L.forEach(p => { V(p).s.look = lk.value; V(p).hand.look = 1; commit(p, 'look', `Look: ${lk.value || 'none'}`, 'In Library'); filt('t' + p.i, V(p).s); }); refresh(); note(`Look set on ${L.length} ${many ? 'photos' : 'photo'}.`, L.length); };
   const sec = el('div', { className: 'sec' }, el('h4', { innerHTML: icon('fine') + (many ? 'Add to each photo' : 'Quick edit') }));
   for (const k of [...QUICK, ...(many ? [] : ['rot'])]) { const r = k === 'temp' ? { ...ROW[k], n: 'Warmth' } : ROW[k]; const base = L.map(p => V(p).s[k]); let add = 0;
@@ -339,70 +350,88 @@ function lib() {
   b.append(a, el('div', { className: 'btns' }, icoLabel('look', 'Look'), lk), sec, el('p', { className: 'line', id: 'qnote' }), el('button', { className: 'wide', textContent: 'Open in Edit', onclick: () => toEdit(cur) })); $('#qnote').setAttribute('role', 'status');
 }
 const icoLabel = (i, t) => el('span', { innerHTML: icon(i) + ' ' + t, style: 'display:flex;gap:8px;align-items:center;flex:1;font-weight:600' });
-function note(t, n) { const L = [...sel].map(i => photos[i]), q = $('#qnote'), u = el('button', { textContent: 'Undo' }); u.onclick = () => { L.forEach(p => { const v = V(p); if (v.at < 1) return; const h = v.hist[--v.at]; Object.assign(v, { s: { ...h.s }, hand: { ...h.hand }, loops: [...h.loops], res: null }); filt('t' + p.i, v.s); }); refresh(); lib(); $('#qnote').textContent = 'Taken back.'; }; q.replaceChildren(t + ' ', ...(n ? [u] : [])); }
+function note(t, n) { const L = [...sel].map(i => photos[i]), q = $('#qnote'), u = el('button', { textContent: 'Undo' }); u.onclick = () => { L.forEach(p => { const v = V(p); if (v.at < 1) return; const h = v.hist[--v.at]; Object.assign(v, { s: { ...h.s }, hand: { ...h.hand }, loops: [...h.loops], res: null }); filt('t' + p.i, v.s); }); refresh(); lib(); $('#qnote').textContent = 'Taken back.'; }; q.replaceChildren(t + ' ', ...(n ? [u] : [])); warn($('#qauto'), L, ALL, 'Measures each photo and corrects it on its own'); }
 
 // ---------- Import: one clock, so changing the style half way keeps the work done
-const DAYS = [['Friday 12 June', 48], ['Saturday 13 June', 131], ['Sunday 14 June', 62]], TOTAL = 241;
+const DAYS = [['Friday 12 June', 48], ['Saturday 13 June', 131], ['Sunday 14 June', 62], ['Monday 15 June', 214], ['Tuesday 16 June', 297]], TOTAL = 752, SH = 560;
 class Copy { // copying runs ahead, checking follows; now and then the card is slow
   constructor(root) { this.c = 0; this.k = 0; this.run = false; this.slow = 0; this.keep = new Set(); this.fast = 1; const b = $('.ctl', root); this.p = el('p'); this.go = el('button', { className: 'swap', innerHTML: '<span>Start</span><span>Stop</span><span>Go on</span><span>Again</span>' }); this.f = el('button', { textContent: 'Speed up' }); this.f.setAttribute('aria-pressed', false); this.f.onclick = () => { this.fast = this.fast > 1 ? 1 : 6; this.f.setAttribute('aria-pressed', this.fast > 1); };
-    this.go.onclick = e => { if (e.detail > 1) return; if (this.k >= TOTAL) { this.c = this.k = 0; this.keep.clear(); this.run = true; } else this.run = !this.run; this.text(); }; b.append(this.go, this.f, this.p); this.text(); }
+    this.go.onclick = e => { if (e.detail > 1) return; if (this.k >= TOTAL) { this.c = this.k = 0; this.keep.clear(); this.run = follow = true; } else this.run = !this.run; this.text(); }; b.append(this.go, this.f, this.p); this.text(); }
   tick(dt) { if (!this.run) return; dt *= this.fast; this.slow -= dt; if (this.slow < -2.6) this.slow = .5 + Math.random() * .7; const go = this.slow > 0 ? 0 : 1; this.c = Math.min(TOTAL, this.c + dt * 9 * go); this.k = Math.min(this.c >= TOTAL ? TOTAL : Math.max(this.k, this.c - 14), this.k + dt * 8); if (this.k >= TOTAL) this.run = false; this.text(); }
   state(i) { return i < Math.floor(this.k) ? 2 : i < Math.floor(this.c) ? 1 : 0; }
-  text() { const c = Math.floor(this.c), k = Math.floor(this.k), n = this.keep.size, i = k >= TOTAL ? 3 : this.run ? 1 : c ? 2 : 0; $$('span', this.go).forEach((s, j) => s.classList.toggle('on', i === j)); const t = (k >= TOTAL ? `All ${TOTAL} photos are copied and checked. You can take the card out.` : !c ? `${TOTAL} photos on the card, from 3 days.` : `Copied ${c} of ${TOTAL}, checked ${k}.${this.run ? this.slow > 0 ? ' Waiting for the card.' : '' : ' Stopped. What is copied is kept.'}`) + (n ? ` ${n} kept.` : ''); if (t !== this.last) this.p.textContent = this.last = t; }
+  text() { const c = Math.floor(this.c), k = Math.floor(this.k), n = this.keep.size, i = k >= TOTAL ? 3 : this.run ? 1 : c ? 2 : 0; $$('span', this.go).forEach((s, j) => s.classList.toggle('on', i === j)); const t = (k >= TOTAL ? `All ${TOTAL} photos are copied and checked. You can take the card out.` : !c ? `${TOTAL} photos on the card, from ${DAYS.length} days.` : `Copied ${c} of ${TOTAL}, checked ${k}.${this.run ? this.slow > 0 ? ' Waiting for the card.' : '' : ' Stopped. What is copied is kept.'}`) + (n ? ` ${n} kept.` : ''); if (t !== this.last) this.p.textContent = this.last = t; }
 }
-const at = d => DAYS.slice(0, d).reduce((s, x) => s + x[1], 0), dayOf = i => i < 48 ? 0 : i < 179 ? 1 : 2;
-const frameState = ['w', 'c', ''], minis = small.map(c => { const m = document.createElement('canvas'); m.width = 72; m.height = 48; m.getContext('2d').drawImage(c, 0, 0, 72, 48); return m; });
+const at = d => DAYS.slice(0, d).reduce((s, x) => s + x[1], 0), dayOf = i => DAYS.findIndex((_, d) => i < at(d + 1));
+const frameState = ['w', 'c', ''], minis = small.map(c => { const m = document.createElement('canvas'); m.width = 144; m.height = 96; m.getContext('2d').drawImage(c, 0, 0, 144, 96); return m; });
 const fmDiv = (sim, i) => el('span', { className: 'fm ' + frameState[sim.state(i)], style: `background-image:url(${small[i * 7 % 6].url})` });
 const sim = new Copy($('#iw')), A = sim, B = sim, RA = $('[data-imp=place]'), RB = $('[data-imp=thing]');
+// The canvas stays put while the browser scrolls a long, empty box behind it, so trackpad, keys and scroll bar all work as usual.
+let follow = true;
+const rail = (root, W, xOf) => { const R = { box: $('.rail', root), cv: $('canvas', root), W, xOf, VW: 1200, k: 1, pos: 0, set: 0 }; R.g = R.cv.getContext('2d');
+  R.cam = () => R.box.scrollLeft / R.k; R.go = x => { R.pos = clamp(x * R.k, 0, R.W * R.k - R.box.clientWidth); R.box.scrollLeft = R.pos; R.set = R.box.scrollLeft; };
+  R.fit = () => { const w = R.box.clientWidth; if (!w) return; const x = R.cam(); R.VW = clamp(Math.round(w / .85), 400, 1200); R.k = w / R.VW; const D = Math.min(2, devicePixelRatio || 1); R.cv.width = R.VW * D; R.cv.height = SH * D; R.g.setTransform(D, 0, 0, D, 0, 0); R.cv.style.width = w + 'px'; R.cv.style.height = SH * R.k + 'px'; $('.long', R.box).style.width = R.W * R.k + 'px'; R.go(x); };
+  R.want = () => R.xOf(Math.min(TOTAL - 1, Math.floor(sim.c))) - R.VW * .6;
+  R.track = dt => { if (!follow || !sim.run) return; const to = clamp(R.want(), 0, R.W - R.VW) * R.k; if (still.matches) { if (Math.abs(to - R.pos) > R.VW * R.k * .3) R.go(to / R.k); } else R.go((R.pos + (to - R.pos) * Math.min(1, dt * 2.5)) / R.k); };
+  R.box.addEventListener('scroll', () => { if (Math.abs(R.box.scrollLeft - R.set) > 2) { follow = false; R.pos = R.set = R.box.scrollLeft; } });
+  new ResizeObserver(R.fit).observe(R.box); return R; };
+// A day's name stays in view for as long as any of that day does.
+const label = (R, x0, x1, w) => clamp(R.cam() + 16, x0, Math.max(x0, x1 - w));
 
 // A. the drying cupboard
-const ca = $('canvas', RA), ga = ca.getContext('2d'), PER = 22; const strips = []; DAYS.forEach(([, n], d) => { for (let s = 0; s < n; s += PER) strips.push({ d, from: at(d) + s, n: Math.min(PER, n - s) }); });
-{ let x = 90; strips.forEach((s, i) => { if (i && strips[i - 1].d !== s.d) x += 44; s.x = x; x += 76; s.a = 0; s.w = 0; s.tw = Math.random() * 6; s.tv = 0; }); }
-let ax = null, heldS = -1; ca.onpointermove = e => { const r = ca.getBoundingClientRect(), k = 1200 / r.width, x = (e.clientX - r.left) * k, y = (e.clientY - r.top) * k; if (ax !== null) for (const s of strips) if ((ax - s.x) * (x - s.x) <= 0 && x !== ax && y > 50) { s.w += clamp((x - ax) * .025, -1.4, 1.4) * (.4 + y / 520); s.tv += (x - ax) * .05; } ax = x; }; ca.onpointerleave = () => ax = null;
-ca.onclick = e => { const r = ca.getBoundingClientRect(), x = (e.clientX - r.left) * 1200 / r.width; const i = strips.findIndex(s => Math.abs(s.x - x) < 36); hold(i === heldS ? -1 : i); };
-const heldB = el('button', { textContent: 'Hold up the next strip' }); heldB.onclick = () => hold(heldS + 1 >= strips.length ? -1 : heldS + 1); $('.ctl', $('#iw')).append(heldB);
+const ca = $('canvas', RA), PER = 8, FW = 88; const strips = []; DAYS.forEach(([, n], d) => { for (let s = 0; s < n; s += PER) strips.push({ d, from: at(d) + s, n: Math.min(PER, n - s) }); });
+{ let x = 90; strips.forEach((s, i) => { if (i && strips[i - 1].d !== s.d) x += 48; s.x = x; x += 112; s.a = 0; s.w = 0; s.tw = Math.random() * 6; s.tv = 0; }); }
+const ra = rail(RA, strips.at(-1).x + 90, i => strips.findLast(s => s.from <= i).x);
+let ax = null, heldS = -1; ca.onpointermove = e => { const r = ca.getBoundingClientRect(), k = ra.VW / r.width, x = (e.clientX - r.left) * k + ra.cam(), y = (e.clientY - r.top) * k; if (ax !== null) for (const s of strips) if ((ax - s.x) * (x - s.x) <= 0 && x !== ax && y > 50) { s.w += clamp((x - ax) * .025, -1.4, 1.4) * (.4 + y / SH); s.tv += (x - ax) * .05; } ax = x; }; ca.onpointerleave = () => ax = null;
+ca.onclick = e => { const r = ca.getBoundingClientRect(), x = (e.clientX - r.left) * ra.VW / r.width + ra.cam(); const i = strips.findIndex(s => Math.abs(s.x - x) < 52); hold(i === heldS ? -1 : i); };
+const heldB = el('button', { textContent: 'Hold up the next strip' }); heldB.onclick = () => { const i = heldS >= 0 ? heldS + 1 : strips.findIndex(s => s.x > ra.cam() + 40); hold(i >= strips.length ? -1 : i); if (heldS >= 0 && (strips[i].x < ra.cam() + 50 || strips[i].x > ra.cam() + ra.VW - 50)) { follow = false; ra.go(strips[i].x - 90); } }; $('.ctl', $('#iw')).append(heldB);
 function hold(i) { heldS = i; const h = $('.held', RA); h.hidden = i < 0; if (i < 0) return; const s = strips[i]; h.replaceChildren(`${DAYS[s.d][0]}, photos ${s.from - at(s.d) + 1} to ${s.from - at(s.d) + s.n}`, el('div', {}, ...Array.from({ length: s.n }, (_, j) => { const f = el('span', { className: 'ff' }, fmDiv(A, s.from + j)); f.dataset.n = s.from - at(s.d) + j + 1; return f; }))); h.key = ''; }
 let ta = 0; function drawA(dt) {
-  ta += dt; const g = ga; const bg = g.createRadialGradient(980, 40, 30, 760, 200, 1000); bg.addColorStop(0, '#e9b878'); bg.addColorStop(.35, '#a06a3a'); bg.addColorStop(1, '#2d1a10'); g.fillStyle = bg; g.fillRect(0, 0, 1200, 520);
-  g.fillStyle = '#0003'; for (let x = 0; x < 1200; x += 150) g.fillRect(x, 0, 2, 520); g.fillStyle = '#20120a'; g.fillRect(0, 34, 1200, 7); g.fillStyle = '#ffe0b055'; g.fillRect(0, 34, 1200, 1.5);
-  const air = A.run && !still.matches ? 1 : 0;
-  for (const s of strips) {
+  ta += dt; const g = ra.g, W = ra.VW, cam = ra.cam(); const bg = g.createRadialGradient(W * .82, 40, 30, W * .63, 200, 1000); bg.addColorStop(0, '#e9b878'); bg.addColorStop(.35, '#a06a3a'); bg.addColorStop(1, '#2d1a10'); g.fillStyle = bg; g.fillRect(0, 0, W, SH);
+  g.save(); g.translate(-cam, 0); g.fillStyle = '#0003'; for (let x = Math.floor(cam / 150) * 150; x < cam + W; x += 150) g.fillRect(x, 0, 2, SH); g.fillStyle = '#20120a'; g.fillRect(cam, 34, W, 7); g.fillStyle = '#ffe0b055'; g.fillRect(cam, 34, W, 1.5);
+  const air = A.run && !still.matches ? 1 : 0, fh = 51, top = 44;
+  for (const s of strips) { if (s.x < cam - 260 || s.x > cam + W + 260) continue;
     if (!still.matches) for (let h = dt; h > 0; h -= .008) { const q = Math.min(h, .008); s.w += (-s.a * 9 - s.w * .55 + air * .22 * Math.sin(ta * 1.7 - s.x * .006) * (1 + Math.sin(ta * .37 + s.x))) * q; s.a = clamp(s.a + s.w * q, -.45, .45); s.tv += (-s.tv * .35 + air * .25 * Math.sin(ta * .6 + s.x)) * q; s.tw += s.tv * q; }
-    const fh = 17.5, bend = y => s.a * y * (.55 + y / 900), top = 44;
+    const bend = y => s.a * y * (.55 + y / 900);
     for (const pass of [0, 1]) { if (!pass) { g.save(); g.translate(-16, 12); g.globalAlpha = .28; }
-      for (let j = 0; j < s.n; j++) { const y = top + 10 + j * fh, x = s.x + bend(y - top) - 20, st = A.state(s.from + j); if (!pass) { g.fillStyle = '#000'; g.fillRect(x, y, 40, fh + .5); continue; }
-        g.fillStyle = '#1a0f08'; g.fillRect(x, y, 40, fh + .5); g.fillStyle = '#e8b57a55'; g.fillRect(x + 2, y + 4, 3, 5); g.fillRect(x + 35, y + 4, 3, 5); g.fillRect(x + 2, y + 12, 3, 4); g.fillRect(x + 35, y + 12, 3, 4);
-        if (st) { g.drawImage(minis[(s.from + j) * 7 % 6], x + 7, y + 1, 26, fh - 2); if (st === 1) { g.fillStyle = '#e9e2d6cc'; g.fillRect(x + 7, y + 1, 26, fh - 2); } } }
-      if (pass) { const h = top + 10 + s.n * fh, x = s.x + bend(h - top), w = 4 + 13 * Math.abs(Math.cos(s.tw)); g.fillStyle = '#c9c4ba'; g.fillRect(s.x - 9, 34, 18, 18); g.fillStyle = '#8d8579'; g.fillRect(x - w, h, w * 2, 12); g.fillStyle = '#e5dfd2'; g.fillRect(x - w, h, w * 2, 2);
-        const f = Math.floor(A.c) - s.from; if (A.run && f >= 0 && f < s.n) { const y = top + 10 + (A.c - s.from) * fh; g.fillStyle = '#eaf6ff'; g.beginPath(); g.ellipse(s.x + bend(y - top) + 12, y, 3.5, 5, 0, 0, 7); g.fill(); } } else g.restore(); }
+      for (let j = 0; j < s.n; j++) { const y = top + 10 + j * fh, x = s.x + bend(y - top), st = A.state(s.from + j); g.save(); g.transform(1, 0, (bend(y - top + fh) - bend(y - top)) / fh, 1, x - FW / 2, y); // leans with the strip, so the edge has no steps
+        g.fillStyle = pass ? '#1a0f08' : '#000'; g.fillRect(0, 0, FW, fh + .5); if (pass) { g.fillStyle = '#e8b57a55'; for (let q = 0; q < 4; q++) { g.fillRect(2, 4 + q * 12.75, 4, 6); g.fillRect(FW - 6, 4 + q * 12.75, 4, 6); }
+          if (st) { g.drawImage(minis[(s.from + j) * 7 % 6], 8, 1.5, 72, 48); if (st === 1) { g.fillStyle = '#e9e2d6cc'; g.fillRect(8, 1.5, 72, 48); } } } g.restore(); }
+      if (pass) { const h = top + 10 + s.n * fh, x = s.x + bend(h - top), w = 8 + 26 * Math.abs(Math.cos(s.tw)); g.fillStyle = '#c9c4ba'; g.fillRect(s.x - 14, 34, 28, 18); g.fillStyle = '#8d8579'; g.fillRect(x - w, h, w * 2, 12); g.fillStyle = '#e5dfd2'; g.fillRect(x - w, h, w * 2, 2);
+        const f = Math.floor(A.c) - s.from; if (A.run && f >= 0 && f < s.n) { const y = top + 10 + (A.c - s.from) * fh; g.fillStyle = '#eaf6ff'; g.beginPath(); g.ellipse(s.x + bend(y - top) + 30, y, 4.5, 6.5, 0, 0, 7); g.fill(); } } else g.restore(); }
   }
-  g.font = '600 20px system-ui'; g.textAlign = 'left'; DAYS.forEach(([n], d) => { const S = strips.filter(s => s.d === d), x = S[0].x - 24, k = clamp(Math.floor(A.k) - at(d), 0, DAYS[d][1]); g.fillStyle = '#1a0f08e0'; g.fillRect(x - 8, 466, Math.max(196, S.length * 76), 48); g.fillStyle = '#ffe9cf'; g.fillText(n, x, 486); g.font = '16px system-ui'; g.fillText(k >= DAYS[d][1] ? `All ${k} checked` : `${k} of ${DAYS[d][1]} checked`, x, 506); g.font = '600 20px system-ui'; });
+  g.textAlign = 'left'; DAYS.forEach(([n, c], d) => { const S = strips.filter(s => s.d === d), x0 = S[0].x - 44, x1 = S.at(-1).x + 44, x = label(ra, x0, x1, 196), k = clamp(Math.floor(A.k) - at(d), 0, c); g.fillStyle = '#1a0f08e0'; g.fillRect(x0, 500, Math.max(196, x1 - x0), 48); g.fillStyle = '#ffe9cf'; g.font = '600 20px system-ui'; g.fillText(n, x + 8, 520); g.font = '16px system-ui'; g.fillText(k >= c ? `All ${k} checked` : `${k} of ${c} checked`, x + 8, 540); }); g.restore();
   if (heldS >= 0) { const s = strips[heldS], h = $('.held', RA), key = Array.from({ length: s.n }, (_, j) => A.state(s.from + j)).join(''); if (key !== h.key) { $$('.fm', h).forEach((f, j) => f.className = 'fm ' + frameState[+key[j]]); h.key = key; } }
 }
 
 // B. the light table and its glass
-const cb = $('canvas', RB), gb = cb.getContext('2d'), CW = 47, CH = 40; const spot = i => { const d = dayOf(i), k = i - at(d), r0 = [0, 2, 8][d]; return [36 + k % 24 * CW, 24 + (r0 + Math.floor(k / 24)) * CH + d * 24]; };
+const cb = $('canvas', RB), CW = 94, CH = 80, TOP = 40, sheetX = DAYS.map(() => []); let endB = 36; DAYS.forEach(([, n], d) => { for (let i = 0; i < n; i += 36) { sheetX[d].push(endB); endB += 6 * CW + 22; } endB += 34; });
+const spot = i => { const d = dayOf(i), k = i - at(d); return [sheetX[d][Math.floor(k / 36)] + k % 6 * CW, TOP + Math.floor(k % 36 / 6) * CH]; }, SPOT = Array.from({ length: TOTAL }, (_, i) => spot(i));
+const rb = rail(RB, endB - 34, i => SPOT[i][0]);
 const glass = { x: 330, y: 200, vx: 0, vy: 0 }; let gd = null, moved = 0;
-const posB = e => { const r = cb.getBoundingClientRect(), k = 1200 / r.width; return [(e.clientX - r.left) * k, (e.clientY - r.top) * k]; };
+const posB = e => { const r = cb.getBoundingClientRect(), k = rb.VW / r.width; return [(e.clientX - r.left) * k, (e.clientY - r.top) * k]; };
 cb.onpointerdown = e => { const [x, y] = posB(e); if (Math.hypot(x - glass.x, y - glass.y) > 110) { glass.vx = (x - glass.x) * 3.2; glass.vy = (y - glass.y) * 3.2; return; } gd = { x: x - glass.x, y: y - glass.y, t: performance.now() }; moved = 0; cb.setPointerCapture(e.pointerId); glass.vx = glass.vy = 0; };
 cb.onpointermove = e => { if (!gd) return; const [x, y] = posB(e), now = performance.now(), dt = Math.max(8, now - gd.t) / 1000, nx = x - gd.x, ny = y - gd.y; moved += Math.hypot(nx - glass.x, ny - glass.y); glass.vx += ((nx - glass.x) / dt - glass.vx) * .4; glass.vy += ((ny - glass.y) / dt - glass.vy) * .4; glass.x = nx; glass.y = ny; gd.t = now; };
 cb.onpointerup = e => { if (!gd) return; if (performance.now() - gd.t > 90 || still.matches) glass.vx = glass.vy = 0; if (moved < 5) keepAt(posB(e)); gd = null; }; cb.onpointercancel = () => gd = null;
-const under = ([x, y]) => { for (let i = 0; i < TOTAL; i++) { const [a, b] = spot(i); if (x >= a && x < a + CW && y >= b && y < b + CH) return i; } return -1; }, ZB = 3.2;
+const under = ([x, y]) => { x += rb.cam(); for (let i = 0; i < TOTAL; i++) { const [a, b] = SPOT[i]; if (x >= a && x < a + CW && y >= b && y < b + CH) return i; } return -1; }, ZB = 2;
 function keepAt([x, y] = [glass.x, glass.y]) { const i = under([glass.x + (x - glass.x) / ZB, glass.y + (y - glass.y) / ZB]); if (i < 0) return; if (B.state(i) < 2) { B.p.textContent = B.last = 'This one is not checked yet.'; return; } B.keep.has(i) ? B.keep.delete(i) : B.keep.add(i); B.text(); }
-cb.onkeydown = e => { const d = { ArrowLeft: [-CW, 0], ArrowRight: [CW, 0], ArrowUp: [0, -CH], ArrowDown: [0, CH] }[e.key]; if (d) { e.preventDefault(); glass.vx = glass.vy = 0; glass.x = clamp(glass.x + d[0], 40, 1160); glass.y = clamp(glass.y + d[1], 40, 480); } else if (e.key.toLowerCase() === 'k' && !e.repeat) keepAt(); };
-function film(g) { g.fillStyle = '#1a1a1a'; g.font = '600 14px system-ui'; DAYS.forEach(([n, c], d) => { const k = clamp(Math.floor(B.k) - at(d), 0, c); g.fillText(`${n}   ${k >= c ? `all ${c} checked` : `${k} of ${c} checked`}`, 36, spot(at(d))[1] - 6); }); for (let i = 0; i < TOTAL; i++) { const [x, y] = spot(i), s = B.state(i); g.fillStyle = '#20150f'; g.fillRect(x, y, CW + .5, CH - 4); g.fillStyle = '#fff9'; for (let k = 0; k < 5; k++) { g.fillRect(x + 3 + k * 9, y + 1.5, 4, 2.5); g.fillRect(x + 3 + k * 9, y + CH - 8, 4, 2.5); } if (!s) continue; g.drawImage(small[i * 7 % 6], x + 2, y + 5.5, CW - 4, CH - 15); if (s === 1) { g.fillStyle = '#e9e5dcd0'; g.fillRect(x + 2, y + 5.5, CW - 4, CH - 15); } if (B.keep.has(i)) { g.strokeStyle = '#ff3355'; g.lineWidth = 2.5; g.strokeRect(x + 2, y + 5.5, CW - 4, CH - 15); } } }
-function table(g) { g.fillStyle = '#eef3f4'; g.fillRect(0, 0, 1200, 520); for (let k = 0; k < 6; k++) { const y = 45 + k * 86, q = g.createLinearGradient(0, y - 40, 0, y + 40), c = k === 3 ? '255,214,214' : '255,255,250'; q.addColorStop(0, `rgba(${c},0)`); q.addColorStop(.5, `rgba(${c},1)`); q.addColorStop(1, `rgba(${c},0)`); g.fillStyle = q; g.fillRect(0, y - 40, 1200, 80); } }
+cb.onkeydown = e => { const d = { ArrowLeft: [-CW, 0], ArrowRight: [CW, 0], ArrowUp: [0, -CH], ArrowDown: [0, CH] }[e.key]; if (d) { e.preventDefault(); glass.vx = glass.vy = 0; const x = glass.x + d[0], in_ = clamp(x, 100, rb.VW - 100); if (x !== in_) { follow = false; rb.go(rb.cam() + x - in_); } glass.x = in_; glass.y = clamp(glass.y + d[1], 40, SH - 40); } else if (e.key.toLowerCase() === 'k' && !e.repeat) keepAt(); };
+function film(g) { const cam = rb.cam(); g.save(); g.translate(-cam, 0); g.fillStyle = '#1a1a1a'; g.font = '600 16px system-ui'; DAYS.forEach(([n, c], d) => { const k = clamp(Math.floor(B.k) - at(d), 0, c), t = `${n}   ${k >= c ? `all ${c} checked` : `${k} of ${c} checked`}`; g.fillText(t, label(rb, sheetX[d][0], sheetX[d].at(-1) + 6 * CW, 270), TOP - 12); });
+  for (let i = 0; i < TOTAL; i++) { const [x, y] = SPOT[i], s = B.state(i); if (x < cam - CW || x > cam + rb.VW) continue; const w = CW - 6, h = 58, X = x + 3, Y = y + 8; g.fillStyle = '#20150f'; g.fillRect(x, y, CW + .5, CH - 6); g.fillStyle = '#fff9'; for (let k = 0; k < 7; k++) { g.fillRect(x + 4 + k * 13.4, y + 2, 6, 4); g.fillRect(x + 4 + k * 13.4, y + CH - 12, 6, 4); } if (!s) continue; g.drawImage(small[i * 7 % 6], X, Y, w, h); if (s === 1) { g.fillStyle = '#e9e5dcd0'; g.fillRect(X, Y, w, h); } if (B.keep.has(i)) { g.strokeStyle = '#ff3355'; g.lineWidth = 3; g.strokeRect(X + 1, Y + 1, w - 2, h - 2); } } g.restore(); }
+function table(g) { g.fillStyle = '#eef3f4'; g.fillRect(0, 0, rb.VW, SH); for (let k = 0; k < 6; k++) { const y = 50 + k * 92, q = g.createLinearGradient(0, y - 40, 0, y + 40), c = k === 3 ? '255,214,214' : '255,255,250'; q.addColorStop(0, `rgba(${c},0)`); q.addColorStop(.5, `rgba(${c},1)`); q.addColorStop(1, `rgba(${c},0)`); g.fillStyle = q; g.fillRect(0, y - 40, rb.VW, 80); } }
 function drawB(dt) {
-  for (let h = dt; h > 0 && !gd; h -= .008) { const q = Math.min(h, .008), v = Math.hypot(glass.vx, glass.vy); if (v < 6) { glass.vx = glass.vy = 0; break; } const n = Math.max(0, v - (v * 1.5 + 420) * q) / v; glass.vx *= n; glass.vy *= n; glass.x += glass.vx * q; glass.y += glass.vy * q; if (glass.x < 40 || glass.x > 1160) { glass.vx *= -.25; glass.x = clamp(glass.x, 40, 1160); } if (glass.y < 40 || glass.y > 480) { glass.vy *= -.25; glass.y = clamp(glass.y, 40, 480); } }
-  const g = gb; table(g); film(g); const { x, y } = glass, Rg = 100; g.save(); g.shadowColor = '#0008'; g.shadowBlur = 24; g.shadowOffsetY = 12; g.fillStyle = '#222'; g.beginPath(); g.arc(x, y, Rg + 9, 0, 7); g.fill(); g.restore();
+  for (let h = dt; h > 0 && !gd; h -= .008) { const q = Math.min(h, .008), v = Math.hypot(glass.vx, glass.vy); if (v < 6) { glass.vx = glass.vy = 0; break; } const n = Math.max(0, v - (v * 1.5 + 420) * q) / v; glass.vx *= n; glass.vy *= n; glass.x += glass.vx * q; glass.y += glass.vy * q; if (glass.x < 40 || glass.x > rb.VW - 40) { glass.vx *= -.25; glass.x = clamp(glass.x, 40, rb.VW - 40); } if (glass.y < 40 || glass.y > SH - 40) { glass.vy *= -.25; glass.y = clamp(glass.y, 40, SH - 40); } }
+  const g = rb.g; table(g); film(g); const { x, y } = glass, Rg = 100; g.save(); g.shadowColor = '#0008'; g.shadowBlur = 24; g.shadowOffsetY = 12; g.fillStyle = '#222'; g.beginPath(); g.arc(x, y, Rg + 9, 0, 7); g.fill(); g.restore();
   g.save(); g.beginPath(); g.arc(x, y, Rg, 0, 7); g.clip(); g.translate(x, y); g.scale(ZB, ZB); g.translate(-x, -y); table(g); film(g); g.restore();
   const sh = g.createRadialGradient(x - 30, y - 40, 10, x, y, Rg); sh.addColorStop(0, '#ffffff2e'); sh.addColorStop(.6, '#fff0'); sh.addColorStop(1, '#0005'); g.fillStyle = sh; g.beginPath(); g.arc(x, y, Rg, 0, 7); g.fill();
   if (document.activeElement === cb && cb.matches(':focus-visible')) { const i = under([x, y]); if (i >= 0) { g.fillStyle = '#ff3355'; g.beginPath(); g.arc(x, y, 3, 0, 7); g.fill(); } }
 }
 
 const seen = new Set(), first = new Set([RA, RB]), io = new IntersectionObserver(es => es.forEach(e => e.isIntersecting ? seen.add(e.target) : seen.delete(e.target))); io.observe(RA); io.observe(RB);
-function impStyle(v) { RA.hidden = v === 1; RB.hidden = v !== 1; heldB.hidden = v === 1; $$('[name=imp]')[v].checked = true; }
-let prev = performance.now(); requestAnimationFrame(function loop(now) { const dt = Math.min(.05, (now - prev) / 1000); prev = now; sim.tick(dt); for (const [k, f] of [[RA, drawA], [RB, drawB]]) if (seen.has(k) || first.delete(k)) f(dt); requestAnimationFrame(loop); });
+const jump = $('#days'), back = el('button', { textContent: 'Back to the copying' }); back.onclick = () => { follow = true; const R = RA.hidden ? rb : ra; if (still.matches || !sim.run) R.go(R.want()); }; $('.ctl', $('#iw')).append(back);
+DAYS.forEach(([n], d) => { const b = el('button', {}, n, el('small')); b.onclick = () => { follow = false; ra.go(strips.find(s => s.d === d).x - 60); rb.go(sheetX[d][0] - 16); }; jump.append(b); });
+function status() { back.style.visibility = !follow && sim.run ? 'visible' : 'hidden'; $$('small', jump).forEach((x, d) => { const c = DAYS[d][1], k = clamp(Math.floor(sim.k) - at(d), 0, c), t = k >= c ? `${c} checked` : `${k} of ${c}`; if (x.textContent !== t) x.textContent = t; }); }
+function impStyle(v) { RA.hidden = v === 1; RB.hidden = v !== 1; const R = v === 1 ? rb : ra; R.fit(); if (follow && sim.c) R.go(R.want()); heldB.hidden = v === 1; $$('[name=imp]')[v].checked = true; }
+let prev = performance.now(); requestAnimationFrame(function loop(now) { const dt = Math.min(.05, (now - prev) / 1000); prev = now; sim.tick(dt); status(); for (const [k, f, R] of [[RA, drawA, ra], [RB, drawB, rb]]) if (!k.hidden && (seen.has(k) || first.delete(k))) { R.track(dt); f(dt); } requestAnimationFrame(loop); });
 
 // ---------- Back up: twins. Holding a curled one presses it flat, which is when it is copied again.
 let bad; const BAD = { 5: 'changed on the drive', 17: 'missing on the drive', 26: 'could not be read' };
@@ -430,5 +459,4 @@ SET.forEach(([n, o, f], i) => { const rib = el('div', { className: 'rib' }), bar
 mini();
 
 $$('[name=theme]').forEach(r => r.onchange = () => { theme(r.value); val[0] = r.value === 'dark' ? 1 : 0; $$('[name=set0]')[val[0]].checked = true; }); $$('[name=imp]').forEach(r => r.onchange = () => { $$('[name=set3]')[+r.value].click(); });
-$$('[name=tools]').forEach(r => r.onchange = () => { document.body.classList.toggle('tt', r.value === 'top'); paint(); });
 thumbs(); refresh(); lib(); new ResizeObserver(() => { paint(); drawGuides(); }).observe($('#stage'));

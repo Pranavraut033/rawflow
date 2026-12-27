@@ -31,7 +31,7 @@ code. dancancer's RawLab is GPL-3.0-only, which does not fit our "or later": ide
 | **RawLab** ([AyedaOk](https://github.com/AyedaOk/rawlab), GPL-3.0-or-later, C++), added 2026-12-27 | 7 stars, since 2026-07-15; Linux, Windows, macOS | AI denoise and DNG export before another editor; works with darktable | A preprocessor, not a full editor |
 
 RedLnx was read in source at 0.43.0, not run. AGPL: never copy its code. Its code comments say that shifting its own prediction by how far the
-user's edits differ from it beat copying the nearest edit. That is their measurement, not ours, and worth testing (first-launch.md, test 1a).
+user's edits differ from it beat copying the nearest edit. That is their measurement, not ours, and worth testing (finish-the-trip.md, test 1a; parked).
 
 **RedLnx's screens, looked at 2026-12-27** (one JPG open, nothing edited; Smart's Color tab, Smart Cull and Batch Edit not seen)
 

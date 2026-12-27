@@ -17,7 +17,6 @@
   </nav>
   <div class="opts">
     <fieldset><legend>Theme</legend><label><input type="radio" name="theme" value="light" checked> Light</label><label><input type="radio" name="theme" value="dark"> Dark</label></fieldset>
-    <fieldset><legend>Edit tools</legend><label><input type="radio" name="tools" value="edge" checked> On the right edge</label><label><input type="radio" name="tools" value="top"> On top of the panel</label></fieldset>
     <fieldset><legend>Import style</legend><label><input type="radio" name="imp" value="0" checked> Drying cupboard</label><label><input type="radio" name="imp" value="1"> Light table</label></fieldset>
   </div>
 </header>
@@ -27,6 +26,7 @@
   <ul class="try">
     <li>Hold the mouse down on the photo to see Before. Double-click to zoom.</li>
     <li>Press <b>Auto</b>, then open Crop. Try photos 1, 2 and 3: each gets different values.</li>
+    <li>Change Exposure yourself, then look at the Auto buttons: a small badge warns that Auto will replace it. Rest the pointer on it to read why.</li>
     <li>In Crop, use <b>Draw a line</b> on the shore, or <b>Guided</b> on the two walls of the house.</li>
     <li>In Masks, draw loosely around the house, the tree or the sun.</li>
   </ul>
@@ -54,7 +54,6 @@
     <div class="side">
       <div class="master">
         <button class="wide" id="auto"></button>
-        <label class="sw"><input type="checkbox" id="alook"> Also pick a look <em>(open question)</em></label>
         <div id="res" aria-live="polite"></div>
       </div>
       <div class="panel" id="panel"></div>
@@ -87,19 +86,20 @@
 
 <section id="import" aria-labelledby="h-imp">
   <h2 id="h-imp">3. Import</h2>
-  <p class="lead">241 photos are coming off the card. Dark film is waiting, milky is <b>copied</b>, clear is <b>checked</b> against the card. The drying cupboard is what everyone gets first. The light table is the other style, chosen in <a href="#settings">Settings</a>; changing it half way loses nothing.</p>
+  <p class="lead">752 photos are coming off the card. Dark film is waiting, milky is <b>copied</b>, clear is <b>checked</b> against the card. The drying cupboard is what everyone gets first. The light table is the other style, chosen in <a href="#settings">Settings</a>; changing it half way loses nothing. A big card makes the rail longer, never the photos smaller: <b>scroll sideways</b>, or jump to a day.</p>
   <div class="win plain" id="iw">
+    <div class="days" id="days" role="group" aria-label="Go to a day"></div>
     <div data-imp="place">
       <p class="do">Brush your pointer across the strips. Click one to hold it up to the light.</p>
-      <div class="scene"><canvas width="1200" height="520" aria-hidden="true"></canvas><div class="held" hidden></div></div>
+      <div class="scene"><div class="rail" tabindex="0" role="region" aria-label="Drying cupboard, scrolls sideways"><div class="long"><canvas aria-hidden="true"></canvas></div></div><div class="held" hidden></div></div>
     </div>
     <div data-imp="thing" hidden>
       <p class="do">Push the glass over the film and let go. Click through it to keep a photo.</p>
-      <div class="scene"><canvas width="1200" height="520" tabindex="0" role="application" aria-label="Light table. Arrow keys move the glass, K keeps the photo under it."></canvas></div>
+      <div class="scene"><div class="rail"><div class="long"><canvas tabindex="0" role="application" aria-label="Light table. Arrow keys move the glass, K keeps the photo under it."></canvas></div></div></div>
     </div>
     <div class="ctl"></div>
   </div>
-  <p class="note">Not drawn yet: errors, portrait photos, and cards with many more photos than fit on one rail.</p>
+  <p class="note">Not drawn yet: errors and portrait photos.</p>
 </section>
 
 <section id="backup" aria-labelledby="h-bak">
