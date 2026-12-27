@@ -447,10 +447,20 @@ $('#twall').onclick = () => { bad = {}; twins(); $('#twre').focus(); }; $('#twre
 const big = document.createElement('canvas'); draw(big, SCENES[5], 1500); let xn = 0, xt = 0, xurl; const XN = 12;
 async function weigh() { const q = +$('#xq').value, z = +$('[name=xz]:checked').value; $('#xqo').textContent = q + '%'; const b = await new Promise(r => big.toBlob(r, 'image/jpeg', q / 100)); if (q !== +$('#xq').value) return; URL.revokeObjectURL(xurl); $('#xp').src = xurl = URL.createObjectURL(b); const mb = b.size / 1e6 * 16 * z * z; $('#xw').textContent = `About ${mb.toFixed(1)} MB each, ${Math.round(mb * XN)} MB for all ${XN} (example, from this drawing)`; $('#xs').textContent = `JPEG, ${z < 1 ? '2048 px' : 'full size'}, ${$('#xg').checked ? 'with location' : 'no location'}, to Pictures`; }
 $$('#xq,#xg,[name=xz]').forEach(x => x.oninput = weigh); weigh();
-$('#xfilm').append(...Array.from({ length: XN }, (_, i) => { const f = el('div', { className: 'ff' }, el('img', { src: small[(i + 1) % 6].url, alt: '' })); f.dataset.n = i + 1; return f; }));
-function xshow() { $$('#xfilm .ff').forEach((f, i) => f.classList.toggle('done', i < xn)); const i = xn >= XN ? 3 : xt ? 1 : xn ? 2 : 0; $$('#xgo span').forEach((s, j) => s.classList.toggle('on', i === j)); $('#env').classList.toggle('shut', xn >= XN); $('#xl').textContent = xn >= XN ? `All ${XN} photos are in Pictures.` : xt ? `Writing ${xn + 1} of ${XN}` : xn ? `Stopped. ${xn} written, ${XN - xn} not yet.` : `${XN} photos are ready.`; $$('#export details input').forEach(x => x.disabled = !!xt); }
-function xstep() { xn++; const P = $('.prints'); P.append(el('img', { src: small[xn % 6].url, alt: '' })); if (P.children.length > 3) P.firstChild.remove(); if (xn >= XN) { clearInterval(xt); xt = 0; setTimeout(xshow, still.matches ? 0 : 320); } else xshow(); }
-$('#xgo').onclick = e => { if (e.detail > 1 || xn >= XN) return; if (xt) { clearInterval(xt); xt = 0; } else xt = setInterval(xstep, 520); xshow(); }; $('#xre').onclick = () => { clearInterval(xt); xt = xn = 0; $('.prints').replaceChildren(); xshow(); }; xshow();
+// Each photo: wait, dev (in the tray), ok (saved, on the line) or bad (not saved, blank on the line). A stopped sheet goes back to blank: no half files.
+let xst = Array(XN).fill('wait'), xtry = 0; const XFAIL = 7, XMS = 1100;
+$('#hang').append(...xst.map((_, i) => el('div', { className: 'peg' }, el('div', { className: 'print' }), el('small', { textContent: i + 1 }))));
+function xshow() {
+  xn = xst.filter(s => s === 'ok').length; const bad = xst.filter(s => s === 'bad').length, left = XN - xn - bad, at = xst.indexOf('dev');
+  $$('#hang .print').forEach((p, i) => { const s = xst[i]; if (p.dataset.s === s) return; p.dataset.s = s; p.replaceChildren(...(s === 'ok' ? [el('img', { src: small[(i + 1) % 6].url, alt: '' })] : s === 'bad' ? [el('b', { textContent: 'Not saved' })] : [])); });
+  $('#sheet').replaceChildren(...(at >= 0 && !(at === XFAIL && !xtry) ? [el('img', { src: small[(at + 1) % 6].url, alt: '' })] : [])); $('#sheet').classList.toggle('empty', !left); $('#room').classList.toggle('done', xn === XN); $('#room').classList.toggle('work', !!xt);
+  const k = xn === XN ? 4 : xt ? 1 : left === XN ? 0 : left ? 2 : 3; $$('#xgo span').forEach((s, i) => s.classList.toggle('on', i === k));
+  const why = bad ? ' Photo 8 was not saved: its original file is missing.' : ''; $('#xl').textContent = xn === XN ? `All ${XN} photos are in Pictures.` : xt ? `Saving photo ${at + 1} of ${XN}.${why}` : left === XN ? `${XN} photos are ready.` : left ? `Stopped. ${xn} saved, ${left} not yet.${why}` : `${xn} of ${XN} photos are in Pictures.${why}`;
+  $$('#export details input').forEach(x => x.disabled = !!xt);
+}
+function xnext() { const i = xst.indexOf('wait'); if (i < 0) { xt = 0; return xshow(); } xst[i] = 'dev'; xt = setTimeout(() => { xst[i] = i === XFAIL && !xtry ? 'bad' : 'ok'; xnext(); }, XMS); xshow(); }
+$('#xgo').onclick = e => { if (e.detail > 1 || xn === XN) return; if (xt) { clearTimeout(xt); xt = 0; xst = xst.map(s => s === 'dev' ? 'wait' : s); return xshow(); } if (!xst.includes('wait')) { xtry = 1; xst = xst.map(s => s === 'bad' ? 'wait' : s); } xnext(); };
+$('#xre').onclick = () => { clearTimeout(xt); xt = xtry = 0; xst.fill('wait'); xshow(); }; xshow();
 
 // ---------- Settings: rings with stops
 const theme = t => { document.documentElement.dataset.theme = t; $$('[name=theme]').forEach(r => r.checked = r.value === t); };

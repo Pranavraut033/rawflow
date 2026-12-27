@@ -169,11 +169,22 @@ ordinary edit.
 One idea runs through all four, taken from how a small photo lab worked, not from other apps. It must **say something true** each time, or it goes.
 The words, numbers and buttons are ordinary text and work without it. Edit stays plain: nothing there competes with the photo.
 
-### 5.1 The envelope: on the Export page [P]
+### 5.1 The developing tray: on the Export page [O]
 
-In a lab, a finished order had its flap tucked in; a flap standing up was unfinished, whatever anyone said. On the Export page the envelope stays open until the
-last file is written, and stays open when the export was stopped or a file failed. The same is always written beside it. It is not used in Library, where the step bar already
-says what is left.
+Replaces the envelope, which the owner turned down (2026-12-27). It pairs with Import: film goes in, prints come out.
+
+- Each photo starts as **blank white paper in a tray under a red light**. The picture slowly appears while its file is saved. [O]
+- A saved photo is **hung on a line to dry**. The page is done when the last one hangs there. [O]
+- A photo that fails stays **blank**, and plain words say why. [O]
+
+Details [P], drawn in the sketch:
+
+- The picture is never fully there before the file is written. After Stop, the sheet in the tray goes back to blank, and no half-written file is left.
+- The red light stays on until every photo is saved, also after Stop or a failure. Then it goes off and the room is light. The words beside it always say the same.
+- A failed photo hangs in its own place as blank paper marked "Not saved"; the button becomes "Try photo 8 again".
+- The red light never falls on the prints on the line or on the large sample photo, because their colours must be true.
+- With Reduce Motion a picture appears only when its file is saved, without the slow development.
+- **Not drawn:** many photos. The line then slides along and shows the latest prints, with failed ones kept in view; when files are saved faster than a picture can develop, several sheets lie in the tray at once.
 
 ### 5.2 The pages [P]
 
@@ -182,7 +193,7 @@ says what is left.
 | **Import, the default:** the drying cupboard [O] | Film hung in strips. The milky look cleared from the top, and the foot dried last | A frame is dark until copied, milky once copied, clear once its copy is **checked**. The strips stir while work goes on |
 | **Import, the other style:** the light table [O] | A glass you slid over the strips, on a table with one pinker tube | The same three states, and you can already choose photos while the rest arrive |
 | **Backup** | Two matching stickers, one on the film and one on the envelope. A curled corner was the frightening thing | Every photo has a twin, shown as two frames of film. A pair that matches lies flat; a missing or changed copy curls up and is named |
-| **Export** | Two fingers stayed on the envelope until the customer had it | One real photo at the chosen size and quality, with the total weight. The envelope closes only after the last file is written |
+| **Export** [O: the tray] | A picture coming up on white paper under the red light | One real photo at the chosen size and quality, with the total weight. Prints hang on the line only once their file is saved (§5.1) |
 | **Settings** | The lens was set by clicks, without looking | Few choices, each shown as what it does on a small sample. No engine words |
 
 **Import has two styles** [O]: everyone starts with the drying cupboard, and Settings, "Import page", offers the light table. Both draw the same import, so
@@ -196,7 +207,7 @@ while a strip is lit; a second click puts it back. With Reduce Motion the photos
 
 ### 5.2a The film strip is the brand's look [O]
 
-Wherever photos stand in a row, the row looks like a strip of negatives: Edit's small photos, Library, a strip held up in Import, Export and Back up.
+Wherever photos stand in a row, the row looks like a strip of negatives: Edit's small photos, Library, a strip held up in Import, and Back up. Export shows paper prints instead (§5.1).
 
 - **What it is:** a dark edge above and below, small holes that show what lies behind, and the photo's number on the lower edge.
 - **How far:** quietly, in the whole app. Buttons, sliders, tabs, panels and text stay plain, and nothing is drawn around the large photo in Edit.
@@ -243,7 +254,7 @@ Steps 5 and 6 are the only new tools. If one is not reliable, it waits; the rele
 | E7 | Quick edit on 12 photos is one undo, and photos not selected are unchanged |
 | E8 | Paste on 12 photos gives all the same values, leaves crop and straighten alone, and is one undo |
 | E9 | A frame on the import page is never shown clear before its copy passed the hash check |
-| E10 | The export envelope is closed only when every file was written; after Stop or a failure it is open and the text says how many are missing |
+| E10 | A print hangs on the line only when its file was written; the red light goes off only when every file was; after Stop or a failure it stays on and the text says how many are missing and why |
 | E11 | Every page can be used with the keyboard alone and with Reduce Motion on |
 | E12 | A person new to the app opens a folder, improves one photo by hand and exports it without help. The owner watches three people |
 | E13 | A dark, a bright and a warm-lit photo get different values from Auto, and one already good stays nearly as it was |

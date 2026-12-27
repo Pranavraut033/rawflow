@@ -111,9 +111,9 @@
 
 <section id="export" aria-labelledby="h-exp">
   <h2 id="h-exp">5. Export</h2>
-  <p class="lead">One photo shows what you will really get. The envelope closes only when the last file is written. Try <b>Stop</b> half way.</p>
+  <p class="lead">Each photo comes up on blank paper in the tray and is hung on the line once its file is saved. The red light goes off when all are saved. In this sketch photo 8 fails the first time. Try <b>Stop</b> half way too.</p>
   <div class="win plain exp">
-    <div class="xfilm" id="xfilm" aria-hidden="true"></div>
+    <div class="room" id="room" aria-hidden="true"><div class="hang" id="hang"></div><div class="tray"><div class="sheet" id="sheet"></div></div></div>
     <figure><img id="xp" alt="The photo at the chosen size and quality"><figcaption id="xw"></figcaption></figure>
     <div>
       <p class="line big" id="xs">JPEG, full size, to Pictures</p>
@@ -122,9 +122,8 @@
         <fieldset><legend>Size</legend><label><input type="radio" name="xz" value="1" checked> Full size</label><label><input type="radio" name="xz" value=".34"> For messages (2048 px)</label></fieldset>
         <label class="sw"><input type="checkbox" id="xg"> Keep the location in the files</label>
       </details>
-      <div class="env" id="env" aria-hidden="true"><i class="back"></i><div class="prints"></div><i class="front"></i><i class="flap"></i></div>
       <p class="line" id="xl" aria-live="polite">12 photos are ready.</p>
-      <button class="primary swap" id="xgo"><span>Export 12 photos</span><span>Stop</span><span>Export the rest</span><span>Open folder</span></button>
+      <button class="primary swap" id="xgo"><span>Export 12 photos</span><span>Stop</span><span>Export the rest</span><span>Try photo 8 again</span><span>Open folder</span></button>
       <button id="xre">Start over</button>
     </div>
   </div>
