@@ -25,6 +25,8 @@ code. dancancer's RawLab is GPL-3.0-only, which does not fit our "or later": ide
 | **RedLnx** (AGPL, Rust + Tauri), added 2026-12-27 | 94 stars, public since 2026-12-06; Windows, macOS (signed), Linux | **Closest to our idea.** Alter-Ego learns from past edits, then edits a whole shoot; photos edited by hand in that shoot steer the rest | Someone with no past edits: the learning needs at least 24. Batch does not level photos |
 | **RAWmakase** (MIT, Rust), added 2026-12-27 | 1,870 stars, since 2026-09-26 | Lightroom catalogue import, CLI, bundled MCP server, extensions | *Not checked* beyond its README |
 | **Chiaro** (GPL-3.0, native Mac), added 2026-12-27 | 1 star, 12 downloads of its one release (v1.0.0, 2026-08-27); no push since 2026-08-28 | **Closest in form:** free, native, private, and "the RAW editor your agent can drive". Its MCP server runs whenever the app does | Anyone on macOS 15 (it needs 26), or who wants a whole shoot finished without an agent: culling and matching a look across photos are left to the agent |
+| **Darkroom** (Bergen Co., closed source, native iPhone, iPad, Mac, Vision Pro), added 2026-12-27 | Since 2015; claims 20M+ downloads; Apple Design Award 2020; 29,426 US ratings, 4.8. Free to try; exporting an edit made with a paid tool costs $39.99 a year or $99.99 once | **Already is "beginner-friendly and powerful enough to stay".** No setup, no import: it opens the Apple Photos library | Someone with a memory card and folders: details below |
+| **VSCO Studio Pro Desktop** (closed source, native Mac), added 2026-12-27 | Released 2026-11-17; free download, full use needs VSCO Pro. Read in a [9to5Mac article](https://9to5mac.com/2026/11/17/vsco-launches-its-first-native-mac-photo-editor-with-raw-support-batch-editing-more/), not tried | Folders, SD cards and drives; same edit on 2 to 500 photos live; 200+ presets previewed by moving the pointer over them | At its release: no masks, curves, remove tool or culling, all announced as coming |
 | **RawLab** ([dancancer](https://github.com/dancancer/RawLab), GPL-3.0-only, C++), added 2026-12-27 | 196 stars since 2026-09-27, new versions almost daily; v0.18.5 had 541 downloads in two days. Native apps for macOS, Windows, iPhone, iPad and Android | Breadth: film simulation, masks, healing, AI denoise, Sony Wi-Fi tethering, a built-in AI assistant, MCP | Someone who does not want to edit much: its README is about engines, scopes and film stocks, not about finishing a trip |
 | **Albedo** ([ZahakJ](https://github.com/ZahakJ/albedo), AGPL-3.0-only, JavaScript), added 2026-12-27 | 0 stars, since 2026-10-15; runs in the browser | Nothing to install; Photoshop-style layers; reads and writes Lightroom XMP | Same: a deep editor. Its README lists no card, backup or agent feature |
 | **RawLab** ([kamemamo](https://github.com/kamemamo/rawlab), MIT, native Mac), added 2026-12-27 | 0 stars, since 2026-11-26; notarised; the Mac app needs macOS 27. Small iPhone app for DNG | Compares RAW decoders side by side; matches colours to a sample photo; CLI; several versions per photo | Its README calls it a personal app |
@@ -48,6 +50,30 @@ Screenshots, local only and never committed (they show the owner's photos): `out
 | History shows old and new values, but also "Look pack", "Record", "All settings" | Same layout, with plain words |
 | Film looks preview the open photo; Essentials show stock photos | Always preview on the user's own photo |
 | No screen says what is done, what is left or what to check | This is where Ready / Please check belongs |
+
+**Darkroom, read 2026-12-27** (its site, help pages, request board and App Store entry; the app itself was not opened)
+
+- **Its limit is ours to use.** Its [help](https://darkroom.co/help/manage/icloud-library) says it does not support folder-based libraries: photos from a camera must first go into Apple Photos.
+- **Its users vote in public** on [what is missing](https://darkroom.co/suggest). Votes are from its users, mostly phone users by its own pitch, so they show what is wanted, not what our users want.
+
+| Most wanted there | Votes | rawflow today (code, 2026-12-27) |
+|---|---|---|
+| Retouch, remove spots | 1,384 | Yes: heal and clone |
+| Brush for masks | 836 | Yes |
+| Sync edits between devices | 638 | No phone app |
+| **Photos in a folder or on an external drive** | 593 | Yes, this is how it works |
+| Noise reduction | 452 | Yes, not AI |
+| Import and export LUTs | 328 | Only inside presets |
+| Blur inside a mask | 282 | No |
+| Dehaze | 276 | Yes |
+| Lens distortion | 254 | Sony only; Lensfun is planned |
+| One-tap auto enhance | 202 | Partly: light and noise; one button for all is in S15 |
+| Compare two photos side by side while culling | 189 | No |
+
+- **Having these is not the same as having them good.** Nobody has compared quality.
+- **Ideas to take** *(proposed)*: a public board where people vote on what comes next; previews by moving the pointer over a look; the honest page that says when another editor fits better.
+- **What it means for our line.** "Beginner-friendly, powerful enough to stay" does not set us apart from Darkroom. Free, folders and cards, and nothing locked at export do.
+- **Name:** our default colour theme is called "Darkroom". Rename it before launch *(proposed)*.
 
 **RedLnx's setup and Settings** (all 6 setup steps and 13 Settings pages seen; nothing saved or switched)
 

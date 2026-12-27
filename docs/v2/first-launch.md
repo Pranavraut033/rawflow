@@ -205,6 +205,7 @@ report of lost work, wrong colour or a failed first launch is open.
 |---|---|---|
 | RedLnx (public since 2026-12-06) already edits a shoot from past edits plus a few edits in that shoot | Rival check in Phase 0. It needs 24 past edits to start, and takes time to learn; we aim to be easier | Owner |
 | Without "Finish the trip" nothing in the feature list is unique; RapidRAW has a one-click Auto too | Be clearly easier to start with, and check it with strangers. Say so plainly in the launch text | Owner |
+| Darkroom already is the easy native editor, with 11 years and an Apple award behind it | Lead with what it lacks: free, works on folders and memory cards, no export paywall (competitor-study.md §1) | Owner |
 | Auto gives a poor result and people stop trusting it | Phase 1 before any screen; one undo | Build session, then owner |
 | All evidence is one person, one camera, one trip | Borrowed photos; brands chosen for testers | Owner finds people |
 | Colour is wrong on other cameras | Owner judges the 46 test files that open by eye before a camera is called tested | Owner |
@@ -317,3 +318,4 @@ Record measured numbers as measured.
 - 2026-12-27: "Which do you prefer?" has one name here and in S15, and question 10 records where the two disagree.
 - 2026-12-27: "Finish the trip" parked by the owner and moved to finish-the-trip.md; Phases 1 to 3 now prove and build Auto and S15's calmer app.
   Auto replaces hand-set values with a warning. Older changelog lines describe the plan before this.
+- 2026-12-27: Darkroom and VSCO Studio Pro added as rivals; one new risk.
