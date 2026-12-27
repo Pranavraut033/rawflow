@@ -111,17 +111,21 @@
 
 <section id="export" aria-labelledby="h-exp">
   <h2 id="h-exp">5. Export</h2>
-  <p class="lead">Each photo lies in the tray as a negative of the original. Once its file is saved it turns into your edited photo and goes up on the line. The red light goes off when all are saved. In this sketch photo 8 fails the first time. Try <b>Stop</b>, and try <b>Very fast export</b>: the tray keeps its calm pace.</p>
+  <p class="lead">Each photo lies in the tray as a negative of the original. Once its file is saved it turns into your edited photo and goes up on the line. The red light goes off when all are saved. In this sketch photo 8 fails the first time. Try <b>Stop</b>, and try <b>Very fast export</b>: the tray keeps its calm pace. Pick a <b>preset</b>, or change something and save it as your own.</p>
   <div class="win plain exp">
     <div class="room" id="room" aria-hidden="true"><div class="hang" id="hang"></div><div class="tray"><div class="sheet" id="sheet"></div></div></div>
     <figure><img id="xp" alt="The photo at the chosen size and quality"><figcaption id="xw"></figcaption></figure>
     <div>
+      <div class="xpre" id="xpre" role="group" aria-label="Export presets"></div>
       <p class="line big" id="xs">JPEG, full size, to Pictures</p>
       <details><summary>Change</summary>
         <label>Quality <input type="range" id="xq" min="10" max="100" value="90"><output id="xqo">90%</output></label>
-        <fieldset><legend>Size</legend><label><input type="radio" name="xz" value="1" checked> Full size</label><label><input type="radio" name="xz" value=".34"> For messages (2048 px)</label></fieldset>
+        <fieldset><legend>Size</legend><label><input type="radio" name="xz" value="1" checked> Full size</label><label><input type="radio" name="xz" value=".34"> 2048 px</label></fieldset>
         <label class="sw"><input type="checkbox" id="xg"> Keep the location in the files</label>
+        <label>Folder <input id="xd" value="Pictures" maxlength="40"></label>
+        <button id="xdel" hidden></button>
       </details>
+      <form class="xsave" id="xsave" hidden><label>Save as a preset <input id="xname" placeholder="Name, such as Family album" maxlength="24" required></label><button>Save</button></form>
       <p class="line" id="xl" aria-live="polite">12 photos are ready.</p>
       <button class="primary swap" id="xgo"><span>Export 12 photos</span><span>Stop</span><span>Export the rest</span><span>Try photo 8 again</span><span>Open folder</span></button>
       <button id="xre">Start over</button>

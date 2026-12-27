@@ -300,6 +300,7 @@ Each was exported at 1600 px with a release build older than the branch. **46 op
 | 2026-12-27 | Import scrolls sideways and photos keep a recognisable size (owner) | |
 | 2026-12-27 | Graphs get dividers with names, as in Darkroom's curve, and the app gets more help of this kind (owner) | Easy for beginners; S15 §3.9 |
 | 2026-12-27 | The Export page shows photos developing in a tray, not an envelope (owner) | S15 §5.1 |
+| 2026-12-27 | Export gets presets (owner) | S15 §5.2 |
 | 2026-12-27 | Edit gets one place for its controls, without the trip bar; Import, Export, Backup and Settings get more character (owner) | S15 |
 
 ### 7.5 Instruction to the builder

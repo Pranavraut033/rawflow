@@ -217,6 +217,15 @@ Wherever photos stand in a row, the row looks like a strip of negatives: Edit's 
 - **Colours do not change:** Darkroom's grey and safelight red stay. The film is neutral grey, so it never tints a photo. Pictures are shown as positives, except before the light reaches a strip in Import (§5.2) and in the tray in Export (§5.1).
 - A chosen photo has the red outline, and its number turns white and bold. Rules for drawing it: [BRAND.md](../../../design/BRAND.md), "Film strip".
 
+**Export presets** [O: export has presets]. Details [P], drawn in the sketch:
+
+- A preset is a name for one set of export choices: format, quality, size, location and folder. Which photos are exported is not part of it.
+- They stand as buttons above the export line. Three come with the app: **Full size**, **Messages** (2048 px) and **Print** (best quality). These cannot be removed.
+- Changing anything turns the name into "Messages, changed" and offers "Save as a preset". Nothing is overwritten without being asked for.
+- Own presets can be removed. Two presets cannot share a name. Presets are locked while files are being saved.
+- In the app they are called "Export presets", because "preset" alone means a look (S06).
+- In the core this is a name beside the existing `ExportSettings` (without its scope and speed), so the CLI can use a preset by name too. S08 lists named presets as left out; that line changes when this sheet is accepted.
+
 **Export remembers.** The first screen is one line, "JPEG, full size, to Pictures", one button and "Change". GPS location is taken out unless the person keeps it. [P: today's default keeps it]
 
 **Backup and clearing the card do not lead** (owner, 2026-12-26). They stay hidden behind one setting at launch, as first-launch.md §3.7 says, but are designed now so nothing unfinished shows.
@@ -265,6 +274,7 @@ Steps 5 and 6 are the only new tools. If one is not reliable, it waits; the rele
 | E15 | Import opens in the drying cupboard until Settings says otherwise; changing the style during an import neither restarts nor skips a photo |
 | E16 | With 750 photos on the card, no photo on the import page is drawn narrower than 60 pt, and every one can be reached by sideways scrolling |
 | E17 | The curve shows all five names at the panel's narrowest width, none covered by a point or the line; opening the curve and touching nothing leaves the photo and its history unchanged |
+| E18 | An export preset sets format, quality, size, location and folder at once; a changed one is never overwritten on its own; the app and the CLI give the same files for the same preset |
 
 ## 8. Open, for the owner
 
