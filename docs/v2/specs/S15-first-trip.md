@@ -173,18 +173,21 @@ The words, numbers and buttons are ordinary text and work without it. Edit stays
 
 Replaces the envelope, which the owner turned down (2026-12-27). It pairs with Import: film goes in, prints come out.
 
-- Each photo starts as **blank white paper in a tray under a red light**. The picture slowly appears while its file is saved. [O]
-- A saved photo is **hung on a line to dry**. The page is done when the last one hangs there. [O]
-- A photo that fails stays **blank**, and plain words say why. [O]
+- Each photo lies in a tray under a red light as a **negative of the original**, the photo before any edit. [O]
+- Once its file is saved, the negative **fades into the edited photo**, which is then put aside: hung on a line to dry. [O] [P: the line as the place]
+- **A calm pace.** There is a delay between photos, so the page is never overloaded when the export is fast. [O]
+- The page is done when the last photo hangs on the line. A photo that fails never turns into its edit, and plain words say why. [O]
 
 Details [P], drawn in the sketch:
 
-- The picture is never fully there before the file is written. After Stop, the sheet in the tray goes back to blank, and no half-written file is left.
-- The red light stays on until every photo is saved, also after Stop or a failure. Then it goes off and the room is light. The words beside it always say the same.
-- A failed photo hangs in its own place as blank paper marked "Not saved"; the button becomes "Try photo 8 again".
-- The red light never falls on the prints on the line or on the large sample photo, because their colours must be true.
-- With Reduce Motion a picture appears only when its file is saved, without the slow development.
-- **Not drawn:** many photos. The line then slides along and shows the latest prints, with failed ones kept in view; when files are saved faster than a picture can develop, several sheets lie in the tray at once.
+- **Two clocks.** Saving is never slowed down for the picture. The words and the count follow the files; the tray shows one photo at a time, about a second and a half each
+  (negative 0.45 s, fade 0.7 s, rest 0.3 s). Photos saved meanwhile go up on the line together with it, 60 ms apart, so the picture is never more than about one photo behind.
+- The fade starts only after the file is written. After Stop, a photo not saved yet stays a negative in the tray, and no half-written file is left.
+- The red light stays on until every photo is saved and hung, also after Stop or a failure. Then it goes off and the room is light. The words beside it say how it stands.
+- A failed photo hangs in its own place, still a negative and marked "Not saved"; the button becomes "Try photo 8 again".
+- The red light fades from the tray while the edit appears and never falls on the line or the large sample photo, because edited colours must be true.
+- With Reduce Motion the edit replaces the negative at once, without the fade.
+- **Not drawn:** hundreds of photos. The line then slides along and shows the latest prints, with failed ones kept in view.
 
 ### 5.2 The pages [P]
 
@@ -193,7 +196,7 @@ Details [P], drawn in the sketch:
 | **Import, the default:** the drying cupboard [O] | Film hung in strips. The milky look cleared from the top, and the foot dried last | A frame is dark until copied, milky once copied, clear once its copy is **checked**. The strips stir while work goes on |
 | **Import, the other style:** the light table [O] | A glass you slid over the strips, on a table with one pinker tube | The same three states, and you can already choose photos while the rest arrive |
 | **Backup** | Two matching stickers, one on the film and one on the envelope. A curled corner was the frightening thing | Every photo has a twin, shown as two frames of film. A pair that matches lies flat; a missing or changed copy curls up and is named |
-| **Export** [O: the tray] | A picture coming up on white paper under the red light | One real photo at the chosen size and quality, with the total weight. Prints hang on the line only once their file is saved (§5.1) |
+| **Export** [O: the tray] | A picture coming up in the tray under the red light | One real photo at the chosen size and quality, with the total weight. Prints hang on the line only once their file is saved (§5.1) |
 | **Settings** | The lens was set by clicks, without looking | Few choices, each shown as what it does on a small sample. No engine words |
 
 **Import has two styles** [O]: everyone starts with the drying cupboard, and Settings, "Import page", offers the light table. Both draw the same import, so
@@ -211,7 +214,7 @@ Wherever photos stand in a row, the row looks like a strip of negatives: Edit's 
 
 - **What it is:** a dark edge above and below, small holes that show what lies behind, and the photo's number on the lower edge.
 - **How far:** quietly, in the whole app. Buttons, sliders, tabs, panels and text stay plain, and nothing is drawn around the large photo in Edit.
-- **Colours do not change:** Darkroom's grey and safelight red stay. The film is neutral grey, so it never tints a photo. Pictures are shown as positives, except for the moment before the light reaches a strip in Import (§5.2).
+- **Colours do not change:** Darkroom's grey and safelight red stay. The film is neutral grey, so it never tints a photo. Pictures are shown as positives, except before the light reaches a strip in Import (§5.2) and in the tray in Export (§5.1).
 - A chosen photo has the red outline, and its number turns white and bold. Rules for drawing it: [BRAND.md](../../../design/BRAND.md), "Film strip".
 
 **Export remembers.** The first screen is one line, "JPEG, full size, to Pictures", one button and "Change". GPS location is taken out unless the person keeps it. [P: today's default keeps it]
@@ -254,7 +257,7 @@ Steps 5 and 6 are the only new tools. If one is not reliable, it waits; the rele
 | E7 | Quick edit on 12 photos is one undo, and photos not selected are unchanged |
 | E8 | Paste on 12 photos gives all the same values, leaves crop and straighten alone, and is one undo |
 | E9 | A frame on the import page is never shown clear before its copy passed the hash check |
-| E10 | A print hangs on the line only when its file was written; the red light goes off only when every file was; after Stop or a failure it stays on and the text says how many are missing and why |
+| E10 | A print hangs on the line only when its file was written; with 200 files saved in 10 seconds the count follows the files and the tray still shows one photo at a time; the red light goes off only when every file was written; after Stop or a failure it stays on and the text says how many are missing and why |
 | E11 | Every page can be used with the keyboard alone and with Reduce Motion on |
 | E12 | A person new to the app opens a folder, improves one photo by hand and exports it without help. The owner watches three people |
 | E13 | A dark, a bright and a warm-lit photo get different values from Auto, and one already good stays nearly as it was |

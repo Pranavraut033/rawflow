@@ -447,20 +447,30 @@ $('#twall').onclick = () => { bad = {}; twins(); $('#twre').focus(); }; $('#twre
 const big = document.createElement('canvas'); draw(big, SCENES[5], 1500); let xn = 0, xt = 0, xurl; const XN = 12;
 async function weigh() { const q = +$('#xq').value, z = +$('[name=xz]:checked').value; $('#xqo').textContent = q + '%'; const b = await new Promise(r => big.toBlob(r, 'image/jpeg', q / 100)); if (q !== +$('#xq').value) return; URL.revokeObjectURL(xurl); $('#xp').src = xurl = URL.createObjectURL(b); const mb = b.size / 1e6 * 16 * z * z; $('#xw').textContent = `About ${mb.toFixed(1)} MB each, ${Math.round(mb * XN)} MB for all ${XN} (example, from this drawing)`; $('#xs').textContent = `JPEG, ${z < 1 ? '2048 px' : 'full size'}, ${$('#xg').checked ? 'with location' : 'no location'}, to Pictures`; }
 $$('#xq,#xg,[name=xz]').forEach(x => x.oninput = weigh); weigh();
-// Each photo: wait, dev (in the tray), ok (saved, on the line) or bad (not saved, blank on the line). A stopped sheet goes back to blank: no half files.
-let xst = Array(XN).fill('wait'), xtry = 0; const XFAIL = 7, XMS = 1100;
+// Two clocks. Saving (xst: wait, ok, bad) runs as fast as it can and is what the words count. The tray shows one photo at a time at a calm pace;
+// photos saved meanwhile go up on the line together with it, so the picture is never more than one photo behind.
+let xst = Array(XN).fill('wait'), xup = Array(XN).fill(''), xtry = 0, xtray = -1, xbeat = 0; const XFAIL = 7, XNEG = 450, XFADE = 700, XHOLD = 300;
+const xpic = i => (i + 1) % 6, xedit = i => { const k = xpic(i), m = MEASURE[k]; return filt('x' + k, { ...ZERO, ...PARTS.light.run(m), ...PARTS.wb.run(m), con: 12, vib: 25 }); };
+const xneg = i => el('img', { className: 'neg', src: small[xpic(i)].url, alt: '' }), xpos = i => el('img', { className: 'pos', src: small[xpic(i)].url, alt: '', style: `filter:${xedit(i)}` });
 $('#hang').append(...xst.map((_, i) => el('div', { className: 'peg' }, el('div', { className: 'print' }), el('small', { textContent: i + 1 }))));
 function xshow() {
-  xn = xst.filter(s => s === 'ok').length; const bad = xst.filter(s => s === 'bad').length, left = XN - xn - bad, at = xst.indexOf('dev');
-  $$('#hang .print').forEach((p, i) => { const s = xst[i]; if (p.dataset.s === s) return; p.dataset.s = s; p.replaceChildren(...(s === 'ok' ? [el('img', { src: small[(i + 1) % 6].url, alt: '' })] : s === 'bad' ? [el('b', { textContent: 'Not saved' })] : [])); });
-  $('#sheet').replaceChildren(...(at >= 0 && !(at === XFAIL && !xtry) ? [el('img', { src: small[(at + 1) % 6].url, alt: '' })] : [])); $('#sheet').classList.toggle('empty', !left); $('#room').classList.toggle('done', xn === XN); $('#room').classList.toggle('work', !!xt);
+  xn = xst.filter(s => s === 'ok').length; const bad = xst.filter(s => s === 'bad').length, left = XN - xn - bad;
+  let d = 0; $$('#hang .print').forEach((p, i) => { const s = xup[i]; if ((p.dataset.s ?? '') === s) return; p.dataset.s = s; p.style.setProperty('--d', `${s ? 60 * d++ : 0}ms`); p.replaceChildren(...(s === 'ok' ? [xpos(i)] : s === 'bad' ? [xneg(i), el('b', { textContent: 'Not saved' })] : [])); });
+  $('#room').classList.toggle('done', xup.every(s => s === 'ok')); $('#room').classList.toggle('work', !!xt || !!xbeat);
   const k = xn === XN ? 4 : xt ? 1 : left === XN ? 0 : left ? 2 : 3; $$('#xgo span').forEach((s, i) => s.classList.toggle('on', i === k));
-  const why = bad ? ' Photo 8 was not saved: its original file is missing.' : ''; $('#xl').textContent = xn === XN ? `All ${XN} photos are in Pictures.` : xt ? `Saving photo ${at + 1} of ${XN}.${why}` : left === XN ? `${XN} photos are ready.` : left ? `Stopped. ${xn} saved, ${left} not yet.${why}` : `${xn} of ${XN} photos are in Pictures.${why}`;
+  const why = bad ? ' Photo 8 was not saved: its original file is missing.' : ''; $('#xl').textContent = xn === XN ? `All ${XN} photos are in Pictures.` : xt ? `${xn} of ${XN} saved.${why}` : left === XN ? `${XN} photos are ready.` : left ? `Stopped. ${xn} saved, ${left} not yet.${why}` : `${xn} of ${XN} photos are in Pictures.${why}`;
   $$('#export details input').forEach(x => x.disabled = !!xt);
 }
-function xnext() { const i = xst.indexOf('wait'); if (i < 0) { xt = 0; return xshow(); } xst[i] = 'dev'; xt = setTimeout(() => { xst[i] = i === XFAIL && !xtry ? 'bad' : 'ok'; xnext(); }, XMS); xshow(); }
-$('#xgo').onclick = e => { if (e.detail > 1 || xn === XN) return; if (xt) { clearTimeout(xt); xt = 0; xst = xst.map(s => s === 'dev' ? 'wait' : s); return xshow(); } if (!xst.includes('wait')) { xtry = 1; xst = xst.map(s => s === 'bad' ? 'wait' : s); } xnext(); };
-$('#xre').onclick = () => { clearTimeout(xt); xt = xtry = 0; xst.fill('wait'); xshow(); }; xshow();
+function xlay(i) { xtray = i; $('#sheet').classList.toggle('empty', i < 0); $('#sheet').classList.remove('up'); $('#sheet').replaceChildren(...(i < 0 ? [] : [xneg(i), xpos(i)])); }
+function xcalm() { // the tray's own clock: negative, wait until saved, fade, hold, hang
+  clearTimeout(xbeat); if (xtray < 0) { xbeat = 0; return xshow(); }
+  const i = xtray, s = xst[i]; if (s === 'wait') { xbeat = xt ? setTimeout(xcalm, 60) : 0; return xshow(); }
+  if (s === 'ok') $('#sheet').classList.add('up');
+  xbeat = setTimeout(() => { xup = xst.map(q => q === 'wait' ? '' : q); xlay(xst.indexOf('wait')); xbeat = setTimeout(xcalm, XNEG); xshow(); }, s === 'ok' ? XFADE + XHOLD : XHOLD); xshow();
+}
+function xsave() { const i = xst.indexOf('wait'); if (i < 0) { xt = 0; return xshow(); } xt = setTimeout(() => { xst[i] = i === XFAIL && !xtry ? 'bad' : 'ok'; xsave(); }, $('#xfast').checked ? 90 : 1500); xshow(); }
+$('#xgo').onclick = e => { if (e.detail > 1 || xn === XN) return; if (xt) { clearTimeout(xt); xt = 0; return xshow(); } if (!xst.includes('wait')) { xtry = 1; xst = xst.map(s => s === 'bad' ? 'wait' : s); xup = xup.map(s => s === 'bad' ? '' : s); } if (!xbeat) { xlay(xst.indexOf('wait')); xbeat = setTimeout(xcalm, XNEG); } xsave(); };
+$('#xre').onclick = () => { clearTimeout(xt); clearTimeout(xbeat); xt = xtry = xbeat = 0; xst.fill('wait'); xup.fill(''); xlay(0); xshow(); }; xlay(0); xshow();
 
 // ---------- Settings: rings with stops
 const theme = t => { document.documentElement.dataset.theme = t; $$('[name=theme]').forEach(r => r.checked = r.value === t); };
