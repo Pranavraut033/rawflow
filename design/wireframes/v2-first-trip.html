@@ -118,11 +118,18 @@
     <div>
       <div class="xpre" id="xpre" role="group" aria-label="Export presets"></div>
       <p class="line big" id="xs">JPEG, full size, to Pictures</p>
-      <details><summary>Change</summary>
-        <label>Quality <input type="range" id="xq" min="10" max="100" value="90"><output id="xqo">90%</output></label>
-        <fieldset><legend>Size</legend><label><input type="radio" name="xz" value="1" checked> Full size</label><label><input type="radio" name="xz" value=".34"> 2048 px</label></fieldset>
-        <label class="sw"><input type="checkbox" id="xg"> Keep the location in the files</label>
-        <label>Folder <input id="xd" value="Pictures" maxlength="40"></label>
+      <details class="xopt"><summary>Change</summary>
+        <fieldset class="sizes"><legend>Size</legend>
+          <label><input type="radio" name="xz" value=".34"><i style="--w:18px"></i><b>Small</b><small>2048 px, for messages</small></label>
+          <label><input type="radio" name="xz" value=".68"><i style="--w:32px"></i><b>Medium</b><small>4096 px, for screens</small></label>
+          <label><input type="radio" name="xz" value="1" checked><i style="--w:48px"></i><b>Full</b><small>6000 px, for prints</small></label>
+        </fieldset>
+        <div class="qual" id="xqual"><label for="xq">Quality</label><output id="xqo">90%</output>
+          <input type="range" id="xq" min="50" max="100" value="90" aria-describedby="xqn">
+          <div class="qn" id="xqn"><span>Smallest file</span><span>Good</span><span>High</span><span>Best</span></div></div>
+        <fieldset class="types"><legend>File type</legend><label><input type="radio" name="xf" value="JPEG" checked>JPEG</label><label><input type="radio" name="xf" value="TIFF">TIFF</label><label><input type="radio" name="xf" value="PNG">PNG</label><small id="xfn"></small></fieldset>
+        <label class="xrow"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 14.5C5 11 3.5 8.700 3.500 6.500a4.500 4.500 0 0 1 9 0C12.500 8.700 11 11 8 14.500zM8 5a1.500 1.500 0 1 0 0 3 1.500 1.500 0 0 0 0-3"/></svg><span><b>Location</b><small id="xgn"></small></span><input type="checkbox" role="switch" id="xg"></label>
+        <label class="xrow"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.500 4a1 1 0 0 1 1-1h3.500l1.500 2h6a1 1 0 0 1 1 1v6.500a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z"/></svg><span><b>Folder</b></span><select id="xd"><option>Pictures</option><option>Pictures/Messages</option><option>Pictures/Print</option><option>Desktop</option></select></label>
         <button id="xdel" hidden></button>
       </details>
       <form class="xsave" id="xsave" hidden><label>Save as a preset <input id="xname" placeholder="Name, such as Family album" maxlength="24" required></label><button>Save</button></form>
