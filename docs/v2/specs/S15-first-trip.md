@@ -231,7 +231,7 @@ Wherever photos stand in a row, the row looks like a strip of negatives: Edit's 
 - In the app they are called "Export presets", because "preset" alone means a look (S06).
 - In the core this is a name beside the existing `ExportSettings` (without its scope and speed), so the CLI can use a preset by name too. S08 lists named presets as left out; that line changes when this sheet is accepted.
 
-**The export choices** [O: this box needed a redesign]. The new design is [P], drawn in the sketch, not yet judged by the owner:
+**The export choices** [O: this box needed a redesign]. Shown the new design in the sketch, the owner said "Looks right" (2026-12-28), so it is [O]:
 
 - **Size** is three pictures drawn at relative size: Small (2048 px, for messages), Medium (4096 px, for screens), Full (for prints).
 - **Quality** has named parts under the slider, like the graphs in §3.9: Smallest file, Good, High, Best. The sample photo and the file size beside it follow the slider. It shows for JPEG only. The sketch starts at 50; the core allows 1 to 100.
