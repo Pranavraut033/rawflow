@@ -328,6 +328,7 @@ final class AppModel {
         case .serve(.jobProgress(let p)):
             jobs[p.job] = p
             if p.kind == .cardImportTrips { card.film?.reel.apply(p.files ?? []) }
+            if p.kind == .exportRun { export.progress(p) }
         case .serve(.jobDone(let d)):
             jobs[d.job] = nil  // the waiting call gets the job's result
             flow.changed()

@@ -8,18 +8,23 @@ import SwiftUI
 
 struct ExportRoom: View {
     let model: ExportModel
-    /// What the sleeping tray says.
-    let stillWorking: String
     let tokens: Tokens
+    /// The app can be seen: not hidden, minimised or covered.
+    @State private var inSight = NSApp?.occlusionState.contains(.visible) ?? true
     @Environment(\.uiPolicy) private var policy
 
     private var tray: ExportTray { model.tray }
 
+    private struct Tick: Equatable {
+        let next: Double?
+        let inSight: Bool
+    }
+
     var body: some View {
         VStack(spacing: Scale.Space.l) {
             line
-            TrayBasin(model: model, tray: tray, tokens: tokens)
-            Text(verbatim: tray.asleep ? stillWorking : " ")
+            TrayBasin(model: model, tray: tray, inSight: inSight, tokens: tokens)
+            Text(verbatim: tray.asleep ? "Still working: \(tray.saved) of \(tray.count) saved\(model.timeLeft)" : " ")
                 .font(.scale(.body)).monospacedDigit().foregroundStyle(tokens(Matter.roomText)).lineLimit(1)
         }
         .padding(Scale.Space.l)
@@ -32,8 +37,11 @@ struct ExportRoom: View {
             if case .active = phase, model.tray.asleep { model.tray.wake(at: ExportModel.now) }
         }
         .accessibilityHidden(true)
-        .task(id: tray.next) {
-            guard let next = tray.next else { return }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeOcclusionStateNotification)) { _ in
+            inSight = NSApp.occlusionState.contains(.visible)
+        }
+        .task(id: Tick(next: tray.next, inSight: inSight)) {
+            guard inSight, let next = tray.next else { return }
             try? await Task.sleep(for: .seconds(max(0, next - ExportModel.now)))
             if !Task.isCancelled { model.tray.advance(to: max(next, ExportModel.now)) }
         }
@@ -161,17 +169,19 @@ private struct HungPrint: View {
 private struct TrayBasin: View {
     let model: ExportModel
     let tray: ExportTray
+    let inSight: Bool
     let tokens: Tokens
     @Environment(\.uiPolicy) private var policy
     private static let bath = CGSize(width: 252, height: 168)
 
-    private var moves: Bool { tray.running && !policy.settings.reduceMotion }
+    private var moves: Bool { tray.running && inSight && !policy.settings.reduceMotion }
 
     var body: some View {
-        TimelineView(AnimationTimelineSchedule(minimumInterval: 1 / 30, paused: !moves)) { context in
+        // Asleep it draws four times a second: the export needs the computer more (S15-E19).
+        TimelineView(AnimationTimelineSchedule(minimumInterval: tray.asleep ? 1 / 4 : 1 / 30, paused: !moves)) { context in
             let now = context.date.timeIntervalSinceReferenceDate
-            // A slow rock that starts level when the tray falls asleep.
-            let rock = moves ? tray.asleepSince.map { sin((ExportModel.now - $0) * .pi / 3.2) } ?? 0 : 0
+            // A rock that starts level when the tray falls asleep, slow enough for steps of a quarter second.
+            let rock = moves ? tray.asleepSince.map { sin((ExportModel.now - $0) * .pi / 6) } ?? 0 : 0
             sheets
                 .frame(width: Self.bath.width, height: Self.bath.height)
                 .padding(Scale.Space.l)

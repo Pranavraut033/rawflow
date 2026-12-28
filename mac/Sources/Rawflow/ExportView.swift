@@ -7,7 +7,6 @@ import RawflowKit
 // Named one by one: the generated `View` (`preview::View`) would hide SwiftUI's.
 import struct RawflowProtocol.ExportPlan
 import struct RawflowProtocol.ExportReport
-import struct RawflowProtocol.ExportSettings
 import enum RawflowProtocol.MetadataMode
 import enum RawflowProtocol.Scope
 import struct RawflowProtocol.TripStatusReq
@@ -73,7 +72,7 @@ struct ExportView: View {
 
     private var page: some View {
         VStack(alignment: .leading, spacing: Scale.Space.xl) {
-            ExportRoom(model: model, stillWorking: stillWorking, tokens: tokens)
+            ExportRoom(model: model, tokens: tokens)
             HStack(alignment: .top, spacing: Scale.Space.xl) {
                 SamplePhoto(app: app, tokens: tokens).frame(maxWidth: .infinity)
                 controls.frame(width: 440, alignment: .leading)
@@ -151,7 +150,8 @@ struct ExportView: View {
             planned.transition(policy.fade)
         case .running:
             RunningLine(
-                app: app, tokens: tokens, label: "Exporting…", unit: model.ranFiles ? " files" : " photos", file: true,
+                app: app, tokens: tokens, label: "Exporting…", unit: model.ranFiles ? " files saved" : " photos saved",
+                counted: "\(model.tray.saved) of \(model.tray.count)", file: true,
                 job: model.jobId, stopping: model.cancelling, cancelLabel: "Stop", cancel: model.cancel
             )
             .transition(policy.fade)
@@ -318,13 +318,6 @@ struct ExportView: View {
 
     // MARK: Words that follow the files
 
-    /// The engine counts files it is done with, saved or not, so this does not say "saved".
-    private var stillWorking: String {
-        guard let progress = model.jobId.flatMap({ app.jobs[$0] }) else { return "Still working" }
-        return "Still working: \(progress.done) of \(progress.total) done"
-            + ExportTray.timeLeft(elapsed: ExportModel.now - model.startedAt, done: progress.done, total: progress.total)
-    }
-
     /// Read aloud when it changes: the start, a failure, a stop and the end, not every photo.
     private var spoken: String {
         let failed = model.failedText().map { " " + $0 } ?? ""
@@ -338,47 +331,34 @@ struct ExportView: View {
     }
 }
 
-/// One of the photos beside the choices. Once the engine can make its file, it shows that file and what it weighs.
+/// One of the photos beside the choices, as its file will be, and what the files weigh.
 private struct SamplePhoto: View {
     let app: AppModel
     let tokens: Tokens
-    @State private var file: ExportModel.SampleFile?
 
     private var model: ExportModel { app.export }
-
-    /// The settings are kept when the slider comes to rest, so this changes then and not during a drag.
-    private struct Ask: Equatable {
-        let settings: ExportSettings?
-        let hash: String?
-    }
 
     var body: some View {
         let item = app.exportItems.first
         let thumb = item.flatMap { app.thumbs[$0.key] ?? app.lastThumbs[$0.key] }
-        let ask = Ask(
-            settings: model.saved, hash: item.flatMap { if case .hash(let hash) = $0.key { hash } else { nil } })
+        let ask = model.sampleAsk
+        // The last sample stays while a new one is measured, but never for another photo.
+        let made = model.sample.flatMap { $0.ask.key == item?.key ? $0.image : nil }
         VStack(alignment: .leading, spacing: Scale.Space.s) {
-            FadeImage(
-                image: file?.image ?? thumb, failed: item.map { app.failedThumbs.contains($0.key) } ?? true, tokens: tokens
-            )
-            .accessibilityLabel(Text(verbatim: "Sample photo, \(item?.name ?? "")"))
-            .task(id: thumb == nil ? item?.key : nil) { if let item { await app.thumbnail(item) } }
-            // Two lines, kept while there is nothing true to say about the weight.
+            FadeImage(image: made ?? thumb, failed: item.map { app.failedThumbs.contains($0.key) } ?? true, tokens: tokens)
+                .accessibilityLabel(Text(verbatim: "Sample photo, \(item?.name ?? "")"))
+                .task(id: thumb == nil ? item?.key : nil) { if let item { await app.thumbnail(item) } }
+            // Their lines are kept while there is nothing true to say about the weight.
             VStack(alignment: .leading, spacing: 0) {
                 Text(verbatim: item?.name ?? " ").lineLimit(1).truncationMode(.middle)
-                Text(verbatim: file.map { "\(size($0.bytes)), about \(size($0.allBytes)) for all" } ?? " ").monospacedDigit()
+                Text(verbatim: item == nil ? " " : model.sampleWords(ask)).monospacedDigit().lineLimit(2, reservesSpace: true)
             }
             .font(.scale(.label)).muted(tokens)
         }
         .frame(maxWidth: 520)
-        .task(id: ask) {
-            guard let make = model.makeSample, let settings = ask.settings, let hash = ask.hash else { return file = nil }
-            let made = await make(settings, hash)
-            if !Task.isCancelled { file = made }
-        }
+        .task(id: ask) { model.measure(ask) }
+        .onDisappear { model.measure(nil) }
     }
-
-    private func size(_ bytes: Int) -> String { bytes.formatted(.byteCount(style: .file)) }
 }
 
 extension ExportModel.RunState {

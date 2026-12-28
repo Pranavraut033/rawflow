@@ -72,6 +72,7 @@ struct BackUpView: View {
         .notes(m.run.running, $ran)
         .task { await app.cloud.load() }
         .task(id: m.key) { await m.readPlan() }
+        .task(id: m.copiesKey) { await m.readCopies() }
         .task(id: FlowModel.Ask(trip: TripStatusReq(folder: m.status?.folder, trip: nil), turn: app.flow.turn)) { await m.readPhotos() }
     }
 
