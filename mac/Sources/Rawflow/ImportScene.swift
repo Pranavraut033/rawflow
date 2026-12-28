@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The copying as film (S15 §5.2): strips in a drying cupboard, or sheets on a light table. A photo is dark on the card,
-// milky once gone through and clear once the report says its copy is checked. The words above it tell the same without it.
+// milky once copied and clear once the core says its copy is checked. The words above it tell the same without it.
 import RawflowKit
+import enum RawflowProtocol.ImportPageStyle
 import SwiftUI
 
 struct ImportScene: View {
     let film: ImportFilm
-    let style: ImportStyle
+    let style: ImportPageStyle
     let running: Bool
     let tokens: Tokens
 
@@ -16,9 +17,22 @@ struct ImportScene: View {
     }
 }
 
+/// The days, the rail and the words under it, in their places.
+struct ImportSkeleton: View {
+    let tokens: Tokens
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Scale.Space.s) {
+            Skeleton(tokens: tokens).frame(width: 320, height: KitButton.height)
+            Skeleton(tokens: tokens, cornerRadius: Scale.Radius.medium).frame(height: ImportRailSize.height)
+            SkeletonText(tokens: tokens, lines: 2).frame(maxWidth: 420)
+        }
+    }
+}
+
 private struct ImportRail: View {
     @Bindable var film: ImportFilm
-    let style: ImportStyle
+    let style: ImportPageStyle
     let running: Bool
     let tokens: Tokens
     @State private var position: ScrollPosition
@@ -35,16 +49,16 @@ private struct ImportRail: View {
     @FocusState private var focused: Bool
     @Environment(\.uiPolicy) private var policy
 
-    init(film: ImportFilm, style: ImportStyle, running: Bool, tokens: Tokens) {
+    init(film: ImportFilm, style: ImportPageStyle, running: Bool, tokens: Tokens) {
         self.film = film
         self.style = style
         self.running = running
         self.tokens = tokens
-        let at = running ? film.reel.pieces(of: Self.size(style)).firstIndex { $0.frames.contains(film.reel.read) } ?? 0 : 0
+        let at = running ? film.reel.pieces(of: Self.size(style)).firstIndex { $0.frames.contains(film.reel.latest ?? 0) } ?? 0 : 0
         _position = State(initialValue: ScrollPosition(id: at, anchor: at == 0 ? .leading : .center))
     }
 
-    private static func size(_ style: ImportStyle) -> Int { style == .cupboard ? CupboardStrip.photos : TableSheet.photos }
+    private static func size(_ style: ImportPageStyle) -> Int { style == .cupboard ? CupboardStrip.photos : TableSheet.photos }
 
     private var pieces: [ImportReel.Piece] { film.reel.pieces(of: Self.size(style)) }
 
@@ -57,8 +71,9 @@ private struct ImportRail: View {
             rail(pieces, reel)
             legend
         }
-        .onChange(of: film.reel.read) { follow(pieces) }
-        .onChange(of: film.reel.frames.count) { (film.lit, current, under) = (nil, 0, nil) }
+        .onChange(of: film.reel.latest) { follow(pieces) }
+        // The photos were looked at before the copying began.
+        .onChange(of: running) { if running { following = true } }
         .onDisappear { film.lit = nil }
     }
 
@@ -78,7 +93,7 @@ private struct ImportRail: View {
                             .fixedSize()
                         }
                         .kitButton(.chip(on: first == i), tokens)
-                        .help(Text(verbatim: day.when.isEmpty ? day.title : "\(day.title), \(day.when)"))
+                        .help(Text(verbatim: "Go to the photos of \(day.title)"))
                         .accessibilityAddTraits(first == i ? .isSelected : [])
                     }
                 }
@@ -143,18 +158,11 @@ private struct ImportRail: View {
     }
 
     private func tile(_ piece: ImportReel.Piece, _ reel: ImportReel) -> some View {
-        let named = reel.frames[piece.frames].count { $0.path != nil }
-        return picture(piece, reel)
+        picture(piece, reel)
             .overlay(alignment: .bottomLeading) { if piece.startsDay { tag(reel.days[piece.day].title) } }
             .padding(.leading, piece.startsDay && piece.id > 0 ? Scale.Space.xl : 0)
             .onAppear { film.show(piece.frames) }
             .onDisappear { film.hide(piece.frames) }
-            .onChange(of: piece.frames) { old, new in
-                film.hide(old)
-                film.show(new)
-            }
-            // A picture can be asked for once the engine has named the photo.
-            .onChange(of: named) { film.show(piece.frames) }
     }
 
     @ViewBuilder private func picture(_ piece: ImportReel.Piece, _ reel: ImportReel) -> some View {
@@ -172,7 +180,7 @@ private struct ImportRail: View {
             }
             .kitButton(.tile, tokens)
             .opacity(film.lit == piece.id ? 0 : 1)
-            .accessibilityLabel(Text(verbatim: "Photos \(piece.frames.lowerBound + 1) to \(piece.frames.upperBound), \(reel.count(piece.frames))"))
+            .accessibilityLabel(Text(verbatim: reel.title(piece.frames)))
             .accessibilityHint("Holds the strip against the light")
         } else {
             TableSheet(
@@ -180,11 +188,11 @@ private struct ImportRail: View {
                 marked: marked ? current : nil, tokens: tokens, under: $under)
             .zIndex(under.map(piece.frames.contains) == true ? 1 : 0)
             .accessibilityElement()
-            .accessibilityLabel(Text(verbatim: "Photos \(piece.frames.lowerBound + 1) to \(piece.frames.upperBound), \(reel.count(piece.frames))"))
+            .accessibilityLabel(Text(verbatim: reel.title(piece.frames)))
         }
     }
 
-    /// Paper with the trip's name, at its first strip.
+    /// Paper with the day, at its first strip.
     private func tag(_ title: String) -> some View {
         Text(verbatim: title)
             .font(.scale(.label)).fontWeight(.semibold).lineLimit(1).truncationMode(.middle)
@@ -204,8 +212,8 @@ private struct ImportRail: View {
         VStack(alignment: .leading, spacing: Scale.Space.xs) {
             HStack(spacing: Scale.Space.l) {
                 key(Matter.film, "Dark: still on the card")
-                key(Matter.milk, "Milky: read, not confirmed yet")
-                key(Matter.lamp, "Clear, with a tick: copied and checked")
+                key(Matter.milk, "Milky: copied, not checked yet")
+                key(Matter.lamp, "Clear, with a tick: checked, or imported before")
             }
             Text(verbatim: said).lineLimit(1).truncationMode(.middle).frame(height: UIPolicy.minimumTarget)
         }
@@ -238,7 +246,7 @@ private struct ImportRail: View {
 
     private func follow(_ pieces: [ImportReel.Piece], again: Bool = false) {
         guard following, film.lit == nil, running,
-            let to = pieces.first(where: { $0.frames.contains(film.reel.read) }) ?? pieces.last
+            let to = pieces.first(where: { $0.frames.contains(film.reel.latest ?? 0) })
         else { return }
         // Without movement the view turns a page at a time.
         if !again, policy.settings.reduceMotion ? visible.contains(to.id) : position.viewID(type: Int.self) == to.id { return }

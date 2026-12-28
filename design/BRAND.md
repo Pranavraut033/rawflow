@@ -181,7 +181,7 @@ sub-header 12 pt semibold in `text`; control label 12 pt in `muted`.
 | `TripBar` | a trip's steps, the next one's button and one link, in a line 40 pt high | `TripBar(app: app, trip: ref, tokens: tokens)`; `buttons: false` where the view below has the main button |
 | `StepBar` | the steps alone | `StepBar(marks: status.marks, tokens: tokens) { open($0) }` |
 | `FlowButtons` | the way on after a job | `FlowButtons(app: app, status: fresh, tokens: tokens)` |
-| `TripChips` | where a trip stands, under its name in Library's folder list | `TripChips(chips: status.chips, on: picked, tokens: tokens)` |
+| `TripChips` | where a trip stands, under its name in Library's folder list | `TripChips(chips: status.chips(), on: picked, tokens: tokens)` |
 | `PlanBox`, `PlanLine` | a read-only plan before a job | `PlanBox(plan: p, checking: c, label: "…", empty: "…", lines: 4, tokens: tokens, retry: again) { … }` |
 | `RunningLine` | a job's label, "n of N", bar and Cancel; `file: true` names the file at work | `RunningLine(app: app, tokens: tokens, label: "Copying…", job: job) { cancel() }` |
 | `SuccessLine`, `AlertLine`, `FileList` | what came of it | `AlertLine(tokens: tokens, text: why, action: KitAction("Try again") { … })` |

@@ -27,6 +27,8 @@ final class SettingsModel {
     private(set) var authorTries = 0
     private var storedAuthor = "Me"
     @ObservationIgnored private var savedTask: Task<Void, Never>?
+    /// Saves go one after the other: the core answers requests side by side, and the last choice must be the one kept.
+    @ObservationIgnored private var saving: Task<Void, Never>?
     let app: AppModel
 
     init(app: AppModel) { self.app = app }
@@ -50,7 +52,9 @@ final class SettingsModel {
     private func save(_ key: String, _ value: JSON, undo: @escaping () -> Void) {
         errors[key] = nil
         guard let client = app.client else { return undo() }
-        Task {
+        let before = saving
+        saving = Task {
+            await before?.value
             do {
                 try await client.settingsSet(SettingsSetReq(key: key, value: value))
                 confirm(key)
@@ -108,6 +112,20 @@ final class SettingsModel {
         guard id != old else { return }
         app.themeSetting = id
         save("theme", .string(id)) { self.app.themeSetting = old }
+    }
+
+    func setImportStyle(_ style: ImportPageStyle) {
+        let old = app.importStyle
+        guard style != old else { return }
+        app.importStyle = style
+        save("import_style", .string(style.rawValue)) { self.app.importStyle = old }
+    }
+
+    func setBackingUp(_ on: Bool) {
+        app.showsBackingUp = on
+        // A result of clearing the card that was read already goes too.
+        if !on, !app.card.freeRun.running { app.card.newFreePlan() }
+        save("show_backup", .bool(on)) { self.app.showsBackingUp = !on }
     }
 
     func setPaired(_ on: Bool) {

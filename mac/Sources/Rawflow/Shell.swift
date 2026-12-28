@@ -256,6 +256,7 @@ struct ShellView: View {
             try? await Task.sleep(for: .seconds(notice.alert ? 12 : 6))
             if !Task.isCancelled { app.notice = nil }
         }
+        .onChange(of: app.backingUpShown) { app.forgetBackingUp() }
         // The header is the window's own toolbar: Liquid Glass on macOS 26, the standard toolbar before.
         .navigationTitle("rawflow")
         .toolbar { toolbar }
@@ -292,7 +293,7 @@ struct ShellView: View {
                 // In Edit these are under More.
                 viewButton("Card", "sdcard", .card)
                 viewButton("Export", "square.and.arrow.up", .export)
-                viewButton("Backups", "externaldrive", .backups)
+                if app.backingUpShown { viewButton("Backups", "externaldrive", .backups) }
                 viewButton("Presets", "camera.filters", .presets)
                 viewButton("Settings", "gearshape", .settings)
             }

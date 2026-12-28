@@ -2,6 +2,7 @@
 // The pieces of the Settings page: a row, the light on the row a link leads to, a section that opens in place and the two
 // pictures of the Import page.
 import RawflowKit
+import enum RawflowProtocol.ImportPageStyle
 import SwiftUI
 
 enum SettingsMetrics {
@@ -116,13 +117,13 @@ struct SettingsFold<Content: View>: View {
 
 /// The two ways to draw an import, as small pictures.
 struct ImportStylePicker: View {
-    let selection: ImportStyle
+    let selection: ImportPageStyle
     let tokens: Tokens
-    let choose: (ImportStyle) -> Void
+    let choose: (ImportPageStyle) -> Void
 
     var body: some View {
         HStack(spacing: Scale.Space.l) {
-            ForEach(ImportStyle.allCases, id: \.self) { style in
+            ForEach([ImportPageStyle.cupboard, .lightTable], id: \.self) { style in
                 let on = style == selection
                 let title = style == .cupboard ? "Drying cupboard" : "Light table"
                 Button { choose(style) } label: {
@@ -143,7 +144,7 @@ struct ImportStylePicker: View {
         }
     }
 
-    private func picture(_ style: ImportStyle) -> some View {
+    private func picture(_ style: ImportPageStyle) -> some View {
         Canvas { context, size in
             func fill(_ rect: CGRect, _ colour: Color) { context.fill(Path(rect), with: .color(colour)) }
             let frames = [Matter.lamp, .lamp, .milk, .milk, .cord]

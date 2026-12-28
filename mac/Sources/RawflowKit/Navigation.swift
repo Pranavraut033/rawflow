@@ -43,6 +43,9 @@ public struct Navigation: Equatable, Sendable {
     /// Esc goes back too, except in Library and Edit: there it belongs to the selection, the crop and the panel.
     public var escGoesBack: Bool { canGoBack && view != .library && view != .edit }
 
+    /// Back no longer leads to `views`.
+    public mutating func forget(_ views: Set<AppView>) { history.removeAll(where: views.contains) }
+
     public mutating func back() {
         if let last = history.popLast() { view = last }
     }

@@ -28,7 +28,7 @@ struct HeldStrip: View {
         ZStack {
             Rectangle().fill(.black.opacity(0.82)).contentShape(.rect).onTapGesture(perform: putBack)
             VStack(spacing: Scale.Space.xl) {
-                Text(verbatim: "Photos \(frames.lowerBound + 1) to \(frames.upperBound), \(reel.count(frames))")
+                Text(verbatim: reel.title(frames))
                     .font(.scale(.heading)).monospacedDigit().foregroundStyle(tokens(Matter.filmNumberChosen))
                 TimelineView(AnimationTimelineSchedule(minimumInterval: 1 / 60, paused: !sweeps || passed)) { time in
                     let done = !sweeps || passed ? 1 : min(max(time.date.timeIntervalSince(start), 0), 1)
@@ -69,7 +69,7 @@ struct HeldStrip: View {
                     picture(i, lit: lit).frame(width: photo.width, height: photo.height)
                 }
                 .overlay(alignment: .bottomTrailing) {
-                    if reel.frames[i].state == .checked {
+                    if reel.frames[i].state.safe {
                         Image(systemName: "checkmark").font(.scale(.caption)).foregroundStyle(tokens(Matter.filmNumber))
                             .padding(.horizontal, Scale.Space.xs).background(tokens(Matter.film))
                             .frame(height: Film.below - 2).padding(.trailing, Film.edge)
@@ -87,21 +87,21 @@ struct HeldStrip: View {
         let image = large[i].map { Image(nsImage: $0).resizable().scaledToFit() }
         switch reel.frames[i].state {
         case .waiting:
-            Rectangle().fill(.black)
+            Rectangle().fill(.black).overlay { image.opacity(0.22) }
         case .copied:
             Rectangle().fill(tokens(Matter.milk))
                 .overlay { image.opacity(0.2) }
-        case .checked:
+        case .checked, .already:
             if let image {
                 Rectangle().fill(.black).overlay { if lit { image } else { image.colorInvert().opacity(0.5) } }
             } else {
-                Rectangle().fill(lit ? tokens(Matter.lamp) : .black)
+                Rectangle().fill(.black)
             }
-        case .failed(let why):
+        case .failed:
             Rectangle().fill(.black).overlay {
                 VStack(spacing: Scale.Space.xs) {
                     Image(systemName: "exclamationmark.triangle.fill").font(.scale(.title))
-                    Text(verbatim: why).font(.scale(.caption)).multilineTextAlignment(.center)
+                    Text(verbatim: reel.why(i)).font(.scale(.caption)).multilineTextAlignment(.center)
                 }
                 .foregroundStyle(tokens(Matter.filmNumberChosen))
                 .padding(Scale.Space.xs)

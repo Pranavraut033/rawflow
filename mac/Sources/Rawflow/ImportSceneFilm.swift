@@ -14,16 +14,15 @@ private struct FrameInk {
         let picture = print.map { Image(decorative: negative ? $0.negative : $0.photo, scale: 2) }
         switch frame.state {
         case .waiting:
-            ctx.fill(Path(rect), with: .color(.black.opacity(0.5)))
+            // Just enough of the photo to know it by.
+            if let picture { ctx.draw(picture, in: rect) }
+            ctx.fill(Path(rect), with: .color(.black.opacity(picture == nil ? 0.5 : 0.78)))
         case .copied:
             if let picture { ctx.draw(picture, in: rect) }
             ctx.fill(Path(rect), with: .color(tokens(Matter.milk).opacity(picture == nil ? 1 : 0.8)))
-        case .checked:
-            if let picture {
-                ctx.draw(picture, in: rect)
-            } else {
-                ctx.fill(Path(rect), with: .color(tokens(Matter.lamp).opacity(negative ? 0.35 : 0.9)))
-            }
+        case .checked, .already:
+            // Without its picture (the card is out) a plain dark frame: the tick by its number says that it is safe.
+            if let picture { ctx.draw(picture, in: rect) } else { ctx.fill(Path(rect), with: .color(.black.opacity(0.5))) }
         case .failed:
             ctx.fill(Path(rect), with: .color(.black.opacity(0.5)))
             let mark = Text("\(Image(systemName: "exclamationmark.triangle.fill"))").font(.scale(.title))
@@ -32,10 +31,10 @@ private struct FrameInk {
         }
     }
 
-    /// The number on the edge, with film behind it so no hole cuts a digit, and a tick once checked.
+    /// The number on the edge, with film behind it so no hole cuts a digit, and a tick once it is safe.
     func number(_ i: Int, _ frame: ImportReel.Frame, at point: CGPoint, _ ctx: GraphicsContext) {
         let n = String(i + 1)
-        let words = frame.state == .checked ? Text("\(n) \(Image(systemName: "checkmark"))") : Text(verbatim: n)
+        let words = frame.state.safe ? Text("\(n) \(Image(systemName: "checkmark"))") : Text(verbatim: n)
         let text = ctx.resolve(words.font(.scale(.caption)).foregroundStyle(tokens(Matter.filmNumber)))
         let size = text.measure(in: CGSize(width: 200, height: 40))
         let box = CGRect(x: point.x, y: point.y - size.height / 2, width: size.width + 6, height: size.height)

@@ -58,7 +58,7 @@ struct TripBar: View {
     ) -> some View {
         HStack(spacing: Scale.Space.m) {
             if name { Text(verbatim: s.name).fontWeight(.semibold).lineLimit(1) }
-            StepBar(marks: s.marks, detail: detail, tokens: tokens) { app.flow.open($0, s) }
+            StepBar(marks: s.marks.filter { app.backingUpShown || !$0.step.backsUp }, detail: detail, tokens: tokens) { app.flow.open($0, s) }
             Spacer(minLength: 0)
             if let error = trip.flatMap({ app.flow.errors[$0] }) {
                 // These marks are from before the last change, so they lead nowhere.

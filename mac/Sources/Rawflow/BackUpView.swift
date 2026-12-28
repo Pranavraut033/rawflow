@@ -294,7 +294,7 @@ struct BackUpView: View {
             .frame(minHeight: KitButton.height)
         }
         HStack(spacing: Scale.Space.l) {
-            Button("See all backups") { app.go(.backups) }.kitButton(.link, tokens)
+            if app.backingUpShown { Button("See all backups") { app.go(.backups) }.kitButton(.link, tokens) }
             Button("Back up again") { m.change() }.kitButton(.link, tokens).help("Go back to the choices")
         }
     }

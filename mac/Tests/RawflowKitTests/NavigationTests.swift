@@ -46,6 +46,16 @@ func going_to_and_fro_does_not_pile_up() {
 }
 
 @Test
+func back_skips_a_page_that_is_hidden_now() {
+    var nav = Navigation(view: .library)
+    nav.go(.backups)
+    nav.go(.settings)
+    nav.forget([.backups, .backUp])
+    nav.back()
+    #expect(nav.view == .library && !nav.canGoBack)
+}
+
+@Test
 func tray_shows_long_jobs_away_from_their_own_view() {
     func p(_ job: Int, _ kind: JobKind) -> JobProgress {
         JobProgress(current: nil, done: 1, job: job, kind: kind, total: 3)

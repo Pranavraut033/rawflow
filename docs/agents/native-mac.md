@@ -77,6 +77,10 @@ status into marks and button words; `TripBar` (`KitFlow.swift`) shows it in Libr
   sidebar reads the list again when `flow.turn` moved on (`tripsTurn`); set it only through `loadTrips()`, which drops late answers.
 - **Backups reads its list on `flow.turn` too**, so it follows every job and window focus.
 - **`edited` counts auto looks**, so the bar shows no count on Edit until the core is past it.
+- **Backing up and clearing the card are hidden by default** (setting `show_backup`). Ask `app.backingUpShown`, which is also true while one of
+  them runs; `flow.status` and `flow.fresh` then already skip those steps (`TripStatus.withoutBackingUp`). `AppModel.trips` holds the core's own status: pass it through `app.seen`.
+- **The import film** (`ImportReel`, `ImportFilm`) is `card_photos` plus `JobProgress.files`. Only `.checked` and `.already` are drawn clear; `CardPhoto.already` is an estimate. The job's
+  result can arrive before its last news, so nothing is settled at the end.
 - **Card, Free card and Back up act on one trip** (`CardModel.trip`, `BackUpModel.trip`); neither changes it while a job runs. A change of trip clears every choice that deletes (`freeRejects`) and drops a free plan still on its way.
 
 ## Crop tool
