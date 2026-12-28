@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The versions strip: its words and keys, and that a version command never races the edit it leaves.
+// The version menu: its words and keys, and that a version command never races the edit it leaves.
 import Foundation
 import RawflowProtocol
 import Testing
@@ -9,8 +9,8 @@ import Testing
 
 @Test
 func version_words_and_places() throws {
-    #expect(VersionTabs.spoken("B&W", at: 1, of: 3) == "B&W, version 2 of 3")
-    #expect(VersionTabs.counter(3) == "3 of 5")
+    #expect(VersionTabs.shown("Version 1") == "Original")
+    #expect(VersionTabs.shown("B&W") == "B&W")
     #expect([nil, 0, 1, 2, 5].map(VersionTabs.badge) == [nil, nil, nil, 2, 5])
     // ⌃2 is the second tab, whatever its slot: slots have gaps after a delete.
     #expect(VersionTabs.slot("version.open_2", in: [1, 4, 6]) == 4)
@@ -125,7 +125,7 @@ func versions_are_off_under_a_tool_and_in_a_batch() throws {
 }
 
 @Test @MainActor
-func a_new_version_is_named_at_once_and_an_unchanged_name_asks_nothing() async throws {
+func a_new_version_says_so_and_an_unchanged_name_asks_nothing() async throws {
     let (app, pipe, client, ring) = try await fakeApp()
     defer { withExtendedLifetime(ring) {} }
     versioned(app)
@@ -134,10 +134,16 @@ func a_new_version_is_named_at_once_and_an_unchanged_name_asks_nothing() async t
     _ = await play(
         pipe, client, until: .libraryVersionAdd,
         [.libraryVersionAdd: #"{"list":\#(two),"state":\#(state(0))}"#, .libraryHistory: "[]"])
-    await until("naming") { model.renamingVersion == 4 && model.disabled == nil }
+    await until("added") { app.toasts.last?.kind == .success && model.disabled == nil }
+    #expect(model.renamingVersion == nil)
+    model.beginRename(try #require(model.openVersion))
     #expect(model.versionDraft == "B&W")
     model.endRename(save: true)
     #expect(model.renamingVersion == nil)
+    model.rename(1, to: "Original")  // what slot 1 is already shown as
+    model.beginRename(try #require(model.versions?.versions.first))
+    #expect(model.versionDraft == "Original")
+    model.endRename(save: true)
     model.beginRename(try #require(model.openVersion))
     model.versionDraft = "Mono"
     model.endRename(save: true)
@@ -188,10 +194,9 @@ func version_switch_waits_for_a_copy_and_a_second_add_is_dropped() async throws 
     let commit = try #require(seen.firstIndex(of: Command.libraryCommit.rawValue))
     let read = try #require(seen.firstIndex(of: Command.libraryState.rawValue))
     #expect(commit < read && read < seen.count - 1)
-    await until("added") { model.renamingVersion == 4 && model.disabled == nil }
-    model.endRename(save: false)
-    model.duplicateVersion(1)
-    seen = await play(pipe, client, until: .libraryVersionDuplicate, answers).map(\.cmd)
+    await until("added") { model.openVersion?.slot == 4 && model.disabled == nil }
+    model.openVersion(1)
+    seen = await play(pipe, client, until: .libraryVersionSwitch, answers).map(\.cmd)
     #expect(!seen.contains(Command.libraryVersionAdd.rawValue))
 }
 

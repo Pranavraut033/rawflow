@@ -97,14 +97,15 @@ private let half = [0.1, 0.1, 0.5, 0.5]
 @Test @MainActor
 func crop_is_kept_by_every_way_out_but_cancel() async throws {
     let (_, model, _) = try await editing()
-    for leave in [model.toggleCropping, model.toggleRetouching, model.togglePicking, model.adjust, model.confirmCrop] {
+    let fineTune = { model.openTool(.fineTune) }
+    for leave in [model.toggleCropping, model.toggleRetouching, model.togglePicking, fineTune, model.confirmCrop] {
         model.doc = .object(["v": .int(2)])
         model.toggleCropping()
         #expect(model.cropping)
         model.cropDraft = half
         leave()
         #expect(!model.cropping && crop(model) == half)
-        model.adjust()
+        fineTune()
         #expect(!model.retouching && !model.picking && crop(model) == half)
         await model.flush()
     }
@@ -117,6 +118,18 @@ func crop_is_kept_by_every_way_out_but_cancel() async throws {
     model.cropDraft = [0, 0, 1, 1]
     model.toggleCropping()
     #expect(DocPath.op(model.doc, "geometry") == nil)
+}
+
+@Test @MainActor
+func open_tool_turns_cropping_on_and_off() async throws {
+    let (_, model, _) = try await editing()
+    #expect(model.panelTab == .fineTune && model.tool == .fineTune, "the panel opens on Fine-tune")
+    model.panelTab = .look
+    model.openTool(.crop)
+    #expect(model.cropping && model.tool == .crop)
+    model.openTool(.fineTune)
+    await until("closed") { !model.cropping }
+    #expect(model.tool == .fineTune)
 }
 
 @Test @MainActor

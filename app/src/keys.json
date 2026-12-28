@@ -557,9 +557,12 @@
     "1",
     "2",
     "3",
-    "4"
+    "4",
+    "5",
+    "6",
+    "7"
    ],
-   "label": "Panel: Look, Fine-tune, Details or History",
+   "label": "Open a tool: Fine-tune, Look, Crop, Masks, Retouch, History, Details",
    "menu": "Edit",
    "accelerator": false
   },

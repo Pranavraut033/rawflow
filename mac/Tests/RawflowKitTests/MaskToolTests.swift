@@ -131,7 +131,8 @@ func s10_a80_cancel_brings_back_the_masks_and_every_other_way_keeps_them() async
     model.cancelMasks()
     #expect(!model.masking && model.doc == before && model.shownMask == nil)
 
-    for leave in [model.toggleMasking, model.toggleRetouching, model.toggleCropping, model.togglePicking, model.adjust] {
+    let fineTune = { model.openTool(.fineTune) }
+    for leave in [model.toggleMasking, model.toggleRetouching, model.toggleCropping, model.togglePicking, fineTune] {
         model.toggleMasking()
         #expect(model.masking && !model.retouching && !model.cropping && !model.picking)
         model.toggleSplit()
@@ -141,7 +142,7 @@ func s10_a80_cancel_brings_back_the_masks_and_every_other_way_keeps_them() async
         await until("deleted") { model.masks.isEmpty }
         leave()
         #expect(!model.masking && model.masks.isEmpty)
-        model.adjust()
+        fineTune()
         model.doc = before
     }
 }

@@ -17,12 +17,19 @@ func panel_keys_as_the_table_says() throws {
         ("Cmd+ArrowRight", .step(0.1)), ("Alt+ArrowUp", .section(-1)), ("Alt+ArrowDown", .section(1)),
         ("Enter", .enter), ("Backspace", .reset), ("0", .reset), ("Escape", .leave), ("Tab", .region(backward: false)),
         ("Shift+Tab", .region(backward: true)), ("1", .tab(0)), ("3", .tab(2)), ("4", .tab(3)),
+        ("5", .tab(4)), ("6", .tab(5)), ("7", .tab(6)),
     ]
     for (name, means) in table { #expect(key(name) == means, "\(name)") }
     // Menu keys, and combinations the table does not have, stay with whoever owns them.
-    for name in ["Cmd+Z", "Cmd+0", "5", "Alt+ArrowLeft", "Cmd+ArrowUp", "Shift+Cmd+ArrowLeft", "Shift+Enter", "Z"] {
+    for name in ["Cmd+Z", "Cmd+0", "8", "9", "Alt+ArrowLeft", "Cmd+ArrowUp", "Shift+Cmd+ArrowLeft", "Shift+Enter", "Z"] {
         #expect(key(name) == nil, "\(name)")
     }
+}
+
+@Test
+func digits_1_to_7_are_the_tools_in_order() {
+    #expect(EditTool.allCases == [.fineTune, .look, .crop, .masks, .retouch, .history, .details])
+    for i in EditTool.allCases.indices { #expect(PanelKey(KeyCombo(parsing: "\(i + 1)")) == .tab(i)) }
 }
 
 @Test
@@ -171,9 +178,9 @@ func panel_stops_follow_what_the_panel_shows() throws {
     // Before its description and facts are read, Details has the close-ups' loupe switch, the stars and the flag.
     model.panelTab = .details
     let about = PanelStops(id: DetailsPanel.description, controls: ["rating", "flag"])
-    #expect(model.panelStops == [PanelStops(id: DetailsPanel.closeups, controls: ["loupe"]), about])
+    #expect(model.panelStops == [about, PanelStops(id: DetailsPanel.closeups, controls: ["loupe"])])
     model.closeupsOpen = false
-    #expect(model.panelStops == [PanelStops(id: DetailsPanel.closeups, controls: []), about])
+    #expect(model.panelStops == [about, PanelStops(id: DetailsPanel.closeups, controls: [])])
 }
 
 /// S10-A76: colour grading shows Hue and Strength of the chosen tones and Balance; only those are stops.
@@ -264,7 +271,7 @@ func s10_a71_photo_notes_are_one_line_until_opened() throws {
 @Test @MainActor
 func s10_a71_edited_sections_and_preset_info_are_read_on_every_tab() async throws {
     let (app, model, serve) = try await editing()
-    #expect(model.panelTab == .look)
+    model.panelTab = .look
     #expect(!model.isEdited("light") && model.canReset(section: "light"), "an answer that never came takes no Reset away")
     let fixture = try repoFile("mac/Tests/Fixtures/fine_tune.json")
     serve.answers[.editFineTune] = String(decoding: fixture, as: UTF8.self)

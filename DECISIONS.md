@@ -293,3 +293,8 @@ Everything below is Claude's pick, not the owner's.
 - The film-strip look (S15 §5.2a) waits for step 4 — one kit piece for Edit, Library and Back up together (reversible: yes)
 - 2026-12-28, owner, typed: "don't stop at 1 and keep going and don't spend too much time testing", "just do build and type checking to make sure nothing breaks". So steps 2 to 6 follow without a stop, and each step is gated on fmt, clippy, the Swift build and the generated types; only new logic and stored formats get a small test, run once (reversible: yes)
 - "First trip" is the spec's file name only and never appears in the app (relayed from the design session, quoting the owner) (reversible: yes)
+- 2026-12-28: The owner allowed Opus workers and asked for `/delegate`. Pages and engine work are built in parallel by Opus and Sonnet workers. (reversible: yes)
+- A hook forbids writing into other worktrees from this session. Two page workers were refused and reported it. The two engine lanes had already written to `s15-core-a` and `s15-core-b` through the shell, so I stopped them, kept their work as patches, and restarted every worker in its own isolated worktree. (reversible: yes)
+- The curve's five parts stand at 10, 30, 50, 70 and 90 % with their names under the graph; a waiting point becomes real only when it is moved. (reversible: yes)
+- Details shows exposure and icon rows first, then the description, close-ups and a closed "All details". (reversible: yes)
+- Step 1 was committed before its tests were updated, so that the page workers could start from it. (reversible: yes)
