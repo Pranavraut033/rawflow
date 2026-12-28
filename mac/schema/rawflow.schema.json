@@ -5221,7 +5221,7 @@
         },
         "metadata": {
           "$ref": "#/definitions/MetadataMode",
-          "default": "all"
+          "default": "no_gps"
         },
         "name": {
           "default": "{name}",
