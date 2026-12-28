@@ -104,6 +104,7 @@ A transition needs an animated change: use it with one of the first two. Where a
 | `.icon(on:)` | a symbol alone; add a `.help` | `Button("Close", systemImage: "xmark", action: close).kitButton(.icon(), tokens)` |
 | `.row(on:)` | a clickable list row | `Button { … } label: { … }.kitButton(.row(on: chosen), tokens)` |
 | `.tile` | a photo or card; outlined on hover, so the photo is never tinted | `Button { … } label: { … }.kitButton(.tile, tokens)` |
+| `.frame` | a `FilmFrame` that is a button: square, and still while pressed, so the strip does not tear | `Button { … } label: { FilmFrame(…) { … } }.kitButton(.frame, tokens)` |
 | `hoverRow` | a row that is not itself a button | `HStack { … }.hoverRow(tokens)` |
 | `.picked` | a card's outline, accent with a tick once picked | `card.picked(on, tokens)` |
 | `.tileRing` | the focus ring of a `.tile` that takes the focus itself | `Button { … }.kitButton(.tile, tokens).tileRing(tokens)` |

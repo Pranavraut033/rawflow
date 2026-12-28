@@ -38,6 +38,8 @@ final class BackUpModel {
     var videosChoice: Bool?
     var videos: Bool { videosChoice ?? (status?.kept == 0) }
     var plan = CardPlan<BackupPlan>.none
+    /// The place the plan was read for: it says nothing about the copies at another one.
+    private var planned: CardDest?
     /// The plan is being read again; the last one stays in `plan` meanwhile and is not to be acted on.
     private(set) var checking = false
     private(set) var run = CardRun<BackupReport>.idle
@@ -66,6 +68,7 @@ final class BackUpModel {
         if next != trip {
             trip = next
             plan = .none
+            (photos, photosError) = (nil, nil)
             rejects = false
             videosChoice = nil
         }
@@ -162,6 +165,7 @@ final class BackUpModel {
         do { read = .ready(try await client.cardBackupPlan(req)) } catch { read = .failed(CardModel.message(error)) }
         guard !Task.isCancelled else { return }
         plan = read
+        planned = req.dest
         checking = false
     }
 
@@ -192,6 +196,38 @@ final class BackUpModel {
     }
 
     func cancel() { if let job = run.job { app.cancel(job) } }
+
+    // MARK: The photos and their copies
+
+    /// The trip's photos, all of them, whatever Library shows; nil until read.
+    private(set) var photos: [Item]?
+    private(set) var photosError: String?
+    /// The photos whose failed copies are being made again.
+    private var redoing: Set<String> = []
+
+    /// What is known of each photo's copy, in the order of `photos`.
+    var copies: [CopyState] {
+        PhotoCopies.states(
+            (photos ?? []).map(\.name), plan: planned == dest(.raws) ? plan.value : nil, report: run.value,
+            again: run.running ? redoing : [])
+    }
+
+    func readPhotos() async {
+        guard let client = app.client, let folder = status?.folder else { return }
+        do {
+            let read = try await client.libraryGridQuery(GridQueryReq(folder: folder, options: .all))
+            guard !Task.isCancelled else { return }
+            (photos, photosError) = (read, nil)
+        } catch {
+            if !Task.isCancelled { photosError = CardModel.message(error) }
+        }
+    }
+
+    /// Copies every file that has no good copy yet again: the core takes no single photo.
+    func copyAgain() async {
+        redoing = Set(zip(photos ?? [], copies).filter { $1 == .failed }.map(\.0.name))
+        await start()
+    }
 
     /// Back to the choices.
     func change() { run = .idle }
