@@ -10,6 +10,15 @@ Small leftovers and known issues. Owner tasks (manual checks, real-window review
 3. Not yet seen in a running app: crop corners, ratio lock, level joystick, Card, Export, Settings, Presets,
    Close-ups, photo notes, Cloud accounts (Settings), cloud places in Back up, the Google Photos album in Export, the Details tab, straighten's kept frame, Reset and the Edit gaps (paste picker, batch Auto, `\` hold). One real-window pass covers them.
 
+## Left from the calmer app (S15, 2026-12-28)
+
+- Import: a photo whose picture was not loaded before the card came out shows a dark frame. The import's file steps need the copy's path.
+- Back up: the large photo is the 512 px thumbnail, holding one curled pair copies every missing file, and pairs change only when the backup ends.
+- Past backups do not keep the names of the files that failed, so later those pairs say "Not checked yet".
+- Auto's badges ask the engine five times after each saved edit; one `edit_auto_replaces` for all scopes would do.
+- `show_backup` and `import_style` changed from the CLI show in an open app only after a restart.
+- The plain lasso (a new stored mask shape) waits unmerged as commit `dfde563`, branch `s15-lasso-parked`.
+
 ## Ideas for later
 
 - Expand image (owner, 2026-12-15): make the canvas bigger than the photo and fill the new area, for example the

@@ -22,7 +22,7 @@
 | Help texts, tips, upscale | [S12](specs/S12-guidance.md) | help built; upscale **not built** |
 | Trips, card import, backup, restore | [S13](specs/S13-trips.md) | built |
 | The Mac app, `rawflow serve`, frames | [S14](specs/S14-native-shell.md) | built |
-| A calmer app: one Auto, one place for tools, new pages | [S15](specs/S15-first-trip.md) | cleared for building, part 1 of 2 |
+| A calmer app: one Auto, one place for tools, new pages | [S15](specs/S15-first-trip.md) | built in the Mac app, except Auto straighten, Upright and the smart lasso; the look is not judged yet |
 
 How the code works today, with its traps: `docs/agents/`, one file per area, listed in `CLAUDE.md`. The quality bar and the gates: `docs/ENGINEERING.md`.
 Small open work: `docs/TODO.md`. Progress and owner tasks: [STATE.md](STATE.md).

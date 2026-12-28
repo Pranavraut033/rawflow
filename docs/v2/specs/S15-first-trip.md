@@ -4,7 +4,8 @@
 > So the sketch shows the idea, not the final look. What is marked [P] is still a proposal: build it so it is easy to change, and never cite it as the owner's choice. Part 1 is what a person sees and does. Part 2, how
 > levelling decides, waits for its test in [first-launch.md](../first-launch.md) §5 Phase 1.
 > Where this sheet and S10 or S14 disagree on layout, this one wins.
-> Built: step 1 of §6 (Tidy Edit), Mac app, 2026-12-28. The owner has not judged its look yet.
+> Built, Mac app, 2026-12-28: steps 1 to 4 of §6, and Draw a line and Guided from step 5. The owner has not judged the look yet.
+> Left out, because each failed its own test (`docs/spikes.md`): Auto straighten, Upright and the smart lasso. The plain lasso waits, because it needs a new stored mask shape.
 > Marks: **[O]** asked for or decided by the owner on 2026-12-27 · **[P]** proposal, needs the owner's OK · **[X]** exists today, checked in the code.
 > Wireframes: [v2-first-trip.html](../../../design/wireframes/v2-first-trip.html). The owner judges the look in the running app.
 
@@ -83,11 +84,11 @@ Three sizes of the same button. Each measures **this photo**. None of them picks
 |---|---|---|
 | Light | Yes | [X] `edit_auto_light` |
 | Detail (noise) | Yes | [X] `edit_auto_noise` |
-| Detail (sharpening) | [open] whether the strength can be measured | Not built |
-| White balance | Yes | The correction exists as `normalize.auto_wb` (off, gentle, full) and shows only as a line of text. Needs a button and a way to read the result |
-| Straighten (in Crop) | Yes | Not built. Waits for test 1c; until it passes, there is no button and the master leaves it out |
+| Detail (sharpening) | [open] whether the strength can be measured | Not built. Auto for Detail sets noise only |
+| White balance | Yes | Built. It writes ordinary warmth and tint values. How strongly it corrects is for the owner to judge |
+| Straighten (in Crop) | Yes | Left out: test 1c failed (it acted on 37 % of 376 turned photos; the bar was 40 %). There is no button and the master leaves it out |
 | Lens | Yes, when the lens is known | *Not checked* what runs on its own already |
-| Vertical and horizontal (in Crop) | Its own button only, "Upright" (§3.5). Never in the master, because it reshapes the photo [P] | Not built |
+| Vertical and horizontal (in Crop) | Its own button only, "Upright" (§3.5). Never in the master, because it reshapes the photo [P] | Left out, with Upright |
 | Curve, colour mixer, colour grading, effects | No: these are taste, and there is nothing to measure [P] | |
 
 - After any of them, a short list shows each part and its result: "Light +0.4", "White balance cooler", "Noise 18", "Straighten 1.2°". A click on one takes only that part back.
@@ -103,16 +104,18 @@ Three sizes of the same button. Each measures **this photo**. None of them picks
 
 | Tool | What it does | Today |
 |---|---|---|
-| **Auto** (straighten) | Turns the photo so near-level and near-upright lines are straight | Not built (test 1c) |
+| **Auto** (straighten) | Turns the photo so near-level and near-upright lines are straight | Left out: test 1c failed |
 | **Draw a line** | Drag along anything that should be level or upright; the photo turns to it | Built |
 | **Guided** | Draw two to four lines along edges that should be straight, such as walls. The photo corrects when the second is drawn. A magnifier helps to place the ends | Built |
-| **Upright** | Straightens leaning buildings in one click; says so when it finds no clear lines | Not built |
+| **Upright** | Straightens leaning buildings in one click; says so when it finds no clear lines | Left out: it needs the same line finder |
 | Vertical, Horizontal | Sliders, with a grid while they move | Built |
 | Fill the frame | Crops the empty corners; on by default | *Not checked* for Vertical and Horizontal |
 
-Guided and Upright write `vertical`, `horizontal` and `straighten`, so no new stored field is needed if those three can express the result. **To check first:** two free guides may need more.
+Guided and Upright write `vertical`, `horizontal` and `straighten`, so no new stored field is needed if those three can express the result. Checked: two to four guides are met with those three sliders, and a set that cannot be met is refused in words.
 
 ### 3.6 Masks: smart lasso [O]
+
+**Left out of the first version:** in its spike 8 of 14 fresh, clear objects were usable, and the bar was 8 of 10 (`docs/spikes.md`).
 
 - Draw loosely around something. On letting go, the line pulls in to its edge. Add and Subtract take another loop. A plain lasso (Option held) keeps the line as drawn.
 - The drawn loop is always kept, so the mask can be made again.
@@ -318,6 +321,8 @@ Each step is useful alone, and can ship without the next.
 5. **Draw a line, Guided, Upright, Auto straighten** as each passes its test.
 6. **Smart lasso**, after its spike.
 
+Outcome on 2026-12-28: 1 to 4 built; from 5, Draw a line and Guided; 6 left out.
+
 Steps 5 and 6 are the only new tools. If one is not reliable, it waits; the release does not.
 
 ## 7. Acceptance cases (draft; numbered as S15 cases, with rows in S11, on acceptance)
@@ -343,6 +348,18 @@ Steps 5 and 6 are the only new tools. If one is not reliable, it waits; the rele
 | E17 | The curve shows all five names at the panel's narrowest width, none covered by a point or the line; opening the curve and touching nothing leaves the photo and its history unchanged |
 | E18 | An export preset sets format, quality, size, location and folder at once; a changed one is never overwritten on its own; the app and the CLI give the same files for the same preset |
 | E19 | With 750 photos the tray sleeps after 9 s and saving goes on; pointing at it, a failure and the end wake it; the 750 files take no longer than with the page closed (within 5%) |
+
+**How they stand on 2026-12-28.** "Engine" means a small automatic test on the engine passes; it says nothing about how the page looks or feels.
+
+| Cases | State |
+|---|---|
+| E4, E5, E7, E8, E13, E18 | Engine tested. The buttons and pages on top were built, not tested by a person |
+| E9, E10 | The engine reports each file only after its check or write, and the app shows only what it reports: both tested. The tray's beat on a real 200-photo export is not |
+| E14 | The engine test covers the angle. The still frame was not checked by eye |
+| E2 | Press and hold was seen working in the test copy |
+| E17 | The five names were seen at the panel's width; dragging a waiting point was not |
+| E1, E3, E15, E16 | Built, no test of their own |
+| E6, E11, E12, E19 | Not tested: they need a trackpad, a keyboard-only pass, three people, and 750 photos |
 
 ## 8. Open, for the owner
 

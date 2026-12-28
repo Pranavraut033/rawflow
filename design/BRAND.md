@@ -54,7 +54,7 @@ it to the kit; do not type numbers in the view.
 .font(.scale(.label)).padding(Scale.Space.m).clipShape(.rect(cornerRadius: Scale.Radius.medium))
 ```
 
-## Film strip (decided 2026-12-27, not built yet)
+## Film strip (decided 2026-12-27, built 2026-12-28 in `KitFilm.swift`)
 
 Photos in a row look like a strip of negatives: this is the brand's mark inside the app. Spec: S15 §5.2a. Tried in
 `wireframes/v2-first-trip.html`; the numbers below are the wireframe's.
