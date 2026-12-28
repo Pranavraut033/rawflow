@@ -129,7 +129,7 @@ pub(crate) struct RunFile {
 pub enum CopyState {
     /// It had the hash of the original.
     Matches,
-    /// The backup is damaged, but the check that found it did not note which files: check it again.
+    /// The backup is damaged, but the check that found it did not note which files or how: check it again.
     Unknown,
     /// It is there and is not the same any more, or cannot be read.
     Changed,
@@ -511,7 +511,10 @@ pub fn check(
                 .copied()
                 .collect();
             read.extend(ok.into_iter().map(|k| (k, None)));
-            for (f, why) in bad.iter().zip(whats_wrong(dest, &bad)?) {
+            // only a label: a listing that fails must not keep the damage itself from being recorded
+            let why =
+                whats_wrong(dest, &bad).unwrap_or_else(|_| vec![CopyState::Unknown; bad.len()]);
+            for (f, why) in bad.iter().zip(why) {
                 read.insert(at(f), Some(why));
             }
             for f in files {

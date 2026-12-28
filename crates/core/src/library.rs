@@ -352,7 +352,7 @@ pub struct FileStep {
     #[cfg_attr(feature = "ts", ts(optional))]
     pub version: Option<u32>,
     /// `Failed` only. Export: the code the report has in `failed`. Import: `name_taken`, other files in the trip have
-    /// every name it could get.
+    /// every name it could get, or the name of its camera JPEG (the photo itself is then in the trip).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub reason: Option<String>,

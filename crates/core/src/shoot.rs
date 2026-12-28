@@ -727,16 +727,17 @@ pub fn import_into(
                 // cache was purged; refill it
                 copy_verified_with(f, &h.local, &|| say(f, FileState::Copied))?;
             }
-            if let Some(j) = pair.filter(|_| h.photo) {
-                if !refill_pair(&ix, &mut known, &h, &at, j)? {
-                    rep.conflicts.push(j.display().to_string());
-                }
-            }
-            rep.already_imported += 1;
-            let state = match gone {
+            let mut state = match gone {
                 true => FileState::Checked,
                 false => FileState::Already,
             };
+            if let Some(j) = pair.filter(|_| h.photo) {
+                if !refill_pair(&ix, &mut known, &h, &at, j)? {
+                    rep.conflicts.push(j.display().to_string());
+                    state = FileState::Failed;
+                }
+            }
+            rep.already_imported += 1;
             say(f, state);
             tick(f);
             continue;

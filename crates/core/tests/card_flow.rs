@@ -1188,8 +1188,16 @@ fn s15_e9_a_photo_is_checked_only_after_its_copy_was_read_back() {
         [
             vec![(one, Already)],
             both(&two).to_vec(),
-            vec![(three, Already)]
+            vec![(three.clone(), Already)]
         ]
         .concat()
     );
+    // a camera JPEG that another file keeps out of the trip: the photo is not reported as safely there
+    std::fs::write(trip.join("DSC00003.JPG"), b"another file").unwrap();
+    let raw = std::fs::read_dir(card.join("DCIM")).unwrap();
+    let dir = raw
+        .map(|d| d.unwrap().path())
+        .find(|d| d.join(&three).exists());
+    std::fs::write(dir.unwrap().join("DSC00003.JPG"), b"camera jpeg").unwrap();
+    assert_eq!(run().last(), Some(&(three, Failed)));
 }
