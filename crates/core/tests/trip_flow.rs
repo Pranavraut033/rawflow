@@ -817,6 +817,21 @@ fn s13_a12_a_restore_stopped_part_way_finishes_on_rerun() {
     assert_eq!((rep.already_there, rep.copied, rep.failed.len()), (1, 4, 0));
 }
 
+/// Auto that corrects is the person's own edit; an automatic look is not.
+#[test]
+fn s15_auto_on_request_counts_as_working_on_the_trip() {
+    let r = rig("s15-by-hand");
+    let auto = |i: usize, ev: &str, why| {
+        let mut doc = edit::implicit();
+        doc.set("exposure_ev", ev).unwrap();
+        r.lib.commit(&r.h[i], &doc, Origin::Auto, why).unwrap();
+    };
+    auto(0, "0.5", Some("a look"));
+    assert_ne!(r.step().0, TripStep::Export);
+    auto(0, "0.7", None);
+    assert_eq!(r.step().0, TripStep::Export);
+}
+
 #[test]
 fn s15_backup_photos_name_the_copy_that_is_missing_or_changed() {
     let r = rig("s15-photos");
@@ -864,8 +879,8 @@ fn s15_backup_photos_name_the_copy_that_is_missing_or_changed() {
     r.check();
     assert_eq!(row("DSC1.ARW").state, CopyState::Matches);
 
-    // a log from before the notes: damaged, but not known where
-    db.execute("UPDATE backup_runs SET files = ?1", [before])
+    // a log from before the notes: damaged, but not known where; one note does not explain two
+    db.execute("UPDATE backup_runs SET files = ?1, damaged = 2", [before])
         .unwrap();
     assert_eq!(row("DSC3.ARW").state, CopyState::Unknown);
 }

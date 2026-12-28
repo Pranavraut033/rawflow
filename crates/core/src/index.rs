@@ -53,11 +53,15 @@ pub struct Photo {
 impl Photo {
     /// The trip's copy of the camera JPG.
     pub fn jpg_path(&self) -> PathBuf {
-        let raw = Path::new(&self.cache_path);
-        match &self.jpg_name {
-            Some(n) => raw.with_file_name(n),
-            None => raw.with_extension("JPG"),
-        }
+        jpg_path(&self.cache_path, self.jpg_name.as_deref())
+    }
+}
+
+fn jpg_path(raw: &str, name: Option<&str>) -> PathBuf {
+    let raw = Path::new(raw);
+    match name {
+        Some(n) => raw.with_file_name(n),
+        None => raw.with_extension("JPG"),
     }
 }
 
@@ -542,6 +546,8 @@ pub struct Peek {
     pub files: Vec<(String, u64)>,
     /// The BLAKE3 of each `files` entry (a video's is `None` until a backup hashed it).
     pub hashes: Vec<Option<String>>,
+    /// Where the copy of each `files` entry should be (`None` for a video, which is never copied).
+    pub locals: Vec<Option<PathBuf>>,
     pub ids: Vec<String>,
     pub meta: std::collections::HashMap<String, String>,
 }
@@ -564,16 +570,18 @@ pub fn peek(path: &Path) -> rusqlite::Result<Peek> {
     out.meta = st
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
-    let mut st = db.prepare("SELECT id, src_path, size, blake3 FROM photos")?;
+    let mut st = db.prepare("SELECT id, src_path, size, blake3, cache_path FROM photos")?;
     for row in st.query_map([], |r| {
         Ok((
             r.get::<_, String>(0)?,
             r.get::<_, String>(1)?,
             r.get(2)?,
             r.get(3)?,
+            r.get::<_, String>(4)?,
         ))
     })? {
-        let (id, src, size, hash) = row?;
+        let (id, src, size, hash, local) = row?;
+        out.locals.push(Some(local.into()));
         out.ids.push(id);
         out.files.push((src, size));
         out.hashes.push(Some(hash));
@@ -587,22 +595,35 @@ pub fn peek(path: &Path) -> rusqlite::Result<Peek> {
         let mut st = db.prepare("SELECT src_path, size, blake3 FROM videos")?;
         for row in st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))? {
             let (src, size, hash) = row?;
+            out.locals.push(None);
             out.files.push((src, size));
             out.hashes.push(hash);
         }
     }
-    let has_jpgs: bool = db.query_row(
-        "SELECT COUNT(*) > 0 FROM pragma_table_info('photos') WHERE name='jpg_src'",
-        [],
-        |r| r.get(0),
-    )?;
-    if has_jpgs {
-        let mut st = db.prepare(
-            "SELECT jpg_src, jpg_size, jpg_blake3 FROM photos
+    let has = |col: &str| -> rusqlite::Result<bool> {
+        db.query_row(
+            "SELECT COUNT(*) > 0 FROM pragma_table_info('photos') WHERE name = ?1",
+            [col],
+            |r| r.get(0),
+        )
+    };
+    if has("jpg_src")? {
+        let name = if has("jpg_name")? { "jpg_name" } else { "NULL" };
+        let mut st = db.prepare(&format!(
+            "SELECT jpg_src, jpg_size, jpg_blake3, cache_path, {name} FROM photos
              WHERE jpg_src IS NOT NULL AND jpg_size IS NOT NULL",
-        )?;
-        for row in st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))? {
-            let (src, size, hash) = row?;
+        ))?;
+        for row in st.query_map([], |r| {
+            let (raw, name): (String, Option<String>) = (r.get(3)?, r.get(4)?);
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                jpg_path(&raw, name.as_deref()),
+            ))
+        })? {
+            let (src, size, hash, local) = row?;
+            out.locals.push(Some(local));
             out.files.push((src, size));
             out.hashes.push(hash);
         }

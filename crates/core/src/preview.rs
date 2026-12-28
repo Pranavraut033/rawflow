@@ -107,6 +107,8 @@ pub struct RenderRequest {
     /// Only what has a brightness in this range (0..1, as the histogram's `luma`) keeps its colours; the rest is grey and
     /// darker.
     pub show_tones: Option<[f32; 2]>,
+    /// `show_tones` is a range of what the photo's own curve starts from, not of the finished picture.
+    pub tones_before_curve: bool,
 }
 
 /// What the UI sends (S03 §3.1): a document, not `Params`; fields as `RenderRequest`.
@@ -130,6 +132,9 @@ pub struct DocRequest {
     /// Shows where this range of brightness is, 0..1 from and to: the rest is grey and darker.
     #[serde(default)]
     pub show_tones: Option<[f32; 2]>,
+    /// That range is of what the photo's own curve starts from, not of the finished picture.
+    #[serde(default)]
+    pub tones_before_curve: bool,
 }
 
 /// The crop tool's frame of reference (S03 §3.1 `crop_frame`).
@@ -1059,13 +1064,14 @@ fn luma(r: u8, g: u8, b: u8) -> f32 {
 }
 
 /// Clipping overlay (S03 §2.20), highlights win; under it what `tones` leaves out or, without `tones`, the tint of a mask
-/// with the weights `shown`, one per pixel.
+/// with the weights `shown`, one per pixel. `start`: the pixels `tones` judges, when not the finished ones.
 fn overlay(
     rgba: &mut [u8],
     highlights: bool,
     shadows: bool,
     shown: Option<&[f32]>,
     tones: Option<[f32; 2]>,
+    start: Option<&[u8]>,
 ) {
     if !highlights && !shadows && shown.is_none() && tones.is_none() {
         return;
@@ -1082,8 +1088,12 @@ fn overlay(
             px.copy_from_slice(&[0, 0, 255, 255]);
         } else if let (Some([lo, hi]), &mut [r, g, b, a]) = (tones, &mut *px) {
             let y = luma(r, g, b);
+            let from = match start.and_then(|s| s.get(i * 4..i * 4 + 3)) {
+                Some(&[r, g, b]) => luma(r, g, b),
+                _ => y,
+            };
             // The end belongs to the next range, but white has none.
-            if y < lo || (y >= hi && hi < 1.0) {
+            if from < lo || (from >= hi && hi < 1.0) {
                 let v = (y * DIM * 255.0).round() as u8;
                 px.copy_from_slice(&[v, v, v, a]);
             }
@@ -1093,6 +1103,20 @@ fn overlay(
                 *c = (v + (t - v) * w * TINT_MAX).round() as u8;
             }
         }
+    }
+}
+
+/// `p` without the photo's own curve and what comes after it, in the order of `render.rs`.
+fn before_curve(p: &Params) -> Params {
+    Params {
+        curves_photo: Default::default(),
+        split: Default::default(),
+        lut_strength: 0.0,
+        clarity: 0.0,
+        fade: 0.0,
+        vignette: 0.0,
+        grain_amount: 0.0,
+        ..p.clone()
     }
 }
 
@@ -1534,7 +1558,7 @@ impl Engine {
             .ok_or(PreviewError::Session)
     }
 
-    fn session_for_path(&self, path: &Path) -> Option<SessionId> {
+    pub(crate) fn session_for_path(&self, path: &Path) -> Option<SessionId> {
         lock(&self.sessions)
             .values()
             .find(|s| s.source.as_ref().is_some_and(|(p, _)| p == path))
@@ -1582,6 +1606,14 @@ impl Engine {
             req.before,
             req.show_mask.map(|i| i as usize),
         )?;
+        let start = match req.show_tones.is_some() && req.tones_before_curve {
+            true => {
+                let p = before_curve(&req.params);
+                let look = req.look.as_ref();
+                Some(self.draw(&sess, &p, look, target, false, req.before)?.0.px)
+            }
+            false => None,
+        };
         let mut f = frame(img, backend);
         overlay(
             &mut f.rgba,
@@ -1589,6 +1621,7 @@ impl Engine {
             req.clip_shadows,
             masks.shown.as_deref(),
             req.show_tones,
+            start.as_deref(),
         );
         f.skipped_masks = masks.skipped;
         Ok(f.done(req.request_id, session, FrameKind::Main, t0))
@@ -1678,6 +1711,7 @@ impl Engine {
                 clip_shadows: req.clip_shadows,
                 show_mask: req.show_mask,
                 show_tones: req.show_tones,
+                tones_before_curve: req.tones_before_curve,
             },
         )
     }
@@ -1794,6 +1828,14 @@ impl Engine {
             h: sh,
         };
         let px = box_rect(&dec.lin.px, (w, h), (sw, sh), whole, false)?;
+        // The estimate leaves out what is nearly black or blown: a few pixels do not speak for the photo.
+        let usable = px
+            .iter()
+            .filter(|p| p.iter().all(|c| (0.002..0.95).contains(c)))
+            .count();
+        if usable * 50 < px.len() {
+            return Ok(None);
+        }
         Ok(render::wb_assist(&px, AutoWb::Full, None))
     }
 
@@ -2780,6 +2822,7 @@ mod retouch_tests {
                 uncropped: false,
                 show_mask: None,
                 show_tones: None,
+                tones_before_curve: false,
             },
         )
         .unwrap()
@@ -2875,6 +2918,7 @@ mod retouch_tests {
                     uncropped: false,
                     show_mask: None,
                     show_tones: None,
+                    tones_before_curve: false,
                 },
             )
             .unwrap();
@@ -3111,6 +3155,7 @@ mod mask_tests {
                 uncropped: false,
                 show_mask: None,
                 show_tones: None,
+                tones_before_curve: false,
             };
             e.render_doc(s, &req).unwrap()
         };
@@ -3221,6 +3266,7 @@ mod face_tests {
                     uncropped: false,
                     show_mask: None,
                     show_tones: None,
+                    tones_before_curve: false,
                 };
                 let f = e.render_doc(s, &req).unwrap();
                 let st = render::stages_with(lin.clone(), &look, &doc, 0, |_, size, o, ev| {

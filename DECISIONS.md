@@ -301,3 +301,7 @@ Everything below is Claude's pick, not the owner's.
 - Auto level and Upright are left out: the detector acted on 37 % of 376 turned photos, and the bar was 40 % (`docs/spikes.md`). Draw a line and Guided ship. (reversible: yes)
 - The smart lasso is left out: 8 of 14 fresh clear objects were usable, and the bar was 8 of 10. The plain lasso is a new stored mask shape nobody asked for alone, so it is not merged; it waits as commit `dfde563`. (reversible: yes)
 - "Show backing up and clearing the card" (off by default) hides Backups, Back up and Clear the card from every page and menu. The commands and their checks do not change. (reversible: yes)
+- One review of the whole change, in four slices with a second reader: 22 findings, 21 fixed. Not changed: exports keep the location by default, because that is the owner's open question. (reversible: yes)
+- "The step without backing up" comes from the core (`next_without_backup`), not from Swift, to keep logic out of Swift. (reversible: yes)
+- Import copies a photo again when another trip has it only on paper (its copy is gone), instead of calling it safe. (reversible: yes)
+- Auto's badge measures a photo only while it is open in Edit; in Library it may also show for a value Auto would leave as it is, because measuring needs a full decode. (reversible: yes)

@@ -8,7 +8,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 use super::{light, noise, own_delta, with_light, with_noise, without_light_ops, without_nr_ops};
 use crate::edit::{self, fine_tune, AutoWb, EditDoc, EditError};
-use crate::library::{BatchItem, Hash, HistoryEntry, Library, Origin, StateDoc};
+use crate::library::{BatchItem, Hash, Library, Origin, StateDoc};
 use crate::preview::{Engine, PreviewError, SessionId};
 use crate::render::RenderError;
 use crate::workflow::current_doc;
@@ -181,20 +181,27 @@ fn with_wb(cur: &EditDoc, gains: [f32; 3]) -> Result<EditDoc, EditError> {
     let mut base = cur.with_fields_of(&EditDoc::default(), AutoPartId::Wb.fields())?;
     // The estimate is never exactly neutral: a correction nobody would see is none.
     let slight = temp.abs() < 3.0 && tint.abs() < 3.0;
-    if slight && base == *cur {
-        return Ok(base);
+    if slight {
+        return Ok(base.canonical());
     }
     let ft = fine_tune(&base)?;
-    if !slight {
-        for (path, v) in [("basic.temp", temp), ("basic.tint", tint)] {
-            base.set_value(path, json!(own_delta(&ft, path, v, 1.0)))?;
-        }
+    for (path, v) in [("basic.temp", temp), ("basic.tint", tint)] {
+        base.set_value(path, json!(own_delta(&ft, path, v, 1.0)))?;
     }
     // The renderer's own correction would come on top of the values just written.
     if ft.auto_wb != AutoWb::Off {
         base.set_value("normalize.auto_wb", json!("off"))?;
     }
     Ok(base.canonical())
+}
+
+/// All but 0.5 % of the picture is black or all but 0.5 % is white, as with the lens cap on: no light to judge.
+fn blank(luma: &[u32]) -> bool {
+    let sum = |bins: &[u32]| bins.iter().map(|&n| u64::from(n)).sum::<u64>();
+    let total = sum(luma);
+    let lit = sum(luma.get(8..).unwrap_or_default());
+    let dark = sum(luma.get(..254).unwrap_or_default());
+    lit * 200 < total || dark * 200 < total
 }
 
 fn num(doc: &EditDoc, path: &str) -> f64 {
@@ -274,8 +281,11 @@ pub fn fix_doc(
             }
             AutoPartId::Light => {
                 let base = without_light_ops(&cur);
-                let next = with_light(&base, light(&engine.histogram_ref(session, &base)?))?;
-                ("Light", Some((light_words(&next), next)))
+                let hist = engine.histogram_ref(session, &base)?;
+                let next = (!blank(&hist.luma))
+                    .then(|| with_light(&base, light(&hist)))
+                    .transpose()?;
+                ("Light", next.map(|d| (light_words(&d), d)))
             }
         };
         let (state, words) = match found {
@@ -359,20 +369,15 @@ pub fn fix(
 
 /// Takes one part of the last Auto back: its fields get the values they had before that Auto, one set by hand included;
 /// everything else stays. One history step (origin `restore`); false when nothing had to change. `E_ARG` when no Auto
-/// up to where undo stands changed the part.
+/// of the open version, up to where undo stands, changed the part.
 pub fn take_back(
     lib: &Library,
     hash: &str,
     part: AutoPartId,
 ) -> Result<(EditDoc, bool), EditError> {
-    let steps: Vec<HistoryEntry> = lib
-        .history(hash)?
-        .into_iter()
-        .filter(|e| !e.pinned)
-        .skip_while(|e| !e.is_cursor)
-        .collect();
+    let steps = lib.open_steps(hash)?;
     let before = steps.windows(2).find_map(|w| match w {
-        [step, prev] if step.origin == "auto" => match (&step.document, &prev.document) {
+        [(origin, now), (_, was)] if origin == "auto" => match (now, was) {
             // "Suggest a look" has the same origin: a step that changed the look is not this Auto.
             (StateDoc::Current(now), StateDoc::Current(was))
                 if (&now.preset, now.strength) == (&was.preset, was.strength) =>
@@ -393,10 +398,10 @@ pub fn take_back(
     Ok((doc, wrote))
 }
 
-/// The values set by hand (`Library::hand_set`) that Auto for `scope` would replace in the photos `hashes`. With one photo it is
-/// measured, so a value Auto would leave as it is does not count.
-// shortcut: with several photos nothing is measured (each would need a decode), so a value equal to what Auto would write
-// counts too; measure in a job if that over-count ever shows.
+/// The values set by hand (`Library::hand_set`) that Auto for `scope` would replace in the photos `hashes`. One photo that is open
+/// is measured, so a value Auto would leave as it is does not count.
+// shortcut: other photos are not measured (each would need a decode), so a value equal to what Auto would write counts
+// too; measure in a job if that over-count ever shows.
 pub fn auto_replaces(
     lib: &Library,
     engine: &Engine,
@@ -412,7 +417,13 @@ pub fn auto_replaces(
     let (mut photos, mut found) = (0, BTreeSet::new());
     for hash in hashes {
         let mut own = lib.hand_set(hash, &fields)?;
-        if hashes.len() == 1 && !own.is_empty() {
+        let open = || -> Result<bool, PreviewError> {
+            let state = lib.state(hash)?;
+            Ok(state
+                .original()
+                .is_some_and(|f| engine.session_for_path(f).is_some()))
+        };
+        if hashes.len() == 1 && !own.is_empty() && open()? {
             let (cur, item, _) = measured(lib, engine, hash, scope)?;
             let cur = cur.canonical();
             own.retain(|p| cur.get_value(p) != item.doc.get_value(p));
@@ -549,6 +560,26 @@ mod tests {
         let (good, parts) = of(0.17, [1.0; 3]);
         assert!(ev(&good).abs() <= 0.25, "{good:?}");
         assert_eq!(parts[2].words, "Noise: nothing to do");
+        // One coloured lamp in the dark says nothing about the light, and a black frame has none.
+        let black = |lamp: bool| {
+            let mut lin = picture(0.2, [1.0; 3], 0.0);
+            let w = lin.w;
+            for (i, p) in lin.px.iter_mut().enumerate() {
+                let on = lamp && i % w < 6 && i / w < 6;
+                *p = if on {
+                    [0.6, 0.3, 0.1 + (i % 3) as f32 * 0.1]
+                } else {
+                    [0.0; 3]
+                };
+            }
+            let s = e.open_linear(lin).unwrap();
+            let doc = edit::implicit();
+            let (d, parts) = fix_doc(&e, s, &doc, AutoScope::All).unwrap();
+            assert_eq!(d.canonical(), doc.canonical());
+            [parts[1].state, parts[0].state]
+        };
+        assert_eq!(black(true), [AutoState::Unsure; 2]);
+        assert_eq!(black(false), [AutoState::Unsure; 2]);
         // A flat picture has no edges to judge the light by.
         let mut flat = picture(0.2, [1.0; 3], 0.0);
         flat.px.fill([0.2; 3]);
@@ -591,6 +622,12 @@ mod tests {
             (num(&d, "basic.temp"), num(&d, "basic.tint")),
             (-30.0, 12.0)
         );
+        // A correction nobody would see only clears the hand values.
+        let mut own = edit::implicit();
+        own.set("temp", "5").unwrap();
+        let near = crate::render::wb_gains(-2.0, 1.0);
+        let plain = with_wb(&edit::implicit(), near).unwrap();
+        assert_eq!(with_wb(&own, near).unwrap(), plain);
         // The default look corrects by itself (`assist`): that goes off, or it would count twice.
         assert_eq!(d.get_value("normalize.auto_wb"), Some(json!("off")));
     }

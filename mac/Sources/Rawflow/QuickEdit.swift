@@ -81,7 +81,8 @@ final class QuickEditModel {
     var several: Bool { keys.count > 1 }
 
     func value(_ field: Field) -> Double {
-        if let drag = drags.last(where: { $0.field == field && $0.add == several }) { return drag.want }
+        // A "change by" starts at 0 again once it is let go, also while its last call runs.
+        if let drag = drags.last(where: { $0.field == field && $0.add == several && (!$0.add || $0.held) }) { return drag.want }
         return several ? 0 : shown[field] ?? 0
     }
 
@@ -142,7 +143,9 @@ final class QuickEditModel {
         if let last = drags.last, last.held, last.field == field {
             drags[drags.count - 1].want = v
         } else {
+            let byPointer = pressed
             letGo()
+            pressed = byPointer  // `letGo` ends the drag before, not this press
             drags.append(Drag(field: field, add: several, targets: keys, want: v, byPointer: pressed))
             app.batch = nil  // its Undo was for the change before this one
         }
@@ -160,7 +163,8 @@ final class QuickEditModel {
     func letGo() {
         quiet?.cancel()
         pressed = false
-        guard drags.last?.held == true else { return }
+        guard let last = drags.last, last.held else { return }
+        if last.add, last.byPointer { returns += 1 }
         drags[drags.count - 1].held = false
         send()
     }
@@ -222,9 +226,7 @@ final class QuickEditModel {
                 text: said.0,
                 report: BatchReport(cancelled: false, changed: drag.changed, skipped: drag.skipped, unchanged: drag.unchanged), kind: said.1)
         }
-        if drag.add {
-            if drag.byPointer { returns += 1 }
-        } else if drag.failure == nil, drag.targets == keys {
+        if !drag.add, drag.failure == nil, drag.targets == keys {
             shown[drag.field] = drag.want
         }
         if drags.isEmpty { read() }

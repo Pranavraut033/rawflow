@@ -1622,6 +1622,28 @@ fn s15_e4_take_back_skips_a_suggested_look() {
     assert_eq!(canon(&doc), canon(&look));
 }
 
+/// Each version has its own Auto to take back; a copy made after an Auto has that one.
+#[test]
+fn s15_e4_take_back_stays_in_the_open_version() {
+    let r = rig("s15e4v");
+    let h = r.photo("a.jpg", 1);
+    let wb = |v: &str| d(&[("temp", v)]);
+    let has = |doc: &EditDoc, v: &str| canon(doc).contains(&format!("\"temp\":{v}.0"));
+    let back = || auto::take_back(&r.lib, &h, AutoPartId::Wb);
+    r.lib.commit(&h, &wb("40"), Origin::Edit, None).unwrap();
+    r.lib.version_add(&h, None).unwrap();
+    r.lib.commit(&h, &wb("25"), Origin::Edit, None).unwrap();
+    r.lib.version_switch(&h, 1).unwrap();
+    r.lib.commit(&h, &wb("-9"), Origin::Auto, None).unwrap();
+    r.lib.version_switch(&h, 2).unwrap();
+    assert_eq!(back().unwrap_err().code(), "E_ARG");
+    r.lib.version_switch(&h, 1).unwrap();
+    assert!(has(&back().unwrap().0, "40"));
+    assert!(r.lib.undo(&h).unwrap());
+    r.lib.version_add(&h, None).unwrap();
+    assert!(has(&back().unwrap().0, "40"));
+}
+
 #[test]
 fn s15_e7_quick_edit_drag_is_one_undo_and_leaves_others() {
     let r = rig("s15e7");
@@ -1654,6 +1676,21 @@ fn s15_e7_quick_edit_drag_is_one_undo_and_leaves_others() {
     r.lib.undo_batch(&last).unwrap();
     assert_eq!(hs.iter().map(|h| r.canon(h)).collect::<Vec<_>>(), before);
     assert_eq!(r.snapshot(&other), untouched);
+
+    // A drag that ends where it started leaves nothing behind Redo.
+    last = Vec::new();
+    for ev in [0.4, 0.0] {
+        let q = edit::QuickEdit {
+            add: true,
+            exposure_ev: Some(ev),
+            ..Default::default()
+        };
+        last = workflow::quick_batch(&r.lib, &q, &keys, &last)
+            .unwrap()
+            .changed;
+    }
+    assert!(last.is_empty() && !r.lib.redo(&hs[1]).unwrap());
+    assert_eq!(hs.iter().map(|h| r.canon(h)).collect::<Vec<_>>(), before);
 
     // Auto on the same photos: one batch, one undo.
     let auto = |stop: bool| {

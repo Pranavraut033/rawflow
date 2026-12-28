@@ -347,6 +347,7 @@ fn file_name(p: &str) -> String {
 struct Known {
     src: String,
     hash: Option<String>,
+    local: Option<PathBuf>,
 }
 
 /// Every photo and video imported into any shoot except `but`, by `(file name, size)`.
@@ -357,10 +358,10 @@ fn imported_except(but: Option<&str>) -> Result<HashMap<(String, u64), Vec<Known
             continue;
         }
         let p = peek(&s)?;
-        for ((src, size), hash) in p.files.into_iter().zip(p.hashes) {
+        for (((src, size), hash), local) in p.files.into_iter().zip(p.hashes).zip(p.locals) {
             out.entry((file_name(&src), size))
                 .or_default()
-                .push(Known { src, hash });
+                .push(Known { src, hash, local });
         }
     }
     Ok(out)
@@ -369,11 +370,13 @@ fn imported_except(but: Option<&str>) -> Result<HashMap<(String, u64), Vec<Known
 /// §3.1 item 5: the card file `m` is a photo or video already imported into one of `known`
 /// (same name and size): its BLAKE3 equals a recorded one. A video with no recorded hash is
 /// compared with its recorded card path when that file is still there; when nothing can be
-/// compared the file counts as new (imported again rather than lost).
+/// compared the file counts as new (imported again rather than lost). So does one whose copy is gone from that trip.
 fn same_as_known(m: &Media, known: Option<&Vec<Known>>) -> Result<bool, TripError> {
-    let Some(known) = known.filter(|k| !k.is_empty()) else {
+    let there = |k: &&Known| k.local.as_ref().is_none_or(|p| p.exists());
+    let known: Vec<&Known> = known.into_iter().flatten().filter(there).collect();
+    if known.is_empty() {
         return Ok(false);
-    };
+    }
     let mine = shoot::hash_file(&m.path)?;
     for k in known {
         let theirs = match &k.hash {

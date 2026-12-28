@@ -148,6 +148,8 @@ final class ExportModel {
     private var typedAlbum: (folder: Int?, name: String)?
     /// The album of the run shown; nil when it goes to none.
     @ObservationIgnored private var ranAlbum: String?
+    /// All the photos for it, also those exported before the run.
+    @ObservationIgnored private var ranAlbumPhotos: [String] = []
     /// Cancel was asked, maybe before the job had its id.
     private(set) var cancelling = false
     /// The kept settings are being read for the first time.
@@ -603,10 +605,11 @@ final class ExportModel {
         ranAlbum = (ready.settings.format ?? format) == .jpeg ? album : nil
         // The photos shown that are exported already may be missing in the album too.
         let shown = app.exportItems.compactMap { if case .hash(let h) = $0.key { h } else { nil } }
+        ranAlbumPhotos = shown + ready.items.map(\.hash).filter { !shown.contains($0) }
         begin()
         Task {
             do {
-                try await work(ready, client, album: shown + ready.items.map(\.hash).filter { !shown.contains($0) })
+                try await work(ready, client)
             } catch ServeError.ipc(let err) where err.code == .eExportDest {
                 stopTray()
                 run = .idle
@@ -620,6 +623,10 @@ final class ExportModel {
 
     /// "Try photo 8 again", "Export the rest": plans only the files of the last run that are not there, with its settings.
     func exportMissing() {
+        if case .failed = run, tray.missing.isEmpty {  // it broke after its last file
+            run = .done(ExportReport(cancelled: false, failed: [], stopped: nil, written: []))
+            return
+        }
         guard let settings = ran, let client = app.client, !tray.missing.isEmpty else { return }
         if case .running = run { return }
         let missing = tray.missing
@@ -631,10 +638,11 @@ final class ExportModel {
                 let fresh = try await client.exportPlan(ExportPlanReq(keys: hashes.map(ItemKey.hash), settings: settings))
                 let wanted = Dictionary(missing.map { (photos[$0].id, $0) }, uniquingKeysWith: { first, _ in first })
                 var items: [PlanItem] = []
+                var found: [Int: TrayPhoto] = [:]
                 for item in fresh.items {
                     let photo = TrayPhoto(item)
                     guard let i = wanted[photo.id] else { continue }
-                    photos[i] = photo
+                    found[i] = photo
                     items.append(item)
                 }
                 let planned = Set(items.map { TrayPhoto($0).id })
@@ -643,6 +651,17 @@ final class ExportModel {
                     guard pair.count == 2, case .itemKey(.hash(let hash)) = pair[0], case .string(let code) = pair[1] else { continue }
                     refused[hash] = code
                 }
+                // The open version has no number, so after another one is opened the ids stand for other files.
+                let lost = Set(missing.map { photos[$0] }.filter { !planned.contains($0.id) && refused[$0.hash] == nil }.map(\.hash))
+                let changed = fresh.items.contains { item in
+                    let id = TrayPhoto(item).id
+                    return places[id] == nil || (wanted[id] == nil && lost.contains(item.hash))
+                }
+                if changed {
+                    again()
+                    return app.say(.info, "A photo's versions changed, so the photos were checked again.")
+                }
+                for (i, photo) in found { photos[i] = photo }
                 // A file that is neither planned nor refused is there already.
                 var known: [Int: ExportTray.Outcome] = [:]
                 for i in missing where !planned.contains(photos[i].id) {
@@ -653,10 +672,7 @@ final class ExportModel {
                     stopTray()
                     run = .done(ExportReport(cancelled: cancelling, failed: [], stopped: nil, written: []))
                 } else {
-                    try await work(
-                        ExportPlan(items: items, settings: fresh.settings, skipped: []), client,
-                        // All of the run: this offer replaces the one the stopped run left.
-                        album: Array(Set(photos.map(\.hash))))
+                    try await work(ExportPlan(items: items, settings: fresh.settings, skipped: []), client)
                 }
             } catch {
                 failRun(error)
@@ -718,7 +734,7 @@ final class ExportModel {
         run = .failed(PresetsModel.errorText(error))
     }
 
-    private func work(_ plan: ExportPlan, _ client: ServeClient, album photos: [String]) async throws {
+    private func work(_ plan: ExportPlan, _ client: ServeClient) async throws {
         defer { jobId = nil }
         let job = try await client.exportRun(ExportRunReq(plan: plan))
         (jobId, lastJob) = (job, job)
@@ -732,7 +748,8 @@ final class ExportModel {
         settle(plan.items, report)
         run = .done(report)
         if let ranAlbum, let folder = plan.settings.dest, report.stopped == nil || !report.written.isEmpty {
-            send(photos, to: ranAlbum, from: folder, cancelled: report.cancelled)
+            // All of them: this offer replaces the one a stopped run left.
+            send(ranAlbumPhotos, to: ranAlbum, from: folder, cancelled: report.cancelled)
         }
     }
 

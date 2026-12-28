@@ -206,6 +206,35 @@ fn stored(c: &Connection, hash: &str) -> Result<Vec<Stored>, EditError> {
     .collect::<Result<_, _>>()?)
 }
 
+impl Library {
+    /// The open version's steps up to where undo stands, newest first: origin and document. A version made by copying the
+    /// open edit goes on with the steps of the one it was copied from.
+    pub(crate) fn open_steps(&self, hash: &str) -> Result<Vec<(String, StateDoc)>, EditError> {
+        let (cursor, all) = self.with(|c| Ok((state_row(c, hash)?.cursor, stored(c, hash)?)))?;
+        let below: Vec<Stored> = all
+            .into_iter()
+            .rev()
+            .filter(|e| !e.pinned && Some(e.seq) <= cursor)
+            .collect();
+        let mut out = Vec::new();
+        let mut slot = below.first().and_then(|e| e.slot);
+        for (i, e) in below.iter().enumerate() {
+            if e.slot != slot {
+                continue;
+            }
+            out.push((e.origin.clone(), load_doc(&Some(e.text.clone()))));
+            let older = below.get(i + 1..).unwrap_or_default();
+            if e.origin == "version" && older.iter().all(|o| o.slot != slot) {
+                match older.first() {
+                    Some(from) if from.text == e.text => slot = from.slot,
+                    _ => break,
+                }
+            }
+        }
+        Ok(out)
+    }
+}
+
 /// An Auto reason without the look it starts with, which the title has: "Crowd, people in shadow lifted".
 fn why(reason: &str) -> String {
     let s = reason.split_once("% — ").map_or(reason, |(_, w)| w);

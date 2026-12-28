@@ -18,4 +18,8 @@ show_mask?: number,
 /**
  * Shows where this range of brightness is, 0..1 from and to: the rest is grey and darker.
  */
-show_tones?: [number, number], };
+show_tones?: [number, number], 
+/**
+ * That range is of what the photo's own curve starts from, not of the finished picture.
+ */
+tones_before_curve: boolean, };

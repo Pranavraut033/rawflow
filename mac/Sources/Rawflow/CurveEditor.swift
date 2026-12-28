@@ -32,6 +32,7 @@ struct PartNames: View {
 /// Pointing at a part of the light for a moment lights up its places in the photo; leaving ends it (S15 §3.9).
 private struct LightsParts: ViewModifier {
     let model: EditModel
+    let onCurve: Bool
     @State private var width = 0.0
     @State private var over: Int?
 
@@ -46,6 +47,7 @@ private struct LightsParts: ViewModifier {
                 guard let over else { return model.litPart = nil }
                 if model.litPart == nil { try? await Task.sleep(for: .milliseconds(150)) }
                 guard !Task.isCancelled, !model.schedule.inGesture, NSEvent.pressedMouseButtons == 0 else { return }
+                model.litOnCurve = onCurve
                 model.litPart = over
             }
             .onDisappear { model.litPart = nil }
@@ -53,7 +55,9 @@ private struct LightsParts: ViewModifier {
 }
 
 extension View {
-    func lightsParts(_ model: EditModel) -> some View { modifier(LightsParts(model: model)) }
+    func lightsParts(_ model: EditModel, onCurve: Bool = false) -> some View {
+        modifier(LightsParts(model: model, onCurve: onCurve))
+    }
 }
 
 struct CurveRow: View {
@@ -156,7 +160,7 @@ struct CurveRow: View {
             VStack(spacing: Scale.Space.xs / 2) {
                 graph(ch, points)
                 // Under the graph, so no name lies over the line or a point.
-                PartNames(lit: model.litPart, tokens: tokens).lightsParts(model)
+                PartNames(lit: model.litPart, tokens: tokens).lightsParts(model, onCurve: true)
                     .help("Point at a name to see its places in the photo")
             }
             HStack {

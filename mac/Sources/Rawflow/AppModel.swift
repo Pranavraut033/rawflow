@@ -125,6 +125,8 @@ final class AppModel {
     @ObservationIgnored var copying: Task<Void, Never>?
     /// A batch (paste, apply, Auto) is running; another does not start meanwhile and its buttons are off.
     var batchRunning = false
+    /// The photos a running Auto batch measures: the open one takes no change until its new edit is read.
+    var batchKeys: Set<ItemKey> = []
     /// What the running batch does, in words.
     var batchDoing = ""
     /// Edit's own last batch line, apart from Library's `batch` (Tauri keeps it in `Edit.tsx`).

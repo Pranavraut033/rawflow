@@ -585,6 +585,7 @@ fn mem_preview_burst() {
                         uncropped: false,
                         show_mask: None,
                         show_tones: None,
+                        tones_before_curve: false,
                     };
                     if engine.render_doc(sess, &req).is_ok() {
                         drawn.fetch_add(1, Ordering::SeqCst);

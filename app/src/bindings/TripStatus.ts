@@ -28,4 +28,8 @@ exports_dirs: Array<string>, backup: TripBackup,
 /**
  * Null for a folder added with "Add folder".
  */
-card: TripCard | null, next: TripStep, also: TripAlso | null, };
+card: TripCard | null, next: TripStep, also: TripAlso | null, 
+/**
+ * The same two while backing up and clearing the card are hidden (setting `show_backup`).
+ */
+next_without_backup: TripStep, also_without_backup: TripAlso | null, };

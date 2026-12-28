@@ -51,7 +51,7 @@ private func planned(
 }
 
 private func news(_ steps: String, job: Int = 3) -> Data {
-    Serve.event("job_progress", #"{"current":null,"done":1,"files":[\#(steps)],"job":\#(job),"kind":"export_run","total":3}"#)
+    Serve.event("job_progress", #"{"current":null,"done":1,"files":[\#(steps)],"job":\#(job),"kind":"\#(JobKind.exportRun.rawValue)","total":3}"#)
 }
 
 @MainActor
@@ -77,7 +77,7 @@ func a_photo_is_saved_only_once_the_engine_says_so() async throws {
     await client.receive(
         Serve.event(
             "job_done",
-            #"{"kind":"export_run","job":3,"result":{"kind":"export_run","value":{"cancelled":true,"failed":[["h1","E_DOC_PARSE"]],"stopped":null,"written":["h1"]}}}"#
+            #"{"kind":"\#(JobKind.exportRun.rawValue)","job":3,"result":{"kind":"\#(JobKind.exportRun.rawValue)","value":{"cancelled":true,"failed":[["h1","E_DOC_PARSE"]],"stopped":null,"written":["h1"]}}}"#
         ))
     await until("run ended") { if case .done = model.run { true } else { false } }
     #expect(model.tray.outcomes == [.failed("E_DOC_PARSE"), .saved, .waiting])

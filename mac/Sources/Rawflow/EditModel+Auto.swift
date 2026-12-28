@@ -70,11 +70,12 @@ extension EditModel {
     ) {
         guard let client, let hash, disabled == nil, autoEditing == nil else { return }
         autoEditing = which
+        let visit = openings
         autosRunning += 1
         Task {
             defer {
                 autosRunning -= 1
-                autoEditing = nil
+                if visit == openings { autoEditing = nil }  // else it is the next photo's
             }
             await flush()
             do {
@@ -83,10 +84,10 @@ extension EditModel {
                     guard await allSaved(of: hash) else { return }
                     let asked = edit(of: hash)
                     try await inTurn { reply = try await step(client, hash) }
-                    if asked == edit(of: hash) { break }
+                    if visit != openings || asked == edit(of: hash) { break }
                     await settle()
                 }
-                guard hash == self.hash, let reply else { return }
+                guard visit == openings, let reply else { return }
                 let next = try JSON(encoding: read(reply))
                 adopt(next)
                 syncCurve()

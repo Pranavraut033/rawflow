@@ -107,7 +107,7 @@ func a_refused_free_result_is_shown_not_treated_as_success() async throws {
 /// A trip's status as the core sends it.
 private func tripStatus(exports: Int, trip: String = #""Lisbon""#) -> String {
     let card = trip == "null" ? "null" : #"{"freeable":0,"freeable_bytes":0,"freed":false,"on_card":3,"present":true}"#
-    return #"{"also":null,"backup":{"edits":{"files":1,"saved":0},"exports":{"files":\#(exports),"saved":0},"last_run":null,"raw_dests":[],"raws":{"files":3,"saved":0},"videos":{"files":0,"saved":0}},"card":\#(card),"changed":0,"culled":true,"edited":3,"exported":\#(exports),"exports_dirs":[],"folder":7,"name":"Lisbon","never_exported":\#(3 - exports),"next":"back_up","photos":3,"rejects":0,"trip":\#(trip)}"#
+    return #"{"also":null,"also_without_backup":null,"backup":{"edits":{"files":1,"saved":0},"exports":{"files":\#(exports),"saved":0},"last_run":null,"raw_dests":[],"raws":{"files":3,"saved":0},"videos":{"files":0,"saved":0}},"card":\#(card),"changed":0,"culled":true,"edited":3,"exported":\#(exports),"exports_dirs":[],"folder":7,"name":"Lisbon","never_exported":\#(3 - exports),"next":"back_up","next_without_backup":"done","photos":3,"rejects":0,"trip":\#(trip)}"#
 }
 
 private let lisbon = TripStatusReq(folder: 7, trip: nil)

@@ -109,7 +109,7 @@ func quick_edit_sends_one_call_at_a_time_and_one_step() async throws {
     quick.set(.exposure, 0.52)
     quick.hold(.exposure, false)
     for _ in 0..<200 { await Task.yield() }
-    #expect(serve.reqs(.editQuickBatch).count == 1 && quick.value(.exposure) == 0.5)
+    #expect(serve.reqs(.editQuickBatch).count == 1 && quick.value(.exposure) == 0)
     await serve.letGo(.editQuickBatch)
     serve.answers[.editQuickBatch] = two
     await until("ended") { app.batch != nil }
@@ -129,6 +129,44 @@ func quick_edit_sends_one_call_at_a_time_and_one_step() async throws {
     app.undoBatch()
     await until("undone") { app.batch?.undone == true && app.batch?.report == nil }
     #expect(try serve.reqs(.libraryUndoBatch).first?["done"] == JSON(encoding: [[Changed.string("a"), .integer(5)], [.string("b"), .integer(8)]]))
+}
+
+/// Several photos in Library's quick edit, whose calls change photo "a".
+@MainActor private func quickOnTwo() async throws -> (quick: QuickEditModel, serve: Player) {
+    let (app, model, serve) = try await editing()
+    model.panel = try JSONDecoder().decode(Panel.self, from: repoFile("mac/Tests/Fixtures/panel.json"))
+    app.go(.library)
+    app.quick.use([.hash("a"), .hash("b")])
+    serve.answers[.editQuickBatch] = #"{"cancelled":false,"changed":[["a",4]],"skipped":[],"unchanged":[]}"#
+    return (app.quick, serve)
+}
+
+@Test @MainActor
+func a_pause_in_a_pointer_drag_does_not_end_it() async throws {
+    let (quick, serve) = try await quickOnTwo()
+    quick.hold(.exposure, true)
+    quick.set(.exposure, 0.5)
+    try await Task.sleep(for: .milliseconds(750))
+    quick.set(.exposure, 0.6)
+    quick.hold(.exposure, false)
+    await quick.settle()
+    let reqs = serve.reqs(.editQuickBatch)
+    #expect(reqs.count == 2 && reqs.last?["replaces"] == .array([.array([.string("a"), .int(4)])]))
+    #expect(quick.returns == 1)
+}
+
+@Test @MainActor
+func a_second_change_by_starts_at_0_while_the_first_is_saved() async throws {
+    let (quick, serve) = try await quickOnTwo()
+    serve.held = [.editQuickBatch]
+    quick.hold(.exposure, true)
+    quick.set(.exposure, 0.5)
+    quick.hold(.exposure, false)
+    await until("sent") { serve.reqs(.editQuickBatch).count == 1 }
+    quick.set(.exposure, quick.value(.exposure) + 0.1)  // as a key press does
+    await serve.letGo(.editQuickBatch)
+    await quick.settle()
+    #expect(serve.reqs(.editQuickBatch).map { $0["edit"]?["exposure_ev"]?.number } == [0.5, 0.1])
 }
 
 @Test @MainActor

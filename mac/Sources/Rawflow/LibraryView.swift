@@ -205,7 +205,7 @@ struct WelcomeView: View {
             HStack(spacing: Scale.Space.m) {
                 WelcomeCard(
                     tokens: tokens, symbol: "sdcard", title: "From an SD card",
-                    line: "Import, cull, edit, export, back\u{00A0}up, free card"
+                    line: "Import, cull, edit, export" + (app.backingUpShown ? ", back\u{00A0}up, free card" : "")
                 ) { app.go(.card) }
                 WelcomeCard(
                     tokens: tokens, symbol: "folder.badge.plus", title: "From a folder",

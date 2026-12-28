@@ -1326,3 +1326,27 @@ fn s15_e9_card_photos_and_the_steps_of_an_import_name_the_same_files() {
         assert_eq!(last.get(&p.path), Some(&want), "{}", p.name);
     }
 }
+
+/// A photo another trip holds only on paper is copied and checked again, never called safe.
+#[test]
+fn s15_e9_a_photo_whose_other_copy_is_gone_is_copied_again() {
+    let e = env("s15-gone");
+    let c = card(&e.root);
+    let other = e.root.join("other-card");
+    put(&other.join("DSC00005.ARW"), b"raw-five-five", "2026-09-20");
+    let old = shoot::import(&other, "old-shoot").unwrap();
+    std::fs::remove_dir_all(&old.cache_dir).unwrap();
+    let last = Mutex::new(Vec::new());
+    trips::import_steps(
+        &c,
+        &e.root.join("photos"),
+        &[sel("A", "2026-09-01", "2026-09-20")],
+        &|_| {},
+        &|s, _, _| last.lock().unwrap().push((s.path, s.state)),
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    let last = last.into_inner().unwrap();
+    let five = last.iter().rfind(|(p, _)| p.ends_with("DSC00005.ARW"));
+    assert_eq!(five.map(|(_, s)| *s), Some(FileState::Checked));
+}

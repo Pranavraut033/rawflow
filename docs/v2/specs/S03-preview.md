@@ -94,6 +94,7 @@ for export. Slider events are coalesced: the caller sends at most one request pe
 | `RenderRequest.clip_highlights`, `clip_shadows` | `bool` | — | `false` |
 | `RenderRequest.show_mask` | `Option<u32>` | place in `params.local`, from 0; another number shows nothing (§2.27) | `None` |
 | `RenderRequest.show_tones` | `Option<[f32; 2]>` | a range of brightness, 0..1, as the histogram's `luma`; on the finished frame every pixel outside it becomes grey at 35 %. The end is outside unless it is 1. Clipping marks go over it, the mask tint is left out, alpha 0 stays (S15 §3.9) | `None` |
+| `RenderRequest.tones_before_curve` | `bool` | `show_tones` is judged on a second render of the same view without the photo's own curve and what follows it (clarity, LUT, split tone, fade, vignette, grain), as the names under the curve mean what a point there moves | `false` |
 | `DocRequest` | `{ request_id: u64, doc: EditDoc (S01), view: View, before, clip_highlights, clip_shadows, dragging: bool, uncropped: bool, show_mask: Option<u32>, show_tones: Option<[f32; 2]> }` | as the `RenderRequest` fields of the same name; `uncropped` is `#[serde(default)]` (an older request without it reads false), §2.26; so are `show_mask`, §2.27, and `show_tones` | as `RenderRequest`; `uncropped` false |
 | `View.zoom` | `Fit \| Fill \| Ratio(f32)` | `Ratio` 0.05..=8.0 (1.0 = 100 %) | `Fit` |
 | `View.center` | `(f32, f32)` | each 0..1 of the cropped output; clamped so the rectangle stays inside | `(0.5, 0.5)` |

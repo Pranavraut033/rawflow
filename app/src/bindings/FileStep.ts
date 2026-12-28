@@ -20,6 +20,7 @@ hash?: string,
 version?: number, 
 /**
  * `Failed` only. Export: the code the report has in `failed`. Import: `name_taken`, other files in the trip have
- * every name it could get, or the name of its camera JPEG (the photo itself is then in the trip).
+ * every name it could get, or the name of its camera JPEG (the photo itself is then in the trip); `copy_failed`, the
+ * copy could not be made or did not match, and is not in the trip.
  */
 reason?: string, };

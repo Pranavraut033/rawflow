@@ -389,8 +389,9 @@ pub fn runs(lib: &Library) -> Result<Vec<BackupRun>, Error> {
 /// only: what `check` found last, or the backup itself, which verified each copy (`BackupRun::verified_at` says when).
 pub fn photos(lib: &Library, run: i64) -> Result<Vec<BackupPhoto>, Error> {
     let (run, files) = lib.run(run)?;
-    // checked by a rawflow that kept only the count
-    let unnoted = run.state == RunState::Damaged && files.iter().all(|f| f.bad.is_none());
+    // The notes do not explain the count: a rawflow that kept only the count checked it.
+    let with_note = files.iter().filter(|f| f.bad.is_some()).count() as u64;
+    let unnoted = run.state == RunState::Damaged && with_note < run.damaged;
     let mut out: Vec<BackupPhoto> = Vec::new();
     let mut rows: HashMap<String, usize> = HashMap::new();
     for f in files {

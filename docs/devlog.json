@@ -386,15 +386,31 @@
     "opus": 1,
     "sonnet": 3
    },
-   "messages": 49,
-   "replies": 352,
+   "messages": 71,
+   "replies": 481,
    "sessions": 9,
    "tokens_out": {
-    "opus": 373734,
+    "opus": 539674,
     "sonnet": 60390
    },
-   "tokens_read": 72781224,
-   "tool_calls": 651
+   "tokens_read": 103286964,
+   "tool_calls": 899
+  },
+  "2026-12-28": {
+   "agent_seconds": 40053,
+   "agents": {
+    "opus": 27,
+    "sonnet": 4
+   },
+   "messages": 11,
+   "replies": 714,
+   "sessions": 2,
+   "tokens_out": {
+    "opus": 1476765,
+    "sonnet": 103711
+   },
+   "tokens_read": 157075868,
+   "tool_calls": 1591
   }
  },
  "workflows": {
@@ -478,6 +494,14 @@
    "status": "completed",
    "tool_calls": 123
   },
+  "wf_1c2a16f8-9d8": {
+   "agents": 8,
+   "name": "s15-review",
+   "seconds": 529,
+   "started": "2026-12-28 08:00",
+   "status": "completed",
+   "tool_calls": 204
+  },
   "wf_1e08904f-6bc": {
    "agents": 4,
    "name": "slider-lag",
@@ -493,6 +517,14 @@
    "started": "2026-12-26 12:53",
    "status": "completed",
    "tool_calls": 183
+  },
+  "wf_26271d07-fe4": {
+   "agents": 5,
+   "name": "s15-wire",
+   "seconds": 1848,
+   "started": "2026-12-28 07:29",
+   "status": "completed",
+   "tool_calls": 232
   },
   "wf_2b0bcc02-e2c": {
    "agents": 6,
@@ -822,6 +854,14 @@
    "status": "completed",
    "tool_calls": 98
   },
+  "wf_a908adaf-e52": {
+   "agents": 9,
+   "name": "s15-build",
+   "seconds": 11961,
+   "started": "2026-12-28 04:02",
+   "status": "completed",
+   "tool_calls": 440
+  },
   "wf_af883de7-6d1": {
    "agents": 5,
    "name": "n1-close-out",
@@ -1021,6 +1061,14 @@
    "started": "2026-12-25 23:54",
    "status": "completed",
    "tool_calls": 419
+  },
+  "wf_fc5465d2-8cd": {
+   "agents": 2,
+   "name": "s15-core-lanes",
+   "seconds": 2081,
+   "started": "2026-12-28 03:25",
+   "status": "killed",
+   "tool_calls": 65
   },
   "wf_fd30617a-ef2": {
    "agents": 1,

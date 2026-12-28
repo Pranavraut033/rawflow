@@ -683,15 +683,22 @@ pub fn import_into(
             current: Some(f.to_path_buf()),
         });
     };
-    let say = |f: &Path, state: FileState| {
-        let step = FileStep {
+    let step = |f: &Path, state: FileState, reason: Option<&str>| {
+        let told = FileStep {
             path: f.to_path_buf(),
             state,
             hash: None,
             version: None,
-            reason: (state == FileState::Failed).then(|| "name_taken".to_string()),
+            reason: reason.map(str::to_string),
         };
-        on_file(step, done.get(), total);
+        on_file(told, done.get(), total);
+    };
+    let say = |f: &Path, state: FileState| {
+        step(
+            f,
+            state,
+            (state == FileState::Failed).then_some("name_taken"),
+        );
     };
 
     for item in &items {
@@ -725,7 +732,8 @@ pub fn import_into(
             let gone = !h.local.exists();
             if gone {
                 // cache was purged; refill it
-                copy_verified_with(f, &h.local, &|| say(f, FileState::Copied))?;
+                copy_verified_with(f, &h.local, &|| say(f, FileState::Copied))
+                    .inspect_err(|_| step(f, FileState::Failed, Some("copy_failed")))?;
             }
             let mut state = match gone {
                 true => FileState::Checked,
@@ -774,7 +782,8 @@ pub fn import_into(
             tick(f);
             continue;
         };
-        let (hash, n) = copy_or_adopt(f, &dst, &|| say(f, FileState::Copied))?;
+        let (hash, n) = copy_or_adopt(f, &dst, &|| say(f, FileState::Copied))
+            .inspect_err(|_| step(f, FileState::Failed, Some("copy_failed")))?;
         rep.bytes_copied += n;
         known.claim(&ix, &at, &hash)?;
         ix.add_photo(&id, &at, &dst.display().to_string(), size, &hash)?;

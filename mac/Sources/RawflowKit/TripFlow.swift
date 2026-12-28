@@ -78,18 +78,12 @@ public struct TripChip: Equatable, Sendable {
 }
 
 extension TripStatus {
-    /// Where the trip stands while backing up and clearing the card are hidden: the step after those two. The counts stay.
+    /// The trip as it reads while backing up and clearing the card are hidden: the core's other step takes the first's place.
     public var withoutBackingUp: TripStatus {
-        let (step, other): (TripStep, TripAlso?) =
-            switch next {
-            // The core comes to Free card before the export too, for a trip nobody worked on yet.
-            case .freeCard where notExported > 0: culled || card == nil ? (.edit, nil) : (.cull, .edit)
-            case .backUp, .freeCard: (.done, exportsDirs.isEmpty ? nil : .openExports)
-            default: (next, also == .backUp ? nil : also)
-            }
-        return TripStatus(
-            also: other, backup: backup, card: card, changed: changed, culled: culled, edited: edited, exported: exported,
-            exportsDirs: exportsDirs, folder: folder, name: name, neverExported: neverExported, next: step, photos: photos,
+        TripStatus(
+            also: alsoWithoutBackup, alsoWithoutBackup: alsoWithoutBackup, backup: backup, card: card, changed: changed,
+            culled: culled, edited: edited, exported: exported, exportsDirs: exportsDirs, folder: folder, name: name,
+            neverExported: neverExported, next: nextWithoutBackup, nextWithoutBackup: nextWithoutBackup, photos: photos,
             rejects: rejects, trip: trip)
     }
 

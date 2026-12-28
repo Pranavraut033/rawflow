@@ -431,6 +431,9 @@ pub struct PreviewRenderReq {
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub show_tones: Option<[f32; 2]>,
+    /// That range is of what the photo's own curve starts from, not of the finished picture.
+    #[serde(default)]
+    pub tones_before_curve: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -2623,6 +2626,7 @@ pub fn preview_render(
             uncropped: req.uncropped,
             show_mask: req.show_mask,
             show_tones: req.show_tones,
+            tones_before_curve: req.tones_before_curve,
         },
     );
     notice(state, events);

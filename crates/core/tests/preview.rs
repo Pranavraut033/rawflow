@@ -135,6 +135,7 @@ fn req(id: u64, p: Params, zoom: Zoom, viewport: (u32, u32)) -> RenderRequest {
         clip_shadows: false,
         show_mask: None,
         show_tones: None,
+        tones_before_curve: false,
     }
 }
 
@@ -936,6 +937,7 @@ fn s03_a42_doc_forms_match_params() {
                 uncropped: false,
                 show_mask: None,
                 show_tones: None,
+                tones_before_curve: false,
             },
         )
         .unwrap();
@@ -1445,6 +1447,7 @@ fn doc_req(id: u64, doc: &EditDoc, zoom: Zoom, viewport: (u32, u32)) -> DocReque
         uncropped: false,
         show_mask: None,
         show_tones: None,
+        tones_before_curve: false,
     }
 }
 
@@ -1650,6 +1653,21 @@ fn s15_show_tones_dims_the_rest() {
         }
     }
     assert!(kept.iter().all(|&n| n == 1));
+    // Under the curve a part is what the curve starts from: lifted blacks are still the blacks.
+    let lit = |before_curve: bool| {
+        let mut r = req(
+            90 + u64::from(before_curve),
+            flat(),
+            Zoom::Fit,
+            (2560, 1000),
+        );
+        r.params.curves_photo.luma = vec![[0.0, 0.5], [1.0, 1.0]];
+        r.show_tones = Some([0.0, 0.18]);
+        r.tones_before_curve = before_curve;
+        let px = e.render(s, &r).unwrap().rgba;
+        px.chunks_exact(4).filter(|p| p[0] >= 120).count()
+    };
+    assert!(lit(false) == 0 && lit(true) > 0);
 }
 
 #[test]

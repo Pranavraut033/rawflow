@@ -59,6 +59,8 @@ final class EditModel {
     var history: [HistoryRow]?
     /// The part of the light (`CurveRow.parts`) whose places the photo shows, while the pointer is on its name.
     var litPart: Int? { didSet { if litPart != oldValue { invalidate() } } }
+    /// It is a name under the curve: the part is of what the curve starts from, not of the finished photo.
+    @ObservationIgnored var litOnCurve = false
     var historyError: String?
     @ObservationIgnored var historyAsks = 0
     /// The folded steps that are open, by `HistoryRow.key`.
@@ -216,6 +218,7 @@ final class EditModel {
         if current == nil { return Self.chooseText }
         if reading { return "Reading this photo…" }
         if hash == nil { return "This photo's file is not available." }
+        if let key = current?.key, app.batchKeys.contains(key) { return "This photo is being changed with the others…" }
         switch stored {
         case .newer: return "This photo's edits are from a newer version, so the controls are off."
         case .unreadable:
@@ -472,6 +475,7 @@ final class EditModel {
         refusedInfo = [:]
         infoError = nil
         openings += 1
+        autoEditing = nil  // an Auto still running is for the photo left
         frame = nil
         histogram = nil
         focusTimer?.cancel()
@@ -661,6 +665,7 @@ final class EditModel {
         let (clipH, clipS) = (clipHighlights, clipShadows)
         let shownMask = shownMask
         let tones = dragging ? nil : litPart.map { CurveRow.range(of: $0) }
+        let onCurve = tones != nil && litOnCurve
         let people = shownMask.map { MaskLayout.findsPeople(masks[$0]) } ?? false
         let view = wire(shown)
         let geometry = uncropped ? DocPath.geometryKey(doc) : nil
@@ -678,8 +683,8 @@ final class EditModel {
                 let result = try await client.previewRender { id in
                     PreviewRenderReq(
                         before: before, clipHighlights: clipH, clipShadows: clipS, docJson: text, dragging: dragging,
-                        requestId: id, session: session, showMask: shownMask, showTones: tones, uncropped: uncropped,
-                        view: view)
+                        requestId: id, session: session, showMask: shownMask, showTones: tones, tonesBeforeCurve: onCurve,
+                        uncropped: uncropped, view: view)
                 }
                 draw(
                     result, dragging: dragging, input: input, shown: shown, space: await space, geometry: geometry,

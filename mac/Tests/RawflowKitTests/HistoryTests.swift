@@ -175,6 +175,22 @@ func a_copied_step_is_pasted_with_the_photo_it_came_from() async throws {
 }
 
 @Test @MainActor
+func a_paste_goes_to_the_photo_open_when_it_was_asked() async throws {
+    let (app, model, serve) = try await editing()
+    app.copied = .object(["v": .int(2)])
+    serve.held = [.settingsGet]
+    app.pasteNow()
+    await until("asked") { serve.reqs(.settingsGet).count == 1 }
+    model.current = Item(
+        capturedAt: nil, edited: false, exportState: .changed, flag: .none, key: .hash("next"), kind: .raw, name: "next",
+        offline: false, path: nil, rating: 0, versions: nil)
+    model.hash = "next"
+    await serve.letGo(.settingsGet)
+    await until("pasted") { serve.reqs(.workflowPasteBatch).count == 1 }
+    #expect(try serve.reqs(.workflowPasteBatch).first?["targets"] == JSON(encoding: [ItemKey.hash("h")]))
+}
+
+@Test @MainActor
 func a_preview_asked_after_the_click_is_not_shown() async throws {
     let (_, model, serve) = try await editing()
     model.session = 1

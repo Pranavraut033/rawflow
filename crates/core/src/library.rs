@@ -352,7 +352,8 @@ pub struct FileStep {
     #[cfg_attr(feature = "ts", ts(optional))]
     pub version: Option<u32>,
     /// `Failed` only. Export: the code the report has in `failed`. Import: `name_taken`, other files in the trip have
-    /// every name it could get, or the name of its camera JPEG (the photo itself is then in the trip).
+    /// every name it could get, or the name of its camera JPEG (the photo itself is then in the trip); `copy_failed`, the
+    /// copy could not be made or did not match, and is not in the trip.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub reason: Option<String>,
@@ -2883,10 +2884,16 @@ impl Library {
                     Some(seq) => undo_one(&tx, device, h, *seq)?,
                     None => Outcome::Unchanged,
                 };
-                let done = match undone {
+                let done = match &undone {
                     Outcome::Skipped(code) => Outcome::Skipped(code),
                     _ => batch_one(&tx, device, h, origin, |cur| plan(it, cur))?,
                 };
+                // Back where it started: the step this call replaces must not stay behind Redo.
+                if let (Some(&seq), Outcome::Changed(_), Outcome::Unchanged) =
+                    (back.get(h), &undone, &done)
+                {
+                    steps::drop_steps(&tx, h, "seq = ?2", seq as i64)?;
+                }
                 match done {
                     Outcome::Changed(seq) => rep.changed.push((h.to_string(), seq)),
                     Outcome::Unchanged => rep.unchanged.push(h.to_string()),

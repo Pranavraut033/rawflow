@@ -37,7 +37,7 @@ struct ExportPresetButtons: View {
         var parts = [p.format.word]
         if p.format == .jpeg { parts.append("quality \(p.quality)") }
         if case .longEdge(let edge) = p.resize { parts.append("\(edge) px") } else { parts.append("full size") }
-        switch p.metadata {
+        switch p.format == .jpeg ? p.metadata : nil {  // other files hold neither
         case .all?: parts.append("location kept")
         case .noGps?: parts.append("location left out")
         case MetadataMode.none?: parts.append("camera info and location left out")
@@ -236,12 +236,16 @@ struct ExportChoices: View {
         field(nil, "metadata") {
             row("mappin.and.ellipse", "Location", whereabouts) {
                 toggle("Location", choice(\.metadata, "metadata", isOn: { $0 == .all }, on: .all, off: .noGps))
+                    .disabled(model.format != .jpeg)
             }
         }
     }
 
+    private static let onlyJpeg = "Left out: only JPEG files can hold it"
+
     private var whereabouts: String {
-        switch model.metadata {
+        guard model.format == .jpeg else { return Self.onlyJpeg }
+        return switch model.metadata {
         case .all: "Kept: the files say where each photo was taken"
         case .noGps: "Left out: nobody can see where you were"
         case .none: "Left out, with everything about the camera"
@@ -299,9 +303,11 @@ struct ExportChoices: View {
             }
             row(
                 "camera", "Camera info",
-                model.metadata == MetadataMode.none ? "Left out, and the location with it" : "Kept: camera, lens and settings"
+                model.format != .jpeg ? Self.onlyJpeg
+                    : model.metadata == MetadataMode.none ? "Left out, and the location with it" : "Kept: camera, lens and settings"
             ) {
                 toggle("Camera info", choice(\.metadata, "metadata", isOn: { $0 != MetadataMode.none }, on: .noGps, off: MetadataMode.none))
+                    .disabled(model.format != .jpeg)
             }
             field("Google Photos", "google_photos") { googlePhotos }
             field("Speed", "jobs") {

@@ -5322,7 +5322,7 @@
           "type": "string"
         },
         "reason": {
-          "description": "`Failed` only. Export: the code the report has in `failed`. Import: `name_taken`, other files in the trip have every name it could get, or the name of its camera JPEG (the photo itself is then in the trip).",
+          "description": "`Failed` only. Export: the code the report has in `failed`. Import: `name_taken`, other files in the trip have every name it could get, or the name of its camera JPEG (the photo itself is then in the trip); `copy_failed`, the copy could not be made or did not match, and is not in the trip.",
           "type": [
             "string",
             "null"
@@ -10497,6 +10497,11 @@
             "null"
           ]
         },
+        "tones_before_curve": {
+          "default": false,
+          "description": "That range is of what the photo's own curve starts from, not of the finished picture.",
+          "type": "boolean"
+        },
         "uncropped": {
           "default": false,
           "description": "The whole turned picture on its bounding canvas, crop ignored (S03 §3.1).",
@@ -12466,6 +12471,16 @@
             }
           ]
         },
+        "also_without_backup": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TripAlso"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "backup": {
           "$ref": "#/definitions/TripBackup"
         },
@@ -12525,6 +12540,10 @@
         "next": {
           "$ref": "#/definitions/TripStep"
         },
+        "next_without_backup": {
+          "$ref": "#/definitions/TripStep",
+          "description": "The same two while backing up and clearing the card are hidden (setting `show_backup`)."
+        },
         "photos": {
           "format": "uint64",
           "minimum": 0.0,
@@ -12553,6 +12572,7 @@
         "name",
         "never_exported",
         "next",
+        "next_without_backup",
         "photos",
         "rejects"
       ],

@@ -102,7 +102,7 @@ struct PreferOffer: View {
     @Environment(\.uiPolicy) private var policy
 
     var body: some View {
-        let open = model.offer == true && model.history.isEmpty && model.current != nil
+        let open = model.offer == true && model.history?.isEmpty == true && model.current != nil
         VStack(spacing: 0) {
             if shown {
                 HStack(alignment: .top, spacing: Scale.Space.xs) {
@@ -131,6 +131,6 @@ struct PreferOffer: View {
         .task { await model.readOffer() }
         .onChange(of: open, initial: true) { if !pointed { shown = open } }
         .onChange(of: pointed) { if !pointed { shown = open } }
-        .onChange(of: model.history.isEmpty) { _, none in if !none { model.offer = false } }
+        .onChange(of: model.history?.isEmpty == false) { _, edited in if edited { model.offer = false } }
     }
 }

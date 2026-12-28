@@ -135,7 +135,7 @@ struct ExportView: View {
             case .noGps: "Location left out"
             case .none: "Camera info and location left out"
             }
-        var parts = [place]
+        var parts = [model.format == .jpeg ? place : "No camera info or location in this file type"]
         if model.scope == .all { parts.append("photos exported before too") }
         if model.everyVersion { parts.append("every version") }
         if app.cloud.album != nil, model.format == .jpeg { parts.append("then to \"\(model.album)\" in Google Photos") }

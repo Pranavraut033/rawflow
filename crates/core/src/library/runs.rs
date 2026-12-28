@@ -233,14 +233,15 @@ impl Library {
         })
     }
 
-    /// Every hashed photo's flag, edit and export state, read in one go.
+    /// Every hashed photo's flag, edit and export state, read in one go. An automatic look has its reason as the step's
+    /// label; an Auto without one corrected the photo because the person asked for it, so it counts as by hand.
     pub(crate) fn photos_now(&self) -> Result<HashMap<Hash, PhotoNow>, EditError> {
         type State = (Hash, Option<String>, String, bool);
         let (rows, exports) = self.with(|c| {
             let rows = c
                 .prepare(
                     "SELECT s.hash, s.doc_json, s.flag,
-                       COALESCE(h.origin = 'auto' OR (h.origin = 'migrate' AND s.look_source = 'auto'), 0) FROM state s
+                       COALESCE((h.origin = 'auto' AND h.label IS NOT NULL) OR (h.origin = 'migrate' AND s.look_source = 'auto'), 0) FROM state s
                      LEFT JOIN history h ON h.hash = s.hash AND h.seq = s.cursor",
                 )?
                 .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?

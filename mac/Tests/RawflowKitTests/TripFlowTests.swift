@@ -8,16 +8,16 @@ import Testing
 private func status(
     _ next: TripStep, also: TripAlso? = nil, culled: Bool = true, edited: Int = 0, exported: Int = 0, changed: Int = 0,
     left: Int = 120, raws: Int = 0, exports: SavedCount = SavedCount(files: 0, saved: 0), freed: Bool = false,
-    fromCard: Bool = true, edits: SavedCount = SavedCount(files: 0, saved: 0)
+    fromCard: Bool = true, edits: SavedCount = SavedCount(files: 0, saved: 0), hidden: TripStep = .done
 ) -> TripStatus {
     TripStatus(
-        also: also,
+        also: also, alsoWithoutBackup: nil,
         backup: TripBackup(
             edits: edits, exports: exports, lastRun: nil, rawDests: [],
             raws: SavedCount(files: fromCard ? 120 : 0, saved: raws), videos: SavedCount(files: 0, saved: 0)),
         card: fromCard ? TripCard(freeable: 0, freeableBytes: 0, freed: freed, onCard: 0, present: true) : nil,
         changed: changed, culled: culled, edited: edited, exported: exported, exportsDirs: [], folder: 7,
-        name: "Iceland", neverExported: left, next: next, photos: 120, rejects: 0, trip: fromCard ? "Iceland" : nil)
+        name: "Iceland", neverExported: left, next: next, nextWithoutBackup: hidden, photos: 120, rejects: 0, trip: fromCard ? "Iceland" : nil)
 }
 
 private func states(_ s: TripStatus) -> [FlowMark.State] { s.marks.map(\.state) }
@@ -115,12 +115,8 @@ func hidden_backing_up_leaves_no_step_word_or_button_of_it() {
         #expect(s.next == .done && s.nextButton(afterExport: true) == nil && s.alsoButton == nil)
         #expect(s.chips(backingUp: false).map(\.label) == ["Done"])
     }
-    // Nobody worked on it yet: the photos come first.
-    let early = seen(status(.freeCard, culled: false, raws: 120))
-    #expect(early.next == .cull && early.also == .edit)
-    #expect(seen(status(.freeCard, raws: 120)).next == .edit)
     // Every other step is the core's own.
-    let export = seen(status(.export, also: .backUp, exported: 29, left: 91, raws: 120))
+    let export = seen(status(.export, also: .backUp, exported: 29, left: 91, raws: 120, hidden: .export))
     #expect(export.next == .export && export.alsoButton == nil)
     #expect(export.chips().map(\.label) == ["91 to export", "Backed up"])
     #expect(export.chips(backingUp: false).map(\.label) == ["91 to export"])
