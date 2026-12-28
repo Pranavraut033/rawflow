@@ -2,6 +2,7 @@
 // One section of the Fine-tune panel, and the fold heading.
 import RawflowKit
 // Named one by one: the generated `View` (`preview::View`) would hide SwiftUI's.
+import enum RawflowProtocol.AutoScope
 import enum RawflowProtocol.AutoWb
 import struct RawflowProtocol.PanelControl
 import struct RawflowProtocol.PanelSection
@@ -68,17 +69,8 @@ struct SectionView: View {
 
     /// The header's small buttons: Auto where the section has one, then Reset.
     @ViewBuilder private var buttons: some View {
-        if let auto = section.controls.first(where: { $0.kind == .auto }) {
-            Button { model.autoLight() } label: { Text(verbatim: auto.label) }
-                .kitButton(.chip(on: false), tokens, busy: model.autoEditing == .light)
-                .help("Auto light adjustments")
-        }
-        if section.id == "detail" {
-            Button("Auto") { model.autoNoise() }
-                .kitButton(.chip(on: false), tokens, busy: model.autoEditing == .noise)
-                .help("Auto noise reduction")
-                .accessibilityLabel("Auto noise reduction")
-        }
+        // The core names a section's Auto as the section.
+        if let scope = AutoScope(rawValue: section.id) { AutoChip(model: model, scope: scope, tokens: tokens) }
         Button("Reset") { model.resetSection(section.id) }
             .kitButton(.chip(on: false), tokens)
             .disabled(!model.canReset(section: section.id))

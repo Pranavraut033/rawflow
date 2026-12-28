@@ -168,6 +168,7 @@ extension AppModel {
         phase = .loading("Restoring your library…")
         await saving?.value
         _ = await edit.infoSaving?.value
+        await quick.settle()
         await edit.stepsEnded()
         await edit.flush()
         var (done, failure): (CopyRestored?, String?) = (nil, nil)

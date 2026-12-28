@@ -47,6 +47,7 @@ struct EditView: View {
             .focusSection()
         }
         .versionQuestions(model)
+        .preferSheet(model, tokens)
         .sheet(isPresented: Binding(get: { model.app.pasting }, set: { model.app.pasting = $0 })) {
             PasteSheet(
                 initial: model.app.pasteGroups, tokens: tokens,

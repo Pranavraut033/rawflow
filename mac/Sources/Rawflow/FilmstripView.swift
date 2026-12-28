@@ -20,6 +20,7 @@ struct StripLine: View {
             if n > 1 {
                 Text(verbatim: "\(n) selected").fontWeight(.semibold).numberRoll(n)
                 Group {
+                    AutoBatchButton(app: app, keys: app.editTargets, kind: .chip(on: false), tokens: tokens)
                     Button("Apply this edit…") { app.applyPicker() }
                         .help(Text(verbatim: "Put this photo's edit on the \(n) selected photos"))
                     Button("Suggest looks") { app.autoEdit() }

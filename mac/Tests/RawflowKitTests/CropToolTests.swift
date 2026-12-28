@@ -522,13 +522,15 @@ func auto_keeps_a_crop_finished_while_it_is_saved() async throws {
 func auto_light_and_noise_keep_a_crop_finished_meanwhile() async throws {
     let cropOp = #"{"geometry":{"crop":[0.1,0.1,0.5,0.5]}}"#
     let (light, noise) = (#"{"basic":{"shadows":10}}"#, #"{"detail":{"nr":{"luma":10}}}"#)
-    for (command, ops, path) in [
-        (Command.editAutoLight, light, "basic.shadows"), (.editAutoNoise, noise, "detail.nr.luma"),
+    let command = Command.editAuto
+    for (scope, ops, path) in [
+        (AutoScope.light, light, "basic.shadows"), (.detail, noise, "detail.nr.luma"),
     ] {
         let (_, model, serve) = try await editing()
         serve.held = [command]
-        serve.answers[command] = #"{"v":2,"ops":[\#(ops)]}"#
-        if command == .editAutoLight { model.autoLight() } else { model.autoNoise() }
+        func fix(_ ops: String) -> String { #"{"doc":{"v":2,"ops":[\#(ops)]},"parts":[],"wrote":true}"# }
+        serve.answers[command] = fix(ops)
+        if scope == .light { model.autoLight() } else { model.autoNoise() }
         await until("asked") { serve.reqs(command).count == 1 }
         model.toggleCropping()
         model.cropDraft = half
@@ -540,12 +542,12 @@ func auto_light_and_noise_keep_a_crop_finished_meanwhile() async throws {
         await serve.letGo(command)
         await until("the crop is sent") { serve.reqs(.libraryCommit).count == 1 }
         #expect(serve.reqs(command).count == 1, "not asked again before the crop is saved")
-        serve.answers[command] = #"{"v":2,"ops":[\#(ops),\#(cropOp)]}"#
+        serve.answers[command] = fix("\(ops),\(cropOp)")
         await serve.letGo(.libraryCommit)
         await until("done") { model.autoEditing == nil }
         #expect(serve.reqs(command).count == 2)
         #expect(try crop(of: try #require(serve.reqs(.libraryCommit).first)) == half)
-        #expect(crop(model) == half && DocPath.get(model.doc, path)?.number == 10, "\(command): \(model.doc.text())")
+        #expect(crop(model) == half && DocPath.get(model.doc, path)?.number == 10, "\(scope): \(model.doc.text())")
     }
 }
 

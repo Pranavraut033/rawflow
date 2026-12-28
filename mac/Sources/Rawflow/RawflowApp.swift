@@ -43,6 +43,7 @@ struct RawflowApp: App {
             CommandGroup(after: .help) { items("Help") }
             CommandMenu("Photo") {
                 items("Photo")
+                Button("Suggest a look") { app.menu(EditModel.suggestLook) }.disabled(!app.enabled(EditModel.suggestLook))
                 Divider()
                 VersionsMenu(app: app)
             }

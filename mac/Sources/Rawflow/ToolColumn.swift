@@ -8,8 +8,8 @@ struct ToolColumn: View {
     let tokens: Tokens
     let focus: FocusState<FocusStop?>.Binding
     let tab: (KeyPress, FocusStop) -> KeyPress.Result
-    /// Where the keyboard stands: ↑ and ↓ only move it, Return opens.
-    @State private var at = EditTool.fineTune
+    /// Where the keyboard stands: ↑ and ↓ only move it, Return opens. Nil is Auto, above the tools.
+    @State private var at: EditTool? = .fineTune
     @State private var byPointer = false
     /// The ring is for the keyboard; a click leaves none.
     @State private var ring = false
@@ -24,6 +24,8 @@ struct ToolColumn: View {
 
     var body: some View {
         VStack(spacing: Scale.Space.xs / 2) {
+            auto
+            Rectangle().fill(tokens(.line)).frame(height: 1).padding(Scale.Space.s).accessibilityHidden(true)
             ForEach(EditTool.allCases, id: \.self) { button($0) }
             Spacer(minLength: 0)
         }
@@ -40,9 +42,9 @@ struct ToolColumn: View {
             ring = true
             switch key {
             case .control(let by):
-                let free = EditTool.allCases.filter { !off($0) }
+                let free: [EditTool?] = (model.controlsOff ? [] : [nil]) + EditTool.allCases.filter { !off($0) }
                 if let i = free.firstIndex(of: at), free.indices.contains(i + by) { at = free[i + by] }
-            case .enter: model.openTool(at)
+            case .enter: if let at { model.openTool(at) } else { model.autoFix(.all) }
             case .tab(let i): model.openTool(EditTool.allCases[i])
             case .leave where !model.cropping && !model.toolOpen: focus.wrappedValue = .photo
             default: return false
@@ -51,6 +53,13 @@ struct ToolColumn: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Edit tools")
+    }
+
+    private var auto: some View {
+        AutoMaster(model: model, tokens: tokens) { if startedByPointer { ring = false } }
+            .overlay {
+                FocusRingShape(on: ring && focus.wrappedValue == .toolStrip && at == nil, tokens: tokens, cornerRadius: Scale.Radius.medium)
+            }
     }
 
     private func button(_ tool: EditTool) -> some View {

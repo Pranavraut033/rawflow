@@ -981,18 +981,11 @@ struct SelectionPanel: View {
                 .disabled(none)
                 Divider()
                 VStack(alignment: .leading, spacing: Scale.Space.s) {
-                    SectionLabel("Apply to the selection", tokens)
-                    Menu {
-                        ForEach(app.presets) { p in Button(p.name) { app.applyPreset(p.id) } }
-                    } label: {
-                        wide("Apply preset")
-                    }
-                    .menuStyle(.button).menuIndicator(.hidden).kitButton(.secondary, tokens)
-                    .disabled(none || app.presets.isEmpty || app.batchRunning)
+                    QuickEditControls(app: app, keys: targets.map(\.key), tokens: tokens)
                     HStack(spacing: Scale.Space.s) {
                         Button { app.paste() } label: { wide("Paste edits…") }
                             .kitButton(.secondary, tokens, busy: app.pasteOpening)
-                        Button { app.autoLook() } label: { wide("Auto look") }.kitButton(.secondary, tokens)
+                        Button { app.autoLook() } label: { wide(n > 1 ? "Suggest looks" : "Suggest a look") }.kitButton(.secondary, tokens)
                     }
                     .disabled(none || app.batchRunning)
                     // Held open, so what is below stays put when a batch starts and ends.
