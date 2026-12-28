@@ -298,3 +298,6 @@ Everything below is Claude's pick, not the owner's.
 - The curve's five parts stand at 10, 30, 50, 70 and 90 % with their names under the graph; a waiting point becomes real only when it is moved. (reversible: yes)
 - Details shows exposure and icon rows first, then the description, close-ups and a closed "All details". (reversible: yes)
 - Step 1 was committed before its tests were updated, so that the page workers could start from it. (reversible: yes)
+- Auto level and Upright are left out: the detector acted on 37 % of 376 turned photos, and the bar was 40 % (`docs/spikes.md`). Draw a line and Guided ship. (reversible: yes)
+- The smart lasso is left out: 8 of 14 fresh clear objects were usable, and the bar was 8 of 10. The plain lasso is a new stored mask shape nobody asked for alone, so it is not merged; it waits as commit `dfde563`. (reversible: yes)
+- "Show backing up and clearing the card" (off by default) hides Backups, Back up and Clear the card from every page and menu. The commands and their checks do not change. (reversible: yes)
