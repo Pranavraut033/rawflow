@@ -104,9 +104,10 @@
 
 <section id="backup" aria-labelledby="h-bak">
   <h2 id="h-bak">4. Back up</h2>
-  <p class="lead">Every photo has a twin on the drive: two matching frames of film. A frame that is missing or changed curls up. <b>Press and hold</b> a curled one to copy it again.</p>
-  <div class="win plain"><div class="twins" id="twins"></div><p class="line" id="twl" aria-live="polite"></p>
-    <button id="twall">Copy all three again</button> <button id="twre">Start over</button></div>
+  <p class="lead">Every photo has a twin on the drive: two matching frames of film. A frame that is missing or changed curls up. <b>Rest the pointer</b> on a photo for half a second to see it large; the preview then follows you until you leave this box. <b>Click</b> to keep one. <b>Press and hold</b> a curled one to copy it again.</p>
+  <div class="win plain bak" id="bw"><div class="twins" id="twins" role="group" aria-label="Photos and their copies"></div>
+    <aside><div class="tpv" id="tpv"></div><p class="line" id="twl" aria-live="polite"></p>
+      <button id="twall">Copy all three again</button> <button id="twre">Start over</button></aside></div>
 </section>
 
 <section id="export" aria-labelledby="h-exp">

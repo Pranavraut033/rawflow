@@ -242,6 +242,14 @@ Wherever photos stand in a row, the row looks like a strip of negatives: Edit's 
 
 **Export remembers.** The first screen is one line, "JPEG, full size, to Pictures", one button and "Change". GPS location is taken out unless the person keeps it. [P: today's default keeps it]
 
+**Seeing a photo on the Backup page** [O]: resting the pointer on a pair for half a second, or clicking it, shows the photo large. Once the hover preview is open it stays, and goes only
+when the pointer leaves the section (owner, 2026-12-28). Details [P], drawn in the sketch:
+
+- The preview has a fixed place beside the pairs, so it never hides the photos being pointed at. While it is open it changes at once to the photo under the pointer; only the first one waits.
+- A click keeps one photo there, also after the pointer leaves. Another click on it, Escape or × closes it.
+- It shows the photo, its name and whether the copy matches. A pair that does not match also gets "Copy it again", so holding is not the only way.
+- Holding a curled pair still copies it again and does not count as a click. By keyboard: arrows move, Enter opens and closes, holding Enter copies.
+
 **Backup and clearing the card do not lead** (owner, 2026-12-26). They stay hidden behind one setting at launch, as first-launch.md §3.7 says, but are designed now so nothing unfinished shows.
 
 ### 5.2b Settings: an ordinary window with tabs [O]
