@@ -1,0 +1,17 @@
+# Throwaway spike (S15 §3.6): can colour and edges alone pull a loose loop in to an object? Not a workspace member.
+[package]
+name = "rawflow-lasso-spike"
+version = "0.0.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+
+[workspace]
+
+[dependencies]
+rawflow-core = { path = "../../crates/core", default-features = false }
+rayon = "1"
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[profile.release]
+debug = false

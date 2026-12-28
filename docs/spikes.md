@@ -1391,3 +1391,28 @@ the product's resample by ±1, ±2.5, ±5 and ±8°, shrunk to 1,200 px and meas
 slider makes. Up to three lines fit exactly unless a slider reaches its end. With four, Guided takes the best compromise and refuses when a line stays more than 1° off (1° is a proposal: `MAX_RESIDUAL_DEG`).
 
 **Empty corners with Vertical and Horizontal** are cropped already, always (`geometry::Perspective`; test `perspective_crop_and_uncropped_stay_within_bounds`), so nothing was added.
+
+## Smart lasso: pulling a loose line in to an edge (2026-12-28, S15 §3.6)
+
+**Result: our own colour-and-edge method does not pass, so the product has the plain lasso only.** On clear objects it had never seen it was usable or better on 8 of 14 (57 %); 8 of 10 was asked for.
+Speed is no problem: about 60 to 110 ms per loop.
+
+Spike: `spikes/lasso` (`cargo run --release -- run <cache dir> fresh.txt <raw dir>`). Outside the line is background. Colours outside and inside are summed up as up to 16 blobs of colour and place each; every cell
+of a 384-cell piece is priced as one or the other; the cheapest outline that likes to run along edges is found (total variation, Chambolle and Pock 2011), and the blobs are made again from it, five times. The largest
+piece is kept without its holes. No model, no random numbers. 42 loose, wobbly loops on 18 CC0 samples, each decode shrunk to 3,000 px.
+
+An agent looked at each overlay; **the owner has not judged them.** Good: the outline follows the object. Usable: one more loop or brush stroke repairs it. Bad: the rest.
+
+| Set | Good | Usable | Bad |
+|---|---|---|---|
+| **Fresh (the gate): 14 clear objects, picked after the settings were fixed** | 4: apple, bananas, green toy, window | 4: chimney, yellow bin (with the fence behind it), white house (without its roof), tomatoes | 6: white flower (with its leaves), white cap (a third missing), firs at sunset (with the bright sky), orange house, two clay animals beside others |
+| First gate: 16 clear objects, final settings | 7: toy, packet, two colour charts, ferry, salami, tower | 6: bottle, car, conifer, ship, barn, coffee bag | 3: tomato, red apple, coffee tin |
+| Used from the start for tuning: 6 | 2 | 3 | 1: clay animal beside others |
+
+- **The first settings** were usable or better on about 10 of the 16 in the first gate. That set was then used for tuning (85 random settings and some by hand), so its 13 of 16 is no proof. The fresh set is.
+- **Why it fails:** (1) part of the object has a colour that is also outside the line, such as a red apple beside tomatoes or a clay animal beside two more: that part is cut off; (2) something inside the line
+  is seen nowhere outside it, such as the bright strip of sky behind the firs: it is taken in. More tuning moved errors from one kind to the other. Colour and edges do not say what belongs together.
+- **Where it is good:** one object with its own colours in front of something even. The ferry, the tower, the charts and the salami are close to exact.
+- **Time per loop,** lowest and middle of 7 runs, all 42 loops: 56 to 108 ms and 58 to 112 ms, without the decode, on a busy Mac.
+- **Six loops expected to be hard** (a ring, a trunk, three trees, a planted barrel) did better than expected: only the willow was bad. The ring's hole is always filled.
+- **Next, if wanted:** the small model as an optional download (S15 §3.6). Its licence was not read and its lasso input not tested here.
