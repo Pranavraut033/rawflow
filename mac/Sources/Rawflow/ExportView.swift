@@ -75,7 +75,7 @@ struct ExportView: View {
         VStack(alignment: .leading, spacing: Scale.Space.xl) {
             ExportRoom(model: model, stillWorking: stillWorking, tokens: tokens)
             HStack(alignment: .top, spacing: Scale.Space.xl) {
-                ExportSample(model: model, tokens: tokens).frame(maxWidth: .infinity)
+                SamplePhoto(app: app, tokens: tokens).frame(maxWidth: .infinity)
                 controls.frame(width: 440, alignment: .leading)
                     .loading(model.reading, label: "Reading your export settings…") { SkeletonCard(tokens: tokens, lines: 3) }
             }
@@ -265,9 +265,9 @@ struct ExportView: View {
             if let failed = model.failedText() {
                 detailsLine(.error, failed, title: "Photos that were not saved", lines: model.failedLines)
             }
-            // The photos this plan never took, so the count above is not read as all of them.
-            if case .ready(let plan) = model.plan, !plan.skipped.isEmpty {
-                NoticeLine(.warning, "\(ExportModel.counted(plan.skipped.count, files: model.ranFiles)) could not be exported", tokens)
+            // The photos the plan never took, so the count above is not read as all of them.
+            if model.ranSkipped > 0 {
+                NoticeLine(.warning, "\(ExportModel.counted(model.ranSkipped, files: model.ranFiles)) could not be exported", tokens)
             }
             HStack(spacing: Scale.Space.m) {
                 if missing > 0 {
@@ -339,10 +339,12 @@ struct ExportView: View {
 }
 
 /// One of the photos beside the choices. Once the engine can make its file, it shows that file and what it weighs.
-private struct ExportSample: View {
-    let model: ExportModel
+private struct SamplePhoto: View {
+    let app: AppModel
     let tokens: Tokens
     @State private var file: ExportModel.SampleFile?
+
+    private var model: ExportModel { app.export }
 
     /// The settings are kept when the slider comes to rest, so this changes then and not during a drag.
     private struct Ask: Equatable {
@@ -351,13 +353,19 @@ private struct ExportSample: View {
     }
 
     var body: some View {
-        let ask = Ask(settings: model.saved, hash: model.photos.first?.hash)
+        let item = app.exportItems.first
+        let thumb = item.flatMap { app.thumbs[$0.key] ?? app.lastThumbs[$0.key] }
+        let ask = Ask(
+            settings: model.saved, hash: item.flatMap { if case .hash(let hash) = $0.key { hash } else { nil } })
         VStack(alignment: .leading, spacing: Scale.Space.s) {
-            FadeImage(image: file?.image ?? model.edited(0), tokens: tokens)
-                .accessibilityLabel(Text(verbatim: "Sample photo, \(model.photos.first?.name ?? "")"))
+            FadeImage(
+                image: file?.image ?? thumb, failed: item.map { app.failedThumbs.contains($0.key) } ?? true, tokens: tokens
+            )
+            .accessibilityLabel(Text(verbatim: "Sample photo, \(item?.name ?? "")"))
+            .task(id: thumb == nil ? item?.key : nil) { if let item { await app.thumbnail(item) } }
             // Two lines, kept while there is nothing true to say about the weight.
             VStack(alignment: .leading, spacing: 0) {
-                Text(verbatim: model.photos.first?.name ?? " ").lineLimit(1).truncationMode(.middle)
+                Text(verbatim: item?.name ?? " ").lineLimit(1).truncationMode(.middle)
                 Text(verbatim: file.map { "\(size($0.bytes)), about \(size($0.allBytes)) for all" } ?? " ").monospacedDigit()
             }
             .font(.scale(.label)).muted(tokens)

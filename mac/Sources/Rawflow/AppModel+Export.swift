@@ -105,6 +105,8 @@ final class ExportModel {
     private(set) var ranFolder: Int?
     /// The settings of the run shown; its folder is where those files went, whatever is chosen since.
     private(set) var ran: ExportSettings?
+    /// How many that run's plan could not take.
+    private(set) var ranSkipped = 0
     /// The photos of the plan, or of the run once there is one, and where each stands.
     private(set) var photos: [TrayPhoto] = []
     var tray = ExportTray()
@@ -428,7 +430,10 @@ final class ExportModel {
 
     func start() {
         guard case .ready(let ready) = plan, !ready.items.isEmpty, !checking, case .idle = run, let client = app.client else { return }
+        // A typed length or name is kept on Return or on leaving its field; a click here does neither.
+        if form(dest: nil) != saved { return commit(name == saved?.name ? "resize" : "name") }
         lay(ready.items)
+        ranSkipped = ready.skipped.count
         ranFiles = inFiles
         ranFolder = app.folder ?? app.folders.holding(ready.items.map(\.sourcePath))
         ran = ready.settings
@@ -486,7 +491,9 @@ final class ExportModel {
                     run = .done(ExportReport(cancelled: cancelling, failed: [], stopped: nil, written: []))
                 } else {
                     try await work(
-                        ExportPlan(items: items, settings: fresh.settings, skipped: []), client, album: items.map(\.hash))
+                        ExportPlan(items: items, settings: fresh.settings, skipped: []), client,
+                        // All of the run: this offer replaces the one the stopped run left.
+                        album: Array(Set(photos.map(\.hash))))
                 }
             } catch {
                 failRun(error)

@@ -181,6 +181,10 @@ struct ExportChoices: View {
                 set: { model.quality = Int($0.rounded()) }, onEditingChanged: { if !$0 { model.commit("quality") } }
             )
             .accessibilityValue(Text(verbatim: "\(model.quality), \(Self.parts[part].name)"))
+            .accessibilityAdjustableAction { way in
+                model.quality = min(100, max(1, model.quality + (way == .increment ? 1 : -1)))
+                model.commit("quality")
+            }
             .onKeyPress(keys: [.leftArrow, .rightArrow], phases: .all) { press in
                 if press.phase == .up {
                     model.commit("quality")

@@ -35,7 +35,7 @@ struct ExportRoom: View {
         .task(id: tray.next) {
             guard let next = tray.next else { return }
             try? await Task.sleep(for: .seconds(max(0, next - ExportModel.now)))
-            if !Task.isCancelled { model.tray.advance(to: ExportModel.now) }
+            if !Task.isCancelled { model.tray.advance(to: max(next, ExportModel.now)) }
         }
         .task(id: wanted) { await model.readPictures(wanted) }
     }
