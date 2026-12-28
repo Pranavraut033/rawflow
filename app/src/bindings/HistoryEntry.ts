@@ -3,7 +3,8 @@
 import type { StateDoc } from "./StateDoc";
 
 /**
- * One `history` row (S01 §3.4), as `history` lists it. `document` is `Unreadable` for an
+ * One `history` row (S01 §3.4), as `history` lists it; `label` also holds the reason of an `auto` entry and the photo a
+ * `paste` came from. `document` is `Unreadable` for an
  * `unreadable` entry and for text that does not parse; `readable` is false only for the first.
  */
 export type HistoryEntry = { seq: number, origin: string, label: string | null, device: string, created_at: string, 

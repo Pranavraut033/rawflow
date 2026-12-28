@@ -589,6 +589,45 @@
         "type": "array"
       }
     },
+    "library_history_doc": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/RestoreReq"
+      },
+      "res": {
+        "$ref": "#/definitions/EditDoc"
+      }
+    },
+    "library_history_go": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/RestoreReq"
+      },
+      "res": {
+        "type": "boolean"
+      }
+    },
+    "library_history_name": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/HistoryNameReq"
+      },
+      "res": {
+        "type": "null"
+      }
+    },
+    "library_history_rows": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/HashReq"
+      },
+      "res": {
+        "items": {
+          "$ref": "#/definitions/HistoryRow"
+        },
+        "type": "array"
+      }
+    },
     "library_info_get": {
       "kind": "quick",
       "req": {
@@ -4812,6 +4851,36 @@
       ],
       "type": "object"
     },
+    "FoldedStep": {
+      "description": "One step inside a folded row; its control is the row's.",
+      "properties": {
+        "created_at": {
+          "type": "string"
+        },
+        "new": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "old": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "created_at",
+        "seq"
+      ],
+      "type": "object"
+    },
     "Folder": {
       "properties": {
         "id": {
@@ -5410,7 +5479,7 @@
       "type": "object"
     },
     "HistoryEntry": {
-      "description": "One `history` row (S01 §3.4), as `history` lists it. `document` is `Unreadable` for an `unreadable` entry and for text that does not parse; `readable` is false only for the first.",
+      "description": "One `history` row (S01 §3.4), as `history` lists it; `label` also holds the reason of an `auto` entry and the photo a `paste` came from. `document` is `Unreadable` for an `unreadable` entry and for text that does not parse; `readable` is false only for the first.",
       "properties": {
         "created_at": {
           "type": "string"
@@ -5463,6 +5532,118 @@
         "pinned",
         "readable",
         "seq"
+      ],
+      "type": "object"
+    },
+    "HistoryNameReq": {
+      "additionalProperties": false,
+      "properties": {
+        "hash": {
+          "type": "string"
+        },
+        "name": {
+          "description": "1 to 80 characters; null takes the name away.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "hash",
+        "seq"
+      ],
+      "type": "object"
+    },
+    "HistoryRow": {
+      "description": "One row of the History list, ready to draw.",
+      "properties": {
+        "blocked": {
+          "description": "Why the step cannot be opened; None for one that can.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "created_at": {
+          "description": "UTC, `YYYY-MM-DDTHH:MM:SS`, without a zone suffix.",
+          "type": "string"
+        },
+        "detail": {
+          "description": "A second line: Auto's reason, or what a paste changed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "is_current": {
+          "description": "The photo's edit is this step.",
+          "type": "boolean"
+        },
+        "is_later": {
+          "description": "Undone: Redo leads here. The next edit removes it, unless it has a name or was made in another version.",
+          "type": "boolean"
+        },
+        "kept": {
+          "description": "Kept beside the undo steps (a snapshot, a named step whose neighbours are gone): going there adds a copy.",
+          "type": "boolean"
+        },
+        "name": {
+          "description": "The name a person gave the step.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "new": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "old": {
+          "description": "The value before and after, as the control shows it (\"+35\", \"Daylight\", \"On\"); both or neither.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "section": {
+          "description": "For the icon: a panel section (`light`, `wb`, `colour`, `detail`, `effects`, `geometry`, `optics`), or `retouch`, `masks`, `look`, `auto`, `paste`, `reset`, `version`, `file` (the original, an import, a sync), `several`.",
+          "type": "string"
+        },
+        "seq": {
+          "description": "The step a click goes to; for a folded row its newest one.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "steps": {
+          "description": "The steps this row folds, newest first, itself included; empty when it is one step.",
+          "items": {
+            "$ref": "#/definitions/FoldedStep"
+          },
+          "type": "array"
+        },
+        "title": {
+          "description": "\"Blacks\", \"Exposure, Contrast, 2 more\", \"Auto: Muted Slide 70%\", \"Pasted from DSC01408\", \"Original\".",
+          "type": "string"
+        }
+      },
+      "required": [
+        "created_at",
+        "is_current",
+        "is_later",
+        "kept",
+        "section",
+        "seq",
+        "steps",
+        "title"
       ],
       "type": "object"
     },
@@ -8536,6 +8717,14 @@
           },
           "type": "array"
         },
+        "source": {
+          "default": null,
+          "description": "The photo `doc_json` was copied from, so History can name it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "targets": {
           "items": {
             "$ref": "#/definitions/ItemKey"
@@ -9192,7 +9381,12 @@
           "type": "string"
         },
         "preset_id": {
-          "type": "string"
+          "default": null,
+          "description": "The look to try on `doc_json`; absent = `doc_json` as it is (a History step).",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "request_id": {
           "format": "uint64",
@@ -9217,7 +9411,6 @@
       },
       "required": [
         "doc_json",
-        "preset_id",
         "request_id",
         "session"
       ],

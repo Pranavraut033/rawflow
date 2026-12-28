@@ -1045,6 +1045,7 @@ fn s05_a36_edit_paste_and_history_wrappers() {
     let core = rawflow_core::workflow::paste_batch(
         &lib,
         &source,
+        Some(&a),
         &groups,
         &targets,
         &|_| {},

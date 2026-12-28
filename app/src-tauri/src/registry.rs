@@ -23,8 +23,8 @@ use rawflow_core::edit::{
 };
 use rawflow_core::export::ExportPlan;
 use rawflow_core::library::{
-    BatchReport, CopyPlan, Counts, ExportState, Folder, FolderId, HistoryEntry, Item, LibraryCopy,
-    Meta, PanelState, PhotoInfo, PhotoState, PhotoVersions, Query,
+    BatchReport, CopyPlan, Counts, ExportState, Folder, FolderId, HistoryEntry, HistoryRow, Item,
+    LibraryCopy, Meta, PanelState, PhotoInfo, PhotoState, PhotoVersions, Query,
 };
 use rawflow_core::models::ModelInfo;
 use rawflow_core::notes::Severity;

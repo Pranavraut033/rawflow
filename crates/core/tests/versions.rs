@@ -487,3 +487,209 @@ fn s08_a57_a_version_changed_after_the_plan_is_not_exported() {
     let codes: Vec<&str> = rep.failed.iter().map(|f| f.1.as_str()).collect();
     assert_eq!(codes, ["E_EXPORT_PLAN", "E_EXPORT_PLAN"]);
 }
+
+// ---------- S15 §3.7: the History list (cases H-1 to H-9 of docs/v2/competitor-study.md §3.5) ----------
+
+/// The one-line form of a row: the title and values, and whether it is current or later.
+fn drawn(r: &Rig) -> Vec<String> {
+    let rows = r.lib.history_rows(&r.h).unwrap();
+    rows.iter()
+        .map(|w| {
+            let v = match (&w.old, &w.new) {
+                (Some(a), Some(b)) => format!(" {a} → {b}"),
+                _ => String::new(),
+            };
+            let at = match (w.is_current, w.is_later) {
+                (true, false) => " *",
+                (false, true) => " later",
+                (false, false) => "",
+                _ => panic!("current and later"),
+            };
+            format!("{}{v}{at}", w.title)
+        })
+        .collect()
+}
+
+fn sql(r: &Rig, q: &str) {
+    rusqlite::Connection::open(r.root.join("data/library.db"))
+        .unwrap()
+        .execute_batch(q)
+        .unwrap();
+}
+
+#[test]
+fn s15_h4_nudges_of_one_control_fold_and_split_at_the_marker() {
+    let r = rig("e7-fold");
+    for v in ["10", "11", "12", "13", "14"] {
+        r.contrast(v);
+    }
+    assert_eq!(drawn(&r), ["Contrast 0 → +14 *", "Original"]);
+    let rows = r.lib.history_rows(&r.h).unwrap();
+    assert_eq!(
+        (rows[0].section.as_str(), rows[0].steps.len()),
+        ("light", 5)
+    );
+    assert_eq!(rows[0].steps[0].seq, rows[0].seq);
+    assert!(r.lib.undo(&r.h).unwrap());
+    assert_eq!(r.now(), 13.0, "undo still goes back one nudge");
+    assert_eq!(
+        drawn(&r),
+        ["Contrast +13 → +14 later", "Contrast 0 → +13 *", "Original"]
+    );
+    // More than a minute apart is two rows.
+    sql(
+        &r,
+        "UPDATE history SET created_at = '2026-01-01T10:00:00' WHERE seq <= 3;
+             UPDATE history SET created_at = '2026-01-01T10:01:01' WHERE seq > 3;",
+    );
+    assert!(r.lib.redo(&r.h).unwrap());
+    assert_eq!(
+        drawn(&r),
+        ["Contrast +11 → +14 *", "Contrast 0 → +11", "Original"]
+    );
+}
+
+#[test]
+fn s15_h6_going_to_a_step_adds_none_and_later_ones_stay_until_an_edit() {
+    let r = rig("e7-go");
+    for v in ["10", "20", "30"] {
+        r.contrast(v);
+    }
+    let before = r.lib.history(&r.h).unwrap();
+    assert!(r.lib.go_to_step(&r.h, 2).unwrap());
+    assert!(!r.lib.go_to_step(&r.h, 2).unwrap(), "already there");
+    assert_eq!(r.now(), 10.0);
+    let after = r.lib.history(&r.h).unwrap();
+    assert_eq!(after.len(), before.len());
+    // The same place undo reaches; redo walks on from it.
+    assert!(r.lib.redo(&r.h).unwrap());
+    assert_eq!(r.now(), 20.0);
+    assert!(r.lib.go_to_step(&r.h, 4).unwrap());
+    assert_eq!(r.now(), 30.0);
+    assert_eq!(code(r.lib.go_to_step(&r.h, 99)), "E_HISTORY_UNKNOWN");
+    let state = r.lib.state(&r.h).unwrap();
+    let old = r.lib.step_doc(&r.h, 2).unwrap();
+    assert!(old.to_canonical_json().contains("10"));
+    assert_eq!(r.lib.state(&r.h).unwrap(), state, "reading writes nothing");
+    r.lib.go_to_step(&r.h, 2).unwrap();
+    r.contrast("40");
+    assert_eq!(drawn(&r)[0], "Contrast 0 → +40 *");
+    assert_eq!(r.lib.history(&r.h).unwrap().len(), 3);
+    // Across versions it opens the one the step was made in.
+    r.lib.version_add(&r.h, None).unwrap();
+    r.contrast("50");
+    let v2 = r.lib.history(&r.h).unwrap()[0].seq;
+    assert!(r.lib.go_to_step(&r.h, 2).unwrap());
+    assert_eq!(r.at(), (1, 10.0));
+    assert!(r.lib.go_to_step(&r.h, v2).unwrap());
+    assert_eq!(r.at(), (2, 50.0));
+}
+
+#[test]
+fn s15_h6_a_named_step_outlives_every_pruning_and_changes_no_undo() {
+    let r = rig("e7-name");
+    for v in ["10", "20", "30"] {
+        r.contrast(v);
+    }
+    r.lib.name_step(&r.h, 3, Some("  Warm ")).unwrap();
+    r.lib.name_step(&r.h, 4, Some("Last")).unwrap();
+    assert_eq!(code(r.lib.name_step(&r.h, 4, Some(" "))), "E_ARG");
+    assert_eq!(code(r.lib.name_step(&r.h, 99, None)), "E_HISTORY_UNKNOWN");
+    let named = |seq: u64| {
+        let rows = r.lib.history_rows(&r.h).unwrap();
+        let w = rows.into_iter().find(|w| w.seq == seq).unwrap();
+        (w.name, w.kept)
+    };
+    assert_eq!(named(3), (Some("Warm".into()), false));
+    // Undo passes through a named step as through any other.
+    assert!(r.lib.undo(&r.h).unwrap());
+    assert_eq!(r.now(), 20.0);
+    assert!(r.lib.undo(&r.h).unwrap());
+    // An edit replaces the later steps; the named ones are kept beside them.
+    r.contrast("15");
+    assert_eq!(named(3), (Some("Warm".into()), true));
+    assert_eq!(named(4), (Some("Last".into()), true));
+    assert!(r.lib.undo(&r.h).unwrap());
+    assert_eq!(r.now(), 10.0, "not the kept step");
+    assert!(r.lib.redo(&r.h).unwrap());
+    // The 200 limit.
+    r.lib.name_step(&r.h, 2, Some("First")).unwrap();
+    for i in 0..205 {
+        r.contrast(&format!("{}", 20 + i % 2));
+    }
+    assert_eq!(named(2), (Some("First".into()), true));
+    let left = r.lib.history(&r.h).unwrap();
+    assert_eq!(left.iter().filter(|e| !e.pinned).count(), 200);
+    // A kept step comes back as a copy.
+    let n = left.len();
+    assert!(r.lib.go_to_step(&r.h, 2).unwrap());
+    assert_eq!(r.now(), 10.0);
+    assert_eq!(r.lib.history(&r.h).unwrap()[0].origin, "restore");
+    assert!(r.lib.history(&r.h).unwrap().len() >= n);
+    // Deleting its version.
+    r.lib.version_add(&r.h, None).unwrap();
+    r.contrast("77");
+    let seq = r.lib.history(&r.h).unwrap()[0].seq;
+    r.lib.name_step(&r.h, seq, Some("B")).unwrap();
+    r.lib.version_delete(&r.h, 2).unwrap();
+    assert_eq!(named(seq), (Some("B".into()), true));
+    // Without its name it stays; a snapshot is renamed like any step.
+    r.lib.name_step(&r.h, seq, None).unwrap();
+    assert_eq!(named(seq), (None, true));
+    r.lib.snapshot(&r.h, "Snap").unwrap();
+    let snap = r.lib.history(&r.h).unwrap()[0].seq;
+    assert_eq!(named(snap).0.as_deref(), Some("Snap"));
+    r.lib.name_step(&r.h, snap, Some("Better")).unwrap();
+    assert_eq!(named(snap).0.as_deref(), Some("Better"));
+    r.lib.name_step(&r.h, snap, None).unwrap();
+    assert_eq!(named(snap).0, None);
+}
+
+#[test]
+fn s15_h7_rows_say_why_and_where_from_and_an_older_library_opens() {
+    let r = rig("e7-words");
+    r.contrast("10");
+    let mut d = edit::implicit();
+    d.set("preset", "muted-slide@1.0.0").unwrap();
+    d.set("strength", "0.7").unwrap();
+    let why = "Muted Slide 70% — crowd, people in shadow lifted";
+    r.lib.commit(&r.h, &d, Origin::Auto, Some(why)).unwrap();
+    d.set("exposure_ev", "0.5").unwrap();
+    d.set("contrast", "5").unwrap();
+    d.set("vignette", "-20").unwrap();
+    r.lib
+        .commit(&r.h, &d, Origin::Paste, Some("DSC01408"))
+        .unwrap();
+    d.set("strength", "1").unwrap();
+    r.lib.commit(&r.h, &d, Origin::Preset, None).unwrap();
+    let rows = r.lib.history_rows(&r.h).unwrap();
+    let text = |i: usize| (rows[i].title.as_str(), rows[i].detail.as_deref());
+    assert_eq!(text(0), ("Preset: Muted Slide", None));
+    assert_eq!(
+        text(1),
+        ("Pasted from DSC01408", Some("Exposure, Contrast, 1 more"))
+    );
+    assert_eq!(
+        text(2),
+        (
+            "Auto: Muted Slide 70%",
+            Some("Crowd, people in shadow lifted")
+        )
+    );
+    // A library from before names and notes, with a step nobody can read.
+    let Rig { lib, root, h } = r;
+    drop(lib);
+    let db = rusqlite::Connection::open(root.join("data/library.db")).unwrap();
+    db.execute_batch(
+        "ALTER TABLE history DROP COLUMN name; UPDATE history SET label = NULL;
+         UPDATE history SET doc_json = '{\"v\":99}' WHERE seq = 2;",
+    )
+    .unwrap();
+    drop(db);
+    let lib = Library::open_in(&root.join("data"), &root.join("cache")).unwrap();
+    let rows = lib.history_rows(&h).unwrap();
+    assert_eq!(rows.len(), 5);
+    assert_eq!(rows[1].title, "Paste");
+    assert!(rows[3].blocked.is_some());
+    assert_eq!(code(lib.go_to_step(&h, 2)), "E_DOC_NEWER");
+}

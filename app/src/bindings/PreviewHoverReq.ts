@@ -3,7 +3,11 @@
 import type { SessionId } from "./SessionId";
 import type { View } from "./View";
 
-export type PreviewHoverReq = { session: SessionId, request_id: number, doc_json: string, preset_id: string, 
+export type PreviewHoverReq = { session: SessionId, request_id: number, doc_json: string, 
+/**
+ * The look to try on `doc_json`; absent = `doc_json` as it is (a History step).
+ */
+preset_id?: string, 
 /**
  * Render this view (as the main frame) instead of the whole picture at long edge 320.
  */

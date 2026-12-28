@@ -3,4 +3,8 @@
 import type { Group } from "./Group";
 import type { ItemKey } from "./ItemKey";
 
-export type PasteBatchReq = { doc_json: string, groups: Array<Group>, targets: Array<ItemKey>, };
+export type PasteBatchReq = { doc_json: string, 
+/**
+ * The photo `doc_json` was copied from, so History can name it.
+ */
+source?: string, groups: Array<Group>, targets: Array<ItemKey>, };

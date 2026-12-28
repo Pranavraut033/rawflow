@@ -622,6 +622,7 @@ fn s05_a17_paste_uses_the_copy_not_the_source() {
     let rep = workflow::paste_batch(
         &r.lib,
         &copy,
+        None,
         &[Group::Light],
         &[key(&b), key(&c)],
         &none,
@@ -725,7 +726,7 @@ fn s05_a39_empty_batch_is_refused() {
     assert_eq!(code(r.lib.commit_batch(&[], Origin::Paste)), "E_ARG");
     assert_eq!(code(r.lib.undo_batch(&[])), "E_ARG");
     let c = no_cancel();
-    let paste = workflow::paste_batch(&r.lib, &d(&[]), &[Group::Light], &[], &none, &c);
+    let paste = workflow::paste_batch(&r.lib, &d(&[]), None, &[Group::Light], &[], &none, &c);
     assert_eq!(code(paste), "E_ARG");
     assert_eq!((r.snapshot(&h), r.count("history")), before);
 }
@@ -1334,6 +1335,7 @@ fn s05_a57_paste_onto_a_newer_document() {
     let one = workflow::paste_batch(
         &r.lib,
         &r.doc(&src),
+        None,
         &[Group::Light],
         &[key(&h)],
         &none,
@@ -1345,6 +1347,7 @@ fn s05_a57_paste_onto_a_newer_document() {
     let rep = workflow::paste_batch(
         &r.lib,
         &r.doc(&src),
+        None,
         &[Group::Light],
         &[key(&h), key(&other)],
         &none,
@@ -1395,8 +1398,16 @@ fn s05_a40_pending_keys_are_hashed_first() {
     assert_eq!(hashes.len(), 3);
     assert_eq!(*steps.borrow(), [(1, 1)], "one step per pending key");
     let doc = d(&[("contrast", "20")]);
-    let rep =
-        workflow::paste_batch(&r.lib, &doc, &[Group::Light], &keys, &none, &no_cancel()).unwrap();
+    let rep = workflow::paste_batch(
+        &r.lib,
+        &doc,
+        None,
+        &[Group::Light],
+        &keys,
+        &none,
+        &no_cancel(),
+    )
+    .unwrap();
     assert_eq!((rep.changed.len(), rep.skipped.len()), (3, 0));
 
     // a pending file that cannot be read is skipped; the other two are committed
@@ -1404,7 +1415,15 @@ fn s05_a40_pending_keys_are_hashed_first() {
     std::fs::set_permissions(&bad, std::fs::Permissions::from_mode(0o000)).unwrap();
     let (c, e) = (r.photo("c.jpg", 5), r.photo("e.jpg", 6));
     let keys = [key(&c), ItemKey::Pending(bad.clone()), key(&e)];
-    let rep = workflow::paste_batch(&r.lib, &doc, &[Group::Light], &keys, &none, &no_cancel());
+    let rep = workflow::paste_batch(
+        &r.lib,
+        &doc,
+        None,
+        &[Group::Light],
+        &keys,
+        &none,
+        &no_cancel(),
+    );
     std::fs::set_permissions(&bad, std::fs::Permissions::from_mode(0o644)).unwrap();
     let rep = rep.unwrap();
     assert_eq!(
@@ -1427,8 +1446,16 @@ fn s05_a50_paste_batch_equals_paste() {
         .map(|h| canon(&paste(&r.doc(h), &source, &[Group::Light])))
         .collect();
     let keys: Vec<ItemKey> = hs[1..].iter().map(|h| key(h)).collect();
-    let rep = workflow::paste_batch(&r.lib, &source, &[Group::Light], &keys, &none, &no_cancel())
-        .unwrap();
+    let rep = workflow::paste_batch(
+        &r.lib,
+        &source,
+        None,
+        &[Group::Light],
+        &keys,
+        &none,
+        &no_cancel(),
+    )
+    .unwrap();
     assert_eq!(rep.changed.len(), 3);
     for (h, w) in hs[1..].iter().zip(&want) {
         assert_eq!(&r.canon(h), w);
@@ -1436,8 +1463,16 @@ fn s05_a50_paste_batch_equals_paste() {
     }
     // with the source itself among the targets it is unchanged
     let keys: Vec<ItemKey> = hs.iter().map(|h| key(h)).collect();
-    let rep = workflow::paste_batch(&r.lib, &source, &[Group::Light], &keys, &none, &no_cancel())
-        .unwrap();
+    let rep = workflow::paste_batch(
+        &r.lib,
+        &source,
+        None,
+        &[Group::Light],
+        &keys,
+        &none,
+        &no_cancel(),
+    )
+    .unwrap();
     assert_eq!(
         rep.unchanged,
         [hs[0].clone(), hs[1].clone(), hs[2].clone(), hs[3].clone()]
@@ -1464,7 +1499,8 @@ fn s05_a52_cancel_before_the_commit_writes_nothing() {
     assert!(rep.cancelled && rep.changed.is_empty() && rep.unchanged.is_empty());
     let flag = AtomicBool::new(false);
     let set = |_: Progress| flag.store(true, Ordering::SeqCst);
-    let rep = workflow::paste_batch(&r.lib, &doc, &[Group::Light], &keys, &set, &flag).unwrap();
+    let rep =
+        workflow::paste_batch(&r.lib, &doc, None, &[Group::Light], &keys, &set, &flag).unwrap();
     assert!(rep.cancelled && rep.changed.is_empty());
     let set_already = AtomicBool::new(true);
     let rep = workflow::apply_preset_batch(&r.lib, "moody-dark@1.0.1", &keys, &none, &set_already)

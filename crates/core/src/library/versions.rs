@@ -2,12 +2,14 @@
 //! Versions (S05 §2.18): up to five named edits of one photo. The open one is the photo's edit (`state.doc_json`);
 //! the others keep their document in their `versions` row. A photo without rows was never versioned.
 //!
-//! Every unpinned history entry carries the slot that was open when it was written. Undo and redo (`move_cursor`)
+//! Every unpinned history entry carries the slot that was open when it was written. Undo, redo and
+//! `Library::go_to_step` (`move_cursor`)
 //! open the slot of the entry they land on; everything else writes into the open version and never moves the marker.
 //! A closed version always holds its newest step, wherever the cursor is: undo changes only the version it stops in.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 use super::info::line;
 use super::runs::EditVersion;
+use super::steps::drop_steps;
 use super::{
     append_edit, arg, implicit_text, load_doc, readable, state_row, write_doc, write_tx, Append,
     Library, Origin, StateDoc,
@@ -209,21 +211,15 @@ pub(super) fn newest_open(tx: &Transaction, hash: &str) -> Result<Option<String>
 /// Deletes the open version's undone steps (above `cursor`). The other versions' stay when there is an edit among them
 /// (`true`); steps that only opened a version hold nothing of their own and go too.
 pub(super) fn drop_undone(tx: &Transaction, hash: &str, cursor: i64) -> Result<bool, EditError> {
-    tx.execute(
-        "DELETE FROM history WHERE hash = ?1 AND pinned = 0 AND seq > ?2
-           AND (slot IS NULL OR slot IS (SELECT slot FROM versions WHERE hash = ?1 AND open))",
-        params![hash, cursor],
-    )?;
+    let own = "seq > ?2 AND (slot IS NULL OR slot IS (SELECT slot FROM versions WHERE hash = ?1 AND open))";
+    drop_steps(tx, hash, own, cursor)?;
     let edits: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM history WHERE hash = ?1 AND pinned = 0 AND seq > ?2 AND origin != 'version')",
         params![hash, cursor],
         |r| r.get(0),
     )?;
     if !edits {
-        tx.execute(
-            "DELETE FROM history WHERE hash = ?1 AND pinned = 0 AND seq > ?2",
-            params![hash, cursor],
-        )?;
+        drop_steps(tx, hash, "seq > ?2", cursor)?;
     }
     Ok(edits)
 }
@@ -390,8 +386,8 @@ impl Library {
             let doc = parsed(&from.doc_json)?;
             let st = state_row(&tx, hash)?;
             let current = readable(&st)?;
-            let origin = Origin::Paste;
-            let wrote = write_doc(&tx, &self.device, hash, &st, &current, &doc, origin, None)?;
+            let (origin, name) = (Origin::Paste, Some(from.name.as_str()));
+            let wrote = write_doc(&tx, &self.device, hash, &st, &current, &doc, origin, name)?;
             tx.commit()?;
             Ok(wrote.is_some())
         })
@@ -415,10 +411,7 @@ impl Library {
                 let to = (neighbour.slot, neighbour.name.as_str());
                 open_version(&tx, &self.device, hash, to, &doc)?;
             }
-            tx.execute(
-                "DELETE FROM history WHERE hash = ?1 AND slot = ?2 AND pinned = 0",
-                params![hash, slot],
-            )?;
+            drop_steps(&tx, hash, "slot = ?2", i64::from(slot))?;
             tx.execute(
                 "DELETE FROM versions WHERE hash = ?1 AND slot = ?2",
                 params![hash, slot],

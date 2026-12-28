@@ -3,6 +3,7 @@
 //! backup stores, and the per-photo facts a trip's status counts.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 use super::info::{self, PhotoInfo};
+use super::steps::{self, NamedStep};
 use super::{
     arg, export_state_of, hash_stored, io_err, is_edited, load_doc, state_row, versions, write_doc,
     write_flag, write_rating, write_tx, ExportState, Flag, FolderId, Hash, Library, Origin,
@@ -32,6 +33,9 @@ pub struct EditBackup {
     pub doc: Option<String>,
     /// Empty for a photo with only its first version.
     pub versions: Vec<EditVersion>,
+    /// The steps a person named, oldest first; absent in backups made before steps had names.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub named: Vec<NamedStep>,
 }
 
 /// `doc` is null for the open version, whose edit is the photo's `doc`.
@@ -326,9 +330,11 @@ impl Library {
                     info: info::stored(c, hash)?,
                     doc: st.doc_json,
                     versions: versions::backed_up(c, hash)?,
+                    named: steps::named(c, hash)?,
                 };
                 let untouched = !is_edited(&b.doc)
                     && b.versions.is_empty()
+                    && b.named.is_empty()
                     && b.rating == 0
                     && b.flag == Flag::None
                     && b.info == PhotoInfo::default();
@@ -350,7 +356,7 @@ impl Library {
     }
 
     /// Puts a backed-up edit on a photo that has none, in one transaction. A rating, flag or info the photo already
-    /// has stays too.
+    /// has stays too, and so do its named steps.
     pub(crate) fn restore_edit(&self, b: &EditBackup) -> Result<Put, EditError> {
         if b.schema != SCHEMA {
             return Err(arg("edit", "this backup was written by a newer rawflow"));
@@ -389,8 +395,80 @@ impl Library {
                 info::write(&tx, hash, &b.info)?;
                 changed = true;
             }
+            // after the edit, which takes its `seq` from the row read above
+            changed |= steps::put_named(&tx, device, hash, &b.named)?;
             tx.commit()?;
             Ok(if changed { Put::Applied } else { Put::Nothing })
         })
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn s15_h6_a_backup_keeps_named_steps() {
+        let root = std::env::temp_dir().join(format!("rawflow-named-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("photos")).unwrap();
+        let root = root.canonicalize().unwrap();
+        let photo = root.join("photos/a.jpg");
+        std::fs::write(&photo, b"a photo").unwrap();
+        let open = |n: &str| {
+            let lib = Library::open_in(&root.join(n), &root.join(n).join("cache")).unwrap();
+            lib.add_folder(&root.join("photos")).unwrap();
+            let hash = lib.ensure_hashed(&photo).unwrap();
+            (lib, hash)
+        };
+        let (a, h) = open("a");
+        let text = || {
+            a.edit_backups(&[(h.clone(), "a.jpg".into())]).unwrap()[0]
+                .2
+                .clone()
+        };
+        for v in ["10", "20"] {
+            let mut d = crate::edit::implicit();
+            d.set("contrast", v).unwrap();
+            a.commit(&h, &d, Origin::Edit, None).unwrap();
+        }
+        // Without names the JSON is what it was before they existed, and that still loads.
+        let old = text();
+        assert!(!old.contains("named"));
+        let b: EditBackup = serde_json::from_str(&old).unwrap();
+        assert!(b.named.is_empty());
+        assert_eq!(json(&b).unwrap(), old);
+
+        a.name_step(&h, 2, Some("Soft")).unwrap();
+        a.snapshot(&h, "Kept").unwrap();
+        let mut b: EditBackup = serde_json::from_str(&text()).unwrap();
+        // One a person damaged by hand costs neither the edit nor the other names.
+        b.named[1].doc = "not json".into();
+        let when = b.named[0].at.clone();
+        let (new, _) = open("b");
+        assert_eq!(new.restore_edit(&b).unwrap(), Put::Applied);
+        let rows = new.history_rows(&h).unwrap();
+        let soft = rows
+            .iter()
+            .find(|r| r.name.as_deref() == Some("Soft"))
+            .unwrap();
+        assert!(soft.kept && soft.blocked.is_none() && soft.created_at == when);
+        assert!(rows.iter().any(|r| r.blocked.is_some()));
+        assert!(new.go_to_step(&h, soft.seq).unwrap());
+        assert!(new
+            .step_doc(&h, soft.seq)
+            .unwrap()
+            .to_canonical_json()
+            .contains("10"));
+
+        // A photo with names but no edit: the second restore adds nothing.
+        b.doc = None;
+        let (bare, _) = open("c");
+        assert_eq!(bare.restore_edit(&b).unwrap(), Put::Applied);
+        let n = bare.history_rows(&h).unwrap().len();
+        assert_eq!(bare.restore_edit(&b).unwrap(), Put::Nothing);
+        assert_eq!(bare.history_rows(&h).unwrap().len(), n);
+        drop((a, new, bare));
+        std::fs::remove_dir_all(&root).unwrap(); // our own temp dir
     }
 }

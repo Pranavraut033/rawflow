@@ -267,6 +267,8 @@ function cleanQuicktype(text, stubs) {
     body = body.replace(re, "");
   }
   if (/JSONAny|JSONNull/.test(body)) fail("quicktype wrote JSONAny or JSONNull; an any-schema was missed");
+  // An optional argument may be left out, so a field added to a request breaks no caller.
+  body = body.replace(/^    public init\(.*\) \{$/gm, (l) => l.replace(/\?(?=[,)])/g, "? = nil"));
   return body.trimEnd() + "\n";
 }
 
