@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Every photo of a trip and its copy as two frames of film (S15 §5.2): a checked copy lies flat, one that failed curls up at a
 // corner and is named, and holding it copies it again. Resting on a pair shows its photo large.
+import AppKit
 import RawflowKit
 // Named one by one: the generated `View` (`preview::View`) would hide SwiftUI's.
 import struct RawflowProtocol.Item
@@ -72,6 +73,8 @@ struct CopyPairs: View {
     @State private var cursor = 0
     /// The pair under the pointer, and the one whose photo is shown large.
     @State private var over: Int?
+    /// Where the pointer was at the last arrow key: pairs that scroll by under a still pointer were not pointed at.
+    @State private var still: CGPoint?
     @State private var seen: Int?
     @State private var glides = false
     @State private var resting: Task<Void, Never>?
@@ -102,7 +105,16 @@ struct CopyPairs: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .contentShape(.rect)
         .onHover { if !$0 { close() } }
+        // Esc closes the large photo wherever the keyboard is; otherwise it is the window's Back.
+        .background {
+            if seen != nil {
+                Button("Close the large photo", action: close).keyboardShortcut(.cancelAction).focusable(false).opacity(0)
+                    .accessibilityHidden(true)
+            }
+        }
+        .onChange(of: seen != nil) { m.showsPhoto = seen != nil }
         .onDisappear {
+            m.showsPhoto = false
             resting?.cancel()
             holding?.cancel()
         }
@@ -115,17 +127,28 @@ struct CopyPairs: View {
         let (checked, failed, left) = (count(.checked), count(.failed), count(.leftOut))
         let all = states.count - left
         var words: String
-        if all > 0, checked == all {
+        if m.run.running {
+            words = "Each pair shows how its copy went once the backup has ended."
+        } else if m.placePlan == nil {
+            words =
+                m.checking || !m.destsLoaded ? "Looking up which copies are checked…"
+                : m.dest(.raws) == nil ? "Choose where the copies go to see which are checked."
+                : "Which copies are checked could not be read."
+        } else if all == 0 {
+            words = "No photo here is part of this backup."
+        } else if checked == all {
             words = all == 1 ? "The copy is checked." : "All \(all) copies are checked."
         } else if failed > 0 {
             words = "\(AppModel.photos(failed)) \(failed == 1 ? "has" : "have") no good copy. Press and hold a curled pair to copy again."
-        } else if count(.unknown) > 0, let plan = m.plan.value {
+        } else if count(.unknown) > 0, let plan = m.placePlan {
             words = "\(plan.alreadyVerified) of \(plan.selected) files here were checked before. Which ones shows after the next backup."
         } else {
             words = "No copy is checked yet. Back up and check, and each photo lies beside its copy."
         }
-        if left > 0 { words += " \(AppModel.photos(left)) \(left == 1 ? "is" : "are") left out." }
-        return NoticeLine(failed > 0 ? .warning : all > 0 && checked == all ? .success : .info, words, tokens)
+        if left > 0, all > 0 { words += " \(AppModel.photos(left)) \(left == 1 ? "is" : "are") left out." }
+        return NoticeLine(
+            m.run.running ? .info : failed > 0 ? .warning : all > 0 && checked == all ? .success : .info, words, tokens
+        )
             .opacity(states.isEmpty ? 0 : 1)
             .accessibilityHidden(states.isEmpty)
     }
@@ -201,6 +224,7 @@ struct CopyPairs: View {
             return
         }
         over = i
+        guard NSEvent.mouseLocation != still else { return }
         resting?.cancel()
         if seen != nil {
             if seen != i { show(i, glides: true) }
@@ -263,12 +287,10 @@ struct CopyPairs: View {
             let step = [.leftArrow: -1, .rightArrow: 1, .upArrow: -columns, .downArrow: columns][press.key] ?? 0
             guard (0...last).contains(cursor + step), let photos = m.photos else { return .handled }
             cancelPress()
+            still = NSEvent.mouseLocation
             cursor += step
             if seen != nil { show(cursor, glides: false) }
             reveal(photos[cursor].id)
-        case .escape:
-            guard seen != nil else { return .ignored }
-            if !up { close() }
         default: return .ignored
         }
         return .handled

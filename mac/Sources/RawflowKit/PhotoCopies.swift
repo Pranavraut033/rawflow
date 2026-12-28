@@ -10,7 +10,7 @@ public enum CopyState: Equatable, Sendable {
     /// Every file of the photo has a checked copy at this place.
     case checked
     case unchecked
-    /// Some copies at this place are checked, but the core does not say whether this one is.
+    /// Nothing was read yet, or some copies at this place are checked and the core does not say whether this one is.
     case unknown
     /// It failed before and is being copied again.
     case copying
@@ -25,7 +25,7 @@ public enum PhotoCopies {
     public static func states(
         _ names: [String], plan: BackupPlan?, report: BackupReport?, again: Set<String> = []
     ) -> [CopyState] {
-        guard let plan else { return names.map { _ in .unchecked } }
+        guard let plan else { return names.map { _ in .unknown } }
         let shown = Dictionary(names.map { (stem($0), 1) }, uniquingKeysWith: +)
         let videos = Set(plan.files.filter { $0.sub == "videos" }.map(\.name))
         let files = Set(plan.files.filter { $0.sub != "videos" }.map(\.name))

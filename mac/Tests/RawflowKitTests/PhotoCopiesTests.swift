@@ -26,7 +26,7 @@ private let photos = ["A1.ARW", "A2.ARW", "A3.ARW", "A4.ARW"]
 @Test
 func a_copy_is_checked_only_when_the_core_proves_it() {
     let states = { (done: Int, rep: BackupReport?) in PhotoCopies.states(photos, plan: plan(files, done: done), report: rep) }
-    #expect(PhotoCopies.states(photos, plan: nil, report: nil) == Array(repeating: .unchecked, count: 4))
+    #expect(PhotoCopies.states(photos, plan: nil, report: nil) == Array(repeating: .unknown, count: 4))
     #expect(states(0, nil) == [.unchecked, .unchecked, .unchecked, .leftOut])
     #expect(states(2, nil) == [.unknown, .unknown, .unknown, .leftOut])
     #expect(states(5, nil) == [.checked, .checked, .checked, .leftOut])
