@@ -17,6 +17,19 @@ struct ImportScene: View {
     }
 }
 
+/// The days, the rail and the words under it, in their places.
+struct ImportSkeleton: View {
+    let tokens: Tokens
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Scale.Space.s) {
+            Skeleton(tokens: tokens).frame(width: 320, height: KitButton.height)
+            Skeleton(tokens: tokens, cornerRadius: Scale.Radius.medium).frame(height: ImportRailSize.height)
+            SkeletonText(tokens: tokens, lines: 2).frame(maxWidth: 420)
+        }
+    }
+}
+
 private struct ImportRail: View {
     @Bindable var film: ImportFilm
     let style: ImportPageStyle
@@ -167,7 +180,7 @@ private struct ImportRail: View {
             }
             .kitButton(.tile, tokens)
             .opacity(film.lit == piece.id ? 0 : 1)
-            .accessibilityLabel(Text(verbatim: "Photos \(piece.frames.lowerBound + 1) to \(piece.frames.upperBound), \(reel.count(piece.frames))"))
+            .accessibilityLabel(Text(verbatim: reel.title(piece.frames)))
             .accessibilityHint("Holds the strip against the light")
         } else {
             TableSheet(
@@ -175,7 +188,7 @@ private struct ImportRail: View {
                 marked: marked ? current : nil, tokens: tokens, under: $under)
             .zIndex(under.map(piece.frames.contains) == true ? 1 : 0)
             .accessibilityElement()
-            .accessibilityLabel(Text(verbatim: "Photos \(piece.frames.lowerBound + 1) to \(piece.frames.upperBound), \(reel.count(piece.frames))"))
+            .accessibilityLabel(Text(verbatim: reel.title(piece.frames)))
         }
     }
 

@@ -28,7 +28,7 @@ struct HeldStrip: View {
         ZStack {
             Rectangle().fill(.black.opacity(0.82)).contentShape(.rect).onTapGesture(perform: putBack)
             VStack(spacing: Scale.Space.xl) {
-                Text(verbatim: "Photos \(frames.lowerBound + 1) to \(frames.upperBound), \(reel.count(frames))")
+                Text(verbatim: reel.title(frames))
                     .font(.scale(.heading)).monospacedDigit().foregroundStyle(tokens(Matter.filmNumberChosen))
                 TimelineView(AnimationTimelineSchedule(minimumInterval: 1 / 60, paused: !sweeps || passed)) { time in
                     let done = !sweeps || passed ? 1 : min(max(time.date.timeIntervalSince(start), 0), 1)

@@ -140,14 +140,14 @@ private struct ImportPane: View {
                 Group {
                     if !film.reel.frames.isEmpty {
                         ImportScene(film: film, style: app.importStyle, running: m.importRun.running, tokens: tokens)
-                    } else if film.reading {
-                        Skeleton(tokens: tokens, cornerRadius: Scale.Radius.medium).frame(height: ImportRailSize.height)
                     } else if let why = film.failed {
                         AlertLine(
                             tokens: tokens, kind: .warning, text: "The photos cannot be shown here. \(why)",
                             action: KitAction("Try again") { Task { await film.read() } })
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .loading(film.reading, label: "Reading the card's photos…") { ImportSkeleton(tokens: tokens) }
                 .id(ObjectIdentifier(film))
             }
             if let res = m.importRun.value {

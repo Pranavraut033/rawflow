@@ -116,6 +116,12 @@ public struct ImportReel: Equatable, Sendable {
         return "\(safe) of \(states.count) safe"
     }
 
+    /// "Photos 1 to 5", then "Photos 1 to 5, 2 of 5 safe".
+    public func title(_ range: Range<Int>) -> String {
+        let which = range.count == 1 ? "Photo \(range.upperBound)" : "Photos \(range.lowerBound + 1) to \(range.upperBound)"
+        return frames[range].allSatisfy { $0.state == .waiting } ? which : "\(which), \(count(range))"
+    }
+
     /// Why a failed photo is not in the trip as it should be.
     public func why(_ i: Int) -> String {
         let path = frames[i].path

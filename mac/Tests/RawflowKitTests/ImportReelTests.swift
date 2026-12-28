@@ -30,6 +30,7 @@ func s15_e9_a_photo_is_safe_only_when_the_core_says_so() {
     #expect(r.frames.allSatisfy { !$0.state.safe } && r.latest == nil)
     #expect(r.words(2) == "Photo 3, C: on the card; it looks like one you imported before")
     r.apply([step("A", .copied)])
+    #expect(r.title(0..<3) == "Photos 1 to 3, 0 of 3 safe" && r.title(3..<4) == "Photo 4")
     #expect(!r.frames[0].state.safe && r.words(0) == "Photo 1, A: copied, not checked yet")
     // Checked can come without copied, and the core's order need not be the days'.
     r.apply([step("A", .checked), step("D", .checked), step("C", .already), step("B", .failed, "name_taken")])
