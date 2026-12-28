@@ -1,0 +1,7 @@
+# Expected to be hard: a hole, busy or similar surroundings, a thin thing.
+ring leica-d-lux-7-4204.RWL 78,110 110,42 165,24 230,50 260,115 235,180 165,203 100,175
+trunk panasonic-dc-s5m2-7790.RW2 70,30 118,30 114,130 116,215 70,215 72,130
+oak sony-ilce-6700-6735.ARW 48,70 85,15 130,4 180,30 205,90 190,140 110,150 58,130
+autumn nikon-z-f-6885.NEF 250,130 290,92 333,95 333,175 262,175
+barrel canon-eos-r6-mark-iii-8961.CR3 257,180 290,162 325,180 330,222 262,222
+willow nikon-z-8-6617.NEF 160,130 200,80 260,85 290,130 260,165 180,160

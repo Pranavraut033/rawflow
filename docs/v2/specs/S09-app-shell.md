@@ -116,6 +116,8 @@ Request fields are the core function's arguments by name, with the owning sheet'
 | S04 | `library_ensure_hashed` | `Library::ensure_hashed` | `path` | `Hash` (an already hashed file: `job_done` at once) | J |
 | S04 | `library_export_state`; `library_query` | `Library::export_state`; `query` | `hash`; `Query` | `ExportState`; `Vec<Item>` | Q |
 | S04 | `library_thumbnail` | `Library::thumbnail` | `key: ItemKey`, `kind` | `PathBuf`, loaded through the asset protocol (§3.8) | Q |
+| S15 | `library_history_rows`, `library_history_doc` | `Library::history_rows`; the step's document | `hash`; `hash` + `seq` | `Vec<HistoryRow>`; `EditDoc` | Q |
+| S15 | `library_history_go`, `library_history_name` | moves the marker without a new step; names or un-names a step | `hash` + `seq`; `hash`, `seq`, `name?` | `bool`; none | Q |
 | S05 | `library_history`; `library_undo_batch` | `Library::history`; `undo_batch` | `hash`; `done: Vec<(Hash, u64)>` | `Vec<HistoryEntry>`; `BatchReport` | Q |
 | S05 | `workflow_paste_batch` | `workflow::paste_batch` | `doc_json` (the clipboard document), `groups: Vec<Group>`, `targets: Vec<ItemKey>` | `BatchReport` | J |
 | S05 | `workflow_apply_preset_batch`; `workflow_auto_batch` | `workflow::apply_preset_batch`; `auto_batch` | `preset_id`, `targets`; `targets` | `BatchReport` | J |

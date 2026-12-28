@@ -13,15 +13,18 @@ use crate::jobs::{
     SettingsChanged,
 };
 use crate::jobs::{JobKind, JobTable};
+use rawflow_core::auto::{AutoFix, AutoPartId, AutoReplaces, AutoScope};
 use rawflow_core::details::{self, Details};
 use rawflow_core::edit::{
     self, CropHandle, CropNudge, CropSwap, CurveChannel, CurveEdit, CurveOp, EditDoc, EditError,
-    ExplainPlan, FineTune, Group, HslTab, Loaded, LocalEdit, LocalMask, LocalOp,
+    ExplainPlan, FineTune, Group, HslTab, Loaded, LocalEdit, LocalMask, LocalOp, PreferPair,
+    QuickEdit,
 };
 use rawflow_core::exif;
 use rawflow_core::export::{
     self, ExportPlan, ExportPresets, ExportSample, ExportSettings, SampleCache,
 };
+use rawflow_core::level::{GuideLine, Levelled};
 use rawflow_core::library::{
     BatchReport, CopyPlan, CopyRestored, Counts, ExportState, Flag, Folder, FolderId, GridOptions,
     Hash, HistoryEntry, HistoryRow, Item, ItemKey, Library, LibraryCopy, Meta, Origin, PanelChange,
@@ -587,6 +590,69 @@ pub struct AutoBatchReq {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+pub struct EditAutoReq {
+    pub hash: Hash,
+    pub scope: AutoScope,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct EditAutoTakeBackReq {
+    pub hash: Hash,
+    /// The `id` of a part of the last Auto.
+    pub part: AutoPartId,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct EditAutoReplacesReq {
+    /// One photo is measured and gives the exact values; several are counted from their history, without a decode.
+    pub hashes: Vec<Hash>,
+    /// The Auto button that carries the badge.
+    pub scope: AutoScope,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct EditAutoBatchReq {
+    pub targets: Vec<ItemKey>,
+    pub scope: AutoScope,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct EditQuickBatchReq {
+    pub targets: Vec<ItemKey>,
+    /// Counted from the values at the start of the drag, not from the last call.
+    pub edit: QuickEdit,
+    /// The `changed` list of the last reply in the same drag, which this call takes the place of; empty for the first.
+    #[cfg_attr(feature = "ts", ts(type = "Array<[string, number]>"))]
+    pub replaces: Vec<(Hash, u64)>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct EditPreferPairReq {
+    /// The photo's edit, then the document of the side chosen last.
+    pub doc_json: String,
+    /// 0 at the start, then the last pair's `step` + 1.
+    pub step: u32,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct ResetGroupReq {
     pub doc_json: String,
     pub group: Group,
@@ -737,6 +803,20 @@ pub struct PickWhiteReq {
     pub doc_json: String,
     pub u: f32,
     pub v: f32,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct LevelLinesReq {
+    pub session: SessionId,
+    /// The edit the photo is shown with.
+    pub doc_json: String,
+    /// One line: straighten only (Draw a line). Two to four: straighten, vertical and horizontal (Guided).
+    pub lines: Vec<GuideLine>,
+    /// The lines were drawn on the whole turned photo of the crop tool, not on the cropped one.
+    pub uncropped: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -1663,6 +1743,79 @@ pub fn edit_auto_noise(
     Ok(doc)
 }
 
+/// Auto for one photo at one of its sizes (S15 §3.4): one history step, one undo.
+pub fn edit_auto(
+    state: &AppState,
+    events: &dyn Emit,
+    req: EditAutoReq,
+) -> Result<AutoFix, IpcError> {
+    let done = auto::fix(&*state.library()?, &state.engine, &req.hash, req.scope)?;
+    if done.wrote {
+        changed(events, vec![req.hash], false);
+    }
+    Ok(done)
+}
+
+/// One part of the last Auto taken back, with the value that was set by hand before it; the others stay.
+pub fn edit_auto_take_back(
+    state: &AppState,
+    events: &dyn Emit,
+    req: EditAutoTakeBackReq,
+) -> Result<EditDoc, IpcError> {
+    let (doc, wrote) = auto::take_back(&*state.library()?, &req.hash, req.part)?;
+    if wrote {
+        changed(events, vec![req.hash], false);
+    }
+    Ok(doc)
+}
+
+/// The badge of the Auto buttons: the values set by hand that Auto would replace.
+pub fn edit_auto_replaces(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: EditAutoReplacesReq,
+) -> Result<AutoReplaces, IpcError> {
+    Ok(auto::auto_replaces(
+        &*state.library()?,
+        &state.engine,
+        &req.hashes,
+        req.scope,
+    )?)
+}
+
+/// The quick sliders on the selected photos (S15 §2 L3).
+pub fn edit_quick_batch(
+    state: &AppState,
+    events: &dyn Emit,
+    req: EditQuickBatchReq,
+) -> Result<BatchReport, IpcError> {
+    let rep = workflow::quick_batch(&*state.library()?, &req.edit, &req.targets, &req.replaces)?;
+    let mut ch = batch_changed(&rep, &req.targets).unwrap_or(LibraryChanged {
+        hashes: vec![],
+        folders: false,
+    });
+    // A drag back to its start leaves a photo as it was: not in `changed`, but its thumbnail differs from the last one.
+    ch.hashes.extend(
+        rep.unchanged
+            .iter()
+            .filter(|h| req.replaces.iter().any(|(r, _)| r == *h))
+            .cloned(),
+    );
+    if ch.folders || !ch.hashes.is_empty() {
+        changed(events, ch.hashes, ch.folders);
+    }
+    Ok(rep)
+}
+
+/// The next question of "Which do you prefer?" (S15 §4); null after the last. The UI commits the document chosen last.
+pub fn edit_prefer_pair(
+    _state: &AppState,
+    _events: &dyn Emit,
+    req: EditPreferPairReq,
+) -> Result<Option<PreferPair>, IpcError> {
+    Ok(edit::prefer_pair(&parse_doc(&req.doc_json)?, req.step)?)
+}
+
 pub fn auto_reason_parts(
     _state: &AppState,
     _events: &dyn Emit,
@@ -2348,6 +2501,26 @@ pub fn workflow_auto_batch(
     })
 }
 
+/// Auto on several photos (S15 §4). The same job kind as the auto look, so the two never run together.
+pub fn edit_auto_batch(
+    state: &Arc<AppState>,
+    events: &Arc<dyn Emit>,
+    req: EditAutoBatchReq,
+) -> Result<JobId, IpcError> {
+    let lib = state.library()?;
+    spawn(state, events, JobKind::AutoBatch, None, move |job| {
+        let rep = workflow::auto_fix_batch(
+            &lib,
+            req.scope,
+            &req.targets,
+            &|p| batch_progress(job, p),
+            &job.cancel,
+        )?;
+        let ch = batch_changed(&rep, &req.targets);
+        Ok((JobResult::AutoBatch(rep), ch))
+    })
+}
+
 // ---------- preview ----------
 
 pub fn preview_backend(
@@ -2538,6 +2711,18 @@ pub fn preview_crop_frame(
 }
 
 /// The place on the decoded frame (what a `Spot` stores) under a click on the shown frame.
+/// The edit straightened by drawn lines (S15 §3.5). Nothing is stored: the UI commits `doc`, which is one undo.
+pub fn preview_level_lines(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: LevelLinesReq,
+) -> Result<Levelled, IpcError> {
+    let doc = parse_doc(&req.doc_json)?;
+    Ok(state
+        .engine
+        .level_lines(req.session, &doc, &req.lines, req.uncropped)?)
+}
+
 pub fn preview_retouch_point(
     state: &AppState,
     _events: &dyn Emit,

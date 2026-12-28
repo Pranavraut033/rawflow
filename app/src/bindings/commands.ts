@@ -10,6 +10,8 @@ import type { ApplyPresetBatchReq } from "./ApplyPresetBatchReq";
 import type { ApplyPresetReq } from "./ApplyPresetReq";
 import type { AutoBatchReq } from "./AutoBatchReq";
 import type { AutoDoc } from "./AutoDoc";
+import type { AutoFix } from "./AutoFix";
+import type { AutoReplaces } from "./AutoReplaces";
 import type { Backend } from "./Backend";
 import type { BackupCheckReq } from "./BackupCheckReq";
 import type { BackupPhoto } from "./BackupPhoto";
@@ -50,7 +52,13 @@ import type { CurveEdit } from "./CurveEdit";
 import type { CurveReq } from "./CurveReq";
 import type { Details } from "./Details";
 import type { DetailsReq } from "./DetailsReq";
+import type { EditAutoBatchReq } from "./EditAutoBatchReq";
+import type { EditAutoReplacesReq } from "./EditAutoReplacesReq";
+import type { EditAutoReq } from "./EditAutoReq";
+import type { EditAutoTakeBackReq } from "./EditAutoTakeBackReq";
 import type { EditDoc } from "./EditDoc";
+import type { EditPreferPairReq } from "./EditPreferPairReq";
+import type { EditQuickBatchReq } from "./EditQuickBatchReq";
 import type { EnsureHashedReq } from "./EnsureHashedReq";
 import type { ExplainPlan } from "./ExplainPlan";
 import type { ExplainPlanReq } from "./ExplainPlanReq";
@@ -83,6 +91,8 @@ import type { JobDone } from "./JobDone";
 import type { JobFailed } from "./JobFailed";
 import type { JobId } from "./JobId";
 import type { JobProgress } from "./JobProgress";
+import type { LevelLinesReq } from "./LevelLinesReq";
+import type { Levelled } from "./Levelled";
 import type { LibraryChanged } from "./LibraryChanged";
 import type { LibraryCopy } from "./LibraryCopy";
 import type { LibraryCopyReq } from "./LibraryCopyReq";
@@ -118,6 +128,7 @@ import type { PhotoNotesReq } from "./PhotoNotesReq";
 import type { PhotoState } from "./PhotoState";
 import type { PhotoVersions } from "./PhotoVersions";
 import type { PickWhiteReq } from "./PickWhiteReq";
+import type { PreferPair } from "./PreferPair";
 import type { PresetEntry } from "./PresetEntry";
 import type { PresetFromEditReq } from "./PresetFromEditReq";
 import type { PresetIdReq } from "./PresetIdReq";
@@ -554,6 +565,11 @@ export function previewCropFrame(req: PreviewHistogramReq): Promise<CropFrame> {
   return invoke<CropFrame>("preview_crop_frame", { req });
 }
 
+/** `preview_level_lines` (quick) */
+export function previewLevelLines(req: LevelLinesReq): Promise<Levelled> {
+  return invoke<Levelled>("preview_level_lines", { req });
+}
+
 /** `preview_retouch_point` (quick) */
 export function previewRetouchPoint(req: RetouchPointReq): Promise<RetouchPoint> {
   return invoke<RetouchPoint>("preview_retouch_point", { req });
@@ -859,6 +875,36 @@ export function editAutoNoise(req: HashReq): Promise<EditDoc> {
   return invoke<EditDoc>("edit_auto_noise", { req });
 }
 
+/** `edit_auto` (quick) */
+export function editAuto(req: EditAutoReq): Promise<AutoFix> {
+  return invoke<AutoFix>("edit_auto", { req });
+}
+
+/** `edit_auto_take_back` (quick) */
+export function editAutoTakeBack(req: EditAutoTakeBackReq): Promise<EditDoc> {
+  return invoke<EditDoc>("edit_auto_take_back", { req });
+}
+
+/** `edit_auto_replaces` (quick) */
+export function editAutoReplaces(req: EditAutoReplacesReq): Promise<AutoReplaces> {
+  return invoke<AutoReplaces>("edit_auto_replaces", { req });
+}
+
+/** `edit_auto_batch` (job, answers a JobId; progress and result arrive as events) */
+export function editAutoBatch(req: EditAutoBatchReq): Promise<JobId> {
+  return invoke<JobId>("edit_auto_batch", { req });
+}
+
+/** `edit_quick_batch` (quick) */
+export function editQuickBatch(req: EditQuickBatchReq): Promise<BatchReport> {
+  return invoke<BatchReport>("edit_quick_batch", { req });
+}
+
+/** `edit_prefer_pair` (quick) */
+export function editPreferPair(req: EditPreferPairReq): Promise<PreferPair | null> {
+  return invoke<PreferPair | null>("edit_prefer_pair", { req });
+}
+
 /** `subject_model_available` (quick) */
 export function subjectModelAvailable(): Promise<boolean> {
   return invoke<boolean>("subject_model_available", { req: null });
@@ -1017,6 +1063,7 @@ export interface Commands {
   previewExplainPair(req: PreviewExplainPairReq): Promise<ArrayBuffer>;
   previewPickWhite(req: PickWhiteReq): Promise<[number, number]>;
   previewCropFrame(req: PreviewHistogramReq): Promise<CropFrame>;
+  previewLevelLines(req: LevelLinesReq): Promise<Levelled>;
   previewRetouchPoint(req: RetouchPointReq): Promise<RetouchPoint>;
   previewRetouchSource(req: RetouchSourceReq): Promise<RetouchSource>;
   previewRetouchMarks(req: RetouchMarksReq): Promise<RetouchMarks>;
@@ -1081,6 +1128,12 @@ sharp: number, }>;
   libraryNotesSummary(req: LibraryNotesSummaryReq): Promise<{ [key in string]: Severity }>;
   editAutoLight(req: HashReq): Promise<EditDoc>;
   editAutoNoise(req: HashReq): Promise<EditDoc>;
+  editAuto(req: EditAutoReq): Promise<AutoFix>;
+  editAutoTakeBack(req: EditAutoTakeBackReq): Promise<EditDoc>;
+  editAutoReplaces(req: EditAutoReplacesReq): Promise<AutoReplaces>;
+  editAutoBatch(req: EditAutoBatchReq): Promise<JobId>;
+  editQuickBatch(req: EditQuickBatchReq): Promise<BatchReport>;
+  editPreferPair(req: EditPreferPairReq): Promise<PreferPair | null>;
   subjectModelAvailable(): Promise<boolean>;
   clipboardList(): Promise<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, source?: string, }>>;
   clipboardAdd(req: { doc_json: string, label?: string, photo_name?: string, source_hash?: string, }): Promise<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, source?: string, }>>;
@@ -1176,6 +1229,7 @@ export const commands: Commands = {
   previewExplainPair,
   previewPickWhite,
   previewCropFrame,
+  previewLevelLines,
   previewRetouchPoint,
   previewRetouchSource,
   previewRetouchMarks,
@@ -1235,6 +1289,12 @@ export const commands: Commands = {
   libraryNotesSummary,
   editAutoLight,
   editAutoNoise,
+  editAuto,
+  editAutoTakeBack,
+  editAutoReplaces,
+  editAutoBatch,
+  editQuickBatch,
+  editPreferPair,
   subjectModelAvailable,
   clipboardList,
   clipboardAdd,

@@ -1359,3 +1359,60 @@ the decode, put back through the neutral tone curve ("as scene"). Side = √(box
   photo, at its first frame, plus 40 ms for the first photo of a process. Only when the measured auto EV is above 0. One `render --size 1600` in its own
   process, 8 runs each, before / after, lowest and median: DSC02504 955 / 1,047 and 1,106 / 1,258 ms; DSC02883 969 / 1,002 and 1,179 / 1,294 ms. The
   Mac was busy (load average over 100), and the first frame in the app was not timed by itself.
+
+## Straight lines and levelling (2026-12-28, S15 §3.5)
+
+**Result: auto level does not pass, so it and Upright are not in the product.** Draw a line and Guided are (`crates/core/src/level.rs`).
+
+Spike: `spikes/level` (`cargo run --release -- <cache dir> <raw>...`). Segment detector from textbook steps (Gaussian gradient, non-maximum suppression, regions of one direction,
+split, least squares), then a vote over the tilt in which upright lines may fan out from the middle. Each photo is decoded, lens corrected, made 2,400 px long, turned in its pixels with
+the product's resample by ±1, ±2.5, ±5 and ±8°, shrunk to 1,200 px and measured. The tilts found must differ by the turn. An answer under 0.3° is "nothing to do"; over 10° or weak is "not sure".
+
+51 CC0 samples, 47 decoded (4 Nikon files are refused as damaged or incomplete), so 376 turned photos. The limits were chosen on every second photo (23) and then tried on the other 24.
+
+| What "sure" needs | Half | Levels | Nothing to do | Not sure | Against the unturned photo: within 1° / beyond 2° | Between turned ones: within 1° / beyond 2° |
+|---|---|---|---|---|---|---|
+| First guess: 5 segments, total 0.8 of the long side, 30 % of all near lines, lead 1.5 | tuned | 45 of 184 (24 %) | 3 | 136 | 44 of 44 / 0 | 100 % / 0 of 161 |
+| | held out | 43 of 192 (22 %) | 1 | 148 | 27 of 27 / 0 | 100 % / 0 of 131 |
+| 3 segments, total 0.1, 25 %, lead 1.3 (the most that act with 3 agreeing) | tuned | 76 of 184 (41 %) | 4 | 104 | 72 of 72 / 0 | 99.6 % / 0 of 253 |
+| | held out | 64 of 192 (33 %) | 2 | 126 | 47 of 47 / 0 | 98.4 % / 0 of 182 |
+| 1 segment, total 0.15, 10 %, no lead (the most that act at all) | tuned | 100 of 184 (54 %) | 5 | 79 | 97.7 % of 88 / 0 | 95.0 % / 3 of 319 |
+| | held out | 133 of 192 (69 %) | 3 | 56 | 123 of 123 / 0 | 98.6 % / 0 of 424 |
+
+- **Why it fails:** with at least 3 segments agreeing it levels 140 of 376 (37 %), under the 40 % asked for (33 % on the photos it was not tuned on).
+- **The last row meets the three numbers and is not a pass.** One branch or one roof edge is enough there. It turns with the photo, so this test calls it right. "Enough lines agree" is what the row gives up.
+- **What this test cannot show:** whether a tilt is true, only that it follows the photo. By eye (an agent's, not a judgement): the −3° for `canon-eos-250d-3387` rests on floor tiles that run away from the
+  camera, not on anything level. All 9 turned pictures of one photo also count as 9, though they are not independent.
+- **Test 1c itself is not done.** It needs the owner's own hand-set angles, which were not used here.
+- Many of these samples have few straight lines (woods, flowers, close-ups), so the share acted on may be higher on trips. Only test 1c can say.
+- Upright was not built or measured: it needs the same agreement plus one more unknown.
+
+**Can three sliders hold any guided lines?** No. Four lines (two level, two upright) ask for four things; straighten, vertical and horizontal are three. What is left over is a slant (shear), which no
+slider makes. Up to three lines fit exactly unless a slider reaches its end. With four, Guided takes the best compromise and refuses when a line stays more than 1° off (1° is a proposal: `MAX_RESIDUAL_DEG`).
+
+**Empty corners with Vertical and Horizontal** are cropped already, always (`geometry::Perspective`; test `perspective_crop_and_uncropped_stay_within_bounds`), so nothing was added.
+
+## Smart lasso: pulling a loose line in to an edge (2026-12-28, S15 §3.6)
+
+**Result: our own colour-and-edge method does not pass, so the product has the plain lasso only.** On clear objects it had never seen it was usable or better on 8 of 14 (57 %); 8 of 10 was asked for.
+Speed is no problem: about 60 to 110 ms per loop.
+
+Spike: `spikes/lasso` (`cargo run --release -- run <cache dir> fresh.txt <raw dir>`). Outside the line is background. Colours outside and inside are summed up as up to 16 blobs of colour and place each; every cell
+of a 384-cell piece is priced as one or the other; the cheapest outline that likes to run along edges is found (total variation, Chambolle and Pock 2011), and the blobs are made again from it, five times. The largest
+piece is kept without its holes. No model, no random numbers. 42 loose, wobbly loops on 18 CC0 samples, each decode shrunk to 3,000 px.
+
+An agent looked at each overlay; **the owner has not judged them.** Good: the outline follows the object. Usable: one more loop or brush stroke repairs it. Bad: the rest.
+
+| Set | Good | Usable | Bad |
+|---|---|---|---|
+| **Fresh (the gate): 14 clear objects, picked after the settings were fixed** | 4: apple, bananas, green toy, window | 4: chimney, yellow bin (with the fence behind it), white house (without its roof), tomatoes | 6: white flower (with its leaves), white cap (a third missing), firs at sunset (with the bright sky), orange house, two clay animals beside others |
+| First gate: 16 clear objects, final settings | 7: toy, packet, two colour charts, ferry, salami, tower | 6: bottle, car, conifer, ship, barn, coffee bag | 3: tomato, red apple, coffee tin |
+| Used from the start for tuning: 6 | 2 | 3 | 1: clay animal beside others |
+
+- **The first settings** were usable or better on about 10 of the 16 in the first gate. That set was then used for tuning (85 random settings and some by hand), so its 13 of 16 is no proof. The fresh set is.
+- **Why it fails:** (1) part of the object has a colour that is also outside the line, such as a red apple beside tomatoes or a clay animal beside two more: that part is cut off; (2) something inside the line
+  is seen nowhere outside it, such as the bright strip of sky behind the firs: it is taken in. More tuning moved errors from one kind to the other. Colour and edges do not say what belongs together.
+- **Where it is good:** one object with its own colours in front of something even. The ferry, the tower, the charts and the salami are close to exact.
+- **Time per loop,** lowest and middle of 7 runs, all 42 loops: 56 to 108 ms and 58 to 112 ms, without the decode, on a busy Mac.
+- **Six loops expected to be hard** (a ring, a trunk, three trees, a planted barrel) did better than expected: only the willow was bad. The ring's hole is always filled.
+- **Next, if wanted:** the small model as an optional download (S15 §3.6). Its licence was not read and its lasso input not tested here.

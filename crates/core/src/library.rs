@@ -974,6 +974,7 @@ fn export_state_of(
 mod checks;
 mod clipboard;
 mod copies;
+mod hand;
 mod info;
 mod panel;
 mod runs;
@@ -1153,7 +1154,8 @@ fn append_edit(
         steps::drop_steps(tx, hash, "seq < ?2", oldest_kept)?;
     }
     let (look_source, reason) = match a.origin {
-        Origin::Auto => ("auto".to_string(), a.reason.map(str::to_string)),
+        // Auto without a reason corrected values and chose no look (S15 §3.4): the look's source and reason stay.
+        Origin::Auto if a.reason.is_some() => ("auto".to_string(), a.reason.map(str::to_string)),
         Origin::Preset => ("manual".to_string(), a.reason.map(str::to_string)),
         Origin::Reset => ("default".to_string(), None),
         _ => (st.look_source.clone(), st.reason.clone()),
@@ -1222,7 +1224,7 @@ fn write_doc(
     let canon = doc.to_canonical_json();
     if current.to_canonical_json() == canon {
         let (source, why) = match origin {
-            Origin::Auto => ("auto", reason.map(str::to_string)),
+            Origin::Auto if reason.is_some() => ("auto", reason.map(str::to_string)),
             Origin::Preset => ("manual", reason.map(str::to_string)),
             _ => return Ok(None),
         };
@@ -2825,6 +2827,7 @@ impl Library {
         }
         self.batch(
             items,
+            &HashMap::new(),
             origin,
             |it| it.hash.as_str(),
             |it, _| Planned {
@@ -2843,13 +2846,28 @@ impl Library {
         origin: Origin,
         plan: impl Fn(&EditDoc) -> Planned,
     ) -> Result<BatchReport, EditError> {
+        self.replace_batch_with(&[], hashes, origin, plan)
+    }
+
+    /// `commit_batch_with` that takes the place of the batch `done` (its report's `changed` list): in one transaction
+    /// each photo of `done` first goes back to its edit from before that batch, so `plan` starts from there and one
+    /// undo step is left. A photo edited since is skipped (`E_BATCH_STALE`); one of `done` not in `hashes` is left alone.
+    pub(crate) fn replace_batch_with(
+        &self,
+        done: &[(Hash, u64)],
+        hashes: &[Hash],
+        origin: Origin,
+        plan: impl Fn(&EditDoc) -> Planned,
+    ) -> Result<BatchReport, EditError> {
         check_batch(hashes.iter().map(String::as_str), hashes.len())?;
-        self.batch(hashes, origin, |h| h.as_str(), |_, cur| plan(cur))
+        let back = done.iter().map(|(h, seq)| (h.as_str(), *seq)).collect();
+        self.batch(hashes, &back, origin, |h| h.as_str(), |_, cur| plan(cur))
     }
 
     fn batch<I>(
         &self,
         items: &[I],
+        back: &HashMap<&str, u64>,
         origin: Origin,
         hash: impl Fn(&I) -> &str,
         plan: impl Fn(&I, &EditDoc) -> Planned,
@@ -2861,7 +2879,15 @@ impl Library {
             let mut rep = BatchReport::default();
             for (n, it) in items.iter().enumerate() {
                 let h = hash(it);
-                match batch_one(&tx, device, h, origin, |cur| plan(it, cur))? {
+                let undone = match back.get(h) {
+                    Some(seq) => undo_one(&tx, device, h, *seq)?,
+                    None => Outcome::Unchanged,
+                };
+                let done = match undone {
+                    Outcome::Skipped(code) => Outcome::Skipped(code),
+                    _ => batch_one(&tx, device, h, origin, |cur| plan(it, cur))?,
+                };
+                match done {
                     Outcome::Changed(seq) => rep.changed.push((h.to_string(), seq)),
                     Outcome::Unchanged => rep.unchanged.push(h.to_string()),
                     Outcome::Skipped(code) => rep

@@ -304,6 +304,10 @@
     "kind": "quick"
   },
   {
+    "name": "preview_level_lines",
+    "kind": "quick"
+  },
+  {
     "name": "preview_retouch_point",
     "kind": "quick"
   },
@@ -537,6 +541,30 @@
   },
   {
     "name": "edit_auto_noise",
+    "kind": "quick"
+  },
+  {
+    "name": "edit_auto",
+    "kind": "quick"
+  },
+  {
+    "name": "edit_auto_take_back",
+    "kind": "quick"
+  },
+  {
+    "name": "edit_auto_replaces",
+    "kind": "quick"
+  },
+  {
+    "name": "edit_auto_batch",
+    "kind": "job"
+  },
+  {
+    "name": "edit_quick_batch",
+    "kind": "quick"
+  },
+  {
+    "name": "edit_prefer_pair",
     "kind": "quick"
   },
   {

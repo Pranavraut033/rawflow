@@ -56,6 +56,7 @@ cargo clippy --all-targets --no-default-features -- -D warnings
 | Path | Purpose |
 |---|---|
 | `crates/core/src/auto.rs` | `look auto`: EXIF rules + CLIP scene → preset, with a reason |
+| `crates/core/src/auto/fix.rs` | Auto that corrects values (S15 §3.4): light, white balance, noise; take one part back; which hand-set values it would replace |
 | `crates/core/src/auto/reason.rs` | `reason_parts`: reason string → text-file keys (S12) |
 | `crates/core/src/scene.rs` | CLIP zero-shot scene tags (feature `clip`) |
 | `crates/core/src/models.rs` | The optional downloads: list, state, download with progress and cancel, removal |

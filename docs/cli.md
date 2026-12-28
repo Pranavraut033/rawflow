@@ -185,6 +185,40 @@ A group replaces the target's values, so settings the source leaves at default a
 JSON fields: `changed[]` (`[hash, seq]`), `unchanged[]`, `skipped[]` (`[photo, code]`), `cancelled`. With several targets, a photo that cannot be edited is skipped and the exit code stays 0; a single
 one that cannot be edited is an error.
 
+### `rawflow edit auto <photo>… [--scope all] [--check]`
+
+Corrects light, white balance and noise, measured on each photo. It writes ordinary values you can see and undo, and never changes the look. `--scope` takes `all`, `fine_tune`, `light`, `wb` or `detail`.
+Doing it twice gives the same result as once.
+
+```bash
+rawflow edit auto DSC01408
+rawflow edit auto-back DSC01408 wb     # only the white balance goes back, also to a value set by hand
+rawflow edit auto --check DSC01408     # values set by hand that Auto (of this --scope) would replace
+```
+
+JSON fields for one photo: `hash`, `changed`, `edit`, `counts` and `parts[]` (`id`, `section`, `state`: `changed`, `nothing` or `unsure`, `words`). For several: as `edit paste`, all in one go.
+`--check`: `photos` and `values[]` (`section`, `path`, `label`). With several photos it reads only their history, so a value Auto would leave alone can be in it. `auto-back`: `hash`, `changed`, `edit`.
+
+### `rawflow edit quick <photo>… [--add] [--exposure-ev n] [--temp n] [--contrast n] [--straighten n]`
+
+Sets the shown values, or with `--add` adds to what each photo has. Straighten is for one photo. JSON fields as `edit paste`.
+
+### `rawflow edit prefer <photo> [--step 0] [--pick a|b]`
+
+"Which do you prefer?": `pair` holds two versions (`a`, `b`, each `label` and `doc`) that differ in one way, or null after the last question. `--pick` keeps one as an edit; ask again with the pair's `step` + 1.
+
+### `rawflow edit level <photo> --line x0,y0,x1,y1 [--line …]`
+
+Straightens the photo by lines you give, in fractions of the photo as its edit shows it (0,0 is the top left corner). One line turns the photo until that line is level or upright, whichever is nearer.
+Two to four lines also set vertical and horizontal, so leaning walls stand up. The crop stays. One undo.
+
+```bash
+rawflow edit level DSC01408 --line 0.1,0.52,0.9,0.5                              # a horizon
+rawflow edit level DSC01408 --line 0.2,0.9,0.25,0.1 --line 0.8,0.9,0.74,0.1      # two walls
+```
+
+JSON fields: `hash`, `changed`, `edit`, `lines[]` (where they lie on the new photo), `residual_deg` (how far the worst line is still off) and `refused`: null, or a sentence saying why nothing was changed.
+
 ### `rawflow edit retouch <photo> add | remove <index> | clear | list`
 
 Removes small spots (`heal`), copies one place over another (`clone`) and takes out red eyes (`red-eye`), at most 64 per photo:

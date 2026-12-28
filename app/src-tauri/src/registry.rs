@@ -15,13 +15,16 @@ use crate::commands::{AppState, *};
 use crate::error::IpcError;
 use crate::jobs::{Emit, Event, JobId};
 use api::registry::call;
+use rawflow_core::auto::{AutoFix, AutoReplaces};
 use rawflow_core::backup::{BackupPhoto, BackupRun, RestorePlan};
 use rawflow_core::cloud::CloudPlaces;
 use rawflow_core::details::Details;
 use rawflow_core::edit::{
     CropNudge, CropSwap, CurveEdit, EditDoc, ExplainPlan, FineTune, LocalEdit, LocalMask, Panel,
+    PreferPair,
 };
 use rawflow_core::export::{ExportPlan, ExportPresets, ExportSample};
+use rawflow_core::level::Levelled;
 use rawflow_core::library::{
     BatchReport, CopyPlan, Counts, ExportState, Folder, FolderId, HistoryEntry, HistoryRow, Item,
     LibraryCopy, Meta, PanelState, PhotoInfo, PhotoState, PhotoVersions, Query,
