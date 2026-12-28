@@ -274,6 +274,7 @@ struct RunningLine: View {
     let job: Int?
     /// Cancel was asked and the job is stopping.
     var stopping = false
+    var cancelLabel = "Cancel"
     let cancel: () -> Void
     /// The tray drops the job just before its result arrives; the bar stays where it was.
     @State private var last: JobProgress?
@@ -288,7 +289,7 @@ struct RunningLine: View {
                 if let progress {
                     Text(verbatim: Navigation.count(progress) + unit).numberRoll(progress.done).muted(tokens)
                 }
-                Button("Cancel", action: cancel).kitButton(.secondary, tokens, busy: job == nil || stopping)
+                Button(cancelLabel, action: cancel).kitButton(.secondary, tokens, busy: job == nil || stopping)
             }
             ProgressView(value: Double(progress?.done ?? 0), total: Double(max(progress?.total ?? 1, 1)))
                 .tint(tokens(.info))

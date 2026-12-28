@@ -55,7 +55,7 @@ func a_cancelled_export_run_ends_not_running() async throws {
             #"{"kind":"\#(JobKind.exportRun.rawValue)","job":3,"result":{"kind":"\#(JobKind.exportRun.rawValue)","value":{"cancelled":true,"failed":[],"stopped":null,"written":[]}}}"#
         ))
     await until("run ended") { if case .running = model.run { false } else { true } }
-    guard case .done(let report, _) = model.run else { Issue.record("run did not end done"); return }
+    guard case .done(let report) = model.run else { Issue.record("run did not end done"); return }
     #expect(report.cancelled)
     await until("job id cleared") { model.jobId == nil }
 }

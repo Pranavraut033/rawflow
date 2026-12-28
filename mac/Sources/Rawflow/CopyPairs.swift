@@ -122,8 +122,8 @@ struct CopyPairs: View {
 
     // MARK: The words over the pairs
 
-    private func summary(_ states: [CopyState]) -> some View {
-        let count = { (state: CopyState) in states.filter { $0 == state }.count }
+    private func summary(_ states: [PairState]) -> some View {
+        let count = { (state: PairState) in states.filter { $0 == state }.count }
         let (checked, failed, left) = (count(.checked), count(.failed), count(.leftOut))
         let all = states.count - left
         var words: String
@@ -171,7 +171,7 @@ struct CopyPairs: View {
         }
     }
 
-    private func grid(_ states: [CopyState]) -> some View {
+    private func grid(_ states: [PairState]) -> some View {
         let photos = m.photos ?? []
         return rows {
             ForEach(Array(zip(photos, states).enumerated()), id: \.element.0.id) { i, pair in
@@ -302,7 +302,7 @@ private struct CopyPair: View {
     let app: AppModel
     let item: Item
     let number: Int
-    let state: CopyState
+    let state: PairState
     let seen: Bool
     let pressed: Bool
     let ring: Bool

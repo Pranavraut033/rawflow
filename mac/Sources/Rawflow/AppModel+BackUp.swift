@@ -213,7 +213,7 @@ final class BackUpModel {
     var placePlan: BackupPlan? { planned == dest(.raws) ? plan.value : nil }
 
     /// What is known of each photo's copy, in the order of `photos`.
-    var copies: [CopyState] {
+    var copies: [PairState] {
         PhotoCopies.states((photos ?? []).map(\.name), plan: placePlan, report: reported, again: redoing)
     }
 

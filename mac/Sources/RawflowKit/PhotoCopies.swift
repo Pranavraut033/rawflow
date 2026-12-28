@@ -6,7 +6,7 @@ import CoreGraphics
 import Foundation
 import RawflowProtocol
 
-public enum CopyState: Equatable, Sendable {
+public enum PairState: Equatable, Sendable {
     /// Every file of the photo has a checked copy at this place.
     case checked
     case unchecked
@@ -24,7 +24,7 @@ public enum PhotoCopies {
     /// The states of the photos named `names`, in their order. `again` are the ones being copied again.
     public static func states(
         _ names: [String], plan: BackupPlan?, report: BackupReport?, again: Set<String> = []
-    ) -> [CopyState] {
+    ) -> [PairState] {
         guard let plan else { return names.map { _ in .unknown } }
         let shown = Dictionary(names.map { (stem($0), 1) }, uniquingKeysWith: +)
         let videos = Set(plan.files.filter { $0.sub == "videos" }.map(\.name))

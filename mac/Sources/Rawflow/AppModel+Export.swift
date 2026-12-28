@@ -28,9 +28,51 @@ final class ExportModel {
 
     enum RunState {
         case idle, running
-        case done(ExportReport, names: [String: String])
+        case done(ExportReport)
         /// The run never got going, or ended without a report: why.
         case failed(String)
+    }
+
+    /// One file of the run as the tray and the line show it. Its number is its place in the run, from 1.
+    struct TrayPhoto: Identifiable {
+        let id: String
+        let hash: String
+        let name: String
+        /// Another version than the open one: the engine has no small picture of its edit.
+        let version: Int?
+        let editHash: String
+
+        init(_ item: PlanItem) {
+            id = "\(item.hash)#\(item.version ?? 0)"
+            (hash, version, editHash) = (item.hash, item.version, item.editHash)
+            name = ExportModel.base(item.sourcePath)
+        }
+    }
+
+    /// A name for one set of choices ("Export presets"; "preset" alone is a look).
+    struct NamedChoices: Identifiable {
+        let name: String
+        let format: ExportFormat
+        let quality: Int
+        /// nil: the full size.
+        let longEdge: Int?
+        /// The person's own: only these can be removed.
+        var own = false
+        var id: String { name }
+
+        static let builtIn = [
+            NamedChoices(name: "Full size", format: .jpeg, quality: 90, longEdge: nil),
+            NamedChoices(name: "Messages", format: .jpeg, quality: 80, longEdge: 2048),
+            NamedChoices(name: "Print", format: .jpeg, quality: 100, longEdge: nil),
+        ]
+    }
+
+    /// The sample photo at the chosen size and quality, and what the files weigh.
+    struct SampleFile {
+        let image: NSImage
+        let bytes: Int
+        /// An estimate for the whole run.
+        let allBytes: Int
     }
 
     /// A list shown in a sheet: the photos skipped or not exported.
@@ -61,8 +103,33 @@ final class ExportModel {
     var jobId: JobId?
     /// The folder the last run's photos are in; nil when they are in several.
     private(set) var ranFolder: Int?
+    /// The settings of the run shown; its folder is where those files went, whatever is chosen since.
+    private(set) var ran: ExportSettings?
+    /// How many that run's plan could not take.
+    private(set) var ranSkipped = 0
+    /// The photos of the plan, or of the run once there is one, and where each stands.
+    private(set) var photos: [TrayPhoto] = []
+    var tray = ExportTray()
+    private(set) var startedAt = 0.0
+    private(set) var negatives: [String: NSImage] = [:]
+    /// By edit, so an edit made since asks for its own picture.
+    private(set) var prints: [String: NSImage] = [:]
+    /// The folders chosen since the app opened, newest first.
+    private(set) var recent: [String] = []
+
+    /// The export presets, and what the engine does with them; without a closure its button is not shown.
+    var presets = NamedChoices.builtIn
+    var savePreset: ((NamedChoices) async throws -> Void)?
+    var removePreset: ((String) async throws -> Void)?
+    /// The preset the choices came from; they may have been changed since.
+    private(set) var presetName: String?
+    /// Makes one photo's file with these settings; nil while the engine cannot.
+    var makeSample: ((ExportSettings, String) async -> SampleFile?)?
+
     /// The album's name as typed, and the folder it was typed for.
     private var typedAlbum: (folder: Int?, name: String)?
+    /// The album of the run shown; nil when it goes to none.
+    @ObservationIgnored private var ranAlbum: String?
     /// Cancel was asked, maybe before the job had its id.
     private(set) var cancelling = false
     /// The kept settings are being read for the first time.
@@ -71,7 +138,7 @@ final class ExportModel {
     private(set) var failed: String?
     var sheet: Lines?
     /// What the plan uses: the last form the core accepted.
-    private var saved: ExportSettings?
+    private(set) var saved: ExportSettings?
     private var loaded = false
     private var saving = 0
     private var planning = false
@@ -83,7 +150,7 @@ final class ExportModel {
     /// A change is being saved or planned, so `plan` is older than the form.
     var checking: Bool { saving > 0 || planning }
 
-    static func base(_ path: String) -> String { URL(fileURLWithPath: path).lastPathComponent }
+    nonisolated static func base(_ path: String) -> String { URL(fileURLWithPath: path).lastPathComponent }
 
     /// nil while the long edge is on and its field is not a whole number of pixels.
     private func form(dest: String?) -> ExportSettings? {
@@ -129,7 +196,8 @@ final class ExportModel {
             jobs = s.jobs ?? jobs
         }
         saved = form(dest: nil)
-        if case .string(let d) = folder, !d.isEmpty { dest = d }
+        notePreset()
+        if case .string(let d) = folder, !d.isEmpty { (dest, recent) = (d, [d]) }
         loaded = true
         replan()
     }
@@ -141,10 +209,69 @@ final class ExportModel {
         tries[field, default: 0] += 1
     }
 
+    private var longEdge: Int? { useEdge ? Int(edgeDraft.trimmingCharacters(in: .whitespaces)) ?? 0 : nil }
+
+    /// The choices are the preset's; quality counts for JPEG only.
+    func matches(_ p: NamedChoices) -> Bool {
+        p.format == format && p.longEdge == longEdge && (format != .jpeg || p.quality == quality)
+    }
+
+    /// The choices may be a preset's now; a changed one keeps its name.
+    private func notePreset() {
+        if let now = presets.first(where: { $0.name == presetName }), matches(now) { return }
+        if let match = presets.first(where: matches) { presetName = match.name }
+    }
+
+    func use(_ p: NamedChoices) {
+        (errors["format"], errors["quality"]) = (nil, nil)
+        (presetName, format, quality) = (p.name, p.format, p.quality)
+        setEdge(p.longEdge)
+    }
+
+    func setEdge(_ edge: Int?) {
+        useEdge = edge != nil
+        if let edge { edgeDraft = String(edge) }
+        commit("resize")
+    }
+
+    /// Keeps the choices under a new name; false when the name was refused.
+    func keepPreset(_ typed: String) async -> Bool {
+        let name = typed.trimmingCharacters(in: .whitespaces)
+        guard let savePreset, errors["resize"] == nil else { return false }
+        errors["preset"] = nil
+        if name.isEmpty {
+            refuse("preset", "Give it a name.")
+            return false
+        }
+        if presets.contains(where: { $0.name.compare(name, options: .caseInsensitive) == .orderedSame }) {
+            refuse("preset", "There is already an export preset with this name.")
+            return false
+        }
+        do {
+            try await savePreset(NamedChoices(name: name, format: format, quality: quality, longEdge: longEdge, own: true))
+            presetName = name
+            return true
+        } catch {
+            refuse("preset", PresetsModel.errorText(error))
+            return false
+        }
+    }
+
+    func dropPreset(_ name: String) async {
+        do {
+            try await removePreset?(name)
+            presetName = nil
+            notePreset()
+        } catch {
+            refuse("preset", PresetsModel.errorText(error))
+        }
+    }
+
     /// A control changed: the core keeps the form or refuses it (the error shows by `field`, the old form stays).
     func commit(_ field: String) {
         errors[field] = nil
         errors["resize"] = nil
+        notePreset()
         guard let next = form(dest: nil) else {
             refuse("resize", "Enter a whole number of pixels.")
             return
@@ -170,12 +297,18 @@ final class ExportModel {
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
         panel.prompt = "Choose"
-        guard panel.runModal() == .OK, let path = panel.url?.path, let client = app.client else { return }
+        guard panel.runModal() == .OK, let path = panel.url?.path else { return }
+        use(folder: path)
+    }
+
+    func use(folder path: String) {
+        guard let client = app.client else { return }
         errors["dest"] = nil
         Task {
             do {
                 try await client.localSet(LocalSetReq(key: "export_dest", value: .string(path)))
                 dest = path
+                recent = Array(([path] + recent.filter { $0 != path }).prefix(5))
                 replan()
             } catch {
                 refuse("dest", PresetsModel.errorText(error))
@@ -185,9 +318,8 @@ final class ExportModel {
 
     // MARK: The plan
 
-    /// Asks the core what would be exported; an answer for an older form or selection is dropped. `run` starts the
-    /// export once the plan is there.
-    func replan(run: Bool = false) {
+    /// Asks the core what would be exported; an answer for an older form or selection is dropped.
+    func replan() {
         generation += 1
         let mine = generation
         guard loaded else { return }
@@ -195,6 +327,7 @@ final class ExportModel {
         guard !keys.isEmpty, let dest, let saved, let client = app.client else {
             plan = .none
             planning = false
+            lay([])
             return
         }
         planning = true
@@ -209,7 +342,7 @@ final class ExportModel {
                 planning = false
                 errors["dest"] = nil
                 plan = .ready(p)
-                if run { start() }
+                lay(p.items)
             } catch ServeError.ipc(let err) {
                 guard mine == generation else { return }
                 planning = false
@@ -248,52 +381,170 @@ final class ExportModel {
         set { typedAlbum = (albumFolder, newValue) }
     }
 
-    /// Sends what is exported of the photos shown to the album; `ready` adds the plan's own, whose hashes are newer.
-    private func toAlbum(_ ready: ExportPlan? = nil) -> ((_ cancelled: Bool) -> Void)? {
-        guard format == .jpeg, let folder = ready?.settings.dest ?? dest else { return nil }
-        let shown = app.exportItems.compactMap { if case .hash(let h) = $0.key { h } else { nil } }
-        let photos = shown + (ready?.items.map(\.hash).filter { !shown.contains($0) } ?? [])
-        let name = album
-        return { cancelled in
-            Task { await self.app.cloud.follow(album: name, photos: photos, folder: folder, cancelled: cancelled) }
-        }
+    /// Nothing is left to export, but the album may miss some.
+    func addExisting() {
+        guard format == .jpeg, let dest else { return }
+        send(app.exportItems.compactMap { if case .hash(let h) = $0.key { h } else { nil } }, to: album, from: dest)
     }
 
-    /// Nothing is left to export, but the album may miss some.
-    func addExisting() { toAlbum()?(false) }
+    private func send(_ photos: [String], to album: String, from folder: String, cancelled: Bool = false) {
+        Task { await app.cloud.follow(album: album, photos: photos, folder: folder, cancelled: cancelled) }
+    }
+
+    // MARK: The tray
+
+    static var now: Double { ProcessInfo.processInfo.systemUptime }
+
+    /// The negatives of what would be exported. A run's own stay until "Export more".
+    private func lay(_ items: [PlanItem]) {
+        guard case .idle = run else { return }
+        let next = items.map(TrayPhoto.init)
+        if next.map(\.id) != photos.map(\.id) { tray = ExportTray(count: next.count) }
+        photos = next
+    }
+
+    func negative(_ i: Int) -> NSImage? { photos.indices.contains(i) ? negatives[photos[i].hash] : nil }
+    func edited(_ i: Int) -> NSImage? {
+        guard photos.indices.contains(i), photos[i].version == nil else { return nil }
+        return prints[photos[i].editHash + photos[i].hash]
+    }
+
+    /// Reads the small pictures of these photos, one request at a time so an export is not held up.
+    func readPictures(_ wanted: [Int]) async {
+        guard let client = app.client else { return }
+        for i in wanted where photos.indices.contains(i) {
+            let photo = photos[i]
+            func read(_ kind: ThumbKind) async -> NSImage? {
+                let path = try? await client.libraryThumbnail(ThumbnailReq(key: .hash(photo.hash), kind: kind))
+                return path.flatMap(NSImage.init(contentsOfFile:))
+            }
+            if negatives[photo.hash] == nil, let image = await read(.base) { negatives[photo.hash] = image }
+            if Task.isCancelled { return }
+            let key = photo.editHash + photo.hash
+            if photo.version == nil, prints[key] == nil, let image = await read(.edited) { prints[key] = image }
+            if Task.isCancelled { return }
+        }
+    }
 
     // MARK: Running
 
     func start() {
         guard case .ready(let ready) = plan, !ready.items.isEmpty, !checking, case .idle = run, let client = app.client else { return }
-        var names: [String: String] = [:]
-        for i in ready.items { names[i.hash] = Self.base(i.sourcePath) }
-        run = .running
+        // A typed length or name is kept on Return or on leaving its field; a click here does neither.
+        if form(dest: nil) != saved { return commit(name == saved?.name ? "resize" : "name") }
+        lay(ready.items)
+        ranSkipped = ready.skipped.count
         ranFiles = inFiles
         ranFolder = app.folder ?? app.folders.holding(ready.items.map(\.sourcePath))
-        cancelling = false
-        let send = toAlbum(ready)
+        ran = ready.settings
+        ranAlbum = (ready.settings.format ?? format) == .jpeg ? album : nil
+        // The photos shown that are exported already may be missing in the album too.
+        let shown = app.exportItems.compactMap { if case .hash(let h) = $0.key { h } else { nil } }
+        begin()
         Task {
-            defer { jobId = nil }
             do {
-                let job = try await client.exportRun(ExportRunReq(plan: ready))
-                jobId = job
-                if cancelling { app.cancel(job) }
-                guard case .exportRun(let report)? = try await client.waitJob(job) else {
-                    run = .failed("rawflow did not say what was exported. Look in the folder, then try again.")
-                    return
-                }
-                app.flow.changed()  // before the result shows: what it offers next is asked again
-                run = .done(report, names: names)
-                if report.stopped == nil || !report.written.isEmpty { send?(report.cancelled) }
+                try await work(ready, client, album: shown + ready.items.map(\.hash).filter { !shown.contains($0) })
             } catch ServeError.ipc(let err) where err.code == .eExportDest {
+                stopTray()
                 run = .idle
                 refuse("dest", err.message)
                 plan = .none
             } catch {
-                run = .failed(PresetsModel.errorText(error))
+                failRun(error)
             }
         }
+    }
+
+    /// "Try photo 8 again", "Export the rest": plans only the files of the last run that are not there, with its settings.
+    func exportMissing() {
+        guard let settings = ran, let client = app.client, !tray.missing.isEmpty else { return }
+        if case .running = run { return }
+        let missing = tray.missing
+        begin()
+        Task {
+            do {
+                var hashes: [String] = []
+                for i in missing where hashes.last != photos[i].hash { hashes.append(photos[i].hash) }
+                let fresh = try await client.exportPlan(ExportPlanReq(keys: hashes.map(ItemKey.hash), settings: settings))
+                let wanted = Dictionary(missing.map { (photos[$0].id, $0) }, uniquingKeysWith: { first, _ in first })
+                var items: [PlanItem] = []
+                for item in fresh.items {
+                    let photo = TrayPhoto(item)
+                    guard let i = wanted[photo.id] else { continue }
+                    photos[i] = photo
+                    items.append(item)
+                }
+                let planned = Set(items.map { TrayPhoto($0).id })
+                var refused: [String: String] = [:]
+                for pair in fresh.skipped {
+                    guard pair.count == 2, case .itemKey(.hash(let hash)) = pair[0], case .string(let code) = pair[1] else { continue }
+                    refused[hash] = code
+                }
+                // A file that is neither planned nor refused is there already.
+                var known: [Int: ExportTray.Outcome] = [:]
+                for i in missing where !planned.contains(photos[i].id) {
+                    known[i] = refused[photos[i].hash].map(ExportTray.Outcome.failed) ?? .saved
+                }
+                tray.report(known, at: Self.now)
+                if items.isEmpty || cancelling {
+                    stopTray()
+                    run = .done(ExportReport(cancelled: cancelling, failed: [], stopped: nil, written: []))
+                } else {
+                    try await work(
+                        ExportPlan(items: items, settings: fresh.settings, skipped: []), client,
+                        // All of the run: this offer replaces the one the stopped run left.
+                        album: Array(Set(photos.map(\.hash))))
+                }
+            } catch {
+                failRun(error)
+            }
+        }
+    }
+
+    private func begin() {
+        (run, cancelling, startedAt) = (.running, false, Self.now)
+        tray.begin(at: startedAt)
+    }
+
+    private func stopTray() { tray.finish(at: Self.now) }
+
+    private func failRun(_ error: Error) {
+        stopTray()
+        run = .failed(PresetsModel.errorText(error))
+    }
+
+    private func work(_ plan: ExportPlan, _ client: ServeClient, album photos: [String]) async throws {
+        defer { jobId = nil }
+        let job = try await client.exportRun(ExportRunReq(plan: plan))
+        jobId = job
+        if cancelling { app.cancel(job) }
+        guard case .exportRun(let report)? = try await client.waitJob(job) else {
+            stopTray()
+            run = .failed("rawflow did not say what was exported. Look in the folder, then try again.")
+            return
+        }
+        app.flow.changed()  // before the result shows: what it offers next is asked again
+        settle(plan.items, report)
+        run = .done(report)
+        if let ranAlbum, let folder = plan.settings.dest, report.stopped == nil || !report.written.isEmpty {
+            send(photos, to: ranAlbum, from: folder, cancelled: report.cancelled)
+        }
+    }
+
+    /// Sets each photo from the report, which comes at the end; the engine does not name the files as they are written.
+    private func settle(_ items: [PlanItem], _ report: ExportReport) {
+        let places = Dictionary(photos.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let outcomes = ExportTray.outcomes(
+            items.map(\.hash), written: report.written,
+            failed: report.failed.compactMap { $0.count == 2 ? (hash: $0[0], code: $0[1]) : nil },
+            whole: !report.cancelled && report.stopped == nil)
+        var known: [Int: ExportTray.Outcome] = [:]
+        for (item, outcome) in zip(items, outcomes) {
+            if let i = places[TrayPhoto(item).id] { known[i] = outcome }
+        }
+        let now = Self.now
+        tray.report(known, at: now)
+        tray.finish(at: now)
     }
 
     func cancel() {
@@ -304,13 +555,9 @@ final class ExportModel {
     /// "Export more": back to the plan, read again.
     func again() {
         run = .idle
+        plan = .none
+        lay([])
         replan()
-    }
-
-    /// "Try again": a new plan, then the run.
-    func retry() {
-        run = .idle
-        replan(run: true)
     }
 
     // MARK: Words
@@ -356,6 +603,25 @@ final class ExportModel {
             "its Subject light or mask needs the \"Finding people\" download; get it in Settings, or reset it in Edit",
         .eRenderIo: "the file could not be written",
     ]
+
+    /// "Photos 8 and 500 were not saved: the disk is full." Up to ten are named, and the reason when they share one.
+    func failedText() -> String? {
+        let failed = tray.failed
+        guard let first = failed.first else { return nil }
+        let codes = Set(failed.compactMap { if case .failed(let code) = tray.outcomes[$0] { code } else { nil } })
+        let why = codes.count == 1 ? codes.first.map { ": \(Self.reason($0))" } ?? "" : ""
+        if failed.count == 1 { return "Photo \(first + 1), \(photos[first].name), was not saved\(why)." }
+        var named = failed.prefix(10).map { String($0 + 1) }
+        if failed.count > 10 { named.append("\(failed.count - 10) more") }
+        return "Photos \(named.dropLast().joined(separator: ", ")) and \(named.last ?? "") were not saved\(why)."
+    }
+
+    func failedLines() -> [String] {
+        tray.failed.map { i in
+            guard case .failed(let code) = tray.outcomes[i] else { return "" }
+            return "Photo \(i + 1), \(photos[i].name): \(Self.reason(code))"
+        }
+    }
 
     /// The core reports a photo it could not export by code; this is the code in words.
     static func reason(_ code: String) -> String {
