@@ -72,6 +72,20 @@ enum Cmd {
     },
     /// Batch export to JPEG (or 16-bit TIFF, PNG); `--plan` prints what would be written.
     Export(ExportArgs),
+    /// Names for a set of export choices (format, quality, size, location, folder): `export --preset <name>`.
+    ExportPresets {
+        #[command(subcommand)]
+        cmd: ExportPresetsCmd,
+    },
+    /// One photo as `export` would write it, as a JPEG to look at, with its true file size and an estimate for all.
+    ExportSample {
+        photo: String,
+        #[command(flatten)]
+        choices: ExportChoices,
+        /// Photos the estimate is for; default every photo `export` would take.
+        #[arg(long = "for", num_args = 1..)]
+        all: Vec<String>,
+    },
     /// One photo by hash, path or `<shoot>/<id>`: state, rating, flag, thumbnail, EXIF.
     Photo {
         #[command(subcommand)]
@@ -206,6 +220,8 @@ enum BackupCmd {
     Runs,
     /// Read a backup's files again and compare hashes (default: every backup).
     Check { run: Option<i64> },
+    /// The photos of one backup and whether their copies matched, were missing or changed when last checked.
+    Photos { run: i64 },
     /// Copy a backup to a folder on this computer and add it to the library. Prints the plan; `--apply <id>` copies.
     /// Never overwrites a file or an edit.
     Restore {
@@ -256,6 +272,8 @@ enum TripsCmd {
     },
     /// The trips a card holds (read-only).
     Plan { src: PathBuf },
+    /// The photos on a card with their days (read-only).
+    Photos { src: PathBuf },
     /// Import the chosen trips: `--trip "2026-09-01..2026-09-03=Lisbon"` (repeat; a name used
     /// twice is one trip; an existing trip's name adds to it).
     Import {
@@ -715,6 +733,45 @@ struct QueryArgs {
     paired_jpegs: bool,
 }
 
+#[derive(Subcommand)]
+enum ExportPresetsCmd {
+    /// Every preset, the app's choices and which preset they are equal to.
+    List,
+    /// Make a preset's choices the app's.
+    Use { name: String },
+    /// Keep choices under a new name. A taken name is refused.
+    Save {
+        name: String,
+        /// Folder the preset exports to (default: none, the folder stays as chosen).
+        #[arg(long)]
+        dest: Option<PathBuf>,
+        #[command(flatten)]
+        choices: ExportChoices,
+    },
+    /// Remove one of your own.
+    Remove { name: String },
+}
+
+/// The export choices a preset holds, the folder aside.
+#[derive(Args)]
+struct ExportChoices {
+    /// Start from this export preset and the app's file name; the other flags change it.
+    #[arg(long)]
+    preset: Option<String>,
+    /// jpeg, tiff16 or png16.
+    #[arg(long)]
+    format: Option<String>,
+    /// 1 to 100 (JPEG only).
+    #[arg(long, allow_negative_numbers = true)]
+    quality: Option<String>,
+    /// Longest edge in pixels, 256 to 20000 (v1 name: `--size`).
+    #[arg(long, alias = "size", allow_negative_numbers = true)]
+    long_edge: Option<String>,
+    /// all, no-gps or none.
+    #[arg(long)]
+    metadata: Option<String>,
+}
+
 #[derive(Args)]
 struct ExportArgs {
     /// Photos (hash, path or `<shoot>/<id>`); default every photo in the library.
@@ -725,21 +782,11 @@ struct ExportArgs {
     /// v1 name of `--dest`.
     #[arg(long)]
     out: Option<PathBuf>,
-    /// jpeg, tiff16 or png16.
-    #[arg(long)]
-    format: Option<String>,
-    /// 1 to 100 (JPEG only).
-    #[arg(long, allow_negative_numbers = true)]
-    quality: Option<String>,
-    /// Longest edge in pixels, 256 to 20000 (v1 name: `--size`).
-    #[arg(long, alias = "size", allow_negative_numbers = true)]
-    long_edge: Option<String>,
+    #[command(flatten)]
+    choices: ExportChoices,
     /// File name template: `{name}`, `{seq}`, `{date}`, `{preset}`.
     #[arg(long)]
     name: Option<String>,
-    /// all, no-gps or none.
-    #[arg(long)]
-    metadata: Option<String>,
     /// Export every photo again, not only the pending ones.
     #[arg(long)]
     all: bool,
@@ -1027,6 +1074,13 @@ fn command_name(c: &Cmd) -> &'static str {
         },
         Cmd::Render { .. } => "render",
         Cmd::Export(_) => "export",
+        Cmd::ExportPresets { cmd } => match cmd {
+            ExportPresetsCmd::List => "export-presets list",
+            ExportPresetsCmd::Use { .. } => "export-presets use",
+            ExportPresetsCmd::Save { .. } => "export-presets save",
+            ExportPresetsCmd::Remove { .. } => "export-presets remove",
+        },
+        Cmd::ExportSample { .. } => "export-sample",
         Cmd::Look {
             cmd: LookCmd::Set { .. },
         } => "look set",
@@ -1044,6 +1098,7 @@ fn command_name(c: &Cmd) -> &'static str {
             None => "backup",
             Some(BackupCmd::Runs) => "backup runs",
             Some(BackupCmd::Check { .. }) => "backup check",
+            Some(BackupCmd::Photos { .. }) => "backup photos",
             Some(BackupCmd::Restore { apply: None, .. }) => "backup restore plan",
             Some(BackupCmd::Restore { .. }) => "backup restore apply",
         },
@@ -1089,6 +1144,7 @@ fn command_name(c: &Cmd) -> &'static str {
         Cmd::Trips { cmd } => match cmd {
             TripsCmd::Status { .. } => "trips status",
             TripsCmd::Plan { .. } => "trips plan",
+            TripsCmd::Photos { .. } => "trips photos",
             TripsCmd::Import { .. } => "trips import",
             TripsCmd::Rename { .. } => "trips rename",
             TripsCmd::Merge { apply: false, .. } => "trips merge plan",
@@ -1223,6 +1279,12 @@ fn run(cli: &Cli) -> Result<(u8, Value), Fail> {
         } => free_card(cli, *plan, apply.as_deref(), *rejects_without_backup),
         Cmd::Cloud { cmd } => finish(cloud_cmd(cmd)),
         Cmd::Config { cmd } => config_cmd(cmd),
+        Cmd::ExportPresets { cmd } => finish(export_presets_cmd(cmd)),
+        Cmd::ExportSample {
+            photo,
+            choices,
+            all,
+        } => finish(export_sample_cmd(cli, photo, choices, all)),
         Cmd::Trips { cmd } => finish(trips_cmd(cmd)),
         Cmd::Serve(_) => Err((2, "serve runs from main".to_string())),
         Cmd::Card {
@@ -1532,35 +1594,11 @@ fn v2(e: &EditDoc) -> Result<rawflow_core::edit::EditDoc, String> {
     }
 }
 
-/// `rawflow export` (S08 §3.5): the flags become an `ExportSettings`, then `export::plan` and,
-/// without `--plan`, `export::run`. Nothing else happens here.
-fn export_cmd(cli: &Cli, a: &ExportArgs) -> Done {
-    let lib = open_lib()?;
-    let shoot_arg = cli.shoot.as_deref();
-    if a.dest.is_some() && a.out.is_some() && a.dest != a.out {
-        return Err(arg(
-            "dest",
-            "--dest and --out (its v1 name) name different folders",
-        ));
-    }
-    let dest = match a.dest.clone().or_else(|| a.out.clone()) {
-        Some(d) => d,
-        // v1 compatibility: a shoot invocation with no folder keeps v1's default folder.
-        None => match shoot_arg {
-            Some(s) => shoot::default_export_dir(s),
-            None => {
-                return Err(ExportError::Dest {
-                    dest: "(no --dest given)".into(),
-                }
-                .into())
-            }
-        },
-    };
-    // v1 made the folder: a run does, a plan only says it will.
-    let will_create = export::prepare_dest(&dest, !a.plan)?;
-    let mut s = ExportSettings {
-        dest,
-        ..Default::default()
+/// The choices as settings: of the preset, else S08's defaults, with the flags on top.
+fn export_choices(lib: &Library, a: &ExportChoices) -> Result<ExportSettings, Coded> {
+    let mut s = match &a.preset {
+        Some(name) => export::preset_settings(lib, name)?,
+        None => ExportSettings::default(),
     };
     if let Some(f) = &a.format {
         s.format = match f.as_str() {
@@ -1576,9 +1614,6 @@ fn export_cmd(cli: &Cli, a: &ExportArgs) -> Done {
     if let Some(n) = &a.long_edge {
         s.resize = Resize::LongEdge(num("long-edge", n)?);
     }
-    if let Some(n) = &a.name {
-        s.name = n.clone();
-    }
     if let Some(m) = &a.metadata {
         s.metadata = match m.as_str() {
             "all" => MetadataMode::All,
@@ -1587,22 +1622,94 @@ fn export_cmd(cli: &Cli, a: &ExportArgs) -> Done {
             _ => return Err(setting("metadata", "use all, no-gps or none")),
         };
     }
+    Ok(s)
+}
+
+fn export_presets_cmd(cmd: &ExportPresetsCmd) -> Done {
+    let lib = open_lib()?;
+    match cmd {
+        ExportPresetsCmd::List => {}
+        ExportPresetsCmd::Use { name } => {
+            export::preset_use(&lib, name)?;
+        }
+        ExportPresetsCmd::Save {
+            name,
+            dest,
+            choices,
+        } => {
+            let mut s = export_choices(&lib, choices)?;
+            s.dest = match dest {
+                Some(d) => std::path::absolute(d).map_err(|e| arg("dest", &e.to_string()))?,
+                None => PathBuf::new(), // also the app's folder, which came with `--preset`
+            };
+            export::preset_save(&lib, name, &s)?;
+        }
+        ExportPresetsCmd::Remove { name } => export::preset_remove(&lib, name)?,
+    }
+    Ok((0, json!(export::export_presets(&lib)?)))
+}
+
+fn export_sample_cmd(cli: &Cli, photo: &str, choices: &ExportChoices, all: &[String]) -> Done {
+    let lib = open_lib()?;
+    let shoot_arg = cli.shoot.as_deref();
+    let s = export_choices(&lib, choices)?;
+    let key = ItemKey::Hash(lib.resolve_photo(photo, shoot_arg)?);
+    let all = export_keys(&lib, shoot_arg, all)?;
+    let cache = export::SampleCache::default();
+    let r = export::sample(&lib, &cache, &key, &all, &s)?;
+    Ok((if r.picture.is_some() { 0 } else { 3 }, json!(r)))
+}
+
+/// The photos named, else every one of the shoot that is not a reject (v1 skipped rejects too).
+fn export_keys(lib: &Library, shoot: Option<&str>, ids: &[String]) -> Result<Vec<ItemKey>, Coded> {
+    if ids.is_empty() {
+        return Ok(lib.default_selection(shoot)?);
+    }
+    ids.iter()
+        .map(|id| Ok(ItemKey::Hash(lib.resolve_photo(id, shoot)?)))
+        .collect()
+}
+
+/// `rawflow export` (S08 §3.5): the flags become an `ExportSettings`, then `export::plan` and,
+/// without `--plan`, `export::run`. Nothing else happens here.
+fn export_cmd(cli: &Cli, a: &ExportArgs) -> Done {
+    let lib = open_lib()?;
+    let shoot_arg = cli.shoot.as_deref();
+    if a.dest.is_some() && a.out.is_some() && a.dest != a.out {
+        return Err(arg(
+            "dest",
+            "--dest and --out (its v1 name) name different folders",
+        ));
+    }
+    let mut s = export_choices(&lib, &a.choices)?;
+    let dest = match a.dest.clone().or_else(|| a.out.clone()) {
+        Some(d) => d,
+        None if !s.dest.as_os_str().is_empty() => s.dest.clone(),
+        // v1 compatibility: a shoot invocation with no folder keeps v1's default folder.
+        None => match shoot_arg {
+            Some(s) => shoot::default_export_dir(s),
+            None => {
+                return Err(ExportError::Dest {
+                    dest: "(no --dest given)".into(),
+                }
+                .into())
+            }
+        },
+    };
+    // v1 made the folder: a run does, a plan only says it will.
+    let will_create = export::prepare_dest(&dest, !a.plan)?;
+    s.dest = dest;
+    if let Some(n) = &a.name {
+        s.name = n.clone();
+    }
     if a.all {
         s.scope = Scope::All;
     }
-    s.every_version = a.every_version;
+    s.every_version |= a.every_version;
     if let Some(j) = &a.jobs {
         s.jobs = num("jobs", j)?;
     }
-    let keys: Vec<ItemKey> = if a.ids.is_empty() {
-        // Every photo of the shoot that is not a reject (v1 skipped rejects too).
-        lib.default_selection(shoot_arg)?
-    } else {
-        a.ids
-            .iter()
-            .map(|id| Ok(ItemKey::Hash(lib.resolve_photo(id, shoot_arg)?)))
-            .collect::<Result<_, Coded>>()?
-    };
+    let keys = export_keys(&lib, shoot_arg, &a.ids)?;
     if a.plan {
         let plan = export::plan_preview(&lib, &keys, &s)?;
         return Ok((
@@ -2515,6 +2622,10 @@ fn backup_cmd(cmd: &BackupCmd) -> Done {
             let good = runs.iter().all(|r| r.state == RunState::Verified);
             Ok((if good { 0 } else { 3 }, json!({ "runs": runs })))
         }
+        BackupCmd::Photos { run } => Ok((
+            0,
+            json!({ "photos": backup::photos(&lib, *run).map_err(v1)? }),
+        )),
         BackupCmd::Restore {
             apply: Some(id), ..
         } => {
@@ -2545,6 +2656,7 @@ fn trips_cmd(cmd: &TripsCmd) -> Done {
             Ok((0, json!(s)))
         }
         TripsCmd::Plan { src } => Ok((0, json!(trips::plan(src)?))),
+        TripsCmd::Photos { src } => Ok((0, json!({ "photos": trips::card_photos(src)? }))),
         TripsCmd::Import {
             src,
             root,

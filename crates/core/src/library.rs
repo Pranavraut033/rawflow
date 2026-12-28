@@ -316,6 +316,52 @@ pub struct Progress {
     pub current: Option<PathBuf>,
 }
 
+/// What became of one photo of a running import or export (S15 E9, E10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum FileState {
+    /// Import: the photo is copied; the copy is not read back yet.
+    Copied,
+    /// Import: the copy, and that of its camera JPEG, was read back and has the hash of the card's file.
+    Checked,
+    /// Import: an earlier import copied and checked it; this one did not read the copy again.
+    Already,
+    /// Export: the file is written and recorded.
+    Written,
+    /// Export: the file of an earlier export is still right; nothing was written.
+    Unchanged,
+    Failed,
+}
+
+/// One photo's news in a running import or export.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct FileStep {
+    /// Import: the file on the card. Export: the original.
+    pub path: PathBuf,
+    pub state: FileState,
+    /// Export: the photo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub hash: Option<Hash>,
+    /// Export: the slot of a version that is not the open one, as in the plan's item.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub version: Option<u32>,
+    /// `Failed` only. Export: the code the report has in `failed`. Import: `name_taken`, other files in the trip have
+    /// every name it could get.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub reason: Option<String>,
+}
+
+/// Hears a `FileStep` with the `done` and `total` of that moment; a photo's last step comes before the `Progress`
+/// call that counts it.
+pub type OnFile<'a> = &'a dyn Fn(FileStep, u64, u64);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -940,7 +986,8 @@ pub use info::PhotoInfo;
 pub use panel::*;
 pub use runs::{EditBackup, EditVersion};
 pub(crate) use runs::{ExportedFile, PhotoNow, Put};
-pub use settings::{PanelLayout, Setting, Theme};
+pub(crate) use settings::is_bidi;
+pub use settings::{ImportPageStyle, PanelLayout, Setting, Theme};
 pub use steps::{FoldedStep, HistoryRow, NamedStep};
 pub use versions::{PhotoVersion, PhotoVersions};
 
@@ -1684,7 +1731,7 @@ fn cached(out: &Path) -> bool {
 /// S04 item 27: removes the least recently used files until `dir` holds at most `cap` bytes;
 /// `keep` (the file just written) stays; temp files (`*.tmp`, a write in progress) are neither
 /// counted nor removed. Returns the bytes left.
-fn enforce_cap(dir: &Path, cap: u64, keep: Option<&Path>) -> u64 {
+pub(crate) fn enforce_cap(dir: &Path, cap: u64, keep: Option<&Path>) -> u64 {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return 0;
     };

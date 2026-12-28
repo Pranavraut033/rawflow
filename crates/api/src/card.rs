@@ -10,11 +10,12 @@
 use crate::commands::{batch_changed, batch_progress, AppState};
 use crate::error::IpcError;
 use crate::jobs::{spawn, spawn_trip, Emit, Event, JobId, JobKind, JobResult, LibraryChanged};
-use rawflow_core::backup::{self, BackupParts, BackupRun, Dest, Opts, RestorePlan};
+use rawflow_core::backup::{self, BackupParts, BackupPhoto, BackupRun, Dest, Opts, RestorePlan};
 use rawflow_core::cloud::{self, CloudPlaces, Provider};
 use rawflow_core::library::{FolderId, GridOptions, Hash, ItemKey, Library, Progress, Smart};
 use rawflow_core::trips::{
-    self, BackupRequest, MergePlan, Problem, RowTag, Trip, TripPlan, TripRow, TripSel, TripStatus,
+    self, BackupRequest, CardPhoto, MergePlan, Problem, RowTag, Trip, TripPlan, TripRow, TripSel,
+    TripStatus,
 };
 use rawflow_core::{cull, freecard, shoot, workflow};
 use serde::de::DeserializeOwned;
@@ -97,7 +98,7 @@ pub struct CardFreeApplyReq {
     pub plan_id: String,
 }
 
-/// Request of `card_trips_plan`: the card folder.
+/// Request of `card_trips_plan` and `card_photos`: the card folder.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -173,6 +174,15 @@ pub struct TripStatusReq {
 #[serde(deny_unknown_fields)]
 pub struct BackupCheckReq {
     pub runs: Vec<i64>,
+}
+
+/// Request of `backup_photos`: a run of `backup_runs`.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct BackupPhotosReq {
+    pub run: i64,
 }
 
 /// Request of `backup_restore_plan`: a run of `backup_runs` and the folder to copy it into.
@@ -648,10 +658,11 @@ pub fn card_import(
     let lib = state.library()?;
     spawn(state, events, JobKind::CardImport, None, move |job| {
         let name = req.shoot.unwrap_or_else(|| shoot::default_name(&req.src));
-        let rep = v1(shoot::import_with(
+        let rep = v1(shoot::import_steps(
             &req.src,
             &name,
             &|p| job.progress(p),
+            &|step, done, total| job.file(step, done, total),
             &job.cancel,
         ))?;
         if rep.cancelled {
@@ -824,6 +835,15 @@ pub fn backup_check(
     })
 }
 
+/// The photos of a backup with the state of their copies, as the last check left them. Reads no copy.
+pub fn backup_photos(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: BackupPhotosReq,
+) -> Result<Vec<BackupPhoto>, IpcError> {
+    v1(backup::photos(&*state.library()?, req.run))
+}
+
 /// What a restore would copy where; the plan is also written for `backup_restore_apply` to load.
 pub fn backup_restore_plan(
     state: &AppState,
@@ -950,6 +970,16 @@ pub fn card_trips_plan(
     Ok(plan)
 }
 
+/// The photos on the card with their days, read only. `library_thumbnail` with a pending key gives the camera's own
+/// small picture of any of them.
+pub fn card_photos(
+    _state: &AppState,
+    _events: &dyn Emit,
+    req: CardTripsPlanReq,
+) -> Result<Vec<CardPhoto>, IpcError> {
+    Ok(trips::card_photos(&req.src)?)
+}
+
 /// Tags, problem and selection of the rows. The library's trip names are the existing ones; no
 /// library (or no list) means none exist.
 fn trip_rows(state: &AppState, rows: Vec<TripRow>) -> CardTripsRows {
@@ -998,11 +1028,12 @@ pub fn card_import_trips(
     }
     let lib = state.library()?;
     spawn(state, events, JobKind::CardImportTrips, None, move |job| {
-        let rep = trips::import(
+        let rep = trips::import_steps(
             &req.src,
             &req.root,
             &req.trips,
             &|p| job.progress(p),
+            &|step, done, total| job.file(step, done, total),
             &job.cancel,
         )?;
         let paired = lib.settings()?["show_paired_jpegs"]

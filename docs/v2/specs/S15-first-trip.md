@@ -233,7 +233,9 @@ Wherever photos stand in a row, the row looks like a strip of negatives: Edit's 
 - Changing anything turns the name into "Messages, changed" and offers "Save as a preset". Nothing is overwritten without being asked for.
 - Own presets can be removed. Two presets cannot share a name. Presets are locked while files are being saved.
 - In the app they are called "Export presets", because "preset" alone means a look (S06).
-- In the core this is a name beside the existing `ExportSettings` (without its scope and speed), so the CLI can use a preset by name too. S08 lists named presets as left out; that line changes when this sheet is accepted.
+- In the core this is a name beside the existing `ExportSettings` (without its scope and speed), so the CLI can use a preset by name too.
+- The three built-in ones leave location and folder as the person set them, so "Messages" never puts a location back that was taken out. [P]
+- Presets are kept on this computer only, because a folder is one of its own. [P]
 
 **The export choices** [O: this box needed a redesign]. Shown the new design in the sketch, the owner said "Looks right" (2026-12-28), so it is [O]:
 

@@ -1599,3 +1599,51 @@ fn s01_a40_edit_retouch_wrappers() {
     std::fs::remove_file(&file).unwrap();
     e.fails(&pick("0.6"), "E_FILE_UNREADABLE");
 }
+
+/// S15-E18: `export --preset` uses the app's choices with the preset in their place, and flags still win.
+#[test]
+fn s15_e18_export_takes_a_preset_by_name() {
+    let e = Env::new("s15-preset");
+    let dir = originals(&e);
+    e.ok(&["library", "add", dir.to_str().unwrap()]);
+    let a = dir.join("A.ARW");
+    let a = a.to_str().unwrap();
+    let dest = e.root.join("d");
+    let d = dest.to_str().unwrap();
+    let v = e.ok(&[
+        "export-presets",
+        "save",
+        "Oma",
+        "--dest",
+        d,
+        "--quality",
+        "70",
+        "--metadata",
+        "no-gps",
+    ]);
+    assert_eq!(v["presets"][3]["name"], json!("Oma"));
+    e.fails(&["export-presets", "save", "oma"], "E_EXPORT_SETTING");
+    e.fails(&["export-presets", "remove", "Print"], "E_EXPORT_SETTING");
+    e.ok(&["export-presets", "use", "oma"]);
+    let v = e.ok(&["export-presets", "list"]);
+    assert_eq!(v["current"], json!("Oma"));
+    let app = v["settings"].clone();
+    let v = e.ok(&["export", a, "--preset", "Oma", "--plan"]);
+    assert_eq!(v["plan"]["settings"], app);
+    let v = e.ok(&[
+        "export",
+        a,
+        "--preset",
+        "messages",
+        "--quality",
+        "60",
+        "--plan",
+    ]);
+    let s = &v["plan"]["settings"];
+    assert_eq!((&s["quality"], &s["dest"]), (&json!(60), &json!(d)));
+    assert_eq!(s["resize"], json!({ "LongEdge": 2048 }));
+    e.fails(
+        &["export", a, "--preset", "nobody", "--plan"],
+        "E_EXPORT_SETTING",
+    );
+}

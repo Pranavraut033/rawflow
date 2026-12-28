@@ -7,7 +7,7 @@ mod common;
 
 use rawflow_core::backup::{self, Dest, Opts};
 use rawflow_core::index::Index;
-use rawflow_core::library::{Flag, Library, Progress};
+use rawflow_core::library::{FileState, Flag, Library, Progress};
 use rawflow_core::trips::{self, TripError, TripSel};
 use rawflow_core::{cull, freecard, shoot};
 use std::collections::BTreeSet;
@@ -1285,4 +1285,44 @@ fn s13_a5_merge_resume_refuses_a_new_file_with_a_shared_name() {
         before,
         "a refused resume moved something"
     );
+}
+
+/// S15-E9: the card's photos with their days, and one another trip holds is `Already`, never `Checked`.
+#[test]
+fn s15_e9_card_photos_and_the_steps_of_an_import_name_the_same_files() {
+    let e = env("s15-photos");
+    let c = card(&e.root);
+    let other = e.root.join("other-card");
+    put(&other.join("DSC00005.ARW"), b"raw-five-five", "2026-09-20");
+    shoot::import(&other, "old-shoot").unwrap();
+    let photos = trips::card_photos(&c).unwrap();
+    assert!(photos.windows(2).all(|w| w[0].day <= w[1].day));
+    let held: Vec<_> = photos.iter().filter(|p| p.already).collect();
+    assert_eq!((held.len(), held[0].name.as_str()), (1, "DSC00005.ARW"));
+    assert_eq!(held[0].day, "2026-09-20");
+
+    let last = Mutex::new(std::collections::BTreeMap::new());
+    trips::import_steps(
+        &c,
+        &e.root.join("photos"),
+        &[
+            sel("A", "2026-09-01", "2026-09-20"),
+            sel("B", "2026-09-20", "2026-09-20"), // a day both have: the first name copies it
+        ],
+        &|_| {},
+        &|s, _, _| {
+            last.lock().unwrap().insert(s.path, s.state);
+        },
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    let last = last.into_inner().unwrap();
+    assert_eq!(last.len(), photos.len());
+    for p in &photos {
+        let want = match p.already {
+            true => FileState::Already,
+            false => FileState::Checked,
+        };
+        assert_eq!(last.get(&p.path), Some(&want), "{}", p.name);
+    }
 }

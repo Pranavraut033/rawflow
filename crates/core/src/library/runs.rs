@@ -198,19 +198,25 @@ impl Library {
         Ok((run, files.files))
     }
 
-    /// A check's outcome; `verified_at` None keeps the earlier time.
+    /// A check's outcome, with what it found of each file; `verified_at` None keeps the earlier time.
     pub(crate) fn set_run_state(
         &self,
         id: i64,
         state: RunState,
         damaged: u64,
         verified_at: Option<&str>,
+        files: Vec<RunFile>,
     ) -> Result<(), EditError> {
         let state = json(&state)?;
+        let files = json(&Files {
+            schema: SCHEMA,
+            files,
+        })?;
         self.with(|c| {
             c.execute(
-                "UPDATE backup_runs SET state = ?2, damaged = ?3, verified_at = COALESCE(?4, verified_at) WHERE id = ?1",
-                params![id, state, damaged as i64, verified_at],
+                "UPDATE backup_runs SET state = ?2, damaged = ?3, verified_at = COALESCE(?4, verified_at), files = ?5
+                 WHERE id = ?1",
+                params![id, state, damaged as i64, verified_at, files],
             )?;
             Ok(())
         })

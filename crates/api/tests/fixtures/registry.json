@@ -156,6 +156,26 @@
     "kind": "job"
   },
   {
+    "name": "export_sample",
+    "kind": "quick"
+  },
+  {
+    "name": "export_presets",
+    "kind": "quick"
+  },
+  {
+    "name": "export_preset_use",
+    "kind": "quick"
+  },
+  {
+    "name": "export_preset_save",
+    "kind": "quick"
+  },
+  {
+    "name": "export_preset_remove",
+    "kind": "quick"
+  },
+  {
     "name": "workflow_paste_batch",
     "kind": "job"
   },
@@ -436,6 +456,10 @@
     "kind": "quick"
   },
   {
+    "name": "card_photos",
+    "kind": "quick"
+  },
+  {
     "name": "card_trips_rows",
     "kind": "quick"
   },
@@ -462,6 +486,10 @@
   {
     "name": "backup_check",
     "kind": "job"
+  },
+  {
+    "name": "backup_photos",
+    "kind": "quick"
   },
   {
     "name": "backup_restore_plan",

@@ -15,13 +15,13 @@
 use crate::commands::*;
 use crate::error::{guard, IpcError};
 use crate::jobs::{Emit, JobId};
-use rawflow_core::backup::{BackupRun, RestorePlan};
+use rawflow_core::backup::{BackupPhoto, BackupRun, RestorePlan};
 use rawflow_core::cloud::CloudPlaces;
 use rawflow_core::details::Details;
 use rawflow_core::edit::{
     CropNudge, CropSwap, CurveEdit, EditDoc, ExplainPlan, FineTune, LocalEdit, LocalMask, Panel,
 };
-use rawflow_core::export::ExportPlan;
+use rawflow_core::export::{ExportPlan, ExportPresets, ExportSample};
 use rawflow_core::library::{
     BatchReport, CopyPlan, Counts, ExportState, Folder, FolderId, HistoryEntry, HistoryRow, Item,
     LibraryCopy, Meta, PanelState, PhotoInfo, PhotoState, PhotoVersions, Query,
@@ -35,7 +35,7 @@ use rawflow_core::preview::{
     RetouchSource, SessionId,
 };
 use rawflow_core::share::Credit;
-use rawflow_core::trips::{MergePlan, Trip, TripPlan, TripStatus};
+use rawflow_core::trips::{CardPhoto, MergePlan, Trip, TripPlan, TripStatus};
 use rawflow_core::workflow::AutoDoc;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -91,6 +91,11 @@ macro_rules! for_each_command {
             library_export_state (HashReq => ExportState) Quick;
             export_plan (ExportPlanReq => ExportPlan) Quick;
             export_run (ExportRunReq => JobId) Job;
+            export_sample (ExportSampleReq => ExportSample) Quick;
+            export_presets (() => ExportPresets) Quick;
+            export_preset_use (ExportPresetReq => ExportPresets) Quick;
+            export_preset_save (ExportPresetSaveReq => ExportPresets) Quick;
+            export_preset_remove (ExportPresetReq => ExportPresets) Quick;
             workflow_paste_batch (PasteBatchReq => JobId) Job;
             workflow_apply_preset_batch (ApplyPresetBatchReq => JobId) Job;
             workflow_auto_batch (AutoBatchReq => JobId) Job;
@@ -161,6 +166,7 @@ macro_rules! for_each_command {
             card_free_plan (CardFreePlanReq => CardFreePlan) Quick;
             card_free_apply (CardFreeApplyReq => JobId) Job;
             card_trips_plan (CardTripsPlanReq => TripPlan) Quick;
+            card_photos (CardTripsPlanReq => Vec<CardPhoto>) Quick;
             card_trips_rows (CardTripsRowsReq => CardTripsRows) Quick;
             card_trips_merge (CardTripsMergeReq => CardTripsRows) Quick;
             card_import_trips (CardImportTripsReq => JobId) Job;
@@ -168,6 +174,7 @@ macro_rules! for_each_command {
             library_trip_status (TripStatusReq => TripStatus) Quick;
             backup_runs (() => Vec<BackupRun>) Quick;
             backup_check (BackupCheckReq => JobId) Job;
+            backup_photos (BackupPhotosReq => Vec<BackupPhoto>) Quick;
             backup_restore_plan (BackupRestorePlanReq => RestorePlan) Quick;
             backup_restore_apply (BackupRestoreApplyReq => JobId) Job;
             library_trip_rename (TripRenameReq => Trip) Quick;

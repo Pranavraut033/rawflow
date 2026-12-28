@@ -12,6 +12,8 @@ import type { AutoBatchReq } from "./AutoBatchReq";
 import type { AutoDoc } from "./AutoDoc";
 import type { Backend } from "./Backend";
 import type { BackupCheckReq } from "./BackupCheckReq";
+import type { BackupPhoto } from "./BackupPhoto";
+import type { BackupPhotosReq } from "./BackupPhotosReq";
 import type { BackupPlan } from "./BackupPlan";
 import type { BackupRestoreApplyReq } from "./BackupRestoreApplyReq";
 import type { BackupRestorePlanReq } from "./BackupRestorePlanReq";
@@ -25,6 +27,7 @@ import type { CardFreePlan } from "./CardFreePlan";
 import type { CardFreePlanReq } from "./CardFreePlanReq";
 import type { CardImportReq } from "./CardImportReq";
 import type { CardImportTripsReq } from "./CardImportTripsReq";
+import type { CardPhoto } from "./CardPhoto";
 import type { CardTripsMergeReq } from "./CardTripsMergeReq";
 import type { CardTripsPlanReq } from "./CardTripsPlanReq";
 import type { CardTripsRows } from "./CardTripsRows";
@@ -53,7 +56,12 @@ import type { ExplainPlan } from "./ExplainPlan";
 import type { ExplainPlanReq } from "./ExplainPlanReq";
 import type { ExportPlan } from "./ExportPlan";
 import type { ExportPlanReq } from "./ExportPlanReq";
+import type { ExportPresetReq } from "./ExportPresetReq";
+import type { ExportPresetSaveReq } from "./ExportPresetSaveReq";
+import type { ExportPresets } from "./ExportPresets";
 import type { ExportRunReq } from "./ExportRunReq";
+import type { ExportSample } from "./ExportSample";
+import type { ExportSampleReq } from "./ExportSampleReq";
 import type { ExportState } from "./ExportState";
 import type { FineTune } from "./FineTune";
 import type { FineTuneReq } from "./FineTuneReq";
@@ -359,6 +367,31 @@ export function exportPlan(req: ExportPlanReq): Promise<ExportPlan> {
 /** `export_run` (job, answers a JobId; progress and result arrive as events) */
 export function exportRun(req: ExportRunReq): Promise<JobId> {
   return invoke<JobId>("export_run", { req });
+}
+
+/** `export_sample` (quick) */
+export function exportSample(req: ExportSampleReq): Promise<ExportSample> {
+  return invoke<ExportSample>("export_sample", { req });
+}
+
+/** `export_presets` (quick) */
+export function exportPresets(): Promise<ExportPresets> {
+  return invoke<ExportPresets>("export_presets", { req: null });
+}
+
+/** `export_preset_use` (quick) */
+export function exportPresetUse(req: ExportPresetReq): Promise<ExportPresets> {
+  return invoke<ExportPresets>("export_preset_use", { req });
+}
+
+/** `export_preset_save` (quick) */
+export function exportPresetSave(req: ExportPresetSaveReq): Promise<ExportPresets> {
+  return invoke<ExportPresets>("export_preset_save", { req });
+}
+
+/** `export_preset_remove` (quick) */
+export function exportPresetRemove(req: ExportPresetReq): Promise<ExportPresets> {
+  return invoke<ExportPresets>("export_preset_remove", { req });
 }
 
 /** `workflow_paste_batch` (job, answers a JobId; progress and result arrive as events) */
@@ -721,6 +754,11 @@ export function cardTripsPlan(req: CardTripsPlanReq): Promise<TripPlan> {
   return invoke<TripPlan>("card_trips_plan", { req });
 }
 
+/** `card_photos` (quick) */
+export function cardPhotos(req: CardTripsPlanReq): Promise<Array<CardPhoto>> {
+  return invoke<Array<CardPhoto>>("card_photos", { req });
+}
+
 /** `card_trips_rows` (quick) */
 export function cardTripsRows(req: CardTripsRowsReq): Promise<CardTripsRows> {
   return invoke<CardTripsRows>("card_trips_rows", { req });
@@ -754,6 +792,11 @@ export function backupRuns(): Promise<Array<BackupRun>> {
 /** `backup_check` (job, answers a JobId; progress and result arrive as events) */
 export function backupCheck(req: BackupCheckReq): Promise<JobId> {
   return invoke<JobId>("backup_check", { req });
+}
+
+/** `backup_photos` (quick) */
+export function backupPhotos(req: BackupPhotosReq): Promise<Array<BackupPhoto>> {
+  return invoke<Array<BackupPhoto>>("backup_photos", { req });
 }
 
 /** `backup_restore_plan` (quick) */
@@ -937,6 +980,11 @@ export interface Commands {
   libraryExportState(req: HashReq): Promise<ExportState>;
   exportPlan(req: ExportPlanReq): Promise<ExportPlan>;
   exportRun(req: ExportRunReq): Promise<JobId>;
+  exportSample(req: ExportSampleReq): Promise<ExportSample>;
+  exportPresets(): Promise<ExportPresets>;
+  exportPresetUse(req: ExportPresetReq): Promise<ExportPresets>;
+  exportPresetSave(req: ExportPresetSaveReq): Promise<ExportPresets>;
+  exportPresetRemove(req: ExportPresetReq): Promise<ExportPresets>;
   workflowPasteBatch(req: PasteBatchReq): Promise<JobId>;
   workflowApplyPresetBatch(req: ApplyPresetBatchReq): Promise<JobId>;
   workflowAutoBatch(req: AutoBatchReq): Promise<JobId>;
@@ -1012,6 +1060,7 @@ sharp: number, }>;
   cardFreePlan(req: CardFreePlanReq): Promise<CardFreePlan>;
   cardFreeApply(req: CardFreeApplyReq): Promise<JobId>;
   cardTripsPlan(req: CardTripsPlanReq): Promise<TripPlan>;
+  cardPhotos(req: CardTripsPlanReq): Promise<Array<CardPhoto>>;
   cardTripsRows(req: CardTripsRowsReq): Promise<CardTripsRows>;
   cardTripsMerge(req: CardTripsMergeReq): Promise<CardTripsRows>;
   cardImportTrips(req: CardImportTripsReq): Promise<JobId>;
@@ -1019,6 +1068,7 @@ sharp: number, }>;
   libraryTripStatus(req: TripStatusReq): Promise<TripStatus>;
   backupRuns(): Promise<Array<BackupRun>>;
   backupCheck(req: BackupCheckReq): Promise<JobId>;
+  backupPhotos(req: BackupPhotosReq): Promise<Array<BackupPhoto>>;
   backupRestorePlan(req: BackupRestorePlanReq): Promise<RestorePlan>;
   backupRestoreApply(req: BackupRestoreApplyReq): Promise<JobId>;
   libraryTripRename(req: TripRenameReq): Promise<Trip>;
@@ -1089,6 +1139,11 @@ export const commands: Commands = {
   libraryExportState,
   exportPlan,
   exportRun,
+  exportSample,
+  exportPresets,
+  exportPresetUse,
+  exportPresetSave,
+  exportPresetRemove,
   workflowPasteBatch,
   workflowApplyPresetBatch,
   workflowAutoBatch,
@@ -1159,6 +1214,7 @@ export const commands: Commands = {
   cardFreePlan,
   cardFreeApply,
   cardTripsPlan,
+  cardPhotos,
   cardTripsRows,
   cardTripsMerge,
   cardImportTrips,
@@ -1166,6 +1222,7 @@ export const commands: Commands = {
   libraryTripStatus,
   backupRuns,
   backupCheck,
+  backupPhotos,
   backupRestorePlan,
   backupRestoreApply,
   libraryTripRename,

@@ -104,3 +104,65 @@ fn preview_focus_map_dispatches() {
     assert!(marked(0, 76) > 0);
     assert_eq!(marked(84, 160), 0);
 }
+
+/// S15-E10: `job_progress` is throttled, but no photo's news is lost, also those of a job that fails.
+#[test]
+fn s15_e10_every_file_step_arrives_before_the_job_ends() {
+    use api::commands::AppState;
+    use api::error::IpcError;
+    use api::jobs::{spawn, Emit, Event, JobKind};
+    use rawflow_core::library::{FileState, FileStep, Library, Progress};
+    use rawflow_core::preview::Engine;
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    #[derive(Default)]
+    struct Rec(Mutex<Vec<Event>>);
+    impl Emit for Rec {
+        fn emit(&self, e: Event) {
+            self.0.lock().unwrap().push(e);
+        }
+    }
+    let tmp = std::env::temp_dir().join(format!("rawflow-api-steps-{}", std::process::id()));
+    let lib = Library::open_in(&tmp.join("data"), &tmp.join("cache")).unwrap();
+    let state = Arc::new(AppState::new(lib, Engine::new(false)));
+    let rec = Arc::new(Rec::default());
+    let emit: Arc<dyn Emit> = rec.clone();
+    spawn(&state, &emit, JobKind::CardImport, None, |job| {
+        for done in 0..750u64 {
+            for state in [FileState::Copied, FileState::Checked] {
+                let step = FileStep {
+                    path: done.to_string().into(),
+                    state,
+                    hash: None,
+                    version: None,
+                    reason: None,
+                };
+                job.file(step, done, 1000);
+            }
+            job.progress(Progress {
+                done: done + 1,
+                total: 1000,
+                current: None,
+            });
+        }
+        Err(IpcError::internal())
+    })
+    .unwrap();
+    assert!(state.jobs.wait_idle(Duration::from_secs(30)));
+    std::thread::sleep(Duration::from_millis(100)); // `job_failed` follows the job's end
+    let log = rec.0.lock().unwrap();
+    let _ = std::fs::remove_dir_all(&tmp);
+    let (last, before) = log.split_last().unwrap();
+    assert!(matches!(last, Event::JobFailed(_)));
+    let mut files = Vec::new();
+    for e in before {
+        let Event::JobProgress(p) = e else {
+            panic!("{e:?}")
+        };
+        files.extend(p.files.iter().map(|f| (f.path.clone(), f.state)));
+        assert!(p.done as usize * 2 <= files.len(), "the count is not ahead");
+    }
+    assert_eq!(files.len(), 1500);
+    assert!(before.len() < 100, "{} events", before.len());
+}

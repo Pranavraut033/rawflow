@@ -6,7 +6,7 @@ use crate::commands::*;
 use crate::error::{ErrorCode, IpcError};
 use crate::jobs::*;
 use crate::registry::{commands, Kind};
-use rawflow_core::backup::{BackupRun, RestorePlan};
+use rawflow_core::backup::{BackupPhoto, BackupRun, RestorePlan};
 use rawflow_core::cloud::CloudPlaces;
 use rawflow_core::details::{Detail, Details};
 use rawflow_core::edit::{
@@ -14,7 +14,7 @@ use rawflow_core::edit::{
     CurveOp, EditDoc, ExplainPlan, FineTune, HslTab, LocalEdit, LocalOp, LocalRoom, Panel,
     PanelControl, PanelSection,
 };
-use rawflow_core::export::{ExportPlan, ExportReport};
+use rawflow_core::export::{ExportPlan, ExportPresets, ExportReport, ExportSample};
 use rawflow_core::library::*;
 use rawflow_core::migrate::MigrationReport;
 use rawflow_core::models::ModelInfo;
@@ -27,8 +27,8 @@ use rawflow_core::preview::{
 };
 use rawflow_core::share::Credit;
 use rawflow_core::trips::{
-    MergePlan, MergeReport, PlannedTrip, Problem, RowTag, Trip, TripPlan, TripRow, TripSel,
-    TripStatus,
+    CardPhoto, MergePlan, MergeReport, PlannedTrip, Problem, RowTag, Trip, TripPlan, TripRow,
+    TripSel, TripStatus,
 };
 use rawflow_core::workflow::AutoDoc;
 use std::fmt::Write as _;
@@ -88,6 +88,14 @@ fn export_types(dir: &Path) -> Result<(), String> {
     export::<SetFlagsReq>(dir)?;
     export::<ExportPlanReq>(dir)?;
     export::<ExportRunReq>(dir)?;
+    export::<ExportSampleReq>(dir)?;
+    export::<ExportSample>(dir)?;
+    export::<ExportPresetReq>(dir)?;
+    export::<ExportPresetSaveReq>(dir)?;
+    export::<ExportPresets>(dir)?;
+    export::<CardPhoto>(dir)?;
+    export::<BackupPhotosReq>(dir)?;
+    export::<BackupPhoto>(dir)?;
     export::<PreviewOpenReq>(dir)?;
     export::<PreviewCloseReq>(dir)?;
     export::<PreviewRenderReq>(dir)?;

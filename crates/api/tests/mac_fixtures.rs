@@ -266,6 +266,7 @@ fn fixtures() -> Vec<(&'static str, String)> {
                 done: 3,
                 total: 40,
                 current: Some(PathBuf::from("/photos/shoot/p2.jpg")),
+                files: vec![],
             })),
         ),
         (

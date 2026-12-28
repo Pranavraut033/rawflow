@@ -520,3 +520,32 @@ fn s10_a24_panel_run_undo_and_notice() {
         "unpin needs a control"
     );
 }
+
+#[test]
+fn s15_backup_is_hidden_and_import_is_the_cupboard_until_chosen() {
+    let root = tmp("s15");
+    let lib = open(&root);
+    // a library from before the two settings
+    raw(&root)
+        .execute("UPDATE ui_settings SET value = '{\"theme\":\"dark\"}'", [])
+        .unwrap();
+    let s = lib.settings().unwrap();
+    assert_eq!(
+        (&s["show_backup"], &s["theme"]),
+        (&json!(false), &json!("dark"))
+    );
+    assert_eq!(s["import_style"], "cupboard");
+    for (key, bad, good) in [
+        ("show_backup", json!("yes"), json!(true)),
+        ("import_style", json!("list"), json!("light_table")),
+    ] {
+        assert!(Setting::from_json(key, bad).is_err());
+        let set = Setting::from_json(key, good.clone()).unwrap();
+        assert_eq!(lib.set_setting(set).unwrap(), [key]);
+        assert_eq!(lib.settings().unwrap()[key], good);
+    }
+    assert_eq!(
+        stored(&root).0,
+        r#"{"import_style":"light_table","show_backup":true,"theme":"dark"}"#
+    );
+}

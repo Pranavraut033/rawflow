@@ -571,6 +571,7 @@ fn edit_files(
             size: text.len() as u64,
             photo: Some(photo),
             src: Some(src),
+            bad: None,
         });
     }
     Ok(out)
@@ -630,6 +631,7 @@ fn raw_files(
                     .and_then(|id| raw.get(id))
                     .map(|h| h.to_string()),
                 src: Some(f.local.clone()),
+                bad: None,
             };
             // SQLite's `datetime` as the library writes times
             let when = when.as_ref().map(|t| format!("{}Z", t.replace(' ', "T")));
@@ -745,6 +747,7 @@ pub fn backup_trips(
                     size,
                     photo: Some(photo),
                     src: Some(src),
+                    bad: None,
                 }),
                 Err(e) => {
                     unread.push(serde_json::json!({ "file": src, "error": e.to_string() }));

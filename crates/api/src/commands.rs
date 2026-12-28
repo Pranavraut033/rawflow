@@ -19,7 +19,9 @@ use rawflow_core::edit::{
     ExplainPlan, FineTune, Group, HslTab, Loaded, LocalEdit, LocalMask, LocalOp,
 };
 use rawflow_core::exif;
-use rawflow_core::export::{self, ExportPlan, ExportSettings};
+use rawflow_core::export::{
+    self, ExportPlan, ExportPresets, ExportSample, ExportSettings, SampleCache,
+};
 use rawflow_core::library::{
     BatchReport, CopyPlan, CopyRestored, Counts, ExportState, Flag, Folder, FolderId, GridOptions,
     Hash, HistoryEntry, HistoryRow, Item, ItemKey, Library, LibraryCopy, Meta, Origin, PanelChange,
@@ -65,6 +67,8 @@ pub struct AppState {
     pub jobs: JobTable,
     /// The adaptive panel's app run (S10 §2.4): one per serve process or app window.
     pub panel: Mutex<PanelRun>,
+    /// The photo `export_sample` rendered last.
+    pub sample: SampleCache,
 }
 
 impl AppState {
@@ -80,6 +84,7 @@ impl AppState {
             engine,
             jobs: JobTable::default(),
             panel: Mutex::default(),
+            sample: SampleCache::default(),
         }
     }
 
@@ -108,6 +113,7 @@ impl AppState {
             engine,
             jobs: JobTable::default(),
             panel: Mutex::default(),
+            sample: SampleCache::default(),
         }
     }
 
@@ -335,6 +341,38 @@ pub struct SetFlagReq {
 #[serde(deny_unknown_fields)]
 pub struct ExportPlanReq {
     pub keys: Vec<ItemKey>,
+    pub settings: ExportSettings,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ExportSampleReq {
+    /// The photo to show.
+    pub key: ItemKey,
+    /// The photos the estimate is for.
+    pub all: Vec<ItemKey>,
+    pub settings: ExportSettings,
+}
+
+/// Request of `export_preset_use` and `export_preset_remove`; names are compared without case.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ExportPresetReq {
+    pub name: String,
+}
+
+/// Request of `export_preset_save`: `settings` as the page shows them, with the folder in `dest` (empty: the preset has
+/// none).
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ExportPresetSaveReq {
+    pub name: String,
     pub settings: ExportSettings,
 }
 
@@ -1268,6 +1306,64 @@ pub fn export_plan(
     Ok(export::plan(&lib, &req.keys, &req.settings)?)
 }
 
+/// One photo as it would be exported, its true file size and an estimate for all.
+pub fn export_sample(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: ExportSampleReq,
+) -> Result<ExportSample, IpcError> {
+    let lib = state.library()?;
+    let (key, all) = (&req.key, &req.all);
+    Ok(export::sample(
+        &lib,
+        &state.sample,
+        key,
+        all,
+        &req.settings,
+    )?)
+}
+
+pub fn export_presets(
+    state: &AppState,
+    _events: &dyn Emit,
+    _req: (),
+) -> Result<ExportPresets, IpcError> {
+    Ok(export::export_presets(&*state.library()?)?)
+}
+
+pub fn export_preset_use(
+    state: &AppState,
+    events: &dyn Emit,
+    req: ExportPresetReq,
+) -> Result<ExportPresets, IpcError> {
+    let lib = state.library()?;
+    let keys = export::preset_use(&lib, &req.name)?;
+    if !keys.is_empty() {
+        events.emit(Event::SettingsChanged(SettingsChanged { keys }));
+    }
+    Ok(export::export_presets(&lib)?)
+}
+
+pub fn export_preset_save(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: ExportPresetSaveReq,
+) -> Result<ExportPresets, IpcError> {
+    let lib = state.library()?;
+    export::preset_save(&lib, &req.name, &req.settings)?;
+    Ok(export::export_presets(&lib)?)
+}
+
+pub fn export_preset_remove(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: ExportPresetReq,
+) -> Result<ExportPresets, IpcError> {
+    let lib = state.library()?;
+    export::preset_remove(&lib, &req.name)?;
+    Ok(export::export_presets(&lib)?)
+}
+
 // ---------- edit, auto, presets, settings: quick ----------
 
 pub fn edit_reset_group(
@@ -2122,8 +2218,15 @@ pub fn export_run(
         Err(_) => None,
     };
     spawn(state, events, JobKind::ExportRun, None, move |job| {
-        let progress = |p| job.progress(p);
-        let rep = export::run_locked(&lib, &req.plan, lock, &progress, &job.cancel)?;
+        job.state.sample.clear();
+        let rep = export::run_steps(
+            &lib,
+            &req.plan,
+            lock,
+            &|p| job.progress(p),
+            &|step, done, total| job.file(step, done, total),
+            &job.cancel,
+        )?;
         let ch = (!rep.written.is_empty()).then(|| LibraryChanged {
             hashes: rep.written.clone(),
             folders: false,
@@ -2260,6 +2363,7 @@ pub fn preview_open(
     _events: &dyn Emit,
     req: PreviewOpenReq,
 ) -> Result<SessionId, IpcError> {
+    state.sample.clear(); // the person has left the Export page
     let library = state.library().ok();
     if library.is_some_and(|lib| lib.is_replaced(&req.path).unwrap_or(false)) {
         return Err(EditError::FileUnreadable {

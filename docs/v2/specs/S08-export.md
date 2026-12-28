@@ -322,7 +322,7 @@ RAW itself, all `Left`, in a read-write folder `/p`; `dest` is an empty folder `
 
 ## 6. Non-goals
 
-8-bit TIFF, 8-bit PNG and WebP output (tier N); watermark; a setting for output sharpening (item 3 has a fixed one); before/after image; named export presets; colour spaces other
+8-bit TIFF, 8-bit PNG and WebP output (tier N); watermark; a setting for output sharpening (item 3 has a fixed one); before/after image; colour spaces other
 than sRGB; uploading or sharing; exporting to the original's folder by default; the GPU path for export.
 
 ## 7. Open questions

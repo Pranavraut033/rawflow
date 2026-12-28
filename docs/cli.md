@@ -244,6 +244,7 @@ every photo in the added folders. Rejects are left out, unless you name them.
 | Flag | Meaning |
 |---|---|
 | `--dest DIR` | Folder to write to; created if missing. Required (`E_EXPORT_DEST`) unless `--shoot` is given, which defaults to `~/Pictures/rawflow/Exports/<shoot>/` |
+| `--preset NAME` | Start from an export preset (`export-presets list`) and the app's other choices, file name and folder: the same files as the app. The flags below still win |
 | `--format` | `jpeg` (default), `tiff16` or `png16` |
 | `--quality` | 1 to 100, JPEG only (90) |
 | `--long-edge` | Longest edge in pixels, 256 to 20000 (default: full size; never enlarges) |
@@ -268,6 +269,23 @@ JSON fields:
 - `--plan`: `dest`, `will_create`, `plan` (`settings`, `items[]` with `source_path`, `target_path` and `action`, `skipped[]`).
 
 A bad flag value exits 1: `E_EXPORT_SETTING`, `E_EXPORT_NAME`, or `E_ARG` for something that is not a number.
+
+### `rawflow export-presets list | use <name> | save <name> [--dest DIR] [flags] | remove <name>`
+
+A name for one set of export choices: format, quality, size, location and folder. "Preset" alone means a look. **Full size**
+(JPEG 90), **Messages** (2048 px, JPEG 80) and **Print** (JPEG 100) come with rawflow, cannot be removed, and leave location and
+folder as you chose them. `use` makes a preset's choices the app's. `save` takes `--format`, `--quality`, `--long-edge` and
+`--metadata` as `export` does; without `--dest` the preset has no folder. A name that is taken (compared without case) is
+refused with `E_EXPORT_SETTING`: nothing is replaced. Presets stay on this computer.
+
+Every form prints `presets[]` (`name`, `built_in`, `format`, `quality`, `resize`, `metadata`, `dest`), `current` (the preset the app's
+choices are equal to), `changed_from` (the one used last, when they were changed since), `settings` and `recent_dests[]`.
+
+### `rawflow export-sample <photo> [flags] [--for <photo>…]`
+
+Renders one photo as `export` would with the same flags, without exporting it. `picture`: `path` of a JPEG to look at,
+`width`, `height`, `bytes` (the true size of the file in the chosen format) and `estimated_bytes`, an estimate for all `files`: the
+photos after `--for`, else those `export` would take. `problem` holds the code instead when the photo cannot be exported (exit 3).
 
 ### `rawflow look set <photo>… <preset> [--strength s]`
 
@@ -390,6 +408,12 @@ Reads the files of one backup (default: all) again and compares hashes. A drive 
 an error. Files on a remote are compared with the local originals when those are unchanged, else downloaded to a temporary
 folder. Exit 3 unless every checked backup is `verified`.
 
+### `rawflow backup photos <run>`
+
+`photos[]`: each photo of a backup (a video has its own row, with `photo` null), with `state` as the backup or the last `check` left
+it: `matches`, `changed`, `missing`, or `unknown` for a damage found before rawflow noted the files. `files` counts its copies, `bad[]`
+names those that do not match. Reads no copy.
+
 ### `rawflow backup restore <run> --to DIR` / `--apply <plan-id>`
 
 The first form prints the plan (`id`, counts, `edits_kept`) and copies nothing. `--apply` copies RAWs, videos and edits to
@@ -464,6 +488,11 @@ Read-only: splits the card into trips (a gap of 3 or more days starts a new trip
 existing trip's last day joins it). Only files not imported yet make trips. `already` counts files a shoot already
 holds by file name and size (an estimate; `import` checks each by BLAKE3); those outside every listed trip are in the
 top-level `already`. `left_out` counts the card's files that cannot be imported, by extension.
+
+### `rawflow trips photos <card>`
+
+Read-only: `photos[]` by day, each with `path`, `name`, `day`, `bytes` (with its camera JPEG) and `already` (as in `trips plan`).
+Videos are not listed.
 
 ### `rawflow trips import <card> [--root DIR] --trip "<start>..<end>=<name>"…`
 

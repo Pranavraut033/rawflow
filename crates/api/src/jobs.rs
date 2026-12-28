@@ -8,7 +8,8 @@ use rawflow_core::backup::{BackupRun, RestoreReport};
 use rawflow_core::cloud::{Account, AlbumReport};
 use rawflow_core::export::ExportReport;
 use rawflow_core::library::{
-    BatchReport, CopyRestored, FolderId, Hash, HashReport, LibraryCopy, Progress, ScanReport,
+    BatchReport, CopyRestored, FileState, FileStep, FolderId, Hash, HashReport, LibraryCopy,
+    Progress, ScanReport,
 };
 use rawflow_core::migrate::MigrationReport;
 use rawflow_core::models::ModelInfo;
@@ -188,6 +189,11 @@ pub struct JobProgress {
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub total: u64,
     pub current: Option<PathBuf>,
+    /// The photos something happened to since the last event of this job, in order; nothing is left out. Only an
+    /// export and an import send them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub files: Vec<FileStep>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -614,7 +620,16 @@ pub struct Job {
     events: Arc<dyn Emit>,
     id: JobId,
     kind: JobKind,
-    last: Mutex<Option<Instant>>,
+    sent: Mutex<Sent>,
+}
+
+/// When the last `job_progress` went out and what waits for the next one.
+#[derive(Default)]
+struct Sent {
+    at: Option<Instant>,
+    done: u64,
+    total: u64,
+    files: Vec<FileStep>,
 }
 
 impl Job {
@@ -633,21 +648,69 @@ impl Job {
     }
 
     pub fn progress(&self, p: Progress) {
-        let mut last = self.last.lock().unwrap_or_else(|p| p.into_inner());
-        let now = Instant::now();
         // the last step (done >= total) is always sent
         let finished = p.done >= p.total;
-        if !finished && last.is_some_and(|t| now.duration_since(t) < PROGRESS_GAP) {
+        self.send(p, finished);
+    }
+
+    /// One photo's news. It goes out with the next event; that a photo is copied is an event of its own, since the
+    /// check that follows takes a while.
+    pub fn file(&self, step: FileStep, done: u64, total: u64) {
+        let current = (step.state == FileState::Copied).then(|| step.path.clone());
+        let mut sent = self.sent();
+        sent.files.push(step);
+        (sent.done, sent.total) = (done, total);
+        drop(sent);
+        if current.is_some() {
+            let p = Progress {
+                done,
+                total,
+                current,
+            };
+            self.send(p, false);
+        }
+    }
+
+    /// Sends the news still waiting when the body ends, also after a cancel or a failure.
+    fn flush(&self) {
+        let sent = self.sent();
+        if sent.files.is_empty() {
             return;
         }
-        *last = Some(now);
-        drop(last);
+        let p = Progress {
+            done: sent.done,
+            total: sent.total,
+            current: None,
+        };
+        drop(sent);
+        self.send(p, true);
+    }
+
+    fn sent(&self) -> MutexGuard<'_, Sent> {
+        self.sent.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn send(&self, p: Progress, at_once: bool) {
+        let mut sent = self.sent();
+        let now = Instant::now();
+        (sent.done, sent.total) = (p.done, p.total);
+        if !at_once
+            && sent
+                .at
+                .is_some_and(|t| now.duration_since(t) < PROGRESS_GAP)
+        {
+            return;
+        }
+        sent.at = Some(now);
+        let files = std::mem::take(&mut sent.files);
+        drop(sent);
         self.emit(Event::JobProgress(JobProgress {
             kind: self.kind,
             job: self.id,
             done: p.done,
             total: p.total,
             current: p.current,
+            files,
         }));
     }
 }
@@ -696,7 +759,7 @@ fn start(
         events: events.clone(),
         id,
         kind,
-        last: Mutex::new(None),
+        sent: Mutex::default(),
     };
     let spawned = std::thread::Builder::new()
         .name(format!("job-{}", kind.as_str()))
@@ -706,6 +769,7 @@ fn start(
                 job.state.jobs.mark_started(id);
                 guard(|| body(&job))
             };
+            job.flush();
             job.state.jobs.end(id);
             if let Err(e) = &r {
                 crate::log::error(kind.as_str(), e);

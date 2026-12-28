@@ -50,6 +50,9 @@ Plans and measured traps: `docs/p4-plan.md`, `docs/p4-exit-check.md`.
 - The run log (`backup_runs` in `library.db`) is history; what may be freed is decided only by the trip index's `backups` rows.
   `backup::check` turns a damaged RAW's row back to unverified. It also marks every other run that lists the damaged copy, and never clears `damaged` while the destination is away. Unreachable is not damaged: `check` asks the destination again before
   it calls anything damaged.
+- `RunFile.bad` notes what the last check found of one copy; absent = nothing, and a run without notes keeps its bytes. A damaged run
+  without any note is from before them: `backup::photos` says `unknown`, never `matches`.
+- An import says `Checked` for a photo only after its copy and its camera JPEG's were read back; `Already` means this run read nothing.
 - `freecard::apply` writes `meta freed:<card path>`; `freecard::freed` reads it. Never infer "freed" from a missing file: the
   card may just be out.
 - A photo the v2 library knows is a reject when the library says so; otherwise the v1 `cull` column

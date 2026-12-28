@@ -66,6 +66,9 @@ Edit documents and presets that feed `Params` are in [core-edit-model.md](core-e
 - **A neutral op adds no GPU pass** (S02 §2.3). Keep it that way when adding a control.
 - Preview is "latest request wins": a newer render request for a session supersedes an older one.
 - Export never replaces a file it did not write (exit code 4 in the CLI, see `docs/cli.md`).
+- `export::sample` (the Export page's picture and size) shares `developed`, `exif_block` and `encode_jpeg` with the export, so its JPEG is
+  the exported file byte for byte. Change those, never a copy of them. It keeps one 8-bit picture; `SampleCache::clear` gives it back.
+- Export presets (`export/presets.rs`) are not looks: a name for format, quality, size, location and folder in `local_settings`.
 - Slider maths are rawflow's own formulas. Lens correction follows darktable (GPL-3.0, notice kept).
   Never port code from RapidRAW (AGPL-3.0).
 - **Every full-resolution decode takes a decode permit** (`mem::acquire`, `crates/core/src/mem.rs`):
