@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Export's state and calls to serve (Tauri `views/Export.tsx`): the form, the plan the core makes from it, the job
-// and its report. Settings are the core's: `export_settings` in `settings` (without `dest`), `export_dest` local.
+// Export's state and calls to serve (Tauri `views/Export.tsx`): the form, the presets, the sample, the plan the core makes
+// from the form, the job and its report. Settings are the core's: `export_settings` in `settings` (without `dest`),
+// `export_dest` local.
 // The form is checked by the core (`E_EXPORT_*` errors show by their field); nothing here decides what is valid.
 import AppKit
 import Foundation
@@ -43,36 +44,30 @@ final class ExportModel {
         let editHash: String
 
         init(_ item: PlanItem) {
-            id = "\(item.hash)#\(item.version ?? 0)"
+            id = Self.id(item.hash, item.version)
             (hash, version, editHash) = (item.hash, item.version, item.editHash)
             name = ExportModel.base(item.sourcePath)
         }
+
+        /// As the plan and the news of a run both name a file: a slot only for a version that is not the open one.
+        static func id(_ hash: String, _ version: Int?) -> String { hash + (version.map { "#\($0)" } ?? "") }
     }
 
-    /// A name for one set of choices ("Export presets"; "preset" alone is a look).
-    struct NamedChoices: Identifiable {
-        let name: String
-        let format: ExportFormat
-        let quality: Int
-        /// nil: the full size.
-        let longEdge: Int?
-        /// The person's own: only these can be removed.
-        var own = false
-        var id: String { name }
-
-        static let builtIn = [
-            NamedChoices(name: "Full size", format: .jpeg, quality: 90, longEdge: nil),
-            NamedChoices(name: "Messages", format: .jpeg, quality: 80, longEdge: 2048),
-            NamedChoices(name: "Print", format: .jpeg, quality: 100, longEdge: nil),
-        ]
+    /// What a sample is asked for: the photo, the ones the estimate is for, and the choices that change its file.
+    struct SampleAsk: Equatable {
+        let key: ItemKey
+        let all: [ItemKey]
+        let settings: ExportSettings
+        /// The photo's edit, as far as the plan names it.
+        let edit: String?
     }
 
-    /// The sample photo at the chosen size and quality, and what the files weigh.
-    struct SampleFile {
-        let image: NSImage
-        let bytes: Int
-        /// An estimate for the whole run.
-        let allBytes: Int
+    /// One photo as an export would write it.
+    struct Sample {
+        let ask: SampleAsk
+        /// nil when it could not be made; `words` say why.
+        let image: NSImage?
+        let words: String
     }
 
     /// A list shown in a sheet: the photos skipped or not exported.
@@ -111,20 +106,43 @@ final class ExportModel {
     private(set) var photos: [TrayPhoto] = []
     var tray = ExportTray()
     private(set) var startedAt = 0.0
+    /// How many files this run was started for; fewer than the tray holds when it is only the missing ones.
+    private var toDo = 0
+    /// Each file's place in the tray, by `TrayPhoto.id`.
+    @ObservationIgnored private var places: [String: Int] = [:]
+    /// What became of files since the tray was last told.
+    @ObservationIgnored private var news: [Int: ExportTray.Outcome] = [:]
+    @ObservationIgnored private var telling: Task<Void, Never>?
+    /// The last job started, and the one before this run, whose late news is not this run's.
+    @ObservationIgnored private var lastJob: JobId?
+    @ObservationIgnored private var pastJob: JobId?
     private(set) var negatives: [String: NSImage] = [:]
     /// By edit, so an edit made since asks for its own picture.
     private(set) var prints: [String: NSImage] = [:]
-    /// The folders chosen since the app opened, newest first.
-    private(set) var recent: [String] = []
 
-    /// The export presets, and what the engine does with them; without a closure its button is not shown.
-    var presets = NamedChoices.builtIn
-    var savePreset: ((NamedChoices) async throws -> Void)?
-    var removePreset: ((String) async throws -> Void)?
-    /// The preset the choices came from; they may have been changed since.
-    private(set) var presetName: String?
-    /// Makes one photo's file with these settings; nil while the engine cannot.
-    var makeSample: ((ExportSettings, String) async -> SampleFile?)?
+    /// The export presets, which of them the kept choices are, and the folders exported to; nil until read.
+    private(set) var known: ExportPresets?
+    var presets: [ExportPreset] { known?.presets ?? [] }
+    /// The preset the kept choices came from; they may have been changed since (`changed`).
+    var presetName: String? { known?.current ?? known?.changedFrom }
+    var changed: Bool { known?.current == nil }
+    /// The chosen folder is one of them, also before the first export to it.
+    var recent: [String] {
+        let known = known?.recentDests ?? []
+        guard let dest, !known.contains(dest) else { return known }
+        return [dest] + known
+    }
+    /// The name typed for a new preset; kept while "Change" is closed.
+    var presetDraft = ""
+    @ObservationIgnored private var asked = 0
+    @ObservationIgnored private var shown = 0
+    /// The last change on its way to the core.
+    @ObservationIgnored private var lastChange: Task<Void, Never>?
+
+    /// The last sample made; an older one stays while a new one is measured.
+    private(set) var sample: Sample?
+    @ObservationIgnored private var wantedSample: SampleAsk?
+    @ObservationIgnored private var measuring = false
 
     /// The album's name as typed, and the folder it was typed for.
     private var typedAlbum: (folder: Int?, name: String)?
@@ -168,38 +186,42 @@ final class ExportModel {
 
     func load() async {
         defer { reading = false }
-        if loaded { return replan() }  // back in the view: the selection may have changed; a running job is untouched
+        if loaded {  // back in the view: the selection may have changed; a running job is untouched
+            readPresets()
+            return replan()
+        }
         guard let client = app.client else { return }
         failed = nil
-        let stored: JSON?
-        let folder: JSON
+        let read: ExportPresets
         do {
-            stored = try await client.settingsGet()["export_settings"]
-            folder = try await client.localGet(LocalGetReq(key: "export_dest"))
+            read = try await client.exportPresets()
         } catch {
             failed = PresetsModel.errorText(error)
             return
         }
-        if let stored, let data = try? JSONEncoder().encode(stored),
-            let s = try? JSONDecoder().decode(ExportSettings.self, from: data)
-        {
-            format = s.format ?? format
-            quality = s.quality ?? quality
-            if case .longEdge(let n)? = s.resize {
-                useEdge = true
-                edgeDraft = String(n)
-            }
-            name = s.name ?? name
-            metadata = s.metadata ?? metadata
-            scope = s.scope ?? scope
-            everyVersion = s.everyVersion ?? everyVersion
-            jobs = s.jobs ?? jobs
-        }
+        guard !loaded else { return }  // the view was left and opened again meanwhile
+        let s = read.settings
+        set(s.format, s.quality, s.resize, s.metadata)
+        name = s.name ?? name
+        scope = s.scope ?? scope
+        everyVersion = s.everyVersion ?? everyVersion
+        jobs = s.jobs ?? jobs
+        if let d = s.dest, !d.isEmpty { dest = d }
         saved = form(dest: nil)
-        notePreset()
-        if case .string(let d) = folder, !d.isEmpty { (dest, recent) = (d, [d]) }
+        known = read
         loaded = true
         replan()
+    }
+
+    private func set(_ format: ExportFormat?, _ quality: Int?, _ resize: Resize?, _ metadata: MetadataMode?) {
+        self.format = format ?? self.format
+        self.quality = quality ?? self.quality
+        self.metadata = metadata ?? self.metadata
+        switch resize {
+        case .longEdge(let edge)?: (useEdge, edgeDraft) = (true, String(edge))
+        case .original?: useEdge = false
+        case nil: break
+        }
     }
 
     // MARK: Changing the form
@@ -209,23 +231,19 @@ final class ExportModel {
         tries[field, default: 0] += 1
     }
 
-    private var longEdge: Int? { useEdge ? Int(edgeDraft.trimmingCharacters(in: .whitespaces)) ?? 0 : nil }
-
-    /// The choices are the preset's; quality counts for JPEG only.
-    func matches(_ p: NamedChoices) -> Bool {
-        p.format == format && p.longEdge == longEdge && (format != .jpeg || p.quality == quality)
-    }
-
-    /// The choices may be a preset's now; a changed one keeps its name.
-    private func notePreset() {
-        if let now = presets.first(where: { $0.name == presetName }), matches(now) { return }
-        if let match = presets.first(where: matches) { presetName = match.name }
-    }
-
-    func use(_ p: NamedChoices) {
-        (errors["format"], errors["quality"]) = (nil, nil)
-        (presetName, format, quality) = (p.name, p.format, p.quality)
-        setEdge(p.longEdge)
+    /// Changes go to the core one at a time, in the order they were made.
+    @discardableResult
+    private func inTurn(_ change: @escaping (ServeClient) async -> Void) -> Task<Void, Never>? {
+        guard let client = app.client else { return nil }
+        saving += 1
+        let before = lastChange
+        let task = Task {
+            await before?.value
+            await change(client)
+            saving -= 1
+        }
+        lastChange = task
+        return task
     }
 
     func setEdge(_ edge: Int?) {
@@ -234,62 +252,208 @@ final class ExportModel {
         commit("resize")
     }
 
-    /// Keeps the choices under a new name; false when the name was refused.
-    func keepPreset(_ typed: String) async -> Bool {
-        let name = typed.trimmingCharacters(in: .whitespaces)
-        guard let savePreset, errors["resize"] == nil else { return false }
-        errors["preset"] = nil
-        if name.isEmpty {
-            refuse("preset", "Give it a name.")
-            return false
-        }
-        if presets.contains(where: { $0.name.compare(name, options: .caseInsensitive) == .orderedSame }) {
-            refuse("preset", "There is already an export preset with this name.")
-            return false
-        }
-        do {
-            try await savePreset(NamedChoices(name: name, format: format, quality: quality, longEdge: longEdge, own: true))
-            presetName = name
-            return true
-        } catch {
-            refuse("preset", PresetsModel.errorText(error))
-            return false
-        }
-    }
-
-    func dropPreset(_ name: String) async {
-        do {
-            try await removePreset?(name)
-            presetName = nil
-            notePreset()
-        } catch {
-            refuse("preset", PresetsModel.errorText(error))
-        }
-    }
-
     /// A control changed: the core keeps the form or refuses it (the error shows by `field`, the old form stays).
     func commit(_ field: String) {
         errors[field] = nil
         errors["resize"] = nil
-        notePreset()
-        guard let next = form(dest: nil) else {
-            refuse("resize", "Enter a whole number of pixels.")
-            return
+        guard form(dest: nil) != nil else { return refuse("resize", "Enter a whole number of pixels.") }
+        inTurn { client in
+            do { try await self.keep(client) } catch { self.refuse(field, PresetsModel.errorText(error)) }
         }
+    }
+
+    /// Keeps the form as it is now, also with what changed while this waited its turn.
+    private func keep(_ client: ServeClient) async throws {
+        guard let next = form(dest: nil) else { return }
+        if next != saved {
+            let data = try JSONEncoder().encode(next)
+            try await client.settingsSet(
+                SettingsSetReq(key: "export_settings", value: try JSONDecoder().decode(JSON.self, from: data)))
+            saved = next
+        }
+        replan()
+        readPresets()
+    }
+
+    // MARK: Presets
+
+    /// Reads the presets and the recent folders again. Not waited for: a drive that is away can make it slow.
+    private func readPresets() {
         guard let client = app.client else { return }
-        saving += 1
+        asked += 1
+        let at = asked
         Task {
-            defer { saving -= 1 }
+            do { take(try await client.exportPresets(), at) } catch { app.report(error) }
+        }
+    }
+
+    /// An answer older than the one shown is dropped.
+    private func take(_ answer: ExportPresets, _ at: Int) {
+        guard at > shown else { return }
+        (known, shown) = (answer, at)
+    }
+
+    private func ask(_ call: () async throws -> ExportPresets) async throws -> ExportPresets {
+        asked += 1
+        let at = asked
+        let answer = try await call()
+        take(answer, at)
+        return answer
+    }
+
+    func use(_ p: ExportPreset) {
+        for field in ["format", "quality", "resize", "metadata", "dest"] { errors[field] = nil }
+        let (whereabouts, folder) = (metadata, dest)
+        // At once, so a change made while the core answers is made to the preset's choices.
+        set(p.format, p.quality, p.resize, p.metadata)
+        inTurn { client in
             do {
-                let data = try JSONEncoder().encode(next)
-                try await client.settingsSet(SettingsSetReq(key: "export_settings", value: try JSONDecoder().decode(JSON.self, from: data)))
-                saved = next
-                replan()
+                let s = try await self.ask { try await client.exportPresetUse(ExportPresetReq(name: p.name)) }.settings
+                self.saved = ExportSettings(
+                    dest: nil, enlarge: Enlarge.none, everyVersion: s.everyVersion, format: s.format, jobs: s.jobs,
+                    metadata: s.metadata, name: s.name, quality: s.quality, resize: s.resize, scope: s.scope)
+                if let d = p.dest { self.dest = d }
+                self.replan()
+                // Neither may change unseen.
+                var also: [String] = []
+                if let m = p.metadata, m != whereabouts {
+                    also.append(m == .all ? "keeps the location" : m == .noGps ? "leaves the location out" : "leaves camera info and location out")
+                }
+                if let d = p.dest, d != folder { also.append("exports to \(BackupWords.place(d))") }
+                if !also.isEmpty { self.app.say(.info, "\"\(p.name)\" also \(also.joined(separator: " and ")).") }
             } catch {
-                refuse(field, PresetsModel.errorText(error))
+                if let old = self.saved { self.set(old.format, old.quality, old.resize, old.metadata) }
+                self.app.say(.error, Self.presetError(error))
+                self.readPresets()
             }
         }
     }
+
+    /// Keeps the choices, with location and folder, under the typed name; the name stays typed when it is refused.
+    func keepPreset() async {
+        errors["preset"] = nil
+        guard form(dest: nil) != nil else { return refuse("resize", "Enter a whole number of pixels.") }
+        let typed = presetDraft
+        await inTurn { client in
+            do {
+                // A length that was typed and not kept yet is part of the preset.
+                if self.form(dest: nil) != self.saved { try await self.keep(client) }
+                guard let now = self.form(dest: self.dest ?? "") else { return }
+                _ = try await self.ask { try await client.exportPresetSave(ExportPresetSaveReq(name: typed, settings: now)) }
+                if self.presetDraft == typed { self.presetDraft = "" }
+            } catch {
+                self.refuse("preset", Self.presetError(error))
+            }
+        }?.value
+    }
+
+    /// Removes one of the person's own; Undo saves it again.
+    func dropPreset(_ p: ExportPreset) {
+        inTurn { client in
+            do {
+                _ = try await self.ask { try await client.exportPresetRemove(ExportPresetReq(name: p.name)) }
+                self.app.say(.success, "The preset \"\(p.name)\" is removed.", action: KitAction("Undo") { self.restore(p) })
+            } catch {
+                self.app.say(.error, Self.presetError(error))
+            }
+        }
+    }
+
+    private func restore(_ p: ExportPreset) {
+        let settings = ExportSettings(
+            dest: p.dest ?? "", enlarge: nil, everyVersion: nil, format: p.format, jobs: nil, metadata: p.metadata, name: nil,
+            quality: p.quality, resize: p.resize, scope: nil)
+        inTurn { client in
+            do {
+                _ = try await self.ask { try await client.exportPresetSave(ExportPresetSaveReq(name: p.name, settings: settings)) }
+            } catch {
+                self.app.say(.error, "The preset \"\(p.name)\" could not be put back. \(Self.presetError(error))")
+            }
+        }
+    }
+
+    /// The core's words, without the name of the setting they begin with.
+    static func presetError(_ error: Error) -> String {
+        let text = PresetsModel.errorText(error)
+        guard text.hasPrefix("preset: ") else { return text }
+        let why = text.dropFirst("preset: ".count)
+        return why.prefix(1).uppercased() + why.dropFirst()
+    }
+
+    // MARK: The sample
+
+    /// The choices that change what a file holds.
+    private static func picture(_ s: ExportSettings) -> ExportSettings {
+        ExportSettings(
+            dest: nil, enlarge: s.enlarge, everyVersion: s.everyVersion, format: s.format, jobs: nil, metadata: s.metadata,
+            name: nil, quality: s.quality, resize: s.resize, scope: nil)
+    }
+
+    /// The sample for the choices as they are kept and planned; nil while they are being changed.
+    var sampleAsk: SampleAsk? {
+        guard !checking, let saved, let now = form(dest: nil), let key = app.exportItems.first?.key else { return nil }
+        let settings = Self.picture(saved)
+        guard settings == Self.picture(now) else { return nil }
+        var (all, edit): ([ItemKey], String?) = (app.exportItems.map(\.key), nil)
+        if case .ready(let plan) = plan {
+            var seen = Set<String>()
+            all = plan.items.filter { seen.insert($0.hash).inserted }.map { .hash($0.hash) }
+            edit = plan.items.first { .hash($0.hash) == key && $0.version == nil }?.editHash
+        }
+        return SampleAsk(key: key, all: all, settings: settings, edit: edit)
+    }
+
+    /// The line under the sample. Nothing while a choice is being made or is refused.
+    func sampleWords(_ ask: SampleAsk?) -> String {
+        guard let ask else { return checking ? "Measuring…" : " " }
+        if let sample, sample.ask == ask { return sample.words }
+        return "Measuring…"
+    }
+
+    /// Asks for one sample at a time; of those wanted meanwhile only the newest is made. nil: none is wanted any more.
+    func measure(_ ask: SampleAsk?) {
+        wantedSample = ask
+        guard ask != nil, !measuring, let client = app.client else { return }
+        measuring = true
+        Task {
+            while let ask = wantedSample {
+                let made = await make(ask, client)
+                if wantedSample == ask { (sample, wantedSample) = (made, nil) }
+            }
+            measuring = false
+        }
+    }
+
+    private func make(_ ask: SampleAsk, _ client: ServeClient) async -> Sample {
+        do {
+            let made = try await client.exportSample(ExportSampleReq(all: ask.all, key: ask.key, settings: ask.settings))
+            guard let picture = made.picture else {
+                return Sample(ask: ask, image: nil, words: "This photo cannot be exported: \(Self.reason(made.problem ?? "")).")
+            }
+            var words = "\(CardModel.bytes(picture.bytes)) for this photo"
+            if made.files > 1 {
+                words += ", about \(CardModel.bytes(picture.estimatedBytes)) for all \(made.files)" + (ask.settings.everyVersion == true ? " files" : "")
+            }
+            return Sample(ask: ask, image: await Self.small(picture.path), words: words)
+        } catch {
+            return Sample(ask: ask, image: nil, words: "The file size could not be measured. \(AppModel.errorText(error))")
+        }
+    }
+
+    /// The file at the size of the page: a full-size one would hold up drawing.
+    private static func small(_ path: String) async -> NSImage? {
+        let image = await Task.detached { () -> CGImage? in
+            let options = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 1600,
+            ] as [CFString: Any]
+            return CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil)
+                .flatMap { CGImageSourceCreateThumbnailAtIndex($0, 0, options as CFDictionary) }
+        }.value
+        return image.map { NSImage(cgImage: $0, size: .zero) }
+    }
+
+    // MARK: The folder
 
     func choose() {
         let panel = NSOpenPanel()
@@ -302,16 +466,15 @@ final class ExportModel {
     }
 
     func use(folder path: String) {
-        guard let client = app.client else { return }
         errors["dest"] = nil
-        Task {
+        inTurn { client in
             do {
                 try await client.localSet(LocalSetReq(key: "export_dest", value: .string(path)))
-                dest = path
-                recent = Array(([path] + recent.filter { $0 != path }).prefix(5))
-                replan()
+                self.dest = path
+                self.replan()
+                self.readPresets()
             } catch {
-                refuse("dest", PresetsModel.errorText(error))
+                self.refuse("dest", PresetsModel.errorText(error))
             }
         }
     }
@@ -503,10 +666,52 @@ final class ExportModel {
 
     private func begin() {
         (run, cancelling, startedAt) = (.running, false, Self.now)
+        telling?.cancel()
+        (news, telling, pastJob) = ([:], nil, lastJob)
+        places = Dictionary(photos.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
         tray.begin(at: startedAt)
+        toDo = tray.waiting
     }
 
-    private func stopTray() { tray.finish(at: Self.now) }
+    /// The engine's news of the files. It may come before the job's id is known, and after its result.
+    func progress(_ p: JobProgress) {
+        if case .idle = run { return }
+        // A restarted engine counts its jobs from the start again.
+        guard p.job == jobId || p.job != pastJob, let steps = p.files, !steps.isEmpty else { return }
+        for step in steps {
+            guard let hash = step.hash, let i = places[TrayPhoto.id(hash, step.version)] else { continue }
+            switch step.state {
+            case .written, .unchanged: news[i] = .saved
+            case .failed: news[i] = .failed(step.reason ?? "")
+            case .copied, .checked, .already: break
+            }
+        }
+        // A sleeping tray is told twice a second, so it hardly draws; a failure wakes it at once.
+        guard tray.asleep, !steps.contains(where: { $0.state == .failed }) else { return tell() }
+        guard telling == nil else { return }
+        telling = Task {
+            try? await Task.sleep(for: .milliseconds(500))
+            if !Task.isCancelled { tell() }
+        }
+    }
+
+    private func tell() {
+        telling?.cancel()
+        telling = nil
+        guard !news.isEmpty else { return }
+        tray.report(news, at: Self.now)
+        news = [:]
+    }
+
+    /// ", about 30 seconds left".
+    var timeLeft: String {
+        ExportTray.timeLeft(elapsed: Self.now - startedAt, done: toDo - tray.waiting, total: toDo)
+    }
+
+    private func stopTray() {
+        tell()
+        tray.finish(at: Self.now)
+    }
 
     private func failRun(_ error: Error) {
         stopTray()
@@ -516,7 +721,7 @@ final class ExportModel {
     private func work(_ plan: ExportPlan, _ client: ServeClient, album photos: [String]) async throws {
         defer { jobId = nil }
         let job = try await client.exportRun(ExportRunReq(plan: plan))
-        jobId = job
+        (jobId, lastJob) = (job, job)
         if cancelling { app.cancel(job) }
         guard case .exportRun(let report)? = try await client.waitJob(job) else {
             stopTray()
@@ -531,20 +736,30 @@ final class ExportModel {
         }
     }
 
-    /// Sets each photo from the report, which comes at the end; the engine does not name the files as they are written.
+    /// The photos no news came of, from the report. It names photos and not their versions, so what is known already stands.
     private func settle(_ items: [PlanItem], _ report: ExportReport) {
-        let places = Dictionary(photos.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let outcomes = ExportTray.outcomes(
-            items.map(\.hash), written: report.written,
-            failed: report.failed.compactMap { $0.count == 2 ? (hash: $0[0], code: $0[1]) : nil },
-            whole: !report.cancelled && report.stopped == nil)
-        var known: [Int: ExportTray.Outcome] = [:]
-        for (item, outcome) in zip(items, outcomes) {
-            if let i = places[TrayPhoto(item).id] { known[i] = outcome }
+        tell()
+        let at = items.map { places[TrayPhoto($0).id] }
+        var told: [String: Int] = [:]
+        for (item, i) in zip(items, at) {
+            if let i, case .failed = tray.outcomes[i] { told[item.hash, default: 0] += 1 }
         }
-        let now = Self.now
-        tray.report(known, at: now)
-        tray.finish(at: now)
+        let failed = report.failed.compactMap { pair -> (hash: String, code: String)? in
+            guard pair.count == 2 else { return nil }
+            if let n = told[pair[0]], n > 0 {
+                told[pair[0]] = n - 1
+                return nil
+            }
+            return (pair[0], pair[1])
+        }
+        let outcomes = ExportTray.outcomes(
+            items.map(\.hash), written: report.written, failed: failed, whole: !report.cancelled && report.stopped == nil)
+        var known: [Int: ExportTray.Outcome] = [:]
+        for (i, outcome) in zip(at, outcomes) {
+            if let i, tray.outcomes[i] == .waiting { known[i] = outcome }
+        }
+        tray.report(known, at: Self.now)
+        stopTray()
     }
 
     func cancel() {
@@ -558,6 +773,7 @@ final class ExportModel {
         plan = .none
         lay([])
         replan()
+        if loaded { readPresets() }  // the folder exported to is a recent one now
     }
 
     // MARK: Words

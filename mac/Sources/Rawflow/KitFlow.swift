@@ -269,6 +269,8 @@ struct RunningLine: View {
     let label: String
     /// What is counted: "74 of 240 files".
     var unit = ""
+    /// Said in place of the job's own count: "74 of 240".
+    var counted: String?
     /// Names the file being worked on under the bar.
     var file = false
     let job: Int?
@@ -287,7 +289,7 @@ struct RunningLine: View {
                 Text(verbatim: label).lineLimit(1).truncationMode(.middle).help(Text(verbatim: label))
                 Spacer()
                 if let progress {
-                    Text(verbatim: Navigation.count(progress) + unit).numberRoll(progress.done).muted(tokens)
+                    Text(verbatim: (counted ?? Navigation.count(progress)) + unit).numberRoll(progress.done).muted(tokens)
                 }
                 Button(cancelLabel, action: cancel).kitButton(.secondary, tokens, busy: job == nil || stopping)
             }

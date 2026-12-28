@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Every photo of a trip and its copy as two frames of film (S15 §5.2): a checked copy lies flat, one that failed curls up at a
-// corner and is named, and holding it copies it again. Resting on a pair shows its photo large.
+// Every photo of a trip and its copy as two frames of film (S15 §5.2): a checked copy lies flat, one that failed, is missing or
+// was changed curls up at a corner and is named, and holding it copies it again. Resting on a pair shows its photo large.
 import AppKit
 import RawflowKit
 // Named one by one: the generated `View` (`preview::View`) would hide SwiftUI's.
@@ -124,12 +124,14 @@ struct CopyPairs: View {
 
     private func summary(_ states: [PairState]) -> some View {
         let count = { (state: PairState) in states.filter { $0 == state }.count }
-        let (checked, failed, left) = (count(.checked), count(.failed), count(.leftOut))
+        let (checked, left) = (count(.checked), count(.leftOut))
+        let kinds = [(count(.missing), "missing"), (count(.changed), "changed"), (count(.failed), "failed")].filter { $0.0 > 0 }
+        let bad = kinds.reduce(0) { $0 + $1.0 }
         let all = states.count - left
         var words: String
         if m.run.running {
             words = "Each pair shows how its copy went once the backup has ended."
-        } else if m.placePlan == nil {
+        } else if m.placePlan == nil, m.lastRun == nil {
             words =
                 m.checking || !m.destsLoaded ? "Looking up which copies are checked…"
                 : m.dest(.raws) == nil ? "Choose where the copies go to see which are checked."
@@ -137,17 +139,27 @@ struct CopyPairs: View {
         } else if all == 0 {
             words = "No photo here is part of this backup."
         } else if checked == all {
-            words = all == 1 ? "The copy is checked." : "All \(all) copies are checked."
-        } else if failed > 0 {
-            words = "\(AppModel.photos(failed)) \(failed == 1 ? "has" : "have") no good copy. Press and hold a curled pair to copy again."
+            words = all == 1 ? "The copy matches its photo." : "All \(all) copies match their photos."
+        } else if bad > 0 {
+            words =
+                "\(AppModel.photos(bad)) \(bad == 1 ? "has" : "have") no good copy: "
+                + kinds.map { "\($0.0) \($0.1)" }.joined(separator: ", ") + ". Press and hold a curled pair to copy again."
+        } else if count(.damaged) > 0 {
+            words = "Some copies are damaged, and the last check did not say which. Check this backup again under Backups."
+        } else if checked > 0 {
+            words = "\(checked) of \(all) copies match their photos."
         } else if count(.unknown) > 0, let plan = m.placePlan {
             words = "\(plan.alreadyVerified) of \(plan.selected) files here were checked before. Which ones shows after the next backup."
         } else {
             words = "No copy is checked yet. Back up and check, and each photo lies beside its copy."
         }
         if left > 0, all > 0 { words += " \(AppModel.photos(left)) \(left == 1 ? "is" : "are") left out." }
+        // The day belongs to what that backup says, so not to a wait or to photos it has no word on.
+        if !m.run.running, checked + bad + count(.damaged) > 0, let day = m.lastRun?.run.verifiedAt {
+            words += " Last checked \(BackupWords.day(day))."
+        }
         return NoticeLine(
-            m.run.running ? .info : failed > 0 ? .warning : all > 0 && checked == all ? .success : .info, words, tokens
+            m.run.running ? .info : bad + count(.damaged) > 0 ? .warning : all > 0 && checked == all ? .success : .info, words, tokens
         )
             .opacity(states.isEmpty ? 0 : 1)
             .accessibilityHidden(states.isEmpty)
@@ -176,7 +188,7 @@ struct CopyPairs: View {
         return rows {
             ForEach(Array(zip(photos, states).enumerated()), id: \.element.0.id) { i, pair in
                 CopyPair(
-                    app: app, item: pair.0, number: i + 1, state: pair.1, seen: seen == i, pressed: pressed == i,
+                    app: app, item: pair.0, number: i + 1, state: pair.1, bad: PhotoCopies.bad(m.lastRun?[pair.0]), seen: seen == i, pressed: pressed == i,
                     ring: focused && cursor == i, tokens: tokens,
                     hover: { hover(i, $0) }, press: { press(i) }, release: { release(i, inside: $0) },
                     show: { seen == i ? close() : show(i, glides: false) }, copyAgain: again
@@ -248,7 +260,7 @@ struct CopyPairs: View {
         resting?.cancel()
         copied = false
         (pressed, cursor) = (i, i)
-        guard m.copies.indices.contains(i), m.copies[i] == .failed, !m.run.running else { return }
+        guard m.copies.indices.contains(i), m.copies[i].bad, !m.run.running else { return }
         holding = Task {
             try? await Task.sleep(for: .seconds(Self.hold.seconds))
             guard !Task.isCancelled else { return }
@@ -303,6 +315,8 @@ private struct CopyPair: View {
     let item: Item
     let number: Int
     let state: PairState
+    /// Names the copies that are missing or changed.
+    let bad: String?
     let seen: Bool
     let pressed: Bool
     let ring: Bool
@@ -317,7 +331,7 @@ private struct CopyPair: View {
     @State private var size = CGSize.zero
     @GestureState private var down = false
 
-    private var held: Bool { pressed && state == .failed }
+    private var held: Bool { pressed && state.bad }
 
     var body: some View {
         let failed = app.failedThumbs.contains(item.key)
@@ -333,7 +347,7 @@ private struct CopyPair: View {
                             if state != .checked, state != .leftOut { Rectangle().fill(tokens(Matter.milk).opacity(0.7)) }
                         }
                 }
-                .modifier(Curl(amount: state == .failed && !held ? 1 : 0, tokens: tokens))
+                .modifier(Curl(amount: state.bad && !held ? 1 : 0, tokens: tokens))
                 .motion(held ? CopyPairs.hold : .fast, value: held)
             }
             // Fills while the pair is held; its place is always there.
@@ -344,8 +358,8 @@ private struct CopyPair: View {
                 Image(systemName: words.symbol)
                 Text(verbatim: held ? "Keep holding…" : words.text)
             }
-            .font(.scale(.caption)).fontWeight(state == .failed ? .semibold : .regular).lineLimit(1)
-            .foregroundStyle(tokens(state == .failed ? .warning : .muted))
+            .font(.scale(.caption)).fontWeight(state.bad ? .semibold : .regular).lineLimit(1)
+            .foregroundStyle(tokens(state.bad || state == .damaged ? .warning : .muted))
         }
         .padding(Scale.Space.xs)
         .feedbackFill(
@@ -365,9 +379,11 @@ private struct CopyPair: View {
         .onChange(of: down) { if down { press() } else if pressed { release(false) } }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: "Photo \(number), \(item.name), \(words.text)"))
+        .accessibilityHint(Text(verbatim: state.bad ? bad ?? "" : ""))
+        .help(Text(verbatim: state.bad ? bad ?? "" : ""))
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { show() }
-        .accessibilityActions { if state == .failed { Button("Copy again", action: copyAgain) } }
+        .accessibilityActions { if state.bad { Button("Copy again", action: copyAgain) } }
         // Asks again when the key changes (the photo was read) or an edit dropped the image.
         .task(id: app.thumbs[item.key] == nil && !failed ? item.key : nil) { await app.thumbnail(item) }
     }
@@ -379,12 +395,15 @@ private struct CopyPair: View {
 
     private var words: (symbol: String, text: String) {
         switch state {
-        case .checked: ("checkmark.circle", "Copy checked")
+        case .checked: ("checkmark.circle", "Copy matches")
         case .unchecked: ("clock", "Not checked yet")
         case .unknown: ("questionmark.circle", "Not known yet")
         case .copying: ("arrow.triangle.2.circlepath", "Copying again…")
         case .leftOut: ("minus.circle", "Left out")
         case .failed: (NoticeKind.warning.symbol, "No good copy")
+        case .missing: (NoticeKind.warning.symbol, "Copy missing")
+        case .changed: (NoticeKind.warning.symbol, "Copy changed")
+        case .damaged: ("questionmark.circle", "Check it again")
         }
     }
 }

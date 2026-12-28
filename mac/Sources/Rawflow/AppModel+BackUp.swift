@@ -70,7 +70,7 @@ final class BackUpModel {
         if next != trip {
             trip = next
             plan = .none
-            (photos, photosError, reported) = (nil, nil, nil)
+            (photos, photosError, reported, kept) = (nil, nil, nil, nil)
             rejects = false
             videosChoice = nil
         }
@@ -167,7 +167,7 @@ final class BackUpModel {
         do { read = .ready(try await client.cardBackupPlan(req)) } catch { read = .failed(CardModel.message(error)) }
         guard !Task.isCancelled else { return }
         plan = read
-        (planned, reported, redoing) = (req.dest, run.value, [])
+        (planned, reported) = (req.dest, run.value)
         checking = false
     }
 
@@ -206,15 +206,48 @@ final class BackUpModel {
     private(set) var photosError: String?
     /// A photo is shown large: Esc closes it before it goes back.
     var showsPhoto = false
-    /// The photos whose failed copies are being made again, until the plan was read after it.
+    /// The photos whose bad copies are being made again, until what the backup holds was read after it.
     private var redoing: Set<String> = []
 
     /// The plan, while it is for the place chosen now.
     var placePlan: BackupPlan? { planned == dest(.raws) ? plan.value : nil }
 
+    /// The last backup at the place it was read for, as it or the last check of it left the copies.
+    private var kept: (trip: String, dest: CardDest, copies: RunCopies?)?
+    var lastRun: RunCopies? { kept.flatMap { $0.dest == dest(.raws) && $0.trip == status?.trip ? $0.copies : nil } }
+
     /// What is known of each photo's copy, in the order of `photos`.
     var copies: [PairState] {
-        PhotoCopies.states((photos ?? []).map(\.name), plan: placePlan, report: reported, again: redoing)
+        PhotoCopies.states(photos ?? [], run: lastRun, plan: placePlan, report: reported, again: redoing)
+    }
+
+    struct CopiesKey: Hashable {
+        let trip: String?
+        let dest: CardDest?
+        let running: Bool
+        let turn: Int
+    }
+
+    /// Changes with the place, and after a backup or a check.
+    var copiesKey: CopiesKey { CopiesKey(trip: status?.trip, dest: dest(.raws), running: run.running, turn: app.flow.turn) }
+
+    /// Reads how the copies were when they were last looked at; it reads no copy, so the drive may be away.
+    func readCopies() async {
+        guard !run.running, let client = app.client else { return }
+        guard let trip = status?.trip, let dest = dest(.raws) else { return redoing = [] }
+        do {
+            var copies: RunCopies?
+            if let last = RunCopies.newest(try await client.backupRuns(), trip: trip, dest: dest) {
+                copies = RunCopies(run: last, photos: try await client.backupPhotos(BackupPhotosReq(run: last.id)))
+            }
+            guard !Task.isCancelled else { return }
+            kept = (trip, dest, copies)
+        } catch {
+            // What an older read said may no longer be true.
+            guard !Task.isCancelled else { return }
+            kept = nil
+        }
+        redoing = []
     }
 
     func readPhotos() async {
@@ -231,7 +264,7 @@ final class BackUpModel {
     /// Copies every file that has no good copy yet again: the core takes no single photo.
     func copyAgain() async {
         guard !run.running, req != nil else { return }
-        redoing = Set(zip(photos ?? [], copies).filter { $1 == .failed }.map(\.0.name))
+        redoing = Set(zip(photos ?? [], copies).filter { $1.bad }.map(\.0.name))
         await start()
     }
 

@@ -68,6 +68,7 @@ public struct ExportTray: Equatable, Sendable {
     public var count: Int { outcomes.count }
     public var asleep: Bool { asleepSince != nil }
     public var saved: Int { outcomes.count { $0 == .saved } }
+    public var waiting: Int { outcomes.count { $0 == .waiting } }
     public var missing: [Int] { outcomes.indices.filter { outcomes[$0] != .saved } }
     public var failed: [Int] { outcomes.indices.filter { isFailed($0) } }
     /// Every file is written and every print hangs: the red light goes off.
@@ -93,7 +94,8 @@ public struct ExportTray: Equatable, Sendable {
     /// Files the engine is done with. A photo is `saved` only once its file is written.
     public mutating func report(_ new: [Int: Outcome], at now: Double) {
         for (i, outcome) in new where outcomes.indices.contains(i) { outcomes[i] = outcome }
-        if idle, !finished.isEmpty { (idle, next) = (false, now) }
+        // Also news that comes after the run ended, when the tray has stopped.
+        if idle || next == nil, !finished.isEmpty { (idle, next) = (false, now) }
     }
 
     /// The run ended, also by Stop. The tray wakes for good.

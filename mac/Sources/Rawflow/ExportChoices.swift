@@ -7,6 +7,7 @@ import RawflowKit
 import enum RawflowProtocol.ExportFormat
 import enum RawflowProtocol.MetadataMode
 import enum RawflowProtocol.Scope
+import struct RawflowProtocol.ExportPreset
 import SwiftUI
 
 /// The export presets as buttons. A changed one says so; its place is kept, so nothing moves.
@@ -16,19 +17,34 @@ struct ExportPresetButtons: View {
 
     var body: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 124), spacing: Scale.Space.s)], spacing: Scale.Space.s) {
-            ForEach(model.presets) { preset in
+            ForEach(model.presets, id: \.name) { preset in
                 let on = model.presetName == preset.name
-                let changed = on && !model.matches(preset)
+                let changed = on && model.changed
                 Button { model.use(preset) } label: {
                     Text(verbatim: preset.name + (changed ? ", changed" : "")).frame(maxWidth: .infinity)
                 }
                 .kitButton(.chip(on: on), tokens)
                 .accessibilityAddTraits(on ? .isSelected : [])
-                .help(Text(verbatim: changed ? "Go back to \(preset.name) as it was" : "Use the choices of \(preset.name)"))
+                .help(Text(verbatim: (changed ? "Go back to " : "Use ") + Self.sets(preset)))
             }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Export presets")
+    }
+
+    /// Everything a preset sets, so a location or folder of its own is no surprise.
+    private static func sets(_ p: ExportPreset) -> String {
+        var parts = [p.format.word]
+        if p.format == .jpeg { parts.append("quality \(p.quality)") }
+        if case .longEdge(let edge) = p.resize { parts.append("\(edge) px") } else { parts.append("full size") }
+        switch p.metadata {
+        case .all?: parts.append("location kept")
+        case .noGps?: parts.append("location left out")
+        case MetadataMode.none?: parts.append("camera info and location left out")
+        case nil: break
+        }
+        if let dest = p.dest { parts.append("to \(BackupWords.place(dest))") }
+        return "\"\(p.name)\": \(parts.joined(separator: ", "))"
     }
 }
 
@@ -38,7 +54,6 @@ struct ExportChoices: View {
     @State private var more = false
     @State private var nameFocus = false
     @State private var edgeFocus = false
-    @State private var presetDraft = ""
     @State private var keeping = false
     @Environment(\.uiPolicy) private var policy
 
@@ -326,27 +341,34 @@ struct ExportChoices: View {
 
     // MARK: Own presets
 
-    /// Last in the box, so nothing moves when it comes and goes.
+    /// Last in the box, so nothing moves when it comes and goes. A built-in preset holds no location or folder, so with one the
+    /// choices can be saved too.
     @ViewBuilder private var ownPresets: some View {
-        let on = model.presets.first { $0.name == model.presetName }
-        if model.savePreset != nil, !(on.map(model.matches) ?? false) {
+        let own = model.presets.first { $0.name == model.presetName && !$0.builtIn }
+        if model.known != nil {
             Divider()
-            VStack(alignment: .leading, spacing: Scale.Space.xs) {
-                SectionLabel("Save as a preset", tokens)
-                HStack(spacing: Scale.Space.s) {
-                    KitField(placeholder: "Name, such as Family album", text: $presetDraft, spoken: "Preset name", tokens: tokens)
+            if own == nil || model.changed {
+                VStack(alignment: .leading, spacing: Scale.Space.xs) {
+                    SectionLabel("Save as a preset", tokens)
+                    HStack(spacing: Scale.Space.s) {
+                        KitField(
+                            placeholder: "Name, such as Family album", text: Bindable(model).presetDraft, spoken: "Preset name",
+                            tokens: tokens
+                        )
                         .onSubmit(keep)
-                        .onChange(of: presetDraft) { model.errors["preset"] = nil }
+                        .onChange(of: model.presetDraft) { model.errors["preset"] = nil }
                         .shake(trigger: model.tries["preset"] ?? 0)
-                    Button("Save", action: keep).kitButton(.secondary, tokens, busy: keeping)
+                        Button("Save", action: keep).kitButton(.secondary, tokens, busy: keeping)
+                            .help("Keep these choices, with location and folder, under this name")
+                    }
+                    ErrorSlot(text: model.errors["preset"], tokens: tokens)
                 }
-                ErrorSlot(text: model.errors["preset"], tokens: tokens)
             }
-        } else if let on, on.own, model.removePreset != nil {
-            Divider()
-            Button { Task { await model.dropPreset(on.name) } } label: { Text(verbatim: "Remove the preset \"\(on.name)\"") }
-                .kitButton(.link, tokens)
-                .help("Exported files stay where they are")
+            if let own {
+                Button { model.dropPreset(own) } label: { Text(verbatim: "Remove the preset \"\(own.name)\"") }
+                    .kitButton(.link, tokens)
+                    .help("Exported files stay where they are")
+            }
         }
     }
 
@@ -354,7 +376,7 @@ struct ExportChoices: View {
         guard !keeping else { return }
         keeping = true
         Task {
-            if await model.keepPreset(presetDraft) { presetDraft = "" }
+            await model.keepPreset()
             keeping = false
         }
     }
