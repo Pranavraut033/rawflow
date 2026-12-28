@@ -100,14 +100,17 @@ private struct ImportRail: View {
                 .padding(2)
             }
             .scrollIndicators(.never)
-            Button("Back to the copying") {
-                following = true
-                follow(pieces, again: true)
+            // Its place is kept while copying, so the days do not move when it comes.
+            if running {
+                Button("Back to the copying") {
+                    following = true
+                    follow(pieces, again: true)
+                }
+                .kitButton(.secondary, tokens)
+                .opacity(away ? 1 : 0)
+                .disabled(!away)
+                .accessibilityHidden(!away)
             }
-            .kitButton(.secondary, tokens)
-            .opacity(away ? 1 : 0)
-            .disabled(!away)
-            .accessibilityHidden(!away)
         }
     }
 

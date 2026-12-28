@@ -16,7 +16,7 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// S05 §2.10: the most photos one batch takes.
-const MAX_TARGETS: usize = 5000;
+pub const MAX_TARGETS: usize = 5000;
 
 /// `target` with every field of each group in `groups` taken from `source` (S05 §2.8): an absent
 /// source field makes the target field absent; other groups are untouched. No groups: `target`.

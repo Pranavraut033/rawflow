@@ -1072,11 +1072,12 @@ pub fn card_import_trips(
                 ..Default::default()
             };
             // Only this import's trip folders: a scanned folder may be an older enclosing root.
-            let dirs: Vec<&PathBuf> = rep
+            // Resolved like the library's own paths (`/var` is `/private/var` on macOS).
+            let dirs: Vec<PathBuf> = rep
                 .trips
                 .iter()
                 .filter(|t| t.complete)
-                .map(|t| &t.dir)
+                .map(|t| t.dir.canonicalize().unwrap_or_else(|_| t.dir.clone()))
                 .collect();
             let mut targets: Vec<ItemKey> = vec![];
             for id in &scanned {
@@ -1091,14 +1092,24 @@ pub fn card_import_trips(
                         .map(|i| i.key),
                 );
             }
-            let b = workflow::auto_batch(&lib, &targets, &|p| batch_progress(job, p), &job.cancel)?;
-            auto = Some(AutoSummary {
-                decided: b.changed.len() as u32,
-                failed: b.skipped.len() as u32,
-            });
-            if let (Some(c), Some(bc)) = (ch.as_mut(), batch_changed(&b, &targets)) {
-                c.hashes = bc.hashes;
+            // No photo may be left without an edit, and a card may hold more than one batch takes: the copies are in
+            // either way, so neither may fail the import.
+            let mut sum = AutoSummary {
+                decided: 0,
+                failed: 0,
+            };
+            for part in targets.chunks(workflow::MAX_TARGETS) {
+                if job.cancel.load(std::sync::atomic::Ordering::SeqCst) {
+                    break;
+                }
+                let b = workflow::auto_batch(&lib, part, &|p| batch_progress(job, p), &job.cancel)?;
+                sum.decided += b.changed.len() as u32;
+                sum.failed += b.skipped.len() as u32;
+                if let (Some(c), Some(bc)) = (ch.as_mut(), batch_changed(&b, part)) {
+                    c.hashes.extend(bc.hashes);
+                }
             }
+            auto = (!targets.is_empty()).then_some(sum);
         }
         let res = TripsImportResult {
             report: mirror(&rep)?,

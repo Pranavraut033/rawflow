@@ -36,11 +36,12 @@ struct RawflowApp: App {
         .commands {
             CommandGroup(replacing: .undoRedo) { items("Edit", only: ["edit.undo", "edit.redo"]) }
             CommandGroup(after: .pasteboard) { items("Edit", except: ["edit.undo", "edit.redo"]) }
-            CommandGroup(after: .newItem) { items("File") }
             CommandGroup(after: .toolbar) { items("View") }
             CommandGroup(after: .windowList) { items("Window") }
             CommandGroup(after: .appSettings) { items("rawflow") }
             CommandGroup(after: .help) { items("Help") }
+            // An app with one `Window` has no File menu, so the usual placements (.newItem, .importExport) show nothing.
+            CommandMenu("File") { items("File") }
             CommandMenu("Photo") {
                 items("Photo")
                 Button("Suggest a look") { app.menu(EditModel.suggestLook) }.disabled(!app.enabled(EditModel.suggestLook))

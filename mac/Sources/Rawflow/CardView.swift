@@ -35,6 +35,7 @@ struct CardView: View {
                 }
                 .id(step(m))
                 .transition(startedByPointer ? policy.fadeIn : .identity)
+                if step(m) == .import, ImportBar.shows(m) { ImportBar(m: m, tokens: tokens) }
             }
             // The saved card is looked for before a step is shown, so the view does not jump from Import to a later one.
             .loading(m.restoring, label: "Looking for the last card…") {
@@ -53,7 +54,7 @@ struct CardView: View {
     private func header(_ m: CardModel) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: Scale.Space.m) {
-                PageTitle("Card", tokens)
+                PageTitle(step(m) == .import ? "Import" : "Card", tokens)
                 tripMenu(m)
                 Spacer()
                 if m.restored, let src = m.src {
@@ -134,8 +135,9 @@ private struct ImportPane: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Scale.Space.l) {
-            words
-            // Below the words and outside their cases, so it stays as it is when the copying ends.
+            // How the copying goes, and how it ended, stand above the film; the trips to name stand below it.
+            if !m.importRun.idle { words.frame(maxWidth: .infinity) }
+            // Outside the words' cases, so it stays as it is when the copying ends.
             if shows, let film = m.film {
                 Group {
                     if !film.reel.frames.isEmpty {
@@ -150,9 +152,13 @@ private struct ImportPane: View {
                 .loading(film.reading, label: "Reading the card's photos…") { ImportSkeleton(tokens: tokens) }
                 .id(ObjectIdentifier(film))
             }
-            if let res = m.importRun.value {
-                ImportedTrips(m: m, res: res, backingUp: app.backingUpShown, tokens: tokens).frame(maxWidth: 760, alignment: .leading)
+            Group {
+                if m.importRun.idle { words }
+                if let res = m.importRun.value {
+                    ImportedTrips(m: m, res: res, backingUp: app.backingUpShown, tokens: tokens).frame(maxWidth: 760, alignment: .leading)
+                }
             }
+            .frame(maxWidth: .infinity)
         }
         .motion(.standard, value: m.importRun.phase)
         .notes(m.importRun.running, $ran)
@@ -281,34 +287,48 @@ private struct ImportPane: View {
         }
         .overlay { RoundedRectangle(cornerRadius: Scale.Radius.medium).strokeBorder(tokens(.line)) }
         .onChange(of: m.rows) { Task { await m.refreshRows() } }
-        HStack(spacing: Scale.Space.s) {
-            Text(verbatim: "Into: \(m.root)").lineLimit(1).truncationMode(.middle).help(m.root)
-            Button("Change…") { m.changeRoot() }.kitButton(.secondary, tokens)
+        if let text = m.rowsError {
+            AlertLine(
+                tokens: tokens, text: text, action: KitAction("Try again") { Task { await m.refreshRows() } })
         }
-        HStack(spacing: Scale.Space.s) {
-            let n = m.rows.filter(\.include).count
-            Button { Task { await m.importSelected() } } label: {
-                Text(verbatim: "Import \(CardModel.plural(n, "trip"))").monospacedDigit()
-            }
-            .kitButton(.primary, tokens, busy: m.importing)
-            .disabled(m.problem != nil || m.merging != nil)
-            chooseAnother.disabled(m.importing)
-        }
-        // Always a line high, so a problem that comes and goes while a name is typed moves nothing.
-        VStack(alignment: .leading, spacing: Scale.Space.s) {
-            if let problem = m.problem {
-                if problem.alert {
-                    AlertLine(tokens: tokens, text: problem.text)
-                } else {
-                    Text(verbatim: problem.text).muted(tokens)
+    }
+}
+
+/// Where the copies go and the button that starts, always in sight below the film and the trips.
+private struct ImportBar: View {
+    @Bindable var m: CardModel
+    let tokens: Tokens
+
+    static func shows(_ m: CardModel) -> Bool {
+        m.importRun.idle && m.importPlan.value != nil && !m.rows.isEmpty && m.copies
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Divider().overlay(Rectangle().fill(tokens(.line)))
+            HStack(spacing: Scale.Space.s) {
+                Text(verbatim: "Into: \(m.root)").lineLimit(1).truncationMode(.middle).help(m.root)
+                Button("Change…") { m.changeRoot() }.kitButton(.secondary, tokens)
+                Spacer(minLength: Scale.Space.m)
+                if let problem = m.problem {
+                    if problem.alert {
+                        AlertLine(tokens: tokens, text: problem.text)
+                    } else {
+                        Text(verbatim: problem.text).muted(tokens)
+                    }
                 }
+                Button("Choose another folder…") { m.chooseCard() }.kitButton(.secondary, tokens).disabled(m.importing)
+                let n = m.rows.filter(\.include).count
+                Button { Task { await m.importSelected() } } label: {
+                    Text(verbatim: "Import \(CardModel.plural(n, "trip"))").monospacedDigit()
+                }
+                .kitButton(.primary, tokens, busy: m.importing)
+                .disabled(m.problem != nil || m.merging != nil)
             }
-            if let text = m.rowsError {
-                AlertLine(
-                    tokens: tokens, text: text, action: KitAction("Try again") { Task { await m.refreshRows() } })
-            }
+            .padding(.horizontal, Scale.Space.xl)
+            .padding(.vertical, Scale.Space.s)
         }
-        .frame(minHeight: KitButton.height, alignment: .leading)
+        .background(tokens(.surface))
     }
 }
 
