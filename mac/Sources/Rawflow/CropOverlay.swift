@@ -35,7 +35,7 @@ struct CropLayer: View {
     }
 }
 
-/// The frame over the fitted photo (`photo`, in the fitted frame of `size`): an accent border and 10 % fill, four edge
+/// The frame over the fitted photo (`photo`, in the fitted frame of `size`): an accent border and no fill (it would tint the photo), four edge
 /// bars and four corner marks. A pointer drag on the frame moves it, on an edge or a
 /// corner resizes it; arrow keys on the frame move it (⇧ for larger steps) and on a handle resize it; Enter confirms
 /// and Esc cancels.
@@ -74,7 +74,7 @@ struct CropOverlay: View {
             "Crop area, \(pw) by \(ph) percent. Arrow keys move it, Shift for larger steps, Enter confirms, Esc cancels."
         let mode = model.level.mode
         ZStack(alignment: .topLeading) {
-            Rectangle().fill(tokens(.accent).opacity(0.1))
+            Color.clear
                 .overlay { Rectangle().strokeBorder(tokens(.accent), lineWidth: 2) }
                 .overlay { FocusRingShape(on: focus == .frame, tokens: tokens, cornerRadius: .zero) }
                 .frame(width: kept.width, height: kept.height)

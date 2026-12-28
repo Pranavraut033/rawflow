@@ -982,7 +982,7 @@ struct SelectionPanel: View {
                 Divider()
                 VStack(alignment: .leading, spacing: Scale.Space.s) {
                     QuickEditControls(app: app, keys: targets.map(\.key), tokens: tokens)
-                    HStack(spacing: Scale.Space.s) {
+                    Group {
                         Button { app.paste() } label: { wide("Paste edits…") }
                             .kitButton(.secondary, tokens, busy: app.pasteOpening)
                         Button { app.autoLook() } label: { wide(n > 1 ? "Suggest looks" : "Suggest a look") }.kitButton(.secondary, tokens)

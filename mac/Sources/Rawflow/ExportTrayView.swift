@@ -21,7 +21,7 @@ struct ExportRoom: View {
     }
 
     var body: some View {
-        VStack(spacing: Scale.Space.l) {
+        VStack(spacing: Scale.Space.s) {
             line
             TrayBasin(model: model, tray: tray, inSight: inSight, tokens: tokens)
             Text(verbatim: tray.asleep ? "Still working: \(tray.saved) of \(tray.count) saved\(model.timeLeft)" : " ")
@@ -89,7 +89,7 @@ struct ExportRoom: View {
                         Capsule().fill(tokens(Matter.peg)).frame(width: 6, height: Scale.Space.l)
                     }
                     .padding(.bottom, Scale.Space.l)
-                    .frame(maxWidth: 92)
+                    .frame(maxWidth: 76)
             }
         }
         .frame(maxWidth: .infinity)
@@ -172,7 +172,7 @@ private struct TrayBasin: View {
     let inSight: Bool
     let tokens: Tokens
     @Environment(\.uiPolicy) private var policy
-    private static let bath = CGSize(width: 252, height: 168)
+    private static let bath = CGSize(width: 204, height: 136)
 
     private var moves: Bool { tray.running && inSight && !policy.settings.reduceMotion }
 
@@ -230,7 +230,7 @@ private struct TrayBasin: View {
         } else {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Scale.Space.s), count: 3), spacing: Scale.Space.s) {
                 ForEach(tray.tray, id: \.self) { photo in
-                    sheet(photo, edge: 3).frame(height: 68)
+                    sheet(photo, edge: 3).frame(height: 56)
                 }
             }
         }

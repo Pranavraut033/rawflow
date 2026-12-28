@@ -915,6 +915,11 @@ fn s02_a48_rawler_errors_map_to_codes() {
         render::raw_err(RawlerError::DecoderFailed("x".into())).code(),
         "E_DECODE_CORRUPT"
     );
+    let he = "NEF compression NikonHE is not supported";
+    assert_eq!(
+        render::raw_err(RawlerError::DecoderFailed(he.into())).code(),
+        "E_DECODE_UNSUPPORTED"
+    );
     let unsupported = RawlerError::Unsupported {
         what: "x".into(),
         model: "m".into(),

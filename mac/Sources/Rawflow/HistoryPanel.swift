@@ -182,20 +182,32 @@ private struct StepRow: View {
                 .background(row.isCurrent ? tokens(.accent) : .clear, in: .rect(cornerRadius: Scale.Radius.small))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 0) {
-                Group {
+                // With nothing else to say, the time shares the first line.
+                let short = second.isEmpty && values == nil
+                HStack(alignment: .firstTextBaseline, spacing: Scale.Space.s) {
                     if naming { NameField(model: model, seq: row.seq, section: section, back: stand, tokens: tokens) } else { change }
+                    if short {
+                        Spacer(minLength: 0)
+                        time
+                    }
                 }
                 .frame(minHeight: UIPolicy.minimumTarget)
-                HStack(alignment: .firstTextBaseline, spacing: Scale.Space.s) {
-                    Text(verbatim: second).lineLimit(3).fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
-                    Text(verbatim: when(row.createdAt, current: row.isCurrent, later: row.isLater))
-                        .monospacedDigit().fixedSize()
+                if !short {
+                    HStack(alignment: .firstTextBaseline, spacing: Scale.Space.s) {
+                        Text(verbatim: second).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        time
+                    }
+                    .font(.scale(.caption)).foregroundStyle(tokens(.muted))
                 }
-                .font(.scale(.caption)).foregroundStyle(tokens(.muted))
             }
         }
         .padding(.vertical, Scale.Space.xs)
+    }
+
+    private var time: some View {
+        Text(verbatim: when(row.createdAt, current: row.isCurrent, later: row.isLater))
+            .font(.scale(.caption)).foregroundStyle(tokens(.muted)).monospacedDigit().fixedSize()
     }
 
     /// "Blacks    +35 → +25", on two lines where one is too narrow for both.

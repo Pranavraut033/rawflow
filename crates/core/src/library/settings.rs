@@ -378,7 +378,7 @@ fn remote_inner(
     Ok(wins)
 }
 
-const LOCAL_KEYS: [&str; 16] = [
+const LOCAL_KEYS: [&str; 17] = [
     "control_usage",
     "control_usage_gen",
     "tips_dismissed",
@@ -392,6 +392,7 @@ const LOCAL_KEYS: [&str; 16] = [
     "last_folder",
     "closeups_open",
     "loupe_on",
+    "prefer_offer_done",
     "clipboard",
     "export_presets",
     "export_preset",
@@ -461,7 +462,7 @@ fn check_local(key: &str, v: &Value) -> Result<(), EditError> {
                     .all(|k| o.get(*k).is_some_and(|n| n.is_i64() || n.is_u64()))
         }),
         "last_folder" => v.as_i64().is_some(),
-        "closeups_open" | "loupe_on" => v.is_boolean(),
+        "closeups_open" | "loupe_on" | "prefer_offer_done" => v.is_boolean(),
         "clipboard" => serde_json::from_value::<Vec<super::ClipboardEntry>>(v.clone())
             .is_ok_and(|list| super::clipboard::validate_entries(&list)),
         "export_presets" => {
@@ -574,7 +575,7 @@ mod local_tests {
         let root = std::env::temp_dir().join(format!("rawflow-local-keys-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let lib = Library::open_in(&root.join("data"), &root.join("cache")).unwrap();
-        for key in ["closeups_open", "loupe_on"] {
+        for key in ["closeups_open", "loupe_on", "prefer_offer_done"] {
             assert_eq!(lib.local_setting(key).unwrap(), None);
             lib.set_local_setting(key, &json!(true)).unwrap();
             assert_eq!(lib.local_setting(key).unwrap(), Some(json!(true)));

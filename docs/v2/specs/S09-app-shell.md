@@ -305,7 +305,7 @@ K2 (`docs/spikes.md`, 1600×1067 RGBA8 buffer, 6.8 MB, 100 frames): raw IPC resp
 | local | `google_photos` | the Google Photos account whose album gets every JPEG export; null: off | unset |
 | local | `backup_dest_exports` (S13 §3.9) | the exports backup destination last chosen, same form as the RAW one | unset |
 | local | `window` (S09); `last_folder` (S09) | object `{x, y, w, h}` of integers; integer `FolderId` | unset |
-| local | `closeups_open`; `loupe_on` (S14, Edit Close-ups fold and its loupe) | boolean | unset |
+| local | `closeups_open`; `loupe_on` (S14, Edit Close-ups fold and its loupe); `prefer_offer_done` (S15 §4, the offer of "Which do you prefer?" was used or closed) | boolean | unset |
 
 ### 3.8 Security and paths
 

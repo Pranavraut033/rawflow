@@ -825,7 +825,7 @@ final class ExportModel {
         .eExportOffline: "the original is not on disk; reconnect it",
         .eExportPlan: "it was edited after the export began",
         .eFormatUnsupported: "this kind of file cannot be exported",
-        .eDecodeUnsupported: "this camera's files cannot be read",
+        .eDecodeUnsupported: "rawflow cannot read this kind of RAW file yet",
         .eDecodeCorrupt: "the file is damaged",
         .eFileUnreadable: "the file cannot be read",
         .eDocNewer: "its edit is from a newer version",

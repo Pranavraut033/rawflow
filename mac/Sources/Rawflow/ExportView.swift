@@ -74,7 +74,7 @@ struct ExportView: View {
         VStack(alignment: .leading, spacing: Scale.Space.xl) {
             ExportRoom(model: model, tokens: tokens)
             HStack(alignment: .top, spacing: Scale.Space.xl) {
-                SamplePhoto(app: app, tokens: tokens).frame(maxWidth: .infinity)
+                SamplePhoto(app: app, tokens: tokens).frame(maxWidth: .infinity, alignment: .leading)
                 controls.frame(width: 440, alignment: .leading)
                     .loading(model.reading, label: "Reading your export settings…") { SkeletonCard(tokens: tokens, lines: 3) }
             }
