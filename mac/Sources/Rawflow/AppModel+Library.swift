@@ -472,7 +472,7 @@ extension AppModel {
         if let entries = try? await client.clipboardList() {
             clipboard = entries
             if copied == nil, let top = entries.first {
-                copied = try? JSON(encoding: top.doc)
+                (copied, copiedFrom) = (try? JSON(encoding: top.doc), top.source)
             }
         }
     }
@@ -500,9 +500,9 @@ extension AppModel {
             do {
                 clipboard = try await client.clipboardRemove(ClipboardIndexReq(index: index))
                 if clipboard.isEmpty {
-                    copied = nil
+                    (copied, copiedFrom) = (nil, nil)
                 } else if let top = clipboard.first, copied == nil {
-                    copied = try? JSON(encoding: top.doc)
+                    (copied, copiedFrom) = (try? JSON(encoding: top.doc), top.source)
                 }
             } catch {
                 clipboardError = Self.errorText(error)
@@ -526,9 +526,11 @@ extension AppModel {
         }
     }
 
-    /// "Apply to N selected" in Edit: the open photo's document onto the selection, through the picker.
-    func applyPicker() {
+    /// "Apply to N selected" in Edit: the open photo's document, or that of a History step, onto the selection, through
+    /// the picker.
+    func applyPicker(_ step: JSON? = nil) {
         pasteMode = .apply
+        applying = step
         clipboardError = nil
         Task {
             await readPasteGroups()
@@ -565,7 +567,7 @@ extension AppModel {
                 return say(.info, "The previous photo has no edit yet.")
             }
             await readPasteGroups()
-            pasteInto(pasteGroups, doc: doc)
+            pasteInto(pasteGroups, doc: doc, from: hash)
         }
     }
 
@@ -575,7 +577,7 @@ extension AppModel {
         pasteMode = .paste
         Task {
             await readPasteGroups()
-            pasteInto(pasteGroups, doc: doc)
+            pasteInto(pasteGroups, doc: doc, from: entry.source)
         }
     }
 
@@ -588,7 +590,8 @@ extension AppModel {
     /// The picker's Paste: the choice is kept (`paste_groups`) and the chosen copy goes to the photos.
     /// In Edit, Paste goes to the open photo and Apply sends the open photo's own document to the selection (Tauri
     /// `session.ts` `paste`, `Edit.tsx` `runBatch`); in Library the copy goes to the selection.
-    func pasteInto(_ groups: [RawflowProtocol.Group], doc selectedDoc: JSON? = nil) {
+    /// `source` is the photo `selectedDoc` was copied from.
+    func pasteInto(_ groups: [RawflowProtocol.Group], doc selectedDoc: JSON? = nil, from source: String? = nil) {
         pasting = false
         pasteGroups = groups
         let (mode, inEdit) = (pasteMode, view == .edit)
@@ -600,19 +603,24 @@ extension AppModel {
                 self.say(.error, err.message)
             }
             await self.edit.flush()
-            let (doc, keys): (JSON?, [ItemKey])
+            let (doc, from, keys): (JSON?, String?, [ItemKey])
             if inEdit, mode == .apply {
-                (doc, keys) = (self.edit.doc, self.editTargets)
+                (doc, from, keys) = (self.applying ?? self.edit.doc, self.edit.hash, self.editTargets)
             } else {
                 await self.copying?.value
-                let chosen = selectedDoc ?? self.copied ?? self.clipboard.first.flatMap { try? JSON(encoding: $0.doc) }
-                (doc, keys) = (chosen, inEdit ? self.edit.current.map { [$0.key] } ?? [] : self.targets.map(\.key))
+                (doc, from) =
+                    if let selectedDoc { (selectedDoc, source) } else if let copied = self.copied {
+                        (copied, self.copiedFrom)
+                    } else {
+                        (self.clipboard.first.flatMap { try? JSON(encoding: $0.doc) }, self.clipboard.first?.source)
+                    }
+                keys = inEdit ? self.edit.current.map { [$0.key] } ?? [] : self.targets.map(\.key)
             }
             guard let doc else {
                 self.say(.info, Self.nothingCopied)
                 return nil
             }
-            return try await client.workflowPasteBatch(PasteBatchReq(docJson: doc.text(), groups: groups, targets: keys))
+            return try await client.workflowPasteBatch(PasteBatchReq(docJson: doc.text(), groups: groups, source: from, targets: keys))
         }
     }
 

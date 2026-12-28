@@ -131,7 +131,12 @@ extension EditModel {
         guard let panel, !controlsOff else { return [] }
         switch panelTab {
         case .details: return []
-        case .history: return [PanelStops(id: "history", controls: history.map { String($0.entry.seq) })]
+        case .history:
+            let steps = (history ?? []).flatMap { row in
+                [row.stop] + (openSteps.contains(row.key) ? row.steps.map(\.stop) : [])
+            }
+            return (namedSteps.isEmpty ? [] : [PanelStops(id: HistoryList.named, controls: namedSteps.map(\.stop))])
+                + [PanelStops(id: HistoryList.steps, controls: steps)]
         case .look:
             // Without a preset Strength is off, and it has no heading to stand on in its place.
             let strength = PanelStops(id: "look", controls: [panel.strength.id])

@@ -15,7 +15,7 @@ import Testing
 @MainActor
 final class Player {
     var answers: [Command: String] = [
-        .libraryCommit: "true", .libraryHistory: "[]", .libraryGridQuery: "[]",
+        .libraryCommit: "true", .libraryHistoryRows: "[]", .libraryGridQuery: "[]",
         .libraryFolders: "[]",
     ]
     var refused: Set<Command> = []

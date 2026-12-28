@@ -567,6 +567,15 @@
    "accelerator": false
   },
   {
+   "action": "panel.name",
+   "keys": [
+    "N"
+   ],
+   "label": "History: name the step",
+   "menu": "Edit",
+   "accelerator": false
+  },
+  {
    "action": "panel.region",
    "keys": [
     "Tab",

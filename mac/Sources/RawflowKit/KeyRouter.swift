@@ -97,6 +97,8 @@ public enum PanelKey: Equatable, Sendable {
     case enter
     /// Backspace or 0.
     case reset
+    /// N: type a name for a History step.
+    case name
     /// Esc: back to the photo.
     case leave
     /// Tab, ⇧Tab: the next or previous region.
@@ -119,6 +121,7 @@ public enum PanelKey: Equatable, Sendable {
         case "Enter" where bare: self = .enter
         case "Escape" where bare: self = .leave
         case "Backspace" where bare, "0" where bare: self = .reset
+        case "N" where bare, "n" where bare: self = .name
         case let digit where bare:
             guard let n = Int(digit), (1...EditTool.allCases.count).contains(n) else { return nil }
             self = .tab(n - 1)

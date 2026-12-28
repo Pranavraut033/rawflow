@@ -118,7 +118,7 @@ struct PanelView: View {
                 return .ignored
             }
             return tab(press, .rightPanel)
-        case .step, .enter, .reset, nil: return .ignored
+        case .step, .enter, .reset, .name, nil: return .ignored
         }
         return .handled
     }

@@ -29,6 +29,7 @@ final class EditModel {
     /// Counts committed document changes (a commit, history, Auto), not drag ticks: the Explain popover refreshes on it.
     var docStamp = 0 {
         didSet {
+            if case .step = hovering { hover(nil) }  // the step under a resting pointer is shown over the edit before
             notesSoon()
             closeupsSoon()
             focusMapSoon()
@@ -52,8 +53,15 @@ final class EditModel {
     /// The histogram's clipping switches: the render marks the highlights or shadows that clip (`PreviewRenderReq`).
     var clipHighlights = false { didSet { if clipHighlights != oldValue { invalidate() } } }
     var clipShadows = false { didSet { if clipShadows != oldValue { invalidate() } } }
-    var history: [(entry: HistoryEntry, label: String)] = []
+    /// The History list as the core gives it, newest first; nil until read.
+    var history: [HistoryRow]?
     var historyError: String?
+    @ObservationIgnored var historyAsks = 0
+    /// The folded steps that are open, by `HistoryRow.key`.
+    var openSteps: Set<Int> = []
+    /// The History step whose name is being typed.
+    var naming: StepNaming?
+    @ObservationIgnored var namingTask: Task<Void, Never>?
     var banner: String?
     var offline = false
     var sweeping = false
@@ -97,7 +105,10 @@ final class EditModel {
     ]
     /// The white balance picker is on: a click on the photo picks (S10 §2.5).
     var picking = false {
-        didSet { if picking != oldValue, viewPos != .fit { invalidate() } }  // Fit while it is on, the view after
+        didSet {
+            if picking { hover(nil) }  // the click is on the photo itself
+            if picking != oldValue, viewPos != .fit { invalidate() }  // Fit while it is on, the view after
+        }
     }
     /// How much the picker's loupe enlarges the photo under the pointer; scroll changes it.
     var pickZoom = 6.0
@@ -326,6 +337,8 @@ final class EditModel {
 
     /// Before quit: the commit as `flush`, and the ticker stops.
     func shutdownFlush() async {
+        endNaming(save: true)
+        await namingTask?.value
         await flush()
         ticker.run(false)
     }
@@ -391,6 +404,7 @@ final class EditModel {
     func open(_ item: Item) async {
         guard let client else { return }
         endRename(save: true)
+        endNaming(save: true)
         // First, so the crop is kept, a gesture ends and what waits is saved while the old photo is still the open one.
         afterCrop = nil
         keepCropNow()
@@ -449,7 +463,7 @@ final class EditModel {
         notesFailed = false
         tried = nil
         resetCloseups()
-        history = []
+        (history, historyError, openSteps) = (nil, nil, [])
         versions = nil
         deletingVersion = nil
         banner = nil
@@ -576,7 +590,7 @@ final class EditModel {
         viewport = next
         hoverFrame = nil  // rendered for the old viewport
         invalidate()
-        if let id = hovering { hover(id) }
+        if let hovering { hover(hovering) }
     }
 
     /// The `preview::View` of a render: fit to `width × height` device pixels.
@@ -1025,7 +1039,7 @@ final class EditModel {
     /// Preset id → its card drawn on this photo; a card keeps its old image until the new one comes.
     var lookThumbs: [String: CGImage] = [:]
     var lookThumbsFailed: Set<String> = []
-    /// The hovered preset on the whole photo, drawn over the main frame while the pointer is on its card.
+    /// The hovered preset or History step on the whole photo, drawn over the main frame while the pointer is on it.
     var hoverFrame: CGImage?
     /// The "Find a preset" field takes focus (key `go.preset_search`).
     var searchFocus = false
@@ -1033,7 +1047,8 @@ final class EditModel {
     /// Thumbs and hover keep their own drop rules, apart from the main lane's.
     var lookLanes = LaneFilter()
     var hoverLanes = LaneFilter()
-    var hovering: String?
+    var hovering: Hover?
+    enum Hover: Equatable { case look(String), step(Int) }
     var thumbTimer: Task<Void, Never>?
 
     var explain: Explain?

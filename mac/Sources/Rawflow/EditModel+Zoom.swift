@@ -56,7 +56,7 @@ extension EditModel {
         viewPos = v
         hoverFrame = nil  // rendered for the old view
         invalidate()
-        if let id = hovering { hover(id) }
+        if let hovering { hover(hovering) }
     }
 
     /// Z: Fit ↔ 100 %, centred.

@@ -1021,7 +1021,7 @@ struct SelectionPanel: View {
                 onTogglePin: { app.toggleClipboardPin(at: $0) },
                 onRemove: { app.removeClipboardEntry(at: $0) },
                 thumbnail: { await app.clipboardThumbnail($0) }
-            ) { groups, doc in app.pasteInto(groups, doc: doc) }
+            ) { groups, doc, source in app.pasteInto(groups, doc: doc, from: source) }
         }
     }
 

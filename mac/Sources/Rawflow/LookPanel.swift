@@ -191,7 +191,7 @@ private struct PresetCard: View {
             }
         }
         .help(ok ? "\(entry.name) · right-click for favourites" : "This preset cannot be used.")
-        .onHover { model.hover(ok && $0 ? entry.id : nil) }
+        .onHover { model.hover(ok && $0 ? .look(entry.id) : nil) }
         .onChange(of: image) { _, new in
             // The model drops the images on every photo switch: the old one stays until the new one is drawn.
             guard let new else { return }

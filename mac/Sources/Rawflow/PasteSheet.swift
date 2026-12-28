@@ -24,7 +24,8 @@ struct PasteSheet: View {
     let onRemove: ((Int) -> Void)?
     /// The thumbnail of the photo with this hash; nil when there is none.
     let thumbnail: @MainActor (String) async -> NSImage?
-    let onConfirm: ([Group], JSON?) -> Void
+    /// The groups, the picked copy and the photo it came from.
+    let onConfirm: ([Group], JSON?, String?) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var ticked: Set<Group>
     /// The picked entry; the first one until a row is clicked, and when the picked one is removed.
@@ -42,7 +43,7 @@ struct PasteSheet: View {
         history: [ClipboardEntry] = [], historyError: String? = nil,
         onTogglePin: ((Int) -> Void)? = nil, onRemove: ((Int) -> Void)? = nil,
         thumbnail: @escaping @MainActor (String) async -> NSImage? = { _ in nil },
-        onConfirm: @escaping ([Group], JSON?) -> Void
+        onConfirm: @escaping ([Group], JSON?, String?) -> Void
     ) {
         _ticked = State(initialValue: Set(initial))
         self.tokens = tokens
@@ -111,7 +112,8 @@ struct PasteSheet: View {
                 Button("Cancel") { dismiss() }.kitButton(.secondary, tokens).keyboardShortcut(.cancelAction)
                 Button {
                     onConfirm(
-                        Self.all.map(\.0).filter(ticked.contains), selected.flatMap { try? JSON(encoding: $0.entry.doc) })
+                        Self.all.map(\.0).filter(ticked.contains), selected.flatMap { try? JSON(encoding: $0.entry.doc) },
+                        selected?.entry.source)
                 } label: { Text(verbatim: action) }
                     .kitButton(.primary, tokens)
                     .keyboardShortcut(.defaultAction)

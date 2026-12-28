@@ -56,7 +56,7 @@ struct EditView: View {
                 onTogglePin: { model.app.toggleClipboardPin(at: $0) },
                 onRemove: { model.app.removeClipboardEntry(at: $0) },
                 thumbnail: { await model.app.clipboardThumbnail($0) }
-            ) { groups, doc in model.app.pasteInto(groups, doc: doc) }
+            ) { groups, doc, source in model.app.pasteInto(groups, doc: doc, from: source) }
         }
         .loadStage(model.waiting, $model.openStage)
         // The crop frame takes the focus when it shows; the photo takes it back.

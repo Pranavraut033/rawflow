@@ -54,7 +54,7 @@ What N1 left out is listed in `docs/v2/N1-skipped.md`.
   `preset`); ops live in the `ops` array, so name a field: `geometry.rotate`. A cache key built from the bare op name
   never changes, so its value is fetched once and goes stale without an error. For the crop space use `DocPath.geometryKey`.
 - **Save before undo, redo, reset or restore.** A slider move waits before it is stored, and the core only sees stored
-  edits. `EditModel.history` runs `flush()` first; new whole-edit commands must too.
+  edits. `EditModel.history(step:said:)` runs `flush()` first; new whole-edit commands must too.
 - **A restored library starts every model anew** (`AppModel.forgetLibrary`, then `openUp`). New state in `AppModel` that comes from the
   library must be cleared there; a view that keeps an `EditModel` outside the shell must read `app.edit` in its body.
 - **Check the photo again after an `await`.** The owner may have moved on: compare `self.hash` with the hash you started
