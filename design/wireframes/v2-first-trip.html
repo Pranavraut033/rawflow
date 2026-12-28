@@ -6,7 +6,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>rawflow: first trip wireframes</title>
-<link rel="stylesheet" href="v2-first-trip.css">
+<link rel="stylesheet" href="v2-first-trip.css?v=3">
 </head>
 <body>
 <header class="page">
@@ -104,10 +104,10 @@
 
 <section id="backup" aria-labelledby="h-bak">
   <h2 id="h-bak">4. Back up</h2>
-  <p class="lead">Every photo has a twin on the drive: two matching frames of film. A frame that is missing or changed curls up. <b>Rest the pointer</b> on a photo for half a second to see it large; the preview then follows you until you leave this box. <b>Click</b> to keep one. <b>Press and hold</b> a curled one to copy it again.</p>
-  <div class="win plain bak" id="bw"><div class="twins" id="twins" role="group" aria-label="Photos and their copies"></div>
-    <aside><div class="tpv" id="tpv"></div><p class="line" id="twl" aria-live="polite"></p>
-      <button id="twall">Copy all three again</button> <button id="twre">Start over</button></aside></div>
+  <p class="lead">Every photo has a twin on the drive: two matching frames of film. A frame that is missing or changed curls up. <b>Rest the pointer</b> on a photo for half a second to see it large, or <b>click</b> it. The large picture then moves along with you until you leave this box. <b>Press and hold</b> a curled one to copy it again.</p>
+  <div class="win plain" id="bw"><div class="twins" id="twins" role="group" aria-label="Photos and their copies"></div><p class="line" id="twl" aria-live="polite"></p>
+    <button id="twall">Copy all three again</button> <button id="twre">Start over</button></div>
+  <img id="tpv" alt="" hidden>
 </section>
 
 <section id="export" aria-labelledby="h-exp">
@@ -151,6 +151,6 @@
   <dialog id="sdlg" aria-labelledby="sdt"><h3 id="sdt"></h3><p id="sdp"></p><div class="btns"><button id="sdno">Cancel</button><button id="sdyes" class="primary">Restore</button></div></dialog>
 </section>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs id="defs"></defs></svg>
-<script src="v2-first-trip.js"></script>
+<script src="v2-first-trip.js?v=3"></script>
 </body>
 </html>

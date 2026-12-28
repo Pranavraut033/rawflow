@@ -451,17 +451,16 @@ let prev = performance.now(); requestAnimationFrame(function loop(now) { const d
 
 // ---------- Back up: twins. Holding a curled one presses it flat, which is when it is copied again.
 let bad; const BAD = { 5: 'changed on the drive', 17: 'missing on the drive', 26: 'could not be read' };
-let tsee = null, tkeep = false, tfocus = 0; // the photo in the preview, whether a click keeps it, and the grid's one tab stop
-const tbig = []; // the preview's larger pictures, drawn when first needed
-function tpreview(i, keep = false) {
-  const card = $('#tpv'); tsee = i; tkeep = i !== null && keep; card.classList.toggle('on', i !== null);
-  [...$('#twins').children].forEach((b, k) => { b.classList.toggle('seen', k === i); b.setAttribute('aria-pressed', k === i && tkeep); });
-  if (i === null) return card.replaceChildren(el('p', { className: 'note', textContent: 'Rest the pointer on a photo to see it here.' }));
-  const s = i % 6; if (!tbig[s]) { const c = el('canvas'); draw(c, SCENES[s], 760); tbig[s] = c.toDataURL('image/jpeg', .88); }
-  const kids = [el('img', { src: tbig[s], alt: `Photo DSC0${7101 + i}` }), el('b', { textContent: `DSC0${7101 + i}` }), el('small', { className: bad[i] ? 'bad' : '', textContent: bad[i] ? `The copy: ${bad[i]}` : 'Both copies match' })];
-  if (bad[i]) { const x = el('button', { textContent: 'Copy it again' }); x.onclick = () => { delete bad[i]; twins(); $('#twins').children[i].focus(); }; kids.push(x); }
-  if (tkeep) { const x = el('button', { className: 'x', textContent: '×', title: 'Close the preview' }); x.setAttribute('aria-label', 'Close the preview'); x.onclick = () => { tpreview(null); $('#twins').children[i].focus(); }; kids.push(x); }
-  card.replaceChildren(...kids);
+let tsee = null, tfocus = 0; // the photo shown large, and the grid's one tab stop
+const tbig = []; // the larger pictures, drawn when first needed
+function tpreview(i, keys = false) {
+  const im = $('#tpv'), all = [...$('#twins').children]; tsee = i; all.forEach((b, k) => b.classList.toggle('seen', k === i));
+  if (i === null) { im.hidden = true; return; }
+  const s = i % 6; if (!tbig[s]) { const c = el('canvas'); draw(c, SCENES[s], 680); tbig[s] = c.toDataURL('image/jpeg', .88); }
+  im.src = tbig[s]; im.alt = `Photo DSC0${7101 + i}`; im.className = keys ? 'keys' : im.hidden ? 'first' : ''; im.hidden = false; // it opens at the photo and glides only from one photo to the next
+  // above the photo, so its row stays in sight; below it when there is no room above
+  const o = $('#backup').getBoundingClientRect(), r = all[i].getBoundingClientRect(), w = im.offsetWidth, h = im.offsetHeight, up = r.top - h - 12;
+  im.style.translate = `${clamp(r.left + r.width / 2 - w / 2, o.left + 16, o.right - w - 16) - o.left}px ${(up >= 8 ? up : r.bottom + 10) - o.top}px`;
 }
 function twin(i) {
   const pic = () => el('i', {}, el('img', { src: small[i % 6].url, alt: '' })), b = el('button', { className: 'twin' }, el('span', {}, pic(), pic()), el('b', { textContent: 7101 + i }), el('small'));
@@ -469,11 +468,11 @@ function twin(i) {
   const stop = () => { cancelAnimationFrame(raf); if (bad[i]) b.style.setProperty('--p', 0); t0 = 0; };
   const run = () => { const p = Math.min(1, (performance.now() - t0) / 700); b.style.setProperty('--p', p); if (p < 1) raf = requestAnimationFrame(run); else { copied = true; delete bad[i]; twins(); tickLine($('small', b), 'Copied', true); } };
   const start = () => { if (!t0) copied = false; if (bad[i] && !t0) { t0 = performance.now(); run(); } };
-  const click = () => { if (!copied) tkeep && tsee === i ? tpreview(null) : tpreview(i, true); copied = false; }; // a hold that copied is not also a click
-  b.onpointerdown = e => { if (!e.button) start(); }; b.onpointerup = b.onpointerleave = b.onpointercancel = b.onblur = stop; b.onclick = click;
+  const click = keys => { if (!copied) keys && tsee === i ? tpreview(null) : tpreview(i, keys); copied = false; }; // a hold that copied is not also a click
+  b.onpointerdown = e => { if (!e.button) start(); }; b.onpointerup = b.onpointerleave = b.onpointercancel = b.onblur = stop; b.onclick = () => click(false);
   const key = e => e.key === 'Enter' || e.key === ' ';
   b.onkeydown = e => { if (!key(e)) return; e.preventDefault(); if (!e.repeat) start(); };
-  b.onkeyup = e => { stop(); if (key(e)) { e.preventDefault(); click(); } };
+  b.onkeyup = e => { stop(); if (key(e)) { e.preventDefault(); click(true); } };
   b.onfocus = () => { $('#twins').children[tfocus].tabIndex = -1; b.tabIndex = 0; tfocus = i; };
   return b;
 }
@@ -481,17 +480,17 @@ function twins(all) {
   if (all) bad = { ...BAD }; const w = $('#twins'); if (!w.children.length) for (let i = 0; i < 36; i++) w.append(twin(i));
   [...w.children].forEach((b, i) => { b.classList.toggle('bad', !!bad[i]); b.style.setProperty('--p', 0); $('small', b).textContent = bad[i] ?? '\u00a0'; b.setAttribute('aria-label', `DSC0${7101 + i}: ${bad[i] ? bad[i] + '. Hold to copy again' : 'both copies match'}`); b.tabIndex = i === tfocus ? 0 : -1; });
   const n = Object.keys(bad).length; tickLine($('#twl'), n ? `${36 - n} of 36 photos have a matching copy. ${n} ${n > 1 ? 'need' : 'needs'} copying again.` : 'All 36 photos have a matching copy on the drive.', !n);
-  $('#twall').disabled = !n; $('#twall').textContent = n === 1 ? 'Copy it again' : n ? `Copy all ${n} again` : 'Nothing to copy'; tpreview(all ? null : tsee, tkeep);
+  $('#twall').disabled = !n; $('#twall').textContent = n === 1 ? 'Copy it again' : n ? `Copy all ${n} again` : 'Nothing to copy'; if (all) tpreview(null);
 }
-{ // half a second opens the preview; from then on it follows the pointer until the pointer leaves the box
-  let wait; const w = $('#twins'), at = e => { const b = e.target.closest?.('.twin'); return b ? [...w.children].indexOf(b) : -1; };
-  w.addEventListener('pointerover', e => { const i = at(e); if (e.pointerType === 'touch' || tkeep || i === tsee) return; clearTimeout(wait); if (i < 0) return; if (tsee !== null) tpreview(i); else wait = setTimeout(() => tkeep || tpreview(i), 500); });
-  w.addEventListener('pointerleave', () => clearTimeout(wait)); w.addEventListener('pointerdown', () => clearTimeout(wait));
-  $('#bw').addEventListener('pointerleave', () => { clearTimeout(wait); if (!tkeep && tsee !== null) tpreview(null); });
-  $('#bw').addEventListener('keydown', e => {
-    if (e.key === 'Escape' && tsee !== null) { const i = tsee, inside = $('#tpv').contains(document.activeElement); tpreview(null); if (inside) w.children[i].focus(); return; }
+{ // half a second opens it; from then on it moves to the photo under the pointer, until the pointer leaves the box
+  let wait; const w = $('#twins'), box = $('#bw'), at = e => { const b = e.target.closest?.('.twin'); return b ? [...w.children].indexOf(b) : -1; }, close = () => { clearTimeout(wait); if (tsee !== null) tpreview(null); };
+  w.addEventListener('pointerover', e => { const i = at(e); if (e.pointerType === 'touch') return; clearTimeout(wait); if (i < 0 || i === tsee) return; if (tsee !== null) tpreview(i); else wait = setTimeout(() => tpreview(i), 500); });
+  w.addEventListener('pointerdown', () => clearTimeout(wait)); box.addEventListener('pointerleave', e => e.pointerType !== 'touch' && close());
+  box.addEventListener('focusout', e => { if (!box.contains(e.relatedTarget) && !box.matches(':hover')) close(); });
+  box.addEventListener('keydown', e => {
+    if (e.key === 'Escape') return close();
     const i = at(e); if (i < 0) return; const top = w.children[0].offsetTop, cols = [...w.children].filter(b => b.offsetTop === top).length, step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -cols, ArrowDown: cols }[e.key];
-    if (!step) return; e.preventDefault(); const b = w.children[i + step]; if (!b) return; b.focus(); if (tkeep) tpreview(i + step, true);
+    if (!step) return; e.preventDefault(); const b = w.children[i + step]; if (!b) return; b.focus(); if (tsee !== null) tpreview(i + step, true);
   });
 }
 $('#twall').onclick = () => { bad = {}; twins(); $('#twre').focus(); }; $('#twre').onclick = () => twins(true); twins(true);
