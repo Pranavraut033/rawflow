@@ -243,6 +243,24 @@
         "$ref": "#/definitions/CloudPlaces"
       }
     },
+    "edit_auto": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/EditAutoReq"
+      },
+      "res": {
+        "$ref": "#/definitions/AutoFix"
+      }
+    },
+    "edit_auto_batch": {
+      "kind": "job",
+      "req": {
+        "$ref": "#/definitions/EditAutoBatchReq"
+      },
+      "res": {
+        "$ref": "#/definitions/JobId"
+      }
+    },
     "edit_auto_light": {
       "kind": "quick",
       "req": {
@@ -256,6 +274,24 @@
       "kind": "quick",
       "req": {
         "$ref": "#/definitions/HashReq"
+      },
+      "res": {
+        "$ref": "#/definitions/EditDoc"
+      }
+    },
+    "edit_auto_replaces": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/EditAutoReplacesReq"
+      },
+      "res": {
+        "$ref": "#/definitions/AutoReplaces"
+      }
+    },
+    "edit_auto_take_back": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/EditAutoTakeBackReq"
       },
       "res": {
         "$ref": "#/definitions/EditDoc"
@@ -402,6 +438,31 @@
       },
       "res": {
         "type": "null"
+      }
+    },
+    "edit_prefer_pair": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/EditPreferPairReq"
+      },
+      "res": {
+        "anyOf": [
+          {
+            "$ref": "#/definitions/PreferPair"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "edit_quick_batch": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/EditQuickBatchReq"
+      },
+      "res": {
+        "$ref": "#/definitions/BatchReport"
       }
     },
     "edit_reset_group": {
@@ -1477,6 +1538,125 @@
         "reason"
       ],
       "type": "object"
+    },
+    "AutoFix": {
+      "description": "What Auto did to one photo.",
+      "properties": {
+        "doc": {
+          "$ref": "#/definitions/EditDoc",
+          "description": "The photo's edit now."
+        },
+        "parts": {
+          "items": {
+            "$ref": "#/definitions/AutoPart"
+          },
+          "type": "array"
+        },
+        "wrote": {
+          "description": "False: nothing changed and no history step was written.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "doc",
+        "parts",
+        "wrote"
+      ],
+      "type": "object"
+    },
+    "AutoPart": {
+      "description": "One row of the list shown after Auto.",
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/AutoPartId"
+        },
+        "section": {
+          "description": "The panel section (`PanelSection.id`).",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/definitions/AutoState"
+        },
+        "words": {
+          "description": "\"Light +0.4\", \"White balance cooler\", \"Noise 18\", \"Noise: nothing to do\".",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "section",
+        "state",
+        "words"
+      ],
+      "type": "object"
+    },
+    "AutoPartId": {
+      "description": "One thing Auto corrects.",
+      "enum": [
+        "light",
+        "wb",
+        "noise"
+      ],
+      "type": "string"
+    },
+    "AutoReplaces": {
+      "description": "The badge of the Auto buttons.",
+      "properties": {
+        "photos": {
+          "description": "How many of the photos have at least one such value.",
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "values": {
+          "description": "Every such value once, in the panel's order.",
+          "items": {
+            "$ref": "#/definitions/HandValue"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "photos",
+        "values"
+      ],
+      "type": "object"
+    },
+    "AutoScope": {
+      "description": "Which Auto button was pressed.",
+      "enum": [
+        "all",
+        "fine_tune",
+        "light",
+        "wb",
+        "detail"
+      ],
+      "type": "string"
+    },
+    "AutoState": {
+      "oneOf": [
+        {
+          "description": "The part's values are different now; it can be taken back.",
+          "enum": [
+            "changed"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "The values were already what Auto measures.",
+          "enum": [
+            "nothing"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "The photo gives nothing to measure by; left alone.",
+          "enum": [
+            "unsure"
+          ],
+          "type": "string"
+        }
+      ]
     },
     "AutoSummary": {
       "description": "What the auto look of a `card_import_trips` did: photos given a look, photos skipped.",
@@ -3925,6 +4105,79 @@
       ],
       "type": "object"
     },
+    "EditAutoBatchReq": {
+      "additionalProperties": false,
+      "properties": {
+        "scope": {
+          "$ref": "#/definitions/AutoScope"
+        },
+        "targets": {
+          "items": {
+            "$ref": "#/definitions/ItemKey"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "scope",
+        "targets"
+      ],
+      "type": "object"
+    },
+    "EditAutoReplacesReq": {
+      "additionalProperties": false,
+      "properties": {
+        "hashes": {
+          "description": "One photo is measured and gives the exact values; several are counted from their history, without a decode.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "scope": {
+          "$ref": "#/definitions/AutoScope",
+          "description": "The Auto button that carries the badge."
+        }
+      },
+      "required": [
+        "hashes",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "EditAutoReq": {
+      "additionalProperties": false,
+      "properties": {
+        "hash": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/definitions/AutoScope"
+        }
+      },
+      "required": [
+        "hash",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "EditAutoTakeBackReq": {
+      "additionalProperties": false,
+      "properties": {
+        "hash": {
+          "type": "string"
+        },
+        "part": {
+          "$ref": "#/definitions/AutoPartId",
+          "description": "The `id` of a part of the last Auto."
+        }
+      },
+      "required": [
+        "hash",
+        "part"
+      ],
+      "type": "object"
+    },
     "EditDoc": {
       "additionalProperties": false,
       "properties": {
@@ -3965,6 +4218,66 @@
       },
       "required": [
         "v"
+      ],
+      "type": "object"
+    },
+    "EditPreferPairReq": {
+      "additionalProperties": false,
+      "properties": {
+        "doc_json": {
+          "description": "The photo's edit, then the document of the side chosen last.",
+          "type": "string"
+        },
+        "step": {
+          "description": "0 at the start, then the last pair's `step` + 1.",
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "doc_json",
+        "step"
+      ],
+      "type": "object"
+    },
+    "EditQuickBatchReq": {
+      "additionalProperties": false,
+      "properties": {
+        "edit": {
+          "$ref": "#/definitions/QuickEdit",
+          "description": "Counted from the values at the start of the drag, not from the last call."
+        },
+        "replaces": {
+          "description": "The `changed` list of the last reply in the same drag, which this call takes the place of; empty for the first.",
+          "items": {
+            "items": [
+              {
+                "type": "string"
+              },
+              {
+                "format": "uint64",
+                "minimum": 0.0,
+                "type": "integer"
+              }
+            ],
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "targets": {
+          "items": {
+            "$ref": "#/definitions/ItemKey"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "edit",
+        "replaces",
+        "targets"
       ],
       "type": "object"
     },
@@ -5297,6 +5610,29 @@
         "local"
       ],
       "type": "string"
+    },
+    "HandValue": {
+      "description": "A value set by hand that Auto would replace.",
+      "properties": {
+        "label": {
+          "description": "The control's name on the panel (\"Exposure\").",
+          "type": "string"
+        },
+        "path": {
+          "description": "The field, an S01 path.",
+          "type": "string"
+        },
+        "section": {
+          "description": "The panel section whose Auto button replaces it (`PanelSection.id`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "path",
+        "section"
+      ],
+      "type": "object"
     },
     "HashPendingReq": {
       "additionalProperties": false,
@@ -8870,6 +9206,50 @@
       ],
       "type": "object"
     },
+    "PreferPair": {
+      "description": "Two versions of one photo that differ in one plain way.",
+      "properties": {
+        "a": {
+          "$ref": "#/definitions/PreferSide"
+        },
+        "b": {
+          "$ref": "#/definitions/PreferSide"
+        },
+        "step": {
+          "description": "This question's place, from 0; ask for `step + 1` next.",
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "total": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "a",
+        "b",
+        "step",
+        "total"
+      ],
+      "type": "object"
+    },
+    "PreferSide": {
+      "properties": {
+        "doc": {
+          "$ref": "#/definitions/EditDoc"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "doc",
+        "label"
+      ],
+      "type": "object"
+    },
     "PresetCurve": {
       "description": "The preset's curve per channel as `curve::SAMPLES` values (blended toward the diagonal by strength, as the render does); None when the preset has no points for the channel.",
       "properties": {
@@ -9408,6 +9788,54 @@
         "filter",
         "show_paired_jpegs",
         "sort"
+      ],
+      "type": "object"
+    },
+    "QuickEdit": {
+      "additionalProperties": false,
+      "description": "One change of the quick sliders; an absent field stays as it is.",
+      "properties": {
+        "add": {
+          "description": "True: each number is added to what the photo shows. False: it is the value to show, as on the panel's slider.",
+          "type": "boolean"
+        },
+        "contrast": {
+          "default": null,
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "exposure_ev": {
+          "default": null,
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "straighten": {
+          "default": null,
+          "description": "Degrees; never added (`add` must be false).",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "temp": {
+          "default": null,
+          "description": "Warmth, the panel's Temperature.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "add"
       ],
       "type": "object"
     },

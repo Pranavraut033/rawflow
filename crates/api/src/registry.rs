@@ -15,11 +15,13 @@
 use crate::commands::*;
 use crate::error::{guard, IpcError};
 use crate::jobs::{Emit, JobId};
+use rawflow_core::auto::{AutoFix, AutoReplaces};
 use rawflow_core::backup::{BackupRun, RestorePlan};
 use rawflow_core::cloud::CloudPlaces;
 use rawflow_core::details::Details;
 use rawflow_core::edit::{
     CropNudge, CropSwap, CurveEdit, EditDoc, ExplainPlan, FineTune, LocalEdit, LocalMask, Panel,
+    PreferPair,
 };
 use rawflow_core::export::ExportPlan;
 use rawflow_core::library::{
@@ -176,6 +178,12 @@ macro_rules! for_each_command {
             library_notes_summary (LibraryNotesSummaryReq => BTreeMap<String, Severity>) Quick;
             edit_auto_light (HashReq => EditDoc) Quick;
             edit_auto_noise (HashReq => EditDoc) Quick;
+            edit_auto (EditAutoReq => AutoFix) Quick;
+            edit_auto_take_back (EditAutoTakeBackReq => EditDoc) Quick;
+            edit_auto_replaces (EditAutoReplacesReq => AutoReplaces) Quick;
+            edit_auto_batch (EditAutoBatchReq => JobId) Job;
+            edit_quick_batch (EditQuickBatchReq => BatchReport) Quick;
+            edit_prefer_pair (EditPreferPairReq => Option<PreferPair>) Quick;
             subject_model_available (() => bool) Quick;
             clipboard_list (() => Vec<ClipboardEntry>) Quick;
             clipboard_add (ClipboardAddReq => Vec<ClipboardEntry>) Quick;

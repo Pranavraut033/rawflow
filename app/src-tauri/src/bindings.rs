@@ -6,13 +6,14 @@ use crate::commands::*;
 use crate::error::{ErrorCode, IpcError};
 use crate::jobs::*;
 use crate::registry::{commands, Kind};
+use rawflow_core::auto::{AutoFix, AutoReplaces};
 use rawflow_core::backup::{BackupRun, RestorePlan};
 use rawflow_core::cloud::CloudPlaces;
 use rawflow_core::details::{Detail, Details};
 use rawflow_core::edit::{
     ChoiceOption, ControlKind, CropHandle, CropNudge, CropRatio, CropSwap, CurveChannel, CurveEdit,
     CurveOp, EditDoc, ExplainPlan, FineTune, HslTab, LocalEdit, LocalOp, LocalRoom, Panel,
-    PanelControl, PanelSection,
+    PanelControl, PanelSection, PreferPair,
 };
 use rawflow_core::export::{ExportPlan, ExportReport};
 use rawflow_core::library::*;
@@ -176,6 +177,15 @@ fn export_types(dir: &Path) -> Result<(), String> {
     // pulls in `EditDoc`, so it stays below `Details` and `PickWhiteReq`: of two types with one name the first wins
     export::<VersionsReply>(dir)?;
     export::<BatchReport>(dir)?;
+    export::<EditAutoReq>(dir)?;
+    export::<EditAutoTakeBackReq>(dir)?;
+    export::<EditAutoReplacesReq>(dir)?;
+    export::<EditAutoBatchReq>(dir)?;
+    export::<EditQuickBatchReq>(dir)?;
+    export::<EditPreferPairReq>(dir)?;
+    export::<AutoFix>(dir)?;
+    export::<AutoReplaces>(dir)?;
+    export::<PreferPair>(dir)?;
     export::<MigrationReport>(dir)?;
     export::<AutoDoc>(dir)?;
     export::<EditDoc>(dir)?;

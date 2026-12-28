@@ -10,6 +10,7 @@
 mod serve;
 
 use clap::{Args, Parser, Subcommand};
+use rawflow_core::auto;
 use rawflow_core::backup::{BackupParts, Dest};
 use rawflow_core::edit::{self, EditError, HueRange, LocalEdit, LocalOp, PartOp, Spot, SpotKind};
 use rawflow_core::export::{
@@ -425,6 +426,45 @@ enum EditCmd {
         groups: String,
         #[arg(required = true)]
         ids: Vec<String>,
+    },
+    /// Correct light, white balance and noise, measured on each photo; the look stays. One undo per photo.
+    Auto {
+        #[arg(required = true)]
+        ids: Vec<String>,
+        /// all, fine_tune, light, wb or detail.
+        #[arg(long, default_value = "all")]
+        scope: String,
+        /// Change nothing: list the values set by hand that this Auto would replace.
+        #[arg(long)]
+        check: bool,
+    },
+    /// Take one part of the last Auto back: light, wb or noise.
+    AutoBack { photo: String, part: String },
+    /// Set or add to the quick sliders of one or more photos: `rawflow edit quick --add --temp 5 DSC01408 DSC01409`
+    Quick {
+        #[arg(required = true)]
+        ids: Vec<String>,
+        /// Add the numbers to what each photo has.
+        #[arg(long)]
+        add: bool,
+        #[arg(long, allow_negative_numbers = true)]
+        exposure_ev: Option<f64>,
+        #[arg(long, allow_negative_numbers = true)]
+        temp: Option<f64>,
+        #[arg(long, allow_negative_numbers = true)]
+        contrast: Option<f64>,
+        /// Degrees, for one photo.
+        #[arg(long, allow_negative_numbers = true)]
+        straighten: Option<f64>,
+    },
+    /// "Which do you prefer?": two versions of the photo that differ in one way; `--pick a` or `b` keeps one.
+    Prefer {
+        photo: String,
+        /// The question, from 0.
+        #[arg(long, default_value_t = 0)]
+        step: u32,
+        #[arg(long, value_parser = ["a", "b"])]
+        pick: Option<String>,
     },
     /// Step back one edit.
     Undo { photo: String },
@@ -948,6 +988,18 @@ fn command_name(c: &Cmd) -> &'static str {
         Cmd::Edit {
             cmd: EditCmd::Paste { .. },
         } => "edit paste",
+        Cmd::Edit {
+            cmd: EditCmd::Auto { .. },
+        } => "edit auto",
+        Cmd::Edit {
+            cmd: EditCmd::AutoBack { .. },
+        } => "edit auto-back",
+        Cmd::Edit {
+            cmd: EditCmd::Quick { .. },
+        } => "edit quick",
+        Cmd::Edit {
+            cmd: EditCmd::Prefer { .. },
+        } => "edit prefer",
         Cmd::Edit {
             cmd: EditCmd::Undo { .. },
         } => "edit undo",
@@ -1673,6 +1725,73 @@ fn edit_cmd(cli: &Cli, cmd: &EditCmd) -> Result<Value, Coded> {
                 &AtomicBool::new(false),
             )?;
             Ok(json!(report))
+        }
+        EditCmd::Auto { ids, scope, check } => {
+            let scope = auto::AutoScope::parse(scope)?;
+            let hashes = ids
+                .iter()
+                .map(|id| Ok(lib.resolve_photo(id, shoot_arg)?))
+                .collect::<Result<Vec<_>, Coded>>()?;
+            let engine = Engine::new(false);
+            if *check {
+                return Ok(json!(auto::auto_replaces(&lib, &engine, &hashes, scope)?));
+            }
+            if let [hash] = hashes.as_slice() {
+                let done = auto::fix(&lib, &engine, hash, scope)?;
+                return Ok(json!({
+                    "hash": hash, "changed": done.wrote, "parts": done.parts, "edit": done.doc,
+                    "counts": lib.export_counts()?,
+                }));
+            }
+            let targets: Vec<_> = hashes.into_iter().map(ItemKey::Hash).collect();
+            let progress = |p: rawflow_core::library::Progress| {
+                if !cli.json {
+                    eprintln!("[{}/{}]", p.done, p.total);
+                }
+            };
+            Ok(json!(workflow::auto_fix_batch(
+                &lib,
+                scope,
+                &targets,
+                &progress,
+                &AtomicBool::new(false),
+            )?))
+        }
+        EditCmd::AutoBack { photo, part } => {
+            let hash = lib.resolve_photo(photo, shoot_arg)?;
+            let (doc, changed) = auto::take_back(&lib, &hash, auto::AutoPartId::parse(part)?)?;
+            Ok(json!({ "hash": hash, "changed": changed, "edit": doc }))
+        }
+        EditCmd::Quick {
+            ids,
+            add,
+            exposure_ev,
+            temp,
+            contrast,
+            straighten,
+        } => {
+            let targets = ids
+                .iter()
+                .map(|id| Ok(ItemKey::Hash(lib.resolve_photo(id, shoot_arg)?)))
+                .collect::<Result<Vec<_>, Coded>>()?;
+            let q = edit::QuickEdit {
+                add: *add,
+                exposure_ev: *exposure_ev,
+                temp: *temp,
+                contrast: *contrast,
+                straighten: *straighten,
+            };
+            Ok(json!(workflow::quick_batch(&lib, &q, &targets, &[])?))
+        }
+        EditCmd::Prefer { photo, step, pick } => {
+            let hash = lib.resolve_photo(photo, shoot_arg)?;
+            let pair = edit::prefer_pair(&current_doc(&lib, &hash)?, *step)?;
+            let (Some(side), Some(p)) = (pick, &pair) else {
+                return Ok(json!({ "hash": hash, "changed": false, "pair": pair }));
+            };
+            let doc = if side == "a" { &p.a.doc } else { &p.b.doc };
+            let changed = lib.commit(&hash, doc, Origin::Edit, None)?;
+            Ok(json!({ "hash": hash, "changed": changed, "pair": pair }))
         }
         EditCmd::Undo { photo } => {
             let hash = lib.resolve_photo(photo, shoot_arg)?;
