@@ -275,3 +275,21 @@ Done means: each phase built, its checks passed in this worktree's own build fol
   - 2026-12-26 12:50: closed. The panel lane (`bfb1cad`) and the pixel lane (`06e51ee`) are checked and committed.
 - The pixel branch is merged into `feat/pro-tools` before the owner has seen the before/after sheets — it holds up masks and the other tools, and `main` stays untouched until the owner has judged them (reversible: yes, before the merge into `main`)
 - Phase 5 runs beside Phase 4 in a third worktree (`feat/pro-tools-whole`, build folder `target-whole`) and is merged after the masks — the owner asked to save time (reversible: yes)
+
+## 2026-12-28 — Build S15 in the Mac app, step 1: Tidy Edit
+
+Goal: spec S15 section 6, step 1, in the native Mac app, polished beyond the sketch. The owner's brief stops after this step for a look, so steps 2 to 6 wait for the answer.
+Done means: one place for tools (right edge, with names), Library and Edit as tabs, new control rows, a version menu, no trip bar in Edit, press for Before;
+Swift build and tests pass, seen working in the running app on test data, docs and devlog current, committed on the branch, not pushed.
+Everything below is Claude's pick, not the owner's.
+
+- Stop after step 1 although autopilot says keep going — the brief sets that stop, and the look is the owner's to judge (reversible: yes)
+- Edit's controls go in the window's own toolbar, not a second bar — one bar as in the sketch, and more height for the photo (reversible: yes)
+- Card, Backups, Presets and Settings sit in one "More" menu while Edit is open — with Undo, Before, Zoom and Export the bar has no room at 1100 pt (reversible: yes)
+- Close-ups and Focus peek go in the Zoom menu, Before/after split beside Before — S15 calls them view controls (reversible: yes)
+- Before switched on by its button ends at the next edit — otherwise a slider seems to do nothing (reversible: yes)
+- Batch progress and results move from the photo to the line over the filmstrip — nothing lies on the photo (reversible: yes)
+- Fine-tune is the tool Edit opens with, and keys 1 to 7 follow the column — it is first in S15's order (reversible: yes)
+- The film-strip look (S15 §5.2a) waits for step 4 — one kit piece for Edit, Library and Back up together (reversible: yes)
+- 2026-12-28, owner, typed: "don't stop at 1 and keep going and don't spend too much time testing", "just do build and type checking to make sure nothing breaks". So steps 2 to 6 follow without a stop, and each step is gated on fmt, clippy, the Swift build and the generated types; only new logic and stored formats get a small test, run once (reversible: yes)
+- "First trip" is the spec's file name only and never appears in the app (relayed from the design session, quoting the owner) (reversible: yes)
