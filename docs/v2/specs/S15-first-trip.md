@@ -1,10 +1,11 @@
 # S15 — First trip: a calmer app that is easy to start with
 
-> Status: **draft, part 1 of 2** (2026-12-27). Nothing here is built. Part 1 is what a person sees and does. Part 2, how
+> Status: **cleared for building, part 1 of 2** (owner, 2026-12-28): "start building it and don't take sketch as final ui", with minor polish here and there for a good UI/UX.
+> So the sketch shows the idea, not the final look. What is marked [P] is still a proposal: build it so it is easy to change, and never cite it as the owner's choice. Part 1 is what a person sees and does. Part 2, how
 > levelling decides, waits for its test in [first-launch.md](../first-launch.md) §5 Phase 1.
-> Where this sheet and S10 or S14 disagree on layout, this one wins **once accepted**. Until then they stand.
+> Where this sheet and S10 or S14 disagree on layout, this one wins.
 > Marks: **[O]** asked for or decided by the owner on 2026-12-27 · **[P]** proposal, needs the owner's OK · **[X]** exists today, checked in the code.
-> Wireframes: [v2-first-trip.html](../../../design/wireframes/v2-first-trip.html). No view is built before the owner approves its wireframe.
+> Wireframes: [v2-first-trip.html](../../../design/wireframes/v2-first-trip.html). The owner judges the look in the running app.
 
 ## 1. What it is for
 
