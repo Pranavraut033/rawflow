@@ -15,6 +15,12 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
 
+mod fix;
+pub(crate) use fix::fix_item;
+pub use fix::{
+    auto_replaces, fix, fix_doc, take_back, AutoFix, AutoPart, AutoPartId, AutoReplaces, AutoScope,
+    AutoState, HandValue,
+};
 mod reason;
 pub use reason::{reason_parts, FRAGMENTS};
 
@@ -933,7 +939,7 @@ fn without_nr_ops(doc: &EditDoc) -> EditDoc {
     base.canonical()
 }
 
-fn own_target(ft: &FineTune, path: &str, shown: f64, step: f64) -> f64 {
+pub(crate) fn own_target(ft: &FineTune, path: &str, shown: f64, step: f64) -> f64 {
     let (lo, hi) = crate::edit::range(path);
     let pos = shown.max(lo).min(hi);
     let (offset, own_lo, own_hi) = match ft.fields.iter().find(|f| f.path == path) {

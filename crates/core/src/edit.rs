@@ -20,6 +20,8 @@ pub mod local;
 pub use local::{
     HueRange, Local, LocalAdjust, LocalMask, MaskPart, MaskRange, MaskShape, MaskStroke, PartOp,
 };
+mod quick;
+pub use quick::{prefer_pair, quick_edit, PreferPair, PreferSide, QuickEdit};
 mod masks;
 pub use masks::{local_edit, LocalEdit, LocalOp, LocalRoom};
 
@@ -1732,21 +1734,20 @@ impl EditDoc {
 
     /// The stored value at the full v2 `path` (same addressing as `set_value`); None when absent.
     pub(crate) fn get_value(&self, path: &str) -> Option<Value> {
-        let root = serde_json::to_value(self).ok()?;
-        let mut parts = path.split('.');
-        let head = parts.next()?;
-        let mut cur = if matches!(head, "preset" | "strength" | "normalize") {
-            root.get(head)?
-        } else {
-            root.get("ops")?
-                .as_array()?
-                .iter()
-                .find_map(|o| o.get(head))?
-        };
-        for p in parts {
-            cur = cur.get(p)?;
+        value_at(&serde_json::to_value(self).ok()?, path).cloned()
+    }
+
+    /// `self` with the fields `paths` as `src` has them; a field absent there becomes absent.
+    pub(crate) fn with_fields_of(
+        &self,
+        src: &EditDoc,
+        paths: &[&str],
+    ) -> Result<EditDoc, EditError> {
+        let mut out = self.clone();
+        for p in paths {
+            out.set_value(p, src.get_value(p).unwrap_or(Value::Null))?;
         }
-        Some(cur.clone())
+        Ok(out.canonical())
     }
 
     /// The retouch spots, in the order they are applied.
@@ -1795,6 +1796,24 @@ impl EditDoc {
         put_retouch(self, x);
         Ok(gone)
     }
+}
+
+/// The value at the full v2 `path` of a document's JSON; None when absent.
+pub(crate) fn value_at<'a>(root: &'a Value, path: &str) -> Option<&'a Value> {
+    let mut parts = path.split('.');
+    let head = parts.next()?;
+    let mut cur = if matches!(head, "preset" | "strength" | "normalize") {
+        root.get(head)?
+    } else {
+        root.get("ops")?
+            .as_array()?
+            .iter()
+            .find_map(|o| o.get(head))?
+    };
+    for p in parts {
+        cur = cur.get(p)?;
+    }
+    Some(cur)
 }
 
 /// Rounded to 4 decimals (the 1e-4 grid of crop and curve edits and preset blending).
