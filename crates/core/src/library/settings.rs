@@ -137,6 +137,12 @@ pub(crate) fn ensure(c: &Connection) -> Result<(), EditError> {
         );
         c.execute("UPDATE ui_settings SET value = ?1 WHERE id = 1", [&text])?;
     }
+    // Settings nobody ever changed (`rev` 0) follow the default that leaves the location out; a saved choice stays.
+    c.execute(
+        "UPDATE ui_settings SET value = json_set(value, '$.export_settings.metadata', 'no_gps')
+         WHERE id = 1 AND rev = 0 AND json_extract(value, '$.export_settings.metadata') = 'all'",
+        [],
+    )?;
     Ok(())
 }
 

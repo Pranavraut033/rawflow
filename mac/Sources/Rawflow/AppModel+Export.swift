@@ -83,7 +83,7 @@ final class ExportModel {
     var useEdge = false
     var edgeDraft = "2048"
     var name = "{name}"
-    var metadata = MetadataMode.all
+    var metadata = MetadataMode.noGps
     var scope = Scope.pending
     var everyVersion = false
     var jobs = 2

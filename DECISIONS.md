@@ -310,3 +310,5 @@ Everything below is Claude's pick, not the owner's.
 - "Your edits are here" shows only when the library has no folders yet, or when something could not be brought in. (reversible: yes)
 - The File menu is a `CommandMenu`, so it stands after View; macOS gives an app with a single window no File menu of its own. (reversible: yes)
 - Nikon High Efficiency RAW files are said to be unsupported, not damaged. (reversible: yes)
+- **Owner, typed 2026-12-28:** exports leave the location out by default ("Leave it out").
+- A library whose settings nobody ever changed follows the new default when it opens; saved export choices stay, because "keep" may have been chosen there. (reversible: yes)

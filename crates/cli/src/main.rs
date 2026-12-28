@@ -832,7 +832,7 @@ struct ExportChoices {
     /// Longest edge in pixels, 256 to 20000 (v1 name: `--size`).
     #[arg(long, alias = "size", allow_negative_numbers = true)]
     long_edge: Option<String>,
-    /// all, no-gps or none.
+    /// all, no-gps (default: the location is left out) or none.
     #[arg(long)]
     metadata: Option<String>,
 }

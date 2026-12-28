@@ -74,8 +74,8 @@ impl ExportFormat {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum MetadataMode {
-    #[default]
     All,
+    #[default]
     NoGps,
     None,
 }
@@ -168,7 +168,7 @@ impl Default for ExportSettings {
             resize: Resize::Original,
             enlarge: Enlarge::None,
             name: "{name}".to_string(),
-            metadata: MetadataMode::All,
+            metadata: MetadataMode::NoGps,
             scope: Scope::Pending,
             jobs: default_jobs(cores),
             every_version: false,

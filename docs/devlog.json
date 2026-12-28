@@ -402,15 +402,15 @@
     "opus": 27,
     "sonnet": 4
    },
-   "messages": 11,
-   "replies": 799,
+   "messages": 13,
+   "replies": 821,
    "sessions": 2,
    "tokens_out": {
-    "opus": 1532148,
+    "opus": 1550876,
     "sonnet": 103711
    },
-   "tokens_read": 179263614,
-   "tool_calls": 1720
+   "tokens_read": 184223735,
+   "tool_calls": 1750
   }
  },
  "workflows": {

@@ -249,7 +249,7 @@ Wherever photos stand in a row, the row looks like a strip of negatives: Edit's 
 - **Folder** is chosen, never typed: recent folders and "Choose…" (the sketch has a fixed list).
 - The line after an export names the folder those files went to, even when the choices change afterwards.
 
-**Export remembers.** The first screen is one line, "JPEG, full size, to Pictures", one button and "Change". GPS location is taken out unless the person keeps it. [P: today's default keeps it]
+**Export remembers.** The first screen is one line, "JPEG, full size, to Pictures", one button and "Change". GPS location is taken out unless the person keeps it. [O, 2026-12-28] Export choices saved in a library before that stay as they are.
 
 **Seeing a photo on the Backup page** [O]: resting the pointer on a pair for half a second, or clicking it, shows the photo large. It is only the image, floating by the pair, and it
 moves to the next photo pointed at. Once open it stays until the pointer leaves the section (owner, 2026-12-28; a fixed panel at the side was drawn first and replaced). Details [P], drawn in the sketch:

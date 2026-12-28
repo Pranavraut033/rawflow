@@ -211,6 +211,7 @@ fn s09_a44_tables_and_defaults_are_created_on_open() {
         json!({"pinned": [], "hidden": [], "promoted": [], "reset_gen": 0})
     );
     assert_eq!(s["export_settings"]["quality"], 90);
+    assert_eq!(s["export_settings"]["metadata"], "no_gps");
     assert!(s["export_settings"].get("dest").is_none());
     assert_eq!(lib.local_setting("window").unwrap(), None);
     lib.set_local_setting("window", &json!({"x": -5, "y": 0, "w": 1200, "h": 800}))
@@ -548,4 +549,22 @@ fn s15_backup_is_hidden_and_import_is_the_cupboard_until_chosen() {
         stored(&root).0,
         r#"{"import_style":"light_table","show_backup":true,"theme":"dark"}"#
     );
+}
+
+/// Exports leave the location out unless a person kept it: untouched settings follow, a saved choice stays.
+#[test]
+fn s15_location_is_left_out_unless_it_was_kept() {
+    let root = tmp("s15-location");
+    drop(open(&root));
+    let kept_at = |rev: i64| {
+        raw(&root)
+            .execute(
+                "UPDATE ui_settings SET rev = ?1, value = json_set(value, '$.export_settings.metadata', 'all')",
+                [rev],
+            )
+            .unwrap();
+        open(&root).settings().unwrap()["export_settings"]["metadata"].clone()
+    };
+    assert_eq!(kept_at(0), "no_gps");
+    assert_eq!(kept_at(1), "all");
 }

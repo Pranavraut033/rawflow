@@ -26,7 +26,7 @@ Newest first. This log starts with the pro tools build; earlier work is in `CHAN
 - **Crop:** Draw a line, and Guided with two to four lines.
 - **Left out, each after its own test:** Auto straighten and Upright (acted on 37 % of 376 turned photos, bar 40 %) and the smart lasso (8 of 14 clear objects, bar 8 of 10).
 - **Review:** one, in four slices, each finding checked by a second reader: 22 problems, 21 fixed. The worst: Import could call a photo safe when its only
-  other copy was gone, and a pause while dragging a quick slider added the value twice. The last one, location kept in exports by default, is the owner's open question.
+  other copy was gone, and a pause while dragging a quick slider added the value twice. The last one, location kept in exports by default, was the owner's to decide: it is now left out.
 - **Trouble:** the first workers were refused or wrote into the wrong folders, so all of them were restarted in their own copies. One missing field in a test's pretend answer hung the
   whole Swift suite for ten minutes.
 - **Not tried:** a trackpad pinch, VoiceOver, keyboard only, Reduce Motion, 750 photos, a real card, and a person new to the app. The owner has not judged the look.
@@ -128,29 +128,29 @@ Newest first. This log starts with the pro tools build; earlier work is in `CHAN
 ## Stats
 
 <!-- stats:start -->
-Counted on 2026-12-28 09:07 by `tools/devlog.py`. Don't edit this part by hand.
+Counted on 2026-12-28 10:17 by `tools/devlog.py`. Don't edit this part by hand.
 
 ### Whole project
 
 | | |
 |---|---|
-| Messages from the owner | 604 |
+| Messages from the owner | 606 |
 | Agents started | 794 (Opus 459, Sonnet 298, Haiku 23, Fable 14) |
 | Agent running time, added up | 118.6 h |
 | Workflow runs | 84 |
-| Tool calls | 32,742 |
+| Tool calls | 32,772 |
 | Tokens written | 24.7 M (Opus 15.7 M, Sonnet 7.7 M, Fable 1.0 M, Haiku 308 k) |
-| Tokens read, mostly from cache | 3.88 B |
-| Commits, merges left out | 362 |
-| Lines changed, lock files left out | +447,210 / −28,939 |
-| Code on this branch | Rust 113,106 lines, Swift 48,642, TypeScript 21,726 |
+| Tokens read, mostly from cache | 3.89 B |
+| Commits, merges left out | 363 |
+| Lines changed, lock files left out | +447,259 / −28,967 |
+| Code on this branch | Rust 113,109 lines, Swift 48,646, TypeScript 21,726 |
 | Tests on this branch | Rust 1,207, Swift 268 |
 
 ### By day
 
 | Day | Owner messages | Agents | Agent time | Tool calls | Tokens written | Commits | Lines |
 |---|--:|--:|--:|--:|--:|--:|--:|
-| 2026-12-28 | 11 | 31 | 11.3 h | 1,720 | 1.6 M | 45 | +22,941 / −4,354 |
+| 2026-12-28 | 13 | 31 | 11.3 h | 1,750 | 1.7 M | 46 | +22,990 / −4,382 |
 | 2026-12-27 | 71 | 4 | 0.4 h | 899 | 600 k | 22 | +3,472 / −1,159 |
 | 2026-12-26 | 36 | 60 | 19.8 h | 2,823 | 2.5 M | 43 | +28,756 / −4,094 |
 | 2026-12-25 | 20 | 30 | 9.2 h | 1,235 | 1.1 M | 2 | +6,410 / −4,383 |

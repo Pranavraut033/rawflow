@@ -283,7 +283,7 @@ every photo in the added folders. Rejects are left out, unless you name them.
 | `--quality` | 1 to 100, JPEG only (90) |
 | `--long-edge` | Longest edge in pixels, 256 to 20000 (default: full size; never enlarges) |
 | `--name` | File name template without extension (default `{name}`): `{name}`, `{seq}` (`0001`…), `{date}` (`YYYY-MM-DD`), `{preset}`. Quote it |
-| `--metadata` | `all` (default), `no-gps` or `none`; JPEG only, 16-bit files carry none |
+| `--metadata` | `no-gps` (default: the location is left out), `all` or `none`; JPEG only, 16-bit files carry none |
 | `--all` | Also take photos already exported to this folder. A file that is still there and would come out the same is not written again |
 | `--every-version` | Also write each other version of a photo, as `<file> <version name>` |
 | `--jobs` | Photos rendered at once, 1 to 8 (default: half the CPU cores, at most 4) |
@@ -293,7 +293,7 @@ every photo in the added folders. Rejects are left out, unless you name them.
 - **What is exported:** by default only photos that are pending for this folder: never exported there, or the edit, format, size, quality or metadata changed since. A file you deleted by hand still counts as exported; `--all` writes it again.
 - **Nothing is overwritten** except rawflow's own unchanged earlier export. If another file has the name, the new one gets `-2`, `-3` and so on. A photo whose target is an original is skipped (`E_EXPORT_WOULD_OVERWRITE`).
 - **Interrupted exports resume:** each photo is recorded as it is finished, so running the same command again does only what is left.
-- **Colour and metadata:** sRGB with an embedded profile. A JPEG carries the camera, lens, exposure, date and GPS fields read from the original, plus what `info set` stored. Orientation is 1, because rawflow rotates the pixels itself.
+- **Colour and metadata:** sRGB with an embedded profile. A JPEG carries the camera, lens, exposure and date fields read from the original (and the location with `--metadata all`), plus what `info set` stored. Orientation is 1, because rawflow rotates the pixels itself.
 - Grain is seeded from the photo's hash, so a re-export is identical.
 - **Memory:** measured in v1, 3 jobs peaked at about 2.2 GB of RAM in total.
 

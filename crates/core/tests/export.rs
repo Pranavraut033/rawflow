@@ -85,7 +85,7 @@ fn p1_default_settings() {
             90,
             Resize::Original,
             "{name}",
-            MetadataMode::All,
+            MetadataMode::NoGps,
             Scope::Pending
         )
     );
@@ -307,7 +307,7 @@ fn p1_scope_overwrite_and_skip_codes() {
         height: 3,
         quality: 90,
         bytes: 10,
-        metadata: MetadataMode::All,
+        metadata: MetadataMode::NoGps,
         enlarge: None,
         format_v: 1,
         file_hash: blake3::hash(b"jpeg bytes").to_hex().to_string(),
@@ -893,7 +893,7 @@ fn s08_a1_defaults_and_default_jobs() {
             90,
             Resize::Original,
             "{name}",
-            MetadataMode::All,
+            MetadataMode::NoGps,
             Scope::Pending
         )
     );
@@ -1628,6 +1628,7 @@ fn s08_a13_a14_a15_a36_metadata_modes() {
         (b, t)
     };
     // All
+    s.metadata = MetadataMode::All;
     export(&lib, ks, &s);
     let (_, t) = blocks(&out);
     let m = exif::read(&out).unwrap();
