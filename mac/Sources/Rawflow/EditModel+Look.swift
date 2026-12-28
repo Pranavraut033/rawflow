@@ -201,6 +201,10 @@ extension EditModel {
 
     /// The pointer is on a card or a History step (or left it): that edit on the whole photo, over the main frame.
     func hover(_ what: Hover?) {
+        // A click has just gone to a step, or the photo shows it already: there is nothing to preview.
+        if case .step(let seq) = what, wholeEdits > 0 || history?.contains(where: { $0.isCurrent && $0.seq == seq }) == true {
+            return
+        }
         hovering = what
         guard let what else {
             hoverFrame = nil

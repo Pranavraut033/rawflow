@@ -23,6 +23,9 @@ struct HistoryList: View {
     let tokens: Tokens
     /// A click changed what is under "Named": the rows glide, for a key they jump.
     @State private var clicked = false
+    /// The stop Return was pressed on: its row may be part of another one once the list is read again.
+    @State private var pressed: PanelStop?
+    @Environment(\.panelFocus) private var focus
     @Environment(\.uiPolicy) private var policy
 
     static let named = "history.named"
@@ -59,6 +62,20 @@ struct HistoryList: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .slides(clicked, value: model.namedSteps.map(\.key))
         .onChange(of: model.namedSteps.map(\.key)) { clicked = false }
+        .onChange(of: model.history) { keepFocus() }
+    }
+
+    /// After Return the keyboard stays in the list: on its row, or on the current one when that row is gone.
+    private func keepFocus() {
+        guard let stop = pressed else { return }
+        pressed = nil
+        guard focus?.wrappedValue == nil || focus?.wrappedValue == stop else { return }  // it went elsewhere since
+        let there = model.history?.contains { row in
+            row.stop == stop.control || row.steps.contains { $0.stop == stop.control }
+        }
+        if there == false, let row = model.history?.first(where: \.isCurrent) {
+            focus?.wrappedValue = PanelStop(section: Self.steps, control: row.stop)
+        }
     }
 
     private func part(_ title: String, _ rows: [HistoryRow], _ section: String) -> some View {
@@ -66,7 +83,7 @@ struct HistoryList: View {
         return VStack(alignment: .leading, spacing: 0) {
             PanelSubheader(title: title, tokens: tokens).panelStop(nil, ring: tokens)
             ForEach(rows, id: \.key) { row in
-                StepRow(model: model, row: row, section: section, several: several, clicked: $clicked, tokens: tokens)
+                StepRow(model: model, row: row, section: section, several: several, clicked: $clicked, pressed: $pressed, tokens: tokens)
                     .transition(clicked ? policy.fade : .identity)
             }
         }
@@ -86,6 +103,7 @@ private struct StepRow: View {
     /// More photos than the open one are selected.
     let several: Bool
     @Binding var clicked: Bool
+    @Binding var pressed: PanelStop?
     let tokens: Tokens
     @State private var hovered = false
     @Environment(\.panelFocus) private var focus
@@ -106,7 +124,7 @@ private struct StepRow: View {
                 fold
                 if open {
                     ForEach(row.steps, id: \.seq) { step in
-                        SubStep(model: model, row: row, step: step, several: several, tokens: tokens)
+                        SubStep(model: model, row: row, step: step, several: several, pressed: $pressed, tokens: tokens)
                     }
                     .transition(policy.fade)
                 }
@@ -141,7 +159,9 @@ private struct StepRow: View {
         .onPanelKey { key in
             guard !naming else { return false }  // the keys are the name field's
             switch key {
-            case .enter: if row.blocked == nil { model.go(to: row.seq) }
+            case .enter where row.blocked == nil:
+                if !row.isCurrent { pressed = PanelStop(section: section, control: row.stop) }
+                model.go(to: row.seq)
             case .step(let by) where folded && abs(by) == 1: setOpen(by > 0)
             case .reset: if let name = row.name { model.removeName(row.seq, name) }
             case .name: model.beginNaming(row.seq, name: row.name, title: row.title, in: section)
@@ -285,10 +305,12 @@ private struct SubStep: View {
     let row: HistoryRow
     let step: FoldedStep
     let several: Bool
+    @Binding var pressed: PanelStop?
     let tokens: Tokens
 
     var body: some View {
         let current = row.isCurrent && step.seq == row.seq
+        let name = step.seq == row.seq ? row.name : nil
         let change = step.old.flatMap { old in step.new.map { "\(old) → \($0)" } } ?? row.title
         let time = when(step.createdAt, current: current, later: row.isLater)
         Button { model.go(to: step.seq) } label: {
@@ -306,13 +328,18 @@ private struct SubStep: View {
         .stepPreview(model, current ? nil : step.seq)
         .contextMenu {
             StepMenu(
-                model: model, seq: step.seq, title: row.title, name: step.seq == row.seq ? row.name : nil,
+                model: model, seq: step.seq, title: row.title, name: name,
                 section: HistoryList.steps, usable: true, current: current, several: several, clicked: .constant(false))
         }
         .panelStop(step.stop, ring: tokens)
         .onPanelKey { key in
-            guard key == .enter else { return false }
-            model.go(to: step.seq)
+            switch key {
+            case .enter:
+                if !current { pressed = PanelStop(section: HistoryList.steps, control: step.stop) }
+                model.go(to: step.seq)
+            case .name: model.beginNaming(step.seq, name: name, title: row.title, in: HistoryList.steps)
+            default: return false
+            }
             return true
         }
         .padding(.leading, StepRow.indent - Scale.Space.s)
@@ -386,6 +413,8 @@ private struct StepPreview: ViewModifier {
     let model: EditModel
     let seq: Int?
     @State private var over = false
+    /// What was asked for here; `seq` may be another by the time the pointer leaves.
+    @State private var shown: Int?
 
     func body(content: Content) -> some View {
         content
@@ -396,12 +425,16 @@ private struct StepPreview: ViewModifier {
             // The pointer rests first: on its way down the list it shows nothing.
             .task(id: over) {
                 guard over, let seq, (try? await Task.sleep(for: .milliseconds(150))) != nil else { return }
+                shown = seq
                 model.hover(.step(seq))
             }
             .onDisappear(perform: end)
     }
 
-    private func end() { if let seq, model.hovering == .step(seq) { model.hover(nil) } }
+    private func end() {
+        if let shown, model.hovering == .step(shown) { model.hover(nil) }
+        shown = nil
+    }
 }
 
 extension View {

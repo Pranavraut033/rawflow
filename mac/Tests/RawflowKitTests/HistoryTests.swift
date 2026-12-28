@@ -16,6 +16,8 @@ private func row(_ seq: Int, name: String? = nil, steps: [Int] = [], title: Stri
     return #"{"blocked":null,"created_at":"2026-12-28T10:00:00","detail":null,"is_current":false,"is_later":false,"kept":false,"name":\#(name.map { "\"\($0)\"" } ?? "null"),"new":"+2","old":"0","section":"light","seq":\#(seq),"steps":[\#(folded.joined(separator: ","))],"title":"\#(title)"}"#
 }
 
+private func current(_ row: String) -> String { row.replacingOccurrences(of: #""is_current":false"#, with: #""is_current":true"#) }
+
 private let state =
     #"{"document":{"Current":{"v":2,"ops":[{"basic":{"contrast":30}}]}},"flag":"none","hash":"h","look_source":"none","offline":false,"paths":[],"rating":0,"reason":null,"rev_edit":1,"rev_flag":0,"rev_rating":0}"#
 
@@ -170,4 +172,20 @@ func a_copied_step_is_pasted_with_the_photo_it_came_from() async throws {
     app.pasteInto([.light])
     await until("pasted") { serve.reqs(.workflowPasteBatch).count == 1 }
     #expect(serve.reqs(.workflowPasteBatch).first?["source"] == .string("h"))
+}
+
+@Test @MainActor
+func a_preview_asked_after_the_click_is_not_shown() async throws {
+    let (_, model, serve) = try await editing()
+    model.session = 1
+    serve.answers.merge([.libraryHistoryGo: "true", .libraryState: state, .libraryHistoryRows: "[\(current(row(3)))]"]) { $1 }
+    serve.held = [.libraryHistoryGo]
+    model.go(to: 3)
+    model.hover(.step(3))  // the pointer had rested long enough just after the click
+    #expect(model.hovering == nil)
+    await until("sent") { serve.reqs(.libraryHistoryGo).count == 1 }
+    await serve.letGo(.libraryHistoryGo)
+    await until("read again") { model.history?.first?.isCurrent == true && model.wholeEdits == 0 }
+    model.hover(.step(3))
+    #expect(model.hovering == nil && serve.reqs(.libraryHistoryDoc).isEmpty)
 }
