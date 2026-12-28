@@ -224,6 +224,12 @@ the footer. Heal rings are `accent`, red-eye rings `info`, the selected spot's a
 one, and last "Try another version" with "Keeps this edit and starts a copy.", off at five. Rename asks for the name in a
 dialog; a refused name is a toast and the old one stays. Off under Retouch, Masks, the picker or a batch, never hidden.
 
+**History:** each row has its section's icon, what changed ("Blacks", "+35 → +25") and the time below. The current step has a
+filled square behind its icon, semibold text and "Now"; undone ones are `muted` and say "Later". The pointer resting on a row
+for 150 ms shows the step on the photo, a click goes there. Steps of one control share a row; "4 steps" opens them in place. The bookmark at a row's end
+names the step at once and opens the name for typing; Return saves, Esc keeps the first name. Named steps also stand under
+"Named" at the top, where a new one goes when its field closes, so nothing moves under the pointer.
+
 **Details:** a click or Return on a description row turns it into a field in place. Return or leaving the field saves, Esc
 cancels; "Saved" shows at the label, a refusal under the row, and the next edit starts with the refused text. A click or
 Return on a fact copies it, and "Copied" stands in for the value a moment. What the file lacks is listed as "not recorded"
@@ -255,7 +261,8 @@ One model for every slider, crop included. The row or the panel handles these ke
 | ⇧ ← / → | ten steps |
 | ⌘ ← / → | a tenth of a step (the value shows the extra decimal) |
 | Return | type a value (decimals with `,` or `.`); Esc leaves the field |
-| Backspace or 0 | reset the control |
+| Backspace or 0 | reset the control; in History, take the step's name away |
+| N | in History, name or rename the step |
 | Tab / ⇧Tab | next / previous region (photo, panel, tools, filmstrip) |
 | Esc | from the panel back to the photo |
 | ⌥↑ / ⌥↓ | previous / next section header; ← → on a header closes / opens it |

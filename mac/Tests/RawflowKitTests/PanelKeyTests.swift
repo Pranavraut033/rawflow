@@ -15,7 +15,7 @@ func panel_keys_as_the_table_says() throws {
         ("ArrowUp", .control(-1)), ("ArrowDown", .control(1)), ("ArrowLeft", .step(-1)), ("ArrowRight", .step(1)),
         ("Shift+ArrowLeft", .step(-10)), ("Shift+ArrowRight", .step(10)), ("Cmd+ArrowLeft", .step(-0.1)),
         ("Cmd+ArrowRight", .step(0.1)), ("Alt+ArrowUp", .section(-1)), ("Alt+ArrowDown", .section(1)),
-        ("Enter", .enter), ("Backspace", .reset), ("0", .reset), ("Escape", .leave), ("Tab", .region(backward: false)),
+        ("Enter", .enter), ("Backspace", .reset), ("0", .reset), ("N", .name), ("Escape", .leave), ("Tab", .region(backward: false)),
         ("Shift+Tab", .region(backward: true)), ("1", .tab(0)), ("3", .tab(2)), ("4", .tab(3)),
         ("5", .tab(4)), ("6", .tab(5)), ("7", .tab(6)),
     ]

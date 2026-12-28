@@ -86,13 +86,30 @@ public enum BackupWords {
     /// The core's time, UTC without a zone ("2026-12-23T18:04:05", or with a space from SQLite), as "23 Dec 2026"; as it is
     /// when it cannot be read.
     public static func day(_ iso: String, time: Bool = false, zone: TimeZone = .current) -> String {
-        let utc = iso.prefix(19).replacingOccurrences(of: " ", with: "T") + "Z"
-        guard let date = try? Date(utc, strategy: .iso8601) else { return iso }
-        // The app's words are English, so its dates are too.
-        var style = Date.FormatStyle(locale: Locale(identifier: "en_GB"), timeZone: zone)
-            .day(.twoDigits).month(.abbreviated).year()
+        guard let date = date(iso) else { return iso }
+        var style = english(zone).day(.twoDigits).month(.abbreviated).year()
         if time { style = style.hour().minute() }
         return date.formatted(style)
+    }
+
+    /// The core's time in a list, as short as it can be: "14:32" today, else "23 Dec", with the year when it is another.
+    public static func short(_ iso: String, now: Date = .now, zone: TimeZone = .current) -> String {
+        guard let date = date(iso) else { return iso }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let style = english(zone)
+        if calendar.isDate(date, inSameDayAs: now) { return date.formatted(style.hour().minute()) }
+        let day = style.day().month(.abbreviated)
+        return date.formatted(calendar.isDate(date, equalTo: now, toGranularity: .year) ? day : day.year())
+    }
+
+    private static func date(_ iso: String) -> Date? {
+        try? Date(iso.prefix(19).replacingOccurrences(of: " ", with: "T") + "Z", strategy: .iso8601)
+    }
+
+    /// The app's words are English, so its dates are too.
+    private static func english(_ zone: TimeZone) -> Date.FormatStyle {
+        Date.FormatStyle(locale: Locale(identifier: "en_GB"), timeZone: zone)
     }
 
     /// What a restore will do: what is copied where, then what is left alone.

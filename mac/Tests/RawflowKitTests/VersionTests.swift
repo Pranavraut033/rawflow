@@ -81,7 +81,7 @@ func version_switch_saves_the_waiting_edit_first_then_shows_the_other() async th
     let seen = await play(
         pipe, client, until: .libraryVersionSwitch,
         [
-            .libraryCommit: "true", .libraryHistory: "[]",
+            .libraryCommit: "true", .libraryHistoryRows: "[]",
             .libraryVersionSwitch: #"{"list":\#(two),"state":\#(state(30))}"#,
         ])
     let commit = try #require(seen.firstIndex { $0.cmd == Command.libraryCommit.rawValue })
@@ -133,7 +133,7 @@ func a_new_version_says_so_and_an_unchanged_name_asks_nothing() async throws {
     model.addVersion()
     _ = await play(
         pipe, client, until: .libraryVersionAdd,
-        [.libraryVersionAdd: #"{"list":\#(two),"state":\#(state(0))}"#, .libraryHistory: "[]"])
+        [.libraryVersionAdd: #"{"list":\#(two),"state":\#(state(0))}"#, .libraryHistoryRows: "[]"])
     await until("added") { app.toasts.last?.kind == .success && model.disabled == nil }
     #expect(model.renamingVersion == nil)
     model.beginRename(try #require(model.openVersion))
@@ -149,7 +149,7 @@ func a_new_version_says_so_and_an_unchanged_name_asks_nothing() async throws {
     model.endRename(save: true)
     let seen = await play(
         pipe, client, until: .libraryVersionRename,
-        [.libraryVersionRename: #"{"list":\#(two),"state":null}"#, .libraryHistory: "[]", .presetShelfQuery: nil as String?])
+        [.libraryVersionRename: #"{"list":\#(two),"state":null}"#, .libraryHistoryRows: "[]", .presetShelfQuery: nil as String?])
     #expect(seen.filter { $0.cmd == Command.libraryVersionRename.rawValue }.count == 1)
     #expect(seen.last?.req["name"] == .string("Mono"))
 }
@@ -163,9 +163,9 @@ func an_undo_that_opens_another_version_closes_the_tool_without_writing() async 
     model.toggleRetouching()
     model.undo()
     let seen = await play(
-        pipe, client, until: .libraryHistory,
+        pipe, client, until: .libraryHistoryRows,
         [
-            .libraryUndo: "true", .libraryState: state(30), .libraryVersions: two, .libraryHistory: "[]",
+            .libraryUndo: "true", .libraryState: state(30), .libraryVersions: two, .libraryHistoryRows: "[]",
         ])
     #expect(model.openVersion?.slot == 4 && !model.retouching)
     #expect(DocPath.get(model.doc, "basic.contrast")?.number == 30)
@@ -187,7 +187,7 @@ func version_switch_waits_for_a_copy_and_a_second_add_is_dropped() async throws 
     model.addVersion()
     model.addVersion()
     let answers: [Command: String?] = [
-        .libraryCommit: "true", .libraryHistory: "[]", .libraryState: state(10),
+        .libraryCommit: "true", .libraryHistoryRows: "[]", .libraryState: state(10),
         .libraryVersionAdd: #"{"list":\#(two),"state":\#(state(30))}"#,
     ]
     var seen = await play(pipe, client, until: .libraryVersionAdd, answers).map(\.cmd)

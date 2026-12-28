@@ -111,6 +111,10 @@ final class AppModel {
     private static let log = Logger(subsystem: "rawflow", category: "app")
     /// The edit document copied in Edit (⌘C), for Paste there and in Library (Tauri `clipboard`).
     var copied: JSON?
+    /// The hash of the photo `copied` came from, for its name in History.
+    @ObservationIgnored var copiedFrom: String?
+    /// What "Apply to N photos" puts on them: a History step, or nil for the open photo's edit.
+    @ObservationIgnored var applying: JSON?
     /// Persisted local clipboard history (pinned first, then most recent first).
     var clipboard: [ClipboardEntry] = []
     /// The history's thumbnails by photo hash (`clipboardThumbnail`).
@@ -292,7 +296,8 @@ final class AppModel {
         (thumbs, lastThumbs, failedThumbs) = ([:], [:], [])
         selection = Selection()
         (batch, editBatch, notice, toasts) = (nil, nil, nil, [])
-        (copied, clipboard, clipboardThumbs, clipboardError) = (nil, [], [:], nil)
+        (copied, copiedFrom, applying) = (nil, nil, nil)
+        (clipboard, clipboardThumbs, clipboardError) = ([], [:], nil)
     }
 
     /// Goes through the app delegate, which waits for serve's clean exit (`shutdown`).

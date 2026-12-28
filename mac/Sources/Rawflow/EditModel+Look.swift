@@ -10,6 +10,7 @@ import struct RawflowProtocol.HashReq
 import struct RawflowProtocol.PresetEntry
 import struct RawflowProtocol.PreviewHoverReq
 import struct RawflowProtocol.PreviewLookThumbsReq
+import struct RawflowProtocol.RestoreReq
 import struct RawflowProtocol.ShelfQueryReq
 
 extension EditModel {
@@ -198,22 +199,30 @@ extension EditModel {
         }
     }
 
-    /// The pointer is on a card (or left it): the preset on the whole photo, over the main frame.
-    func hover(_ id: String?) {
-        hovering = id
-        guard let id else {
+    /// The pointer is on a card or a History step (or left it): that edit on the whole photo, over the main frame.
+    func hover(_ what: Hover?) {
+        hovering = what
+        guard let what else {
             hoverFrame = nil
             return
         }
-        guard let client, let session, disabled == nil else { return }
-        let text = doc.text()
+        guard let client, let session, let hash, disabled == nil, !cropping, !picking, !toolOpen else { return }
+        let shown = doc
         let view = wire(shownPos)  // the main frame's view, so the hover lines up with it when zoomed
         Task {
             do {
-                let result = try await client.previewHover { rid in
-                    PreviewHoverReq(docJson: text, presetId: id, requestId: rid, session: session, view: view)
+                let (text, preset): (String, String?)
+                switch what {
+                case .look(let id): (text, preset) = (shown.text(), id)
+                case .step(let seq):
+                    let step = try await client.libraryHistoryDoc(RestoreReq(hash: hash, seq: seq))
+                    guard hovering == what, self.session == session else { return }
+                    (text, preset) = (try JSON(encoding: step).text(), nil)
                 }
-                guard hovering == id, self.session == session, wire(shownPos) == view, let copied = result.frames,
+                let result = try await client.previewHover { rid in
+                    PreviewHoverReq(docJson: text, presetId: preset, requestId: rid, session: session, view: view)
+                }
+                guard hovering == what, self.session == session, wire(shownPos) == view, let copied = result.frames,
                     let f = copied.frames.first,
                     hoverLanes.admit(session: f.session, kind: f.kind, requestId: f.requestId),
                     let image = Self.image(copied, f)
