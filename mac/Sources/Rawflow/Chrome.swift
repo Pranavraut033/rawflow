@@ -61,6 +61,17 @@ struct ToolbarGap: ToolbarContent {
     }
 }
 
+/// Sends what follows to the window's right edge. The title did this; it is not shown.
+struct ToolbarPush: ToolbarContent {
+    var body: some ToolbarContent {
+        if #available(macOS 26, *) {
+            ToolbarSpacer(.flexible)
+        } else {
+            ToolbarItem { Spacer() }
+        }
+    }
+}
+
 extension View {
     /// A toast's surface: system material under a wash of `surface`, so text stays readable over any photo; solid under
     /// reduce transparency. Not Liquid Glass, because the cards lie on each other.
@@ -76,15 +87,6 @@ extension View {
                     .environment(\.colorScheme, tokens.variant == .light ? .light : .dark)
             }
             .overlay { shape.strokeBorder(tokens(.line)).allowsHitTesting(false) }
-    }
-
-    /// `.glass` / `.glassProminent` on macOS 26, `.bordered` / `.borderedProminent` before.
-    @ViewBuilder func glassButton(prominent: Bool = false) -> some View {
-        if #available(macOS 26, *) {
-            if prominent { buttonStyle(.glassProminent) } else { buttonStyle(.glass) }
-        } else {
-            if prominent { buttonStyle(.borderedProminent) } else { buttonStyle(.bordered) }
-        }
     }
 }
 

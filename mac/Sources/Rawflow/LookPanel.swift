@@ -345,7 +345,7 @@ struct LookPanel: View {
 
     private var autoText: String {
         if autoStage != .hidden { return "Picking a look…" }
-        return model.autoReason ?? "Pick a look for this photo and say why."
+        return model.autoReason ?? "Picks one for this photo and says why."
     }
 
     private var auto: some View {
@@ -357,7 +357,7 @@ struct LookPanel: View {
                 Image(systemName: "sparkles").opacity(autoStage == .hidden ? 1 : 0)
                     .overlay { if autoStage != .hidden { BusyMark() } }
                 VStack(alignment: .leading, spacing: Scale.Space.xs) {
-                    Text("Auto").bold()
+                    Text("Suggest a look").bold()
                     // The core's own sentence: the preset, why, then the lens and ISO.
                     Text(verbatim: autoText)
                         .font(.scale(.caption)).foregroundStyle(tokens(.muted))

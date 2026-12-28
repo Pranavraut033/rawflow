@@ -281,6 +281,7 @@ struct ShellView: View {
         if app.view == .edit {
             EditBar(app: app, model: app.edit, tokens: tokens)
         } else {
+            ToolbarPush()
             ToolbarItemGroup(placement: .primaryAction) {
                 ForEach(Navigation.tray(app.jobs, view: app.view), id: \.progress.job) { row in
                     JobChip(label: row.label, progress: row.progress, tokens: tokens) { app.cancel(row.progress.job) }

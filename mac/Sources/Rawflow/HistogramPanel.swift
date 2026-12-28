@@ -39,14 +39,7 @@ private struct HistogramBox: View {
                 Rectangle().fill(tokens(.line)).frame(width: 1)
                     .position(x: part.x * geo.size.width, y: geo.size.height / 2)
             }
-            HStack(spacing: 0) {
-                ForEach(CurveRow.parts, id: \.name) { part in
-                    Text(verbatim: part.name).font(.scale(.caption)).foregroundStyle(tokens(.text))
-                        .lineLimit(1).minimumScaleFactor(0.8).allowsTightening(true)
-                        .frame(maxWidth: .infinity)
-                        .background(tokens(.bg).opacity(0.8))
-                }
-            }
+            PartNames(token: .text, tokens: tokens).background(tokens(.bg).opacity(0.8))
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)

@@ -22,7 +22,7 @@ struct StripLine: View {
                 Group {
                     Button("Apply this edit…") { app.applyPicker() }
                         .help(Text(verbatim: "Put this photo's edit on the \(n) selected photos"))
-                    Button("Auto look") { app.autoEdit() }
+                    Button("Suggest looks") { app.autoEdit() }
                         .help(Text(verbatim: "Pick a look for each of the \(n) selected photos"))
                 }
                 .kitButton(.chip(on: false), tokens)

@@ -9,10 +9,29 @@ import enum RawflowProtocol.JSON
 import struct RawflowProtocol.PanelControl
 import SwiftUI
 
+/// The names of the parts of the light, each centred on its line.
+struct PartNames: View {
+    var token = Token.muted
+    let tokens: Tokens
+
+    var body: some View {
+        GeometryReader { geo in
+            ForEach(CurveRow.parts, id: \.name) { part in
+                Text(verbatim: part.name).font(.scale(.caption)).foregroundStyle(tokens(token)).fixedSize()
+                    .position(x: part.x * geo.size.width, y: geo.size.height / 2)
+            }
+        }
+        .frame(height: Scale.Space.l)
+        .accessibilityHidden(true)
+    }
+}
+
 struct CurveRow: View {
     @Bindable var model: EditModel
     let control: PanelControl
     let tokens: Tokens
+    /// "?" beside the title.
+    var explain: AnyView?
     /// The point with the keyboard focus.
     @FocusState private var focused: Int?
     @Environment(\.panelFocus) private var panel
@@ -38,7 +57,7 @@ struct CurveRow: View {
     private static let hitRadius = 12.0
     /// The named parts of the light, each with a line and a point that waits on it (S15 §3.9).
     static let parts: [(name: String, x: Double)] = [
-        ("Blacks", 0.1), ("Shadows", 0.3), ("Midtones", 0.5), ("Highlights", 0.7), ("Whites", 0.9),
+        ("Blacks", 0.08), ("Shadows", 0.28), ("Midtones", 0.5), ("Highlights", 0.72), ("Whites", 0.92),
     ]
 
     /// The waiting points: on the line drawn, where no real point is near. Untouched, they are not saved.
@@ -86,6 +105,7 @@ struct CurveRow: View {
         let shown = model.curveActive.flatMap { points.indices.contains($0) ? points[$0] : nil }
         VStack(alignment: .leading, spacing: Scale.Space.s) {
             PanelSubheader(title: control.label, tokens: tokens) {
+                explain
                 Button("Reset") { model.curveOp(.reset) }
                     .kitButton(.chip(on: false), tokens)
                     .disabled(!canReset)
@@ -96,18 +116,11 @@ struct CurveRow: View {
             VStack(spacing: Scale.Space.xs / 2) {
                 graph(ch, points)
                 // Under the graph, so no name lies over the line or a point.
-                HStack(spacing: 0) {
-                    ForEach(Self.parts, id: \.name) { part in
-                        Text(verbatim: part.name).font(.scale(.caption)).foregroundStyle(tokens(.muted))
-                            .lineLimit(1).minimumScaleFactor(0.8).allowsTightening(true)
-                            .frame(maxWidth: .infinity)
-                    }
-                }
-                .accessibilityHidden(true)
+                PartNames(tokens: tokens)
             }
             HStack {
                 Text(verbatim: shown.map { "Input \(Self.to255($0[0])) · Output \(Self.to255($0[1]))" }
-                    ?? "Drag a point, or click to add one")
+                    ?? "Drag or click to add")
                     .font(.scale(.caption))
                     .foregroundStyle(tokens(.muted))
                     .monospacedDigit()

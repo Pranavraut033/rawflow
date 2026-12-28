@@ -43,6 +43,7 @@ struct EditBar: ToolbarContent {
         ToolbarItem(placement: .navigation) {
             if model.current != nil { VersionMenu(model: model) }
         }
+        ToolbarPush()
         ToolbarItemGroup(placement: .primaryAction) {
             Button("Undo", systemImage: "arrow.uturn.backward") { model.undo() }
                 .help(tip("Undo", "edit.undo"))
@@ -64,11 +65,9 @@ struct EditBar: ToolbarContent {
         }
         ToolbarItem(placement: .primaryAction) { zoom }
         ToolbarGap()
-        ToolbarItem(placement: .primaryAction) {
-            Button { app.go(.export) } label: { Text("Export").foregroundStyle(tokens(.onAccent)) }
-                .glassButton(prominent: true)
-                .tint(tokens(.accent))
-                .help(tip("Export", "go.export"))
+        // The kit's own button: the system's draws no accent in a toolbar. Without glass behind it, all of it takes the click.
+        PlainToolbarItem(placement: .primaryAction) {
+            Button("Export") { app.go(.export) }.kitButton(.primary, tokens).help(tip("Export", "go.export"))
         }
         ToolbarItem(placement: .primaryAction) {
             Menu("More", systemImage: "ellipsis") {

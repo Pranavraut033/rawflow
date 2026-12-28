@@ -195,6 +195,30 @@ private struct HoverRow: ViewModifier {
     }
 }
 
+/// A tool of Edit's column: a quiet fill under the pointer, a stronger one while pressed. No ring of its own: the column
+/// takes the focus as a whole and shows where it stands.
+struct ToolButtonStyle: ButtonStyle {
+    let tokens: Tokens
+
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, tokens: tokens) }
+
+    private struct Face: View {
+        let configuration: Configuration
+        let tokens: Tokens
+        @State private var hovered = false
+        @Environment(\.isEnabled) private var enabled
+
+        var body: some View {
+            configuration.label
+                .background(
+                    tokens(.text).opacity(!enabled ? 0 : configuration.isPressed ? 0.12 : hovered ? 0.05 : 0),
+                    in: .rect(cornerRadius: Scale.Radius.medium))
+                .opacity(enabled ? 1 : 0.4)
+                .onHover { hovered = $0 }
+        }
+    }
+}
+
 private struct Slides<Value: Equatable>: ViewModifier {
     let byPointer: Bool
     let value: Value

@@ -31,7 +31,7 @@ struct PanelControlRow: View {
     /// Its "?" stands beside its name.
     private var named: Bool {
         switch control.kind {
-        case .slider, .switch, .choice: true
+        case .slider, .switch, .choice, .curve: true
         default: false
         }
     }
@@ -142,7 +142,7 @@ struct PanelControlRow: View {
         case .hsl(let tabs): HslRow(model: model, control: control, tabs: tabs, tokens: tokens)
         case .splitTone(let controls): SplitToneRow(model: model, control: control, controls: controls, tokens: tokens)
         case .wbPicker: WbPickerRow(model: model, control: control, tokens: tokens)
-        case .curve: CurveRow(model: model, control: control, tokens: tokens)
+        case .curve: CurveRow(model: model, control: control, tokens: tokens, explain: explain)
         // Auto is in the section's header, geometry in the crop tool, Retouch in its own (`SectionView.isHiddenInPanel`).
         case .auto, .rotate, .crop, .retouch: EmptyView()
         }

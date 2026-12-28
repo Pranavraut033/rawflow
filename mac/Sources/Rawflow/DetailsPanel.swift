@@ -220,17 +220,18 @@ struct DetailsPanel: View {
         return Button(action: act) {
             VStack(spacing: Scale.Space.xs / 2) {
                 Text(verbatim: fact.map { Self.short($0) } ?? "–")
-                    .font(.title3).fontWeight(.medium).monospacedDigit()
+                    .font(.scale(.heading)).fontWeight(.medium).monospacedDigit()
                     .foregroundStyle(tokens(fact == nil ? .muted : .text))
-                    .lineLimit(1).minimumScaleFactor(0.6)
+                    .lineLimit(1).minimumScaleFactor(0.8)
                     .opacity(copied == stop ? 0 : 1)
                     .overlay {
                         if copied == stop { Image(systemName: "checkmark").foregroundStyle(tokens(.success)) }
                     }
-                Text(verbatim: name).font(.scale(.caption)).foregroundStyle(tokens(.muted)).lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                Text(verbatim: name == "Focal length" ? "Focal" : name)
+                    .font(.scale(.caption)).foregroundStyle(tokens(.muted)).lineLimit(1)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.horizontal, -Scale.Space.s)
         }
         .kitButton(.row(), tokens)
         .disabled(fact == nil)

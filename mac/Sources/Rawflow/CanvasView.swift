@@ -39,7 +39,8 @@ struct CanvasView: View {
         holdTask?.cancel()
         if down {
             // The second press of a double-click zooms.
-            guard !model.showBefore, (NSApp.currentEvent?.clickCount ?? 1) < 2 else { return }
+            let event = NSApp.currentEvent  // only a mouse event has a click count
+            guard !model.showBefore, event?.type != .leftMouseDown || (event?.clickCount ?? 1) < 2 else { return }
             holdTask = Task {
                 try? await Task.sleep(for: .milliseconds(180))
                 guard !Task.isCancelled else { return }

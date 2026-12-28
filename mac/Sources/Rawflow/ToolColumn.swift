@@ -11,6 +11,8 @@ struct ToolColumn: View {
     /// Where the keyboard stands: ↑ and ↓ only move it, Return opens.
     @State private var at = EditTool.fineTune
     @State private var byPointer = false
+    /// The ring is for the keyboard; a click leaves none.
+    @State private var ring = false
     /// Counts clicks on a tool, for its icon's bounce.
     @State private var clicks: [EditTool: Int] = [:]
     @Namespace private var space
@@ -32,8 +34,10 @@ struct ToolColumn: View {
         .focused(focus, equals: .toolStrip)
         .focusEffectDisabled()
         .onChange(of: model.tool, initial: true) { _, now in (at, byPointer) = (now, false) }
+        .onChange(of: focus.wrappedValue == .toolStrip) { _, here in if here { ring = !startedByPointer } }
         .onKeyPress(keys: [.tab, EditView.backTab]) { tab($0, .toolStrip) }
         .onPanelKey { key in
+            ring = true
             switch key {
             case .control(let by):
                 let free = EditTool.allCases.filter { !off($0) }
@@ -53,6 +57,7 @@ struct ToolColumn: View {
         let on = tool == model.tool
         return Button {
             byPointer = startedByPointer && !on
+            if startedByPointer { ring = false }
             if startedByPointer, !policy.settings.reduceMotion { clicks[tool, default: 0] += 1 }
             model.openTool(tool)
         } label: {
@@ -72,9 +77,9 @@ struct ToolColumn: View {
             }
             .contentShape(.rect)
         }
-        .ringButton(tokens, cornerRadius: Scale.Radius.medium)
+        .buttonStyle(ToolButtonStyle(tokens: tokens))
         .overlay {
-            FocusRingShape(on: focus.wrappedValue == .toolStrip && at == tool, tokens: tokens, cornerRadius: Scale.Radius.medium)
+            FocusRingShape(on: ring && focus.wrappedValue == .toolStrip && at == tool, tokens: tokens, cornerRadius: Scale.Radius.medium)
         }
         .disabled(off(tool))
         .help(Text(verbatim: EditView.tip(tool.title, Self.key(tool), model.app.router) + ": " + tool.help))
