@@ -8,4 +8,12 @@ export type LocalRoom = { masks: number,
 /**
  * Shapes of the selected mask; 0 with none.
  */
-parts: number, strokes: number, points: number, };
+parts: number, 
+/**
+ * Brush strokes and lasso loops.
+ */
+strokes: number, 
+/**
+ * Points of both.
+ */
+points: number, };

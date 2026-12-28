@@ -2,7 +2,9 @@
 //! Between the shown frame and the shapes of the masks (S03 §2.28): where a new shape goes, what lies under the
 //! pointer, and where handles and outlines are drawn.
 use super::{resolve_doc, Decoded, Engine, PreviewError, SessionId};
-use crate::edit::{EditDoc, LocalAdjust, LocalMask, MaskPart, MaskRange, MaskShape, PartOp};
+use crate::edit::{
+    EditDoc, LocalAdjust, LocalMask, MaskLoop, MaskPart, MaskRange, MaskShape, PartOp,
+};
 use crate::geometry::Mapper;
 use crate::local;
 use crate::retouch::{to_frac, to_px};
@@ -58,10 +60,10 @@ pub struct LocalPoints {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct LocalMark {
     /// Gradient: where it is full, where it ends. Ellipse: its centre, then the ends of `rx`, `ry`, −`rx`, −`ry`.
-    /// Brush: where it starts. People and sky: none.
+    /// Brush and lasso: where they start. People and sky: none.
     pub handles: Vec<[f64; 2]>,
     /// Lines through these points in turn: the two ends of a gradient across the photo; the edge of an ellipse and
-    /// where its soft edge starts.
+    /// where its soft edge starts; each loop of a lasso, closed.
     pub lines: Vec<Vec<[f64; 2]>>,
 }
 
@@ -327,6 +329,21 @@ fn outline(s: &MaskShape, w: usize, h: usize) -> (Vec<Px>, Vec<Vec<Px>>) {
             });
             (start.into_iter().collect(), Vec::new())
         }
+        MaskShape::Lasso { loops } => {
+            let top = f64::from(crate::edit::local::STROKE_GRID);
+            let line = |l: &MaskLoop| {
+                let places = l.pts.chunks_exact(2).filter_map(|c| match c {
+                    [x, y] => Some((to_px(f64::from(*x) / top, w), to_px(f64::from(*y) / top, h))),
+                    _ => None,
+                });
+                let mut line: Vec<Px> = places.collect();
+                line.extend(line.first().copied());
+                line
+            };
+            let lines: Vec<_> = loops.iter().map(line).collect();
+            let start = lines.first().and_then(|l| l.first()).copied();
+            (start.into_iter().collect(), lines)
+        }
         MaskShape::Subject { .. } | MaskShape::Sky { .. } => (Vec::new(), Vec::new()),
     }
 }
@@ -421,6 +438,32 @@ mod tests {
                     assert!(off < 0.5, "{want:?} came back as {got:?}");
                 }
             }
+        }
+    }
+
+    /// A line drawn on a turned, cropped photo is shown again where it was drawn, closed.
+    #[test]
+    fn s15_e20_a_drawn_loop_is_shown_where_it_was_drawn() {
+        let e = Engine::new(false);
+        let s = session(&e, 6, Some(vec![1.0, 0.98, 0.93]));
+        let d = doc(&TURNED);
+        let drawn = [[0.3, 0.3], [0.6, 0.35], [0.5, 0.6]];
+        let got = e.local_points(s, &d, &drawn, 0.0, false).unwrap();
+        let op = LocalOp::AddLoop {
+            mask: None,
+            cut: false,
+            pts: got.points.iter().map(|p| [p.x, p.y]).collect(),
+            aspect: got.aspect,
+        };
+        let with = local_edit(&d, op).unwrap().doc;
+        let m = e.local_marks(s, &with, false).unwrap();
+        let mark = &m.masks[0][0];
+        assert_eq!((mark.handles.len(), mark.lines.len()), (1, 1));
+        assert_eq!(mark.lines[0].len(), 4);
+        for (got, want) in mark.lines[0].iter().zip(drawn.iter().cycle()) {
+            let off =
+                ((got[0] - want[0]) * f64::from(m.ow)).hypot((got[1] - want[1]) * f64::from(m.oh));
+            assert!(off < 1.0, "{want:?} came back as {got:?}");
         }
     }
 

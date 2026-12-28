@@ -248,6 +248,7 @@ rawflow edit local DSC01408 paint --mask 0 --erase --r 0.03 0.4,0.3 0.5,0.35
 | `list` | Prints `masks[]` and `room`: how many masks, brush strokes and points still fit |
 | `add people\|sky\|linear\|radial [--to <mask> [--subtract]]` | Adds a mask with no slider moved, or one more shape to a mask. `linear` covers the top of the photo as it is shown, `radial` its centre. `sky` is a gradient kept to the brightness of the sky. Needs the original on disk |
 | `paint <x,y>… [--mask <mask>] [--erase] [--r 0.03] [--soft 0.5]` | One brush stroke through these places; a new mask without `--mask`. `--erase` takes away from what the mask covers |
+| `lasso <x,y> <x,y> <x,y>… [--mask <mask>] [--subtract]` | What lies inside the line through these places, kept as given; the last joins the first. A new mask without `--mask`. `--subtract` cuts it out of what the mask covers |
 | `unpaint <mask>` | Takes back the newest stroke |
 | `set <mask> <key>=<value>… [--part 0]` | Sliders: `exposure_ev` (−3..3), `contrast`, `highlights`, `shadows`, `whites`, `blacks`, `temp`, `tint`, `saturation` (−100..100). The mask: `amount` (0..1), `invert`, `off`, `luma=a,b,c,d` (four rising brightness stops, 0..1), `colour=hue,width,soft` (degrees); `none` clears a range. The shape `--part`: `x0 y0 x1 y1`, or `x y rx ry angle feather` |
 | `reset <mask>` | Every slider to 0; the area stays |

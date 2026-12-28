@@ -532,6 +532,17 @@ enum LocalCmd {
         #[arg(required = true, allow_hyphen_values = true)]
         places: Vec<String>,
     },
+    /// What lies inside a line through three or more places `x,y`, fractions of the decoded frame, kept as given;
+    /// without --mask it starts a new mask.
+    Lasso {
+        #[arg(long)]
+        mask: Option<usize>,
+        /// Cut it out of the mask, whatever its shape.
+        #[arg(long, requires = "mask")]
+        subtract: bool,
+        #[arg(required = true, allow_hyphen_values = true)]
+        places: Vec<String>,
+    },
     /// Take back the newest brush stroke of a mask.
     Unpaint { mask: usize },
     /// `set 0 exposure_ev=-1 amount=0.8 invert=true luma=0.2,0.4,1,1 y1=0.4`
@@ -1974,6 +1985,19 @@ fn local_cmd(
                 .map(|p| numbers("places", p))
                 .collect::<Result<_, _>>()?,
             // The typed places are as few as they need to be, so the frame's true shape does not matter.
+            aspect: 1.0,
+        },
+        LocalCmd::Lasso {
+            mask,
+            subtract,
+            places,
+        } => LocalOp::AddLoop {
+            mask: *mask,
+            cut: *subtract,
+            pts: places
+                .iter()
+                .map(|p| numbers("places", p))
+                .collect::<Result<_, _>>()?,
             aspect: 1.0,
         },
         LocalCmd::Unpaint { mask } => LocalOp::UndoStroke { mask: *mask },

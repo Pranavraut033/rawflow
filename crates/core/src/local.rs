@@ -6,7 +6,7 @@
 //! How strongly a mask acts (`amount` × its sliders) is not in the grid.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use crate::edit::{LocalAdjust, LocalMask, MaskRange, MaskShape, MaskStroke, PartOp};
+use crate::edit::{LocalAdjust, LocalMask, MaskLoop, MaskRange, MaskShape, MaskStroke, PartOp};
 use crate::render::{luma, rgb_to_hsv, srgb_encode};
 use crate::subject::{self, People};
 use rayon::prelude::*;
@@ -256,7 +256,7 @@ pub fn grid_size(w: usize, h: usize) -> (usize, usize) {
 }
 
 /// The weights of one mask for a `w × h` frame: its parts in order, then its `invert`. The range narrows each part that
-/// adds, but not a brush painted onto other shapes: what is painted there counts as painted. `tones` = [`tones`] (only
+/// adds, but not a brush or lasso put on other shapes: what is marked by hand there counts as marked. `tones` = [`tones`] (only
 /// read by a range), `people` = the weights of the people found, `brushes` = what earlier calls painted.
 fn grid(
     m: &LocalMask,
@@ -276,13 +276,14 @@ fn grid(
             }
             MaskShape::Subject { .. } | MaskShape::Sky { .. } => return Err(Skip::NoModel),
             MaskShape::Brush { strokes } => painted(strokes, (w, h), (gw, gh), brushes),
+            MaskShape::Lasso { loops } => enclosed(loops, gw, gh),
             s => shape(s, w, h, gw, gh),
         };
         if p.invert {
             one.par_iter_mut().for_each(|s| *s = 1.0 - *s);
         }
-        let painted_on = i > 0 && matches!(p.shape, MaskShape::Brush { .. });
-        if m.range != MaskRange::default() && p.op == PartOp::Add && !painted_on {
+        let by_hand = matches!(p.shape, MaskShape::Brush { .. } | MaskShape::Lasso { .. });
+        if m.range != MaskRange::default() && p.op == PartOp::Add && !(i > 0 && by_hand) {
             one.par_iter_mut()
                 .zip(tones.unwrap_or_default())
                 .for_each(|(s, t)| *s *= in_range(&m.range, t));
@@ -530,6 +531,74 @@ fn brush(
     );
 }
 
+/// Lines per cell row that a loop's edge is worked out on; along a line it is exact.
+const LINES: usize = 8;
+
+/// The weights of a lasso: each loop's share of every cell, in order. Inside is where the line winds round at all, so a
+/// line that crosses itself has no hole.
+fn enclosed(loops: &[MaskLoop], gw: usize, gh: usize) -> Vec<f32> {
+    let top = f32::from(crate::edit::local::STROKE_GRID);
+    let paths: Vec<Vec<[f32; 2]>> = loops
+        .iter()
+        .map(|l| {
+            let places = l.pts.chunks_exact(2).filter_map(|c| match c {
+                [x, y] => Some([
+                    f32::from(*x) / top * gw as f32,
+                    f32::from(*y) / top * gh as f32,
+                ]),
+                _ => None,
+            });
+            places.collect()
+        })
+        .collect();
+    let mut out = vec![0f32; gw * gh];
+    out.par_chunks_mut(gw).enumerate().for_each_init(
+        || (vec![0f32; gw], Vec::new()),
+        |(share, hits), (gy, row)| {
+            for (path, l) in paths.iter().zip(loops) {
+                share.fill(0.0);
+                for k in 0..LINES {
+                    let y = gy as f32 + (k as f32 + 0.5) / LINES as f32;
+                    hits.clear();
+                    let next = path.iter().cycle().skip(1);
+                    hits.extend(path.iter().zip(next).filter_map(|([ax, ay], [bx, by])| {
+                        let down = *ay <= y;
+                        (down != (*by <= y)).then(|| {
+                            let x = ax + (y - ay) / (by - ay) * (bx - ax);
+                            (x, if down { 1 } else { -1 })
+                        })
+                    }));
+                    hits.sort_by(|a: &(f32, i32), b| a.0.total_cmp(&b.0));
+                    let (mut wound, mut from) = (0, 0.0);
+                    for (x, turn) in hits.iter() {
+                        if wound == 0 {
+                            from = *x;
+                        }
+                        wound += turn;
+                        if wound == 0 {
+                            let cells = (from as usize).min(gw)..(x.ceil() as usize).min(gw);
+                            let first = cells.start;
+                            let part = share.get_mut(cells).unwrap_or_default();
+                            for (i, s) in part.iter_mut().enumerate() {
+                                let left = (first + i) as f32;
+                                *s += (x.min(left + 1.0) - from.max(left)) / LINES as f32;
+                            }
+                        }
+                    }
+                }
+                for (o, s) in row.iter_mut().zip(share.iter()) {
+                    *o = if l.cut {
+                        *o * (1.0 - s).max(0.0)
+                    } else {
+                        o.max(s.min(1.0))
+                    };
+                }
+            }
+        },
+    );
+    out
+}
+
 /// What a range reads of a cell: brightness 0..1, hue 0..360, saturation 0..1.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Tone {
@@ -676,6 +745,41 @@ mod tests {
             guide: vec![0.5; n * n],
             raw_max,
         }
+    }
+
+    #[test]
+    fn s15_e20_a_lasso_covers_what_its_loops_go_round() {
+        let square = |cut: bool, a: u16, b: u16| MaskLoop {
+            cut,
+            pts: vec![a, a, b, a, b, b, a, b],
+        };
+        let grid = |loops: Vec<MaskLoop>| {
+            let m = add(MaskShape::Lasso { loops });
+            grid(&m, 400, 200, None, Err(Skip::NoModel), &mut Vec::new()).unwrap()
+        };
+        let g = grid(vec![square(false, 1024, 3072)]);
+        // Half of each side: a quarter of the photo, to the edge's own precision.
+        let mean = |g: &Grid| g.px.iter().sum::<f32>() / g.px.len() as f32;
+        assert!((mean(&g) - 0.25).abs() < 0.001, "{}", mean(&g));
+        assert_eq!(
+            (g.at(0.5, 0.5), g.at(0.2, 0.5), g.at(0.5, 0.8)),
+            (1.0, 0.0, 0.0)
+        );
+        let cut = grid(vec![square(false, 1024, 3072), square(true, 1536, 2560)]);
+        assert_eq!((cut.at(0.5, 0.5), cut.at(0.3, 0.5)), (0.0, 1.0));
+        // In order: what is added after a cut stays.
+        let back = grid(vec![
+            square(false, 1024, 3072),
+            square(true, 1536, 2560),
+            square(false, 1900, 2200),
+        ]);
+        assert_eq!(back.at(0.5, 0.5), 1.0);
+        // A line that goes round twice, and one along the photo's edges, have no hole and no rim.
+        let twice = MaskLoop {
+            cut: false,
+            pts: [0, 0, 4095, 0, 4095, 4095, 0, 4095].repeat(2),
+        };
+        assert!(grid(vec![twice]).px.iter().all(|v| *v > 0.999));
     }
 
     fn subject(model: &str) -> MaskShape {

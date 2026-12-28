@@ -34,7 +34,8 @@ S06 (presets) in `docs/v2/specs/`. Preset schema 2 is defined in `docs/v2/specs/
 - `Op::Local` (`edit/local.rs`, S01 §3.2.1) is up to 8 masks, each a stack of shapes with its own sliders, photo-only like
   `retouch`. Change it only through `edit::local_edit(doc, LocalOp)` (`edit/masks.rs`, S05 item 19), which holds the brush,
   undo and limit rules; `Engine::local_new`, `local_points` and `local_marks` (`preview/masks.rs`) go between the shown
-  and the decoded frame. Drawing a new
+  and the decoded frame. The `lasso` shape keeps the drawn loops and nothing else; pulling them in to an edge was tried and did not
+  pass (`docs/spikes.md`, "Smart lasso"; `spikes/lasso`). Drawing a new
   field of version 3 did not raise `PIPELINE_VERSION`: no build in use could store these fields before (2026-12-26).
 - `split_tone` is "Colour grading" in the apps. `SPLIT_FIELDS` is both the panel order and the order of `Params::split`.
 - **Version:** `EditDoc::min_version` picks `v`: 3 only while something that came with version 3 is away from its default, else

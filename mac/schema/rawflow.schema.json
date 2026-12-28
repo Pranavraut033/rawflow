@@ -7104,7 +7104,7 @@
       "description": "What is drawn for one shape, as fractions of the shown frame's width and height, also outside 0..1.",
       "properties": {
         "handles": {
-          "description": "Gradient: where it is full, where it ends. Ellipse: its centre, then the ends of `rx`, `ry`, −`rx`, −`ry`. Brush: where it starts. People and sky: none.",
+          "description": "Gradient: where it is full, where it ends. Ellipse: its centre, then the ends of `rx`, `ry`, −`rx`, −`ry`. Brush and lasso: where they start. People and sky: none.",
           "items": {
             "items": {
               "format": "double",
@@ -7117,7 +7117,7 @@
           "type": "array"
         },
         "lines": {
-          "description": "Lines through these points in turn: the two ends of a gradient across the photo; the edge of an ellipse and where its soft edge starts.",
+          "description": "Lines through these points in turn: the two ends of a gradient across the photo; the edge of an ellipse and where its soft edge starts; each loop of a lasso, closed.",
           "items": {
             "items": {
               "items": {
@@ -7178,7 +7178,7 @@
     },
     "LocalMask": {
       "additionalProperties": false,
-      "description": "One mask: `parts` in order, what they add × `range` (a brush painted onto another shape is not), then `invert`, then × `amount`.",
+      "description": "One mask: `parts` in order, what they add × `range` (a brush or lasso on another shape is not), then `invert`, then × `amount`.",
       "properties": {
         "adjust": {
           "$ref": "#/definitions/LocalAdjust"
@@ -7457,6 +7457,54 @@
             "pts",
             "r",
             "soft"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The inside of a line drawn round something, kept as drawn; with no `mask` it starts a new one. `cut` takes it away from what the mask covers, whatever its shapes are.",
+          "properties": {
+            "aspect": {
+              "description": "`LocalPoints.aspect`.",
+              "format": "double",
+              "type": "number"
+            },
+            "cut": {
+              "type": "boolean"
+            },
+            "kind": {
+              "enum": [
+                "add_loop"
+              ],
+              "type": "string"
+            },
+            "mask": {
+              "default": null,
+              "format": "uint",
+              "minimum": 0.0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "pts": {
+              "description": "`x, y` of `LocalPoints.points`, in the order drawn; it closes itself. Places off the photo go to its edge.",
+              "items": {
+                "items": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "aspect",
+            "cut",
+            "kind",
+            "pts"
           ],
           "type": "object"
         },
@@ -7779,11 +7827,13 @@
           "type": "integer"
         },
         "points": {
+          "description": "Points of both.",
           "format": "uint",
           "minimum": 0.0,
           "type": "integer"
         },
         "strokes": {
+          "description": "Brush strokes and lasso loops.",
           "format": "uint",
           "minimum": 0.0,
           "type": "integer"
@@ -7808,6 +7858,29 @@
       "required": [
         "key",
         "value"
+      ],
+      "type": "object"
+    },
+    "MaskLoop": {
+      "additionalProperties": false,
+      "description": "A closed line as it was drawn: the last point joins the first. Where it crosses itself, both sides are inside.",
+      "properties": {
+        "cut": {
+          "description": "Cuts the inside out of the loops before it.",
+          "type": "boolean"
+        },
+        "pts": {
+          "description": "x, y, x, y … as in `MaskStroke`, at least three places.",
+          "items": {
+            "format": "uint16",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "pts"
       ],
       "type": "object"
     },
@@ -7971,6 +8044,31 @@
           },
           "required": [
             "brush"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "What lies inside lines drawn by hand; loops in order, each adds or cuts out.",
+          "properties": {
+            "lasso": {
+              "additionalProperties": false,
+              "properties": {
+                "loops": {
+                  "items": {
+                    "$ref": "#/definitions/MaskLoop"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "loops"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "lasso"
           ],
           "type": "object"
         },

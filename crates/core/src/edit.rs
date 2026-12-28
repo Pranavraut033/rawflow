@@ -18,7 +18,8 @@ pub use fine::{
 };
 pub mod local;
 pub use local::{
-    HueRange, Local, LocalAdjust, LocalMask, MaskPart, MaskRange, MaskShape, MaskStroke, PartOp,
+    HueRange, Local, LocalAdjust, LocalMask, MaskLoop, MaskPart, MaskRange, MaskShape, MaskStroke,
+    PartOp,
 };
 mod quick;
 pub use quick::{prefer_pair, quick_edit, PreferPair, PreferSide, QuickEdit};

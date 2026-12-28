@@ -119,6 +119,8 @@ Guided and Upright write `vertical`, `horizontal` and `straighten`, so no new st
 - **It needs a new mask shape**, which is a stored-format change: S01, `edit/local.rs`, migration and an old-file test.
 - **How the edge is found [open]:** our own colour-and-edge method (no download, weaker on busy backgrounds), or a small model as an optional download. MobileSAM is listed as Apache-2.0 with about 43 MB of ONNX files.
   Its licence must be read at the primary source, and lasso input tested in a spike, before either is chosen.
+- **Tested 2026-12-28 (`docs/spikes.md`, "Smart lasso"):** our own colour-and-edge method was usable or better on 8 of 14 clear objects, under the 8 of 10 asked for. So the smart part
+  waits, and only the plain lasso is built in the core: `add_loop` of `edit_local`, `rawflow edit local <photo> lasso`. The small model is not tested yet.
 - **Sky** is offered today as a gradient limited by brightness; no sky model exists. It keeps a name that does not promise more.
 
 ### 3.7 History [O]
@@ -339,6 +341,7 @@ Steps 5 and 6 are the only new tools. If one is not reliable, it waits; the rele
 | E17 | The curve shows all five names at the panel's narrowest width, none covered by a point or the line; opening the curve and touching nothing leaves the photo and its history unchanged |
 | E18 | An export preset sets format, quality, size, location and folder at once; a changed one is never overwritten on its own; the app and the CLI give the same files for the same preset |
 | E19 | With 750 photos the tray sleeps after 9 s and saving goes on; pointing at it, a failure and the end wake it; the 750 files take no longer than with the page closed (within 5%) |
+| E20 | A lasso covers what its loops go round, in order, also cut out of another shape and on an inverted mask; a document from before it keeps its bytes |
 
 ## 8. Open, for the owner
 
