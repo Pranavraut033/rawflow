@@ -58,10 +58,10 @@ final class ExtrasModel {
             // Another rawflow is at it, or was first: that is how the model is, not a failure.
             (models, run) = (now, .idle)
             if it.state == .installed { await changed(it) }
-        } else if app.view != .settings {
+        } else if app.view != .settings || app.settingsTab != .extras {
             app.say(
                 .error, "\(model.name) was not downloaded. \(run.error ?? "")",
-                action: KitAction("Show") { self.app.go(.settings) })
+                action: KitAction("Show") { self.app.openSettings(.extra(model.id)) })
         }
     }
 

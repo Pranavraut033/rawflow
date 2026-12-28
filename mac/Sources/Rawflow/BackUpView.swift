@@ -157,7 +157,7 @@ struct BackUpView: View {
                 Button { m.choose(cloud.dest, for: place) } label: { Text(verbatim: cloud.words) }
             }
             Divider()
-            Button("Connect an account…") { app.go(.settings) }
+            Button("Connect an account…") { app.openSettings(.accounts) }
             Button("Other rclone remote…") {
                 if case .remote(let name)? = now { remote = name } else { remote = "" }
                 typing = place

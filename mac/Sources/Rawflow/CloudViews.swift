@@ -1,73 +1,120 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The Cloud accounts section of Settings and the album upload under an export's result. The state is `CloudModel`. Text from
+// The Accounts tab of Settings and the album upload under an export's result. The state is `CloudModel`. Text from
 // data uses `Text(verbatim:)`.
 import RawflowKit
+import struct RawflowProtocol.CloudAccount
+import enum RawflowProtocol.CloudProvider
 import SwiftUI
 
 struct CloudAccounts: View {
     @Bindable var m: CloudModel
     let tokens: Tokens
+    @State private var more = false
     @State private var own = false
-    @Environment(\.uiPolicy) private var policy
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Scale.Space.s) {
-            if let places = m.places {
-                if places.icloud != nil { row("iCloud Drive", "On this Mac") }
-                ForEach(places.accounts, id: \.name) { row($0.label, $0.name) }
-                if places.icloud == nil && places.accounts.isEmpty { Text("No accounts yet").muted(tokens) }
-            }
+        VStack(alignment: .leading, spacing: 0) {
             if let why = m.failed {
                 AlertLine(tokens: tokens, text: why, action: KitAction("Try again") { Task { await m.load() } })
+                    .padding(.top, Scale.Space.m)
             }
-            if m.signIn.running {
-                HStack(spacing: Scale.Space.m) {
+            icloud
+            SettingsRule(tokens: tokens)
+            provider(.googlePhotos).litRow(.googlePhotos, m.app, tokens)
+            SettingsRule(tokens: tokens)
+            SettingsFold(
+                title: connected > 0 ? "More places · \(connected) connected" : "More places", open: $more,
+                help: "Google Drive, OneDrive, Dropbox, Box and pCloud", tokens: tokens
+            ) {
+                ForEach(CloudModel.providers.filter { $0.id != .googlePhotos }, id: \.id) { p in
+                    SettingsRule(tokens: tokens)
+                    provider(p.id)
+                }
+                ForEach(others, id: \.name) { account in
+                    SettingsRule(tokens: tokens)
+                    SettingRow(
+                        icon: "externaldrive.connected.to.line.below", name: account.label,
+                        about: "Connected: \(account.name). Set up outside rawflow.", tokens: tokens
+                    ) {}
+                }
+            }
+            .litRow(.accounts, m.app, tokens)
+            SettingsRule(tokens: tokens)
+            ownClient
+            Text(
+                verbatim: "Google Photos takes exported JPEGs only. The others can hold backups. "
+                    + "If Google refuses the sign-in, use your own Google client."
+            )
+                .font(.scale(.caption)).muted(tokens).padding(.top, Scale.Space.s)
+        }
+        .task { await m.load() }
+        // Open for a link to it, and for a sign-in that is going on in it.
+        .onChange(of: m.app.settingsRow, initial: true) { if m.app.settingsRow == .accounts { more = true } }
+        .onChange(of: m.signIn.running, initial: true) {
+            if m.signIn.running && m.provider != .googlePhotos { more = true }
+        }
+    }
+
+    private var others: [CloudAccount] { (m.places?.accounts ?? []).filter { $0.provider == nil } }
+    private var connected: Int { (m.places?.accounts ?? []).filter { $0.provider != .googlePhotos }.count }
+
+    private var icloud: some View {
+        let places = m.places
+        return SettingRow(
+            icon: "icloud", name: "iCloud Drive",
+            about: places == nil
+                ? (m.failed == nil ? "Looking…" : "Not known")
+                : places?.icloud == nil
+                    ? "Off on this Mac. Turn on iCloud Drive in System Settings." : "It uses the account of this Mac.",
+            tokens: tokens
+        ) {
+            if places?.icloud != nil { DoneLabel("Ready", tokens) }
+        }
+    }
+
+    private func provider(_ id: CloudProvider) -> some View {
+        let name = CloudModel.name(id)
+        let names = (m.places?.accounts ?? []).filter { $0.provider == id }.map(\.name)
+        let mine = m.provider == id
+        let running = mine && m.signIn.running
+        // Nothing is "not connected" before the accounts were read.
+        let state =
+            !names.isEmpty
+            ? "Connected: \(names.joined(separator: ", "))"
+            : m.failed != nil ? "Not known" : m.places == nil ? "Looking…" : "Not connected"
+        return SettingRow(
+            icon: id == .googlePhotos ? "photo.stack" : "cloud", name: name,
+            about: running ? "Finish signing in in your browser." : state, error: mine ? m.signIn.error : nil,
+            tokens: tokens
+        ) {
+            if running {
+                HStack(spacing: Scale.Space.s) {
                     ProgressView().controlSize(.small).accessibilityHidden(true)
-                    Text(verbatim: "Finish signing in to \(CloudModel.name(m.provider)) in your browser.")
                     Button("Cancel") { m.stopSignIn() }.kitButton(.secondary, tokens, busy: m.stopping)
+                        .accessibilityLabel(Text(verbatim: "Cancel signing in to \(name)"))
                 }
             } else {
-                Menu {
-                    ForEach(CloudModel.providers, id: \.id) { p in
-                        Button { Task { await m.connect(p.id) } } label: { Text(verbatim: p.name) }
-                    }
-                } label: {
-                    HStack(spacing: Scale.Space.xs) {
-                        Text("Connect an account")
-                        Image(systemName: "chevron.up.chevron.down").accessibilityHidden(true)
-                    }
-                }
-                .menuStyle(.button).menuIndicator(.hidden).kitButton(.secondary, tokens).fixedSize()
-                .help("Sign in to a cloud provider in your browser")
-                if let why = m.signIn.error { NoticeLine(.error, why, tokens) }
+                Button(names.isEmpty ? "Connect" : "Connect another") { Task { await m.connect(id) } }
+                    .kitButton(.secondary, tokens)
+                    .disabled(m.signIn.running)
+                    .accessibilityLabel(Text(verbatim: "Connect \(name)"))
+                    .help(m.signIn.running ? "One sign-in at a time" : "Sign in in your browser")
             }
-            Text("Google Photos takes exported JPEGs only. The others can hold backups. If Google refuses the sign-in, use your own Google client.").font(.scale(.caption)).muted(tokens)
-            Button {
-                policy.easeIfClicked(own ? .exit : .standard) { own.toggle() }
-            } label: {
-                HStack(spacing: Scale.Space.xs) {
-                    Image(systemName: "chevron.right").rotationEffect(.degrees(own ? 90 : 0)).accessibilityHidden(true)
-                    Text("Use my own Google client")
-                }
-            }
-            .kitButton(.link, tokens)
-            .accessibilityValue(own ? "Open" : "Closed")
-            .help("For Google Drive and Google Photos, when Google refuses the sign-in")
-            if own {
+        }
+    }
+
+    private var ownClient: some View {
+        SettingsFold(
+            title: "Use my own Google client", open: $own,
+            help: "For Google Drive and Google Photos, when Google refuses the sign-in", tokens: tokens
+        ) {
+            VStack(alignment: .leading, spacing: Scale.Space.s) {
                 KitField(placeholder: "Client ID", text: $m.clientId, tokens: tokens)
                 SecureField("Client secret", text: $m.clientSecret).textFieldStyle(.roundedBorder)
                 Text("From your project in the Google Cloud console, of the type Desktop app. Fill in both, then connect.")
                     .font(.scale(.caption)).muted(tokens)
             }
-        }
-        .task { await m.load() }
-    }
-
-    private func row(_ label: String, _ name: String) -> some View {
-        HStack(spacing: Scale.Space.s) {
-            Text(verbatim: label).frame(width: 140, alignment: .leading)
-            Text(verbatim: name).muted(tokens).lineLimit(1).truncationMode(.middle)
-            Spacer(minLength: 0)
+            .padding(.leading, SettingsMetrics.icon + Scale.Space.m)
         }
     }
 }
