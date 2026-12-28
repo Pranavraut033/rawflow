@@ -11,9 +11,16 @@ struct PinnedHistogram: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Scale.Space.xs) {
-            HistogramBox(model: model, tokens: tokens).frame(height: 72)
-            ClippingRow(model: model, tokens: tokens)
+            // Auto's list stands in this place, of the same height, so no slider moves under the pointer.
+            if let list = model.autoShown {
+                AutoResults(model: model, list: list, tokens: tokens)
+                if list.parts.count == 1 { HistogramBox(model: model, tokens: tokens) }
+            } else {
+                HistogramBox(model: model, tokens: tokens)
+                ClippingRow(model: model, tokens: tokens).frame(height: 20)
+            }
         }
+        .frame(height: AutoResults.height(3), alignment: .top)
         .pinnedTop(tokens)
     }
 }
@@ -86,6 +93,7 @@ struct PanelActions: View {
         let app = model.app
         let off = model.controlsOff || app.batchRunning
         HStack(spacing: Scale.Space.xs) {
+            if model.panelTab == .fineTune { AutoChip(model: model, scope: .fineTune, tokens: tokens) }
             Button("Copy") { model.copyEdits() }
                 .kitButton(.chip(on: false), tokens)
                 .disabled(model.hash == nil || model.controlsOff)
@@ -98,6 +106,7 @@ struct PanelActions: View {
                 Button("Use the edit of the photo before") { app.applyPrevious() }.disabled(off || app.previousPhoto == nil)
                 Button("Reset to original") { model.resetAll() }.disabled(!model.canReset)
                 if model.panelTab == .fineTune {
+                    Button("Which do you prefer?…") { model.startPrefer() }.disabled(off)
                     Divider()
                     Group { layout }.disabled(model.panel == nil || model.controlsOff)
                 }

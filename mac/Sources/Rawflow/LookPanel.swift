@@ -285,7 +285,7 @@ private struct PresetInfo: View {
     }
 }
 
-/// The Look tab under `PinnedLook`: Auto with its reason, the copied edits, the presets, then Save / Share / Import.
+/// The Look tab under `PinnedLook`: "Suggest a look" with its reason, the copied edits, the presets, then Save / Share / Import.
 struct LookPanel: View {
     @Bindable var model: EditModel
     let tokens: Tokens
@@ -372,7 +372,7 @@ struct LookPanel: View {
         .ringButton(tokens, cornerRadius: Scale.Radius.medium)
         .loadStage(model.autoBusy, $autoStage)
         .clickLapses($autoClicked, photo: model.current?.key)
-        .help(Text(verbatim: model.autoReason.map { "Auto (A): \($0)" } ?? "Auto (A)"))
+        .help(Text(verbatim: model.autoReason ?? "Pick a look for this photo"))
     }
 
     private var actions: some View {

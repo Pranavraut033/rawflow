@@ -631,7 +631,19 @@ extension AppModel {
         return keys
     }
 
-    /// "Auto on N selected" in Edit.
+    /// Auto on these photos: each is measured on its own (S15 §4).
+    func autoFix(_ keys: [ItemKey]) {
+        runBatch("Correcting the photos…", lead: "Auto done on") { try await $0.editAutoBatch(EditAutoBatchReq(scope: .all, targets: keys)) }
+    }
+
+    /// The values set by hand in these photos that Auto would replace, for its badge; nil when it could not be asked.
+    func autoReplaces(_ keys: [ItemKey]) async -> AutoReplaces? {
+        let hashes = keys.compactMap(\.hash)
+        guard let client, !hashes.isEmpty else { return nil }
+        return try? await client.editAutoReplaces(EditAutoReplacesReq(hashes: hashes, scope: .all))
+    }
+
+    /// "Suggest looks" in Edit.
     func autoEdit() {
         let keys = editTargets
         runBatch("Setting the auto look…", lead: "Auto applied to") { try await $0.workflowAutoBatch(AutoBatchReq(targets: keys)) }
@@ -649,6 +661,7 @@ extension AppModel {
         show(BatchNote(text: doing, report: nil))
         Task {
             defer { batchRunning = false }
+            await quick.settle()
             await edit.flush()
             do {
                 guard let job = try await start(client) else { return show(nil) }

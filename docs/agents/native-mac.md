@@ -117,6 +117,18 @@ status into marks and button words; `TripBar` (`KitFlow.swift`) shows it in Libr
 - **Adding People without the model must stay blocked.** A photo with a mask that cannot be drawn cannot be exported.
 - **`skippedMasks` covers only the masks the core looked at**: those that change something or are shown.
 
+## Auto, quick edit and "Which do you prefer?"
+
+`EditModel+Auto.swift` holds the state, `AutoResults.swift` the buttons, badge and list, `QuickEdit.swift` Library's sliders with
+their model, `PreferSheet.swift` the questions. Behaviour: S15 §3.4, §4 and §2 L3.
+
+- **`autoFix(scope)` corrects, `auto()` picks a look.** Key A (`edit.auto`) is the first; `edit.suggest_look` has no key, so no row in `keys.json`.
+- **The list after Auto is tied to the edits it is true for** (`AutoList.steps`): an undo or redo finds its step, any other change
+  ends it (`autoDocChanged`, on every `docStamp`). It takes the histogram's place, so no slider moves under the pointer.
+- **`rereadPhoto` stays out while `autoEditing` is set.** Auto's own `library_changed` would otherwise look like a change made meanwhile, and Auto would run twice.
+- **Quick edit sends one call at a time** with `replaces`, always counted from the start of the drag; a skipped photo leaves the drag.
+  What must see it saved waits for `quick.settle()`.
+
 ## Version menu
 
 `EditBar.swift` draws it (also Photo › Version), `EditModel+Versions.swift` holds the state and calls, `VersionTabs.swift` the

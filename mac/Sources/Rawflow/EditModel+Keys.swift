@@ -5,10 +5,13 @@ import RawflowKit
 extension EditModel {
     // MARK: Keys and menus (S14 §2.13 item 5)
 
+    /// "Suggest a look": in the Photo menu and the Look tab, without a key.
+    static let suggestLook = "edit.suggest_look"
+
     /// The actions this slice runs; every other `keys.json` row keeps its menu item, disabled.
     static let built = Set(VersionTabs.actions).union([
         "edit.undo", "edit.redo", "photo.prev", "photo.next", "view.before_hold", "view.split", "edit.reset_all",
-        "edit.auto", "go.preset_search", "photo.rotate_left", "photo.rotate_right", "tool.wb_picker",
+        "edit.auto", suggestLook, "go.preset_search", "photo.rotate_left", "photo.rotate_right", "tool.wb_picker",
         "tool.crop", KeyRouter.cropConfirm, KeyRouter.cropCancel, "view.zoom_toggle", "view.zoom_in", "view.zoom_out",
         "edit.copy", "edit.paste", "edit.paste_picker", "edit.apply_previous", "select.all", "select.none", "select.extend",
         "tool.retouch", "retouch.size_down", "retouch.size_up", "retouch.show_spots", KeyRouter.retouchDone,
@@ -26,7 +29,8 @@ extension EditModel {
         case "view.before_hold": toggleBefore()
         case "view.split": toggleSplit()
         case "edit.reset_all": resetAll()
-        case "edit.auto": auto()
+        case "edit.auto": autoFix(.all)
+        case Self.suggestLook: auto()
         case "edit.copy": copyEdits()
         case "edit.paste": if disabled == nil { app.pasteNow() }
         case "edit.paste_picker": if disabled == nil { app.paste() }

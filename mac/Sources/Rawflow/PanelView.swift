@@ -27,6 +27,8 @@ struct PanelView: View {
     @FocusState private var at: PanelStop?
     /// Where the focus goes once its section, just opened, is on screen.
     @State private var landing: PanelStop?
+    /// The pointer is over the rows: what comes and goes above them waits.
+    @State private var pointed = false
 
     /// The rows' text size: the wireframe's 12 px body (design/wireframes/v2-edit-compact.html).
     static let fontSize = Scale.Text.label.rawValue
@@ -43,10 +45,14 @@ struct PanelView: View {
                     .rowFocus(focus, equals: .rightPanel, tokens: tokens)
                 if let off = model.offReason { offLine(off) }
                 if model.current != nil {
+                    if model.panelTab != .fineTune, let list = model.autoShown {
+                        AutoResults(model: model, list: list, tokens: tokens).pinnedTop(tokens)
+                    }
                     if model.panelTab == .look { PinnedLook(model: model, tokens: tokens) }
                     if model.panelTab == .fineTune { PinnedHistogram(model: model, tokens: tokens) }
                 }
                 ScrollView { content }
+                    .onHover { pointed = $0 }
                     .task(id: model.reveal) {  // "Go to": the sections open first (`SectionView`), then the row is brought in
                         guard let id = model.reveal else { return }
                         try? await Task.sleep(for: .milliseconds(150))
@@ -170,6 +176,7 @@ struct PanelView: View {
         VStack(alignment: .leading, spacing: 0) {
             if let panel = model.panel {
                 if let notice = model.panelNotice { noticeRow(notice).transition(policy.fade) }
+                PreferOffer(model: model, pointed: pointed, tokens: tokens)
                 ForEach(panel.sections.filter { SectionView.hasVisibleControls($0) }) { section in
                     SectionView(model: model, section: section, tokens: tokens)
                 }

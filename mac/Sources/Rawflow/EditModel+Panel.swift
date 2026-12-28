@@ -127,6 +127,12 @@ extension EditModel {
 
     /// Where ↑ and ↓ can go in the open tab, in the order `PanelView` draws it. Asked at the press, so it is never stale.
     var panelStops: [PanelStops] {
+        guard let list = autoShown else { return tabStops }
+        let left = list.parts.filter { $0.state == .changed && !list.back.contains($0.id) }.map(\.id.rawValue)
+        return [PanelStops(id: AutoResults.section, controls: left + [AutoResults.close])] + tabStops
+    }
+
+    private var tabStops: [PanelStops] {
         if panelTab == .details { return detailsStops }
         guard let panel, !controlsOff else { return [] }
         switch panelTab {

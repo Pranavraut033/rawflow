@@ -35,6 +35,8 @@ final class EditModel {
             focusMapSoon()
             fetchMarks()
             fetchMaskMarks()
+            autoDocChanged()
+            handSoon()
         }
     }
     var frame: CGImage?
@@ -230,7 +232,14 @@ final class EditModel {
     private(set) var openFailure: String?
     /// The Auto button whose request is running.
     var autoEditing: AutoEdit?
-    enum AutoEdit { case light, noise }
+    enum AutoEdit: Equatable { case fix(AutoScope), back(AutoPartId) }
+    /// What the last Auto did (`autoShown`), and the hand-set values each Auto button would replace.
+    var autoList: AutoList?
+    var autoHand: [AutoScope: AutoReplaces] = [:]
+    @ObservationIgnored var handTimer: Task<Void, Never>?
+    /// "Which do you prefer?" while its sheet is open, and whether Fine-tune offers it (nil: not asked yet).
+    var prefer: PreferModel?
+    var offer: Bool?
     /// The photo Auto is picking a look for; the next photo's Auto may start meanwhile.
     var autoHash: String?
     /// Auto look, light and noise steps on the way, those of photos left since too.
@@ -255,6 +264,7 @@ final class EditModel {
         autoReason = state.lookSource == "auto" ? state.reason : nil
         requeryPresets()
         refreshFine()
+        handSoon()
     }
 
     /// The Details tab's rows (`library_details`) of the photo shown; nil until read, and cleared on a photo switch.
@@ -383,13 +393,15 @@ final class EditModel {
 
     /// The open photo's document, offline state and history.
     func rereadPhoto() async {
-        guard phase == .ready, let client, let hash, !schedule.editing, !uncommitted, !masksPending else { return }
+        // Auto brings its own answer; its edit read here first would look like a change made meanwhile.
+        guard phase == .ready, let client, let hash, !schedule.editing, !uncommitted, !masksPending, autoEditing == nil else { return }
         let version = docVersion
         do {
             let state = try await client.libraryState(HashReq(hash: hash))
             let list = await readVersions()
             // The user may have started an edit, or undone one, while the state was on its way.
-            guard !schedule.editing, !uncommitted, !masksPending, hash == self.hash, version == docVersion else { return }
+            guard !schedule.editing, !uncommitted, !masksPending, autoEditing == nil, hash == self.hash, version == docVersion
+            else { return }
             let before = doc
             take(state, list)
             if doc != before { invalidate() }
@@ -860,6 +872,7 @@ final class EditModel {
         picking = false
         geometryMoving = false
         explainClose()
+        (autoList, autoHand) = (nil, [:])
         epoch.bump()
     }
 

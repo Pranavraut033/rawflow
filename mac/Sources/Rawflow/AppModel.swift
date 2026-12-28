@@ -150,6 +150,7 @@ final class AppModel {
     func attach(_ client: ServeClient) { self.client = client }
 
     @ObservationIgnored private(set) lazy var edit = EditModel(app: self)
+    @ObservationIgnored private(set) lazy var quick = QuickEditModel(app: self)
     @ObservationIgnored private(set) lazy var card = CardModel(app: self)
     /// The Presets view's state (`presets` above is the Edit panel's list).
     @ObservationIgnored private(set) lazy var presetShelf = PresetsModel(app: self)
@@ -281,6 +282,7 @@ final class AppModel {
             Task { try? await client.previewClose(PreviewCloseReq(session: session)) }
         }
         edit = EditModel(app: self)
+        quick = QuickEditModel(app: self)
         card = CardModel(app: self)
         presetShelf = PresetsModel(app: self)
         export = ExportModel(app: self)
@@ -308,6 +310,7 @@ final class AppModel {
     /// Quit (S14 §2.9 item 2): a pending nudge commit goes first, then stdin closes and the app waits up to 12 s
     /// for serve to exit before SIGTERM. With `--perf`, one JSON summary line goes to stdout (S14 §4).
     func shutdown() async {
+        await quick.settle()
         await edit.shutdownFlush()
         if let perf {
             let line = perf.summary(serveStartMs: await client?.startMs) + "\n"
@@ -352,6 +355,7 @@ final class AppModel {
             reloadSoon()
             flow.changedSoon()
             edit.libraryChanged(c)
+            quick.libraryChanged(c)
         case .serve(.settingsChanged(let changed)):
             if changed.keys.contains(where: ["favourite_presets", "hidden_presets"].contains) {
                 edit.requeryPresets()
