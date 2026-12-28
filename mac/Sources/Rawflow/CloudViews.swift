@@ -41,17 +41,16 @@ struct CloudAccounts: View {
             .litRow(.accounts, m.app, tokens)
             SettingsRule(tokens: tokens)
             ownClient
-            Text(
-                verbatim: "Google Photos takes exported JPEGs only. The others can hold backups. "
+            Text(verbatim: "Google Photos takes exported JPEGs only. The others can hold backups. "
                     + "If Google refuses the sign-in, use your own Google client."
             )
                 .font(.scale(.caption)).muted(tokens).padding(.top, Scale.Space.s)
         }
         .task { await m.load() }
-        // Open for a link to it, and for a sign-in that is going on in it.
+        // Open for a link to it, and for a sign-in in it that is going on or failed.
         .onChange(of: m.app.settingsRow, initial: true) { if m.app.settingsRow == .accounts { more = true } }
         .onChange(of: m.signIn.running, initial: true) {
-            if m.signIn.running && m.provider != .googlePhotos { more = true }
+            if m.provider != .googlePhotos && (m.signIn.running || m.signIn.error != nil) { more = true }
         }
     }
 
