@@ -105,6 +105,7 @@ Edit documents and presets that feed `Params` are in [core-edit-model.md](core-e
 | `crates/core/src/shaders/preview.wgsl` | The GPU shader |
 | `crates/core/src/local.rs` | Masks: the weight grid of each, and why one is skipped |
 | `crates/core/src/geometry.rs` | Stage 5: `Mapper` and `apply` (one resample, then resize) |
+| `crates/core/src/level.rs` | Straighten by drawn lines: one line, or two to four with vertical and horizontal (S15 §3.5) |
 | `crates/core/src/lens.rs` | Sony distortion knots from the ARW (SubIFD tag 0x7037); `in_use` puts the manual amount over them and is the only source of knots for a mapping |
 | `crates/core/src/lut.rs` | `.cube` parser, tetrahedral interpolation; display-referred input only |
 | `crates/core/src/tiff.rs` | Minimal TIFF walk for ARW tags rawler doesn't expose |

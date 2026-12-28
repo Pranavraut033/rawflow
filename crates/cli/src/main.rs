@@ -16,6 +16,7 @@ use rawflow_core::edit::{self, EditError, HueRange, LocalEdit, LocalOp, PartOp, 
 use rawflow_core::export::{
     self, ExportError, ExportFormat, ExportSettings, MetadataMode, Resize, Scope,
 };
+use rawflow_core::level::GuideLine;
 use rawflow_core::library::{
     ExportState, FileKind, Flag, ItemKey, Library, Origin, PhotoInfo, Query, Sort, ThumbKind,
 };
@@ -466,6 +467,14 @@ enum EditCmd {
         #[arg(long, value_parser = ["a", "b"])]
         pick: Option<String>,
     },
+    /// Straighten by lines drawn on the photo: `rawflow edit level DSC01408 --line 0.1,0.52,0.9,0.5`
+    Level {
+        photo: String,
+        /// x0,y0,x1,y1 in fractions of the photo as its edit shows it. One line turns the photo until it is level or
+        /// upright; two to four also set vertical and horizontal.
+        #[arg(long = "line", required = true, value_parser = guide_line, allow_hyphen_values = true)]
+        lines: Vec<GuideLine>,
+    },
     /// Step back one edit.
     Undo { photo: String },
     /// Step forward one edit.
@@ -584,6 +593,22 @@ enum RetouchCmd {
     Clear,
     /// The photo's spots, in the order they are applied.
     List,
+}
+
+/// `x0,y0,x1,y1`; the core checks the values.
+fn guide_line(s: &str) -> Result<GuideLine, String> {
+    let v = s
+        .split(',')
+        .map(|n| {
+            n.trim()
+                .parse()
+                .map_err(|_| format!("'{n}' is not a number"))
+        })
+        .collect::<Result<Vec<f64>, _>>()?;
+    match v[..] {
+        [x0, y0, x1, y1] => Ok(GuideLine { x0, y0, x1, y1 }),
+        _ => Err("use x0,y0,x1,y1".to_string()),
+    }
 }
 
 #[derive(Clone, Copy, clap::ValueEnum)]
@@ -1000,6 +1025,9 @@ fn command_name(c: &Cmd) -> &'static str {
         Cmd::Edit {
             cmd: EditCmd::Prefer { .. },
         } => "edit prefer",
+        Cmd::Edit {
+            cmd: EditCmd::Level { .. },
+        } => "edit level",
         Cmd::Edit {
             cmd: EditCmd::Undo { .. },
         } => "edit undo",
@@ -1792,6 +1820,17 @@ fn edit_cmd(cli: &Cli, cmd: &EditCmd) -> Result<Value, Coded> {
             let doc = if side == "a" { &p.a.doc } else { &p.b.doc };
             let changed = lib.commit(&hash, doc, Origin::Edit, None)?;
             Ok(json!({ "hash": hash, "changed": changed, "pair": pair }))
+        }
+        EditCmd::Level { photo, lines } => {
+            let hash = lib.resolve_photo(photo, shoot_arg)?;
+            let doc = current_doc(&lib, &hash)?;
+            let file = on_disk(&lib, &hash)?;
+            let l = Engine::new(false).level_lines_path(&file, &doc, lines)?;
+            let changed = lib.commit(&hash, &l.doc, Origin::Edit, None)?;
+            Ok(json!({
+                "hash": hash, "changed": changed, "edit": l.doc, "lines": l.lines,
+                "residual_deg": l.residual_deg, "refused": l.refused,
+            }))
         }
         EditCmd::Undo { photo } => {
             let hash = lib.resolve_photo(photo, shoot_arg)?;

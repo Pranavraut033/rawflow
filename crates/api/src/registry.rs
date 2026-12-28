@@ -24,6 +24,7 @@ use rawflow_core::edit::{
     PreferPair,
 };
 use rawflow_core::export::ExportPlan;
+use rawflow_core::level::Levelled;
 use rawflow_core::library::{
     BatchReport, CopyPlan, Counts, ExportState, Folder, FolderId, HistoryEntry, Item, LibraryCopy,
     Meta, PanelState, PhotoInfo, PhotoState, PhotoVersions, Query,
@@ -121,6 +122,7 @@ macro_rules! for_each_command {
             preview_explain_pair (PreviewExplainPairReq => Vec<u8>) Raw;
             preview_pick_white (PickWhiteReq => [f32; 2]) Quick;
             preview_crop_frame (PreviewHistogramReq => CropFrame) Quick;
+            preview_level_lines (LevelLinesReq => Levelled) Quick;
             preview_retouch_point (RetouchPointReq => RetouchPoint) Quick;
             preview_retouch_source (RetouchSourceReq => RetouchSource) Quick;
             preview_retouch_marks (RetouchMarksReq => RetouchMarks) Quick;

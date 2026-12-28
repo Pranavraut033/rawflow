@@ -181,6 +181,7 @@ export const COMMAND_NAMES = [
   "preview_explain_pair",
   "preview_pick_white",
   "preview_crop_frame",
+  "preview_level_lines",
   "preview_retouch_point",
   "preview_retouch_source",
   "preview_retouch_marks",

@@ -17,6 +17,7 @@ pub mod freecard;
 pub mod geometry;
 pub mod index;
 pub mod lens;
+pub mod level;
 pub mod library;
 pub mod local;
 pub mod look;

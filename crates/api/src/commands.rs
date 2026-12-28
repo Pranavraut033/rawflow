@@ -22,6 +22,7 @@ use rawflow_core::edit::{
 };
 use rawflow_core::exif;
 use rawflow_core::export::{self, ExportPlan, ExportSettings};
+use rawflow_core::level::{GuideLine, Levelled};
 use rawflow_core::library::{
     BatchReport, CopyPlan, CopyRestored, Counts, ExportState, Flag, Folder, FolderId, GridOptions,
     Hash, HistoryEntry, Item, ItemKey, Library, LibraryCopy, Meta, Origin, PanelChange, PanelRun,
@@ -744,6 +745,20 @@ pub struct PickWhiteReq {
     pub doc_json: String,
     pub u: f32,
     pub v: f32,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct LevelLinesReq {
+    pub session: SessionId,
+    /// The edit the photo is shown with.
+    pub doc_json: String,
+    /// One line: straighten only (Draw a line). Two to four: straighten, vertical and horizontal (Guided).
+    pub lines: Vec<GuideLine>,
+    /// The lines were drawn on the whole turned photo of the crop tool, not on the cropped one.
+    pub uncropped: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -2531,6 +2546,18 @@ pub fn preview_crop_frame(
 }
 
 /// The place on the decoded frame (what a `Spot` stores) under a click on the shown frame.
+/// The edit straightened by drawn lines (S15 §3.5). Nothing is stored: the UI commits `doc`, which is one undo.
+pub fn preview_level_lines(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: LevelLinesReq,
+) -> Result<Levelled, IpcError> {
+    let doc = parse_doc(&req.doc_json)?;
+    Ok(state
+        .engine
+        .level_lines(req.session, &doc, &req.lines, req.uncropped)?)
+}
+
 pub fn preview_retouch_point(
     state: &AppState,
     _events: &dyn Emit,

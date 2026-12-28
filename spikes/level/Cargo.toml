@@ -1,0 +1,16 @@
+# Throwaway spike (S15 §3.5): can straight lines level a photo by themselves? Not a workspace member.
+[package]
+name = "rawflow-level-spike"
+version = "0.0.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+
+[workspace]
+
+[dependencies]
+rawflow-core = { path = "../../crates/core", default-features = false }
+rayon = "1"
+
+[profile.release]
+debug = false

@@ -24,6 +24,7 @@ use rawflow_core::edit::{
     PreferPair,
 };
 use rawflow_core::export::ExportPlan;
+use rawflow_core::level::Levelled;
 use rawflow_core::library::{
     BatchReport, CopyPlan, Counts, ExportState, Folder, FolderId, HistoryEntry, Item, LibraryCopy,
     Meta, PanelState, PhotoInfo, PhotoState, PhotoVersions, Query,

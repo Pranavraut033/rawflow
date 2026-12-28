@@ -81,6 +81,8 @@ import type { JobDone } from "./JobDone";
 import type { JobFailed } from "./JobFailed";
 import type { JobId } from "./JobId";
 import type { JobProgress } from "./JobProgress";
+import type { LevelLinesReq } from "./LevelLinesReq";
+import type { Levelled } from "./Levelled";
 import type { LibraryChanged } from "./LibraryChanged";
 import type { LibraryCopy } from "./LibraryCopy";
 import type { LibraryCopyReq } from "./LibraryCopyReq";
@@ -506,6 +508,11 @@ export function previewPickWhite(req: PickWhiteReq): Promise<[number, number]> {
 /** `preview_crop_frame` (quick) */
 export function previewCropFrame(req: PreviewHistogramReq): Promise<CropFrame> {
   return invoke<CropFrame>("preview_crop_frame", { req });
+}
+
+/** `preview_level_lines` (quick) */
+export function previewLevelLines(req: LevelLinesReq): Promise<Levelled> {
+  return invoke<Levelled>("preview_level_lines", { req });
 }
 
 /** `preview_retouch_point` (quick) */
@@ -982,6 +989,7 @@ export interface Commands {
   previewExplainPair(req: PreviewExplainPairReq): Promise<ArrayBuffer>;
   previewPickWhite(req: PickWhiteReq): Promise<[number, number]>;
   previewCropFrame(req: PreviewHistogramReq): Promise<CropFrame>;
+  previewLevelLines(req: LevelLinesReq): Promise<Levelled>;
   previewRetouchPoint(req: RetouchPointReq): Promise<RetouchPoint>;
   previewRetouchSource(req: RetouchSourceReq): Promise<RetouchSource>;
   previewRetouchMarks(req: RetouchMarksReq): Promise<RetouchMarks>;
@@ -1136,6 +1144,7 @@ export const commands: Commands = {
   previewExplainPair,
   previewPickWhite,
   previewCropFrame,
+  previewLevelLines,
   previewRetouchPoint,
   previewRetouchSource,
   previewRetouchMarks,

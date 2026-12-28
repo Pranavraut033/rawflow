@@ -1171,6 +1171,15 @@
         "$ref": "#/definitions/FrameRef"
       }
     },
+    "preview_level_lines": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/LevelLinesReq"
+      },
+      "res": {
+        "$ref": "#/definitions/Levelled"
+      }
+    },
     "preview_local_marks": {
       "kind": "quick",
       "req": {
@@ -5611,6 +5620,35 @@
       ],
       "type": "string"
     },
+    "GuideLine": {
+      "additionalProperties": false,
+      "description": "A line drawn on the shown photo, from (`x0`, `y0`) to (`x1`, `y1`) in fractions of the shown frame.",
+      "properties": {
+        "x0": {
+          "format": "double",
+          "type": "number"
+        },
+        "x1": {
+          "format": "double",
+          "type": "number"
+        },
+        "y0": {
+          "format": "double",
+          "type": "number"
+        },
+        "y1": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x0",
+        "x1",
+        "y0",
+        "y1"
+      ],
+      "type": "object"
+    },
     "HandValue": {
       "description": "A value set by hand that Auto would replace.",
       "properties": {
@@ -6774,6 +6812,70 @@
           "type": "object"
         }
       ]
+    },
+    "LevelLinesReq": {
+      "additionalProperties": false,
+      "properties": {
+        "doc_json": {
+          "description": "The edit the photo is shown with.",
+          "type": "string"
+        },
+        "lines": {
+          "description": "One line: straighten only (Draw a line). Two to four: straighten, vertical and horizontal (Guided).",
+          "items": {
+            "$ref": "#/definitions/GuideLine"
+          },
+          "type": "array"
+        },
+        "session": {
+          "$ref": "#/definitions/SessionId"
+        },
+        "uncropped": {
+          "description": "The lines were drawn on the whole turned photo of the crop tool, not on the cropped one.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "doc_json",
+        "lines",
+        "session",
+        "uncropped"
+      ],
+      "type": "object"
+    },
+    "Levelled": {
+      "description": "What the drawn lines make of the edit.",
+      "properties": {
+        "doc": {
+          "$ref": "#/definitions/EditDoc",
+          "description": "The edit with the photo straightened; the edit as it was when `refused` is set. Nothing is stored."
+        },
+        "lines": {
+          "description": "The same lines, in the same order, in fractions of the frame `doc` shows. Send these back with a further line.",
+          "items": {
+            "$ref": "#/definitions/GuideLine"
+          },
+          "type": "array"
+        },
+        "refused": {
+          "description": "Why nothing was changed, as a sentence to show.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "residual_deg": {
+          "description": "Degrees by which the worst line is still off with the best values, also when refused.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "doc",
+        "lines",
+        "residual_deg"
+      ],
+      "type": "object"
     },
     "LibraryChanged": {
       "properties": {

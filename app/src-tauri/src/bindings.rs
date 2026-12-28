@@ -16,6 +16,7 @@ use rawflow_core::edit::{
     PanelControl, PanelSection, PreferPair,
 };
 use rawflow_core::export::{ExportPlan, ExportReport};
+use rawflow_core::level::Levelled;
 use rawflow_core::library::*;
 use rawflow_core::migrate::MigrationReport;
 use rawflow_core::models::ModelInfo;
@@ -186,6 +187,8 @@ fn export_types(dir: &Path) -> Result<(), String> {
     export::<AutoFix>(dir)?;
     export::<AutoReplaces>(dir)?;
     export::<PreferPair>(dir)?;
+    export::<LevelLinesReq>(dir)?;
+    export::<Levelled>(dir)?;
     export::<MigrationReport>(dir)?;
     export::<AutoDoc>(dir)?;
     export::<EditDoc>(dir)?;

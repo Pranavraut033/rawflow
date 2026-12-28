@@ -21,6 +21,7 @@ pub use crate::cull::FocusMap;
 use crate::edit::{self, EditDoc, EditError, HslTab, Spot, SpotKind};
 use crate::geometry::{self, Mapper};
 use crate::lens::Undistort;
+use crate::level::{self, GuideLine, Levelled};
 use crate::local::{self, Grid, Skipped};
 use crate::look::{AutoWb, Params};
 use crate::lut::Lut;
@@ -1925,6 +1926,41 @@ impl Engine {
             aspect,
             ratios: edit::crop_ratios(aspect),
         })
+    }
+
+    /// `doc` straightened by one to four lines drawn on the shown frame (`level.rs`, S15 §3.5); `uncropped` as in
+    /// `DocRequest`. Writes nothing.
+    pub fn level_lines(
+        &self,
+        session: SessionId,
+        doc: &EditDoc,
+        lines: &[GuideLine],
+        uncropped: bool,
+    ) -> Result<Levelled, PreviewError> {
+        let (_, mut p) = resolve_doc(doc)?;
+        p.geometry.uncropped = uncropped;
+        let sess = self.session(session)?;
+        let _work = lock(&sess.work);
+        let dec = self.decoded(&sess)?;
+        let lin = &dec.lin;
+        let full = (lin.w, lin.h);
+        Ok(level::by_lines(
+            doc,
+            &p.geometry,
+            lin.orientation,
+            full,
+            lines,
+        )?)
+    }
+
+    /// `level_lines` for the file at `path` (`on_path`), the lines drawn on the photo as `doc` crops it.
+    pub fn level_lines_path(
+        &self,
+        path: &Path,
+        doc: &EditDoc,
+        lines: &[GuideLine],
+    ) -> Result<Levelled, PreviewError> {
+        self.on_path(path, |id| self.level_lines(id, doc, lines, false))
     }
 
     /// The place on the decoded frame under `(u, v)`, 0..1 of the shown frame, lens correction included (a click of the
