@@ -67,7 +67,7 @@ struct ExtrasRow: View {
         VStack(alignment: .leading, spacing: Scale.Space.s) {
             HStack(alignment: .top, spacing: Scale.Space.s) {
                 VStack(alignment: .leading, spacing: Scale.Space.xs) {
-                    Text(verbatim: model.name)
+                    Text(verbatim: model.name).fontWeight(.semibold)
                     VStack(alignment: .leading, spacing: Scale.Space.xs) {
                         Text(verbatim: model.purpose)
                         Text(verbatim: "\(Navigation.megabytes(model.bytes)) MB · Licence: \(model.license)")

@@ -300,7 +300,7 @@ struct ShellView: View {
     }
 
     /// Not while Import holds a strip against the light: Esc puts that back.
-    private var escGoesBack: Bool { app.nav.escGoesBack && app.card.film?.lit == nil }
+    private var escGoesBack: Bool { app.nav.escGoesBack && app.card.film?.lit == nil && !app.backUp.showsPhoto }
 
     private func viewButton(_ label: String, _ symbol: String, _ view: AppView) -> some View {
         // Back up has no button of its own; its results are under Backups.

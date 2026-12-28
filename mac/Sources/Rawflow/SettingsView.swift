@@ -196,7 +196,7 @@ struct SettingsView: View {
             AlertLine(tokens: tokens, text: why, action: KitAction("Try again") { Task { await model.loadCopies() } })
         }
         if let copies = model.copies {
-            Text(verbatim: CopyWords.last(copies)).font(.scale(.label))
+            if copies.isEmpty { Text(verbatim: CopyWords.last(copies)).font(.scale(.label)) }
             ForEach(copies, id: \.id, content: copyRow)
         } else if model.copiesFailed == nil {
             SkeletonRow(tokens: tokens)

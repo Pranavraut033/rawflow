@@ -294,7 +294,7 @@ struct SlidingTabs<Value: Hashable>: View {
                     VStack(spacing: Scale.Space.xs) {
                         if let symbol {
                             Image(systemName: symbol(item)).symbolEffect(.bounce, value: bounces[item, default: 0])
-                                .accessibilityHidden(true)
+                                .frame(height: 18).accessibilityHidden(true)
                         }
                         Text(verbatim: title(item))
                     }
