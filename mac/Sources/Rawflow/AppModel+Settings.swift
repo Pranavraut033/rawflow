@@ -12,7 +12,7 @@ import RawflowProtocol
 @Observable
 final class SettingsModel {
     /// Theme ids as the core stores them, with their labels.
-    static let themes = [("system", "System"), ("light", "Light"), ("dark", "Dark"), ("high-contrast", "High contrast")]
+    static let themes = [("system", "Same as Mac"), ("light", "Light"), ("dark", "Dark"), ("high-contrast", "High contrast")]
 
     var paired = false
     var author = "Me"
@@ -141,6 +141,12 @@ final class SettingsModel {
 }
 
 extension AppModel {
+    /// A link from another page: the tab of `row`, with the row lit.
+    func openSettings(_ row: SettingsRow) {
+        (settingsTab, settingsRow) = (row.tab, row)
+        go(.settings)
+    }
+
     /// The day's copy of the library, in the background; the core skips it when nothing changed. Asked once a day, also
     /// while the app stays open. A failure is said, and nothing else waits for it.
     func copyLibrary() {

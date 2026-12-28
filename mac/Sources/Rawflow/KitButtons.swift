@@ -270,9 +270,13 @@ struct SlidingTabs<Value: Hashable>: View {
     var size = Scale.Text.body
     let tokens: Tokens
     var help: (Value) -> String = { _ in "" }
+    /// A symbol over each title; it bounces once when its tab is clicked.
+    var symbol: ((Value) -> String)?
     let title: (Value) -> String
     @Namespace private var space
     @State private var byPointer = false
+    @State private var bounces: [Value: Int] = [:]
+    @Environment(\.uiPolicy) private var policy
 
     var body: some View {
         HStack(spacing: look == .pill ? 0 : Scale.Space.l) {
@@ -280,9 +284,17 @@ struct SlidingTabs<Value: Hashable>: View {
                 let on = item == selection
                 Button {
                     byPointer = startedByPointer && !on
+                    if startedByPointer && !policy.settings.reduceMotion { bounces[item, default: 0] += 1 }
                     selection = item
                 } label: {
-                    Text(verbatim: title(item))
+                    VStack(spacing: Scale.Space.xs) {
+                        if let symbol {
+                            Image(systemName: symbol(item)).symbolEffect(.bounce, value: bounces[item, default: 0])
+                                .accessibilityHidden(true)
+                        }
+                        Text(verbatim: title(item))
+                    }
+                        .padding(.vertical, symbol == nil ? 0 : Scale.Space.s)
                         .foregroundStyle(tokens(on ? (look == .pill ? .onAccent : .text) : .muted))
                         .padding(.horizontal, look == .pill ? Scale.Space.m : 0)
                         .frame(minHeight: UIPolicy.minimumTarget)

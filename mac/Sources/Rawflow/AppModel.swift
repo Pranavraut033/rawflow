@@ -154,6 +154,12 @@ final class AppModel {
     @ObservationIgnored private(set) lazy var backUp = BackUpModel(app: self)
     @ObservationIgnored private(set) lazy var backups = BackupsModel(app: self)
 
+    // Settings: its open tab, the row a link leads to, and two choices the engine does not keep yet (this run only).
+    var settingsTab = SettingsTab.general
+    var settingsRow: SettingsRow?
+    var importStyle = ImportStyle.cupboard
+    var showsBackingUp = false
+
     var view: AppView { nav.view }
     /// A click opened this view, not a key: only then does it fade in.
     private(set) var viewByPointer = false

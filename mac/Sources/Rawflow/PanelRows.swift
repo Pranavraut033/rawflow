@@ -72,11 +72,11 @@ struct PanelControlRow: View {
                 Text(verbatim: "\(control.label) needs a one-time download that finds people.")
                     .foregroundStyle(tokens(.muted))
                     .fixedSize(horizontal: false, vertical: true)
-                Button("See Extras in Settings") { model.app.go(.settings) }.kitButton(.link, tokens)
+                Button("See Extras in Settings") { model.app.openSettings(.extra("subject")) }.kitButton(.link, tokens)
                     .help("Its size and licence are there. Nothing downloads until you ask.")
                     .panelStop(control.id, ring: tokens)
                     .onPanelKey {
-                        if $0 == .enter { model.app.go(.settings) }
+                        if $0 == .enter { model.app.openSettings(.extra("subject")) }
                         return $0 == .enter
                     }
             }

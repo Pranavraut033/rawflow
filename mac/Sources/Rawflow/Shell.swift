@@ -283,7 +283,9 @@ struct ShellView: View {
         } else {
             ToolbarPush()
             ToolbarItemGroup(placement: .primaryAction) {
-                ForEach(Navigation.tray(app.jobs, view: app.view), id: \.progress.job) { row in
+                // Settings shows a download on its Extras tab only; from the other tabs it stays in the tray.
+                let shown = app.view == .settings && app.settingsTab != .extras ? .library : app.view
+                ForEach(Navigation.tray(app.jobs, view: shown), id: \.progress.job) { row in
                     JobChip(label: row.label, progress: row.progress, tokens: tokens) { app.cancel(row.progress.job) }
                         .staggerIn(0, active: true)
                 }

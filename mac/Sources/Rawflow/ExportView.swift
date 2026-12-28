@@ -175,8 +175,8 @@ struct ExportView: View {
     @ViewBuilder private var googlePhotos: some View {
         let cloud = app.cloud
         if cloud.photos.isEmpty {
-            Button("Connect Google Photos…") { app.go(.settings) }.kitButton(.link, tokens)
-                .help("Sign in under Cloud accounts in Settings, to add exported JPEGs to an album")
+            Button("Connect Google Photos…") { app.openSettings(.googlePhotos) }.kitButton(.link, tokens)
+                .help("Sign in under Accounts in Settings, to add exported JPEGs to an album")
         } else {
             Toggle(
                 "Add to an album",
