@@ -40,7 +40,9 @@ final class EditModel {
     var baseThumb: NSImage?
     var opening = false
     var showBefore = false
-    /// The before/after split mode (key Y, the rail's split button): the before frame left of the divider, the
+    /// The frame on screen is the photo before its edits.
+    private(set) var beforeShown = false
+    /// The before/after split mode (key Y, the split button beside Before): the before frame left of the divider, the
     /// after frame right of it (S03 §2 row 18). The before toggle stays; turning one on turns the other off.
     var split = false
     var splitGeometry = SplitGeometry()
@@ -64,7 +66,7 @@ final class EditModel {
     /// A pending photo is being read (hashed) before it can be edited.
     var reading = false
     /// The right column's tab; kept across photos. Fine-tune shows each field's total over the preset.
-    var panelTab: PanelTab = .look {
+    var panelTab: PanelTab = .fineTune {
         didSet {
             guard panelTab != oldValue else { return }
             if panelTab == .details { closeupsSoon() }
@@ -166,7 +168,10 @@ final class EditModel {
     private var before = BeforeTracker<BeforeKey>()
     /// Counts document changes made here (edits, undo, redo, restore); a re-read that started before one is
     /// dropped, so it never puts back a document older than one already shown.
-    var docVersion = 0
+    var docVersion = 0 {
+        // Before stays on after a click on its button, so a change must end it, or a slider would seem to do nothing.
+        didSet { if showBefore, docVersion != oldValue { showBefore = false } }
+    }
     /// Bumped by every document change that is not the curve's own (open, history, Auto, a slider); a curve reply
     /// asked of an older epoch, or of another photo, is dropped.
     var epoch = EditEpoch()
@@ -417,7 +422,7 @@ final class EditModel {
         if let session { try? await client.previewClose(PreviewCloseReq(session: session)) }
         current = item
         hash = item.key.hash
-        showBefore = false  // a held `\` ends with the photo it was held on
+        (showBefore, beforeShown) = (false, false)  // a held `\` ends with the photo it was held on
         touched = []
         stored = .unread
         autoReason = nil
@@ -580,8 +585,6 @@ final class EditModel {
         RawflowProtocol.View(center: [0.5, 0.5], viewport: [width, height], zoom: .fit)
     }
 
-    /// Bumped on any key or tool change so the Edit action bar wakes immediately.
-    var barPoke = 0
     /// Space is held on the canvas: shows the hand tool and drags pan even when another tool is active.
     var spaceHeld = false
     /// The keyboard is in the panel of Crop, Retouch or Masks, where Space presses the focused button.
@@ -686,6 +689,7 @@ final class EditModel {
             let image = Self.image(copied, f)
         else { return }
         frame = image
+        if beforeShown != before { beforeShown = before }
         if !before {  // the before frame has no masks
             if skippedMasks != f.skippedMasks { skippedMasks = f.skippedMasks }
             if f.nobodyFound, !nobodyFound { nobodyFound = true }
@@ -1008,7 +1012,7 @@ final class EditModel {
     @ObservationIgnored var versionTask: Task<Void, Never>?
     /// Undo, reset and preset steps on the way: a version command among them could show the wrong edit.
     @ObservationIgnored var wholeEdits = 0
-    /// The version whose chip is a text field, and what is typed there.
+    /// The version being renamed, and what is typed there.
     var renamingVersion: Int?
     var versionDraft = ""
     /// The version the delete dialog asks about.

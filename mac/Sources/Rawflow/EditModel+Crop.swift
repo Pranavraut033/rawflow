@@ -179,7 +179,6 @@ extension EditModel {
     /// The crop & rotate tool on or off (rail, key R); turning it on turns the picker off. Off is Done: only Esc and the
     /// Cancel button drop the crop.
     func toggleCropping() {
-        pokeActionBar()
         if cropping { return keepCrop() }
         guard disabled == nil else { return }
         guard turning == 0 else { return cropWanted.toggle() }
@@ -385,9 +384,26 @@ extension EditModel {
         next?()
     }
 
-    /// The rail's Adjust: no tool. The open one closes and keeps its work.
-    func adjust() {
-        pokeActionBar()
+    /// What is open at the right of the photo.
+    var tool: EditTool {
+        cropping ? .crop : masking ? .masks : retouching ? .retouch : EditTool(panelTab)
+    }
+
+    /// Opens a tool; the one open until now closes and keeps its work.
+    func openTool(_ next: EditTool) {
+        switch next {
+        case .crop: if !cropping { toggleCropping() }
+        case .masks: if !masking { toggleMasking() }
+        case .retouch: if !retouching { toggleRetouching() }
+        default:
+            // Set at once: a crop still being kept stays in front of it until it has closed.
+            if let panel = next.panel, tool != next { panelTab = panel }
+            adjust()
+        }
+    }
+
+    /// No tool on the photo.
+    private func adjust() {
         closeTool()
         picking = false
         keepCrop()

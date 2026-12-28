@@ -16,7 +16,7 @@ public enum ToastPile {
     public static let gap = Scale.Space.s
     public static let width: CGFloat = 380
     public static let clearHeight: CGFloat = 28
-    /// Past Edit's tool rail (44 wide) and under its step bar and versions strip, the same in every view. "Clear all" fits
+    /// Under a trip's step bar and clear of the window's edge, the same in every view. "Clear all" fits
     /// above the pile within `top`, so the cards stay under the pointer when they spread.
     public static let leading: CGFloat = 44 + Scale.Space.l
     public static let top: CGFloat = stepBar + 1 + 32 + Scale.Space.s

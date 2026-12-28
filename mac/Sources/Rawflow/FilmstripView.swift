@@ -1,10 +1,49 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The filmstrip under the canvas, and its tiles.
+// The filmstrip under the canvas, its tiles, and the line over it: what to do with several photos, and how it went.
 import AppKit
 import RawflowKit
 // Named one by one: the generated `View` (`preview::View`) would hide SwiftUI's.
 import struct RawflowProtocol.Item
+import struct RawflowProtocol.JobProgress
 import SwiftUI
+
+/// One line, always there, so the photo above never moves.
+struct StripLine: View {
+    let model: EditModel
+    let tokens: Tokens
+    @Environment(\.uiPolicy) private var policy
+
+    var body: some View {
+        let app = model.app
+        let n = app.editTargets.count
+        HStack(spacing: Scale.Space.s) {
+            if n > 1 {
+                Text(verbatim: "\(n) selected").fontWeight(.semibold).numberRoll(n)
+                Group {
+                    Button("Apply this edit…") { app.applyPicker() }
+                        .help(Text(verbatim: "Put this photo's edit on the \(n) selected photos"))
+                    Button("Auto look") { app.autoEdit() }
+                        .help(Text(verbatim: "Pick a look for each of the \(n) selected photos"))
+                }
+                .kitButton(.chip(on: false), tokens)
+                .disabled(model.controlsOff || app.batchRunning)
+                Button("Select none") { app.perform("select.none") }.kitButton(.link, tokens).foregroundStyle(tokens(.muted))
+            } else if app.items.count > 1 {
+                Text("⌘-click or ⇧-click photos to change several at once").foregroundStyle(tokens(.muted))
+            }
+            Spacer(minLength: Scale.Space.s)
+            BatchLine(app: app, tokens: tokens)
+            ForEach(Navigation.tray(app.jobs, view: .edit), id: \.progress.job) { row in
+                JobChip(label: row.label, progress: row.progress, tokens: tokens) { app.cancel(row.progress.job) }
+            }
+        }
+        .font(.scale(.label))
+        .lineLimit(1)
+        .padding(.horizontal, Scale.Space.m)
+        .frame(height: 32)
+        .motion(.standard, value: n > 1)
+    }
+}
 
 struct FilmstripView: View {
     @Bindable var model: EditModel
@@ -81,12 +120,21 @@ private struct FilmTile: View {
         let current = model.current?.key == item.key
         let selected = app.selection.contains(item.key)
         let versions = VersionTabs.badge(item.versions)
+        let flag = app.marked(item).flag
         Button(action: pick) {
             FadeImage(
                 image: image ?? app.lastThumbs[item.key], failed: failed,
                 contentMode: .fill, cornerRadius: Scale.Radius.medium, tokens: tokens
             )
             .frame(width: 96, height: 64)
+            .opacity(flag == .reject ? 0.45 : 1)
+            .overlay(alignment: .topLeading) {
+                if flag != .none {
+                    Image(systemName: flag == .pick ? "checkmark.circle.fill" : "xmark.circle.fill").font(.scale(.body))
+                        .foregroundStyle(tokens(.surface), tokens(flag == .pick ? .success : .danger))
+                        .padding(Scale.Space.xs)
+                }
+            }
             .overlay(alignment: .topTrailing) {
                 if selected && !current {
                     Image(systemName: "checkmark.circle.fill").font(.scale(.body))
@@ -112,9 +160,69 @@ private struct FilmTile: View {
         }
         .kitButton(.tile, tokens)
         .help(Text(verbatim: item.name))
-        .accessibilityLabel(Text(verbatim: item.name + (versions.map { ", \($0) versions" } ?? "") + (item.offline ? ", offline" : "")))
+        .accessibilityLabel(Text(verbatim: item.name + (flag == .pick ? ", kept" : flag == .reject ? ", rejected" : "") + (versions.map { ", \($0) versions" } ?? "") + (item.offline ? ", offline" : "")))
         .accessibilityAddTraits(selected ? .isSelected : [])
+        .contextMenu {
+            // On the selection when this photo is in it, else on this photo alone.
+            let acted = selected ? app.items.filter { app.selection.contains($0.key) } : [item]
+            Button("Keep") { app.flag(.pick, targets: acted) }
+            Button("Reject") { app.flag(.reject, targets: acted) }
+            Button("Unflag") { app.flag(.none, targets: acted) }
+        }
         // Asks again when the key changes (the photo was read), an edit dropped the image, or a failure was cleared.
         .task(id: image == nil && !failed ? item.key : nil) { await app.thumbnail(item) }
+    }
+}
+
+/// At the right of the line over the filmstrip: the running paste, apply or Auto batch with Cancel (Tauri `TopBar.tsx`), then the last batch's
+/// line with Undo and its skipped photos (Tauri `ActionBar.tsx`). Not animated: a key can start a batch (⌘V).
+struct BatchLine: View {
+    let app: AppModel
+    let tokens: Tokens
+    @State private var details = false
+
+    private func label(_ p: JobProgress) -> String? {
+        switch p.kind {
+        case .pasteBatch: "Pasting…"
+        case .applyPresetBatch: "Applying…"
+        case .autoBatch: "Auto…"
+        default: nil
+        }
+    }
+
+    var body: some View {
+        let running = app.jobs.values.sorted { $0.job < $1.job }.first { label($0) != nil }
+        HStack(spacing: 0) {
+            // A finished batch with nothing skipped is a toast (`runBatch`); the line stays for one that is running,
+            // failed, or has skipped photos to show.
+            let note = app.editBatch.flatMap { $0.report.map { !$0.skipped.isEmpty } ?? ($0.kind == .error) ? $0 : nil }
+            if running != nil || note != nil {
+                Group {
+                    if let running, let text = label(running) {
+                        JobChip(label: text, progress: running, tokens: tokens) { app.cancel(running.job) }
+                    } else if let note {
+                        HStack(spacing: Scale.Space.s) {
+                            NoticeLine(kind(note), note.text, tokens)
+                            if let r = note.report, !r.skipped.isEmpty {
+                                Button("Show details") { details = true }.kitButton(.link, tokens)
+                            }
+                            if let r = note.report, !r.changed.isEmpty, !note.undone {
+                                Button("Undo") { app.undoBatch(inEdit: true) }.kitButton(.link, tokens)
+                            }
+                        }
+                        .font(.scale(.label))
+                        .accessibilityElement(children: .contain)
+                    }
+                }
+                .sheet(isPresented: $details) { SkippedSheet(report: app.editBatch?.report) }
+            }
+        }
+    }
+
+    /// What the line says, as a symbol: skipped photos are a warning; a finished batch that changed some is a success.
+    private func kind(_ note: BatchNote) -> NoticeKind {
+        guard let report = note.report else { return .info }
+        if !report.skipped.isEmpty { return .warning }
+        return report.changed.isEmpty ? .info : .success
     }
 }

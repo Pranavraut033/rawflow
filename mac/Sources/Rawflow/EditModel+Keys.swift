@@ -35,7 +35,7 @@ extension EditModel {
             let on = !(clipHighlights || clipShadows)
             (clipHighlights, clipShadows) = (on, on)
         case "go.preset_search":
-            panelTab = .look
+            openTool(.look)
             searchFocus = true
         case "photo.rotate_left": rotate(-1)
         case "photo.rotate_right": rotate(1)

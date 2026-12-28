@@ -569,11 +569,7 @@ struct CropPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Crop & rotate")
-                .font(.scale(.body)).fontWeight(.semibold).foregroundStyle(tokens(.text))
-                .accessibilityAddTraits(.isHeader)
-                .padding(.horizontal, Scale.Space.m)
-                .padding(.top, Scale.Space.m)
+            PanelTitle(title: EditTool.crop.title, tokens: tokens) {}
             ScrollView {
                 VStack(alignment: .leading, spacing: Scale.Space.m) {
                     aspect
@@ -768,7 +764,7 @@ private enum CropStop: Hashable {
     case lock, swap, ratio(String), slider(String), turn(Int), flip(Bool), guide, reset, cancel, done
 }
 
-/// A slider row of the crop panel on the panel's grid: label, slider, value, reset, and "?" in learning mode.
+/// A slider row of the crop panel on the panel's grid: label, reset, "?" in learning mode, slider, value.
 private struct GeometryRow: View {
     let model: EditModel
     let control: GeometryControl
@@ -785,11 +781,6 @@ private struct GeometryRow: View {
                 .contentShape(.rect)
                 .onTapGesture(count: 2) { model.resetGeometry(control.path) }
                 .help(Text(verbatim: control.help))
-            GeometrySlider(model: model, control: control, typing: $typing, tokens: tokens)
-                .focused(focus, equals: .slider(control.path))
-            ValueField(model: model, control: control, typing: $typing, tokens: tokens) {
-                focus.wrappedValue = .slider(control.path)
-            }
             ResetButton(model: model, control: control, tokens: tokens)
             if model.learningMode {
                 Group {
@@ -801,6 +792,11 @@ private struct GeometryRow: View {
                     }
                 }
                 .frame(width: PanelGrid.help)
+            }
+            GeometrySlider(model: model, control: control, typing: $typing, tokens: tokens)
+                .focused(focus, equals: .slider(control.path))
+            ValueField(model: model, control: control, typing: $typing, tokens: tokens) {
+                focus.wrappedValue = .slider(control.path)
             }
         }
         .frame(height: PanelGrid.rowHeight)

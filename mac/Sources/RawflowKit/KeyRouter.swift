@@ -101,7 +101,7 @@ public enum PanelKey: Equatable, Sendable {
     case leave
     /// Tab, ⇧Tab: the next or previous region.
     case region(backward: Bool)
-    /// 1 to 3: a panel tab, counted from 0.
+    /// 1 to 7: a tool, in the order of its column, counted from 0.
     case tab(Int)
 
     public init?(_ press: KeyCombo) {
@@ -119,7 +119,9 @@ public enum PanelKey: Equatable, Sendable {
         case "Enter" where bare: self = .enter
         case "Escape" where bare: self = .leave
         case "Backspace" where bare, "0" where bare: self = .reset
-        case "1" where bare, "2" where bare, "3" where bare, "4" where bare: self = .tab(Int(press.key)! - 1)
+        case let digit where bare:
+            guard let n = Int(digit), (1...EditTool.allCases.count).contains(n) else { return nil }
+            self = .tab(n - 1)
         default: return nil
         }
     }
@@ -293,6 +295,7 @@ public struct KeyRouter: Sendable {
 extension KeyMenuItem {
     /// What the mouse does in Edit and no menu shows. For the shortcut sheet only: these are not keys.
     public static let mouse = [
+        ("mouse.before", "Press and hold", "On the photo at Fit: before your edits, until you let go"),
         ("mouse.zoom", "Double-click", "On the photo: 100 % at that point, and back to Fit"),
         ("mouse.favourite", "Right-click", "On a preset: add to or remove from favourites"),
     ].map { KeyMenuItem(action: $0, label: $2, menu: "", shown: [$1], keyEquivalent: nil) }

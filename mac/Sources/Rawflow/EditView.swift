@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The compact Edit view (design/wireframes/v2-edit-compact.html, approved for SwiftUI): tool rail, canvas, right
-// panel and filmstrip. The toolbar, footer and start-up states are the shell's (`Shell.swift`). Text from data uses
-// `Text(verbatim:)`.
+// The Edit view (S15 §3.1): the photo, the open tool's panel, the column of tools, and the filmstrip. The right side
+// changes the photo, the window's toolbar (`EditBar`) changes the view, and nothing lies on the photo but the handles of
+// the open tool. The toolbar, footer and start-up states are the shell's (`Shell.swift`).
 import AppKit
 import RawflowKit
-// Named one by one: the generated `View` (`preview::View`) would hide SwiftUI's.
-import struct RawflowProtocol.TripStatusReq
 import SwiftUI
 
 struct EditView: View {
@@ -13,20 +11,12 @@ struct EditView: View {
     let tokens: Tokens
     let policy: UIPolicy
     @FocusState private var focus: FocusStop?
-    /// The rail button the keyboard is on, by its label.
-    @FocusState private var railAt: String?
 
-    /// The stops this view has now (S10 §2.7.3): no presets panel yet; the top bar is the window toolbar. The
-    /// action bar is disabled and the panel empty with no photo open.
+    /// The stops this view has now: the top bar is the window toolbar.
     private var present: Set<FocusStop> {
-        // ponytail: the step bar is not a stop yet: S14 §2.13 item 4 does not name it.
         // ponytail: help line is not a stop until the accessibility pass (owner, 2026-12-13).
-        var stops: Set<FocusStop> = [.toolStrip, .photo, .filmstrip]
-        if model.current != nil {
-            if !model.versionsOff { stops.insert(.versions) }
-            if !model.cropping { stops.insert(.actionBar) }  // not drawn under the crop frame
-            if model.cropping || model.toolOpen || model.panel != nil { stops.insert(.rightPanel) }
-        }
+        var stops: Set<FocusStop> = [.photo, .toolStrip, .filmstrip]
+        if model.current != nil, model.cropping || model.toolOpen || model.panel != nil { stops.insert(.rightPanel) }
         return stops
     }
 
@@ -34,37 +24,29 @@ struct EditView: View {
         // Regions are declared in `UIPolicy.focusOrder`, each a focus section; Tab moves between them by that order
         // (`tab`), and arrows move inside one.
         VStack(spacing: 0) {
-            // Always there, so the photo under it never moves.
-            TripBar(
-                app: model.app, trip: model.currentFolderId.map { TripStatusReq(folder: $0, trip: nil) }, tokens: tokens
-            )
-            .background(Backdrop(region: .header, policy: policy, tokens: tokens))
-            divider
             HStack(spacing: 0) {
-                rail.frame(width: 44).background(Backdrop(region: .toolRail, policy: policy, tokens: tokens))
-                    .onKeyPress(keys: [.tab, Self.backTab]) { tab($0, from: .toolStrip) }
+                CanvasView(model: model, tokens: tokens, policy: policy, focus: $focus, tab: tab)
                     .focusSection()
-                divider
-                VStack(spacing: 0) {
-                    VersionStrip(model: model, tokens: tokens, focus: $focus, tab: tab)
-                        .background(Backdrop(region: .toolbar, policy: policy, tokens: tokens))
-                        .focusSection()
-                    divider
-                    CanvasView(model: model, tokens: tokens, policy: policy, focus: $focus, tab: tab)
-                        .focusSection()
-                }
                 divider
                 rightPanel
                     .frame(width: PanelView.width)
                     .background(Backdrop(region: .rightPanel, policy: policy, tokens: tokens))
                     .focusSection()
+                divider
+                ToolColumn(model: model, tokens: tokens, focus: $focus, tab: tab)
+                    .frame(width: ToolColumn.width)
+                    .background(Backdrop(region: .tools, policy: policy, tokens: tokens))
+                    .focusSection()
             }
             divider
-            FilmstripView(model: model, tokens: tokens, focus: $focus, tab: tab)
-                .frame(height: 84)
-                .background(Backdrop(region: .filmstrip, policy: policy, tokens: tokens))
-                .focusSection()
+            VStack(spacing: 0) {
+                StripLine(model: model, tokens: tokens)
+                FilmstripView(model: model, tokens: tokens, focus: $focus, tab: tab).frame(height: 84)
+            }
+            .background(Backdrop(region: .filmstrip, policy: policy, tokens: tokens))
+            .focusSection()
         }
+        .versionQuestions(model)
         .sheet(isPresented: Binding(get: { model.app.pasting }, set: { model.app.pasting = $0 })) {
             PasteSheet(
                 initial: model.app.pasteGroups, tokens: tokens,
@@ -95,31 +77,37 @@ struct EditView: View {
         }
     }
 
-    /// The controls of Crop, Retouch or Masks while it is on, else the tabs.
+    /// The controls of Crop, Retouch or Masks while it is on, else the panel.
     @ViewBuilder private var rightPanel: some View {
         if model.cropping {
-            // The binding covers all that is inside: Tab lands on the first control, and it stays set on any other.
-            CropPanel(model: model, tokens: tokens)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .focused($focus, equals: .rightPanel)
-                .onKeyPress(keys: [.tab, Self.backTab]) { tab($0, from: .rightPanel) }
+            toolPanel { CropPanel(model: model, tokens: tokens) }
         } else if model.retouching {
-            RetouchPanel(model: model, tokens: tokens)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .focused($focus, equals: .rightPanel)
-                .onKeyPress(keys: [.tab, Self.backTab]) { tab($0, from: .rightPanel) }
+            toolPanel { RetouchPanel(model: model, tokens: tokens) }
         } else if model.masking {
-            MaskPanel(model: model, extras: model.app.extras, tokens: tokens)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .focused($focus, equals: .rightPanel)
-                .onKeyPress(keys: [.tab, Self.backTab]) { tab($0, from: .rightPanel) }
+            toolPanel { MaskPanel(model: model, extras: model.app.extras, tokens: tokens) }
         } else {
             PanelView(model: model, tokens: tokens, focus: $focus, tab: tab)
         }
     }
 
+    /// The binding covers all that is inside: Tab lands on the first control, and it stays set on any other.
+    private func toolPanel(@ViewBuilder _ panel: () -> some View) -> some View {
+        panel()
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .focused($focus, equals: .rightPanel)
+            .onKeyPress(keys: [.tab, Self.backTab]) { tab($0, from: .rightPanel) }
+            // 1 to 7 open a tool, as in the other panels.
+            .onKeyPress(characters: .decimalDigits) { press in
+                guard !model.fieldEditing, !(NSApp.keyWindow?.firstResponder is NSText),
+                    case .tab(let i)? = PanelKey(KeyCombo(press))
+                else { return .ignored }
+                model.openTool(EditTool.allCases[i])
+                return .handled
+            }
+    }
+
     /// Tab or ⇧Tab in a region: the next stop of `UIPolicy.focusOrder` that can take focus now. Each region is one stop;
-    /// what is inside takes the arrows. The action bar's buttons keep AppKit's key-view loop, and so does the inside of the
+    /// what is inside takes the arrows. AppKit's key-view loop still walks the inside of the
     /// right panel with Full Keyboard Access (`PanelView.key`).
     private func tab(_ press: KeyPress, from stop: FocusStop) -> KeyPress.Result {
         let backward = press.modifiers.contains(.shift) || press.key == Self.backTab
@@ -137,82 +125,6 @@ struct EditView: View {
 
     // A shape, not a bare Color: a Color overlay spreads into the safe area and ran up through the toolbar.
     private var divider: some View { Divider().overlay(Rectangle().fill(tokens(.line))) }
-
-    private var rail: some View {
-        GlassRail(glass: policy.backdrop(.toolRail) == .glass) {
-            ForEach(railItems, id: \.label) { item in
-                if item.label == "Focus peek" { Rectangle().fill(tokens(.line)).frame(width: 20, height: 1) }
-                railButton(item)
-            }
-            Spacer()
-        }
-    }
-
-    private struct RailItem {
-        let symbol: String
-        let label: String
-        var key: String?
-        let on: Bool
-        var off = false
-        var tip = ""
-        var action: () -> Void = {}
-    }
-
-    private var railItems: [RailItem] {
-        [
-            // No tool is on; pressed, it ends the one that is.
-            RailItem(
-                symbol: "slider.horizontal.3", label: "Adjust", on: !(model.cropping || model.toolOpen || model.picking)
-            ) { model.adjust() },
-            RailItem(
-                symbol: "crop.rotate", label: "Crop & rotate", key: "tool.crop", on: model.cropping, off: model.controlsOff
-            ) { model.toggleCropping() },
-            RailItem(
-                symbol: "bandage", label: "Retouch", key: "tool.retouch", on: model.retouching, off: model.controlsOff
-            ) { model.toggleRetouching() },
-            RailItem(
-                symbol: "circle.lefthalf.filled", label: "Masks", key: "tool.masks", on: model.masking, off: model.controlsOff
-            ) { model.toggleMasking() },
-            RailItem(
-                symbol: "eyedropper", label: "White balance picker", key: "tool.wb_picker", on: model.picking,
-                off: model.controlsOff
-            ) { model.togglePicking() },
-            RailItem(symbol: "scope", label: "Focus peek", on: model.focusPeek, off: model.current == nil) {
-                model.toggleFocusPeek()
-            },
-            RailItem(
-                symbol: "square.split.2x1", label: "Before and after split", key: "view.split", on: model.split,
-                off: model.current == nil || model.toolOpen, tip: " · hold \\ for before"
-            ) { model.toggleSplit() },
-        ]
-    }
-
-    /// The rail is one stop: ↑ and ↓ move along its buttons, Return presses.
-    @ViewBuilder private func railButton(_ item: RailItem) -> some View {
-        let button = RailButton(
-            symbol: item.symbol, on: item.on, glass: policy.backdrop(.toolRail) == .glass, tokens: tokens,
-            help: Self.tip(item.label, item.key, model.app.router) + item.tip, action: item.action
-        )
-        .accessibilityLabel(Text(verbatim: item.label))
-        .accessibilityAddTraits(item.on ? .isSelected : [])
-        .focusable()
-        .focused($railAt, equals: item.label)
-        .focusEffectDisabled()
-        .overlay { FocusRingShape(on: railAt == item.label, tokens: tokens, cornerRadius: Scale.Radius.medium) }
-        .onPanelKey { key in
-            switch key {
-            case .control(let by):
-                let free = railItems.filter { !$0.off }.map(\.label)
-                if let at = free.firstIndex(of: item.label), free.indices.contains(at + by) { railAt = free[at + by] }
-            case .enter: item.action()
-            case .leave where !model.cropping && !model.toolOpen: focus = .photo
-            default: return false
-            }
-            return true
-        }
-        .disabled(item.off)
-        if item.label == "Adjust" { button.focused($focus, equals: .toolStrip) } else { button }
-    }
 
     /// "Crop (R)": the label and the action's first key from `keys.json`, when it has one.
     static func tip(_ label: String, _ action: String?, _ router: KeyRouter?) -> String {

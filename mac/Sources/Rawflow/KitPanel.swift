@@ -4,8 +4,8 @@
 import RawflowKit
 import SwiftUI
 
-/// The columns of a panel row, the same in every row: label, slider (fills), value, reset, "?" in learning mode. The
-/// reset and "?" columns are kept while empty (a `Color.clear`, not an empty `Group`), so the sliders line up.
+/// The columns of a panel row, the same in every row: label, reset, slider (fills), value, which ends at the panel's edge.
+/// The reset column is kept while empty (a `Color.clear`, not an empty `Group`), so nothing moves when a value changes.
 enum PanelGrid {
     static let label: CGFloat = 84
     static let value: CGFloat = 48
@@ -14,11 +14,30 @@ enum PanelGrid {
     static let rowHeight: CGFloat = 26
 }
 
-/// The header of a panel section: a hairline over it, a title that opens and closes what follows, and a slot at the
+/// What is open at the right of the photo, by name, at the same place and height for every tool.
+struct PanelTitle<Accessory: View>: View {
+    let title: String
+    let tokens: Tokens
+    @ViewBuilder let accessory: Accessory
+
+    var body: some View {
+        HStack(spacing: Scale.Space.xs) {
+            Text(verbatim: title).font(.scale(.heading)).foregroundStyle(tokens(.text)).lineLimit(1)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            accessory
+        }
+        .padding(.horizontal, Scale.Space.m)
+        .frame(height: 44)
+    }
+}
+
+/// The header of a panel section: a hairline over it, an icon, a title that opens and closes what follows, and a slot at the
 /// right for small buttons. A click eases the change, a key makes it at once. The title takes the focus; its keys are the
 /// caller's.
 struct PanelSectionHeader<Accessory: View>: View {
     let title: String
+    var symbol: String?
     @Binding var open: Bool
     let tokens: Tokens
     @ViewBuilder let accessory: Accessory
@@ -31,13 +50,16 @@ struct PanelSectionHeader<Accessory: View>: View {
                 policy.easeIfClicked(open ? .exit : .standard) { open.toggle() }
             } label: {
                 HStack(spacing: Scale.Space.xs) {
-                    Image(systemName: "chevron.right")
-                        .font(.scale(.caption)).fontWeight(.semibold)
-                        .foregroundStyle(tokens(.muted))
-                        .rotationEffect(.degrees(open ? 90 : 0))
-                        .frame(width: Scale.Space.m)
+                    if let symbol {
+                        Image(systemName: symbol).font(.scale(.body)).foregroundStyle(tokens(.muted))
+                            .frame(width: 20, alignment: .leading).accessibilityHidden(true)
+                    }
                     Text(verbatim: title).font(.scale(.body)).fontWeight(.semibold).foregroundStyle(tokens(.text))
                         .lineLimit(1)
+                    Image(systemName: "chevron.right")
+                        .font(.scale(.caption)).imageScale(.small).fontWeight(.semibold)
+                        .foregroundStyle(tokens(.muted))
+                        .rotationEffect(.degrees(open ? 90 : 0))
                     Spacer(minLength: 0)
                 }
                 .frame(minHeight: UIPolicy.minimumTarget)
