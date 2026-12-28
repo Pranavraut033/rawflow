@@ -20,6 +20,8 @@ enum KitButton: Equatable {
     case row(on: Bool = false)
     /// A photo or card: an outline on hover, so nothing tints the photo. No ring: its grid takes the focus as a whole.
     case tile
+    /// A `.tile` that is a frame of film: square, and it stays where it is while pressed, so the strip does not tear.
+    case frame
 
     /// A button's height, for a line that keeps its place while it has no button.
     static let height: CGFloat = 28
@@ -50,6 +52,7 @@ struct KitButtonStyle: ButtonStyle {
         private var radius: CGFloat {
             switch kind {
             case .chip, .link: Scale.Radius.small
+            case .frame: 0
             default: Scale.Radius.medium
             }
         }
@@ -72,7 +75,7 @@ struct KitButtonStyle: ButtonStyle {
 
         private var fill: Color {
             if let solid { return tokens(solid).opacity(pressed ? 0.8 : hot ? 0.9 : 1) }
-            if kind == .link || kind == .tile { return .clear }
+            if [.link, .tile, .frame].contains(kind) { return .clear }
             return tokens(.text).opacity(pressed ? 0.14 : hot ? 0.08 : 0)
         }
 
@@ -80,7 +83,7 @@ struct KitButtonStyle: ButtonStyle {
         private var outline: Color {
             switch kind {
             case .secondary, .chip(on: false): tokens(.muted).opacity(0.5)
-            case .tile: hot ? tokens(.muted) : .clear
+            case .tile, .frame: hot ? tokens(.muted) : .clear
             default: .clear
             }
         }
@@ -101,7 +104,7 @@ struct KitButtonStyle: ButtonStyle {
             case .row:
                 configuration.label.frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, Scale.Space.s).frame(minHeight: UIPolicy.minimumTarget)
-            case .tile:
+            case .tile, .frame:
                 configuration.label
             }
         }
@@ -117,9 +120,10 @@ struct KitButtonStyle: ButtonStyle {
                         .motion(.fast, value: hovered)
                 }
                 .contentShape(.rect)
-                .pressScale(pressed)
+                .pressScale(pressed && kind != .frame)
+                .opacity(pressed && kind == .frame ? 0.8 : 1)
                 .opacity(enabled || busy ? 1 : 0.4)
-                .overlay { FocusRingShape(on: focused && kind != .tile, tokens: tokens, cornerRadius: radius) }
+                .overlay { FocusRingShape(on: focused && kind != .tile && kind != .frame, tokens: tokens, cornerRadius: radius) }
                 .hovering($hovered)
                 .loadStage(busy, $stage)
         }

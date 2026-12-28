@@ -46,6 +46,9 @@ struct StripLine: View {
 }
 
 struct FilmstripView: View {
+    fileprivate static let photo = CGSize(width: 96, height: 64)
+    static let height = Film.frame(photo).height + Scale.Space.s * 2
+
     @Bindable var model: EditModel
     let tokens: Tokens
     let focus: FocusState<FocusStop?>.Binding
@@ -65,9 +68,9 @@ struct FilmstripView: View {
             }
             ScrollViewReader { scroller in
                 ScrollView(.horizontal) {
-                    LazyHStack(spacing: Scale.Space.xs) {
-                        ForEach(model.items) { item in
-                            FilmTile(model: model, item: item, tokens: tokens) { pick(item) }
+                    LazyHStack(spacing: 0) {
+                        ForEach(Array(model.items.enumerated()), id: \.element.id) { i, item in
+                            FilmTile(model: model, item: item, number: i + 1, tokens: tokens) { pick(item) }
                         }
                     }
                     .padding(.horizontal, Scale.Space.s)
@@ -106,10 +109,11 @@ struct FilmstripView: View {
 }
 
 /// One photo of the filmstrip. No focus ring: the strip takes the focus as a whole (arrow keys move the photo), and the
-/// current photo's stroke shows where you are.
+/// current photo's outline shows where you are.
 private struct FilmTile: View {
     let model: EditModel
     let item: Item
+    let number: Int
     let tokens: Tokens
     let pick: () -> Void
 
@@ -122,43 +126,34 @@ private struct FilmTile: View {
         let versions = VersionTabs.badge(item.versions)
         let flag = app.marked(item).flag
         Button(action: pick) {
-            FadeImage(
-                image: image ?? app.lastThumbs[item.key], failed: failed,
-                contentMode: .fill, cornerRadius: Scale.Radius.medium, tokens: tokens
-            )
-            .frame(width: 96, height: 64)
-            .opacity(flag == .reject ? 0.45 : 1)
-            .overlay(alignment: .topLeading) {
-                if flag != .none {
-                    Image(systemName: flag == .pick ? "checkmark.circle.fill" : "xmark.circle.fill").font(.scale(.body))
-                        .foregroundStyle(tokens(.surface), tokens(flag == .pick ? .success : .danger))
-                        .padding(Scale.Space.xs)
+            FilmFrame(number: "\(number)", chosen: current, alsoChosen: selected, tokens: tokens) {
+                FadeImage(
+                    image: image ?? app.lastThumbs[item.key], failed: failed,
+                    contentMode: .fill, cornerRadius: .zero, tokens: tokens
+                )
+                .frame(width: FilmstripView.photo.width, height: FilmstripView.photo.height)
+                .opacity(flag == .reject ? 0.45 : 1)
+                .overlay(alignment: .topLeading) {
+                    if flag != .none {
+                        mark(flag == .pick ? "checkmark.circle.fill" : "xmark.circle.fill", .surface, flag == .pick ? .success : .danger)
+                    }
                 }
-            }
-            .overlay(alignment: .topTrailing) {
-                if selected && !current {
-                    Image(systemName: "checkmark.circle.fill").font(.scale(.body))
-                        .foregroundStyle(tokens(.onAccent), tokens(.accent)).padding(Scale.Space.xs)
+                .overlay(alignment: .topTrailing) {
+                    if selected && !current { mark("checkmark.circle.fill", .onAccent, .accent) }
                 }
-            }
-            .overlay(alignment: .bottomTrailing) {
-                if item.offline {
-                    HintChip("Offline", symbol: "externaldrive.badge.xmark", tokens).padding(Scale.Space.xs / 2)
+                .overlay(alignment: .bottomTrailing) {
+                    if item.offline {
+                        HintChip("Offline", symbol: "externaldrive.badge.xmark", tokens).padding(Scale.Space.xs)
+                    }
                 }
-            }
-            .overlay(alignment: .bottomLeading) {
-                if let versions {
-                    HintChip("\(versions)", symbol: "square.on.square", tokens).padding(Scale.Space.xs / 2)
-                }
-            }
-            .overlay {
-                if current || selected {
-                    RoundedRectangle(cornerRadius: Scale.Radius.medium)
-                        .strokeBorder(tokens(.info), lineWidth: current ? 2 : 1)
+                .overlay(alignment: .bottomLeading) {
+                    if let versions {
+                        HintChip("\(versions)", symbol: "square.on.square", tokens).padding(Scale.Space.xs)
+                    }
                 }
             }
         }
-        .kitButton(.tile, tokens)
+        .kitButton(.frame, tokens)
         .help(Text(verbatim: item.name))
         .accessibilityLabel(Text(verbatim: item.name + (flag == .pick ? ", kept" : flag == .reject ? ", rejected" : "") + (versions.map { ", \($0) versions" } ?? "") + (item.offline ? ", offline" : "")))
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -171,6 +166,13 @@ private struct FilmTile: View {
         }
         // Asks again when the key changes (the photo was read), an edit dropped the image, or a failure was cleared.
         .task(id: image == nil && !failed ? item.key : nil) { await app.thumbnail(item) }
+    }
+
+    /// On a disc of its own, so it is told apart from any photo.
+    private func mark(_ symbol: String, _ glyph: Token, _ disc: Token) -> some View {
+        Image(systemName: symbol).font(.scale(.body)).foregroundStyle(tokens(glyph), tokens(disc))
+            .padding(1).background(tokens(.surface), in: .circle)
+            .padding(Scale.Space.xs)
     }
 }
 

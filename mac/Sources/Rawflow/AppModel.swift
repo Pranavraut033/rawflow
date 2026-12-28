@@ -86,6 +86,8 @@ final class AppModel {
     @ObservationIgnored private var tripsAsked = 0
     @ObservationIgnored private var tripsShown = 0
     var selection = Selection()
+    /// How large Library's grid shows a photo.
+    var thumbSize = ThumbSize()
     var presets: [PresetEntry] = []
     var learningMode = true
     /// "Cannot use this folder" (Tauri `Library.tsx`): the core's message.

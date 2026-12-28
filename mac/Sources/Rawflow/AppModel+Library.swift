@@ -71,7 +71,7 @@ struct MarkChange {
 extension AppModel {
     static let libraryActions: Set<String> = [
         "file.add_folder", "photo.open", "select.all", "select.none", "photo.rate", "photo.pick", "photo.reject",
-        "photo.unflag", "photo.prev", "photo.next", "select.extend", "edit.undo", "edit.redo",
+        "photo.unflag", "photo.prev", "photo.next", "select.extend", "edit.undo", "edit.redo", "view.zoom_in", "view.zoom_out",
     ]
 
     /// Start-up (Tauri `openLibrary`): the last folder when it is still listed and online, else all folders; then
@@ -280,6 +280,9 @@ extension AppModel {
         case "photo.unflag": flag(.none)
         case "edit.undo": undoMarks()
         case "edit.redo": redoMarks()
+        // Four of the slider's steps: fewer often leave as many photos in a row as before.
+        case "view.zoom_in": thumbSize.set(thumbSize.points + 4 * ThumbSize.step, glides: false)
+        case "view.zoom_out": thumbSize.set(thumbSize.points - 4 * ThumbSize.step, glides: false)
         case "photo.prev": moveCursor(-1)
         case "photo.next": moveCursor(1)
         case "select.extend": selection.extend(by: key.hasSuffix("Left") ? -1 : 1, in: items)

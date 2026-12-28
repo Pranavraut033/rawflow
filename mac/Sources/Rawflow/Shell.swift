@@ -274,7 +274,7 @@ struct ShellView: View {
             Button("Back", systemImage: "chevron.left") { app.back() }
                 .help(app.nav.escGoesBack ? "Back (Esc)" : "Back")
                 .disabled(!app.nav.canGoBack)
-                .keyboardShortcut(app.nav.escGoesBack ? .cancelAction : nil)
+                .keyboardShortcut(app.nav.escGoesBack && !app.backUp.showsPhoto ? .cancelAction : nil)
         }
         // At the left and in every view, so they never move. The window's title is not shown beside them.
         PlainToolbarItem { ViewTabs(app: app, tokens: tokens) }
