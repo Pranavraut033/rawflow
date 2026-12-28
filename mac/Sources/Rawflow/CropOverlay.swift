@@ -622,7 +622,15 @@ struct CropPanel: View {
 
     private var rotate: some View {
         VStack(alignment: .leading, spacing: Scale.Space.xs) {
-            PanelSubheader(title: "Rotate", tokens: tokens)
+            PanelSubheader(title: "Rotate", tokens: tokens) {
+                // Its place is kept, so nothing below moves when Guided starts.
+                button(.removeLine, .chip(on: false), "Remove line", help: "Remove the line used last (Delete)", model.removeGuide) {
+                    Text("Remove line")
+                }
+                .disabled(!canRemoveLine)
+                .opacity(model.level.mode == .guided ? 1 : 0)
+                .accessibilityHidden(model.level.mode != .guided)
+            }
             row(.straighten)
             LazyVGrid(columns: columns, spacing: Scale.Space.xs) {
                 turn(-1, "rotate.left", "Rotate left", "photo.rotate_left")
@@ -635,20 +643,17 @@ struct CropPanel: View {
                 level(.guided, "perspective", "Guided", "Draw two to four lines along edges that should be straight")
             }
             LevelHint(model: model, tokens: tokens)
-            if model.level.mode == .guided {
-                button(.removeLine, .secondary, "Remove line", help: "Remove the line used last (Delete)", model.removeGuide) {
-                    Text("Remove line")
-                }
-                .disabled(model.guides.isEmpty)
-            }
         }
         // Delete is Remove line here too, but not on the slider, whose own Delete resets it.
         .onKeyPress(keys: [.delete, .deleteForward]) { _ in
-            guard model.level.mode == .guided, !model.fieldEditing, focus != .slider(GeometryControl.straighten.path) else { return .ignored }
+            guard model.level.mode == .guided, !model.fieldEditing, focus != .slider(GeometryControl.straighten.path)
+            else { return .ignored }
             model.removeGuide()
             return .handled
         }
     }
+
+    private var canRemoveLine: Bool { model.level.mode == .guided && !model.guides.isEmpty }
 
     private func level(_ mode: LevelMode, _ symbol: String, _ name: String, _ help: String) -> some View {
         let on = model.level.mode == mode
@@ -769,8 +774,8 @@ struct CropPanel: View {
     private var stops: [[CropStop]] {
         [
             model.canSwap ? [.lock, .swap] : [.lock], ratios.map { .ratio($0.id) },
-            [.slider(GeometryControl.straighten.path)], [.turn(-1), .turn(1), .flip(true), .flip(false)],
-            [.level(.line), .level(.guided)], model.level.mode == .guided && !model.guides.isEmpty ? [.removeLine] : [],
+            canRemoveLine ? [.removeLine] : [], [.slider(GeometryControl.straighten.path)], [.turn(-1), .turn(1), .flip(true), .flip(false)],
+            [.level(.line), .level(.guided)],
             [.slider(GeometryControl.vertical.path)], [.slider(GeometryControl.horizontal.path)], [.guide],
             [.reset, .cancel, .done],
         ].filter { !$0.isEmpty }

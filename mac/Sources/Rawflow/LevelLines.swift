@@ -37,6 +37,8 @@ struct LevelLines: View {
         let from: CGPoint
         /// `DocPath.geometryKey` at the press: a line is of no use on a photo that has turned since.
         let key: String
+        /// The lines at the press: an undo or Delete meanwhile makes `end` another line's.
+        let guides: [GuideLine]
         var moved = false
     }
 
@@ -162,12 +164,12 @@ struct LevelLines: View {
         let key = DocPath.geometryKey(model.doc)
         if let end = end(at: p, in: guides) {
             model.level.picked = end
-            placing = Placing(end: end, line: guides[end.line], from: p, key: key)
+            placing = Placing(end: end, line: guides[end.line], from: p, key: key, guides: guides)
         } else if full {
             ignored = true
         } else {
             let start = unitPoint(p, in: CGRect(origin: .zero, size: size))
-            placing = Placing(end: nil, line: GuideLine(start, start), from: p, key: key)
+            placing = Placing(end: nil, line: GuideLine(start, start), from: p, key: key, guides: guides)
         }
     }
 
@@ -176,10 +178,16 @@ struct LevelLines: View {
         guard let done = placing else { return }
         placing = nil
         guard done.moved, done.key == DocPath.geometryKey(model.doc) else { return }
-        let (a, b) = (at(done.line.end(false)), at(done.line.end(true)))
-        // Shorter, and its two ends could not be told apart. The core has its own least length.
-        guard hypot(b.x - a.x, b.y - a.y) >= UIPolicy.minimumTarget else { return model.refuseLine() }
-        if let end = done.end { model.moveGuide(end, to: done.line) } else { model.drawLine(done.line) }
+        guard longEnough(done.line) else { return model.refuseLine() }
+        guard let end = done.end else { return model.drawLine(done.line) }
+        if model.guides == done.guides { model.moveGuide(end, to: done.line) }
+    }
+
+    /// Its two ends can be told apart, and it is over the core's least length, 2 % of the long side: Guided's first line
+    /// is not sent alone, so the core would refuse it only with the second.
+    private func longEnough(_ line: GuideLine) -> Bool {
+        let (a, b) = (at(line.end(false)), at(line.end(true)))
+        return hypot(b.x - a.x, b.y - a.y) >= max(UIPolicy.minimumTarget, 0.025 * max(size.width, size.height))
     }
 
     /// Always handled: the photo's own arrows would open another photo.
@@ -196,7 +204,8 @@ struct LevelLines: View {
         default: p.y += by
         }
         let to = CGPoint(x: p.x / size.width, y: p.y / size.height)
-        model.moveGuide(end, to: model.guides[end.line].moving(end.second, to: to))
+        let line = model.guides[end.line].moving(end.second, to: to)
+        if longEnough(line) { model.moveGuide(end, to: line) }
         return .handled
     }
 }

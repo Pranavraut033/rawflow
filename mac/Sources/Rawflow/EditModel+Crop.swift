@@ -636,7 +636,7 @@ extension EditModel {
     var levelNote: String? { level.note.flatMap { $0.key == DocPath.geometryKey(doc) ? $0.text : nil } }
 
     /// The line stays out, and the mode stays on for another try.
-    func refuseLine(_ why: String = "That line is too short to use. Draw a longer one.") {
+    func refuseLine(_ why: String = "That line cannot be used. Draw a longer one on the photo.") {
         level.say(why, on: doc)
         announce(why)
     }
