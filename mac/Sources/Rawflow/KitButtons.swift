@@ -195,7 +195,18 @@ private struct HoverRow: ViewModifier {
     }
 }
 
+private struct Slides<Value: Equatable>: ViewModifier {
+    let byPointer: Bool
+    let value: Value
+    @Environment(\.uiPolicy) private var policy
+
+    func body(content: Content) -> some View { content.animation(byPointer ? policy.swiftUI(.move) : nil, value: value) }
+}
+
 extension View {
+    /// The marker of the chosen one glides for a click and jumps for a key. Put it on the choices alone.
+    func slides(_ byPointer: Bool, value: some Equatable) -> some View { modifier(Slides(byPointer: byPointer, value: value)) }
+
     /// The kit's button styles. While `busy` the button cannot fire, keeps its width, and shows a spinner after 200 ms.
     func kitButton(_ kind: KitButton, _ tokens: Tokens, busy: Bool = false) -> some View {
         buttonStyle(KitButtonStyle(kind: kind, tokens: tokens, busy: busy)).focusEffectDisabled().disabled(busy)
@@ -232,12 +243,12 @@ struct SlidingTabs<Value: Hashable>: View {
     let items: [Value]
     @Binding var selection: Value
     var look = Look.underline
+    var size = Scale.Text.body
     let tokens: Tokens
     var help: (Value) -> String = { _ in "" }
     let title: (Value) -> String
     @Namespace private var space
     @State private var byPointer = false
-    @Environment(\.uiPolicy) private var policy
 
     var body: some View {
         HStack(spacing: look == .pill ? 0 : Scale.Space.l) {
@@ -259,12 +270,12 @@ struct SlidingTabs<Value: Hashable>: View {
                 .help(Text(verbatim: help(item)))
             }
         }
-        .font(.scale(.body))
+        .font(size == .heading ? .title3 : .scale(size))
         .background {
             if look == .pill { RoundedRectangle(cornerRadius: Scale.Radius.small).strokeBorder(tokens(.line)) }
         }
         // Only the tabs: the content that follows the selection is not in this animation.
-        .animation(byPointer ? policy.swiftUI(.move) : nil, value: selection)
+        .slides(byPointer, value: selection)
         .onChange(of: selection) { byPointer = false }
         .accessibilityElement(children: .contain)
     }

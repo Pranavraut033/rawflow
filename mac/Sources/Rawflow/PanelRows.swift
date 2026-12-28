@@ -28,7 +28,17 @@ struct PanelControlRow: View {
     /// Nothing is written while a photo opens: the document is still the last one's.
     private func write(_ change: () -> Void) { if model.disabled == nil { change() } }
 
-    private var isSlider: Bool { if case .slider = control.kind { true } else { false } }
+    /// Its "?" stands beside its name.
+    private var named: Bool {
+        switch control.kind {
+        case .slider, .switch, .choice: true
+        default: false
+        }
+    }
+    private var explain: AnyView? {
+        model.learningMode && !control.fields.isEmpty
+            ? AnyView(ExplainButton(model: model, control: control, tokens: tokens)) : nil
+    }
     /// Its sliders each have a menu of their own, and its heading resets all of them.
     private var hasSliders: Bool {
         switch control.kind {
@@ -40,7 +50,7 @@ struct PanelControlRow: View {
     var body: some View {
         // "?" on top-level rows with fields; HSL and split children have none, their heading has it.
         HelpColumn(
-            model: model, control: control.fields.isEmpty ? nil : control, tokens: tokens, inline: isSlider || hasSliders
+            model: model, control: control.fields.isEmpty ? nil : control, tokens: tokens, inline: named || hasSliders
         ) { rowBody }
             .id(control.id)
             .contextMenu {
@@ -83,7 +93,7 @@ struct PanelControlRow: View {
             let locked = model.switchLocked(control)
             PanelRow(
                 control: control, tokens: tokens, wide: true, locked: locked, changed: (own ?? d) != d,
-                reset: { write { model.reset(control) } }
+                reset: { write { model.reset(control) } }, beside: explain
             ) {
                 Toggle(isOn: Binding(get: { on }, set: { next in write { model.setToggle(control, next) } })) {
                     Text(verbatim: control.label)
@@ -107,7 +117,7 @@ struct PanelControlRow: View {
         case .choice(let d, let options):
             let chosen = DocPath.get(model.doc, control.id)?.string ?? d
             PanelRow(
-                control: control, tokens: tokens, changed: chosen != d, reset: { write { model.reset(control) } }
+                control: control, tokens: tokens, changed: chosen != d, reset: { write { model.reset(control) } }, beside: explain
             ) {
                 Picker(selection: Binding(get: { chosen }, set: { next in write { model.setChoice(control, next) } })) {
                     ForEach(options, id: \.value) { Text(verbatim: $0.label).tag($0.value) }
@@ -167,47 +177,47 @@ struct HelpColumn<Row: View>: View {
     }
 }
 
-/// The grid of a row (`PanelGrid`): label, what the control draws up to the end of the value column, reset. The reset
-/// column is always there: a reset button once the photo has its own value, a lock while the preset holds the control.
+/// The grid of a row (`PanelGrid`): label, reset, then what the control draws up to the panel's edge. The reset's place
+/// is always there: a button once the photo has its own value, a lock while the preset holds the control.
 private struct PanelRow<Content: View>: View {
     let control: PanelControl
     let tokens: Tokens
     /// The label takes the space of a slider too: a switch has none.
     var wide = false
-    /// Two lines: the label and reset, then the content across the row (sliders).
+    /// Two lines: the label, reset and value, then the content across the row (sliders).
     var stacked = false
     var locked = false
     let changed: Bool
     let reset: () -> Void
     /// A double-click on the label; nil is `reset`.
     var glide: (() -> Void)?
-    /// Stacked rows: what follows the name ("?"), and what sits at the right of the title line (value, step arrows).
+    /// What follows the name ("?"), and what ends the title line of a stacked row (the value).
     var beside: AnyView?
     var trailing: AnyView?
     @ViewBuilder let content: Content
 
     var body: some View {
         if stacked {
-            // A slider: its name, "?", value and reset on one line, then the slider across the whole row, so a small
+            // A slider: its name, "?", reset and value on one line, then the slider across the whole row, so a small
             // move of the knob is a small change.
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: Scale.Space.xs) {
                     label
                     beside
+                    resetSlot
                     Spacer(minLength: 0)
                     trailing
-                    resetSlot
                 }
                 .frame(height: Self.titleHeight)
                 HStack(spacing: Scale.Space.xs) { content }.frame(height: PanelGrid.rowHeight)
             }
         } else {
             HStack(spacing: Scale.Space.xs) {
-                label
-                    .frame(maxWidth: wide ? .infinity : PanelGrid.label, alignment: .leading)
-                    .frame(width: wide ? nil : PanelGrid.label)
-                content
+                label.frame(width: wide ? nil : PanelGrid.label, alignment: .leading)
+                beside
                 resetSlot
+                if wide { Spacer(minLength: 0) }
+                content
             }
             .frame(height: PanelGrid.rowHeight)
         }
@@ -259,7 +269,7 @@ struct SliderRow: View, Equatable {
     var percent = false
     /// Learning mode shows a "?" beside the name.
     var explain = false
-    /// Name, slider and value on one line, without the step arrows: the eight colours of the mixer.
+    /// Name, slider and value on one line, the eight colours of the mixer.
     var oneLine = false
     /// A fine-tune field's total text, tick, spoken value and lock, read by the parent; nil for any other slider.
     var fine: EditModel.FineRead? = nil
@@ -292,25 +302,6 @@ struct SliderRow: View, Equatable {
         typing = true
     }
 
-    /// One of the two small arrows beside the value: one step a click (⇧ ten, ⌥ a tenth), repeating while held. The
-    /// slider itself is what VoiceOver adjusts, so the arrows are hidden from it.
-    private func stepArrow(_ symbol: String, _ direction: Double) -> some View {
-        Button {
-            let keys = NSEvent.modifierFlags
-            let size = keys.contains(.shift) ? 10 : keys.contains(.option) ? 0.1 : 1
-            write { model.nudge(control, steps: direction * size) }
-        } label: {
-            Image(systemName: symbol).font(.scale(.caption)).imageScale(.small).fontWeight(.semibold)
-                .foregroundStyle(tokens(.muted))
-                .frame(width: PanelGrid.reset, height: PanelGrid.rowHeight / 2)
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .buttonRepeatBehavior(.enabled)
-        .help(Text(verbatim: "One step \(direction > 0 ? "up" : "down") · ⇧ ten steps · ⌥ a tenth"))
-        .accessibilityHidden(true)
-    }
-
     /// Return and Esc give the focus back to the slider.
     private func stopTyping() {
         typing = false
@@ -338,25 +329,22 @@ struct SliderRow: View, Equatable {
                         if !focused { typing = false }
                     }
                     .frame(width: PanelGrid.value, height: UIPolicy.minimumTarget)
+                    .padding(.horizontal, Scale.Space.xs)
                     .background(tokens(.bg), in: .rect(cornerRadius: Scale.Radius.small))
             } else {
                 Button { type(full) } label: {
                     Text(verbatim: text).lineLimit(1)
                         .foregroundStyle(tokens(differs ? .text : .muted))
                         .frame(width: PanelGrid.value, height: UIPolicy.minimumTarget, alignment: .trailing)
+                        .padding(.horizontal, Scale.Space.xs)
                 }
                 .ringButton(tokens)
                 .accessibilityLabel(Text(verbatim: "Type a value for \(control.label)"))
             }
         }
         .monospacedDigit()
-    }
-
-    private var stepArrows: some View {
-        VStack(spacing: 0) {
-            stepArrow("chevron.up", 1)
-            stepArrow("chevron.down", -1)
-        }
+        // The digits end at the panel's edge; the hover fill reaches a little past them.
+        .padding(.horizontal, -Scale.Space.xs)
     }
 
     var body: some View {
@@ -373,7 +361,7 @@ struct SliderRow: View, Equatable {
                 reset: { write { model.reset(control) } }, glide: glideBack,
                 beside: explain && model.learningMode
                     ? AnyView(ExplainButton(model: model, control: control, tokens: tokens)) : nil,
-                trailing: AnyView(HStack(spacing: Scale.Space.xs) { field; stepArrows })
+                trailing: AnyView(field)
             ) {
                 KitSlider(
                     value: value, range: lo...hi, label: control.label, origin: lo < 0 ? d : nil, tick: fine?.tick,

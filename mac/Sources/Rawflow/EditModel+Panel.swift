@@ -34,15 +34,25 @@ extension EditModel {
         }
     }
 
-    /// The "All" rows the filter leaves.
+    /// What the Details panel shows at its top, as on a camera's display, and under it with an icon each.
+    static let exposureFacts = ["Aperture", "Shutter", "ISO", "Focal length"]
+    static let iconFacts = ["Camera", "Lens", "Captured", "GPS", "File name", "Dimensions", "File size"]
+
+    /// The facts of these names the file has, in this order.
+    func facts(_ names: [String]) -> [Detail2] {
+        names.compactMap { name in importantShown.first { $0.label == name } }
+    }
+
+    /// The rows of "All details" the filter leaves: every fact that does not stand at the top.
     var detailsShown: [Detail2] {
-        (details?.all ?? []).filter {
+        let top = Self.exposureFacts + Self.iconFacts
+        return (importantShown.filter { !top.contains($0.label) } + (details?.all ?? [])).filter {
             detailsFilter.isEmpty || $0.label.localizedCaseInsensitiveContains(detailsFilter)
                 || $0.value.localizedCaseInsensitiveContains(detailsFilter)
         }
     }
 
-    /// The "Important" rows: the core's facts, then the exposure the preset and Auto aim for, which belongs to the edit.
+    /// The important rows: the core's facts, then the exposure the preset and Auto aim for, which belongs to the edit.
     var importantShown: [Detail2] {
         (details?.important ?? [])
             + (fineMeta.map { [Detail2(label: "Exposure target", value: String(format: "%+.1f EV", $0.targetEv))] } ?? [])
@@ -153,11 +163,13 @@ extension EditModel {
         let fields = info == nil ? [] : InfoField.allCases.map(\.rawValue)
         let about = PanelStops(
             id: DetailsPanel.description, controls: fields + [DetailsPanel.rating, DetailsPanel.flag])
-        guard details != nil else { return [closeups, about] }
+        guard details != nil else { return [about, closeups] }
+        let open = openSections.contains(DetailsPanel.all)
         return [
-            closeups, about,
-            PanelStops(id: DetailsPanel.important, controls: [DetailsPanel.copyAll] + importantShown.map(\.label)),
-            PanelStops(id: DetailsPanel.all, controls: detailsShown.map(\.label)),
+            PanelStops(
+                id: DetailsPanel.important, controls: facts(Self.exposureFacts + Self.iconFacts).map(\.label) + [DetailsPanel.copyAll]),
+            about, closeups,
+            PanelStops(id: DetailsPanel.all, controls: open ? detailsShown.map(\.label) : []),
         ]
     }
 

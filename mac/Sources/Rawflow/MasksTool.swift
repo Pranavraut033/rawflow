@@ -155,19 +155,13 @@ struct MaskPanel: View {
     var body: some View {
         let masks = model.masks
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("Masks")
-                    .font(.scale(.body)).fontWeight(.semibold).foregroundStyle(tokens(.text))
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 0)
+            PanelTitle(title: EditTool.masks.title, tokens: tokens) {
                 Button("Delete all", action: model.clearMasks)
                     .kitButton(.secondary, tokens)
                     .help("Delete every mask")
                     .pressStop($focus, equals: .clear, tokens: tokens, press: model.clearMasks)
                     .disabled(masks.isEmpty || model.controlsOff)
             }
-            .padding(.horizontal, Scale.Space.m)
-            .padding(.top, Scale.Space.m)
             ScrollView {
                 VStack(alignment: .leading, spacing: Scale.Space.m) {
                     add(full: masks.count >= MaskLayout.most)

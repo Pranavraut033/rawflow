@@ -318,7 +318,6 @@ extension EditModel {
 
     /// The white balance picker on or off (the panel button, the rail, key W; Esc cancels).
     func togglePicking() {
-        pokeActionBar()
         if picking {
             picking = false
         } else if disabled == nil {

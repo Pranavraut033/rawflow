@@ -509,7 +509,6 @@ final class AppModel {
     }
 
     func perform(_ action: String, key: String = "") {
-        if view == .edit { edit.pokeActionBar() }
         if view == .library, Self.libraryActions.contains(action) { return library(action, key: key) }
         // The selection is the library's, shared with the filmstrip; ⇧ arrows need an open photo to start from.
         if view == .edit, ["select.all", "select.none", "select.extend"].contains(action) {

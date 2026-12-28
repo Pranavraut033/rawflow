@@ -31,7 +31,7 @@ struct SectionView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            PanelSectionHeader(title: section.label, open: model.open(section.id), tokens: tokens) {
+            PanelSectionHeader(title: section.label, symbol: Self.symbol(section.id), open: model.open(section.id), tokens: tokens) {
                 if expanded {
                     buttons.transition(policy.fade)
                 } else if model.isEdited(section.id) {
@@ -107,6 +107,18 @@ struct SectionView: View {
         .accessibilityValue(open.wrappedValue ? "expanded" : "collapsed")
         .panelStop(Self.more, ring: tokens)
         .foldKeys(open)
+    }
+
+    static func symbol(_ section: String) -> String? {
+        switch section {
+        case "light": "sun.max"
+        case "wb": "thermometer.medium"
+        case "colour": "drop"
+        case "detail": "triangle"
+        case "effects": "sparkles"
+        case "optics": "camera.aperture"
+        default: nil
+        }
     }
 
     /// Every geometry control lives in the Crop & rotate tool and the spots in Retouch, not in the Fine-tune panel; Auto is

@@ -153,19 +153,13 @@ struct RetouchPanel: View {
     var body: some View {
         let kinds = model.spots.map(\.kind)
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("Retouch")
-                    .font(.scale(.body)).fontWeight(.semibold).foregroundStyle(tokens(.text))
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 0)
+            PanelTitle(title: EditTool.retouch.title, tokens: tokens) {
                 Button("Reset all", action: model.clearSpots)
                     .kitButton(.secondary, tokens)
                     .help("Remove every spot")
                     .pressStop($focus, equals: .reset, tokens: tokens, press: model.clearSpots)
                     .disabled(kinds.isEmpty || model.controlsOff)
             }
-            .padding(.horizontal, Scale.Space.m)
-            .padding(.top, Scale.Space.m)
             ScrollViewReader { scroller in
                 ScrollView {
                     VStack(alignment: .leading, spacing: Scale.Space.m) {

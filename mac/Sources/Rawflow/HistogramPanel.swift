@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The top of the Fine-tune tab, which does not scroll: histogram, clipping switches and the panel menu.
+// The top of the Fine-tune panel, which does not scroll: histogram and clipping switches. And the actions of every panel.
 import RawflowKit
 // Named one by one: the generated `View` (`preview::View`) would hide SwiftUI's.
 import struct RawflowProtocol.Histogram
@@ -23,11 +23,37 @@ private struct HistogramBox: View {
     let model: EditModel
     let tokens: Tokens
 
-    var body: some View { HistogramView(histogram: model.histogram, tokens: tokens) }
+    @State private var pointed = false
+
+    var body: some View {
+        HistogramView(histogram: model.histogram, tokens: tokens)
+            .overlay { if pointed { names.transition(.opacity) } }
+            .motion(.fast, value: pointed)
+            .onHover { pointed = $0 }
+    }
+
+    /// The names of the curve's parts, while the pointer is here (S15 §3.9).
+    private var names: some View {
+        GeometryReader { geo in
+            ForEach(CurveRow.parts, id: \.name) { part in
+                Rectangle().fill(tokens(.line)).frame(width: 1)
+                    .position(x: part.x * geo.size.width, y: geo.size.height / 2)
+            }
+            HStack(spacing: 0) {
+                ForEach(CurveRow.parts, id: \.name) { part in
+                    Text(verbatim: part.name).font(.scale(.caption)).foregroundStyle(tokens(.text))
+                        .lineLimit(1).minimumScaleFactor(0.8).allowsTightening(true)
+                        .frame(maxWidth: .infinity)
+                        .background(tokens(.bg).opacity(0.8))
+                }
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
 }
 
-/// Under the histogram: the two clipping switches and the panel menu. It just fits the panel's width, so a switch stands
-/// close to its word and the menu reaches into the panel's margin.
+/// Under the histogram: the two clipping switches.
 struct ClippingRow: View {
     @Bindable var model: EditModel
     let tokens: Tokens
@@ -49,52 +75,75 @@ struct ClippingRow: View {
             .labelsHidden()
             .toggleStyle(.switch)
             .controlSize(.mini)
-            PanelMenu(model: model, tokens: tokens).padding(.trailing, -Scale.Space.s)
         }
         .font(.scale(.caption))
         .foregroundStyle(tokens(.muted))
     }
 }
 
-/// What the panel shows, and its layout (Tauri `Panel.tsx`).
-private struct PanelMenu: View {
+/// At the right of a panel's title: copy and paste, and a menu with what acts on the whole edit. In Fine-tune it also has
+/// what the panel shows, and its layout (Tauri `Panel.tsx`).
+struct PanelActions: View {
     let model: EditModel
     let tokens: Tokens
 
+    private func tip(_ label: String, _ action: String) -> Text { Text(verbatim: EditView.tip(label, action, model.app.router)) }
+
     var body: some View {
-        Menu {
-            Toggle(
-                "Learning mode",
-                isOn: Binding(get: { model.learningMode }, set: { model.setLearningMode($0) }))
-            Button("Show everything") { model.panelChange(.showEverything) }
-            Button("Reset layout") { model.panelChange(.resetLayout) }
-            Menu("Customise") {
-                ForEach((model.panel?.sections ?? []).filter(SectionView.adapts)) { section in
-                    Section(section.label) {
-                        ForEach(section.controls.filter { !SectionView.isHiddenInPanel($0) }) { control in
-                            Toggle(
-                                isOn: Binding(
-                                    get: { model.isFront(control.id) },
-                                    set: { model.panelChange($0 ? .pin : .unpin, control.id) })
-                            ) { Text(verbatim: control.label) }
-                            .disabled(!model.canPin(control.id))
-                        }
+        let app = model.app
+        let off = model.controlsOff || app.batchRunning
+        HStack(spacing: Scale.Space.xs) {
+            Button("Copy") { model.copyEdits() }
+                .kitButton(.chip(on: false), tokens)
+                .disabled(model.hash == nil || model.controlsOff)
+                .help(tip("Copy this photo's edit", "edit.copy"))
+            Button("Paste…") { app.paste() }
+                .kitButton(.chip(on: false), tokens)
+                .disabled(off)
+                .help(tip("Choose what to paste", "edit.paste_picker"))
+            Menu {
+                Button("Use the edit of the photo before") { app.applyPrevious() }.disabled(off || app.previousPhoto == nil)
+                Button("Reset to original") { model.resetAll() }.disabled(!model.canReset)
+                if model.panelTab == .fineTune {
+                    Divider()
+                    Group { layout }.disabled(model.panel == nil || model.controlsOff)
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .frame(width: UIPolicy.minimumTarget, height: UIPolicy.minimumTarget)
+                    .contentShape(.rect)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .hoverRow(tokens)
+            .pointerStyle(.link)
+            .help("More for this edit")
+            .accessibilityLabel("More for this edit")
+            .disabled(model.current == nil)
+        }
+    }
+
+    @ViewBuilder private var layout: some View {
+        Toggle(
+            "Learning mode",
+            isOn: Binding(get: { model.learningMode }, set: { model.setLearningMode($0) }))
+        Button("Show everything") { model.panelChange(.showEverything) }
+        Button("Reset layout") { model.panelChange(.resetLayout) }
+        Menu("Customise") {
+            ForEach((model.panel?.sections ?? []).filter(SectionView.adapts)) { section in
+                Section(section.label) {
+                    ForEach(section.controls.filter { !SectionView.isHiddenInPanel($0) }) { control in
+                        Toggle(
+                            isOn: Binding(
+                                get: { model.isFront(control.id) },
+                                set: { model.panelChange($0 ? .pin : .unpin, control.id) })
+                        ) { Text(verbatim: control.label) }
+                        .disabled(!model.canPin(control.id))
                     }
                 }
             }
-        } label: {
-            Image(systemName: "ellipsis")
-                .frame(width: UIPolicy.minimumTarget, height: UIPolicy.minimumTarget)
-                .contentShape(.rect)
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .hoverRow(tokens)
-        .pointerStyle(.link)
-        .help("Panel menu")
-        .accessibilityLabel("Panel menu")
-        .disabled(model.panel == nil || model.controlsOff)
     }
 }
 

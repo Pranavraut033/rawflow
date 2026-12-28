@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The one file where glass and material appear (S14 §2.12, §2.13 item 3). macOS 26 gets Liquid Glass: the window
-// toolbar (system), the tool rail's buttons and the state-card buttons. macOS 15 gets the rail on `.regularMaterial`
-// and bordered buttons. Toasts are `.regularMaterial` on both. Reduce transparency turns all of it solid. Apart from
-// what floats over it (the action bar, the toasts), never on or around the photo.
+// The one file where glass and material appear (S14 §2.12, §2.13 item 3). The window's toolbar is the system's own glass;
+// here are its spacing and its one tinted button, and the toasts on `.regularMaterial`. Reduce transparency turns the
+// toasts solid. Never on or around the photo.
 import RawflowKit
 import SwiftUI
 
@@ -36,148 +35,37 @@ struct Backdrop: View {
         case .solid(let token):
             Rectangle().fill(tokens(token))
         case .glass:
-            if #available(macOS 26, *) {
-                // On macOS 26 the glass sits on the rail's buttons (`RailButton`); glass on glass muddies both.
-                Rectangle().fill(tokens(.surface))
-            } else {
-                Rectangle().fill(.regularMaterial)
-            }
+            Rectangle().fill(.regularMaterial)
         }
     }
 }
 
-/// The tool rail's column. On macOS 26 a `GlassEffectContainer`, so the buttons' glass shapes blend as one.
-struct GlassRail<Content: View>: View {
-    let glass: Bool
+/// Toolbar content without the round glass behind it: words, not buttons.
+struct PlainToolbarItem<Content: View>: ToolbarContent {
+    var placement = ToolbarItemPlacement.navigation
     @ViewBuilder let content: Content
 
-    var body: some View {
-        if #available(macOS 26, *), glass {
-            GlassEffectContainer(spacing: Scale.Space.xs) { column }
+    var body: some ToolbarContent {
+        if #available(macOS 26, *) {
+            ToolbarItem(placement: placement) { content }.sharedBackgroundVisibility(.hidden)
         } else {
-            column
-        }
-    }
-
-    private var column: some View {
-        VStack(spacing: Scale.Space.xs) { content }.padding(.vertical, Scale.Space.s)
-    }
-}
-
-/// Native `ButtonStyle` for `RailButton`: full-rect click target, hover, pressed, disabled and focus-ring states.
-struct RailButtonStyle: ButtonStyle {
-    let on: Bool
-    let glass: Bool
-    let tokens: Tokens
-    let cornerRadius: CGFloat
-
-    func makeBody(configuration: Configuration) -> some View {
-        RailLabel(
-            configuration: configuration, on: on, glass: glass, tokens: tokens, cornerRadius: cornerRadius)
-    }
-
-    private struct RailLabel: View {
-        let configuration: Configuration
-        let on: Bool
-        let glass: Bool
-        let tokens: Tokens
-        let cornerRadius: CGFloat
-        @Environment(\.isEnabled) private var enabled
-        @Environment(\.isFocused) private var focused
-        @State private var hovered = false
-
-        private var background: Color {
-            if on {
-                if !enabled { return tokens(.accent) }
-                if configuration.isPressed { return tokens(.accent).opacity(0.75) }
-                return hovered ? tokens(.accent).opacity(0.9) : tokens(.accent)
-            }
-            if glass {
-                if configuration.isPressed && enabled { return tokens(.text).opacity(0.14) }
-                return hovered && enabled ? tokens(.text).opacity(0.08) : .clear
-            }
-            if configuration.isPressed && enabled { return tokens(.text).opacity(0.16) }
-            return hovered && enabled ? tokens(.text).opacity(0.09) : .clear
-        }
-
-        private var foreground: Color {
-            if on { return tokens(.onAccent) }
-            return hovered && enabled ? tokens(.text) : tokens(.muted)
-        }
-
-        var body: some View {
-            configuration.label
-                .frame(width: 28, height: 28)
-                .feedbackFill(
-                    background, cornerRadius: cornerRadius, hovered: hovered, pressed: configuration.isPressed)
-                .foregroundStyle(foreground)
-                .contentShape(.rect)
-                .pressScale(configuration.isPressed)
-                .opacity(enabled ? 1 : 0.38)
-                .overlay { FocusRingShape(on: focused, tokens: tokens, cornerRadius: cornerRadius) }
-                .hovering($hovered)
+            ToolbarItem(placement: placement) { content }
         }
     }
 }
 
-/// One icon button of the rail: interactive Liquid Glass on macOS 26 when off; a solid accent fill when on.
-struct RailButton: View {
-    let symbol: String
-    let on: Bool
-    let glass: Bool
-    let tokens: Tokens
-    /// The tooltip. Set on the button inside the glass: an interactive glass effect takes the hover, so a `.help`
-    /// outside it never shows.
-    var help = ""
-    let action: () -> Void
-    @Environment(\.isEnabled) private var enabled
-
-    var body: some View {
-        // The on button keeps a solid accent fill: a glass tint fades in an inactive window, and `onAccent` on a
-        // faded tint drops below 3:1. Solid `accent`/`onAccent` is a pair `check_contrast.py` checks.
-        if #available(macOS 26, *), glass, !on {
-            Button(action: action) {
-                Image(systemName: symbol)
-                    .frame(width: 28, height: 28)
-                    .contentShape(.rect)
-            }
-            .buttonStyle(RailButtonStyle(on: false, glass: true, tokens: tokens, cornerRadius: Scale.Radius.medium))
-            .focusEffectDisabled()
-            .help(help)
-            .glassEffect(.regular.interactive(enabled), in: .rect(cornerRadius: Scale.Radius.medium))
-        } else {
-            Button(action: action) {
-                Image(systemName: symbol)
-                    .frame(width: 28, height: 28)
-                    .contentShape(.rect)
-            }
-            .buttonStyle(RailButtonStyle(on: on, glass: false, tokens: tokens, cornerRadius: Scale.Radius.medium))
-            .focusEffectDisabled()
-            .help(help)
-        }
+/// Keeps two groups of toolbar buttons in glass of their own.
+struct ToolbarGap: ToolbarContent {
+    var body: some ToolbarContent {
+        if #available(macOS 26, *) { ToolbarSpacer(.fixed, placement: .primaryAction) }
     }
 }
 
 extension View {
-    /// A floating bar over the canvas: a Liquid Glass capsule on macOS 26, `.regularMaterial` before, solid
-    /// `surface` under reduce transparency.
-    @ViewBuilder func glassBar(_ backdrop: RawflowKit.Backdrop, tokens: Tokens) -> some View {
-        switch backdrop {
-        case .solid(let token):
-            background(tokens(token), in: .capsule)
-        case .glass:
-            if #available(macOS 26, *) {
-                glassEffect(.regular.interactive(), in: .capsule)
-            } else {
-                background(.regularMaterial, in: .capsule)
-            }
-        }
-    }
-
     /// A toast's surface: system material under a wash of `surface`, so text stays readable over any photo; solid under
     /// reduce transparency. Not Liquid Glass, because the cards lie on each other.
     func toastGlass(_ policy: UIPolicy, _ tokens: Tokens) -> some View {
-        let glass = policy.backdrop(.actionBar) == .glass
+        let glass = policy.backdrop(.toast) == .glass
         let shape = RoundedRectangle(cornerRadius: Scale.Radius.medium)
         return background { if glass { shape.fill(tokens(.surface).opacity(0.6)) } }
             .background {

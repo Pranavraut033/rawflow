@@ -24,7 +24,7 @@ Card open in the main window with a Back button (Esc also goes back); Card opens
 |---|---|---|
 | Start | v1 migration progress, start-up errors (S09 §2 start-up); first run opens Library's empty state | brief only |
 | Library | folders sidebar, grid, filter bar, info panel | `design/wireframes/v2-edit-library.html` (drawn; the built Tauri Library is the approved layout, owner 2026-12-13) |
-| Edit | presets left, tool strip, photo centre on neutral grey, edit groups right, filmstrip bottom, help line | same file |
+| Edit | presets left, tool strip, photo centre on neutral grey, edit groups right, filmstrip bottom, help line. **Mac app:** changed by S15 §3.1 | same file |
 | Presets | manage, import, share (file, code, QR), credit and lineage, "Community — coming soon" | brief only |
 | Export | settings (S08), plan, run, results | brief only |
 | Sync | setup, plan → confirm → apply, conflicts (`losers`), status | brief only |
@@ -127,6 +127,8 @@ grain size and straighten; 1° for hues. An arrow key moves one step; ⇧-arrow 
 Backspace, context menu "Reset") sets the S01 §3.2 default (`optics.distortion` → on).
 
 ### 2.2a Fine-tune values (decided, owner 2026-12-14)
+
+**Mac app:** changed by S15 §3.1: the tabs are now entries in the column of tools.
 
 The Edit right column has the tabs Look, Fine-tune, Details and History. Look has the preset in use and Strength at its
 top, which does not scroll; under them Photo notes, Auto, Copied edits (only while something is copied), search, shelves,
@@ -305,6 +307,8 @@ colours only from `design/themes.json` tokens; minimum window 1100 × 700 (S09).
 - **Keys, access.** Arrows move the focused tile; ⇧-arrow, Space, ⌘A, ⇧⌘A select (§2.5); Enter or E opens Edit; 0–5, P, X, U on the selection; ⌘Z and ⇧⌘Z undo and redo the last rating or flag on every photo it changed (kept in memory until the folder changes), and a toast says what was undone and on how many photos; a change on more than one photo shows a toast with Undo; ⌘O; ⇧⌘I; ⇧⌘V and ⌘V on the selection. Grid is one tab stop with arrow-key movement; each tile's label is file name, rating and states; badges are icon + text on a solid `bg` chip; filter chips are toggle buttons with `aria-pressed`; targets ≥ 24 × 24 px.
 
 #### 2.7.3 Edit
+**Mac app:** changed by S15 §3.1: the layout, the tools, the version strip (now a menu) and the focus order below.
+
 - **Purpose, regions.** Edit one photo. Top bar (Undo, Redo, Before / After, sync status, Export…); left presets panel (search, groups, `strength`, Save / Share / Import, History); tool strip (Crop, Level, Rotate, Flip, WB picker, 1:1); centre photo on `photo-surround` with the action bar (Auto, Copy edits, Paste edits…, Apply to N selected, Reset); right histogram, clipping switches, EXIF line, "Why this look", edit groups (§2.2), Panel menu (Customise, Show everything, Reset layout, learning mode), in the Mac app the four tabs of §2.2a; filmstrip; help line.
 - **States → next step.** empty, no photo → "Choose a photo in the filmstrip, or press G for the grid." loading → the base thumbnail at once, replaced by the render; spinner on the photo after 200 ms; next step: wait. A `Pending` photo shows the embedded preview (S03) and its sliders enable after its hash. normal → "Auto", then fine-tune. error banner on the photo (§4) → the banner's action, or another photo; rating and flag still work. newer or unreadable document → controls disabled (S05 §2.16); next step "Reset" for unreadable. offline photo → "Offline" badge, edits still work. busy: a batch job shows progress in the top bar with Cancel.
 - **Commands, events.** `preview_backend`, `preview_open`, `preview_close`, `preview_render`, `preview_hover`, `preview_histogram`, `preview_explain`, `preview_pick_white`, `library_state`, `library_commit`, `library_undo`, `library_redo`, `library_reset`, `library_restore`, `library_history`, `library_set_rating`, `library_set_flag`, `edit_reset_group`, `edit_before_doc`, `edit_origin_label`, `edit_fine_tune`, `library_query`, `library_thumbnail`, `library_ensure_hashed`, `library_metadata`, `preset_list`, `preset_from_edit`, `preset_install`, `preset_update`, `share_*`, `workflow_paste_batch`, `workflow_apply_preset_batch`, `workflow_auto_batch`, `library_undo_batch`, `auto_reason_parts`, `settings_get`, `settings_set`, `local_set` (`control_usage`); `library_changed`, `preview_notice`, `settings_changed`, `sync_status`, `job_*`. Auto and paste on the active photo commit through `library_commit` (S05 items 9 and 13) and show a returned error (e.g. `E_DOC_NEWER`) in the help line; Auto first runs the core auto-look (`OPEN: needs a one-photo Auto command, e.g. workflow_auto`). ⌘Z after it calls `library_undo` on that photo (one commit is one history entry, S05). "Save as preset…", "Share…" and "Import…" open the Presets dialogs over Edit; their errors appear there.
@@ -453,7 +457,7 @@ Cases are component tests unless the text says "checklist". S11 decides the fina
 | S10-A36 | ⌘E opens the Export tab; ⌥⌘S the Sync tab; ⌘, Settings; ⇧⌘P Presets; Esc returns from each; `?` opens the shortcut overlay listing every row of §2.5; Esc closes it and focus returns to the previous element. |
 | S10-A37 | A test over the §2.5 table: no key combination appears twice; none is ⌘Q, ⌘W, ⌘H, ⌘M, ⌘Tab or ⌘Space; each has a menu item; bare keys are not registered as menu accelerators. |
 | S10-A38 | A focused exposure slider at 0: → gives +0.05 EV, ⇧→ gives +0.5 EV, neither changes the photo; Backspace and double-click each commit the S01 default (one commit, origin `edit`); on `optics.distortion` reset gives "on". |
-| S10-A39 | Focus order in Edit (Tab from the top bar): top bar, presets panel, tool strip, versions strip (Mac app), photo, action bar, right panel top to bottom, filmstrip, help line; the focus ring is 2 px in the `text` colour, contrast ≥ 3:1 with its neighbours. |
+| S10-A39 | Focus order in Edit (Tab from the top bar): top bar, presets panel, tool strip, versions strip (Mac app), photo, action bar, right panel top to bottom, filmstrip, help line; the focus ring is 2 px in the `text` colour, contrast ≥ 3:1 with its neighbours. **Mac app:** order changed by S15 §3.1. |
 | S10-A40 | Checklist, contrast: for the four theme modes (System follows the OS, Light, Dark, High contrast) `python3 design/check_contrast.py` passes; body text ≥ 4.5:1 (7:1 in High contrast); every status is icon + text; no `accent` text on `bg`. |
 | S10-A41 | Checklist, speed gate: a 1,000-photo folder scrolled top to bottom in 5 s on the owner's Mac shows no frame longer than the display's refresh interval (no missed vsync) (the rate is recorded); the recorded frame times go to S11's report. Component test: with 1,000 items at most visible + 40 tiles are mounted. |
 | S10-A42 | Edit with 3 photos selected, "Apply to 3 selected" after copying: the picker opens; the result line reads "Pasted to 3 photos. 0 skipped — show details." (S05 §2 item 10) with an "Undo" action; Undo calls `library_undo_batch` and the action disappears. |

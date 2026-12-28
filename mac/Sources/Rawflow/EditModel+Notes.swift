@@ -74,14 +74,13 @@ extension EditModel {
             if !cropping { toggleCropping() }
             return
         }
-        panelTab = .fineTune
+        openTool(.fineTune)
         reveal = id
     }
 
     // MARK: Focus peek: debounced sharpness grid overlay (`previewFocusMap`).
 
     func toggleFocusPeek() {
-        pokeActionBar()
         focusPeek.toggle()
         if focusPeek {
             focusMapSoon(immediate: true)

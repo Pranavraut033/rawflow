@@ -88,7 +88,6 @@ extension EditModel {
     // MARK: Opening and leaving, as Retouch
 
     func toggleMasking() {
-        pokeActionBar()
         if masking { return confirmMasks() }
         guard disabled == nil else { return }
         if cropping { return keepCrop { self.toggleMasking() } }

@@ -15,7 +15,7 @@ extension EditModel {
 
     var openVersion: PhotoVersion? { versions.flatMap { v in v.versions.first { $0.slot == v.photoVersionsOpen } } }
 
-    /// The strip shows but takes nothing: Retouch, Masks or the picker is on, a batch runs, or the photo cannot be edited. Crop
+    /// The menu shows but takes nothing: Retouch, Masks or the picker is on, a batch runs, or the photo cannot be edited. Crop
     /// closes and keeps its crop in the version being left.
     var versionsOff: Bool {
         versions == nil || controlsOff || toolOpen || picking || app.batchRunning
@@ -48,19 +48,12 @@ extension EditModel {
         }
     }
 
-    /// "+": a copy of the open edit, opened, with its name ready to be typed over.
+    /// "Try another version": a copy of the open edit, opened. The edit it came from stays as it is.
     func addVersion() {
         guard versionSteps == 0 else { return }  // a second click before the answer
         endRename(save: true)
         versionStep { try await $0.libraryVersionAdd(VersionAddReq(hash: $1, name: nil)) } then: { [self] _ in
-            if let openVersion { beginRename(openVersion) }
-        }
-    }
-
-    func duplicateVersion(_ slot: Int) {
-        guard versionSteps == 0 else { return }
-        versionStep { try await $0.libraryVersionDuplicate(VersionReq(hash: $1, slot: slot)) } then: { [self] _ in
-            if let name = openVersion?.name { announce("\(name) opened") }
+            if let name = openVersion?.name { app.say(.success, "This is \(name), a copy. Your edit before it is kept.") }
         }
     }
 
@@ -81,7 +74,7 @@ extension EditModel {
 
     func beginRename(_ version: PhotoVersion) {
         endRename(save: true)
-        versionDraft = version.name
+        versionDraft = VersionTabs.shown(version.name)
         renamingVersion = version.slot
     }
 
@@ -89,8 +82,11 @@ extension EditModel {
     func endRename(save: Bool) {
         guard let slot = renamingVersion else { return }
         renamingVersion = nil
-        let name = versionDraft
-        guard save, name != versions?.versions.first(where: { $0.slot == slot })?.name else { return }
+        if save { rename(slot, to: versionDraft) }
+    }
+
+    func rename(_ slot: Int, to name: String) {
+        guard let old = versions?.versions.first(where: { $0.slot == slot })?.name, VersionTabs.shown(old) != name else { return }
         versionStep(edit: false) { try await $0.libraryVersionRename(VersionRenameReq(hash: $1, name: name, slot: slot)) }
     }
 
