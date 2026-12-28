@@ -10,21 +10,58 @@ import struct RawflowProtocol.CropSnapReq
 import struct RawflowProtocol.CropSwap
 import struct RawflowProtocol.CropSwapReq
 import struct RawflowProtocol.FlipReq
+import struct RawflowProtocol.GuideLine
+import struct RawflowProtocol.LevelLinesReq
+import struct RawflowProtocol.Levelled
 import struct RawflowProtocol.RotateReq
 
-/// All that Undo inside the crop tool puts back: the frame, the `geometry` op, and the ratio with its lock.
+/// All that Undo inside the crop tool puts back: the frame, the `geometry` op, the ratio with its lock, and the
+/// lines of Guided.
 struct CropState: Equatable {
     var draft: [Double] = [0, 0, 1, 1]
     var geometry: JSON?
     var ratioId = "free"
     var locked = false
     var lockFrac: Double?
+    var guides: [GuideLine] = []
 }
 
 /// One step inside the crop tool: a drag, a run of nudges, a slider's move, a ratio, a swap, a turn, a flip, a reset.
 struct CropStep {
     let from: CropState
     let to: CropState
+}
+
+/// How a press on the photo straightens it: one line, or two to four that also set Vertical and Horizontal.
+enum LevelMode { case line, guided }
+
+struct LevelState {
+    var mode: LevelMode?
+    /// Guided's lines, in fractions of the uncropped frame of the geometry `key` (`DocPath.geometryKey`).
+    private(set) var lines: [GuideLine] = []
+    private(set) var key: String?
+    /// The end placed last: Remove line and the arrow keys act on it.
+    var picked: GuideEnd?
+    /// Draw a line's, until the core has answered.
+    var sent: GuideLine?
+    /// Why the last line changed nothing, and the geometry that was said of.
+    private(set) var note: (text: String, key: String)?
+
+    init(mode: LevelMode? = nil) { self.mode = mode }
+
+    mutating func say(_ why: String, on doc: JSON) { note = (why, DocPath.geometryKey(doc)) }
+
+    mutating func put(_ lines: [GuideLine], on doc: JSON) {
+        (self.lines, key) = (lines, DocPath.geometryKey(doc))
+        (sent, note) = (nil, nil)
+        if picked.map({ $0.line >= lines.count }) ?? true { picked = lines.indices.last.map { GuideEnd(line: $0, second: true) } }
+    }
+}
+
+struct GuideEnd: Equatable {
+    var line: Int
+    /// The line's second end, else its first.
+    var second: Bool
 }
 
 extension EditModel {
@@ -105,6 +142,7 @@ extension EditModel {
             if done {
                 followCrop(nil, nil)
                 (ratioId, locked, lockFrac) = ("free", false, nil)
+                level = LevelState(mode: level.mode)
             }
             cropSettled()
         }
@@ -199,6 +237,7 @@ extension EditModel {
         cropDraft = storedCrop
         (ratioId, locked, lockFrac, matchedRatio) = ("free", false, nil, nil)
         (cropDragging, cropTurned) = (false, false)
+        level = LevelState()
         cropSteps.clear()
         cropBase = cropState
     }
@@ -243,7 +282,8 @@ extension EditModel {
 
     private var cropState: CropState {
         CropState(
-            draft: cropDraft, geometry: DocPath.op(doc, "geometry"), ratioId: ratioId, locked: locked, lockFrac: lockFrac)
+            draft: cropDraft, geometry: DocPath.op(doc, "geometry"), ratioId: ratioId, locked: locked, lockFrac: lockFrac,
+            guides: guides)
     }
 
     var canUndoCrop: Bool { cropSteps.canUndo || !crop.settled || cropState != cropBase }
@@ -256,7 +296,7 @@ extension EditModel {
     }
 
     /// After an answer of the core: the change is a step, and a Done that waited goes.
-    private func cropSettled() {
+    func cropSettled() {
         noteCropStep()
         if crop.takeConfirm() { finishCrop() }
     }
@@ -296,8 +336,13 @@ extension EditModel {
         cropBase = state
         docVersion += 1
         epoch.bump()
+        let before = guides
+        if turned { doc = DocPath.setOp(doc, "geometry", state.geometry) }
+        level.picked = nil
+        level.put(state.guides, on: doc)
+        // A step that was only a line shows itself: the lines come back on screen.
+        if !turned, level.lines != before { level.mode = .guided }
         guard turned else { return }
-        doc = DocPath.setOp(doc, "geometry", state.geometry)
         docStamp += 1
         invalidate()
     }
@@ -319,6 +364,7 @@ extension EditModel {
         if schedule.flushCommit() { schedule.commitDone() }  // `closeCrop` says what is saved
         cropping = false
         geometryMoving = false
+        level = LevelState()
         cropEntry = .null
         afterCrop = nil
         (cropDragging, cropTurned) = (false, false)
@@ -563,5 +609,110 @@ extension EditModel {
             }
             cropSettled()
         }
+    }
+
+    // MARK: Draw a line and Guided: the angles are the core's `preview_level_lines`.
+
+    static let maxGuides = 4
+
+    /// Guided's lines; none once anything else has turned or bent the photo under them.
+    var guides: [GuideLine] { level.key == DocPath.geometryKey(doc) ? level.lines : [] }
+
+    /// The panel's two buttons: on, off, or from one to the other.
+    func toggleLevel(_ mode: LevelMode) {
+        guard cropping, disabled == nil else { return }
+        if level.mode == mode { return endLevel() }
+        endLevel()
+        level.mode = mode
+    }
+
+    /// The lines of Guided stay for the next time; one of Draw a line not answered yet is dropped.
+    func endLevel() {
+        level.put(guides, on: doc)
+        level.mode = nil
+    }
+
+    /// Why the last line changed nothing; nil once the photo has been turned another way.
+    var levelNote: String? { level.note.flatMap { $0.key == DocPath.geometryKey(doc) ? $0.text : nil } }
+
+    /// The line stays out, and the mode stays on for another try.
+    func refuseLine(_ why: String = "That line cannot be used. Draw a longer one on the photo.") {
+        level.say(why, on: doc)
+        announce(why)
+    }
+
+    /// A line was drawn. Draw a line turns the photo to it and ends; Guided corrects from the second one on.
+    func drawLine(_ line: GuideLine) {
+        guard cropping, disabled == nil, let mode = level.mode else { return }
+        if mode == .guided {
+            let lines = guides
+            guard lines.count < Self.maxGuides else { return }
+            return setGuides(lines + [line], picked: GuideEnd(line: lines.count, second: true))
+        }
+        noteCropStep()
+        level.put(guides, on: doc)
+        level.sent = line
+        askLevel([line], before: nil)
+    }
+
+    func moveGuide(_ end: GuideEnd, to line: GuideLine) {
+        var lines = guides
+        guard cropping, disabled == nil, lines.indices.contains(end.line) else { return }
+        lines[end.line] = line
+        setGuides(lines, picked: end)
+    }
+
+    /// Takes the picked line away. The photo follows the lines that are left; with fewer than two it stays as it is.
+    func removeGuide() {
+        var lines = guides
+        guard cropping, disabled == nil, let at = level.picked?.line, lines.indices.contains(at) else { return }
+        lines.remove(at: at)
+        setGuides(lines, picked: nil)
+    }
+
+    private func setGuides(_ lines: [GuideLine], picked: GuideEnd?) {
+        noteCropStep()
+        let before = guides
+        level.picked = picked
+        level.put(lines, on: doc)
+        if lines.count > 1 { askLevel(lines, before: before) } else { noteCropStep() }
+    }
+
+    /// `before`: Guided's lines without the newest change; nil for Draw a line.
+    private func askLevel(_ lines: [GuideLine], before: [GuideLine]?) {
+        guard let client, let session else {
+            level.sent = nil
+            return noteCropStep()
+        }
+        let (text, key, hold) = (doc.text(), DocPath.geometryKey(doc), crop.hold())
+        Task {
+            var reply: Levelled?
+            var unusable = false
+            do {
+                reply = try await client.previewLevelLines(
+                    LevelLinesReq(docJson: text, lines: lines, session: session, uncropped: true))
+            } catch ServeError.ipc(let err) where err.code == .eArg {
+                unusable = true
+            } catch {
+                failed(error)
+            }
+            guard crop.release(hold) else { return }
+            levelled(reply, unusable: unusable, lines: lines, before: before, key: key)
+            cropSettled()
+        }
+    }
+
+    /// The answer counts only for the geometry and the lines it was asked of.
+    private func levelled(_ reply: Levelled?, unusable: Bool, lines: [GuideLine], before: [GuideLine]?, key: String) {
+        guard before == nil ? level.sent == lines.first : guides == lines else { return }
+        level.sent = nil
+        guard key == DocPath.geometryKey(doc) else { return }
+        if unusable, let before { level.put(before, on: doc) }
+        if unusable { return refuseLine() }
+        if let why = reply?.refused { return refuseLine(why) }
+        guard let reply, let next = try? JSON(encoding: reply.doc) else { return }
+        let geometry = DocPath.op(next, "geometry")
+        if geometry != DocPath.op(doc, "geometry") { replaced(DocPath.setOp(doc, "geometry", geometry)) }
+        if before == nil { level.mode = nil } else { level.put(reply.lines, on: doc) }
     }
 }

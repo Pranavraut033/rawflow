@@ -12,18 +12,48 @@ import SwiftUI
 /// The names of the parts of the light, each centred on its line.
 struct PartNames: View {
     var token = Token.muted
+    /// The one whose places the photo shows.
+    var lit: Int?
     let tokens: Tokens
 
     var body: some View {
         GeometryReader { geo in
-            ForEach(CurveRow.parts, id: \.name) { part in
-                Text(verbatim: part.name).font(.scale(.caption)).foregroundStyle(tokens(token)).fixedSize()
+            ForEach(Array(CurveRow.parts.enumerated()), id: \.element.name) { i, part in
+                Text(verbatim: part.name).font(.scale(.caption))
+                    .foregroundStyle(tokens(lit == nil ? token : lit == i ? .text : .muted)).fixedSize()
                     .position(x: part.x * geo.size.width, y: geo.size.height / 2)
             }
         }
         .frame(height: Scale.Space.l)
         .accessibilityHidden(true)
     }
+}
+
+/// Pointing at a part of the light for a moment lights up its places in the photo; leaving ends it (S15 §3.9).
+private struct LightsParts: ViewModifier {
+    let model: EditModel
+    @State private var width = 0.0
+    @State private var over: Int?
+
+    func body(content: Content) -> some View {
+        content
+            .contentShape(.rect)
+            .onGeometryChange(for: Double.self) { $0.size.width } action: { width = $0 }
+            .onContinuousHover { phase in
+                if case .active(let p) = phase, width > 0 { over = CurveRow.part(at: p.x / width) } else { over = nil }
+            }
+            .task(id: over) {
+                guard let over else { return model.litPart = nil }
+                if model.litPart == nil { try? await Task.sleep(for: .milliseconds(150)) }
+                guard !Task.isCancelled, !model.schedule.inGesture, NSEvent.pressedMouseButtons == 0 else { return }
+                model.litPart = over
+            }
+            .onDisappear { model.litPart = nil }
+    }
+}
+
+extension View {
+    func lightsParts(_ model: EditModel) -> some View { modifier(LightsParts(model: model)) }
 }
 
 struct CurveRow: View {
@@ -59,6 +89,16 @@ struct CurveRow: View {
     static let parts: [(name: String, x: Double)] = [
         ("Blacks", 0.08), ("Shadows", 0.28), ("Midtones", 0.5), ("Highlights", 0.72), ("Whites", 0.92),
     ]
+
+    /// The brightness a part covers: its borders are half way to the lines beside it, and the outer two reach the ends.
+    static func range(of part: Int) -> [Double] {
+        [
+            part == 0 ? 0 : (parts[part - 1].x + parts[part].x) / 2,
+            part == parts.count - 1 ? 1 : (parts[part].x + parts[part + 1].x) / 2,
+        ]
+    }
+
+    static func part(at x: Double) -> Int { parts.indices.last { range(of: $0)[0] <= x } ?? 0 }
 
     /// The waiting points: on the line drawn, where no real point is near. Untouched, they are not saved.
     private static func waiting(_ points: [[Double]], _ samples: [Double]) -> [CGPoint] {
@@ -116,7 +156,8 @@ struct CurveRow: View {
             VStack(spacing: Scale.Space.xs / 2) {
                 graph(ch, points)
                 // Under the graph, so no name lies over the line or a point.
-                PartNames(tokens: tokens)
+                PartNames(lit: model.litPart, tokens: tokens).lightsParts(model)
+                    .help("Point at a name to see its places in the photo")
             }
             HStack {
                 Text(verbatim: shown.map { "Input \(Self.to255($0[0])) · Output \(Self.to255($0[1]))" }

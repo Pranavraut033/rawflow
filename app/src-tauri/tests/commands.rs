@@ -990,6 +990,7 @@ fn s09_a17_frame_header_render_hover_histogram() {
         dragging: false,
         uncropped: false,
         show_mask: None,
+        show_tones: None,
     };
     let bytes = preview_render(&f.state, &*f.ev, req).unwrap();
     assert_eq!(bytes.len(), 32 + 6_828_800);
@@ -1573,6 +1574,7 @@ fn s09_a1_preview_render() {
         dragging: false,
         uncropped: false,
         show_mask: None,
+        show_tones: None,
     };
     let bytes = preview_render(&f.state, &*f.ev, req).unwrap();
     let core = Engine::new(false);
@@ -1590,6 +1592,7 @@ fn s09_a1_preview_render() {
                 dragging: false,
                 uncropped: false,
                 show_mask: None,
+                show_tones: None,
             },
         )
         .unwrap();
@@ -2615,6 +2618,7 @@ fn s09_a49_mask_commands_and_the_frame_header() {
             dragging: false,
             uncropped: false,
             show_mask,
+            show_tones: None,
         };
         preview_render(&f.state, &*f.ev, req).unwrap()
     };
@@ -3613,6 +3617,7 @@ fn s09_a13_a_third_job_waits_for_a_slot_while_quick_commands_answer() {
         dragging: false,
         uncropped: false,
         show_mask: None,
+        show_tones: None,
     };
     assert!(preview_render(&f.state, &*f.ev, req).is_ok());
     assert_eq!(f.state.jobs.running(), 3);

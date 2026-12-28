@@ -134,6 +134,7 @@ fn req(id: u64, p: Params, zoom: Zoom, viewport: (u32, u32)) -> RenderRequest {
         clip_highlights: false,
         clip_shadows: false,
         show_mask: None,
+        show_tones: None,
     }
 }
 
@@ -934,6 +935,7 @@ fn s03_a42_doc_forms_match_params() {
                 dragging: false,
                 uncropped: false,
                 show_mask: None,
+                show_tones: None,
             },
         )
         .unwrap();
@@ -1442,6 +1444,7 @@ fn doc_req(id: u64, doc: &EditDoc, zoom: Zoom, viewport: (u32, u32)) -> DocReque
         dragging: false,
         uncropped: false,
         show_mask: None,
+        show_tones: None,
     }
 }
 
@@ -1601,6 +1604,52 @@ fn s03_a23_clipping_overlay() {
         .map(|(i, _)| i)
         .collect();
     assert_eq!(red, vec![300 * 800 + 400]);
+}
+
+/// S15 §3.9: a range of brightness keeps its pixels, the rest is grey and darker; neighbouring ranges share none and miss
+/// none.
+#[test]
+fn s15_show_tones_dims_the_rest() {
+    let (w, h) = (1024usize, 2usize);
+    let px = (0..w * h)
+        .map(|i| {
+            let t = (i % w) as f32 / (w - 1) as f32;
+            [t * t, t * t, if i < w { t * t } else { 0.2 }]
+        })
+        .collect();
+    let e = Engine::new(false);
+    let s = e.open_linear(plain(px, w, h)).unwrap();
+    let mut id = 0;
+    let mut go = |tones| {
+        id += 1;
+        let mut r = req(id, flat(), Zoom::Fit, (2560, 1000));
+        r.show_tones = tones;
+        e.render(s, &r).unwrap().rgba
+    };
+    let off = go(None);
+    let mut kept = vec![0; off.len() / 4];
+    for range in [[0.0, 0.39], [0.39, 0.61], [0.61, 1.0]] {
+        for (i, (a, b)) in off
+            .chunks_exact(4)
+            .zip(go(Some(range)).chunks_exact(4))
+            .enumerate()
+        {
+            let y =
+                (0.2126 * f32::from(a[0]) + 0.7152 * f32::from(a[1]) + 0.0722 * f32::from(a[2]))
+                    / 255.0;
+            if y >= range[0] && (y < range[1] || range[1] == 1.0) {
+                assert_eq!(a, b);
+                kept[i] += 1;
+            } else {
+                assert!(b[0] == b[1] && b[1] == b[2], "{b:?} is grey");
+                assert!(
+                    f32::from(b[0]) <= y * 255.0 * 0.5,
+                    "{b:?} is darker than {a:?}"
+                );
+            }
+        }
+    }
+    assert!(kept.iter().all(|&n| n == 1));
 }
 
 #[test]

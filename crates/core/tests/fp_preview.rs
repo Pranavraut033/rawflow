@@ -63,6 +63,7 @@ fn req(id: u64, zoom: Zoom, viewport: (u32, u32)) -> RenderRequest {
         clip_highlights: false,
         clip_shadows: false,
         show_mask: None,
+        show_tones: None,
     }
 }
 

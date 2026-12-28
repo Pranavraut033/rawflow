@@ -57,6 +57,8 @@ final class EditModel {
     var clipShadows = false { didSet { if clipShadows != oldValue { invalidate() } } }
     /// The History list as the core gives it, newest first; nil until read.
     var history: [HistoryRow]?
+    /// The part of the light (`CurveRow.parts`) whose places the photo shows, while the pointer is on its name.
+    var litPart: Int? { didSet { if litPart != oldValue { invalidate() } } }
     var historyError: String?
     @ObservationIgnored var historyAsks = 0
     /// The folded steps that are open, by `HistoryRow.key`.
@@ -149,6 +151,10 @@ final class EditModel {
     var locked = false
     /// The menu ratio the free frame has or snapped to (`CropNudge.ratio`); nil is "Free".
     var matchedRatio: String?
+    /// The crop tool's lines: Draw a line and Guided.
+    var level = LevelState()
+    /// `DocPath.geometryKey` of the uncropped frame on screen: where a line is on it holds for that geometry only.
+    private(set) var shownGeometry: String?
     /// Lock on Free keeps the shape the frame had when Lock went on.
     var lockFrac: Double?
     /// Controls changed since the last commit; counted when the commit changes the photo (S10-A22).
@@ -654,6 +660,7 @@ final class EditModel {
         let (text, shown, before, uncropped) = (doc.text(), shownPos, showBefore, self.uncropped)
         let (clipH, clipS) = (clipHighlights, clipShadows)
         let shownMask = shownMask
+        let tones = dragging ? nil : litPart.map { CurveRow.range(of: $0) }
         let people = shownMask.map { MaskLayout.findsPeople(masks[$0]) } ?? false
         let view = wire(shown)
         let geometry = uncropped ? DocPath.geometryKey(doc) : nil
@@ -671,9 +678,12 @@ final class EditModel {
                 let result = try await client.previewRender { id in
                     PreviewRenderReq(
                         before: before, clipHighlights: clipH, clipShadows: clipS, docJson: text, dragging: dragging,
-                        requestId: id, session: session, showMask: shownMask, uncropped: uncropped, view: view)
+                        requestId: id, session: session, showMask: shownMask, showTones: tones, uncropped: uncropped,
+                        view: view)
                 }
-                draw(result, dragging: dragging, input: input, shown: shown, space: await space, before: before, people: people)
+                draw(
+                    result, dragging: dragging, input: input, shown: shown, space: await space, geometry: geometry,
+                    before: before, people: people)
             } catch ServeError.ipc(let err) where err.code == .ePreviewSession {
                 if self.session == session { await reopenSession() }
             } catch {
@@ -707,7 +717,8 @@ final class EditModel {
 
     /// `people`: the masks drawn include the shown one, which looks for people.
     private func draw(
-        _ result: FrameResult, dragging: Bool, input: Double?, shown: ViewPos, space: CropFrame?, before: Bool, people: Bool
+        _ result: FrameResult, dragging: Bool, input: Double?, shown: ViewPos, space: CropFrame?, geometry: String?,
+        before: Bool, people: Bool
     ) {
         guard let copied = result.frames, let f = copied.frames.first,
             lanes.admit(session: f.session, kind: f.kind, requestId: f.requestId),
@@ -723,6 +734,7 @@ final class EditModel {
         if !laidStrokes.isEmpty, !masksPending { laidStrokes = [] }
         let turned = cropping && cropTurned && space != nil && shownCrop != nil && space?.aspect != shownCrop?.aspect
         shownCrop = space
+        shownGeometry = geometry
         if turned { refitTurned() }
         drawnPos = shown
         reopening = false
@@ -771,7 +783,7 @@ final class EditModel {
                 let result = try await client.previewRender { id in
                     PreviewRenderReq(
                         before: true, clipHighlights: false, clipShadows: false, docJson: text, dragging: false,
-                        requestId: id, session: session, showMask: nil, uncropped: uncropped, view: view)
+                        requestId: id, session: session, showMask: nil, showTones: nil, uncropped: uncropped, view: view)
                 }
                 if drawBefore(result) { before.drawn(key) } else { before.failed(key) }
             } catch {
