@@ -104,10 +104,10 @@ Three sizes of the same button. Each measures **this photo**. None of them picks
 | Tool | What it does | Today |
 |---|---|---|
 | **Auto** (straighten) | Turns the photo so near-level and near-upright lines are straight | Not built (test 1c) |
-| **Draw a line** | Drag along anything that should be level or upright; the photo turns to it | Not found in the crop panel |
-| **Guided** | Draw two to four lines along edges that should be straight, such as walls. The photo corrects when the second is drawn. A magnifier helps to place the ends | Not built |
+| **Draw a line** | Drag along anything that should be level or upright; the photo turns to it | Built |
+| **Guided** | Draw two to four lines along edges that should be straight, such as walls. The photo corrects when the second is drawn. A magnifier helps to place the ends | Built |
 | **Upright** | Straightens leaning buildings in one click; says so when it finds no clear lines | Not built |
-| Vertical, Horizontal | Sliders, with a grid while they move | [X], without a grid |
+| Vertical, Horizontal | Sliders, with a grid while they move | Built |
 | Fill the frame | Crops the empty corners; on by default | *Not checked* for Vertical and Horizontal |
 
 Guided and Upright write `vertical`, `horizontal` and `straighten`, so no new stored field is needed if those three can express the result. **To check first:** two free guides may need more.

@@ -10483,6 +10483,20 @@
             "null"
           ]
         },
+        "show_tones": {
+          "default": null,
+          "description": "Shows where this range of brightness is, 0..1 from and to: the rest is grey and darker.",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "uncropped": {
           "default": false,
           "description": "The whole turned picture on its bounding canvas, crop ignored (S03 §3.1).",

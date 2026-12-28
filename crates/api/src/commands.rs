@@ -427,6 +427,10 @@ pub struct PreviewRenderReq {
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub show_mask: Option<u32>,
+    /// Shows where this range of brightness is, 0..1 from and to: the rest is grey and darker.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub show_tones: Option<[f32; 2]>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -2618,6 +2622,7 @@ pub fn preview_render(
             dragging: req.dragging,
             uncropped: req.uncropped,
             show_mask: req.show_mask,
+            show_tones: req.show_tones,
         },
     );
     notice(state, events);

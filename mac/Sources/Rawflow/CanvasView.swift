@@ -474,17 +474,17 @@ struct PickOverlay: View {
 
 /// The picker's magnifier: the shown frame around the pointer, enlarged, with the exact pixel marked. It follows the
 /// pointer without easing, and sits up and to the right of it unless the photo's edge is in the way.
-private struct PickLoupe: View {
+struct PickLoupe: View {
     let frame: CGImage
     let photo: CGSize
     let at: CGPoint
     let zoom: Double
     let tokens: Tokens
-    static let side: CGFloat = 132
+    var side: CGFloat = 132
     private static let gap: CGFloat = Scale.Space.l
 
     /// Where the loupe's top-left corner goes for a pointer at `at`.
-    static func corner(for at: CGPoint, in photo: CGSize) -> CGSize {
+    static func corner(for at: CGPoint, in photo: CGSize, side: CGFloat = 132) -> CGSize {
         let right = at.x + gap + side <= photo.width
         let up = at.y - gap - side >= 0
         return CGSize(width: right ? at.x + gap : at.x - gap - side, height: up ? at.y - gap - side : at.y + gap)
@@ -502,7 +502,7 @@ private struct PickLoupe: View {
             ctx.stroke(Path(mark.insetBy(dx: -1, dy: -1)), with: .color(tokens(.bg)), lineWidth: 1)
             ctx.stroke(Path(mark), with: .color(tokens(.text)), lineWidth: 1)
         }
-        .frame(width: Self.side, height: Self.side)
+        .frame(width: side, height: side)
         .background(tokens(.photoSurround))
         .clipShape(.circle)
         .overlay { Circle().strokeBorder(tokens(.text), lineWidth: 2) }

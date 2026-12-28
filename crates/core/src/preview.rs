@@ -104,6 +104,9 @@ pub struct RenderRequest {
     pub clip_shadows: bool,
     /// Tints what this mask of `params.local` covers (its place in the list, from 0), also when it does not act.
     pub show_mask: Option<u32>,
+    /// Only what has a brightness in this range (0..1, as the histogram's `luma`) keeps its colours; the rest is grey and
+    /// darker.
+    pub show_tones: Option<[f32; 2]>,
 }
 
 /// What the UI sends (S03 §3.1): a document, not `Params`; fields as `RenderRequest`.
@@ -124,6 +127,9 @@ pub struct DocRequest {
     /// Tints what this mask of the document covers, its place in the list from 0 (S03 §2.27).
     #[serde(default)]
     pub show_mask: Option<u32>,
+    /// Shows where this range of brightness is, 0..1 from and to: the rest is grey and darker.
+    #[serde(default)]
+    pub show_tones: Option<[f32; 2]>,
 }
 
 /// The crop tool's frame of reference (S03 §3.1 `crop_frame`).
@@ -1044,9 +1050,24 @@ fn region(dec: &Decoded, j: &Job) -> Result<Vec<[f32; 3]>, PreviewError> {
 const TINT: [f32; 3] = [0.0, 255.0, 128.0];
 const TINT_MAX: f32 = 0.5;
 
-/// Clipping overlay (S03 §2.20), highlights win; under it the tint of a mask with the weights `shown`, one per pixel.
-fn overlay(rgba: &mut [u8], highlights: bool, shadows: bool, shown: Option<&[f32]>) {
-    if !highlights && !shadows && shown.is_none() {
+/// How bright the places outside `show_tones` stay.
+const DIM: f32 = 0.35;
+
+/// Brightness 0..1 of a finished pixel, the measure of the histogram's `luma`.
+fn luma(r: u8, g: u8, b: u8) -> f32 {
+    0.2126 * (r as f32 / 255.0) + 0.7152 * (g as f32 / 255.0) + 0.0722 * (b as f32 / 255.0)
+}
+
+/// Clipping overlay (S03 §2.20), highlights win; under it what `tones` leaves out or, without `tones`, the tint of a mask
+/// with the weights `shown`, one per pixel.
+fn overlay(
+    rgba: &mut [u8],
+    highlights: bool,
+    shadows: bool,
+    shown: Option<&[f32]>,
+    tones: Option<[f32; 2]>,
+) {
+    if !highlights && !shadows && shown.is_none() && tones.is_none() {
         return;
     }
     for (i, px) in rgba.chunks_exact_mut(4).enumerate() {
@@ -1059,6 +1080,13 @@ fn overlay(rgba: &mut [u8], highlights: bool, shadows: bool, shown: Option<&[f32
             px.copy_from_slice(&[255, 0, 0, 255]);
         } else if shadows && rgb.clone().all(|&c| c <= 1) {
             px.copy_from_slice(&[0, 0, 255, 255]);
+        } else if let (Some([lo, hi]), &mut [r, g, b, a]) = (tones, &mut *px) {
+            let y = luma(r, g, b);
+            // The end belongs to the next range, but white has none.
+            if y < lo || (y >= hi && hi < 1.0) {
+                let v = (y * DIM * 255.0).round() as u8;
+                px.copy_from_slice(&[v, v, v, a]);
+            }
         } else if let Some(w) = shown.and_then(|s| s.get(i)).filter(|w| **w > 0.0) {
             for (c, t) in px.iter_mut().zip(TINT) {
                 let v = f32::from(*c);
@@ -1560,6 +1588,7 @@ impl Engine {
             req.clip_highlights,
             req.clip_shadows,
             masks.shown.as_deref(),
+            req.show_tones,
         );
         f.skipped_masks = masks.skipped;
         Ok(f.done(req.request_id, session, FrameKind::Main, t0))
@@ -1622,10 +1651,10 @@ impl Engine {
             add(&mut h.r, r as usize);
             add(&mut h.g, g as usize);
             add(&mut h.b, b as usize);
-            let y = 0.2126 * (r as f32 / 255.0)
-                + 0.7152 * (g as f32 / 255.0)
-                + 0.0722 * (b as f32 / 255.0);
-            add(&mut h.luma, (y * 255.0).round().clamp(0.0, 255.0) as usize);
+            add(
+                &mut h.luma,
+                (luma(r, g, b) * 255.0).round().clamp(0.0, 255.0) as usize,
+            );
         }
         Ok(h)
     }
@@ -1648,6 +1677,7 @@ impl Engine {
                 clip_highlights: req.clip_highlights,
                 clip_shadows: req.clip_shadows,
                 show_mask: req.show_mask,
+                show_tones: req.show_tones,
             },
         )
     }
@@ -2749,6 +2779,7 @@ mod retouch_tests {
                 dragging: false,
                 uncropped: false,
                 show_mask: None,
+                show_tones: None,
             },
         )
         .unwrap()
@@ -2843,6 +2874,7 @@ mod retouch_tests {
                     dragging: false,
                     uncropped: false,
                     show_mask: None,
+                    show_tones: None,
                 },
             )
             .unwrap();
@@ -3078,6 +3110,7 @@ mod mask_tests {
                 dragging: false,
                 uncropped: false,
                 show_mask: None,
+                show_tones: None,
             };
             e.render_doc(s, &req).unwrap()
         };
@@ -3187,6 +3220,7 @@ mod face_tests {
                     dragging: false,
                     uncropped: false,
                     show_mask: None,
+                    show_tones: None,
                 };
                 let f = e.render_doc(s, &req).unwrap();
                 let st = render::stages_with(lin.clone(), &look, &doc, 0, |_, size, o, ev| {

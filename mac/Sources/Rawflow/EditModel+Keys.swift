@@ -42,7 +42,7 @@ extension EditModel {
         case "tool.wb_picker": togglePicking()
         case "tool.crop": toggleCropping()
         case KeyRouter.cropConfirm: confirmCrop()
-        case KeyRouter.cropCancel: cancelCrop()
+        case KeyRouter.cropCancel: if level.mode != nil { endLevel() } else { cancelCrop() }
         case "tool.retouch": toggleRetouching()
         case "retouch.size_down", "retouch.size_up":
             guard retouching else { return }

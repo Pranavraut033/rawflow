@@ -30,6 +30,7 @@ private struct HistogramBox: View {
             .overlay { if pointed { names.transition(.opacity) } }
             .motion(.fast, value: pointed)
             .onHover { pointed = $0 }
+            .lightsParts(model)
     }
 
     /// The names of the curve's parts, while the pointer is here (S15 §3.9).
@@ -39,7 +40,7 @@ private struct HistogramBox: View {
                 Rectangle().fill(tokens(.line)).frame(width: 1)
                     .position(x: part.x * geo.size.width, y: geo.size.height / 2)
             }
-            PartNames(token: .text, tokens: tokens).background(tokens(.bg).opacity(0.8))
+            PartNames(token: .text, lit: model.litPart, tokens: tokens).background(tokens(.bg).opacity(0.8))
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)

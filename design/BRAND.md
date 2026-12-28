@@ -215,6 +215,9 @@ in the tooltips. `SlidingTabs` can neither fill a width nor hold a dot. Reset si
 **Crop panel:** it takes the panel's place while cropping. A title, then Aspect, Rotate, Transform and the "What do
 these do?" fold scroll; the footer stays in place with Reset all at the left, Cancel and Done (the one primary) at the right.
 The photo keeps the frame, the grid and the straighten dial.
+Draw a line and Guided are two chips under Rotate; the four lines of text kept below them hold a hint, and in its place why a
+line changed nothing. Lines on the photo are `text` on a wider line of `bg`, so they read on any photo; Guided adds round
+ends and the picker's magnifier at 3×.
 
 **Retouch panel:** it takes the panel's place, as Crop's does. Reset all sits in the title line; Cancel and Done stay in
 the footer. Heal rings are `accent`, red-eye rings `info`, the selected spot's are thicker; each ring lies on a wider line of
