@@ -100,7 +100,7 @@ func s04_a80_a_restore_is_said_also_when_edits_of_rawflow_1_come_in() async thro
     let (app, _, serve) = try await beforeRestore(migrated: 300, damaged: #""/d/x.db""#)
     serve.held = []
     await app.restoreLibrary(daily)
-    guard case .migrated = app.phase else { return #expect(Bool(false), "\(app.phase)") }
+    #expect(app.phase == .ready)
     #expect(app.toasts.map(\.text) == ["Your library is back to 03 Dec 2026. The damaged one is kept as /d/x.db."])
 }
 

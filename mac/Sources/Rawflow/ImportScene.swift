@@ -162,6 +162,8 @@ private struct ImportRail: View {
 
     private func tile(_ piece: ImportReel.Piece, _ reel: ImportReel) -> some View {
         picture(piece, reel)
+            // A day of one photo still has room for its date.
+            .frame(minWidth: piece.startsDay ? 112 : nil, alignment: .leading)
             .overlay(alignment: .bottomLeading) { if piece.startsDay { tag(reel.days[piece.day].title) } }
             .padding(.leading, piece.startsDay && piece.id > 0 ? Scale.Space.xl : 0)
             .onAppear { film.show(piece.frames) }

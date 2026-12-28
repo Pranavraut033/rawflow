@@ -240,8 +240,9 @@ final class AppModel {
             if case .bool(let on)? = try await client.settingsGet()["learning_mode"] { learningMode = on }
             await presetShelf.readLists()
             await openLibrary()
-            // Nothing to say (no v1 data) goes straight in, as Tauri does.
-            if case .migrate(let r)? = result, r.shoots > 0 || r.photos > 0 || !r.skipped.isEmpty {
+            // Nothing to say goes straight in: no v1 data, or only the trips this library imported itself, which v1's
+            // index also lists.
+            if case .migrate(let r)? = result, !r.skipped.isEmpty || (r.shoots > 0 && folders.isEmpty) {
                 phase = .migrated(r)
             } else {
                 phase = .ready

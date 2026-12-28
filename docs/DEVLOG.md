@@ -7,6 +7,15 @@ Refresh the counts with `python3 tools/devlog.py`. Decisions and their reasons a
 
 Newest first. This log starts with the pro tools build; earlier work is in `CHANGELOG.md` and git, and in the counts below.
 
+### 2026-12-28: Looking at every page in a test copy
+
+- A pretend card was imported twice, once per style. That found four faults no test had: Auto after an import failed the whole job when no photo was left without an edit
+  or a card held more than 5000, so a finished import was called stopped; the page before the import still called photos imported when their copies were gone;
+  the start after any import showed "Your edits are here"; and the app had no File menu, so Export and Import had no shortcut.
+- Import shows its film first, with the Import button always in sight. Crop no longer tints the photo. Nikon High Efficiency files are called unsupported, not damaged.
+- **Looked at:** Import with both styles and the form for a backup (light only), Export (light and dark). The smallest window: Export and Settings.
+  **Not looked at:** a backup running, "Which do you prefer?", quick edit in use.
+
 ### 2026-12-28: A calmer app, steps 2 to 5
 
 - **History and Details:** each step says what changed and from what to what. Resting the pointer on one shows it on the photo, a click goes there, and a step can be named.
@@ -119,7 +128,7 @@ Newest first. This log starts with the pro tools build; earlier work is in `CHAN
 ## Stats
 
 <!-- stats:start -->
-Counted on 2026-12-28 08:25 by `tools/devlog.py`. Don't edit this part by hand.
+Counted on 2026-12-28 09:07 by `tools/devlog.py`. Don't edit this part by hand.
 
 ### Whole project
 
@@ -127,21 +136,21 @@ Counted on 2026-12-28 08:25 by `tools/devlog.py`. Don't edit this part by hand.
 |---|---|
 | Messages from the owner | 604 |
 | Agents started | 794 (Opus 459, Sonnet 298, Haiku 23, Fable 14) |
-| Agent running time, added up | 118.4 h |
+| Agent running time, added up | 118.6 h |
 | Workflow runs | 84 |
-| Tool calls | 32,613 |
-| Tokens written | 24.7 M (Opus 15.6 M, Sonnet 7.7 M, Fable 1.0 M, Haiku 308 k) |
-| Tokens read, mostly from cache | 3.86 B |
-| Commits, merges left out | 359 |
-| Lines changed, lock files left out | +446,329 / −28,720 |
-| Code on this branch | Rust 112,712 lines, Swift 48,482, TypeScript 21,717 |
-| Tests on this branch | Rust 1,202, Swift 265 |
+| Tool calls | 32,742 |
+| Tokens written | 24.7 M (Opus 15.7 M, Sonnet 7.7 M, Fable 1.0 M, Haiku 308 k) |
+| Tokens read, mostly from cache | 3.88 B |
+| Commits, merges left out | 362 |
+| Lines changed, lock files left out | +447,210 / −28,939 |
+| Code on this branch | Rust 113,106 lines, Swift 48,642, TypeScript 21,726 |
+| Tests on this branch | Rust 1,207, Swift 268 |
 
 ### By day
 
 | Day | Owner messages | Agents | Agent time | Tool calls | Tokens written | Commits | Lines |
 |---|--:|--:|--:|--:|--:|--:|--:|
-| 2026-12-28 | 11 | 31 | 11.1 h | 1,591 | 1.6 M | 42 | +22,060 / −4,135 |
+| 2026-12-28 | 11 | 31 | 11.3 h | 1,720 | 1.6 M | 45 | +22,941 / −4,354 |
 | 2026-12-27 | 71 | 4 | 0.4 h | 899 | 600 k | 22 | +3,472 / −1,159 |
 | 2026-12-26 | 36 | 60 | 19.8 h | 2,823 | 2.5 M | 43 | +28,756 / −4,094 |
 | 2026-12-25 | 20 | 30 | 9.2 h | 1,235 | 1.1 M | 2 | +6,410 / −4,383 |

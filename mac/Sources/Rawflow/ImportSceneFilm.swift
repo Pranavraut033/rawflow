@@ -161,7 +161,8 @@ struct TableSheet: View {
                         .clipShape(.circle)
                         .overlay { Circle().strokeBorder(tokens(Matter.film), lineWidth: 6) }
                         .shadow(radius: Scale.Space.m, y: Scale.Space.s)
-                        .offset(x: looked.x - Self.glass / 2, y: looked.y - Self.glass / 2)
+                        // Never above the table's edge, where it would be cut.
+                        .offset(x: looked.x - Self.glass / 2, y: max(Scale.Space.xs, looked.y - Self.glass / 2))
                         .allowsHitTesting(false)
                 }
             }

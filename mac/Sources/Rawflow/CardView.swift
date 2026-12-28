@@ -425,7 +425,7 @@ private struct ImportResult: View {
             } else {
                 SuccessLine(tokens: tokens, text: "Imported \(CardModel.plural(rep.trips.count, "trip")).", draws: draws)
             }
-            if let a = res.auto {
+            if let a = res.auto, a.decided + a.failed > 0 {
                 Text(verbatim: "Auto look: \(CardModel.plural(a.decided, "photo"))" + (a.failed > 0 ? ", \(a.failed) failed" : ""))
                     .muted(tokens)
             }

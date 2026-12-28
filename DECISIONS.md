@@ -305,3 +305,8 @@ Everything below is Claude's pick, not the owner's.
 - "The step without backing up" comes from the core (`next_without_backup`), not from Swift, to keep logic out of Swift. (reversible: yes)
 - Import copies a photo again when another trip has it only on paper (its copy is gone), instead of calling it safe. (reversible: yes)
 - Auto's badge measures a photo only while it is open in Edit; in Library it may also show for a value Auto would leave as it is, because measuring needs a full decode. (reversible: yes)
+- Import shows the film first and pins the destination and the Import button to the bottom; the page is titled "Import" in that step. (reversible: yes)
+- A photo whose copy is gone counts as new in the plan too, so a trip on an unplugged drive is offered again rather than called safe. (reversible: yes)
+- "Your edits are here" shows only when the library has no folders yet, or when something could not be brought in. (reversible: yes)
+- The File menu is a `CommandMenu`, so it stands after View; macOS gives an app with a single window no File menu of its own. (reversible: yes)
+- Nikon High Efficiency RAW files are said to be unsupported, not damaged. (reversible: yes)

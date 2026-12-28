@@ -1336,6 +1336,8 @@ fn s15_e9_a_photo_whose_other_copy_is_gone_is_copied_again() {
     put(&other.join("DSC00005.ARW"), b"raw-five-five", "2026-09-20");
     let old = shoot::import(&other, "old-shoot").unwrap();
     std::fs::remove_dir_all(&old.cache_dir).unwrap();
+    // The page before the import must not call it imported either: the card may be erased on that word.
+    assert!(trips::card_photos(&c).unwrap().iter().all(|p| !p.already));
     let last = Mutex::new(Vec::new());
     trips::import_steps(
         &c,
