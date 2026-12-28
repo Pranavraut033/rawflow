@@ -432,6 +432,24 @@ enum EditCmd {
     Redo { photo: String },
     /// Every kept edit of the photo, newest first.
     History { photo: String },
+    /// Move to a History entry, as that many undos or redos would; later entries stay until the next edit.
+    Go {
+        photo: String,
+        #[arg(allow_negative_numbers = true)]
+        seq: String,
+    },
+    /// Name a History entry, so that it is kept: `rawflow edit name DSC01408 12 "Before the crop"`
+    Name {
+        photo: String,
+        #[arg(allow_negative_numbers = true)]
+        seq: String,
+        /// 1 to 80 characters.
+        #[arg(required_unless_present = "clear")]
+        name: Option<String>,
+        /// Take the name away.
+        #[arg(long, conflicts_with = "name")]
+        clear: bool,
+    },
     /// Make a History entry the current edit again.
     Restore {
         photo: String,
@@ -957,6 +975,12 @@ fn command_name(c: &Cmd) -> &'static str {
         Cmd::Edit {
             cmd: EditCmd::History { .. },
         } => "edit history",
+        Cmd::Edit {
+            cmd: EditCmd::Go { .. },
+        } => "edit go",
+        Cmd::Edit {
+            cmd: EditCmd::Name { .. },
+        } => "edit name",
         Cmd::Edit {
             cmd: EditCmd::Restore { .. },
         } => "edit restore",
@@ -1617,7 +1641,7 @@ fn setting(name: &str, why: &str) -> Coded {
     .into()
 }
 
-/// `edit set|reset|snapshot|undo|redo|history|restore`: the photo goes through the core
+/// `edit set|reset|snapshot|undo|redo|history|go|name|restore`: the photo goes through the core
 /// resolver, then one library call.
 fn edit_cmd(cli: &Cli, cmd: &EditCmd) -> Result<Value, Coded> {
     let lib = open_lib()?;
@@ -1659,7 +1683,8 @@ fn edit_cmd(cli: &Cli, cmd: &EditCmd) -> Result<Value, Coded> {
                 .split(',')
                 .map(edit::Group::parse)
                 .collect::<Result<Vec<_>, _>>()?;
-            let source = current_doc(&lib, &lib.resolve_photo(from, shoot_arg)?)?;
+            let from = lib.resolve_photo(from, shoot_arg)?;
+            let source = current_doc(&lib, &from)?;
             let targets = ids
                 .iter()
                 .map(|id| Ok(ItemKey::Hash(lib.resolve_photo(id, shoot_arg)?)))
@@ -1667,6 +1692,7 @@ fn edit_cmd(cli: &Cli, cmd: &EditCmd) -> Result<Value, Coded> {
             let report = workflow::paste_batch(
                 &lib,
                 &source,
+                Some(&from),
                 &groups,
                 &targets,
                 &|_| {},
@@ -1684,7 +1710,22 @@ fn edit_cmd(cli: &Cli, cmd: &EditCmd) -> Result<Value, Coded> {
         }
         EditCmd::History { photo } => {
             let hash = lib.resolve_photo(photo, shoot_arg)?;
-            Ok(json!({ "hash": hash, "history": lib.history(&hash)? }))
+            Ok(json!({
+                "hash": hash, "rows": lib.history_rows(&hash)?, "history": lib.history(&hash)?,
+            }))
+        }
+        EditCmd::Go { photo, seq } => {
+            let n: u64 = num("seq", seq)?;
+            let hash = lib.resolve_photo(photo, shoot_arg)?;
+            Ok(json!({ "hash": hash, "seq": n, "changed": lib.go_to_step(&hash, n)? }))
+        }
+        EditCmd::Name {
+            photo, seq, name, ..
+        } => {
+            let n: u64 = num("seq", seq)?;
+            let hash = lib.resolve_photo(photo, shoot_arg)?;
+            lib.name_step(&hash, n, name.as_deref())?;
+            Ok(json!({ "hash": hash, "seq": n, "name": name }))
         }
         EditCmd::Restore { photo, seq } => {
             let n: u64 = num("seq", seq)?;

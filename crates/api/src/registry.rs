@@ -23,8 +23,8 @@ use rawflow_core::edit::{
 };
 use rawflow_core::export::ExportPlan;
 use rawflow_core::library::{
-    BatchReport, CopyPlan, Counts, ExportState, Folder, FolderId, HistoryEntry, Item, LibraryCopy,
-    Meta, PanelState, PhotoInfo, PhotoState, PhotoVersions, Query,
+    BatchReport, CopyPlan, Counts, ExportState, Folder, FolderId, HistoryEntry, HistoryRow, Item,
+    LibraryCopy, Meta, PanelState, PhotoInfo, PhotoState, PhotoVersions, Query,
 };
 use rawflow_core::models::ModelInfo;
 use rawflow_core::notes::Severity;
@@ -67,6 +67,10 @@ macro_rules! for_each_command {
             library_restore (RestoreReq => bool) Quick;
             library_snapshot (SnapshotReq => ()) Quick;
             library_history (HashReq => Vec<HistoryEntry>) Quick;
+            library_history_rows (HashReq => Vec<HistoryRow>) Quick;
+            library_history_go (RestoreReq => bool) Quick;
+            library_history_name (HistoryNameReq => ()) Quick;
+            library_history_doc (RestoreReq => EditDoc) Quick;
             library_undo_batch (UndoBatchReq => BatchReport) Quick;
             library_migrate_v1 (MigrateReq => JobId) Job;
             library_metadata (MetadataReq => Meta) Quick;

@@ -1716,7 +1716,7 @@ impl Engine {
     }
 
     /// Preset hover of a document (S03 §3.1): `doc` with its preset replaced by the installed
-    /// `preset_id` at strength 1.0, then as `hover`.
+    /// `preset_id` at strength 1.0, then as `hover`. Without one, `doc` as it is (a History step, S15 §3.7).
     // ponytail: only the preset reference and strength change; S05's apply-preset (Phase 3) may
     // also reset other fields, and this follows it then.
     pub fn hover_doc(
@@ -1724,10 +1724,13 @@ impl Engine {
         session: SessionId,
         request_id: u64,
         doc: &EditDoc,
-        preset_id: &str,
+        preset_id: Option<&str>,
         view: Option<View>,
     ) -> Result<Frame, PreviewError> {
-        let doc = with_preset(doc, preset_id)?;
+        let doc = match preset_id {
+            Some(id) => with_preset(doc, id)?,
+            None => doc.clone(),
+        };
         let (look, params) = resolve_doc(&doc)?;
         self.hover(session, request_id, &params, Some(&look), view)
     }

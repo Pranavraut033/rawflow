@@ -164,10 +164,12 @@ JSON fields: `hash`, `changed` (`false` when the edit was already the same), `ed
 | `rawflow edit undo <photo>` | Steps back one edit |
 | `rawflow edit redo <photo>` | Steps forward one edit |
 | `rawflow edit snapshot <photo> --label <text>` | Keeps the current edit in History under a name of 1 to 80 characters; undo and redo skip it |
-| `rawflow edit history <photo>` | Prints `history[]`, newest first; each entry has a `seq`, `origin`, `label`, `created_at`, `is_cursor` (where undo is now), `pinned` and its `document` |
+| `rawflow edit history <photo>` | Prints `rows[]`, the list as the app shows it (`title`, `old`, `new`, `detail`, `name`, `is_current`, `is_later`, folded `steps`), and `history[]`, every entry, newest first; each entry has a `seq`, `origin`, `label`, `created_at`, `is_cursor` (where undo is now), `pinned` and its `document` |
+| `rawflow edit go <photo> <seq>` | Moves to that History entry without adding a step; later entries stay until the next edit. A snapshot or kept step comes back as a copy |
+| `rawflow edit name <photo> <seq> <name>` | Names a History entry (1 to 80 characters), which keeps it for good; `--clear` instead of a name takes the name away |
 | `rawflow edit restore <photo> <seq>` | Makes that History entry the current edit, as a new step; an unknown `seq` is `E_HISTORY_UNKNOWN` |
 
-`reset`, `undo`, `redo` and `restore` print `changed`. It is `false`, with exit 0, when there was nothing to do.
+`reset`, `undo`, `redo`, `go` and `restore` print `changed`. It is `false`, with exit 0, when there was nothing to do.
 
 ### `rawflow edit paste --from <photo> --groups <list> <photo>…`
 

@@ -83,7 +83,8 @@ function that the CLI and the app call; the UI holds view state only (engineerin
     with the current document's `geometry` and `optics` ops kept, so both frames line up. For a newer or unreadable
     document it is the implicit document with no geometry kept (`S05-A42`). Hold `\` to show before; a toggle shows a vertical split with a draggable
     divider. Before/after never commits. (`S05-A26`, `S05-A27`)
-15. **History list.** Entries of the active photo, newest first (by `seq`): label from `edit::origin_label` (§3.4),
+15. **History list.** (Changed by S15 §3.7 for the Mac app: `library_history_rows` gives the finished rows and a click is
+    `library_history_go`, which adds no entry. The rest of this item is the Tauri app until it catches up.) Entries of the active photo, newest first (by `seq`): label from `edit::origin_label` (§3.4),
     time in the system locale's short date and time, a marker on the cursor entry. Clicking an entry calls
     `Library::restore(hash, seq)` (S01 §3.5, which also states that a document equal to the current one writes
     nothing, and that an `unreadable` entry gives `E_DOC_PARSE`). The UI also disables the button of an `unreadable`
@@ -226,7 +227,7 @@ Every hash in `items`, and every key in the targets of a `workflow` batch, appea
 | `initial` | "Original" | `migrate` | "Imported from v1" |
 | `edit` | "Edit" | `migrate_other` | "From shoot <name>" |
 | `preset` | "Preset: <name>" | `snapshot` | its label; with no label "Snapshot" |
-| `paste` | "Paste" | `sync` | "Synced from <device>" |
+| `paste` | "Paste"; "Pasted from <photo>" when `label` has it | `sync` | "Synced from <device>" |
 | | | `sync_loser` | "From <device>" |
 | `auto` | "Auto" | `unreadable` | "Unreadable edit" |
 | `reset` | "Reset" | `restore` | "Restored" |

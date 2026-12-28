@@ -64,6 +64,8 @@ import type { HashPendingReq } from "./HashPendingReq";
 import type { HashReq } from "./HashReq";
 import type { Histogram } from "./Histogram";
 import type { HistoryEntry } from "./HistoryEntry";
+import type { HistoryNameReq } from "./HistoryNameReq";
+import type { HistoryRow } from "./HistoryRow";
 import type { ImportedReply } from "./ImportedReply";
 import type { InfoSetReq } from "./InfoSetReq";
 import type { InstallOutcome } from "./InstallOutcome";
@@ -237,6 +239,26 @@ export function librarySnapshot(req: SnapshotReq): Promise<null> {
 /** `library_history` (quick) */
 export function libraryHistory(req: HashReq): Promise<Array<HistoryEntry>> {
   return invoke<Array<HistoryEntry>>("library_history", { req });
+}
+
+/** `library_history_rows` (quick) */
+export function libraryHistoryRows(req: HashReq): Promise<Array<HistoryRow>> {
+  return invoke<Array<HistoryRow>>("library_history_rows", { req });
+}
+
+/** `library_history_go` (quick) */
+export function libraryHistoryGo(req: RestoreReq): Promise<boolean> {
+  return invoke<boolean>("library_history_go", { req });
+}
+
+/** `library_history_name` (quick) */
+export function libraryHistoryName(req: HistoryNameReq): Promise<null> {
+  return invoke<null>("library_history_name", { req });
+}
+
+/** `library_history_doc` (quick) */
+export function libraryHistoryDoc(req: RestoreReq): Promise<EditDoc> {
+  return invoke<EditDoc>("library_history_doc", { req });
 }
 
 /** `library_undo_batch` (quick) */
@@ -891,6 +913,10 @@ export interface Commands {
   libraryRestore(req: RestoreReq): Promise<boolean>;
   librarySnapshot(req: SnapshotReq): Promise<null>;
   libraryHistory(req: HashReq): Promise<Array<HistoryEntry>>;
+  libraryHistoryRows(req: HashReq): Promise<Array<HistoryRow>>;
+  libraryHistoryGo(req: RestoreReq): Promise<boolean>;
+  libraryHistoryName(req: HistoryNameReq): Promise<null>;
+  libraryHistoryDoc(req: RestoreReq): Promise<EditDoc>;
   libraryUndoBatch(req: UndoBatchReq): Promise<BatchReport>;
   libraryMigrateV1(req: MigrateReq): Promise<JobId>;
   libraryMetadata(req: MetadataReq): Promise<Meta>;
@@ -1039,6 +1065,10 @@ export const commands: Commands = {
   libraryRestore,
   librarySnapshot,
   libraryHistory,
+  libraryHistoryRows,
+  libraryHistoryGo,
+  libraryHistoryName,
+  libraryHistoryDoc,
   libraryUndoBatch,
   libraryMigrateV1,
   libraryMetadata,
