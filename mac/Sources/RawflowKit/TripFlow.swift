@@ -18,6 +18,9 @@ public enum FlowStep: CaseIterable, Sendable {
         }
     }
 
+    /// Shown only to those who asked for backing up and clearing the card.
+    public var backsUp: Bool { self == .backUp || self == .freeCard }
+
     public var symbol: String {
         switch self {
         case .importing: "square.and.arrow.down"
@@ -75,8 +78,24 @@ public struct TripChip: Equatable, Sendable {
 }
 
 extension TripStatus {
-    /// At most two: the core's `next`, then one more fact that is not what `next` says already.
-    public var chips: [TripChip] {
+    /// Where the trip stands while backing up and clearing the card are hidden: the step after those two. The counts stay.
+    public var withoutBackingUp: TripStatus {
+        let (step, other): (TripStep, TripAlso?) =
+            switch next {
+            // The core comes to Free card before the export too, for a trip nobody worked on yet.
+            case .freeCard where notExported > 0: culled || card == nil ? (.edit, nil) : (.cull, .edit)
+            case .backUp, .freeCard: (.done, exportsDirs.isEmpty ? nil : .openExports)
+            default: (next, also == .backUp ? nil : also)
+            }
+        return TripStatus(
+            also: other, backup: backup, card: card, changed: changed, culled: culled, edited: edited, exported: exported,
+            exportsDirs: exportsDirs, folder: folder, name: name, neverExported: neverExported, next: step, photos: photos,
+            rejects: rejects, trip: trip)
+    }
+
+    /// At most two: the core's `next`, then one more fact that is not what `next` says already. `backingUp` is false while
+    /// that is hidden.
+    public func chips(backingUp: Bool = true) -> [TripChip] {
         let export = TripChip(symbol: FlowStep.export.symbol, label: "\(notExported) to export", tone: .accent)
         let first =
             switch next {
@@ -90,7 +109,7 @@ extension TripStatus {
         if next == .done { return [first] }
         // The card can go before every photo is exported.
         if next == .freeCard, notExported > 0 { return [first, export] }
-        let saved = marks.contains { $0.step == .backUp && $0.state == .done }
+        let saved = backingUp && marks.contains { $0.step == .backUp && $0.state == .done }
         return saved ? [first, TripChip(symbol: "externaldrive.badge.checkmark", label: "Backed up", tone: .success)] : [first]
     }
 

@@ -268,7 +268,7 @@ final class CardModel {
 
     /// "Start a new card": forget the restored run and go back to the first step.
     func startNew() {
-        src = nil
+        (src, film) = (nil, nil)
         importPlan = .none
         rows = []
         importRun = .idle
@@ -321,7 +321,7 @@ final class CardModel {
     var copies = true
     var sent: CardImportTripsReq?
     var importRun = CardRun<TripsImportResult>.idle
-    /// The photos of the last import, as the page draws them.
+    /// The photos of the card in `src`, as the page draws them; anew with each reading of a card.
     private(set) var film: ImportFilm?
     @ObservationIgnored private var reads = 0
     @ObservationIgnored private var rowReads = 0
@@ -366,6 +366,8 @@ final class CardModel {
         src = from
         importRun = .idle
         importPlan = .checking
+        let photos = ImportFilm(app: app, card: from)
+        film = photos
         do {
             let p = try await client.cardTripsPlan(CardTripsPlanReq(src: from))
             let checked = try await client.cardTripsRows(CardTripsRowsReq(rows: p.trips.map { EditableTrip($0).wire }))
@@ -376,17 +378,19 @@ final class CardModel {
             importPlan = .ready(p.already)
         } catch {
             if at == reads { importPlan = .failed(Self.message(error)) }
+            return
         }
+        if !rows.isEmpty { await photos.read() }
     }
 
     func copy(_ req: CardImportTripsReq) async {
         guard !importRun.running else { return }
         sent = req
-        film = ImportFilm(app: app, reel: ImportReel(card: req.src, planned: planned(req.trips)))
+        film?.reel.conflicts = nil
         let res = await start(\.importRun) { try await $0.cardImportTrips(req) } pick: {
             if case .cardImportTrips(let v)? = $0 { v } else { nil }
         }
-        if let res { film?.reel.finish(res.report) }
+        if let res { film?.reel.conflicts = Set(res.report.trips.flatMap(\.report.conflicts)) }
         guard let res, !res.report.cancelled else { return }
         // The trips that are shoots now: a new name with nothing left to copy made no trip. None at all: the card's
         // trips stay as they were (an empty list would mean the newest, unrelated shoot).
@@ -397,20 +401,6 @@ final class CardModel {
         trip = made.first
         runOwned = true
         finish(.import)
-    }
-
-    /// How many photos each trip should bring; none when some are in already, because the plan counts those with the videos.
-    private func planned(_ trips: [TripSel]) -> [ImportReel.Planned] {
-        var out: [ImportReel.Planned] = []
-        for sel in trips {
-            guard let row = rows.first(where: { $0.start == sel.start }), row.already == 0 else { return [] }
-            if let i = out.firstIndex(where: { $0.title == sel.name }) {
-                out[i] = ImportReel.Planned(title: sel.name, when: out[i].when, photos: out[i].photos + row.photos)
-            } else {
-                out.append(ImportReel.Planned(title: sel.name, when: row.when, photos: row.photos))
-            }
-        }
-        return out
     }
 
     func backToTrips() { importRun = .idle }

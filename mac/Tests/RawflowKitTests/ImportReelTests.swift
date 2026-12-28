@@ -1,70 +1,68 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// What the Import page may say of a photo (S15 E9): never checked before the report, and never one that was not copied.
+// What the Import page may say of a photo (S15 E9): safe only once the core said checked or already, whatever comes first.
 import RawflowProtocol
 import Testing
 
 @testable import RawflowKit
 
-private func step(_ done: Int, of total: Int, _ path: String) -> JobProgress {
-    JobProgress(current: path, done: done, job: 1, kind: .cardImportTrips, total: total)
+private func photo(_ name: String, _ day: String, already: Bool = false) -> CardPhoto {
+    CardPhoto(already: already, bytes: 1, day: day, name: name, path: "/c/\(name)")
 }
 
-private func report(_ trips: [(name: String, found: Int, conflicts: [String])], cancelled: Bool = false) -> TripsReport {
-    TripsReport(
-        cancelled: cancelled, leftOut: [:],
-        trips: trips.map { t in
-            TripImport(
-                complete: !cancelled, dir: "/trips/\(t.name)", name: t.name,
-                report: ImportReport(
-                    alreadyImported: 0, bytesCopied: 0, cacheDir: "", cancelled: cancelled, conflicts: t.conflicts,
-                    imported: t.found - t.conflicts.count, jpegPairs: 0, leftOut: [:], photosFound: t.found, shoot: t.name,
-                    videoBytes: 0, videos: 0))
-        })
+private func step(_ name: String, _ state: FileState, _ reason: String? = nil) -> FileStep {
+    FileStep(hash: nil, path: "/c/\(name)", reason: reason, state: state, version: nil)
 }
+
+private let photos = [
+    photo("A", "2026-12-09"), photo("B", "2026-12-09"), photo("C", "2026-12-09", already: true), photo("D", "2026-12-12"),
+]
 
 private func reel() -> ImportReel {
-    ImportReel(
-        card: "/Volumes/C",
-        planned: [.init(title: "Lisbon", when: "2026-12-09", photos: 3), .init(title: "Porto", when: "2026-12-12", photos: 2)])
+    var r = ImportReel()
+    r.fill(photos)
+    return r
 }
 
 @Test
-func s15_e9_nothing_is_checked_before_the_report_and_a_conflict_never_is() {
+func s15_e9_a_photo_is_safe_only_when_the_core_says_so() {
     var r = reel()
-    r.progress(step(1, of: 5, "/Volumes/C/A.NEF"))
-    r.progress(step(3, of: 5, "/Volumes/C/C.NEF"))  // the event for the second was left out
-    #expect(r.frames.map(\.state) == [.copied, .copied, .copied, .waiting, .waiting])
-    #expect(r.count(r.days[0].frames) == "3 of 3 read")
-    r.progress(step(5, of: 5, "/Volumes/C/E.NEF"))
-    r.finish(report([("Lisbon", 3, ["/Volumes/C/C.NEF"]), ("Porto", 2, [])]))
-    #expect(r.frames[2].state == .failed("Not copied: another photo has this name"))
-    #expect(r.frames.enumerated().allSatisfy { $0.offset == 2 || $0.element.state == .checked })
-
-    // A conflict that no event named may be any unnamed photo, so none of those is called checked.
-    var unsure = reel()
-    unsure.progress(step(1, of: 5, "/Volumes/C/A.NEF"))
-    unsure.progress(step(5, of: 5, "/Volumes/C/E.NEF"))
-    unsure.finish(report([("Lisbon", 3, ["/Volumes/C/B.NEF"]), ("Porto", 2, [])]))
-    #expect(unsure.frames.map(\.state) == [.checked, .copied, .copied, .copied, .checked])
+    // An estimate by name and size makes no photo clear.
+    #expect(r.frames.allSatisfy { !$0.state.safe } && r.latest == nil)
+    #expect(r.words(2) == "Photo 3, C: on the card; it looks like one you imported before")
+    r.apply([step("A", .copied)])
+    #expect(!r.frames[0].state.safe && r.words(0) == "Photo 1, A: copied, not checked yet")
+    // Checked can come without copied, and the core's order need not be the days'.
+    r.apply([step("A", .checked), step("D", .checked), step("C", .already), step("B", .failed, "name_taken")])
+    #expect(r.frames.map(\.state) == [.checked, .failed, .already, .checked] && r.latest == 1)
+    #expect(r.count(0..<3) == "2 of 3 safe" && r.count(3..<4) == "1 safe")
 }
 
 @Test
-func the_jobs_later_counts_are_not_photos_and_a_stop_keeps_what_was_copied() {
-    var r = reel()
-    r.progress(step(2, of: 5, "/Volumes/C/B.NEF"))
-    r.progress(step(4, of: 5, "/trips/Lisbon/D.NEF"))  // the folder being read
-    #expect(r.read == 2)
-    r.finish(report([("Lisbon", 2, []), ("Porto", 0, [])], cancelled: true))
-    #expect(r.frames.map(\.state) == [.checked, .checked, .waiting, .waiting, .waiting])
+func news_before_the_photos_is_kept_and_news_after_the_end_still_counts() {
+    var r = ImportReel()
+    r.apply([step("B", .copied), step("A", .checked)])
+    #expect(r.frames.isEmpty)
+    r.fill(photos)
+    #expect(r.frames.map(\.state) == [.checked, .copied, .waiting, .waiting] && r.latest == 1)
+    r.conflicts = []  // the report is there
+    r.apply([step("B", .checked)])
+    #expect(r.frames[1].state == .checked)
 }
 
 @Test
-func the_engines_total_wins_and_pieces_do_not_mix_days() {
-    #expect(reel().pieces(of: 2).map(\.frames) == [0..<2, 2..<3, 3..<5])
+func a_taken_name_is_said_of_the_photo_or_of_its_camera_jpeg() {
     var r = reel()
-    r.progress(step(1, of: 4, "/Volumes/C/A.NEF"))
-    #expect(r.days.map(\.frames) == [0..<4])
-    r.progress(step(4, of: 4, "/Volumes/C/D.NEF"))
-    r.finish(report([("Lisbon", 3, []), ("Porto", 1, [])]))
-    #expect(r.days.map(\.frames) == [0..<3, 3..<4])
+    r.apply([step("A", .failed, "name_taken"), step("B", .failed, "name_taken"), step("D", .failed, "new_code")])
+    #expect(r.why(0) == r.why(1) && !r.why(0).contains("name_taken") && r.why(3) == "Not copied")
+    r.conflicts = ["/c/A", "/c/B.JPG"]
+    #expect(r.why(0) == "Not copied: another photo has this name")
+    #expect(r.why(1) == "Its camera JPEG was not copied: another file has this name")
+}
+
+@Test
+func days_are_the_cards_and_pieces_do_not_mix_them() {
+    let r = reel()
+    #expect(r.days.map(\.title) == ["09 Dec 2026", "12 Dec 2026"] && r.days.map(\.frames) == [0..<3, 3..<4])
+    #expect(r.pieces(of: 2).map(\.frames) == [0..<2, 2..<3, 3..<4])
+    #expect(r.count(0..<3) == "3 photos" && r.count(3..<4) == "1 photo")
 }

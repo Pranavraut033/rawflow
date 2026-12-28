@@ -359,7 +359,7 @@ private struct FolderRow: View {
     @State private var stage = LoadPhase.Stage.hidden
 
     private var name: String { trip?.name ?? URL(fileURLWithPath: folder.path).lastPathComponent }
-    private var chips: [TripChip] { trip?.status?.chips ?? [] }
+    private var chips: [TripChip] { trip?.status.map { app.seen($0).chips(backingUp: app.backingUpShown) } ?? [] }
     private var scanning: Bool { app.scanning.contains(folder.id) }
 
     var body: some View {

@@ -111,8 +111,8 @@ struct SettingsView: View {
         }
         SettingsRule(tokens: tokens)
         VStack(alignment: .leading, spacing: 0) {
-            row("film", "Import page", "How photos look while they come off the card. Kept until you quit.") {}
-            ImportStylePicker(selection: app.importStyle, tokens: tokens) { app.importStyle = $0 }
+            row("film", "Import page", "How photos look while they come off the card.", "import_style") {}
+            ImportStylePicker(selection: app.importStyle, tokens: tokens) { model.setImportStyle($0) }
                 .padding(.leading, SettingsMetrics.icon + Scale.Space.m)
                 .padding(.bottom, Scale.Space.m)
         }
@@ -179,8 +179,8 @@ struct SettingsView: View {
         SettingsRule(tokens: tokens)
         toggle(
             "externaldrive", "Show backing up and clearing the card",
-            "For copying photos elsewhere and freeing the card. This switch hides nothing yet.", nil,
-            $app.showsBackingUp)
+            "Adds the pages and buttons for copying photos to another place and freeing the card.", "show_backup",
+            Binding(get: { app.showsBackingUp }, set: { model.setBackingUp($0) }))
         heading("Copies of your library", "Every edit and rating, copied once a day when something changed. Photos are not part of it.")
         copies
         heading("Where the files are", nil)

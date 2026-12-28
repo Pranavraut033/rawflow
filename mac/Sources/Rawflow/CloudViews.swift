@@ -18,30 +18,18 @@ struct CloudAccounts: View {
                 AlertLine(tokens: tokens, text: why, action: KitAction("Try again") { Task { await m.load() } })
                     .padding(.top, Scale.Space.m)
             }
-            icloud
-            SettingsRule(tokens: tokens)
-            provider(.googlePhotos).litRow(.googlePhotos, m.app, tokens)
-            SettingsRule(tokens: tokens)
-            SettingsFold(
-                title: connected > 0 ? "More places · \(connected) connected" : "More places", open: $more,
-                help: "Google Drive, OneDrive, Dropbox, Box and pCloud", tokens: tokens
-            ) {
-                ForEach(CloudModel.providers.filter { $0.id != .googlePhotos }, id: \.id) { p in
-                    SettingsRule(tokens: tokens)
-                    provider(p.id)
-                }
-                ForEach(others, id: \.name) { account in
-                    SettingsRule(tokens: tokens)
-                    SettingRow(
-                        icon: "externaldrive.connected.to.line.below", name: account.label,
-                        about: "Connected: \(account.name). Set up outside rawflow.", tokens: tokens
-                    ) {}
-                }
+            if m.app.backingUpShown {
+                icloud
+                SettingsRule(tokens: tokens)
             }
-            .litRow(.accounts, m.app, tokens)
+            provider(.googlePhotos).litRow(.googlePhotos, m.app, tokens)
+            if showsPlaces {
+                SettingsRule(tokens: tokens)
+                morePlaces
+            }
             SettingsRule(tokens: tokens)
             ownClient
-            Text(verbatim: "Google Photos takes exported JPEGs only. The others can hold backups. "
+            Text(verbatim: "Google Photos takes exported JPEGs only. \(showsPlaces ? "The others can hold backups. " : "")"
                     + "If Google refuses the sign-in, use your own Google client."
             )
                 .font(.scale(.caption)).muted(tokens).padding(.top, Scale.Space.s)
@@ -52,6 +40,29 @@ struct CloudAccounts: View {
         .onChange(of: m.signIn.running, initial: true) {
             if m.provider != .googlePhotos && (m.signIn.running || m.signIn.error != nil) { more = true }
         }
+    }
+
+    /// Only backups use these, so they show with them; a sign-in to one that is going on can still be stopped.
+    private var showsPlaces: Bool { m.app.backingUpShown || m.signIn.running && m.provider != .googlePhotos }
+
+    private var morePlaces: some View {
+        SettingsFold(
+            title: connected > 0 ? "More places · \(connected) connected" : "More places", open: $more,
+            help: "Google Drive, OneDrive, Dropbox, Box and pCloud", tokens: tokens
+        ) {
+            ForEach(CloudModel.providers.filter { $0.id != .googlePhotos }, id: \.id) { p in
+                SettingsRule(tokens: tokens)
+                provider(p.id)
+            }
+            ForEach(others, id: \.name) { account in
+                SettingsRule(tokens: tokens)
+                SettingRow(
+                    icon: "externaldrive.connected.to.line.below", name: account.label,
+                    about: "Connected: \(account.name). Set up outside rawflow.", tokens: tokens
+                ) {}
+            }
+        }
+        .litRow(.accounts, m.app, tokens)
     }
 
     private var others: [CloudAccount] { (m.places?.accounts ?? []).filter { $0.provider == nil } }
@@ -105,7 +116,7 @@ struct CloudAccounts: View {
     private var ownClient: some View {
         SettingsFold(
             title: "Use my own Google client", open: $own,
-            help: "For Google Drive and Google Photos, when Google refuses the sign-in", tokens: tokens
+            help: "For \(showsPlaces ? "Google Drive and Google Photos" : "Google Photos"), when Google refuses the sign-in", tokens: tokens
         ) {
             VStack(alignment: .leading, spacing: Scale.Space.s) {
                 KitField(placeholder: "Client ID", text: $m.clientId, tokens: tokens)

@@ -346,3 +346,28 @@ func the_chosen_import_folder_is_kept() async throws {
     #expect(o["key"] == .string("import_root"))
     #expect(o["value"] == .string("/Volumes/SSD/Photos"))
 }
+
+/// The import's news reaches the film the page draws, also when Import was pressed before the photos were listed.
+@MainActor
+@Test
+func the_film_is_the_cards_photos_and_follows_the_steps() async throws {
+    let (app, pipe, client, ring) = try await fakeApp()
+    defer { withExtendedLifetime(ring) {} }
+    let model = app.card
+    let trip = #""already":0,"bytes":2,"end":"2026-12-09","joins":null,"name":"Lisbon","photos":2,"start":"2026-12-09","videos":0"#
+    let serve = Player(pipe, client)
+    serve.answers = [
+        .cardTripsPlan: #"{"already":0,"default_root":"/p","left_out":{},"src":"/c","trips":[{\#(trip)}]}"#,
+        .cardTripsRows: #"{"problem":null,"rows":[{\#(trip),"include":true}],"selected":[],"tags":["new_trip"]}"#,
+        .cardPhotos: #"[{"already":false,"bytes":1,"day":"2026-12-09","name":"A.NEF","path":"/c/A.NEF"},{"already":true,"bytes":1,"day":"2026-12-09","name":"B.NEF","path":"/c/B.NEF"}]"#,
+    ]
+    serve.held = [.cardPhotos]
+    let read = Task { await model.read("/c") }
+    await until("asked") { serve.reqs(.cardPhotos).count == 1 }
+    let film = try #require(model.film)
+    #expect(model.importPlan.value != nil && film.reading)
+    film.reel.apply([FileStep(hash: nil, path: "/c/A.NEF", reason: nil, state: .checked, version: nil)])
+    await serve.letGo(.cardPhotos)
+    await read.value
+    #expect(film.reel.frames.map(\.state) == [.checked, .waiting] && !film.reading && model.film === film)
+}

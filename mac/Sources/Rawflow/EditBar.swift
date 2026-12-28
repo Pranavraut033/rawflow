@@ -72,13 +72,13 @@ struct EditBar: ToolbarContent {
         ToolbarItem(placement: .primaryAction) {
             Menu("More", systemImage: "ellipsis") {
                 Button("Import from card", systemImage: "sdcard") { app.go(.card) }
-                Button("Backups", systemImage: "externaldrive") { app.go(.backups) }
+                if app.backingUpShown { Button("Backups", systemImage: "externaldrive") { app.go(.backups) } }
                 Button("Presets", systemImage: "camera.filters") { app.go(.presets) }
                 Divider()
                 Button("Settings", systemImage: "gearshape") { app.go(.settings) }
             }
             .menuIndicator(.hidden)
-            .help("Card, backups, presets and settings")
+            .help(app.backingUpShown ? "Card, backups, presets and settings" : "Card, presets and settings")
         }
     }
 

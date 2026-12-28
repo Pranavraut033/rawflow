@@ -58,8 +58,8 @@ func edits_made_after_the_backup_take_its_tick_away() {
             edits: SavedCount(files: 120, saved: saved))
     }
     #expect(states(trip(.done, edits: 120))[4] == .done && states(trip(.done, edits: 110))[4] == .later)
-    #expect(trip(.freeCard, edits: 120).chips.map(\.label) == ["Card can be freed", "Backed up"])
-    #expect(trip(.freeCard, edits: 110).chips.map(\.label) == ["Card can be freed"])
+    #expect(trip(.freeCard, edits: 120).chips().map(\.label) == ["Card can be freed", "Backed up"])
+    #expect(trip(.freeCard, edits: 110).chips().map(\.label) == ["Card can be freed"])
 }
 
 @Test
@@ -93,7 +93,7 @@ func the_buttons_after_an_export_follow_the_core() {
 
 @Test
 func a_trip_shows_its_next_step_and_at_most_one_more_fact() {
-    func words(_ s: TripStatus) -> [String] { s.chips.map(\.label) }
+    func words(_ s: TripStatus) -> [String] { s.chips().map(\.label) }
     #expect(words(status(.cull, also: .edit, culled: false, edited: 120)) == ["To cull"])
     #expect(words(status(.edit, raws: 120)) == ["To edit", "Backed up"])
     #expect(words(status(.export, exported: 29, changed: 1, left: 90)) == ["91 to export"])
@@ -104,4 +104,25 @@ func a_trip_shows_its_next_step_and_at_most_one_more_fact() {
     let exports = SavedCount(files: 120, saved: 0)
     #expect(words(status(.backUp, exported: 120, left: 0, raws: 120, exports: exports)) == ["To back up"])
     #expect(words(status(.done, exported: 120, left: 0, raws: 120, exports: saved, freed: true)) == ["Done"])
+}
+
+@Test
+func hidden_backing_up_leaves_no_step_word_or_button_of_it() {
+    func seen(_ s: TripStatus) -> TripStatus { s.withoutBackingUp }
+    // Everything is exported: what is left would only be the backup or the card.
+    for next in [TripStep.backUp, .freeCard] {
+        let s = seen(status(next, exported: 120, left: 0, raws: 120))
+        #expect(s.next == .done && s.nextButton(afterExport: true) == nil && s.alsoButton == nil)
+        #expect(s.chips(backingUp: false).map(\.label) == ["Done"])
+    }
+    // Nobody worked on it yet: the photos come first.
+    let early = seen(status(.freeCard, culled: false, raws: 120))
+    #expect(early.next == .cull && early.also == .edit)
+    #expect(seen(status(.freeCard, raws: 120)).next == .edit)
+    // Every other step is the core's own.
+    let export = seen(status(.export, also: .backUp, exported: 29, left: 91, raws: 120))
+    #expect(export.next == .export && export.alsoButton == nil)
+    #expect(export.chips().map(\.label) == ["91 to export", "Backed up"])
+    #expect(export.chips(backingUp: false).map(\.label) == ["91 to export"])
+    #expect(FlowStep.allCases.filter(\.backsUp) == [.backUp, .freeCard])
 }

@@ -1,31 +1,38 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// What the Import page knows of each photo on its way off the card (S15 §5.2, E9). The core goes through the photos trip by
-// trip in card order and counts one when it is done with it, also one it did not copy because its name was taken. Which
-// those are comes only with the report, so no photo is called checked before that.
+// What the Import page knows of each photo on its way off the card (S15 §5.2, E9). The photos and their days are the core's
+// (`card_photos`), and so is each photo's news (`JobProgress.files`): nothing here is counted or guessed.
 import RawflowProtocol
 
 public struct ImportReel: Equatable, Sendable {
     public enum State: Equatable, Sendable {
         case waiting
-        /// Gone through, but the report is not here yet.
+        /// Copied, its copy not read back yet.
         case copied
         case checked
-        case failed(String)
+        /// Imported earlier, so not copied again.
+        case already
+        case failed
+
+        /// The only two states drawn clear.
+        public var safe: Bool { self == .checked || self == .already }
     }
 
     public struct Frame: Equatable, Sendable {
-        /// The file on the card; nil when no progress event named it.
-        public internal(set) var path: String?
-        public internal(set) var state = State.waiting
-
-        public var name: String? { path.flatMap { $0.split(separator: "/").last }.map(String.init) }
+        /// The file on the card.
+        public let path: String
+        public let name: String
+        public internal(set) var state: State
+        /// The core's estimate by name and size: enough for a word, never for a clear frame.
+        let looksImported: Bool
     }
 
-    /// Photos that belong together: a trip, because the engine gives no count for each day yet.
+    /// The photos of one capture day.
     public struct Day: Equatable, Sendable {
-        public let title: String
-        public let when: String
+        /// `YYYY-MM-DD`
+        public let date: String
         public let frames: Range<Int>
+
+        public var title: String { BackupWords.day("\(date)T00:00:00", zone: .gmt) }
     }
 
     /// Frames drawn as one: a strip in the cupboard, a sheet on the light table.
@@ -36,66 +43,53 @@ public struct ImportReel: Equatable, Sendable {
         public let startsDay: Bool
     }
 
-    public struct Planned: Equatable, Sendable {
-        public let title: String
-        public let when: String
-        public let photos: Int
-
-        public init(title: String, when: String, photos: Int) {
-            (self.title, self.when, self.photos) = (title, when, photos)
-        }
-    }
-
     public private(set) var frames: [Frame] = []
     public private(set) var days: [Day] = []
-    /// How many the engine has gone through.
-    public private(set) var read = 0
-    private let card: String
-    private let planned: [Planned]
+    /// The photo the last news was about: the core goes trip by trip, which need not be the order here.
+    public private(set) var latest: Int?
+    /// The files the last import's report calls not copied; nil until it is there.
+    public var conflicts: Set<String>?
+    private var index: [String: Int] = [:]
+    /// News of photos that came before the photos themselves.
+    private var early: [String: State] = [:]
+    /// The reason codes of failed photos.
+    private var reasons: [String: String] = [:]
 
-    /// `planned` is an estimate: the first progress event says how many photos there really are.
-    public init(card: String, planned: [Planned]) {
-        self.card = card.hasSuffix("/") ? card : card + "/"
-        self.planned = planned
-        lay(planned)
-    }
+    public init() {}
 
-    private mutating func lay(_ parts: [Planned]) {
+    /// `photos` as the core sorts them: by day, then path.
+    public mutating func fill(_ photos: [CardPhoto]) {
+        frames = photos.map { Frame(path: $0.path, name: $0.name, state: early[$0.path] ?? .waiting, looksImported: $0.already) }
+        index = Dictionary(zip(photos.map(\.path), photos.indices), uniquingKeysWith: { first, _ in first })
         days = []
-        for part in parts where part.photos > 0 {
-            let start = days.last?.frames.upperBound ?? 0
-            days.append(Day(title: part.title, when: part.when, frames: start..<start + part.photos))
-        }
-        let count = days.last?.frames.upperBound ?? 0
-        if count != frames.count { frames = Array(repeating: Frame(), count: count) }
-    }
-
-    /// The same job then counts the folders it reads and the looks it gives, whose files are not on the card.
-    public mutating func progress(_ p: JobProgress) {
-        guard let path = p.current, path.hasPrefix(card), p.done > read, p.done <= p.total else { return }
-        if p.total != frames.count { lay([Planned(title: "All photos", when: "", photos: p.total)]) }
-        for i in read..<p.done { frames[i].state = .copied }
-        frames[p.done - 1].path = path
-        read = p.done
-    }
-
-    /// The report names the files that were not copied; the others that were gone through passed the hash check.
-    public mutating func finish(_ report: TripsReport) {
-        let done = report.trips.reduce(0) { $0 + $1.report.photosFound }
-        if !report.cancelled {
-            lay(report.trips.map { t in
-                Planned(title: t.name, when: planned.first { $0.title == t.name }?.when ?? "", photos: t.report.photosFound)
-            })
-        }
-        read = min(done, frames.count)
-        let left = Set(report.trips.flatMap(\.report.conflicts))
-        // One that cannot be placed may be any photo without a name.
-        let placed = left.isSubset(of: Set(frames.compactMap(\.path)))
-        for i in 0..<read {
-            if let path = frames[i].path, left.contains(path) {
-                frames[i].state = .failed("Not copied: another photo has this name")
+        for (i, photo) in photos.enumerated() {
+            if let last = days.last, last.date == photo.day {
+                days[days.count - 1] = Day(date: last.date, frames: last.frames.lowerBound..<i + 1)
             } else {
-                frames[i].state = frames[i].path == nil && !placed ? .copied : .checked
+                days.append(Day(date: photo.day, frames: i..<i + 1))
+            }
+        }
+        latest = early.keys.compactMap { index[$0] }.max()
+        early = [:]
+    }
+
+    /// Steps in the order they came, also those that come after the job's end.
+    public mutating func apply(_ steps: [FileStep]) {
+        for step in steps {
+            let state: State
+            switch step.state {
+            case .copied: state = .copied
+            case .checked: state = .checked
+            case .already: state = .already
+            case .failed: state = .failed
+            case .written, .unchanged: continue  // an export's
+            }
+            reasons[step.path] = step.reason
+            if let i = index[step.path] {
+                frames[i].state = state
+                latest = i
+            } else {
+                early[step.path] = state
             }
         }
     }
@@ -113,23 +107,36 @@ public struct ImportReel: Equatable, Sendable {
         return out
     }
 
-    /// "84 of 212 read", then "212 checked".
+    /// "212 photos" before anything happened to them, "84 of 212 safe", then "212 safe".
     public func count(_ range: Range<Int>) -> String {
-        let checked = frames[range].count { $0.state == .checked }
-        if checked == range.count { return "\(checked) checked" }
-        if checked > 0 { return "\(checked) of \(range.count) checked" }
-        return "\(max(0, min(read, range.upperBound) - range.lowerBound)) of \(range.count) read"
+        let states = frames[range].map(\.state)
+        let safe = states.count(where: \.safe)
+        if safe == states.count { return "\(safe) safe" }
+        if states.allSatisfy({ $0 == .waiting }) { return "\(states.count) \(states.count == 1 ? "photo" : "photos")" }
+        return "\(safe) of \(states.count) safe"
+    }
+
+    /// Why a failed photo is not in the trip as it should be.
+    public func why(_ i: Int) -> String {
+        let path = frames[i].path
+        guard reasons[path] == "name_taken" else { return "Not copied" }
+        // The code is the same for the photo and for its camera JPEG; the report has the file.
+        guard let conflicts else { return "Not copied, or without its camera JPEG: the name is taken" }
+        return conflicts.contains(path)
+            ? "Not copied: another photo has this name" : "Its camera JPEG was not copied: another file has this name"
     }
 
     /// "Photo 12, DSC_0012.NEF: copied and checked".
     public func words(_ i: Int) -> String {
+        let frame = frames[i]
         let state =
-            switch frames[i].state {
-            case .waiting: "still on the card"
-            case .copied: "read, not confirmed yet"
+            switch frame.state {
+            case .waiting: frame.looksImported ? "on the card; it looks like one you imported before" : "still on the card"
+            case .copied: "copied, not checked yet"
             case .checked: "copied and checked"
-            case .failed(let why): why.prefix(1).lowercased() + why.dropFirst()
+            case .already: "imported before"
+            case .failed: why(i).prefix(1).lowercased() + why(i).dropFirst()
             }
-        return "Photo \(i + 1)\(frames[i].name.map { ", \($0)" } ?? ""): \(state)"
+        return "Photo \(i + 1), \(frame.name): \(state)"
     }
 }

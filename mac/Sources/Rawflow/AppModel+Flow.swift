@@ -27,10 +27,10 @@ final class FlowModel {
     @ObservationIgnored private var soon: Task<Void, Never>?
 
     /// The last answer, maybe from before the last change: for the bar, which keeps it until the new one is there.
-    func status(_ trip: TripStatusReq) -> TripStatus? { known[trip]?.status }
+    func status(_ trip: TripStatusReq) -> TripStatus? { known[trip].map { app.seen($0.status) } }
 
     /// The answer only when nothing changed since: for the line after a job, which must not offer the step just done.
-    func fresh(_ trip: TripStatusReq) -> TripStatus? { known[trip].flatMap { $0.turn == turn ? $0.status : nil } }
+    func fresh(_ trip: TripStatusReq) -> TripStatus? { known[trip].flatMap { $0.turn == turn ? app.seen($0.status) : nil } }
 
     func changed() {
         soon?.cancel()
@@ -112,6 +112,14 @@ final class FlowModel {
 }
 
 extension AppModel {
+    /// Backing up and clearing the card are shown: the person asked for them, or one of them still runs and can be stopped.
+    var backingUpShown: Bool {
+        showsBackingUp || backUp.run.running || backups.checkRun.running || backups.restoreRun.running || card.freeRun.running
+    }
+
+    /// `status` as the window shows it.
+    func seen(_ status: TripStatus) -> TripStatus { backingUpShown ? status : status.withoutBackingUp }
+
     /// Starts a job and waits for its end; `run` on `model` follows it. The status is stale before the result shows, so
     /// nothing beside it offers a step from before the job. `pick` takes the result out of `JobResult`.
     func runJob<Model: AnyObject, T>(

@@ -156,10 +156,10 @@ final class AppModel {
     @ObservationIgnored private(set) lazy var backUp = BackUpModel(app: self)
     @ObservationIgnored private(set) lazy var backups = BackupsModel(app: self)
 
-    // Settings: its open tab, the row a link leads to, and two choices the engine does not keep yet (this run only).
+    // Settings: its open tab, the row a link leads to, and two stored choices.
     var settingsTab = SettingsTab.general
     var settingsRow: SettingsRow?
-    var importStyle = ImportStyle.cupboard
+    var importStyle = ImportPageStyle.cupboard
     var showsBackingUp = false
 
     var view: AppView { nav.view }
@@ -222,7 +222,10 @@ final class AppModel {
     /// The library over a running serve: at the start, and again after a restore.
     func openUp(_ client: ServeClient) async {
         do {
-            if case .string(let theme)? = try await client.settingsGet()["theme"] { themeSetting = theme }
+            let settings = try await client.settingsGet()
+            if case .string(let theme)? = settings["theme"] { themeSetting = theme }
+            if case .string(let id)? = settings["import_style"], let style = ImportPageStyle(rawValue: id) { importStyle = style }
+            if case .bool(let on)? = settings["show_backup"] { showsBackingUp = on }
             phase = .loading("Bringing in your edits from rawflow 1…")
             // Progress arrives as `job_progress`; the call returns at the job's end.
             let result = try await client.waitJob(try await client.libraryMigrateV1(MigrateReq(dryRun: false)))
@@ -316,7 +319,7 @@ final class AppModel {
         switch event {
         case .serve(.jobProgress(let p)):
             jobs[p.job] = p
-            if p.kind == .cardImportTrips { card.film?.reel.progress(p) }
+            if p.kind == .cardImportTrips { card.film?.reel.apply(p.files ?? []) }
         case .serve(.jobDone(let d)):
             jobs[d.job] = nil  // the waiting call gets the job's result
             flow.changed()
@@ -473,6 +476,7 @@ final class AppModel {
     func go(_ next: AppView) {
         viewByPointer = startedByPointer
         nav.go(next)
+        forgetBackingUp()
         if next == .edit { openCursor() }
     }
     func back() {
@@ -484,6 +488,11 @@ final class AppModel {
             if itemsLoading { await loadItems() }
             if view == .edit { openCursor() }
         }
+    }
+
+    /// Back does not lead to a page that is hidden now.
+    func forgetBackingUp() {
+        if !backingUpShown { nav.forget([.backUp, .backups]) }
     }
 
     func cancel(_ job: JobId) {
