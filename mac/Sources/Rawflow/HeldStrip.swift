@@ -6,6 +6,7 @@ import SwiftUI
 
 struct HeldStrip: View {
     let film: ImportFilm
+    let reel: ImportReel
     let frames: Range<Int>
     /// The rail's width.
     let width: CGFloat
@@ -27,7 +28,7 @@ struct HeldStrip: View {
         ZStack {
             Rectangle().fill(.black.opacity(0.82)).contentShape(.rect).onTapGesture(perform: putBack)
             VStack(spacing: Scale.Space.xl) {
-                Text(verbatim: "Photos \(frames.lowerBound + 1) to \(frames.upperBound), \(film.reel.count(frames))")
+                Text(verbatim: "Photos \(frames.lowerBound + 1) to \(frames.upperBound), \(reel.count(frames))")
                     .font(.scale(.heading)).monospacedDigit().foregroundStyle(tokens(Matter.filmNumberChosen))
                 TimelineView(AnimationTimelineSchedule(minimumInterval: 1 / 60, paused: !sweeps || passed)) { time in
                     let done = !sweeps || passed ? 1 : min(max(time.date.timeIntervalSince(start), 0), 1)
@@ -68,15 +69,15 @@ struct HeldStrip: View {
                     picture(i, lit: lit).frame(width: photo.width, height: photo.height)
                 }
                 .overlay(alignment: .bottomTrailing) {
-                    if film.reel.frames[i].state == .checked {
+                    if reel.frames[i].state == .checked {
                         Image(systemName: "checkmark").font(.scale(.caption)).foregroundStyle(tokens(Matter.filmNumber))
                             .padding(.horizontal, Scale.Space.xs).background(tokens(Matter.film))
                             .frame(height: Film.below - 2).padding(.trailing, Film.edge)
                     }
                 }
-                .help(Text(verbatim: film.reel.words(i)))
+                .help(Text(verbatim: reel.words(i)))
                 .accessibilityElement()
-                .accessibilityLabel(Text(verbatim: film.reel.words(i)))
+                .accessibilityLabel(Text(verbatim: reel.words(i)))
                 .accessibilityHidden(!lit)
             }
         }
@@ -84,7 +85,7 @@ struct HeldStrip: View {
 
     @ViewBuilder private func picture(_ i: Int, lit: Bool) -> some View {
         let image = large[i].map { Image(nsImage: $0).resizable().scaledToFit() }
-        switch film.reel.frames[i].state {
+        switch reel.frames[i].state {
         case .waiting:
             Rectangle().fill(.black)
         case .copied:

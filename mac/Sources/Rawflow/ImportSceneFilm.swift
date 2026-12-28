@@ -68,10 +68,11 @@ struct CupboardStrip: View {
     @Environment(\.uiPolicy) private var policy
 
     var body: some View {
-        TimelineView(
+        let hung = strip
+        return TimelineView(
             AnimationTimelineSchedule(minimumInterval: 1 / 30, paused: atRest || policy.settings.reduceMotion)
         ) { time in
-            strip.rotationEffect(.degrees(sway(time.date)), anchor: UnitPoint(x: 0.5, y: Self.rail / Self.size.height))
+            hung.rotationEffect(.degrees(sway(time.date)), anchor: UnitPoint(x: 0.5, y: Self.rail / Self.size.height))
         }
         .frame(width: Self.size.width, height: Self.size.height)
         .contentShape(.rect)

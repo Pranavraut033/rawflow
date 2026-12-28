@@ -49,10 +49,12 @@ private struct ImportRail: View {
     private var pieces: [ImportReel.Piece] { film.reel.pieces(of: Self.size(style)) }
 
     var body: some View {
+        // One reading for the whole pass: a tile made later must not look up its photos in a reel that was laid out anew.
+        let reel = film.reel
         let pieces = pieces
         VStack(alignment: .leading, spacing: Scale.Space.s) {
-            days(pieces)
-            rail(pieces)
+            days(pieces, reel)
+            rail(pieces, reel)
             legend
         }
         .onChange(of: film.reel.read) { follow(pieces) }
@@ -62,16 +64,16 @@ private struct ImportRail: View {
 
     // MARK: Days
 
-    private func days(_ pieces: [ImportReel.Piece]) -> some View {
+    private func days(_ pieces: [ImportReel.Piece], _ reel: ImportReel) -> some View {
         let first = visible.min().flatMap { pieces.indices.contains($0) ? pieces[$0].day : nil }
         return HStack(spacing: Scale.Space.m) {
             ScrollView(.horizontal) {
                 HStack(spacing: Scale.Space.s) {
-                    ForEach(Array(film.reel.days.enumerated()), id: \.offset) { i, day in
+                    ForEach(Array(reel.days.enumerated()), id: \.offset) { i, day in
                         Button { jump(to: pieces.first { $0.day == i }) } label: {
                             HStack(spacing: Scale.Space.s) {
                                 Text(verbatim: day.title).fontWeight(.semibold).frame(maxWidth: 200)
-                                Text(verbatim: film.reel.count(day.frames)).monospacedDigit()
+                                Text(verbatim: reel.count(day.frames)).monospacedDigit()
                             }
                             .fixedSize()
                         }
@@ -98,20 +100,11 @@ private struct ImportRail: View {
 
     // MARK: Rail
 
-    private func rail(_ pieces: [ImportReel.Piece]) -> some View {
+    private func rail(_ pieces: [ImportReel.Piece], _ reel: ImportReel) -> some View {
         ScrollView(.horizontal) {
             LazyHStack(alignment: .top, spacing: style == .cupboard ? Scale.Space.xl : Scale.Space.l) {
                 ForEach(pieces) { piece in
-                    picture(piece)
-                        .overlay(alignment: .bottomLeading) { if piece.startsDay { tag(film.reel.days[piece.day].title) } }
-                        .padding(.leading, piece.startsDay && piece.id > 0 ? Scale.Space.xl : 0)
-                        .onAppear { film.show(piece.frames) }
-                        .onDisappear { film.hide(piece.frames) }
-                        .onChange(of: piece.frames) { old, new in
-                            film.hide(old)
-                            film.show(new)
-                        }
-                        .onChange(of: named(piece)) { film.show(piece.frames) }
+                    tile(piece, reel)
                 }
             }
             .scrollTargetLayout()
@@ -125,7 +118,7 @@ private struct ImportRail: View {
         .background { if style == .cupboard { CupboardRoom(tokens: tokens) } else { TableGlass(tokens: tokens) } }
         .overlay {
             if style == .cupboard, let lit = film.lit, pieces.indices.contains(lit) {
-                HeldStrip(film: film, frames: pieces[lit].frames, width: width, sweeps: sweeps, tokens: tokens) { light(nil) }
+                HeldStrip(film: film, reel: reel, frames: pieces[lit].frames, width: width, sweeps: sweeps, tokens: tokens) { light(nil) }
                     .id(lit)
                     .transition(startedByPointer ? policy.fade : .identity)
             }
@@ -139,18 +132,33 @@ private struct ImportRail: View {
         .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow]) { move($0.key, pieces) }
         .onKeyPress(keys: [.return, .space]) { press in
             guard style == .cupboard, pieces.indices.contains(piece(of: current)) else { return .ignored }
-            if press.phase == .down { light(film.lit == nil ? piece(of: current) : nil) }
+            if press.phase == .down {
+                come(pieces)
+                light(film.lit == nil ? piece(of: current) : nil)
+            }
             return .handled
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(style == .cupboard ? "The photos, in strips of film" : "The photos, on a light table")
     }
 
-    /// How many of its photos the engine has named: a picture can be asked for then.
-    private func named(_ piece: ImportReel.Piece) -> Int { film.reel.frames[piece.frames].count { $0.path != nil } }
+    private func tile(_ piece: ImportReel.Piece, _ reel: ImportReel) -> some View {
+        let named = reel.frames[piece.frames].count { $0.path != nil }
+        return picture(piece, reel)
+            .overlay(alignment: .bottomLeading) { if piece.startsDay { tag(reel.days[piece.day].title) } }
+            .padding(.leading, piece.startsDay && piece.id > 0 ? Scale.Space.xl : 0)
+            .onAppear { film.show(piece.frames) }
+            .onDisappear { film.hide(piece.frames) }
+            .onChange(of: piece.frames) { old, new in
+                film.hide(old)
+                film.show(new)
+            }
+            // A picture can be asked for once the engine has named the photo.
+            .onChange(of: named) { film.show(piece.frames) }
+    }
 
-    @ViewBuilder private func picture(_ piece: ImportReel.Piece) -> some View {
-        let frames = film.reel.frames[piece.frames]
+    @ViewBuilder private func picture(_ piece: ImportReel.Piece, _ reel: ImportReel) -> some View {
+        let frames = reel.frames[piece.frames]
         let prints = film.prints.filter { piece.frames.contains($0.key) }
         let marked = focused && self.piece(of: current) == piece.id
         if style == .cupboard {
@@ -164,7 +172,7 @@ private struct ImportRail: View {
             }
             .kitButton(.tile, tokens)
             .opacity(film.lit == piece.id ? 0 : 1)
-            .accessibilityLabel(Text(verbatim: "Photos \(piece.frames.lowerBound + 1) to \(piece.frames.upperBound), \(film.reel.count(piece.frames))"))
+            .accessibilityLabel(Text(verbatim: "Photos \(piece.frames.lowerBound + 1) to \(piece.frames.upperBound), \(reel.count(piece.frames))"))
             .accessibilityHint("Holds the strip against the light")
         } else {
             TableSheet(
@@ -172,7 +180,7 @@ private struct ImportRail: View {
                 marked: marked ? current : nil, tokens: tokens, under: $under)
             .zIndex(under.map(piece.frames.contains) == true ? 1 : 0)
             .accessibilityElement()
-            .accessibilityLabel(Text(verbatim: "Photos \(piece.frames.lowerBound + 1) to \(piece.frames.upperBound), \(film.reel.count(piece.frames))"))
+            .accessibilityLabel(Text(verbatim: "Photos \(piece.frames.lowerBound + 1) to \(piece.frames.upperBound), \(reel.count(piece.frames))"))
         }
     }
 
@@ -245,9 +253,17 @@ private struct ImportRail: View {
         policy.easeIfClicked(.large) { position.scrollTo(id: piece.id, anchor: .leading) }
     }
 
+    /// The keyboard starts from what is on screen: the copying or a scroll may have left its photo behind.
+    private func come(_ pieces: [ImportReel.Piece]) {
+        guard film.lit == nil, let first = visible.min(), pieces.indices.contains(first), !visible.contains(piece(of: current))
+        else { return }
+        current = pieces[first].frames.lowerBound
+    }
+
     /// A strip a press in the cupboard; on the table a photo, or six for up and down.
     private func move(_ key: KeyEquivalent, _ pieces: [ImportReel.Piece]) -> KeyPress.Result {
         guard !pieces.isEmpty else { return .ignored }
+        come(pieces)
         let step = key == .leftArrow || key == .upArrow ? -1 : 1
         if style == .cupboard {
             guard key == .leftArrow || key == .rightArrow else { return .ignored }
