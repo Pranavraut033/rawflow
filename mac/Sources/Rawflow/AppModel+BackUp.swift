@@ -213,7 +213,7 @@ final class BackUpModel {
     }
 
     func readPhotos() async {
-        guard let client = app.client, let folder = status?.folder else { return }
+        guard let client = app.client, let status, status.trip != nil, let folder = status.folder else { return }
         do {
             let read = try await client.libraryGridQuery(GridQueryReq(folder: folder, options: .all))
             guard !Task.isCancelled else { return }
@@ -227,6 +227,7 @@ final class BackUpModel {
     func copyAgain() async {
         redoing = Set(zip(photos ?? [], copies).filter { $1 == .failed }.map(\.0.name))
         await start()
+        redoing = []
     }
 
     /// Back to the choices.
