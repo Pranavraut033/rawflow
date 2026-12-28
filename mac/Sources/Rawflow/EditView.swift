@@ -41,7 +41,7 @@ struct EditView: View {
             divider
             VStack(spacing: 0) {
                 StripLine(model: model, tokens: tokens)
-                FilmstripView(model: model, tokens: tokens, focus: $focus, tab: tab).frame(height: 84)
+                FilmstripView(model: model, tokens: tokens, focus: $focus, tab: tab).frame(height: FilmstripView.height)
             }
             .background(Backdrop(region: .filmstrip, policy: policy, tokens: tokens))
             .focusSection()
