@@ -29,7 +29,7 @@ struct CardView: View {
             VStack(spacing: 0) {
                 ScrollView {
                     pane(m)
-                        .frame(maxWidth: m.step == .cull ? .infinity : 760, alignment: .leading)
+                        .frame(maxWidth: m.step == .free ? 760 : .infinity, alignment: .leading)
                         .padding(Scale.Space.xl)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -128,6 +128,22 @@ private struct ImportPane: View {
     @Environment(\.uiPolicy) private var policy
 
     var body: some View {
+        VStack(alignment: .leading, spacing: Scale.Space.l) {
+            words
+            // Below the words and outside their cases, so it stays as it is when the copying ends.
+            if !m.importRun.idle, let film = m.film, !film.reel.frames.isEmpty {
+                ImportScene(film: film, style: app.importStyle, running: m.importRun.running, tokens: tokens)
+                    .id(ObjectIdentifier(film))
+            }
+            if let res = m.importRun.value {
+                ImportedTrips(m: m, res: res, tokens: tokens).frame(maxWidth: 760, alignment: .leading)
+            }
+        }
+        .motion(.standard, value: m.importRun.phase)
+        .notes(m.importRun.running, $ran)
+    }
+
+    private var words: some View {
         VStack(alignment: .leading, spacing: Scale.Space.m) {
             switch m.importRun {
             case .idle:
@@ -160,8 +176,8 @@ private struct ImportPane: View {
                 .transition(policy.fadeIn)
             }
         }
-        .motion(.standard, value: m.importRun.phase)
-        .notes(m.importRun.running, $ran)
+        // As high as the progress, so the film stays where it is when the result takes its place.
+        .frame(maxWidth: 760, minHeight: m.importRun.idle ? nil : 104, alignment: .topLeading)
     }
 
     /// By id, not by place: a merged row is still drawn while it fades out, when its place may be past the end.
@@ -376,12 +392,28 @@ private struct ImportResult: View {
                     .muted(tokens)
             }
             if let text = CardModel.leftOutText(rep.leftOut) { AlertLine(tokens: tokens, kind: .warning, text: text) }
-            ForEach(rep.trips, id: \.name) { trip($0) }
+            let left = rep.trips.reduce(0) { $0 + $1.report.conflicts.count }
+            if left > 0 {
+                AlertLine(tokens: tokens, kind: .warning, text: "\(CardModel.plural(left, "file")) \(left == 1 ? "was" : "were") not imported. The names are below the photos.")
+            }
             if rep.cancelled, let sent = m.sent {
                 Button("Import again") { Task { await m.copy(sent) } }.kitButton(.primary, tokens)
             } else if nothingNew {
                 Button("Choose another folder…") { m.chooseCard() }.kitButton(.primary, tokens)
             }
+        }
+    }
+}
+
+/// What came of each trip.
+private struct ImportedTrips: View {
+    let m: CardModel
+    let res: TripsImportResult
+    let tokens: Tokens
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Scale.Space.m) {
+            ForEach(res.report.trips, id: \.name) { trip($0) }
         }
     }
 
