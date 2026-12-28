@@ -1399,7 +1399,7 @@ Speed is no problem: about 60 to 110 ms per loop.
 
 Spike: `spikes/lasso` (`cargo run --release -- run <cache dir> fresh.txt <raw dir>`). Outside the line is background. Colours outside and inside are summed up as up to 16 blobs of colour and place each; every cell
 of a 384-cell piece is priced as one or the other; the cheapest outline that likes to run along edges is found (total variation, Chambolle and Pock 2011), and the blobs are made again from it, five times. The largest
-piece is kept without its holes. No model, no random numbers. 42 loose, wobbly loops on 18 CC0 samples, each decode shrunk to 3,000 px.
+piece is kept without its holes. No model, no random numbers. 42 loose, wobbly loops on 25 CC0 samples, each decode shrunk to 3,000 px.
 
 An agent looked at each overlay; **the owner has not judged them.** Good: the outline follows the object. Usable: one more loop or brush stroke repairs it. Bad: the rest.
 
