@@ -247,7 +247,8 @@ Wherever photos stand in a row, the row looks like a strip of negatives: Edit's 
 ### 5.2b Settings: an ordinary window with tabs [O]
 
 The owner turned down the lens rings (2026-12-28): "just a standard setting page just a normal tabs layout just need organizing and improve presentation with micro interaction and icons".
-The sorting below is [P], drawn in the sketch. It holds what the app has today [X], plus the import page.
+Shown the redrawn page in the sketch, the owner said "Looks right" (2026-12-28), so its look and the sorting below are [O]; the parts marked "not drawn" are still [P].
+It holds what the app has today [X], plus the import page.
 
 | Tab | Holds |
 |---|---|
