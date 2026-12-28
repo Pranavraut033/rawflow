@@ -12,6 +12,8 @@ enum Matter {
     case milk, lamp
     /// Photo paper, the peg and line it hangs on, and the tray.
     case paper, peg, cord, tray, trayRim
+    /// The drying cupboard from its lamp to its corners, and the light table's glass with its one pinker tube.
+    case cupboard, cupboardDeep, glass, tube
     /// The export room under the red light, from its brightest to its darkest, the light itself, and words in that room.
     case roomNear, roomMid, roomFar, safelight, roomText, paperWarning
 
@@ -27,6 +29,10 @@ enum Matter {
         case .cord: [0xb9, 0xa4, 0x8c]
         case .tray: [0xe9, 0xd3, 0xd0]
         case .trayRim: [0xf7, 0xe6, 0xe3]
+        case .cupboard: [0x7d, 0x66, 0x4e]
+        case .cupboardDeep: [0x2b, 0x22, 0x1a]
+        case .glass: [0xee, 0xf3, 0xf4]
+        case .tube: [0xff, 0xdd, 0xdd]
         case .roomNear: [0x6d, 0x14, 0x20]
         case .roomMid: [0x2a, 0x09, 0x0e]
         case .roomFar: [0x15, 0x05, 0x07]

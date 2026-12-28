@@ -272,9 +272,9 @@ struct ShellView: View {
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
             Button("Back", systemImage: "chevron.left") { app.back() }
-                .help(app.nav.escGoesBack ? "Back (Esc)" : "Back")
+                .help(escGoesBack ? "Back (Esc)" : "Back")
                 .disabled(!app.nav.canGoBack)
-                .keyboardShortcut(app.nav.escGoesBack && !app.backUp.showsPhoto ? .cancelAction : nil)
+                .keyboardShortcut(escGoesBack ? .cancelAction : nil)
         }
         // At the left and in every view, so they never move. The window's title is not shown beside them.
         PlainToolbarItem { ViewTabs(app: app, tokens: tokens) }
@@ -298,6 +298,9 @@ struct ShellView: View {
             }
         }
     }
+
+    /// Not while Import holds a strip against the light: Esc puts that back.
+    private var escGoesBack: Bool { app.nav.escGoesBack && app.card.film?.lit == nil }
 
     private func viewButton(_ label: String, _ symbol: String, _ view: AppView) -> some View {
         // Back up has no button of its own; its results are under Backups.
