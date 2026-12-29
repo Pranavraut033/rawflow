@@ -138,6 +138,9 @@ function that the CLI and the app call; the UI holds view state only (engineerin
       strokes in it. Any other mask gets at its end one brush that adds and one that cuts out: erasing paints on the
       second, and painting also erases there, so going back and forth never needs more shapes. With `invert` on, paint
       and erase swap. `undo_stroke` takes back the newest of these steps; a mask with nothing left goes too.
+    - **Lasso** (S15 §3.6). `add_loop` keeps the drawn line to within 0.0005 of the width and closes it. Adding and cutting mean the area
+      as it is shown. A mask that is one lasso keeps every loop in it; on any other mask a loop joins the lasso at the end that does the same,
+      else it is a new shape. `undo_stroke` does not take loops back: the history does. A line that goes round nothing is `E_ARG`. (`S15-E20`)
     - **Shapes.** `set_shape` keeps a dragged gradient or ellipse within what S01 can store. The only shape of a mask,
       and one that the next shape is cut out of, cannot be removed alone.
     - A front end commits once per stroke or drag, not per pointer move. Masks are not pasted by default; the picker
@@ -244,7 +247,7 @@ Codes are S01 §4 unless marked new or S04. "Help line" is the one-line status a
 | `E_DOC_PARSE` | commit, undo, redo, copy on an unreadable photo; `restore` of an `unreadable` entry; in a batch | S01 §4 text; copy: as above; restore: the tooltip of §2.15 | stored bytes untouched until "Reset"; clipboard unchanged; others committed |
 | `E_BATCH_STALE` (new) | `undo_batch`: the photo's cursor is no longer the `seq` the batch wrote; `commit_batch`: cursor differs from `expect_cursor` | "Changed since; not undone." (in "show details") | that photo untouched; others processed |
 | `E_VERSION_LIMIT` (new) | `version_add` or `version_duplicate` on a photo with 5 versions | "A photo can have 5 versions. Delete one to add another." | nothing written |
-| `E_MASK_LIMIT` (new) | a `LocalOp` would pass a limit of S01 §3.2.1 | "A photo can have 8 masks. Delete one to add another."; "A mask can have 6 shapes. Remove one to add another."; "This photo has no room for more brush strokes. Undo some or delete a brush mask." | nothing changed |
+| `E_MASK_LIMIT` (new) | a `LocalOp` would pass a limit of S01 §3.2.1 | "A photo can have 8 masks. Delete one to add another."; "A mask can have 6 shapes. Remove one to add another."; "This photo has no room for more brush strokes and lasso lines. Undo some or delete a mask." | nothing changed |
 | `E_VERSION_LAST` (new) | `version_delete` of a photo's only version | "This is the photo's only version; it cannot be deleted." | nothing written |
 | `E_ARG` (`slot`, `name`) | a slot the photo does not have; an empty, too long or taken version name | "`<name>`: `<why>`." | nothing written |
 | `E_FILE_UNREADABLE` (S04) | a pending file cannot be hashed: in a batch; on a single commit or paste | in a batch "show details"; single: S04's text | batch: item skipped, others committed; single: nothing written |

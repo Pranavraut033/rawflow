@@ -11,8 +11,8 @@ public enum MaskLayout {
 
     // MARK: Kinds
 
-    /// The Add buttons, in their order.
-    public enum Kind: CaseIterable, Sendable { case linear, radial, brush, people, sky }
+    /// A lasso has no Add button: it is drawn from the command line only (`edit local <photo> lasso`).
+    public enum Kind: CaseIterable, Sendable { case linear, radial, brush, people, sky, lasso }
 
     public static func title(_ kind: Kind) -> String {
         switch kind {
@@ -21,6 +21,7 @@ public enum MaskLayout {
         case .brush: "Brush"
         case .people: "People"
         case .sky: "Sky"
+        case .lasso: "Lasso"
         }
     }
 
@@ -32,6 +33,7 @@ public enum MaskLayout {
         case .brush: "Paint where the change goes"
         case .people: "Finds the people in the photo"
         case .sky: "A gradient from the top that keeps to the bright parts. It is listed as Linear"
+        case .lasso: "A change inside a drawn loop"
         }
     }
 
@@ -42,6 +44,7 @@ public enum MaskLayout {
         case .brush: .brush
         case .subject: .people
         case .sky: .sky
+        case .lasso: .lasso
         case .linear, nil: .linear
         }
     }
@@ -171,7 +174,7 @@ public enum MaskLayout {
             let (r, wide) = (hypot(dx, dy), handle % 2 == 1)
             let turned = atan2(dy, dx) * 180 / .pi - Double(handle - 1) * 90
             return .radial(angle: turned, feather: feather, rx: wide ? r : rx, ry: wide ? ry : r, x: x, y: y)
-        case .brush, .subject, .sky: return shape
+        case .brush, .lasso, .subject, .sky: return shape
         }
     }
 }

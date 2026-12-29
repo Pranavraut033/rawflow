@@ -13,12 +13,12 @@ use serde::{Deserialize, Serialize};
 pub const MAX_MASKS: usize = 8;
 /// Most parts of one mask.
 pub const MAX_PARTS: usize = 6;
-/// Most brush strokes in one document, over all masks. The outlines measured for S01 §3.2.1 took 10 to 126 points per
+/// Most brush strokes and lasso loops in one document, over all masks. The outlines measured for S01 §3.2.1 took 10 to 126 points per
 /// stroke, so both limits leave room for 20 points in each of 400 strokes.
 pub const MAX_STROKES: usize = 400;
-/// Most brush points in one document, over all masks.
+/// Most points of strokes and loops in one document, over all masks.
 pub const MAX_STROKE_POINTS: usize = 8000;
-/// The largest brush coordinate: 0..=4095 spans the frame on both axes.
+/// The largest coordinate of a stroke or loop: 0..=4095 spans the frame on both axes.
 pub const STROKE_GRID: u16 = 4095;
 
 fn is_zero(v: &f64) -> bool {
@@ -47,7 +47,7 @@ pub struct Local {
     pub masks: Vec<LocalMask>,
 }
 
-/// One mask: `parts` in order, what they add × `range` (a brush painted onto another shape is not), then `invert`, then
+/// One mask: `parts` in order, what they add × `range` (a brush or lasso on another shape is not), then `invert`, then
 /// × `amount`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -127,6 +127,8 @@ pub enum MaskShape {
     },
     /// Strokes in order; each paints or erases.
     Brush { strokes: Vec<MaskStroke> },
+    /// What lies inside lines drawn by hand; loops in order, each adds or cuts out.
+    Lasso { loops: Vec<MaskLoop> },
     /// The people in the photo, as found by the model with this id.
     Subject { model: String },
     /// The sky, as found by the model with this id.
@@ -146,6 +148,20 @@ pub struct MaskStroke {
     #[cfg_attr(feature = "ts", ts(optional, as = "Option<bool>"))]
     pub erase: bool,
     /// x, y, x, y …: each 0..=4095, from one edge of the decoded frame to the other.
+    pub pts: Vec<u16>,
+}
+
+/// A closed line as it was drawn: the last point joins the first. Where it crosses itself, both sides are inside.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct MaskLoop {
+    /// Cuts the inside out of the loops before it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<bool>"))]
+    pub cut: bool,
+    /// x, y, x, y … as in `MaskStroke`, at least three places.
     pub pts: Vec<u16>,
 }
 
@@ -231,7 +247,7 @@ impl LocalAdjust {
     }
 }
 
-/// Every number of a shape with its name and allowed range; brush strokes are `check`'s.
+/// Every number of a shape with its name and allowed range; strokes and loops are `check`'s.
 pub(super) fn shape_nums(s: &mut MaskShape) -> Vec<(&'static str, &mut f64, f64, f64)> {
     match s {
         MaskShape::Linear { x0, y0, x1, y1 } => vec![
@@ -255,7 +271,10 @@ pub(super) fn shape_nums(s: &mut MaskShape) -> Vec<(&'static str, &mut f64, f64,
             ("radial.angle", angle, -180.0, 180.0),
             ("radial.feather", feather, 0.0, 1.0),
         ],
-        MaskShape::Brush { .. } | MaskShape::Subject { .. } | MaskShape::Sky { .. } => Vec::new(),
+        MaskShape::Brush { .. }
+        | MaskShape::Lasso { .. }
+        | MaskShape::Subject { .. }
+        | MaskShape::Sky { .. } => Vec::new(),
     }
 }
 
@@ -396,14 +415,33 @@ impl Local {
                             points += s.pts.len() / 2;
                         }
                     }
+                    MaskShape::Lasso { loops } => {
+                        strokes += loops.len();
+                        for (k, l) in loops.iter().enumerate() {
+                            let pts = at(&part(&format!("shape.lasso.loops[{k}].pts")));
+                            if l.pts.len() < 6 || l.pts.len() % 2 != 0 {
+                                return Err(invalid(&pts, "needs three or more pairs of x, y"));
+                            }
+                            if l.pts.iter().any(|p| *p > STROKE_GRID) {
+                                return Err(invalid(&pts, "must be 0 to 4095"));
+                            }
+                            points += l.pts.len() / 2;
+                        }
+                    }
                 }
             }
         }
         if strokes > MAX_STROKES {
-            return Err(invalid("local.masks", "at most 400 brush strokes"));
+            return Err(invalid(
+                "local.masks",
+                "at most 400 brush strokes and lasso loops",
+            ));
         }
         if points > MAX_STROKE_POINTS {
-            return Err(invalid("local.masks", "at most 8000 brush points"));
+            return Err(invalid(
+                "local.masks",
+                "at most 8000 brush and lasso points",
+            ));
         }
         Ok(())
     }

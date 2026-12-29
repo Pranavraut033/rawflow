@@ -307,6 +307,41 @@ fn s01_a42_a_bad_mask_is_refused_and_named() {
     );
 }
 
+// ---------- S15-E20 ----------
+
+/// A document written before the lasso came, as its bytes were stored.
+const BEFORE_LASSO: &str = r#"{"v":3,"ops":[{"local":{"masks":[{"parts":[{"shape":{"linear":{"x0":0.5,"y0":0.0,"x1":0.5,"y1":0.5}}},{"op":"subtract","shape":{"brush":{"strokes":[{"r":0.02,"soft":0.5,"pts":[0,0,4095,4095]}]}}}],"adjust":{"exposure_ev":-1.5}}]}}]}"#;
+
+#[test]
+fn s15_e20_a_document_from_before_the_lasso_keeps_its_bytes() {
+    assert_eq!(load(BEFORE_LASSO).to_canonical_json(), BEFORE_LASSO);
+}
+
+#[test]
+fn s15_e20_a_bad_loop_is_refused_by_its_path() {
+    let lasso = |pts: Value| {
+        let shape = json!({ "lasso": { "loops": [{ "pts": pts }] } });
+        json!([{ "local": { "masks": [{ "parts": [{ "shape": shape }] }] } }])
+    };
+    let doc = |ops: Value| EditDoc::parse(&json!({ "v": 3, "ops": ops }).to_string());
+    doc(lasso(json!([0, 0, 4095, 0, 9, 4095]))).unwrap();
+    for bad in [
+        json!([]),
+        json!([0, 0, 9, 9]),
+        json!([0, 0, 9, 0, 9, 9, 1]),
+        json!([0, 0, 9, 0, 9, 4096]),
+    ] {
+        let e = doc(lasso(bad)).unwrap_err();
+        assert_eq!(
+            e.detail()["path"],
+            "local.masks[0].parts[0].shape.lasso.loops[0].pts"
+        );
+    }
+    let many = json!({ "parts": [{ "shape": { "lasso": { "loops":
+        vec![json!({ "pts": [0, 0, 9, 0, 9, 9] }); local::MAX_STROKES + 1] } } }] });
+    assert!(doc(json!([{ "local": { "masks": [many] } }])).is_err());
+}
+
 // ---------- S01-A43 ----------
 
 /// Every limit reached at once, with the longest number each field can hold.
@@ -396,7 +431,7 @@ fn s01_a43_a_full_document_fits_and_only_v3_gets_the_larger_limit() {
     *more.ops.last_mut().unwrap() = Op::Local(l);
     assert_eq!(
         more.validate().unwrap_err().detail()["why"],
-        "at most 8000 brush points"
+        "at most 8000 brush and lasso points"
     );
 
     // The raw text: 64 KiB for version 2, `MAX_BYTES_V3` for version 3.

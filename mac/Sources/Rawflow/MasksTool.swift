@@ -13,6 +13,7 @@ extension MaskLayout.Kind {
         case .brush: "paintbrush.pointed"
         case .people: "person"
         case .sky: "cloud"
+        case .lasso: "lasso"
         }
     }
 }

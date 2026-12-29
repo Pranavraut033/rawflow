@@ -146,10 +146,11 @@ Masks and brush are in v2 by the owner's decision of 2026-12-25. Export (S02 §3
 | Object | Fields (absent = default) |
 |---|---|
 | mask | `parts` 1–6 (required); `invert` false; `off` false (kept, without effect); `amount` 0..1, default 1; `range`; `adjust` |
-| part | `op` `add` (default) or `subtract`, the first part is `add`; `invert` false; `shape` (required), one of the five below |
+| part | `op` `add` (default) or `subtract`, the first part is `add`; `invert` false; `shape` (required), one of the six below |
 | `linear` | `x0`, `y0` full effect, `x1`, `y1` none; each −1..2; the two ends differ |
 | `radial` | centre `x`, `y` −1..2; `rx`, `ry` 0.001..2; `angle` −180..180 degrees clockwise; `feather` 0..1 |
 | `brush` | `strokes`, in order: `r` 0.001..0.25, `soft` 0..1, `erase` false, `pts` as `x, y, x, y …`, integers 0..4095 across the frame on each axis |
+| `lasso` (2026-12-28, S15 §3.6) | `loops`, in order: `cut` false, `pts` as in `brush`, at least three places. A loop closes itself; what it goes round is inside, also where it crosses itself. Kept as drawn |
 | `subject`, `sky` | `model`, the id of the model that finds it: 1–64 bytes of `a-z 0-9 - _ .` |
 | `range` | `luma`: four rising stops 0..1 (nothing up to the first, full from the second to the third, nothing from the fourth); `colour`: `hue` 0..360, full within `width` and fading over `soft` more, both 0..180. With both, a pixel must be in both |
 | `adjust` | `exposure_ev` −3..3; `contrast`, `highlights`, `shadows`, `whites`, `blacks`, `temp`, `tint`, `saturation` −100..100; default 0 |
@@ -157,7 +158,7 @@ Masks and brush are in v2 by the owner's decision of 2026-12-25. Export (S02 §3
 - **Positions** are fractions of the decoded frame, as for a spot, so crop, turn and flip never move a mask. Radii are
   fractions of the decoded **width**.
 - **Weight.** Start at 0. Each part with weight `s` (after its own `invert`) gives `max(w, s)` for `add` and `w × (1 − s)`
-  for `subtract`. `s` of an `add` part is × `range` first, except for a brush that is not the mask's first part: what is
+  for `subtract`. `s` of an `add` part is × `range` first, except for a brush or lasso that is not the mask's first part: what is
   painted onto another shape counts whatever its brightness or colour. Then the mask's `invert`, which so means everything
   but the area, and × `amount`. The effects of all masks add up, so their order changes no pixel. (Changed 2026-12-26,
   before any build that stores masks was used: `range` came after `invert`, so an inverted sky left dark ground unchanged.)
@@ -165,7 +166,8 @@ Masks and brush are in v2 by the owner's decision of 2026-12-25. Export (S02 §3
   another one than the document names, is skipped whole: an empty mask that is then inverted would change the entire photo.
 - **Numbers** are stored on a 1e-4 grid and checked as stored. A bad mask is `E_DOC_INVALID` with the path
   (`local.masks[1].parts[0].shape.linear.y0`), or `local.masks` for a count.
-- **Limits per document:** 8 masks, 400 strokes, 8,000 points. No pointer strokes were recorded; the points were measured on
+- **The lasso came to version 3 without a bump:** no version has been released, so version 3 may still grow (§2 item 7). Builds from before it refuse such a document whole. (`S15-E20`)
+- **Limits per document:** 8 masks, 400 strokes and loops together, 8,000 points of both. No pointer strokes were recorded; the points were measured on
   outlines traced from the 37 sample photos and simplified to an eighth of the brush radius, a stroke being half the photo's
   width of outline. Points per stroke, median / 90 % / most:
 

@@ -7,11 +7,11 @@
 export type LocalMark = { 
 /**
  * Gradient: where it is full, where it ends. Ellipse: its centre, then the ends of `rx`, `ry`, −`rx`, −`ry`.
- * Brush: where it starts. People and sky: none.
+ * Brush and lasso: where they start. People and sky: none.
  */
 handles: Array<[number, number]>, 
 /**
  * Lines through these points in turn: the two ends of a gradient across the photo; the edge of an ellipse and
- * where its soft edge starts.
+ * where its soft edge starts; each loop of a lasso, closed.
  */
 lines: Array<Array<[number, number]>>, };

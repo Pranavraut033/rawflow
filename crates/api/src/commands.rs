@@ -2719,7 +2719,6 @@ pub fn preview_crop_frame(
     Ok(state.engine.crop_frame(req.session, &doc)?)
 }
 
-/// The place on the decoded frame (what a `Spot` stores) under a click on the shown frame.
 /// The edit straightened by drawn lines (S15 §3.5). Nothing is stored: the UI commits `doc`, which is one undo.
 pub fn preview_level_lines(
     state: &AppState,
@@ -2732,6 +2731,7 @@ pub fn preview_level_lines(
         .level_lines(req.session, &doc, &req.lines, req.uncropped)?)
 }
 
+/// The place on the decoded frame (what a `Spot` stores) under a click on the shown frame.
 pub fn preview_retouch_point(
     state: &AppState,
     _events: &dyn Emit,

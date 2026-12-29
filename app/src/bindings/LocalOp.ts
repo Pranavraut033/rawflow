@@ -20,4 +20,12 @@ pts: Array<[number, number]>,
 /**
  * `LocalPoints.aspect`.
  */
+aspect: number, } | { "kind": "add_loop", mask?: number, cut: boolean, 
+/**
+ * `x, y` of `LocalPoints.points`, in the order drawn; it closes itself. Places off the photo go to its edge.
+ */
+pts: Array<[number, number]>, 
+/**
+ * `LocalPoints.aspect`.
+ */
 aspect: number, } | { "kind": "undo_stroke", mask: number, } | { "kind": "set_slider", mask: number, slider: string, value: number, } | { "kind": "reset_sliders", mask: number, } | { "kind": "set_range", mask: number, range: MaskRange, } | { "kind": "set_amount", mask: number, amount: number, } | { "kind": "set_invert", mask: number, invert: boolean, } | { "kind": "set_off", mask: number, off: boolean, } | { "kind": "clear" };

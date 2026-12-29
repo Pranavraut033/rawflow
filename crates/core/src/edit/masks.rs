@@ -3,8 +3,8 @@
 //! limits. Where a new shape goes on the photo is `preview::Engine::local_new`'s.
 use super::local::{shape_nums, MAX_MASKS, MAX_PARTS, MAX_STROKES, MAX_STROKE_POINTS, STROKE_GRID};
 use super::{
-    put_local, EditDoc, EditError, Local, LocalAdjust, LocalMask, MaskPart, MaskRange, MaskShape,
-    MaskStroke, Op, PartOp,
+    put_local, EditDoc, EditError, Local, LocalAdjust, LocalMask, MaskLoop, MaskPart, MaskRange,
+    MaskShape, MaskStroke, Op, PartOp,
 };
 use serde::{Deserialize, Serialize};
 
@@ -62,6 +62,18 @@ pub enum LocalOp {
         /// `LocalPoints.aspect`.
         aspect: f64,
     },
+    /// The inside of a line drawn round something, kept as drawn; with no `mask` it starts a new one. `cut` takes it away
+    /// from what the mask covers, whatever its shapes are.
+    AddLoop {
+        #[serde(default)]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        mask: Option<usize>,
+        cut: bool,
+        /// `x, y` of `LocalPoints.points`, in the order drawn; it closes itself. Places off the photo go to its edge.
+        pts: Vec<[f64; 2]>,
+        /// `LocalPoints.aspect`.
+        aspect: f64,
+    },
     /// Takes back the newest stroke; a mask that has nothing else goes with it.
     UndoStroke {
         mask: usize,
@@ -104,7 +116,9 @@ pub struct LocalRoom {
     pub masks: usize,
     /// Shapes of the selected mask; 0 with none.
     pub parts: usize,
+    /// Brush strokes and lasso loops.
     pub strokes: usize,
+    /// Points of both.
     pub points: usize,
 }
 
@@ -133,15 +147,19 @@ fn at<'a, T>(name: &str, list: &'a mut [T], i: usize) -> Result<&'a mut T, EditE
         .ok_or_else(|| arg(name, format!("no {name} {i}; there are {n}")))
 }
 
-/// Strokes and points of all masks.
+/// Strokes with loops, and the points of both, of all masks.
 fn used(masks: &[LocalMask]) -> (usize, usize) {
-    let strokes = masks.iter().flat_map(|m| &m.parts).flat_map(|p| {
-        let MaskShape::Brush { strokes } = &p.shape else {
-            return [].iter();
+    let shapes = masks.iter().flat_map(|m| &m.parts).map(|p| &p.shape);
+    shapes.fold((0, 0), |(n, points), s| {
+        let (more, values): (usize, usize) = match s {
+            MaskShape::Brush { strokes } => {
+                (strokes.len(), strokes.iter().map(|s| s.pts.len()).sum())
+            }
+            MaskShape::Lasso { loops } => (loops.len(), loops.iter().map(|l| l.pts.len()).sum()),
+            _ => (0, 0),
         };
-        strokes.iter()
-    });
-    strokes.fold((0, 0), |(s, p), x| (s + 1, p + x.pts.len() / 2))
+        (n + more, points + values / 2)
+    })
 }
 
 /// `doc` with its masks changed by `op`. An error leaves nothing changed: `E_MASK_LIMIT` when there is no room,
@@ -232,16 +250,35 @@ pub fn local_edit(doc: &EditDoc, op: LocalOp) -> Result<LocalEdit, EditError> {
                 }
                 None if erase => return Err(arg("mask", "there is nothing to erase yet")),
                 None => {
-                    masks.push(LocalMask {
-                        parts: vec![brush(PartOp::Add, stroke)],
-                        invert: false,
-                        off: false,
-                        amount: 1.0,
-                        range: MaskRange::default(),
-                        adjust: LocalAdjust::default(),
-                    });
                     part = Some(0);
-                    masks.len() - 1
+                    start(&mut masks, brush(PartOp::Add, stroke))
+                }
+            };
+            Some(i)
+        }
+        LocalOp::AddLoop {
+            mask,
+            cut,
+            pts,
+            aspect,
+        } => {
+            let mut pts = simplify(&pts, aspect, LOOP_TOLERANCE)?;
+            // The line closes itself; a drag that ends where it began would store that place twice.
+            if pts.len() > 2 && pts.get(..2) == pts.get(pts.len() - 2..) {
+                pts.truncate(pts.len() - 2);
+            }
+            if pts.len() < 6 {
+                return Err(arg("pts", "the line goes round nothing"));
+            }
+            let i = match mask {
+                Some(i) => {
+                    part = Some(enclose(at("mask", &mut masks, i)?, cut, pts));
+                    i
+                }
+                None if cut => return Err(arg("mask", "there is nothing to cut out of yet")),
+                None => {
+                    part = Some(0);
+                    start(&mut masks, lasso(PartOp::Add, pts))
                 }
             };
             Some(i)
@@ -308,7 +345,7 @@ pub fn local_edit(doc: &EditDoc, op: LocalOp) -> Result<LocalEdit, EditError> {
     }
     if strokes > MAX_STROKES || points > MAX_STROKE_POINTS {
         return full(
-            "This photo has no room for more brush strokes. Undo some or delete a brush mask.",
+            "This photo has no room for more brush strokes and lasso lines. Undo some or delete a mask.",
         );
     }
     let room = LocalRoom {
@@ -329,6 +366,19 @@ pub fn local_edit(doc: &EditDoc, op: LocalOp) -> Result<LocalEdit, EditError> {
         part,
         room,
     })
+}
+
+/// A new mask of one part, with no slider moved; its place in the list.
+fn start(masks: &mut Vec<LocalMask>, part: MaskPart) -> usize {
+    masks.push(LocalMask {
+        parts: vec![part],
+        invert: false,
+        off: false,
+        amount: 1.0,
+        range: MaskRange::default(),
+        adjust: LocalAdjust::default(),
+    });
+    masks.len() - 1
 }
 
 fn brush(op: PartOp, stroke: MaskStroke) -> MaskPart {
@@ -389,6 +439,39 @@ fn paint(m: &mut LocalMask, s: MaskStroke) -> usize {
             end
         }
     }
+}
+
+/// How far a stored loop may be from the line drawn, as a fraction of the width: under one cell of a mask's grid.
+const LOOP_TOLERANCE: f64 = 0.0005;
+
+fn lasso(op: PartOp, pts: Vec<u16>) -> MaskPart {
+    MaskPart {
+        op,
+        invert: false,
+        shape: MaskShape::Lasso {
+            loops: vec![MaskLoop { cut: false, pts }],
+        },
+    }
+}
+
+/// Puts a loop on a mask, where `cut` means the area as it is shown. A mask that is one lasso keeps all its loops in it;
+/// on any other the loop joins the lasso at the end that does the same, or is a new part. Returns the part.
+fn enclose(m: &mut LocalMask, cut: bool, pts: Vec<u16>) -> usize {
+    let op = if cut != m.invert {
+        PartOp::Subtract
+    } else {
+        PartOp::Add
+    };
+    let only = m.parts.len() == 1;
+    match m.parts.last_mut() {
+        Some(MaskPart {
+            op: o,
+            invert: false,
+            shape: MaskShape::Lasso { loops },
+        }) if *o == op || only => loops.push(MaskLoop { cut: *o != op, pts }),
+        _ => m.parts.push(lasso(op, pts)),
+    }
+    m.parts.len() - 1
 }
 
 /// Takes back what the newest `paint` did; brushes left empty go. False when the mask does not end in a brush.
@@ -513,6 +596,68 @@ mod tests {
             format!("{sign}{}", s.collect::<String>())
         };
         d.masks()[0].parts.iter().map(one).collect()
+    }
+
+    /// Per part of mask 0: `+` or `-`, then `o` per loop that adds to its lasso and `x` per loop that cuts.
+    fn loops(d: &EditDoc) -> Vec<String> {
+        let one = |p: &MaskPart| {
+            let sign = if p.op == PartOp::Add { "+" } else { "-" };
+            let MaskShape::Lasso { loops } = &p.shape else {
+                return format!("{sign}shape");
+            };
+            let marks = loops.iter().map(|l| if l.cut { 'x' } else { 'o' });
+            format!("{sign}{}", marks.collect::<String>())
+        };
+        d.masks()[0].parts.iter().map(one).collect()
+    }
+
+    #[test]
+    fn s15_e20_a_loop_starts_a_mask_adds_to_it_and_cuts_out_of_it() {
+        let square = json!([[0.2, 0.2], [0.6, 0.2], [0.6, 0.6], [0.2, 0.6], [0.2, 0.2]]);
+        let draw = |d: &EditDoc, mask: Option<usize>, cut: bool| {
+            run(
+                d,
+                json!({ "kind": "add_loop", "mask": mask, "cut": cut, "pts": square, "aspect": 0.6667 }),
+            )
+        };
+        let a = draw(&EditDoc::default(), None, false).unwrap();
+        assert_eq!((a.mask, a.part, a.doc.v), (Some(0), Some(0), 3));
+        // Four corners: the end of the drag is the start again.
+        let room = (MAX_STROKES - 1, MAX_STROKE_POINTS - 4);
+        assert_eq!((a.room.strokes, a.room.points), room);
+        assert_eq!(
+            EditDoc::parse(&a.doc.to_canonical_json()).unwrap(),
+            crate::edit::Loaded::Current(a.doc.clone())
+        );
+        let b = draw(&draw(&a.doc, Some(0), true).unwrap().doc, Some(0), false).unwrap();
+        assert_eq!(loops(&b.doc), ["+oxo"]);
+
+        // On another shape, cutting must reach that shape too, so it is a part of its own.
+        let grad = run(
+            &EditDoc::default(),
+            json!({ "kind": "add_mask", "new": linear() }),
+        );
+        let mut d = grad.unwrap().doc;
+        for cut in [false, true, true, false] {
+            d = draw(&d, Some(0), cut).unwrap().doc;
+        }
+        assert_eq!(loops(&d), ["+shape", "+o", "-oo", "+o"]);
+
+        // Add and cut mean the area as it is shown.
+        let inverted = json!({ "kind": "set_invert", "mask": 0, "invert": true });
+        let inv = run(&a.doc, inverted).unwrap();
+        let shown = draw(&inv.doc, Some(0), false).unwrap();
+        assert_eq!(loops(&shown.doc), ["+ox"]);
+
+        let code = |r: Result<LocalEdit, EditError>| r.unwrap_err().code();
+        assert_eq!(code(draw(&EditDoc::default(), None, true)), "E_ARG");
+        for pts in [
+            json!([[0.1, 0.1]]),
+            json!([[0.1, 0.1], [0.5, 0.5], [0.1, 0.1]]),
+        ] {
+            let op = json!({ "kind": "add_loop", "cut": false, "pts": pts, "aspect": 1 });
+            assert_eq!(code(run(&EditDoc::default(), op)), "E_ARG");
+        }
     }
 
     #[test]
@@ -786,7 +931,7 @@ mod tests {
         );
         assert_eq!(why(&full, stroke(None, false, 0.5)), masks);
         let brushes =
-            "This photo has no room for more brush strokes. Undo some or delete a brush mask.";
+            "This photo has no room for more brush strokes and lasso lines. Undo some or delete a mask.";
         for d in [many(1, 400, 1), many(1, 1, 8000)] {
             assert_eq!(why(&d, stroke(Some(0), false, 0.5)), brushes);
             assert_eq!(

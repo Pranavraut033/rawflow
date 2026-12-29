@@ -156,6 +156,7 @@ extension EditModel {
         case .people where !subjectModelAvailable:
             peopleWanted = true
             return
+        case .lasso: return
         case .people: new = .people
         case .linear: new = .linear
         case .radial: new = .radial

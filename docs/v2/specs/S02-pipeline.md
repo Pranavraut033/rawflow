@@ -224,6 +224,7 @@ preview (S03 §2.27) sample it. A mask that is `off`, has `amount` 0 or no slide
 | `linear` | in decoded pixels: `f` of the position between the two ends, along the line that joins them |
 | `radial` | `edge` of the distance in the turned ellipse, `soft` = `feather` |
 | `brush` | per stroke `edge(distance to its line / r, soft)`; strokes in order: paint `max(w, s)`, erase `w(1 − s)` |
+| `lasso` | per loop its share of each cell (8 lines per row, exact along a line; inside = winding number not 0); loops in order: add `max(w, s)`, cut `w(1 − s)` |
 | `subject` | §3.3b. `sky`: no build has a model for it |
 | Parts, `invert`, `range` | as S01 §3.2.1; `amount` is not in the grid, it scales the sliders |
 | What a range reads | per cell the mean of `max(c, 0)` of its pixels as shot × 2^(measured auto EV as shot; 0 for a non-RAW), before retouch. `luma`: `srgb_encode(clamp(Y, 0, 1))`. `colour`: HSV hue as in the HSL step; × `1 − f((sat − 0.05)/0.10)`, because grey has no hue |

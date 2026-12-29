@@ -34,6 +34,10 @@ func s10_a79_handles_are_hit_and_moved() throws {
     #expect(MaskLayout.hit(CGPoint(x: 500, y: 200), grips, map: map) == nil)
     let people: LocalMask = try json(mask(person))
     #expect(MaskLayout.grips(people, [LocalMark(handles: [], lines: [])]).isEmpty)
+    // Made by the CLI: listed by name, with nothing to drag.
+    let lasso: LocalMask = try json(mask(#"{"lasso":{"loops":[{"pts":[0,0,9,0,9,9]}]}}"#))
+    #expect(MaskLayout.names([lasso]) == ["Lasso 1"])
+    #expect(MaskLayout.grips(lasso, [LocalMark(handles: [[0.1, 0.1]], lines: [])]).isEmpty)
 
     func to(_ x: Double, _ y: Double) -> LocalPoint { LocalPoint(hue: nil, luma: nil, x: x, y: y) }
     let shape = line.parts[0].shape
