@@ -64,6 +64,9 @@ What N1 left out is listed in `docs/v2/N1-skipped.md`.
   that means the `macos-26` runner (`release.yml`).
 - **Never pipe `bundle.sh` (`| tail`) before `run-temp.sh`.** The pipe hides a failed build and the old app opens as if it
   were new. Chain them with `&&`.
+- **A single `Window` scene gets no File menu.** `CommandGroup`s aimed at it never show, and their shortcuts are dead.
+  `CommandMenu("File")` in `RawflowApp.swift` supplies it (it sits after View).
+- **Defaults are in the schema.** Changing a `Default` or `#[serde(default)]` value in the core needs `mac/tools/gen.sh` too, not only a new field.
 
 ## A trip's flow
 

@@ -74,6 +74,11 @@ S13 (trips) in `docs/v2/specs/`. File locations for users: the "Where files live
 - `cull::suggest` skips photos that are not RAW and counts them.
 - `panel.rs` `in_panel` keeps the retouch and geometry controls out of the adaptive panel. `edit::panel()` still lists them for their tools.
   A section with no default front control (Detail, Effects, Optics) does not adapt: always everything, no pins, no promotion.
+- **A new default does not reach existing libraries.** `ui_settings` stores the export settings whole when a library is
+  created. `settings::ensure` must move the old value, and only where `rev = 0` (nobody ever saved a setting).
+- **Batch commands refuse an empty list and more than `workflow::MAX_TARGETS` photos.** Work over a whole card or trip
+  goes in chunks and skips the call when nothing is left (`crates/api/src/card.rs`).
+- **"Imported before" is not "still here".** Check that the local copy exists before calling a photo imported (`trips::imported_except`).
 
 ## Files
 
