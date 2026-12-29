@@ -277,6 +277,7 @@ export function useEditSession(item: Item | null, flush: Flush) {
       clip_highlights: v.clipH,
       clip_shadows: v.clipS,
       uncropped: false,
+      tones_before_curve: false,
     };
   }, []);
 
