@@ -599,7 +599,7 @@ struct Canceller {
 impl Emit for Canceller {
     fn emit(&self, e: Event) {
         if let Event::JobProgress(p) = &e {
-            if p.kind == self.kind && p.done >= 1 {
+            if p.kind == self.kind {
                 assert!(self.state.jobs.cancel(p.job));
             }
         }
