@@ -1,5 +1,9 @@
 # Launch kit
 
+> **On hold since 2026-12-27; don't post from this file.** The public name is undecided (`docs/SPEC.md` §5a #8), and the copy is older
+> than the launch promise in `docs/v2/first-launch.md`. It still leads with backup and clearing the card, and says "Sony only" and "no masks",
+> which the pro tools merge changed. Rewrite it once the name and the promise are settled.
+
 Copy to paste, and the order to post it in. Facts and channel rules were checked on 2026-12-24; recheck a channel's
 rules on the day. Publishing, posting and account creation are owner-only. `[Brackets]` need your own words or a link.
 
