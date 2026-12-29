@@ -60,6 +60,22 @@
     "kind": "quick"
   },
   {
+    "name": "library_history_rows",
+    "kind": "quick"
+  },
+  {
+    "name": "library_history_go",
+    "kind": "quick"
+  },
+  {
+    "name": "library_history_name",
+    "kind": "quick"
+  },
+  {
+    "name": "library_history_doc",
+    "kind": "quick"
+  },
+  {
     "name": "library_undo_batch",
     "kind": "quick"
   },

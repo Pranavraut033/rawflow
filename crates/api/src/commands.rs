@@ -22,8 +22,9 @@ use rawflow_core::exif;
 use rawflow_core::export::{self, ExportPlan, ExportSettings};
 use rawflow_core::library::{
     BatchReport, CopyPlan, CopyRestored, Counts, ExportState, Flag, Folder, FolderId, GridOptions,
-    Hash, HistoryEntry, Item, ItemKey, Library, LibraryCopy, Meta, Origin, PanelChange, PanelRun,
-    PanelState, PhotoInfo, PhotoState, PhotoVersions, Progress, Query, Setting, ThumbKind,
+    Hash, HistoryEntry, HistoryRow, Item, ItemKey, Library, LibraryCopy, Meta, Origin, PanelChange,
+    PanelRun, PanelState, PhotoInfo, PhotoState, PhotoVersions, Progress, Query, Setting,
+    ThumbKind,
 };
 use rawflow_core::local::Skip;
 use rawflow_core::preset::{self, InstallOutcome};
@@ -396,7 +397,10 @@ pub struct PreviewHoverReq {
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub request_id: u64,
     pub doc_json: String,
-    pub preset_id: String,
+    /// The look to try on `doc_json`; absent = `doc_json` as it is (a History step).
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub preset_id: Option<String>,
     /// Render this view (as the main frame) instead of the whole picture at long edge 320.
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(optional))]
@@ -476,6 +480,18 @@ pub struct RestoreReq {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+pub struct HistoryNameReq {
+    pub hash: Hash,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub seq: u64,
+    /// 1 to 80 characters; null takes the name away.
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct SnapshotReq {
     pub hash: Hash,
     pub label: String,
@@ -504,6 +520,10 @@ pub struct MigrateReq {
 #[serde(deny_unknown_fields)]
 pub struct PasteBatchReq {
     pub doc_json: String,
+    /// The photo `doc_json` was copied from, so History can name it.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub source: Option<Hash>,
     pub groups: Vec<Group>,
     pub targets: Vec<ItemKey>,
 }
@@ -1029,6 +1049,45 @@ pub fn library_history(
     req: HashReq,
 ) -> Result<Vec<HistoryEntry>, IpcError> {
     Ok(state.library()?.history(&req.hash)?)
+}
+
+/// S15 §3.7: the History list, every label and value finished.
+pub fn library_history_rows(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: HashReq,
+) -> Result<Vec<HistoryRow>, IpcError> {
+    Ok(state.library()?.history_rows(&req.hash)?)
+}
+
+pub fn library_history_go(
+    state: &AppState,
+    events: &dyn Emit,
+    req: RestoreReq,
+) -> Result<bool, IpcError> {
+    let wrote = state.library()?.go_to_step(&req.hash, req.seq)?;
+    if wrote {
+        changed(events, vec![req.hash], false);
+    }
+    Ok(wrote)
+}
+
+pub fn library_history_name(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: HistoryNameReq,
+) -> Result<(), IpcError> {
+    Ok(state
+        .library()?
+        .name_step(&req.hash, req.seq, req.name.as_deref())?)
+}
+
+pub fn library_history_doc(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: RestoreReq,
+) -> Result<EditDoc, IpcError> {
+    Ok(state.library()?.step_doc(&req.hash, req.seq)?)
 }
 
 pub fn library_undo_batch(
@@ -2133,6 +2192,7 @@ pub fn workflow_paste_batch(
         let rep = workflow::paste_batch(
             &lib,
             &doc,
+            req.source.as_deref(),
             &req.groups,
             &req.targets,
             &|p| batch_progress(job, p),
@@ -2293,9 +2353,10 @@ pub fn preview_hover(
     req: PreviewHoverReq,
 ) -> Result<Vec<u8>, IpcError> {
     let doc = parse_doc(&req.doc_json)?;
+    let preset = req.preset_id.as_deref();
     let r = state
         .engine
-        .hover_doc(req.session, req.request_id, &doc, &req.preset_id, req.view);
+        .hover_doc(req.session, req.request_id, &doc, preset, req.view);
     notice(state, events);
     Ok(frame_bytes(r?))
 }

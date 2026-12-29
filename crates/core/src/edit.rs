@@ -12,6 +12,7 @@ use serde_json::{json, Map, Value};
 
 pub mod curve;
 pub use curve::{curve_edit, CurveChannel, CurveEdit, CurveOp};
+pub(crate) mod describe;
 mod fine;
 pub use fine::{
     blend_of, fine_tune, fine_tune_ops, Blend, FineField, FineTune, PresetCurve, Seed, PHOTO_ONLY,
@@ -717,7 +718,7 @@ pub fn flip_by(doc: &EditDoc, horizontal: bool) -> EditDoc {
 
 /// The history label of an entry (S05 §3.4). `origin` is the history row's text, which has more
 /// values than `library::Origin` (`snapshot`, `sync_loser`, `unreadable`, `migrate_other`).
-/// `label` is the shoot, device, snapshot or version name; the device name falls back to `device_name`.
+/// `label` is the shoot, device, snapshot or version name, or the photo a paste came from; the device name falls back to `device_name`.
 /// SPEC-GAP: S05 §3.4 gives no text for a missing name; "Preset", "another shoot" and "another
 /// device" stand in.
 pub fn origin_label(
@@ -731,7 +732,7 @@ pub fn origin_label(
         "initial" => "Original".to_string(),
         "edit" => "Edit".to_string(),
         "preset" => preset_name.map_or_else(|| "Preset".to_string(), |n| format!("Preset: {n}")),
-        "paste" => "Paste".to_string(),
+        "paste" => label.map_or_else(|| "Paste".to_string(), |n| format!("Pasted from {n}")),
         "auto" => "Auto".to_string(),
         "reset" => "Reset".to_string(),
         "migrate" => "Imported from v1".to_string(),

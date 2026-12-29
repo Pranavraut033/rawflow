@@ -205,19 +205,25 @@ fn commit_resolved(
     Ok(rep)
 }
 
-/// Paste `groups` of `source` onto every target (S05 §2.9), origin `paste`.
+/// Paste `groups` of `source` onto every target (S05 §2.9), origin `paste`. `from` is the photo `source` was copied
+/// from: History names it.
 pub fn paste_batch(
     lib: &Library,
     source: &EditDoc,
+    from: Option<&str>,
     groups: &[Group],
     targets: &[ItemKey],
     progress: &dyn Fn(Progress),
     cancel: &AtomicBool,
 ) -> Result<BatchReport, EditError> {
     check_targets(targets)?;
+    // A photo the library no longer knows only costs the name.
+    let from = from
+        .and_then(|h| lib.state(h).ok())
+        .and_then(|s| Some(s.paths.first()?.file_stem()?.to_string_lossy().into_owned()));
     let plan = |cur: &EditDoc| Planned {
         doc: paste(cur, source, groups),
-        reason: None,
+        reason: from.clone(),
         expect_cursor: None,
     };
     if let [only] = targets {

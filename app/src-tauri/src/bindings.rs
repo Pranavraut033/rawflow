@@ -101,6 +101,7 @@ fn export_types(dir: &Path) -> Result<(), String> {
     export::<Details>(dir)?;
     export::<Detail>(dir)?;
     export::<RestoreReq>(dir)?;
+    export::<HistoryNameReq>(dir)?;
     export::<SnapshotReq>(dir)?;
     export::<UndoBatchReq>(dir)?;
     export::<MigrateReq>(dir)?;

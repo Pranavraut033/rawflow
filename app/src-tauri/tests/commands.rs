@@ -352,6 +352,10 @@ const BUILT: &[&str] = &[
     "library_restore",
     "library_snapshot",
     "library_history",
+    "library_history_rows",
+    "library_history_go",
+    "library_history_name",
+    "library_history_doc",
     "library_undo_batch",
     "library_migrate_v1",
     "library_metadata",
@@ -1593,7 +1597,7 @@ fn s09_a1_preview_hover() {
     let core = Engine::new(false);
     let s2 = core.open_linear(synth(64, 48)).unwrap();
     let want = core
-        .hover_doc(s2, 2, &EditDoc::default(), &preset, None)
+        .hover_doc(s2, 2, &EditDoc::default(), Some(&preset), None)
         .unwrap();
     assert_eq!(bytes[32..], want.rgba[..]);
     assert_eq!(header(&bytes).kind, 1);
@@ -2003,6 +2007,7 @@ fn pending_targets(f: &Fx, n: u8) -> Vec<ItemKey> {
 
 fn paste_req(targets: Vec<ItemKey>) -> PasteBatchReq {
     PasteBatchReq {
+        source: None,
         doc_json: DOC_A.into(),
         groups: vec![rawflow_core::edit::Group::Light],
         targets,

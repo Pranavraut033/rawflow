@@ -417,12 +417,12 @@ fn s03_hover_doc() {
     };
     let (look, v1) = rawflow_core::edit::to_v1(&applied).unwrap();
     let p = v1_resolve(&look.preset, &v1);
-    let a = e.hover_doc(s, 3, &doc, &pid, None).unwrap();
+    let a = e.hover_doc(s, 3, &doc, Some(&pid), None).unwrap();
     assert_eq!((a.request_id, a.kind), (3, FrameKind::Hover));
     let b = e.hover(s, 4, &p, Some(&look), None).unwrap();
     assert_eq!(a.rgba, b.rgba);
     assert_eq!(
-        e.hover_doc(s, 5, &doc, "no-such-preset", None)
+        e.hover_doc(s, 5, &doc, Some("no-such-preset"), None)
             .unwrap_err()
             .code(),
         "E_PRESET_MISSING"
@@ -537,11 +537,13 @@ fn s03_a44_hover_doc_is_hover_of_the_document_with_the_preset_applied() {
     assert_ne!(applied, doc);
     let p = rawflow_core::edit::resolve(&look.preset, &applied);
     let want = e.hover(s, 3, &p, Some(&look), None).unwrap();
-    let got = e.hover_doc(s, 3, &doc, "moody-dark", None).unwrap();
+    let got = e.hover_doc(s, 3, &doc, Some("moody-dark"), None).unwrap();
     assert_eq!((got.request_id, got.kind), (3, FrameKind::Hover));
     assert_eq!(got.rgba, want.rgba);
     // The version in the id is informational, as everywhere (S06-A9).
-    let again = e.hover_doc(s, 4, &doc, "moody-dark@0.0.1", None).unwrap();
+    let again = e
+        .hover_doc(s, 4, &doc, Some("moody-dark@0.0.1"), None)
+        .unwrap();
     assert_eq!(again.rgba, want.rgba);
 }
 
@@ -2219,8 +2221,8 @@ fn s03_a52_uncropped_frame() {
         .next()
         .unwrap();
     assert_eq!(
-        e.hover_doc(s, 10, &doc, &pid, None).unwrap().rgba,
-        e.hover_doc(fresh, 10, &doc, &pid, None).unwrap().rgba
+        e.hover_doc(s, 10, &doc, Some(&pid), None).unwrap().rgba,
+        e.hover_doc(fresh, 10, &doc, Some(&pid), None).unwrap().rgba
     );
     // Lens distortion (the test is before the lens): no panic, the corners stay transparent.
     let mut lin = synth(1200, 800);

@@ -127,6 +127,8 @@ click to go there. Added here:
 
 - The icon of the changed section leads each row, so the list can be scanned. [P]
 - A step is named and pinned with one click on its bookmark; named steps stay at the top. [P]
+- Steps fold while each is at most 60 s after the one before it, not 60 s in all; a named step and the current one start a row of their own. [P]
+- Taking the name off a step never deletes it. [P]
 
 ### 3.8 Details, redesigned with icons [O]
 

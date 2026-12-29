@@ -609,7 +609,7 @@ The owner gets screenshots of the real window in each of the six states (`S14-A2
 | Start-up | `library_migrate_v1`, `settings_get`, `local_get` | J; Q; Q |
 | Photo | `library_query`, `library_thumbnail`, `library_state`, `preview_backend`, `preview_open`, `preview_close` | Q |
 | Render | `preview_render`, `preview_look_thumbs` (Raw → `FrameRef`); `preview_histogram`, `edit_before_doc` | Q |
-| Edit and history | `library_commit`, `library_undo`, `library_redo`, `library_reset`, `library_restore`, `library_history`, `edit_origin_label` | Q |
+| Edit and history | `library_commit`, `library_undo`, `library_redo`, `library_reset`, `library_restore`, `library_history`, `edit_origin_label`; S15 §3.7: `library_history_rows`, `library_history_go`, `library_history_name`, `library_history_doc` | Q |
 | Presets, panel | `preset_list`, `edit_panel` (new, §3.4) | Q |
 
 ### 3.3 Frame ring (`<cache_dir>/serve/<pid>-frames.bin`; all little-endian)
